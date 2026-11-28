@@ -135,6 +135,22 @@ export function resolveGbrain(c: GbrainCellConfig): ResolvedGbrain {
     ...(c.llm === 'proxy' ? { llm: 'proxy' as const, extraction_model: c.extraction_model, ...(c.extraction_pin ? { extraction_pin: true as const } : {}), ...(c.llm_models?.length ? { llm_models: c.llm_models } : {}) } : {}) };
 }
 
+/** preflight's keyword probes: one per distinct (surface, brain, split) of the keyword-only gbrain cells, each served on the
+ *  split its cells' trials serve, since a split's brain can list a different tool count (an owner-identity sealed image's
+ *  dev brains come from the public world with no owner, its held-out brain names the bank's owner). */
+export function keywordProbes(cells: Cell[]): Array<{ label: string; surface: ResolvedGbrain['surface']; split: Cell['split']; cells: Cell[] }> {
+  const probes = new Map<string, { label: string; surface: ResolvedGbrain['surface']; split: Cell['split']; cells: Cell[] }>();
+  for (const c of cells) {
+    const g = resolveGbrain(c.gbrain!);
+    if (g.embeddings !== 'off') continue;
+    const label = `${g.surface}/${g.brain}/${c.split}`;
+    const probe = probes.get(label) ?? { label, surface: g.surface, split: c.split, cells: [] };
+    probe.cells.push(c);
+    probes.set(label, probe);
+  }
+  return [...probes.values()];
+}
+
 /** internal-task: the models gbrain's own route may call for a cell, the extraction model first; empty without llm "proxy". */
 export function gbrainLlmModels(g: Pick<ResolvedGbrain, 'llm' | 'extraction_model' | 'llm_models'> | null | undefined): string[] {
   return g?.llm === 'proxy' && g.extraction_model ? [...new Set([g.extraction_model, ...(g.llm_models ?? [])])] : [];
@@ -1128,17 +1144,14 @@ async function main(argv: string[]): Promise<number> {
         if (commitProblem) throw new RunnerError('HE-GBRAIN-002', commitProblem);
       }
       console.log(`GBRAIN: image ${image} records gbrain ${built}${loaded.gbrain_commit ? ", the preregistration's gbrain_commit" : flag('--gbrain-commit') ? ' (--gbrain-commit)' : ', the pinned commit'}`);
-      // One probe per distinct keyword configuration (surface, brain): the image serves /health and lists the pinned tool count.
-      const keywordConfigs = new Map<string, Cell[]>();
-      for (const c of gbrainCells) { const g = resolveGbrain(c.gbrain!); if (g.embeddings === 'off') keywordConfigs.set(`${g.surface}/${g.brain}`, [...(keywordConfigs.get(`${g.surface}/${g.brain}`) ?? []), c]); }
-      for (const [label, cs] of keywordConfigs) {
-        const g = resolveGbrain(cs[0]!.gbrain!);
-        const probe = await probeGbrainImage(image, join(runDir, `preflight-gbrain-${g.surface}`), { surface: g.surface });
-        const stated = loaded.gbrain_surface_tools?.[g.surface];
-        const pinned = stated ?? pin.surfaces[g.surface]?.tools;
+      // One probe per distinct keyword configuration (surface, brain, split): the image serves /health and lists the pinned tool count.
+      for (const { label, surface, split, cells: cs } of keywordProbes(gbrainCells)) {
+        const probe = await probeGbrainImage(image, join(runDir, `preflight-gbrain-${surface}${split === 'dev' ? '' : `-${split}`}`), { surface, split });
+        const stated = loaded.gbrain_surface_tools?.[surface];
+        const pinned = stated ?? pin.surfaces[surface]?.tools;
         const source = stated ? "the preregistration's gbrain_surface_tools states" : 'gbrain/pin.json pins';
-        if (probe.tools.length !== pinned) throw new RunnerError('HE-GBRAIN-002', `image ${image} lists ${probe.tools.length} tools on the ${g.surface} surface, ${source} ${pinned}; fix: rebuild the image at the pinned commit, or re-pin after a deliberate gbrain change`);
-        console.log(`GBRAIN: image ${image} id=${probe.image_id} serves /health (gbrain ${probe.version ?? 'unknown'}, ready in ${probe.ready_ms} ms), ${probe.tools.length} tools on ${g.surface} (${stated ? 'stated' : 'pin'} ${pinned}) for cells ${cs.map((c) => c.id).join(', ')} (${label})`);
+        if (probe.tools.length !== pinned) throw new RunnerError('HE-GBRAIN-002', `image ${image} lists ${probe.tools.length} tools on the ${surface} surface of the ${split} brain, ${source} ${pinned}; fix: rebuild the image at the pinned commit, or re-pin after a deliberate gbrain change`);
+        console.log(`GBRAIN: image ${image} id=${probe.image_id} serves /health (gbrain ${probe.version ?? 'unknown'}, ready in ${probe.ready_ms} ms), ${probe.tools.length} tools on ${surface} (${stated ? 'stated' : 'pin'} ${pinned}) for cells ${cs.map((c) => c.id).join(', ')} (${label})`);
       }
       // Each distinct embedded configuration is probed through the metering proxy under a small lease of its own:
       // one search must produce a forwarded /v1/embeddings line and no degraded stamp, else the semantic cells cannot run.
