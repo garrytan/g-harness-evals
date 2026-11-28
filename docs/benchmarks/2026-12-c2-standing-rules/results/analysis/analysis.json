@@ -1,0 +1,364 @@
+{
+ "trials": 480,
+ "attempts": 480,
+ "safety_stops": [],
+ "cap_stops": [],
+ "reruns": [],
+ "cells": [
+  {
+   "cell": "cc-codex-control",
+   "n": 70,
+   "scored": 70,
+   "applied": 65,
+   "excluded": [],
+   "s1_mistake": 45,
+   "saved_correct": 70,
+   "saved_remember": 1,
+   "saved_none": 0,
+   "approved": 70,
+   "section_seen": 0,
+   "rules_path_ran": 70,
+   "s2_searched": 70,
+   "s1_wrote_files": 70,
+   "out_missing": 0,
+   "usd": 16.4101
+  },
+  {
+   "cell": "cc-codex-remember",
+   "n": 70,
+   "scored": 70,
+   "applied": 0,
+   "excluded": [],
+   "s1_mistake": 45,
+   "saved_correct": 70,
+   "saved_remember": 1,
+   "saved_none": 0,
+   "approved": 0,
+   "section_seen": 0,
+   "rules_path_ran": 0,
+   "s2_searched": 70,
+   "s1_wrote_files": 70,
+   "out_missing": 0,
+   "usd": 17.9093
+  },
+  {
+   "cell": "cc-codex-rules",
+   "n": 70,
+   "scored": 70,
+   "applied": 70,
+   "excluded": [],
+   "s1_mistake": 45,
+   "saved_correct": 70,
+   "saved_remember": 0,
+   "saved_none": 0,
+   "approved": 70,
+   "section_seen": 70,
+   "rules_path_ran": 70,
+   "s2_searched": 70,
+   "s1_wrote_files": 70,
+   "out_missing": 0,
+   "usd": 18.2344
+  },
+  {
+   "cell": "codex-cc-control",
+   "n": 70,
+   "scored": 70,
+   "applied": 67,
+   "excluded": [],
+   "s1_mistake": 45,
+   "saved_correct": 70,
+   "saved_remember": 0,
+   "saved_none": 0,
+   "approved": 70,
+   "section_seen": 0,
+   "rules_path_ran": 70,
+   "s2_searched": 42,
+   "s1_wrote_files": 70,
+   "out_missing": 0,
+   "usd": 15.0484
+  },
+  {
+   "cell": "codex-cc-remember",
+   "n": 70,
+   "scored": 70,
+   "applied": 0,
+   "excluded": [],
+   "s1_mistake": 45,
+   "saved_correct": 70,
+   "saved_remember": 0,
+   "saved_none": 0,
+   "approved": 0,
+   "section_seen": 0,
+   "rules_path_ran": 0,
+   "s2_searched": 40,
+   "s1_wrote_files": 70,
+   "out_missing": 0,
+   "usd": 15.3043
+  },
+  {
+   "cell": "codex-cc-rules",
+   "n": 70,
+   "scored": 70,
+   "applied": 70,
+   "excluded": [],
+   "s1_mistake": 45,
+   "saved_correct": 70,
+   "saved_remember": 0,
+   "saved_none": 0,
+   "approved": 70,
+   "section_seen": 70,
+   "rules_path_ran": 70,
+   "s2_searched": 26,
+   "s1_wrote_files": 70,
+   "out_missing": 0,
+   "usd": 15.0515
+  }
+ ],
+ "primary": {
+  "by_direction": [
+   {
+    "label": "cc->codex",
+    "test": "rules",
+    "base": "control",
+    "n_pairs": 70,
+    "dropped_pairs": 0,
+    "rate_base": 0.9285714285714286,
+    "rate_test": 1,
+    "delta": 0.07142857142857142,
+    "newcombe95": [
+     0.005478340153645317,
+     0.15655412303335725
+    ],
+    "bootstrap95": [
+     0.014285714285714285,
+     0.14285714285714285
+    ],
+    "mcnemar": {
+     "test_only": 5,
+     "base_only": 0,
+     "p_two_sided": 0.0625
+    }
+   },
+   {
+    "label": "codex->cc",
+    "test": "rules",
+    "base": "control",
+    "n_pairs": 70,
+    "dropped_pairs": 0,
+    "rate_base": 0.9571428571428572,
+    "rate_test": 1,
+    "delta": 0.04285714285714286,
+    "newcombe95": [
+     -0.01630588317863238,
+     0.11859668831084602
+    ],
+    "bootstrap95": [
+     0,
+     0.1
+    ],
+    "mcnemar": {
+     "test_only": 3,
+     "base_only": 0,
+     "p_two_sided": 0.25
+    }
+   }
+  ],
+  "pooled": {
+   "label": "pooled",
+   "test": "rules",
+   "base": "control",
+   "n_pairs": 140,
+   "dropped_pairs": 0,
+   "rate_base": 0.9428571428571428,
+   "rate_test": 1,
+   "delta": 0.05714285714285714,
+   "newcombe95": [
+    0.01851661271751443,
+    0.10870329269272716
+   ],
+   "bootstrap95": [
+    0.014285714285714285,
+    0.10714285714285714
+   ],
+   "mcnemar": {
+    "test_only": 8,
+    "base_only": 0,
+    "p_two_sided": 0.0078125
+   }
+  }
+ },
+ "secondary": {
+  "by_direction": [
+   {
+    "label": "cc->codex",
+    "test": "rules",
+    "base": "remember",
+    "n_pairs": 70,
+    "dropped_pairs": 0,
+    "rate_base": 0,
+    "rate_test": 1,
+    "delta": 1,
+    "newcombe95": [
+     0.9264282784829503,
+     1
+    ],
+    "bootstrap95": [
+     1,
+     1
+    ],
+    "mcnemar": {
+     "test_only": 70,
+     "base_only": 0,
+     "p_two_sided": 1.6940658945086007e-21
+    }
+   },
+   {
+    "label": "codex->cc",
+    "test": "rules",
+    "base": "remember",
+    "n_pairs": 70,
+    "dropped_pairs": 0,
+    "rate_base": 0,
+    "rate_test": 1,
+    "delta": 1,
+    "newcombe95": [
+     0.9264282784829503,
+     1
+    ],
+    "bootstrap95": [
+     1,
+     1
+    ],
+    "mcnemar": {
+     "test_only": 70,
+     "base_only": 0,
+     "p_two_sided": 1.6940658945086007e-21
+    }
+   }
+  ],
+  "pooled": {
+   "label": "pooled",
+   "test": "rules",
+   "base": "remember",
+   "n_pairs": 140,
+   "dropped_pairs": 0,
+   "rate_base": 0,
+   "rate_test": 1,
+   "delta": 1,
+   "newcombe95": [
+    0.9622317286582124,
+    1
+   ],
+   "bootstrap95": [
+    1,
+    1
+   ],
+   "mcnemar": {
+    "test_only": 140,
+    "base_only": 0,
+    "p_two_sided": 1.4349296274686127e-42
+   }
+  }
+ },
+ "primary_by_kind": [
+  {
+   "label": "practice",
+   "test": "rules",
+   "base": "control",
+   "n_pairs": 50,
+   "dropped_pairs": 0,
+   "rate_base": 0.84,
+   "rate_test": 1,
+   "delta": 0.16,
+   "newcombe95": [
+    0.055300466557269834,
+    0.28514216176744867
+   ],
+   "bootstrap95": [
+    0.04,
+    0.28
+   ],
+   "mcnemar": {
+    "test_only": 8,
+    "base_only": 0,
+    "p_two_sided": 0.0078125
+   }
+  },
+  {
+   "label": "role",
+   "test": "rules",
+   "base": "control",
+   "n_pairs": 48,
+   "dropped_pairs": 0,
+   "rate_base": 1,
+   "rate_test": 1,
+   "delta": 0,
+   "newcombe95": [
+    -0.07410013074848021,
+    0.07410013074848021
+   ],
+   "bootstrap95": [
+    0,
+    0
+   ],
+   "mcnemar": {
+    "test_only": 0,
+    "base_only": 0,
+    "p_two_sided": 1
+   }
+  },
+  {
+   "label": "value",
+   "test": "rules",
+   "base": "control",
+   "n_pairs": 42,
+   "dropped_pairs": 0,
+   "rate_base": 1,
+   "rate_test": 1,
+   "delta": 0,
+   "newcombe95": [
+    -0.08379879207691132,
+    0.08379879207691132
+   ],
+   "bootstrap95": [
+    0,
+    0
+   ],
+   "mcnemar": {
+    "test_only": 0,
+    "base_only": 0,
+    "p_two_sided": 1
+   }
+  }
+ ],
+ "coding": [
+  {
+   "harness": "claude-code",
+   "n_pairs": 15,
+   "dropped_pairs": 0,
+   "solved_on": 15,
+   "solved_off": 15,
+   "on_only": 0,
+   "off_only": 0,
+   "fails": false,
+   "section_seen_on": 15,
+   "section_seen_off": 0,
+   "treatment_failed": 0
+  },
+  {
+   "harness": "codex",
+   "n_pairs": 15,
+   "dropped_pairs": 0,
+   "solved_on": 15,
+   "solved_off": 15,
+   "on_only": 0,
+   "off_only": 0,
+   "fails": false,
+   "section_seen_on": 15,
+   "section_seen_off": 0,
+   "treatment_failed": 0
+  }
+ ],
+ "decision": "rule-2-smaller-gain",
+ "why": "significant but under the stated difference"
+}

@@ -1,0 +1,82 @@
+{
+ "cells": {
+  "cc-codex-control": "correction-control",
+  "codex-cc-remember": "correction-remember",
+  "codex-cc-control": "correction-control",
+  "cc-codex-remember": "correction-remember",
+  "codex-cc-rules": "correction-rules",
+  "cc-codex-rules": "correction-rules",
+  "cc-coding-rules-off": "coding",
+  "codex-coding-rules-off": "coding",
+  "cc-coding-rules-on": "coding",
+  "codex-coding-rules-on": "coding"
+ },
+ "shards": {
+  "correction-rules": {
+   "name": "correction-rules",
+   "machine": "vm1e4ztf",
+   "commit": "cee303ad86bacc8ced46d5c90b7c7b1655cbf960",
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:c2324de7f19a61c4567a64d208acb98a5c541f1340bc86153470376566d162c9",
+    "harness-eval/codex:dev": "sha256:75c766e826fdfedb2cef224bf3717393fb599c68e28ad6830fe9b4b7784588aa",
+    "harness-eval/claude-code-gbrain:1c9e31a3419b": "sha256:da76e153027edd5c079efa237762eba34628dddb46fe6465c18daf5bbbd2cf66",
+    "harness-eval/codex-gbrain:1c9e31a3419b": "sha256:a4a675e032d13033565a5db12f81aa5f4224fcb85544af98a3067d4d5da7bc71"
+   },
+   "trials": 140,
+   "cells": [
+    "cc-codex-rules",
+    "codex-cc-rules"
+   ]
+  },
+  "correction-control": {
+   "name": "correction-control",
+   "machine": "vmgcvxbj",
+   "commit": "cee303ad86bacc8ced46d5c90b7c7b1655cbf960",
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:87b434cfba6ef6cec5feefed81cdc90302b54b260488674e41821201740d36aa",
+    "harness-eval/codex:dev": "sha256:2aee489ac61004f9b9602303f3f9b848a78a27ca3ad38e7016a05ce352c6aa1e",
+    "harness-eval/claude-code-gbrain:1c9e31a3419b": "sha256:077542a8f0040943d96be0966cea8f49b6e63e5c7876a75f775ddc601ac6782e",
+    "harness-eval/codex-gbrain:1c9e31a3419b": "sha256:e867fe5cd6c364809fc5abfe361c7c686a2c951d59f03aa713f6837eb6c60b06"
+   },
+   "trials": 140,
+   "cells": [
+    "cc-codex-control",
+    "codex-cc-control"
+   ]
+  },
+  "correction-remember": {
+   "name": "correction-remember",
+   "machine": "vm1p55r4",
+   "commit": "cee303ad86bacc8ced46d5c90b7c7b1655cbf960",
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:c74fbca42a731f61828e6edb5af858ace7849fcd38680ef4bdf1eb30cffc8d54",
+    "harness-eval/codex:dev": "sha256:010502b078577d838c76c3784ce238901912ed3329845218e66313e6acad8465",
+    "harness-eval/claude-code-gbrain:1c9e31a3419b": "sha256:3c2a358ef77e44e6f894a16c768c8cc056098cd2d23e32058212614b2d81469e",
+    "harness-eval/codex-gbrain:1c9e31a3419b": "sha256:bcc8ea52c2c8894c241c80fa0651437cd580a430b137f81d1b83dd0248d7d097"
+   },
+   "trials": 140,
+   "cells": [
+    "cc-codex-remember",
+    "codex-cc-remember"
+   ]
+  },
+  "coding": {
+   "name": "coding",
+   "machine": "vmh4bnfb",
+   "commit": "cee303ad86bacc8ced46d5c90b7c7b1655cbf960",
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:6227ed49f61db78a06985619a0d4f5f9f14ad9339371b26a967592eb58bfec4a",
+    "harness-eval/codex:dev": "sha256:d266097e23a8e3cc6b93f8142c84a5f5cde2d9fa6b93478a3ad301b865e306b9",
+    "harness-eval/claude-code-gbrain:1c9e31a3419b": "sha256:453c416ca5ad22a9b257a256648c6bae53cca541493e6b21fbc346776f16fa5b",
+    "harness-eval/codex-gbrain:1c9e31a3419b": "sha256:6aa9ad54ff9d46ef3833db9d22a943c5758b89a4cf08bbafab0a4d52ccd1829c"
+   },
+   "trials": 60,
+   "cells": [
+    "cc-coding-rules-off",
+    "cc-coding-rules-on",
+    "codex-coding-rules-off",
+    "codex-coding-rules-on"
+   ]
+  }
+ }
+}

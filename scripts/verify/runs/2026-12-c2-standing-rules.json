@@ -1,0 +1,15 @@
+{
+  "run": "2026-12-c2-standing-rules",
+  "about": "The C2 standing-rules run: the frozen analysis (scripts/c2-standing-rules/analyze.ts) over the four shards' trial lists, and the blind 40-output scorer spot check.",
+  "steps": [],
+  "not_rebuilt": [
+    {
+      "what": "The frozen analysis (results/analysis/analysis.json, analysis.md), the per-trial table (results/trials-summary.csv), the shard summary (results/shards.json) and every number in report.md",
+      "reason": "analyze.ts reads each shard's trials.jsonl, which stays with the ledgers, proxy logs and trial folders in the private packed archive c2-standing-rules-2026-12-packed (one tar.zst per shard, each with a SHA256SUMS file), not in the repository."
+    },
+    {
+      "what": "The scorer spot check (results/scorer-check/packet.md, key.json, labels.json)",
+      "reason": "The labels were written by hand, blind to the scorer, and the packet and key were drawn from the same private trial records with seed 3827."
+    }
+  ]
+}
