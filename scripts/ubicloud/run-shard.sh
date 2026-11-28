@@ -164,6 +164,9 @@
 #
 # Exit code: scripts/run-shard.sh's; 4 when the --pre-smoke check failed or the smoke did not end with every trial
 # completed (the counted run never started); 3 when the VM, the sync or the bootstrap failed before the run; 2 for a usage error; 130 on interrupt.
+# A shard is never recorded as finished without something to show for it: one that never launched, or whose exit 0 left
+# neither its run record (shard.json, run.json for qm-driver) nor a trial record in <dest>/results, gets exit 3 in
+# shard-vm.json and as this script's exit code (internal-task). Frontier Harbor and Lane B shards keep their other records.
 # Needs UBICLOUD_API_KEY and UBI_OWNER (your thread code) in the environment, git, python3, ssh and tar. Nothing here
 # prints or stores a key. The VM's list price is the Germany per-minute rate (standard-8 $0.00416, standard-16 $0.00831,
 # standard-30 $0.01559), minutes rounded up, plus the public IPv4 at $3 a month pro rata, as pr-check.sh computes it.
@@ -647,7 +650,7 @@ replicate() {
   mirror || true
 }
 
-vm="" scratch="" launched=0 exited=0 rc=3 t_create="" t_ready="" t_sync0="" t_sync1="" t_boot0="" t_boot1="" t_pull0="" t_pull1=""
+vm="" scratch="" launched=0 exited=0 rc=3 no_run=0 t_create="" t_ready="" t_sync0="" t_sync1="" t_boot0="" t_boot1="" t_pull0="" t_pull1=""
 # seconds between two epoch values, or null when either is missing (for the timings in shard-vm.json)
 span() { if [ -n "${1:-}" ] && [ -n "${2:-}" ]; then echo $(( $2 - $1 )); else echo null; fi; }
 teardown() {
@@ -739,6 +742,12 @@ PY
       return 0
     fi
   fi
+  # A shard that never launched, or that reports exit 0 with neither its run record nor a trial record in <dest>/results,
+  # did not run (its sync, launch or run step is missing): it is recorded, and exits, as 3, never as finished (internal-task).
+  if [ "$rc" = 0 ] && { [ "$launched" -eq 0 ] || { [ "$install_check" -eq 0 ] && case $workload in harness|qm-driver) true ;; *) false ;; esac && [ ! -f "$dest/results/$record_file" ] && [ "$(lines "$dest/results/$records")" -eq 0 ]; }; }; then
+    rc=3 no_run=1
+    log "the shard reported exit 0 but $([ "$launched" -eq 0 ] && echo "never launched" || echo "$dest/results holds no $record_file and no $records line"), so it is recorded as exit 3 (did not run), not as finished"
+  fi
   t_down0=$(now)
   log "destroying $vm"
   bash "$runner" down "$vm" 2>&1 | stamp | tee -a "$dest/lane.log" >&2
@@ -785,7 +794,7 @@ if [ "$attach" -eq 1 ]; then
   # A sealed lane's raw logs and results come back to --dest, so an attach rechecks it once it knows the lane is sealed.
   if [ "$sealed" -eq 1 ] && git -C "$dest" rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "HE-SEALED-002 run-shard (ubicloud): --dest $dest is inside a git work tree and $vm runs a sealed shard, whose raw logs and results come back there; nothing was polled or pulled and $vm is still running. Move $dest outside every checkout and attach from there, or destroy the VM (its results are lost): bash $runner down $vm" >&2; exit 2; fi
   case $size in standard-2) rate=0.00104 ;; standard-4) rate=0.00208 ;; standard-8) rate=0.00416 ;; standard-16) rate=0.00831 ;; standard-30) rate=0.01559 ;; standard-60) rate=0.03117 ;; *) rate="" ;; esac
-  trap teardown EXIT
+  trap 'teardown; [ "$no_run" -eq 0 ] || exit 3' EXIT
   trap 'exit 130' INT TERM HUP QUIT
   launched=1
   log "attaching to $vm ($size), results under $dest"
@@ -882,7 +891,8 @@ else
   vm=$(bash "$runner" up "${up_args[@]}" 2> >(stamp | tee -a "$dest/lane.log" >&2)) || { log "VM creation failed"; exit 3; }
   [ -n "$vm" ] || { log "VM creation returned no name"; exit 3; }
   t_ready=$(now)
-  trap teardown EXIT
+  rm -f "$dest/exit"
+  trap 'teardown; [ "$no_run" -eq 0 ] || exit 3' EXIT
   trap 'exit 130' INT TERM HUP QUIT
   location=$(sed -n 's/^LOCATION=//p' "${UBI_RUNNER_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/ubi-runner}/$vm/env" | tr -d "'" || true)
   jset "name=\"$name\"" "vm=\"$vm\"" "size=\"$size\"" "location=\"$location\"" "owner=\"$(bash "$runner" owner)\"" "commit=\"$commit\"" "run_id=\"$run_id\"" "cells=\"$cells\"" "lease_usd=$lease" "prereg=\"$prereg\"" "scratch_prereg=$([ -n "$scratch_prereg" ] && echo true || echo false)" "sealed=$([ "$sealed" -eq 1 ] && echo true || echo false)" "workload=\"$workload\"" "install_check=$([ "$install_check" -eq 1 ] && echo true || echo false)" "created_at=\"$(date -u -d @$t_create +%Y-%m-%dT%H:%M:%SZ)\"" "created_epoch=$t_create" "ready_at=\"$(date -u -d @$t_ready +%Y-%m-%dT%H:%M:%SZ)\"" "dest=\"$dest\"" "cleanup=\"pending\"" "cleanup_reason=null"

@@ -227,7 +227,7 @@ describe('fanout.sh kept VMs and --resume', () => {
   }, 60_000);
 
   test('a shard that exits 0 and destroys its VM still exits 0 with no kept: line', () => {
-    const r = fanout({ shardBody: 'printf \'{"vm": "vmK", "exit": 0, "cleanup": "done", "cleanup_reason": null}\\n\' > "$dest/shard-vm.json"; exit 0' });
+    const r = fanout({ shardBody: 'printf \'{"vm": "vmK", "exit": 0, "cleanup": "done", "cleanup_reason": null}\\n\' > "$dest/shard-vm.json"; mkdir -p "$dest/results"; printf \'{"trials": [{"id": "t1", "cell": "c1"}]}\\n\' > "$dest/results/manifest.json"; printf \'{"trial_id": "t1"}\\n\' > "$dest/results/trials.jsonl"; exit 0' });
     expect(r.code, r.err).toBe(0);
     expect(r.out).not.toContain('kept:');
     expect(r.out).toContain('0 kept VM(s)');

@@ -546,16 +546,35 @@ if [ ${#back[@]} -gt 0 ]; then
 fi
 
 # The table, from each shard's shard-vm.json and trials.jsonl (turns.jsonl for qm-driver), then one "kept:" line per VM
-# left running; it exits 3 when there is one.
+# left running and one "gap:" line per harness shard that exited 0 without a record for every trial its own
+# results/manifest.json plans for its cells (and, for a half shard, its task-half.json tasks), or whose manifest or records
+# cannot be read (internal-task). A cap stop ends a shard with exit 3, so it never reaches this check. A sealed shard's gap line
+# gives counts only, never a trial id (docs/sealed-custody.md). It exits 3 on a kept VM or a gap.
 set +e
-python3 - "$dest" "$(( $(date +%s) - t0 ))" "$here" "$runner" "${shards[@]}" <<'PY'
+python3 - "$dest" "$(( $(date +%s) - t0 ))" "$here" "$runner" "$workload" "${shards[@]}" <<'PY'
 import json, os, sys
-dest, wall, here, runner, *shards = sys.argv[1:]
+dest, wall, here, runner, workload, *shards = sys.argv[1:]
 def fmt(s):
     if s is None: return '?'
     s = int(s); return f'{s // 3600}h{s % 3600 // 60:02d}m' if s >= 3600 else f'{s // 60}m{s % 60:02d}s'
 hdr = ('shard', 'cells', 'exit', 'trials', 'run', 'vm life', 'size', 'vm cost')
-rows = []; kept = []; total_cost = 0.0; total_trials = 0; bad = 0
+def gap(d, cells, tp, sealed):
+    mp = os.path.join(d, 'results', 'manifest.json')
+    if not os.path.exists(mp): return 'no results/manifest.json, so its planned trials cannot be checked'
+    want = set(cells.split(','))
+    planned = [t for t in json.load(open(mp)).get('trials', []) if t.get('cell') in want]
+    hp = os.path.join(d, 'results', 'task-half.json')
+    if os.path.exists(hp):
+        tasks = set(json.load(open(hp)).get('tasks') or [])
+        planned = [t for t in planned if (t.get('task') or t['id'].split('/')[-2]) in tasks]
+    if not planned: return f'its manifest plans no trial for cells {cells}'
+    rec = {}
+    for l in open(tp) if tp else []:
+        if l.strip(): r = json.loads(l); rec[r.get('trial_id')] = r
+    missing = [t['id'] for t in planned if t['id'] not in rec]
+    if not missing: return None
+    return f'{len(missing)} of {len(planned)} planned trial(s) have no record' + ('' if sealed else f', such as {missing[0]}')
+rows = []; kept = []; gaps = []; total_cost = 0.0; total_trials = 0; bad = 0
 for line in shards:
     name, cells = line.split('\t')[:2]
     d = os.path.join(dest, name)
@@ -569,6 +588,10 @@ for line in shards:
         kept.append(f'kept: shard {name}  vm {vm.get("vm", "?")}  reason "{reason}"  cleanup-pending {os.path.join(d, "cleanup-pending")}; recover: {fix}')
     ex = vm.get('exit')
     if ex != 0: bad += 1
+    elif workload == 'harness' and vm.get('cleanup') == 'done':
+        try: why = gap(d, cells, tp, vm.get('sealed') is True)
+        except Exception as e: why = f'its results/manifest.json or trial records could not be read ({type(e).__name__})'
+        if why: gaps.append(f'gap: shard {name} exited 0 but {why}; finish it with {here}/run-shard.sh --resume into {d} before merging')
     cost = (vm.get('cost') or {}).get('list_price_usd')
     t = vm.get('timings_s') or {}
     rows.append((name, cells, '?' if ex is None else str(ex), str(trials), fmt(t.get('run')), fmt(t.get('vm_life')), vm.get('size', '?'), '?' if cost is None else '$%.4f' % cost))
@@ -578,8 +601,9 @@ line = lambda r: '  '.join(c.ljust(w[i]) for i, c in enumerate(r))
 print(line(hdr))
 for r in rows: print(line(r))
 for k in kept: print(k)
-print('total: %d shard(s), %d trials, %d not exit 0, %d kept VM(s), VM list price $%.4f, fan-out wall time %s' % (len(rows), total_trials, bad, len(kept), total_cost, fmt(wall)))
-sys.exit(3 if kept else 0)
+for g in gaps: print(g)
+print('total: %d shard(s), %d trials, %d not exit 0, %d kept VM(s), %d with a coverage gap, VM list price $%.4f, fan-out wall time %s' % (len(rows), total_trials, bad, len(kept), len(gaps), total_cost, fmt(wall)))
+sys.exit(3 if kept or gaps else 0)
 PY
 table_rc=$?
 set -e
