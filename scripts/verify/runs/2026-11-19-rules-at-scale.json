@@ -1,6 +1,6 @@
 {
   "run": "2026-11-19-rules-at-scale",
-  "about": "Rules files at scale: the interim look on the first half and the final analysis (ladder steps, repairs, pooled ladder and position readings per setup), rebuilt from the collected trial rows.",
+  "about": "Rules files at scale: the interim look on the first half and the final analysis (ladder steps, repairs, pooled ladder and position readings per setup), rebuilt from the collected trial rows. The look step reads the design as it stood at the look, before Amendment 8 added qm-sol (results/look/design-at-look.json, a copy of scripts/rules-at-scale/design.json from then), because the published look was written with it. The analysis step reads the current design, which holds QM's setups, because the analysis was rebuilt with QM's rows.",
   "steps": [
     {
       "cmd": [
@@ -10,6 +10,8 @@
         "{run}/results/trials-first.jsonl",
         "--look",
         "interim",
+        "--design",
+        "{run}/results/look/design-at-look.json",
         "--out",
         "{run}/results/look"
       ],
@@ -25,6 +27,8 @@
         "{run}/results/trials.jsonl",
         "--interim",
         "{run}/results/look/interim.json",
+        "--design",
+        "scripts/rules-at-scale/design.json",
         "--out",
         "{run}/results/analysis"
       ],
@@ -41,13 +45,6 @@
         "setups_with_rows"
       ],
       "reason": "analyze.ts gained setups_with_rows (the setups that had rows at the look, which plan.ts --interim requires of every setup it plans) after the file was published; the published look was written by an earlier version of the script."
-    },
-    {
-      "file": "results/analysis/analysis.json",
-      "paths": [
-        "completeness.extra_rows"
-      ],
-      "reason": "analyze.ts gained completeness.extra_rows (rows outside the plan, which make an analysis invalid) after the file was published; the published analysis was written by an earlier version of the script. The list is empty for this run."
     }
   ]
 }

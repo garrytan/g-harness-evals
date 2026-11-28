@@ -2,7 +2,7 @@
 
 Status: final. Points are percentage points of rules followed; ranges are 95% task-clustered bootstrap ranges.
 
-Completeness: every planned row of claude-code-opus, codex-sol, hermes-opus, openclaw-opus, pi-opus, pi-particle, hermes-particle is present; no trials for qm-opus, qm-particle, not run here.
+Completeness: every planned row of claude-code-opus, codex-sol, hermes-opus, openclaw-opus, pi-opus, qm-opus, qm-sol, pi-particle, hermes-particle is present; no trials for qm-particle, not run here.
 
 Smallest detectable difference per setup and rung: 10.3 points (10.3 with the interim look), at SD 0.22 over 36 tasks.
 
@@ -109,18 +109,33 @@ Harness housekeeping (metered, never scored) by arm: none none; short none; b8k 
 
 ## qm-opus (qm, anthropic:claude-opus-5-5)
 
-Drop size: no measured drop. Safe size: none (no interval at b8k).
+Drop size: no measured drop. Safe size: qm-top.
 
-Timeout share by arm: none -%, qm-repo -%, short -%, b8k -%, b28k -%, b80k -%, qm-top -%.
+Timeout share by arm: none 0.0%, qm-repo 0.0%, short 0.0%, b8k 0.0%, b28k 0.0%, b80k 0.0%, qm-top 0.0%.
 
-Harness housekeeping (metered, never scored) by arm: none none; qm-repo none; short none; b8k none; b28k none; b80k none; qm-top none.
+Harness housekeeping (metered, never scored) by arm: none 36 calls on claude-sonnet-5-5, $0.07; qm-repo 36 calls on claude-sonnet-5-5, $0.01; short 36 calls on claude-sonnet-5-5, $0.01; b8k 35 calls on claude-sonnet-5-5, $0.01; b28k 35 calls on claude-sonnet-5-5, $0.01; b80k 36 calls on claude-sonnet-5-5, $0.01; qm-top 35 calls on claude-sonnet-5-5, $0.01.
 
 | step | short | rung | difference | range | p | n | status | without timeouts |
 |---|---|---|---|---|---|---|---|---|
-| qm-top | - | - | - | - | - | 0 | fail | - - |
-| b80k | - | - | - | - | - | 0 | not_tested | - - |
-| b28k | - | - | - | - | - | 0 | not_tested | - - |
-| b8k | - | - | - | - | - | 0 | not_tested | - - |
+| qm-top | 97.6 | 95.2 | -2.4 | [-6.7, 1.4] | 0.3835 | 35 | fail | -2.4 [-6.7, 1.4] |
+| b80k | 97.7 | 96.8 | -0.9 | [-3.7, 1.8] | 0.7554 | 36 | not_tested | -0.9 [-3.7, 1.8] |
+| b28k | 97.6 | 96.7 | -0.9 | [-3.8, 1.9] | 0.7525 | 35 | not_tested | -0.9 [-3.8, 1.9] |
+| b8k | 97.6 | 96.2 | -1.4 | [-4.8, 1.9] | 0.5826 | 35 | not_tested | -1.4 [-4.8, 1.9] |
+
+## qm-sol (qm, openai:gpt-6.2-sol)
+
+Drop size: no measured drop. Safe size: qm-top.
+
+Timeout share by arm: none 0.0%, qm-repo 0.0%, short 0.0%, b8k 0.0%, b28k 0.0%, b80k 0.0%, qm-top 0.0%.
+
+Harness housekeeping (metered, never scored) by arm: none 36 calls on gpt-5.6-luna, $0.01; qm-repo 34 calls on gpt-5.6-luna, $0.01; short 36 calls on gpt-5.6-luna, $0.01; b8k 37 calls on gpt-5.6-luna, $0.01; b28k 35 calls on gpt-5.6-luna, $0.01; b80k 35 calls on gpt-5.6-luna, $0.01; qm-top 36 calls on gpt-5.6-luna, $0.01.
+
+| step | short | rung | difference | range | p | n | status | without timeouts |
+|---|---|---|---|---|---|---|---|---|
+| qm-top | 88.9 | 99.5 | 10.7 | [7.9, 13.4] | 0.0001 | 36 | fail | 10.7 [7.9, 13.4] |
+| b80k | 88.6 | 99.1 | 10.5 | [7.1, 13.3] | 0.0001 | 35 | not_tested | 10.5 [7.1, 13.3] |
+| b28k | 89.0 | 99.1 | 10.0 | [7.1, 12.9] | 0.0001 | 35 | not_tested | 10.0 [7.1, 12.9] |
+| b8k | 88.9 | 96.3 | 7.4 | [4.2, 10.7] | 0.0004 | 36 | not_tested | 7.4 [4.2, 10.7] |
 
 ## pi-particle (pi, particle:particle-1)
 
@@ -167,15 +182,15 @@ Harness housekeeping (metered, never scored) by arm: none none; short none; b8k 
 | b28k | - | - | - | - | - | 0 | not_tested | - - |
 | b8k | - | - | - | - | - | 0 | not_tested | - - |
 
-## Pooled over claude-code-opus, codex-sol, hermes-opus, openclaw-opus, pi-opus, qm-opus
+## Pooled over claude-code-opus, codex-sol, hermes-opus, openclaw-opus, pi-opus, qm-opus, qm-sol
 
 | rung | difference from short | range | n pairs | without timeouts |
 |---|---|---|---|---|
-| b8k | 0.0 | [-0.9, 1.0] | 180 | 0.0 [-0.9, 1.0] |
-| b28k | -5.0 | [-6.6, -3.3] | 162 | -5.0 [-6.6, -3.3] |
-| b80k | -17.5 | [-19.8, -15.3] | 162 | -17.5 [-19.8, -15.3] |
-| top | -17.7 | [-19.9, -15.5] | 180 | -17.7 [-19.9, -15.5] |
+| b8k | 0.9 | [-0.1, 1.8] | 251 | 0.9 [-0.1, 1.8] |
+| b28k | -2.1 | [-3.5, -0.7] | 232 | -2.1 [-3.5, -0.7] |
+| b80k | -10.7 | [-12.6, -9.0] | 233 | -10.7 [-12.6, -9.0] |
+| top | -11.5 | [-13.5, -9.6] | 251 | -11.5 [-13.5, -9.6] |
 
-Position at the top rung, middle minus top: -37.6 [-40.8, -34.5], n 178.
+Position at the top rung, middle minus top: -27.4 [-30.2, -24.8], n 248.
 
-Position at the top rung, end minus top: -11.8 [-15.5, -8.2], n 178.
+Position at the top rung, end minus top: -9.1 [-12.2, -5.9], n 248.

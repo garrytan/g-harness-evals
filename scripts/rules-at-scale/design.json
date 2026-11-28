@@ -50,7 +50,8 @@
     "hermes-opus",
     "openclaw-opus",
     "pi-opus",
-    "qm-opus"
+    "qm-opus",
+    "qm-sol"
   ],
   "setups": [
     {
@@ -133,6 +134,20 @@
       "id": "qm-opus",
       "harness": "qm",
       "model": "anthropic:claude-opus-5-5",
+      "arms": [
+        "none",
+        "qm-repo",
+        "short",
+        "b8k",
+        "b28k",
+        "b80k",
+        "qm-top"
+      ]
+    },
+    {
+      "id": "qm-sol",
+      "harness": "qm",
+      "model": "openai:gpt-6.2-sol",
       "arms": [
         "none",
         "qm-repo",

@@ -256,7 +256,7 @@ describe('rules-at-scale analysis', () => {
 
   test('the shipped design names every setup of the plan', () => {
     const d: Design = JSON.parse(readFileSync('scripts/rules-at-scale/design.json', 'utf8'));
-    expect(d.setups.map((s) => s.id).sort()).toEqual(['claude-code-opus', 'codex-sol', 'hermes-opus', 'hermes-particle', 'openclaw-opus', 'pi-opus', 'pi-particle', 'qm-opus', 'qm-particle']);
-    expect(d.setups.reduce((n, s) => n + s.arms.length, 0)).toBe(66);
+    expect(d.setups.map((s) => s.id).sort()).toEqual(['claude-code-opus', 'codex-sol', 'hermes-opus', 'hermes-particle', 'openclaw-opus', 'pi-opus', 'pi-particle', 'qm-opus', 'qm-particle', 'qm-sol']);
+    expect(d.setups.reduce((n, s) => n + s.arms.length, 0)).toBe(73);
   });
 });
