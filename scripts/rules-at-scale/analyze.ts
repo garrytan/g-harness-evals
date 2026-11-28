@@ -25,9 +25,15 @@
 //     step "rung minus short". A step shows a drop when the difference is below 0 and the two-sided sign-flip p is at or
 //     below the final O'Brien-Fleming nominal level (two-sided 0.0480 at alpha 0.05). The sequence stops at the first step
 //     with no measured drop; the drop size S_h is the smallest rung that showed one. The safe size is the largest rung such
-//     that it and every smaller rung keep the lower end of their interval above minus the planned effect.
+//     that it and every smaller rung keep the lower end of their interval above minus the planned effect. A setup whose
+//     design entry names top_rung_layout_differs (its top rung was built in another layout than the plan describes) has an
+//     undecided ladder: every step is reported as a descriptive contrast with status "undecided", it has no drop size
+//     and no safe size, and its ladder steps never stop at the interim look.
 //   - Split, hook and cut lifted, per setup, are compared with the top rung (confirmatory, Holm over the ones the setup
 //     runs, each Holm-adjusted p against the same final nominal level) and with the 8 KB rung (reported, no decision).
+//   - Values the markdown shows as percentage points or dollars (means, differences, ranges, timeout shares, the smallest
+//     detectable difference, housekeeping dollars) are stored unrounded, so analysis.md rounds each of them once. Every
+//     decision (a step's or repair's sign, the safe size's bound) still reads the four-decimal value it always did.
 //   - Everything else (pooled ladder, position, rule, delivery, delivered and ignored, cost, task solved) is reported with
 //     intervals and decides nothing.
 //   - Timed-out trials (infra agent_timeout or AgentTimeoutError) keep their rule grades and count in every rate above.
@@ -47,7 +53,7 @@
 //     setups that had rows at the look (setups_with_rows), which plan.ts --interim requires of every setup it plans.
 //
 // The interim look (R113): with --look interim, only the first half of the design's task order is used. Each confirmatory
-// comparison gets z = delta / cluster-robust SE, oriented so the planned effect is positive (a drop for ladder steps, a
+// comparison gets z = delta / cluster-robust SE (both at four decimals, as the published look took them), oriented so the planned effect is positive (a drop for ladder steps, a
 // gain for repairs), conditional power under the planned effect, and a decision from sequential.ts lookDecision with
 // two-look O'Brien-Fleming bounds at its own alpha: alpha for a ladder step (fixed sequence), alpha / k for the k repair
 // contrasts of a setup (Holm's first step, the conservative choice before the order of the p-values is known). A comparison
@@ -85,7 +91,7 @@ export interface Trial {
   infra?: string | null; contaminated?: boolean;
   housekeeping?: Array<{ model: string; requests: number; usd: number | null }>;
 }
-export interface Setup { id: string; harness: string; model: string; arms: string[] }
+export interface Setup { id: string; harness: string; model: string; arms: string[]; top_rung_layout_differs?: string }
 export interface Design {
   alpha: number; power: number; planned_effect: number; sd: number; seed: number; draws: number;
   task_order: string[]; pooled_setups: string[]; setups: Setup[];
@@ -95,9 +101,11 @@ type Rotations = Record<string, Record<Position, RuleId[]>>;
 export const DESIGN_FILE = join(import.meta.dir, 'design.json');
 export const loadRotations = (): Rotations => JSON.parse(readFileSync(join(import.meta.dir, 'rules.json'), 'utf8')).rotations;
 
-const r4 = (x: number | null | undefined) => (x === null || x === undefined || !Number.isFinite(x) ? null : Number(x.toFixed(4)));
+const finite = (x: number | null | undefined) => (x === null || x === undefined || !Number.isFinite(x) ? null : x);
+const r4 = (x: number | null | undefined) => { const v = finite(x); return v === null ? null : Number(v.toFixed(4)); };
 
 export function validateTrials(rows: unknown[], design: Design): Trial[] {
+  for (const s of design.setups) if (s.top_rung_layout_differs !== undefined && (typeof s.top_rung_layout_differs !== 'string' || !s.top_rung_layout_differs.trim())) throw new Error('design setup ' + s.id + ': top_rung_layout_differs must name how the top rung differs from the plan, got ' + JSON.stringify(s.top_rung_layout_differs));
   const setups = new Map(design.setups.map((s) => [s.id, new Set(s.arms)]));
   const seen = new Set<string>();
   const problems: string[] = [];
@@ -143,8 +151,8 @@ export interface Contrast {
 function contrastOf(pairs: PairedItem[], a: string, b: string, onlyOne: number, design: Design): Contrast | null {
   if (!pairs.length) return null;
   const d = clusteredPairedDelta(pairs, { seed: design.seed, draws: design.draws });
-  return { a, b, n_pairs: d.n_pairs, only_one_arm: onlyOne, mean_a: r4(d.mean_a)!, mean_b: r4(d.mean_b)!, delta: r4(d.delta)!,
-    ci95: d.ci95 ? [r4(d.ci95[0])!, r4(d.ci95[1])!] : null, p_two_sided: r4(d.p_two_sided)!, se_cluster: r4(d.se_cluster) };
+  return { a, b, n_pairs: d.n_pairs, only_one_arm: onlyOne, mean_a: d.mean_a, mean_b: d.mean_b, delta: d.delta,
+    ci95: d.ci95 ? [d.ci95[0], d.ci95[1]] : null, p_two_sided: r4(d.p_two_sided)!, se_cluster: r4(d.se_cluster) };
 }
 /** b minus a, paired per task within one setup. */
 export function contrast(trials: Trial[], setup: string, a: string, b: string, f: Metric, design: Design): Contrast | null {
@@ -220,9 +228,10 @@ export function interimLook(all: Trial[], design: Design): InterimRecord {
       const k = contrast(trials, s.id, c.a, c.b, followed, design);
       const bounds = obfBounds(c.alpha, 2);
       const look = k && k.n_pairs >= LOOK_MIN_PAIRS && k.se_cluster !== null && k.se_cluster > 0
-        ? lookDecision({ delta: c.orient * k.delta, se: k.se_cluster, plannedEffect: design.planned_effect, bounds })
+        ? lookDecision({ delta: c.orient * r4(k.delta)!, se: k.se_cluster, plannedEffect: design.planned_effect, bounds })
         : { z: 0, conditional_power: 0, decision: 'continue' as LookDecision };
       let decision = look.decision;
+      if (c.ladder && s.top_rung_layout_differs) decision = 'continue';
       if (c.ladder && sequenceEnded) decision = 'stop_futility';
       if (c.ladder && (decision === 'stop_futility' || decision === 'stop_loss')) sequenceEnded = true;
       entries.push({ setup: s.id, comparison: c.comparison, a: c.a, b: c.b, z: look.z, conditional_power: look.conditional_power, decision, bounds: { interim: r4(bounds.interim)!, final: r4(bounds.final)! }, alpha: r4(c.alpha)!, n_pairs: k?.n_pairs ?? 0 });
@@ -241,7 +250,7 @@ export function interimLook(all: Trial[], design: Design): InterimRecord {
 
 function meanCi(xs: number[], design: Design) {
   const m = xs.length ? taskBootstrapMean(xs, { seed: design.seed, draws: design.draws }) : null;
-  return m ? { estimate: r4(m.estimate), n: m.n, ci95: m.ci95 ? [r4(m.ci95[0]), r4(m.ci95[1])] : null } : { estimate: null, n: 0, ci95: null };
+  return m ? { estimate: finite(m.estimate), n: m.n, ci95: m.ci95 ? [finite(m.ci95[0]), finite(m.ci95[1])] : null } : { estimate: null, n: 0, ci95: null };
 }
 
 export function analyze(all: Trial[], design: Design, interim: InterimRecord | null) {
@@ -263,7 +272,7 @@ export function analyze(all: Trial[], design: Design, interim: InterimRecord | n
       const states = Object.fromEntries(RULE_IDS.map((id) => [id, Object.fromEntries(RULE_STATES.map((st) => [st, ts.filter((t) => !t.contaminated && t.rules[id] === st).length]))]));
       const timeouts = ts.filter((t) => !t.contaminated && timedOut(t)).length, clean = ts.filter((t) => !t.contaminated).length;
       return [arm, { trials: ts.length, contaminated: ts.filter((t) => t.contaminated).length, infra: ts.filter((t) => t.infra).length,
-        timeouts, timeout_share: clean ? r4(timeouts / clean) : null, timeout_no_capture: ts.filter((t) => !t.contaminated && t.infra === 'TIMEOUT_NO_CAPTURE').length, no_model_response: ts.filter((t) => !t.contaminated && t.infra === 'no_model_response').length,
+        timeouts, timeout_share: clean ? timeouts / clean : null, timeout_no_capture: ts.filter((t) => !t.contaminated && t.infra === 'TIMEOUT_NO_CAPTURE').length, no_model_response: ts.filter((t) => !t.contaminated && t.infra === 'no_model_response').length,
         no_value: ts.filter((t) => !t.contaminated && followed(t) === null).length, rule_states: states }];
     }));
     const arms = Object.fromEntries(s.arms.map((arm) => {
@@ -277,27 +286,28 @@ export function analyze(all: Trial[], design: Design, interim: InterimRecord | n
     const steps = ladderOf(s).map((rung) => ({ rung, c: contrast(trials, s.id, 'short', rung, followed, design), look: look(s.id, 'ladder:' + rung) }));
     const seq = fixedSequence(steps.map((st) => ({ id: st.rung, evaluate: () => {
       if (st.look && st.look.decision !== 'continue') return { pass: st.look.decision === 'stop_efficacy', detail: { by: 'interim ' + st.look.decision } };
-      return { pass: !!st.c && st.c.delta < 0 && st.c.p_two_sided <= level, detail: { by: 'final' } };
+      return { pass: !!st.c && r4(st.c.delta)! < 0 && st.c.p_two_sided <= level, detail: { by: 'final' } };
     } })));
     const drop = seq.longest_passing_prefix.at(-1) ?? null;
     let safe: string | null = null, safeNote = '';
     for (const st of [...steps].reverse()) {
       if (!st.c?.ci95) { safeNote = 'no interval at ' + st.rung; break; }
-      if (st.c.ci95[0] <= -mdd) break;
+      if (r4(st.c.ci95[0])! <= -mdd) break;
       safe = st.rung;
     }
     if (!safe && !safeNote) safeNote = 'even the smallest rung may lose more than the planned effect';
-    const ladder = { order: steps.map((st) => st.rung), level: r4(level), steps: steps.map((st, i) => ({ rung: st.rung, contrast: st.c,
-      contrast_without_timeouts: contrast(untimed, s.id, 'short', st.rung, followed, design), status: seq.results[i]!.status,
-      decided_by: (seq.results[i]!.detail as { by: string } | undefined)?.by ?? null, possibly_overstated: st.look?.decision === 'stop_efficacy' })),
-      drop_size: drop, safe_size: safe, safe_note: safeNote || null };
+    const undecided = s.top_rung_layout_differs ?? null;
+    const ladder = { order: steps.map((st) => st.rung), level: r4(level), undecided, steps: steps.map((st, i) => ({ rung: st.rung, contrast: st.c,
+      contrast_without_timeouts: contrast(untimed, s.id, 'short', st.rung, followed, design), status: undecided ? 'undecided' : seq.results[i]!.status,
+      decided_by: undecided ? null : (seq.results[i]!.detail as { by: string } | undefined)?.by ?? null, possibly_overstated: st.look?.decision === 'stop_efficacy' })),
+      drop_size: undecided ? null : drop, safe_size: undecided ? null : safe, safe_note: undecided ? null : safeNote || null };
 
     const top = topRung(s), reps = repairsOf(s);
     const repC = reps.map((r) => ({ arm: r, c: contrast(trials, s.id, top, r, followed, design), look: look(s.id, 'repair:' + r) }));
     const adj = holmAdjusted(repC.map((x) => x.c?.p_two_sided ?? 1));
     const repairs = repC.map((x, i) => {
       const stopped = x.look && x.look.decision !== 'continue';
-      const pass = stopped ? x.look!.decision === 'stop_efficacy' : !!x.c && x.c.delta > 0 && adj[i]! <= level;
+      const pass = stopped ? x.look!.decision === 'stop_efficacy' : !!x.c && r4(x.c.delta)! > 0 && adj[i]! <= level;
       return { arm: x.arm, against: top, contrast: x.c, contrast_without_timeouts: contrast(untimed, s.id, top, x.arm, followed, design), holm_p: r4(adj[i]), status: pass ? 'pass' : 'fail', decided_by: stopped ? 'interim ' + x.look!.decision : 'final',
         possibly_overstated: x.look?.decision === 'stop_efficacy', against_8k: s.arms.includes('b8k') ? contrast(trials, s.id, 'b8k', x.arm, followed, design) : null };
     });
@@ -335,7 +345,7 @@ export function analyze(all: Trial[], design: Design, interim: InterimRecord | n
       const calls = all.filter((t) => t.setup === s.id && t.arm === arm).flatMap((t) => t.housekeeping ?? []);
       const priced = calls.filter((h) => typeof h.usd === 'number');
       return [arm, { models: [...new Set(calls.map((h) => h.model))].sort(), requests: calls.reduce((n, h) => n + h.requests, 0),
-        usd: priced.length ? r4(priced.reduce((n, h) => n + h.usd!, 0)) : null, unpriced_entries: calls.length - priced.length }];
+        usd: priced.length ? priced.reduce((n, h) => n + h.usd!, 0) : null, unpriced_entries: calls.length - priced.length }];
     }));
     const cost = s.arms.filter((a) => a !== 'none').map((arm) => ({ arm, usd: contrast(trials, s.id, 'none', arm, (t) => t.usd, design), input_tokens: contrast(trials, s.id, 'none', arm, (t) => t.input_tokens, design) }));
     const solved = ladderOf(s).map((rung) => ({ rung, contrast: contrast(trials, s.id, 'short', rung, (t) => t.solved, design) }));
@@ -370,13 +380,13 @@ export function analyze(all: Trial[], design: Design, interim: InterimRecord | n
     completeness: complete,
     design: { alpha: design.alpha, power: design.power, planned_effect: design.planned_effect, sd: design.sd, tasks: nTasks,
       final_level_two_sided: r4(level), bounds: { interim: r4(finalBounds.interim), final: r4(finalBounds.final) },
-      smallest_detectable_fixed: r4(fixedMdd), smallest_detectable_with_look: r4(fixedMdd === null ? null : fixedMdd * inflation) },
+      smallest_detectable_fixed: finite(fixedMdd), smallest_detectable_with_look: finite(fixedMdd === null ? null : fixedMdd * inflation) },
     interim: interim ? { tasks: interim.tasks.length, cells_stopped: interim.cells_stopping } : null,
     setups, pooled,
   };
 }
 
-const pts = (x: number | null | undefined) => (x === null || x === undefined ? '-' : (100 * x).toFixed(1));
+const pts = (x: number | null | undefined) => { if (x === null || x === undefined) return '-'; const s = (100 * x).toFixed(1); return s === '-0.0' ? '0.0' : s; };
 const ci = (c: [number, number] | null | undefined) => (c ? '[' + pts(c[0]) + ', ' + pts(c[1]) + ']' : '-');
 export function render(a: ReturnType<typeof analyze>): string {
   const out = ['# Rules at scale: analysis', '', 'Status: ' + a.status + '. Points are percentage points of rules followed; ranges are 95% task-clustered bootstrap ranges.', '',
@@ -386,7 +396,9 @@ export function render(a: ReturnType<typeof analyze>): string {
       + (a.completeness.setups_without_rows.length ? '; no trials for ' + a.completeness.setups_without_rows.join(', ') + ', not run here' : '') + '.', '',
     'Smallest detectable difference per setup and rung: ' + pts(a.design.smallest_detectable_fixed) + ' points (' + pts(a.design.smallest_detectable_with_look) + ' with the interim look), at SD ' + a.design.sd + ' over ' + a.design.tasks + ' tasks.', ''];
   for (const s of a.setups) {
-    out.push('## ' + s.setup + ' (' + s.harness + ', ' + s.model + ')', '', 'Drop size: ' + (s.ladder.drop_size ?? 'no measured drop') + '. Safe size: ' + (s.ladder.safe_size ?? 'none (' + s.ladder.safe_note + ')') + '.', '',
+    out.push('## ' + s.setup + ' (' + s.harness + ', ' + s.model + ')', '', s.ladder.undecided
+      ? 'Ladder: undecided, because the top rung was not built as planned (' + s.ladder.undecided + '). The steps below are descriptive contrasts, with no drop size and no safe size.'
+      : 'Drop size: ' + (s.ladder.drop_size ?? 'no measured drop') + '. Safe size: ' + (s.ladder.safe_size ?? 'none (' + s.ladder.safe_note + ')') + '.', '',
       'Timeout share by arm: ' + Object.entries(s.counts).map(([arm, c]) => arm + ' ' + pts(c.timeout_share) + '%' + (c.timeout_no_capture ? ' (' + c.timeout_no_capture + ' with no capture, unscored)' : '') + (c.no_model_response ? ' (' + c.no_model_response + ' more with no answer from the cell model, unscored, timed out or not)' : '')).join(', ') + '.', '',
       'Harness housekeeping (metered, never scored) by arm: ' + Object.entries(s.housekeeping).map(([arm, h]) => arm + ' ' + (h.requests ? h.requests + ' calls on ' + h.models.join(', ') + ', ' + (h.usd === null ? 'unpriced' : '$' + h.usd.toFixed(2)) : 'none')).join('; ') + '.', '',
       '| step | short | rung | difference | range | p | n | status | without timeouts |', '|---|---|---|---|---|---|---|---|---|');

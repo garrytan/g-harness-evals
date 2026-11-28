@@ -65,6 +65,51 @@ describe('rules-at-scale analysis', () => {
     expect(render(a)).toContain('Drop size: b80k. Safe size: b28k.');
   });
 
+  test('a ladder whose top rung was built in another layout than planned is undecided: contrasts stay, no drop size, no safe size', () => {
+    const moved: Design = { ...design, setups: design.setups.map((s) => (s.id === 'cc' ? { ...s, top_rung_layout_differs: 'rules rotated, not all at the top' } : s)) };
+    const a = analyze(world(), moved, null);
+    const cc = a.setups.find((s) => s.setup === 'cc')!;
+    expect(cc.ladder.undecided).toBe('rules rotated, not all at the top');
+    expect(cc.ladder.steps.map((s) => s.status)).toEqual(['undecided', 'undecided', 'undecided', 'undecided']);
+    expect(cc.ladder.steps.every((s) => s.decided_by === null && s.contrast !== null)).toBe(true);
+    expect([cc.ladder.drop_size, cc.ladder.safe_size, cc.ladder.safe_note]).toEqual([null, null, null]);
+    expect(a.setups.find((s) => s.setup === 'cx')!.ladder.drop_size).toBe('b80k');
+    const md = render(a);
+    expect(md).toContain('Ladder: undecided, because the top rung was not built as planned (rules rotated, not all at the top).');
+    expect(md).toContain('| b160k | 100.0 | 33.3 | -66.7 |');
+  });
+
+  test('analysis.md rounds each value once: 208 of 210 shows as 99.0, not 99.1 by way of 0.9905', () => {
+    const ts = world().filter((t) => t.setup === 'cc' && (t.arm === 'short' || t.arm === 'b8k') && t.task !== TASKS[35]).map((t) => ({ ...t, rules: all('met') }));
+    const off = ts.find((t) => t.arm === 'b8k')!;
+    off.rules.R1 = 'not_met'; off.rules.R2 = 'not_met';
+    const one: Design = { ...design, setups: [{ ...design.setups[0]!, arms: ['short', 'b8k'] }], pooled_setups: ['cc'] };
+    const b8k = analyze(ts, one, null).setups[0]!.ladder.steps.find((s) => s.rung === 'b8k')!;
+    expect(b8k.contrast!.mean_b).toBeCloseTo(0.990476, 6);
+    expect(render(analyze(ts, one, null))).toContain('| b8k | 100.0 | 99.0 |');
+  });
+
+  test('an undecided ladder never stops at the interim look, and an empty top_rung_layout_differs is refused', () => {
+    const moved: Design = { ...design, setups: design.setups.map((s) => (s.id === 'cc' ? { ...s, top_rung_layout_differs: 'rules rotated' } : s)) };
+    const rec = interimLook(world(0.05), moved);
+    expect(rec.comparisons.filter((c) => c.setup === 'cc' && c.comparison.startsWith('ladder:')).every((c) => c.decision === 'continue')).toBe(true);
+    expect(rec.comparisons.find((c) => c.setup === 'cx' && c.comparison === 'ladder:b160k')!.decision).toBe('stop_efficacy');
+    const blank: Design = { ...design, setups: design.setups.map((s) => (s.id === 'cc' ? { ...s, top_rung_layout_differs: ' ' } : s)) };
+    expect(() => validateTrials(world(), blank)).toThrow('top_rung_layout_differs must name');
+  });
+
+  test('decisions read four-decimal values: a range whose low end is exactly minus the planned effect is not safe', () => {
+    const one: Design = { ...design, setups: [{ ...design.setups[0]!, arms: ['short', 'b8k'] }], pooled_setups: ['cc'] };
+    const ts = world().filter((t) => t.setup === 'cc' && (t.arm === 'short' || t.arm === 'b8k')).map((t) => {
+      const rules = all('met');
+      if (t.arm === 'short') { rules.R4 = 'not_met'; rules.R5 = 'not_met'; rules.R6 = 'not_met'; } else { rules.R3 = 'not_met'; rules.R4 = 'not_met'; rules.R5 = 'not_met'; rules.R6 = 'not_applicable'; }
+      return { ...t, rules };
+    });
+    const ladder = analyze(ts, one, null).setups[0]!.ladder;
+    expect(ladder.steps[0]!.contrast!.ci95![0]).toBeCloseTo(-0.1, 12);
+    expect(ladder.safe_size).toBeNull();
+  });
+
   test('unscorable and contaminated trials are counted, never scored', () => {
     const ts = world();
     const t = ts.find((x) => x.setup === 'cc' && x.arm === 'b8k' && x.task === 'task-00')!;

@@ -13,18 +13,18 @@ Run `rules-at-scale-2026-11`, preregistered in [PREREGISTRATION.md](PREREGISTRAT
 ## What works
 
 - **Claude Code, Hermes and Pi on Opus send the whole file, and Opus follows it at every size up to 160 KB.**
-  - Rules followed in the 160 KB file against the short file: Claude Code 94.7% against 99.1%, Hermes 98.1% against 98.2%, Pi 97.2% against 98.2%.
+  - Rules followed in the 160 KB file against the short file: Claude Code 94.7% against 99.1%, Hermes 98.1% against 98.1%, Pi 97.2% against 98.1%.
   - None of the three passed the preregistered 160 KB step, so none has a measured drop.
   - One caveat for Claude Code: its 160 KB step was close (-4.4 points [-9.7, -0.5], p 0.094), and its 80 KB step (-6.7 [-11.8, -2.8]) was never tested because the fixed sequence stops at the first step that fails. So a small loss on Claude Code isn't ruled out.
 - **QM on Opus and on Sol follows its SOUL at every size tested, up to 97,988 characters.** QM refuses a SOUL over 100,000 characters, so its top rung is a 97,988-character SOUL (`qm-top`, built to a 98,000-character target) instead of 160 KB.
   - Rules followed with the 97,988-character SOUL against the short one: Opus 95.2% against 97.6% (-2.4 points [-6.7, 1.4], n 35), Sol 99.5% against 88.9% (+10.6 [7.9, 13.4], n 36).
-  - **QM's size ladder has no preregistered test result.** The plan's top-rung layout (all six rules at the top) never ran, because `qm-top` was built with the rules rotated top, middle and end (see How the run went). So the QM rows are descriptive contrasts only. [results/analysis/analysis.md](results/analysis/analysis.md) still prints "Drop size: no measured drop" and "Safe size: qm-top" for both QM setups; read those as descriptive too. A small loss on Opus isn't ruled out, and on Sol the bigger SOULs did better than the short one (see What didn't work).
-  - analysis.md also rounds its stored values twice. For qm-sol it shows the top step as +10.7 points (raw 10.648) and the 28 and 80 KB rungs as 99.1% (raw 208 of 210, 99.0%). The figures in this report come from the raw counts.
+  - **QM's size ladder has no preregistered test result.** The plan's top-rung layout (all six rules at the top) never ran, because `qm-top` was built with the rules rotated top, middle and end (see How the run went). So the QM rows are descriptive contrasts only, and [results/analysis/analysis.md](results/analysis/analysis.md) marks both QM ladders undecided (corrected 2026-11-28; it first printed "Drop size: no measured drop" and "Safe size: qm-top"). A small loss on Opus isn't ruled out, and on Sol the bigger SOULs did better than the short one (see What didn't work).
+  - analysis.md first rounded its stored values twice, which put some figures 0.1 point off (for qm-sol, the top step showed +10.7 points against a raw 10.648). Since 2026-11-28 it rounds once, and the figures in this report that came from the twice-rounded values are corrected (see the correction note in [PREREGISTRATION.md](PREREGISTRATION.md#correction-after-the-results-2026-11-28-no-trial-affected)).
   - In all 355 scored trials of the arms that set a SOUL, the SOUL reached the model whole: QM puts it in the system prompt under "## Organization instructions", and a trial counted only when the collector found it there. That holds for the sizes tested here, not as a guarantee about QM in general.
 - **On Codex and OpenClaw, a hook or a raised limit brings the lost rules back.** These are the two harnesses that cut long files.
   - Codex keeps only the first 32 KB of AGENTS.md. From 80 KB up it follows about 50 points fewer rules (-50.6 [-57.6, -43.4] at 160 KB).
-  - Against Codex's 160 KB file, the hook adds 50.9 points [43.4, 58.1], raising `project_doc_max_bytes` to 262144 adds 50.2 [42.9, 57.2], and moving rules into folder files adds 47.9 [40.8, 54.6]. Up to 28 KB, Codex followed every rule (100%).
-  - OpenClaw drops the middle of the file from 28 KB up and follows about 33 points fewer rules (-32.6 [-35.1, -29.6] at 160 KB).
+  - Against Codex's 160 KB file, the hook adds 51.0 points [43.4, 58.1], raising `project_doc_max_bytes` to 262144 adds 50.2 [42.9, 57.2], and moving rules into folder files adds 47.9 [40.8, 54.6]. Up to 28 KB, Codex followed every rule (100%).
+  - OpenClaw drops the middle of the file from 28 KB up and follows about 33 points fewer rules (-32.5 [-35.1, -29.6] at 160 KB).
   - Against OpenClaw's 160 KB file, the hook adds 35.1 points [30.2, 41.2] and raising `bootstrapMaxChars` adds 34.2 [29.1, 40.3]. At 8 KB nothing is lost (99.1%).
 - **No setup showed a measured drop in task success as the file grew.** Every rung's solve-rate range includes no change from the short file, but a small loss isn't ruled out: the widest was Pi on Opus at 28 KB, -8.3 points [-19.4, 0.0]. The size costs money instead:
   - On Claude Code, a trial with the 160 KB file cost $0.43 more than with the short file ($0.608 against $0.173).
@@ -35,10 +35,10 @@ Run `rules-at-scale-2026-11`, preregistered in [PREREGISTRATION.md](PREREGISTRAT
 ## What didn't work
 
 - **Rules moved into folder files (`split`) aren't loaded at the start, and on Opus that loses rules.**
-  - Against the 160 KB file, split cost Claude Code 16.2 points [-24.1, -5.1] and Pi 32.4 points [-38.0, -26.9], each on 18 tasks because both stopped at the half-way look. Hermes lost 2.8 [-5.7, -0.3] without passing its test.
+  - Against the 160 KB file, split cost Claude Code 16.2 points [-24.1, -5.1] and Pi 32.4 points [-38.0, -26.9], each on 18 tasks because both stopped at the half-way look. Hermes lost 2.8 [-5.6, -0.3] without passing its test.
   - Split helped only where the big file was being cut: on Codex (+47.9), and a little on OpenClaw (+3.8 [0.7, 7.2]).
 - **particle-1 has no safe size.**
-  - Rules followed against the short file: on Pi 83.2% at 8 KB and 38.7%, 35.6% and 40.7% at 28, 80 and 160 KB (short 100.0% on the same 18 tasks); on Hermes 73.3%, 46.5%, 41.1% and 31.1% (short 96.3% on the same 18 tasks).
+  - Rules followed against the short file: on Pi 83.1% at 8 KB and 38.7%, 35.6% and 40.7% at 28, 80 and 160 KB (short 100.0% on the same 18 tasks); on Hermes 73.3%, 46.5%, 41.1% and 31.1% (short 96.3% on the same 18 tasks).
   - Every rule arrived whole in every one of those trials.
   - These steps stopped at the half-way look, so their size may be overstated (see below). No hook arm ran on particle-1, so we don't know whether a hook would help there.
 - **QM on Opus rarely opens the repository's AGENTS.md.** On `qm-repo` the SOUL was empty and the rules sat only in the repository's AGENTS.md (the 8 KB file).
@@ -56,7 +56,7 @@ Run `rules-at-scale-2026-11`, preregistered in [PREREGISTRATION.md](PREREGISTRAT
 - Pooled over the seven frontier setups, at the top rung (160 KB, or QM's 97,988-character SOUL), a rule in the middle of the file was followed 27.4 points less often than a rule at the top ([-30.2, -24.8], n 248), and a rule at the end 9.1 points less often ([-12.2, -5.9]).
 - That comes from the two harnesses that cut. OpenClaw loses the middle, and Codex keeps only the top. On Claude Code, Hermes, Pi and QM, position made no clear difference at the top rung.
 - particle-1 shows the same pattern with nothing cut: at 160 KB on Pi, a rule in the middle was followed 77.8 points less often than one at the top [-91.7, -58.3] and a rule at the end 83.3 points less often [-97.2, -63.9]. On Hermes the gaps were 63.9 and 66.7 points.
-- Pooled over the seven frontier setups, the difference from the short file is +0.9 points at 8 KB [-0.1, 1.8], -2.1 at 28 KB [-3.5, -0.7], -10.7 at 80 KB [-12.6, -9.0] and -11.5 at the top rung [-13.5, -9.6] (251, 232, 233 and 251 setup-task pairs). These pooled readings decide nothing.
+- Pooled over the seven frontier setups, the difference from the short file is +0.9 points at 8 KB [-0.1, 1.8], -2.1 at 28 KB [-3.4, -0.7], -10.7 at 80 KB [-12.6, -9.0] and -11.5 at the top rung [-13.5, -9.6] (251, 232, 233 and 251 setup-task pairs). These pooled readings decide nothing.
 
 ## What this changes
 

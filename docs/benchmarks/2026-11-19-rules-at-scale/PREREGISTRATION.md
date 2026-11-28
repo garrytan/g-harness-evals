@@ -318,6 +318,29 @@ QM's cells, as [Deviations from the plan](#deviations-from-the-plan) promised. W
 
 **Raw data kept for re-collection.** Every QM shard's raw trial folders, request captures and Harbor run folders included, are kept packed (one archive per shard) until the results pull request has merged. If the final review finds a blocker in `collect.ts`, it is fixed and the counted run is collected again from the same raw data, never run again.
 
+### Correction after the results (2026-11-28, no trial affected)
+
+This correction came after the results merged (merge commit `0be98d1b`). It changes how the analysis is computed and shown. No trial ran again, and no trial row changed.
+
+1. **QM's ladder is undecided.** Amendment 8 planned `qm-top` with all six rules at its top. It was built like every other rung, with two rules each at the top, middle and end by the trial's rotation. So the plan's top-rung test never ran.
+   - `scripts/rules-at-scale/design.json` now names this on `qm-opus` and `qm-sol` (`top_rung_layout_differs`).
+   - `analyze.ts` marks a ladder with that field undecided. Every step is reported as a descriptive contrast with status `undecided`, with no drop size and no safe size, and its ladder steps never stop at the interim look. Before, analysis.md printed "Drop size: no measured drop" and "Safe size: qm-top" for both QM setups.
+2. **analysis.md rounds once.** `analyze.ts` stored means, differences, ranges, timeout shares, the smallest detectable difference and housekeeping dollars at four decimals, and analysis.md then rounded them again to one decimal of a point (or to cents).
+   - These values are now stored unrounded, so each is rounded once. Every decision (a step's or repair's sign, the safe size's bound) still reads the four-decimal value it always did.
+   - Some figures in analysis.md move by 0.1 point, in both QM setups, five other setups and the pooled ladder. The interim look and every pass or fail decision are unchanged. The look still takes its differences at four decimals, as the published look did.
+   - The report's figures that came from the twice-rounded values are corrected with it.
+3. **The README describes QM's collector.** `scripts/rules-at-scale/README.md` now covers QM's session-title calls (left out of the housekeeping count, at most 4 a trial), `housekeeping_model.models` and the `rules_file_read` field.
+
+[pins.sha256](pins.sha256) is not re-hashed. It records the files the run loaded at its run commit (`8dd67953`, Amendment 8), and the preregistration check reads it there. These three files now differ from their pins:
+
+| File | Pinned sha256 (as run) | sha256 after this correction |
+|---|---|---|
+| `scripts/rules-at-scale/analyze.ts` | `174444cde85f9d50be838cd366d164776a88459b89fc14482cdedbbc6b35b5af` | `c29d9876bd6ec0b11929cf3619c1ca13eaeed904026663f7fa3848804a4437db` |
+| `scripts/rules-at-scale/design.json` | `6cb50d88070471716ca0639025b356923e772351cd44e4f6c60b3fa8dd2679cd` | `ddbd9835a3d7b95d0dff4e6be54809b36ee9e0b93ace7b14c5e59d862688fe81` |
+| `scripts/rules-at-scale/README.md` | `ecea889296ad43f2181a2062c026635b0f5c951040036ef4965e30d9baeea172` | `cb4a083bad4484e0e4463b8af4d6dc55bbe7789678ec90daf2032102aef8fc65` |
+
+`bun run verify` rebuilds analysis.md and analysis.json with the corrected script.
+
 ## Pinned files
 
 [pins.sha256](pins.sha256) (1,346 files, every task's `verifier/tests.tar` and the upstream blob pins included) lists, in `sha256sum` format, the files of the folders that hold the run's tasks, rules, padding, graders, harness wiring, run path and analysis, minus the 48 named below: `tasks/repo/rules-fix-v1/`, `scripts/repo-tasks/rules-fix/`, `scripts/rules-at-scale/`, the frontier Harbor run path under `scripts/frontier-harbor/`, `scripts/ubicloud/`, `scripts/gstack-delivery/probes.ts`, `runner/stats/`, `runner/proxy/`, `runner/ledger/`, `runner/pricing/` and this folder's JSON files. None may change between this file and the report except by a dated amendment before the cells it affects. A few shared files on that path carry internal tracking references that the public copy of this repository rewrites, so a hash of them would not hold there; they are left out of pins.sha256 (48 files under `runner/`, `scripts/frontier-harbor/` and `scripts/ubicloud/`). One of the 48, `scripts/frontier-harbor/answer-keys/NOTICE.md`, is a notice whose link to a private file the public copy removes. Other shared modules the run imports from outside those folders, such as `scripts/gstack-laneb/materialize.ts` and `scripts/repo-tasks/matrix.ts`, are not hashed here either. The counted run still loads all of them unchanged, the 48 included, because it runs from a worktree pinned at this file's merge commit and every shard records that commit.
