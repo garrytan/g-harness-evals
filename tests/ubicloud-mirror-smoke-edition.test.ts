@@ -531,3 +531,22 @@ describe('run-shard.sh clears the part files a killed controller left in the rep
     expect(readdirSync(r.replica).filter((x) => x.includes('.part.'))).toEqual([]);
   }, 60_000);
 });
+
+describe('UBI_MIRROR_PACK=1 packs a harness shard\'s mirror', () => {
+  test('a harness shard\'s replica holds results and smoke as archives with the same files, and stays loose without the flag', () => {
+    const files = { 'smoke/results/run.stdout.log': 'dry run ok\n', 'results/shard.json': '{"name": "opus-b1"}\n' };
+    const packed = attachWithSmoke(files, 'harness', [], [], { mv: { UBI_MIRROR_PACK: '1' } });
+    expect(packed.code, packed.err).toBe(0);
+    const names = readdirSync(packed.replica);
+    expect(names.some((f) => /^results\.tar\.(?:zst|gz)$/.test(f))).toBe(true);
+    expect(names.some((f) => /^smoke\.tar\.(?:zst|gz)$/.test(f))).toBe(true);
+    expect(names).not.toContain('results');
+    expect(names).not.toContain('smoke');
+    expect(readFileSync(join(packed.mirror, 'results', 'turns.jsonl'), 'utf8')).toContain('"trial_id"');
+    expect(existsSync(join(packed.mirror, 'smoke', 'results', 'run.stdout.log'))).toBe(true);
+    const loose = attachWithSmoke(files, 'harness');
+    expect(loose.code, loose.err).toBe(0);
+    expect(readdirSync(loose.replica)).toContain('results');
+    expect(existsSync(join(loose.replica, 'results', 'turns.jsonl'))).toBe(true);
+  }, 120_000);
+});

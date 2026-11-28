@@ -1,0 +1,19 @@
+{
+  "run": "2026-11-skills-at-scale",
+  "about": "The skills-at-scale run: the preregistered analyze.ts final look over the merged main run with the r2 and r3 reruns, and the sensitivity look that scores cap stops as recorded.",
+  "steps": [],
+  "not_rebuilt": [
+    {
+      "what": "The final look (results/analysis/analysis.json, analysis.md), the sensitivity look (results/analysis-cap-stops-kept/) and every number in report.md",
+      "reason": "analyze.ts reads the merged trial records, saw-skill.json and got-skill.json per trial, and the shard proxy logs, which stay in the private raw archives listed in reproduce.md's Data archive section, and set L's request metadata and acceptable-skill labels, which stay outside git because they name what the sealed test half of set L asks for."
+    },
+    {
+      "what": "The shard summary (results/shards.json) and the opens-per-request table (results/descriptive/opens-per-request.txt)",
+      "reason": "Both are counted from each shard's shard.json, VM record and proxy log and from the per-trial got-skill.json files, which are in the private raw archives, not in the repository."
+    },
+    {
+      "what": "The listing map (results/inputs/places.json) and the pins (results/inputs/pins.json)",
+      "reason": "places.json is read from the first native set L trial's saw-skill.json per harness and catalog size (identical on every native trial), which is in the private raw archives; pins.json is the pins file of the built 1,500-skill kit, which the archives leave out and which is rebuilt from the run's commit."
+    }
+  ]
+}

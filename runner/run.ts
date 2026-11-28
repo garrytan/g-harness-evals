@@ -461,6 +461,9 @@ export interface Prereg {
   heldout?: HeldoutBlock;
   /** internal-task (H10): the order trials run in, baked into manifest.json by plan (interleaveTrials). Absent, cell by cell as listed. */
   order?: RunOrder;
+  /** Files staged outside git that the cells read, by the path the cells name. internal-task: a request set's entry with a sha256
+   *  is the frozen digest, and plan refuses a staged set that differs (HE-PREREG-004). Other entries are notes for people. */
+  inputs?: Record<string, unknown>;
   /** internal-task: the full gbrain commit this run's gbrain image is built at, when it is not gbrain/pin.json's (the pin stays the earlier
    *  run's). scripts/run-shard.sh builds the image at it, and preflight and run refuse an image that records another (HE-GBRAIN-016).
    *  Absent: the pin, as before. */
@@ -474,9 +477,9 @@ export interface Prereg {
 /** internal-task (H10): `interleave-task` runs, repetition by repetition, the tasks in a seeded order and within each task its cells
  *  in a seeded order, so a drift in the provider over a shard's hours falls on every cell alike. internal-task: with blocks, the cells
  *  run block by block in the listed order (every cell in exactly one block), and each block is interleaved by task on its own
- *  with the same seed. */
+ *  with the same seed. A block's first (internal-task) names tasks that run before the block's other tasks, each part interleaved on its own. */
 export interface RunOrder { kind: 'interleave-task'; seed: number; blocks?: RunOrderBlock[] }
-export interface RunOrderBlock { name: string; cells: string[] }
+export interface RunOrderBlock { name: string; cells: string[]; first?: string[] }
 
 export interface Trial {
   id: string;
@@ -518,9 +521,22 @@ export interface Manifest {
 }
 
 /** The manifest's request_sets field, or nothing when no cell is a skill-requests cell. */
-export function requestSetsOf(cells: Cell[]): { request_sets?: NonNullable<Manifest['request_sets']> } {
+/** internal-task: the catalog a skills-at-scale cell's image must carry. A skill-requests cell names it; a set T cell at the same
+ *  harness and rung takes its sibling's, so a set T-only shard is checked too. Undefined when neither applies. */
+export function imageCatalogOf(c: Cell, all: Cell[]): string | undefined {
+  if (c.catalog) return c.catalog;
+  if (c.rung === undefined || !c.skill_arm) return undefined;
+  return all.find((x) => x.harness === c.harness && x.rung === c.rung && x.catalog)?.catalog;
+}
+
+export function requestSetsOf(cells: Cell[], inputs?: Prereg['inputs']): { request_sets?: NonNullable<Manifest['request_sets']> } {
   const out: NonNullable<Manifest['request_sets']> = {};
-  for (const c of cells) if (c.slice === SKILL_REQUESTS_SLICE && c.requests) out[c.id] = { set: c.request_set!, sha256: sha256Of(readFileSync(c.requests)), rows: requestSetIds(c.requests).length };
+  for (const c of cells) if (c.slice === SKILL_REQUESTS_SLICE && c.requests) {
+    const got = sha256Of(readFileSync(c.requests));
+    const want = (inputs?.[c.requests] as { sha256?: unknown } | undefined)?.sha256;
+    if (typeof want === 'string' && want !== got) throw new RunnerError('HE-PREREG-004', `cell ${c.id}: the staged request set ${c.requests} has sha256 ${got.slice(0, 12)}, not ${want.slice(0, 12)}, the digest the preregistration's inputs freeze; stage the frozen set`);
+    out[c.id] = { set: c.request_set!, sha256: got, rows: requestSetIds(c.requests).length };
+  }
   return Object.keys(out).length ? { request_sets: out } : {};
 }
 
@@ -694,7 +710,8 @@ function orderBlocksProblem(blocks: unknown, cellIds: string[]): void {
   const seen = new Map<string, string>();
   const names = new Set<string>();
   for (const b of blocks as Array<Partial<RunOrderBlock>>) {
-    if (!b || typeof b !== 'object' || Object.keys(b).some((k) => k !== 'name' && k !== 'cells')) bad(`each block is {name, cells} (got ${JSON.stringify(b)})`);
+    if (!b || typeof b !== 'object' || Object.keys(b).some((k) => k !== 'name' && k !== 'cells' && k !== 'first')) bad(`each block is {name, cells[, first]} (got ${JSON.stringify(b)})`);
+    if (b.first !== undefined && (!Array.isArray(b.first) || !b.first.length || b.first.some((t) => typeof t !== 'string' || !t) || new Set(b.first).size !== b.first.length)) bad(`block ${b.name} first must be a non-empty list of distinct task ids`);
     if (typeof b.name !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(b.name) || names.has(b.name)) bad(`block name ${JSON.stringify(b.name)} must be a unique lowercase name`);
     names.add(b.name!);
     if (!Array.isArray(b.cells) || !b.cells.length) bad(`block ${b.name} lists no cells`);
@@ -879,9 +896,14 @@ export function buildManifest(prereg: Prereg, sha256: string, now = new Date().t
   const ceiling = +Object.values(perCell).reduce((a, b) => a + b, 0).toFixed(2);
   const cellOrder = prereg.cells.map((c) => c.id);
   const ordered = !prereg.order ? trials
-    : prereg.order.blocks ? prereg.order.blocks.flatMap((b) => interleaveTrials(trials.filter((t) => b.cells.includes(t.cell)), cellOrder, prereg.order!.seed))
+    : prereg.order.blocks ? prereg.order.blocks.flatMap((b) => {
+      const mine = trials.filter((t) => b.cells.includes(t.cell));
+      if (!b.first) return interleaveTrials(mine, cellOrder, prereg.order!.seed);
+      const first = new Set(b.first);
+      return [...interleaveTrials(mine.filter((t) => first.has(t.task)), cellOrder, prereg.order!.seed), ...interleaveTrials(mine.filter((t) => !first.has(t.task)), cellOrder, prereg.order!.seed)];
+    })
     : interleaveTrials(trials, cellOrder, prereg.order.seed);
-  return { schema_version: 1, run_id: prereg.run_id, prereg_sha256: sha256, created_at: now, cells: prereg.cells, trials: ordered, cost_ceiling_usd: ceiling, per_cell_ceiling_usd: perCell, spend_cap_usd: prereg.spend_cap_usd, trial_hours_at_cap: +hours.toFixed(1), ...(prereg.order ? { order: prereg.order } : {}), ...(prereg.gbrain_commit ? { gbrain_commit: prereg.gbrain_commit } : {}), ...(prereg.gbrain_surface_tools ? { gbrain_surface_tools: prereg.gbrain_surface_tools } : {}), ...requestSetsOf(prereg.cells) };
+  return { schema_version: 1, run_id: prereg.run_id, prereg_sha256: sha256, created_at: now, cells: prereg.cells, trials: ordered, cost_ceiling_usd: ceiling, per_cell_ceiling_usd: perCell, spend_cap_usd: prereg.spend_cap_usd, trial_hours_at_cap: +hours.toFixed(1), ...(prereg.order ? { order: prereg.order } : {}), ...(prereg.gbrain_commit ? { gbrain_commit: prereg.gbrain_commit } : {}), ...(prereg.gbrain_surface_tools ? { gbrain_surface_tools: prereg.gbrain_surface_tools } : {}), ...requestSetsOf(prereg.cells, prereg.inputs) };
 }
 
 /** internal-task (H10): the interleave-task order. For each repetition in ascending order, the tasks (sorted, then shuffled) and within
@@ -944,7 +966,7 @@ export function renderPlan(m: Manifest): string {
     lines.push(`GBRAIN: cells ${cs.map((c) => c.id).join(', ')} run with a gbrain sidecar per trial (image ${DEFAULT_GBRAIN_IMAGE} unless --gbrain-image; ${label}: ${words.join('; ')}; docs/gbrain-arm.md)`);
   }
   if (m.order) lines.push(`ORDER: ${m.order.kind} seed=${m.order.seed}: trials run repetition by repetition, tasks in a seeded order and each task's cells in a seeded order${m.order.blocks ? ', block by block' : ''}; --resume and --cells keep it`);
-  for (const [i, b] of (m.order?.blocks ?? []).entries()) lines.push(`ORDER-BLOCK: ${i + 1} ${b.name} trials=${m.trials.filter((t) => b.cells.includes(t.cell)).length} cells=${b.cells.join(',')}`);
+  for (const [i, b] of (m.order?.blocks ?? []).entries()) lines.push(`ORDER-BLOCK: ${i + 1} ${b.name} trials=${m.trials.filter((t) => b.cells.includes(t.cell)).length} cells=${b.cells.join(',')}${b.first ? ` first=${b.first.length} tasks` : ''}`);
   for (const c of m.cells.filter(isQmMemoryProvider)) {
     const block = memoryProviderWiring({ mcpUrl: '<world /gbrain tap>', actor: '<the bot>', secret: '<per trial>' }).provider;
     const { clients, tokens, ...tap } = block;
@@ -1092,10 +1114,10 @@ async function main(argv: string[]): Promise<number> {
     // Skills-at-scale: a cell scores against its catalog file, so its image must carry that same catalog (build-kit.ts labels it).
     const { SAS_CONFIGS } = await import('../scripts/skills-at-scale/arm.ts');
     const { CATALOG_LABEL, imageCatalogProblem } = await import('../scripts/skills-at-scale/build-kit.ts');
-    for (const c of dockerCells.filter((c) => c.catalog && SAS_CONFIGS.some((s) => c.config?.startsWith(s)))) {
+    for (const c of dockerCells.filter((c) => imageCatalogOf(c, loaded.cells) && SAS_CONFIGS.some((s) => c.config?.startsWith(s)))) {
       const image = flag('--image') ?? skillArmImage(c) ?? `harness-eval/${c.harness}:dev`;
       const label = (spawnSync('docker', ['image', 'inspect', '-f', `{{index .Config.Labels "${CATALOG_LABEL}"}}`, image], { encoding: 'utf8' }).stdout ?? '').trim().replace(/^<no value>$/, '');
-      const problem = imageCatalogProblem(image, label, c.catalog!);
+      const problem = imageCatalogProblem(image, label, imageCatalogOf(c, loaded.cells)!);
       if (problem) throw new RunnerError('HE-ADAPTER-005', `cell ${c.id}: ${problem}`);
       console.log(`CATALOG: cell ${c.id} image ${image} carries the cell's catalog ${label.slice(0, 12)}`);
     }

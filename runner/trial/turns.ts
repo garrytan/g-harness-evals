@@ -39,6 +39,8 @@ export interface TurnLoopOptions {
   afterTurn?: (turn: number) => void;
   /** Week events: how long a restart_before restart gives the old harness to stop and the new one to be ready. */
   restart?: { graceMs: number; readyTimeoutMs: number };
+  /** A private cell (internal-task): the adapter's response detail can quote the request in words the redactor misses, so it stays out of the run log. */
+  withholdDetail?: boolean;
 }
 
 export interface TurnLoopResult {
@@ -325,7 +327,7 @@ async function turnLoop(o: TurnLoopOptions, week: WeekCounts): Promise<LoopEnd> 
     o.onAnswered?.(req.turn, exit);
     const { reply_ts, reply_text, reply_withheld } = await postReply(response, channelId, channelName, threadTs, started_seq, ended_seq, n);
     record({ ...base, exit, reply_ts, reply_text, ...(reply_withheld ? { reply_withheld } : {}) });
-    o.log(`turn ${n}: exit ${exit}${reply_ts ? `, reply ts ${reply_ts}` : reply_withheld === 'bot_posted' ? ', reply withheld: the bot posted in the conversation during the turn' : reply_withheld === 'no_reply' ? ', reply withheld: NOTHING_TO_SAY' : ', no reply'}${response.detail ? ` (${response.detail})` : ''}`);
+    o.log(`turn ${n}: exit ${exit}${reply_ts ? `, reply ts ${reply_ts}` : reply_withheld === 'bot_posted' ? ', reply withheld: the bot posted in the conversation during the turn' : reply_withheld === 'no_reply' ? ', reply withheld: NOTHING_TO_SAY' : ', no reply'}${response.detail ? (o.withholdDetail ? ' (detail withheld: private cell)' : ` (${response.detail})`) : ''}`);
     // The reply and every post the harness made during the turn are in the brain before the next turn (or the fence).
     if (o.world.gbrainLive) {
       const f = await o.world.flushGbrainIngest();

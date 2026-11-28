@@ -1,0 +1,1534 @@
+{
+ "schema": "skills-at-scale-shards/1",
+ "note": "One row per shard of the main run and the two reruns, from each shard.json, the VM record and the shard proxy log. spent_usd_proxy_log sums actual_usd in the shard proxy log; for pi-700-a and pi-700-b it leaves out about $15.68 and $18.30 spent on VMs destroyed before their logs were pulled (deviations.md). projected_usd is the plan projection in shards.json (main run only).",
+ "shards": [
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "claude-code-100-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cc-opus-native-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T03:16:04Z",
+   "finished_at": "2026-11-25T06:52:22Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 9,
+   "lease_usd": 52.48,
+   "projected_usd": 44.86,
+   "spent_usd_proxy_log": 49.66,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:564cfe803162526c133170d85e1219594cd46ecfdea3a86a50c0d414bc8ac900",
+    "harness-eval/gbrain:dev": "sha256:e968e1400e986c5c387e8c818fc67e56be8e3c78cbb22839fd965824debd4568",
+    "harness-eval/claude-code:sas-100": "sha256:e17282527130cb8c959f413e760450428db6e02b6663551a5949b4b27741c6ad"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "claude-code-100-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cc-opus-resolver-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T05:45:36Z",
+   "finished_at": "2026-11-26T10:55:10Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 15,
+   "lease_usd": 54.97,
+   "projected_usd": 46.99,
+   "spent_usd_proxy_log": 52.12,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:c3f5e6c5bd5f539d066ef6cb2a02944c8c3573e2c954016201d64a6bf9e613ea",
+    "harness-eval/gbrain:dev": "sha256:beff7f7a11ee1c04840503bb9cf8d72c6c10e9173dd10c97e6741e5365750d46",
+    "harness-eval/claude-code:sas-100": "sha256:f012e6d623a3f0b2cd60c88ffa115c2a6e70ee563115701109277bcd3cf48252"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "claude-code-1500-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cc-opus-native-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T04:21:46Z",
+   "finished_at": "2026-11-25T09:47:57Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 108.23,
+   "projected_usd": 92.51,
+   "spent_usd_proxy_log": 76.0,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:fd67206257ed8c2912389a0d0e01e24151bc4e4e78bb1683c527c31e0b2f30ca",
+    "harness-eval/gbrain:dev": "sha256:4194dc9a739e90181dcb9d12400e1a94c5607b4181caed8aca2d94a00ead0123",
+    "harness-eval/claude-code:sas-1500": "sha256:06c6349aef3247a57339d912f4af9d2eaea11bd08b239c351fd6a0b67ad381c3"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "claude-code-1500-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cc-opus-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T04:19:42Z",
+   "finished_at": "2026-11-25T11:55:54Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 100.65,
+   "projected_usd": 86.03,
+   "spent_usd_proxy_log": 76.51,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:66eca91d1439c1e4b434529f2eed3c2ef28c0f0aa53fba0c4bb8f590b475791c",
+    "harness-eval/gbrain:dev": "sha256:a371e47c2f93683724901bd2cd0afcbfdda9f3b6f717409a526ef9f6cd475ac8",
+    "harness-eval/claude-code:sas-1500": "sha256:38348db33b7f824e07ae1cd36846cb5822f4d44e8748d57ca17fcd7e73f38e0b"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "claude-code-1500-c",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "t-cc-opus-native-1500",
+    "t-cc-opus-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T12:45:44Z",
+   "finished_at": "2026-11-25T14:26:05Z",
+   "exit": 0,
+   "trials": 96,
+   "cap_stops": 0,
+   "lease_usd": 28.33,
+   "projected_usd": 24.22,
+   "spent_usd_proxy_log": 25.06,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:c855f6b9dd1821089ac4d3d8cf37a9ed58531e96dd8bcb0401ec10ed5d1f82d6",
+    "harness-eval/gbrain:dev": "sha256:302208a66130a7f856a45a2d79513f2bc904ddbb5103edffd0a136aaf3bfaa57",
+    "harness-eval/claude-code:sas-1500": "sha256:76868cdaee25207f0be867ae69a5aaae436a58bbe1cde0bb0eccd1d35973f44c"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "claude-code-351-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cc-opus-native-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T06:01:04Z",
+   "finished_at": "2026-11-26T10:01:07Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 137.02,
+   "projected_usd": 117.11,
+   "spent_usd_proxy_log": 67.12,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:1c191622b0d918847adee10426d3c30e3a26ce54b770e1457399893ad0e88315",
+    "harness-eval/gbrain:dev": "sha256:59fb9238c669a79371bb970acd3b3c08c15c03d1f404f9fab02fc4d14609f391",
+    "harness-eval/claude-code:sas-351": "sha256:a4e66b6f298bf25e5c0ed67d9a1041317fd817918bc0a049db5cc25302dfdc95"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "claude-code-351-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cc-opus-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T06:30:20Z",
+   "finished_at": "2026-11-26T11:51:05Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 142.15,
+   "projected_usd": 121.5,
+   "spent_usd_proxy_log": 67.05,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:7399283ab27673c107a853fa867c9870cc5c7fb60e8e168174f5fb732d1d7fe8",
+    "harness-eval/gbrain:dev": "sha256:70485b6317dd9536bdcfdd0b8ba3644ce3f4aae611791831aa28349dbc4a8e6d",
+    "harness-eval/claude-code:sas-351": "sha256:ffc921f40b5161e7de0a66884e58ab1bcfea4b05334db9940e6645e16ce82446"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "claude-code-351-c",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "t-cc-opus-native-351",
+    "t-cc-opus-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T06:47:43Z",
+   "finished_at": "2026-11-26T08:22:54Z",
+   "exit": 0,
+   "trials": 96,
+   "cap_stops": 4,
+   "lease_usd": 26.3,
+   "projected_usd": 22.48,
+   "spent_usd_proxy_log": 23.43,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:d4519fa2e9ce6db8921afb63f4e00136c9e70419ec71181119d1a21f6feb1edf",
+    "harness-eval/gbrain:dev": "sha256:b9dc851427ea379f681bdf9d913ef64ae87eeae8519bfccb46a2f91751010e77",
+    "harness-eval/claude-code:sas-351": "sha256:6480341c52f74a35aeeb11c58d76eebc1ebab2b34154b92bebf4344096a883b2"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "claude-code-700-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cc-opus-native-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T07:05:20Z",
+   "finished_at": "2026-11-26T10:40:29Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 49,
+   "lease_usd": 63.77,
+   "projected_usd": 54.51,
+   "spent_usd_proxy_log": 60.91,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:be1599ca4b1ce5737cdab26195c01315440e1ed682d6e3a1ee644d1276322ec0",
+    "harness-eval/gbrain:dev": "sha256:c11c3e9bc445e49ddf8ef49b496e26b0d21916aaed6b83662c39d0d7e429e2e4",
+    "harness-eval/claude-code:sas-700": "sha256:05378c04e6a8a1cc1976b01fec8c818ea9453b626b3b44b7a68f627cf891bd94"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "claude-code-700-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cc-opus-resolver-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T07:36:56Z",
+   "finished_at": "2026-11-26T13:03:43Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 14,
+   "lease_usd": 69.41,
+   "projected_usd": 59.33,
+   "spent_usd_proxy_log": 66.51,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:d6fcd2b5d43895cd321f201f8b916a10a4f0ca844cce6aee80ba1c9c247715d2",
+    "harness-eval/gbrain:dev": "sha256:986034c001df2a781697229d862a47d16bc1e4c86cab6c4f4ada4b78597761c0",
+    "harness-eval/claude-code:sas-700": "sha256:c9cda2e584f3f7e6eceea27dc32d4ce831e160070b98c8cf6b7ded3c82ebecab"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "codex-100",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cx-sol-native-100",
+    "cx-sol-resolver-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T07:54:57Z",
+   "finished_at": "2026-11-26T13:41:51Z",
+   "exit": 0,
+   "trials": 820,
+   "cap_stops": 0,
+   "lease_usd": 55.07,
+   "projected_usd": 47.07,
+   "spent_usd_proxy_log": 47.68,
+   "images": {
+    "harness-eval/codex:dev": "sha256:53db9f224b8c59505b884c8d373b20cc295cab1892fc7389c9365f4d103e04fd",
+    "harness-eval/gbrain:dev": "sha256:72968517ab1a5fcbaec14aa47ecd1f91d7b6cec51a6d7b92af1d562e4eade39d",
+    "harness-eval/codex:sas-100": "sha256:5e012391c8953eefc516115fcc46ae08fad1223326dd56682684b8605ab1e95f"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "codex-1500-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cx-sol-native-1500",
+    "cx-sol-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T13:25:52Z",
+   "finished_at": "2026-11-25T20:33:10Z",
+   "exit": 0,
+   "trials": 820,
+   "cap_stops": 1,
+   "lease_usd": 57.66,
+   "projected_usd": 49.28,
+   "spent_usd_proxy_log": 55.65,
+   "images": {
+    "harness-eval/codex:dev": "sha256:951d57c8aa0950f94efa9f607fe0edcf8bb9720ae0bf8117544d40b5b1612e1a",
+    "harness-eval/gbrain:dev": "sha256:d3f06ab3800bcbb5898e9c139c69cf913d20daaf5e847b5dc339f4a37c43d05a",
+    "harness-eval/codex:sas-1500": "sha256:d52e91de422586e06599e15aca4cf91eae6e1f72432267a89b89a72334b019a8"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "codex-1500-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "t-cx-sol-native-1500",
+    "t-cx-sol-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T05:03:11Z",
+   "finished_at": "2026-11-25T06:48:17Z",
+   "exit": 0,
+   "trials": 96,
+   "cap_stops": 0,
+   "lease_usd": 17.1,
+   "projected_usd": 14.62,
+   "spent_usd_proxy_log": 11.07,
+   "images": {
+    "harness-eval/codex:dev": "sha256:14b4050c82c6f7bc7243a8ee6e634634b4d3f671f6b9f1a25a5ecec2e4b7cc1e",
+    "harness-eval/gbrain:dev": "sha256:cd5dfd2ee66d62806c4147ead65ba6bae8ccd6aff3cc1716010fa4fd3aa3be9b",
+    "harness-eval/codex:sas-1500": "sha256:5381eb326ed3d140c245422d8f140e3f3286bd0ccb676dc76eff3a78d92a49fd"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "codex-351-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cx-sol-native-351",
+    "cx-sol-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T08:16:12Z",
+   "finished_at": "2026-11-26T14:33:03Z",
+   "exit": 0,
+   "trials": 820,
+   "cap_stops": 0,
+   "lease_usd": 69.04,
+   "projected_usd": 59.01,
+   "spent_usd_proxy_log": 59.53,
+   "images": {
+    "harness-eval/codex:dev": "sha256:1f44f09a5700130168e5945f98b27fb07b8273699db00462211d426c946cd0f5",
+    "harness-eval/gbrain:dev": "sha256:9c86c18534f54c9b1a9c61637b8b9cdb14515f79b4fcd9ca3eaa6a49621d5b32",
+    "harness-eval/codex:sas-351": "sha256:d6a2f0af5165f09f5650d951959c21bab7534b9129b0a70f33fe2f06e68d7f42"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "codex-351-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "t-cx-sol-native-351",
+    "t-cx-sol-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T11:49:09Z",
+   "finished_at": "2026-11-26T13:46:10Z",
+   "exit": 0,
+   "trials": 96,
+   "cap_stops": 9,
+   "lease_usd": 14.2,
+   "projected_usd": 12.14,
+   "spent_usd_proxy_log": 12.02,
+   "images": {
+    "harness-eval/codex:dev": "sha256:b4ea2f9229ef1f726c465001e6c11949351d9100c1c37a04616f44db98a98c98",
+    "harness-eval/gbrain:dev": "sha256:3fd62135aaa847b817d79d4d6732f22117af4f628ed816a50091bdeac81705c3",
+    "harness-eval/codex:sas-351": "sha256:889a0960ef28cebaa2932baac8b7487a82d07451c051c6abbfdc512005a5516b"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "codex-700",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "cx-sol-native-700",
+    "cx-sol-resolver-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T11:23:58Z",
+   "finished_at": "2026-11-26T18:08:22Z",
+   "exit": 0,
+   "trials": 820,
+   "cap_stops": 2,
+   "lease_usd": 54.97,
+   "projected_usd": 46.99,
+   "spent_usd_proxy_log": 53.35,
+   "images": {
+    "harness-eval/codex:dev": "sha256:2f53d76bc8e28da72bc8fb690f019df99f3f44e6747b6351c0453287d12f7199",
+    "harness-eval/gbrain:dev": "sha256:42d467d776678c544ad23a5a057f9843153777071264b6c3212b528ee963bc6a",
+    "harness-eval/codex:sas-700": "sha256:201bc262a4bc7aa0516fe8e8ab82373144c585454b2e19b4f483054dd331f058"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-100-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-opus-native-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-28T02:40:35Z",
+   "finished_at": "2026-11-28T08:29:36Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 76.65,
+   "projected_usd": 56.9,
+   "spent_usd_proxy_log": 43.25,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:3b35b04946cde10b4833ee4a40f838ec728bed74b34206ef8eec4a1627ef3663",
+    "harness-eval/gbrain:dev": "sha256:9affc0f435088b30d80b076ea7669e1920ee08ad62c3afa8cf71fc1596871d6f",
+    "harness-eval/hermes:sas-100": "sha256:4bea886eaa3ec88ab1e5831e527e73876b99fcb55cf7daf8b74641a3b2e6edd4"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-100-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-opus-resolver-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T13:43:50Z",
+   "finished_at": "2026-11-26T20:30:05Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 61.65,
+   "projected_usd": 52.7,
+   "spent_usd_proxy_log": 44.78,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:0a33c3ccff8aa38993f8fd00e65eb434815025db277953835006be51d0d4f0e6",
+    "harness-eval/gbrain:dev": "sha256:ec522f5153bb4b253e130b591d8a1a8fcdcb93872503e833d986e52e1095aac9",
+    "harness-eval/hermes:sas-100": "sha256:b2d1111fc6e20313e75be4139aa17bc41e425459894ae0bcd014b81b3f1220f0"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-100-c",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-p1-native-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T15:53:50Z",
+   "finished_at": "2026-11-26T18:50:07Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 4.49,
+   "projected_usd": 3.84,
+   "spent_usd_proxy_log": 2.6,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:33bfabf5fcd97f5d6726602cd0e20dce3e1837b7bde4b08edd5acbfab351f33d",
+    "harness-eval/gbrain:dev": "sha256:015efbdcb871fed5228cb51cc7461ab1e2157269ce81063af4e32f099cfd8569",
+    "harness-eval/hermes:sas-100": "sha256:a238368b635c671770335dfb1874965d85b011cb7c89ca0feafc04d878e761e9"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-100-d",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-p1-resolver-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T16:53:08Z",
+   "finished_at": "2026-11-26T20:43:59Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 3.53,
+   "projected_usd": 3.02,
+   "spent_usd_proxy_log": 2.37,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:94bb3d8d4aa093dc4fca3d9df3f9867a3fb69da5c298ac6035fc66ff274ed516",
+    "harness-eval/gbrain:dev": "sha256:2321517482ba0d7b26f9c5822e5199f1e550cdda87780bea1798709fe9a9b206",
+    "harness-eval/hermes:sas-100": "sha256:bf4dd882bdf6b323dc0490eebb9c44f1e285696a64c2ba9dc503dfab7b921a24"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-1500-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-opus-native-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T13:45:47Z",
+   "finished_at": "2026-11-25T19:27:24Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 164.32,
+   "projected_usd": 140.45,
+   "spent_usd_proxy_log": 61.73,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:2904000e9bc356d6b02ad86e2ddb4924436c46987f7ea423936915cac5545ad4",
+    "harness-eval/gbrain:dev": "sha256:559bb95f0205a050560fb934033205a2689638d409e9d511ceda30c26c3613bc",
+    "harness-eval/hermes:sas-1500": "sha256:1a8f29c1f086817b966dcb74ac022b105abba3a12234c319810e29c89534cf98"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-1500-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-opus-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T04:11:45Z",
+   "finished_at": "2026-11-25T12:33:32Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 147.31,
+   "projected_usd": 125.91,
+   "spent_usd_proxy_log": 64.91,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:902a9c96825fe8602382469d52da454484b93d69505a657e22f85ee0b9d02023",
+    "harness-eval/gbrain:dev": "sha256:e7f31e1e42a4ece64b83d4754596e492ec4e77dc6061da287fece7a50d78c62c",
+    "harness-eval/hermes:sas-1500": "sha256:58d3b9b69d80f22ec8d98daca9f01ad5c193fbdd6bbdadba4d51ed3b2cc0d58a"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-1500-c",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-opus-resolver-pins-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T04:23:18Z",
+   "finished_at": "2026-11-25T12:58:51Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 181.98,
+   "projected_usd": 155.54,
+   "spent_usd_proxy_log": 63.82,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:bce7e1ff48cbde8a8ab163498a08fb10bb746fad61ec25d47e9816a4b51a0269",
+    "harness-eval/gbrain:dev": "sha256:e7c2f09e92775c1d6862c3fc0056dc4cfcfc3847837eaa6e689e7e79d22a04b5",
+    "harness-eval/hermes:sas-1500": "sha256:63d48139ca7086cf43d31aec535e7135a9df18afbbc6c6ad961b6d406a6b57cf"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-1500-d",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-p1-native-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T04:32:54Z",
+   "finished_at": "2026-11-25T09:40:34Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 6.94,
+   "projected_usd": 5.94,
+   "spent_usd_proxy_log": 4.65,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:7d31424d3654456d06f65549804fb23a884a2a7037380cbdb9d68dfc5b64b6d1",
+    "harness-eval/gbrain:dev": "sha256:5f04a5238e9980822d117f483a9d86d26f735b57a10c0baf8f462fca73a1af35",
+    "harness-eval/hermes:sas-1500": "sha256:65a572b18d673cbc784e57459bc3f52e9e504209b40a890d0c49627cb3fc4924"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-1500-e",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-p1-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T14:03:10Z",
+   "finished_at": "2026-11-25T18:31:24Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 8.24,
+   "projected_usd": 7.05,
+   "spent_usd_proxy_log": 4.75,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:c19f1a1e4bf3fb50a8b103ccab5b0fd1e0cb61da11e6e6908e87d1be579bd487",
+    "harness-eval/gbrain:dev": "sha256:65f5a520bb0784342168eac3dfddfd77fafc96abaae610b845e9f26905b0a25d",
+    "harness-eval/hermes:sas-1500": "sha256:4693a11b875fe7de8c69dd02ac292c6522ffebb40edc5c2618b8a0e3981d97da"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-1500-f",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-p1-resolver-pins-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T14:26:59Z",
+   "finished_at": "2026-11-25T19:06:19Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 8.09,
+   "projected_usd": 6.92,
+   "spent_usd_proxy_log": 4.78,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:7b8e6fa327e3286586dc632412058d992c82ebc3303f06863a3d78f4ce665996",
+    "harness-eval/gbrain:dev": "sha256:233f932a8cba6ec82612bad8c1d33ad94c181813968705774095e19dabc19f86",
+    "harness-eval/hermes:sas-1500": "sha256:b2472fa294aab7aa94f3ca6c9a667fb268094c29b3c878e3b59b158db236c3f5"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-1500-g",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "t-he-opus-native-1500",
+    "t-he-opus-resolver-1500",
+    "t-he-p1-native-1500",
+    "t-he-p1-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T15:21:22Z",
+   "finished_at": "2026-11-25T20:38:48Z",
+   "exit": 0,
+   "trials": 192,
+   "cap_stops": 0,
+   "lease_usd": 55.75,
+   "projected_usd": 47.65,
+   "spent_usd_proxy_log": 50.9,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:696d1ea79c349da11df1844621a7a39b287c786ee6dc94248e994901a00e89cb",
+    "harness-eval/gbrain:dev": "sha256:f9cc8f135f0f8a17c97ebcb1ff74b36ec2be02e2184a93bcddd0c3b31898fbe6",
+    "harness-eval/hermes:sas-1500": "sha256:8f7a98cd5fafa8455778051dcc8f9adb8beb4cb840061bdd136b3a46b36e616e"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-351-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-opus-native-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T14:00:03Z",
+   "finished_at": "2026-11-26T19:10:05Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 76.89,
+   "projected_usd": 65.72,
+   "spent_usd_proxy_log": 45.13,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:0f07969d16c148085c1c5a9cd9cbf1579cf5b7fe512174405b2f5a6d052d90c0",
+    "harness-eval/gbrain:dev": "sha256:ac03bb3d2d1370b6f88e8957fcb164b0d7009b2efc6c5efc3281ac8980565461",
+    "harness-eval/hermes:sas-351": "sha256:237d381732d0a1229781b54c24c46c01526ff1a8268775ff0949e9976a611a9c"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-351-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-opus-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T14:20:55Z",
+   "finished_at": "2026-11-26T20:30:37Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 91.42,
+   "projected_usd": 78.14,
+   "spent_usd_proxy_log": 44.45,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:18c8e1634a955fd0b4d500ffd9f8082ce91f0dab607ebd31590ef6fc1c4fae63",
+    "harness-eval/gbrain:dev": "sha256:092bba274165d3fa3a1c5bcad0a09bcf19967eac0d0e33fcfcdb70592f126ce5",
+    "harness-eval/hermes:sas-351": "sha256:e0d524799e314b360faad7398190764058290d4978617d5f592e600cd219b23b"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-351-c",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-p1-native-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T17:11:25Z",
+   "finished_at": "2026-11-26T20:12:54Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 3.22,
+   "projected_usd": 2.76,
+   "spent_usd_proxy_log": 2.89,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:7fc15e5cf5afd674b0b0d67f869e07f46a679c4774d5aaece27df8b931c93ce1",
+    "harness-eval/gbrain:dev": "sha256:4b769cb1ecffc7c79679c14f97a77f07cf0a54f133752ee269315af46c19cc6c",
+    "harness-eval/hermes:sas-351": "sha256:e88f2b4aa20898aaeb966bf1752b2003475a3c697a794a43d9fc23c3f35a2b58"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-351-d",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-p1-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T18:39:48Z",
+   "finished_at": "2026-11-26T22:34:36Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 4.26,
+   "projected_usd": 3.65,
+   "spent_usd_proxy_log": 2.78,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:bb6c4b406becc683f5a56aaa01c8a4d223f81a5d91b6f2f7338f9f5c40766eda",
+    "harness-eval/gbrain:dev": "sha256:8699aeb59ac84230ade83622c9e956e22029eeb1fcfefb073070aca8d36b79d4",
+    "harness-eval/hermes:sas-351": "sha256:cc3c75388be2d47f650190b372674fb645564322245431ee14249361e7c7e62e"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-351-e",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "t-he-opus-native-351",
+    "t-he-opus-resolver-351",
+    "t-he-p1-native-351",
+    "t-he-p1-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T18:57:13Z",
+   "finished_at": "2026-11-27T00:02:18Z",
+   "exit": 0,
+   "trials": 192,
+   "cap_stops": 0,
+   "lease_usd": 49.61,
+   "projected_usd": 42.4,
+   "spent_usd_proxy_log": 29.06,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:31bdb18bf50b3c9062d3cf43f94c5b7ee9c04c2bd728dcb94e57dd89b7602f12",
+    "harness-eval/gbrain:dev": "sha256:c1691b0bc22472b7f6c01625e506c54ee6860797096f9b75c50884dca2b3e23c",
+    "harness-eval/hermes:sas-351": "sha256:fd3b0fa572ede13620a257d59ce37eae78cf8594ef64707a6dd31a98fa821b70"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-700-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-opus-native-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T19:18:44Z",
+   "finished_at": "2026-11-27T00:20:11Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 104.98,
+   "projected_usd": 89.73,
+   "spent_usd_proxy_log": 49.38,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:1e3b844a888dd67345ce5d427abd93deefe85fc7375119c061d8875f323e01f0",
+    "harness-eval/gbrain:dev": "sha256:73153b4316e5b70324b1df2ed94f711ee251ffd361c6cf3c2631d1f19564c9b6",
+    "harness-eval/hermes:sas-700": "sha256:15b37a69fb8a5e4785d50700eeb1cf7c37c8a29913dcd096f279c1db9d541dea"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-700-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-opus-resolver-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T19:41:29Z",
+   "finished_at": "2026-11-27T02:15:04Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 91.06,
+   "projected_usd": 77.83,
+   "spent_usd_proxy_log": 52.94,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:20911b32d31be31490214de66910b051923102f11754cf9a40fa5b2185cfb3b3",
+    "harness-eval/gbrain:dev": "sha256:da36b2ba00296da2ea2f820a8639c8b0b2c5be477458bd9d6fc22cc5d758adc5",
+    "harness-eval/hermes:sas-700": "sha256:d256e52b20eeba9af7c85415464dfe4761e87b078a0933e4d9cc135721cee6ee"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-700-c",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-p1-native-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T01:32:53Z",
+   "finished_at": "2026-11-27T05:23:25Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 4.9,
+   "projected_usd": 4.19,
+   "spent_usd_proxy_log": 3.6,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:8f9c45e0cdec6d7bdefcc744ade1f9b86598811e343ab8656850a1ea957d8cd3",
+    "harness-eval/gbrain:dev": "sha256:c6ca4c30c2415885b689a8807616d6131a0e2fea1d8440b2a2e2876fb626319a",
+    "harness-eval/hermes:sas-700": "sha256:20b9938e46e1dfd2be1ea3ac70b706c02f0ccdd8da11fef0164d01224ae09bcb"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "hermes-700-d",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "he-p1-resolver-700"
+   ],
+   "location": "eu-north-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T02:47:33Z",
+   "finished_at": "2026-11-27T07:38:50Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 5.52,
+   "projected_usd": 4.72,
+   "spent_usd_proxy_log": 3.5,
+   "images": {
+    "harness-eval/hermes:dev": "sha256:30d6e90c32ab6c66a4422fe15d31f7d6a6f49a43157ff27d79eb24c5193a88a9",
+    "harness-eval/gbrain:dev": "sha256:0a996d7a0775dcd5041dce608a91ec434a7f9b6543b0aaefb14f468effcbece8",
+    "harness-eval/hermes:sas-700": "sha256:c386dbec0417beca8225c9d40274d4608d132e1bb83ea764107ff69baac7dfda"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-100-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-opus-native-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T03:45:46Z",
+   "finished_at": "2026-11-27T07:41:26Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 21,
+   "lease_usd": 34.58,
+   "projected_usd": 29.56,
+   "spent_usd_proxy_log": 31.84,
+   "images": {
+    "harness-eval/pi:dev": "sha256:60a3e09462392d79e1824511c8a3607983a4dadb33a15783421150a7f49fd699",
+    "harness-eval/gbrain:dev": "sha256:33181afc7636bd7d058f497daf531fe42ca5bd99733144bcdc0acd5303dbeec6",
+    "harness-eval/pi:sas-100": "sha256:f99f3912da767b9219a20b8bb7a3bc55fc590af6158e717774f63f27b7b52046"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-100-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-opus-resolver-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T04:02:49Z",
+   "finished_at": "2026-11-27T08:24:14Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 43.31,
+   "projected_usd": 37.02,
+   "spent_usd_proxy_log": 35.77,
+   "images": {
+    "harness-eval/pi:dev": "sha256:c96066a7875e561eb2a238581781aef2edb3563d5234033bb8045960c3143d6c",
+    "harness-eval/gbrain:dev": "sha256:0a24428a5fe9fb9a1cb5b90cd8115efdab5a11e9f45408c6244e4735c0249d71",
+    "harness-eval/pi:sas-100": "sha256:7c904892e1c847c3e854d55f73df376b5cf3352a482f41c3daf923a68b35062b"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-100-c",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-p1-native-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T04:20:27Z",
+   "finished_at": "2026-11-27T10:27:11Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 94,
+   "lease_usd": 1.78,
+   "projected_usd": 1.52,
+   "spent_usd_proxy_log": 1.64,
+   "images": {
+    "harness-eval/pi:dev": "sha256:728af6b07f954b7ab87f07b9ea846734d2496c16a96323479d14a86d2423d4c7",
+    "harness-eval/gbrain:dev": "sha256:854599a315c47661682cf79eb654df246b6e0a90572dbb00ccf37c08c548d8ef",
+    "harness-eval/pi:sas-100": "sha256:c879537513fb7f54025e942230323b66321837634f68ce65da33f9a6b0f055e0"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-100-d",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-p1-resolver-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T04:47:37Z",
+   "finished_at": "2026-11-27T08:22:06Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 4,
+   "lease_usd": 2.27,
+   "projected_usd": 1.94,
+   "spent_usd_proxy_log": 2.13,
+   "images": {
+    "harness-eval/pi:dev": "sha256:7c9d4666c2b3a86f4c206d4d30c4cf6f2a9fd311d7043bb7d4c082305f0744ed",
+    "harness-eval/gbrain:dev": "sha256:ebd987ac39598d61296b075295684ffdc22889ad3b7413267f285988c44e101e",
+    "harness-eval/pi:sas-100": "sha256:ede17d1efe1bfeb9d48648580d3898d89c72643b52813a1f153385027d77caec"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-1500-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-opus-native-1500",
+    "t-pi-opus-native-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T18:45:54Z",
+   "finished_at": "2026-11-26T01:00:03Z",
+   "exit": 0,
+   "trials": 458,
+   "cap_stops": 0,
+   "lease_usd": 220.88,
+   "projected_usd": 188.79,
+   "spent_usd_proxy_log": 133.02,
+   "images": {
+    "harness-eval/pi:dev": "sha256:90d7df34028309242475b75f7133453f464c71d2ef6292f134a165688d68cd7f",
+    "harness-eval/gbrain:dev": "sha256:c3373ef81240fc779180c9845675b51e442ba6e5a89e14f847d34d0377e5929b",
+    "harness-eval/pi:sas-1500": "sha256:78ad3187987de9a4cc68f9c09f9de9c12c475316e68a56658c6477197d64603d"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-1500-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-opus-resolver-1500",
+    "t-pi-opus-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T19:02:48Z",
+   "finished_at": "2026-11-26T01:25:51Z",
+   "exit": 0,
+   "trials": 458,
+   "cap_stops": 0,
+   "lease_usd": 217.47,
+   "projected_usd": 185.88,
+   "spent_usd_proxy_log": 132.36,
+   "images": {
+    "harness-eval/pi:dev": "sha256:1635ea2b1d8a2c204e81bd5ea9c38110995de9c016452e5ab1786d5626be5b61",
+    "harness-eval/gbrain:dev": "sha256:870479cd9e414d23235ebfdb875ad0e14aebe336f02f9e944ada74cbb68d1f65",
+    "harness-eval/pi:sas-1500": "sha256:a1deaa409bde9e99dd51da88dee8204381bb54de2a8e7705177da2d7a5411003"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-1500-c",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-opus-resolver-pins-1500",
+    "t-pi-p1-native-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T19:39:18Z",
+   "finished_at": "2026-11-26T01:43:54Z",
+   "exit": 0,
+   "trials": 458,
+   "cap_stops": 0,
+   "lease_usd": 276.47,
+   "projected_usd": 236.3,
+   "spent_usd_proxy_log": 117.14,
+   "images": {
+    "harness-eval/pi:dev": "sha256:808b47dd65a9ffda89af419a751578527d4d5580c4c60ef9263e326085a539a8",
+    "harness-eval/gbrain:dev": "sha256:d0f8cdd4f2babdf8516cfa5fde04010598260851db3acb96dd9fe0743048b870",
+    "harness-eval/pi:sas-1500": "sha256:f877c6c23c1dd75657bc7ebc944c2d9db1da5b4c2b17770753ab08afd477f965"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-1500-d",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-p1-native-1500",
+    "t-pi-p1-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T20:04:15Z",
+   "finished_at": "2026-11-25T22:47:13Z",
+   "exit": 0,
+   "trials": 458,
+   "cap_stops": 0,
+   "lease_usd": 21.03,
+   "projected_usd": 17.98,
+   "spent_usd_proxy_log": 9.46,
+   "images": {
+    "harness-eval/pi:dev": "sha256:37648a7e4705ccca38b3ec2256898c78d6dac9353083b450523d251b316bbfce",
+    "harness-eval/gbrain:dev": "sha256:3e48dea57f30efbe04fdbe2c5151545b66d83237407f66abdc0be6d2adceea53",
+    "harness-eval/pi:sas-1500": "sha256:9e8b65b9a0c6729f14603a0cd76e6835dc4ad44653bec333ec8b2b30e49ecada"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-1500-e",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-p1-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T20:21:04Z",
+   "finished_at": "2026-11-25T22:49:24Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 15.84,
+   "projected_usd": 13.54,
+   "spent_usd_proxy_log": 7.99,
+   "images": {
+    "harness-eval/pi:dev": "sha256:83b0dd709eeb3dc280f62e8d82b14aef5c3f90a0b00aa460fe8ceafaf5370dc0",
+    "harness-eval/gbrain:dev": "sha256:5d93fc71cc7a5b0ef118c579c38257c3b9ea8e87a421c2a22548a634fd00bb18",
+    "harness-eval/pi:sas-1500": "sha256:450fe82313e012a84f87355f6d930e94dea7dc4a34e64076c3424620832d86c1"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-1500-f",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-p1-resolver-pins-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T21:51:32Z",
+   "finished_at": "2026-11-25T23:41:41Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 15.47,
+   "projected_usd": 13.22,
+   "spent_usd_proxy_log": 2.16,
+   "images": {
+    "harness-eval/pi:dev": "sha256:0f1de6de50ca19e733a4eca1bf21bdd31c852ae7c4159c4b47787557b318999a",
+    "harness-eval/gbrain:dev": "sha256:c50cd7fe30e170593f4fd7ab05ab4a4b5e097ca696b7ef2457685250a51ac13e",
+    "harness-eval/pi:sas-1500": "sha256:2a66273d0cc3e2c9654cdece3fdcf5939536135daa0d55d24cbdf54b8701d5da"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-351-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-opus-native-351",
+    "t-pi-opus-native-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T05:51:32Z",
+   "finished_at": "2026-11-27T10:14:17Z",
+   "exit": 0,
+   "trials": 458,
+   "cap_stops": 86,
+   "lease_usd": 44.61,
+   "projected_usd": 38.14,
+   "spent_usd_proxy_log": 41.57,
+   "images": {
+    "harness-eval/pi:dev": "sha256:b732dafea805afa6112e1c74c410d86822832ee6b331da34075f76c927478bf7",
+    "harness-eval/gbrain:dev": "sha256:65664c6b756c6fcaad4722c73bb21c9f925130da84d6492c9051520cee419ead",
+    "harness-eval/pi:sas-351": "sha256:1c2de64686ecc9cd6a9bdcb917ed76f9f459cf5e0be293858a8e9cb744d1938e"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-351-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-opus-resolver-351",
+    "t-pi-opus-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T06:09:49Z",
+   "finished_at": "2026-11-27T11:30:42Z",
+   "exit": 0,
+   "trials": 458,
+   "cap_stops": 21,
+   "lease_usd": 53.25,
+   "projected_usd": 45.51,
+   "spent_usd_proxy_log": 50.21,
+   "images": {
+    "harness-eval/pi:dev": "sha256:4b028c2d84ee0ddb7429bddb3d5ed6134e126336286a54b998c8fe3a688a8380",
+    "harness-eval/gbrain:dev": "sha256:ccb73bb64edb70442322213ad3aee1700bdbb2452a02e315c0d94f758f5f2f08",
+    "harness-eval/pi:sas-351": "sha256:045ec35ad95f83157a322033e18c96a1791967955006f674c505b5e5b3fa387f"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-351-c",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-p1-native-351",
+    "t-pi-p1-native-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T06:27:56Z",
+   "finished_at": "2026-11-27T10:33:25Z",
+   "exit": 0,
+   "trials": 458,
+   "cap_stops": 0,
+   "lease_usd": 8.0,
+   "projected_usd": 6.84,
+   "spent_usd_proxy_log": 4.06,
+   "images": {
+    "harness-eval/pi:dev": "sha256:6b06375c633c48dfa544d0b410f8f37899d0e0cba33fa769669e74af55ad7154",
+    "harness-eval/gbrain:dev": "sha256:81ef9ac415b4c48a0db1dab5531ed58c019badfec726d856fb1bb7295d1bae8c",
+    "harness-eval/pi:sas-351": "sha256:062dbc4d5c193b6a515349f3f2156f704ab54fa497293290686852cbd06fc48b"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-351-d",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "t-pi-p1-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T07:13:52Z",
+   "finished_at": "2026-11-27T08:37:02Z",
+   "exit": 0,
+   "trials": 48,
+   "cap_stops": 0,
+   "lease_usd": 1.97,
+   "projected_usd": 1.69,
+   "spent_usd_proxy_log": 1.08,
+   "images": {
+    "harness-eval/pi:dev": "sha256:0c51f99426ac5bcc907ab41c48e90000318cefe9d2a624654774254d68bc2f11",
+    "harness-eval/gbrain:dev": "sha256:a5a49ace117be80791dfe2d1ee3507e69065afa05871fb24799d19e1a1ff0be5",
+    "harness-eval/pi:sas-351": "sha256:ebc7cc929881e19ca3467cd7739d06725f84069e009b3c9161bea6bcd32b0ae5"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-700-a",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-opus-native-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T08:09:39Z",
+   "finished_at": "2026-11-28T01:28:33Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 137.04,
+   "projected_usd": 79.32,
+   "spent_usd_proxy_log": 67.28,
+   "images": {
+    "harness-eval/pi:dev": "sha256:03afa448337fc14236f5dac35b9aa82e58d1135bf2ee8aa85225536c866d750a",
+    "harness-eval/gbrain:dev": "sha256:a2e5137a0c8f8b74954fd7c099dfe7308ec485a09f75c57cf1775d6de968b9cc",
+    "harness-eval/pi:sas-700": "sha256:646e2b756afdb1cefe9f27fc0e37d409d1b9806a5baf19df63d50d518b6694ca"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-700-b",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-opus-resolver-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T08:27:05Z",
+   "finished_at": "2026-11-28T02:07:56Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 135.84,
+   "projected_usd": 116.1,
+   "spent_usd_proxy_log": 68.06,
+   "images": {
+    "harness-eval/pi:dev": "sha256:e757e0830227dc43aa6b2754ec6be7824a3b2baec7d562e5ab4e93c49b27f393",
+    "harness-eval/gbrain:dev": "sha256:230254595625415db8c0752ad87d1a8e47713cd094e756b8989aa773c84bf8cb",
+    "harness-eval/pi:sas-700": "sha256:653624f130b28f34394fd9228bd261318283d12952a543550877e5b022d52d5c"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-700-c",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-p1-native-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-25T04:09:12Z",
+   "finished_at": "2026-11-25T06:04:54Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 11.94,
+   "projected_usd": 10.21,
+   "spent_usd_proxy_log": 6.2,
+   "images": {
+    "harness-eval/pi:dev": "sha256:0e9ac47e1c708f4e376bfe4e3ab3209e8f05592a2c1efb8f62eccaadd2bac12a",
+    "harness-eval/gbrain:dev": "sha256:32f6981532cd60038ec6158adba919f62080c3716eb046f290645df92c9c47eb",
+    "harness-eval/pi:sas-700": "sha256:c38169304e58a8790ae005d50acba907f531664dd22bdc05dcb14381f5ed424d"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11",
+   "shard": "pi-700-d",
+   "commit": "debfd8708c5d77a33b8197b0a65ada7371bb08e0",
+   "cells": [
+    "pi-p1-resolver-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-27T09:06:06Z",
+   "finished_at": "2026-11-27T12:01:56Z",
+   "exit": 0,
+   "trials": 410,
+   "cap_stops": 0,
+   "lease_usd": 11.21,
+   "projected_usd": 9.58,
+   "spent_usd_proxy_log": 6.06,
+   "images": {
+    "harness-eval/pi:dev": "sha256:7c2ba9522a50dbe692c7328e3f430bf3e72944a5e6900d966cb66a5887c228a4",
+    "harness-eval/gbrain:dev": "sha256:d510db4e2ee583ef374cf3af8ba0e35001ec6c2539f3c1aa1e4c1835e48bdd7a",
+    "harness-eval/pi:sas-700": "sha256:b5306a5b8306407db0b2a11138c03848c377dfe41255cda6bfd4d4cdb2154ac0"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r2",
+   "shard": "pi-p1-1500-r2-a",
+   "commit": "1fe7f38d2dd3dbd2cae09a413cd3c6eee1212b23",
+   "cells": [
+    "pi-p1-native-1500",
+    "t-pi-p1-native-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T14:56:56Z",
+   "finished_at": "2026-11-26T16:18:11Z",
+   "exit": 0,
+   "trials": 163,
+   "cap_stops": 0,
+   "lease_usd": 8.84,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 6.58,
+   "images": {
+    "harness-eval/pi:dev": "sha256:b28331fbf4a6dcfd7e25e484b0a8fad08b1318380870d71b8e5c0a8a8e44d64c",
+    "harness-eval/gbrain:dev": "sha256:0f11d4aa2091b18fd765d9be0c40e962462174573f0b31a655d82cdba9ad1afc",
+    "harness-eval/pi:sas-1500": "sha256:46fff832a352a78fc0b3c411276833f3b33ea4379260b628bdc543a12e2a1881"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r2",
+   "shard": "pi-p1-1500-r2-b",
+   "commit": "1fe7f38d2dd3dbd2cae09a413cd3c6eee1212b23",
+   "cells": [
+    "pi-p1-resolver-1500",
+    "t-pi-p1-resolver-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T15:17:28Z",
+   "finished_at": "2026-11-26T16:30:25Z",
+   "exit": 0,
+   "trials": 132,
+   "cap_stops": 0,
+   "lease_usd": 6.66,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 4.92,
+   "images": {
+    "harness-eval/pi:dev": "sha256:ffbc859dab00691968f594e65c48c82527d764dc51d5e19a435af14ae55a5502",
+    "harness-eval/gbrain:dev": "sha256:870284d26f40348896cfbcba1f241196d62da8317ca6acd4bc57d948d2d07170",
+    "harness-eval/pi:sas-1500": "sha256:ac63f2fa2539e4f1b826ab25c0a22ab0eaf0e6f51495f6c478062d0a2980b4fa"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r2",
+   "shard": "pi-p1-1500-r2-c",
+   "commit": "1fe7f38d2dd3dbd2cae09a413cd3c6eee1212b23",
+   "cells": [
+    "pi-p1-resolver-pins-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-26T15:36:14Z",
+   "finished_at": "2026-11-26T18:09:14Z",
+   "exit": 0,
+   "trials": 328,
+   "cap_stops": 0,
+   "lease_usd": 11.12,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 8.79,
+   "images": {
+    "harness-eval/pi:dev": "sha256:711374b292910e801dc128e9665d1a9b91e71c130769edd5a8cf074466acd8a0",
+    "harness-eval/gbrain:dev": "sha256:6614dc971efcc2df8dced38883b968c482ca35a4f53ab78ef710db5d068d370e",
+    "harness-eval/pi:sas-1500": "sha256:673e7316bf57ef21f00f4f6c79cb6dd16f7026913a7e029f357d486f3be87ece"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r3",
+   "shard": "claude-code-100-r3",
+   "commit": "a6ece6aff7f5273129231fd1f909a51b8058a8a7",
+   "cells": [
+    "cc-opus-native-100",
+    "cc-opus-resolver-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-28T09:26:59Z",
+   "finished_at": "2026-11-28T09:42:57Z",
+   "exit": 0,
+   "trials": 24,
+   "cap_stops": 0,
+   "lease_usd": 17.1,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 3.04,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:772775cfa64019a612563dd555e2c978ed2f85847b7d646dced7c7abebad879c",
+    "harness-eval/gbrain:dev": "sha256:34eb59ea43e967ac9e4c11ace3241bb74f03ea48fd8f8ca554d252aca13533b3",
+    "harness-eval/claude-code:sas-100": "sha256:2e014597a47fd23560278625d77758755afb880fb123fb23e2ae0bac644cf3b8"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r3",
+   "shard": "claude-code-351-r3",
+   "commit": "a6ece6aff7f5273129231fd1f909a51b8058a8a7",
+   "cells": [
+    "t-cc-opus-native-351",
+    "t-cc-opus-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-28T09:45:45Z",
+   "finished_at": "2026-11-28T09:48:50Z",
+   "exit": 0,
+   "trials": 4,
+   "cap_stops": 0,
+   "lease_usd": 10.84,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 0.71,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:f2414e0d3ce2b4a884752623f7eef2ffbf9b8e6887e429f326c95174797b879f",
+    "harness-eval/gbrain:dev": "sha256:bb48b3225360044ea5dcd401f1d298af246b42d18293701d7b4e4b663d1d58e6",
+    "harness-eval/claude-code:sas-351": "sha256:15ddc94c649af327c1d03cb2b92d0063a881708b2c390ab07989d0935154b159"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r3",
+   "shard": "claude-code-700-r3",
+   "commit": "a6ece6aff7f5273129231fd1f909a51b8058a8a7",
+   "cells": [
+    "cc-opus-native-700",
+    "cc-opus-resolver-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-28T10:03:43Z",
+   "finished_at": "2026-11-28T10:41:27Z",
+   "exit": 0,
+   "trials": 63,
+   "cap_stops": 0,
+   "lease_usd": 26.38,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 10.44,
+   "images": {
+    "harness-eval/claude-code:dev": "sha256:3da26a4637ae6e872db78852e178240360b03de195828d2177f720cd6353d137",
+    "harness-eval/gbrain:dev": "sha256:316012d5b63553038531fdde7b242d61255a254b7605dedd987879e4fa96c2a9",
+    "harness-eval/claude-code:sas-700": "sha256:d6982d9851f151ba9e26b3e6f0085fc8f318f5084f2ceb326ead8fc994c13dea"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r3",
+   "shard": "codex-1500-r3",
+   "commit": "a6ece6aff7f5273129231fd1f909a51b8058a8a7",
+   "cells": [
+    "cx-sol-native-1500"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-28T09:10:57Z",
+   "finished_at": "2026-11-28T09:11:29Z",
+   "exit": 0,
+   "trials": 1,
+   "cap_stops": 0,
+   "lease_usd": 5.16,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 0.08,
+   "images": {
+    "harness-eval/codex:dev": "sha256:989316d10cb6a6d9b4fb742290e111d146546575fd3e064d6b31194345d4fce6",
+    "harness-eval/gbrain:dev": "sha256:531204a5881c43b418327a876c7fc8b43cedbf222149145cf81f606085b28a73",
+    "harness-eval/codex:sas-1500": "sha256:d48a9728a94a750578a7970a625bb9dc5b804ee6a8ccb8a9c0d5b1fa9269dc8c"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r3",
+   "shard": "codex-351-r3",
+   "commit": "a6ece6aff7f5273129231fd1f909a51b8058a8a7",
+   "cells": [
+    "t-cx-sol-native-351",
+    "t-cx-sol-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-28T10:22:29Z",
+   "finished_at": "2026-11-28T10:30:15Z",
+   "exit": 0,
+   "trials": 9,
+   "cap_stops": 0,
+   "lease_usd": 6.61,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 0.99,
+   "images": {
+    "harness-eval/codex:dev": "sha256:7b13bcfa083370d4bc54379b61e65952fe3856062e6f81a76017d0bf8a22f142",
+    "harness-eval/gbrain:dev": "sha256:588ce31c652ed2f6cd0e3c95654048e3180008246f1da69104435a8d9653b15e",
+    "harness-eval/codex:sas-351": "sha256:b6004c7b4a69dee4dd90f8e70688bec2a0a041fd7feda3ff44f11a579358d2a4"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r3",
+   "shard": "codex-700-r3",
+   "commit": "a6ece6aff7f5273129231fd1f909a51b8058a8a7",
+   "cells": [
+    "cx-sol-native-700",
+    "cx-sol-resolver-700"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-28T10:39:52Z",
+   "finished_at": "2026-11-28T10:40:33Z",
+   "exit": 0,
+   "trials": 2,
+   "cap_stops": 0,
+   "lease_usd": 5.16,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 0.11,
+   "images": {
+    "harness-eval/codex:dev": "sha256:b6bc362925fb305d14c5a12757153020ce5da0e891cbf543e6b7380a93005d60",
+    "harness-eval/gbrain:dev": "sha256:3254caa2e6710175b3f74a19a396afb44ea36bee780ba3e4c30849ea623a01d2",
+    "harness-eval/codex:sas-700": "sha256:42ef69dccd3105c12290802748b972b33afd0ad974be0213561c66966a5e7b0b"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r3",
+   "shard": "pi-100-r3",
+   "commit": "a6ece6aff7f5273129231fd1f909a51b8058a8a7",
+   "cells": [
+    "pi-opus-native-100",
+    "pi-p1-native-100",
+    "pi-p1-resolver-100"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-28T10:57:09Z",
+   "finished_at": "2026-11-28T11:39:24Z",
+   "exit": 0,
+   "trials": 119,
+   "cap_stops": 0,
+   "lease_usd": 12.68,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 2.97,
+   "images": {
+    "harness-eval/pi:dev": "sha256:3d92ea6ac3a1e1edafbd1157d7412a4f8cdbb8dbaf5f2f301e6b43261dc36ad2",
+    "harness-eval/gbrain:dev": "sha256:8d9e0759b1030bbd60150b108c63de8b2bbbfc265820d51623f646b84411cfb1",
+    "harness-eval/pi:sas-100": "sha256:f955cc69b418fb17d35d0a69b808065fb7d86fe22b4556bc0944eb18c783a997"
+   }
+  },
+  {
+   "run": "skills-at-scale-2026-11-r3",
+   "shard": "pi-351-r3",
+   "commit": "a6ece6aff7f5273129231fd1f909a51b8058a8a7",
+   "cells": [
+    "pi-opus-native-351",
+    "pi-opus-resolver-351",
+    "t-pi-opus-native-351",
+    "t-pi-opus-resolver-351"
+   ],
+   "location": "eu-central-h1",
+   "size": "standard-16",
+   "started_at": "2026-11-28T11:31:17Z",
+   "finished_at": "2026-11-28T12:45:52Z",
+   "exit": 0,
+   "trials": 107,
+   "cap_stops": 0,
+   "lease_usd": 25.41,
+   "projected_usd": null,
+   "spent_usd_proxy_log": 12.38,
+   "images": {
+    "harness-eval/pi:dev": "sha256:d7d3f8e0291af67efe2e82f78e65f9dff0b117de57808e0122c785dbebc02c4e",
+    "harness-eval/gbrain:dev": "sha256:8fc9cd8295e34d5fba0b1c5dc7cfe6441cfd7d2a1564afb981d72017003b8d9d",
+    "harness-eval/pi:sas-351": "sha256:e30dd45b3dfd317d9d9b76b0d771348f5104b368939c2892877dcc9d411c6dd9"
+   }
+  }
+ ]
+}

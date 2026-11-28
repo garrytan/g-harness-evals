@@ -172,6 +172,22 @@ The harness memory paragraph (2026-11-08 entry) now says the walk opens each nam
 
 "Price table" names `prices-2026-11-25.json`, which adds Gemini 4 Neon's paid-tier rates on Google's own route. The metering proxy uses the same rate at every prompt size. The Google bullet now says the direct route's per-model output cap comes from `GEMINI_MAX_OUTPUT`, and a model it does not list, such as Gemini 4 Neon, is held to the proxy's output cap. Why: it said every Gemini model is held to its own limit, which is not true for Neon.
 
+### 2026-11-24: private skill-request trials run beside the run directory
+
+A trial of a private skill-requests cell runs in `.<run dir name>.private-trials/` beside the run directory and moves into `trials/` only after its scrub, with its recorded paths pointing at the final place. Why: a live pull or mirror of the run directory (the Ubicloud lane pulls `~/shard/results` while a shard runs) could copy a trial's turn files, which hold the request text, before the scrub removed them. Cells that are not private run where they always did.
+
+### 2026-11-24: skills-at-scale shards stage their own inputs and images
+
+A skill-arm cell with a `rung` runs in `harness-eval/<harness>:sas-<rung>` when the run names no image (runner/trial/set-t.ts skillArmImage); cells without a rung keep `:skills-kit`. scripts/run-shard.sh runs scripts/skills-at-scale/shard-kit.ts for a shard with such cells, in place of scripts/skill-resolver/shard-kit.ts: it checks the skill root's `inputs/` (the request set and one catalog folder per rung) against the preregistration's `inputs`, stages them where the cells name them (the request set at mode 0600 outside the checkout) and builds each rung's images with build-kit.ts at the preregistration's gbrain tag and commit. The Ubicloud lane's `--skill-root` takes `inputs/` alone for those cells, following its symlinks, and refuses it for any other skill-arm shard; shards without a rung upload and run exactly as before. Why: the lane only knew the skill-resolver layout, so a skills-at-scale shard could not start on it.
+
+### 2026-11-24: frozen request-set digests and set T catalog checks
+
+`plan` refuses a skill-requests cell whose staged request set does not match the sha256 the preregistration's `inputs` record under the same path (HE-PREREG-004); an `inputs` entry without a sha256 is a note and is not checked. Run preflight's catalog check (HE-ADAPTER-005) now also covers a skill-arm cell with a `rung` and no `catalog` of its own, such as a set T cell, by taking the catalog of a cell of the same harness and rung. Why: a stale set with the same row ids passed the old check, and a shard of set T cells alone could run on another rung's image.
+
+### 2026-11-24: an order block can run some tasks first
+
+A block in a preregistration's `interleave-task` order may list `first`, task ids that run before the block's other tasks; each part is interleaved by task with the run's seed, and a block without it runs as before (HE-PREREG-008 for an empty or repeated list). `plan` prints the count on the block's ORDER-BLOCK line. Why: skills-at-scale's interim look reads half its units at the 1,500-skill rung, so those trials have to finish first.
+
 ### 2026-11-23: skill-requests trials keep saw-skill.json
 
 The trial directory listing names `saw-skill.json`, which a skill-requests trial now writes before the request scrub and keeps through it: the catalog skills its captured requests listed with a description or by name only, the ones a gbrain resolver block named (`resolver`), and how many requests carried a closed resolver block naming a catalog skill (`block_requests`). A skill-arm cell can also set `rung`, the catalog's skill count, which the runner passes to the manifest without reading it (HE-PREREG-007 when it is not a positive whole number or sits on a cell with no `skill_arm`). Why: the skills-at-scale analysis reads it for "saw the right skill", and nothing wrote it, so that outcome had no value for any trial.

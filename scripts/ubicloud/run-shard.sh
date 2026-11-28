@@ -94,6 +94,8 @@
 # --skill-root (internal-task, skill-resolver cells): a local directory holding kit/, gbrain-linux-x64-musl and inputs/ (scripts/run-shard.sh,
 # --skill-root), streamed to ~/skill-root on the VM before the keys on every launch but --attach, and passed to the smoke's and
 # the shard's scripts/run-shard.sh as --skill-root. It holds no key; its request set stays on the VM and goes down with it.
+# Skill-arm cells with a rung (skills-at-scale, internal-task) take a root holding inputs/ alone: the request set and the rung catalogs,
+# which scripts/skills-at-scale/shard-kit.ts checks against the preregistration's inputs on the VM. Symlinks in it are followed.
 #
 # --workload gstack-laneb (docs/gstack-laneb.md) runs the shard's cells through the Lane B bridge instead of the
 # harness runner: the --laneb-root directory (default ~/.capy/work/gstack-laneb: the pinned gstack-evals checkout, the arm
@@ -238,7 +240,7 @@ done
 [ -n "$dest" ] || { echo "run-shard (ubicloud): --dest is required" >&2; exit 2; }
 if [ -n "$skill_root" ]; then
   [ "$workload" = harness ] || { echo "run-shard (ubicloud): --skill-root applies to --workload harness only" >&2; exit 2; }
-  [ "$attach" -eq 1 ] || { [ -d "$skill_root/kit" ] && [ -f "$skill_root/gbrain-linux-x64-musl" ] && [ -d "$skill_root/inputs" ]; } || { echo "run-shard (ubicloud): --skill-root $skill_root needs kit/, gbrain-linux-x64-musl and inputs/ (scripts/run-shard.sh, --skill-root)" >&2; exit 2; }
+  [ "$attach" -eq 1 ] || { [ -d "$skill_root/kit" ] && [ -f "$skill_root/gbrain-linux-x64-musl" ] && [ -d "$skill_root/inputs" ]; } || { [ ! -e "$skill_root/kit" ] && [ ! -e "$skill_root/gbrain-linux-x64-musl" ] && [ -d "$skill_root/inputs" ]; } || { echo "run-shard (ubicloud): --skill-root $skill_root needs kit/, gbrain-linux-x64-musl and inputs/, or inputs/ alone for cells with a rung (scripts/run-shard.sh, --skill-root)" >&2; exit 2; }
 fi
 if [ -n "$pre_smoke" ]; then
   [ "$attach" -eq 0 ] && [ "$workload" = harness ] || { echo "run-shard (ubicloud): --pre-smoke applies only to a new harness shard, not --attach or --workload gstack-laneb" >&2; exit 2; }
@@ -575,7 +577,7 @@ mirror() {
     for c in "${parts[@]}"; do p=$p/$c; [ ! -L "$dest/$p" ] || { lit+=(--exclude="$p"); break; }; done
   done
   rm -rf "$stage" && mkdir -p "$stage" &&
-    tar -C "$dest" -cf - --exclude='./.pull*' --exclude='./results.partial-*' --exclude=./.mirror --exclude=./smoke/work/gstack-edition --exclude='./results/trials/*/*/*/state' --exclude='./results/trials/*/*/*/workspace' ${skip[@]+"${skip[@]}"} ${lit[@]+--no-wildcards "${lit[@]}" --wildcards} . | tar -C "$stage" -xf - ||
+    tar -C "$dest" -cf - --exclude='./.pull*' --exclude='./results.partial-*' --exclude=./.mirror --exclude=./smoke/work/gstack-edition --exclude='./results/kit-[0-9]*[0-9]' --exclude='./smoke/results/kit-[0-9]*[0-9]' --exclude='./results/trials/*/*/*/state' --exclude='./results/trials/*/*/*/workspace' ${skip[@]+"${skip[@]}"} ${lit[@]+--no-wildcards "${lit[@]}" --wildcards} . | tar -C "$stage" -xf - ||
     { log "WARNING: replicate: staging $dest for $to failed; the previous mirror stays"; rm -rf "$stage"; return 1; }
   for t in ${packs[@]+"${packs[@]}"}; do
     task=${t#results/trials/*/}; task=${task%%/*}
@@ -599,7 +601,7 @@ mirror() {
   for t in ${packs[@]+"${packs[@]}"}; do for w in repo remote.git; do [ ! -d "$dest/$t/work/$w" ] || raw+=("$dest/$t/work/$w"); done; done
   hits=$({ grep -rIlE "$key_shapes" "$stage" ${raw[@]+"${raw[@]}"} 2>/dev/null || true; } | sed -e "s#^$stage/##" -e "s#^$dest/##" | sort -u | head -3 | paste -sd' ' -)
   if [ -n "$hits" ]; then log "WARNING: replicate: key-shaped text in $hits; $to keeps the previous mirror"; rm -rf "$stage"; return 1; fi
-  if [ "$workload" = frontier-harbor ]; then
+  if [ "$workload" = frontier-harbor ] || [ "${UBI_MIRROR_PACK:-0}" = 1 ]; then
     mkdir -p "$to" || { log "WARNING: replicate: $to cannot be created; retried at the next interval"; rm -rf "$stage"; return 1; }
     rc=0
     for e in "$stage"/*; do
@@ -621,6 +623,9 @@ mirror() {
   rm -rf "$to.new" "$to.old" && cp -a "$stage" "$to.new" && { [ ! -d "$to" ] || mv "$to" "$to.old"; } && mv "$to.new" "$to" && rm -rf "$to.old" "$stage" ||
     { log "WARNING: replicate: mirroring $dest to $to failed; retried at the next interval"; rm -rf "$stage" "$to.new"; return 1; }
 }
+# UBI_MIRROR_PACK=1 packs any shard's mirror the way a frontier-harbor one is packed: each top-level directory (results/,
+# smoke/) as one archive and the control files beside them, so a shard costs the drive a dozen files instead of thousands (the
+# project-user Capy drive stops saving past 100,000 files; internal-task, skills-at-scale, 2026-11-25).
 # map_event <event>: one line in <replicate-to>/vm-map.jsonl (shard, VM, owner, created_at, dest), and shard-vm.json beside it.
 map_event() {
   [ -n "$replicate_to" ] || return 0
@@ -694,7 +699,12 @@ teardown() {
     elif [ "$pull_rc" -ne 0 ]; then
       results_pulled=0; log "WARNING: the pull of shard/results from $vm failed or brought back no results/"
     fi
-    bash "$runner" pull "$vm" "shard/smoke" "$dest" 2>/dev/null || log "WARNING: no shard/smoke on the VM to pull"
+    # a private trial the smoke or the shard left unscrubbed (interrupted, or its scrub failed) never leaves the VM (internal-task)
+    if vssh 'rm -rf ~/shard/smoke/.*.private-trials ~/shard/.*.private-trials; ! ls -d ~/shard/smoke/.*.private-trials >/dev/null 2>&1' 2>>"$dest/lane.log"; then
+      bash "$runner" pull "$vm" "shard/smoke" "$dest" 2>/dev/null || log "WARNING: no shard/smoke on the VM to pull"
+    else
+      log "WARNING: could not confirm that no unscrubbed private trial is left under shard/smoke on $vm, so shard/smoke is not pulled"
+    fi
     cursor_guard
     for f in vm-shard.out phases.json exit bun-install.log prereg.json; do bash "$runner" pull "$vm" "shard/$f" "$dest" 2>/dev/null || true; done
     t_pull1=$(now)
@@ -818,6 +828,9 @@ else
   if [ -n "$scratch_prereg" ]; then run_id=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['run_id'])" "$scratch_prereg"); else run_id=$(git -C "$root" show "$commit:$prereg" | python3 -c "import json,sys; print(json.load(sys.stdin)['run_id'])"); fi
   # the Cursor check again, now that the preregistration is resolved at the commit (it may have needed the fetch above)
   if [ -n "$scratch_prereg" ]; then prereg_text=$(cat "$scratch_prereg"); else prereg_text=$(git -C "$root" show "$commit:$prereg"); fi
+  if [ -n "$skill_root" ] && [ ! -e "$skill_root/kit" ] && [ "$attach" -eq 0 ]; then
+    printf '%s' "$prereg_text" | python3 -c 'import json,sys; w=set(sys.argv[1].split(",")); s=[c for c in json.load(sys.stdin).get("cells", []) if c.get("id") in w and c.get("skill_arm")]; sys.exit(0 if s and all(c.get("rung") is not None for c in s) else 1)' "$cells" || { echo "run-shard (ubicloud): --skill-root $skill_root holds inputs/ alone, which only skill-arm cells with a rung take (scripts/skills-at-scale/shard-kit.ts); this shard's cells need kit/ and gbrain-linux-x64-musl too" >&2; exit 2; }
+  fi
   shard_harnesses=$(printf '%s' "$prereg_text" | python3 -c 'import json,sys; p=json.load(sys.stdin); want=set(sys.argv[1].split(",")); print(" ".join(sorted({c["harness"] for c in p.get("cells", []) if c.get("id") in want and c.get("harness") != "scripted"})))' "$cells") || { echo "run-shard (ubicloud): the preregistration's cells could not be read" >&2; exit 2; }
   shard_models=$(printf '%s' "$prereg_text" | python3 -c 'import json,sys; p=json.load(sys.stdin); want=set(sys.argv[1].split(",")); print(" ".join(sorted({str(c.get("model")) for c in p.get("cells", []) if c.get("id") in want and c.get("harness") != "scripted"})))' "$cells") || { echo "run-shard (ubicloud): the preregistration's cells could not be read" >&2; exit 2; }
   [ "$install_check" -eq 1 ] || cursor_check
@@ -949,8 +962,10 @@ else
 
   # 4c. the skill-resolver kit, the musl resolver build and the cells' inputs (--skill-root), streamed to ~/skill-root; no key is in them
   if [ -n "$skill_root" ]; then
-    log "skill: uploading $skill_root (kit, gbrain-linux-x64-musl, inputs) to ~/skill-root"
-    tar -C "$skill_root" -czf - kit gbrain-linux-x64-musl inputs 2>>"$dest/lane.log" | bash "$runner" unpack "$vm" skill-root >>"$dest/lane.log" 2>&1 || { log "skill root upload failed"; exit 3; }
+    skill_parts=(kit gbrain-linux-x64-musl inputs) skill_tar=-czf
+    [ -e "$skill_root/kit" ] || skill_parts=(inputs) skill_tar=-czhf
+    log "skill: uploading $skill_root (${skill_parts[*]}) to ~/skill-root"
+    tar -C "$skill_root" "$skill_tar" - "${skill_parts[@]}" 2>>"$dest/lane.log" | bash "$runner" unpack "$vm" skill-root >>"$dest/lane.log" 2>&1 || { log "skill root upload failed"; exit 3; }
     extra+=(--skill-root "$remote_home/skill-root")
   fi
 

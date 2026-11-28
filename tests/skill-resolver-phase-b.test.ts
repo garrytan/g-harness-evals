@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { GradeResult } from '../runner/contracts.ts';
-import { executeRun } from '../runner/trial/run.ts';
+import { executeRun, privateTrialDir } from '../runner/trial/run.ts';
 import { trialKey } from '../runner/trial/proxy.ts';
 import { loadTask } from '../runner/trial/task.ts';
 import { buildManifest, cellModels, loadPrereg } from '../runner/run.ts';
@@ -131,6 +131,15 @@ describe('skill-requests cells', () => {
     expect(message).not.toContain('PyTorch');
     const { request_sets: _, ...without } = m;
     await expect(executeRun(without, join(runDir, 'manifest.json'), { harnessMode: 'process', grade, repoRoot: ROOT })).rejects.toThrow(/not the file the run was planned with/);
+  });
+
+  test('plan refuses a staged set whose sha256 is not the digest the preregistration\'s inputs freeze, and accepts the frozen one', () => {
+    const dir = scratch();
+    const { prereg: p, sha256 } = loadPrereg(prereg({}, dir));
+    const path = p.cells[0]!.requests!;
+    const frozen = new Bun.CryptoHasher('sha256').update(readFileSync(path)).digest('hex');
+    expect(buildManifest({ ...p, inputs: { note: 'x', [path]: { sha256: frozen } } }, sha256, '2026-11-08T00:00:00Z').request_sets?.c?.sha256).toBe(frozen);
+    expect(() => buildManifest({ ...p, inputs: { [path]: { sha256: '0'.repeat(64) } } }, sha256, '2026-11-08T00:00:00Z')).toThrow(/^HE-PREREG-004 cell c: the staged request set .* has sha256 [0-9a-f]{12}, not 000000000000/);
   });
 
   test('the fields are refused off the slice, and requests, request_set and catalog are required on it', () => {
@@ -607,6 +616,32 @@ describe('the runner on a skill-requests cell (serve entry, fixture adapter, fak
     expect(files.some((f) => f.endsWith('trials.jsonl'))).toBe(true);
     const hits = files.filter((f) => { const s = readFileSync(f, 'utf8'); return digests.some((h) => s.includes(h)) || redactRequest(s, [row.text, row.prev_user_text!, row.sent]).lines > 0; });
     expect(hits).toEqual([]);
+  }, 120_000);
+
+  test('a private cell runs its trial beside the run directory and moves it in only after the scrub', async () => {
+    const before = new Set(readdirSync(tmpdir()).filter((d) => d.startsWith('phaseb-')));
+    const walk = (d: string): string[] => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]) : []);
+    const seenLive: string[] = [];
+    let staged = 0;
+    const poll = setInterval(() => {
+      for (const d of readdirSync(tmpdir()).filter((x) => x.startsWith('phaseb-') && !before.has(x))) {
+        if (existsSync(join(tmpdir(), d, '.run.private-trials'))) staged++;
+        for (const file of walk(join(tmpdir(), d, 'run'))) { try { if (!file.endsWith('.sqlite') && readFileSync(file, 'utf8').includes(TEXT)) seenLive.push(file); } catch { /* removed mid-read */ } }
+      }
+    }, 5);
+    const { record, leaks, runDir } = await runCell('read', { private: true, request_cap: 6 }).finally(() => clearInterval(poll));
+    expect(record.skill_request?.got_skill).toEqual(['accelerate']);
+    expect(staged).toBeGreaterThan(0);
+    expect(seenLive).toEqual([]);
+    expect(leaks).toEqual([]);
+    expect(record.paths.dir.startsWith(join(runDir, 'trials') + '/')).toBe(true);
+    expect(existsSync(join(record.paths.dir, 'got-skill.json'))).toBe(true);
+    expect(JSON.stringify(record)).not.toContain('.private-trials');
+    expect(walk(join(runDir, '..', '.run.private-trials'))).toEqual([]);
+    const runLog = readFileSync(join(runDir, 'run.log'), 'utf8');
+    expect(runLog).toContain('(detail withheld: private cell)');
+    expect(runLog).not.toContain('answered');
+    expect(privateTrialDir('/a/shard/results', '/a/shard/results/trials/c/t/r1')).toBe('/a/shard/.results.private-trials/trials/c/t/r1');
   }, 120_000);
 
   test('a private cell refuses a run directory inside the repository', async () => {

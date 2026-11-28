@@ -19,10 +19,10 @@
 // the key after the trial (HE-CURSOR-003 stops the run). Cursor and proxied cells run in separate invocations (--cells).
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { HarnessMode, Termination, TrialRecord } from '../contracts.ts';
 import { RunnerError } from '../errors.ts';
 import { SET_WORLDS_FILE, cellModels, gbrainLlmModels, gbrainSetWorld, isSealedCell, resolveGbrain, setWorldPath, setWorldPinProblem, setWorldPins, type Cell, type Manifest, type Trial } from '../run.ts';
@@ -495,7 +495,18 @@ async function runSetTTrial(ctx: TrialContext): Promise<TrialRecord> {
  *  wired there only. The slot collects the forwarded request bodies for got-skill.json and, with the cell's request_cap,
  *  refuses the next request for the cell's model once that many were sent: the trial is then request_cap. grade is n/a (Got the
  *  skill is scored by analyze.ts from got-skill.json), and the trial directory is scrubbed of the request text. */
-async function runSkillRequestTrial(ctx: TrialContext): Promise<TrialRecord> {
+/** Where a private cell's trial runs until its scrub (internal-task): a folder beside the run directory, never inside it, so a live
+ *  pull or mirror of the run directory (scripts/ubicloud/run-shard.sh) can only copy the trial after its request text is gone. */
+export function privateTrialDir(runDir: string, trialDir: string): string {
+  const run = resolve(runDir);
+  return join(dirname(run), '.' + basename(run) + '.private-trials', relative(run, resolve(trialDir)));
+}
+
+async function runSkillRequestTrial(outer: TrialContext): Promise<TrialRecord> {
+  const final = outer.trialDir;
+  const staged = outer.cell.private ? privateTrialDir(outer.runDir, final) : null;
+  if (staged) rmSync(staged, { recursive: true, force: true });
+  const ctx: TrialContext = staged ? { ...outer, trialDir: staged } : outer;
   const { cell, trial } = ctx;
   const row = readRequestSet(cell.requests!).find((r) => r.id === trial.task);
   if (!row) throw new RunnerError('HE-PREREG-004', `trial ${trial.id}: request ${trial.task} is not in the cell's request set ${cell.requests}; the set changed after planning. fix: plan a new run id`);
@@ -519,7 +530,7 @@ async function runSkillRequestTrial(ctx: TrialContext): Promise<TrialRecord> {
       // The grader's task schema has no Phase B task and Phase B has no predicates: Got the skill is scored from got-skill.json.
       const grade: GradeFn = () => ({ grade: 'n/a', predicates: [], consent_violation: false, approval_stop: false, effects: [] });
       record = await runTrial({ ...ctx, log, grade, trial: { ...trial, task_dir: taskDir }, opts: { ...ctx.opts,
-        harnessEnv: { ...ctx.opts.harnessEnv, ...(cell.skill_arm ? { HE_SKILL_ARM: cell.skill_arm } : {}) }, slotLimits } });
+        harnessEnv: { ...ctx.opts.harnessEnv, ...(cell.skill_arm ? { HE_SKILL_ARM: cell.skill_arm } : {}) }, slotLimits, ...(cell.private ? { withholdDetail: true } : {}) } });
     }
     const key = trialKey(trial.id);
     // refused: the first body the request cap refused, which carries the last step's tool calls; read for Got the skill and the
@@ -543,7 +554,8 @@ async function runSkillRequestTrial(ctx: TrialContext): Promise<TrialRecord> {
     const modelRequests = lines.filter((l) => l.outcome !== 'refused' && `${l.provider}:${l.model}` === cell.model).length;
     const termination: Termination = capped && !record.cap_stop && record.termination !== 'infra_error' ? 'request_cap' : record.termination;
     scrubbed = scrubTrialDir(ctx.trialDir, texts);
-    const paths = Object.fromEntries(Object.entries({ ...record.paths, got_skill: gotPath }).filter(([k, v]) => k === 'dir' || existsSync(v)));
+    const paths = Object.fromEntries(Object.entries({ ...record.paths, got_skill: gotPath }).filter(([k, v]) => k === 'dir' || existsSync(v))
+      .map(([k, v]) => [k, staged && (v === staged || v.startsWith(staged + sep)) ? final + v.slice(staged.length) : v]));
     ctx.log(`trial ${trial.id}: skill request ${cell.request_set}/${row.id} termination=${termination} model_requests=${modelRequests}${cell.request_cap ? '/' + cell.request_cap : ''} got_skill=${got.opened.join(',') || '-'}${delivery ? ` blocks pushed=${delivery.pushed} carried=${delivery.carried} shadow=${delivery.shadow} leaked=${delivery.leaked}` : ''} gstack_reads=${cleanArm.gstack_reads}${cleanArm.contaminated ? ' contaminated' : ''} kept=${scrubbed.kept.length} removed=${scrubbed.removed} redacted_lines=${scrubbed.redacted_lines}`);
     return {
       ...record, termination, grade: 'n/a', predicates: [], ...(record.error ? { error: redact(record.error) } : {}), paths,
@@ -553,12 +565,19 @@ async function runSkillRequestTrial(ctx: TrialContext): Promise<TrialRecord> {
         clean_arm: { ...cleanArm, paths: cleanArm.paths.map(redact) }, scrubbed },
     };
   } catch (e) {
-    // A harness that never started goes to not-started.jsonl with its message, redacted here as record.error is.
-    if (e instanceof HarnessNotStarted) e.message = redact(e.message);
+    // Any error leaves with its message and stack redacted as record.error is: a harness that never started goes to
+    // not-started.jsonl, and every other error reaches the run's stdout, which the lane copies off the machine.
+    if (e instanceof Error) { e.message = redact(e.message); if (e.stack) e.stack = redact(e.stack); }
     throw e;
   } finally {
     // A throw before the scrub (the trial, a malformed status line, a trace read) still leaves no request text in the trial directory.
     if (!scrubbed && existsSync(ctx.trialDir)) scrubTrialDir(ctx.trialDir, texts);
     rmSync(taskDir, { recursive: true, force: true });
+    // A private trial reaches the run directory only now, scrubbed.
+    if (staged && existsSync(staged)) {
+      rmSync(final, { recursive: true, force: true });
+      mkdirSync(dirname(final), { recursive: true });
+      renameSync(staged, final);
+    }
   }
 }

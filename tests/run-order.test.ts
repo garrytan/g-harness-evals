@@ -99,6 +99,22 @@ describe('interleave-task with blocks (internal-task)', () => {
     expect(plan2).toContain('ORDER-BLOCK: 2 second trials=6 cells=b');
   });
 
+  test('a block\'s first tasks run before its other tasks, each part interleaved with the seed; a block without first is unchanged', () => {
+    const order = { kind: 'interleave-task' as const, seed: 11, blocks: [{ name: 'first', cells: ['c', 'a'], first: ['fx-three'] }, { name: 'second', cells: ['b'] }] };
+    const m = plan([cell('a'), cell('b'), cell('c')], order, ['fx-one', 'fx-two', 'fx-three']).manifest;
+    const firstBlock = m.trials.slice(0, 12);
+    expect(firstBlock.slice(0, 4).every((t) => t.task === 'fx-three')).toBe(true);
+    expect(firstBlock.slice(4).every((t) => t.task !== 'fx-three')).toBe(true);
+    expect(firstBlock.slice(0, 4).map((t) => t.id)).toEqual(interleaveTrials(firstBlock.slice(0, 4), ['a', 'b', 'c'], 11).map((t) => t.id));
+    expect(firstBlock.slice(4).map((t) => t.id)).toEqual(interleaveTrials(firstBlock.slice(4), ['a', 'b', 'c'], 11).map((t) => t.id));
+    const plain = plan([cell('a'), cell('b'), cell('c')], { ...order, blocks: [{ name: 'first', cells: ['c', 'a'] }, { name: 'second', cells: ['b'] }] }, ['fx-one', 'fx-two', 'fx-three']).manifest;
+    const key = (t: { cell: string; task: string; repetition: number }) => t.cell + '/' + t.task + '/' + t.repetition;
+    expect(m.trials.slice(12).map(key)).toEqual(plain.trials.slice(12).map(key));
+    expect(renderPlan(m)).toContain('ORDER-BLOCK: 1 first trials=12 cells=c,a first=1 tasks');
+    const cells = [cell('a'), cell('b')];
+    for (const first of [[], ['x', 'x'], [3]]) expect(() => plan(cells, { kind: 'interleave-task', seed: 1, blocks: [{ name: 'x', cells: ['a', 'b'], first }] })).toThrow(/first must be a non-empty list of distinct task ids/);
+  });
+
   test('a cell in no block, in two blocks, an unknown cell, an empty or duplicate block are refused', () => {
     const cells = [cell('a'), cell('b')];
     const tryOrder = (blocks: unknown) => { try { plan(cells, { kind: 'interleave-task', seed: 1, blocks }); return 'ok'; } catch (e) { return (e as Error).message; } };

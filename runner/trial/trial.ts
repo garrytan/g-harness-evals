@@ -118,6 +118,8 @@ export interface TrialOptions {
   repoRoot?: string;
   /** internal-task Phase B (runner/trial/skill-requests.ts): the trial slot's request cap and in-memory request collection. Absent, the bind is as before. */
   slotLimits?: SlotLimits;
+  /** A private cell (internal-task): the turn loop keeps the adapter's response detail out of the run log. */
+  withholdDetail?: boolean;
   /** internal-task set T on the serve entry (runner/trial/set-t.ts): a directory copied into the trial's workspace before the harness starts. Absent, the workspace starts empty as before. */
   seedWorkspace?: string;
   /** The run's internal network, which executeRun creates when a cell has network "internal". */
@@ -407,7 +409,7 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
       // internal-task: Hermes's and OpenClaw's own memory files, before the first turn and after each (runner/trial/harness-memory.ts).
       const memory = (n: number) => { if (mode !== 'scripted') snapshotHarnessMemory(cell.harness, dirs, n); };
       memory(0);
-      const loop = await runTurns({ task, preamble: opts.preamble, world, harness: harness!, turnsDir: dirs.turns, trialId: trial.id, graceS: opts.turnGraceS, log,
+      const loop = await runTurns({ task, preamble: opts.preamble, world, harness: harness!, turnsDir: dirs.turns, trialId: trial.id, graceS: opts.turnGraceS, log, ...(opts.withholdDetail ? { withholdDetail: true } : {}),
         ...(task.clock?.timers ? { restart: { graceMs: opts.stopGraceS * 1000, readyTimeoutMs: opts.readyTimeoutS * 1000 } } : {}),
         onAnswered: (turn, exit) => { if (readyTurnHook === 'ran') noteAnsweredTurn(answeredHook, dirs.logs, turn, exit); }, afterTurn: memory });
       windows = loop.windows;

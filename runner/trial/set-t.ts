@@ -143,9 +143,12 @@ export const QM_PULL_SANDBOX_IMAGE = 'harness-eval/qm-sandbox:harn52-arm-pull';
 
 /** The image a skill-arm cell runs in when the run names none (--image): harness-eval/<harness>:skills-kit, the harness image
  *  plus the kit at /opt/skill-resolver, for OpenClaw, Claude Code, Codex and Hermes, and QM's arm image for the cell's config.
+ *  A non-QM cell with a rung (skills-at-scale) runs in harness-eval/<harness>:sas-<rung>, built by
+ *  scripts/skills-at-scale/shard-kit.ts with that rung's catalog.
  *  Undefined for a cell without a skill arm, which runs in harness-eval/<harness>:dev. */
-export function skillArmImage(cell: { id?: string; harness: string; skill_arm?: string; config?: string }): string | undefined {
+export function skillArmImage(cell: { id?: string; harness: string; skill_arm?: string; config?: string; rung?: number }): string | undefined {
   if (!cell.skill_arm) return undefined;
+  if (cell.harness !== 'qm' && cell.rung !== undefined) return `harness-eval/${cell.harness}:sas-${cell.rung}`;
   if (cell.harness !== 'qm') return `harness-eval/${cell.harness}:skills-kit`;
   const image = QM_ARM_IMAGES[cell.config ?? ''];
   if (!image) throw new RunnerError('HE-PREREG-004', `cell ${cell.id ?? '?'}: a QM skill-arm cell needs one of the configs ${Object.keys(QM_ARM_IMAGES).join(', ')}, not ${cell.config ?? 'none'}`);

@@ -36,7 +36,10 @@
 # inputs, stages .skill-resolver/, builds each skill-arm cell's image (harness-eval/<h>:skills-kit, QM's arm images; under
 # --skip-build only the missing ones, such as the arms a first-cell smoke did not run) and runs the per-shard skill preflight; any failure stops the shard with exit 2 before plan.
 # The arm images' ids join the others in shard.json. The runner picks each skill-arm cell's image itself
-# (runner/trial/set-t.ts skillArmImage).
+# (runner/trial/set-t.ts skillArmImage). A shard whose skill-arm cells carry a rung (skills-at-scale, internal-task) runs
+# scripts/skills-at-scale/shard-kit.ts instead: its skill root's inputs/ holds the request set and the rung catalogs, checked
+# against the preregistration's inputs and staged where the cells name them, and it builds harness-eval/<h>:sas-<rung>. Its
+# request cells are private, so --out must sit outside the checkout (HE-RUN-002); the Ubicloud lane's ~/shard/results does.
 #
 # --clean-arm-preflight (internal-task, v0.4; CREW.md "Clean no-gstack and no-brain arms") runs scripts/v04/clean-arm-audit.ts
 # preflight before plan: no Capy drive mounted and no gstack installed on this machine or inside the shard's harness images.
@@ -324,8 +327,14 @@ if python3 -c "import json,sys; w=set(sys.argv[2].split(',')); sys.exit(0 if any
   skill_args=(--prereg "$prereg" --cells "$cells" --out "$out")
   [ -z "$skill_root" ] || skill_args+=(--skill-root "$skill_root")
   [ "$skip_build" -eq 0 ] || skill_args+=(--skip-build)
-  log "skill kit: scripts/skill-resolver/shard-kit.ts (inputs, arm images, skill preflight)"
-  bun scripts/skill-resolver/shard-kit.ts "${skill_args[@]}" > "$out/skill-kit.log" 2>&1 || { show_tail "$out/skill-kit.log" 30; log "skill kit or skill preflight failed ($out/skill-kit.log); no trial ran"; exit 2; }
+  kit=scripts/skill-resolver/shard-kit.ts
+  if python3 -c "import json,sys; w=set(sys.argv[2].split(',')); sys.exit(0 if any(c['id'] in w and c.get('skill_arm') and c.get('rung') is not None for c in json.load(open(sys.argv[1]))['cells']) else 1)" "$prereg" "$cells"; then
+    kit=scripts/skills-at-scale/shard-kit.ts
+    log "skill kit: $kit (request set and rung catalogs checked and staged, harness-eval/<h>:sas-<rung> images)"
+  else
+    log "skill kit: $kit (inputs, arm images, skill preflight)"
+  fi
+  bun "$kit" "${skill_args[@]}" > "$out/skill-kit.log" 2>&1 || { show_tail "$out/skill-kit.log" 30; log "skill kit or skill preflight failed ($out/skill-kit.log); no trial ran"; exit 2; }
   grep '^SKILL_KIT' "$out/skill-kit.log" | tee -a "$out/run-shard.log" >&2
   skill_images=$(python3 -c "import json,sys; print(' '.join(json.load(open(sys.argv[1])).get('images') or {}))" "$out/skill-kit.json")
 fi
