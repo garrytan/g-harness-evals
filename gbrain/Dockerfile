@@ -219,8 +219,9 @@ RUN w=/opt/sidecar/world/seed/world.json && if [ -n "$OWN_WORLD" ]; then w=/opt/
 FROM builder AS brain-dev-company-labelled
 ARG GBRAIN_COMMIT
 ARG CORPUS_COMMIT
-RUN env -i PATH="$PATH" HOME=/tmp bun /opt/sidecar/gbrain/build-brain.ts --split dev --brain company --labels readers \
-      --corpus /opt/corpus --world /opt/sidecar/world/seed/world.json --out /brain --staging /tmp/staging \
+ARG OWN_WORLD=
+RUN w=/opt/sidecar/world/seed/world.json && if [ -n "$OWN_WORLD" ]; then w=/opt/sidecar/world/public-world.json; fi && env -i PATH="$PATH" HOME=/tmp bun /opt/sidecar/gbrain/build-brain.ts --split dev --brain company --labels readers \
+      --corpus /opt/corpus --world "$w" --out /brain --staging /tmp/staging \
       --gbrain "bun /opt/gbrain/src/cli.ts" --commit "$GBRAIN_COMMIT" --corpus-commit "$CORPUS_COMMIT"
 
 # internal-task-a: the install bundle, built from the gbrain checkout and the two bot-visible brains, keyless. internal-task-b: the installer

@@ -232,6 +232,17 @@ test('pin.json: the two surfaces with their tool counts, recall on both, the emb
   expect(entrypoint).not.toMatch(/\$OPENAI_API_KEY|\$\{OPENAI_API_KEY/);
 });
 
+test('every dev brain stage builds from the public world when a sealed set brings its own world (OWN_WORLD)', () => {
+  const dockerfile = readFileSync(join(ROOT, 'gbrain', 'Dockerfile'), 'utf8');
+  const stages = dockerfile.split(/^(?=FROM )/m).filter((s) => /--split dev\b/.test(s));
+  expect(stages.length).toBeGreaterThan(0);
+  for (const s of stages) {
+    const name = s.split('\n')[0];
+    expect(`${name}: ${s.includes('ARG OWN_WORLD=')}`).toBe(`${name}: true`);
+    expect(`${name}: ${s.includes('--world "$w"')}`).toBe(`${name}: true`);
+  }
+});
+
 test('keylessEnv passes the embedding route and its timeout through, never a key', () => {
   const saved = { ...process.env };
   process.env.OPENAI_BASE_URL = 'http://host.docker.internal:1/slot/openai';
