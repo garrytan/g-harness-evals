@@ -74,6 +74,37 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 
 **Receipts:** [report](benchmarks/2026-11-16-frontier-shootout/README.md) · [analysis.json](benchmarks/2026-11-16-frontier-shootout/results/analysis/analysis.json) · results PR #619 · no claim check on record
 
+### 52 public Terminal-Bench 2.1 dev tasks (frontier-shootout-2026-11-qm, dev, public)
+
+**Saturated task set.** 32 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 6.2 to 10.4 points (7.2 to 12.0 at the first Holm step). QM ran Claude Opus 5.5 on the same 52 tasks as the November shootout, and is compared with Hermes Agent, OpenClaw and Pi on the same model, from the shootout's published records. The Claude Code row is descriptive. QM's trials ran 4 to 8 days after the comparators' (2026-11-20 to 2026-11-23).
+
+- **Claude Opus 5.5:** 3 preregistered pairs: 3 within 10 points.
+
+| Harness | Version | Model | Pass rate [95% range] | Passes / scored | Cost per solved task [95% range] | Cost per trial | Median time per trial | Preregistered call |
+|---|---|---|---|---|---|---|---|---|
+| QM | 77024e79 | Claude Opus 5.5 | 82.7% [73.1%, 91.0%] | 129 / 156 | $0.76 [$0.48, $1.11] | $0.630 | 216.0 s | within 10 points of Hermes Agent, OpenClaw, Pi |
+| Hermes Agent | v0.23.1 | Claude Opus 5.5 | 82.1% [72.4%, 91.0%] | 128 / 156 | $0.69 [$0.42, $1.08] | $0.566 | 474.0 s | at most 10 points ahead of QM |
+| OpenClaw | 2026.10.6 | Claude Opus 5.5 | 75.6% [64.1%, 85.9%] | 118 / 156 | $0.85 [$0.57, $1.21] | $0.641 | 306.0 s | at most 10 points ahead of QM |
+| Pi | 1.5.0 | Claude Opus 5.5 | 80.1% [69.9%, 89.1%] | 125 / 156 | $0.55 [$0.33, $0.84] | $0.437 | 198.0 s | at most 10 points ahead of QM |
+| Claude Code | 2.1.312 | Claude Opus 5.5 | 85.3% [76.3%, 92.9%] | 133 / 156 | $0.62 [$0.41, $0.89] | $0.532 | 246.0 s | not compared |
+
+**Caveats:**
+
+- Dev tasks at public pins: the 52 public Terminal-Bench 2.1 tasks of frontier-shootout-2026-11, so a result here is not a held-out confirmation.
+- Time: QM's trials ran 2026-11-27 and 2026-11-28; the comparator rows are the shootout's published records from 2026-11-20 to 2026-11-23. Provider-side changes in between are a stated confound.
+- Settings: every model ran at its maker's high effort.
+- Trials ran 4 at a time per VM, so time per trial is contended. Median time per trial is the analysis's median in minutes, rounded to a tenth of a minute, shown here in seconds.
+- "Within 10 points" covers two of the run's labels: "within 10 points, no measurable difference" (QM against Hermes Agent and Pi) and "within 10 points" (QM against OpenClaw: QM was 7.0 points ahead, the interval excludes 0, but the Holm-adjusted difference test did not pass).
+- A provider safety-filter stop counts as a fail. Stops hit 14 of QM's 156 trials (9.0%), all on biology and cryptanalysis tasks, against 6.4% to 9.6% in the comparator cells.
+- Gemini 4 Carbon in QM is left out: both of its pilots failed the plan's supply check (HTTP 429 on 18% and 32% of requests against a 5% limit). This says nothing about how well Carbon does in QM.
+- GPT-6.2 Sol ran in QM too, and is read within QM only, so it has no row here.
+- Own-harness row (Claude Code) is descriptive: it runs only its own lab's model, so it is in no comparison.
+- Every cell is a plain harness: no gstack, no gbrain.
+- Cost per solved task is the cell's recorded spend at list price through our metering proxy (reservation charges for streams that never finished left out), divided by its scored passes.
+- Calls come only from the run's preregistered comparisons; rows are in the run's own order, which is not a ranking.
+
+**Receipts:** [report](benchmarks/2026-11-21-qm-shootout-followup/README.md) · [analysis.json](benchmarks/2026-11-21-qm-shootout-followup/results/analysis/analysis.json) · results PR #664 · no claim check on record
+
 ### 52 public Terminal-Bench 2.1 dev tasks (frontier-shootout-2026-11-tb, dev, public)
 
 0 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 6.7 to 19.9 points (7.8 to 23.0 at the first Holm step). Each model is compared only with Claude Opus 5.5 in the same harness: Hermes Agent, OpenClaw and Pi for the frontier models, Pi and one other harness for the rest. The own-harness rows (Claude Code, Codex, Gemini CLI, Grok Build, Muse Code) are descriptive.

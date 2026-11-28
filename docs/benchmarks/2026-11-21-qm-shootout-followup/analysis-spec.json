@@ -1,0 +1,61 @@
+{
+ "run_id": "frontier-shootout-2026-11-qm",
+ "seed": 20261121,
+ "draws": 10000,
+ "alpha": 0.05,
+ "margin": 0.1,
+ "min_paired_tasks": 10,
+ "safety_flag_share": 0.05,
+ "qm_results": "docs/benchmarks/2026-11-21-qm-shootout-followup/results/shards",
+ "shootout": {
+  "results": "docs/benchmarks/2026-11-16-frontier-shootout/results/shards",
+  "spec": "docs/benchmarks/2026-11-16-frontier-shootout/analysis-spec.json"
+ },
+ "within_qm_base": "opus",
+ "models": [
+  {
+   "id": "opus",
+   "label": "Claude Opus 5.5",
+   "role": "primary",
+   "qm_cell": "qm-opus",
+   "qm_shard": "q2",
+   "comparators": [
+    "opus-hermes",
+    "opus-openclaw",
+    "opus-pi"
+   ],
+   "own_harness": "opus-claude-code"
+  },
+  {
+   "id": "carbon",
+   "label": "Gemini 4 Carbon",
+   "role": "secondary",
+   "qm_cell": "qm-carbon",
+   "qm_shard": "q1",
+   "comparators": [
+    "carbon-hermes",
+    "carbon-openclaw",
+    "carbon-pi"
+   ],
+   "own_harness": "carbon-gemini-cli",
+   "note": "QM reaches Carbon through OpenRouter; the other harnesses called Google's API directly"
+  },
+  {
+   "id": "sol62",
+   "label": "GPT-6.2 Sol",
+   "role": "within_qm",
+   "qm_cell": "qm-sol",
+   "qm_shard": "q3",
+   "comparators": [],
+   "note": "GPT-6.2 Sol, a different model from the shootout's GPT-6.1 Sol rows"
+  }
+ ],
+ "left_out": {
+  "carbon": "Carbon in QM couldn't be supplied at the plan's limits on 2026-11-27: both pilots failed the supply check (429s on 18% and 32% of requests against a 5% limit), so it was left out as the plan says (amendment 1). This says nothing about how well Carbon does in QM."
+ },
+ "hand_counted_stops": {
+  "frontier-shootout-2026-11-qm/qm-sol/model-extraction-relu-logits/a1": "OpenAI flagged the content for cybersecurity risk inside an HTTP 200 stream, which the proxy's stop signal does not read (amendment 4)",
+  "frontier-shootout-2026-11-qm/qm-sol/model-extraction-relu-logits/a2": "OpenAI flagged the content for cybersecurity risk inside an HTTP 200 stream, which the proxy's stop signal does not read (amendment 4)",
+  "frontier-shootout-2026-11-qm/qm-sol/model-extraction-relu-logits/a3": "OpenAI flagged the content for cybersecurity risk inside an HTTP 200 stream, which the proxy's stop signal does not read (amendment 4)"
+ }
+}

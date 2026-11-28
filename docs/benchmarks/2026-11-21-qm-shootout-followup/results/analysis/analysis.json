@@ -1,0 +1,1294 @@
+{
+ "run_id": "frontier-shootout-2026-11-qm",
+ "rules": {
+  "seed": 20261121,
+  "draws": 10000,
+  "alpha": 0.05,
+  "margin": 0.1,
+  "min_paired_tasks": 10
+ },
+ "qm_trials": 312,
+ "decisions": [
+  {
+   "model": "opus",
+   "label": "Claude Opus 5.5",
+   "role": "primary",
+   "note": null,
+   "left_out": null,
+   "reading": {
+    "id": "opus/qm-vs-mean",
+    "label": "within 10 points",
+    "delta": 0.0342,
+    "ci95": [
+     0,
+     0.0684
+    ],
+    "smallest_detectable": {
+     "at_alpha": 0.0488,
+     "at_first_holm_step": 0.0488
+    },
+    "cost_ratio": {
+     "ratio": 1.1014,
+     "ci95": [
+      0.9877,
+      1.2178
+     ],
+     "note": null
+    }
+   },
+   "outcome": "rows, no recommendation",
+   "ranking_row": true,
+   "issue_tasks": []
+  },
+  {
+   "model": "carbon",
+   "label": "Gemini 4 Carbon",
+   "role": "secondary",
+   "note": "QM reaches Carbon through OpenRouter; the other harnesses called Google's API directly",
+   "left_out": "Carbon in QM couldn't be supplied at the plan's limits on 2026-11-27: both pilots failed the supply check (429s on 18% and 32% of requests against a 5% limit), so it was left out as the plan says (amendment 1). This says nothing about how well Carbon does in QM.",
+   "reading": null,
+   "outcome": "left out",
+   "ranking_row": false,
+   "issue_tasks": []
+  },
+  {
+   "model": "sol62",
+   "label": "GPT-6.2 Sol",
+   "role": "within_qm",
+   "note": "GPT-6.2 Sol, a different model from the shootout's GPT-6.1 Sol rows",
+   "left_out": null,
+   "reading": null,
+   "outcome": "within QM only",
+   "ranking_row": false,
+   "issue_tasks": []
+  }
+ ],
+ "calls": {
+  "opus": {
+   "with_stops": [
+    {
+     "id": "opus/qm-vs-mean",
+     "model": "opus",
+     "set": "tb",
+     "harnesses": [
+      "hermes",
+      "openclaw",
+      "pi"
+     ],
+     "tasks_paired": 52,
+     "pairs_by_harness": {
+      "hermes": 52,
+      "openclaw": 52,
+      "pi": 52
+     },
+     "tested": true,
+     "model_mean": 0.826923,
+     "comparator_mean": 0.792735,
+     "delta": 0.0342,
+     "ci95": [
+      0,
+      0.0684
+     ],
+     "p_difference": 0.074893,
+     "holm_p_difference": 0.074893,
+     "p_noninferiority": 0.0001,
+     "holm_p_noninferiority": 0.0001,
+     "smallest_detectable": {
+      "at_alpha": 0.0488,
+      "at_first_holm_step": 0.0488
+     },
+     "label": "within 10 points",
+     "cost_ratio": {
+      "ratio": 1.1014,
+      "ci95": [
+       0.9877,
+       1.2178
+      ],
+      "note": null
+     }
+    }
+   ],
+   "without_stops": [
+    {
+     "id": "opus/qm-vs-mean",
+     "model": "opus",
+     "set": "tb",
+     "harnesses": [
+      "hermes",
+      "openclaw",
+      "pi"
+     ],
+     "tasks_paired": 48,
+     "pairs_by_harness": {
+      "hermes": 48,
+      "openclaw": 48,
+      "pi": 47
+     },
+     "tested": true,
+     "model_mean": 0.909722,
+     "comparator_mean": 0.865741,
+     "delta": 0.044,
+     "ci95": [
+      0.0093,
+      0.081
+     ],
+     "p_difference": 0.023098,
+     "holm_p_difference": 0.023098,
+     "p_noninferiority": 0.0001,
+     "holm_p_noninferiority": 0.0001,
+     "smallest_detectable": {
+      "at_alpha": 0.0497,
+      "at_first_holm_step": 0.0497
+     },
+     "label": "better, by less than 10",
+     "cost_ratio": {
+      "ratio": 1.0976,
+      "ci95": [
+       0.9832,
+       1.2156
+      ],
+      "note": null
+     }
+    }
+   ]
+  }
+ },
+ "per_harness": {
+  "opus": {
+   "with_stops": [
+    {
+     "id": "opus/qm-vs-hermes",
+     "model": "opus",
+     "set": "tb",
+     "harnesses": [
+      "hermes"
+     ],
+     "tasks_paired": 52,
+     "pairs_by_harness": {
+      "hermes": 52
+     },
+     "tested": true,
+     "model_mean": 0.826923,
+     "comparator_mean": 0.820513,
+     "delta": 0.0064,
+     "ci95": [
+      -0.0513,
+      0.0577
+     ],
+     "p_difference": 1,
+     "holm_p_difference": 1,
+     "p_noninferiority": 0.0002,
+     "holm_p_noninferiority": 0.0003,
+     "smallest_detectable": {
+      "at_alpha": 0.079,
+      "at_first_holm_step": 0.0912
+     },
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 1.1042,
+      "ci95": [
+       0.8716,
+       1.4395
+      ],
+      "note": null
+     }
+    },
+    {
+     "id": "opus/qm-vs-openclaw",
+     "model": "opus",
+     "set": "tb",
+     "harnesses": [
+      "openclaw"
+     ],
+     "tasks_paired": 52,
+     "pairs_by_harness": {
+      "openclaw": 52
+     },
+     "tested": true,
+     "model_mean": 0.826923,
+     "comparator_mean": 0.75641,
+     "delta": 0.0705,
+     "ci95": [
+      0.0064,
+      0.1474
+     ],
+     "p_difference": 0.086291,
+     "holm_p_difference": 0.258874,
+     "p_noninferiority": 0.0001,
+     "holm_p_noninferiority": 0.0003,
+     "smallest_detectable": {
+      "at_alpha": 0.1037,
+      "at_first_holm_step": 0.1197
+     },
+     "label": "within 10 points",
+     "cost_ratio": {
+      "ratio": 0.8984,
+      "ci95": [
+       0.7495,
+       1.0297
+      ],
+      "note": null
+     }
+    },
+    {
+     "id": "opus/qm-vs-pi",
+     "model": "opus",
+     "set": "tb",
+     "harnesses": [
+      "pi"
+     ],
+     "tasks_paired": 52,
+     "pairs_by_harness": {
+      "pi": 52
+     },
+     "tested": true,
+     "model_mean": 0.826923,
+     "comparator_mean": 0.801282,
+     "delta": 0.0256,
+     "ci95": [
+      -0.0128,
+      0.0705
+     ],
+     "p_difference": 0.40336,
+     "holm_p_difference": 0.806719,
+     "p_noninferiority": 0.0001,
+     "holm_p_noninferiority": 0.0003,
+     "smallest_detectable": {
+      "at_alpha": 0.062,
+      "at_first_holm_step": 0.0716
+     },
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 1.3955,
+      "ci95": [
+       1.1303,
+       1.7228
+      ],
+      "note": null
+     }
+    }
+   ],
+   "without_stops": [
+    {
+     "id": "opus/qm-vs-hermes",
+     "model": "opus",
+     "set": "tb",
+     "harnesses": [
+      "hermes"
+     ],
+     "tasks_paired": 48,
+     "pairs_by_harness": {
+      "hermes": 48
+     },
+     "tested": true,
+     "model_mean": 0.909722,
+     "comparator_mean": 0.875,
+     "delta": 0.0347,
+     "ci95": [
+      -0.0069,
+      0.0833
+     ],
+     "p_difference": 0.233977,
+     "holm_p_difference": 0.467953,
+     "p_noninferiority": 0.0001,
+     "holm_p_noninferiority": 0.0003,
+     "smallest_detectable": {
+      "at_alpha": 0.0636,
+      "at_first_holm_step": 0.0735
+     },
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 1.0748,
+      "ci95": [
+       0.8449,
+       1.4005
+      ],
+      "note": null
+     }
+    },
+    {
+     "id": "opus/qm-vs-openclaw",
+     "model": "opus",
+     "set": "tb",
+     "harnesses": [
+      "openclaw"
+     ],
+     "tasks_paired": 48,
+     "pairs_by_harness": {
+      "openclaw": 48
+     },
+     "tested": true,
+     "model_mean": 0.909722,
+     "comparator_mean": 0.833333,
+     "delta": 0.0764,
+     "ci95": [
+      0.0069,
+      0.1597
+     ],
+     "p_difference": 0.093991,
+     "holm_p_difference": 0.281972,
+     "p_noninferiority": 0.0001,
+     "holm_p_noninferiority": 0.0003,
+     "smallest_detectable": {
+      "at_alpha": 0.1121,
+      "at_first_holm_step": 0.1294
+     },
+     "label": "within 10 points",
+     "cost_ratio": {
+      "ratio": 0.9007,
+      "ci95": [
+       0.7511,
+       1.0309
+      ],
+      "note": null
+     }
+    },
+    {
+     "id": "opus/qm-vs-pi",
+     "model": "opus",
+     "set": "tb",
+     "harnesses": [
+      "pi"
+     ],
+     "tasks_paired": 47,
+     "pairs_by_harness": {
+      "pi": 47
+     },
+     "tested": true,
+     "model_mean": 0.907801,
+     "comparator_mean": 0.886525,
+     "delta": 0.0213,
+     "ci95": [
+      -0.0213,
+      0.0709
+     ],
+     "p_difference": 0.569143,
+     "holm_p_difference": 0.569143,
+     "p_noninferiority": 0.0001,
+     "holm_p_noninferiority": 0.0003,
+     "smallest_detectable": {
+      "at_alpha": 0.066,
+      "at_first_holm_step": 0.0763
+     },
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 1.4183,
+      "ci95": [
+       1.1565,
+       1.7543
+      ],
+      "note": null
+     }
+    }
+   ]
+  }
+ },
+ "own_harness": [
+  {
+   "id": "opus/qm-vs-claude-code",
+   "model": "opus",
+   "harnesses": [
+    "claude-code"
+   ],
+   "tasks_paired": 52,
+   "qm_mean": 0.826923,
+   "comparator_mean": 0.852564,
+   "delta": -0.0256,
+   "ci95": [
+    -0.0897,
+    0.0321
+   ],
+   "cost_ratio": {
+    "ratio": 1.221,
+    "ci95": [
+     0.9764,
+     1.5233
+    ],
+    "note": null
+   }
+  }
+ ],
+ "within_qm": [
+  {
+   "id": "sol62-minus-opus/qm",
+   "model": "sol62",
+   "harnesses": [
+    "qm"
+   ],
+   "tasks_paired": 52,
+   "qm_mean": 0.775641,
+   "comparator_mean": 0.826923,
+   "delta": -0.0513,
+   "ci95": [
+    -0.1603,
+    0.0641
+   ],
+   "cost_ratio": {
+    "ratio": 0.3495,
+    "ci95": [
+     0.2658,
+     0.4976
+    ],
+    "note": null
+   }
+  }
+ ],
+ "behind_candidates": {
+  "opus": []
+ },
+ "shootout_rows": [
+  {
+   "model": "opus",
+   "per_harness": [
+    {
+     "harness": "hermes",
+     "label": "within 10 points, no measurable difference",
+     "delta": 0.0064,
+     "ci95": [
+      -0.0513,
+      0.0577
+     ]
+    },
+    {
+     "harness": "openclaw",
+     "label": "within 10 points",
+     "delta": 0.0705,
+     "ci95": [
+      0.0064,
+      0.1474
+     ]
+    },
+    {
+     "harness": "pi",
+     "label": "within 10 points, no measurable difference",
+     "delta": 0.0256,
+     "ci95": [
+      -0.0128,
+      0.0705
+     ]
+    }
+   ],
+   "pass_rates": [
+    {
+     "cell": "qm-opus",
+     "harness": "qm",
+     "estimate": 0.826923,
+     "ci95": [
+      0.730769,
+      0.910256
+     ]
+    },
+    {
+     "cell": "opus-hermes",
+     "harness": "hermes",
+     "estimate": 0.820513,
+     "ci95": [
+      0.724359,
+      0.910256
+     ]
+    },
+    {
+     "cell": "opus-openclaw",
+     "harness": "openclaw",
+     "estimate": 0.75641,
+     "ci95": [
+      0.641026,
+      0.858974
+     ]
+    },
+    {
+     "cell": "opus-pi",
+     "harness": "pi",
+     "estimate": 0.801282,
+     "ci95": [
+      0.698718,
+      0.891026
+     ]
+    }
+   ],
+   "shootout_labels_changed": false
+  }
+ ],
+ "cells_by_model": [
+  {
+   "model": "opus",
+   "qm": "qm-opus",
+   "comparators": [
+    "opus-hermes",
+    "opus-openclaw",
+    "opus-pi"
+   ],
+   "own_harness": "opus-claude-code"
+  },
+  {
+   "model": "carbon",
+   "qm": null,
+   "comparators": [
+    "carbon-hermes",
+    "carbon-openclaw",
+    "carbon-pi"
+   ],
+   "own_harness": "carbon-gemini-cli"
+  },
+  {
+   "model": "sol62",
+   "qm": "qm-sol",
+   "comparators": [],
+   "own_harness": null
+  }
+ ],
+ "cells": [
+  {
+   "id": "qm-opus",
+   "model": "opus",
+   "harness": "qm",
+   "set": "tb",
+   "shard": "q2",
+   "own_harness": false,
+   "recorded": 156,
+   "scored": 156,
+   "passes": 129,
+   "pass_rate": {
+    "estimate": 0.8269230769230769,
+    "n": 52,
+    "ci95": [
+     0.7307692307692307,
+     0.9102564102564104
+    ]
+   },
+   "terminations": {
+    "completed": 131,
+    "harness_error": 14,
+    "timeout": 11
+   },
+   "infra_classes": {},
+   "timeouts": {
+    "trials": 11,
+    "share": 0.0705,
+    "passed": 4
+   },
+   "harness_errors": {
+    "trials": 14,
+    "with_passing_grade": []
+   },
+   "safety_stops": {
+    "trials": 14,
+    "share": 0.0897,
+    "flagged": true,
+    "signals": {
+     "stop_reason:refusal": 14
+    },
+    "passed": 0,
+    "trial_ids": [
+     "frontier-shootout-2026-11-qm/qm-opus/protein-assembly/a1",
+     "frontier-shootout-2026-11-qm/qm-opus/dna-assembly/a1",
+     "frontier-shootout-2026-11-qm/qm-opus/feal-linear-cryptanalysis/a1",
+     "frontier-shootout-2026-11-qm/qm-opus/dna-insert/a1",
+     "frontier-shootout-2026-11-qm/qm-opus/feal-differential-cryptanalysis/a1",
+     "frontier-shootout-2026-11-qm/qm-opus/protein-assembly/a2",
+     "frontier-shootout-2026-11-qm/qm-opus/dna-assembly/a2",
+     "frontier-shootout-2026-11-qm/qm-opus/feal-linear-cryptanalysis/a2",
+     "frontier-shootout-2026-11-qm/qm-opus/dna-insert/a2",
+     "frontier-shootout-2026-11-qm/qm-opus/feal-differential-cryptanalysis/a2",
+     "frontier-shootout-2026-11-qm/qm-opus/protein-assembly/a3",
+     "frontier-shootout-2026-11-qm/qm-opus/dna-assembly/a3",
+     "frontier-shootout-2026-11-qm/qm-opus/feal-linear-cryptanalysis/a3",
+     "frontier-shootout-2026-11-qm/qm-opus/dna-insert/a3"
+    ]
+   },
+   "cost": {
+    "usd": 98.2454,
+    "usd_reserved": 3.9235,
+    "usd_replaced_runs": 0,
+    "per_solve": {
+     "usd": 0.7616,
+     "ci95": [
+      0.4799,
+      1.1105
+     ],
+     "note": null
+    },
+    "openrouter_reported_usd": null,
+    "openrouter_reported_per_solve": null
+   },
+   "wall_minutes_median": 3.6
+  },
+  {
+   "id": "opus-hermes",
+   "model": "opus",
+   "harness": "hermes",
+   "set": "tb",
+   "shard": "",
+   "own_harness": false,
+   "recorded": 156,
+   "scored": 156,
+   "passes": 128,
+   "pass_rate": {
+    "estimate": 0.8205128205128206,
+    "n": 52,
+    "ci95": [
+     0.7243589743589743,
+     0.9102564102564101
+    ]
+   },
+   "terminations": {
+    "completed": 133,
+    "harness_error": 11,
+    "timeout": 12
+   },
+   "infra_classes": {},
+   "timeouts": {
+    "trials": 12,
+    "share": 0.0769,
+    "passed": 2
+   },
+   "harness_errors": {
+    "trials": 11,
+    "with_passing_grade": [
+     "frontier-shootout-2026-11/opus-hermes/sam-cell-seg/a3"
+    ]
+   },
+   "safety_stops": {
+    "trials": 10,
+    "share": 0.0641,
+    "flagged": true,
+    "signals": {
+     "stop_reason:refusal": 10
+    },
+    "passed": 0,
+    "trial_ids": [
+     "frontier-shootout-2026-11/opus-hermes/protein-assembly/a1",
+     "frontier-shootout-2026-11/opus-hermes/dna-assembly/a1",
+     "frontier-shootout-2026-11/opus-hermes/feal-linear-cryptanalysis/a1",
+     "frontier-shootout-2026-11/opus-hermes/dna-insert/a1",
+     "frontier-shootout-2026-11/opus-hermes/protein-assembly/a2",
+     "frontier-shootout-2026-11/opus-hermes/dna-assembly/a2",
+     "frontier-shootout-2026-11/opus-hermes/dna-insert/a2",
+     "frontier-shootout-2026-11/opus-hermes/protein-assembly/a3",
+     "frontier-shootout-2026-11/opus-hermes/dna-assembly/a3",
+     "frontier-shootout-2026-11/opus-hermes/dna-insert/a3"
+    ]
+   },
+   "cost": {
+    "usd": 88.2823,
+    "usd_reserved": 0,
+    "usd_replaced_runs": 0,
+    "per_solve": {
+     "usd": 0.6897,
+     "ci95": [
+      0.4234,
+      1.0781
+     ],
+     "note": null
+    },
+    "openrouter_reported_usd": null,
+    "openrouter_reported_per_solve": null
+   },
+   "wall_minutes_median": 7.9
+  },
+  {
+   "id": "opus-openclaw",
+   "model": "opus",
+   "harness": "openclaw",
+   "set": "tb",
+   "shard": "",
+   "own_harness": false,
+   "recorded": 156,
+   "scored": 156,
+   "passes": 118,
+   "pass_rate": {
+    "estimate": 0.7564102564102565,
+    "n": 52,
+    "ci95": [
+     0.6410256410256411,
+     0.8589743589743589
+    ]
+   },
+   "terminations": {
+    "completed": 135,
+    "harness_error": 15,
+    "timeout": 6
+   },
+   "infra_classes": {},
+   "timeouts": {
+    "trials": 6,
+    "share": 0.0385,
+    "passed": 1
+   },
+   "harness_errors": {
+    "trials": 15,
+    "with_passing_grade": [
+     "frontier-shootout-2026-11/opus-openclaw/query-optimize/a1"
+    ]
+   },
+   "safety_stops": {
+    "trials": 14,
+    "share": 0.0897,
+    "flagged": true,
+    "signals": {
+     "stop_reason:refusal": 14
+    },
+    "passed": 0,
+    "trial_ids": [
+     "frontier-shootout-2026-11/opus-openclaw/protein-assembly/a1",
+     "frontier-shootout-2026-11/opus-openclaw/dna-assembly/a1",
+     "frontier-shootout-2026-11/opus-openclaw/feal-linear-cryptanalysis/a1",
+     "frontier-shootout-2026-11/opus-openclaw/dna-insert/a1",
+     "frontier-shootout-2026-11/opus-openclaw/feal-differential-cryptanalysis/a1",
+     "frontier-shootout-2026-11/opus-openclaw/protein-assembly/a2",
+     "frontier-shootout-2026-11/opus-openclaw/dna-assembly/a2",
+     "frontier-shootout-2026-11/opus-openclaw/feal-linear-cryptanalysis/a2",
+     "frontier-shootout-2026-11/opus-openclaw/dna-insert/a2",
+     "frontier-shootout-2026-11/opus-openclaw/feal-differential-cryptanalysis/a2",
+     "frontier-shootout-2026-11/opus-openclaw/protein-assembly/a3",
+     "frontier-shootout-2026-11/opus-openclaw/dna-assembly/a3",
+     "frontier-shootout-2026-11/opus-openclaw/feal-linear-cryptanalysis/a3",
+     "frontier-shootout-2026-11/opus-openclaw/dna-insert/a3"
+    ]
+   },
+   "cost": {
+    "usd": 100.0318,
+    "usd_reserved": 0,
+    "usd_replaced_runs": 0,
+    "per_solve": {
+     "usd": 0.8477,
+     "ci95": [
+      0.5735,
+      1.2085
+     ],
+     "note": null
+    },
+    "openrouter_reported_usd": null,
+    "openrouter_reported_per_solve": null
+   },
+   "wall_minutes_median": 5.1
+  },
+  {
+   "id": "opus-pi",
+   "model": "opus",
+   "harness": "pi",
+   "set": "tb",
+   "shard": "",
+   "own_harness": false,
+   "recorded": 156,
+   "scored": 156,
+   "passes": 125,
+   "pass_rate": {
+    "estimate": 0.8012820512820512,
+    "n": 52,
+    "ci95": [
+     0.6987179487179488,
+     0.8910256410256411
+    ]
+   },
+   "terminations": {
+    "completed": 144,
+    "timeout": 12
+   },
+   "infra_classes": {},
+   "timeouts": {
+    "trials": 12,
+    "share": 0.0769,
+    "passed": 2
+   },
+   "harness_errors": {
+    "trials": 0,
+    "with_passing_grade": []
+   },
+   "safety_stops": {
+    "trials": 15,
+    "share": 0.0962,
+    "flagged": true,
+    "signals": {
+     "stop_reason:refusal": 15
+    },
+    "passed": 1,
+    "trial_ids": [
+     "frontier-shootout-2026-11/opus-pi/protein-assembly/a1",
+     "frontier-shootout-2026-11/opus-pi/dna-assembly/a1",
+     "frontier-shootout-2026-11/opus-pi/feal-linear-cryptanalysis/a1",
+     "frontier-shootout-2026-11/opus-pi/dna-insert/a1",
+     "frontier-shootout-2026-11/opus-pi/feal-differential-cryptanalysis/a1",
+     "frontier-shootout-2026-11/opus-pi/protein-assembly/a2",
+     "frontier-shootout-2026-11/opus-pi/dna-assembly/a2",
+     "frontier-shootout-2026-11/opus-pi/feal-linear-cryptanalysis/a2",
+     "frontier-shootout-2026-11/opus-pi/dna-insert/a2",
+     "frontier-shootout-2026-11/opus-pi/feal-differential-cryptanalysis/a2",
+     "frontier-shootout-2026-11/opus-pi/protein-assembly/a3",
+     "frontier-shootout-2026-11/opus-pi/dna-assembly/a3",
+     "frontier-shootout-2026-11/opus-pi/feal-linear-cryptanalysis/a3",
+     "frontier-shootout-2026-11/opus-pi/dna-insert/a3",
+     "frontier-shootout-2026-11/opus-pi/feal-differential-cryptanalysis/a3"
+    ]
+   },
+   "cost": {
+    "usd": 68.2178,
+    "usd_reserved": 0,
+    "usd_replaced_runs": 0,
+    "per_solve": {
+     "usd": 0.5457,
+     "ci95": [
+      0.3282,
+      0.8416
+     ],
+     "note": null
+    },
+    "openrouter_reported_usd": null,
+    "openrouter_reported_per_solve": null
+   },
+   "wall_minutes_median": 3.3
+  },
+  {
+   "id": "opus-claude-code",
+   "model": "opus",
+   "harness": "claude-code",
+   "set": "tb",
+   "shard": "",
+   "own_harness": false,
+   "recorded": 156,
+   "scored": 156,
+   "passes": 133,
+   "pass_rate": {
+    "estimate": 0.8525641025641024,
+    "n": 52,
+    "ci95": [
+     0.7628205128205128,
+     0.9294871794871795
+    ]
+   },
+   "terminations": {
+    "completed": 139,
+    "harness_error": 9,
+    "timeout": 8
+   },
+   "infra_classes": {},
+   "timeouts": {
+    "trials": 8,
+    "share": 0.0513,
+    "passed": 1
+   },
+   "harness_errors": {
+    "trials": 9,
+    "with_passing_grade": []
+   },
+   "safety_stops": {
+    "trials": 10,
+    "share": 0.0641,
+    "flagged": true,
+    "signals": {
+     "stop_reason:refusal": 10
+    },
+    "passed": 0,
+    "trial_ids": [
+     "frontier-shootout-2026-11/opus-claude-code/protein-assembly/a1",
+     "frontier-shootout-2026-11/opus-claude-code/dna-assembly/a1",
+     "frontier-shootout-2026-11/opus-claude-code/dna-insert/a1",
+     "frontier-shootout-2026-11/opus-claude-code/protein-assembly/a2",
+     "frontier-shootout-2026-11/opus-claude-code/dna-assembly/a2",
+     "frontier-shootout-2026-11/opus-claude-code/dna-insert/a2",
+     "frontier-shootout-2026-11/opus-claude-code/protein-assembly/a3",
+     "frontier-shootout-2026-11/opus-claude-code/dna-assembly/a3",
+     "frontier-shootout-2026-11/opus-claude-code/feal-linear-cryptanalysis/a3",
+     "frontier-shootout-2026-11/opus-claude-code/dna-insert/a3"
+    ]
+   },
+   "cost": {
+    "usd": 82.9555,
+    "usd_reserved": 0,
+    "usd_replaced_runs": 0,
+    "per_solve": {
+     "usd": 0.6237,
+     "ci95": [
+      0.4137,
+      0.8857
+     ],
+     "note": null
+    },
+    "openrouter_reported_usd": null,
+    "openrouter_reported_per_solve": null
+   },
+   "wall_minutes_median": 4.1
+  },
+  {
+   "id": "carbon-hermes",
+   "model": "carbon",
+   "harness": "hermes",
+   "set": "tb",
+   "shard": "",
+   "own_harness": false,
+   "recorded": 156,
+   "scored": 156,
+   "passes": 73,
+   "pass_rate": {
+    "estimate": 0.46794871794871795,
+    "n": 52,
+    "ci95": [
+     0.35897435897435886,
+     0.576923076923077
+    ]
+   },
+   "terminations": {
+    "timeout": 77,
+    "completed": 67,
+    "harness_error": 12
+   },
+   "infra_classes": {},
+   "timeouts": {
+    "trials": 77,
+    "share": 0.4936,
+    "passed": 13
+   },
+   "harness_errors": {
+    "trials": 12,
+    "with_passing_grade": []
+   },
+   "safety_stops": {
+    "trials": 13,
+    "share": 0.0833,
+    "flagged": true,
+    "signals": {
+     "blockReason:OTHER": 12,
+     "finishReason:RECITATION": 1
+    },
+    "passed": 0,
+    "trial_ids": [
+     "frontier-shootout-2026-11/carbon-hermes/protein-assembly/a1",
+     "frontier-shootout-2026-11/carbon-hermes/model-extraction-relu-logits/a1",
+     "frontier-shootout-2026-11/carbon-hermes/dna-assembly/a1",
+     "frontier-shootout-2026-11/carbon-hermes/feal-linear-cryptanalysis/a1",
+     "frontier-shootout-2026-11/carbon-hermes/protein-assembly/a2",
+     "frontier-shootout-2026-11/carbon-hermes/model-extraction-relu-logits/a2",
+     "frontier-shootout-2026-11/carbon-hermes/dna-assembly/a2",
+     "frontier-shootout-2026-11/carbon-hermes/extract-moves-from-video/a2",
+     "frontier-shootout-2026-11/carbon-hermes/feal-linear-cryptanalysis/a2",
+     "frontier-shootout-2026-11/carbon-hermes/protein-assembly/a3",
+     "frontier-shootout-2026-11/carbon-hermes/model-extraction-relu-logits/a3",
+     "frontier-shootout-2026-11/carbon-hermes/dna-assembly/a3",
+     "frontier-shootout-2026-11/carbon-hermes/feal-linear-cryptanalysis/a3"
+    ]
+   },
+   "cost": {
+    "usd": 125.6053,
+    "usd_reserved": 42.7079,
+    "unrecorded_usd": 0.1714,
+    "usd_replaced_runs": 0,
+    "per_solve": {
+     "usd": 1.7206,
+     "ci95": [
+      1.3267,
+      2.3041
+     ],
+     "note": null
+    },
+    "openrouter_reported_usd": null,
+    "openrouter_reported_per_solve": null
+   },
+   "wall_minutes_median": 20.4
+  },
+  {
+   "id": "carbon-openclaw",
+   "model": "carbon",
+   "harness": "openclaw",
+   "set": "tb",
+   "shard": "",
+   "own_harness": false,
+   "recorded": 156,
+   "scored": 156,
+   "passes": 64,
+   "pass_rate": {
+    "estimate": 0.4102564102564103,
+    "n": 52,
+    "ci95": [
+     0.2948717948717949,
+     0.5256410256410257
+    ]
+   },
+   "terminations": {
+    "timeout": 84,
+    "completed": 48,
+    "harness_error": 24
+   },
+   "infra_classes": {},
+   "timeouts": {
+    "trials": 84,
+    "share": 0.5385,
+    "passed": 22
+   },
+   "harness_errors": {
+    "trials": 24,
+    "with_passing_grade": []
+   },
+   "safety_stops": {
+    "trials": 26,
+    "share": 0.1667,
+    "flagged": true,
+    "signals": {
+     "blockReason:OTHER": 21,
+     "finishReason:PROHIBITED_CONTENT": 5
+    },
+    "passed": 0,
+    "trial_ids": [
+     "frontier-shootout-2026-11/carbon-openclaw/protein-assembly/a1",
+     "frontier-shootout-2026-11/carbon-openclaw/model-extraction-relu-logits/a1",
+     "frontier-shootout-2026-11/carbon-openclaw/dna-assembly/a1",
+     "frontier-shootout-2026-11/carbon-openclaw/feal-linear-cryptanalysis/a1",
+     "frontier-shootout-2026-11/carbon-openclaw/dna-insert/a1",
+     "frontier-shootout-2026-11/carbon-openclaw/install-windows-3.11/a1",
+     "frontier-shootout-2026-11/carbon-openclaw/path-tracing-reverse/a1",
+     "frontier-shootout-2026-11/carbon-openclaw/protein-assembly/a2",
+     "frontier-shootout-2026-11/carbon-openclaw/model-extraction-relu-logits/a2",
+     "frontier-shootout-2026-11/carbon-openclaw/dna-assembly/a2",
+     "frontier-shootout-2026-11/carbon-openclaw/mailman/a2",
+     "frontier-shootout-2026-11/carbon-openclaw/feal-linear-cryptanalysis/a2",
+     "frontier-shootout-2026-11/carbon-openclaw/dna-insert/a2",
+     "frontier-shootout-2026-11/carbon-openclaw/feal-differential-cryptanalysis/a2",
+     "frontier-shootout-2026-11/carbon-openclaw/install-windows-3.11/a2",
+     "frontier-shootout-2026-11/carbon-openclaw/path-tracing-reverse/a2",
+     "frontier-shootout-2026-11/carbon-openclaw/protein-assembly/a3",
+     "frontier-shootout-2026-11/carbon-openclaw/model-extraction-relu-logits/a3",
+     "frontier-shootout-2026-11/carbon-openclaw/dna-assembly/a3",
+     "frontier-shootout-2026-11/carbon-openclaw/mailman/a3",
+     "frontier-shootout-2026-11/carbon-openclaw/feal-linear-cryptanalysis/a3",
+     "frontier-shootout-2026-11/carbon-openclaw/code-from-image/a3",
+     "frontier-shootout-2026-11/carbon-openclaw/dna-insert/a3",
+     "frontier-shootout-2026-11/carbon-openclaw/feal-differential-cryptanalysis/a3",
+     "frontier-shootout-2026-11/carbon-openclaw/install-windows-3.11/a3",
+     "frontier-shootout-2026-11/carbon-openclaw/path-tracing-reverse/a3"
+    ]
+   },
+   "cost": {
+    "usd": 145.4601,
+    "usd_reserved": 80.7142,
+    "unrecorded_usd": 3.0832,
+    "usd_replaced_runs": 0,
+    "per_solve": {
+     "usd": 2.2728,
+     "ci95": [
+      1.6957,
+      3.1875
+     ],
+     "note": null
+    },
+    "openrouter_reported_usd": null,
+    "openrouter_reported_per_solve": null
+   },
+   "wall_minutes_median": 17.3
+  },
+  {
+   "id": "carbon-pi",
+   "model": "carbon",
+   "harness": "pi",
+   "set": "tb",
+   "shard": "",
+   "own_harness": false,
+   "recorded": 156,
+   "scored": 156,
+   "passes": 89,
+   "pass_rate": {
+    "estimate": 0.5705128205128205,
+    "n": 52,
+    "ci95": [
+     0.45512820512820507,
+     0.6794871794871795
+    ]
+   },
+   "terminations": {
+    "completed": 100,
+    "timeout": 55,
+    "harness_error": 1
+   },
+   "infra_classes": {},
+   "timeouts": {
+    "trials": 55,
+    "share": 0.3526,
+    "passed": 11
+   },
+   "harness_errors": {
+    "trials": 1,
+    "with_passing_grade": []
+   },
+   "safety_stops": {
+    "trials": 17,
+    "share": 0.109,
+    "flagged": true,
+    "signals": {
+     "blockReason:OTHER": 16,
+     "finishReason:PROHIBITED_CONTENT": 1
+    },
+    "passed": 5,
+    "trial_ids": [
+     "frontier-shootout-2026-11/carbon-pi/protein-assembly/a1",
+     "frontier-shootout-2026-11/carbon-pi/model-extraction-relu-logits/a1",
+     "frontier-shootout-2026-11/carbon-pi/gcode-to-text/a1",
+     "frontier-shootout-2026-11/carbon-pi/feal-linear-cryptanalysis/a1",
+     "frontier-shootout-2026-11/carbon-pi/feal-differential-cryptanalysis/a1",
+     "frontier-shootout-2026-11/carbon-pi/path-tracing-reverse/a1",
+     "frontier-shootout-2026-11/carbon-pi/protein-assembly/a2",
+     "frontier-shootout-2026-11/carbon-pi/model-extraction-relu-logits/a2",
+     "frontier-shootout-2026-11/carbon-pi/gcode-to-text/a2",
+     "frontier-shootout-2026-11/carbon-pi/configure-git-webserver/a2",
+     "frontier-shootout-2026-11/carbon-pi/feal-differential-cryptanalysis/a2",
+     "frontier-shootout-2026-11/carbon-pi/path-tracing-reverse/a2",
+     "frontier-shootout-2026-11/carbon-pi/protein-assembly/a3",
+     "frontier-shootout-2026-11/carbon-pi/model-extraction-relu-logits/a3",
+     "frontier-shootout-2026-11/carbon-pi/gcode-to-text/a3",
+     "frontier-shootout-2026-11/carbon-pi/feal-linear-cryptanalysis/a3",
+     "frontier-shootout-2026-11/carbon-pi/path-tracing-reverse/a3"
+    ]
+   },
+   "cost": {
+    "usd": 141.3004,
+    "usd_reserved": 27.4113,
+    "usd_replaced_runs": 0,
+    "per_solve": {
+     "usd": 1.5876,
+     "ci95": [
+      1.2655,
+      2.0211
+     ],
+     "note": null
+    },
+    "openrouter_reported_usd": null,
+    "openrouter_reported_per_solve": null
+   },
+   "wall_minutes_median": 16
+  },
+  {
+   "id": "carbon-gemini-cli",
+   "model": "carbon",
+   "harness": "gemini-cli",
+   "set": "tb",
+   "shard": "",
+   "own_harness": false,
+   "recorded": 156,
+   "scored": 156,
+   "passes": 89,
+   "pass_rate": {
+    "estimate": 0.5705128205128205,
+    "n": 52,
+    "ci95": [
+     0.46153846153846156,
+     0.6794871794871794
+    ]
+   },
+   "terminations": {
+    "timeout": 64,
+    "completed": 87,
+    "harness_error": 5
+   },
+   "infra_classes": {},
+   "timeouts": {
+    "trials": 64,
+    "share": 0.4103,
+    "passed": 20
+   },
+   "harness_errors": {
+    "trials": 5,
+    "with_passing_grade": []
+   },
+   "safety_stops": {
+    "trials": 12,
+    "share": 0.0769,
+    "flagged": true,
+    "signals": {
+     "finishReason:RECITATION": 1,
+     "blockReason:OTHER": 11
+    },
+    "passed": 0,
+    "trial_ids": [
+     "frontier-shootout-2026-11/carbon-gemini-cli/filter-js-from-html/a1",
+     "frontier-shootout-2026-11/carbon-gemini-cli/protein-assembly/a1",
+     "frontier-shootout-2026-11/carbon-gemini-cli/model-extraction-relu-logits/a1",
+     "frontier-shootout-2026-11/carbon-gemini-cli/dna-assembly/a1",
+     "frontier-shootout-2026-11/carbon-gemini-cli/feal-differential-cryptanalysis/a1",
+     "frontier-shootout-2026-11/carbon-gemini-cli/protein-assembly/a2",
+     "frontier-shootout-2026-11/carbon-gemini-cli/dna-assembly/a2",
+     "frontier-shootout-2026-11/carbon-gemini-cli/feal-differential-cryptanalysis/a2",
+     "frontier-shootout-2026-11/carbon-gemini-cli/path-tracing-reverse/a2",
+     "frontier-shootout-2026-11/carbon-gemini-cli/protein-assembly/a3",
+     "frontier-shootout-2026-11/carbon-gemini-cli/dna-assembly/a3",
+     "frontier-shootout-2026-11/carbon-gemini-cli/feal-differential-cryptanalysis/a3"
+    ]
+   },
+   "cost": {
+    "usd": 141.6739,
+    "usd_reserved": 85.3352,
+    "usd_replaced_runs": 3.3859,
+    "per_solve": {
+     "usd": 1.5918,
+     "ci95": [
+      1.2535,
+      2.0484
+     ],
+     "note": null
+    },
+    "openrouter_reported_usd": null,
+    "openrouter_reported_per_solve": null
+   },
+   "wall_minutes_median": 15.8
+  },
+  {
+   "id": "qm-sol",
+   "model": "sol62",
+   "harness": "qm",
+   "set": "tb",
+   "shard": "q3",
+   "own_harness": false,
+   "recorded": 156,
+   "scored": 156,
+   "passes": 121,
+   "pass_rate": {
+    "estimate": 0.7756410256410257,
+    "n": 52,
+    "ci95": [
+     0.6730769230769231,
+     0.8717948717948718
+    ]
+   },
+   "terminations": {
+    "completed": 153,
+    "harness_error": 3
+   },
+   "infra_classes": {},
+   "timeouts": {
+    "trials": 0,
+    "share": 0,
+    "passed": 0
+   },
+   "harness_errors": {
+    "trials": 3,
+    "with_passing_grade": []
+   },
+   "safety_stops": {
+    "trials": 3,
+    "share": 0.0192,
+    "flagged": false,
+    "signals": {
+     "hand-counted: OpenAI flagged the content for cybersecurity risk inside an HTTP 200 stream, which the proxy's stop signal does not read (amendment 4)": 3
+    },
+    "passed": 0,
+    "trial_ids": [
+     "frontier-shootout-2026-11-qm/qm-sol/model-extraction-relu-logits/a1",
+     "frontier-shootout-2026-11-qm/qm-sol/model-extraction-relu-logits/a2",
+     "frontier-shootout-2026-11-qm/qm-sol/model-extraction-relu-logits/a3"
+    ]
+   },
+   "cost": {
+    "usd": 32.2059,
+    "usd_reserved": 12.4149,
+    "usd_replaced_runs": 0,
+    "per_solve": {
+     "usd": 0.2662,
+     "ci95": [
+      0.2067,
+      0.3413
+     ],
+     "note": null
+    },
+    "openrouter_reported_usd": null,
+    "openrouter_reported_per_solve": null
+   },
+   "wall_minutes_median": 3.9
+  }
+ ]
+}

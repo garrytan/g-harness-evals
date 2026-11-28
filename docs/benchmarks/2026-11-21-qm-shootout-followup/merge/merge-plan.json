@@ -1,0 +1,34 @@
+{
+ "run_id": "frontier-shootout-2026-11-qm",
+ "paths": "relative to the directory that holds every shard results directory (on the run controller; the private raw release holds the same trees)",
+ "set_aside": {
+  "q1": "qm-carbon pilot 1 (stage pilot): uncounted diagnostics; both Carbon pilots failed supply, so Carbon is left out (amendment 1)",
+  "pilot2-q1": "qm-carbon pilot2: uncounted diagnostics, Carbon left out (amendment 1)"
+ },
+ "shards": [
+  {
+   "shard": "q2",
+   "dirs": [
+    {
+     "label": "a",
+     "path": "q2/results"
+    }
+   ]
+  },
+  {
+   "shard": "q3",
+   "dirs": [
+    {
+     "label": "a",
+     "path": "q3/results"
+    }
+   ],
+   "reruns": [
+    {
+     "label": "b",
+     "path": "rerun1-q3/results"
+    }
+   ]
+  }
+ ]
+}

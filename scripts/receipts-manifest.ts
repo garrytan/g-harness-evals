@@ -149,6 +149,7 @@ export const REPORT_ELSEWHERE: Record<string, string> = {
   'docs/benchmarks/2026-11-02-v04-cal-r4': 'docs/benchmarks/2026-11-02-v04-cal-r1/report.md',
   'docs/benchmarks/2026-11-02-v04-transfer': 'docs/benchmarks/2026-11-02-v04-cal-r1/report.md',
   'docs/benchmarks/2026-11-16-frontier-shootout': 'docs/benchmarks/2026-11-16-frontier-shootout/README.md',
+  'docs/benchmarks/2026-11-21-qm-shootout-followup': 'docs/benchmarks/2026-11-21-qm-shootout-followup/README.md',
 };
 
 const sha256 = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');

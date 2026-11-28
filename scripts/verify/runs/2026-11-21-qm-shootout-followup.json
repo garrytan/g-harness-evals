@@ -1,0 +1,35 @@
+{
+  "run": "2026-11-21-qm-shootout-followup",
+  "about": "frontier-shootout-2026-11-qm: QM on Claude Opus 5.5 and GPT-6.2 Sol on the frontier shootout's 52 Terminal-Bench 2.1 tasks, against the shootout's own Hermes, OpenClaw, Pi and Claude Code records on Opus 5.5. The merge (scripts/frontier-harbor/shootout-merge.ts with merge/merge-plan.json) and the preregistered analysis (scripts/frontier-harbor/qm-shootout.ts with analysis-spec.json, amendment 3) behind results/ and README.md.",
+  "steps": [
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-harbor/qm-shootout.ts",
+        "--spec",
+        "{run}/analysis-spec.json",
+        "--out",
+        "{run}/results/analysis"
+      ],
+      "outputs": [
+        "results/analysis/analysis.json",
+        "results/analysis/analysis.md"
+      ],
+      "timeout_s": 600
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "The merged per-shard records (results/shards/q2 and q3)",
+      "reason": "shootout-merge.ts wrote them from the q2 and q3 results directories on the run controller (q3 with its rerun1 stage, amendment 4); verify uses them as this run's receipts. Those directories are in the private raw release raw-frontier-shootout-2026-11-qm, listed in reproduce.md."
+    },
+    {
+      "what": "The usage digests (results/shards/*/digest.proxy-usage.ndjson) that the analysis reads for safety stops",
+      "reason": "scripts/frontier-harbor/usage-digest.ts wrote them from each shard's proxy-usage.ndjson, which stays in the private raw release listed in reproduce.md."
+    },
+    {
+      "what": "The comparator records (results/comparators/s06 to s09)",
+      "reason": "Byte copies of the frontier shootout's committed shards s06 to s09 (docs/benchmarks/2026-11-16-frontier-shootout/results/shards/), kept here so the paired cost ratios read them beside QM's records; a test checks that the copies match."
+    }
+  ]
+}
