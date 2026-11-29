@@ -4,11 +4,12 @@
 // docker that plays a harness against a fake Anthropic endpoint. Keyless: capture mode with dummy keys, no Docker daemon.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { GradeResult } from '../runner/contracts.ts';
-import { executeRun, privateTrialDir } from '../runner/trial/run.ts';
+import { executeRun, moveStagedTrial, privateTrialDir } from '../runner/trial/run.ts';
 import { trialKey } from '../runner/trial/proxy.ts';
 import { loadTask } from '../runner/trial/task.ts';
 import { buildManifest, cellModels, loadPrereg } from '../runner/run.ts';
@@ -643,6 +644,36 @@ describe('the runner on a skill-requests cell (serve entry, fixture adapter, fak
     expect(runLog).not.toContain('answered');
     expect(privateTrialDir('/a/shard/results', '/a/shard/results/trials/c/t/r1')).toBe('/a/shard/.results.private-trials/trials/c/t/r1');
   }, 120_000);
+
+  test('a scrubbed private trial still reaches a run directory on another filesystem: an EXDEV rename falls back to copy, then remove', () => {
+    const dir = scratch();
+    const staged = privateTrialDir(join(dir, 'results'), join(dir, 'results', 'trials', 'c', 't', 'r1'));
+    const final = join(dir, 'results', 'trials', 'c', 't', 'r1');
+    mkdirSync(join(staged, 'logs'), { recursive: true });
+    writeFileSync(join(staged, 'got-skill.json'), '{"opened":[]}');
+    writeFileSync(join(staged, 'logs', 'run.log'), 'scrubbed');
+    symlinkSync('logs/run.log', join(staged, 'latest.log'));
+    mkdirSync(final, { recursive: true });
+    writeFileSync(join(final, 'stale.txt'), 'from an earlier attempt');
+    const crossDevice = () => { throw Object.assign(new Error('EXDEV: cross-device link not permitted, rename'), { code: 'EXDEV' }); };
+    moveStagedTrial(staged, final, crossDevice);
+    expect(readFileSync(join(final, 'logs', 'run.log'), 'utf8')).toBe('scrubbed');
+    expect(readFileSync(join(final, 'got-skill.json'), 'utf8')).toBe('{"opened":[]}');
+    expect(readlinkSync(join(final, 'latest.log'))).toBe('logs/run.log');
+    expect(readFileSync(join(final, 'latest.log'), 'utf8')).toBe('scrubbed');
+    expect(existsSync(join(final, 'stale.txt'))).toBe(false);
+    expect(existsSync(staged)).toBe(false);
+    mkdirSync(staged, { recursive: true });
+    const denied = () => { throw Object.assign(new Error('EACCES: permission denied, rename'), { code: 'EACCES' }); };
+    expect(() => moveStagedTrial(staged, final, denied)).toThrow('EACCES');
+    expect(existsSync(staged)).toBe(true);
+    writeFileSync(join(staged, 'kept.txt'), 'paid');
+    spawnSync('mkfifo', [join(staged, 'pipe')]);
+    expect(() => moveStagedTrial(staged, final, crossDevice)).toThrow();
+    expect(existsSync(final)).toBe(false);
+    expect(readdirSync(dirname(final)).filter((f) => f.includes('.partial-'))).toEqual([]);
+    expect(readFileSync(join(staged, 'kept.txt'), 'utf8')).toBe('paid');
+  });
 
   test('a private cell refuses a run directory inside the repository', async () => {
     const dir = scratch();

@@ -14,7 +14,8 @@
 // skills when the manifest marks none), each with a line cut from its description (the plan's decision D policy).
 // --image builds harness-eval/<h>:sas-base (harness-eval/<h>:dev, or :<from> into sas-base-<from>, plus Bun, gbrain and bin/) and
 // harness-eval/<h>:sas-<tag> (sas-base plus the catalog and the json files, labelled harness-eval.sas-catalog=<the rung's
-// catalog_hash>, which run preflight checks against each skills-at-scale cell's catalog).
+// catalog_hash>, which run preflight checks against each skills-at-scale cell's catalog, and harness-eval.sas-gbrain=<the gbrain
+// commit>, which shard-kit.ts --skip-build checks before it reuses the image).
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -32,12 +33,15 @@ export const PIN = JSON.parse(readFileSync(join(HERE, 'gbrain-pin.json'), 'utf8'
  *  --gbrain-commit (or SAS_GBRAIN_COMMIT) names. */
 export function gbrainRelease(tag?: string, commit?: string) {
   const t = tag || process.env.SAS_GBRAIN_TAG || PIN.tag;
+  if (t === PIN.tag && commit && commit !== PIN.commit) throw new Error('gbrain ' + t + ' is the pin, whose commit is ' + PIN.commit + ', not ' + commit + '; fix: name the pinned commit, or a different tag with its own commit');
   const c = t === PIN.tag ? PIN.commit : commit || process.env.SAS_GBRAIN_COMMIT;
   if (!c || !/^[0-9a-f]{40}$/.test(c)) throw new Error('gbrain ' + t + ' is not the pin (' + PIN.tag + '), so it needs its full 40-character commit; fix: pass --gbrain-commit <sha> (or SAS_GBRAIN_COMMIT), from git ls-remote https://github.com/' + PIN.repo + ' refs/tags/' + t);
   return { tag: t, version: t.replace(/^v/, ''), commit: c, pinned: t === PIN.tag };
 }
 /** The image label that names the catalog a sas-<tag> image carries, by the rung manifest's catalog_hash (shard-kit catalogHashOf). */
 export const CATALOG_LABEL = 'harness-eval.sas-catalog';
+/** The image label that names the gbrain commit a sas-<tag> image installed. */
+export const GBRAIN_LABEL = 'harness-eval.sas-gbrain';
 /** Why an image cannot run a cell whose catalog is the rung manifest at manifestPath, or null: the image's CATALOG_LABEL value
  *  (empty when it has none) must equal that manifest's catalog_hash, or the trial would score against another catalog. */
 export function imageCatalogProblem(image: string, label: string, manifestPath: string): string | null {
@@ -144,7 +148,7 @@ export function buildImages(kit: string, harnesses: string[], tag: string, from 
       'RUN BUN_INSTALL=' + KIT_DIR + '/bun bun install -g github:' + PIN.repo + '#' + g.gbrain_commit + ' && test "$(' + KIT_DIR + '/bun/bin/gbrain --version)" = "gbrain ' + g.gbrain_version + '" && chmod -R a+rX ' + KIT_DIR + '/bun\n' +
       'COPY . ' + KIT_DIR + '/bin/\n');
     const image = 'harness-eval/' + h + ':sas-' + tag;
-    run(['docker', 'build', '-q', '-f', '-', '--label', CATALOG_LABEL + '=' + g.catalog_hash, '-t', image, kit], 'docker build ' + image,
+    run(['docker', 'build', '-q', '-f', '-', '--label', CATALOG_LABEL + '=' + g.catalog_hash, '--label', GBRAIN_LABEL + '=' + g.gbrain_commit, '-t', image, kit], 'docker build ' + image,
       'FROM ' + base + '\nUSER root\nCOPY catalog ' + KIT_DIR + '/catalog/\nCOPY kit.json pins.json system-preamble.md ' + KIT_DIR + '/\nRUN chmod -R a+rX ' + KIT_DIR + '\n');
     images.push(image);
   }

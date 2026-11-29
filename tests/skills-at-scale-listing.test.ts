@@ -88,6 +88,8 @@ describe('the synthetic ladder', () => {
     expect(() => gbrainRelease('v9.9.9.0')).toThrow('needs its full 40-character commit');
     expect(() => gbrainRelease('v9.9.9.0', 'abc123')).toThrow('needs its full 40-character commit');
     expect(gbrainRelease('v9.9.9.0', 'a'.repeat(40))).toEqual({ tag: 'v9.9.9.0', version: '9.9.9.0', commit: 'a'.repeat(40), pinned: false });
+    expect(gbrainRelease(PIN.tag, PIN.commit)).toEqual({ tag: PIN.tag, version: PIN.version, commit: PIN.commit, pinned: true });
+    expect(() => gbrainRelease(PIN.tag, 'a'.repeat(40))).toThrow('is the pin, whose commit is ' + PIN.commit + ', not ' + 'a'.repeat(40));
   });
   test('an image runs a cell only when its catalog label is the cell manifest\'s catalog_hash', () => {
     const root = mkdtempSync(join(tmpdir(), 'sas-label-'));

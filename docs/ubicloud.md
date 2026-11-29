@@ -197,7 +197,7 @@ The VM's phases: create to ready 82 s (19 s on an earlier VM the same evening), 
 
 ### 2026-11-26: `--incremental-pull` copies back only what changed
 
-`run-shard.sh --incremental-pull` (also a `fanout.sh` option) makes each mid-run pull copy only the files that changed on the VM since the last good pull, through the new `ubi-runner.sh pull --since-mark FILE [--exclude GLOB]...` (a "harness-evals:" addition), as "Results leave the VM while it runs" says. Why: the gbrain first-run eval's six shards could not copy their whole results tree back every 20 minutes. Tested in `tests/ubi-runner-pull-since-mark.test.ts` and `tests/ubicloud-live-trial-pull.test.ts`.
+`run-shard.sh --incremental-pull` (also a `fanout.sh` option) makes each mid-run pull copy only the files that changed on the VM since the last good pull, through the new `ubi-runner.sh pull --since-mark FILE [--exclude GLOB]...` (a "harness-evals:" addition; `--exclude` also works on a full pull without `--since-mark`, where it goes to `tar --exclude`), as "Results leave the VM while it runs" says. Why: the gbrain first-run eval's six shards could not copy their whole results tree back every 20 minutes. Tested in `tests/ubi-runner-pull-since-mark.test.ts` and `tests/ubicloud-live-trial-pull.test.ts`.
 
 ### 2026-11-18: the runner's quota lock, `room`, full owner ids, and no lost results on a failed pull
 

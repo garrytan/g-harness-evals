@@ -152,4 +152,28 @@ describe('scripts/skills-at-scale/shard-kit.ts', () => {
     expect(skillArmImage({ harness: 'codex', skill_arm: 'native' })).toBe('harness-eval/codex:skills-kit');
     expect(skillArmImage({ harness: 'codex', rung: 100 })).toBeUndefined();
   });
+  test('--skip-build reuses an image only when its labels name the requested gbrain commit and catalog, and build-kit writes both', () => {
+    const commit = 'c'.repeat(40), hash = 'a'.repeat(64);
+    const d = mkdtempSync(join(tmp, 'reuse-'));
+    const bin = join(d, 'bin'), log = join(d, 'docker.log');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'docker'), '#!/usr/bin/env bash\necho "$*" >> ' + JSON.stringify(log) + '\n[ "$1" = build ] && { cat >/dev/null; exit 0; }\ncase "${@: -1}" in\n' +
+      '  *:sas-100) echo "sha256:same ' + commit + ' ' + hash + '" ;;\n  *:sas-351) echo "sha256:unlabelled <no value> ' + hash + '" ;;\n' +
+      '  *:sas-700) echo "sha256:othergbrain ' + 'd'.repeat(40) + ' ' + hash + '" ;;\n  *:sas-1500) echo "sha256:othercatalog ' + commit + ' ' + 'b'.repeat(64) + '" ;;\n  *:sas-empty) echo "sha256:emptycatalog ' + commit + ' " ;;\n  *) exit 1 ;;\nesac\n', { mode: 0o755 });
+    const env = { PATH: bin + ':/usr/bin:/bin', HOME: d };
+    const reuse = spawnSync(process.execPath, ['-e', 'import { reusableImage } from ' + JSON.stringify(join(ROOT, 'scripts/skills-at-scale/shard-kit.ts')) + ';\n' +
+      'console.log(JSON.stringify([...["100", "351", "700", "1500", "missing"].map((r) => reusableImage("harness-eval/codex:sas-" + r, ' + JSON.stringify(commit) + ', ' + JSON.stringify(hash) + ')), reusableImage("harness-eval/codex:sas-empty", ' + JSON.stringify(commit) + ', "")]));'], { encoding: 'utf8', env });
+    expect(reuse.status, reuse.stderr).toBe(0);
+    expect(JSON.parse(reuse.stdout)).toEqual(['sha256:same', null, null, null, null, 'sha256:emptycatalog']);
+    expect(readFileSync(log, 'utf8')).toContain('harness-eval.sas-gbrain');
+    const kit = join(d, 'kit');
+    mkdirSync(join(kit, 'bin'), { recursive: true });
+    writeFileSync(join(kit, 'bin', 'sas-arm'), 'arm');
+    writeFileSync(join(kit, 'kit.json'), JSON.stringify({ gbrain_tag: 'v0', gbrain_version: '0', gbrain_commit: commit, catalog_hash: hash }));
+    const build = spawnSync(process.execPath, ['-e', 'import { buildImages } from ' + JSON.stringify(join(ROOT, 'scripts/skills-at-scale/build-kit.ts')) + ';\nbuildImages(' + JSON.stringify(kit) + ', ["codex"], "100");'], { encoding: 'utf8', env });
+    expect(build.status, build.stderr).toBe(0);
+    const built = readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('build') && l.includes('-t harness-eval/codex:sas-100'))!;
+    expect(built).toContain('--label harness-eval.sas-catalog=' + hash);
+    expect(built).toContain('--label harness-eval.sas-gbrain=' + commit);
+  });
 });

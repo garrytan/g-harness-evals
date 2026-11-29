@@ -26,12 +26,16 @@ B=docs/benchmarks/2026-11-skills-at-scale
 bun scripts/skills-at-scale/analyze.ts --results <raw>/main --rerun <raw>/r2 --rerun <raw>/r3 \
   --requests <sealed>/setl-meta.jsonl --labels <sealed>/labels-l.jsonl --ladder <inputs>/ladder.json \
   --places $B/results/inputs/places.json --pins $B/results/inputs/pins.json \
-  --margins $B/margins.json --judge-check $B/judge-check.json --interim <inputs>/interim/interim.json \
+  --margins $B/margins.json --judge-check $B/judge-check.json --interim <inputs>/interim/interim.json --interim-margins-mismatch-ok \
   --flagged <inputs>/flags/settle/flagged-L.jsonl --settled <inputs>/flags/settle/settled.jsonl \
   --queue <inputs>/adjudication/queue.jsonl --adjudications <inputs>/adjudication/adjudications.jsonl --out <out>
 ```
 
+`--interim-margins-mismatch-ok` is needed because the interim look ran with the plan's default margins and its record does not name them ([deviations.md](deviations.md) item 13); without it `analyze.ts` refuses that record.
+
 The sensitivity look swaps `--rerun <raw>/r2 --rerun <raw>/r3` for `--rerun <raw>/r2 --keep-cap-stops`. The opens-per-request table comes from `python3 $B/results/tools/opens-per-request.py <raw>` ([results/tools/opens-per-request.py](results/tools/opens-per-request.py)) over the merged trial folders.
+
+**A rerun on a newer gbrain costs more on Codex.** Since gbrain #10248, `gbrain setup codex` registers 191 MCP tools instead of 9, so a Codex resolver arm on current gbrain sends many more tool definitions with each request than this run's v0.60.766.0 did, unless the tools are scoped. This comes from gbrain's team (2026-11-29) and is not measured here.
 
 ## How the run was produced
 

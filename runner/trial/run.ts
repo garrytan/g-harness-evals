@@ -19,7 +19,7 @@
 // the key after the trial (HE-CURSOR-003 stops the run). Cursor and proxied cells run in separate invocations (--cells).
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -574,10 +574,28 @@ async function runSkillRequestTrial(outer: TrialContext): Promise<TrialRecord> {
     if (!scrubbed && existsSync(ctx.trialDir)) scrubTrialDir(ctx.trialDir, texts);
     rmSync(taskDir, { recursive: true, force: true });
     // A private trial reaches the run directory only now, scrubbed.
-    if (staged && existsSync(staged)) {
-      rmSync(final, { recursive: true, force: true });
-      mkdirSync(dirname(final), { recursive: true });
-      renameSync(staged, final);
+    if (staged && existsSync(staged)) moveStagedTrial(staged, final);
+  }
+}
+
+/** Moves a scrubbed private trial from its staging folder to the run directory. When --out is a mount point the staging folder
+ *  beside it is on another filesystem and rename fails with EXDEV, so the trial is copied and the staged copy removed. */
+export function moveStagedTrial(staged: string, final: string, rename: (from: string, to: string) => void = renameSync): void {
+  rmSync(final, { recursive: true, force: true });
+  mkdirSync(dirname(final), { recursive: true });
+  try {
+    rename(staged, final);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+    const partial = final + '.partial-' + process.pid;
+    rmSync(partial, { recursive: true, force: true });
+    try {
+      cpSync(staged, partial, { recursive: true, verbatimSymlinks: true });
+    } catch (copyError) {
+      rmSync(partial, { recursive: true, force: true });
+      throw copyError;
     }
+    renameSync(partial, final);
+    rmSync(staged, { recursive: true, force: true });
   }
 }

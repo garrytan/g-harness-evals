@@ -6,7 +6,9 @@
 // before any VM for skill-arm cells without a rung; (c) the skill-resolver layout still uploads kit/, gbrain-linux-x64-musl and
 // inputs/ with symlinks kept as symlinks; (d) a half resolver layout is refused before any VM; fails_when=a rung shard needs files
 // it never reads, a resolver shard launches without its kit, or the resolver upload changes; (e) teardown pulls shard/smoke only
-// after deleting any unscrubbed private trial on the VM; (f) the mirror leaves out the built kits; seam=UBI_RUNNER; no_claim=a real VM.
+// after deleting any unscrubbed private trial on the VM, and the pull itself leaves out every private staging folder, so one a
+// still-running worker makes after the check never leaves the VM; (f) the mirror leaves out the built kits; seam=UBI_RUNNER, and a
+// fake ssh on PATH that runs the real ubi-runner.sh pull in a local folder; no_claim=a real VM.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -113,6 +115,27 @@ describe('--skill-root layouts', () => {
     expect(pull).toBeGreaterThan(guard);
     expect(td.slice(guard, pull)).toContain('; then');
     expect(sh.split('pull "$vm" "shard/smoke"').length).toBe(2);
+    expect(td.slice(pull).split('\n')[0]).toContain("--exclude '*/.*.private-trials'");
+  });
+  test('(e) the smoke pull itself leaves out a private staging folder made again after the teardown check', () => {
+    const sh = readFileSync(join(ROOT, 'scripts', 'ubicloud', 'run-shard.sh'), 'utf8');
+    const line = sh.split('\n').find((l) => l.includes('pull "$vm" "shard/smoke" "$dest"'))!;
+    const excludes = [...line.matchAll(/--exclude '([^']+)'/g)].flatMap((m) => ['--exclude', m[1]!]);
+    expect(excludes.length).toBeGreaterThan(0);
+    const d = realpathSync(mkdtempSync(join(tmpdir(), 'ubi-smoke-pull-')));
+    dirs.push(d);
+    const vmHome = join(d, 'vm-home');
+    for (const f of ['shard/smoke/results/trials.jsonl', 'shard/smoke/.results.private-trials/trials/c/t/r1/request.txt']) { mkdirSync(join(vmHome, f, '..'), { recursive: true }); writeFileSync(join(vmHome, f), 'x'); }
+    const bin = join(d, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'ssh'), '#!/usr/bin/env bash\ncd "$FAKE_VM_HOME" && HOME="$FAKE_VM_HOME" exec bash -c "${@: -1}"\n', { mode: 0o755 });
+    mkdirSync(join(d, 'state', 'vm1'), { recursive: true });
+    writeFileSync(join(d, 'state', 'vm1', 'env'), 'IP=127.0.0.1\n');
+    const env = { PATH: bin + ':/usr/bin:/bin', HOME: d, UBI_RUNNER_STATE: join(d, 'state'), FAKE_VM_HOME: vmHome, UBICLOUD_API_KEY: PLACEHOLDER };
+    const r = spawnSync('bash', [join(ROOT, 'scripts', 'ubicloud', 'ubi-runner.sh'), 'pull', 'vm1', 'shard/smoke', join(d, 'dest'), ...excludes], { encoding: 'utf8', env });
+    expect(r.status, r.stderr).toBe(0);
+    expect(existsSync(join(d, 'dest', 'smoke', 'results', 'trials.jsonl'))).toBe(true);
+    expect(existsSync(join(d, 'dest', 'smoke', '.results.private-trials'))).toBe(false);
   });
   test('(f) the mirror leaves out the built kit of each rung (a copy of the catalog), and keeps its build log', () => {
     const sh = readFileSync(join(ROOT, 'scripts', 'ubicloud', 'run-shard.sh'), 'utf8');

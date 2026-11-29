@@ -423,6 +423,9 @@ describe('provider stops (dated change 2026-11-26, R95)', () => {
     expect(JSON.stringify(full(all).per_rung)).toBe(JSON.stringify(full(ts).per_rung));
     expect(() => withReruns(ts, [rerun])).toThrow(/HE-SCALE-005 5 rerun trial\(s\) replace no provider stop/);
     expect(() => withReruns(main, [rerun, rerun.map((t) => ({ ...t, id: t.id.replace('run-r2/', 'run-r3/') }))])).toThrow(/HE-SCALE-005 5 cell and request pair\(s\) hold more than one counted trial/);
+    expect(() => withReruns(main, [rerun, rerun])).toThrow(/HE-SCALE-005 5 trial\(s\) appear more than once across the main run and its reruns/);
+    const second = { ...main.find((t) => t.id === hit[0]!.id)!, id: hit[0]!.id.replace(/r1$/, 'r2') };
+    expect(() => withReruns([...main, second], [rerun.slice(0, 1), rerun.slice(0, 1)])).toThrow(/HE-SCALE-005 1 trial\(s\) appear more than once/);
   }, 120000);
 });
 
@@ -497,5 +500,95 @@ describe('known answers decide (dated change 2026-11-24, R124)', () => {
     const md = markdown(a);
     for (const k of ['saw right skill', 'opened right skill', 'opened wrong skill', 'no skill opened any']) expect(md).toMatch(new RegExp('\\| ' + k + ' \\(labels from model judges, not checked by a person\\) \\|'));
     expect(md).toMatch(/\| opened target skill \| /);
+  }, 120000);
+});
+
+describe('stops, reruns and the interim record (hardening, 2026-11-28)', () => {
+  const ready = (ts: ScaleTrial[]) => ({ judgeCheck: { n_gold: 100, sources: { 'openai:gpt-6.2-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } }, queue: [], flagged: [],
+    interim: interimLook({ ...base, cells: cellsOf(ts), places: placesFor('claude-code'), trials: ts }) });
+
+  test('a 402 logged before the recorded attempt started is from an earlier, interrupted attempt and makes no stop', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scale-attempt-'));
+    const cells = [{ id: 'cc-native-1500', harness: 'claude-code', model: OPUS, skill_arm: 'native', rung: 1500 }, { id: 'cc-resolver-1500', harness: 'claude-code', model: OPUS, skill_arm: 'resolver', rung: 1500 }];
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ run_id: 'run', cells }));
+    const id = (c: string) => 'run/' + c + '/l-s-000-a/r1';
+    writeFileSync(join(dir, 'trials.jsonl'), cells.map((c) => JSON.stringify({ trial_id: id(c.id), cell: c.id, task: 'l-s-000-a', harness: c.harness, model: c.model, termination: 'completed', cap_stop: c.skill_arm === 'native', started_at: '2026-11-26T10:00:00.000Z' })).join('\n') + '\n');
+    const line = (c: string, outcome: string, at?: string) => JSON.stringify({ key: 'trial-token:' + id(c), provider: 'particle', outcome, status: 402, ...(at ? { at } : {}) });
+    const stops = () => loadScaleTrials(dir).map((t) => [t.provider_stop?.status ?? null, t.cap_stop ?? null]);
+    writeFileSync(join(dir, 'proxy-usage.ndjson'), [line('cc-native-1500', 'refused', '2026-11-26T09:59:59.999Z'), line('cc-resolver-1500', 'forwarded', '2026-11-26T09:00:00.000Z')].join('\n') + '\n');
+    expect(stops()).toEqual([[null, null], [null, null]]);
+    writeFileSync(join(dir, 'proxy-usage.ndjson'), [line('cc-native-1500', 'refused', '2026-11-26T10:00:00.000Z'), line('cc-resolver-1500', 'forwarded', '2026-11-26T10:05:00.000Z')].join('\n') + '\n');
+    expect(stops()).toEqual([[null, true], [402, null]]);
+    writeFileSync(join(dir, 'proxy-usage.ndjson'), [line('cc-native-1500', 'refused'), line('cc-resolver-1500', 'forwarded')].join('\n') + '\n');
+    expect(stops()).toEqual([[null, true], [402, null]]);
+  });
+
+  test('every stop needs a rerun trial in its place: refused when reruns are given, provisional when none are', () => {
+    const ts = trials('claude-code', [OPUS], [1500], {});
+    const hit = ts.filter((t) => t.arm === 'resolver').slice(0, 5);
+    const ids = new Set(hit.map((t) => t.id));
+    const main = ts.map((t) => (ids.has(t.id) ? { ...t, opened: [], provider_stop: { provider: 'particle', status: 402 } } : t));
+    const rerun = hit.map((t) => ({ ...t, id: t.id.replace(/^run\//, 'run-r2/') }));
+    expect(() => withReruns(main, [rerun.slice(1)])).toThrow(/HE-SCALE-005 1 stop\(s\) have no rerun trial in their place, such as /);
+    const left = analyze({ ...base, places: placesFor('claude-code'), trials: withReruns(main, []), ...ready(ts) });
+    expect(left.status.final).toBe(false);
+    expect(left.status.why_not_final).toEqual(['5 stop(s) with no rerun trial in their place (pass the rerun with --rerun)']);
+    const whole = analyze({ ...base, places: placesFor('claude-code'), trials: withReruns(main, [rerun]), ...ready(ts) });
+    expect(whole.status.final).toBe(true);
+  }, 120000);
+
+  test('reruns replace stops by count on each cell and request: two stopped repetitions need two rerun trials, numbered from r1 or not', () => {
+    const one = trials('claude-code', [OPUS], [1500], {}).find((t) => t.arm === 'resolver')!;
+    const rep = (t: ScaleTrial, run: string, r: number) => ({ ...t, id: t.id.replace(/^run\//, run + '/').replace(/\/r1$/, '/r' + r) });
+    const stopped = { ...one, opened: [], provider_stop: { provider: 'particle', status: 402 } };
+    const main = [rep(stopped, 'run', 1), rep(stopped, 'run', 2)];
+    expect(withReruns(main, [[rep(one, 'run-r2', 1), rep(one, 'run-r2', 2)]]).length).toBe(4);
+    expect(() => withReruns(main, [[rep(one, 'run-r2', 1)]])).toThrow(/HE-SCALE-005 1 stop\(s\) have no rerun trial in their place, such as /);
+    expect(withReruns(main, [[rep(one, 'run-r2', 1), rep(one, 'run-r3', 1)]]).length).toBe(4);
+    expect(() => withReruns(main, [[rep(one, 'run-r2', 1), rep(one, 'run-r2', 2), rep(one, 'run-r3', 1)]])).toThrow(/HE-SCALE-005 1 cell and request pair\(s\) hold more than one counted trial per repetition/);
+  });
+
+  test('keep mode scores cap stops and refuses their rerun; the default leaves them out and takes their rerun', () => {
+    const ts = trials('claude-code', [OPUS], [1500], {});
+    const hit = ts.filter((t) => t.arm === 'native').slice(0, 5);
+    const ids = new Set(hit.map((t) => t.id));
+    const main = ts.map((t) => (ids.has(t.id) ? { ...t, termination: 'model_error', opened: [], cap_stop: true as const } : t));
+    const rerun = hit.map((t) => ({ ...t, id: t.id.replace(/^run\//, 'run-r3/') }));
+    const full = (x: ScaleTrial[], keepCapStops = false) => analyze({ ...base, places: placesFor('claude-code'), trials: x, keepCapStops, ...ready(ts) });
+    const dflt = full(withReruns(main, [rerun]));
+    expect(dflt.trials.total).toBe(ts.length);
+    expect(dflt.trials.cap_stops).toEqual({ total: 5, by_cell: { [hit[0]!.cell]: 5 }, kept: false });
+    expect(JSON.stringify(dflt.per_rung)).toBe(JSON.stringify(full(ts).per_rung));
+    expect(dflt.status.final).toBe(true);
+    expect(() => withReruns(main, [rerun], true)).toThrow(/HE-SCALE-005 5 rerun trial\(s\) replace no provider stop, such as/);
+    const kept = full(withReruns(main, [], true), true);
+    expect(kept.trials.total).toBe(ts.length);
+    expect(kept.trials.cap_stops.kept).toBe(true);
+    expect(JSON.stringify(kept.per_rung)).not.toBe(JSON.stringify(dflt.per_rung));
+    expect(kept.status.final).toBe(true);
+  }, 120000);
+
+  test('the interim record names its margins; the final look refuses one with other margins or none unless told the mismatch is known', () => {
+    const ts = trials('claude-code', [OPUS], [1500], {});
+    const wide = { 'claude-code': { wrong_skill: 0.12, no_skill_open: 0.12 } };
+    const plain = interimLook({ ...base, cells: cellsOf(ts), places: placesFor('claude-code'), trials: ts });
+    expect(plain.harnesses['claude-code']).toMatchObject({ margins: { wrong_skill: 0.045, no_skill_open: 0.045 }, margins_source: 'plan expected values, not preregistered' });
+    const prereg = interimLook({ ...base, cells: cellsOf(ts), places: placesFor('claude-code'), trials: ts, margins: wide });
+    expect(prereg.harnesses['claude-code']).toMatchObject({ margins: wide['claude-code'], margins_source: 'preregistered' });
+    const final = (interim: unknown, margins: typeof wide | null, interimMarginsMismatchOk = false) => analyze({ ...base, places: placesFor('claude-code'), trials: ts, interim: interim as never, margins, interimMarginsMismatchOk });
+    expect(() => final(prereg, wide)).not.toThrow();
+    expect(() => final(plain, null)).not.toThrow();
+    expect(() => final(plain, wide)).toThrow(/HE-SCALE-004 the interim record for claude-code used margins \+4\.5 and \+4\.5 \(plan expected values, not preregistered\), this look uses \+12\.0 and \+12\.0 \(preregistered\)/);
+    const unnamed = { ...plain, harnesses: { 'claude-code': (({ margins: _m, margins_source: _s, ...rest }) => rest)(plain.harnesses['claude-code']!) } };
+    expect(() => final(unnamed, wide)).toThrow(/HE-SCALE-004 the interim record for claude-code does not say which harm-bar margins it used/);
+    expect(() => final(unnamed, null)).toThrow(/does not say which harm-bar margins it used/);
+    expect(decision(final(unnamed, wide, true), 'claude-code').margins_source).toBe('preregistered');
+    expect(decision(final(plain, wide, true), 'claude-code').margins).toEqual(wide['claude-code']);
+    const malformed = { ...plain, harnesses: { 'claude-code': (({ margins: _m, ...rest }) => rest)(plain.harnesses['claude-code']!) } };
+    expect(() => final(malformed, null)).toThrow(/HE-SCALE-004 the interim record for claude-code names margins from plan expected values, not preregistered but no numeric/);
+    expect(() => final(malformed, null, true)).not.toThrow();
+    const missing = { ...plain, harnesses: {} };
+    expect(() => final(missing, null)).toThrow(/HE-SCALE-004 the interim record has no entry for claude-code/);
+    expect(() => final(missing, null, true)).not.toThrow();
   }, 120000);
 });

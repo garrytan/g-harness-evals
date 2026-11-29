@@ -10,7 +10,7 @@
 // set is copied to the path the cells name (outside the checkout, mode 0600, since the cells are private) and the catalogs to
 // theirs (.skills-at-scale/, ignored by git). Then build-kit.ts builds harness-eval/<h>:sas-<rung> for each harness and rung in
 // the shard (runner/trial/set-t.ts skillArmImage), at the preregistration's gbrain tag and commit; --skip-build builds only
-// the ones that are missing. Writes <out>/skill-kit.json (the staged inputs and image ids) and prints SKILL_KIT lines.
+// the ones that are missing or whose labels name another gbrain commit or catalog (reusableImage). Writes <out>/skill-kit.json (the staged inputs and image ids) and prints SKILL_KIT lines.
 // Exit 0 when everything is staged and built, 1 when a check or build fails, 2 on usage.
 
 import { spawnSync } from 'node:child_process';
@@ -18,6 +18,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, r
 import { createHash } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { imageCatalogOf, type Cell } from '../../runner/run.ts';
+import { CATALOG_LABEL, GBRAIN_LABEL } from './build-kit.ts';
 
 const ROOT = resolve(dirname(import.meta.path), '..', '..');
 type Prereg = { cells: Cell[]; inputs?: Record<string, unknown>; gbrain?: { tag?: string; commit?: string } };
@@ -93,6 +94,14 @@ export function stageCatalog(src: string, dest: string, want: string): string | 
   return got === want ? null : dest + ' has catalog_hash ' + String(got).slice(0, 12) + ', not the frozen ' + want.slice(0, 12);
 }
 
+/** The id of a built image a shard may use, or null: the image must exist and its labels must name the gbrain commit and the
+ *  catalog_hash the shard needs. --skip-build rebuilds an image that fails this, and a freshly built image must pass it. */
+export function reusableImage(tag: string, gbrainCommit: string, catalogHash: string): string | null {
+  const r = spawnSync('docker', ['image', 'inspect', '-f', '{{.Id}} {{index .Config.Labels "' + GBRAIN_LABEL + '"}} {{index .Config.Labels "' + CATALOG_LABEL + '"}}', tag], { encoding: 'utf8' });
+  const [id, gbrain, catalog] = r.status === 0 ? r.stdout.replace(/\n$/, '').split(' ') : [];
+  return id && gbrain === gbrainCommit && catalog === catalogHash ? id : null;
+}
+
 if (import.meta.main) {
   const argv = process.argv.slice(2);
   const arg = (k: string) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
@@ -118,18 +127,17 @@ if (import.meta.main) {
   ].filter((x): x is string => !!x);
   if (staged.length) finish(staged);
   console.log('SKILL_KIT inputs match the preregistration: ' + plan.requestSets.length + ' request set(s), catalogs at rungs ' + plan.builds.map((b) => b.rung).join(', '));
-  const imageId = (t: string) => { const r = spawnSync('docker', ['image', 'inspect', '-f', '{{.Id}}', t], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() || null : null; };
   const failed: string[] = [];
   for (const b of plan.builds) {
     const tags = b.harnesses.map((h) => 'harness-eval/' + h + ':sas-' + b.rung);
-    const todo = argv.includes('--skip-build') ? b.harnesses.filter((_, i) => !imageId(tags[i]!)) : b.harnesses;
+    const todo = argv.includes('--skip-build') ? b.harnesses.filter((_, i) => !reusableImage(tags[i]!, p.gbrain!.commit!, b.catalogHash)) : b.harnesses;
     if (todo.length) {
       const log = join(out, 'kit-' + b.rung + '.log');
       const r = spawnSync('bun', ['scripts/skills-at-scale/build-kit.ts', '--catalog', b.catalogDir, '--out', join(out, 'kit-' + b.rung), '--image', todo.join(','), '--tag', String(b.rung), '--gbrain', p.gbrain!.tag!, '--gbrain-commit', p.gbrain!.commit!], { cwd: ROOT, encoding: 'utf8' });
       writeFileSync(log, (r.stdout ?? '') + (r.stderr ?? ''));
       if (r.status !== 0) { failed.push('build-kit.ts for rung ' + b.rung + ' (' + todo.join(',') + ') exited ' + r.status + ' (' + log + ')'); continue; }
     }
-    for (const t of tags) { images[t] = imageId(t); if (images[t]) console.log('SKILL_KIT image ' + t + ' ' + images[t]!.slice(0, 19)); else failed.push('image ' + t + ' is missing'); }
+    for (const t of tags) { images[t] = reusableImage(t, p.gbrain!.commit!, b.catalogHash); if (images[t]) console.log('SKILL_KIT image ' + t + ' ' + images[t]!.slice(0, 19)); else failed.push('image ' + t + ' is missing or its labels do not name gbrain ' + p.gbrain!.commit!.slice(0, 12) + ' and catalog ' + b.catalogHash.slice(0, 12)); }
   }
   finish(failed);
 }

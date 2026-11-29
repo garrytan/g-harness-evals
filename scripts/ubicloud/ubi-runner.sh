@@ -1842,19 +1842,20 @@ cmd_sync() {
 # example an optional flake ledger) is reported and skipped, not a failure.
 # harness-evals: --since-mark FILE (relative to /home/ubi) copies only the files whose change time (ctime, which a
 # backdated mtime cannot hide) is after the last pull that used the same FILE, plus every *.sqlite, *.sqlite-wal and
-# *.sqlite-shm, so a ledger never comes back without its journal. Each --exclude GLOB (a find -path pattern) is left out.
+# *.sqlite-shm, so a ledger never comes back without its journal. Each --exclude GLOB (a find -path pattern) is left out,
+# with or without --since-mark (harness-evals: a full pull passes it to tar --exclude, where * also matches /).
 # A file that vanishes before tar reads it is skipped, and a file that grows while read (tar exit 1) still counts as a
 # good pull. Any other file tar cannot stat, open or read (a tar `Cannot` line for any reason but a missing file) keeps the
 # old mark, with a warning, so the next pull sends it again. The mark moves only after the local extract succeeds, so a failed pull is sent again.
 cmd_pull() {
-  local name=$1 from=$2 to=$3 dir rc=0 skip="" mark="" prune="" m
+  local name=$1 from=$2 to=$3 dir rc=0 skip="" mark="" prune="" excl="" m
   shift 3
   while [ $# -gt 0 ]; do
     case $1 in
       # harness-evals: --skip-unreadable lets a mid-run pull skip files the run is still writing
       --skip-unreadable) skip="--ignore-failed-read "; shift ;;
       --since-mark) mark=$2; shift 2 ;;
-      --exclude) prune+="${prune:+ -o }-path $(printf %q "$2")"; shift 2 ;;
+      --exclude) prune+="${prune:+ -o }-path $(printf %q "$2")"; excl+="--exclude=$(printf %q "$2") "; shift 2 ;;
       *) log "pull: unknown option $1"; return 2 ;;
     esac
   done
@@ -1867,7 +1868,7 @@ cmd_pull() {
   esac
   mkdir -p "$to"
   if [ -z "$mark" ]; then
-    remote "$name" "cd $dir && tar ${skip}-czf - $(basename "$from")" | tar -xzf - -C "$to"
+    remote "$name" "cd $dir && tar ${skip}${excl}-czf - $(basename "$from")" | tar -xzf - -C "$to"
     return
   fi
   m='$HOME/'$(printf %q "$mark")

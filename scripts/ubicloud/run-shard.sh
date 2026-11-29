@@ -699,9 +699,11 @@ teardown() {
     elif [ "$pull_rc" -ne 0 ]; then
       results_pulled=0; log "WARNING: the pull of shard/results from $vm failed or brought back no results/"
     fi
-    # a private trial the smoke or the shard left unscrubbed (interrupted, or its scrub failed) never leaves the VM (internal-task)
+    # a private trial the smoke or the shard left unscrubbed (interrupted, or its scrub failed) never leaves the VM (internal-task);
+    # the pull itself also leaves out every staging folder (runner/trial/run.ts privateTrialDir), so one a still-running
+    # worker makes again after the check is not copied either
     if vssh 'rm -rf ~/shard/smoke/.*.private-trials ~/shard/.*.private-trials; ! ls -d ~/shard/smoke/.*.private-trials >/dev/null 2>&1' 2>>"$dest/lane.log"; then
-      bash "$runner" pull "$vm" "shard/smoke" "$dest" 2>/dev/null || log "WARNING: no shard/smoke on the VM to pull"
+      bash "$runner" pull "$vm" "shard/smoke" "$dest" --exclude '*/.*.private-trials' 2>/dev/null || log "WARNING: no shard/smoke on the VM to pull"
     else
       log "WARNING: could not confirm that no unscrubbed private trial is left under shard/smoke on $vm, so shard/smoke is not pulled"
     fi

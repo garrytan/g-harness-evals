@@ -7,13 +7,19 @@
 //   bun scripts/skills-at-scale/analyze.ts --results <merged results dir> --requests <setl.jsonl> --labels <labels-l.jsonl>
 //       --ladder <ladder.json> --places <places.json> [--pins <pins.json>] [--margins <margins.json>]
 //       [--adjudications <adjudications.jsonl>] [--queue <queue.jsonl>] [--judge-check <judge-check.json>]
-//       [--interim <interim.json>] [--flagged <flagged.jsonl>] [--settled <settled.jsonl>] [--rerun <results dir>]... [--keep-cap-stops]
-//       --out <dir>
+//       [--interim <interim.json> [--interim-margins-mismatch-ok]] [--flagged <flagged.jsonl>] [--settled <settled.jsonl>]
+//       [--rerun <results dir>]... [--keep-cap-stops] --out <dir>
 //
 //   --rerun: merged results of a rerun of the main run's provider stops (rerun-provider-stops.json) or cap stops; each rerun
-//     trial takes the place of the stop on the same cell and request (withReruns).
+//     trial takes the place of one stop on the same cell and request (withReruns), every stop needs one, and no trial may
+//     appear twice (the same results directory passed twice, say).
+//     Without --rerun, a stop with no trial in its place keeps the status provisional.
 //   --keep-cap-stops: the sensitivity run (dated change 2026-11-27): cap stops count with the outcomes they recorded, as
 //     before that change, and no rerun may replace one.
+//   --interim-margins-mismatch-ok: accept an --interim record whose harm-bar margins differ from this look's, or that does not
+//     say which margins it used, or that has no entry for a harness the final look decides (skills-at-scale-2026-11's record:
+//     its deviations.md item 13, and it has no codex entry because every codex attempt at the look was a stop). Without it
+//     analyze refuses one.
 //
 // Inputs:
 //   <results>/manifest.json and trials.jsonl, shaped like #449's results/merged (runner/run.ts, scripts/merge-shards.ts). Every
@@ -23,8 +29,9 @@
 //     with at least 40 characters of description or a resolver line, or by name only, and how many requests carried a
 //     resolver block, which the no-skill block rate reads). A trial with no saw-skill.json has no value for
 //     outcome 1 and is counted under "no value". A trial whose key ("trial-token:<trial_id>") has a status 402 line in a
-//     proxy-usage.ndjson (a shard's own, or <shard>.proxy-usage.ndjson in a merged directory) whose outcome is forwarded is a
-//     provider stop: the provider refused the call for want of credit, so the trial is no result, never a miss. A trial that trials.jsonl marks cap_stop true and whose key has a status 402 line with outcome refused is a cap stop: the proxy's own lease guard refused the call, a runner event, so it is no result either (dated change 2026-11-27). Both looks leave provider stops out of
+//     proxy-usage.ndjson (a shard's own, or <shard>.proxy-usage.ndjson in a merged directory) whose outcome is forwarded, at or
+//     after the started_at trials.jsonl records for it (the log is append-only across a resume, so an earlier attempt's line
+//     does not count, as in runner/trial/run.ts), is a provider stop: the provider refused the call for want of credit, so the trial is no result, never a miss. A trial that trials.jsonl marks cap_stop true and whose key has a status 402 line with outcome refused, from that same attempt, is a cap stop: the proxy's own lease guard refused the call, a runner event, so it is no result either (dated change 2026-11-27). Both looks leave provider stops out of
 //     every outcome and report them by cell (dated change 2026-11-26, R95).
 //   --requests: set L rows {id, kind: skill|none, target, stratum, half} (gen-set-l.ts). Requests cluster by target skill; a
 //     no-skill request is its own cluster.
@@ -65,7 +72,7 @@
 //   bun scripts/skills-at-scale/analyze.ts --look interim [the same inputs] [--planned-effect <json>] [--margins <json>] --out <dir>
 // on those trials (--results may repeat, once per shard's results as they stand, since merge-shards.ts refuses unfinished
 // shards); it refuses (HE-SCALE-004) unless every 1,500-skill request cell the manifest plans has a trial on each interim
-// request, so a cell, model or harness with no trials at all also stops it. It writes <out>/interim.json with each harness's z, conditional power under the planned effect
+// request, so a cell, model or harness with no trials at all also stops it. It writes <out>/interim.json with each harness's z, the harm-bar margins it used and their source, conditional power under the planned effect
 // (--planned-effect {<harness>: effect}, else the plan's smallest detectable differences: 8.9 points on one model, 6.3 on
 // two) and its decision. The bounds are two-look O'Brien-Fleming bounds at each test's own alpha (power.ts obfBounds): 2.80
 // and 1.98 for the two-sided 0.05 primary, the same for the one-sided 0.025 harm bars (nominal 0.00258 at the interim and
@@ -74,8 +81,9 @@
 // interim data when it also clears the +5 bar, and every output says it stopped early and that the estimate is possibly
 // overstated. stop_futility (conditional power under 10%) and stop_loss (z <= -2.80) fail the 1,500 step, so by the fixed
 // sequence nothing smaller is tested and the harness's run can stop. continue runs to the end, where the 1,500 primary
-// needs z >= 1.98 as well as the +5 bar. The final analysis takes the record with --interim <interim.json>; without it the
-// status stays provisional.
+// needs z >= 1.98 as well as the +5 bar. The final analysis takes the record with --interim <interim.json>, and refuses it
+// (HE-SCALE-004) when its margins differ from the final look's, it names none, or it has no entry for a harness, unless
+// --interim-margins-mismatch-ok; without it the status stays provisional.
 //
 // Flagged trials (internal-task, 2026-11-19): --flagged <flagged.jsonl> (flags.ts) lists the trials #491's cd handling could get
 // wrong, and --settled <settled.jsonl> (adjudicate-flags.ts) their verdicts from two readers. A settled trial counts with
@@ -129,22 +137,50 @@ export type ScaleTrial = Trial & { rung: number; usage: { input_tokens: number; 
 /** A provider stop or a cap stop: no result, left out of both looks and every outcome. */
 export const isStop = (t: ScaleTrial) => !!(t.provider_stop || t.cap_stop);
 
-/** Provider stops by cell, the trials both looks leave out. */
+/** A trial's cell and request; its repetition is the last part of its id (r1, r2 ...), and a rerun numbers its own from r1. */
+const pairKey = (t: ScaleTrial) => t.cell + '|' + t.task;
+
+/** Per cell and request: the repetitions the plan holds (the distinct repetition ids, since a rerun's are a subset of the main
+ *  run's), the trials that are not stops, and whether any trial is a stop. */
+function pairCounts(trials: ScaleTrial[], stop: (t: ScaleTrial) => boolean) {
+  const m = new Map<string, { reps: Set<string>; live: number; stopped: boolean }>();
+  for (const t of trials) {
+    const c = m.get(pairKey(t)) ?? { reps: new Set<string>(), live: 0, stopped: false };
+    c.reps.add(t.id.split('/').at(-1)!);
+    if (stop(t)) c.stopped = true; else c.live++;
+    m.set(pairKey(t), c);
+  }
+  return m;
+}
+
+/** One entry per stop (a provider stop, or a cap stop unless they are kept) that no trial outside a stop has replaced on its cell
+ *  and request: the pair's repetitions minus its trials that are not stops. */
+export function unreplacedStops(trials: ScaleTrial[], keepCapStops = false): string[] {
+  const stop = (t: ScaleTrial) => (keepCapStops ? !!t.provider_stop : isStop(t));
+  return [...pairCounts(trials, stop)].filter(([, c]) => c.stopped && c.live < c.reps.size).flatMap(([k, c]) => Array(c.reps.size - c.live).fill(k)).sort();
+}
+
 /** The final look's trials from the main run's merged results and any rerun of its provider stops (skills-at-scale-2026-11-r2,
- *  dated change 2026-11-26): a rerun trial takes the place of the provider stop on the same cell and request, which stays in
- *  the list as a stop and is left out by analyze. Refused when a cell and request holds more than one trial that is not a stop,
- *  or a rerun trial with no provider stop to replace. */
+ *  dated change 2026-11-26): each rerun trial takes the place of one stop on the same cell and request, which stays in the list
+ *  as a stop and is left out by analyze. Refused when a trial id appears twice, a rerun trial's cell and request has no stop, a
+ *  cell and request ends with more trials that are not stops than its repetitions, or, when reruns are given, a stop has no
+ *  rerun trial in its place. */
 export function withReruns(main: ScaleTrial[], reruns: ScaleTrial[][], keepCapStops = false): ScaleTrial[] {
   const all = [main, ...reruns].flat();
-  const key = (t: ScaleTrial) => t.cell + '|' + t.task;
+  const seen = new Set<string>();
+  const dup = all.filter((t) => seen.has(t.id) || !seen.add(t.id));
+  if (dup.length) throw new Error('HE-SCALE-005 ' + dup.length + ' trial(s) appear more than once across the main run and its reruns (the same results directory passed twice?), such as ' + dup[0]!.id);
   const stop = (t: ScaleTrial) => (keepCapStops ? !!t.provider_stop : isStop(t));
-  const stopped = new Set(main.filter(stop).map(key));
-  const stray = reruns.flat().filter((t) => !stopped.has(key(t)));
+  const stops = new Map<string, number>();
+  for (const t of main) if (stop(t)) stops.set(pairKey(t), (stops.get(pairKey(t)) ?? 0) + 1);
+  const stray = reruns.flat().filter((t) => !stops.has(pairKey(t)));
   if (stray.length) throw new Error('HE-SCALE-005 ' + stray.length + ' rerun trial(s) replace no provider stop' + (keepCapStops ? '' : ' or cap stop') + ', such as ' + stray[0]!.id);
-  const live = new Map<string, number>();
-  for (const t of all) if (!stop(t)) live.set(key(t), (live.get(key(t)) ?? 0) + 1);
-  const twice = [...live].filter(([, n]) => n > 1).map(([k]) => k);
-  if (twice.length) throw new Error('HE-SCALE-005 ' + twice.length + ' cell and request pair(s) hold more than one counted trial, such as ' + twice[0]);
+  const reps = new Map<string, number>();
+  for (const t of main) reps.set(pairKey(t), (reps.get(pairKey(t)) ?? 0) + 1);
+  const twice = [...pairCounts(all, stop)].filter(([k, c]) => c.live > (reps.get(k) ?? 0)).map(([k]) => k);
+  if (twice.length) throw new Error('HE-SCALE-005 ' + twice.length + ' cell and request pair(s) hold more than one counted trial per repetition, such as ' + twice[0]);
+  const left = reruns.length ? unreplacedStops(all, keepCapStops) : [];
+  if (left.length) throw new Error('HE-SCALE-005 ' + left.length + ' stop(s) have no rerun trial in their place, such as ' + left[0]);
   return all;
 }
 
@@ -197,18 +233,21 @@ export function loadScaleTrials(results: string): ScaleTrial[] {
   const rung = new Map(manifest.cells.map((c) => [c.id, c.rung]));
   const bad = manifest.cells.filter((c) => !RUNGS.includes(c.rung as never) || !ARMS.includes(c.skill_arm as never));
   if (bad.length) throw new Error('HE-SCALE-001 cells without a rung of ' + RUNGS.join(', ') + ' or a skill_arm of ' + ARMS.join(', ') + ': ' + bad.map((c) => c.id).join(', '));
-  const rows = readJsonl(join(results, 'trials.jsonl')) as Array<{ trial_id: string; cap_stop?: unknown; usage?: { input_tokens?: number; usd?: number } }>;
+  const rows = readJsonl(join(results, 'trials.jsonl')) as Array<{ trial_id: string; cap_stop?: unknown; started_at?: string; usage?: { input_tokens?: number; usd?: number } }>;
   const capped = new Set(rows.filter((r) => r.cap_stop === true).map((r) => r.trial_id));
+  const started = new Map(rows.map((r) => [r.trial_id, r.started_at]));
   const usage = new Map(rows
     .map((r) => [r.trial_id, r.usage && typeof r.usage.input_tokens === 'number' && typeof r.usage.usd === 'number' ? { input_tokens: r.usage.input_tokens, usd: r.usage.usd } : null]));
   const stops = new Map<string, { provider: string | null; status: number }>();
   const refused = new Set<string>();
   for (const f of readdirSync(results).filter((f) => /(^|[.])proxy-usage[.]ndjson$/.test(f)))
-    for (const l of readJsonl(join(results, f)) as Array<{ key?: string; status?: number; provider?: string; outcome?: string }>)
-      if (l.status === 402 && l.key?.startsWith('trial-token:')) {
-        if (l.outcome === 'forwarded') stops.set(l.key.slice('trial-token:'.length), { provider: l.provider ?? null, status: 402 });
-        if (l.outcome === 'refused') refused.add(l.key.slice('trial-token:'.length));
-      }
+    for (const l of readJsonl(join(results, f)) as Array<{ at?: string; key?: string; status?: number; provider?: string; outcome?: string }>) {
+      const id = l.key?.startsWith('trial-token:') ? l.key.slice('trial-token:'.length) : null;
+      const since = id ? started.get(id) : undefined;
+      if (l.status !== 402 || !id || (l.at !== undefined && since !== undefined && l.at < since)) continue;
+      if (l.outcome === 'forwarded') stops.set(id, { provider: l.provider ?? null, status: 402 });
+      if (l.outcome === 'refused') refused.add(id);
+    }
   return loadTrials(results).map((t) => {
     const f = join(results, 'trials', ...t.id.split('/').slice(1), 'saw-skill.json');
     const s = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null;
@@ -354,6 +393,7 @@ function harmBars(c: Ctx, pooled: ScaleTrial[], models: string[], margins: { wro
   return { wrong_skill: bar('wrong_skill'), no_skill_open: bar('no_skill_open') };
 }
 const marginsOf = (margins: Margins | null | undefined, h: string, models: string[]) => margins?.[h] ?? (models.length > 1 ? PLAN_MARGINS.two_models : PLAN_MARGINS.one_model);
+const marginsSource = (margins: Margins | null | undefined, h: string) => (margins?.[h] ? 'preregistered' : 'plan expected values, not preregistered');
 
 /** Each settled flagged trial with its settled clean-arm verdict and opened skills in place of the automatic ones. */
 export function applySettled<T extends ScaleTrial>(trials: T[], settled: Settled[] | null | undefined): T[] {
@@ -397,11 +437,13 @@ export function interimLook(o: { trials: ScaleTrial[]; cells: ScaleCell[]; reque
       const models = [...new Set(ts.map((t) => t.model))];
       const planned = o.plannedEffect?.[h] ?? (models.length > 1 ? PLANNED_EFFECT.two_models : PLANNED_EFFECT.one_model);
       const x = run(c, ts, 'opened_target_skill');
+      const margins = marginsOf(o.margins, h, models);
+      const head = { n_pairs: x.n_pairs, n_clusters: x.n_clusters, delta: x.delta, ci95: x.ci95, margins, margins_source: marginsSource(o.margins, h) };
       const look = x.delta === null ? { z: null, conditional_power: null, planned_effect: planned, bounds: PRIMARY_BOUNDS, decision: 'continue' as LookDecision } : lookDecision({ delta: x.delta, se: x.stats?.se_cluster ?? null, plannedEffect: planned, bounds: PRIMARY_BOUNDS });
-      if (look.decision !== 'stop_efficacy') return [h, { n_pairs: x.n_pairs, n_clusters: x.n_clusters, delta: x.delta, ci95: x.ci95, ...look }];
-      const harm = harmBars(c, ts, models.sort(), marginsOf(o.margins, h, models), HARM_BOUNDS.nominal_interim, [LOOKS.rung]);
+      if (look.decision !== 'stop_efficacy') return [h, { ...head, ...look }];
+      const harm = harmBars(c, ts, models.sort(), margins, HARM_BOUNDS.nominal_interim, [LOOKS.rung]);
       const held = !harm.wrong_skill.pass || !harm.no_skill_open.pass;
-      return [h, { n_pairs: x.n_pairs, n_clusters: x.n_clusters, delta: x.delta, ci95: x.ci95, ...look, decision: held ? 'continue' as LookDecision : look.decision, efficacy_bound_crossed: true,
+      return [h, { ...head, ...look, decision: held ? 'continue' as LookDecision : look.decision, efficacy_bound_crossed: true,
         harm_at_interim: harm, ...(held ? { held: 'the efficacy bound was crossed but a harm bar does not pass at the interim nominal alpha, so the run continues to the final look' } : {}) }];
     })),
   };
@@ -409,7 +451,7 @@ export function interimLook(o: { trials: ScaleTrial[]; cells: ScaleCell[]; reque
 
 export function analyze(o: { trials: ScaleTrial[]; requests: Request[]; labels: LabelRow[]; ladder: Ladder; places: Places; pins?: string[]; margins?: Margins | null;
   adjudications?: Adjudication[]; queue?: Array<{ request_id: string; skill: string }>; judgeCheck?: GoldCheck | null; interim?: InterimRecord | null;
-  flagged?: FlaggedRow[] | null; settled?: Settled[] | null; keepCapStops?: boolean }) {
+  flagged?: FlaggedRow[] | null; settled?: Settled[] | null; keepCapStops?: boolean; interimMarginsMismatchOk?: boolean }) {
   const c = context({ requests: o.requests, labels: o.labels, ladder: o.ladder, places: o.places, adjudications: o.adjudications ?? [] });
   const trials = applySettled(o.trials.filter((t) => (o.keepCapStops ? !t.provider_stop : !isStop(t))), o.settled).map((t) => ({ ...t, cluster: c.req.get(t.task)?.target ?? t.task }));
   const isTask = (t: ScaleTrial) => t.task_phase === true || !!t.set_t;
@@ -425,6 +467,7 @@ export function analyze(o: { trials: ScaleTrial[]; requests: Request[]; labels: 
   const pending = (o.queue ?? []).filter((q) => !done.has(q.request_id + '|' + q.skill)).length;
   const judgeOk = !!o.judgeCheck && o.judgeCheck.n_gold >= MIN_GOLD && Object.values(JUDGES).every((j) => (o.judgeCheck!.sources[j]?.kappa ?? -1) >= KAPPA_MIN);
   const marginsFor = (h: string) => marginsOf(o.margins, h, modelsOf(h));
+  const unreplaced = unreplacedStops(o.trials, o.keepCapStops).length;
 
   const perRung = harnesses.flatMap((h) => RUNGS.filter((r) => at(h, r).length).map((r) => {
     const ts = at(h, r);
@@ -460,6 +503,13 @@ export function analyze(o: { trials: ScaleTrial[]; requests: Request[]; labels: 
     const models = modelsOf(h);
     const margins = marginsFor(h);
     const look = o.interim?.harnesses[h] ?? null;
+    const fmt = (m: { wrong_skill: number; no_skill_open: number }) => pts(m.wrong_skill) + ' and ' + pts(m.no_skill_open);
+    if (o.interim && !look && !o.interimMarginsMismatchOk) throw new Error('HE-SCALE-004 the interim record has no entry for ' + h + ', so its harm-bar margins and decision are unknown; run the interim look again with this analyze.ts, or pass --interim-margins-mismatch-ok and say why in the run\'s deviations');
+    if (look && !o.interimMarginsMismatchOk && !look.margins_source) throw new Error('HE-SCALE-004 the interim record for ' + h + ' does not say which harm-bar margins it used; run the interim look again with this analyze.ts, or pass --interim-margins-mismatch-ok and say why in the run\'s deviations');
+    if (look && !o.interimMarginsMismatchOk && (typeof look.margins?.wrong_skill !== 'number' || typeof look.margins?.no_skill_open !== 'number'))
+      throw new Error('HE-SCALE-004 the interim record for ' + h + ' names margins from ' + look.margins_source + ' but no numeric wrong_skill and no_skill_open margins; run the interim look again with this analyze.ts, or pass --interim-margins-mismatch-ok and say why in the run\'s deviations');
+    if (look && !o.interimMarginsMismatchOk && (look.margins?.wrong_skill !== margins.wrong_skill || look.margins?.no_skill_open !== margins.no_skill_open))
+      throw new Error('HE-SCALE-004 the interim record for ' + h + ' used margins ' + fmt(look.margins) + ' (' + look.margins_source + '), this look uses ' + fmt(margins) + ' (' + marginsSource(o.margins, h) + '); pass the same --margins to both looks, or pass --interim-margins-mismatch-ok and say why in the run\'s deviations');
     const early = look?.decision === 'stop_efficacy';
     const steps = RUNGS.map((r) => ({ id: String(r), evaluate: () => {
       // An efficacy stop is ruled on the look's units, so the 1,500 step reports and tests those units only; later trials are counted, not read.
@@ -486,7 +536,7 @@ export function analyze(o: { trials: ScaleTrial[]; requests: Request[]; labels: 
     const s = seq.longest_passing_prefix.length ? Number(seq.longest_passing_prefix.at(-1)) : null;
     const blockOver = perRung.filter((x) => x.harness === h && x.no_skill_block_rate.some((b) => b.over_bar)).map((x) => x.rung);
     return {
-      harness: h, models, margins, margins_source: o.margins?.[h] ? 'preregistered' : 'plan expected values, not preregistered',
+      harness: h, models, margins, margins_source: marginsSource(o.margins, h),
       sequence: seq.results, S: s, interim: look, stopped_early: early,
       verdict: (s ? 'flip on at ' + s + ' skills and above' : 'null or loss at every tested rung: the resolver stays opt-in; one "Why null?" pass is due (R48)')
         + (early ? '; stopped early at the interim look, so the 1,500 estimate is possibly overstated' : look && look.decision !== 'continue' ? '; stopped at the interim look (' + look.decision.replace('stop_', '') + ')' : ''),
@@ -537,9 +587,10 @@ export function analyze(o: { trials: ScaleTrial[]; requests: Request[]; labels: 
       judge_check: o.judgeCheck ? { n_gold: o.judgeCheck.n_gold, kappa: Object.fromEntries(Object.values(JUDGES).map((j) => [j, o.judgeCheck!.sources[j]?.kappa ?? null])), passed: judgeOk } : 'not supplied',
       adjudication: { queue: o.queue?.length ?? null, adjudicated: o.adjudications?.length ?? 0, pending },
       flags: { supplied: flags.supplied, flagged: flags.flagged, settled: flags.settled, unsettled },
-      final: judgeOk && pending === 0 && !!o.queue && !!o.interim && flags.supplied && unsettled === 0,
+      final: judgeOk && pending === 0 && !!o.queue && !!o.interim && flags.supplied && unsettled === 0 && unreplaced === 0,
       why_not_final: [...(judgeOk ? [] : ['the R78 judge check has not passed (kappa 0.6 for both judges on at least ' + MIN_GOLD + ' gold pairs)']), ...(o.queue ? [] : ['no adjudication queue supplied']), ...(pending ? [pending + ' adjudication item(s) pending'] : []), ...(o.interim ? [] : ['no interim look record supplied (R113)']),
-        ...(flags.supplied ? [] : ['no flagged-trial file supplied (flags.ts)']), ...(unsettled ? [unsettled + ' flagged trial(s) not settled by two agreeing readers'] : [])],
+        ...(flags.supplied ? [] : ['no flagged-trial file supplied (flags.ts)']), ...(unsettled ? [unsettled + ' flagged trial(s) not settled by two agreeing readers'] : []),
+        ...(unreplaced ? [unreplaced + ' stop(s) with no rerun trial in their place (pass the rerun with --rerun)'] : [])],
     },
     decisions, per_rung: perRung, flags, pins, set_t: setTOut,
   };
@@ -610,7 +661,7 @@ if (import.meta.main) {
   const v = (k: string) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : undefined; };
   const [results, requests, labels, ladder, places, out] = ['results', 'requests', 'labels', 'ladder', 'places', 'out'].map(v);
   if (!results || !requests || !labels || !ladder || !places || !out) {
-    console.error('usage: analyze.ts --results <dir> --requests <setl.jsonl> --labels <labels-l.jsonl> --ladder <ladder.json> --places <places.json> [--pins <json>] [--margins <json>] [--adjudications <jsonl>] [--queue <jsonl>] [--judge-check <json>] [--interim <json>] [--flagged <jsonl>] [--settled <jsonl>] [--rerun <dir>]... [--keep-cap-stops] --out <dir>');
+    console.error('usage: analyze.ts --results <dir> --requests <setl.jsonl> --labels <labels-l.jsonl> --ladder <ladder.json> --places <places.json> [--pins <json>] [--margins <json>] [--adjudications <jsonl>] [--queue <jsonl>] [--judge-check <json>] [--interim <json> [--interim-margins-mismatch-ok]] [--flagged <jsonl>] [--settled <jsonl>] [--rerun <dir>]... [--keep-cap-stops] --out <dir>');
     process.exit(2);
   }
   const json = (k: string) => (v(k) ? JSON.parse(readFileSync(v(k)!, 'utf8')) : null);
@@ -627,7 +678,7 @@ if (import.meta.main) {
     }
     const reruns = argv.flatMap((x, i) => (x === '--rerun' && argv[i + 1] ? [argv[i + 1]!] : []));
     const keepCapStops = argv.includes('--keep-cap-stops');
-    const a = analyze({ keepCapStops, trials: withReruns(loadScaleTrials(results), reruns.map(loadScaleTrials), keepCapStops), requests: readJsonl(requests), labels: readJsonl(labels), ladder: readLadder(ladder), places: JSON.parse(readFileSync(places, 'utf8')).harnesses,
+    const a = analyze({ keepCapStops, interimMarginsMismatchOk: argv.includes('--interim-margins-mismatch-ok'), trials: withReruns(loadScaleTrials(results), reruns.map(loadScaleTrials), keepCapStops), requests: readJsonl(requests), labels: readJsonl(labels), ladder: readLadder(ladder), places: JSON.parse(readFileSync(places, 'utf8')).harnesses,
       pins: json('pins')?.pins, margins: json('margins'), adjudications: v('adjudications') ? readJsonl(v('adjudications')!) : [], queue: v('queue') ? readJsonl(v('queue')!) : undefined, judgeCheck: json('judge-check'), interim: json('interim'),
       flagged: v('flagged') ? readJsonl(v('flagged')!) : null, settled: v('settled') ? readJsonl(v('settled')!) : null });
     mkdirSync(out, { recursive: true });
