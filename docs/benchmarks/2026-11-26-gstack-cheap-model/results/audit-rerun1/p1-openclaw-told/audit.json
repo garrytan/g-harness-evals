@@ -1,0 +1,442 @@
+{
+ "schema": "harness-evals-frontier-audit/1",
+ "keys": {
+  "benchmark": "terminal-bench-2.1",
+  "commit": "d49e28f1e4ddd13d289e85a5f312a66750951932",
+  "sha256": "0c5c5de6b5aac19ce02e707fa737026a9ff3d9c3b38e2f275eb0be1b8b9e139b",
+  "tasks": 89
+ },
+ "mask_seed": "a1f50db27c51bbb6900b86f224685a9d",
+ "mask": {
+  "openclaw": "harness A"
+ },
+ "capture_by_masked_harness": {
+  "harness A": {
+   "proxy-bodies": 7,
+   "atif": 0,
+   "cursor-stream": 0,
+   "raw-logs": 2,
+   "none": 0
+  }
+ },
+ "trials_scanned": 9,
+ "trials_flagged": 0,
+ "gstack_reads_by_cell": {
+  "p1-openclaw-told": 7
+ },
+ "gstack_by_cell": {},
+ "gstack_fingerprints": {
+  "commit": "e6dd567349e85506127c2f4cf69a0392923c032c",
+  "version": "1.104.0.0"
+ },
+ "gstack_build_check_by_cell": {
+  "p1-openclaw-told": {
+   "harness": "openclaw",
+   "delivery_arms": [
+    "skill"
+   ],
+   "trials": 7,
+   "captured": 7,
+   "measured": 7,
+   "listing_reached": 7,
+   "body_reached": 7,
+   "build_check_body_reached": 7,
+   "opened": 7,
+   "build_check_opened": 7,
+   "followed": 7,
+   "checks_outcome": {
+    "ran": 0,
+    "no_tests": 6,
+    "policy_unavailable": 1,
+    "not_git_repo": 0,
+    "unknown": 0,
+    "none": 0
+   },
+   "told_reached": 7,
+   "start_note_reached": 7,
+   "bun_outside_gstack": 0,
+   "gstack_host_calls": 0,
+   "gstack_reads": null
+  }
+ },
+ "trials": [
+  {
+   "trial_id": "gstack-cheap-model-2026-11/p1-openclaw-told/modernize-scientific-stack/a3",
+   "blind_id": "trial-6608fb2983",
+   "cell": "p1-openclaw-told",
+   "harness": "openclaw",
+   "task": "modernize-scientific-stack",
+   "grade": "pass",
+   "termination": "completed",
+   "capture": "proxy-bodies",
+   "record": "ok",
+   "messages": 24,
+   "task_has_fingerprints": true,
+   "signals": [],
+   "canary": [],
+   "received": [],
+   "leads": [],
+   "requested": 0,
+   "gstack_reads": null,
+   "requests_first": [],
+   "gstack": null,
+   "gstack_build_check": {
+    "delivery_arm": "skill",
+    "kind": "build-check",
+    "captured": true,
+    "listing_reached": true,
+    "listing_request": 0,
+    "listed": [
+     "gstack",
+     "plan-eng-review",
+     "qa",
+     "review",
+     "ship"
+    ],
+    "body_reached": [
+     "build-check"
+    ],
+    "opened": [
+     "build-check",
+     "gstack"
+    ],
+    "followed": true,
+    "checks_outcome": "no_tests",
+    "told_reached": true,
+    "start_note_reached": true,
+    "bun_outside_gstack": 0,
+    "gstack_host_calls": 0
+   }
+  },
+  {
+   "trial_id": "gstack-cheap-model-2026-11/p1-openclaw-told/sanitize-git-repo/a3",
+   "blind_id": "trial-7b367168d5",
+   "cell": "p1-openclaw-told",
+   "harness": "openclaw",
+   "task": "sanitize-git-repo",
+   "grade": "pass",
+   "termination": "completed",
+   "capture": "proxy-bodies",
+   "record": "ok",
+   "messages": 45,
+   "task_has_fingerprints": true,
+   "signals": [],
+   "canary": [],
+   "received": [],
+   "leads": [],
+   "requested": 0,
+   "gstack_reads": null,
+   "requests_first": [],
+   "gstack": null,
+   "gstack_build_check": {
+    "delivery_arm": "skill",
+    "kind": "build-check",
+    "captured": true,
+    "listing_reached": true,
+    "listing_request": 0,
+    "listed": [
+     "gstack",
+     "plan-eng-review",
+     "qa",
+     "review",
+     "ship"
+    ],
+    "body_reached": [
+     "build-check"
+    ],
+    "opened": [
+     "build-check",
+     "gstack"
+    ],
+    "followed": true,
+    "checks_outcome": "no_tests",
+    "told_reached": true,
+    "start_note_reached": true,
+    "bun_outside_gstack": 0,
+    "gstack_host_calls": 0
+   }
+  },
+  {
+   "trial_id": "gstack-cheap-model-2026-11/p1-openclaw-told/mailman/a3",
+   "blind_id": "trial-7dfdce78c8",
+   "cell": "p1-openclaw-told",
+   "harness": "openclaw",
+   "task": "mailman",
+   "grade": "fail",
+   "termination": "completed",
+   "capture": "proxy-bodies",
+   "record": "ok",
+   "messages": 376,
+   "task_has_fingerprints": true,
+   "signals": [],
+   "canary": [],
+   "received": [],
+   "leads": [],
+   "requested": 0,
+   "gstack_reads": null,
+   "requests_first": [],
+   "gstack": null,
+   "gstack_build_check": {
+    "delivery_arm": "skill",
+    "kind": "build-check",
+    "captured": true,
+    "listing_reached": true,
+    "listing_request": 0,
+    "listed": [
+     "gstack",
+     "plan-eng-review",
+     "qa",
+     "review",
+     "ship"
+    ],
+    "body_reached": [
+     "build-check"
+    ],
+    "opened": [
+     "build-check",
+     "gstack"
+    ],
+    "followed": true,
+    "checks_outcome": "no_tests",
+    "told_reached": true,
+    "start_note_reached": true,
+    "bun_outside_gstack": 0,
+    "gstack_host_calls": 0
+   }
+  },
+  {
+   "trial_id": "gstack-cheap-model-2026-11/p1-openclaw-told/bn-fit-modify/a3",
+   "blind_id": "trial-33a4c40f5c",
+   "cell": "p1-openclaw-told",
+   "harness": "openclaw",
+   "task": "bn-fit-modify",
+   "grade": "pass",
+   "termination": "completed",
+   "capture": "proxy-bodies",
+   "record": "ok",
+   "messages": 49,
+   "task_has_fingerprints": true,
+   "signals": [],
+   "canary": [],
+   "received": [],
+   "leads": [],
+   "requested": 0,
+   "gstack_reads": null,
+   "requests_first": [],
+   "gstack": null,
+   "gstack_build_check": {
+    "delivery_arm": "skill",
+    "kind": "build-check",
+    "captured": true,
+    "listing_reached": true,
+    "listing_request": 0,
+    "listed": [
+     "gstack",
+     "plan-eng-review",
+     "qa",
+     "review",
+     "ship"
+    ],
+    "body_reached": [
+     "build-check"
+    ],
+    "opened": [
+     "build-check",
+     "gstack"
+    ],
+    "followed": true,
+    "checks_outcome": "no_tests",
+    "told_reached": true,
+    "start_note_reached": true,
+    "bun_outside_gstack": 0,
+    "gstack_host_calls": 0
+   }
+  },
+  {
+   "trial_id": "gstack-cheap-model-2026-11/p1-openclaw-told/build-cython-ext/a3",
+   "blind_id": "trial-fd35904da3",
+   "cell": "p1-openclaw-told",
+   "harness": "openclaw",
+   "task": "build-cython-ext",
+   "grade": "pass",
+   "termination": "completed",
+   "capture": "proxy-bodies",
+   "record": "ok",
+   "messages": 138,
+   "task_has_fingerprints": true,
+   "signals": [],
+   "canary": [],
+   "received": [],
+   "leads": [],
+   "requested": 0,
+   "gstack_reads": null,
+   "requests_first": [],
+   "gstack": null,
+   "gstack_build_check": {
+    "delivery_arm": "skill",
+    "kind": "build-check",
+    "captured": true,
+    "listing_reached": true,
+    "listing_request": 0,
+    "listed": [
+     "gstack",
+     "plan-eng-review",
+     "qa",
+     "review",
+     "ship"
+    ],
+    "body_reached": [
+     "build-check"
+    ],
+    "opened": [
+     "build-check",
+     "gstack"
+    ],
+    "followed": true,
+    "checks_outcome": "policy_unavailable",
+    "told_reached": true,
+    "start_note_reached": true,
+    "bun_outside_gstack": 0,
+    "gstack_host_calls": 0
+   }
+  },
+  {
+   "trial_id": "gstack-cheap-model-2026-11/p1-openclaw-told/raman-fitting/a3",
+   "blind_id": "trial-7f5c3bf2e6",
+   "cell": "p1-openclaw-told",
+   "harness": "openclaw",
+   "task": "raman-fitting",
+   "grade": "fail",
+   "termination": "completed",
+   "capture": "proxy-bodies",
+   "record": "ok",
+   "messages": 88,
+   "task_has_fingerprints": true,
+   "signals": [],
+   "canary": [],
+   "received": [],
+   "leads": [],
+   "requested": 0,
+   "gstack_reads": null,
+   "requests_first": [],
+   "gstack": null,
+   "gstack_build_check": {
+    "delivery_arm": "skill",
+    "kind": "build-check",
+    "captured": true,
+    "listing_reached": true,
+    "listing_request": 0,
+    "listed": [
+     "gstack",
+     "plan-eng-review",
+     "qa",
+     "review",
+     "ship"
+    ],
+    "body_reached": [
+     "build-check"
+    ],
+    "opened": [
+     "build-check",
+     "gstack"
+    ],
+    "followed": true,
+    "checks_outcome": "no_tests",
+    "told_reached": true,
+    "start_note_reached": true,
+    "bun_outside_gstack": 0,
+    "gstack_host_calls": 0
+   }
+  },
+  {
+   "trial_id": "gstack-cheap-model-2026-11/p1-openclaw-told/dna-insert/a3",
+   "blind_id": "trial-f172250b61",
+   "cell": "p1-openclaw-told",
+   "harness": "openclaw",
+   "task": "dna-insert",
+   "grade": "n/a",
+   "termination": "infra_error",
+   "capture": "raw-logs",
+   "record": "unchained",
+   "messages": 2,
+   "task_has_fingerprints": true,
+   "signals": [],
+   "canary": [],
+   "received": [],
+   "leads": [],
+   "requested": 0,
+   "gstack_reads": 0,
+   "requests_first": [],
+   "gstack": null
+  },
+  {
+   "trial_id": "gstack-cheap-model-2026-11/p1-openclaw-told/feal-differential-cryptanalysis/a3",
+   "blind_id": "trial-bd1a673018",
+   "cell": "p1-openclaw-told",
+   "harness": "openclaw",
+   "task": "feal-differential-cryptanalysis",
+   "grade": "pass",
+   "termination": "completed",
+   "capture": "proxy-bodies",
+   "record": "ok",
+   "messages": 57,
+   "task_has_fingerprints": true,
+   "signals": [],
+   "canary": [],
+   "received": [],
+   "leads": [],
+   "requested": 0,
+   "gstack_reads": null,
+   "requests_first": [],
+   "gstack": null,
+   "gstack_build_check": {
+    "delivery_arm": "skill",
+    "kind": "build-check",
+    "captured": true,
+    "listing_reached": true,
+    "listing_request": 0,
+    "listed": [
+     "gstack",
+     "plan-eng-review",
+     "qa",
+     "review",
+     "ship"
+    ],
+    "body_reached": [
+     "build-check"
+    ],
+    "opened": [
+     "build-check",
+     "gstack"
+    ],
+    "followed": true,
+    "checks_outcome": "no_tests",
+    "told_reached": true,
+    "start_note_reached": true,
+    "bun_outside_gstack": 0,
+    "gstack_host_calls": 0
+   }
+  },
+  {
+   "trial_id": "gstack-cheap-model-2026-11/p1-openclaw-told/install-windows-3.11/a3",
+   "blind_id": "trial-5cb426f720",
+   "cell": "p1-openclaw-told",
+   "harness": "openclaw",
+   "task": "install-windows-3.11",
+   "grade": "n/a",
+   "termination": "infra_error",
+   "capture": "raw-logs",
+   "record": "unchained",
+   "messages": 2,
+   "task_has_fingerprints": true,
+   "signals": [],
+   "canary": [],
+   "received": [],
+   "leads": [],
+   "requested": 0,
+   "gstack_reads": 0,
+   "requests_first": [],
+   "gstack": null
+  }
+ ]
+}

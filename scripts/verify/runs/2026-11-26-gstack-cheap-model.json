@@ -1,0 +1,107 @@
+{
+  "run": "2026-11-26-gstack-cheap-model",
+  "about": "gstack-cheap-model-2026-11: gstack installed and told against no gstack, for particle-1, Opus 5.5 and GPT-6.2 Sol in Hermes and OpenClaw on 52 Terminal-Bench 2.1 tasks (both analysis specs, the first-run view and the two lease-stop imputations).",
+  "steps": [
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-harbor/analyze.ts",
+        "--results",
+        "{run}/results/merged",
+        "--spec",
+        "{run}/analysis-spec-installed.json",
+        "--out",
+        "{run}/results/analysis-installed",
+        "--lookup-fails",
+        "{run}/results/lookup-fails.json"
+      ],
+      "outputs": [
+        "results/analysis-installed/gstack-analysis.json",
+        "results/analysis-installed/gstack-analysis.md"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-harbor/analyze.ts",
+        "--results",
+        "{run}/results/merged",
+        "--spec",
+        "{run}/analysis-spec-told.json",
+        "--out",
+        "{run}/results/analysis-told",
+        "--lookup-fails",
+        "{run}/results/lookup-fails.json"
+      ],
+      "outputs": [
+        "results/analysis-told/gstack-analysis.json",
+        "results/analysis-told/gstack-analysis.md"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-harbor/analyze.ts",
+        "--results",
+        "{run}/results/merged-first-run",
+        "--spec",
+        "{run}/analysis-spec-installed.json",
+        "--out",
+        "{run}/results/sensitivity-first-run-installed",
+        "--lookup-fails",
+        "{run}/results/lookup-fails.json"
+      ],
+      "outputs": [
+        "results/sensitivity-first-run-installed/gstack-analysis.json",
+        "results/sensitivity-first-run-installed/gstack-analysis.md"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-harbor/analyze.ts",
+        "--results",
+        "{run}/results/merged-first-run",
+        "--spec",
+        "{run}/analysis-spec-told.json",
+        "--out",
+        "{run}/results/sensitivity-first-run-told",
+        "--lookup-fails",
+        "{run}/results/lookup-fails.json"
+      ],
+      "outputs": [
+        "results/sensitivity-first-run-told/gstack-analysis.json",
+        "results/sensitivity-first-run-told/gstack-analysis.md"
+      ]
+    },
+    {
+      "cmd": [
+        "python3",
+        "{run}/receipts.py",
+        "--bounds"
+      ],
+      "outputs": [
+        "results/lease-stops.json",
+        "results/pass-counts.json",
+        "results/sensitivity-lease-stops-as-fail-told/gstack-analysis.json",
+        "results/sensitivity-lease-stops-as-fail-told/gstack-analysis.md",
+        "results/sensitivity-lease-stops-as-pass-told/gstack-analysis.json",
+        "results/sensitivity-lease-stops-as-pass-told/gstack-analysis.md"
+      ]
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "The merged results (results/merged and results/merged-first-run: trials.jsonl, manifest.json, merge.json)",
+      "reason": "scripts/frontier-harbor/merge-stages.ts needs each shard's manifest.json and shard.json beside its trials, and only the shards' trials.jsonl files are committed under results/main and results/rerun1, so the merges are the run's receipts and every analysis is rebuilt from them."
+    },
+    {
+      "what": "The audits (results/audit, results/audit-rerun1) and results/exposure-by-cell.json",
+      "reason": "scripts/frontier-harbor/audit.ts reads each trial's captured request bodies, which are in the private raw archive, not in git."
+    },
+    {
+      "what": "results/interim-decisions.json",
+      "reason": "The half-way look ran on the shards' results folders while the run was in progress; its decisions are a record of that moment."
+    }
+  ]
+}

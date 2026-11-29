@@ -43,6 +43,8 @@
 
 [retry.json](records/openclaw-default/retry.json): against 529, 529, 429 (retry-after 2 s), 500, OpenClaw retried after 1.1, 2.3, 5.2 and 10.7 seconds and finished the turn. **Each retry adds two user messages** ("Continue the current task from the existing transcript..." and the runtime context again), so the retried request is longer than the one that failed.
 
+**It can ask for other models on its own (measured).** In the gstack cheap-model run, with particle-1 as its model, OpenClaw 2026.10.6 asked the particle-1 route for five other models (GPT-6 Astra, GPT-6 Sol, GPT-6.1 Sol, GPT-5.5 and GPT-5.4) in one of its 468 particle-1 trials, seven seconds after the proxy refused its model-list request. The proxy refused each as unpriced and the trial ended ([report](../benchmarks/2026-11-26-gstack-cheap-model/report.md#lease-stops-by-cell)).
+
 ## History (measured)
 
 [growth.json](records/openclaw-default/growth.json): 30 tool calls that each print about 60 KB. Every result was kept whole, and the request grew by about 60 KB per call to 1.86 MB. No compaction happened, but the fake never reported more than 194,000 input tokens and never refused a long prompt, so this does not show what OpenClaw does at a real context limit. The second member turn is in a different conversation (a channel after a DM), so it runs in a separate session with its own history.

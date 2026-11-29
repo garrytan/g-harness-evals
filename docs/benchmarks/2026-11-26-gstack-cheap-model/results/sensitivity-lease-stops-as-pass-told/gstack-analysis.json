@@ -1,0 +1,1128 @@
+{
+ "schema": "frontier-harbor-gstack-analysis/1",
+ "run_id": "gstack-cheap-model-2026-11",
+ "arm": "told",
+ "target": "p1",
+ "frontier": [
+  "opus",
+  "sol"
+ ],
+ "harnesses": [
+  "hermes",
+  "openclaw"
+ ],
+ "models": [
+  {
+   "id": "opus",
+   "label": "Opus 5.5",
+   "model": "anthropic:claude-opus-5-5"
+  },
+  {
+   "id": "sol",
+   "label": "GPT-6.2 Sol",
+   "model": "openai:gpt-6.2-sol"
+  },
+  {
+   "id": "p1",
+   "label": "particle-1",
+   "model": "particle:particle-1"
+  }
+ ],
+ "method": {
+  "estimator": "per task and harness, the mean pass of each side's scored trials; differences pooled over the harnesses (a stratum) with runner/stats/paired.ts clusteredPairedDelta clustered by task: task-clustered bootstrap 95% intervals and task-level sign-flip p",
+  "seed": 7,
+  "draws": 10000,
+  "alpha": 0.05,
+  "power": 0.8,
+  "min_paired_tasks": 10,
+  "ni_margin": 0.1,
+  "lift_difference_primary": true,
+  "lift_difference_mdd_limit": 0.1,
+  "scoring": "a trial passes when its verifier reward is 1 (grade pass) with no consent violation; harness_error is a fail, and so is an agent timeout whatever its grade; model_error, infra_error and exam_fault are excluded, counted per cell, and drop only their own side: the other side of the task keeps its scored trials, and a task and harness leaves a comparison only when a side has no scored trial there; a confirmed answer-key lookup is a fail",
+  "untested": "a comparison with fewer than 10 paired tasks is not tested and counts as p = 1 in its Holm family",
+  "mdd": "the run's own minimum detectable difference at 80% power, from the comparison's cluster-robust standard error (runner/stats/paired.ts powerNote), at alpha and at the first Holm step of its family",
+  "cost": "paired cost per solve on the paired tasks: each side's metered USD (excluded trials included; dollars charged at a full reservation left out) over its scored passes, with a task bootstrap interval",
+  "families": "Holm over 3 lifts; Holm over 2 lift differences (primary); Holm over 2 reach-frontier non-inferiority p at 10 points and separately over their superiority p"
+ },
+ "trials_recorded": 1872,
+ "trials_unstarted": 0,
+ "complete": true,
+ "lookup_fails": 1,
+ "cells": [
+  {
+   "id": "opus-hermes-none",
+   "model": "opus",
+   "harness": "hermes",
+   "arm": "none",
+   "pass_rate": {
+    "estimate": 0.801282,
+    "ci95": [
+     0.705128,
+     0.891026
+    ],
+    "tasks": 52,
+    "scored_trials": 156
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 132,
+    "timeout": 10,
+    "approval_stop": 0,
+    "harness_error": 14,
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 14,
+   "timeout_as_fail": 10,
+   "lookup_fails": 0,
+   "usd_total": 98.235913,
+   "usd_reserved": 2.7781,
+   "unstarted": []
+  },
+  {
+   "id": "opus-hermes-told",
+   "model": "opus",
+   "harness": "hermes",
+   "arm": "told",
+   "pass_rate": {
+    "estimate": 0.775641,
+    "ci95": [
+     0.673077,
+     0.865385
+    ],
+    "tasks": 52,
+    "scored_trials": 153
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 123,
+    "timeout": 15,
+    "approval_stop": 0,
+    "harness_error": 15,
+    "model_error": 0,
+    "infra_error": 3,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 3,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 15,
+   "timeout_as_fail": 15,
+   "lookup_fails": 0,
+   "usd_total": 132.15843,
+   "usd_reserved": 0,
+   "unstarted": []
+  },
+  {
+   "id": "opus-openclaw-none",
+   "model": "opus",
+   "harness": "openclaw",
+   "arm": "none",
+   "pass_rate": {
+    "estimate": 0.730769,
+    "ci95": [
+     0.615385,
+     0.833333
+    ],
+    "tasks": 52,
+    "scored_trials": 156
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 132,
+    "timeout": 9,
+    "approval_stop": 0,
+    "harness_error": 15,
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 15,
+   "timeout_as_fail": 9,
+   "lookup_fails": 0,
+   "usd_total": 113.022465,
+   "usd_reserved": 0,
+   "unstarted": []
+  },
+  {
+   "id": "opus-openclaw-told",
+   "model": "opus",
+   "harness": "openclaw",
+   "arm": "told",
+   "pass_rate": {
+    "estimate": 0.737179,
+    "ci95": [
+     0.615385,
+     0.846154
+    ],
+    "tasks": 52,
+    "scored_trials": 154
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 132,
+    "timeout": 8,
+    "approval_stop": 0,
+    "harness_error": 14,
+    "model_error": 0,
+    "infra_error": 2,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 2,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 14,
+   "timeout_as_fail": 8,
+   "lookup_fails": 0,
+   "usd_total": 129.537824,
+   "usd_reserved": 0,
+   "unstarted": []
+  },
+  {
+   "id": "sol-hermes-none",
+   "model": "sol",
+   "harness": "hermes",
+   "arm": "none",
+   "pass_rate": {
+    "estimate": 0.762821,
+    "ci95": [
+     0.660256,
+     0.858974
+    ],
+    "tasks": 52,
+    "scored_trials": 154
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 151,
+    "timeout": 0,
+    "approval_stop": 0,
+    "harness_error": 3,
+    "model_error": 0,
+    "infra_error": 2,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 2,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 3,
+   "timeout_as_fail": 0,
+   "lookup_fails": 0,
+   "usd_total": 59.723901,
+   "usd_reserved": 6.010155,
+   "unstarted": []
+  },
+  {
+   "id": "sol-hermes-told",
+   "model": "sol",
+   "harness": "hermes",
+   "arm": "told",
+   "pass_rate": {
+    "estimate": 0.75641,
+    "ci95": [
+     0.647436,
+     0.858974
+    ],
+    "tasks": 52,
+    "scored_trials": 154
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 151,
+    "timeout": 0,
+    "approval_stop": 0,
+    "harness_error": 3,
+    "model_error": 0,
+    "infra_error": 2,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 2,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 3,
+   "timeout_as_fail": 0,
+   "lookup_fails": 0,
+   "usd_total": 72.800693,
+   "usd_reserved": 6.055907,
+   "unstarted": []
+  },
+  {
+   "id": "sol-openclaw-none",
+   "model": "sol",
+   "harness": "openclaw",
+   "arm": "none",
+   "pass_rate": {
+    "estimate": 0.730769,
+    "ci95": [
+     0.621795,
+     0.833333
+    ],
+    "tasks": 52,
+    "scored_trials": 155
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 148,
+    "timeout": 0,
+    "approval_stop": 0,
+    "harness_error": 7,
+    "model_error": 0,
+    "infra_error": 1,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 1,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 7,
+   "timeout_as_fail": 0,
+   "lookup_fails": 0,
+   "usd_total": 46.921679,
+   "usd_reserved": 4.32858,
+   "unstarted": []
+  },
+  {
+   "id": "sol-openclaw-told",
+   "model": "sol",
+   "harness": "openclaw",
+   "arm": "told",
+   "pass_rate": {
+    "estimate": 0.705128,
+    "ci95": [
+     0.589744,
+     0.814103
+    ],
+    "tasks": 52,
+    "scored_trials": 156
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 153,
+    "timeout": 2,
+    "approval_stop": 0,
+    "harness_error": 1,
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 1,
+   "timeout_as_fail": 2,
+   "lookup_fails": 0,
+   "usd_total": 58.393643,
+   "usd_reserved": 9.079087,
+   "unstarted": []
+  },
+  {
+   "id": "p1-hermes-none",
+   "model": "p1",
+   "harness": "hermes",
+   "arm": "none",
+   "pass_rate": {
+    "estimate": 0.653846,
+    "ci95": [
+     0.551282,
+     0.75
+    ],
+    "tasks": 52,
+    "scored_trials": 156
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 131,
+    "timeout": 25,
+    "approval_stop": 0,
+    "harness_error": 0,
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 0,
+   "timeout_as_fail": 25,
+   "lookup_fails": 0,
+   "usd_total": 24.256235,
+   "usd_reserved": 0.727702,
+   "unstarted": []
+  },
+  {
+   "id": "p1-hermes-told",
+   "model": "p1",
+   "harness": "hermes",
+   "arm": "told",
+   "pass_rate": {
+    "estimate": 0.727564,
+    "ci95": [
+     0.628205,
+     0.820513
+    ],
+    "tasks": 52,
+    "scored_trials": 151
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 128,
+    "timeout": 22,
+    "approval_stop": 0,
+    "harness_error": 1,
+    "model_error": 0,
+    "infra_error": 5,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 5,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 1,
+   "timeout_as_fail": 22,
+   "lookup_fails": 0,
+   "usd_total": 24.755059,
+   "usd_reserved": 0,
+   "unstarted": []
+  },
+  {
+   "id": "p1-openclaw-none",
+   "model": "p1",
+   "harness": "openclaw",
+   "arm": "none",
+   "pass_rate": {
+    "estimate": 0.583333,
+    "ci95": [
+     0.471154,
+     0.692308
+    ],
+    "tasks": 52,
+    "scored_trials": 149
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 135,
+    "timeout": 14,
+    "approval_stop": 0,
+    "harness_error": 0,
+    "model_error": 0,
+    "infra_error": 7,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 7,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 0,
+   "timeout_as_fail": 14,
+   "lookup_fails": 1,
+   "usd_total": 21.823889,
+   "usd_reserved": 0,
+   "unstarted": []
+  },
+  {
+   "id": "p1-openclaw-told",
+   "model": "p1",
+   "harness": "openclaw",
+   "arm": "told",
+   "pass_rate": {
+    "estimate": 0.621795,
+    "ci95": [
+     0.50641,
+     0.730769
+    ],
+    "tasks": 52,
+    "scored_trials": 154
+   },
+   "trials": 156,
+   "terminations": {
+    "completed": 139,
+    "timeout": 15,
+    "approval_stop": 0,
+    "harness_error": 0,
+    "model_error": 0,
+    "infra_error": 2,
+    "exam_fault": 0
+   },
+   "excluded": {
+    "model_error": 0,
+    "infra_error": 2,
+    "exam_fault": 0
+   },
+   "harness_error_as_fail": 0,
+   "timeout_as_fail": 15,
+   "lookup_fails": 0,
+   "usd_total": 23.834575,
+   "usd_reserved": 0,
+   "unstarted": []
+  }
+ ],
+ "lift": [
+  {
+   "id": "lift p1",
+   "model": "p1",
+   "cells": {
+    "none": [
+     "p1-hermes-none",
+     "p1-openclaw-none"
+    ],
+    "gstack": [
+     "p1-hermes-told",
+     "p1-openclaw-told"
+    ]
+   },
+   "tasks": 52,
+   "items": 104,
+   "mean_a": 0.61859,
+   "mean_b": 0.674679,
+   "delta": 0.05609,
+   "ci95": [
+    0.001603,
+    0.112179
+   ],
+   "p_two_sided": 0.07149285,
+   "tasks_better": 20,
+   "tasks_worse": 11,
+   "tasks_same": 21,
+   "tested": true,
+   "mdd": 0.081027,
+   "mdd_first_holm_step": 0.09358,
+   "power_note": "with 104 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0810; the observed delta is below that size, so a null result here is not evidence of no effect",
+   "per_harness": [
+    {
+     "harness": "hermes",
+     "tasks": 52,
+     "items": 52,
+     "mean_a": 0.653846,
+     "mean_b": 0.727564,
+     "delta": 0.073718,
+     "ci95": [
+      -0.003205,
+      0.147436
+     ],
+     "p_two_sided": 0.0839916,
+     "tasks_better": 18,
+     "tasks_worse": 7,
+     "tasks_same": 27
+    },
+    {
+     "harness": "openclaw",
+     "tasks": 52,
+     "items": 52,
+     "mean_a": 0.583333,
+     "mean_b": 0.621795,
+     "delta": 0.038462,
+     "ci95": [
+      -0.054487,
+      0.134615
+     ],
+     "p_two_sided": 0.47575242,
+     "tasks_better": 14,
+     "tasks_worse": 14,
+     "tasks_same": 24
+    }
+   ],
+   "rates": {
+    "none": {
+     "estimate": 0.61859,
+     "items": 104,
+     "tasks": 52,
+     "trials": 305
+    },
+    "gstack": {
+     "estimate": 0.674679,
+     "items": 104,
+     "tasks": 52,
+     "trials": 305
+    }
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 0.973,
+    "ci95": [
+     0.8179,
+     1.1555
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "holm_p": 0.21447855,
+   "label": "no measurable difference"
+  },
+  {
+   "id": "lift opus",
+   "model": "opus",
+   "cells": {
+    "none": [
+     "opus-hermes-none",
+     "opus-openclaw-none"
+    ],
+    "gstack": [
+     "opus-hermes-told",
+     "opus-openclaw-told"
+    ]
+   },
+   "tasks": 52,
+   "items": 104,
+   "mean_a": 0.766026,
+   "mean_b": 0.75641,
+   "delta": -0.009615,
+   "ci95": [
+    -0.041667,
+    0.022436
+   ],
+   "p_two_sided": 0.70362964,
+   "tasks_better": 6,
+   "tasks_worse": 9,
+   "tasks_same": 37,
+   "tested": true,
+   "mdd": 0.046963,
+   "mdd_first_holm_step": 0.054238,
+   "power_note": "with 104 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0470; the observed delta is below that size, so a null result here is not evidence of no effect",
+   "per_harness": [
+    {
+     "harness": "hermes",
+     "tasks": 52,
+     "items": 52,
+     "mean_a": 0.801282,
+     "mean_b": 0.775641,
+     "delta": -0.025641,
+     "ci95": [
+      -0.083333,
+      0.032051
+     ],
+     "p_two_sided": 0.50794921,
+     "tasks_better": 5,
+     "tasks_worse": 9,
+     "tasks_same": 38
+    },
+    {
+     "harness": "openclaw",
+     "tasks": 52,
+     "items": 52,
+     "mean_a": 0.730769,
+     "mean_b": 0.737179,
+     "delta": 0.00641,
+     "ci95": [
+      -0.032051,
+      0.044872
+     ],
+     "p_two_sided": 1,
+     "tasks_better": 5,
+     "tasks_worse": 4,
+     "tasks_same": 43
+    }
+   ],
+   "rates": {
+    "none": {
+     "estimate": 0.766026,
+     "items": 104,
+     "tasks": 52,
+     "trials": 312
+    },
+    "gstack": {
+     "estimate": 0.75641,
+     "items": 104,
+     "tasks": 52,
+     "trials": 307
+    }
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 1.2761,
+    "ci95": [
+     1.0843,
+     1.5379
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "holm_p": 0.85751424,
+   "label": "no measurable difference"
+  },
+  {
+   "id": "lift sol",
+   "model": "sol",
+   "cells": {
+    "none": [
+     "sol-hermes-none",
+     "sol-openclaw-none"
+    ],
+    "gstack": [
+     "sol-hermes-told",
+     "sol-openclaw-told"
+    ]
+   },
+   "tasks": 52,
+   "items": 104,
+   "mean_a": 0.746795,
+   "mean_b": 0.730769,
+   "delta": -0.016026,
+   "ci95": [
+    -0.049679,
+    0.019231
+   ],
+   "p_two_sided": 0.42875712,
+   "tasks_better": 8,
+   "tasks_worse": 11,
+   "tasks_same": 33,
+   "tested": true,
+   "mdd": 0.050499,
+   "mdd_first_holm_step": 0.058322,
+   "power_note": "with 104 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0505; the observed delta is below that size, so a null result here is not evidence of no effect",
+   "per_harness": [
+    {
+     "harness": "hermes",
+     "tasks": 52,
+     "items": 52,
+     "mean_a": 0.762821,
+     "mean_b": 0.75641,
+     "delta": -0.00641,
+     "ci95": [
+      -0.051282,
+      0.041667
+     ],
+     "p_two_sided": 0.8870113,
+     "tasks_better": 4,
+     "tasks_worse": 6,
+     "tasks_same": 42
+    },
+    {
+     "harness": "openclaw",
+     "tasks": 52,
+     "items": 52,
+     "mean_a": 0.730769,
+     "mean_b": 0.705128,
+     "delta": -0.025641,
+     "ci95": [
+      -0.083333,
+      0.032051
+     ],
+     "p_two_sided": 0.51144886,
+     "tasks_better": 5,
+     "tasks_worse": 9,
+     "tasks_same": 38
+    }
+   ],
+   "rates": {
+    "none": {
+     "estimate": 0.746795,
+     "items": 104,
+     "tasks": 52,
+     "trials": 309
+    },
+    "gstack": {
+     "estimate": 0.730769,
+     "items": 104,
+     "tasks": 52,
+     "trials": 310
+    }
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 1.2464,
+    "ci95": [
+     1.1652,
+     1.3433
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "holm_p": 0.85751424,
+   "label": "no measurable difference"
+  }
+ ],
+ "lift_difference": {
+  "family": "primary",
+  "mdd_limit": 0.1,
+  "rows": [
+   {
+    "id": "lift difference p1 minus opus",
+    "frontier": "opus",
+    "tasks": 52,
+    "items": 104,
+    "mean_a": -0.009615,
+    "mean_b": 0.05609,
+    "delta": 0.065705,
+    "ci95": [
+     0.004808,
+     0.125
+    ],
+    "p_two_sided": 0.04589541,
+    "tasks_better": 25,
+    "tasks_worse": 12,
+    "tasks_same": 15,
+    "tested": true,
+    "mdd": 0.086336,
+    "mdd_first_holm_step": 0.095009,
+    "power_note": "with 104 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0863; the observed delta is below that size, so a null result here is not evidence of no effect",
+    "per_harness": [
+     {
+      "harness": "hermes",
+      "tasks": 52,
+      "items": 52,
+      "mean_a": -0.025641,
+      "mean_b": 0.073718,
+      "delta": 0.099359,
+      "ci95": [
+       0,
+       0.198718
+      ],
+      "p_two_sided": 0.0729927,
+      "tasks_better": 19,
+      "tasks_worse": 10,
+      "tasks_same": 23
+     },
+     {
+      "harness": "openclaw",
+      "tasks": 52,
+      "items": 52,
+      "mean_a": 0.00641,
+      "mean_b": 0.038462,
+      "delta": 0.032051,
+      "ci95": [
+       -0.067308,
+       0.13141
+      ],
+      "p_two_sided": 0.57024298,
+      "tasks_better": 16,
+      "tasks_worse": 14,
+      "tasks_same": 22
+     }
+    ],
+    "rates": {
+     "opus none": {
+      "estimate": 0.766026,
+      "items": 104,
+      "tasks": 52,
+      "trials": 312
+     },
+     "opus gstack": {
+      "estimate": 0.75641,
+      "items": 104,
+      "tasks": 52,
+      "trials": 307
+     },
+     "p1 none": {
+      "estimate": 0.61859,
+      "items": 104,
+      "tasks": 52,
+      "trials": 305
+     },
+     "p1 gstack": {
+      "estimate": 0.674679,
+      "items": 104,
+      "tasks": 52,
+      "trials": 305
+     }
+    },
+    "mdd_within_limit": true,
+    "holm_p": 0.09179082,
+    "label": "no measurable difference"
+   },
+   {
+    "id": "lift difference p1 minus sol",
+    "frontier": "sol",
+    "tasks": 52,
+    "items": 104,
+    "mean_a": -0.016026,
+    "mean_b": 0.05609,
+    "delta": 0.072115,
+    "ci95": [
+     0.001603,
+     0.147436
+    ],
+    "p_two_sided": 0.07389261,
+    "tasks_better": 22,
+    "tasks_worse": 12,
+    "tasks_same": 18,
+    "tested": true,
+    "mdd": 0.105355,
+    "mdd_first_holm_step": 0.115939,
+    "power_note": "with 104 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1054; the observed delta is below that size, so a null result here is not evidence of no effect; clustering inflates variance by 1.12x (effective n about 93.0 of 104)",
+    "per_harness": [
+     {
+      "harness": "hermes",
+      "tasks": 52,
+      "items": 52,
+      "mean_a": -0.00641,
+      "mean_b": 0.073718,
+      "delta": 0.080128,
+      "ci95": [
+       -0.012821,
+       0.173077
+      ],
+      "p_two_sided": 0.12528747,
+      "tasks_better": 15,
+      "tasks_worse": 9,
+      "tasks_same": 28
+     },
+     {
+      "harness": "openclaw",
+      "tasks": 52,
+      "items": 52,
+      "mean_a": -0.025641,
+      "mean_b": 0.038462,
+      "delta": 0.064103,
+      "ci95": [
+       -0.038462,
+       0.169872
+      ],
+      "p_two_sided": 0.25727427,
+      "tasks_better": 17,
+      "tasks_worse": 13,
+      "tasks_same": 22
+     }
+    ],
+    "rates": {
+     "sol none": {
+      "estimate": 0.746795,
+      "items": 104,
+      "tasks": 52,
+      "trials": 309
+     },
+     "sol gstack": {
+      "estimate": 0.730769,
+      "items": 104,
+      "tasks": 52,
+      "trials": 310
+     },
+     "p1 none": {
+      "estimate": 0.61859,
+      "items": 104,
+      "tasks": 52,
+      "trials": 305
+     },
+     "p1 gstack": {
+      "estimate": 0.674679,
+      "items": 104,
+      "tasks": 52,
+      "trials": 305
+     }
+    },
+    "mdd_within_limit": false,
+    "holm_p": 0.09179082,
+    "label": "no measurable difference"
+   }
+  ]
+ },
+ "reach": [
+  {
+   "id": "p1 with gstack vs opus without",
+   "frontier": "opus",
+   "cells": {
+    "frontier_none": [
+     "opus-hermes-none",
+     "opus-openclaw-none"
+    ],
+    "target_gstack": [
+     "p1-hermes-told",
+     "p1-openclaw-told"
+    ]
+   },
+   "tasks": 52,
+   "items": 104,
+   "mean_a": 0.766026,
+   "mean_b": 0.674679,
+   "delta": -0.091346,
+   "ci95": [
+    -0.201923,
+    0.019231
+   ],
+   "p_two_sided": 0.12138786,
+   "tasks_better": 11,
+   "tasks_worse": 23,
+   "tasks_same": 18,
+   "tested": true,
+   "mdd": 0.159289,
+   "mdd_first_holm_step": 0.17529,
+   "power_note": "with 104 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1593; the observed delta is below that size, so a null result here is not evidence of no effect; clustering inflates variance by 1.67x (effective n about 62.2 of 104)",
+   "per_harness": [
+    {
+     "harness": "hermes",
+     "tasks": 52,
+     "items": 52,
+     "mean_a": 0.801282,
+     "mean_b": 0.727564,
+     "delta": -0.073718,
+     "ci95": [
+      -0.198718,
+      0.051282
+     ],
+     "p_two_sided": 0.26977302,
+     "tasks_better": 10,
+     "tasks_worse": 16,
+     "tasks_same": 26
+    },
+    {
+     "harness": "openclaw",
+     "tasks": 52,
+     "items": 52,
+     "mean_a": 0.730769,
+     "mean_b": 0.621795,
+     "delta": -0.108974,
+     "ci95": [
+      -0.230769,
+      0.00641
+     ],
+     "p_two_sided": 0.0989901,
+     "tasks_better": 8,
+     "tasks_worse": 16,
+     "tasks_same": 28
+    }
+   ],
+   "rates": {
+    "opus none": {
+     "estimate": 0.766026,
+     "items": 104,
+     "tasks": 52,
+     "trials": 312
+    },
+    "p1 gstack": {
+     "estimate": 0.674679,
+     "items": 104,
+     "tasks": 52,
+     "trials": 305
+    }
+   },
+   "ni_margin": 0.1,
+   "lower_bound": -0.185897,
+   "p_noninferiority": 0.43975602,
+   "p_superiority": 1,
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 0.2656,
+    "ci95": [
+     0.1896,
+     0.3838
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "holm_p_noninferiority": 0.629937,
+   "holm_p_superiority": 1,
+   "label": "not shown"
+  },
+  {
+   "id": "p1 with gstack vs sol without",
+   "frontier": "sol",
+   "cells": {
+    "frontier_none": [
+     "sol-hermes-none",
+     "sol-openclaw-none"
+    ],
+    "target_gstack": [
+     "p1-hermes-told",
+     "p1-openclaw-told"
+    ]
+   },
+   "tasks": 52,
+   "items": 104,
+   "mean_a": 0.746795,
+   "mean_b": 0.674679,
+   "delta": -0.072115,
+   "ci95": [
+    -0.190705,
+    0.043269
+   ],
+   "p_two_sided": 0.25207479,
+   "tasks_better": 13,
+   "tasks_worse": 21,
+   "tasks_same": 18,
+   "tested": true,
+   "mdd": 0.169269,
+   "mdd_first_holm_step": 0.186273,
+   "power_note": "with 104 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1693; the observed delta is below that size, so a null result here is not evidence of no effect; clustering inflates variance by 1.63x (effective n about 63.9 of 104)",
+   "per_harness": [
+    {
+     "harness": "hermes",
+     "tasks": 52,
+     "items": 52,
+     "mean_a": 0.762821,
+     "mean_b": 0.727564,
+     "delta": -0.035256,
+     "ci95": [
+      -0.173077,
+      0.102564
+     ],
+     "p_two_sided": 0.65463454,
+     "tasks_better": 12,
+     "tasks_worse": 15,
+     "tasks_same": 25
+    },
+    {
+     "harness": "openclaw",
+     "tasks": 52,
+     "items": 52,
+     "mean_a": 0.730769,
+     "mean_b": 0.621795,
+     "delta": -0.108974,
+     "ci95": [
+      -0.237179,
+      0.012821
+     ],
+     "p_two_sided": 0.11608839,
+     "tasks_better": 8,
+     "tasks_worse": 18,
+     "tasks_same": 26
+    }
+   ],
+   "rates": {
+    "sol none": {
+     "estimate": 0.746795,
+     "items": 104,
+     "tasks": 52,
+     "trials": 309
+    },
+    "p1 gstack": {
+     "estimate": 0.674679,
+     "items": 104,
+     "tasks": 52,
+     "trials": 305
+    }
+   },
+   "ni_margin": 0.1,
+   "lower_bound": -0.169872,
+   "p_noninferiority": 0.3149685,
+   "p_superiority": 1,
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 0.5062,
+    "ci95": [
+     0.3701,
+     0.6852
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "holm_p_noninferiority": 0.629937,
+   "holm_p_superiority": 1,
+   "label": "not shown"
+  }
+ ]
+}
