@@ -1,8 +1,11 @@
 {
   "run": "2026-11-06-qm-s1-edition",
-  "about": "QM with the gstack edition against plain QM on review tasks, on Opus 5.5 and GPT-6.1 Sol: the frozen analysis (success difference, interval and verdict), the forced-exposure arm, the exposure rate and the report-only counts.",
+  "about": "QM with the gstack edition against plain QM on review tasks, on Opus 5.5 and GPT-6.1 Sol: the frozen analysis (success difference, interval and verdict), the forced-exposure arm, the exposure rate and the report-only counts; and the 2026-11-29 correction: the re-graded main and forced trials under Rules A, B and both, their analyses, the re-graded headroom stage and the Rule A panel check.",
   "requires": [
-    "harnesses/qm/gstack/edition-analysis.ts"
+    "harnesses/qm/gstack/edition-analysis.ts",
+    "harnesses/qm/gstack/edition-fixture.ts",
+    "harnesses/qm/gstack/review-grade.ts",
+    "docs/benchmarks/2026-11-06-qm-s1-edition/correction/rescore.ts"
   ],
   "steps": [
     {
@@ -58,6 +61,45 @@
       "outputs": [
         "analysis/report-extras.json"
       ]
+    },
+    {
+      "cmd": [
+        "python3",
+        "-c",
+        "import shutil, subprocess, sys, tempfile\nrun = sys.argv[1]\ntmp = tempfile.mkdtemp(prefix='s1-correction-', dir='/tmp')\nseed = open(run + '/bank/seed.txt').read()\ntry:\n    bun = lambda *a: subprocess.run(['bun', '--no-env-file', *a], check=True, stdout=subprocess.DEVNULL)\n    bun('harnesses/qm/gstack/edition-fixture.ts', '--bank', run + '/bank/bank-review.json', '--seed', seed, '--out', tmp + '/fx')\n    with open(tmp + '/turns.jsonl', 'w') as out:\n        for part in ('main', 'forced'):\n            out.write(open(run + '/' + part + '/turns.jsonl').read())\n    bun(run + '/correction/rescore.ts', '--turns', tmp + '/turns.jsonl', '--keys', tmp + '/fx/keys.json', '--out', tmp + '/g')\n    for v in ('A', 'B', 'AB'):\n        shutil.copyfile(tmp + '/g/grades-' + v + '.jsonl', run + '/correction/regraded/' + v + '/grades.jsonl')\n    bun('harnesses/qm/gstack/review-grade.ts', '--turns', run + '/headroom/review-turns.jsonl', '--keys', tmp + '/fx/keys.json', '--out', run + '/correction/regraded/A/headroom-grades.jsonl')\nfinally:\n    shutil.rmtree(tmp)",
+        "{run}"
+      ],
+      "outputs": [
+        "correction/regraded/A/grades.jsonl",
+        "correction/regraded/B/grades.jsonl",
+        "correction/regraded/AB/grades.jsonl",
+        "correction/regraded/A/headroom-grades.jsonl"
+      ]
+    },
+    {
+      "cmd": [
+        "python3",
+        "-c",
+        "import subprocess, sys\nrun = sys.argv[1]\nwith open(run + '/verify-correction-turns.jsonl', 'w') as out:\n    for part in ('main', 'forced'):\n        out.write(open(run + '/' + part + '/turns.jsonl').read())\nfor v in ('A', 'B', 'AB'):\n    d = run + '/correction/regraded/' + v\n    subprocess.run(['bun', '--no-env-file', 'harnesses/qm/gstack/edition-analysis.ts', '--turns', run + '/verify-correction-turns.jsonl', '--grades', d + '/grades.jsonl', '--tasks', '24', '--reps', '18', '--out', d], check=True, stdout=subprocess.DEVNULL)",
+        "{run}"
+      ],
+      "outputs": [
+        "correction/regraded/A/edition-analysis.json",
+        "correction/regraded/A/edition-analysis.md",
+        "correction/regraded/B/edition-analysis.json",
+        "correction/regraded/B/edition-analysis.md",
+        "correction/regraded/AB/edition-analysis.json",
+        "correction/regraded/AB/edition-analysis.md"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "{run}/correction/panel-kappa.ts"
+      ],
+      "outputs": [
+        "correction/rule-a-panel/panel-result.json"
+      ]
     }
   ],
   "not_rebuilt": [
@@ -80,6 +122,10 @@
     {
       "what": "The pilot counts (pilot/)",
       "reason": "pilot-analysis.py reads the pilot's trial folders, which were not committed."
+    },
+    {
+      "what": "The Rule A panel labels and the Rule B checkers' replies (correction/rule-a-panel/labels-*.jsonl, raw/ and real-bug-checks/)",
+      "reason": "They are model replies made with model calls; panel-kappa.ts recomputes the panel result from the committed labels."
     }
   ],
   "public_copy_omits": [
@@ -90,6 +136,18 @@
     {
       "file": "analysis/main-plus-forced/edition-analysis.json",
       "reason": "it holds each cell's dollar totals, which the public copy does not publish; edition-analysis.md beside it, with cost per task and per success, is compared"
+    },
+    {
+      "file": "correction/regraded/A/edition-analysis.json",
+      "reason": "it holds each cell's dollar totals, which the public copy does not publish; edition-analysis.md beside it is compared"
+    },
+    {
+      "file": "correction/regraded/B/edition-analysis.json",
+      "reason": "it holds each cell's dollar totals, which the public copy does not publish; edition-analysis.md beside it is compared"
+    },
+    {
+      "file": "correction/regraded/AB/edition-analysis.json",
+      "reason": "it holds each cell's dollar totals, which the public copy does not publish; edition-analysis.md beside it is compared"
     }
   ]
 }

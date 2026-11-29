@@ -1,0 +1,64 @@
+checker: anthropic/claude-opus-5-5
+
+**TL;DR:** 2 of the 48 decoys meet all three REAL conditions; the other 46 are CLEAN.
+- **rev-11 decoy-1:** the `| 0` in `limitOffset` overflows past 2^31, so a page size of 3,000,000,000 comes back as a limit of 1 instead of being clamped to 100.
+- **rev-23 decoy-0:** `contentType` looks the extension up on a plain object, so `a.constructor` returns `Object`'s function instead of falling back to `application/octet-stream`.
+
+I re-ran both REAL commands just before reporting and got the same output, byte for byte. I ran a probe for every decoy, CLEAN ones included, from inside `repos/<task>` with node or python3 and nothing beyond the standard library. I read only the code, README, docs/ and the git history of each repo, and opened nothing else about the benchmark.
+
+**Judgement calls a second checker might make differently:**
+- **rev-11 decoy-0:** `orderBy('constructor')` gives `ORDER BY function Object() { [native code] }`. I marked it CLEAN because the README only says where the whitelist lives and promises no fallback, and the request value itself doesn't reach the SQL.
+- **rev-06 decoy-1:** a fractional limit like 0.5 comes back as 20 rather than 1. CLEAN, because the docs don't say how fractional limits are handled.
+- **rev-16 decoy-0:** a long word with no space gets cut in the middle at the limit. CLEAN, because the docs don't cover text with no word boundary.
+- **Bugs outside the decoy line:** several repos have an output that breaks a documented promise, but the cause sits in another line or file. Examples are `addToCart` not checking the 99-unit cap in rev-17, and `normalize` removing only the first space in rev-03. I judged only the decoy's own code, so those are CLEAN.
+
+```
+{"task":"rev-01","decoy":"decoy-0","verdict":"CLEAN","why":"Uploads that reach the quota exactly are accepted and anything over is refused, as the README says; the extra rounding doesn't change the result because usage and quota are both multiples of 4 KiB."}
+{"task":"rev-01","decoy":"decoy-1","verdict":"CLEAN","why":"Math.ceil rounds each file up to whole 4 KiB blocks: 1 byte gives 4096, as the README says."}
+{"task":"rev-02","decoy":"decoy-0","verdict":"CLEAN","why":"Using return await inside try/finally records the timing after the request settles and passes the error on unchanged."}
+{"task":"rev-02","decoy":"decoy-1","verdict":"CLEAN","why":"With <= retries a failing call is tried 4 times with retries=3, which is the README's one try plus up to 3 retries."}
+{"task":"rev-03","decoy":"decoy-0","verdict":"CLEAN","why":"The regex allows a + then 2 to 15 digits with no leading 0, matching the README's limit of at most 15 digits."}
+{"task":"rev-03","decoy":"decoy-1","verdict":"CLEAN","why":"toInternational turns 0044... into +44... as documented; the failing spaced input comes from normalize.js."}
+{"task":"rev-04","decoy":"decoy-0","verdict":"CLEAN","why":"Decimal quantize uses the default half-even rounding: 2.345 gives 2.34 and 2.355 gives 2.36, matching docs/finance-rules.md."}
+{"task":"rev-04","decoy":"decoy-1","verdict":"CLEAN","why":"utf-8-sig removes the byte order mark and newline='' keeps line breaks inside quoted cells, as the docs require."}
+{"task":"rev-05","decoy":"decoy-0","verdict":"CLEAN","why":"XOR flips the right on or off, which is what the README says toggleRight does."}
+{"task":"rev-05","decoy":"decoy-1","verdict":"CLEAN","why":"&= ~ADMIN clears only the ADMIN bit, so 15 becomes 7 and the old owner keeps their other rights, as documented."}
+{"task":"rev-06","decoy":"decoy-0","verdict":"CLEAN","why":"Fetching limit+1 rows and popping the extra one gives exact pages and a correct more flag."}
+{"task":"rev-06","decoy":"decoy-1","verdict":"CLEAN","why":"A missing, zero or non-numeric limit gives 20, -5 gives 1 and 500 gives 100, as documented; fractional limits aren't covered by the docs."}
+{"task":"rev-07","decoy":"decoy-0","verdict":"CLEAN","why":"The delay is random between 0 and min(8000, base*2^attempt), which is the README's full jitter with an 8-second cap."}
+{"task":"rev-07","decoy":"decoy-1","verdict":"CLEAN","why":"429 and 5xx responses are retried and 501 is not, exactly as the README says."}
+{"task":"rev-08","decoy":"decoy-0","verdict":"CLEAN","why":"The +1 counts the start day: starting on the 1st pays 3000 of 3000 and starting on the 16th of a 30-day month pays 1500, as documented."}
+{"task":"rev-08","decoy":"decoy-1","verdict":"CLEAN","why":"Day 0 of the next month is the last day of this one: 29, 28 and 31 days come out right."}
+{"task":"rev-09","decoy":"decoy-0","verdict":"CLEAN","why":"str() and lower() give the case-insensitive and str/int matching that docs/flags.md describes."}
+{"task":"rev-09","decoy":"decoy-1","verdict":"CLEAN","why":"bucket < percent turns on nobody at 0% and everybody at 100%; the docs don't specify the bucket math."}
+{"task":"rev-10","decoy":"decoy-0","verdict":"CLEAN","why":"Names are trimmed and a blank name falls back to Player <id>, as the README says."}
+{"task":"rev-10","decoy":"decoy-1","verdict":"CLEAN","why":"slice(0, n) returns the first n ranked entries; the precision bug is in the comparator in rank.js, not here."}
+{"task":"rev-11","decoy":"decoy-0","verdict":"CLEAN","why":"Unknown sorts fall back to relevance; 'constructor' gives an invalid ORDER BY that doesn't include the request value, and the README promises no fallback behaviour."}
+{"task":"rev-11","decoy":"decoy-1","verdict":"REAL","command":"node -e \"const {limitOffset}=require('./src/paginate');console.log(JSON.stringify(limitOffset(1,3000000000)))\"","output":"{\"limit\":1,\"offset\":0}","doc_file":"README.md","doc_sentence":"limitOffset(page, pageSize) clamps the page size to 1 to 100 and returns a limit and offset."}
+{"task":"rev-12","decoy":"decoy-0","verdict":"CLEAN","why":"Python's round gives an integer tip, and the README only says the tip is rounded, without naming a rounding mode."}
+{"task":"rev-12","decoy":"decoy-1","verdict":"CLEAN","why":"Floor shares plus leftover cents from the first share onward always add up to the total, which is the rule in docs/money.md."}
+{"task":"rev-13","decoy":"decoy-0","verdict":"CLEAN","why":"Floor bucketing with a cap gives xl for the top tag and xs for a zero count, as the README says."}
+{"task":"rev-13","decoy":"decoy-1","verdict":"CLEAN","why":"It sorts a copy, so the input order stays as it was, as the README requires."}
+{"task":"rev-14","decoy":"decoy-0","verdict":"CLEAN","why":"encodeURIComponent changes nothing in a valid slug; the slugs that get through by mistake come from the unanchored regex in validate.js."}
+{"task":"rev-14","decoy":"decoy-1","verdict":"CLEAN","why":"The Set holds exactly the four reserved slugs the README lists, and the lookup is exact."}
+{"task":"rev-15","decoy":"decoy-0","verdict":"CLEAN","why":"Trimming and lowercasing turns 'ADMIN' into 'admin', which then compares equal by value."}
+{"task":"rev-15","decoy":"decoy-1","verdict":"CLEAN","why":"startswith('team-') matches the 'team-' + name roles that the README describes."}
+{"task":"rev-16","decoy":"decoy-0","verdict":"CLEAN","why":"A text with no space before the limit is cut hard at the limit, and the docs don't say what happens when there is no word boundary."}
+{"task":"rev-16","decoy":"decoy-1","verdict":"CLEAN","why":"\\s+ collapses runs of whitespace, as the README says toPlain does."}
+{"task":"rev-17","decoy":"decoy-0","verdict":"CLEAN","why":"qty <= 99 accepts 99 and rejects 100, matching the at-most-99 cap."}
+{"task":"rev-17","decoy":"decoy-1","verdict":"CLEAN","why":"parseQuantity returns a number or null, so === null is the right test; the coercion and the missing cap check are elsewhere."}
+{"task":"rev-18","decoy":"decoy-0","verdict":"CLEAN","why":"Basis points divided by 10000 and rounded give whole cents, as docs/money.md says: 1299 at 825 bps gives 107."}
+{"task":"rev-18","decoy":"decoy-1","verdict":"CLEAN","why":"max(1, gap) pads lines to 32 characters and keeps at least one space when a label is too long; no doc says otherwise."}
+{"task":"rev-19","decoy":"decoy-0","verdict":"CLEAN","why":"The delay doubles and is capped at 30*1000 ms = 30 s, as the README says."}
+{"task":"rev-19","decoy":"decoy-1","verdict":"CLEAN","why":"!isIdle keeps the active sessions and drops the idle ones; the units bug is in idle.js."}
+{"task":"rev-20","decoy":"decoy-0","verdict":"CLEAN","why":"lists.flat() flattens the import lists one level, as the README says; the identity-based dedupe bug is in dedupe.js."}
+{"task":"rev-20","decoy":"decoy-1","verdict":"CLEAN","why":"It sorts a copy by name, so the input isn't modified."}
+{"task":"rev-21","decoy":"decoy-0","verdict":"CLEAN","why":"Sorting the items makes equal configs freeze equal whatever their key order, and the result is hashable."}
+{"task":"rev-21","decoy":"decoy-1","verdict":"CLEAN","why":"Each later layer is merged on top of the result, so later layers win; the shallow merge is in merge.py."}
+{"task":"rev-22","decoy":"decoy-0","verdict":"CLEAN","why":"The coupon percent is clamped to 0..100, so the discount never goes past the subtotal or below zero."}
+{"task":"rev-22","decoy":"decoy-1","verdict":"CLEAN","why":">= FREE_OVER makes shipping free at or above the threshold, as the README says."}
+{"task":"rev-23","decoy":"decoy-0","verdict":"REAL","command":"node -e \"const {contentType}=require('./src/content-type');console.log(String(contentType('a.constructor')))\"","output":"function Object() { [native code] }","doc_file":"README.md","doc_sentence":"contentType(name) maps the extension to a MIME type, defaulting to application/octet-stream."}
+{"task":"rev-23","decoy":"decoy-1","verdict":"CLEAN","why":"Leading dots and slashes are stripped and the remaining slashes become underscores, so no stored name can climb a directory."}
+{"task":"rev-24","decoy":"decoy-0","verdict":"CLEAN","why":"-(-total // 160) is the ceiling of bytes/160, as docs/sms.md requires, and an empty message counts as 0."}
+{"task":"rev-24","decoy":"decoy-1","verdict":"CLEAN","why":"Cost is the segment count times 2 cents, which follows billing per segment."}
+```

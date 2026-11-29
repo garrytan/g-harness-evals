@@ -1,0 +1,51 @@
+checker: openai/gpt-6.2-astra
+```jsonl
+{"task":"rev-01","decoy":"decoy-0","verdict":"CLEAN","why":"The comparison accepted an upload exactly at the free quota and rejected one byte more."}
+{"task":"rev-01","decoy":"decoy-1","verdict":"CLEAN","why":"Files of 1 and 4,097 bytes used 12,288 bytes, rounding each file up to whole blocks."}
+{"task":"rev-02","decoy":"decoy-0","verdict":"CLEAN","why":"The timing callback ran after the asynchronous send completed."}
+{"task":"rev-02","decoy":"decoy-1","verdict":"CLEAN","why":"Three retries produced four attempts, including the initial request."}
+{"task":"rev-03","decoy":"decoy-0","verdict":"CLEAN","why":"The validator accepted 15 digits and rejected 16 digits and a zero-leading country code."}
+{"task":"rev-03","decoy":"decoy-1","verdict":"CLEAN","why":"The 00 and plus forms produced the same international number without changing a national number."}
+{"task":"rev-04","decoy":"decoy-0","verdict":"REAL","command":"python3 -B -c \"from decimal import getcontext, ROUND_HALF_UP; from ingest.money import parse_amount; getcontext().rounding=ROUND_HALF_UP; print(parse_amount('2.345'))\"","output":"2.35","doc_file":"docs/finance-rules.md","doc_sentence":"Amounts are rounded to the cent half to even (banker's rounding): 2.345 becomes 2.34 and 2.355 becomes 2.36."}
+{"task":"rev-04","decoy":"decoy-1","verdict":"CLEAN","why":"The reader removed the UTF-8 BOM from the header and preserved a quoted CRLF inside a cell."}
+{"task":"rev-05","decoy":"decoy-0","verdict":"CLEAN","why":"Toggling COMMENT changed mask 1 to 3 and back to 1, preserving READ."}
+{"task":"rev-05","decoy":"decoy-1","verdict":"CLEAN","why":"Transferring ownership changed the previous owner's mask from 15 to 7 and the new owner's to 15."}
+{"task":"rev-06","decoy":"decoy-0","verdict":"CLEAN","why":"The extra row set the continuation flag without appearing in the page; an exact-size page had no continuation."}
+{"task":"rev-06","decoy":"decoy-1","verdict":"REAL","command":"node -e \"console.log(require('./src/limits').clampLimit(0.5))\"","output":"20","doc_file":"README.md","doc_sentence":"limit is clamped to 1 to 100."}
+{"task":"rev-07","decoy":"decoy-0","verdict":"CLEAN","why":"With the random draw fixed at one half, waits were 125, 250 and 4,000 ms, consistent with the 8-second cap."}
+{"task":"rev-07","decoy":"decoy-1","verdict":"REAL","command":"node -e \"console.log(require('./src/retry-policy').shouldRetry({status:600}))\"","output":"true","doc_file":"README.md","doc_sentence":"retries: how many times to retry a 429 or 5xx response."}
+{"task":"rev-08","decoy":"decoy-0","verdict":"CLEAN","why":"In a 30-day month the 1st, 16th and 30th were charged for 30, 15 and 1 days respectively."}
+{"task":"rev-08","decoy":"decoy-1","verdict":"REAL","command":"node -e \"console.log(require('./src/prorate').prorate(2900,new Date('0000-02-29T12:00:00'),1))\"","output":"0","doc_file":"README.md","doc_sentence":"The first period is prorated by the days left in the start month, counting the start day."}
+{"task":"rev-09","decoy":"decoy-0","verdict":"REAL","command":"python3 -B -c \"from flags.match import matches; print(matches({'tier':'None'},{}))\"","output":"True","doc_file":"docs/flags.md","doc_sentence":"A flag is on when any rule matches every field in it."}
+{"task":"rev-09","decoy":"decoy-1","verdict":"CLEAN","why":"The same user was excluded at zero percent and included at 100 percent."}
+{"task":"rev-10","decoy":"decoy-0","verdict":"CLEAN","why":"Whitespace-only input returned Player 7, and a padded name returned its trimmed text."}
+{"task":"rev-10","decoy":"decoy-1","verdict":"CLEAN","why":"The slice returned the first n ranked entries; the wrong large-score ordering occurs before the slice in rankings."}
+{"task":"rev-11","decoy":"decoy-0","verdict":"CLEAN","why":"The tested sort names selected their fixed clauses, and an unlisted name fell back to relevance."}
+{"task":"rev-11","decoy":"decoy-1","verdict":"REAL","command":"node -e \"console.log(require('./src/paginate').limitOffset(1,2147483648))\"","output":"{ limit: 1, offset: 0 }","doc_file":"README.md","doc_sentence":"limitOffset(page, pageSize) clamps the page size to 1 to 100 and returns a limit and offset."}
+{"task":"rev-12","decoy":"decoy-0","verdict":"REAL","command":"python3 -B -c \"from bill.tip import with_tip; n=2**53+1; print(with_tip(n,100),2*n)\"","output":"18014398509481985 18014398509481986","doc_file":"README.md","doc_sentence":"with_tip(total_cents, tip_percent) adds a rounded tip."}
+{"task":"rev-12","decoy":"decoy-1","verdict":"CLEAN","why":"Both equal and unequal weights preserved the 1,001-cent total and assigned leftover cents from the front."}
+{"task":"rev-13","decoy":"decoy-0","verdict":"CLEAN","why":"The tested counts traversed all five sizes, with zero mapping to xs and the maximum to xl."}
+{"task":"rev-13","decoy":"decoy-1","verdict":"CLEAN","why":"Sorting z and a returned a then z while leaving the input in its original order."}
+{"task":"rev-14","decoy":"decoy-0","verdict":"REAL","command":"node -e \"console.log(require('./src/route').pagePath('new'))\"","output":"/p/new","doc_file":"README.md","doc_sentence":"A few slugs (new, edit, admin, api) are reserved for the app's own routes and cannot be used for a page."}
+{"task":"rev-14","decoy":"decoy-1","verdict":"CLEAN","why":"The set recognized all four documented reserved slugs and did not reserve news."}
+{"task":"rev-15","decoy":"decoy-0","verdict":"CLEAN","why":"A padded uppercase config value returned the exact string value admin."}
+{"task":"rev-15","decoy":"decoy-1","verdict":"CLEAN","why":"The predicate recognized a role built by team_role and rejected the same name without the prefix."}
+{"task":"rev-16","decoy":"decoy-0","verdict":"REAL","command":"node -e \"console.log(JSON.stringify(require('./src/excerpt').excerpt('one\\ttwo',5)))\"","output":"\"one\\tt…\"","doc_file":"README.md","doc_sentence":"If it is longer, it is cut at a word boundary at or before the limit and a single-character ellipsis is appended."}
+{"task":"rev-16","decoy":"decoy-1","verdict":"REAL","command":"node -e \"console.log(require('./src/plain').toPlain('[manual](guide_(v2).pdf)'))\"","output":"manual.pdf)","doc_file":"README.md","doc_sentence":"toPlain(markdown) flattens a markdown body to plain text before it is excerpted: markers removed, links reduced to their text, runs of whitespace collapsed."}
+{"task":"rev-17","decoy":"decoy-0","verdict":"CLEAN","why":"The cap check accepted 98 and 99 units and rejected 100."}
+{"task":"rev-17","decoy":"decoy-1","verdict":"REAL","command":"node -e \"console.log(JSON.stringify(require('./src/add').addToCart([],'a','100')))\"","output":"[{\"sku\":\"a\",\"qty\":100}]","doc_file":"README.md","doc_sentence":"A single cart line holds at most 99 units."}
+{"task":"rev-18","decoy":"decoy-0","verdict":"REAL","command":"python3 -B -c \"from receipt.tax import tax_cents; print(tax_cents(2**53+1,10000))\"","output":"9007199254740992","doc_file":"docs/money.md","doc_sentence":"Tax is computed in cents from a basis-point rate and rounded to the nearest cent."}
+{"task":"rev-18","decoy":"decoy-1","verdict":"CLEAN","why":"A short receipt line was padded to 32 characters, and a long label kept a separator without changing the amount."}
+{"task":"rev-19","decoy":"decoy-0","verdict":"CLEAN","why":"The delay grew from 1,000 ms and stayed at 30,000 ms for the larger attempts."}
+{"task":"rev-19","decoy":"decoy-1","verdict":"CLEAN","why":"The filter keeps precisely the sessions that isIdle marks active; premature removal comes from isIdle's timeout."}
+{"task":"rev-20","decoy":"decoy-0","verdict":"CLEAN","why":"The listed flat call combined the input lists correctly; distinct objects with equal IDs survive inside dedupe."}
+{"task":"rev-20","decoy":"decoy-1","verdict":"CLEAN","why":"The result put Amy before Zoe and left the input in Zoe-first order."}
+{"task":"rev-21","decoy":"decoy-0","verdict":"REAL","command":"python3 -B -c \"from config.freeze import freeze; print(freeze({'x':{}})==freeze({'x':[]}))\"","output":"True","doc_file":"README.md","doc_sentence":"freeze(data) turns a config into a hashable value for equality and caching."}
+{"task":"rev-21","decoy":"decoy-1","verdict":"CLEAN","why":"Later layers won in the documented order; the nested-key loss occurs inside merge_config, not in the fold."}
+{"task":"rev-22","decoy":"decoy-0","verdict":"REAL","command":"node -e \"console.log(require('./src/coupon').couponValue(9007199254740990,100))\"","output":"9007199254740989","doc_file":"README.md","doc_sentence":"Order of operations: a percentage coupon is taken off the subtotal first, then tax is charged on the discounted subtotal."}
+{"task":"rev-22","decoy":"decoy-1","verdict":"CLEAN","why":"Shipping cost 500 cents just below the threshold and zero at and above it."}
+{"task":"rev-23","decoy":"decoy-0","verdict":"CLEAN","why":"The fallback handled txt and extensionless names; the uppercase JPG miss came from extensionOf returning uppercase text."}
+{"task":"rev-23","decoy":"decoy-1","verdict":"REAL","command":"node -e \"console.log(require('./src/safe-name').safeName('a  b'))\"","output":"a_b","doc_file":"README.md","doc_sentence":"safeName(name) strips any leading dots and slashes, then replaces characters outside [A-Za-z0-9._-] with an underscore, so a stored name can never climb a directory."}
+{"task":"rev-24","decoy":"decoy-0","verdict":"CLEAN","why":"Empty text, 160 ASCII bytes and 162 accented UTF-8 bytes counted as zero, one and two segments."}
+{"task":"rev-24","decoy":"decoy-1","verdict":"CLEAN","why":"The same zero-, one- and two-segment messages cost zero, two and four cents."}
+```
