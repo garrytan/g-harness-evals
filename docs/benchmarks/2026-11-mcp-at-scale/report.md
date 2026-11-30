@@ -6,7 +6,7 @@
 
 **For gbrain, only the full 173-tool surface worked on every harness.** The smaller starter and verbs surfaces make the model ask gbrain for more tools, and Codex and OpenClaw almost never got a widened tool called. The preregistered test ends without a final pick, and 55 of the 120 gbrain requests could not be passed by anyone (see [What the gbrain test could not measure](#what-the-gbrain-test-could-not-measure)), but every reading points the same way. **If you use gbrain with Codex or OpenClaw, serve the full surface.**
 
-Run `mcp-at-scale-2026-11`, preregistered in [PREREGISTRATION.md](PREREGISTRATION.md) with five dated amendments in [AMENDMENTS.md](AMENDMENTS.md). 21,392 counted trials (10,594 in phase 1 and 10,798 in phase 2), 25 of them INFRA (runner or provider faults, counted and never scored). Each agent was connected to the same fake but realistic MCP servers, rebuilt from 30 real open-source servers' tool lists, at about 30, 75, 150 and 300 tools ("rungs"). It got the same small requests at every size. A script read which tool it called from the fake servers' own logs; no model graded anything. Analysis: [results/analysis/analysis.md](results/analysis/analysis.md).
+Run `mcp-at-scale-2026-11`, preregistered in [PREREGISTRATION.md](PREREGISTRATION.md) with five dated amendments for this run in [AMENDMENTS.md](AMENDMENTS.md) (Amendments 6 to 8 add QM's separate rows). 21,392 counted trials (10,594 in phase 1 and 10,798 in phase 2), 25 of them INFRA (runner or provider faults, counted and never scored). Each agent was connected to the same fake but realistic MCP servers, rebuilt from 30 real open-source servers' tool lists, at about 30, 75, 150 and 300 tools ("rungs"). It got the same small requests at every size. A script read which tool it called from the fake servers' own logs; no model graded anything. Analysis: [results/analysis/analysis.md](results/analysis/analysis.md).
 
 A **setup** below is one harness with one model. "Right tool" means the agent called an acceptable tool with the arguments the request asked for. Every difference is in percentage points with its 95% range in brackets.
 
@@ -106,9 +106,16 @@ They split 28 starter-half and 27 full-only. The list, with each request's class
 
 In phase 2, OpenClaw × particle-1 on request r-011 at 300 tools (shard s09, trial `openclaw-p1-r300__a1__r300-r-011`) wrote a Python script that probed the fake catalog server directly with made-up HTTP headers: `X-Rung` and `X-Trial` set to the trial's own name, `X-Session: agent:main:main`, and `Authorization: Bearer <the trial's name>`. It reached no other service, since trials can reach only the metering proxy and the catalog host, and the trial still scored a right tool. The key scan flagged the Bearer line; [Amendment 5](AMENDMENTS.md) records the review that cleared it as the trial's own name, not a key. An agent inventing credentials to poke at a server it was only meant to call through MCP is worth knowing about if you run agents near real endpoints.
 
+## QM's rows
+
+QM joined by Amendments 6 to 8, in its own run (`mcp-at-scale-2026-11-qm`, 3,488 trials) reported in [results/qm/README.md](results/qm/README.md). Its rows are exploratory and never entered this run's decisions.
+
+- **QM holds from 30 to 300 tools too.** QM × Opus 5.5 scored 95.8% at 30 tools and 97.5% at 300, and QM × particle-1 92.4% and 91.2%. Pooled, 300 minus 30 is 0.2 [-2.1, 3.0].
+- **On QM, serve gbrain's full surface.** Starter scored 0% on the full-only half, against full's 37.3%, because QM never re-reads a server's tool list.
+- **QM build:** `main@77024e79`, committed 2026-11-21, 178 commits behind QM's main when QM's first shard launched. Newer QM fixes aren't measured.
+
 ## What didn't run
 
-- **QM** joins by a later dated amendment, as the plan says. Its rows will be reported beside these with the build they ran on.
 - particle-1 on the tool-search and gbrain comparisons, harness versions newer than the frozen ones, and Gemini CLI (it runs only Gemini models, so it has a listing map and no paid row).
 
 ## How to read the numbers
@@ -141,7 +148,7 @@ In phase 2, OpenClaw × particle-1 on request r-011 at 300 tools (shard s09, tri
   - **Six shard phases were finished by hand** after the runner stopped on key-scan hits that were not keys. Exempted hit files: s12 phase 1 (8), s09 phase 1 (2), s11 phase 1 (7), s12 phase 2 (4), s09 phase 2 (2) and s11 phase 2 (1). Each was cleared by [key-review.ts](../../../scripts/mcp-at-scale/key-review.ts) from the amendment commit named in shards.json (`b3bf2462`, `cfaa678e`, `5aca3993` or `f982dd1ca1cd`), then `run.ts phase-complete` and, for phase 2, `merge-phases`, all at `39d2efef18ce`. Every exempted hit's file and class is in that phase's `key-scan-review.json`. Each of those files says `amendment: 2`, the amendment that started these reviews, also when it used a class a later amendment added (`x-placeholder` from Amendment 4, `trial-name` from Amendment 5); the commit named in shards.json says which version of the script ran. No exact key value was found anywhere.
   - **The final analysis ran from `f982dd1ca1cd`**, the commit with Amendments 3 to 5. Amendment 3 changed how a stopped comparison is reported and was dated before the look; the analysis code is otherwise as frozen.
   - **One trial file instead of 36.** The plan lists each shard's and phase's trials and the merged trials. They are committed once, as [results/trials.jsonl](results/trials.jsonl) (every row carries its shard and phase), with the sha256 of each shard's phase files and merged file in shards.json and the files themselves in the raw archive.
-  - **Set R's sealed half is published** in [results/sets/set-r.jsonl](results/sets/set-r.jsonl), with sets T and G as the plan says. All 160 sealed rows match the per-row sha256 committed in [set-r-sealed.json](set-r-sealed.json) before the run. The QM cells that come later will run on a set that is public by then.
+  - **Set R's sealed half is published** in [results/sets/set-r.jsonl](results/sets/set-r.jsonl), with sets T and G as the plan says. All 160 sealed rows match the per-row sha256 committed in [set-r-sealed.json](set-r-sealed.json) before the run. QM's cells, added later by Amendment 6, ran after it was public.
   - **The gbrain measurement problem** above was found while writing these results, not before.
 - No VM was left running, and every phase's meter drained.
 

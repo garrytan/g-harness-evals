@@ -1,0 +1,121 @@
+{
+ "schema": "mcp-at-scale-shards/1",
+ "run_id": "mcp-at-scale-2026-11-qm",
+ "merged_index": {
+  "file": "trials.jsonl",
+  "sha256": "1b07bb73ff6e0eabe14f32915ef91142a87896df9f9f7cb49d96460f0361e79d",
+  "rows": 3488
+ },
+ "voided": {
+  "file": "voided/q5-qm-opus-gb-full.jsonl",
+  "sha256": "280fcfbfe60da0be684e795b419c716bad8a08dabb83e1dd09c585a544f9742e",
+  "rows": 400,
+  "shard": "q5",
+  "cell": "qm-opus-gb-full",
+  "reason": "Amendment 8: the stdio bridge started a gbrain process per QM session, and 175 of 717 gbrain calls were refused with serve_status_only. Never counted or analysed."
+ },
+ "shards": {
+  "q1": {
+   "commit": "ba05e32af66e681c2ed95f0aa28e07d0773f869c",
+   "spec": "run-spec-qm.json",
+   "spec_sha256": "0921da76137d617db62146320a435a6c55a979d646c1eb72d5ebebb1257af9ec",
+   "trials_sha256": "cb03a4cc56f275309b18cfe54c8e7781451b7440abcb64014138267add642cb4",
+   "rows": 640,
+   "merged_rows": 640,
+   "voided_rows": 0,
+
+
+   "undrained": 0,
+   "key_scan_hits": 0,
+   "pack": {
+    "file": "runs/mcp-at-scale-2026-11-qm-packed/q1.tar.zst",
+    "sha256": "87dc0777d0f3b0fdaf26c6430588f1246c7769ced985da6f84539bcc8d1bc9e4"
+   }
+  },
+  "q2": {
+   "commit": "ba05e32af66e681c2ed95f0aa28e07d0773f869c",
+   "spec": "run-spec-qm.json",
+   "spec_sha256": "0921da76137d617db62146320a435a6c55a979d646c1eb72d5ebebb1257af9ec",
+   "trials_sha256": "03ad521fc86dc862b1444fa2358bb31b7864c936ec3f1ebb0fd2db2f12ee3cc6",
+   "rows": 640,
+   "merged_rows": 640,
+   "voided_rows": 0,
+
+
+   "undrained": 0,
+   "key_scan_hits": 0,
+   "pack": {
+    "file": "runs/mcp-at-scale-2026-11-qm-packed/q2.tar.zst",
+    "sha256": "85557fbc7914fc3f058d7b0f95d0d66eeea4f97f88cac117e3333d867446b8e0"
+   }
+  },
+  "q3": {
+   "commit": "ba05e32af66e681c2ed95f0aa28e07d0773f869c",
+   "spec": "run-spec-qm.json",
+   "spec_sha256": "0921da76137d617db62146320a435a6c55a979d646c1eb72d5ebebb1257af9ec",
+   "trials_sha256": "f00ba580abe00081530b7da1985db97b2209a919ed0bda7e4b375e674122cceb",
+   "rows": 640,
+   "merged_rows": 640,
+   "voided_rows": 0,
+
+
+   "undrained": 0,
+   "key_scan_hits": 0,
+   "pack": {
+    "file": "runs/mcp-at-scale-2026-11-qm-packed/q3.tar.zst",
+    "sha256": "7c3a2f2be9527775830193daef7b31de2ceeed8aa7b07246ad08b631bcade2e9"
+   }
+  },
+  "q4": {
+   "commit": "ba05e32af66e681c2ed95f0aa28e07d0773f869c",
+   "spec": "run-spec-qm.json",
+   "spec_sha256": "0921da76137d617db62146320a435a6c55a979d646c1eb72d5ebebb1257af9ec",
+   "trials_sha256": "5f58e07e78bf0bb849158f7f92f61d7362c74fae09683cc6d2bbe4c3eaea1e3e",
+   "rows": 640,
+   "merged_rows": 640,
+   "voided_rows": 0,
+
+
+   "undrained": 0,
+   "key_scan_hits": 0,
+   "pack": {
+    "file": "runs/mcp-at-scale-2026-11-qm-packed/q4.tar.zst",
+    "sha256": "253babc56364589691cf6ed6b40318505474d1cd8460d3897cc52286ca54eb90"
+   }
+  },
+  "q5": {
+   "commit": "ba05e32af66e681c2ed95f0aa28e07d0773f869c",
+   "spec": "run-spec-qm.json",
+   "spec_sha256": "0921da76137d617db62146320a435a6c55a979d646c1eb72d5ebebb1257af9ec",
+   "trials_sha256": "d737559424c6514005960b6dfea63ac1c41ff5fcd4971e39aa977b08a9b38ace",
+   "rows": 528,
+   "merged_rows": 128,
+   "voided_rows": 400,
+
+
+   "undrained": 0,
+   "key_scan_hits": 0,
+   "pack": {
+    "file": "runs/mcp-at-scale-2026-11-qm-packed/q5.tar.zst",
+    "sha256": "04147cee5bef35616963b8bcaf7aa5c6179f71b248e6a01700272881fb4da686"
+   }
+  },
+  "q7": {
+   "commit": "4b8a51e2081120c056382d39deadbaad119431b3",
+   "spec": "run-spec-qm-a8.json",
+   "spec_sha256": "ae64597cc09c295b98d073e0c17758f3fadb43b59c027d10863c9f653946a66e",
+   "trials_sha256": "1c6c2a2359bb6ae19d1de07d8515292a55a47618dab61dfc95965e4f7d76e4f9",
+   "rows": 800,
+   "merged_rows": 800,
+   "voided_rows": 0,
+
+
+   "undrained": 0,
+   "key_scan_hits": 0,
+   "pack": {
+    "file": "runs/mcp-at-scale-2026-11-qm-a8-packed/q7.tar.zst",
+    "sha256": "e7aa21bf702c384269e40e5e746a7dbd2e55681d6656a232517ed9648b210b96"
+   }
+  }
+ }
+}

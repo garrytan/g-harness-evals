@@ -461,8 +461,18 @@ describe('end to end on synthetic outcomes (2 harnesses x 4 rungs)', () => {
     expect(merged.err).toContain('the final analysis reads only the run\'s own harnesses; analyze qm rows on their own with --exploratory');
     expect(existsSync(join(dir, 'with-qm-final'))).toBe(false);
     const qmOnly = join(withQm, 'qm.jsonl');
+    const heldRow = qmRows.findIndex((t) => t.outcomes && !t.outcomes.infra && t.set === 'R' && t.arm === 'native');
+    qmRows[heldRow] = { ...qmRows[heldRow], outcomes: { ...qmRows[heldRow].outcomes, approval_pending_calls: 2, held_error_calls: 1 } };
     writeFileSync(qmOnly, qmRows.map((t) => JSON.stringify(t)).join('\n') + '\n');
     expect(run([join(A, 'analyze.ts'), '--trials', qmOnly, '--sets', ...sets, '--exploratory', '--out', join(dir, 'qm-alone')]).code).toBe(0);
+    const qmAlone = JSON.parse(readFileSync(join(dir, 'qm-alone', 'analysis.json'), 'utf8'));
+    expect(qmAlone.decision2_3).toHaveLength(1);
+    expect(qmAlone.decision2_3[0]).toMatchObject({ harness: 'qm', vs_opus_mean: null, named: null });
+    expect(qmAlone.decision2_3[0].not_compared).toContain('no Opus mean and no named verdict');
+    const held = Object.values(qmAlone.cells as Record<string, Record<string, { held_calls?: Record<string, number> }>>).flatMap((rungs) => Object.values(rungs)).map((c) => c.held_calls!);
+    expect(held.every(Boolean)).toBe(true);
+    expect(held.reduce((x, h) => ({ t: x.t + h.trials_with_held_calls, c: x.c + h.held_calls, et: x.et + h.trials_with_held_error, ec: x.ec + h.held_error_calls }), { t: 0, c: 0, et: 0, ec: 0 })).toEqual({ t: 1, c: 2, et: 1, ec: 1 });
+    expect(readFileSync(join(dir, 'qm-alone', 'analysis.md'), 'utf8')).toMatch(/\| qm \| Opus harness \|[^\n]*\| - \| - \|/);
     const lookItems = sets.flatMap((s) => readFileSync(s, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Item));
     const design = JSON.parse(readFileSync(join(A, 'interim-design.json'), 'utf8')) as Design;
     const withQmLook = look({ trials: loadTrials(join(withQm, 'trials.jsonl')), items: lookItems, design });

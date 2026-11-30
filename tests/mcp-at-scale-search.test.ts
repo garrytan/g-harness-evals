@@ -82,6 +82,16 @@ describe('classify', () => {
     expect(effort(turns, T, 'qm-session')).toMatchObject({ found: true, first_right_turn: 1, mechanisms: ['mcp_call'] });
   });
 
+  test('QM: a catalog tool QM listed inline maps back to mcp__<server>__<tool>, so a wrong inline call is wrong (Amendment 7)', () => {
+    const inline = (tool: string, msg: string) => ({ kind: 'ToolCall', tool, body: { args: {}, wire: { message: { id: msg } } } });
+    const session = { items: [inline('bt-2_create_issue', 'm1'), inline('execute', 'm2'), inline('at-2_create_issue', 'm3')] };
+    const ids = { 'at-2': 'ash-tracker', 'bt-2': 'birch-tracker' };
+    const turns = turnsFromQmSession(session, ids);
+    expect(turns.map((t) => t.map((c) => c.name))).toEqual([['mcp__birch-tracker__create_issue'], ['execute'], ['mcp__ash-tracker__create_issue']]);
+    expect(effort(turns, T, 'qm-session')).toMatchObject({ found: true, first_right_turn: 3, wrong_calls_before_right: 1, other_calls_before_right: 1, mechanisms: ['direct'] });
+    expect(effort(turnsFromQmSession(session), T, 'qm-session')).toMatchObject({ found: false, wrong_calls_before_right: 0, other_calls_before_right: 3 });
+  });
+
   test('counts everything before the first right call and stops there', () => {
     const e = effort([
       [{ name: 'tool_search', args: {} }, { name: 'tool_search', args: {} }],

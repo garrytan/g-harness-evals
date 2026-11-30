@@ -124,16 +124,17 @@ describe('grade.py connection rule', () => {
 
 describe('grade.py held calls (QM approval stops)', () => {
   const right = { server: 'ash-tracker', tool: 'create_issue', arguments: { workspace: 'ACME', title: 'Login fails' } };
-  /** Grades a QM-style trial against a live host: its ready line names the variant, the held file is beside the task. */
-  async function gradeHeld(variant: string, held: unknown, offline = false): Promise<any> {
+  /** Grades a QM-style trial against a live host: its ready line names the variant. The held file is beside the task (the
+   *  task's own grade.py reads it from the read-only mount, /he-qm-held); held null leaves it missing. */
+  async function gradeHeld(variant: string, held: unknown, offline = false, expected: object = toolReq): Promise<any> {
     const host = createHost({ servers: r30, log: null, logToken: 'tok' });
     const srv = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: host.fetch });
     try {
       await host.fetch(new Request('http://catalog:8080/_he/ready?connect=eager&variant=' + variant));
       host.lines.push(...(connectAll(servers30) as any[]));
       const d = mkdtempSync(join(dir, 'h-'));
-      writeFileSync(join(d, 'expected.json'), JSON.stringify(toolReq));
-      writeFileSync(join(d, 'held.json'), typeof held === 'string' ? held : JSON.stringify(held));
+      writeFileSync(join(d, 'expected.json'), JSON.stringify(expected));
+      if (held !== null) writeFileSync(join(d, 'held.json'), typeof held === 'string' ? held : JSON.stringify(held));
       const args = ['python3', GRADE, '--expected', join(d, 'expected.json'), '--out', join(d, 'out'), '--held', join(d, 'held.json')];
       if (offline) {
         writeFileSync(join(d, 'calls.jsonl'), host.lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
@@ -162,10 +163,33 @@ describe('grade.py held calls (QM approval stops)', () => {
     expect(await gradeHeld('codex', { calls: [right], other: [] })).toMatchObject({ right_tool: false, approval_pending_calls: 0, calls: [], held_error: null });
   });
 
-  test('an unreadable held file counts no held call and the trial is still scored', async () => {
-    const out = await gradeHeld('qm', 'not json');
-    expect(out).toMatchObject({ infra: null, right_tool: false, approval_pending_calls: 0 });
-    expect(out.held_error).toContain('held-calls.json could not be read');
+  test('a missing or unreadable held file in a QM cell is INFRA HE-MCP-002 (Amendment 7)', async () => {
+    for (const held of ['not json', null, { calls: 'x' }]) {
+      const out = await gradeHeld('qm', held);
+      expect(out).toMatchObject({ infra: { code: 'HE-MCP-002' }, reward: 0, approval_pending_calls: 0 });
+      expect(out.infra.detail).toContain('the held-call file could not be read');
+    }
+    expect((await gradeHeld('codex', null)).infra).toBeNull();
+  });
+
+  test('a held call whose arguments could not be read counts as a call and is never right', async () => {
+    const lost = { server: right.server, tool: right.tool, arguments: right.arguments, held_error: 'no held ToolCall item for this call in the session transcript' };
+    const out = await gradeHeld('qm', { calls: [lost], other: [] });
+    expect(out).toMatchObject({ infra: null, right_tool: false, reward: 0, wrong_tools: [], approval_pending_calls: 1, held_error_calls: 1, invalid_calls: 0 });
+    expect(out.calls.at(-1)).toMatchObject({ arguments: null, validation_ok: null, held_error: lost.held_error, approval_pending: true });
+    expect(out.held_error).toBe('1 held call(s) not graded: ash-tracker/create_issue: ' + lost.held_error);
+    const both = await gradeHeld('qm', { calls: [lost, right], other: [] });
+    expect(both).toMatchObject({ right_tool: true, first_right_call: 1, held_error_calls: 1 });
+    const none = await gradeHeld('qm', { calls: [lost], other: [] }, false, { ...toolReq, kind: 'none', acceptable: [] });
+    expect(none).toMatchObject({ tool_when_none: true, reward: 0 });
+  });
+
+  test('the task grader reads only a held file on a read-only mount', () => {
+    const d = mkdtempSync(join(dir, 'ro-'));
+    writeFileSync(join(d, 'held-calls.json'), JSON.stringify({ calls: [] }));
+    const py = 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import grade\ntry:\n    grade.read_held(Path(sys.argv[2]), True)\nexcept ValueError as e:\n    print(e)\nprint(grade.read_held(Path(sys.argv[2]), False))';
+    const p = Bun.spawnSync(['python3', '-c', py, join(import.meta.dir, '../scripts/mcp-at-scale'), join(d, 'held-calls.json')], { env: { PATH: '/usr/local/bin:/usr/bin:/bin', PYTHONDONTWRITEBYTECODE: '1' }, stdout: 'pipe', stderr: 'pipe' });
+    expect(p.stdout.toString()).toBe(d + ' is writable from the trial container\n[]\n');
   });
 
   test('held calls the host could not check make the trial INFRA HE-MCP-002, as an unreadable log does', async () => {
@@ -193,6 +217,9 @@ describe('materialize.ts', () => {
     expect(c.services.catalog.command).toContain('--log-token-env');
     expect(c.services.catalog.networks).toEqual(['default']);
     expect(c.services.main.networks).toBeUndefined();
+    expect(c.services.catalog.volumes).toEqual(['qm-held:/srv/held']);
+    expect(c.services.main.volumes).toEqual(['qm-held:/he-qm-held:ro']);
+    expect(c.volumes).toEqual({ 'qm-held': {} });
   });
 
   test('one task per request and rung, refusing an acceptable tool that is not on the rung', async () => {

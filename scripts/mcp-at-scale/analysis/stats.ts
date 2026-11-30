@@ -26,6 +26,7 @@ export interface Outcomes {
   infra: { code: string; detail: string } | null;
   calls: Array<{ server: string; tool: string; arguments: unknown; validation_ok: boolean | null; fixture: string | null; result_ok?: boolean | null }>;
   right_tool: boolean | null; first_right_call: number | null; wrong_tools: string[]; tool_when_none: boolean | null; invalid_calls: number; reward: number;
+  approval_pending_calls?: number; held_error_calls?: number; held_error?: string | null;
 }
 export interface Trial {
   trial_id: string; set: 'R' | 'T' | 'G'; harness: string; model: string; arm: string; rung: number; request: string; rep?: number; outcomes: Outcomes | null;

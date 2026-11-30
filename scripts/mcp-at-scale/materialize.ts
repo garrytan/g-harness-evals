@@ -78,6 +78,13 @@ export async function writeCatalogImage(catalogDir: string, out: string): Promis
   return { dir, tag: 'he-mcp-catalog:' + sha256.slice(0, 16), sha256 };
 }
 
+/** QM's held calls (Amendment 7): agents_qm.py copies them with docker cp into the catalog sidecar's volume, which the
+ *  trial container mounts read-only, so grade.py reads a file the agent could not write. Every task carries the volume;
+ *  only QM cells write or read it. */
+export const QM_HELD_VOLUME = 'qm-held';
+export const QM_HELD_HOST_DIR = '/srv/held';
+export const QM_HELD = '/he-qm-held';
+
 /** The catalog service names its network so that, under Harbor's egress control, it keeps its own address and DNS name
  *  on the task network: Harbor moves every service that declares no networking into the gost sidecar's namespace, where
  *  "catalog" would not resolve (keyless Ubicloud check, 2026-11-19). The agent's container still goes through gost. */
@@ -92,6 +99,7 @@ export function compose(o: { tag: string; rung: string; request: string; fixture
         command: ['bun', '/srv/host.js', '--catalog', '/srv/catalog', '--rung', o.rung, '--request', compose$(o.request), '--fixtures-env', 'HE_FIXTURES',
           '--log', '/srv/log/calls.jsonl', '--listen', 'catalog:' + HOST_PORT, '--log-token-env', 'HE_CATALOG_LOG_TOKEN'],
         environment: { HE_CATALOG_LOG_TOKEN: o.token, HE_FIXTURES: compose$(fixtures) },
+        volumes: [QM_HELD_VOLUME + ':' + QM_HELD_HOST_DIR],
         healthcheck: {
           test: ['CMD', 'bun', '-e', compose$("const r = await fetch('http://catalog:" + HOST_PORT + "/healthz'); process.exit(r.ok ? 0 : 1)")],
           interval: '2s', timeout: '5s', retries: 30, start_period: '2s',
@@ -99,11 +107,11 @@ export function compose(o: { tag: string; rung: string; request: string; fixture
       },
       main: {
         depends_on: { catalog: { condition: 'service_healthy' }, ...(o.gbrain ? { gbrain: { condition: 'service_healthy' } } : {}) },
-        ...(o.gbrain ? { volumes: ['gbrain-evidence:' + GBRAIN_EVIDENCE + ':ro'] } : {}),
+        volumes: [QM_HELD_VOLUME + ':' + QM_HELD + ':ro', ...(o.gbrain ? ['gbrain-evidence:' + GBRAIN_EVIDENCE + ':ro'] : [])],
       },
       ...(o.gbrain ? { gbrain: o.gbrain } : {}),
     },
-    ...(o.gbrain ? { volumes: { 'gbrain-evidence': {} } } : {}),
+    volumes: { [QM_HELD_VOLUME]: {}, ...(o.gbrain ? { 'gbrain-evidence': {} } : {}) },
   };
 }
 

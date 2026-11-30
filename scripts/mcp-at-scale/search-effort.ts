@@ -8,7 +8,9 @@
 //                            one model turn per assistant message (body.wire.message.id), each ToolCall item as the call
 //                            the model made (body.wire.name and argumentsJson when QM recorded them, else the item's tool
 //                            and its recorded arguments); server ids are turned back into server names through
-//                            harness_settings.json mcp_cell.server_ids;
+//                            harness_settings.json mcp_cell.server_ids, both in mcp_call's server argument and in a
+//                            catalog tool QM listed inline as <server id>_<tool>, which becomes mcp__<server>__<tool>
+//                            (Amendment 7);
 //   trajectory.json          Harbor's ATIF trajectory: Claude Code, Codex, Hermes and Pi.
 // A trial with neither has source null and found false: the parser saw no transcript, which is not a search miss.
 // Each agent step is one model turn. Each tool call in it is classified by the harness's search mechanism:
@@ -72,6 +74,8 @@ export function turnsFromOpenClawSession(text: string): Call[][] {
  *  QM server id back to the catalog server's name. */
 export function turnsFromQmSession(session: { items?: Array<Record<string, any>> }, serverNames: Record<string, string> = {}): Call[][] {
   const turns = new Map<string, Call[]>();
+  const ids = Object.keys(serverNames).sort((a, b) => b.length - a.length);
+  const inline = (name: string) => { const id = ids.find((i) => name.startsWith(i + '_')); return id ? 'mcp__' + serverNames[id] + '__' + name.slice(id.length + 1) : name; };
   for (const it of session.items ?? []) {
     const msg = it.body?.wire?.message?.id;
     if (!msg || (it.kind !== 'ToolCall' && it.kind !== 'AgentMessage')) continue;
@@ -81,7 +85,7 @@ export function turnsFromQmSession(session: { items?: Array<Record<string, any>>
     const { wire, ...recorded } = it.body ?? {};
     let args: any = recorded.args ?? recorded;
     if (typeof wire?.argumentsJson === 'string') { try { args = JSON.parse(wire.argumentsJson); } catch { /* keep the recorded arguments */ } }
-    const name = String(wire?.name ?? it.tool);
+    const name = inline(String(wire?.name ?? it.tool));
     if (name === 'mcp_call' && args && typeof args.server === 'string') args = { ...args, server: serverNames[args.server] ?? args.server };
     calls.push({ name, args });
   }

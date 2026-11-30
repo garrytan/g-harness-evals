@@ -48,6 +48,7 @@ SCOPE = f"org:{ORG}"
 ACTOR = "U1"
 SANDBOX_SCOPE = f"personal:{ACTOR}"
 CUSTOM_PROVIDERS = {"openrouter": "OpenRouter", "particle": "Particle"}
+ORIGINS_LINE = "PRIVATE_NETWORK_ALLOWED_ORIGINS in core's environment lists the proxy's origin and nothing else, so QM accepts the custom provider's private-network base URL"
 DAEMON_DIR = "/tmp/frontier-qm"
 WORKDIR = "/root/workspace"
 SHIM = HERE / "qm-docker-shim.sh"
@@ -263,6 +264,7 @@ def settings_fields(model: str) -> dict[str, Any]:
             "no QM budget (core.env's BUDGET_USD_PER_WINDOW and ORG_BUDGET_USD_PER_WINDOW of 5 dropped); the ledger lease caps spend",
             "one turn: the task's instruction as one DM; no world-MCP server, no directory push, no skills seed beyond QM's built-in ones",
             "QM's refusal fallback to claude-opus-5 has no route: the proxy slot allows only the cell model and its housekeeping models",
-        ] + (["PRIVATE_NETWORK_ALLOWED_ORIGINS in core's environment lists the proxy's origin and nothing else, so QM accepts the custom provider's private-network base URL"] if custom else []) + (["Carbon through a QM custom provider on the proxy's OpenRouter route, where the proxy pins Google AI Studio's standard endpoint; QM's native OpenRouter provider is not used (it reads its model list live from openrouter.ai)"] if custom else []),
+        ] + ([ORIGINS_LINE] if custom else []) + (["Carbon through a QM custom provider on the proxy's OpenRouter route, where the proxy pins Google AI Studio's standard endpoint; QM's native OpenRouter provider is not used (it reads its model list live from openrouter.ai)"] if r["provider"] == "openrouter" else [])
+        + (["particle-1 through a QM custom provider (protocol openai) on the proxy's Particle route; QM has no built-in Particle provider"] if r["provider"] == "particle" else []),
     }
 

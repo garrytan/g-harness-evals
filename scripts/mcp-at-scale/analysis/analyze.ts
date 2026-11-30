@@ -64,6 +64,8 @@ export const STOPPED_NOTE = 'stopped early, estimate possibly overstated';
 export const DESCRIPTIVE_NOTE = 'descriptive, stopped early';
 export const TEST_ORDER = [300, 150, 75] as const;
 export const OPUS_HARNESSES = ['claude-code', 'hermes', 'openclaw', 'pi', 'qm'];
+/** Amendment 7: rows with one Opus harness (QM's own pass) have no mean of other harnesses to compare with. */
+export const NOT_COMPARED = 'no Opus mean and no named verdict: these rows hold one Opus harness, so its mean would be itself';
 export const SURFACES = ['full', 'starter', 'verbs', 'registered'] as const;
 export const MECHANISM_PAIRS: Array<{ harness: string; search: string; send_everything: string }> = [
   { harness: 'claude-code', search: 'native', send_everything: 'tool-search-off' },
@@ -179,6 +181,16 @@ export function opusMean(c: Ctx, rung: number): Record<string, Contrast> {
   return out;
 }
 
+/** QM's approval stops in scored trials (Amendment 7): trials with a held call, held calls, and held calls not graded. */
+export function heldCounts(scored: Trial[]) {
+  return {
+    trials_with_held_calls: scored.filter((t) => (t.outcomes?.approval_pending_calls ?? 0) > 0).length,
+    held_calls: scored.reduce((x, t) => x + (t.outcomes?.approval_pending_calls ?? 0), 0),
+    trials_with_held_error: scored.filter((t) => (t.outcomes?.held_error_calls ?? 0) > 0).length,
+    held_error_calls: scored.reduce((x, t) => x + (t.outcomes?.held_error_calls ?? 0), 0),
+  };
+}
+
 /** Cost per request and the descriptive outcomes of one setup at one rung, any arm. */
 export function cell(c: Ctx, s: string, arm: string, rung: number) {
   const rows = c.trials.filter((t) => setup(t) === s && t.arm === arm && t.rung === rung && t.set === 'R');
@@ -195,6 +207,7 @@ export function cell(c: Ctx, s: string, arm: string, rung: number) {
     cache_read_share: input ? Number((cacheRead / input).toFixed(4)) : null,
     cache_broken_after_load: null, builtin_substitution: null, not_measured: 'cache_broken_after_load and builtin_substitution: the runner does not record them',
     search_effort: { found: eff.length, with_transcript: transcripts.length, search_calls_before_right: mean(eff.map((t) => t.effort!.search_calls_before_right)), turns_before_right: mean(eff.map((t) => t.effort!.turns_before_right ?? 0)) },
+    ...(rows.some((t) => t.harness === 'qm') ? { held_calls: heldCounts(scored) } : {}),
   };
 }
 
@@ -211,13 +224,14 @@ export function infraTable(c: Ctx) {
 
 export function decision2and3(c: Ctx) {
   const harnesses = [...new Set(where(c, { arm: 'native', set: 'R' }).map((t) => t.harness))].sort();
+  const comparable = new Set(where(c, { arm: 'native', set: 'R' }).filter((t) => isOpus(t.model) && OPUS_HARNESSES.includes(t.harness)).map((t) => t.harness)).size >= 2;
   const mean300 = opusMean(c, 300);
   const opusMeanByRung = Object.fromEntries(RUNGS.map((r) => [r, r === 300 ? mean300 : opusMean(c, r)]));
   return harnesses.map((h) => {
     const slip = slipTest(c, h);
     const models = [...new Set(where(c, { harness: h, arm: 'native' }).map((t) => t.model))].sort();
     const opus = models.some(isOpus) && OPUS_HARNESSES.includes(h);
-    const vsMean = mean300[h] ?? null;
+    const vsMean = comparable ? mean300[h] ?? null : null;
     const clearlyBelow = !!vsMean?.ci95 && vsMean.ci95[1] < 0;
     const usd = (r: number) => rate(where(c, { harness: h, arm: 'native', set: 'R', rung: r }), VALUES.usd, c.cl);
     const cost = { 30: usd(30), 150: usd(150), 300: usd(300) };
@@ -235,8 +249,9 @@ export function decision2and3(c: Ctx) {
       per_model: Object.fromEntries(models.map((m) => [m, Object.fromEntries(TEST_ORDER.map((r) => [r, rungContrast(c, h, r, VALUES.right_tool, m)]))])),
       wrong_tool: Object.fromEntries(TEST_ORDER.map((r) => [r, rungContrast(c, h, r, VALUES.wrong_tool)])),
       tool_when_none: Object.fromEntries(TEST_ORDER.map((r) => [r, rungContrast(c, h, r, VALUES.tool_when_none)])),
-      vs_opus_mean: opus ? Object.fromEntries(RUNGS.map((r) => [r, opusMeanByRung[r]![h] ?? null])) : null,
-      named: opus && !stopped ? slip.holds_through_300 && !clearlyBelow : null,
+      vs_opus_mean: opus && comparable ? Object.fromEntries(RUNGS.map((r) => [r, opusMeanByRung[r]![h] ?? null])) : null,
+      named: opus && comparable && !stopped ? slip.holds_through_300 && !clearlyBelow : null,
+      ...(opus && !comparable ? { not_compared: NOT_COMPARED } : {}),
       cost_per_request: cost, cost_ratio_300_to_30: ratio, prune_advice: advice,
     };
   });

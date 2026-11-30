@@ -58,6 +58,41 @@ describe('stdio-http-bridge.ts in front of the gbrain relay', () => {
     }
   });
 
+  test('parallel sessions share one server process, so a one-store server refuses nothing (Amendment 8)', async () => {
+    const fixtures = join(ROOT, 'tests/fixtures/mcp-at-scale');
+    const run = async (bridgePath: string, tag: string) => {
+      const log = join(dir, tag + '-starts.jsonl');
+      const port = 20000 + Math.floor(Math.random() * 20000);
+      const bridge = Bun.spawn(['bun', bridgePath, '--port', String(port), '--host', '127.0.0.1', '--',
+        'bun', join(fixtures, 'one-store-server.ts'), join(dir, tag + '.lock'), log], { stdout: 'ignore', stderr: 'ignore' });
+      try {
+        const url = 'http://127.0.0.1:' + port;
+        for (let i = 0; i < 50; i++) { if (await fetch(url + '/healthz').then((r) => r.ok, () => false)) break; await Bun.sleep(100); }
+        const post = (body: object, sid?: string) => fetch(url + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(sid ? { 'mcp-session-id': sid } : {}) }, body: JSON.stringify(body) });
+        const session = async (slug: string) => {
+          const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'qm-test', version: '0' } } });
+          const sid = init.headers.get('mcp-session-id')!;
+          await init.json();
+          await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, sid);
+          const res = (await (await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_page', arguments: { slug } } }, sid)).json()) as any;
+          return { id: res.id, text: res.result.content[0].text as string, isError: !!res.result.isError };
+        };
+        const results = await Promise.all(['a', 'b', 'c'].map(session));
+        const starts = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+        return { results, starts };
+      } finally {
+        bridge.kill();
+        await bridge.exited;
+      }
+    };
+    const old = await run(join(fixtures, 'stdio-http-bridge-amendment6.ts'), 'a6');
+    expect(old.starts.length).toBe(3);
+    expect(old.results.filter((r) => r.text.includes('serve_status_only')).length).toBe(2);
+    const now = await run(join(ROOT, 'scripts/mcp-at-scale/stdio-http-bridge.ts'), 'a8');
+    expect(now.starts).toEqual([{ pid: expect.any(Number), holds: true }]);
+    expect(now.results).toEqual([{ id: 2, text: 'page a', isError: false }, { id: 2, text: 'page b', isError: false }, { id: 2, text: 'page c', isError: false }]);
+  });
+
   test('refuses to start without a host or on a wildcard address', () => {
     const bridge = join(ROOT, 'scripts/mcp-at-scale/stdio-http-bridge.ts');
     for (const host of [[], ['--host', '0.0.0.0'], ['--host', '::']]) {

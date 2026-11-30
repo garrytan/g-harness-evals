@@ -164,7 +164,7 @@ describe('gbrain tasks and grading', () => {
     const compose = JSON.parse(readFileSync(join(out, 'tasks', 'g1__r150__gb-verbs', 'environment', 'docker-compose.yaml'), 'utf8'));
     expect(compose.services.gbrain).toMatchObject({ network_mode: 'none', volumes: ['gbrain-evidence:' + GBRAIN_EVIDENCE] });
     expect(compose.services.gbrain.command.slice(-5)).toEqual(['serve', '--surface', 'full', '--advertise', 'verbs']);
-    expect(compose.services.main).toMatchObject({ depends_on: { gbrain: { condition: 'service_healthy' } }, volumes: ['gbrain-evidence:' + GBRAIN_EVIDENCE + ':ro'] });
+    expect(compose.services.main).toMatchObject({ depends_on: { gbrain: { condition: 'service_healthy' } }, volumes: ['qm-held:/he-qm-held:ro', 'gbrain-evidence:' + GBRAIN_EVIDENCE + ':ro'] });
     expect(readFileSync(join(out, 'tasks', 'g1__r150__gb-full', 'environment', 'Dockerfile'), 'utf8')).toStartWith('FROM he-mcp-gbrain:test\n');
     const exp = JSON.parse(readFileSync(join(out, 'tasks', 'g1__r150__gb-full', 'tests', 'expected.json'), 'utf8'));
     expect(exp.servers.at(-1)).toBe('gbrain');

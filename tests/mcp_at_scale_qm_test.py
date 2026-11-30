@@ -1,6 +1,8 @@
 """McpQm and the QM gbrain cells (scripts/mcp-at-scale/agents_qm.py) on Harbor 0.24.0, keyless: QM's id rule, the
 registration bodies, the allowed origin added to core's environment, registration before QM's sandbox, every admin status
-in install_checks, a refusal stopping the trial, the session transcript saved after the turn, and the settings record.
+in install_checks, a refusal stopping the trial, the session transcript saved after the turn, the settings record, and
+the calls QM held for approval (Amendment 7): arguments from the session transcript, handed to the grader through the
+catalog sidecar after QM stops.
 Docker is faked at FrontierQm._docker, so nothing starts and no key is read.
 
   env -i PATH=/usr/bin:/bin HOME=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=scripts/mcp-at-scale \
@@ -162,12 +164,35 @@ class CoreEnv(unittest.TestCase):
 class SessionAndSettings(unittest.TestCase):
     def test_session_saved_before_core_goes(self):
         a = agent()
-        (Path(a.logs_dir) / "qm-turn.json").write_text(json.dumps({"reply": {"http": 200, "body": {"status": "ok", "sessionId": "ses-1"}}}))
+        a._qm_turn = {"http": 200, "body": {"status": "ok", "sessionId": "ses-1"}}
         fake = FakeCore()
         with mock.patch.object(aq.FrontierQm, "_docker", new=staticmethod(fake)):
-            run(a._qm_session())
+            session = run(a._qm_session())
         self.assertEqual(fake.calls[0][5:8], ("admin", "GET", "/v1/admin/sessions/ses-1?scope=personal%3AU1&limit=50000"))
+        self.assertEqual(session["items"][0]["tool"], "tool_search")
         self.assertEqual(json.loads((Path(a.logs_dir) / "qm-session.json").read_text())["items"][0]["tool"], "tool_search")
+
+    def test_session_file_is_written_afresh_and_only_for_an_object(self):
+        a = agent()
+        a._qm_turn = {"http": 200, "body": {"status": "ok", "sessionId": "ses-1"}}
+        with tempfile.TemporaryDirectory() as d:
+            outside = Path(d, "outside.txt")
+            outside.write_text("keep")
+            (Path(a.logs_dir) / "qm-session.json").symlink_to(outside)
+            with mock.patch.object(aq.FrontierQm, "_docker", new=staticmethod(FakeCore())):
+                run(a._qm_session())
+            self.assertEqual(outside.read_text(), "keep")
+            self.assertFalse((Path(a.logs_dir) / "qm-session.json").is_symlink())
+
+        async def cut_off(*args, **kwargs):
+            return 0, json.dumps({"http": 200, "body": None}), ""
+
+        b = agent()
+        b._qm_turn = a._qm_turn
+        with mock.patch.object(aq.FrontierQm, "_docker", new=staticmethod(cut_off)):
+            self.assertIsNone(run(b._qm_session()))
+        self.assertFalse((Path(b.logs_dir) / "qm-session.json").exists())
+        self.assertEqual(b._frontier_checks["qm_session"], {"http": 200, "id": "ses-1", "object": False})
 
     def test_settings_record(self):
         a = agent()
@@ -178,38 +203,216 @@ class SessionAndSettings(unittest.TestCase):
         self.assertEqual(cell["PRIVATE_NETWORK_ALLOWED_ORIGINS"], "http://catalog:8080")
         self.assertEqual(len(cell["differences_from_shipped"]), 1)
 
+    def test_particle_settings_name_its_route_and_the_catalog_origin(self):
+        d = Path(tempfile.mkdtemp(prefix="mcp-qm-")) / "listing__r30__abc" / "agent"
+        d.mkdir(parents=True)
+        a = aq.McpQm(logs_dir=d, model_name="particle/particle-1", mcp_servers=servers(), broker_url="http://127.0.0.1:1", cell="mcp-qm-p1-r30", attempt=1)
+        a._write_settings()
+        diffs = json.loads((d / "harness_settings.json").read_text())["differences_from_pin"]
+        self.assertTrue(any(x.startswith("particle-1 through a QM custom provider") for x in diffs))
+        self.assertFalse(any(x.startswith("Carbon through") for x in diffs))
+        self.assertNotIn(qm.ORIGINS_LINE, diffs)
+        self.assertTrue(any("the MCP servers' origins" in x for x in diffs))
+        carbon = qm.settings_fields("openrouter:google/gemini-4-carbon")["differences_from_pin"]
+        self.assertIn(qm.ORIGINS_LINE, carbon)
+        self.assertTrue(any(x.startswith("Carbon through") for x in carbon))
+        self.assertFalse(any(x.startswith("particle-1 through") for x in carbon))
 
+
+def item(label, args, wire_name=None, blocked="needs_approval"):
+    wire = {"argumentsJson": json.dumps(args), "message": {"id": "m1"}, **({"name": wire_name} if wire_name else {})}
+    return {"kind": "ToolCall", "tool": label, "callId": "c-" + label, "body": {"blocked": blocked, "reason": "destructive", "wire": wire}}
+
+
+DROP = {"table": "users", "workspace": "acme"}
 PENDING = {"status": "pending_approval", "sessionId": "ses-1", "pendingApprovals": [
-    {"requestId": "r1", "command": 'kiln-db_drop_table {"table":"users","workspace":"acme"}', "reason": "the tool is marked destructive", "summary": "kiln-db_drop_table"},
+    {"requestId": "r1", "command": "kiln-db_drop_table " + json.dumps(DROP, separators=(",", ":"), sort_keys=True), "reason": "the tool is marked destructive", "summary": "kiln-db_drop_table"},
     {"requestId": "r2", "command": "execute rm -rf /", "reason": "policy"}]}
+SESSION = {"items": [{"kind": "ToolCall", "tool": "tool_search", "body": {"query": "drop"}}, item("kiln-db_drop_table", DROP)]}
+IDS, TOOLS = {"kiln-db": "kiln-db", "fern-chat": "fern-chat"}, {"kiln-db": ["drop_table", "list_rows"], "fern-chat": ["post"]}
+
+
+def one(command, session, secrets=None):
+    held = aq.held_calls({"status": "pending_approval", "pendingApprovals": [{"command": command, "reason": "r"}]}, session, IDS, TOOLS, secrets)
+    return held["calls"][0] if held["calls"] else held
 
 
 class Approvals(unittest.TestCase):
-    def test_held_calls_map_back_to_catalog_tools(self):
-        held = aq.held_calls(PENDING, {"kiln-db": "kiln-db"}, {"kiln-db": ["drop_table", "list_rows"]})
-        self.assertEqual(held["calls"], [{"server": "kiln-db", "tool": "drop_table", "arguments": {"table": "users", "workspace": "acme"}, "approval_pending": True, "reason": "the tool is marked destructive"}])
+    def test_held_call_arguments_come_from_the_session_transcript(self):
+        held = aq.held_calls(PENDING, SESSION, IDS, TOOLS)
+        self.assertEqual(held["calls"], [{"server": "kiln-db", "tool": "drop_table", "arguments": DROP, "approval_pending": True, "reason": "the tool is marked destructive", "held_error": None}])
         self.assertEqual(held["other"], [{"command": "execute rm -rf /", "reason": "policy"}])
-        self.assertEqual(aq.held_calls({"status": "ok"}, {}, {}), {"calls": [], "other": []})
+        self.assertEqual(held["pending"], 2)
+        self.assertEqual(aq.held_calls({"status": "ok"}, None, {}, {}), {"calls": [], "other": [], "pending": 0})
 
-    def test_a_pending_turn_with_a_held_catalog_call_is_a_result(self):
-        for body, raises in ((PENDING, False), ({**PENDING, "pendingApprovals": PENDING["pendingApprovals"][1:]}, True)):
+    def test_a_held_mcp_call_gives_its_inner_arguments(self):
+        session = {"items": [item("kiln-db_drop_table", {"server": "kiln-db", "tool": "drop_table", "args": DROP}, "mcp_call")]}
+        self.assertEqual(one("kiln-db_drop_table " + json.dumps(DROP), session)["arguments"], DROP)
+        wrong = {"items": [item("kiln-db_drop_table", {"server": "kiln-db", "tool": "list_rows", "args": DROP}, "mcp_call")]}
+        self.assertIn("names 'kiln-db_list_rows'", one("kiln-db_drop_table {}", wrong)["held_error"])
+
+    def test_a_cut_approval_card_still_grades_from_the_transcript(self):
+        long = {"table": "users", "note": "x" * 600}
+        got = one("kiln-db_drop_table " + json.dumps(long)[:480], {"items": [item("kiln-db_drop_table", long)]})
+        self.assertEqual((got["arguments"], got["held_error"]), (long, None))
+
+    def test_cards_pair_with_items_by_arguments_whatever_order_qm_lists_them(self):
+        first, second = {"table": "users", "workspace": "acme"}, {"table": "orders", "workspace": "acme"}
+        session = {"items": [item("kiln-db_drop_table", first), item("kiln-db_drop_table", second)]}
+        cards = [{"command": "kiln-db_drop_table " + json.dumps(a), "reason": "r"} for a in (second, first)]
+        held = aq.held_calls({"status": "pending_approval", "pendingApprovals": cards}, session, IDS, TOOLS)
+        self.assertEqual([(c["arguments"], c["held_error"]) for c in held["calls"]], [(second, None), (first, None)])
+        cut = [{"command": "kiln-db_drop_table " + json.dumps({**a, "note": "x" * 600})[:480], "reason": "r"} for a in (first, second)]
+        long = {"items": [item("kiln-db_drop_table", {**a, "note": "x" * 600}) for a in (first, second)]}
+        held = aq.held_calls({"status": "pending_approval", "pendingApprovals": cut}, long, IDS, TOOLS)
+        self.assertEqual([c["arguments"]["table"] for c in held["calls"]], ["users", "orders"])
+
+    def test_arguments_that_cannot_be_read_are_held_errors(self):
+        cases = {
+            "no held ToolCall item": {"items": [item("kiln-db_drop_table", DROP, blocked="other")]},
+            "no argumentsJson": {"items": [{"kind": "ToolCall", "tool": "kiln-db_drop_table", "body": {"blocked": "needs_approval", "wire": {}}}]},
+            "not JSON (cut off)": {"items": [{"kind": "ToolCall", "tool": "kiln-db_drop_table", "body": {"blocked": "needs_approval", "wire": {"argumentsJson": '{"table": "us'}}}]},
+            "has the approval card's arguments": {"items": [item("kiln-db_drop_table", {**DROP, "table": "orders"})]},
+            "could not be read": None,
+        }
+        for want, session in cases.items():
+            got = one(PENDING["pendingApprovals"][0]["command"], session)
+            self.assertEqual((got["server"], got["tool"], got["arguments"]), ("kiln-db", "drop_table", None), want)
+            self.assertIn(want, got["held_error"])
+        got = one("kiln-db_drop_table {}", {"items": [item("kiln-db_drop_table", {"token": "tok-123"})]}, ["tok-123"])
+        self.assertIn("redacts", got["held_error"])
+
+    def test_an_unmapped_label_on_a_registered_server_fails_closed(self):
+        got = one("kiln-db_truncate {}", SESSION)
+        self.assertEqual((got["server"], got["tool"], got["arguments"]), ("kiln-db", "truncate", None))
+        self.assertIn("names no tool kiln-db listed", got["held_error"])
+        self.assertEqual(one("kilnx_truncate {}", SESSION)["other"][0]["command"], "kilnx_truncate {}")
+
+    def test_a_pending_turn_ends_normally_when_qm_held_anything(self):
+        only_other = {**PENDING, "pendingApprovals": PENDING["pendingApprovals"][1:]}
+        for body, raises in ((PENDING, False), (only_other, False), ({**PENDING, "pendingApprovals": []}, True)):
             a = agent()
             a._mcp_tools = {"kiln-db": ["drop_table"]}
 
             async def fake_run(self, instruction, environment, context, body=body):
-                (Path(self.logs_dir) / "qm-turn.json").write_text(json.dumps({"status": {}, "reply": {"http": 200, "body": body}}))
+                await self._qm_call("turn", "t", body="x")
                 await self._qm_stop(environment)
                 raise RuntimeError("HE-QM-003 the QM turn did not finish: http 200, status pending_approval")
 
-            fake = FakeCore()
-            with mock.patch.object(aq.FrontierQm, "run", new=fake_run), mock.patch.object(aq.FrontierQm, "_qm_stop", new=mock.AsyncMock()),                     mock.patch.object(aq.FrontierQm, "_docker", new=staticmethod(fake)):
+            async def docker(*args, stdin=None, timeout=300, env=None, body=body):
+                if args[:2] == ("exec", "-i") and args[5] == "turn":
+                    return 0, json.dumps({"http": 200, "body": body}), ""
+                if args[:2] == ("exec", "-i"):
+                    return 0, json.dumps({"http": 200, "body": SESSION}), ""
+                return 0, "cat1\n" if args[0] == "ps" else "", ""
+
+            with mock.patch.object(aq.FrontierQm, "run", new=fake_run), mock.patch.object(aq.FrontierQm, "_qm_stop", new=mock.AsyncMock()), \
+                    mock.patch.object(aq.FrontierQm, "_docker", new=staticmethod(docker)):
                 if raises:
                     with self.assertRaisesRegex(RuntimeError, "HE-QM-003"):
-                        run(a.run("x", None, None))
+                        run(a.run("x", mock.Mock(session_id="trial-1"), None))
                 else:
-                    run(a.run("x", None, None))
+                    run(a.run("x", mock.Mock(session_id="trial-1"), None))
             held = json.loads((Path(a.logs_dir) / "held-calls.json").read_text())
-            self.assertEqual(len(held["calls"]), 0 if raises else 1)
+            self.assertEqual(len(held["calls"]), 1 if body is PENDING else 0)
+
+    def test_the_turn_reply_is_read_from_memory_not_the_agent_writable_file(self):
+        a = agent()
+        a._qm_turn = {"http": 200, "body": {"status": "ok"}}
+        (Path(a.logs_dir) / "qm-turn.json").write_text(json.dumps({"reply": {"http": 200, "body": PENDING}}))
+        self.assertEqual(a._turn_body(), {"status": "ok"})
+
+    def test_held_calls_reach_the_grader_through_the_catalog_sidecar_after_qm_stops(self):
+        a = agent()
+        a._qm_turn = {"http": 200, "body": PENDING}
+        a._mcp_tools = TOOLS
+        order: list[str] = []
+        copied: dict[str, object] = {}
+
+        async def docker(*args, stdin=None, timeout=300, env=None):
+            order.append(args[0] if args[0] != "exec" else "exec " + args[5])
+            if args[0] == "exec":
+                return 0, json.dumps({"http": 200, "body": SESSION}), ""
+            if args[0] == "ps":
+                self.assertIn("label=com.docker.compose.service=catalog", args)
+                return 0, "abcdef0123456789\n", ""
+            if args[0] == "cp":
+                copied.update(dest=args[2], held=json.loads(Path(args[1]).read_text()), mode=oct(Path(args[1]).stat().st_mode & 0o777))
+            return 0, "", ""
+
+        async def base_stop(self, environment):
+            order.append("qm stopped")
+
+        with mock.patch.object(aq.FrontierQm, "_qm_stop", new=base_stop), mock.patch.object(aq.FrontierQm, "_docker", new=staticmethod(docker)):
+            run(a._qm_stop(mock.Mock(session_id="trial-1")))
+        self.assertEqual(order, ["exec admin", "qm stopped", "ps", "cp"])
+        self.assertEqual(copied["dest"], "abcdef0123456789:/srv/held/held-calls.json")
+        self.assertEqual(copied["held"]["calls"][0]["arguments"], DROP)
+        self.assertEqual(copied["mode"], "0o644")
+        self.assertEqual(a._frontier_checks["qm_held_handoff"], {"container": "abcdef012345", "exit": 0})
+        self.assertEqual(a._frontier_checks["qm_held_calls"], {"turn_status": "pending_approval", "pending": 2, "calls": 1, "held_error_calls": 0, "other": 1})
+        self.assertEqual(json.loads((Path(a.logs_dir) / "held-calls.json").read_text()), copied["held"])
+
+    def test_no_catalog_container_leaves_the_graded_copy_missing(self):
+        a = agent()
+        a._qm_turn = {"http": 200, "body": {"status": "ok"}}
+
+        async def docker(*args, stdin=None, timeout=300, env=None):
+            return 0, "", ""
+
+        with mock.patch.object(aq.FrontierQm, "_qm_stop", new=mock.AsyncMock()), mock.patch.object(aq.FrontierQm, "_docker", new=staticmethod(docker)):
+            run(a._qm_stop(mock.Mock(session_id="trial-1")))
+        self.assertIn("found 0 running catalog containers", a._frontier_checks["qm_held_handoff"]["error"])
+
+    def test_no_turn_means_no_held_file(self):
+        a = agent()
+        with mock.patch.object(aq.FrontierQm, "_qm_stop", new=mock.AsyncMock()), mock.patch.object(aq.FrontierQm, "_docker", new=staticmethod(FakeCore())):
+            run(a._qm_stop(None))
+        self.assertFalse((Path(a.logs_dir) / "held-calls.json").exists())
+        self.assertNotIn("qm_held_handoff", a._frontier_checks)
+
+    def test_a_turn_sent_with_no_reply_hands_over_no_calls_so_it_is_scored(self):
+        a = agent()
+        copied: dict[str, object] = {}
+
+        async def docker(*args, stdin=None, timeout=300, env=None):
+            if args[0] == "ps":
+                return 0, "abcdef0123456789\n", ""
+            if args[0] == "cp":
+                copied["held"] = json.loads(Path(args[1]).read_text())
+            return 0, "", ""
+
+        with mock.patch.object(aq.FrontierQm, "_qm_call", new=mock.AsyncMock(side_effect=asyncio.TimeoutError())):
+            with self.assertRaises(asyncio.TimeoutError):
+                run(a._qm_call("turn", "t", body="x"))
+        with mock.patch.object(aq.FrontierQm, "_qm_stop", new=mock.AsyncMock()), mock.patch.object(aq.FrontierQm, "_docker", new=staticmethod(docker)):
+            run(a._qm_stop(mock.Mock(session_id="trial-1")))
+        self.assertEqual(copied["held"], {"calls": [], "other": [], "pending": 0, "no_reply": True})
+        self.assertEqual(a._frontier_checks["qm_held_handoff"], {"container": "abcdef012345", "exit": 0})
+
+    def test_agent_made_directories_under_logs_never_stop_the_graded_copy(self):
+        a = agent()
+        a._qm_turn = {"http": 200, "body": PENDING}
+        a._mcp_tools = TOOLS
+        (Path(a.logs_dir) / "qm-session.json").mkdir()
+        (Path(a.logs_dir) / "held-calls.json").mkdir()
+        copied: dict[str, object] = {}
+
+        async def docker(*args, stdin=None, timeout=300, env=None):
+            if args[0] == "exec":
+                return 0, json.dumps({"http": 200, "body": SESSION}), ""
+            if args[0] == "ps":
+                return 0, "abcdef0123456789\n", ""
+            if args[0] == "cp":
+                copied["held"] = json.loads(Path(args[1]).read_text())
+            return 0, "", ""
+
+        with mock.patch.object(aq.FrontierQm, "_qm_stop", new=mock.AsyncMock()), mock.patch.object(aq.FrontierQm, "_docker", new=staticmethod(docker)):
+            run(a._qm_stop(mock.Mock(session_id="trial-1")))
+        self.assertEqual(copied["held"]["calls"][0]["arguments"], DROP)
+        self.assertEqual(a._frontier_checks["qm_held_handoff"]["exit"], 0)
+        self.assertIn("file_error", a._frontier_checks["qm_held_handoff"])
+        self.assertIn("file_error", a._frontier_checks["qm_session"])
 
     def test_held_file_is_written_afresh_never_through_a_symlink(self):
         with tempfile.TemporaryDirectory() as d:
@@ -223,14 +426,6 @@ class Approvals(unittest.TestCase):
             self.assertFalse((logs / "held-calls.json").is_symlink())
             self.assertEqual(json.loads((logs / "held-calls.json").read_text()), {"calls": [], "other": []})
 
-    def test_a_planted_held_file_is_cleared_even_when_the_turn_cannot_be_read(self):
-        a = agent()
-        (Path(a.logs_dir) / "held-calls.json").write_text(json.dumps({"calls": [{"server": "kiln-db", "tool": "drop_table", "arguments": {}}]}))
-        (Path(a.logs_dir) / "qm-turn.json").write_text("{cut off")
-        with mock.patch.object(aq.FrontierQm, "_qm_stop", new=mock.AsyncMock()):
-            with self.assertRaises(json.JSONDecodeError):
-                run(a._qm_stop(None))
-        self.assertEqual(json.loads((Path(a.logs_dir) / "held-calls.json").read_text()), {"calls": [], "other": []})
 
 class Gbrain(unittest.TestCase):
     """The gbrain arm's relay is a stdio server (materialize.ts relayCommand); QM gets it through the bridge."""

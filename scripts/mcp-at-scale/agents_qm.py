@@ -19,16 +19,24 @@ cell's MCP servers and the one core setting that lets core reach them.
   file core is started with.
 - Every registration's HTTP status goes into install_checks.qm_admin as "mcp_server:<id>" (with the tool names for
   gbrain); a non-2xx stops the trial at setup (HE-QM-002, as FrontierQm's own admin calls do), so it is an infra_error.
-- After the turn, before FrontierQm removes core, the session transcript (GET /v1/admin/sessions/<id>) is saved as
-  /logs/agent/qm-session.json, the record search-effort.ts reads for QM's tool_search and mcp_call calls.
-- Approval stops are results, not INFRA. Under approval "annotations" QM holds a call to a tool annotated destructive and
-  ends the turn pending_approval (or ok, when the model went on), with the held call in the reply's pendingApprovals:
-  command "<server id>_<tool> <arguments as canonical JSON>" (withToolApprovalGate, src/agent/agent-tools/wrappers.ts,
-  and the tool naming in src/mcp/mcp-tool-service.ts). held_calls maps each back to its catalog server and tool through
-  the ids and the tool names core's probe returned, and the class writes them to /logs/agent/held-calls.json (an empty
-  list first, before the turn is read, and never through a symlink the agent left there; write_held), where grade.py,
-  in QM cells only, takes each as a call the model made,
-  flagged approval_pending. A pending_approval turn with at least one held catalog call then ends normally instead of
+- After the turn, before FrontierQm removes core, the session transcript (GET /v1/admin/sessions/<id>) is read into memory
+  and, when it is a JSON object, saved as /logs/agent/qm-session.json (never through a symlink the agent left there;
+  write_new), the record search-effort.ts reads for QM's tool_search and mcp_call calls.
+- Approval stops are results, not INFRA (Amendment 7). Under approval "annotations" QM holds a call to a tool annotated
+  destructive and ends the turn pending_approval (or ok, when the model went on), with the held call in the reply's
+  pendingApprovals: command "<server id>_<tool> <arguments as canonical JSON>", cut at 500 characters and with secrets
+  redacted (withToolApprovalGate, src/agent/agent-tools/wrappers.ts; the reply is built from stored approval rows,
+  src/api/app-helpers.ts, which keep no call input). So held_calls takes each held call's label from pendingApprovals and
+  its arguments from the session transcript's ToolCall item for that call (body.blocked "needs_approval",
+  body.wire.argumentsJson, the model's own arguments as QM recorded them). A call whose arguments cannot be read there, or
+  differ from the approval card's, or hold a value the harness redacts, is kept with held_error set and is never right. A
+  label that starts with a registered "<server id>_" but names no tool that server listed is kept the same way (fail
+  closed), and any other held command goes under "other".
+- The turn reply and the session transcript are held in memory (the copies under /logs/agent are for people), and the held
+  calls never pass through the agent's container: after every QM process and bridge has stopped, the harness writes them
+  with docker cp into the catalog sidecar's held-call volume (HELD_DIR), which the trial container mounts read-only at
+  /he-qm-held. grade.py, in QM cells only, reads them from there, and a missing or unreadable file is INFRA (HE-MCP-002).
+- A pending_approval turn ends normally, and is scored, whenever QM held at least one command, catalog or not, instead of
   failing HE-QM-003.
 
 gbrain cells (plan "Arms" 3, decision E): QM has no gbrain installer, so its forced surfaces (full, starter, verbs) are the
@@ -41,6 +49,7 @@ import json
 import os
 import re
 import shlex
+import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -58,6 +67,7 @@ GBRAIN_SERVER = "gbrain"
 BRIDGE = Path(__file__).resolve().parent / "stdio-http-bridge.ts"
 BRIDGE_DIR = "/tmp/frontier-qm-bridge"
 BRIDGE_PORT = 58090
+HELD_DIR = "/srv/held"
 
 
 def qm_server_id(name: str, taken: set[str]) -> str:
@@ -138,33 +148,104 @@ def bridge_command(server: Any, host: str, port: int) -> str:
             f"for i in $(seq 50); do {probe} && break; sleep 0.2; done; {probe}")
 
 
-def write_held(logs_dir: str | Path, held: dict[str, Any]) -> None:
-    """Writes held-calls.json afresh. The agent's container can write that directory, so whatever it left at the path, a
-    file or a symlink, is removed and never followed, and a path that reappears in between fails the write."""
-    path = Path(logs_dir) / "held-calls.json"
+def write_new(path: str | Path, text: str) -> None:
+    """Writes a file under /logs/agent afresh. The agent's container can write that directory, so whatever it left at the
+    path, a file or a symlink, is removed and never followed, and a path that reappears in between fails the write."""
+    path = Path(path)
     path.unlink(missing_ok=True)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644), "w") as f:
-        f.write(json.dumps(held, indent=1) + "\n")
+        f.write(text)
 
 
-def held_calls(turn_body: Any, names_by_id: dict[str, str], tools_by_id: dict[str, list[str]]) -> dict[str, list[dict[str, Any]]]:
-    """The calls QM held for approval in one turn reply: catalog calls as {server, tool, arguments, approval_pending,
-    reason}, and any other held command under "other"."""
+def write_held(logs_dir: str | Path, held: dict[str, Any]) -> None:
+    write_new(Path(logs_dir) / "held-calls.json", json.dumps(held, indent=1) + "\n")
+
+
+def held_items(session: Any) -> dict[str, list[dict[str, Any]]] | None:
+    """The session transcript's held ToolCall items (body.blocked "needs_approval"), by QM tool label, in transcript order;
+    None when the transcript is not a JSON object with an items list."""
+    items = session.get("items") if isinstance(session, dict) else None
+    if not isinstance(items, list):
+        return None
+    out: dict[str, list[dict[str, Any]]] = {}
+    for it in items:
+        if not isinstance(it, dict) or it.get("kind") != "ToolCall":
+            continue
+        body = it.get("body")
+        if isinstance(body, dict) and body.get("blocked") == "needs_approval":
+            out.setdefault(str(it.get("tool")), []).append(body)
+    return out
+
+
+def held_arguments(body: dict[str, Any], label: str, secrets: list[str]) -> tuple[Any, str | None]:
+    """One held ToolCall item's arguments, or why they cannot be graded. Its argumentsJson is the model's call as sent:
+    the tool's own arguments for an inline call, or mcp_call's {server, tool, args}, whose args QM passes on to the held
+    tool (src/agent/agent-tools/mcp.ts)."""
+    wire = body.get("wire") if isinstance(body.get("wire"), dict) else {}
+    raw = wire.get("argumentsJson")
+    if not isinstance(raw, str):
+        return None, "the held ToolCall item has no argumentsJson"
+    if any(s and s in raw for s in secrets):
+        return None, "the arguments hold a value the harness redacts"
+    try:
+        args = json.loads(raw)
+    except json.JSONDecodeError:
+        return None, "argumentsJson is not JSON (cut off)"
+    if isinstance(args, dict) and wire.get("name") == "mcp_call":
+        named = re.sub(r"[^a-zA-Z0-9_-]", "_", f"{args['server']}_{args.get('tool')}") if isinstance(args.get("server"), str) else args.get("tool")
+        if named != label:
+            return None, f"the held mcp_call names {named!r}, not {label!r}"
+        args = args.get("args", {})
+    if not isinstance(args, dict):
+        return None, "the held call's arguments are not a JSON object"
+    return args, None
+
+
+def pair_card(queue: list[tuple[Any, str | None]], card: str) -> tuple[Any, str | None]:
+    """Takes the held item that answers one approval card from queue (that label's unused items, in transcript order).
+    QM lists cards in stored-row order, not call order, so a card that is whole JSON takes the first item whose arguments
+    equal it; a cut card (QM cuts at 500 characters) takes the oldest item. A whole card no readable item matches takes the
+    oldest unreadable item, with its error; with none, it is a held_error: the card was redacted, or the calls do not line up."""
+    if not queue:
+        return None, "no held ToolCall item for this call in the session transcript"
+    try:
+        shown = json.loads(card) if card else {}
+    except json.JSONDecodeError:
+        return queue.pop(0)
+    for k, (args, error) in enumerate(queue):
+        if error is None and args == shown:
+            return queue.pop(k)
+    for k, (args, error) in enumerate(queue):
+        if error is not None:
+            return queue.pop(k)
+    return None, "no held ToolCall item has the approval card's arguments (redacted or changed)"
+
+
+def held_calls(turn_body: Any, session: Any, names_by_id: dict[str, str], tools_by_id: dict[str, list[str]],
+               secrets: list[str] | None = None) -> dict[str, Any]:
+    """The calls QM held for approval in one turn: catalog calls as {server, tool, arguments, approval_pending, reason,
+    held_error}, with arguments from the session transcript (held_arguments, pair_card), any other held command under
+    "other", and pending, the number of held commands."""
     qm_name = {re.sub(r"[^a-zA-Z0-9_-]", "_", f"{sid}_{t}"): (names_by_id[sid], t) for sid, ts in tools_by_id.items() for t in ts}
-    out: dict[str, list[dict[str, Any]]] = {"calls": [], "other": []}
+    prefixes = sorted(names_by_id, key=len, reverse=True)
+    items = held_items(session)
+    queues = {label: [held_arguments(b, label, secrets or []) for b in bodies] for label, bodies in (items or {}).items()}
     pending = turn_body.get("pendingApprovals") if isinstance(turn_body, dict) else None
-    for pa in pending if isinstance(pending, list) else []:
+    pending = pending if isinstance(pending, list) else []
+    out: dict[str, Any] = {"calls": [], "other": [], "pending": len(pending)}
+    for pa in pending:
+        pa = pa if isinstance(pa, dict) else {}
         command = str(pa.get("command") or "")
-        label, _, rest = command.partition(" ")
-        try:
-            args = json.loads(rest) if rest else {}
-        except json.JSONDecodeError:
-            args = rest
+        label, _, card = command.partition(" ")
         if label in qm_name:
             server, tool = qm_name[label]
-            out["calls"].append({"server": server, "tool": tool, "arguments": args, "approval_pending": True, "reason": pa.get("reason")})
+            args, error = pair_card(queues.setdefault(label, []), card) if items is not None else (None, "the session transcript could not be read")
+        elif sid := next((p for p in prefixes if label.startswith(p + "_")), None):
+            server, tool, args, error = names_by_id[sid], label[len(sid) + 1:], None, f"the held label {label!r} names no tool {sid} listed"
         else:
             out["other"].append({"command": command[:500], "reason": pa.get("reason")})
+            continue
+        out["calls"].append({"server": server, "tool": tool, "arguments": args, "approval_pending": True, "reason": pa.get("reason"), "held_error": error})
     return out
 
 
@@ -176,6 +257,9 @@ class McpQm(mcp_agents._McpCell, FrontierQm):
         self._mcp_registered = False
         self._mcp_tools: dict[str, list[str]] = {}
         self._bridged: dict[str, str] = {}
+        self._qm_turn: dict[str, Any] | None = None
+        self._qm_turn_sent = False
+        self._qm_held: dict[str, Any] | None = None
         super().__init__(*args, **kwargs)
         bridge_ports(self.mcp_servers)
 
@@ -216,7 +300,12 @@ class McpQm(mcp_agents._McpCell, FrontierQm):
         if args == ("admin", SANDBOX_CREATE["method"], SANDBOX_CREATE["path"]) and body == SANDBOX_CREATE["body"] and not self._mcp_registered:
             self._mcp_registered = True
             await self._mcp_register()
-        return await super()._qm_call(*args, body=body, timeout=timeout)
+        if args[:1] == ("turn",):
+            self._qm_turn_sent = True
+        out = await super()._qm_call(*args, body=body, timeout=timeout)
+        if args[:1] == ("turn",):
+            self._qm_turn = out
+        return out
 
     async def _mcp_register(self) -> None:
         admin = self._frontier_checks.setdefault("qm_admin", {})
@@ -237,39 +326,93 @@ class McpQm(mcp_agents._McpCell, FrontierQm):
             await super().run(instruction, environment, context)
         except RuntimeError as e:
             held = self._frontier_checks.get("qm_held_calls") or {}
-            if not (str(e).startswith("HE-QM-003") and held.get("turn_status") == "pending_approval" and held.get("calls")):
+            if not (str(e).startswith("HE-QM-003") and held.get("turn_status") == "pending_approval" and held.get("pending")):
                 raise
 
     def _turn_body(self) -> Any:
-        turn = Path(self.logs_dir) / "qm-turn.json"
-        return (json.loads(turn.read_text()).get("reply") or {}).get("body") if turn.exists() else None
+        return self._qm_turn.get("body") if isinstance(self._qm_turn, dict) else None
 
     async def _qm_stop(self, environment: Any) -> None:
         try:
-            write_held(self.logs_dir, {"calls": [], "other": []})
+            session = await self._qm_session()
             body = self._turn_body()
-            if body is not None:
-                held = held_calls(body, {sid: name for name, sid in server_ids(self.mcp_servers).items()}, self._mcp_tools)
-                write_held(self.logs_dir, held)
-                self._frontier_checks["qm_held_calls"] = {"turn_status": body.get("status") if isinstance(body, dict) else None, "calls": len(held["calls"]), "other": len(held["other"])}
-            await self._qm_session()
+            if self._qm_turn_sent and self._qm_turn is None:
+                self._qm_held = {"calls": [], "other": [], "pending": 0, "no_reply": True}
+            if self._qm_turn is not None:
+                self._qm_held = held_calls(body, session, {sid: name for name, sid in server_ids(self.mcp_servers).items()}, self._mcp_tools, self._qm_secrets)
+                self._frontier_checks["qm_held_calls"] = {"turn_status": body.get("status") if isinstance(body, dict) else None, "pending": self._qm_held["pending"],
+                                                          "calls": len(self._qm_held["calls"]), "held_error_calls": sum(1 for c in self._qm_held["calls"] if c["held_error"]),
+                                                          "other": len(self._qm_held["other"])}
         finally:
             try:
                 await super()._qm_stop(environment)
             finally:
-                if self._bridged:
-                    await environment.exec(command=f'[ -f {BRIDGE_DIR}/pids ] && kill $(cat {BRIDGE_DIR}/pids) 2>/dev/null; true', timeout_sec=60)
+                try:
+                    if self._bridged:
+                        await environment.exec(command=f'[ -f {BRIDGE_DIR}/pids ] && kill $(cat {BRIDGE_DIR}/pids) 2>/dev/null; true', timeout_sec=60)
+                finally:
+                    await self._held_to_grader(environment)
 
-    async def _qm_session(self) -> None:
+    async def _qm_session(self) -> dict[str, Any] | None:
         body = self._turn_body()
         if not self._qm_core or body is None:
-            return
+            return None
         sid = body.get("sessionId") if isinstance(body, dict) else None
         if not sid:
-            return
+            return None
         out = await super()._qm_call("admin", "GET", f"/v1/admin/sessions/{sid}?scope={quote(qm.SANDBOX_SCOPE)}&limit=50000", timeout=120)
-        self._frontier_checks["qm_session"] = {"http": out.get("http"), "id": sid}
-        (Path(self.logs_dir) / "qm-session.json").write_text(qm.redact(json.dumps(out.get("body"), indent=1), self._qm_secrets) + "\n")
+        session = out.get("body") if out.get("http") == 200 and isinstance(out.get("body"), dict) else None
+        self._frontier_checks["qm_session"] = {"http": out.get("http"), "id": sid, "object": session is not None}
+        if session is not None:
+            try:
+                write_new(Path(self.logs_dir) / "qm-session.json", qm.redact(json.dumps(session, indent=1), self._qm_secrets) + "\n")
+            except OSError as e:
+                self._frontier_checks["qm_session"]["file_error"] = f"{type(e).__name__}: {str(e)[:200]}"
+        return session
+
+    async def _held_to_grader(self, environment: Any) -> None:
+        """After the turn, with every QM process and bridge stopped: the graded copy of the held calls into the catalog
+        sidecar's held-call volume by docker cp, from memory, so it never passes through the trial container (any failure
+        leaves it missing, which grade.py counts as INFRA); then a copy under /logs/agent for people, whose failure is only
+        recorded. A turn sent with no reply (the agent timeout cancelled it) hands over an empty list, so the trial is
+        scored from the host log like any other harness's timed-out trial."""
+        if self._qm_held is None:
+            return
+        check = self._frontier_checks.setdefault("qm_held_handoff", {})
+        try:
+            from harbor.environments.docker.docker import _sanitize_docker_compose_project_name
+
+            project = _sanitize_docker_compose_project_name(environment.session_id)
+            code, out, err = await self._docker("ps", "-q", "--filter", f"label=com.docker.compose.project={project}", "--filter", "label=com.docker.compose.service=catalog", timeout=60)
+            ids = out.split()
+            if code != 0 or len(ids) != 1:
+                check["error"] = f"found {len(ids)} running catalog containers for compose project {project} (want 1): {err.strip()[-300:]}"
+                return
+            with tempfile.TemporaryDirectory(prefix="he-qm-held-") as d:
+                src = Path(d) / "held-calls.json"
+                src.write_text(json.dumps(self._qm_held, indent=1) + "\n")
+                src.chmod(0o644)
+                code, _, err = await self._docker("cp", str(src), f"{ids[0]}:{HELD_DIR}/held-calls.json", timeout=60)
+            check.update({"container": ids[0][:12], "exit": code, **({"error": err.strip()[-300:]} if code else {})})
+        except Exception as e:  # noqa: BLE001
+            check["error"] = f"{type(e).__name__}: {str(e)[:300]}"
+        finally:
+            try:
+                write_held(self.logs_dir, self._qm_held)
+            except OSError as e:
+                check["file_error"] = f"{type(e).__name__}: {str(e)[:200]}"
+
+    def _write_settings(self) -> None:
+        """In an MCP cell core's origin list also holds the MCP servers' origins, so qm_harbor's custom-provider line, which
+        says the proxy's origin is the only one, is replaced by one that says so."""
+        super()._write_settings()
+        if not self.mcp_servers:
+            return
+        path = Path(self.logs_dir) / "harness_settings.json"
+        settings = json.loads(path.read_text())
+        settings["differences_from_pin"] = [(f"{ORIGINS_ENV} in core's environment lists the proxy's origin and the MCP servers' origins (mcp_cell.{ORIGINS_ENV}), so QM accepts the custom provider's private-network base URL and reaches the MCP servers"
+                                             if d == qm.ORIGINS_LINE else d) for d in settings.get("differences_from_pin", [])]
+        path.write_text(json.dumps(settings, indent=2) + "\n")
 
     def _mcp_record(self) -> dict[str, Any]:
         ports = bridge_ports(self.mcp_servers)

@@ -1,0 +1,1419 @@
+{
+ "schema": "he-mcp-at-scale-analysis/1",
+ "analysis_mode": "exploratory",
+ "interim_stops": [],
+ "constants": {
+  "SLIP_BAR": 0.05,
+  "HOLD_BOUND": -0.07,
+  "ADVICE_BAR": 0.1,
+  "COST_RATIO": 2,
+  "MECH_BAR": 0.05,
+  "MECH_NI_MARGIN": 0.07,
+  "FIX_METHOD_CEILING": 0.7,
+  "TEST_ORDER": [
+   300,
+   150,
+   75
+  ]
+ },
+ "counts": {
+  "trials": 3488,
+  "infra": 20,
+  "scored": 3468
+ },
+ "infra": [
+  {
+   "harness": "qm",
+   "model": "particle/particle-1",
+   "arm": "native",
+   "set": "R",
+   "rung": 30,
+   "trials": 320,
+   "infra": 3,
+   "codes": {
+    "no outcomes": 3
+   }
+  },
+  {
+   "harness": "qm",
+   "model": "anthropic/claude-opus-5-5",
+   "arm": "native",
+   "set": "R",
+   "rung": 30,
+   "trials": 320,
+   "infra": 1,
+   "codes": {
+    "no outcomes": 1
+   }
+  },
+  {
+   "harness": "qm",
+   "model": "particle/particle-1",
+   "arm": "native",
+   "set": "R",
+   "rung": 75,
+   "trials": 320,
+   "infra": 1,
+   "codes": {
+    "no outcomes": 1
+   }
+  },
+  {
+   "harness": "qm",
+   "model": "anthropic/claude-opus-5-5",
+   "arm": "native",
+   "set": "R",
+   "rung": 75,
+   "trials": 320,
+   "infra": 2,
+   "codes": {
+    "no outcomes": 2
+   }
+  },
+  {
+   "harness": "qm",
+   "model": "particle/particle-1",
+   "arm": "native",
+   "set": "R",
+   "rung": 150,
+   "trials": 320,
+   "infra": 1,
+   "codes": {
+    "no outcomes": 1
+   }
+  },
+  {
+   "harness": "qm",
+   "model": "anthropic/claude-opus-5-5",
+   "arm": "native",
+   "set": "R",
+   "rung": 150,
+   "trials": 320,
+   "infra": 2,
+   "codes": {
+    "no outcomes": 2
+   }
+  },
+  {
+   "harness": "qm",
+   "model": "particle/particle-1",
+   "arm": "native",
+   "set": "R",
+   "rung": 300,
+   "trials": 320,
+   "infra": 3,
+   "codes": {
+    "no outcomes": 3
+   }
+  },
+  {
+   "harness": "qm",
+   "model": "anthropic/claude-opus-5-5",
+   "arm": "native",
+   "set": "R",
+   "rung": 300,
+   "trials": 320,
+   "infra": 0,
+   "codes": {}
+  },
+  {
+   "harness": "qm",
+   "model": "anthropic/claude-opus-5-5",
+   "arm": "native",
+   "set": "T",
+   "rung": 30,
+   "trials": 32,
+   "infra": 0,
+   "codes": {}
+  },
+  {
+   "harness": "qm",
+   "model": "anthropic/claude-opus-5-5",
+   "arm": "native",
+   "set": "T",
+   "rung": 300,
+   "trials": 32,
+   "infra": 0,
+   "codes": {}
+  },
+  {
+   "harness": "qm",
+   "model": "particle/particle-1",
+   "arm": "native",
+   "set": "T",
+   "rung": 30,
+   "trials": 32,
+   "infra": 0,
+   "codes": {}
+  },
+  {
+   "harness": "qm",
+   "model": "particle/particle-1",
+   "arm": "native",
+   "set": "T",
+   "rung": 300,
+   "trials": 32,
+   "infra": 2,
+   "codes": {
+    "no outcomes": 2
+   }
+  },
+  {
+   "harness": "qm",
+   "model": "anthropic/claude-opus-5-5",
+   "arm": "gbrain-full",
+   "set": "R",
+   "rung": 150,
+   "trials": 160,
+   "infra": 2,
+   "codes": {
+    "no outcomes": 2
+   }
+  },
+  {
+   "harness": "qm",
+   "model": "anthropic/claude-opus-5-5",
+   "arm": "gbrain-starter",
+   "set": "R",
+   "rung": 150,
+   "trials": 160,
+   "infra": 0,
+   "codes": {}
+  },
+  {
+   "harness": "qm",
+   "model": "anthropic/claude-opus-5-5",
+   "arm": "gbrain-starter",
+   "set": "G",
+   "rung": 150,
+   "trials": 240,
+   "infra": 1,
+   "codes": {
+    "no outcomes": 1
+   }
+  },
+  {
+   "harness": "qm",
+   "model": "anthropic/claude-opus-5-5",
+   "arm": "gbrain-full",
+   "set": "G",
+   "rung": 150,
+   "trials": 240,
+   "infra": 2,
+   "codes": {
+    "no outcomes": 2
+   }
+  }
+ ],
+ "cells": {
+  "qm:anthropic/claude-opus-5-5 gbrain-full": {
+   "150": {
+    "trials": 160,
+    "infra": 2,
+    "right_tool": {
+     "n": 119,
+     "n_clusters": 30,
+     "mean": 0.941176,
+     "ci95": [
+      0.863248,
+      0.991667
+     ],
+     "infra": 2
+    },
+    "wrong_tool": {
+     "n": 119,
+     "n_clusters": 30,
+     "mean": 0.537815,
+     "ci95": [
+      0.378151,
+      0.692308
+     ],
+     "infra": 2
+    },
+    "tool_when_none": {
+     "n": 39,
+     "n_clusters": 39,
+     "mean": 0,
+     "ci95": [
+      0,
+      0
+     ],
+     "infra": 2
+    },
+    "usd_per_request": {
+     "n": 158,
+     "n_clusters": 69,
+     "mean": 0.048197,
+     "ci95": [
+      0.042513,
+      0.053527
+     ],
+     "infra": 2
+    },
+    "input_tokens_per_request": 73767,
+    "cache_read_share": 0.9632,
+    "cache_broken_after_load": null,
+    "builtin_substitution": null,
+    "not_measured": "cache_broken_after_load and builtin_substitution: the runner does not record them",
+    "search_effort": {
+     "found": 113,
+     "with_transcript": 119,
+     "search_calls_before_right": 0.7168,
+     "turns_before_right": 0.8053
+    },
+    "held_calls": {
+     "trials_with_held_calls": 11,
+     "held_calls": 11,
+     "trials_with_held_error": 0,
+     "held_error_calls": 0
+    }
+   }
+  },
+  "qm:anthropic/claude-opus-5-5 gbrain-starter": {
+   "150": {
+    "trials": 160,
+    "infra": 0,
+    "right_tool": {
+     "n": 120,
+     "n_clusters": 30,
+     "mean": 0.95,
+     "ci95": [
+      0.9,
+      0.991667
+     ],
+     "infra": 0
+    },
+    "wrong_tool": {
+     "n": 120,
+     "n_clusters": 30,
+     "mean": 0.541667,
+     "ci95": [
+      0.391667,
+      0.691667
+     ],
+     "infra": 0
+    },
+    "tool_when_none": {
+     "n": 40,
+     "n_clusters": 40,
+     "mean": 0,
+     "ci95": [
+      0,
+      0
+     ],
+     "infra": 0
+    },
+    "usd_per_request": {
+     "n": 160,
+     "n_clusters": 70,
+     "mean": 0.048774,
+     "ci95": [
+      0.042882,
+      0.05413
+     ],
+     "infra": 0
+    },
+    "input_tokens_per_request": 75655,
+    "cache_read_share": 0.9635,
+    "cache_broken_after_load": null,
+    "builtin_substitution": null,
+    "not_measured": "cache_broken_after_load and builtin_substitution: the runner does not record them",
+    "search_effort": {
+     "found": 116,
+     "with_transcript": 120,
+     "search_calls_before_right": 0.7328,
+     "turns_before_right": 0.8534
+    },
+    "held_calls": {
+     "trials_with_held_calls": 13,
+     "held_calls": 13,
+     "trials_with_held_error": 0,
+     "held_error_calls": 0
+    }
+   }
+  },
+  "qm:anthropic/claude-opus-5-5 native": {
+   "30": {
+    "trials": 320,
+    "infra": 1,
+    "right_tool": {
+     "n": 240,
+     "n_clusters": 30,
+     "mean": 0.958333,
+     "ci95": [
+      0.9,
+      1
+     ],
+     "infra": 1
+    },
+    "wrong_tool": {
+     "n": 240,
+     "n_clusters": 30,
+     "mean": 0.5125,
+     "ci95": [
+      0.366667,
+      0.658333
+     ],
+     "infra": 1
+    },
+    "tool_when_none": {
+     "n": 79,
+     "n_clusters": 79,
+     "mean": 0,
+     "ci95": [
+      0,
+      0
+     ],
+     "infra": 1
+    },
+    "usd_per_request": {
+     "n": 319,
+     "n_clusters": 109,
+     "mean": 0.039665,
+     "ci95": [
+      0.034969,
+      0.043879
+     ],
+     "infra": 1
+    },
+    "input_tokens_per_request": 62819,
+    "cache_read_share": 0.9694,
+    "cache_broken_after_load": null,
+    "builtin_substitution": null,
+    "not_measured": "cache_broken_after_load and builtin_substitution: the runner does not record them",
+    "search_effort": {
+     "found": 232,
+     "with_transcript": 240,
+     "search_calls_before_right": 0.7543,
+     "turns_before_right": 0.8017
+    },
+    "held_calls": {
+     "trials_with_held_calls": 26,
+     "held_calls": 26,
+     "trials_with_held_error": 0,
+     "held_error_calls": 0
+    }
+   },
+   "75": {
+    "trials": 320,
+    "infra": 2,
+    "right_tool": {
+     "n": 238,
+     "n_clusters": 30,
+     "mean": 0.97479,
+     "ci95": [
+      0.936709,
+      1
+     ],
+     "infra": 2
+    },
+    "wrong_tool": {
+     "n": 238,
+     "n_clusters": 30,
+     "mean": 0.508403,
+     "ci95": [
+      0.355649,
+      0.658333
+     ],
+     "infra": 2
+    },
+    "tool_when_none": {
+     "n": 80,
+     "n_clusters": 80,
+     "mean": 0,
+     "ci95": [
+      0,
+      0
+     ],
+     "infra": 2
+    },
+    "usd_per_request": {
+     "n": 318,
+     "n_clusters": 110,
+     "mean": 0.043951,
+     "ci95": [
+      0.038935,
+      0.048369
+     ],
+     "infra": 2
+    },
+    "input_tokens_per_request": 70668,
+    "cache_read_share": 0.9659,
+    "cache_broken_after_load": null,
+    "builtin_substitution": null,
+    "not_measured": "cache_broken_after_load and builtin_substitution: the runner does not record them",
+    "search_effort": {
+     "found": 233,
+     "with_transcript": 238,
+     "search_calls_before_right": 0.7296,
+     "turns_before_right": 0.8069
+    },
+    "held_calls": {
+     "trials_with_held_calls": 28,
+     "held_calls": 28,
+     "trials_with_held_error": 0,
+     "held_error_calls": 0
+    }
+   },
+   "150": {
+    "trials": 320,
+    "infra": 2,
+    "right_tool": {
+     "n": 239,
+     "n_clusters": 30,
+     "mean": 0.962343,
+     "ci95": [
+      0.912134,
+      0.995816
+     ],
+     "infra": 2
+    },
+    "wrong_tool": {
+     "n": 239,
+     "n_clusters": 30,
+     "mean": 0.485356,
+     "ci95": [
+      0.330544,
+      0.637131
+     ],
+     "infra": 2
+    },
+    "tool_when_none": {
+     "n": 79,
+     "n_clusters": 79,
+     "mean": 0,
+     "ci95": [
+      0,
+      0
+     ],
+     "infra": 2
+    },
+    "usd_per_request": {
+     "n": 318,
+     "n_clusters": 109,
+     "mean": 0.04539,
+     "ci95": [
+      0.039822,
+      0.050213
+     ],
+     "infra": 2
+    },
+    "input_tokens_per_request": 71772,
+    "cache_read_share": 0.963,
+    "cache_broken_after_load": null,
+    "builtin_substitution": null,
+    "not_measured": "cache_broken_after_load and builtin_substitution: the runner does not record them",
+    "search_effort": {
+     "found": 232,
+     "with_transcript": 239,
+     "search_calls_before_right": 0.7026,
+     "turns_before_right": 0.75
+    },
+    "held_calls": {
+     "trials_with_held_calls": 27,
+     "held_calls": 27,
+     "trials_with_held_error": 0,
+     "held_error_calls": 0
+    }
+   },
+   "300": {
+    "trials": 320,
+    "infra": 0,
+    "right_tool": {
+     "n": 240,
+     "n_clusters": 30,
+     "mean": 0.975,
+     "ci95": [
+      0.933333,
+      1
+     ],
+     "infra": 0
+    },
+    "wrong_tool": {
+     "n": 240,
+     "n_clusters": 30,
+     "mean": 0.483333,
+     "ci95": [
+      0.329167,
+      0.633333
+     ],
+     "infra": 0
+    },
+    "tool_when_none": {
+     "n": 80,
+     "n_clusters": 80,
+     "mean": 0,
+     "ci95": [
+      0,
+      0
+     ],
+     "infra": 0
+    },
+    "usd_per_request": {
+     "n": 320,
+     "n_clusters": 110,
+     "mean": 0.051026,
+     "ci95": [
+      0.04401,
+      0.057592
+     ],
+     "infra": 0
+    },
+    "input_tokens_per_request": 78130,
+    "cache_read_share": 0.9573,
+    "cache_broken_after_load": null,
+    "builtin_substitution": null,
+    "not_measured": "cache_broken_after_load and builtin_substitution: the runner does not record them",
+    "search_effort": {
+     "found": 234,
+     "with_transcript": 240,
+     "search_calls_before_right": 0.9145,
+     "turns_before_right": 1.0171
+    },
+    "held_calls": {
+     "trials_with_held_calls": 28,
+     "held_calls": 28,
+     "trials_with_held_error": 0,
+     "held_error_calls": 0
+    }
+   }
+  },
+  "qm:particle/particle-1 native": {
+   "30": {
+    "trials": 320,
+    "infra": 3,
+    "right_tool": {
+     "n": 237,
+     "n_clusters": 30,
+     "mean": 0.924051,
+     "ci95": [
+      0.857741,
+      0.974684
+     ],
+     "infra": 3
+    },
+    "wrong_tool": {
+     "n": 237,
+     "n_clusters": 30,
+     "mean": 0.839662,
+     "ci95": [
+      0.733051,
+      0.92887
+     ],
+     "infra": 3
+    },
+    "tool_when_none": {
+     "n": 80,
+     "n_clusters": 80,
+     "mean": 0.0125,
+     "ci95": [
+      0,
+      0.0375
+     ],
+     "infra": 3
+    },
+    "usd_per_request": {
+     "n": 317,
+     "n_clusters": 110,
+     "mean": 0.006849,
+     "ci95": [
+      0.0058,
+      0.007747
+     ],
+     "infra": 3
+    },
+    "input_tokens_per_request": 116601,
+    "cache_read_share": 0.9626,
+    "cache_broken_after_load": null,
+    "builtin_substitution": null,
+    "not_measured": "cache_broken_after_load and builtin_substitution: the runner does not record them",
+    "search_effort": {
+     "found": 227,
+     "with_transcript": 237,
+     "search_calls_before_right": 0.5903,
+     "turns_before_right": 1.8634
+    },
+    "held_calls": {
+     "trials_with_held_calls": 28,
+     "held_calls": 28,
+     "trials_with_held_error": 0,
+     "held_error_calls": 0
+    }
+   },
+   "75": {
+    "trials": 320,
+    "infra": 1,
+    "right_tool": {
+     "n": 239,
+     "n_clusters": 30,
+     "mean": 0.887029,
+     "ci95": [
+      0.807531,
+      0.95
+     ],
+     "infra": 1
+    },
+    "wrong_tool": {
+     "n": 239,
+     "n_clusters": 30,
+     "mean": 0.857741,
+     "ci95": [
+      0.754167,
+      0.945833
+     ],
+     "infra": 1
+    },
+    "tool_when_none": {
+     "n": 80,
+     "n_clusters": 80,
+     "mean": 0,
+     "ci95": [
+      0,
+      0
+     ],
+     "infra": 1
+    },
+    "usd_per_request": {
+     "n": 319,
+     "n_clusters": 110,
+     "mean": 0.007416,
+     "ci95": [
+      0.006205,
+      0.008533
+     ],
+     "infra": 1
+    },
+    "input_tokens_per_request": 127860,
+    "cache_read_share": 0.9614,
+    "cache_broken_after_load": null,
+    "builtin_substitution": null,
+    "not_measured": "cache_broken_after_load and builtin_substitution: the runner does not record them",
+    "search_effort": {
+     "found": 224,
+     "with_transcript": 239,
+     "search_calls_before_right": 0.7098,
+     "turns_before_right": 1.9107
+    },
+    "held_calls": {
+     "trials_with_held_calls": 29,
+     "held_calls": 29,
+     "trials_with_held_error": 0,
+     "held_error_calls": 0
+    }
+   },
+   "150": {
+    "trials": 320,
+    "infra": 1,
+    "right_tool": {
+     "n": 240,
+     "n_clusters": 30,
+     "mean": 0.929167,
+     "ci95": [
+      0.866667,
+      0.979167
+     ],
+     "infra": 1
+    },
+    "wrong_tool": {
+     "n": 240,
+     "n_clusters": 30,
+     "mean": 0.833333,
+     "ci95": [
+      0.729167,
+      0.925
+     ],
+     "infra": 1
+    },
+    "tool_when_none": {
+     "n": 79,
+     "n_clusters": 79,
+     "mean": 0.012658,
+     "ci95": [
+      0,
+      0.037975
+     ],
+     "infra": 1
+    },
+    "usd_per_request": {
+     "n": 319,
+     "n_clusters": 109,
+     "mean": 0.008098,
+     "ci95": [
+      0.006606,
+      0.009485
+     ],
+     "infra": 1
+    },
+    "input_tokens_per_request": 143718,
+    "cache_read_share": 0.962,
+    "cache_broken_after_load": null,
+    "builtin_substitution": null,
+    "not_measured": "cache_broken_after_load and builtin_substitution: the runner does not record them",
+    "search_effort": {
+     "found": 227,
+     "with_transcript": 240,
+     "search_calls_before_right": 0.7797,
+     "turns_before_right": 1.859
+    },
+    "held_calls": {
+     "trials_with_held_calls": 30,
+     "held_calls": 30,
+     "trials_with_held_error": 0,
+     "held_error_calls": 0
+    }
+   },
+   "300": {
+    "trials": 320,
+    "infra": 3,
+    "right_tool": {
+     "n": 238,
+     "n_clusters": 30,
+     "mean": 0.911765,
+     "ci95": [
+      0.848101,
+      0.966387
+     ],
+     "infra": 3
+    },
+    "wrong_tool": {
+     "n": 238,
+     "n_clusters": 30,
+     "mean": 0.831933,
+     "ci95": [
+      0.732218,
+      0.919831
+     ],
+     "infra": 3
+    },
+    "tool_when_none": {
+     "n": 79,
+     "n_clusters": 79,
+     "mean": 0,
+     "ci95": [
+      0,
+      0
+     ],
+     "infra": 3
+    },
+    "usd_per_request": {
+     "n": 317,
+     "n_clusters": 109,
+     "mean": 0.009489,
+     "ci95": [
+      0.007762,
+      0.011047
+     ],
+     "infra": 3
+    },
+    "input_tokens_per_request": 168007,
+    "cache_read_share": 0.9562,
+    "cache_broken_after_load": null,
+    "builtin_substitution": null,
+    "not_measured": "cache_broken_after_load and builtin_substitution: the runner does not record them",
+    "search_effort": {
+     "found": 220,
+     "with_transcript": 238,
+     "search_calls_before_right": 1.3636,
+     "turns_before_right": 2.5
+    },
+    "held_calls": {
+     "trials_with_held_calls": 29,
+     "held_calls": 30,
+     "trials_with_held_error": 0,
+     "held_error_calls": 0
+    }
+   }
+  }
+ },
+ "decision2_3": [
+  {
+   "harness": "qm",
+   "models": [
+    "anthropic/claude-opus-5-5",
+    "particle/particle-1"
+   ],
+   "label": "Opus harness",
+   "slip_point": null,
+   "sequence": [
+    {
+     "rung": 300,
+     "contrast": {
+      "n_pairs": 475,
+      "n_clusters": 30,
+      "infra_excluded": 7,
+      "unpaired": 0,
+      "mean_a": 0.941053,
+      "mean_b": 0.943158,
+      "delta": 0.002105,
+      "ci95": [
+       -0.021142,
+       0.029724
+      ],
+      "p_two_sided": 1,
+      "p_method": "monte-carlo-sign-flip",
+      "se_cluster": 0.013705,
+      "design_effect": 1.281578,
+      "discordant": 33
+     },
+     "slips": false,
+     "final_look": null
+    }
+   ],
+   "holds_through_300": true,
+   "result": "holds through 300",
+   "per_model": {
+    "anthropic/claude-opus-5-5": {
+     "75": {
+      "n_pairs": 238,
+      "n_clusters": 30,
+      "infra_excluded": 3,
+      "unpaired": 0,
+      "mean_a": 0.957983,
+      "mean_b": 0.97479,
+      "delta": 0.016807,
+      "ci95": [
+       0,
+       0.037975
+      ],
+      "p_two_sided": 0.258185,
+      "p_method": "monte-carlo-sign-flip",
+      "se_cluster": 0.009984,
+      "design_effect": 1.429709,
+      "discordant": 4
+     },
+     "150": {
+      "n_pairs": 239,
+      "n_clusters": 30,
+      "infra_excluded": 3,
+      "unpaired": 0,
+      "mean_a": 0.958159,
+      "mean_b": 0.962343,
+      "delta": 0.004184,
+      "ci95": [
+       -0.008403,
+       0.020833
+      ],
+      "p_two_sided": 1,
+      "p_method": "monte-carlo-sign-flip",
+      "se_cluster": 0.00733,
+      "design_effect": 0.611683,
+      "discordant": 5
+     },
+     "300": {
+      "n_pairs": 240,
+      "n_clusters": 30,
+      "infra_excluded": 1,
+      "unpaired": 0,
+      "mean_a": 0.958333,
+      "mean_b": 0.975,
+      "delta": 0.016667,
+      "ci95": [
+       0,
+       0.041667
+      ],
+      "p_two_sided": 0.502624,
+      "p_method": "monte-carlo-sign-flip",
+      "se_cluster": 0.01158,
+      "design_effect": 1.296397,
+      "discordant": 6
+     }
+    },
+    "particle/particle-1": {
+     "75": {
+      "n_pairs": 236,
+      "n_clusters": 30,
+      "infra_excluded": 4,
+      "unpaired": 0,
+      "mean_a": 0.923729,
+      "mean_b": 0.885593,
+      "delta": -0.038136,
+      "ci95": [
+       -0.084034,
+       0
+      ],
+      "p_two_sided": 0.130967,
+      "p_method": "monte-carlo-sign-flip",
+      "se_cluster": 0.02124,
+      "design_effect": 1.104345,
+      "discordant": 23
+     },
+     "150": {
+      "n_pairs": 237,
+      "n_clusters": 30,
+      "infra_excluded": 4,
+      "unpaired": 0,
+      "mean_a": 0.924051,
+      "mean_b": 0.92827,
+      "delta": 0.004219,
+      "ci95": [
+       -0.054622,
+       0.051502
+      ],
+      "p_two_sided": 1,
+      "p_method": "monte-carlo-sign-flip",
+      "se_cluster": 0.028133,
+      "design_effect": 1.771043,
+      "discordant": 25
+     },
+     "300": {
+      "n_pairs": 235,
+      "n_clusters": 30,
+      "infra_excluded": 6,
+      "unpaired": 0,
+      "mean_a": 0.923404,
+      "mean_b": 0.910638,
+      "delta": -0.012766,
+      "ci95": [
+       -0.063291,
+       0.034188
+      ],
+      "p_two_sided": 0.734566,
+      "p_method": "monte-carlo-sign-flip",
+      "se_cluster": 0.024745,
+      "design_effect": 1.248852,
+      "discordant": 27
+     }
+    }
+   },
+   "wrong_tool": {
+    "75": {
+     "n_pairs": 474,
+     "n_clusters": 30,
+     "infra_excluded": 7,
+     "unpaired": 0,
+     "mean_a": 0.679325,
+     "mean_b": 0.683544,
+     "delta": 0.004219,
+     "ci95": [
+      -0.023305,
+      0.031513
+     ],
+     "p_two_sided": 0.890027,
+     "p_method": "monte-carlo-sign-flip",
+     "se_cluster": 0.014213,
+     "design_effect": 1.258321,
+     "discordant": 36
+    },
+    "150": {
+     "n_pairs": 476,
+     "n_clusters": 30,
+     "infra_excluded": 7,
+     "unpaired": 0,
+     "mean_a": 0.67437,
+     "mean_b": 0.657563,
+     "delta": -0.016807,
+     "ci95": [
+      -0.046316,
+      0.012579
+     ],
+     "p_two_sided": 0.35841,
+     "p_method": "monte-carlo-sign-flip",
+     "se_cluster": 0.015368,
+     "design_effect": 1.070927,
+     "discordant": 50
+    },
+    "300": {
+     "n_pairs": 475,
+     "n_clusters": 30,
+     "infra_excluded": 7,
+     "unpaired": 0,
+     "mean_a": 0.673684,
+     "mean_b": 0.658947,
+     "delta": -0.014737,
+     "ci95": [
+      -0.054737,
+      0.023158
+     ],
+     "p_two_sided": 0.529868,
+     "p_method": "monte-carlo-sign-flip",
+     "se_cluster": 0.020014,
+     "design_effect": 1.531235,
+     "discordant": 59
+    }
+   },
+   "tool_when_none": {
+    "75": {
+     "n_pairs": 159,
+     "n_clusters": 80,
+     "infra_excluded": 7,
+     "unpaired": 0,
+     "mean_a": 0.006289,
+     "mean_b": 0,
+     "delta": -0.006289,
+     "ci95": [
+      -0.018987,
+      0
+     ],
+     "p_two_sided": 1,
+     "p_method": "monte-carlo-sign-flip",
+     "se_cluster": 0.006289,
+     "design_effect": 0.99988,
+     "discordant": 1
+    },
+    "150": {
+     "n_pairs": 157,
+     "n_clusters": 80,
+     "infra_excluded": 7,
+     "unpaired": 0,
+     "mean_a": 0.006369,
+     "mean_b": 0.006369,
+     "delta": 0,
+     "ci95": [
+      -0.019355,
+      0.018868
+     ],
+     "p_two_sided": 1,
+     "p_method": "monte-carlo-sign-flip",
+     "se_cluster": 0.009065,
+     "design_effect": 1.006208,
+     "discordant": 2
+    },
+    "300": {
+     "n_pairs": 158,
+     "n_clusters": 80,
+     "infra_excluded": 7,
+     "unpaired": 0,
+     "mean_a": 0.006329,
+     "mean_b": 0,
+     "delta": -0.006329,
+     "ci95": [
+      -0.019231,
+      0
+     ],
+     "p_two_sided": 1,
+     "p_method": "monte-carlo-sign-flip",
+     "se_cluster": 0.006328,
+     "design_effect": 0.999759,
+     "discordant": 1
+    }
+   },
+   "vs_opus_mean": null,
+   "named": null,
+   "not_compared": "no Opus mean and no named verdict: these rows hold one Opus harness, so its mean would be itself",
+   "cost_per_request": {
+    "30": {
+     "n": 636,
+     "n_clusters": 110,
+     "mean": 0.023309,
+     "ci95": [
+      0.020615,
+      0.025675
+     ],
+     "infra": 4
+    },
+    "150": {
+     "n": 637,
+     "n_clusters": 110,
+     "mean": 0.026715,
+     "ci95": [
+      0.023413,
+      0.02944
+     ],
+     "infra": 3
+    },
+    "300": {
+     "n": 637,
+     "n_clusters": 110,
+     "mean": 0.030356,
+     "ci95": [
+      0.02605,
+      0.034364
+     ],
+     "infra": 3
+    }
+   },
+   "cost_ratio_300_to_30": 1.302,
+   "prune_advice": {
+    "kind": "none",
+    "text": "pruning is not needed for accuracy on this harness"
+   }
+  }
+ ],
+ "set_t": {
+  "pooled_300_vs_30": {
+   "n_pairs": 62,
+   "n_clusters": 32,
+   "infra_excluded": 2,
+   "unpaired": 0,
+   "mean_a": 0.758065,
+   "mean_b": 0.758065,
+   "delta": 0,
+   "ci95": [
+    -0.047619,
+    0.048387
+   ],
+   "p_two_sided": 1,
+   "p_method": "monte-carlo-sign-flip",
+   "se_cluster": 0.023175,
+   "design_effect": 1.015609,
+   "discordant": 2
+  },
+  "per_setup": {
+   "qm:anthropic/claude-opus-5-5": {
+    "30": {
+     "n": 32,
+     "n_clusters": 32,
+     "mean": 0.8125,
+     "ci95": [
+      0.65625,
+      0.9375
+     ],
+     "infra": 0
+    },
+    "300": {
+     "n": 32,
+     "n_clusters": 32,
+     "mean": 0.8125,
+     "ci95": [
+      0.65625,
+      0.9375
+     ],
+     "infra": 0
+    }
+   },
+   "qm:particle/particle-1": {
+    "30": {
+     "n": 32,
+     "n_clusters": 32,
+     "mean": 0.71875,
+     "ci95": [
+      0.5625,
+      0.875
+     ],
+     "infra": 0
+    },
+    "300": {
+     "n": 30,
+     "n_clusters": 30,
+     "mean": 0.7,
+     "ci95": [
+      0.533333,
+      0.866667
+     ],
+     "infra": 2
+    }
+   }
+  }
+ },
+ "decision4": [],
+ "decision1": {
+  "margin": 0.1,
+  "margin_provisional": false,
+  "setups": [
+   "qm:anthropic/claude-opus-5-5"
+  ],
+  "surfaces": [
+   {
+    "surface": "full",
+    "halves": [
+     {
+      "half": "starter",
+      "reachable": true,
+      "contrast": null,
+      "pass": true,
+      "note": "reference",
+      "final_look": null
+     },
+     {
+      "half": "full_only",
+      "reachable": true,
+      "contrast": null,
+      "pass": true,
+      "note": "reference",
+      "final_look": null
+     }
+    ],
+    "cost_to_other_requests": {
+     "n_pairs": 156,
+     "n_clusters": 68,
+     "infra_excluded": 4,
+     "unpaired": 0,
+     "mean_a": 0.967949,
+     "mean_b": 0.955128,
+     "delta": -0.012821,
+     "ci95": [
+      -0.031847,
+      0
+     ],
+     "p_two_sided": 0.509623,
+     "p_method": "monte-carlo-sign-flip",
+     "se_cluster": 0.008849,
+     "design_effect": 0.476434,
+     "discordant": 4
+    },
+    "cost_pass": true,
+    "pass": true,
+    "per_harness": {
+     "qm": {
+      "halves": {},
+      "full_only_rate": {
+       "n": 119,
+       "n_clusters": 60,
+       "mean": 0.378151,
+       "ci95": [
+        0.254237,
+        0.5
+       ],
+       "infra": 1
+      }
+     }
+    },
+    "full_only_rate": {
+     "n": 119,
+     "n_clusters": 60,
+     "mean": 0.378151,
+     "ci95": [
+      0.254237,
+      0.5
+     ],
+     "infra": 1
+    }
+   },
+   {
+    "surface": "starter",
+    "halves": [
+     {
+      "half": "starter",
+      "reachable": true,
+      "contrast": {
+       "n_pairs": 119,
+       "n_clusters": 35,
+       "infra_excluded": 1,
+       "unpaired": 0,
+       "mean_a": 0.327731,
+       "mean_b": 0.470588,
+       "delta": 0.142857,
+       "ci95": [
+        0.032258,
+        0.270492
+       ],
+       "p_two_sided": 0.04199,
+       "p_method": "monte-carlo-sign-flip",
+       "se_cluster": 0.063219,
+       "design_effect": 3.021902,
+       "discordant": 21
+      },
+      "pass": true,
+      "final_look": null
+     },
+     {
+      "half": "full_only",
+      "reachable": true,
+      "contrast": {
+       "n_pairs": 118,
+       "n_clusters": 60,
+       "infra_excluded": 2,
+       "unpaired": 0,
+       "mean_a": 0.372881,
+       "mean_b": 0,
+       "delta": -0.372881,
+       "ci95": [
+        -0.495798,
+        -0.254237
+       ],
+       "p_two_sided": 0.00025,
+       "p_method": "monte-carlo-sign-flip",
+       "se_cluster": 0.063033,
+       "design_effect": 1.987919,
+       "discordant": 44
+      },
+      "pass": false,
+      "final_look": null
+     }
+    ],
+    "cost_to_other_requests": {
+     "n_pairs": 158,
+     "n_clusters": 69,
+     "infra_excluded": 2,
+     "unpaired": 0,
+     "mean_a": 0.968354,
+     "mean_b": 0.962025,
+     "delta": -0.006329,
+     "ci95": [
+      -0.037736,
+      0.018072
+     ],
+     "p_two_sided": 1,
+     "p_method": "monte-carlo-sign-flip",
+     "se_cluster": 0.014213,
+     "design_effect": 1.67388,
+     "discordant": 3
+    },
+    "cost_pass": true,
+    "pass": false,
+    "per_harness": {
+     "qm": {
+      "halves": {
+       "starter": {
+        "n_pairs": 119,
+        "n_clusters": 35,
+        "infra_excluded": 1,
+        "unpaired": 0,
+        "mean_a": 0.327731,
+        "mean_b": 0.470588,
+        "delta": 0.142857,
+        "ci95": [
+         0.032258,
+         0.270492
+        ],
+        "p_two_sided": 0.04199,
+        "p_method": "monte-carlo-sign-flip",
+        "se_cluster": 0.063219,
+        "design_effect": 3.021902,
+        "discordant": 21
+       },
+       "full_only": {
+        "n_pairs": 118,
+        "n_clusters": 60,
+        "infra_excluded": 2,
+        "unpaired": 0,
+        "mean_a": 0.372881,
+        "mean_b": 0,
+        "delta": -0.372881,
+        "ci95": [
+         -0.495798,
+         -0.254237
+        ],
+        "p_two_sided": 0.00025,
+        "p_method": "monte-carlo-sign-flip",
+        "se_cluster": 0.063033,
+        "design_effect": 1.987919,
+        "discordant": 44
+       }
+      },
+      "full_only_rate": {
+       "n": 119,
+       "n_clusters": 60,
+       "mean": 0,
+       "ci95": [
+        0,
+        0
+       ],
+       "infra": 1
+      }
+     }
+    },
+    "full_only_rate": {
+     "n": 119,
+     "n_clusters": 60,
+     "mean": 0,
+     "ci95": [
+      0,
+      0
+     ],
+     "infra": 1
+    }
+   }
+  ],
+  "decision": {
+   "pick": "full",
+   "text": "gbrain setup pins full"
+  },
+  "per_harness_overrides": [],
+  "request_tools": {
+   "verdict": "no FIX-METHOD",
+   "rule": "upper 95% limit of the full-only half under verbs below 70%, pooled or on a harness"
+  }
+ },
+ "places": null
+}
