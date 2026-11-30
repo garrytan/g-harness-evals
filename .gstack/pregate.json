@@ -335,7 +335,28 @@
     ],
     "scripts/repo-tasks/rules-fix/upstream/**": [
       "tests/rules-fix-build.test.ts"
-    ]
+    ],
+    "scripts/repo-tasks/return/sources.json": [
+      "tests/return-tasks-build.test.ts"
+    ],
+    "scripts/repo-tasks/return/matrix.ts": [
+      "tests/return-tasks-build.test.ts"
+    ],
+    "scripts/repo-tasks/return/locks/*": [
+      "tests/return-tasks-build.test.ts"
+    ],
+    "scripts/repo-tasks/return/upstream/**": [
+      "tests/return-tasks-build.test.ts"
+    ],
+    "scripts/repo-tasks/return/template/**": [
+      "tests/return-tasks-build.test.ts"
+    ],
+    "scripts/repo-tasks/return/gstack-render.ts": [
+      "tests/return-runner.test.ts"
+    ],
+    "scripts/repo-tasks/return/fetch-sources.ts": [],
+    "scripts/repo-tasks/return/fetch/**": [],
+    "scripts/repo-tasks/return/dev.sh": []
   },
   "sealed": {
     "paths": [
@@ -819,10 +840,13 @@
       "finding": "creds.basic_auth_url",
       "paths": [
         "tasks/repo/rules-fix-v1/dev/*/environment/work.tar",
-        "tasks/repo/rules-fix-v1/dev/*/verifier/**"
+        "tasks/repo/rules-fix-v1/dev/*/verifier/**",
+        "tasks/repo/return-v1/dev/*/environment/*.tar",
+        "tasks/repo/return-v1/dev/*/verifier/tests.tar",
+        "scripts/repo-tasks/return/episodes/*/hidden/**"
       ],
-      "pattern": "http:\\/\\/(?:(?:some)?user(?:id|\\.?name)?:(?:some)?p(?:a|%40)ss(?:\\.?word)?|wiki:pedia|beyonc(?:é|%C3%A9|\\\\xe9):b(?:%C3%A9|\\\\xe9)b|-\\.~_!\\S{26})@(?:(?:example|tmp|hatnote)\\.com|example|wikipedia\\.org|1(?:0\\.0\\.10\\.1|[19]2\\.168\\.10\\.10|27\\.0\\.0\\.1))(?!\\.)",
-      "reason": "URL-parser test data in the vendored MIT and BSD upstream libraries the rules-fix-v1 tasks are built from (boltons, marshmallow, validators): placeholder logins (user:pass, userid:password, username:password, wiki:pedia and similar, plus one 31-character login built from the URL character set), each listed by its exact shape, on example.com, tmp.com, hatnote.com, wikipedia.org and fixed test IPs, with no host suffix allowed; no real host or credential"
+      "pattern": "https?://(?:(?:some|fake_)?user(?:id|\\.?name)?:\\w{0,5}p(?:a|%40)ss(?:\\.?word)?|u:p|wiki:pedia|beyonc\\S{1,6}:b\\S{1,6}b|-\\.~_!\\S{26})@(?:(?:example|tmp|hatnote|e)(?:\\.com)?|localhost|wikipedia\\.org|1(?:0\\.0\\.10\\.1|[19]2\\.168\\.10\\.10|27\\.0\\.0\\.1))(?![.%])",
+      "reason": "URL-parser test data in the vendored MIT and BSD upstream libraries the rules-fix-v1 and return-v1 tasks are built from (boltons, marshmallow, validators, and kombu for return-v1): placeholder logins (user:pass, userid:password, username:password, wiki:pedia and similar, with up to 5 word characters allowed before the password word, plus one 31-character login built from the URL character set, and for return-v1 u:p and fake_user:fake_pass in kombu), over http or https, each listed by its shape, on example.com, e.com, tmp.com, hatnote.com (with or without .com), localhost, wikipedia.org and fixed test IPs, with no host suffix allowed, plain or percent-encoded; no real host or credential"
     },
     {
       "finding": "env.kv",
@@ -909,6 +933,33 @@
       ],
       "pattern": "GSTACK_SESSION_KIND=unattended GSTACK_EPHEMERAL=1 GSTACK_STATE_ROOT=/tmp/he-delivery/gstack-state(?=\")",
       "reason": "the gstack fingerprint file's session line: the environment its build ran gstack under (GSTACK_SESSION_KIND=unattended, GSTACK_EPHEMERAL=1 and a /tmp state folder), the session block of delivery-pin.json written as assignments; fixed words and a path, not a credential. The pattern is that whole value, anchored where gstack-pregate puts the finding"
+    },
+    {
+      "finding": "env.kv",
+      "paths": [
+        "tasks/repo/return-v1/dev/*/environment/*.tar",
+        "tasks/repo/return-v1/dev/*/verifier/tests.tar"
+      ],
+      "pattern": "[\\[\\](){}.|&:@,;/=+?-]*(?:[a-z_]+\\d?|_?(?:[A-Z][a-z]+)+|_?[A-Z][A-Z_]*|\\d+)(?:[\\[\\](){}.|&:@,;/=+?-]+(?:[a-z_]+\\d?|_?(?:[A-Z][a-z]+)+|_?[A-Z][A-Z_]*|\\d+))*[\\[\\](){}.|&:@,;/=+?\\`-]*(?=[\\s\"']|$)|Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq",
+      "reason": "Python source and tests in the vendored MIT and BSD upstream trees of the return-v1 dev split (celery, kombu, marshmallow, mistune, sqlparse, cachetools and others), which build.ts writes from pinned upstream commits: code expressions made only of names (lowercase words with at most one trailing digit, UPPER_CASE constants, CamelCase words, numbers) joined by code punctuation, matched to the end of the value so nothing after a name goes unchecked) and the Azure Storage emulator's published development key in kombu's tests; 119 distinct values, no real credential. A low-entropy value shaped like a plain word is still accepted on these paths"
+    },
+    {
+      "finding": "db.url_with_password",
+      "paths": [
+        "tasks/repo/return-v1/dev/*/environment/*.tar",
+        "tasks/repo/return-v1/dev/*/verifier/tests.tar"
+      ],
+      "pattern": "[a-z]+(?=://(?:guest:guest|user%61:%61pass|user:pass(?:word)?|foo:bar|uuuu:pwpw|root:masterkey|scott:tiger|test:password|username:bosco)@(?:localhost|127\\.0\\.0\\.1|ho(?:st(?:0\\.com|name\\.dom)?|%61st)|yms-pg|broker\\.example\\.com|vandelay\\.com)(?![\\w.%-]))",
+      "reason": "broker and database URLs in celery's and kombu's own tests and docs in the vendored BSD upstream trees of the return-v1 dev split: placeholder logins (guest:guest, scott:tiger, foo:bar, user:pass and others) each listed, on the fixture hosts (localhost, 127.0.0.1, host, broker.example.com and the few others the tests use), matched at the scheme with the login and host checked ahead; no real host or credential"
+    },
+    {
+      "finding": "pem.private_key",
+      "paths": [
+        "tasks/repo/return-v1/dev/rt-10/environment/*.tar",
+        "tasks/repo/return-v1/dev/rt-10/verifier/tests.tar"
+      ],
+      "pattern": "-----BEGIN(?= (?:RSA |EC |ENCRYPTED )?PRIVATE KEY-----)",
+      "reason": "celery's published test keys under t/unit/security in the vendored BSD upstream tree of return-v1 task rt-10, matched at the BEGIN line only; public test fixtures, not a key of ours"
     }
   ]
 }
