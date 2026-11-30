@@ -57,7 +57,8 @@ jobs:
   # lane's main merge on a pull request (a merge commit whose subject starts "Bring in the latest main") and when the head
   # commit cannot be read, or when the pull request's head has already moved past this run's head (a run whose plan job
   # started late must not cancel the newer run's jobs). A re-run (attempt 2 or later) adds its run id and attempt to each
-  # job's group, so it never cancels another run's jobs, and a later push does not cancel it either.
+  # job's group, so it never cancels another run's jobs, and a later push does not cancel it either. docker-e2e has no
+  # group (see that job).
   plan:
     # Reading the pull request's live head (pulls API) needs pull-requests: read on a private repository.
     permissions:
@@ -68,11 +69,21 @@ jobs:
     outputs:
       group: ${{ steps.group.outputs.group }}
       cutover: ${{ steps.cutover.outputs.cutover }}
+      public_main: ${{ steps.public.outputs.public_main }}
     steps:
       # One ledger cutover for the whole run, so every public-export leg exports the same tree.
       - name: Export cutover
         id: cutover
         run: echo "cutover=$(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$GITHUB_OUTPUT"
+      # One public main commit for the whole run, so every public-export leg exports onto the same public history even when
+      # a publish moves public main between the legs' clones.
+      - name: Public main commit
+        id: public
+        if: github.repository == 'garrytan/harness-evals'
+        run: |
+          for _ in 1 2 3; do sha=$(git ls-remote https://github.com/garrytan/g-harness-evals.git refs/heads/main | cut -f1) && [ -n "$sha" ] && break; sleep 10; done
+          [ -n "$sha" ] || { echo "could not read the public main commit" >&2; exit 1; }
+          echo "public_main=$sha" | tee -a "$GITHUB_OUTPUT"
       - name: Concurrency group
         id: group
         env:
@@ -462,6 +473,18 @@ jobs:
       - name: Pinned export tools (checksum-verified)
         if: steps.plan.outputs.run == 'true'
         run: bun scripts/public-export/export.ts tools
+      # The clone holds public main as it was when this leg cloned it; every leg moves it back to the commit the plan job
+      # read, and a commit the clone does not hold (public main was force-pushed) fails the leg.
+      - name: Wait for the public clone and pin it to the run's public main
+        if: steps.plan.outputs.run == 'true'
+        env:
+          PUBLIC_MAIN: ${{ needs.plan.outputs.public_main }}
+        run: |
+          for _ in $(seq 900); do [ -e "$RUNNER_TEMP/public-clone.rc" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/public-clone.log"
+          [ "$(cat "$RUNNER_TEMP/public-clone.rc" 2>/dev/null)" = 0 ] || { echo "the public clone failed or did not finish within 15 minutes" >&2; exit 2; }
+          [ -n "$PUBLIC_MAIN" ] && git -C "$RUNNER_TEMP/public" reset -q --hard "$PUBLIC_MAIN" || { echo "the public clone does not hold public main ${PUBLIC_MAIN:-(unread)}, the commit the plan job read: re-run all jobs" >&2; exit 2; }
+          git -C "$RUNNER_TEMP/public" update-ref refs/remotes/origin/main "$PUBLIC_MAIN"
       # The export reads the source's identities from refs/heads/main, which a pull request checkout does not create. The
       # public main is cloned first (the background step above): the reference-overlap gate drops only the common phrases its
       # harness captures, world/, harnesses/ and tasks/ hold, never those of the tree being exported.
@@ -470,9 +493,6 @@ jobs:
         env:
           CUTOVER: ${{ needs.plan.outputs.cutover }}
         run: |
-          for _ in $(seq 900); do [ -e "$RUNNER_TEMP/public-clone.rc" ] && break; sleep 1; done
-          cat "$RUNNER_TEMP/public-clone.log"
-          [ "$(cat "$RUNNER_TEMP/public-clone.rc" 2>/dev/null)" = 0 ] || { echo "the public clone failed or did not finish within 15 minutes" >&2; exit 2; }
           git update-ref refs/heads/main HEAD
           rc=0
           bun scripts/public-export/export.ts tree --source . --rev HEAD --cutover "${CUTOVER:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" --out "$RUNNER_TEMP/export" --no-trufflehog --common-from "$RUNNER_TEMP/public" || rc=$?
@@ -513,7 +533,7 @@ jobs:
         run: env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 bash scripts/run-tests.sh
       # Every leg splits the export tree's own test files the same way (scripts/ci/shard-tests.ts from this checkout, on the
       # export tree) and runs its shard. The digest also names the public main commit the leg's export tree sits on (the
-      # parent of the commit the step above made), so ci-result fails when a publish moved public main between the legs' clones.
+      # parent of the commit the step above made), so ci-result fails unless every leg exported onto the same public main.
       - name: Split the export tree tests into shards (pull request)
         id: split
         if: steps.plan.outputs.mode == 'split'
@@ -573,12 +593,11 @@ jobs:
   # with HE_GBRAIN_IMAGE set, which fail rather than skip when the image is missing. No secret: the build is keyless and the
   # embedded-brain case runs against an in-test fake embedder only when HE_GBRAIN_EMBEDDED_BRAIN names a brain, which it
   # does not here (that brain is built through the metering proxy with a key, scripts/build-gbrain-image.sh --embedded).
+  # It has no concurrency group: it starts only when the changes job ends, so an older run's docker job can start after a
+  # newer run's, and in a shared group it would cancel the newer one.
   docker-e2e:
-    needs: [plan, changes]
+    needs: changes
     if: needs.changes.outputs.gbrain == 'true'
-    concurrency:
-      group: ${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-docker-e2e${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
-      cancel-in-progress: true
     runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-4-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 40
     steps:

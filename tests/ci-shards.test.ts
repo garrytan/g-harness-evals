@@ -167,7 +167,7 @@ describe('concurrency groups', () => {
   });
   test('every job that waits for plan uses its group, a leg\'s group names its shard, and the workflow has no other concurrency', () => {
     const planned = Object.entries(CI.jobs).filter(([, j]) => [j.needs ?? []].flat().includes('plan') && j.concurrency);
-    expect(planned.map(([n]) => n).sort()).toEqual(['checks-shard', 'docker-e2e', 'prereg', 'public-export', 'verify']);
+    expect(planned.map(([n]) => n).sort()).toEqual(['checks-shard', 'prereg', 'public-export', 'verify']);
     for (const [name, j] of planned) {
       expect(j.concurrency!.group.startsWith("${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-" + name)).toBe(true);
       expect(j.concurrency!['cancel-in-progress']).toBe(true);
@@ -175,6 +175,10 @@ describe('concurrency groups', () => {
       if (j.strategy) expect(j.concurrency!.group.endsWith('-${{ matrix.shard }}' + ATTEMPT)).toBe(true);
     }
     expect('concurrency' in (CI as Record<string, unknown>)).toBe(false);
+  });
+  test('docker-e2e has no group, so an older run\'s docker job that starts later never cancels the newer run\'s', () => {
+    expect(CI.jobs['docker-e2e']!.concurrency).toBeUndefined();
+    expect(CI.jobs['docker-e2e']!.needs).toBe('changes');
   });
 });
 
@@ -217,6 +221,41 @@ describe('public-export legs', () => {
     const result = (legs: Record<string, string>) => runStep(check, { RESULTS: '["success"]', EXPORT: JSON.stringify(legs), EXPORT_RESULT: 'success', EVENT: 'pull_request' }).status;
     expect(result({ mode_1: 'split:abc@p1', mode_2: 'split:abc@p1', mode_3: 'split:abc@p1', mode_4: 'split:abc@p1' })).toBe(0);
     expect(result({ mode_1: 'split:abc@p1', mode_2: 'split:abc@p2', mode_3: 'split:abc@p1', mode_4: 'split:abc@p1' })).toBe(1);
+  });
+  test('every leg pins its public clone to the one public main commit the plan job read', () => {
+    const sha = 'c'.repeat(40);
+    const read = step('plan', 'Public main commit').run!;
+    const gitStub = (reply: string) => {
+      const bin = temp('git-stub-');
+      writeFileSync(join(bin, 'git'), '#!/bin/sh\n' + reply + '\n', { mode: 0o755 });
+      writeFileSync(join(bin, 'sleep'), '#!/bin/sh\n', { mode: 0o755 });
+      return bin + ':' + (process.env.PATH ?? '');
+    };
+    expect(runStep(read, {}, gitStub('printf "%s\\trefs/heads/main\\n" ' + sha)).out.public_main).toBe(sha);
+    expect(runStep(read, {}, gitStub('exit 128')).status).not.toBe(0);
+    expect(runStep(read, {}, gitStub('true')).status).toBe(1);
+    expect(CI.jobs.plan!.outputs!.public_main).toBe('${{ steps.public.outputs.public_main }}');
+
+    const steps = CI.jobs['public-export']!.steps.map((s) => s.name);
+    const pin = step('public-export', 'Wait for the public clone and pin it to the run\'s public main');
+    expect(steps.indexOf(pin.name)).toBe(steps.indexOf('Export tree (keyless; exit 1 is a gate verdict the next step reads)') - 1);
+    expect(pin.if).toBe("steps.plan.outputs.run == 'true'");
+    expect(pin.env!.PUBLIC_MAIN).toBe('${{ needs.plan.outputs.public_main }}');
+    const runner = temp('pin-');
+    const git = (...args: string[]) => spawnSync('git', ['-C', join(runner, 'public'), '-c', 'user.name=t', '-c', 'user.email=t@invalid', ...args], { encoding: 'utf8' }).stdout.trim();
+    spawnSync('git', ['init', '-q', '-b', 'main', join(runner, 'public')]);
+    git('commit', '-q', '--allow-empty', '-m', 'one');
+    const first = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', '-m', 'two, published after the plan job read main');
+    writeFileSync(join(runner, 'public-clone.rc'), '0\n');
+    writeFileSync(join(runner, 'public-clone.log'), '');
+    const pinTo = (commit: string) => runStep(pin.run!, { RUNNER_TEMP: runner, PUBLIC_MAIN: commit }).status;
+    expect(pinTo('f'.repeat(40))).toBe(2);
+    expect(pinTo('')).toBe(2);
+    expect(git('rev-parse', 'HEAD')).not.toBe(first);
+    expect(pinTo(first)).toBe(0);
+    expect(git('rev-parse', 'main')).toBe(first);
+    expect(git('rev-parse', 'refs/remotes/origin/main')).toBe(first);
   });
   test('ci-result fails unless every leg ran the same mode from the same split', () => {
     const check = step('ci-result', 'Fail when a job above failed or was cancelled').run!;
