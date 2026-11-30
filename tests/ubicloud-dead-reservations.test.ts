@@ -24,6 +24,7 @@ const ROOT = join(import.meta.dir, '..');
 const UBI = join(ROOT, 'scripts', 'ubicloud');
 const PLACEHOLDER = 'placeholder-not-a-key';
 const BOOT = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+const GIT = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
 const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const tmp = (p: string) => { const d = realpathSync(mkdtempSync(join(tmpdir(), p))); dirs.push(d); return d; };
@@ -37,7 +38,7 @@ const qm = (name: string, lease: number): Shard => ({ name, cells: name, lease_u
 
 // A lane folder (fanout.sh, stage_ledger.py, prune-pending.sh, a fake runner and a fake run-shard.sh running shardBody)
 // and a manifest for dest; run() runs fanout.sh with extra arguments.
-function lane(o: { dest?: string; shards: Shard[]; cap: number; workload?: string; replica?: string; shardBody?: string; runId?: string }) {
+function lane(o: { dest?: string; shards: Shard[]; cap: number; workload?: string; replica?: string; shardBody?: string; runId?: string; options?: string[] }) {
   const dir = tmp('he-dead-res-');
   for (const f of ['fanout.sh', 'prune-pending.sh', 'stage_ledger.py']) copyFileSync(join(UBI, f), join(dir, f));
   writeFileSync(join(dir, 'prereg.json'), JSON.stringify({ run_id: o.runId ?? 'stage-test', caps_usd: { main: o.cap } }));
@@ -45,7 +46,7 @@ function lane(o: { dest?: string; shards: Shard[]; cap: number; workload?: strin
   script(join(dir, 'ubi-runner.sh'), 'echo "$*" >> ' + JSON.stringify(join(dir, 'calls')) + '\ncase $1 in usage) echo "total 0 0" ;; esac');
   const dest = o.dest ?? join(dir, 'dest');
   const manifest = join(dir, 'manifest.json');
-  writeFileSync(manifest, JSON.stringify({ commit: 'a'.repeat(40), prereg: join(dir, 'prereg.json'), dest, stage_cap_usd: o.cap, shards: o.shards }));
+  writeFileSync(manifest, JSON.stringify({ commit: 'a'.repeat(40), prereg: join(dir, 'prereg.json'), dest, stage_cap_usd: o.cap, shards: o.shards, ...(o.options ? { options: o.options } : {}) }));
   const argv = (extra: string[]) => [join(dir, 'fanout.sh'), '--manifest', manifest, ...(o.workload ? ['--workload', o.workload] : []), ...(o.replica ? ['--replicate-to', o.replica] : []), ...extra];
   const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, UBI_RUNNER: join(dir, 'ubi-runner.sh'), UBI_RUNNER_STATE: join(dir, 'state'), UBI_OWNER: 'test-owner', UBICLOUD_API_KEY: PLACEHOLDER, ANTHROPIC_API_KEY: PLACEHOLDER, TMPDIR: dir };
   const run = (extra: string[] = [], more: Record<string, string> = {}) => {
@@ -197,6 +198,8 @@ describe('(b) a settled launch counts what its ledger metered, until a --resume 
     const dir = tmp('he-dead-res-harness-resume-');
     const runner = join(dir, 'ubi-runner.sh');
     script(runner, 'echo "$*" >> ' + JSON.stringify(join(dir, 'calls')) + '\nexit 1');
+    mkdirSync(join(dir, 'bin'));
+    script(join(dir, 'bin', 'git'), 'if [ "$1" = clone ]; then echo "stub git: clone stopped after the guard" >&2; exit 1; fi\nexec ' + JSON.stringify(GIT) + ' "$@"');
     const dest = join(dir, 'dest');
     mkdirSync(join(dest, 'results'), { recursive: true });
     writeFileSync(join(dest, 'results', 'shard.json'), JSON.stringify({ name: 's1' }));
@@ -208,13 +211,63 @@ describe('(b) a settled launch counts what its ledger metered, until a --resume 
     writeFileSync(prereg, JSON.stringify({ run_id: 'resume-test', cells: [{ id: 'c1', harness: 'hermes' }] }));
     const launch = (env: Record<string, string>) => spawnSync('bash', [join(UBI, 'run-shard.sh'), '--commit', 'HEAD', '--prereg', prereg, '--name', 's1', '--cells', 'c1', '--lease-usd', '5', '--dest', dest, '--resume'], {
       cwd: ROOT, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, TMPDIR: dir, UBI_RUNNER: runner, UBI_RUNNER_STATE: join(dir, 'state'), UBI_OWNER: 'test-owner', UBICLOUD_API_KEY: PLACEHOLDER, ANTHROPIC_API_KEY: PLACEHOLDER, ...env } });
+      env: { PATH: join(dir, 'bin') + ':' + (process.env.PATH ?? '/usr/bin:/bin'), HOME: dir, TMPDIR: dir, UBI_RUNNER: runner, UBI_RUNNER_STATE: join(dir, 'state'), UBI_OWNER: 'test-owner', UBICLOUD_API_KEY: PLACEHOLDER, ANTHROPIC_API_KEY: PLACEHOLDER, ...env } });
     const refused = launch({});
     expect(refused.status).toBe(2);
     expect(refused.stderr).toContain('was settled at what it metered, so a --resume reopens its whole lease');
     expect(read(join(dir, 'calls'))).toBe('');
     const checked = launch({ UBI_STAGE_CHECKED: '1' });
     expect(checked.stderr).not.toContain('was settled at what it metered');
+    expect(checked.stderr).toContain('stub git: clone stopped after the guard');
+    writeFileSync(join(dest, 'leases.jsonl'), '{"lease_usd": 5, "launched_at": "' + at + '"\n');
+    const torn = launch({});
+    expect(torn.status).toBe(2);
+    expect(torn.stderr).toContain('leases.jsonl cannot be read, so whether this --resume reopens a settled lease is not known');
+    expect(read(join(dir, 'calls'))).toBe('');
+    rmSync(join(dest, 'leases.jsonl'));
+    const none = launch({});
+    expect(none.stderr).not.toContain('refused');
+    expect(none.stderr).toContain('stub git: clone stopped after the guard');
+  }, 60_000);
+
+  test('fanout.sh --resume of a settled shard books the reopened lease under the stage-cap lock, before its launch', () => {
+    const dest = join(tmp('he-dead-res-window-'), 'dest');
+    jsonl(join(dest, 's1', 'leases.jsonl'), [
+      { reservation: 'r1', lease_usd: 5, reserved_at: '2026-11-28T07:59:00Z', by: 'fanout.sh', resume: false },
+      { lease_usd: 5, launched_at: at, vm: 'vm0', resume: false, reservation: 'r1' },
+      { lease_usd: 5, launched_at: at, vm: 'vm0', resume: false, settled: true, settled_usd: 0, reservation: 'r1', by: 'run-shard.sh' }]);
+    const other = lane({ dest, cap: 6, shards: [{ name: 's2', cells: 'c2', lease_usd: 5 }] });
+    const verdict = join(other.dir, 'verdict');
+    const during = other.argv([]).map((x) => "'" + x.replace(/'/g, "'\\''") + "'").join(' ');
+    const resumed = lane({ dest, cap: 6, shards: [{ name: 's1', cells: 'c1', lease_usd: 5 }], options: ['--resume'],
+      shardBody: 'UBI_RUNNER=' + JSON.stringify(join(other.dir, 'ubi-runner.sh')) + ' bash ' + during + ' > /dev/null 2>&1; echo $? > ' + JSON.stringify(verdict) + '; exit 1' });
+    const r = resumed.run();
+    expect(r.launched.length, r.err).toBe(1);
+    const reopen = rows(join(dest, 's1', 'leases.jsonl')).find((x) => x.resume && x.by === 'fanout.sh');
+    expect(reopen).toMatchObject({ resume: true, by: 'fanout.sh', lease_usd: 5, run_id: 'stage-test' });
+    expect(r.launched[0]).toContain('reservation=' + reopen.reservation);
+    expect(read(verdict).trim()).toBe('2');
+    expect(read(join(other.dir, 'launched'))).toBe('');
+  }, 60_000);
+
+  test('a fanout.sh --resume whose shard never launches gives the reopening back, and a queued reservation of the same shard still counts', () => {
+    const settledS1 = (dest: string, extra: object[] = []) => jsonl(join(dest, 's1', 'leases.jsonl'), [
+      { reservation: 'r1', lease_usd: 5, reserved_at: '2026-11-28T07:59:00Z', by: 'fanout.sh', resume: false },
+      { lease_usd: 5, launched_at: at, vm: 'vm0', resume: false, reservation: 'r1' },
+      { lease_usd: 5, launched_at: at, vm: 'vm0', resume: false, settled: true, settled_usd: 0, reservation: 'r1', by: 'run-shard.sh' }, ...extra]);
+    const resumed = lane({ cap: 6, shards: [{ name: 's1', cells: 'c1', lease_usd: 5 }], options: ['--resume'], shardBody: 'exit 3' });
+    settledS1(resumed.dest);
+    expect(resumed.run().launched.length).toBe(1);
+    const lines = rows(join(resumed.dest, 's1', 'leases.jsonl'));
+    expect(lines.at(-1)).toMatchObject({ reservation: lines.at(-2).reservation, released: true });
+    const fresh = lane({ dest: resumed.dest, cap: 6, shards: [{ name: 's2', cells: 'c2', lease_usd: 5 }] }).run();
+    expect(fresh.code, fresh.err).toBe(0);
+    const queued = lane({ cap: 6, shards: [{ name: 's1', cells: 'c1', lease_usd: 5 }], options: ['--resume'] });
+    settledS1(queued.dest, [{ reservation: 'r2', lease_usd: 5, reserved_at: '2026-11-28T09:00:00Z', by: 'fanout.sh', resume: false }]);
+    const refused = queued.run();
+    expect(refused.code).toBe(2);
+    expect(refused.err).toContain('the shard leases sum to $5 plus $5 launched earlier');
+    expect(refused.launched.length).toBe(0);
   }, 60_000);
 });
 
@@ -222,7 +275,7 @@ describe('(b) a settled launch counts what its ledger metered, until a --resume 
 // $0.25 settled plus a $0.12 reservation still open. records puts trial lines in results; seed(dest) runs before the attach.
 // smoke: the shard/smoke pull brings back an empty folder (unset), a smoke ledger that committed that many dollars, or fails (null).
 const ledgerDb = (db: string, usd: number) => spawnSync('python3', ['-c', 'import sqlite3, sys; d = sqlite3.connect(sys.argv[1]); d.execute("CREATE TABLE entries (seq INTEGER PRIMARY KEY, id TEXT, run_id TEXT, reserved_usd REAL, actual_usd REAL, status TEXT)"); d.execute("INSERT INTO entries (id, run_id, reserved_usd, actual_usd, status) VALUES (?, ?, ?, ?, ?)", ("s", "smoke", 1.0, float(sys.argv[2]), "reconciled")); d.commit()', db, String(usd)]);
-function attach(o: { workload?: string; records?: string; replica?: string; seed?: (dest: string) => void; smoke?: number | null }) {
+function attach(o: { workload?: string; records?: string; replica?: string; seed?: (dest: string) => void; smoke?: number | null; walWarn?: boolean; vm?: string }) {
   const dir = tmp('he-dead-res-attach-');
   const dest = join(dir, 'dest');
   const at = '2026-11-28T08:00:00Z';
@@ -231,10 +284,11 @@ function attach(o: { workload?: string; records?: string; replica?: string; seed
   spawnSync('python3', ['-c', 'import sqlite3, sys; d = sqlite3.connect(sys.argv[1]); d.execute("CREATE TABLE entries (seq INTEGER PRIMARY KEY, id TEXT, run_id TEXT, reserved_usd REAL, actual_usd REAL, status TEXT)"); d.execute("INSERT INTO entries (id, run_id, reserved_usd, actual_usd, status) VALUES (?, ?, ?, ?, ?)", ("a", "r", 1.0, 0.25, "reconciled")); d.execute("INSERT INTO entries (id, run_id, reserved_usd, actual_usd, status) VALUES (?, ?, ?, ?, ?)", ("b", "r", 0.12, None, "reserved")); d.commit()', db]);
   const workload = o.workload ?? 'harness';
   const recordFile = workload === 'qm-driver' ? 'turns.jsonl' : 'trials.jsonl';
-  writeFileSync(join(dest, 'shard-vm.json'), JSON.stringify({ name: 's1', vm: 'vm1', size: 'standard-16', sealed: false, workload, cleanup: 'pending', launched_at: at, lease_usd: 5 }));
+  const vm = o.vm ?? 'vm1';
+  writeFileSync(join(dest, 'shard-vm.json'), JSON.stringify({ name: 's1', vm, size: 'standard-16', sealed: false, workload, cleanup: 'pending', launched_at: at, lease_usd: 5 }));
   jsonl(join(dest, 'leases.jsonl'), [
     { reservation: 'r1', lease_usd: 5, reserved_at: '2026-11-28T07:59:00Z', by: 'fanout.sh', resume: false },
-    { lease_usd: 5, launched_at: at, vm: 'vm1', resume: false, reservation: 'r1' }]);
+    { lease_usd: 5, launched_at: at, vm, resume: false, reservation: 'r1' }]);
   o.seed?.(dest);
   const smokeDb = join(dir, 'smoke-ledger.sqlite');
   if (typeof o.smoke === 'number') ledgerDb(smokeDb, o.smoke);
@@ -243,7 +297,7 @@ function attach(o: { workload?: string; records?: string; replica?: string; seed
   script(runner, [
     'cmd=$1; shift',
     'case "$cmd" in',
-    '  pull) case "$2" in shard/results) mkdir -p "$3/results" && cp ' + JSON.stringify(db) + ' "$3/results/ledger.sqlite"' + (o.records ? ' && printf %s ' + JSON.stringify(o.records) + ' > "$3/results/' + recordFile + '"' : '') + ' ;; shard/smoke) ' + smokePull + ' ;; *) exit 1 ;; esac ;;',
+    '  pull) case "$2" in shard/results) mkdir -p "$3/results" && cp ' + JSON.stringify(db) + ' "$3/results/ledger.sqlite"' + (o.records ? ' && printf %s ' + JSON.stringify(o.records) + ' > "$3/results/' + recordFile + '"' : '') + (o.walWarn ? ' && echo "tar: results/ledger.sqlite-wal: Cannot open: Permission denied" >&2 && exit 1' : '') + ' ;; shard/smoke) ' + smokePull + ' ;; *) exit 1 ;; esac ;;',
     '  ssh) case "$2" in *"cat ~/shard/exit"*) echo 4; echo "::trials 0" ;; *shard-results=yes*) echo shard-results=yes ;; esac; cat > /dev/null ;;',
     '  *) exit 0 ;;',
     'esac'].join('\n'));
@@ -284,6 +338,45 @@ describe('(b) run-shard.sh settles a launch that failed before any record', () =
     expect(r.code).toBe(4);
     expect(r.leases.some((x) => x.settled)).toBe(false);
     expect(r.lane).toContain('has an unmerged -wal');
+  }, 60_000);
+
+  test('a teardown pull that could not read the ledger\'s -wal keeps the VM, names it with the reason and its TTL, and settles nothing', () => {
+    const vm = 'he-s1-4102444800-ab12-t5';
+    const r = attach({ walWarn: true, vm });
+    expect(r.code).toBe(4);
+    expect(r.leases.some((x) => x.settled)).toBe(false);
+    const v = JSON.parse(read(join(r.dest, 'shard-vm.json')));
+    expect(v.cleanup).toBe('pending');
+    expect(v).toMatchObject({ cleanup_reason: 'stale ledger: the teardown pull could not read a ledger\'s -wal or -shm; VM kept', ttl_ends_at: '2100-01-01T05:00:00Z' });
+    expect(read(join(r.dest, 'cleanup-pending'))).toBe(vm + '\n');
+    expect(r.err).toContain('UBICLOUD: left=1 owner=test-owner vm=' + vm + ' kept=1 reason=stale-ledger ttl_ends=2100-01-01T05:00:00Z');
+    expect(r.lane).toContain('so ' + vm + ' is NOT destroyed (its TTL ends at 2100-01-01T05:00:00Z');
+    expect(r.lane).not.toContain('destroying ' + vm);
+    expect(r.leases.at(-1)).toMatchObject({ kept_vm: vm, reason: v.cleanup_reason.split('; VM kept')[0], ttl_ends_at: '2100-01-01T05:00:00Z', by: 'run-shard.sh' });
+    const prereg = join(r.dest, 'prereg.json');
+    writeFileSync(prereg, JSON.stringify({ run_id: 'kept-test', cells: [{ id: 'c1', harness: 'hermes' }] }));
+    const runner = join(dirname(r.dest), 'refusing-runner.sh');
+    script(runner, 'echo "$*" >> ' + JSON.stringify(join(dirname(r.dest), 'calls')) + '\nexit 1');
+    const again = spawnSync('bash', [join(UBI, 'run-shard.sh'), '--commit', 'HEAD', '--prereg', prereg, '--name', 's1', '--cells', 'c1', '--lease-usd', '5', '--dest', r.dest, '--resume'], { cwd: ROOT, encoding: 'utf8', timeout: 60_000, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: r.dest, UBI_OWNER: 'test-owner', UBICLOUD_API_KEY: PLACEHOLDER, ANTHROPIC_API_KEY: PLACEHOLDER, UBI_RUNNER: runner, UBI_RUNNER_STATE: join(dirname(r.dest), 'state') } });
+    expect(again.status).toBe(2);
+    expect(again.stderr).toContain('has a kept VM (' + vm);
+    expect(read(join(dirname(r.dest), 'calls'))).not.toContain('create');
+  }, 60_000);
+
+  test('a qm-driver VM kept for a stale ledger is named in the stage ledger too, and the line counts nothing there', () => {
+    const replica = join(tmp('he-dead-res-replica-'), 'replica');
+    const r = attach({ workload: 'qm-driver', replica, walWarn: true, seed: (dest) => jsonl(join(replica, 'stage-ledger.jsonl'), [
+      { run_id: 'qm-run', stage: 'main', dest, lease_usd: 5, resume: false, reservation: 'r1', reserved_at: '2026-11-28T07:59:00Z', by: 'fanout.sh' },
+      { run_id: 'qm-run', stage: 'main', dest, lease_usd: 5, resume: false, reservation: 'r1', launched_at: '2026-11-28T08:00:00Z', vm: 'vm1', by: 'run-shard.sh' }]) });
+    expect(r.code).toBe(4);
+    const l = rows(join(replica, 'stage-ledger.jsonl'));
+    expect(l.some((x) => x.settled)).toBe(false);
+    expect(l.at(-1)).toMatchObject({ run_id: 'qm-run', stage: 'main', dest: r.dest, kept_vm: 'vm1', ttl_ends_at: null, by: 'run-shard.sh' });
+    expect(l.at(-1).reason).toContain('stale ledger');
+    expect(r.err).toContain('reason=stale-ledger ttl_ends=none');
+    const u = spawnSync('python3', ['-c', 'import json, sys; sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True; import stage_ledger as s; print(json.dumps(s.units(sys.argv[2], "qm-run", "main", "t", "w")))', UBI, replica], { encoding: 'utf8' });
+    expect(u.status, u.stderr).toBe(0);
+    expect(JSON.parse(u.stdout)).toEqual({ [r.dest]: { r1: 5 } });
   }, 60_000);
 
   test('a shard with a trial record is not settled: its whole lease still counts', () => {
@@ -362,7 +455,7 @@ describe('(c) --sweep-dead releases only reservations whose fan-out provably end
     const r = l.run(['--sweep-dead', '--release']);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('s1 reservation r-stale ($1): released: this machine restarted since (boot id changed) and its heartbeat stopped 60 minutes ago');
-    expect(r.out).toContain('s2 reservation r-fresh ($1): left counted: its heartbeat is 60s old');
+    expect(r.out).toMatch(/s2 reservation r-fresh \(\$1\): left counted: its heartbeat is \d+s old, not over UBI_CONTROLLER_STALE_SECONDS/);
     expect(rows(join(l.dest, 's2', 'leases.jsonl')).length).toBe(1);
   }, 60_000);
 

@@ -134,7 +134,10 @@ log() { printf '%(%Y-%m-%dT%H:%M:%SZ)T fanout: %s\n' -1 "$*" >&2; }
 # this dest ever started must fit the cap. Each <dest>/<shard>/leases.jsonl is append-only (run-shard.sh adds a line per
 # launch, fanout.sh one per reserved shard), so a relaunch or a shard-vm.json moved aside never drops an earlier lease. A
 # reservation and the launch that used it count once, and a --resume (read only before "--" in options) continues its
-# shard's latest lease. A dest from before leases.jsonl counts its shard-vm.json lease. "check" runs before any VM call;
+# shard's last launched lease; outside qm-driver, reserve appends a reopening line ("resume": true, with a reservation id)
+# to each resumed shard's leases.jsonl under the lock, so a settled lease counts in full again before the lock is
+# released, and a resumed shard that never launches gives the reopening back the way a reservation is released. A dest
+# from before leases.jsonl counts its shard-vm.json lease. "check" runs before any VM call;
 # "reserve" runs before the first launch under an exclusive lock on <dest>/.stage-cap.lock (waiting up to
 # UBI_STAGE_LOCK_SECONDS, default 300), checks again and appends one reservation per shard it launches fresh, printing
 # "<shard><TAB><reservation>" lines, so two fan-outs on one dest cannot spend the same budget. "release <dest> <shard>
@@ -325,7 +328,7 @@ if mode == 'reserve':
 def leases(d):
     p = os.path.join(dest, d, 'leases.jsonl')
     if os.path.isfile(p):
-        units, released, settled, last = {}, set(), {}, None
+        units, released, settled, last, rows = {}, set(), {}, None, []
         for i, line in enumerate(open(p), 1):
             if not line.strip(): continue
             try:
@@ -333,8 +336,12 @@ def leases(d):
                 lease = float(e.get('lease_usd') or 0)
             except (ValueError, TypeError, AttributeError):
                 sys.exit('fanout: refused %s: %s line %d is unreadable, so its lease cannot be counted against stage_cap_usd' % (when, p, i))
+            if e.get('kept_vm'): continue
+            rows.append((i, e, lease))
+        freed = {e.get('reservation') for _, e, _ in rows if e.get('released') and e.get('reservation')}
+        for i, e, lease in rows:
             if e.get('resume'):
-                settled.pop(last, None)
+                if e.get('reservation') not in freed or e.get('launched_at'): settled.pop(last, None)
                 continue
             k = e.get('reservation') or ('launch %s %s' % (e['launched_at'], e.get('vm')) if e.get('launched_at') else 'line %d' % i)
             if e.get('released'): released.add(k); continue
@@ -343,17 +350,18 @@ def leases(d):
                 continue
             units[k] = max(units.get(k, 0.0), lease)
             if e.get('launched_at'): last = k
-        return [min(v, settled[k]) if k in settled else v for k, v in units.items() if k not in released]
+        counted = {k: min(v, settled[k]) if k in settled else v for k, v in units.items() if k not in released}
+        if resume and d in names and counted: counted.pop(last if last in counted else list(counted)[-1])
+        return list(counted.values())
     q = os.path.join(dest, d, 'shard-vm.json')
     if not os.path.isfile(q): return []
     try: v = json.load(open(q))
     except ValueError: sys.exit('fanout: refused %s: %s is unreadable, so its lease cannot be counted against stage_cap_usd' % (when, q))
-    return [float(v.get('lease_usd') or 0)] if v.get('launched_at') else []
+    return [] if resume and d in names else [float(v.get('lease_usd') or 0)] if v.get('launched_at') else []
 earlier = {}
 for d in sorted(os.listdir(dest)) if os.path.isdir(dest) else []:
     if not os.path.isdir(os.path.join(dest, d)): continue
     u = leases(d)
-    if resume and d in names: u = u[:-1]
     if u: earlier[d] = sum(u)
 spent = sum(earlier.values())
 if total + spent > cap + 1e-9:
@@ -380,7 +388,7 @@ if workload == 'qm-driver':
             d = u.get(os.path.realpath(os.path.join(dest, n)), {})
             if d: d.pop(list(d)[-1])
     sl.over('fanout', when, design['run_id'], stage, rep, total, u, cap)
-if mode == 'reserve' and not resume:
+if mode == 'reserve':
     import socket
     stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     run_id = run_of(m)
@@ -389,6 +397,15 @@ if mode == 'reserve' and not resume:
     ctl = os.environ.get('UBI_FANOUT_CONTROLLER')
     controller = {'host': socket.gethostname(), 'boot_id': boot, 'lock': ctl + '.lock', 'beat': ctl + '.beat'} if ctl else None
     mark = {'run_id': run_id, 'workload': workload, **({'controller': controller} if controller else {})}
+if mode == 'reserve' and resume and workload != 'qm-driver':
+    for s in shards:
+        p = os.path.join(dest, s['name'], 'leases.jsonl')
+        if not os.path.isfile(p): continue
+        rid = '%s-%d-%s' % (stamp, os.getpid(), s['name'])
+        with open(p, 'a') as f:
+            f.write(json.dumps({'reservation': rid, 'lease_usd': s['lease_usd'], 'reserved_at': stamp, 'reopened_at': stamp, 'by': 'fanout.sh', 'resume': True, **mark}) + '\n')
+        print(s['name'] + '\t' + rid)
+if mode == 'reserve' and not resume:
     for s in shards:
         rid = '%s-%d-%s' % (stamp, os.getpid(), s['name'])
         os.makedirs(os.path.join(dest, s['name']), exist_ok=True)

@@ -11,7 +11,8 @@ from fanout.sh at the end of its fan-out, and its reservation then counts nothin
 it is appended without the lock. A launch that ended before any record gets a settled line from run-shard.sh once its VM is
 destroyed, and its reservation then counts only what the proxy metered under its lease (at most the lease); a later
 --resume line for that dest reopens the lease, so it counts in full again, and launch refuses that --resume when the
-reopened lease would pass the cap. Writers of reservations hold
+reopened lease would pass the cap. A kept_vm line names a VM run-shard.sh kept at teardown (its results or its ledger did not
+come back whole), with the reason and when its TTL ends; it counts nothing. Writers of reservations hold
 <replicate-to>/.stage-ledger.lock. Each row goes in as one
 append; a row that lands after a torn line (a write that never finished) first ends that line and adds a torn_before row, and
 a reader leaves out, with a warning, a torn line that is last or is followed by a torn_before row.
@@ -23,6 +24,8 @@ fanout.sh imports it; run-shard.sh runs it:
   stage_ledger.py record <repo root> <commit> <prereg> <replicate-to> <dest> <lease> <resume 0|1> <reservation or ""> <launched_at> <vm> [workload args]
   stage_ledger.py settle <replicate-to> <dest> <reservation> <settled usd> <reason>
       appends the settled line for that dest's reservation, under the run id and stage of its own lines
+  stage_ledger.py kept <replicate-to> <dest> <vm> <reason> <ttl end or "">
+      appends the kept_vm line for a VM teardown kept, under the run id and stage of that dest's latest line
 """
 import fcntl, json, os, subprocess, sys, time
 
@@ -82,7 +85,7 @@ def units(rep, run_id, stage, who, when, reopen=None):
         if not line.strip(): continue
         try:
             e = json.loads(line)
-            if e.get(TORN) is True: continue
+            if e.get(TORN) is True or e.get('kept_vm'): continue
             lease = float(e['lease_usd'])
         except (ValueError, TypeError, KeyError, AttributeError):
             later = [l for l in lines[i:] if l.strip()]
@@ -166,9 +169,24 @@ def settle(rep, dest, rid, usd, reason):
                  'settled': True, 'settled_usd': float(usd), 'settled_at': stamp, 'reason': reason, 'by': 'run-shard.sh'})
 
 
+def kept(rep, dest, vm, reason, ttl):
+    """The kept_vm line for a VM teardown kept, so the stage ledger names it until an --attach destroys it."""
+    dest, run_id, stage = os.path.realpath(dest), None, None
+    p = os.path.join(rep, LEDGER)
+    for line in open(p).read().split('\n') if os.path.isfile(p) else []:
+        try: e = json.loads(line)
+        except ValueError: continue
+        if isinstance(e, dict) and e.get('dest') == dest and e.get('run_id'): run_id, stage = e['run_id'], e.get('stage')
+    append(rep, {'run_id': run_id, 'stage': stage, 'dest': dest, 'kept_vm': vm, 'kept_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                 'reason': reason, 'ttl_ends_at': ttl or None, 'by': 'run-shard.sh'})
+
+
 def main(argv):
     if argv[:1] == ['settle']:
         settle(*argv[1:6])
+        return
+    if argv[:1] == ['kept']:
+        kept(*argv[1:6])
         return
     who, when = 'run-shard (ubicloud)', 'before any VM call'
     mode, root, commit, path, rep, dest, lease, resume, rid = argv[:9]

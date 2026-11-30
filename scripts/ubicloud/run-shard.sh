@@ -61,7 +61,8 @@
 # --replicate-to: before any VM call a launch is checked against the stage ledger <replicate-to>/stage-ledger.jsonl
 # (stage_ledger.py). A fan-out's reservation (UBI_LEASE_RESERVATION) must be there for this dest; a launch without one
 # reserves its own only when every lease of the run id and --stage, from any dest, plus this one fits the
-# preregistration's caps_usd entry for that stage. A --resume continues its lease and adds none.
+# preregistration's caps_usd entry for that stage. A --resume adds no lease of its own; when the last launch into its
+# dest was settled, it reopens that launch's whole lease, under the stage ledger lock, and is refused past caps_usd.
 #
 # Any launch but --attach (a fresh one or a --resume) into a --dest whose cleanup-pending still lists a VM (kept after a
 # failed final pull, so it may hold results <dest> lacks) is refused with exit 2, naming the VM and the recovery:
@@ -155,9 +156,11 @@
 #      list-price cost), and the VM is destroyed. shard-vm.json says cleanup "pending" from creation, "done" with
 #      destroyed_at only after ubi-runner.sh down exits 0, and "failed" (the VM id appended to <dest>/cleanup-pending) when
 #      down fails; a sealed shard's poll lines carry the trial count only, never a log line. When the pull of the results
-#      tree fails or <dest>/results is missing afterwards (any exit but 4, where the counted run never started), the VM is
-#      not destroyed: its id goes to <dest>/cleanup-pending, shard-vm.json keeps cleanup "pending" with a cleanup_reason,
-#      and the VM's TTL ends it unless --attach pulls and destroys it first. A VM that answers that it holds no
+#      tree fails or <dest>/results is missing afterwards (any exit but 4, where the counted run never started), or the
+#      pull could not read a ledger's -wal or -shm (ledger_stale, any exit), the VM is not destroyed: its id goes to
+#      <dest>/cleanup-pending, shard-vm.json keeps cleanup "pending" with a cleanup_reason and ttl_ends_at,
+#      a kept_vm line goes to <dest>/leases.jsonl (and, for qm-driver, the stage ledger), and the VM's TTL ends it unless
+#      --attach pulls and destroys it first. A VM that answers that it holds no
 #      ~/shard/results (a failure before the counted run wrote any) is destroyed as before.
 #   --attach (with --dest) rejoins a VM an earlier invocation of this script left running (this machine slept or the
 #   controller died): it reads the VM name (and whether the shard is sealed) from <dest>/shard-vm.json, polls, pulls,
@@ -362,6 +365,8 @@ cap_deadline() {
   deadline=$ttl_stop
   log "$vm's TTL ends at $(date -u -d @$(( ttl_stop + 1800 )) +%Y-%m-%dT%H:%M:%SZ); the shard is stopped by $(date -u -d @"$ttl_stop" +%Y-%m-%dT%H:%M:%SZ) so its results come back first"
 }
+# ttl_at: when the TTL in the VM's name (-t<hours>, as cap_deadline reads it) ends; nothing when the name carries none
+ttl_at() { [[ "$vm" =~ -([0-9]{10})-.+-t([0-9]{1,3})$ ]] && date -u -d @$(( 10#${BASH_REMATCH[1]} + 10#${BASH_REMATCH[2]} * 3600 )) +%Y-%m-%dT%H:%M:%SZ; }
 # prestart <step> <command...>: a step before the shard starts (the sync, the bootstrap, --pre-smoke), run under what is
 # left before the deadline; one still running then is cut, and one due after it never starts (exit 124 either way).
 prestart() {
@@ -398,11 +403,13 @@ lines() { if [ -f "$1" ]; then wc -l < "$1"; else echo 0; fi; }
 # name that -wal or -shm as one tar could not stat, open or read (not one that vanished, "No such file or directory" or "File
 # removed before we read it", which the checkpoint removed), the local database and its -wal and -shm all stay as the last
 # pull left them, with a warning, and this pull's copy of that database is not used: an old -wal is never paired with a
-# newer database, and a -wal that may hold committed pages is never deleted.
+# newer database, and a -wal that may hold committed pages is never deleted. A ledger.sqlite kept that way sets
+# ledger_stale=1 until the next pull, so settle_lease does not settle from it.
 pull_results() {
   local rc=0 db s p a keep=0 skip=() inc=() err=$dest/.pull/pull.err live=() other=() errs=$dest/lane.log
   for a in "$@"; do case $a in keep-staged) keep=1 ;; --skip-unreadable) skip=(--skip-unreadable) ;; since-mark) inc=(--since-mark shard/.pull-mark --exclude '*/.gbrain/brain.pglite' --exclude '*/.bun/install/cache') ;; esac; done
   [ "$sealed" -eq 0 ] || errs=$dest/sealed-upload.log
+  ledger_stale=0
   chmod -R u+w "$dest/.pull" 2>/dev/null; rm -rf "$dest/.pull" 2>>"$errs"
   mkdir -p "$dest/.pull" || err=/dev/null
   bash "$runner" pull "$vm" shard/results "$dest/.pull" ${skip[@]+"${skip[@]}"} ${inc[@]+"${inc[@]}"} 2>"$err" || rc=$?
@@ -415,6 +422,7 @@ pull_results() {
     done
     if [ "$a" -eq 1 ]; then
       rm -f "$dest/.pull/results/$db" "$dest/.pull/results/$db-wal" "$dest/.pull/results/$db-shm"
+      case $db in ledger.sqlite|*/ledger.sqlite) ledger_stale=1 ;; esac
       [ "$sealed" -eq 1 ] || log "WARNING: pull: the VM's results/$db-wal or -shm could not be read, so results/$db and its -wal and -shm stay as the last pull left them"
     else
       for s in -wal -shm; do [ -e "$dest/.pull/results/$db$s" ] || rm -f "$dest/results/$db$s"; done
@@ -655,21 +663,23 @@ replicate() {
   mirror || true
 }
 
-vm="" scratch="" launched=0 exited=0 rc=3 no_run=0 t_create="" t_ready="" t_sync0="" t_sync1="" t_boot0="" t_boot1="" t_pull0="" t_pull1=""
+vm="" scratch="" launched=0 exited=0 rc=3 no_run=0 ledger_stale=0 t_create="" t_ready="" t_sync0="" t_sync1="" t_boot0="" t_boot1="" t_pull0="" t_pull1=""
 # seconds between two epoch values, or null when either is missing (for the timings in shard-vm.json)
 span() { if [ -n "${1:-}" ] && [ -n "${2:-}" ]; then echo $(( $2 - $1 )); else echo null; fi; }
 # settle_lease: a fresh launch that ended with an exit other than 0 and an empty or missing record file in <dest>/results,
-# once its VM is destroyed and its results came back (or the VM had none), gets a settled line in leases.jsonl (and in the stage ledger for
+# once its VM is destroyed and its results came back (or the VM had none), and before teardown records cleanup "done" (which
+# a --resume needs, so a resume always sees the settlement), gets a settled line in leases.jsonl (and in the stage ledger for
 # qm-driver): the dollars every ledger.sqlite under <dest>/results and <dest>/smoke committed (budget-ledger.ts status's
 # committed_usd, an open reservation at its full amount), at most the lease. The harness smoke makes paid calls under its
 # own ledger, so a harness launch whose shard/smoke did not come back in this teardown is not settled. fanout.sh and stage_ledger.py then count that, not the whole
 # lease, against the stage cap, so a shard that failed before its first trial does not hold the cap. A ledger with an
-# unmerged -wal, or one that cannot be read, settles nothing. A --resume launch, a Lane B shard and a launch with no line
-# in leases.jsonl are not settled.
+# unmerged -wal, one that cannot be read, or one the teardown pull kept from an earlier pull (ledger_stale), settles
+# nothing. A --resume launch, a Lane B shard and a launch with no line in leases.jsonl are not settled.
 settle_lease() {
   [ "$rc" != 0 ] && [ "$workload" != gstack-laneb ] && [ ! -s "$dest/results/$records" ] || return 0
   [ "$exited" -eq 1 ] || { log "lease not settled: the shard on $vm was stopped, not seen to exit, so it may have spent after the pull; the whole lease still counts"; return 0; }
   [ "$vm_results" = no ] || { [ "$results_pulled" -eq 1 ] && [ -d "$dest/results" ]; } || { log "lease not settled: the results did not come back from $vm, so what its lease spent is not known; the whole lease still counts"; return 0; }
+  [ "$ledger_stale" -eq 0 ] || { log "lease not settled: the teardown pull could not read a ledger's -wal or -shm on $vm, so the local ledger is the one an earlier pull left (or none) and may be short; the whole lease still counts"; return 0; }
   local out
   out=$(python3 - "$dest" "$vm" "$(jq1 launched_at)" "$vm_results" "$rc" "$workload" "$smoke_pulled" 2>&1 <<'PY'
 import glob, json, os, sqlite3, sys, time, urllib.parse
@@ -714,7 +724,7 @@ teardown() {
   set +e
   [ -z "$scratch" ] || rm -rf "$scratch"
   [ -n "$vm" ] || return 0
-  local results_pulled=1 vm_results="" smoke_pulled=0
+  local results_pulled=1 vm_results="" smoke_pulled=0 keep_why=results-not-pulled
   if [ "$launched" -eq 1 ] && [ "$exited" -eq 0 ]; then
     if [ "$workload" = gstack-laneb ] || [ "$workload" = frontier-harbor ]; then
       # the Lane B and frontier Harbor shards drain its meter and writes its records after the signal (vm-shard.sh waits for vm-run.sh and
@@ -749,6 +759,12 @@ teardown() {
       results_pulled=0
     elif [ "$pull_rc" -ne 0 ]; then
       results_pulled=0; log "WARNING: the pull of shard/results from $vm failed or brought back no results/"
+    fi
+    # A ledger whose -wal or -shm the pull could not read is the one an earlier pull left (or none), so it may be short:
+    # it is handled as results that did not come back, and the VM is kept for an --attach that pulls the ledger whole.
+    if [ "$ledger_stale" -eq 1 ] && [ "$results_pulled" -eq 1 ]; then
+      results_pulled=0 keep_why=stale-ledger
+      log "WARNING: the teardown pull could not read a ledger's -wal or -shm on $vm, so the ledger in $dest/results is one an earlier pull left (or none) and may be short; it is handled as results that did not come back"
     fi
     # a private trial the smoke or the shard left unscrubbed (interrupted, or its scrub failed) never leaves the VM (internal-task);
     # the pull itself also leaves out every staging folder (runner/trial/run.ts privateTrialDir), so one a still-running
@@ -793,16 +809,30 @@ PY
   # missing <dest>/results keeps the VM: destroying it would lose them. The VM id goes to cleanup-pending, shard-vm.json
   # keeps cleanup "pending" with the reason, and the VM's TTL bounds its life. A VM that answers that it has no
   # ~/shard/results (a checkout, install or smoke-lease failure before the counted run) has nothing to lose and is destroyed.
-  # Exit 4 asks too, so a lease settlement (settle_lease) knows the VM had no results.
+  # Exit 4 asks too, so a lease settlement (settle_lease) knows the VM had no results; an exit 4 whose ledger came back stale
+  # is kept like any other. A kept VM is named, with the reason and its TTL, on stderr, in shard-vm.json, in a kept_vm line
+  # in <dest>/leases.jsonl (when it exists: a dest from before it keeps counting its shard-vm.json lease) and, for qm-driver,
+  # in the stage ledger, so whoever runs the fan-out destroys it.
   if [ "$launched" -eq 1 ] && { [ "$results_pulled" -eq 0 ] || [ ! -d "$dest/results" ]; }; then
     if vssh 'if [ -d ~/shard/results ]; then echo shard-results=yes; else echo shard-results=no; fi' < /dev/null 2>>"$dest/lane.log" | grep -qx 'shard-results=no'; then
       vm_results=no
       [ "$rc" = 4 ] || log "no shard/results on $vm (exit $rc: the counted run wrote none), so there is nothing to keep it for"
-    elif [ "$rc" != 4 ]; then
-      log "WARNING: the results tree did not come back from $vm, so $vm is NOT destroyed (its TTL ends it); pull it with run-shard.sh --attach --dest $dest, or bash $runner pull $vm shard/results $dest, then bash $runner down $vm. The VM id is in $dest/cleanup-pending"
+    elif [ "$rc" != 4 ] || [ "$keep_why" = stale-ledger ]; then
+      local why="results not pulled" ttl ttl_end
+      [ "$keep_why" = results-not-pulled ] || why="stale ledger: the teardown pull could not read a ledger's -wal or -shm"
+      ttl_end=$(ttl_at)
+      if [ -n "$ttl_end" ]; then ttl="its TTL ends at $ttl_end, when gstack's reaper destroys it"; else ttl="its name carries no TTL, so nothing reaps it: destroy it by hand"; fi
+      log "WARNING: $why on $vm, so $vm is NOT destroyed ($ttl); pull it with run-shard.sh --attach --dest $dest, or bash $runner pull $vm shard/results $dest, then bash $runner down $vm. The VM id is in $dest/cleanup-pending"
       printf '%s\n' "$vm" >> "$dest/cleanup-pending"
-      echo "UBICLOUD: left=1 owner=$(vm_owner) vm=$vm kept=1 reason=results-not-pulled" >&2
-      jset "exit=$rc" "cleanup=\"pending\"" "cleanup_reason=\"results not pulled; VM kept\""
+      echo "UBICLOUD: left=1 owner=$(vm_owner) vm=$vm kept=1 reason=$keep_why ttl_ends=${ttl_end:-none}" >&2
+      jset "exit=$rc" "cleanup=\"pending\"" "cleanup_reason=\"$why; VM kept\"" "ttl_ends_at=$([ -n "$ttl_end" ] && echo "\"$ttl_end\"" || echo null)"
+      python3 - "$dest/leases.jsonl" "$vm" "$why" "$ttl_end" <<'PY' || log "WARNING: could not append the kept VM to $dest/leases.jsonl"
+import json, os, sys, time
+p, vm, why, ttl = sys.argv[1:]
+if os.path.isfile(p): open(p, 'a').write(json.dumps({'kept_vm': vm, 'kept_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'reason': why, 'ttl_ends_at': ttl or None, 'by': 'run-shard.sh'}) + '\n')
+PY
+      [ "$workload" != qm-driver ] || [ -z "$replicate_to" ] || python3 "$here/stage_ledger.py" kept "$replicate_to" "$dest" "$vm" "$why" "$ttl_end" ||
+        log "WARNING: could not append the kept VM to $replicate_to/stage-ledger.jsonl"
       map_event kept; mirror
       return 0
     fi
@@ -830,6 +860,7 @@ PY
     map_event down-failed; mirror
     return 0
   fi
+  [ "$launched" -eq 0 ] || settle_lease
   local created=${t_create:-$(jq1 created_epoch)} life=null minutes="" cost=""
   [ -z "$created" ] || life=$(( t_down1 - created ))
   if [ "$life" != null ] && [ -n "$rate" ]; then
@@ -841,7 +872,6 @@ PY
     "cost={\"vm_minutes\": ${minutes:-null}, \"rate_usd_per_min\": ${rate:-null}, \"ipv4_usd_per_min\": $(awk 'BEGIN{printf "%.8f", 3/43200}'), \"list_price_usd\": ${cost:-null}, \"basis\": \"Ubicloud Germany list price per minute, VM life from create to confirmed destroy rounded up to the minute, plus the public IPv4 at USD 3 a month pro rata; the CLI reports no per-VM cost\"}"
   [ -f "$dest/results/$record_file" ] && cp "$dest/shard-vm.json" "$dest/results/shard-vm.json"
   if [ -s "$dest/cleanup-pending" ]; then grep -vxF -- "$vm" "$dest/cleanup-pending" > "$dest/cleanup-pending.tmp"; mv "$dest/cleanup-pending.tmp" "$dest/cleanup-pending"; [ -s "$dest/cleanup-pending" ] || rm -f "$dest/cleanup-pending"; fi
-  [ "$launched" -eq 0 ] || settle_lease
   map_event destroyed
   log "shard ${name:-?}: exit $rc, $(lines "$dest/results/$records") record lines, run $(fmt "${run_s:-}"), VM life $(fmt "$([ "$life" = null ] || echo "$life")") on $size, list price ${cost:+\$}${cost:-?}; $dest/shard-vm.json"
   mirror
@@ -936,20 +966,27 @@ else
     fi
     # A settled launch counts only what it metered against fanout.sh's stage_cap_usd; a --resume reopens its whole lease,
     # and only fanout.sh (which sets UBI_STAGE_CHECKED) checks that against the cap. qm-driver checks in stage_ledger.py.
-    if [ "$workload" != qm-driver ] && [ "${UBI_STAGE_CHECKED:-}" != 1 ] && python3 - "$dest/leases.jsonl" <<'PY'
+    # A leases.jsonl that exists but cannot be read is refused too, as fanout.sh refuses it; only a missing one passes, and
+    # any exit but 0 (a crash included) refuses.
+    if [ "$workload" != qm-driver ] && [ "${UBI_STAGE_CHECKED:-}" != 1 ]; then
+      guard_rc=0
+      python3 - "$dest/leases.jsonl" <<'PY' || guard_rc=$?
 import json, sys
 try: rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
-except (OSError, ValueError): sys.exit(1)
+except FileNotFoundError: sys.exit(0)
+except (OSError, ValueError): sys.exit(3)
+if not all(isinstance(e, dict) for e in rows): sys.exit(3)
 reopens = False
 for e in rows:
-    if not isinstance(e, dict): continue
     if e.get('settled'): reopens = True
     elif e.get('launched_at'): reopens = False
-sys.exit(0 if reopens else 1)
+sys.exit(2 if reopens else 0)
 PY
-    then
-      echo "run-shard (ubicloud): refused: the last launch into $dest was settled at what it metered, so a --resume reopens its whole lease, and only fanout.sh checks that against stage_cap_usd; resume it with fanout.sh --resume and the manifest that names this shard" >&2
-      exit 2
+      case $guard_rc in
+        0) ;;
+        2) echo "run-shard (ubicloud): refused: the last launch into $dest was settled at what it metered, so a --resume reopens its whole lease, and only fanout.sh checks that against stage_cap_usd; resume it with fanout.sh --resume and the manifest that names this shard" >&2; exit 2 ;;
+        *) echo "run-shard (ubicloud): refused: $dest/leases.jsonl cannot be read, so whether this --resume reopens a settled lease is not known; fix or restore it, or resume with fanout.sh --resume, which refuses it too" >&2; exit 2 ;;
+      esac
     fi
   fi
   # A qm-driver launch counts against its stage's preregistered cap in <replicate-to>/stage-ledger.jsonl, whatever its dest
