@@ -8,14 +8,21 @@ preregistration's caps_usd entry for that stage, and it is checked against the s
 split dest or a one-off run-shard.sh relaunch counts against the same cap. A reservation and the launch that used it count
 once, and a --resume line continues its shard's lease and adds nothing. A shard that never launched gets a released line
 from fanout.sh at the end of its fan-out, and its reservation then counts nothing; a released line only lowers the sum, so
-it is appended without the lock. Writers of reservations hold <replicate-to>/.stage-ledger.lock. Each row goes in as one
+it is appended without the lock. A launch that ended before any record gets a settled line from run-shard.sh once its VM is
+destroyed, and its reservation then counts only what the proxy metered under its lease (at most the lease); a later
+--resume line for that dest reopens the lease, so it counts in full again, and launch refuses that --resume when the
+reopened lease would pass the cap. Writers of reservations hold
+<replicate-to>/.stage-ledger.lock. Each row goes in as one
 append; a row that lands after a torn line (a write that never finished) first ends that line and adds a torn_before row, and
 a reader leaves out, with a warning, a torn line that is last or is followed by a torn_before row.
 
 fanout.sh imports it; run-shard.sh runs it:
   stage_ledger.py launch <repo root> <commit> <prereg> <replicate-to> <dest> <lease> <resume 0|1> <reservation or ""> [workload args]
-      checks before any VM call and prints the reservation the launch carries (nothing for a --resume)
+      checks before any VM call and prints the reservation the launch carries (nothing for a --resume, which is refused
+      only when it reopens a settled lease past the cap)
   stage_ledger.py record <repo root> <commit> <prereg> <replicate-to> <dest> <lease> <resume 0|1> <reservation or ""> <launched_at> <vm> [workload args]
+  stage_ledger.py settle <replicate-to> <dest> <reservation> <settled usd> <reason>
+      appends the settled line for that dest's reservation, under the run id and stage of its own lines
 """
 import fcntl, json, os, subprocess, sys, time
 
@@ -61,11 +68,13 @@ def lock(rep, who, when):
             time.sleep(0.5)
 
 
-def units(rep, run_id, stage, who, when):
-    """{shard dest: {reservation: lease}} for the run id and stage, in ledger order; --resume lines add nothing, and a
-    reservation fanout.sh released (its shard never launched) is dropped."""
+def units(rep, run_id, stage, who, when, reopen=None):
+    """{shard dest: {reservation: lease}} for the run id and stage, in ledger order; --resume lines add nothing, a
+    reservation fanout.sh released (its shard never launched) is dropped, and a settled one counts its settled dollars
+    until a later --resume line for its dest reopens it. reopen names a dest whose --resume is about to be written, so its
+    latest reservation counts in full as that line will make it."""
     p = os.path.join(rep, LEDGER)
-    out, released = {}, set()
+    out, released, settled, last = {}, set(), {}, {}
     if not os.path.isfile(p): return out
     text = open(p).read()
     lines = text.split('\n')
@@ -81,12 +90,23 @@ def units(rep, run_id, stage, who, when):
                 print('%s: WARNING: %s line %d is unreadable and was cut short (a write that never finished, which no launch used: its writer prints the reservation only after the line is written), so it is left out' % (who, p, i), file=sys.stderr)
                 continue
             sys.exit('%s: refused %s: %s line %d is unreadable, so its lease cannot be counted against the stage cap' % (who, when, p, i))
-        if e.get('run_id') != run_id or e.get('stage') != stage or e.get('resume'): continue
+        if e.get('run_id') != run_id or e.get('stage') != stage: continue
+        dest = e.get('dest') or '?'
+        if e.get('resume'):
+            settled.pop((dest, last.get(dest)), None)
+            continue
         k = e.get('reservation') or 'line %d' % i
-        if e.get('released'): released.add((e.get('dest') or '?', k)); continue
-        d = out.setdefault(e.get('dest') or '?', {})
+        if e.get('released'): released.add((dest, k)); continue
+        if e.get('settled'):
+            if isinstance(e.get('settled_usd'), (int, float)) and not isinstance(e.get('settled_usd'), bool) and e['settled_usd'] >= 0: settled[(dest, k)] = float(e['settled_usd'])
+            continue
+        d = out.setdefault(dest, {})
         d[k] = max(d.get(k, 0.0), lease)
+        if e.get('launched_at'): last[dest] = k
+    if reopen: settled.pop((reopen, last.get(reopen)), None)
     for d, k in released: out.get(d, {}).pop(k, None)
+    for (d, k), usd in settled.items():
+        if k in out.get(d, {}): out[d][k] = min(out[d][k], usd)
     return out
 
 
@@ -131,7 +151,25 @@ def over(who, when, run_id, stage, rep, total, u, cap):
     sys.exit('%s: refused %s: the leases sum to $%g%s for run %s stage %s in %s, above the preregistered stage cap of $%g (caps_usd.%s)' % (who, when, total, prior, run_id, stage, os.path.join(rep, LEDGER), cap, stage))
 
 
+def settle(rep, dest, rid, usd, reason):
+    """The settled line for dest's reservation rid, under the run id and stage of that reservation's own lines; nothing is
+    written when the ledger has no line for it."""
+    dest = os.path.realpath(dest)
+    mine = []
+    for line in open(os.path.join(rep, LEDGER)).read().split('\n'):
+        try: e = json.loads(line)
+        except ValueError: continue
+        if isinstance(e, dict) and e.get('reservation') == rid and e.get('dest') == dest and not e.get('released') and not e.get('settled'): mine.append(e)
+    if not mine: sys.exit('stage ledger: %s has no line for reservation %s of %s, so it is not settled there' % (os.path.join(rep, LEDGER), rid, dest))
+    stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    append(rep, {'run_id': mine[0].get('run_id'), 'stage': mine[0].get('stage'), 'dest': dest, 'lease_usd': mine[0].get('lease_usd'), 'resume': False, 'reservation': rid,
+                 'settled': True, 'settled_usd': float(usd), 'settled_at': stamp, 'reason': reason, 'by': 'run-shard.sh'})
+
+
 def main(argv):
+    if argv[:1] == ['settle']:
+        settle(*argv[1:6])
+        return
     who, when = 'run-shard (ubicloud)', 'before any VM call'
     mode, root, commit, path, rep, dest, lease, resume, rid = argv[:9]
     dest, rest = os.path.realpath(dest), argv[9:]
@@ -147,7 +185,12 @@ def main(argv):
         return
     held = lock(rep, who, when)
     u = units(rep, run_id, stage, who, when)
-    if resume: return
+    if resume:
+        added = sum(units(rep, run_id, stage, who, when, reopen=dest).get(dest, {}).values()) - sum(u.get(dest, {}).values())
+        if added > 1e-9:
+            over(who, when + ' (this --resume reopens a settled lease of %s)' % dest, run_id, stage, rep, added, u, cap)
+            append(rep, dict(row, reopened_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), by='run-shard.sh'))
+        return
     if rid:
         if u.get(dest, {}).get(rid, 0.0) + 1e-9 < lease:
             sys.exit('%s: refused %s: UBI_LEASE_RESERVATION %s is not a reservation of $%g or more for %s in %s (run %s stage %s)' % (who, when, rid, lease, dest, os.path.join(rep, LEDGER), run_id, stage))

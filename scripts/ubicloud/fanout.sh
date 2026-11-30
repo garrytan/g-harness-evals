@@ -4,6 +4,11 @@
 #
 #   scripts/ubicloud/fanout.sh --manifest <file.json> [--max-vcpus N] [--parallel N] [--dry-run]
 #       [--workload harness|gstack-laneb|qm-driver|frontier-harbor] [--replicate-to <dir>] [--replicate-seconds 1200]
+#   scripts/ubicloud/fanout.sh --manifest <file.json> --sweep-dead [--release] [--workload ...] [--replicate-to <dir>]
+#
+# --sweep-dead lists the stage-cap reservations in the manifest's dest that a dead fan-out left behind (see stage_cap
+# below for the proof) and changes nothing; with --release it gives them back, one released line each with the reason,
+# and exits. Every other launch prints one line when such reservations exist.
 #
 # The manifest is JSON:
 #   { "commit": "<sha>", "prereg": "docs/benchmarks/<run>/prereg.json", "dest": "<local results root>",
@@ -88,13 +93,15 @@ runner=${UBI_RUNNER:-$here/ubi-runner.sh}
 # 2026-11-16): ubi-runner.sh's quota preflight refuses a VM that would take the project past UBI_QUOTA_VCPUS, and
 # UBI_QUOTA_WAIT=<seconds> waits for room instead. A caller's own value wins.
 export UBI_QUOTA_VCPUS=${UBI_QUOTA_VCPUS:-464}
-manifest="" max_vcpus=${UBI_MAX_VCPUS:-} parallel="" dry=0 workload=harness rep_to=${UBI_REPLICATE_TO:-} rep_s=${UBI_REPLICATE_SECONDS:-}
+manifest="" max_vcpus=${UBI_MAX_VCPUS:-} parallel="" dry=0 sweep=0 sweep_release=0 workload=harness rep_to=${UBI_REPLICATE_TO:-} rep_s=${UBI_REPLICATE_SECONDS:-}
 while [ $# -gt 0 ]; do
   case "$1" in
     --manifest) manifest=$2; shift 2 ;;
     --max-vcpus) max_vcpus=$2; shift 2 ;;
     --parallel) parallel=$2; shift 2 ;;
     --dry-run) dry=1; shift ;;
+    --sweep-dead) sweep=1; shift ;;
+    --release) sweep_release=1; shift ;;
     --workload) workload=$2; shift 2 ;;
     --replicate-to) rep_to=$2; shift 2 ;;
     --replicate-seconds) rep_s=$2; shift 2 ;;
@@ -103,6 +110,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$manifest" ] && [ -f "$manifest" ] || { echo "fanout: --manifest <file.json> is required" >&2; exit 2; }
+[ "$sweep_release" -eq 0 ] || [ "$sweep" -eq 1 ] || { echo "fanout: --release goes with --sweep-dead" >&2; exit 2; }
 case $workload in harness|gstack-laneb|qm-driver|frontier-harbor) ;; *) echo "fanout: --workload must be harness, gstack-laneb, qm-driver or frontier-harbor" >&2; exit 2 ;; esac
 [ -z "$rep_s" ] || [[ "$rep_s" =~ ^[0-9]+$ ]] || { echo "fanout: --replicate-seconds must be a whole number of seconds" >&2; exit 2; }
 rep_to=${rep_to/#\~/$HOME}
@@ -133,11 +141,39 @@ log() { printf '%(%Y-%m-%dT%H:%M:%SZ)T fanout: %s\n' -1 "$*" >&2; }
 # <reservation> ..." runs at the end for the shards that never launched: each reservation no launch line names gets a
 # released line in leases.jsonl (and the stage ledger, with the run id, stage and dest of the ledger's reservation line, not
 # of the manifest as it reads by then), which drops it from the sum, and the shard is printed. Under qm-driver a reservation
-# the stage ledger cannot be read for, or has no line for, is not released in either ledger.
+# the stage ledger cannot be read for, or has no line for, is not released in either ledger. A reservation whose shard's
+# shard-vm.json names a VM not cleaned up, or a launch at or after the reservation, is kept: the shard may have launched.
+# A launch that ended before any record gets a settled line from run-shard.sh once its VM is destroyed, and then counts
+# only the dollars the proxy metered under its lease (at most the lease) until a later --resume line reopens it.
+# Each reservation line names the preregistration's run_id and its controller: this host, its boot id, and the lock and
+# heartbeat files under <dest>/.controllers that the fan-out holds and rewrites every 60 s while it runs (its shards
+# inherit the lock). "sweep <0|1> [quiet]" finds the reservations of this manifest's run id in this dest that no launch,
+# release or settlement names and whose controller is provably dead: on this boot, nothing holds its lock; after a restart
+# (another boot id), its heartbeat is older than UBI_CONTROLLER_STALE_SECONDS (900). The reservation's age never counts.
+# A reservation of another run, one written before lines named a controller, one from another host, one a fan-out of
+# another --workload made, or one whose shard has a VM not cleaned up or a launch started is left as it is. With 1 it releases them as "release" does, each with its reason, under the
+# dest stage lock; "quiet" prints only a one-line count, or nothing.
 stage_cap() {
   python3 - "$manifest" "$workload" "$1" "$rep_to" "$here" "${@:2}" <<'PY'
-import fcntl, json, os, sys, time
+import fcntl, json, os, subprocess, sys, time
 workload, mode, rep_to, here = sys.argv[2:6]
+def run_of(m):
+    """The preregistration's run_id at the manifest's commit (or from the file, for a scratch one), or None."""
+    r = subprocess.run(['git', '-C', os.path.dirname(os.path.dirname(here)), 'show', m['commit'] + ':' + m['prereg']], capture_output=True, text=True)
+    try:
+        if r.returncode == 0: return json.loads(r.stdout).get('run_id')
+        if os.path.isfile(m['prereg']): return json.load(open(m['prereg'])).get('run_id')
+    except (ValueError, AttributeError, OSError): pass
+    return None
+def vm_state(d, at):
+    """Why the shard in d may have launched under a reservation made at at, from its shard-vm.json, or None."""
+    q = os.path.join(d, 'shard-vm.json')
+    try: v = json.load(open(q)) if os.path.exists(q) else {}
+    except (OSError, ValueError): return '%s is unreadable' % q
+    if v.get('vm') and v.get('cleanup') != 'done': return '%s names VM %s, whose cleanup is not done (run-shard.sh --attach first)' % (q, v['vm'])
+    if v.get('launched_at') and (not at or str(v['launched_at']) >= at): return '%s records a launch at %s, after this reservation' % (q, v['launched_at'])
+    if v.get('launch_started_at') and (not at or str(v['launch_started_at']) >= at): return '%s records a launch started at %s, after this reservation' % (q, v['launch_started_at'])
+    return None
 if mode == 'release':
     dest, stamp, booked = sys.argv[6], time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), None
     if workload == 'qm-driver':
@@ -150,7 +186,11 @@ if mode == 'release':
         try: rows = [json.loads(l) for l in open(p) if l.strip()]
         except (OSError, ValueError): continue
         mine = [e for e in rows if isinstance(e, dict) and e.get('reservation') == rid]
-        if not mine or any(e.get('launched_at') or e.get('released') for e in mine): continue
+        if not mine or any(e.get('launched_at') or e.get('released') or e.get('settled') for e in mine): continue
+        why = vm_state(os.path.join(dest, name), mine[0].get('reserved_at'))
+        if why:
+            print('fanout: %s may have launched under its reservation (%s), so it is not released; %s still counts it' % (name, why, p), file=sys.stderr)
+            continue
         row = {'reservation': rid, 'lease_usd': mine[0].get('lease_usd'), 'released': True, 'released_at': stamp, 'by': 'fanout.sh', 'resume': False}
         try:
             if isinstance(booked, OSError): raise booked
@@ -166,6 +206,93 @@ if mode == 'release':
             continue
         print(name)
     sys.exit(0)
+if mode == 'sweep':
+    import socket
+    release, quiet = sys.argv[6] == '1', sys.argv[7:8] == ['quiet']
+    m = json.load(open(sys.argv[1]))
+    dest = os.path.expanduser(m['dest'])
+    ctl_root = os.path.join(os.path.realpath(dest), '.controllers')
+    host, now, stale = socket.gethostname(), time.time(), float(os.environ.get('UBI_CONTROLLER_STALE_SECONDS') or 900)
+    try: boot = open('/proc/sys/kernel/random/boot_id').read().strip() or None
+    except OSError: boot = None
+    def verdict(c):
+        """(why it is provably dead, None) or (None, why it is not)."""
+        if c.get('host') != host: return None, 'its fan-out ran on host %s, not %s; run the sweep there' % (c.get('host'), host)
+        files = [c.get('lock'), c.get('beat')]
+        if not all(isinstance(f, str) and os.path.dirname(os.path.realpath(f)) == ctl_root for f in files): return None, 'its controller record names files outside %s' % ctl_root
+        if not boot or not c.get('boot_id'): return None, 'no boot id to compare, so its end cannot be proved'
+        if c['boot_id'] == boot:
+            if not os.path.isfile(files[0]): return None, 'its controller lock %s is missing, so its end cannot be proved' % files[0]
+            f = open(files[0])
+            try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError: return None, 'its fan-out, or a shard it started, still holds %s' % files[0]
+            finally: f.close()
+            return 'nothing holds its controller lock %s, so its fan-out and every shard it started have exited' % files[0], None
+        try: age = now - float(open(files[1]).read().split()[0])
+        except (OSError, ValueError, IndexError): return None, 'this machine restarted since (boot id changed), but its heartbeat %s is unreadable' % files[1]
+        if age < 0: return None, 'its heartbeat %s is in the future' % files[1]
+        if age <= stale: return None, 'its heartbeat is %ds old, not over UBI_CONTROLLER_STALE_SECONDS (%d)' % (age, stale)
+        return 'this machine restarted since (boot id changed) and its heartbeat stopped %d minutes ago' % (age // 60), None
+    run_id, booked, dead, left = None, None, [], []
+    for d in sorted(os.listdir(dest)) if os.path.isdir(dest) else []:
+        p = os.path.join(dest, d, 'leases.jsonl')
+        if d.startswith('.') or not os.path.isfile(p): continue
+        try: rows = [json.loads(l) for l in open(p) if l.strip()]
+        except (OSError, ValueError): left.append('%s: left counted: %s is unreadable' % (d, p)); continue
+        used = {e.get('reservation') for e in rows if isinstance(e, dict) and (e.get('launched_at') or e.get('released') or e.get('settled'))}
+        for e in rows:
+            if not isinstance(e, dict) or e.get('by') != 'fanout.sh' or not e.get('reserved_at') or not e.get('reservation') or e['reservation'] in used: continue
+            if run_id is None:
+                sys.path.insert(0, here); sys.dont_write_bytecode = True
+                import stage_ledger as sl
+                run_id = run_of(m)
+                if run_id is None: sys.exit('fanout: sweep refused: the run id of %s at %s cannot be read, so no reservation can be matched to this run' % (m['prereg'], m['commit']))
+            rid, lease = e['reservation'], float(e.get('lease_usd') or 0)
+            tag = '%s reservation %s ($%g)' % (d, rid, lease)
+            if e.get('run_id') != run_id:
+                left.append(tag + ': left counted: ' + ('written before reservations named their run and controller' if e.get('run_id') is None else 'reserved for run %s, not %s' % (e['run_id'], run_id)))
+                continue
+            why, keep = verdict(e.get('controller') or {}) if e.get('controller') else (None, 'it names no controller')
+            if not keep and e.get('workload') != workload: keep = 'it was reserved by a --workload %s fan-out, so this --workload %s sweep cannot release it in every ledger it counts in' % (e.get('workload') or '(unrecorded)', workload)
+            keep = keep or vm_state(os.path.join(dest, d), e['reserved_at'])
+            if not keep and workload == 'qm-driver':
+                if booked is None:
+                    try: booked = sl.reservations(os.path.abspath(rep_to)) if rep_to else OSError('no --replicate-to')
+                    except OSError as x: booked = x
+                b = None if isinstance(booked, OSError) else booked.get(rid)
+                if isinstance(booked, OSError): keep = 'the stage ledger in %s cannot be read (%s)' % (rep_to, booked)
+                elif not b or b.get('run_id') != run_id or b.get('dest') != os.path.realpath(os.path.join(dest, d)): keep = 'the stage ledger in %s has no reservation line %s of run %s for this dest' % (rep_to, rid, run_id)
+            if keep: left.append(tag + ': left counted: ' + keep); continue
+            dead.append((d, p, e, b if workload == 'qm-driver' else None, tag, why, lease))
+    if quiet:
+        if dead: print('%d stage-cap reservation(s), $%g, in %s belong to a fan-out that has provably ended and still count against the cap; see them with --sweep-dead and give them back with --sweep-dead --release' % (len(dead), sum(x[6] for x in dead), dest))
+        sys.exit(0)
+    if release and dead:
+        lock = open(os.path.join(dest, '.stage-cap.lock'), 'a')
+        wait, t0 = float(os.environ.get('UBI_STAGE_LOCK_SECONDS') or 300), time.time()
+        while True:
+            try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+            except BlockingIOError:
+                if time.time() - t0 >= wait: sys.exit('fanout: sweep refused: another fan-out holds the stage lock %s after %gs' % (lock.name, wait))
+                time.sleep(0.5)
+    stamp, failed = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 0
+    for d, p, e, b, tag, why, lease in dead:
+        if not release:
+            print('sweep: %s: would release: %s' % (tag, why))
+            continue
+        row = {'reservation': e['reservation'], 'lease_usd': e.get('lease_usd'), 'released': True, 'released_at': stamp, 'by': 'fanout.sh sweep', 'reason': why, 'resume': False}
+        try:
+            if b is not None: sl.append(os.path.abspath(rep_to), dict(row, run_id=b.get('run_id'), stage=b.get('stage'), dest=b.get('dest')))
+            with open(p, 'a') as f: f.write(json.dumps(row) + '\n')
+        except OSError as x:
+            failed += 1
+            print('sweep: %s: the release failed (%s); %s still counts it, and so does the stage ledger unless its line was written' % (tag, x, p))
+            continue
+        print('sweep: %s: released: %s' % (tag, why))
+    for l in left: print('sweep: ' + l)
+    if not release and dead: print('sweep: dry run: %d reservation(s), $%g, would be released; add --release to release them' % (len(dead), sum(x[6] for x in dead)))
+    if not dead: print('sweep: no reservation in %s belongs to a fan-out that has provably ended' % dest)
+    sys.exit(1 if failed else 0)
 m = json.load(open(sys.argv[1]))
 num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
 cap = m.get('stage_cap_usd')
@@ -198,7 +325,7 @@ if mode == 'reserve':
 def leases(d):
     p = os.path.join(dest, d, 'leases.jsonl')
     if os.path.isfile(p):
-        units, released = {}, set()
+        units, released, settled, last = {}, set(), {}, None
         for i, line in enumerate(open(p), 1):
             if not line.strip(): continue
             try:
@@ -206,11 +333,17 @@ def leases(d):
                 lease = float(e.get('lease_usd') or 0)
             except (ValueError, TypeError, AttributeError):
                 sys.exit('fanout: refused %s: %s line %d is unreadable, so its lease cannot be counted against stage_cap_usd' % (when, p, i))
-            if e.get('resume'): continue
-            k = e.get('reservation') or 'line %d' % i
+            if e.get('resume'):
+                settled.pop(last, None)
+                continue
+            k = e.get('reservation') or ('launch %s %s' % (e['launched_at'], e.get('vm')) if e.get('launched_at') else 'line %d' % i)
             if e.get('released'): released.add(k); continue
+            if e.get('settled'):
+                if num(e.get('settled_usd')) or e.get('settled_usd') == 0: settled[k] = float(e['settled_usd'])
+                continue
             units[k] = max(units.get(k, 0.0), lease)
-        return [v for k, v in units.items() if k not in released]
+            if e.get('launched_at'): last = k
+        return [min(v, settled[k]) if k in settled else v for k, v in units.items() if k not in released]
     q = os.path.join(dest, d, 'shard-vm.json')
     if not os.path.isfile(q): return []
     try: v = json.load(open(q))
@@ -248,14 +381,21 @@ if workload == 'qm-driver':
             if d: d.pop(list(d)[-1])
     sl.over('fanout', when, design['run_id'], stage, rep, total, u, cap)
 if mode == 'reserve' and not resume:
+    import socket
     stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    run_id = run_of(m)
+    try: boot = open('/proc/sys/kernel/random/boot_id').read().strip() or None
+    except OSError: boot = None
+    ctl = os.environ.get('UBI_FANOUT_CONTROLLER')
+    controller = {'host': socket.gethostname(), 'boot_id': boot, 'lock': ctl + '.lock', 'beat': ctl + '.beat'} if ctl else None
+    mark = {'run_id': run_id, 'workload': workload, **({'controller': controller} if controller else {})}
     for s in shards:
         rid = '%s-%d-%s' % (stamp, os.getpid(), s['name'])
         os.makedirs(os.path.join(dest, s['name']), exist_ok=True)
         with open(os.path.join(dest, s['name'], 'leases.jsonl'), 'a') as f:
-            f.write(json.dumps({'reservation': rid, 'lease_usd': s['lease_usd'], 'reserved_at': stamp, 'by': 'fanout.sh', 'resume': False}) + '\n')
+            f.write(json.dumps({'reservation': rid, 'lease_usd': s['lease_usd'], 'reserved_at': stamp, 'by': 'fanout.sh', 'resume': False, **mark}) + '\n')
         if workload == 'qm-driver':
-            sl.append(rep, {'run_id': design['run_id'], 'stage': stage, 'dest': os.path.realpath(os.path.join(dest, s['name'])), 'lease_usd': s['lease_usd'], 'resume': False, 'reservation': rid, 'reserved_at': stamp, 'by': 'fanout.sh'})
+            sl.append(rep, {'run_id': design['run_id'], 'stage': stage, 'dest': os.path.realpath(os.path.join(dest, s['name'])), 'lease_usd': s['lease_usd'], 'resume': False, 'reservation': rid, 'reserved_at': stamp, 'by': 'fanout.sh', **({'controller': controller} if controller else {})})
         print(s['name'] + '\t' + rid)
 PY
 }
@@ -283,6 +423,9 @@ for s in m['shards']:
     print(f"{s['name']}\t{s['cells']}\t{s['lease_usd']}\t{' '.join(shlex.quote(x) for x in tail)}")
 PY
 ) || exit 2
+if [ "$sweep" -eq 1 ]; then stage_cap sweep "$sweep_release"; exit $?; fi
+note=$(stage_cap sweep 0 quiet 2>/dev/null) || note=""
+[ -z "$note" ] || log "$note"
 stage_cap check || exit 2
 # The launch check (internal-task): a counted manifest launches only shards whose <dest>/<shard>/launch-preflight.json, written by
 # scripts/launch-preflight.ts --manifest <this manifest> --shard <shard> --dest <dest>/<shard>, ran at the manifest's commit for
@@ -483,6 +626,14 @@ on_signal() {
   for p in "${!pid_of[@]}"; do [ -n "${told[$p]:-}" ] || { told[$p]=1; kill -TERM "$p" 2>/dev/null || true; }; done
 }
 trap on_signal INT TERM HUP QUIT
+# The controller record the reservations name (stage_cap above): a lock this fan-out and every shard it starts hold open
+# until they exit, and a heartbeat rewritten every 60 s while the fan-out runs, so a later sweep can prove it ended.
+ctl=$(realpath -m -- "$dest")/.controllers/$(date -u +%Y%m%dT%H%M%SZ)-$$
+mkdir -p "$dest/.controllers" && exec {ctl_fd}>>"$ctl.lock" && flock -n "$ctl_fd" && date +%s > "$ctl.beat" || { echo "fanout: refused before any VM was created: the controller lock $ctl.lock could not be taken" >&2; exit 2; }
+( trap '' INT TERM HUP QUIT; while kill -0 $$ 2>/dev/null; do date +%s > "$ctl.beat.tmp" && mv -f "$ctl.beat.tmp" "$ctl.beat"; sleep 60 {ctl_fd}>&- || true; done ) < /dev/null > /dev/null 2>&1 &
+beat_pid=$!
+trap 'pkill -KILL -P "$beat_pid" 2>/dev/null; kill -KILL "$beat_pid" 2>/dev/null || true' EXIT
+export UBI_FANOUT_CONTROLLER=$ctl
 reservations=$(stage_cap reserve) || exit 2
 while IFS=$'\t' read -r rname rid; do [ -z "$rname" ] || rid_of[$rname]=$rid; done <<<"$reservations"
 t0=$(date +%s)
@@ -497,7 +648,7 @@ launch() {
   log_start[$name]=$(stat -c %s "$dest/$name/lane.log" 2>/dev/null || echo 0)
   launched_of[$name]=$(date +%s)
   log "launching shard $name (cells $cells, lease \$$lease, try ${tries_of[$name]}); log $dest/$name/fanout.log"
-  UBI_LEASE_RESERVATION=${rid_of[$name]:-} bash -c "$(run_cmd "$name" "$cells" "$lease" "$sargs")" > "$dest/$name/fanout.log" 2>&1 &
+  UBI_STAGE_CHECKED=1 UBI_LEASE_RESERVATION=${rid_of[$name]:-} bash -c "$(run_cmd "$name" "$cells" "$lease" "$sargs")" > "$dest/$name/fanout.log" 2>&1 &
   pid_of[$!]=$line
   running=$(( running + 1 ))
   if [ "$stopping" -eq 1 ] && [ -z "${told[$!]:-}" ]; then told[$!]=1; kill -TERM "$!" 2>/dev/null || true; fi
@@ -535,11 +686,13 @@ while [ ${#queue[@]} -gt 0 ] || [ "$running" -gt 0 ]; do
   log "shard $name exited $rc"
 done
 if [ "$stopping" -eq 1 ]; then for line in "${queue[@]}"; do IFS=$'\t' read -r name _ _ <<<"$line"; exit_of[$name]=interrupted; done; fi
-# A shard that never launched (left in the queue with no room, refused by its launch check, or by an interrupt) gives its
-# stage-cap reservation back, so a relaunch is not refused over the cap with nothing spent; a shard that launched keeps it,
-# even when it failed.
+# A shard that never launched (left in the queue with no room, refused by its launch check, by an interrupt, or whose
+# run-shard.sh exited non-zero before it started the shard on a VM) gives its stage-cap reservation back, so a relaunch is
+# not refused over the cap with nothing spent. A shard that exited 0, or whose leases.jsonl has a launch line for it, or whose shard-vm.json
+# shows a launch or a VM not cleaned up, keeps it (stage_cap release); run-shard.sh settles a launch that failed before any
+# record at the spend its ledger metered.
 back=()
-for name in "${!exit_of[@]}"; do case ${exit_of[$name]} in no-room|interrupted|launch-check) [ -z "${rid_of[$name]:-}" ] || back+=("$name" "${rid_of[$name]}") ;; esac; done
+for name in "${!rid_of[@]}"; do [ "${exit_of[$name]:-}" = 0 ] || back+=("$name" "${rid_of[$name]}"); done
 if [ ${#back[@]} -gt 0 ]; then
   freed=$(stage_cap release "$dest" "${back[@]}") || log "WARNING: the stage-cap reservations of the shards that never launched could not be released; they still count against the cap"
   [ -z "${freed:-}" ] || log "released the stage-cap reservation of $(paste -sd' ' - <<<"$freed"), which never launched"

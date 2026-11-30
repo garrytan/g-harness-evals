@@ -658,12 +658,63 @@ replicate() {
 vm="" scratch="" launched=0 exited=0 rc=3 no_run=0 t_create="" t_ready="" t_sync0="" t_sync1="" t_boot0="" t_boot1="" t_pull0="" t_pull1=""
 # seconds between two epoch values, or null when either is missing (for the timings in shard-vm.json)
 span() { if [ -n "${1:-}" ] && [ -n "${2:-}" ]; then echo $(( $2 - $1 )); else echo null; fi; }
+# settle_lease: a fresh launch that ended with an exit other than 0 and an empty or missing record file in <dest>/results,
+# once its VM is destroyed and its results came back (or the VM had none), gets a settled line in leases.jsonl (and in the stage ledger for
+# qm-driver): the dollars every ledger.sqlite under <dest>/results and <dest>/smoke committed (budget-ledger.ts status's
+# committed_usd, an open reservation at its full amount), at most the lease. The harness smoke makes paid calls under its
+# own ledger, so a harness launch whose shard/smoke did not come back in this teardown is not settled. fanout.sh and stage_ledger.py then count that, not the whole
+# lease, against the stage cap, so a shard that failed before its first trial does not hold the cap. A ledger with an
+# unmerged -wal, or one that cannot be read, settles nothing. A --resume launch, a Lane B shard and a launch with no line
+# in leases.jsonl are not settled.
+settle_lease() {
+  [ "$rc" != 0 ] && [ "$workload" != gstack-laneb ] && [ ! -s "$dest/results/$records" ] || return 0
+  [ "$exited" -eq 1 ] || { log "lease not settled: the shard on $vm was stopped, not seen to exit, so it may have spent after the pull; the whole lease still counts"; return 0; }
+  [ "$vm_results" = no ] || { [ "$results_pulled" -eq 1 ] && [ -d "$dest/results" ]; } || { log "lease not settled: the results did not come back from $vm, so what its lease spent is not known; the whole lease still counts"; return 0; }
+  local out
+  out=$(python3 - "$dest" "$vm" "$(jq1 launched_at)" "$vm_results" "$rc" "$workload" "$smoke_pulled" 2>&1 <<'PY'
+import glob, json, os, sqlite3, sys, time, urllib.parse
+dest, vm, at, none, rc, workload, smoke = sys.argv[1:8]
+p = os.path.join(dest, 'leases.jsonl')
+try: rows = [json.loads(l) for l in open(p) if l.strip()]
+except (OSError, ValueError) as e: sys.exit('lease not settled: %s cannot be read (%s)' % (p, e))
+mine = [e for e in rows if isinstance(e, dict) and at and e.get('launched_at') == at and e.get('vm') == vm]
+launch = [e for e in mine if not e.get('settled')]
+if not launch: sys.exit('lease not settled: %s has no launch line for %s at %s' % (p, vm, at or 'an unrecorded time'))
+if launch[-1].get('resume'): sys.exit('lease not settled: this launch was a --resume, which continues an earlier lease')
+if len(mine) > len(launch): sys.exit(0)
+if workload == 'harness' and smoke != '1': sys.exit('lease not settled: the harness smoke spends under its own ledger on the VM and shard/smoke did not come back, so what it spent is not known; the whole lease still counts')
+lease, spent, ledgers = float(launch[-1]['lease_usd']), 0.0, []
+for sub in ([] if none == 'no' else ['results']) + ['smoke']:
+    for f in sorted(glob.glob(os.path.join(dest, sub, '**', 'ledger.sqlite'), recursive=True)):
+        if os.path.exists(f + '-wal') and os.path.getsize(f + '-wal') > 0: sys.exit('lease not settled: %s has an unmerged -wal, so its total may be short' % f)
+        try:
+            db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(f), uri=True)
+            spent += float(db.execute('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) FROM entries').fetchone()[0])
+            db.close()
+        except sqlite3.Error as e: sys.exit('lease not settled: %s cannot be read (%s)' % (f, e))
+        ledgers.append(os.path.relpath(f, dest))
+usd = round(min(spent, lease), 6)
+why = 'exit %s before any record; %s' % (rc, 'metered $%g in %s' % (spent, ', '.join(ledgers)) if ledgers else ('the VM had no shard/results' if none == 'no' else 'no ledger.sqlite in results, so its lease was never opened'))
+row = {'lease_usd': lease, 'launched_at': at, 'vm': vm, 'resume': False, 'settled': True, 'settled_usd': usd, 'settled_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'reason': why, 'by': 'run-shard.sh'}
+if launch[-1].get('reservation'): row['reservation'] = launch[-1]['reservation']
+open(p, 'a').write(json.dumps(row) + '\n')
+print('\x1f'.join([str(usd), str(lease), row.get('reservation', ''), why]))
+PY
+) || { log "WARNING: ${out:-lease not settled}"; return 0; }
+  [ -n "$out" ] || return 0
+  local usd of rid why
+  IFS=$'\x1f' read -r usd of rid why <<<"$out"
+  log "lease settled at \$$usd of \$$of ($why); the stage cap counts that for this launch"
+  [ "$workload" = qm-driver ] && [ -n "$rid" ] || return 0
+  if [ -z "$replicate_to" ]; then log "WARNING: no --replicate-to, so the stage ledger is not settled; it still counts the whole lease"; return 0; fi
+  python3 "$here/stage_ledger.py" settle "$replicate_to" "$dest" "$rid" "$usd" "$why" || log "WARNING: the stage ledger in $replicate_to was not settled; it still counts the whole lease"
+}
 teardown() {
   trap "" INT TERM HUP QUIT
   set +e
   [ -z "$scratch" ] || rm -rf "$scratch"
   [ -n "$vm" ] || return 0
-  local results_pulled=1
+  local results_pulled=1 vm_results="" smoke_pulled=0
   if [ "$launched" -eq 1 ] && [ "$exited" -eq 0 ]; then
     if [ "$workload" = gstack-laneb ] || [ "$workload" = frontier-harbor ]; then
       # the Lane B and frontier Harbor shards drain its meter and writes its records after the signal (vm-shard.sh waits for vm-run.sh and
@@ -703,7 +754,7 @@ teardown() {
     # the pull itself also leaves out every staging folder (runner/trial/run.ts privateTrialDir), so one a still-running
     # worker makes again after the check is not copied either
     if vssh 'rm -rf ~/shard/smoke/.*.private-trials ~/shard/.*.private-trials; ! ls -d ~/shard/smoke/.*.private-trials >/dev/null 2>&1' 2>>"$dest/lane.log"; then
-      bash "$runner" pull "$vm" "shard/smoke" "$dest" --exclude '*/.*.private-trials' 2>/dev/null || log "WARNING: no shard/smoke on the VM to pull"
+      bash "$runner" pull "$vm" "shard/smoke" "$dest" --exclude '*/.*.private-trials' 2>/dev/null && smoke_pulled=1 || log "WARNING: no shard/smoke on the VM to pull"
     else
       log "WARNING: could not confirm that no unscrubbed private trial is left under shard/smoke on $vm, so shard/smoke is not pulled"
     fi
@@ -742,10 +793,12 @@ PY
   # missing <dest>/results keeps the VM: destroying it would lose them. The VM id goes to cleanup-pending, shard-vm.json
   # keeps cleanup "pending" with the reason, and the VM's TTL bounds its life. A VM that answers that it has no
   # ~/shard/results (a checkout, install or smoke-lease failure before the counted run) has nothing to lose and is destroyed.
-  if [ "$launched" -eq 1 ] && [ "$rc" != 4 ] && { [ "$results_pulled" -eq 0 ] || [ ! -d "$dest/results" ]; }; then
+  # Exit 4 asks too, so a lease settlement (settle_lease) knows the VM had no results.
+  if [ "$launched" -eq 1 ] && { [ "$results_pulled" -eq 0 ] || [ ! -d "$dest/results" ]; }; then
     if vssh 'if [ -d ~/shard/results ]; then echo shard-results=yes; else echo shard-results=no; fi' < /dev/null 2>>"$dest/lane.log" | grep -qx 'shard-results=no'; then
-      log "no shard/results on $vm (exit $rc: the counted run wrote none), so there is nothing to keep it for"
-    else
+      vm_results=no
+      [ "$rc" = 4 ] || log "no shard/results on $vm (exit $rc: the counted run wrote none), so there is nothing to keep it for"
+    elif [ "$rc" != 4 ]; then
       log "WARNING: the results tree did not come back from $vm, so $vm is NOT destroyed (its TTL ends it); pull it with run-shard.sh --attach --dest $dest, or bash $runner pull $vm shard/results $dest, then bash $runner down $vm. The VM id is in $dest/cleanup-pending"
       printf '%s\n' "$vm" >> "$dest/cleanup-pending"
       echo "UBICLOUD: left=1 owner=$(vm_owner) vm=$vm kept=1 reason=results-not-pulled" >&2
@@ -788,6 +841,7 @@ PY
     "cost={\"vm_minutes\": ${minutes:-null}, \"rate_usd_per_min\": ${rate:-null}, \"ipv4_usd_per_min\": $(awk 'BEGIN{printf "%.8f", 3/43200}'), \"list_price_usd\": ${cost:-null}, \"basis\": \"Ubicloud Germany list price per minute, VM life from create to confirmed destroy rounded up to the minute, plus the public IPv4 at USD 3 a month pro rata; the CLI reports no per-VM cost\"}"
   [ -f "$dest/results/$record_file" ] && cp "$dest/shard-vm.json" "$dest/results/shard-vm.json"
   if [ -s "$dest/cleanup-pending" ]; then grep -vxF -- "$vm" "$dest/cleanup-pending" > "$dest/cleanup-pending.tmp"; mv "$dest/cleanup-pending.tmp" "$dest/cleanup-pending"; [ -s "$dest/cleanup-pending" ] || rm -f "$dest/cleanup-pending"; fi
+  [ "$launched" -eq 0 ] || settle_lease
   map_event destroyed
   log "shard ${name:-?}: exit $rc, $(lines "$dest/results/$records") record lines, run $(fmt "${run_s:-}"), VM life $(fmt "$([ "$life" = null ] || echo "$life")") on $size, list price ${cost:+\$}${cost:-?}; $dest/shard-vm.json"
   mirror
@@ -878,6 +932,23 @@ else
     resume_cleanup=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('cleanup') or 'not recorded')" "$dest/shard-vm.json" 2>/dev/null) || resume_cleanup="no readable $dest/shard-vm.json"
     if [ "$resume_cleanup" != done ]; then
       echo "run-shard (ubicloud): refused: --resume needs $dest/shard-vm.json with cleanup \"done\" (here: $resume_cleanup), so the uploaded ledger is the one the teardown pull brought back and not a mid-run pull that can miss spend. Run --attach first when shard-vm.json names the VM: scripts/ubicloud/run-shard.sh --attach --dest $dest. Without shard-vm.json this dest cannot say which VM ran or whether it is gone; find it in <replicate-to>/vm-map.jsonl, and do not resume from here" >&2
+      exit 2
+    fi
+    # A settled launch counts only what it metered against fanout.sh's stage_cap_usd; a --resume reopens its whole lease,
+    # and only fanout.sh (which sets UBI_STAGE_CHECKED) checks that against the cap. qm-driver checks in stage_ledger.py.
+    if [ "$workload" != qm-driver ] && [ "${UBI_STAGE_CHECKED:-}" != 1 ] && python3 - "$dest/leases.jsonl" <<'PY'
+import json, sys
+try: rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+except (OSError, ValueError): sys.exit(1)
+reopens = False
+for e in rows:
+    if not isinstance(e, dict): continue
+    if e.get('settled'): reopens = True
+    elif e.get('launched_at'): reopens = False
+sys.exit(0 if reopens else 1)
+PY
+    then
+      echo "run-shard (ubicloud): refused: the last launch into $dest was settled at what it metered, so a --resume reopens its whole lease, and only fanout.sh checks that against stage_cap_usd; resume it with fanout.sh --resume and the manifest that names this shard" >&2
       exit 2
     fi
   fi
@@ -1008,6 +1079,7 @@ else
   [ "$install_check" -eq 0 ] || vm_args+=(--install-check)
   [ ${#extra[@]} -eq 0 ] || vm_args+=(-- "${extra[@]}")
   qargs=$(printf '%q ' "${vm_args[@]}")
+  jset "launch_started_at=\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\""
   printf '#!/usr/bin/env bash\nset -u\ncd ~/shard\n. ~/.ubirun-env\nrm -f ~/.ubirun-env\nsetsid nohup bash -l ~/shard/bin/vm-shard.sh %s > ~/shard/vm-shard.out 2>&1 < /dev/null &\necho $! > ~/shard/pid\necho "launched pid $(cat ~/shard/pid)"\n' "$qargs" | vssh 'cat > ~/shard/bin/launch.sh'
   vssh 'bash ~/shard/bin/launch.sh && ! test -e ~/.ubirun-env && echo "key file deleted"' 2>&1 | stamp | tee -a "$dest/lane.log" >&2
   launched=1
