@@ -69,7 +69,7 @@ test('usage lines, meter, ledger and the summary command reconcile, with measure
   const sol = usageCost(priceRequest('https://api.openai.com/v1/responses', { ...SOL, stream: true })!, { usage: SOL_USAGE })!.usd;
   expect(total(known)).toBeCloseTo(opus + sol, 12);
   expect(known.filter(l => l.actual_usd! > 0)).toHaveLength(2);
-  expect(unknown).toHaveLength(6);
+  expect(unknown).toHaveLength(5);
   for (const l of unknown) {
     expect(l.reported_usd!).toBeGreaterThanOrEqual(0);
     expect(l.reported_usd!).toBeLessThanOrEqual(l.actual_usd!);

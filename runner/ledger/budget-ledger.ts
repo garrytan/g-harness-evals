@@ -1450,6 +1450,42 @@ const ANTHROPIC_REFUSED = new Set(['authentication_error', 'permission_error', '
 const CREDENTIAL_FAILURE = /^\s*credential validation failed\s*$/i;
 /** OpenAI error codes on a 500 or 503 server_error that mean no output was produced. */
 const OPENAI_SERVER_ERROR_CODES: unknown[] = [null, undefined, 'server_error', 'service_unavailable'];
+/** An in-stream OpenAI error that refuses the request: the invalid_request class an HTTP 400 carries, or a policy code. */
+const OPENAI_STREAM_REFUSALS = new Set(['invalid_request', 'invalid_request_error', 'cyber_policy', 'bio_policy', 'invalid_prompt']);
+/** The Responses events a stream sends before the model produces anything. */
+const RESPONSES_PREAMBLE = new Set(['response.created', 'response.in_progress', 'response.queued']);
+
+/**
+ * An OpenAI Responses stream (HTTP 200) whose first event after the preamble (response.created, response.in_progress,
+ * response.queued) is an error, and which carries no usage and no output anywhere, the failure event included: `{ type, code }` for
+ * an in-stream refusal (HE-PROXY-015: the error's class or code is invalid_request, invalid_request_error, cyber_policy,
+ * bio_policy or invalid_prompt) or capacity error (HE-PROXY-016: code server_is_overloaded), null for anything else. The
+ * error is an `error` event (its code at the top level, or in `error`) or `response.failed` (in `response.error`). This
+ * mirrors the HTTP rule in unbilledAnswer: a 400 refusal and a 503 server_is_overloaded are not billed. It is not checked
+ * against OpenAI's bill.
+ */
+function openaiStreamUnbilled(text: string): { type: string; code: string } | null {
+  let failure: Record<string, unknown> | null = null;
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') continue;
+    let obj: Record<string, any>;
+    try { obj = JSON.parse(data); } catch { return null; }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    const response = obj.response && typeof obj.response === 'object' ? obj.response : null;
+    if (response?.usage || (Array.isArray(response?.output) && response.output.length)) return null;
+    if (!failure && RESPONSES_PREAMBLE.has(obj.type)) continue;
+    if (obj.type === 'error') { failure ??= obj.error && typeof obj.error === 'object' && !Array.isArray(obj.error) ? obj.error : obj; continue; }
+    if (obj.type === 'response.failed') { failure ??= response?.error && typeof response.error === 'object' ? response.error : {}; continue; }
+    return null;
+  }
+  if (!failure) return null;
+  const said = [failure.code, failure.type].filter((v): v is string => typeof v === 'string');
+  const refusal = said.find(v => OPENAI_STREAM_REFUSALS.has(v));
+  if (refusal) return { type: refusal, code: 'HE-PROXY-015' };
+  return failure.code === 'server_is_overloaded' ? { type: 'server_is_overloaded', code: 'HE-PROXY-016' } : null;
+}
 
 /**
  * Whether an error answer that carries no usage is one the provider does not bill. Returns `{}` for any 4xx, `{ type }`
@@ -1475,8 +1511,11 @@ const OPENAI_SERVER_ERROR_CODES: unknown[] = [null, undefined, 'server_error', '
  *   older 503 `server_error` with code `service_unavailable` (docs above). A `timeout` code, a `timeout_error`, a 502 or a
  *   504 may have run.
  * - Particle documents no not-billed answer, so every Particle 5xx keeps its reservation.
+ * - An OpenAI stream that answered 200 and then failed before any output or usage with an in-stream refusal or
+ *   server_is_overloaded, the same answers as a 400 and a 503 above (openaiStreamUnbilled); `code` names its HE-PROXY code.
  */
-export function unbilledAnswer(provider: string, status: number, body: unknown, text: string): { type?: string } | null {
+export function unbilledAnswer(provider: string, status: number, body: unknown, text: string): { type?: string; code?: string } | null {
+  if (status >= 200 && status < 300) return provider === 'openai' ? openaiStreamUnbilled(text) : null;
   if (status >= 400 && status < 500) return {};
   if (status < 500) return null;
   const e = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>).error : undefined;

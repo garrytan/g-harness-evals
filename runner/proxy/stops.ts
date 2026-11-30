@@ -10,15 +10,30 @@
  * - Responses (OpenAI, xAI): an output message part of type "refusal", or `incomplete_details.reason` "content_filter".
  * - Gemini: a candidate's `finishReason` SAFETY, PROHIBITED_CONTENT, BLOCKLIST, RECITATION, SPII or IMAGE_SAFETY, or any
  *   `promptFeedback.blockReason` (the prompt was blocked before the model ran).
+ * - OpenAI's cybersecurity flag, written `error:cyber_policy`: an error object (an HTTP error body's `error`, a stream `error`
+ *   event or its `error`, or `response.failed`'s `response.error`) whose code is `cyber_policy`, or whose class or code is
+ *   invalid_request (or invalid_request_error) and whose message starts with OpenAI's fixed flag text (CYBER_FLAG).
  */
 
 export const GEMINI_SAFETY_FINISHES = ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'RECITATION', 'SPII', 'IMAGE_SAFETY'] as const;
 const TOKEN = /^[A-Z_]{1,40}$/;
+/** The start of the message OpenAI sends with its cybersecurity flag, as Codex showed it in the internal-task pilot (2026-11-30). */
+export const CYBER_FLAG = 'This content was flagged for possible cybersecurity risk';
+const INVALID_REQUEST = ['invalid_request', 'invalid_request_error'];
+
+/** Whether one error object is OpenAI's cybersecurity flag: its code, or the invalid_request class plus the flag text. */
+function cyberFlag(e: unknown): boolean {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
+  const { type, code, message } = e as Record<string, unknown>;
+  if (code === 'cyber_policy') return true;
+  return (INVALID_REQUEST.includes(type as string) || INVALID_REQUEST.includes(code as string)) && typeof message === 'string' && message.startsWith(CYBER_FLAG);
+}
 
 /** The first safety stop in one answer object (a body, a stream chunk or event), or undefined. */
 function stopIn(o: unknown): string | undefined {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return undefined;
   const r = o as Record<string, any>;
+  if (cyberFlag(r.error) || cyberFlag(r.response?.error) || (r.type === 'error' && cyberFlag(r))) return 'error:cyber_policy';
   if (r.stop_reason === 'refusal' || r.delta?.stop_reason === 'refusal' || r.message?.stop_reason === 'refusal') return 'stop_reason:refusal';
   for (const c of Array.isArray(r.choices) ? r.choices : []) {
     if (c?.finish_reason === 'content_filter') return 'finish_reason:content_filter';

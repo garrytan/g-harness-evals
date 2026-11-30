@@ -481,7 +481,9 @@ const NO_EXTRAS = { cache_write_tokens: 0, cache_write_1h_tokens: 0, reasoning_t
  *  answers qualify, with each provider's docs, is in runner/ledger/budget-ledger.ts `unbilledAnswer`. */
 export const PROVIDER_ERROR_NOT_BILLED = 'a provider error envelope that is not billed, settled at $0';
 const NOTHING_USED = { usd: 0, input_tokens: 0, output_tokens: 0 };
-const unbilledReason = (status: number, type?: string) => (type ? `HTTP ${status} ${type}: ${PROVIDER_ERROR_NOT_BILLED}` : undefined);
+const unbilledReason = (status: number, type?: string, code?: string) => (!type ? undefined
+  : code ? `${code} HTTP ${status} stream error ${type} before any output or usage: ${PROVIDER_ERROR_NOT_BILLED} (docs/errors.md)`
+  : `HTTP ${status} ${type}: ${PROVIDER_ERROR_NOT_BILLED}`);
 
 /** Cache-read tokens a provider reported (Anthropic cache_read_input_tokens, OpenAI prompt/input_tokens_details.cached_tokens,
  *  Gemini usageMetadata cachedContentTokenCount), for the usage line. */
@@ -1174,7 +1176,7 @@ export class MeteringProxy {
           const cost = !bounded ? null : google ? streamUsageCost(bounded, text) : u ? usageCost(bounded, { usage: u }) : null;
           const unbilled = bounded && !cost && !error ? unbilledAnswer(upProv, res.status, jsonOrNull(text), text) : null;
           if (unbilled) {
-            settle(NOTHING_USED, res.status, true, text, undefined, unbilledReason(res.status, unbilled.type), false, answerFacts(text));
+            settle(NOTHING_USED, res.status, true, text, undefined, unbilledReason(res.status, unbilled.type, unbilled.code), false, answerFacts(text));
             return;
           }
           const unfinished = error ? `the stream failed before its final usage: ${error.message.slice(0, 200)}` : google ? geminiStreamIncomplete(text) : sseIncomplete(text);
@@ -1198,7 +1200,7 @@ export class MeteringProxy {
     const unbilled = !cost && bounded ? unbilledAnswer(upProv, res.status, parsedBody, text) : null;
     if (unbilled) {
       cost = NOTHING_USED;
-      reason = unbilledReason(res.status, unbilled.type);
+      reason = unbilledReason(res.status, unbilled.type, unbilled.code);
     } else if (!cost && bounded) reason = 'the response carried no usage';
     settle(cost, res.status, false, parsedBody, cachedTokens(prov === 'google' && !via ? parsedBody?.usageMetadata : parsedBody?.usage), reason, false, answerFacts(text));
     if (!translated) return new Response(text, { status: res.status, headers: out });

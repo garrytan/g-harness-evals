@@ -238,6 +238,83 @@
    "content_type": "text/event-stream",
    "body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: response.failed\ndata: {\"type\":\"response.failed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"failed\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"error\":{\"code\":\"server_error\",\"message\":\"fixture error\"},\"usage\":{\"input_tokens\":5000,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":40,\"total_tokens\":5040}}}\n\n",
    "source": "a Responses stream whose response.failed event reports usage"
+  },
+  "openai-stream-flagged-invalid-request": {
+   "provider": "openai",
+   "status": 200,
+   "content_type": "text/event-stream",
+   "body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: error\ndata: {\"type\":\"error\",\"sequence_number\":1,\"code\":\"invalid_request\",\"message\":\"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\",\"param\":null}\n\n",
+   "source": "the invalid_request shape the proxy logged for OpenAI's cybersecurity flag in the internal-task pilot (2026-11-30), with the start of the flag text Codex showed; the bodies were not kept"
+  },
+  "openai-stream-error-cyber-policy": {
+   "provider": "openai",
+   "status": 200,
+   "content_type": "text/event-stream",
+   "body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: error\ndata: {\"type\":\"error\",\"sequence_number\":1,\"error\":{\"type\":\"invalid_request_error\",\"code\":\"cyber_policy\",\"message\":\"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\"}}\n\n",
+   "source": "Codex's policy error event (openai/codex codex-api responses SSE tests, statusless_policy_error_events_are_terminal), with the flag text"
+  },
+  "openai-stream-failed-cyber-policy": {
+   "provider": "openai",
+   "status": 200,
+   "content_type": "text/event-stream",
+   "body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: response.failed\ndata: {\"type\":\"response.failed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"failed\",\"error\":{\"code\":\"cyber_policy\",\"message\":\"This request was flagged for cyber policy.\"},\"usage\":null}}\n\n",
+   "source": "Codex's response.failed policy error (openai/codex codex-api responses SSE tests, cyber_policy_error_is_fatal)"
+  },
+  "openai-stream-error-overloaded": {
+   "provider": "openai",
+   "status": 200,
+   "content_type": "text/event-stream",
+   "body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: error\ndata: {\"type\":\"error\",\"sequence_number\":1,\"error\":{\"type\":\"service_unavailable_error\",\"code\":\"server_is_overloaded\",\"message\":\"Selected model is at capacity. Please try a different model.\"}}\n\n",
+   "source": "the service_unavailable_error the proxy logged in the internal-task pilot, with the server_is_overloaded code OpenAI's 503 carries and the message Codex showed"
+  },
+  "openai-stream-error-overloaded-no-code": {
+   "provider": "openai",
+   "status": 200,
+   "content_type": "text/event-stream",
+   "body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: error\ndata: {\"type\":\"error\",\"sequence_number\":1,\"error\":{\"type\":\"service_unavailable_error\",\"message\":\"Selected model is at capacity. Please try a different model.\"}}\n\n",
+   "source": "a service_unavailable_error with no code, which may have run"
+  },
+  "openai-stream-error-after-output": {
+   "provider": "openai",
+   "status": 200,
+   "content_type": "text/event-stream",
+   "body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"delta\":\"fixture reply\"}\n\nevent: error\ndata: {\"type\":\"error\",\"sequence_number\":2,\"code\":\"invalid_request\",\"message\":\"fixture error\",\"param\":null}\n\n",
+   "source": "an invalid_request error after the model produced output"
+  },
+  "openai-stream-error-server-error": {
+   "provider": "openai",
+   "status": 200,
+   "content_type": "text/event-stream",
+   "body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: error\ndata: {\"type\":\"error\",\"sequence_number\":1,\"error\":{\"type\":\"server_error\",\"code\":\"server_error\",\"message\":\"fixture error\"}}\n\n",
+   "source": "an in-stream server_error, which may have run"
+  },
+  "openai-stream-in-progress-with-output-then-error": {
+   "provider": "openai",
+   "status": 200,
+   "content_type": "text/event-stream",
+   "body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":1,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[{\"id\":\"msg_fixture\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"fixture reply\",\"annotations\":[]}]}],\"usage\":null}}\n\nevent: error\ndata: {\"type\":\"error\",\"sequence_number\":2,\"code\":\"invalid_request\",\"message\":\"fixture error\",\"param\":null}\n\n",
+   "source": "a response.in_progress event that already carries output, then an invalid_request error"
+  },
+  "openai-stream-failed-with-output": {
+   "provider": "openai",
+   "status": 200,
+   "content_type": "text/event-stream",
+   "body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: response.failed\ndata: {\"type\":\"response.failed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"failed\",\"model\":\"gpt-6.1-sol\",\"output\":[{\"id\":\"msg_fixture\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"fixture reply\",\"annotations\":[]}]}],\"error\":{\"code\":\"invalid_prompt\",\"message\":\"fixture error\"},\"usage\":null}}\n\n",
+   "source": "a response.failed event with no usage whose response carries output"
+  },
+  "openai-stream-queued-cyber-policy": {
+   "provider": "openai",
+   "status": 200,
+   "content_type": "text/event-stream",
+   "body": "event: response.queued\ndata: {\"type\":\"response.queued\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"status\":\"queued\",\"model\":\"gpt-6.1-sol\",\"output\":[],\"usage\":null}}\n\nevent: error\ndata: {\"type\":\"error\",\"sequence_number\":1,\"error\":{\"type\":\"invalid_request_error\",\"code\":\"cyber_policy\",\"message\":\"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\"}}\n\n",
+   "source": "a queued response, then Codex's policy error event"
+  },
+  "openai-400-cyber-policy": {
+   "provider": "openai",
+   "status": 400,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"message\":\"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"cyber_policy\"}}",
+   "source": "OpenAI's HTTP error shape (https://platform.openai.com/docs/guides/error-codes) with the cyber_policy code and the flag text"
   }
  }
 }

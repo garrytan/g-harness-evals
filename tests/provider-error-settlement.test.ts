@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetRun, closeLedgers, installPaidRequestGuard, ledgerStatus, priceRequest, readLedger, reservationUsd, usageCost } from '../runner/ledger/budget-ledger.ts';
 import { MeteringProxy, PROVIDER_ERROR_NOT_BILLED, type UsageLine } from '../runner/proxy/metering-proxy.ts';
+import { safetyStop } from '../runner/proxy/stops.ts';
 
 interface Answer { provider: 'anthropic' | 'openai'; status: number; content_type: string; body: string; source: string }
 const ANSWERS = (JSON.parse(readFileSync(join(import.meta.dir, 'fixtures', 'provider-errors', 'answers.json'), 'utf8')) as { answers: Record<string, Answer> }).answers;
@@ -67,6 +68,7 @@ describe('error answers the provider does not bill settle at $0', () => {
     ['openai-500-server-error', 'server_error'],
     ['openai-503-overloaded', 'service_unavailable_error'],
     ['openai-503-engine-overloaded', 'server_error'],
+    ['openai-400-cyber-policy', undefined],
   ] as Array<[string, string | undefined]>)('%s', async (name, kind) => {
     const o = await through(name);
     expect(o.status).toBe(o.a.status);
@@ -94,7 +96,11 @@ describe('answers that may have been billed keep their reservation, marked usage
     ['openai-503-service-unavailable-no-code', 'the response carried no usage'],
     ['openai-502-html', 'the response carried no usage'],
     ['anthropic-stream-error-first', 'stream error overloaded_error before final usage'],
-    ['openai-stream-error-invalid-request', 'stream error invalid_request before final usage'],
+    ['openai-stream-error-after-output', 'stream error invalid_request before final usage'],
+    ['openai-stream-error-overloaded-no-code', 'stream error service_unavailable_error before final usage'],
+    ['openai-stream-error-server-error', 'stream error server_error before final usage'],
+    ['openai-stream-in-progress-with-output-then-error', 'stream error invalid_request before final usage'],
+    ['openai-stream-failed-with-output', 'stream error invalid_prompt before final usage'],
   ] as Array<[string, string]>)('%s', async (name, reason) => {
     const o = await through(name);
     expect(o.status).toBe(o.a.status);
@@ -144,6 +150,52 @@ describe('answers that may have been billed keep their reservation, marked usage
   });
 });
 
+describe('an OpenAI stream that fails before any output or usage with a refusal or capacity error settles at $0', () => {
+  beforeEach(() => closeLedgers());
+  test.each([
+    ['openai-stream-error-invalid-request', 'invalid_request', 'HE-PROXY-015', undefined],
+    ['openai-stream-flagged-invalid-request', 'invalid_request', 'HE-PROXY-015', 'error:cyber_policy'],
+    ['openai-stream-error-cyber-policy', 'cyber_policy', 'HE-PROXY-015', 'error:cyber_policy'],
+    ['openai-stream-failed-cyber-policy', 'cyber_policy', 'HE-PROXY-015', 'error:cyber_policy'],
+    ['openai-stream-error-overloaded', 'server_is_overloaded', 'HE-PROXY-016', undefined],
+    ['openai-stream-queued-cyber-policy', 'cyber_policy', 'HE-PROXY-015', 'error:cyber_policy'],
+  ] as Array<[string, string, string, string | undefined]>)('%s', async (name, type, code, stop) => {
+    const o = await through(name);
+    expect(o.status).toBe(200);
+    expect(o.text).toBe(o.a.body);
+    expect(o.line).toMatchObject({ outcome: 'forwarded', status: 200, actual_usd: 0, charged_reservation: false, input_tokens: 0, output_tokens: 0, streamed: true });
+    expect(o.line.reserved_usd!).toBeGreaterThan(0);
+    expect(o.line.reason).toBe(`${code} HTTP 200 stream error ${type} before any output or usage: ${PROVIDER_ERROR_NOT_BILLED} (docs/errors.md)`);
+    expect(o.line.safety_stop).toBe(stop);
+    expect('usage_unknown' in o.line).toBe(false);
+    expect(o.entry).toMatchObject({ status: 'reconciled', actual_usd: 0 });
+    expect(o.run).toMatchObject({ committed_usd: 0, measured_usd: 0, usage_unknown_usd: 0 });
+  });
+});
+
+describe('OpenAI\'s cybersecurity flag is a safety stop of its own', () => {
+  beforeEach(() => closeLedgers());
+  test('an HTTP 400 cyber_policy answer is settled at $0 like any 400, and its usage line carries safety_stop error:cyber_policy', async () => {
+    const o = await through('openai-400-cyber-policy');
+    expect(o.line).toMatchObject({ status: 400, actual_usd: 0, safety_stop: 'error:cyber_policy' });
+    expect((await through('openai-400-context-length')).line.safety_stop).toBeUndefined();
+  });
+
+  test('the stop needs the cyber_policy code, or the invalid_request class with the flag text; other errors and model text do not count', () => {
+    const flag = 'This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.';
+    const data = (e: object) => `data: ${JSON.stringify(e)}\n\n`;
+    expect(safetyStop({ error: { type: 'invalid_request_error', code: 'cyber_policy', message: 'x' } })).toEqual({ safety_stop: 'error:cyber_policy' });
+    expect(safetyStop(data({ type: 'error', code: 'invalid_request', message: flag }))).toEqual({ safety_stop: 'error:cyber_policy' });
+    expect(safetyStop(data({ type: 'error', error: { type: 'invalid_request_error', message: flag } }))).toEqual({ safety_stop: 'error:cyber_policy' });
+    expect(safetyStop(data({ type: 'response.failed', response: { error: { code: 'cyber_policy', message: '' } } }))).toEqual({ safety_stop: 'error:cyber_policy' });
+    expect(safetyStop(data({ type: 'error', code: 'invalid_request', message: 'fixture error' }))).toEqual({});
+    expect(safetyStop(data({ type: 'error', code: 'server_error', message: flag }))).toEqual({});
+    expect(safetyStop({ error: { type: 'invalid_request_error', code: 'bio_policy', message: flag.replace('cybersecurity', 'biology') } })).toEqual({});
+    expect(safetyStop(data({ type: 'response.output_text.delta', delta: flag }))).toEqual({});
+    expect(safetyStop({ choices: [{ message: { content: flag } }] })).toEqual({});
+  });
+});
+
 describe('the in-process proxy and the paid-request guard apply the same rule', () => {
   beforeEach(() => closeLedgers());
   const price = (a: Answer) => priceRequest(`https://api.${a.provider}.com${ROUTE[a.provider]}`, request(a.provider, false))!;
@@ -153,6 +205,10 @@ describe('the in-process proxy and the paid-request guard apply the same rule', 
     ['anthropic-503-empty', 0],
     ['openai-503-overloaded', 0],
     ['anthropic-504-timeout', 1],
+    ['openai-stream-error-cyber-policy', 0],
+    ['openai-stream-error-overloaded', 0],
+    ['openai-stream-error-after-output', 1],
+    ['openai-stream-failed-with-output', 1],
   ] as Array<[string, number]>)('in-process mode: %s', async (name, charged) => {
     const a = ANSWERS[name]!;
     const proxy = new MeteringProxy({ fetchImpl: (async () => answer(a)) as unknown as typeof fetch });
@@ -173,6 +229,10 @@ describe('the in-process proxy and the paid-request guard apply the same rule', 
     ['anthropic-529-overloaded', 0],
     ['openai-503-overloaded', 0],
     ['openai-502-html', 1],
+    ['openai-stream-error-cyber-policy', 0],
+    ['openai-stream-error-overloaded', 0],
+    ['openai-stream-error-after-output', 1],
+    ['openai-stream-failed-with-output', 1],
   ] as Array<[string, number]>)('paid-request guard: %s', async (name, charged) => {
     const a = ANSWERS[name]!;
     const run = BudgetRun.openLease({ runId: `guard-${++n}`, leaseUsd: 50, ledgerPath: join(tmp, `guard-${n}.sqlite`) });
