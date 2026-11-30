@@ -196,7 +196,7 @@ describe('quicklook-report: shards', () => {
     writeFileSync(log, [{ attempt: 9, results: '/elsewhere', grader: 'review-grade/3' }, { attempt: 8, results: root, grader: 'review-grade/3.1' }].map((l) => JSON.stringify(l) + '\n').join(''));
     for (const note of ['first', 'second']) expect(spawnSync('bun', [REPORT, '--results', root, '--attempts', log, '--note', note], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: root } }).status).toBe(0);
     const lines = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    expect(lines.map((l) => [l.grader, l.note ?? null])).toEqual([['review-grade/3', null], ['review-grade/3.1', null], ['review-grade/4', 'second']]);
+    expect(lines.map((l) => [l.grader, l.note ?? null])).toEqual([['review-grade/3', null], ['review-grade/3.1', null], ['review-grade/4.1', 'second']]);
   });
 });
 

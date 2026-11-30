@@ -1,0 +1,54 @@
+{
+  "what": "Recount of the review-grade/4 blind check with review-grade/4.1 (internal-task). Counts only: the replies and the task keys are held out and stay outside this repository.",
+  "checked_by": "a model panel, not people",
+  "grader": "review-grade/4.1 as committed with this file (harnesses/qm/gstack/review-grade.ts)",
+  "labels": "the same 100 panel labels as receipts/review-grade-4-check.json; no new labels. The panel judged only whether the planted defect was found, so these figures do not check decoy flags or overall pass or fail",
+  "stratified_sample": {
+    "review_grade_4_1": {
+      "n": 100,
+      "tp": 58,
+      "fp": 0,
+      "fn": 14,
+      "tn": 28,
+      "kappa": 0.699
+    },
+    "same_call_as_review_grade_4": 100,
+    "note": "review-grade/4.1 gives the same defect-found call as review-grade/4 on all 100 labelled replies, so every weighted figure in review-grade-4-check.json holds for it unchanged: kappa about 0.78 weighted, about 6% of panel-found defects missed against about 13% for review-grade/3.1"
+  },
+  "kappa_history": [
+    {
+      "grader": "draft review-grade/4, before review",
+      "sample": 0.737,
+      "weighted": 0.796
+    },
+    {
+      "grader": "review-grade/4 (pass-2 fixes)",
+      "sample": 0.699,
+      "weighted": 0.784
+    },
+    {
+      "grader": "review-grade/4.1",
+      "sample": 0.699,
+      "weighted": 0.784
+    },
+    {
+      "note": "an earlier figure of 0.89 in #674 had no receipt and was removed before it merged; it is not part of this history"
+    }
+  ],
+  "population_change_from_review_grade_4": {
+    "replies": 1498,
+    "defect_credits_lost": 1,
+    "defect_credits_gained": 0,
+    "new_decoy_flags": 3,
+    "new_decoy_flags_note": "all three name the decoy's expression and call the code it guards broken, read by hand because the panel did not judge decoys; review-grade/3.1 passed them because none cites a line",
+    "passes_lost": 4,
+    "passes_gained": 0
+  },
+  "decoy_rule_choice": {
+    "rule": "a decoy is flagged without a line number only by a unit that names one of its expression symbols, uses a wrong-code word (bug, wrong, incorrect, broken, off-by-one, regression, crash) with no denial, does not say the code works, and does not name the defect",
+    "rejected_alternative": "flagging by the decoy function name as well added 18 decoy flags and failed 17 more trials on the 1,498 replies; read by hand, most were the decoy function named inside the defect finding, a test-gap note, or a different problem in the same function, not a flag on the planted construct",
+    "rejected_alternative_wider": "function names with any flag word (should, missing, fix, errors) added 70 decoy flags and failed 67 trials, mostly sections that say the decoy works"
+  },
+  "made_up_replies": "the final review of #674 found 5 blocking and 2 non-blocking reply shapes that fooled review-grade/4; each is now a test in tests/qm-review-grade.test.ts",
+  "second_review_fixes": "after #676's first review: a decoy flag needs the decoy's file as the unit's first named file (or no file), reads a heading that names the expression, ignores what the code prevents and missing-test notes, reads negated works-phrases as no praise, and matches the expression however spaced; a denial counts only right after the mechanism; 'there is no such error' clears again; quoted bullets are list items and bold text, signs and decimals are not; a slash inside an expression is no path; a decoy flag's hunk counts toward the issue cap. The recount at this tree gives the same figures as before these fixes"
+}

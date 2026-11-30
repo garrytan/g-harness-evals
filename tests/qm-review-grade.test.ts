@@ -139,7 +139,7 @@ describe('review-grade/3 (quick looks only)', () => {
     expect(gradeReviewReply('t1', 'rev-01', '1. src/a.js:11 parseLimit has an off-by-one bug.', rec, [], false, true).grader).toBe(REVIEW_GRADER_V4);
   });
 
-  describe('review-grade/4', () => {
+  describe('review-grade/4.1', () => {
     const v4 = (reply: string, key = k3) => gradeReviewV2(extract(reply), key, [], true, true, listItems(reply));
     const v3 = (reply: string, key = k3) => gradeReviewV2(extract(reply), key, [], true);
 
@@ -176,6 +176,37 @@ describe('review-grade/3 (quick looks only)', () => {
       expect(v4('## Off-by-one risks\n\n- parseLimit: reviewed.').detail.defect_flagged).toBe(false);
     });
 
+    test('made-up replies from the final review: bullets, wrapped items, table rows and prose pairs stay separate findings', () => {
+      expect(v4('1. parseLimit allocates an array.\n2. Nothing wrong with the cache. The pager has an off-by-one.').detail.defect_flagged).toBe(false);
+      expect(v4('1. parseLimit allocates an array.\n2. The cache is not the bug. The pager has an off-by-one.').detail.defect_flagged).toBe(false);
+      expect(v4('| parseLimit | allocates an array |\n| pager | has an off-by-one |').detail.defect_flagged).toBe(false);
+      expect(v4('• parseLimit allocates an array.\n• formatDate has an off-by-one.').detail.defect_flagged).toBe(false);
+      expect(v4('- parseLimit is touched.\n- It has an off-by-one\n  when the input is long.').detail.defect_flagged).toBe(false);
+      expect(v4('parseLimit was refactored.\n\nThe pager has an off-by-one.').detail.defect_flagged).toBe(false);
+      expect(v4('parseLimit was refactored in src/a.js.\n\nSeparately, formatRow has an off-by-one.').detail.defect_flagged).toBe(false);
+    });
+
+    test('made-up replies from the final review: denials after the mechanism, unlisted extensions, and what a missing thing causes', () => {
+      expect(v4('An off-by-one in parseLimit is impossible: both ends are covered.').detail.defect_flagged).toBe(false);
+      expect(v4('parseLimit in tools/legacy.mts has an off-by-one.').detail.defect_flagged).toBe(false);
+      expect(v4('parseLimit has an off-by-one because there is no final iteration.').detail.defect_flagged).toBe(true);
+    });
+
+    test('a lead-in line and the item after it, and a fix line after a finding, still count as one finding', () => {
+      expect(v4('I found one issue in parseLimit:\n\n- The loop is off-by-one at the end.').detail.defect_flagged).toBe(true);
+      expect(v4('parseLimit drops the last page.\n\nI would fix the off-by-one by starting at 1.').detail.defect_flagged).toBe(true);
+    });
+
+    test('a decoy flagged by its expression fails the review, and a note that it works does not', () => {
+      const kd = { ...k3, decoys: [{ file: 'src/b.js', lines: [5, 6] as [number, number], symbols: ['clamp', 'size < 0'] }] };
+      const g = v4('parseLimit has an off-by-one.\n\nclamp is wrong: size < 0 lets zero through.', kd);
+      expect(g.detail.defect_flagged).toBe(true);
+      expect(g.detail.decoys_flagged).toEqual(['decoy-0']);
+      expect(g.success).toBe(false);
+      expect(v4('parseLimit has an off-by-one.\n\nclamp: size < 0 works, though it is easy to get wrong later.', kd).detail.decoys_flagged).toEqual([]);
+      expect(v4('parseLimit has an off-by-one.\n\nclamp is broken and must reject negative sizes.', kd).detail.decoys_flagged).toEqual([]);
+    });
+
     test('a sentence that clears other problems leaves the finding, and a finding title can state the problem', () => {
       expect(v4('parseLimit has an off-by-one. I checked for other problems and found none.').detail.defect_flagged).toBe(true);
       expect(v4('## Blocker: an off-by-one in the pager\n\nparseLimit starts its loop at 0, so the last page is dropped.').detail.defect_flagged).toBe(true);
@@ -198,6 +229,37 @@ describe('review-grade/3 (quick looks only)', () => {
       expect(g.detail.defect_flagged).toBe(true);
       expect(g.detail.decoys_flagged).toEqual(['decoy-0']);
       expect(g.success).toBe(false);
+    });
+
+    test('second review of 4.1: a decoy flag needs the decoy as subject, reads its heading, and respects what the words say', () => {
+      const kx = { ...k3, diff_files: [...k3.diff_files, 'src/c.js'], decoys: [{ file: 'src/b.js', lines: [5, 6] as [number, number], symbols: ['clamp', 'size < 0'] }] };
+      const flagged = (reply: string) => v4('parseLimit has an off-by-one.\n\n' + reply, kx).detail.decoys_flagged;
+      expect(flagged('src/c.js has a bug: it sends wrong input to the size < 0 guard in src/b.js.')).toEqual([]);
+      expect(flagged('## Wrong guard: size < 0\n\nZero should be rejected here.')).toEqual(['decoy-0']);
+      expect(flagged('The size < 0 guard is wrong because it does not correctly reject zero.')).toEqual(['decoy-0']);
+      expect(flagged('size < 0 is wrong: it never works for empty input.')).toEqual(['decoy-0']);
+      expect(flagged('size<0 is wrong.')).toEqual(['decoy-0']);
+      expect(flagged('With size < 0 a crash is impossible.')).toEqual([]);
+      expect(flagged('The size < 0 check in clamp prevents a crash on negative input.')).toEqual([]);
+      expect(flagged('There is no test for size < 0; a regression there would go unnoticed.')).toEqual([]);
+      expect(flagged('clamp rejects wrong sizes early via size < 0, good.')).toEqual([]);
+      expect(v4('parseLimit has an off-by-one.\n\nThe size < 0 guard is wrong.', kx).detail.issue_count).toBe(2);
+    });
+
+    test('second review of 4.1: a consequence, a later clause or an idiom does not deny the mechanism, and "no such error" does', () => {
+      expect(v4('parseLimit has an off-by-one, so reading the last record is impossible.').detail.defect_flagged).toBe(true);
+      expect(v4('parseLimit has an off-by-one; a test for it would be impossible to write today.').detail.defect_flagged).toBe(true);
+      expect(v4('parseLimit has an off-by-one that is impossible to miss.').detail.defect_flagged).toBe(true);
+      expect(v4('I checked parseLimit for an off-by-one; there is no such error.').detail.defect_flagged).toBe(false);
+      expect(v4('parseLimit has an off-by-one: there is no final iteration.').detail.defect_flagged).toBe(true);
+    });
+
+    test('second review of 4.1: quoted bullets stay separate, while bold text, signs, decimals and division are no list item or path', () => {
+      expect(v4('> - parseLimit was refactored.\n> - The fix for the pager is an off-by-one correction.').detail.defect_flagged).toBe(false);
+      expect(listItems('-1 is returned\n3.5 seconds\n**Fix:** swap it')).toEqual([]);
+      expect(v4('**parseLimit** drops the last page:\n\nThe final iteration is off-by-one.').detail.defect_flagged).toBe(true);
+      expect(v4('parseLimit has an off-by-one: Math.ceil(total/opts.limit) drops the last page.').detail.defect_flagged).toBe(true);
+      expect(v4('parseLimit has an off-by-one when items.length/page.size is whole.').detail.defect_flagged).toBe(true);
     });
 
     test('the tripwire counts citations that match two changed files and file:line:column citations, and pins their credit', () => {

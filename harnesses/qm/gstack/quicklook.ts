@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Quick look for a gstack QM edition revision (internal-task, R112): one command that runs an edition commit against plain QM
 // (the R44 no-gstack arm) on Claude Opus 5.5 and GPT-6.2 Sol, on a fixed slice of a review bank, through the metering
-// proxy under a lease of at most $100, and grades the replies with review-grade/4. It publishes no number: its report only
+// proxy under a lease of at most $100, and grades the replies with review-grade/4.1. It publishes no number: its report only
 // says whether a revision shows a gain worth a full counted rerun.
 //
 //   bun harnesses/qm/gstack/quicklook.ts --edition-sha <gstack sha> --attempt <n> --qm-commit <yc-software/qm sha>

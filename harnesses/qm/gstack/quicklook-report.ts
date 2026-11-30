@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Report for one quick look (internal-task, R112): grades a quicklook.ts results folder with review-grade/4 and writes what
+// Report for one quick look (internal-task, R112): grades a quicklook.ts results folder with review-grade/4.1 and writes what
 // the edition revision did against plain QM on the same slice. It publishes no number; it says whether the revision
 // earns a full counted rerun and where it fails.
 //

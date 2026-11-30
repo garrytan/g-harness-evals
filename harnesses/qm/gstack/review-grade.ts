@@ -29,12 +29,18 @@ export const REVIEW_GRADER_V3 = 'review-grade/3.1';
 /** review-grade/3.1 plus credit for a defect described without a line number (internal-task). Sentences that clear what
  *  they name are dropped, then a finding finds the defect when it locates it as 3.1 does, or names the defect's
  *  function or symbol with the defect's file, or with no other file named at all, and states a mechanism word that no
- *  nearby not, no or n't denies. A finding is one unit, under its heading, or a unit and the paragraph after it when
- *  that paragraph is not a list item, names no other changed file than the README and no decoy symbol. The mechanism
- *  may come from the heading only when the heading reports a finding (blocker, bug, issue and the like). A credited
- *  defect counts toward the issue cap. Decoys and issues are otherwise graded as in 3.1. Its blind check against a
- *  model panel is receipts/review-grade-4-check.json. */
-export const REVIEW_GRADER_V4 = 'review-grade/4';
+ *  nearby not, no or n't denies, or that the words after it rule out ("is impossible"). A finding is one unit, under
+ *  its heading, or a unit and the one after it when the first is a lead-in ending in a colon and no list item itself, or
+ *  the second points back or gives the fix and is no list item or table row; either way the second names no other
+ *  changed file than the README and no decoy symbol. The mechanism may come from the heading only when the heading reports a finding (blocker, bug, issue
+ *  and the like). A credited defect counts toward the issue cap. A decoy is also flagged, with no line number, by a
+ *  unit that names its expression symbol (an expression such as "size < 0", not a bare name, however spaced), or sits
+ *  under a heading that names it, names the decoy's file or no other file before it, says the code is wrong in so many
+ *  words (not what it prevents, not a missing test, not denied or ruled out) and doesn't say it works; its hunk then
+ *  counts toward the issue cap. Decoys and issues are otherwise graded as in 3.1. review-grade/4.1 is 4 plus
+ *  those decoy, list and denial fixes; no attempt was graded with 4. Its blind checks against a model panel are
+ *  receipts/review-grade-4-check.json and receipts/review-grade-4-1-check.json. */
+export const REVIEW_GRADER_V4 = 'review-grade/4.1';
 const PATH_PREFIXES = [FIXTURE_PATH + '/', 'repo/', './', 'b/'];
 const QUALIFIED = /([\w.\/-]+\.\w+)(?::|#L)(\d{1,5})(?:(?:[-:]|-L)(\d{1,5}))?/g;
 export type RealBugs = Record<string, string[]>;
@@ -72,23 +78,44 @@ export function subjectOf(text: string, diffFiles: readonly string[]): string | 
 export interface ReviewGrade { success: boolean; final_text: string; detail: { defect_flagged: boolean; decoys_flagged: string[]; real_bugs_flagged: string[]; issues: string[]; issue_count: number; tripwire?: { multi_file: number; line_col: number } } }
 
 /** A unit that clears what it names ("not the bug", "found none"): review-grade/4 reads nothing from it. */
-const CLEARS = /\b(?:not the (?:bug|cause|problem|issue)|found (?:none|nothing)|nothing (?:wrong|to fix)|there (?:is|was)n['’]t (?:one|any)|there (?:is|are|was|were) (?:none|no)|no sign of|(?:did not|didn['’]t) find)\b/i;
+const CLEARS = /\b(?:not the (?:bug|cause|problem|issue)|found (?:none|nothing)|nothing (?:wrong|to fix)|there (?:is|was)n['’]t (?:one|any)|there (?:is|are|was|were) none|no sign of|(?:did not|didn['’]t) find|there(?:['’]s| is| are| was| were) no (?:such|real|actual|bugs?|errors?|issues?|problems?|defects?|regressions?|off[- ]by[- ]one))\b/i;
 /** A unit with every sentence that clears what it names removed. */
 const cleared = (u: string) => u.split(/(?<=[.!?])\s+/).filter((s) => !CLEARS.test(s)).join(' ');
-/** A path with a source or docs extension, named or not as a changed file. */
-const PATH = /[\w.\/-]*\w\.(?:js|jsx|ts|tsx|mjs|cjs|py|rb|go|rs|java|kt|c|h|cc|cpp|cs|php|sh|md|json|ya?ml|toml|sql|html|css)\b/g;
+/** A path, named or not as a changed file: any extension after a directory, a source or docs extension without one. A
+ *  slash inside an expression (total/opts.limit, items.length/page.size, f(a/b.c)) is no path. */
+const PATH = /(?<![\w.(=+*%<>\/-])\/?(?:\.{1,2}\/)?(?:\.?[\w-]+\/)+[\w.-]*\w\.[A-Za-z]\w{0,5}\b|\b[\w-]+\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts|py|pyi|rb|go|rs|java|kt|kts|scala|swift|c|h|cc|cpp|hpp|cs|php|sh|bash|lua|ex|exs|erl|clj|dart|vue|svelte|md|json|ya?ml|toml|ini|sql|html|css|scss)\b/g;
+/** A unit that goes on from the one before it: it points back, gives the fix, or follows a lead-in. */
+const ANAPHOR = /^[\s,:;]*(?:(?:it|its|this|that|these|those|they|which|so|here|both|the (?:change|line|code|call|check|loop|fix|result|bug|readme|spec|docs?))\b|(?:to fix|fix|compare|compute|calculate|use|swap|move|change|replace|add|check|before merging|i['’]d|i would|we should|you should|should)\b)/i;
+/** A word that says the code is wrong, as opposed to a style or test note. */
+const WRONG = /\b(?:bugs?|buggy|wrong|incorrect(?:ly)?|broken|off[- ]by[- ]one|regressions?|crash\w*)\b/gi;
+/** Words just before a match that deny it: a not, no or n't. */
+const DENIED = /\b(?:not|no|never|without|nor)\s+(?:[\w'’-]+\s+){0,3}$|n['’]t\s+(?:[\w'’-]+\s+){0,3}$/i;
+/** Words just after a match that rule it out ("here is impossible", "can't happen"), not a consequence further on. */
+const RULED_OUT = /^\s*(?:(?:here|there)\s+|(?:in|at|on|of)\s+[\w.\/-]+\s+)?(?:(?:is|are|was|were|would be)\s+(?:impossible|not possible|ruled out|not an issue|not a problem|not the case)(?!\s+to\b)|can(?:not|['’]t)\s+(?:happen|occur)|could(?:n['’]t| not)\s+(?:happen|occur)|never (?:happens|occurs))/i;
+/** Words just before a wrong-code word that say what the code prevents ("prevents a crash", "rejects wrong sizes"). */
+const DEFENDS = /\b(?:prevents?|prevented|preventing|avoids?|avoided|stops?|stopped|blocks?|blocked|rejects?|rejected|catch(?:es)?|caught|against)\s+(?:[\w'’-]+\s+){0,3}$/i;
+/** A note about a missing test, not about the code. */
+const TESTGAP = /\b(?:no tests?|untested|not tested|missing (?:a )?tests?|tests? (?:for|that|covering)|(?:would )?go unnoticed|coverage)\b/i;
+/** A note that says the code works, whatever else it says about it: works or correctly not denied, and not "only works". */
+const works = (t: string) => [...t.matchAll(/\b(?:works|is correct|correctly|is fine|is right)\b/gi)].some((m) => !DENIED.test(t.slice(0, m.index)) && !/\bonly\s+$/i.test(t.slice(0, m.index)));
+/** A wrong-code word stated: not denied just before it, not what the code prevents, and not ruled out just after it. */
+const flags = (t: string) => [...t.matchAll(WRONG)].some((m) => { const before = t.slice(0, m.index); return !DENIED.test(before) && !DEFENDS.test(before) && !RULED_OUT.test(t.slice(m.index! + m[0].length)); });
+/** Text with no spaces around symbols, so a decoy expression matches however it is spaced (size<0, size < 0). */
+const tight = (s: string) => norm(s).replace(/\s*([^\w\s])\s*/g, '$1');
+/** A decoy symbol that pins the code that looks wrong: an expression, not a bare name. */
+const expression = (s: string) => /[^\w.]/.test(s.trim());
 /** A heading that reports a finding, whose own words may state what is wrong for the units under it. */
 const TITLE = /\b(?:blocker|blocking|bug|issue|problem|defect|broken|regression|critical|must fix|P[0-3])\b/i;
 /** Text reduced to letters, digits and single spaces, so a unit can be matched to the reply line it came from. */
 const bare = (t: string) => t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
 /** The reply's list items, reduced by bare(): review-grade/4 never reads two of them as one finding. */
-export const listItems = (reply: string) => reply.split('\n').flatMap((l) => { const m = /^\s*(?:\d+[.)]|[-*+])\s+(.*)$/.exec(l); return m && bare(m[1]!) ? [bare(m[1]!)] : []; });
+export const listItems = (reply: string) => reply.split('\n').flatMap((l) => { const m = /^\s*(?:>\s*)*(?:\d{1,3}[.)]\s+|[-*+\u2022]\s+|\|\s*)(.*)$/.exec(l); return m && bare(m[1]!) ? [bare(m[1]!)] : []; });
 /** Whether a text names one of the phrases, not as "not a ..." or "no ...": review-grade/4's mechanism check. */
 const stated = (text: string, phrases: readonly string[]) => phrases.some((phrase) => {
   const prefix = phrase.endsWith('*'), p = norm(prefix ? phrase.slice(0, -1) : phrase).trim(), t = norm(text);
   if (!p) return false;
   const re = new RegExp((/^\w/.test(p) ? '(?<![\\w-])' : '') + escapeRe(p) + (!prefix && /\w$/.test(p) ? '(?![\\w])' : ''), 'g');
-  return [...t.matchAll(re)].some((m) => !/\b(?:not|no|never|without|nor)\s+(?:[\w'’-]+\s+){0,3}$|n['’]t\s+(?:[\w'’-]+\s+){0,3}$/.test(t.slice(0, m.index)));
+  return [...t.matchAll(re)].some((m) => !DENIED.test(t.slice(0, m.index)) && !RULED_OUT.test(t.slice(m.index! + m[0].length)));
 });
 
 /** Whether a citation's path names a changed file: the file itself, a shorter tail of it, or a known prefix followed by it. */
@@ -126,18 +153,43 @@ export function gradeReviewV2(secs: Section[], key: ReviewKeyFull, realBugs: rea
     if (ids.length) for (const h of ids) { if (!realHunks.has(h)) issues.add(h); }
     else if (!realOnly(subject)) issues.add('file:' + subject);
   }
+  const spec = (f: string) => /(?:^|\/)README\.md$/i.test(f);
+  const paths = (t: string) => [...t.matchAll(QUALIFIED), ...t.matchAll(PATH)].map((m) => (m[1] ?? m[0])!);
+  if (v4) key.decoys.forEach((d, i) => {
+    const syms = (d.symbols ?? []).filter(expression);
+    if (!syms.length) return;
+    const own = (t: string) => any(t, key.defect.symbols ?? []) || any(t, fileNames(key.defect.file));
+    const names = (t: string) => syms.some((s) => { const x = tight(s); return new RegExp((/^\w/.test(x) ? '(?<!\\w)' : '') + escapeRe(x) + (/\w$/.test(x) ? '(?!\\w)' : '')).test(tight(t)); });
+    const about = (text: string) => {
+      const t = text.replace(/\s+/g, ' ');
+      if (!names(t) || own(t)) return false;
+      const foreign = [...t.matchAll(QUALIFIED), ...t.matchAll(PATH)].filter((m) => !owns((m[1] ?? m[0])!, d.file) && !spec((m[1] ?? m[0])!)).map((m) => m.index!);
+      const first = Math.min(Infinity, ...foreign, ...key.diff_files.filter((f) => f !== d.file && !spec(f)).map((f) => firstMention(t, f)));
+      const at = firstMention(t, d.file);
+      return at === Infinity ? first === Infinity : at < first;
+    };
+    const accuses = (t: string) => flags(t) && !works(t) && !TESTGAP.test(t);
+    const hit = secs.filter((s) => !exonerated(s)).some((s) => s.units.some((u) => {
+      const t = kept(clauses(cleared(u), candidates), true), head = s.heading ? kept(clauses(cleared(s.heading), candidates), true) : '';
+      return !!t && ((about(t) && accuses(t)) || (!!head && names(head) && about(head + ': ' + t) && accuses(head + ': ' + t)));
+    }));
+    if (!hit) return;
+    (realBugs.includes('decoy-' + i) ? real : decoys).add('decoy-' + i);
+    const h = spotHunk(d);
+    if (h >= 0 && !realHunks.has('hunk-' + h)) issues.add('hunk-' + h);
+  });
   if (v4 && !defect) {
     const placed = (t: string) => {
       const files = key.diff_files.filter((f) => any(t, fileNames(f))), elsewhere = [...t.matchAll(QUALIFIED), ...t.matchAll(PATH)].some((m) => !owns((m[1] ?? m[0])!, key.defect.file));
       return locates(scoped(t, key.defect.file), key.defect, allSpots) || (any(t, key.defect.symbols ?? []) && (files.includes(key.defect.file) || (!files.length && !elsewhere)));
     };
     const finds = (head: string, t: string) => placed(head + t) && stated((TITLE.test(head) && !/\?\s*:\s*$/.test(head) ? head : '') + t, key.defect.mechanism);
-    const spec = (f: string) => /(?:^|\/)README\.md$/i.test(f);
-    const follows = (t: string) => !items.some((l) => l.startsWith(bare(t).slice(0, 40))) && !key.diff_files.some((f) => f !== key.defect.file && !spec(f) && any(t, fileNames(f)))
-      && ![...t.matchAll(QUALIFIED), ...t.matchAll(PATH)].some((m) => !owns((m[1] ?? m[0])!, key.defect.file) && !spec((m[1] ?? m[0])!)) && !key.decoys.some((d) => any(t, d.symbols ?? []));
+    const item = (raw: string) => { const b = bare(raw); return items.some((l) => l === b || (Math.min(b.length, l.length) >= 12 && (b.startsWith(l.slice(0, 40)) || l.startsWith(b.slice(0, 40))))); };
+    const follows = (u: string, rawU: string, raw: string, t: string) => ((/:\s*$/.test(u) && !item(rawU)) || (ANAPHOR.test(t) && !item(raw))) && !key.diff_files.some((f) => f !== key.defect.file && !spec(f) && any(t, fileNames(f)))
+      && !paths(t).some((p) => !owns(p, key.defect.file) && !spec(p)) && !key.decoys.some((d) => any(t, d.symbols ?? []));
     defect = secs.filter((s) => !exonerated(s)).some((s) => {
       const head = s.heading ? s.heading + ': ' : '', us = s.units.map((u) => kept(clauses(cleared(u), candidates), false));
-      return us.some((u, i) => !!u && (finds(head, u) || (i + 1 < us.length && follows(us[i + 1]!) && finds(head, u + '\n' + us[i + 1]))));
+      return us.some((u, i) => !!u && (finds(head, u) || (i + 1 < us.length && follows(u, s.units[i]!, s.units[i + 1]!, us[i + 1]!) && finds(head, u + '\n' + us[i + 1]))));
     });
     const h = spotHunk(key.defect);
     if (defect && h >= 0 && !realHunks.has('hunk-' + h)) issues.add('hunk-' + h);
