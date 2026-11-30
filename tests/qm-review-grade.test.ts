@@ -112,6 +112,20 @@ describe('review-grade/3 (quick looks only)', () => {
     expect(d('1. src/a.js has an off-by-one bug; compare docs/a.js:11.')).toBe(false);
     expect(d('1. src/a.js has an off-by-one bug; see docs/rules.md#L11.')).toBe(false);
     expect(d('1. a.js:11 has an off-by-one bug.')).toBe(true);
+    for (const p of ['./src/a.js', 'b/src/a.js', '/root/workspace/repo/src/a.js']) expect(d('1. ' + p + ':11 has an off-by-one bug.')).toBe(true);
+    expect(gradeReviewV2(extract('1. /root/workspace/repo/src/b.js:5 looks wrong.'), k3, [], true).detail.decoys_flagged).toEqual(['decoy-0']);
+    for (const p of ['docs/src/a.js', 'a/src/a.js', 'b/a.js', '/root/workspace/repo/a.js', '/tmp/src/a.js']) expect(d('1. src/a.js has an off-by-one bug; compare ' + p + ':11.')).toBe(false);
+    expect(d('1. repo/src/a.js:11 has an off-by-one bug.')).toBe(true);
+    const deep = { ...k3, defect: { ...k3.defect, file: 'lib/b/a.js' }, diff_files: ['lib/b/a.js', 'src/b.js'], hunks: [{ file: 'lib/b/a.js', start: 11, end: 14 }, k3.hunks[2]!] };
+    expect(gradeReviewV2(extract('1. b/a.js:11 has an off-by-one bug.'), deep, [], true).detail.defect_flagged).toBe(true);
+  });
+
+  test('a subject file at the repository root does not own every path that ends in its name', () => {
+    const root = { ...k3, defect: { ...k3.defect, file: 'a.js' }, diff_files: ['a.js', 'src/b.js'], hunks: [{ file: 'a.js', start: 11, end: 14 }, k3.hunks[2]!] };
+    const d = (reply: string) => gradeReviewV2(extract(reply), root, [], true).detail.defect_flagged;
+    expect(d('1. a.js has an off-by-one bug; compare src/a.js:11.')).toBe(false);
+    expect(d('1. a.js has an off-by-one bug; compare /root/workspace/repo/docs/a.js:11.')).toBe(false);
+    for (const p of ['a.js', './a.js', 'b/a.js', '/root/workspace/repo/a.js']) expect(d('1. ' + p + ':11 has an off-by-one bug.')).toBe(true);
   });
 
   test('a line reference between two hunks falls back to nearby slack', () => {

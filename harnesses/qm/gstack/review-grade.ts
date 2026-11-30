@@ -15,13 +15,18 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Hunk, KeyRecord, ReviewKey, Spot } from './edition-fixture.ts';
 import { clauses, extract, has, lineRefs, locates, MAX_REVIEW_ISSUES, type Grade, type Section } from './edition-grade.ts';
+import { FIXTURE_PATH } from './s1-fixture.ts';
 
 export const REVIEW_GRADER_VERSION = 'review-grade/2';
 /** review-grade/2 plus two fixes for the quick looks (not the S1 correction): a line reference counts against the hunk it
  *  falls inside before a nearby one, and a line reference written against another file (docs/x.md:4) is not read as a
- *  line of the subject file (docs/a.js:4 is not src/a.js; a GitHub anchor such as docs/x.md#L4 counts as a reference),
- *  neither for issues nor for locating the defect and the decoys. */
-export const REVIEW_GRADER_V3 = 'review-grade/3';
+ *  line of the subject file (docs/a.js:4, docs/src/a.js:4 and the old-side a/src/a.js:4 are not src/a.js; a.js:4,
+ *  ./src/a.js:4, b/src/a.js:4, repo/src/a.js:4 and /root/workspace/repo/src/a.js:4 are, a prefix counting only when what
+ *  follows it is the whole subject path; a GitHub anchor such as
+ *  docs/x.md#L4 counts as a reference), neither for issues nor for locating the defect and the decoys. 3 read only the
+ *  bare forms, so 3.1's grades are logged apart from 3's. */
+export const REVIEW_GRADER_V3 = 'review-grade/3.1';
+const PATH_PREFIXES = [FIXTURE_PATH + '/', 'repo/', './', 'b/'];
 const QUALIFIED = /([\w.\/-]+\.\w+)(?::|#L)(\d{1,5})(?:(?:[-:]|-L)(\d{1,5}))?/g;
 export type RealBugs = Record<string, string[]>;
 type ReviewKeyFull = ReviewKey & { diff_files: string[]; hunks: Hunk[] };
@@ -65,7 +70,7 @@ export function gradeReviewV2(secs: Section[], key: ReviewKeyFull, realBugs: rea
   const hunkOf = (file: string, r: [number, number]) => { const inside = v3 ? near(file, r, 0) : -1; return inside >= 0 ? inside : near(file, r, SLACK); };
   const scoped = (text: string, file: string) => {
     if (!v3) return text;
-    const own = (f: string) => f === file || file.endsWith('/' + f);
+    const own = (f: string) => f === file || file.endsWith('/' + f) || PATH_PREFIXES.some((p) => f.startsWith(p) && f.slice(p.length) === file);
     return text.replace(QUALIFIED, (m, f: string) => (own(f) ? m : f));
   };
   const spotHunk = (s: Spot) => key.hunks.findIndex((h) => h.file === s.file && h.start <= s.lines[1] && s.lines[0] <= h.end);

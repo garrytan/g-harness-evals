@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Report for one quick look (internal-task, R112): grades a quicklook.ts results folder with review-grade/3 and writes what
+// Report for one quick look (internal-task, R112): grades a quicklook.ts results folder with review-grade/3.1 and writes what
 // the edition revision did against plain QM on the same slice. It publishes no number; it says whether the revision
 // earns a full counted rerun and where it fails.
 //
@@ -21,6 +21,10 @@
 // not available). The attempts log records it with the slice size (tasks and reps). Cost counts every metered attempt,
 // superseded ones included; success counts the newest attempt of each trial.
 // Outcome rule as in edition-analysis.ts: model_error and infra_error are left out; any other status that is not ok fails.
+// A plain trial whose clean-arm check found contamination (an edition file, index line or body reached it, or its
+// evidence could not be read) is left out of success and the paired comparison whatever its status, listed as
+// contaminated; its cost still counts. An edition trial the check flags (QM did not deliver or sync the edition whole)
+// keeps its outcome, as in edition-analysis.ts, and is listed as contaminated.
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { KeyRecord } from './edition-fixture.ts';
@@ -45,7 +49,7 @@ export interface Scored { record: TurnRecord; grade: Grade | null; valid: boolea
 
 export function score(records: TurnRecord[], keys: Record<string, KeyRecord>, realBugs: RealBugs = {}): Scored[] {
   return latestPerCell(records).map((record) => {
-    if (EXCLUDED.includes(record.status)) return { record, grade: null, valid: false, success: null };
+    if (EXCLUDED.includes(record.status) || (record.arm === 'plain' && record.counts?.contaminated)) return { record, grade: null, valid: false, success: null };
     const key = keys[record.task_id];
     if (!key) throw new Error('quicklook-report: no key for task ' + record.task_id);
     if (record.status !== 'ok') return { record, grade: null, valid: true, success: 0 };
@@ -66,7 +70,7 @@ export function cellSummary(rows: Scored[]) {
   return {
     trials: rows.length,
     valid: valid.length,
-    excluded: rows.filter((r) => !r.valid).map((r) => ({ trial_id: r.record.trial_id, status: r.record.status })),
+    excluded: rows.filter((r) => !r.valid).map((r) => ({ trial_id: r.record.trial_id, status: EXCLUDED.includes(r.record.status) ? r.record.status : 'contaminated' })),
     failed_status: valid.filter((r) => r.record.status !== 'ok').map((r) => ({ trial_id: r.record.trial_id, status: r.record.status })),
     success: rate(valid.filter((r) => r.success === 1).length, valid.length),
     opens: c('open_matched'),
@@ -137,7 +141,11 @@ export function render(run: Record<string, unknown>, cells: Record<string, Retur
     ...Object.entries(cells).map(([k, c]) => '| ' + k + ' | ' + c.valid + '/' + c.trials + ' | ' + frac(c.success) + ' | ' + frac(c.opens) + ' | ' + frac(c.first_step) + ' | ' + frac(c.complete_read) + ' | ' + frac(c.defect_found) + ' | ' + frac(c.decoy_flagged) + ' | ' + frac(c.over_cap) + ' | ' + ISSUE_BINS.map((b) => c.issue_counts[b]).join('/') + ' | ' + c.contaminated.length + ' | $' + c.usd.toFixed(2) + ' |'),
     '',
   ];
-  const problems = Object.entries(cells).flatMap(([k, c]) => [...c.excluded.map((e) => k + ': ' + e.trial_id + ' left out (' + e.status + ')'), ...c.failed_status.map((e) => k + ': ' + e.trial_id + ' failed (' + e.status + ')'), ...c.contaminated.map((t) => k + ': ' + t + ' contaminated')]);
+  const problems = Object.entries(cells).flatMap(([k, c]) => {
+    const flag = (t: string, status: string) => (status !== 'contaminated' && c.contaminated.includes(t) ? ', contaminated' : '');
+    const listed = [...c.excluded, ...c.failed_status].map((e) => e.trial_id);
+    return [...c.excluded.map((e) => k + ': ' + e.trial_id + ' left out (' + e.status + flag(e.trial_id, e.status) + ')'), ...c.failed_status.map((e) => k + ': ' + e.trial_id + ' failed (' + e.status + flag(e.trial_id, e.status) + ')'), ...c.contaminated.filter((t) => !listed.includes(t)).map((t) => k + ': ' + t + ' contaminated')];
+  });
   if (problems.length) lines.push('## Trials to read', '', ...problems.map((p) => '- ' + p), '');
   return lines.join('\n');
 }
@@ -187,10 +195,13 @@ if (import.meta.main) {
     paired: { per_model: cmp.per_model, pooled: cmp.pooled }, usd: Object.values(cells).reduce((a, c) => a + c.usd, 0) };
   const lock = log + '.lock';
   for (let i = 0; ; i++) { try { closeSync(openSync(lock, 'wx')); break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || i >= 600) throw e; Bun.sleepSync(100); } }
-  const same = (l: string) => { try { const o = JSON.parse(l); return o.results === results && o.grader === REVIEW_GRADER_V3; } catch { return false; } };
-  const kept = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((l) => l.trim() && !same(l)) : [];
-  writeFileSync(log + '.tmp', [...kept, JSON.stringify(line)].join('\n') + '\n');
-  renameSync(log + '.tmp', log);
-  rmSync(lock, { force: true });
+  try {
+    const same = (l: string) => { try { const o = JSON.parse(l); return o.results === results && o.grader === REVIEW_GRADER_V3; } catch { return false; } };
+    const kept = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((l) => l.trim() && !same(l)) : [];
+    writeFileSync(log + '.tmp', [...kept, JSON.stringify(line)].join('\n') + '\n');
+    renameSync(log + '.tmp', log);
+  } finally {
+    rmSync(lock, { force: true });
+  }
   console.log(render(run, cells, cmp, note));
 }

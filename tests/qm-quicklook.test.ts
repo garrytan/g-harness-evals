@@ -81,6 +81,27 @@ describe('quicklook-report: scoring', () => {
     expect(c.excluded).toEqual([{ trial_id: task + '-edition-sol-k3', status: 'infra_error' }]);
   });
 
+  test('a contaminated plain trial is left out of success and the pairing whatever its status, and its cost still counts', () => {
+    const task = reviewIds()[0]!, opus = QL_MODELS.opus.model;
+    const dirty = (rep: number, reply: string, status: TurnRecord['status']) => {
+      const r = { ...rec(task, 'plain', opus, rep, reply, status), usage: { usd: 0.5 } } as TurnRecord;
+      r.counts = { ...r.counts, contaminated: true };
+      return r;
+    };
+    const c = cellSummary(score([rec(task, 'plain', opus, 1, BAD), dirty(2, GOOD, 'ok'), dirty(3, '', 'timeout')], keys()));
+    expect(c).toMatchObject({ trials: 3, valid: 1, success: { k: 0, n: 1 }, failed_status: [], contaminated: [task + '-plain-opus-k2', task + '-plain-opus-k3'] });
+    expect(c.excluded).toEqual([{ trial_id: task + '-plain-opus-k2', status: 'contaminated' }, { trial_id: task + '-plain-opus-k3', status: 'contaminated' }]);
+    expect(c.usd).toBe(1);
+  });
+
+  test('an edition trial the clean-arm check flags keeps its outcome and is listed as contaminated', () => {
+    const task = reviewIds()[0]!, opus = QL_MODELS.opus.model;
+    const flagged = rec(task, 'edition', opus, 1, good(task));
+    flagged.counts = { ...flagged.counts, contaminated: true };
+    const c = cellSummary(score([flagged, rec(task, 'edition', opus, 2, BAD)], keys()));
+    expect(c).toMatchObject({ trials: 2, valid: 2, success: { k: 1, n: 2 }, excluded: [], contaminated: [task + '-edition-opus-k1'] });
+  });
+
   test('edition minus plain is paired by task per model and pooled over the models', () => {
     const [a, b] = reviewIds();
     const opus = QL_MODELS.opus.model, sol = QL_MODELS.sol.model;
@@ -172,10 +193,10 @@ describe('quicklook-report: shards', () => {
     const root = mkdtempSync(join(tmpdir(), 'ql-shards-'));
     shard(root, 's1', [a!], 20);
     const log = join(root, 'attempts.jsonl');
-    writeFileSync(log, JSON.stringify({ attempt: 9, results: '/elsewhere', grader: 'review-grade/3' }) + '\n');
+    writeFileSync(log, [{ attempt: 9, results: '/elsewhere', grader: 'review-grade/3' }, { attempt: 8, results: root, grader: 'review-grade/3' }].map((l) => JSON.stringify(l) + '\n').join(''));
     for (const note of ['first', 'second']) expect(spawnSync('bun', [REPORT, '--results', root, '--attempts', log, '--note', note], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: root } }).status).toBe(0);
     const lines = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    expect(lines.map((l) => l.note ?? null)).toEqual([null, 'second']);
+    expect(lines.map((l) => [l.grader, l.note ?? null])).toEqual([['review-grade/3', null], ['review-grade/3', null], ['review-grade/3.1', 'second']]);
   });
 });
 

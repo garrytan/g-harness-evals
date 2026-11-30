@@ -113,7 +113,7 @@ i=0
 for s in $(seq 1 "$shards"); do
   slice=$(python3 -c 'import json,sys; t=sys.argv[3].split(); k,n=int(sys.argv[1]),int(sys.argv[2]); print(json.dumps({"tasks": t[k-1::n]}))' "$s" "$shards" "$tasks")
   [ "$slice" != '{"tasks": []}' ] || continue
-  vm=$(bash "$runner" up 2>>"$dest/controller.log") || { log "shard $s: VM creation failed"; exit 3; }
+  vm=$(bash "$runner" up --size standard-16 2>>"$dest/controller.log") || { log "shard $s: VM creation failed"; exit 3; }
   vm_of[$s]=$vm
   printf '%s\t%s\t%s\n' "$s" "$vm" "$slice" >> "$dest/vms.tsv"
   mirror_out

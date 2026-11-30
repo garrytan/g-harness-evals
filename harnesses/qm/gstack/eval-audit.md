@@ -2,7 +2,7 @@
 
 **Takeaways**
 
-- **The S1 grader was too strict about decoys, and that is now fixed.** It failed a review for naming a decoy file as context, even when the finding was about another file. The correction (Rule A, review-grade/2) produced S1's corrected numbers; the quick look grades with review-grade/3, which keeps Rule A and fixes two line-reference limits. You should read S1's numbers from the correction folder, not the original report.
+- **The S1 grader was too strict about decoys, and that is now fixed.** It failed a review for naming a decoy file as context, even when the finding was about another file. The correction (Rule A, review-grade/2) produced S1's corrected numbers; the quick look grades with review-grade/3.1, which keeps Rule A and fixes two line-reference limits. You should read S1's numbers from the correction folder, not the original report.
 - **S1's Opus edition arm never tested the review skill.** Opus opened gstack-review 0 times in 432 edition trials; Sol opened it in all 432. So that arm measured the skill index, not the skill (only the 24-trial forced arm, which put the skill body in the prompt, gave Opus the skill). The quick look reports how often each model opens the skill, so a revision that gets Opus to open it shows up.
 - **On Sol, the skill makes reviews flag more, but that cost almost no passes.** Under the corrected grades (Rules A and B), Sol with the skill raised 780 issues across 432 trials against 584 without it, and 167 of them fell outside the hunks that hold the defect or a decoy (63 without). Only 1 Sol edition trial went over the 3-issue cap (0 plain), and that one (rev-07, try 13) failed on the cap alone; Sol passed 55.3% of edition trials against 53.0% plain (2.3 points, 95% interval -0.9 to 5.8). The original grader's 993 against 600 issues and 49 against 0 over the cap came almost all from the decoy-context bug in row 1: Rule A alone leaves 790 against 588 and 1 against 0.
 
@@ -30,7 +30,7 @@ S1 (docs/benchmarks/2026-11-06-qm-s1-edition) gave QM a pull request with one pl
 
 - 48 held-out review tasks, Opus 5.5 and GPT-6.2 Sol, plain QM and QM with the edition, 3 tries each: 576 trials (the first attempts used 16 tasks, 192 trials).
 - At most $100 paid per run, on Ubicloud VMs through the metering proxy. It publishes no number (R112); it tells the skill's owner whether a revision is worth a counted run.
-- Graded with review-grade/3. Reported per model and arm: skill opens, success, defect found, decoys flagged, issue counts 0 to 5+, over the cap, contamination and cost.
+- Graded with review-grade/3.1. Reported per model and arm: skill opens, success, defect found, decoys flagged, issue counts 0 to 5+, over the cap, contamination and cost.
 
 ## What would change this audit
 
