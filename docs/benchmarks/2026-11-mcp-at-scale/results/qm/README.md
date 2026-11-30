@@ -67,19 +67,18 @@ Starter is the one negative result here.
 
 ## How the run went
 
-- **Six shards, one Ubicloud VM each, whole cells, trials sequential within a cell.** q1 to q5 ran from `ba05e32a` (Amendment 7), q7 from `4b8a51e2` (Amendment 8). Each shard's accounting, key scan, ledger summary, identity and run records are under [shards/](shards/), summed up in [shards.json](shards.json), with the sha256 of each shard's trials and of its raw archive.
+- **Six shards, one Ubicloud VM each, whole cells, trials sequential within a cell.** q1 to q5 ran from `ba05e32a` (Amendment 7), q7 from `4b8a51e2` (Amendment 8). Each shard's key scan and identity records are under [shards/](shards/), summed up in [shards.json](shards.json), with the sha256 of each shard's trials and of its raw archive. The public copy leaves out each shard's accounting, ledger summary and run records, which state what the shard cost.
 
-  | Shard | Cells | Trials | INFRA | Paid |
-  |---|---|---:|---:|---:|
-
-
-
-
-
-
+  | Shard | Cells | Trials | INFRA |
+  |---|---|---:|---:|
+  | q1 | Opus and particle-1, set R at 30 tools | 640 | 4 |
+  | q2 | same at 75 | 640 | 3 |
+  | q3 | same at 150 | 640 | 3 |
+  | q4 | same at 300 | 640 | 3 |
+  | q5 | gbrain full (void), set T at 30 and 300 on both models | 528 (128 counted) | 5 (2 counted) |
+  | q7 | gbrain full and starter | 800 | 5 |
 
 - **INFRA:** 20 counted trials. 18 are QM failing to start (its Postgres or core not ready, `HE-QM-002`), 1 is a docker compose failure and 1 is the gbrain bridge not answering at start (`HE-QM-004`).
-
 - **Uncounted runs:** the held-call check before q1 (`harn188-qm-destructive`, 4 trials) and the Amendment 8 smoke (`mcp-at-scale-2026-11-qm-a8-smoke`, 35 trials) keep their trials and receipts under [uncounted/](uncounted/). They never enter the counted rows.
 - The full timeline is in [run-log.md](run-log.md). No VM was left running, and every shard's meter drained.
 
