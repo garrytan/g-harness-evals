@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { BUILDERS, EXPORT_FULL_RUN } from '../scripts/ci/select-tests.ts';
+import { BUILDERS, EXPORT_FULL_RUN, FULL_RUN_DIRS, FULL_RUN_FILES } from '../scripts/ci/select-tests.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const SCRIPT = join(ROOT, 'scripts/ci/select-tests.ts');
@@ -287,15 +287,18 @@ test('select-tests adds the image builders a selected docker test needs, and onl
 // Value: protects=CI runs the base commit's copy with the map from this repository's ci-test-map branch, writes no
 // tree.json for a selected run (so gstack's carry never counts it as the full lane) and never selects on a push;
 // fails_when=the workflow runs the head's copy, reads the map from the pull request, or lets a selected run upload
-// tree.json; why_new=PR test selection (internal-task); seam=the workflow's YAML; no_claim=GitHub's runtime behaviour.
+// tree.json; why_new=PR test selection (internal-task), then the checks legs (each selects, the checks job writes tree.json
+// only when every leg ran in full); seam=the workflow's YAML; no_claim=GitHub's runtime behaviour.
 test('ci.yml runs the base copy on pull requests only and writes tree.json only for a full run', () => {
   const text = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-  const steps = (Bun.YAML.parse(text) as { jobs: { checks: { steps: { name?: string; if?: string; run?: string }[] } } }).jobs.checks.steps;
+  type Step = { name?: string; if?: string; run?: string; env?: Record<string, string> };
+  const jobs = (Bun.YAML.parse(text) as { jobs: Record<string, { steps: Step[] }> }).jobs;
+  const steps = jobs['checks-shard']!.steps;
   const step = (name: string) => steps.find((s) => s.name === name)!;
   const sel = step('Test selection (pull requests)');
   expect(sel.if).toBe("github.repository == 'garrytan/harness-evals' && github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true'");
   expect(sel.run).toBe('bash scripts/ci/select-step.sh "$RUNNER_TEMP/select-tests"');
-  const exportSel = (Bun.YAML.parse(text) as { jobs: Record<string, { steps: { name?: string; run?: string }[] }> }).jobs['public-export']!.steps.find((s) => s.name === 'Test selection (pull requests)')!;
+  const exportSel = jobs['public-export']!.steps.find((s) => s.name === 'Test selection (pull requests)')!;
   expect(exportSel.run).toBe('bash scripts/ci/select-step.sh "$RUNNER_TEMP/select-tests" --profile export');
   const script = readFileSync(join(ROOT, 'scripts/ci/select-step.sh'), 'utf8');
   expect(script).toContain('git show "$base:scripts/ci/select-tests.ts" > "$d/select-tests.ts"');
@@ -307,15 +310,21 @@ test('ci.yml runs the base copy on pull requests only and writes tree.json only 
   expect(docs.indexOf("grep -qiF '[full tests]'")).toBeGreaterThan(-1);
   expect(docs.indexOf("grep -qiF '[full tests]'")).toBeLessThan(docs.indexOf('docs-only.ts'));
   expect(steps.findIndex((s) => s === sel)).toBeLessThan(steps.findIndex((s) => s.name === 'Install (frozen lockfile)'));
-  for (const name of ['Tested tree record (tree.json)', 'Tested tree record in the log', 'Upload the tested tree', 'Tests (statistics kit, preregistration checker)']) {
+  for (const name of ['Tests (statistics kit, preregistration checker)', 'Tested tree part']) {
     expect({ name, if: step(name).if }).toEqual({ name, if: "steps.docs.outputs.docs_only != 'true' && steps.select.outputs.selected != 'true'" });
   }
   expect(step('Selected tests (pull request)').if).toBe("steps.docs.outputs.docs_only != 'true' && steps.select.outputs.selected == 'true'");
+  expect(step('Shard result').env?.MODE).toBe("${{ steps.docs.outputs.docs_only == 'true' && 'docs' || steps.select.outputs.selected == 'true' && 'selected' || 'full' }}");
+  const checks = jobs.checks!.steps;
+  for (const name of ['Tested tree record (tree.json)', 'Tested tree record in the log', 'Upload the tested tree']) {
+    expect({ name, if: checks.find((s) => s.name === name)?.if }).toEqual({ name, if: "steps.shards.outputs.mode == 'full'" });
+  }
 });
 
 // Value: protects=the public-export job's selected run on the export tree still runs everything when the pull request
 // changes what the export publishes or writes (its manifest, rules and scrub table, the export tool, the preregistration
-// ledger and the run documents), while what the base changed after the trace never forces it; fails_when=a pull request
+// ledger and the run documents) or any FULL_RUN path (ci.yml's public-export job then splits the full suite over its
+// legs), while what the base changed after the trace never forces it; fails_when=a pull request
 // that changes publication/ or docs/benchmarks/ gets a selected export run, the default profile starts treating export
 // inputs as a full run, or base drift under an export input forces every export run to full until the next map;
 // why_new=test selection on the export tree (internal-task's option A, 2026-11-23); seam=the CLI over a temp repository;
@@ -331,6 +340,11 @@ describe('select-tests --profile export', () => {
       expect(r.why).toBe('full run: ' + path + ' changed, and ' + EXPORT_FULL_RUN.find((p) => path.startsWith(p)) + ' is an export input');
     }
   });
+  test('runs everything for every export-relevant path: each export input and each FULL_RUN path', () => {
+    const paths = [...EXPORT_FULL_RUN, ...FULL_RUN_FILES, ...FULL_RUN_DIRS].map((p) => (p.endsWith('/') ? p + 'x.ts' : p));
+    expect(paths.length).toBe(EXPORT_FULL_RUN.length + FULL_RUN_FILES.length + FULL_RUN_DIRS.length);
+    for (const path of paths) expect({ path, out: pr(path, ['--profile', 'export']).out }).toEqual({ path, out: ['all'] });
+  }, 120_000);
   test('selects as usual without the profile, and for a change outside the export inputs', () => {
     expect(pr('docs/benchmarks/run/r.json', []).out).toEqual(['tests/a.test.ts', 'tests/x.test.ts']);
     expect(pr('src/a.ts', ['--profile', 'export']).out).toEqual(['tests/a.test.ts', 'tests/x.test.ts']);
@@ -347,10 +361,11 @@ describe('select-tests --profile export', () => {
   });
 });
 
-// Value: protects=the step script both CI jobs run turns every unclear case into the full run: the label, [full tests],
-// an empty selection, a base whose selector predates the export profile, and any argument but --profile export (a
-// mistyped profile would give the export job the checks job's rules); fails_when=one of those yields
-// selected=true, or a clean list is not passed through; why_new=the step moved out of ci.yml so the public-export job can
+// Value: protects=the step script both CI jobs run turns every unclear case into the full run: the label, [full tests]
+// (for the checks job), an empty selection, a base whose selector predates the export profile, and any argument but
+// --profile export (a mistyped profile would give the export job the checks job's rules), while [full tests] alone leaves
+// the export job's selection to the export inputs; fails_when=one of those yields selected=true, [full tests] forces the
+// export tree's full suite, or a clean list is not passed through; why_new=the step moved out of ci.yml so the public-export job can
 // share it, and #558's final review found an empty list read as a selection (ci.yml:126); seam=scripts/ci/select-step.sh
 // on a temp repository with a merge commit and a stub base selector; no_claim=the real selector (tested above).
 test('select-step.sh runs everything unless the base selector prints a clean list', () => {
@@ -381,6 +396,11 @@ test('select-step.sh runs everything unless the base selector prints a clean lis
   expect(step({ STUB_OUT: 'tests/a.test.ts', HEAD_REF: 'ci-test-map' })).toMatchObject({ output: 'selected=false', list: 'all' });
   merge('', 'change [Full Tests]');
   expect(step({ STUB_OUT: 'tests/a.test.ts' })).toMatchObject({ output: 'selected=false', log: "full run: [full tests] in the head commit's message\n" });
+  merge('// EXPORT_FULL_RUN\n', 'change [full tests]');
+  expect(step({ STUB_OUT: 'tests/a.test.ts' })).toMatchObject({ output: 'selected=false', log: "full run: [full tests] in the head commit's message\n" });
+  expect(step({ STUB_OUT: 'tests/a.test.ts' }, '--profile', 'export')).toMatchObject({ output: 'selected=true', list: 'tests/a.test.ts' });
+  expect(step({ STUB_OUT: 'all' }, '--profile', 'export')).toMatchObject({ output: 'selected=false', list: 'all' });
+  expect(step({ STUB_OUT: 'tests/a.test.ts', FULL_LABEL: 'true' }, '--profile', 'export')).toMatchObject({ output: 'selected=false', list: 'all', log: 'full run: the full-tests label\n' });
   merge('', 'change');
   expect(step({ STUB_OUT: 'tests/a.test.ts' })).toMatchObject({ output: 'selected=true' });
   expect(step({ STUB_OUT: 'tests/a.test.ts' }, '--profile', 'export')).toMatchObject({ output: 'selected=false', log: "full run: the base's scripts/ci/select-tests.ts has no export profile\n" });

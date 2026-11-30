@@ -25,12 +25,15 @@ test('the builder, proxy and serial phases name existing test files, once each',
 });
 
 // Value: protects=tree.json covers every phase, so the CI carry never vouches for a suite whose phase report it skipped;
-// fails_when=run-tests.sh gains, renames or drops a JUnit report and ci.yml's tree.json step does not follow;
-// why_new=the parallel test step (internal-task); seam=the script's and the workflow's text; no_claim=the reports' contents.
+// fails_when=run-tests.sh gains, renames or drops a JUnit report and the checks legs' tree part step does not follow;
+// why_new=the parallel test step (internal-task), and the checks legs' parts (each leg reads the reports its phases wrote);
+// seam=the script's and the workflow's text; no_claim=the reports' contents.
 test('ci.yml reads every JUnit report scripts/run-tests.sh writes', () => {
   const written = [...SCRIPT.matchAll(/^report (\w+)$/gm)].map((m) => m[1]!).sort();
-  const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-  const read = [...ci.matchAll(/--junit "\$RUNNER_TEMP\/junit\/(\w+)\.xml"/g)].map((m) => m[1]!).sort();
+  const ci = Bun.YAML.parse(readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')) as { jobs: Record<string, { steps: { name?: string; run?: string }[] }> };
+  const part = ci.jobs['checks-shard']!.steps.find((s) => s.name === 'Tested tree part')!.run!;
+  const read = [...part.matchAll(/"\$RUNNER_TEMP\/junit\/(\w+)\.xml"/g)].map((m) => m[1]!).sort();
+  expect(part).toContain('junit+=(--junit "$r")');
   expect(written).toEqual(['builders', 'main', 'proxy', 'serial']);
   expect(read).toEqual(written);
 });

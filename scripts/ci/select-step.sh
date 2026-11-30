@@ -6,7 +6,9 @@
 # first parent (the base branch tip GitHub merged into) and the head is the merge commit itself, so the list names files in
 # the tree the tests run in. Anything but a clean list means the full run: the full-tests label (FULL_LABEL=true), a pull
 # request whose own branch is ci-test-map (HEAD_REF), a HEAD that is not a merge commit, [full tests] in the head commit's
-# message, a base with no selector (or, for --profile export, one that predates the profile), no map branch, or an error.
+# message (checks only: it asks for the checks job's full run, whose tree.json /ship carries, and says nothing about the
+# export tree, whose full run an export input decides), a base with no selector (or, for --profile export, one that
+# predates the profile), no map branch, or an error.
 # Any other arguments mean the full run, so a mistyped profile never selects with the wrong rules.
 # Usage: bash scripts/ci/select-step.sh <dir> [--profile export]
 set -uo pipefail
@@ -26,7 +28,7 @@ elif [ "${HEAD_REF:-}" = ci-test-map ]; then
   echo "full run: the pull request's own branch is ci-test-map"
 elif [ -z "$base" ] || [ -z "$head" ]; then
   echo "full run: HEAD is not the pull request's merge commit"
-elif git log -1 --format=%B "$head" | grep -qiF '[full tests]'; then
+elif [ "${#profile[@]}" -eq 0 ] && git log -1 --format=%B "$head" | grep -qiF '[full tests]'; then
   echo "full run: [full tests] in the head commit's message"
 elif ! git show "$base:scripts/ci/select-tests.ts" > "$d/select-tests.ts" 2>/dev/null; then
   echo "full run: the base has no scripts/ci/select-tests.ts"

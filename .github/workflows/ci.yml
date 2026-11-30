@@ -1,38 +1,38 @@
-# Keyless CI. Nothing here needs a secret: typecheck, unit tests for the vendored
-# statistics kit and the preregistration checker, the documentation link check and the
-# hub-fragment check (scripts/fold-hub-fragments.ts --check) in one job (an estimated
-# 9 to 11 minutes; with the preregistration-order step it took 12 to 15 minutes in late
-# October 2026); the preregistration-order check in a
-# parallel job of its own (about 5 minutes); and a docker job
-# (internal-task) that builds the gbrain sidecar image from the pull request's own checkout
-# and runs tests/gbrain-image.test.ts against it, about 15 minutes, still keyless,
-# run only when a file the image or its tests depend on changed (the `changes` job).
-# The public-export job exports this tree as the public repository would get it and checks it keyless (36 to over 50
-# minutes, in parallel). A docs-only change (scripts/ci/docs-only.ts, run from the base commit before anything from the
-# head is installed: every changed path is on its list of human-facing pages, none of them pinned) skips the checks
-# job's typecheck and tests and runs the docs checks instead (the two tests that read the README and every Markdown page,
-# the link and hub-fragment checks), and the job reports success, so every required check reports.
-# Test selection (pull requests only): the checks job runs only the test files the change can affect, picked by the base
+# Keyless CI. Nothing here needs a secret. The jobs, on a pull request and on a push to main:
+# - checks-shard (4 legs) and checks: the typecheck, the test suite (scripts/run-tests.sh) split over four runners by
+#   scripts/ci/shard-tests.ts, the documentation link check and the hub-fragment check (scripts/fold-hub-fragments.ts
+#   --check). Each leg runs its part of the suite in run-tests.sh's four phases; the image builders a leg's docker tests
+#   need run on that leg first. checks waits for every leg, fails when one failed, was cancelled or split the tests
+#   differently, and on a full run writes the tested tree record (tree.json) from every leg's part. merge-pass.sh and
+#   gstack's CI carry (.gstack/pregate.json run profile "ci/checks") read the checks job by that name.
+# - verify (bun run verify), prereg (the preregistration order) and changes plus docker-e2e (internal-task: the gbrain sidecar
+#   image from this checkout and tests/gbrain-image.test.ts, run only when a file the image or its tests depend on changed).
+# - public-export: exports this tree as the public repository would get it and checks it keyless. Its first leg, named
+#   public-export, runs every export gate on every pull request and push (see the job for which test run it adds).
+# - ci-result: the one result main's ruleset requires; it fails when any job above failed or was cancelled. GitHub counts
+#   a skipped required job as passed, so docker-e2e (skipped when no gbrain path changed, and also when the changes job
+#   fails) is never required by name.
+# A docs-only change (scripts/ci/docs-only.ts, run from the base commit before anything from the head is installed: every
+# changed path is on its list of human-facing pages, none of them pinned) skips the typecheck and tests and runs the docs
+# checks instead (the two tests that read the README and every Markdown page, the link and hub-fragment checks), and every
+# leg reports success, so every required check reports.
+# Test selection (pull requests only): the checks legs run only the test files the change can affect, picked by the base
 # commit's copy of scripts/ci/select-tests.ts from the runtime test map the nightly test-map workflow publishes on the
 # orphan branch ci-test-map (fetched from this repository, never from the pull request). It runs the full suite when the
 # map is missing, unreadable, over 3 days old or traced at a commit that is not an ancestor of the base, when a changed
 # path is package.json, bun.lock, bunfig.toml, tsconfig.json, .github/**, tests/setup/**, scripts/run-tests.sh or
 # scripts/ci/**, when a changed file of any kind is one the map ties to no test, or when the selection comes out empty.
 # It runs only in garrytan/harness-evals: selection is safe only because ubicloud/checks runs the full suite on every
-# pull request before it can merge, and the public copy has no such check; a selected run is a fast early signal, not the gate, and it
-# writes no tree.json, so gstack's CI carry never counts it as a full "bun test tests/" pass. The public-export job selects
-# the same way for its run on the export tree, and runs the export tree's full suite when the pull request changes an
-# export input (publication/, the export tool, the preregistration ledger, docs/benchmarks/ and the rest of
-# EXPORT_FULL_RUN). ubicloud/checks never runs the export tree, so main's push run is the only full export-tree test run:
-# a break only the export tree shows can merge, turn that push run red and hold publishing until it is fixed. A push to
-# main always runs everything, and a public export is published only from a push run whose export tree tests ran in full. To force the full suite on a pull request, docs-only ones included, put [full tests] in
-# the head commit's message or add the full-tests label before the next push.
-# main's ruleset requires the ci-result job, which always runs and fails when any job above failed or was cancelled:
-# GitHub counts a skipped required job as passed, so docker-e2e (skipped when no gbrain path changed, and also when the
-# changes job fails) is never required by name.
-# Paid runs (live harness trials) are manual, run on a trusted pushed SHA with a
-# reserved budget, and land receipts in the repo. Actions are pinned to commit SHAs;
-# Bun is pinned by bun-version.
+# pull request before it can merge, and the public copy has no such check; a selected run is a fast early signal, not the
+# gate, and it writes no tree.json, so gstack's CI carry never counts it as a full "bun test tests/" pass. To force the
+# full suite on a pull request, docs-only ones included, put [full tests] in the head commit's message or add the
+# full-tests label before the next push. A push to main always runs everything.
+# Cancelling superseded runs: the plan job names each run's concurrency group. A later push to the same pull request
+# cancels the earlier run's legs, except on a head that is the merge lane's own main merge ("Bring in the latest main",
+# scripts the lane runs from the Captain drive), whose run always finishes; a push to main gets a group of its own, so
+# nothing ever cancels it. The merge lane reads main's run after every merge.
+# Paid runs (live harness trials) are manual, run on a trusted pushed SHA with a reserved budget, and land receipts in the
+# repo. Actions are pinned to commit SHAs; Bun is pinned by bun-version.
 name: ci
 
 on:
@@ -50,12 +50,75 @@ permissions:
 # never puts a fork's pull request on paid runners. public-export runs only here, so it names the Ubicloud runner directly.
 # Artifact storage draws on the same budget and refuses uploads while it is spent, so the two artifact uploads below
 # (the tested tree and the export report) may fail without failing their job; the tested tree is in the checks job's log
-# as well.
+# as well, and the legs hand their parts to it as job outputs, not artifacts.
 jobs:
-  checks:
-    # 8 vCPUs: scripts/run-tests.sh runs one test worker per core, and the tests are most of this job's time.
+  # The concurrency group every long job uses: ci-pr-<number> for an ordinary pull request head, so the newest push
+  # cancels the run before it, and ci-run-<run id> (a group of one, never cancelled) for a push to main, for the merge
+  # lane's main merge on a pull request (a merge commit whose subject starts "Bring in the latest main") and when the head
+  # commit cannot be read, or when the pull request's head has already moved past this run's head (a run whose plan job
+  # started late must not cancel the newer run's jobs). A re-run (attempt 2 or later) adds its run id and attempt to each
+  # job's group, so it never cancels another run's jobs, and a later push does not cancel it either.
+  plan:
+    # Reading the pull request's live head (pulls API) needs pull-requests: read on a private repository.
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-2-ubuntu-2404' || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    outputs:
+      group: ${{ steps.group.outputs.group }}
+      cutover: ${{ steps.cutover.outputs.cutover }}
+    steps:
+      # One ledger cutover for the whole run, so every public-export leg exports the same tree.
+      - name: Export cutover
+        id: cutover
+        run: echo "cutover=$(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$GITHUB_OUTPUT"
+      - name: Concurrency group
+        id: group
+        env:
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          group="ci-run-$RUN_ID"
+          if [ "$EVENT" = pull_request ]; then
+            head=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '"\(.parents | length) \(.commit.message | split("\n")[0])"' 2>/dev/null) || head=""
+            case $head in
+              "") echo "the head commit could not be read: no later push cancels this run" ;;
+              "2 Bring in the latest main"*) echo "the merge lane's main merge: this run always finishes" ;;
+              *)
+                live=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha) || live=""
+                if [ "$live" = "$HEAD_SHA" ]; then group="ci-pr-$PR"; else echo "the pull request's head is now ${live:-unreadable}, not $HEAD_SHA: this superseded run neither cancels a newer run nor is cancelled"; fi ;;
+            esac
+          fi
+          echo "group=$group" | tee -a "$GITHUB_OUTPUT"
+
+  checks-shard:
+    name: checks shard ${{ matrix.shard }} of ${{ strategy.job-total }}
+    needs: plan
+    concurrency:
+      group: ${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-checks-shard-${{ matrix.shard }}${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    # 8 vCPUs: each leg runs its part of phase 3 with one test worker per core (on 4 vCPUs one leg's phase 3 took 472 s).
     runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-8-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 40
+    # One output per leg: a matrix job's outputs are shared by every leg, so each leg sets only its own names.
+    outputs:
+      mode_1: ${{ steps.result.outputs.mode_1 }}
+      mode_2: ${{ steps.result.outputs.mode_2 }}
+      mode_3: ${{ steps.result.outputs.mode_3 }}
+      mode_4: ${{ steps.result.outputs.mode_4 }}
+      part_1: ${{ steps.part.outputs.part_1 }}
+      part_2: ${{ steps.part.outputs.part_2 }}
+      part_3: ${{ steps.part.outputs.part_3 }}
+      part_4: ${{ steps.part.outputs.part_4 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -116,56 +179,138 @@ jobs:
       - name: Docs checks (docs-only change)
         if: steps.docs.outputs.docs_only == 'true'
         run: bun test tests/version.test.ts tests/scoreboard.test.ts tests/readme-settings.test.ts
-      - name: Typecheck
+      # Every leg computes the same split of the same list (the whole suite, or the selection) and runs its own shard.
+      - name: Split the tests into shards
+        id: split
         if: steps.docs.outputs.docs_only != 'true'
+        env:
+          SELECTED: ${{ steps.select.outputs.selected }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          set -o pipefail
+          only=()
+          if [ "$SELECTED" = true ]; then only=(--only "$RUNNER_TEMP/select-tests/selection.txt"); fi
+          bun scripts/ci/shard-tests.ts --shards "$SHARDS" --workers "$(nproc)" --out "$RUNNER_TEMP/shards" "${only[@]}" | tee "$RUNNER_TEMP/split.txt"
+          echo "digest=$(sed -n 's/.* digest=//p' "$RUNNER_TEMP/split.txt")" >> "$GITHUB_OUTPUT"
+          sed 's/^/- /' "$RUNNER_TEMP/shards/shard-${{ matrix.shard }}.txt" > "$RUNNER_TEMP/shard-summary.md"
+          { echo "This leg's shard: $(grep -c . "$RUNNER_TEMP/shards/shard-${{ matrix.shard }}.txt") test file(s)"; cat "$RUNNER_TEMP/shard-summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Typecheck
+        if: steps.docs.outputs.docs_only != 'true' && matrix.shard == strategy.job-total
         run: bunx tsc --noEmit
       - name: Tests (statistics kit, preregistration checker)
         if: steps.docs.outputs.docs_only != 'true' && steps.select.outputs.selected != 'true'
-        run: bash scripts/run-tests.sh --junit-dir "$RUNNER_TEMP/junit"
+        run: bash scripts/run-tests.sh --junit-dir "$RUNNER_TEMP/junit" --only "$RUNNER_TEMP/shards/shard-${{ matrix.shard }}.txt"
       - name: Selected tests (pull request)
         if: steps.docs.outputs.docs_only != 'true' && steps.select.outputs.selected == 'true'
-        run: bash scripts/run-tests.sh --only "$RUNNER_TEMP/select-tests/selection.txt"
+        run: bash scripts/run-tests.sh --only "$RUNNER_TEMP/shards/shard-${{ matrix.shard }}.txt"
+      # This leg's part of the tested tree record: each file's test count and skips from the JUnit reports of the phases
+      # it ran (scripts/run-tests.sh writes one per phase that had a file), for the checks job. Only a full run has one.
+      - name: Tested tree part
+        id: part
+        if: steps.docs.outputs.docs_only != 'true' && steps.select.outputs.selected != 'true'
+        run: |
+          junit=()
+          for r in "$RUNNER_TEMP/junit/builders.xml" "$RUNNER_TEMP/junit/proxy.xml" "$RUNNER_TEMP/junit/main.xml" "$RUNNER_TEMP/junit/serial.xml"; do
+            if [ -f "$r" ]; then junit+=(--junit "$r"); fi
+          done
+          bun scripts/ci-tree-json.ts "${junit[@]}" --part-out "$RUNNER_TEMP/part.json"
+          echo "part_${{ matrix.shard }}=$(gzip -9c "$RUNNER_TEMP/part.json" | base64 -w0)" >> "$GITHUB_OUTPUT"
+      - name: Private spend tests (program spend renderer; the public copy has no private/)
+        if: matrix.shard == strategy.job-total
+        run: if [ -d private/spend ]; then bun test private/spend/ --timeout=30000; fi
+      - name: Documentation links
+        if: matrix.shard == strategy.job-total
+        run: python3 scripts/check-links.py
+      - name: Hub fragments (TODOS.md matches todos.d/, or its fold is still pending at land)
+        if: matrix.shard == strategy.job-total
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: bun scripts/fold-hub-fragments.ts --check --base "$BASE"
+      # What this leg ran (docs, selected or full) and the split it ran from, which the checks job compares across legs.
+      - name: Shard result
+        id: result
+        env:
+          MODE: ${{ steps.docs.outputs.docs_only == 'true' && 'docs' || steps.select.outputs.selected == 'true' && 'selected' || 'full' }}
+          DIGEST: ${{ steps.split.outputs.digest }}
+        run: echo "mode_${{ matrix.shard }}=$MODE:$DIGEST" | tee -a "$GITHUB_OUTPUT"
+
+  # The checks result merge-pass.sh and gstack's CI carry read: success only when every checks-shard leg succeeded and all
+  # of them ran the same mode from the same split; on a full run, the tested tree record (tree.json) built from every
+  # leg's part.
+  checks:
+    needs: checks-shard
+    if: always()
+    runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-2-ubuntu-2404' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - name: Every shard passed and ran the same split
+        id: shards
+        env:
+          RESULT: ${{ needs.checks-shard.result }}
+          OUTPUTS: ${{ toJSON(needs.checks-shard.outputs) }}
+        run: |
+          [ "$RESULT" = success ] || { echo "a checks-shard leg did not succeed: $RESULT"; exit 1; }
+          modes=$(jq -r '[.mode_1, .mode_2, .mode_3, .mode_4] | map(. // "") | unique | join(" ")' <<<"$OUTPUTS")
+          case $modes in
+            *" "*) echo "the legs did not all report the same mode and split: $modes"; exit 1 ;;
+            docs:|selected:?*|full:?*) echo "Every leg ran $modes" ;;
+            *) echo "a leg reported no mode and split: '$modes'"; exit 1 ;;
+          esac
+          echo "mode=${modes%%:*}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.shards.outputs.mode == 'full'
+        with:
+          filter: blob:none
+          sparse-checkout: scripts/ci-tree-json.ts
+          sparse-checkout-cone-mode: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.shards.outputs.mode == 'full'
+        with:
+          bun-version: 1.4.3
       # gstack's CI carry (.gstack/pregate.json run_profiles "ci/checks", ship_lanes_from): this job's tested-tree record
       # lets /ship and gstack-pregate count the "bun test tests/" lane as passed at the identical tree instead of
-      # running it again. Written only after the tests pass, and only for a full run: a selected run writes no tree.json, so
-      # the carry never counts it as the whole lane.
+      # running it again. Written only after every leg's tests passed, and only for a full run: a selected run writes no
+      # tree.json, so the carry never counts it as the whole lane.
       - name: Tested tree record (tree.json)
-        if: steps.docs.outputs.docs_only != 'true' && steps.select.outputs.selected != 'true'
+        if: steps.shards.outputs.mode == 'full'
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bun scripts/ci-tree-json.ts --junit "$RUNNER_TEMP/junit/builders.xml" --junit "$RUNNER_TEMP/junit/proxy.xml" --junit "$RUNNER_TEMP/junit/main.xml" --junit "$RUNNER_TEMP/junit/serial.xml" --out "$RUNNER_TEMP/checks-tree/tree.json"
+          OUTPUTS: ${{ toJSON(needs.checks-shard.outputs) }}
+        run: |
+          parts=()
+          for i in 1 2 3 4; do
+            jq -r --arg k "part_$i" '.[$k] // ""' <<<"$OUTPUTS" | base64 -d | gunzip > "$RUNNER_TEMP/part-$i.json"
+            parts+=(--part "$RUNNER_TEMP/part-$i.json")
+          done
+          bun scripts/ci-tree-json.ts "${parts[@]}" --out "$RUNNER_TEMP/checks-tree/tree.json"
       # The same record as one GSTACK_TREE_JSON line (the artifact name and the file in base64) in this step's own log, for
       # a gstack that reads it from there when the run has no artifact (internal-task-a, internal-task-b): the job log is GitHub's own
-      # record of this job and attempt, like the artifact. It is its own step, after the tests and outside their process,
-      # because gstack reads the line only from the step its run profile names (tree_log_step). Keep the step's name as it
-      # is. The sleeps keep the line well inside the step's own time window: gstack binds the line to the step by its log
-      # timestamp against the step's start and finish times, which GitHub reports to the second and which ran about 1.5 s
-      # behind the log's stamps on a Ubicloud runner (run 44845717681), so 1 s before and 2 s after was refused.
+      # record of this job and attempt, like the artifact. It is its own step, after the record is written, because gstack
+      # reads the line only from the step its run profile names (tree_log_step). Keep the step's name as it is. The sleeps
+      # keep the line well inside the step's own time window: gstack binds the line to the step by its log timestamp
+      # against the step's start and finish times, which GitHub reports to the second and which ran about 1.5 s behind the
+      # log's stamps on a Ubicloud runner (run 44845717681), so 1 s before and 2 s after was refused.
       - name: Tested tree record in the log
-        if: steps.docs.outputs.docs_only != 'true' && steps.select.outputs.selected != 'true'
+        if: steps.shards.outputs.mode == 'full'
         run: sleep 3 && echo "GSTACK_TREE_JSON checks-tree $(base64 -w0 "$RUNNER_TEMP/checks-tree/tree.json")" && sleep 5
       - name: Upload the tested tree
-        if: steps.docs.outputs.docs_only != 'true' && steps.select.outputs.selected != 'true'
+        if: steps.shards.outputs.mode == 'full'
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: checks-tree
           path: ${{ runner.temp }}/checks-tree/tree.json
           if-no-files-found: error
-      - name: Private spend tests (program spend renderer; the public copy has no private/)
-        run: if [ -d private/spend ]; then bun test private/spend/ --timeout=30000; fi
-      - name: Documentation links
-        run: python3 scripts/check-links.py
-      - name: Hub fragments (TODOS.md matches todos.d/, or its fold is still pending at land)
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: bun scripts/fold-hub-fragments.ts --check --base "$BASE"
 
   # bun run verify (docs/verify.md): rebuild every published run's analysis files from its committed receipts and fail on
   # any value that differs, then rebuild the README rankings and scoreboard page from them and check the receipts'
   # hashes. Keyless: every rebuild step runs with an empty environment. It needs full git history: the analysis scripts
   # look up the commit that added each run's preregistration and refuse to run in a shallow clone.
   verify:
+    needs: plan
+    concurrency:
+      group: ${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-verify${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
+      cancel-in-progress: true
     runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-2-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -194,6 +339,10 @@ jobs:
   # The public check took 41 seconds on the public main's 69 experiments on a 4-core machine;
   # most of the timeout is for the full clone.
   prereg:
+    needs: plan
+    concurrency:
+      group: ${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-prereg${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
+      cancel-in-progress: true
     runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-2-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -221,13 +370,41 @@ jobs:
   # history, where a keyless install, typecheck, link check and test run must pass, so a change that would break the
   # public repository fails here and not at the next export. It uploads tree-report.md only; the report JSON and the
   # held-*.tsv files carry held codes and stay on the runner.
+  # Which test run it adds on the export tree:
+  # - a push to main: the export tree's full suite in this one job (scripts/public-export/export.ts verify publishes a
+  #   commit only when a push run's job named public-export passed the step "Export tree tests (full suite)");
+  # - a pull request that changes an export input (scripts/ci/select-tests.ts --profile export prints "all": anything
+  #   under publication/, scripts/public-export/, scripts/public-safety/, runner/prereg/ or docs/benchmarks/,
+  #   scripts/prereg-ledger.ts, any FULL_RUN path (package.json, bun.lock, bunfig.toml, tsconfig.json,
+  #   scripts/run-tests.sh, .github/, tests/setup/, scripts/ci/), and every case the selector cannot decide): the full
+  #   suite split over four legs, each of which exports the tree, runs every gate on it and runs its own shard;
+  # - any other pull request: the selected test files the export tree holds, on the first leg only (the other legs stop
+  #   after the selection). [full tests] does not change this: it asks for the checks job's full run, which runs the
+  #   same tests on this tree; the full-tests label still forces the split full suite here too.
+  # The legs report what they ran, and ci-result fails unless every leg agrees. ubicloud/checks never runs the export tree,
+  # so a break only the export tree shows can merge from a pull request that changes no export input, turn main's push run
+  # red and hold publishing until it is fixed.
   public-export:
+    name: ${{ matrix.shard == 1 && 'public-export' || format('public-export shard {0} of {1}', matrix.shard, strategy.job-total) }}
     if: github.repository == 'garrytan/harness-evals'
+    needs: plan
+    concurrency:
+      group: ${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-public-export-${{ matrix.shard }}${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4]' || '[1]') }}
     runs-on: ubicloud-standard-8-ubuntu-2404
     # Over 41 runs on 2026-11-12 and 13 the export tree step took 12 to 23 minutes, the keyless step 19 to 25 and the rest
     # up to 9. A 50 minute limit cancelled 5 of them, 2 after every step had passed; 70 is 13 minutes above the slowest
     # steps added up.
     timeout-minutes: 70
+    outputs:
+      mode_1: ${{ steps.result.outputs.mode_1 }}
+      mode_2: ${{ steps.result.outputs.mode_2 }}
+      mode_3: ${{ steps.result.outputs.mode_3 }}
+      mode_4: ${{ steps.result.outputs.mode_4 }}
     steps:
       # The job holds a full-history checkout, the export stage, the public clone and docker builds at once, and the
       # runner's free disk ran out on a results PR with 526 MB of receipts (#333). Remove preinstalled toolchains this
@@ -249,9 +426,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.3
-      # Pull requests only, as in the checks job, with the export profile: a pull request that changes an export input
-      # (scripts/ci/select-tests.ts EXPORT_FULL_RUN) runs the export tree's full suite. A push to main always runs it, and
-      # a public export is published only from such a run (publication/README.md, "Before a push").
+      # Pull requests only, with the export profile: "all" (an export input changed, or the selector could not decide)
+      # means the split full suite.
       - name: Test selection (pull requests)
         id: select
         if: github.event_name == 'pull_request'
@@ -259,32 +435,53 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-tests') }}
         run: bash scripts/ci/select-step.sh "$RUNNER_TEMP/select-tests" --profile export
+      # mode: full (a push), split (a pull request whose selection is "all") or selected; run: whether this leg exports
+      # the tree, which the first leg always does.
+      - name: Which export tree tests this leg runs
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          SELECTED: ${{ steps.select.outputs.selected }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then mode=full; elif [ "$SELECTED" = true ]; then mode=selected; else mode=split; fi
+          run=false
+          if [ "$SHARD" = 1 ] || [ "$mode" = split ]; then run=true; fi
+          echo "mode=$mode run=$run"
+          { echo "mode=$mode"; echo "run=$run"; } >> "$GITHUB_OUTPUT"
       - name: Install (frozen lockfile)
+        if: steps.plan.outputs.run == 'true'
         run: bun install --frozen-lockfile
       - name: Cache the pinned export tools
+        if: steps.plan.outputs.run == 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/harness-evals/public-export
           key: >-
             public-export-tools-${{ hashFiles('scripts/public-export/tools.lock') }}
       - name: Pinned export tools (checksum-verified)
+        if: steps.plan.outputs.run == 'true'
         run: bun scripts/public-export/export.ts tools
       # The export reads the source's identities from refs/heads/main, which a pull request checkout does not create. The
       # public main is cloned first (the background step above): the reference-overlap gate drops only the common phrases its
       # harness captures, world/, harnesses/ and tasks/ hold, never those of the tree being exported.
       - name: Export tree (keyless; exit 1 is a gate verdict the next step reads)
+        if: steps.plan.outputs.run == 'true'
+        env:
+          CUTOVER: ${{ needs.plan.outputs.cutover }}
         run: |
           for _ in $(seq 900); do [ -e "$RUNNER_TEMP/public-clone.rc" ] && break; sleep 1; done
           cat "$RUNNER_TEMP/public-clone.log"
           [ "$(cat "$RUNNER_TEMP/public-clone.rc" 2>/dev/null)" = 0 ] || { echo "the public clone failed or did not finish within 15 minutes" >&2; exit 2; }
           git update-ref refs/heads/main HEAD
           rc=0
-          bun scripts/public-export/export.ts tree --source . --rev HEAD --cutover "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --out "$RUNNER_TEMP/export" --no-trufflehog --common-from "$RUNNER_TEMP/public" || rc=$?
+          bun scripts/public-export/export.ts tree --source . --rev HEAD --cutover "${CUTOVER:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" --out "$RUNNER_TEMP/export" --no-trufflehog --common-from "$RUNNER_TEMP/public" || rc=$?
           [ "$rc" -le 1 ]
       - name: Export gates
+        if: steps.plan.outputs.run == 'true'
         run: bun scripts/public-export/ci-gate.ts --report "$RUNNER_TEMP/export/report/tree-report.json" --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload the export report (Markdown only)
-        if: always()
+        if: always() && matrix.shard == 1
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -294,6 +491,7 @@ jobs:
       # The export commit becomes the clone's main, as it would be after the push, so a test that reads its base from main or
       # origin/main (the sealed governance checks) compares the export with itself, not with the public copy before it.
       - name: The export tree on top of the public history
+        if: steps.plan.outputs.run == 'true'
         run: |
           cd "$RUNNER_TEMP/public"
           git fetch -q --no-tags "$RUNNER_TEMP/export/stage" main
@@ -301,6 +499,7 @@ jobs:
           git checkout -q -B main "$tip"
           git update-ref -d refs/remotes/origin/main
       - name: Keyless install, typecheck and links on the export tree
+        if: steps.plan.outputs.run == 'true'
         working-directory: ${{ runner.temp }}/public
         run: env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 bash -c 'bun install --frozen-lockfile && bunx tsc --noEmit && python3 scripts/check-links.py'
       # The export tree's tests run through its own scripts/run-tests.sh, the command the public repository's checks job
@@ -309,13 +508,30 @@ jobs:
       # scripts/public-export/export.ts verify refuses to publish a commit unless this step passed on a push to main: keep
       # its name as it is.
       - name: Export tree tests (full suite)
-        if: steps.select.outputs.selected != 'true'
+        if: steps.plan.outputs.mode == 'full'
         working-directory: ${{ runner.temp }}/public
         run: env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 bash scripts/run-tests.sh
+      # Every leg splits the export tree's own test files the same way (scripts/ci/shard-tests.ts from this checkout, on the
+      # export tree) and runs its shard. The digest also names the public main commit the leg's export tree sits on (the
+      # parent of the commit the step above made), so ci-result fails when a publish moved public main between the legs' clones.
+      - name: Split the export tree tests into shards (pull request)
+        id: split
+        if: steps.plan.outputs.mode == 'split'
+        env:
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          set -o pipefail
+          bun scripts/ci/shard-tests.ts --root "$RUNNER_TEMP/public" --shards "$SHARDS" --workers "$(nproc)" --out "$RUNNER_TEMP/shards" | tee "$RUNNER_TEMP/split.txt"
+          public=$(git -C "$RUNNER_TEMP/public" rev-parse "main^")
+          echo "digest=$(sed -n 's/.* digest=//p' "$RUNNER_TEMP/split.txt")@$public" >> "$GITHUB_OUTPUT"
+      - name: Export tree tests (shard of the full suite, pull request)
+        if: steps.plan.outputs.mode == 'split'
+        working-directory: ${{ runner.temp }}/public
+        run: env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 bash scripts/run-tests.sh --only "$RUNNER_TEMP/shards/shard-${{ matrix.shard }}.txt"
       # A selected pull request runs the selected files the export tree holds (the export leaves some tests out); when none
       # is left it runs the full suite.
       - name: Export tree tests (selected, pull request)
-        if: steps.select.outputs.selected == 'true'
+        if: steps.plan.outputs.mode == 'selected' && matrix.shard == 1
         working-directory: ${{ runner.temp }}/public
         run: |
           kept="$RUNNER_TEMP/export-selection.txt"
@@ -327,6 +543,12 @@ jobs:
             echo "full run: the export tree holds none of the selected test files"
             env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 bash scripts/run-tests.sh
           fi
+      - name: Export leg result
+        id: result
+        env:
+          MODE: ${{ steps.plan.outputs.mode }}
+          DIGEST: ${{ steps.split.outputs.digest }}
+        run: echo "mode_${{ matrix.shard }}=$MODE:$DIGEST" | tee -a "$GITHUB_OUTPUT"
 
   # Which paths changed, so the docker job runs only when the sidecar image, its build, the fake harness it drives or the
   # image tests could have changed: a pull request is compared with its base, a push to main with the commit before it.
@@ -352,8 +574,11 @@ jobs:
   # embedded-brain case runs against an in-test fake embedder only when HE_GBRAIN_EMBEDDED_BRAIN names a brain, which it
   # does not here (that brain is built through the metering proxy with a key, scripts/build-gbrain-image.sh --embedded).
   docker-e2e:
-    needs: changes
+    needs: [plan, changes]
     if: needs.changes.outputs.gbrain == 'true'
+    concurrency:
+      group: ${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-docker-e2e${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
+      cancel-in-progress: true
     runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-4-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 40
     steps:
@@ -373,9 +598,11 @@ jobs:
 
   # The one result main's ruleset requires from this workflow. It runs even when a job it needs failed, and fails when any
   # of them failed or was cancelled; a skipped job passes here only because it was skipped by its own condition, since a
-  # job skipped by a failed dependency leaves that dependency's failure in the list.
+  # job skipped by a failed dependency leaves that dependency's failure in the list. On a pull request it also fails unless
+  # every public-export leg ran the same test mode from the same split, so a leg that read the change differently never
+  # leaves part of the export tree's suite unrun.
   ci-result:
-    needs: [checks, verify, prereg, public-export, changes, docker-e2e]
+    needs: [plan, checks-shard, checks, verify, prereg, public-export, changes, docker-e2e]
     if: always()
     runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-2-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -383,6 +610,17 @@ jobs:
       - name: Fail when a job above failed or was cancelled
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
+          EXPORT: ${{ toJSON(needs.public-export.outputs) }}
+          EXPORT_RESULT: ${{ needs.public-export.result }}
+          EVENT: ${{ github.event_name }}
         run: |
           echo "$RESULTS"
           if printf '%s' "$RESULTS" | grep -qE '"(failure|cancelled)"'; then echo "a required job failed or was cancelled"; exit 1; fi
+          if [ "$EVENT" = pull_request ] && [ "$EXPORT_RESULT" = success ]; then
+            modes=$(jq -r '[.mode_1, .mode_2, .mode_3, .mode_4] | map(. // "") | unique | join(" ")' <<<"$EXPORT")
+            case $modes in
+              *" "*) echo "the public-export legs did not all report the same mode and split: $modes"; exit 1 ;;
+              selected:|split:?*) echo "every public-export leg ran $modes" ;;
+              *) echo "a public-export leg reported no mode and split: '$modes'"; exit 1 ;;
+            esac
+          fi

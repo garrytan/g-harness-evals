@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { testedFiles } from '../scripts/ci-tree-json';
@@ -163,4 +163,37 @@ test('refuses to write tree.json when RUNNER_OS is unset', () => {
   expect(r.status).toBe(1);
   expect(r.stderr).toContain('RUNNER_OS is not set');
   expect(existsSync(r.out)).toBe(false);
+});
+
+// Value: protects=the tested tree record the checks job writes from the legs' parts covers every file any leg ran, counts a
+// builder that ran on two legs once, keeps it skipped when either leg skipped a test in it, and is never written from a
+// part of another commit or tree, so gstack's CI carry vouches only for what ran at this exact tree; fails_when=a part's
+// files are dropped, tests are summed for a file two legs ran, a skip on one leg is lost, a part naming another commit or
+// tree is merged, or a leg with no JUnit report writes anything but an empty part; why_new=the checks legs (internal-task,
+// review of #672); seam=a throwaway git repository; no_claim=bun's own JUnit output format.
+test('--part-out writes each leg\'s part and --part merges them into one record for this tree only', () => {
+  const { dir, head, tree } = repo();
+  const env = { PATH: process.env.PATH ?? '', HOME: dir, GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', RUNNER_OS: 'Linux', GITHUB_SHA: head, GITHUB_EVENT_NAME: 'push' };
+  const cli = (...args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: dir, encoding: 'utf8', env });
+  const legA = '<testsuites tests="5" skipped="0"><testsuite file="tests/builder.test.ts" tests="2" skipped="0"></testsuite><testsuite file="tests/a.test.ts" tests="3" skipped="0"></testsuite></testsuites>';
+  const legB = '<testsuites tests="6" skipped="1"><testsuite file="tests/builder.test.ts" tests="2" skipped="1"></testsuite><testsuite file="./tests/b.test.ts" tests="4" skipped="0"></testsuite></testsuites>';
+  writeFileSync(join(dir, 'a.xml'), legA);
+  writeFileSync(join(dir, 'b.xml'), legB);
+  expect(cli('--junit', join(dir, 'a.xml'), '--part-out', join(dir, 'p', 'a.json')).status).toBe(0);
+  expect(cli('--junit', join(dir, 'b.xml'), '--part-out', join(dir, 'p', 'b.json')).status).toBe(0);
+  expect(cli('--part-out', join(dir, 'p', 'none.json')).status).toBe(0);
+  expect(JSON.parse(readFileSync(join(dir, 'p', 'none.json'), 'utf8'))).toEqual({ sha: head, tree, files: {} });
+  expect(JSON.parse(readFileSync(join(dir, 'p', 'b.json'), 'utf8'))).toEqual({ sha: head, tree, files: { 'tests/builder.test.ts': { tests: 1, skipped: true }, 'tests/b.test.ts': { tests: 4, skipped: false } } });
+  const out = join(dir, 'out', 'tree.json');
+  const merged = cli('--part', join(dir, 'p', 'a.json'), '--part', join(dir, 'p', 'b.json'), '--part', join(dir, 'p', 'none.json'), '--out', out);
+  expect(merged.status).toBe(0);
+  const rec = JSON.parse(readFileSync(out, 'utf8'));
+  expect({ sha: rec.sha, tree: rec.tree, files: rec.files, tests: rec.tests, skipped_files: rec.skipped_files }).toEqual({ sha: head, tree, files: ['tests/a.test.ts', 'tests/b.test.ts', 'tests/builder.test.ts'], tests: 9, skipped_files: ['tests/builder.test.ts'] });
+  for (const bad of [{ sha: 'c'.repeat(40), tree }, { sha: head, tree: 'd'.repeat(40) }]) {
+    writeFileSync(join(dir, 'p', 'bad.json'), JSON.stringify({ ...bad, files: { 'tests/z.test.ts': { tests: 1, skipped: false } } }));
+    rmSync(out, { force: true });
+    const r = cli('--part', join(dir, 'p', 'a.json'), '--part', join(dir, 'p', 'bad.json'), '--out', out);
+    expect({ bad, status: r.status, refused: r.stderr.includes('bad.json names commit'), written: existsSync(out) }).toEqual({ bad, status: 1, refused: true, written: false });
+  }
+  expect(cli('--part', join(dir, 'p', 'a.json'), '--part-out', join(dir, 'p', 'x.json')).status).toBe(2);
 });
