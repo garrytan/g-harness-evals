@@ -49,7 +49,7 @@ The change is supply-only. It was made after a pilot that failed on spend alone,
 
 ## 3. 2026-11-28: the analysis script, committed before any counted QM result is read
 
-**What changed:** this amendment adds [`scripts/frontier-harbor/qm-shootout.ts`](../../../scripts/frontier-harbor/qm-shootout.ts), its tests in [`tests/frontier-harbor-qm-shootout.test.ts`](../../../tests/frontier-harbor-qm-shootout.test.ts), and [`analysis-spec.json`](analysis-spec.json). The plan's "The calls" says: "the script that computes these readings is committed, with tests, as a dated amendment before any counted QM result is read. It reuses the shootout's scoring, pairing, test and label functions unchanged." No rule changes.
+**What changed:** this amendment adds `scripts/frontier-harbor/qm-shootout.ts`, its tests in `tests/frontier-harbor-qm-shootout.test.ts`, and [`analysis-spec.json`](analysis-spec.json). The plan's "The calls" says: "the script that computes these readings is committed, with tests, as a dated amendment before any counted QM result is read. It reuses the shootout's scoring, pairing, test and label functions unchanged." No rule changes.
 
 **When:** this was committed while the Opus and Sol main stages were running, and before any of their counted records was read. The pilots' records were read only for the pilot checks (pass counts, 429s, spend, minutes per trial and QM's own checks), as the plan's Pilot section requires.
 
