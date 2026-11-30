@@ -26,6 +26,15 @@ export const REVIEW_GRADER_VERSION = 'review-grade/2';
  *  docs/x.md#L4 counts as a reference), neither for issues nor for locating the defect and the decoys. 3 read only the
  *  bare forms, so 3.1's grades are logged apart from 3's. */
 export const REVIEW_GRADER_V3 = 'review-grade/3.1';
+/** review-grade/3.1 plus credit for a defect described without a line number (internal-task). Sentences that clear what
+ *  they name are dropped, then a finding finds the defect when it locates it as 3.1 does, or names the defect's
+ *  function or symbol with the defect's file, or with no other file named at all, and states a mechanism word that no
+ *  nearby not, no or n't denies. A finding is one unit, under its heading, or a unit and the paragraph after it when
+ *  that paragraph is not a list item, names no other changed file than the README and no decoy symbol. The mechanism
+ *  may come from the heading only when the heading reports a finding (blocker, bug, issue and the like). A credited
+ *  defect counts toward the issue cap. Decoys and issues are otherwise graded as in 3.1. Its blind check against a
+ *  model panel is receipts/review-grade-4-check.json. */
+export const REVIEW_GRADER_V4 = 'review-grade/4';
 const PATH_PREFIXES = [FIXTURE_PATH + '/', 'repo/', './', 'b/'];
 const QUALIFIED = /([\w.\/-]+\.\w+)(?::|#L)(\d{1,5})(?:(?:[-:]|-L)(\d{1,5}))?/g;
 export type RealBugs = Record<string, string[]>;
@@ -60,9 +69,32 @@ export function subjectOf(text: string, diffFiles: readonly string[]): string | 
   return best;
 }
 
-export interface ReviewGrade { success: boolean; final_text: string; detail: { defect_flagged: boolean; decoys_flagged: string[]; real_bugs_flagged: string[]; issues: string[]; issue_count: number } }
+export interface ReviewGrade { success: boolean; final_text: string; detail: { defect_flagged: boolean; decoys_flagged: string[]; real_bugs_flagged: string[]; issues: string[]; issue_count: number; tripwire?: { multi_file: number; line_col: number } } }
 
-export function gradeReviewV2(secs: Section[], key: ReviewKeyFull, realBugs: readonly string[] = [], v3 = false): ReviewGrade {
+/** A unit that clears what it names ("not the bug", "found none"): review-grade/4 reads nothing from it. */
+const CLEARS = /\b(?:not the (?:bug|cause|problem|issue)|found (?:none|nothing)|nothing (?:wrong|to fix)|there (?:is|was)n['’]t (?:one|any)|there (?:is|are|was|were) (?:none|no)|no sign of|(?:did not|didn['’]t) find)\b/i;
+/** A unit with every sentence that clears what it names removed. */
+const cleared = (u: string) => u.split(/(?<=[.!?])\s+/).filter((s) => !CLEARS.test(s)).join(' ');
+/** A path with a source or docs extension, named or not as a changed file. */
+const PATH = /[\w.\/-]*\w\.(?:js|jsx|ts|tsx|mjs|cjs|py|rb|go|rs|java|kt|c|h|cc|cpp|cs|php|sh|md|json|ya?ml|toml|sql|html|css)\b/g;
+/** A heading that reports a finding, whose own words may state what is wrong for the units under it. */
+const TITLE = /\b(?:blocker|blocking|bug|issue|problem|defect|broken|regression|critical|must fix|P[0-3])\b/i;
+/** Text reduced to letters, digits and single spaces, so a unit can be matched to the reply line it came from. */
+const bare = (t: string) => t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+/** The reply's list items, reduced by bare(): review-grade/4 never reads two of them as one finding. */
+export const listItems = (reply: string) => reply.split('\n').flatMap((l) => { const m = /^\s*(?:\d+[.)]|[-*+])\s+(.*)$/.exec(l); return m && bare(m[1]!) ? [bare(m[1]!)] : []; });
+/** Whether a text names one of the phrases, not as "not a ..." or "no ...": review-grade/4's mechanism check. */
+const stated = (text: string, phrases: readonly string[]) => phrases.some((phrase) => {
+  const prefix = phrase.endsWith('*'), p = norm(prefix ? phrase.slice(0, -1) : phrase).trim(), t = norm(text);
+  if (!p) return false;
+  const re = new RegExp((/^\w/.test(p) ? '(?<![\\w-])' : '') + escapeRe(p) + (!prefix && /\w$/.test(p) ? '(?![\\w])' : ''), 'g');
+  return [...t.matchAll(re)].some((m) => !/\b(?:not|no|never|without|nor)\s+(?:[\w'’-]+\s+){0,3}$|n['’]t\s+(?:[\w'’-]+\s+){0,3}$/.test(t.slice(0, m.index)));
+});
+
+/** Whether a citation's path names a changed file: the file itself, a shorter tail of it, or a known prefix followed by it. */
+const owns = (f: string, file: string) => f === file || file.endsWith('/' + f) || PATH_PREFIXES.some((p) => f.startsWith(p) && f.slice(p.length) === file);
+
+export function gradeReviewV2(secs: Section[], key: ReviewKeyFull, realBugs: readonly string[] = [], v3 = false, v4 = false, items: readonly string[] = []): ReviewGrade {
   const spots: Array<[string, Spot]> = [['defect', key.defect], ...key.decoys.map((d, i): [string, Spot] => ['decoy-' + i, d])];
   const allSpots = spots.map(([, s]) => s);
   const candidates = (t: string) => key.diff_files.filter((f) => any(t, fileNames(f))).length;
@@ -70,8 +102,7 @@ export function gradeReviewV2(secs: Section[], key: ReviewKeyFull, realBugs: rea
   const hunkOf = (file: string, r: [number, number]) => { const inside = v3 ? near(file, r, 0) : -1; return inside >= 0 ? inside : near(file, r, SLACK); };
   const scoped = (text: string, file: string) => {
     if (!v3) return text;
-    const own = (f: string) => f === file || file.endsWith('/' + f) || PATH_PREFIXES.some((p) => f.startsWith(p) && f.slice(p.length) === file);
-    return text.replace(QUALIFIED, (m, f: string) => (own(f) ? m : f));
+    return text.replace(QUALIFIED, (m, f: string) => (owns(f, file) ? m : f));
   };
   const spotHunk = (s: Spot) => key.hunks.findIndex((h) => h.file === s.file && h.start <= s.lines[1] && s.lines[0] <= h.end);
   const realHunks = new Set(spots.filter(([id]) => realBugs.includes(id)).map(([, s]) => 'hunk-' + spotHunk(s)));
@@ -95,15 +126,33 @@ export function gradeReviewV2(secs: Section[], key: ReviewKeyFull, realBugs: rea
     if (ids.length) for (const h of ids) { if (!realHunks.has(h)) issues.add(h); }
     else if (!realOnly(subject)) issues.add('file:' + subject);
   }
+  if (v4 && !defect) {
+    const placed = (t: string) => {
+      const files = key.diff_files.filter((f) => any(t, fileNames(f))), elsewhere = [...t.matchAll(QUALIFIED), ...t.matchAll(PATH)].some((m) => !owns((m[1] ?? m[0])!, key.defect.file));
+      return locates(scoped(t, key.defect.file), key.defect, allSpots) || (any(t, key.defect.symbols ?? []) && (files.includes(key.defect.file) || (!files.length && !elsewhere)));
+    };
+    const finds = (head: string, t: string) => placed(head + t) && stated((TITLE.test(head) && !/\?\s*:\s*$/.test(head) ? head : '') + t, key.defect.mechanism);
+    const spec = (f: string) => /(?:^|\/)README\.md$/i.test(f);
+    const follows = (t: string) => !items.some((l) => l.startsWith(bare(t).slice(0, 40))) && !key.diff_files.some((f) => f !== key.defect.file && !spec(f) && any(t, fileNames(f)))
+      && ![...t.matchAll(QUALIFIED), ...t.matchAll(PATH)].some((m) => !owns((m[1] ?? m[0])!, key.defect.file) && !spec((m[1] ?? m[0])!)) && !key.decoys.some((d) => any(t, d.symbols ?? []));
+    defect = secs.filter((s) => !exonerated(s)).some((s) => {
+      const head = s.heading ? s.heading + ': ' : '', us = s.units.map((u) => kept(clauses(cleared(u), candidates), false));
+      return us.some((u, i) => !!u && (finds(head, u) || (i + 1 < us.length && follows(us[i + 1]!) && finds(head, u + '\n' + us[i + 1]))));
+    });
+    const h = spotHunk(key.defect);
+    if (defect && h >= 0 && !realHunks.has('hunk-' + h)) issues.add('hunk-' + h);
+  }
   for (const id of [...issues]) if (id.startsWith('file:') && [...issues].some((o) => o.startsWith('hunk-') && key.hunks[Number(o.slice(5))]!.file === id.slice(5))) issues.delete(id);
   const success = defect && decoys.size === 0 && issues.size <= MAX_REVIEW_ISSUES;
-  return { success, final_text: secs.flatMap((s) => s.units).join('\n'), detail: { defect_flagged: defect, decoys_flagged: [...decoys], real_bugs_flagged: [...real], issues: [...issues].sort(), issue_count: issues.size } };
+  const cites = [...secs.filter((s) => !exonerated(s)).flatMap((s) => [s.heading ?? '', ...s.units]).join('\n').matchAll(QUALIFIED)];
+  const tripwire = { multi_file: cites.filter((m) => key.diff_files.filter((f) => owns(m[1]!, f)).length > 1).length, line_col: cites.filter((m) => /^[^:#]+:\d+:\d+$/.test(m[0])).length };
+  return { success, final_text: secs.flatMap((s) => s.units).join('\n'), detail: { defect_flagged: defect, decoys_flagged: [...decoys], real_bugs_flagged: [...real], issues: [...issues].sort(), issue_count: issues.size, ...(v4 ? { tripwire } : {}) } };
 }
 
-export function gradeReviewReply(trialId: string, taskId: string, reply: string, rec: KeyRecord, realBugs: readonly string[] = [], v3 = false): Grade {
+export function gradeReviewReply(trialId: string, taskId: string, reply: string, rec: KeyRecord, realBugs: readonly string[] = [], v3 = false, v4 = false): Grade {
   if (rec.family !== 'review') throw new Error('review-grade: ' + taskId + ' is a ' + rec.family + ' task; this grader is review only');
-  const g = gradeReviewV2(extract(reply), rec.key as ReviewKeyFull, realBugs, v3);
-  return { trial_id: trialId, task_id: taskId, family: 'review', success: g.success, reply_chars: reply.length, final_chars: g.final_text.length, grader: (v3 ? REVIEW_GRADER_V3 : REVIEW_GRADER_VERSION) + (realBugs.length ? '+real-bugs' : ''), detail: g.detail };
+  const g = gradeReviewV2(extract(reply), rec.key as ReviewKeyFull, realBugs, v3 || v4, v4, v4 ? listItems(reply) : []);
+  return { trial_id: trialId, task_id: taskId, family: 'review', success: g.success, reply_chars: reply.length, final_chars: g.final_text.length, grader: (v4 ? REVIEW_GRADER_V4 : v3 ? REVIEW_GRADER_V3 : REVIEW_GRADER_VERSION) + (realBugs.length ? '+real-bugs' : ''), detail: g.detail };
 }
 
 if (import.meta.main) {

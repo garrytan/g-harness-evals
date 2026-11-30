@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Report for one quick look (internal-task, R112): grades a quicklook.ts results folder with review-grade/3.1 and writes what
+// Report for one quick look (internal-task, R112): grades a quicklook.ts results folder with review-grade/4 and writes what
 // the edition revision did against plain QM on the same slice. It publishes no number; it says whether the revision
 // earns a full counted rerun and where it fails.
 //
@@ -29,7 +29,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync,
 import { dirname, join, resolve } from 'node:path';
 import type { KeyRecord } from './edition-fixture.ts';
 import type { Grade } from './edition-grade.ts';
-import { gradeReviewReply, REVIEW_GRADER_V3, type RealBugs } from './review-grade.ts';
+import { gradeReviewReply, REVIEW_GRADER_V4, type RealBugs } from './review-grade.ts';
 import type { TurnRecord } from './s1e-count.ts';
 import { clusteredPairedDelta, type PairedDelta } from '../../../runner/stats/paired.ts';
 
@@ -53,7 +53,7 @@ export function score(records: TurnRecord[], keys: Record<string, KeyRecord>, re
     const key = keys[record.task_id];
     if (!key) throw new Error('quicklook-report: no key for task ' + record.task_id);
     if (record.status !== 'ok') return { record, grade: null, valid: true, success: 0 };
-    const grade = gradeReviewReply(record.trial_id, record.task_id, record.reply_text ?? '', key, realBugs[record.task_id] ?? [], true);
+    const grade = gradeReviewReply(record.trial_id, record.task_id, record.reply_text ?? '', key, realBugs[record.task_id] ?? [], true, true);
     return { record, grade, valid: true, success: grade.success ? 1 : 0 };
   });
 }
@@ -81,6 +81,7 @@ export function cellSummary(rows: Scored[]) {
     over_cap: rate(graded.filter((r) => detail(r).issue_count > 3).length, graded.length),
     issue_counts: Object.fromEntries(ISSUE_BINS.map((b) => [b, graded.filter((r) => bin(detail(r).issue_count) === b).length])),
     contaminated: rows.filter((r) => r.record.counts?.contaminated).map((r) => r.record.trial_id),
+    tripwire: graded.reduce((a, r) => { const t = (r.grade!.detail as { tripwire?: { multi_file: number; line_col: number } }).tripwire; return { multi_file: a.multi_file + (t?.multi_file ?? 0), line_col: a.line_col + (t?.line_col ?? 0) }; }, { multi_file: 0, line_col: 0 }),
     usd: rows.reduce((a, r) => a + (r.record.usage?.usd ?? 0), 0),
   };
 }
@@ -119,13 +120,16 @@ const frac = (r: { k: number; n: number }) => r.k + '/' + r.n;
 const pts = (x: number) => (x >= 0 ? '+' : '') + (100 * x).toFixed(1);
 const delta = (d: ReturnType<typeof brief> | null) => (d ? pts(d.delta) + ' points [' + (d.ci95 ? pts(d.ci95[0]) + ', ' + pts(d.ci95[1]) : 'n/a') + '], p ' + d.p_two_sided.toFixed(3) + ', ' + d.n_tasks + ' tasks, MDD80 est. ' + (d.mdd80 === null ? 'n/a' : (100 * d.mdd80).toFixed(1)) : 'n/a');
 
+const tripwire = (cells: Record<string, ReturnType<typeof cellSummary>>) => Object.values(cells).reduce((a, c) => ({ multi_file: a.multi_file + c.tripwire.multi_file, line_col: a.line_col + c.tripwire.line_col }), { multi_file: 0, line_col: 0 });
+
 export function render(run: Record<string, unknown>, cells: Record<string, ReturnType<typeof cellSummary>>, cmp: ReturnType<typeof paired>, note: string | null): string {
   const lines = [
     '# Quick look, attempt ' + run.attempt + ' (publishes no number, R112)',
     '',
     '- **Edition:** gstack ' + run.edition_sha + (note ? ' (' + note + ')' : ''),
     '- **QM:** ' + run.qm_commit + (run.qm_commit_date ? ' (' + run.qm_commit_date + ')' : '') + '; bank sha256 ' + run.bank_sha256 + '; ' + (run.tasks as string[]).length + ' tasks x ' + run.reps + ' reps',
-    '- **Grader:** ' + REVIEW_GRADER_V3 + ' (the S1 correction\'s Rule A, with line references counted against the hunk they fall in and kept on the file they name). Edition minus plain is paired by task, task-clustered bootstrap 95% interval.',
+    '- **Grader:** ' + REVIEW_GRADER_V4 + ' (the S1 correction\'s Rule A, with line references counted against the hunk they fall in and kept on the file they name, and a defect found when one finding of the reply names its function or symbol and what is wrong, with or without a line number). Edition minus plain is paired by task, task-clustered bootstrap 95% interval.',
+    '- **Tripwire:** ' + tripwire(cells).multi_file + ' citation(s) match more than one changed file; ' + tripwire(cells).line_col + ' use a file:line:column form.',
     '',
     '## Edition minus plain, task success',
     '',
@@ -190,13 +194,13 @@ if (import.meta.main) {
   writeFileSync(join(results, 'report.json'), JSON.stringify({ ...run, shards, note, cells_missing: missing, tasks_missing: missingTasks, cells, paired: cmp }, null, 2) + '\n');
   writeFileSync(join(results, 'report.md'), render(run, cells, cmp, note) + (missing ? '\n**Incomplete:** ' + missing + ' planned trials have no record' + (missingTasks.length ? ', including every trial of ' + missingTasks.join(', ') + ' (no run.json came back from their shard)' : '') + '.\n' : ''));
   const log = resolve(arg('--attempts') ?? join(dirname(results), 'attempts.jsonl'));
-  const line = { attempt: run.attempt, grader: REVIEW_GRADER_V3, slice: { tasks: run.tasks.length + missingTasks.length, reps: Number(run.reps) }, edition_sha: run.edition_sha, note, qm_commit: run.qm_commit, bank_sha256: run.bank_sha256, date: new Date().toISOString(), results, cells_missing: missing,
+  const line = { attempt: run.attempt, grader: REVIEW_GRADER_V4, slice: { tasks: run.tasks.length + missingTasks.length, reps: Number(run.reps) }, edition_sha: run.edition_sha, note, qm_commit: run.qm_commit, bank_sha256: run.bank_sha256, date: new Date().toISOString(), results, cells_missing: missing,
     success: Object.fromEntries(Object.entries(cells).map(([k, c]) => [k, frac(c.success)])), opens: Object.fromEntries(Object.entries(cells).filter(([k]) => k.endsWith('/edition')).map(([k, c]) => [k, frac(c.opens)])),
-    paired: { per_model: cmp.per_model, pooled: cmp.pooled }, usd: Object.values(cells).reduce((a, c) => a + c.usd, 0) };
+    paired: { per_model: cmp.per_model, pooled: cmp.pooled }, tripwire: tripwire(cells), usd: Object.values(cells).reduce((a, c) => a + c.usd, 0) };
   const lock = log + '.lock';
   for (let i = 0; ; i++) { try { closeSync(openSync(lock, 'wx')); break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || i >= 600) throw e; Bun.sleepSync(100); } }
   try {
-    const same = (l: string) => { try { const o = JSON.parse(l); return o.results === results && o.grader === REVIEW_GRADER_V3; } catch { return false; } };
+    const same = (l: string) => { try { const o = JSON.parse(l); return o.results === results && o.grader === REVIEW_GRADER_V4; } catch { return false; } };
     const kept = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((l) => l.trim() && !same(l)) : [];
     writeFileSync(log + '.tmp', [...kept, JSON.stringify(line)].join('\n') + '\n');
     renameSync(log + '.tmp', log);

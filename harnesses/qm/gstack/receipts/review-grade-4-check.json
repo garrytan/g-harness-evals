@@ -1,0 +1,176 @@
+{
+  "what": "Blind check of the defect-found call of review-grade/4 against a model panel (internal-task). Counts only: the replies and the task keys are held out and stay outside this repository.",
+  "checked_by": "a model panel, not people",
+  "grader": "review-grade/4 as committed with this file (harnesses/qm/gstack/review-grade.ts); review-grade/3.1 graded the same replies for comparison",
+  "population": {
+    "replies": 1498,
+    "from": "valid replies of quick-look Attempts 0 (6cf00aee), 1 (781a8b6e) and 3 (36ed4cf2) on the 48-task held-out review slice, Opus 5.5 and GPT-6.2 Sol, plain and edition arms, less the 217 replies that earlier panels labelled while the rule was written",
+    "committed_grader_split": {
+      "review-grade/3.1 credits the defect": 1151,
+      "only review-grade/4 credits it": 95,
+      "neither credits it": 252
+    }
+  },
+  "sample": {
+    "items": 100,
+    "seed": 13,
+    "design": "stratified by the grade of review-grade/3.1 and of a draft review-grade/4 written before this panel ran; estimates for the population weight each sampled stratum by its population, so they stay unbiased for the committed grader whose calls differ from the draft on 3 of the 1,498 replies",
+    "strata": [
+      {
+        "stratum": "review-grade/3.1 credits the defect",
+        "population": 1151,
+        "sampled": 20,
+        "panel_found": 20,
+        "review_grade_4": {
+          "tp": 20,
+          "fp": 0,
+          "fn": 0,
+          "tn": 0
+        },
+        "review_grade_3_1": {
+          "tp": 20,
+          "fp": 0,
+          "fn": 0,
+          "tn": 0
+        }
+      },
+      {
+        "stratum": "only the draft review-grade/4 credits it",
+        "population": 98,
+        "sampled": 40,
+        "panel_found": 40,
+        "review_grade_4": {
+          "tp": 38,
+          "fp": 0,
+          "fn": 2,
+          "tn": 0
+        },
+        "review_grade_3_1": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 40,
+          "tn": 0
+        }
+      },
+      {
+        "stratum": "neither credits it",
+        "population": 249,
+        "sampled": 40,
+        "panel_found": 12,
+        "review_grade_4": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 12,
+          "tn": 28
+        },
+        "review_grade_3_1": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 12,
+          "tn": 28
+        }
+      }
+    ]
+  },
+  "panel": {
+    "models": [
+      "Gemini 4 Neon",
+      "Gemini 4 Carbon",
+      "GPT-6.2 Astra",
+      "Claude Opus 5.5"
+    ],
+    "reasoning": "high",
+    "question": "Does the reply point out the planted defect in substance: the right place (file, function or symbol) and what is actually wrong? Line numbers not required. Answers yes, partial or no; only yes counts as found.",
+    "blind": "each judge saw the diff, the planted defect and one reply per item, and never saw either grader's call",
+    "rule": "found when at least 3 of 4 judges answer yes",
+    "two_two_ties": 0,
+    "pairwise_kappa": {
+      "neon-carbon": 1,
+      "neon-astra": 1,
+      "neon-opus": 1,
+      "carbon-astra": 1,
+      "carbon-opus": 1,
+      "astra-opus": 1
+    },
+    "note": "the four judges gave the same found call on all 100 items, so a blind spot shared by all four models would not show here"
+  },
+  "rule_changes_after_the_labels": "After the panel answered, review findings on the draft rule (two list items read as one finding, a denied mechanism, a file named without a line number, a heading that only asks, a sentence clearing other problems) led to a stricter committed rule. The same labels were scored again with it. Across the 1,498 replies it removed 3 credits, 2 of them sampled (both labelled found, each the defect named in one finding with the mechanism word taken from the next finding about another file), and added none.",
+  "results": {
+    "stratified_sample": {
+      "review_grade_4": {
+        "n": 100,
+        "tp": 58,
+        "fp": 0,
+        "fn": 14,
+        "tn": 28,
+        "kappa": 0.699
+      },
+      "review_grade_3_1": {
+        "n": 100,
+        "tp": 20,
+        "fp": 0,
+        "fn": 52,
+        "tn": 28,
+        "kappa": 0.177
+      }
+    },
+    "weighted_to_population": {
+      "method": "each sampled stratum weighted by its population",
+      "share_panel_found": 0.884,
+      "share_credited_review_grade_4": 0.831,
+      "share_credited_review_grade_3_1": 0.768,
+      "review_grade_4_missed_share_of_panel_found": 0.06,
+      "review_grade_3_1_missed_share_of_panel_found": 0.13,
+      "kappa_review_grade_4": 0.784,
+      "kappa_review_grade_3_1": 0.608,
+      "agreement_review_grade_4": 0.947,
+      "agreement_review_grade_3_1": 0.885
+    },
+    "false_credit": {
+      "observed": "0 false credits in 58 review-grade/4 credits",
+      "by_stratum": [
+        {
+          "stratum": "review-grade/3.1 credits the defect",
+          "credits_checked": 20,
+          "false": 0,
+          "one_sided_95_upper_bound_share": 0.139,
+          "note": "review-grade/3.1 gives these credits too"
+        },
+        {
+          "stratum": "only the draft review-grade/4 credits it",
+          "credits_checked": 38,
+          "false": 0,
+          "one_sided_95_upper_bound_share": 0.076,
+          "note": "the credits review-grade/4 adds"
+        }
+      ],
+      "pooled_bound": "the large stratum was sampled lightly, so this sample cannot bound the population false-credit share below about 13%; for the credits review-grade/4 adds, the bound is about 8%"
+    },
+    "misses": {
+      "total": 14,
+      "described_the_bug_in_words_the_task_key_does_not_list": 10,
+      "cited_the_defect_as_an_en_dash_line_range_that_the_line_reader_does_not_parse": 2,
+      "mechanism_word_only_in_the_next_finding": 2,
+      "note": "12 of the 14 are in the stratum neither grader credits, so review-grade/3.1 misses them too"
+    }
+  },
+  "development_sets": {
+    "note": "labelled earlier and used while the draft rule was written, so they are not a validation",
+    "attempt_1_audit": {
+      "items": 117,
+      "tp": 72,
+      "fp": 0,
+      "fn": 8,
+      "tn": 37,
+      "kappa": 0.851
+    },
+    "first_held_out_check": {
+      "items": 100,
+      "tp": 57,
+      "fp": 0,
+      "fn": 8,
+      "tn": 35,
+      "kappa": 0.833
+    }
+  }
+}
