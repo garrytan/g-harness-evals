@@ -96,7 +96,7 @@ In qm-native, `memory-provider.ts` reads gbrain with `query` instead of `recall`
 
 Both images fetch QM by commit (`QM_COMMIT`), not by tag: `git fetch --depth 1 origin <sha>`, then the build fails unless `git rev-parse HEAD` equals that sha. Both carry the labels `harness-eval.commit` and `harness-eval.version`.
 
-**`prepare.sh` refuses stale images.** Before the stack starts, the `harness-eval.commit` label on `QM_IMAGE` and `QM_SANDBOX_IMAGE` must equal `pin.json` `commit`; a missing or other-commit image exits 2 (HE-RUN-006). The tags are reused across pins, and a `v0.1.15` core with no `HARNESS` set runs QM's mock harness (canned replies, no model call).
+**`prepare.sh` refuses stale images.** Before the stack starts, the `harness-eval.commit` label on `QM_IMAGE` and `QM_SANDBOX_IMAGE` must equal `pin.json` `commit`, or the commit `QM_PIN_COMMIT` names when it is set (only the quick look sets it, [gstack/README.md](gstack/README.md)); a missing or other-commit image exits 2 (HE-RUN-006). The tags are reused across pins, and a `v0.1.15` core with no `HARNESS` set runs QM's mock harness (canned replies, no model call).
 
 - **`Dockerfile`** builds QM core from the pinned source the way the repository's `deploy/core/Dockerfile` does at that commit: same `node:24.22.1-alpine3.24` digest, `npm ci --omit=dev --ignore-scripts`, connector SDK build, the same runtime `COPY` list.
   - **Added:** Docker CLI and bash for the local sandbox backend, `adapter.sh`, `qm-api.mjs` and `qm-directory.mjs`. `GIT_SHA` is set to the commit, as QM's own build argument does.

@@ -1,0 +1,137 @@
+{
+  "run_id": "anatomy-capture-qm-review-quicklook-dry-run",
+  "attempt": 0,
+  "edition_sha": "781a8b6e2bae3b55a3aeba5464fc4a46016da30f",
+  "edition_manifest_sha256": "404818e6fc2ab3e2000800206da1397e4f9f2fc927bd7323dc5dede151fe5205",
+  "qm_commit": "d6927cb86e026539e590b6b676f879cb2f92eff7",
+  "qm_commit_date": null,
+  "bank_sha256": null,
+  "tasks": [
+    "dry-rev-01"
+  ],
+  "seed": 4173,
+  "arms": [
+    "plain",
+    "edition"
+  ],
+  "models": [
+    "anthropic:claude-opus-5-5",
+    "openai:gpt-6.2-sol"
+  ],
+  "reps": 1,
+  "lease_usd": 5,
+  "dry_run": true,
+  "date": "2026-11-29T14:34:03.784Z",
+  "trials_recorded": 4,
+  "complete": true,
+  "missing": [],
+  "cells": {
+    "anthropic:claude-opus-5-5/plain": {
+      "trials": 1,
+      "ok": 1,
+      "by_status": {
+        "ok": 1,
+        "turn_error": 0,
+        "model_error": 0,
+        "infra_error": 0,
+        "context_length": 0,
+        "timeout": 0
+      },
+      "not_ok": [],
+      "open_matched": 0,
+      "open_any": 0,
+      "complete_read": 0,
+      "first_step": 0,
+      "approvals_answered": 0,
+      "contaminated": [],
+      "usd": 0.000096,
+      "wall_s": 0.556
+    },
+    "anthropic:claude-opus-5-5/edition": {
+      "trials": 1,
+      "ok": 1,
+      "by_status": {
+        "ok": 1,
+        "turn_error": 0,
+        "model_error": 0,
+        "infra_error": 0,
+        "context_length": 0,
+        "timeout": 0
+      },
+      "not_ok": [],
+      "open_matched": 1,
+      "open_any": 1,
+      "complete_read": 1,
+      "first_step": 1,
+      "approvals_answered": 0,
+      "contaminated": [],
+      "usd": 0.00012000000000000002,
+      "wall_s": 0.692
+    },
+    "openai:gpt-6.2-sol/plain": {
+      "trials": 1,
+      "ok": 1,
+      "by_status": {
+        "ok": 1,
+        "turn_error": 0,
+        "model_error": 0,
+        "infra_error": 0,
+        "context_length": 0,
+        "timeout": 0
+      },
+      "not_ok": [],
+      "open_matched": 0,
+      "open_any": 0,
+      "complete_read": 0,
+      "first_step": 0,
+      "approvals_answered": 0,
+      "contaminated": [],
+      "usd": 0.007836,
+      "wall_s": 0.478
+    },
+    "openai:gpt-6.2-sol/edition": {
+      "trials": 1,
+      "ok": 1,
+      "by_status": {
+        "ok": 1,
+        "turn_error": 0,
+        "model_error": 0,
+        "infra_error": 0,
+        "context_length": 0,
+        "timeout": 0
+      },
+      "not_ok": [],
+      "open_matched": 1,
+      "open_any": 1,
+      "complete_read": 1,
+      "first_step": 1,
+      "approvals_answered": 0,
+      "contaminated": [],
+      "usd": 0.010256,
+      "wall_s": 0.697
+    }
+  },
+  "leftover": {
+    "containers": [],
+    "volumes": [],
+    "networks": []
+  },
+  "checks": {
+    "claim0_index_lists_whole_descriptions": true,
+    "claim0_skill_call_returns_body_whole": true,
+    "claim1_review_path_rewritten": true,
+    "claim1_synced_diff_base_runs": true,
+    "git_on_path": true,
+    "trials": true,
+    "all_ok": true,
+    "edition_opens_reads_and_steps": true,
+    "forced_body_in_prompt": true,
+    "plain_untouched": true,
+    "no_contamination": true,
+    "approvals_as_shipped": true,
+    "edition_tree_synced": true,
+    "usage_reconciled": true,
+    "injected_fault_caught": true,
+    "nothing_left_behind": true
+  }
+}

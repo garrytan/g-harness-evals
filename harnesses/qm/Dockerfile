@@ -22,11 +22,11 @@ RUN apk add --no-cache git \
     && echo "qm checkout $(git rev-parse HEAD)" \
     && rm -rf /src/.git
 # Core files that come and go between QM commits (plugins/web-ui/server and app-edit.ts until 2026-11-07,
-# desktop/assets/becalmed-off-halfway-rock.webp after) are staged only when QM's own deploy/core/Dockerfile at the
-# commit copies them, so one Dockerfile builds the pin and newer main the way QM builds each.
+# desktop/assets/becalmed-off-halfway-rock.webp, cli/src/frontmatter.ts and db/ after) are staged only when QM's own
+# deploy/core/Dockerfile at the commit copies them, so one Dockerfile builds the pin and newer main the way QM builds each.
 RUN mkdir -p /qm-optional && cd /src \
-    && for p in plugins/web-ui/server plugins/web-ui/src/app-edit.ts desktop/assets/becalmed-off-halfway-rock.webp; do \
-         if grep -q "^COPY $p " deploy/core/Dockerfile; then mkdir -p "/qm-optional/$(dirname "$p")" && cp -a "$p" "/qm-optional/$p" || exit 1; fi; \
+    && for p in plugins/web-ui/server plugins/web-ui/src/app-edit.ts desktop/assets/becalmed-off-halfway-rock.webp cli/src/frontmatter.ts db; do \
+         if grep -Eq "^COPY (.* )?$p( |$)" deploy/core/Dockerfile; then mkdir -p "/qm-optional/$(dirname "$p")" && cp -a "$p" "/qm-optional/$p" || exit 1; fi; \
        done \
     && echo "qm optional core files: $(cd /qm-optional && find . -maxdepth 4 -mindepth 1 | sort | tr '\n' ' ')"
 

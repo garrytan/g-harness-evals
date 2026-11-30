@@ -30,7 +30,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { DUMMY_KEY_PREFIX, ORG_SCOPE, ROOT, imageInfo, lockHost, qmClient, upStack, type Call } from './qm-stack.ts';
+import { DUMMY_KEY_PREFIX, ORG_SCOPE, ROOT, attributeSandboxes, imageInfo, lockHost, qmClient, upStack, type Call } from './qm-stack.ts';
 import { MODELS, sandboxProblem, sessionEvidence, systemOf } from './s1-probe.ts';
 import { FIXTURE_PATH, FIXTURE_TREE_COMMAND, buildFixture } from './s1-fixture.ts';
 import { QM_INLINE_CHARS } from './s1-stage.ts';
@@ -65,7 +65,7 @@ const EDITION_REPO = 'https://github.com/garrytan/gstack';
 /** Names qm up skips in a deploy dir (cli/src/deployment-layer.ts JUNK_FILE at 850599e9). */
 const JUNK_FILE = /^(?:\.DS_Store|Thumbs\.db|\._.*)$/;
 const CORE_IMAGE = 'harness-eval/qm:dev', BASE_SANDBOX = 'harness-eval/qm-sandbox:dev';
-const MEMBER = 'U1', SCOPE = 'personal:' + MEMBER, PROJECT = 'qm-s1e-probe';
+export const MEMBER = 'U1', SCOPE = 'personal:' + MEMBER, PROJECT = 'qm-s1e-probe';
 const GSTACK_WORD = /(?:^|[^a-z])gstack/i;
 const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 
@@ -182,14 +182,14 @@ export function imageProblems(listing: string, edition: EditionSkill[]): string[
 const LISTING = "{ find / -xdev \\( -name SKILL.md -o -iname '*gstack*' \\) -type f -print 2>/dev/null; find /root -xdev -type f -print 2>/dev/null; } | LC_ALL=C sort -u | while IFS= read -r f; do echo \"$(sha256sum \"$f\" | cut -d' ' -f1) $f\"; done; for d in /root/.claude/skills /home/*/.claude/skills /root/workspace/.agent-skills; do [ -e \"$d\" ] && echo \"present $d\"; done; true";
 const docker = (...args: string[]) => spawnSync('docker', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 const inImage = (image: string, script: string) => docker('run', '--rm', '--network', 'none', '--user', '0', '--entrypoint', 'sh', image, '-c', script);
-const names = () => ({
+export const names = () => ({
   containers: docker('ps', '-a', '--format', '{{.Names}}').stdout.split('\n').filter(Boolean),
   volumes: docker('volume', 'ls', '-q').stdout.split('\n').filter(Boolean),
   networks: docker('network', 'ls', '--format', '{{.Name}}').stdout.split('\n').filter(Boolean),
 });
 type Names = ReturnType<typeof names>;
-const newSince = (before: Names, after: Names) => ({ containers: after.containers.filter((n) => !before.containers.includes(n)), volumes: after.volumes.filter((n) => !before.volumes.includes(n)), networks: after.networks.filter((n) => !before.networks.includes(n)) });
-const empty = (n: Names) => !n.containers.length && !n.volumes.length && !n.networks.length;
+export const newSince = (before: Names, after: Names) => ({ containers: after.containers.filter((n) => !before.containers.includes(n)), volumes: after.volumes.filter((n) => !before.volumes.includes(n)), networks: after.networks.filter((n) => !before.networks.includes(n)) });
+export const empty = (n: Names) => !n.containers.length && !n.volumes.length && !n.networks.length;
 
 function arg(name: string): string | undefined { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; }
 const has = (name: string) => process.argv.includes(name);
@@ -197,15 +197,16 @@ const treeOf = (dir: string) => spawnSync('sh', ['-c', FIXTURE_TREE_COMMAND], { 
 export const taskImage = (task: Task, tree: string) => 'harness-eval/qm-sandbox:s1e-' + sha256(task.id + '\n' + tree).slice(0, 12);
 
 /** The rig images (unless --skip-build) and one sandbox image per task holding only that task's repository. */
-function build(work: string, skipBuild: boolean, tasks: Task[]) {
+export function build(work: string, skipBuild: boolean, tasks: Task[], qmCommit?: string) {
   const run = (name: string, args: string[]) => {
     const r = docker('build', ...args);
     writeFileSync(join(work, 'build-' + name + '.log'), r.stdout + r.stderr);
     if (r.status !== 0) throw new Error('s1e: image build ' + name + ' failed (' + join(work, 'build-' + name + '.log') + ')');
   };
   if (!skipBuild) {
-    run('core', ['-t', CORE_IMAGE, join(ROOT, 'harnesses', 'qm')]);
-    run('sandbox', ['-f', join(ROOT, 'harnesses', 'qm', 'Dockerfile.sandbox'), '-t', BASE_SANDBOX, join(ROOT, 'harnesses', 'qm')]);
+    const pin = qmCommit ? ['--build-arg', 'QM_COMMIT=' + qmCommit] : [];
+    run('core', [...pin, '-t', CORE_IMAGE, join(ROOT, 'harnesses', 'qm')]);
+    run('sandbox', [...pin, '-f', join(ROOT, 'harnesses', 'qm', 'Dockerfile.sandbox'), '-t', BASE_SANDBOX, join(ROOT, 'harnesses', 'qm')]);
   }
   const images: Record<string, { image: string; id: string | null; tree_sha256: string }> = {};
   for (const t of tasks) {
@@ -221,7 +222,7 @@ function build(work: string, skipBuild: boolean, tasks: Task[]) {
   return { core: { name: CORE_IMAGE, ...imageInfo(CORE_IMAGE) }, sandbox: { name: BASE_SANDBOX, ...imageInfo(BASE_SANDBOX) }, tasks: images, built: !skipBuild };
 }
 
-function preflight(dryRun: boolean, edition: EditionSkill[], images: ReturnType<typeof build>) {
+export function preflight(dryRun: boolean, edition: EditionSkill[], images: ReturnType<typeof build>) {
   const home = homedir();
   const host = Object.fromEntries([join(home, '.capy', 'drive'), join(home, '.local', 'share', 'gstack'), join(home, '.claude', 'skills')].map((p) => [p, existsSync(p)]));
   const problems: string[] = dryRun ? [] : Object.entries(host).filter(([, e]) => e).map(([p]) => 'host: ' + p + ' exists');
@@ -260,10 +261,14 @@ export function nextAttempts(plan: PlannedTrial[], recorded: string[], repair: b
   });
 }
 
-interface Ctx { proxy: RunProxy; work: string; results: string; edition: EditionSkill[]; markers: Markers; images: ReturnType<typeof build>; dryRun: boolean; runId: string; repair?: string; setFake: (provider: 'anthropic' | 'openai', script: Turn[]) => void }
+/** scope: the personal scope QM gives MEMBER, where the trial's sandbox is made the default. QM up to the S1 pin calls it
+ *  personal:U1; newer QM names it by the founding user id (src/directory/person-refs.ts), which quicklook.ts reads from the
+ *  core image. */
+export interface Ctx { scope?: string; models?: Record<string, { model: string; housekeeping: string | readonly string[] }>; proxy: RunProxy; work: string; results: string; edition: EditionSkill[]; markers: Markers; images: ReturnType<typeof build>; dryRun: boolean; runId: string; repair?: string; setFake: (provider: 'anthropic' | 'openai', script: Turn[]) => void }
 
-async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promise<{ record: TurnRecord; detail: Record<string, unknown> }> {
-  const cell = MODELS[t.model];
+export async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promise<{ record: TurnRecord; detail: Record<string, unknown> }> {
+  const cell = (o.models ?? MODELS)[t.model]!;
+  const housekeeping = [cell.housekeeping].flat();
   const provider = cell.model.split(':')[0] as 'anthropic' | 'openai';
   const id = attemptId(t.trial_id, attempt);
   const slot = trialSlug(id), key = trialKey(id), token = trialToken(id);
@@ -273,7 +278,7 @@ async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promise<{ rec
   const detail: Record<string, unknown> = { run_id: o.runId, trial_id: id, attempt, ...(o.repair ? { repair: o.repair } : {}), dry_run: o.dryRun, ...(t.fault ? { injected_fault: t.fault } : {}), started_at: new Date().toISOString(), images: { core: imageInfo(CORE_IMAGE).id, sandbox: o.images.tasks[t.task.id] } };
   const before = names();
   if (o.dryRun) o.setFake(provider, dryRunScript(t.arm, t.task, provider));
-  await o.proxy.bind(slot, key, token, [cell.model, cell.housekeeping]);
+  await o.proxy.bind(slot, key, token, [cell.model, ...housekeeping]);
   let session: { entries: Entry[] } | null = null, llm: unknown = null, stackError: string | undefined, evidenceError: string | undefined, approvalStop: string | undefined;
   let last: Call | null = null, wallMs = 0, machineId: string | null = null;
   const evidence = { agent_skills: null as string[] | null, first_system: null as string | null, layer_paths: null as string[] | null, soul: null as string | null };
@@ -299,8 +304,10 @@ async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promise<{ rec
       const soul = (scope.body as { soul?: unknown } | null)?.soul;
       if (scope.http === 200 && typeof soul === 'string') evidence.soul = soul;
       detail.soul = evidence.soul === null ? null : { chars: evidence.soul.length, sha256: sha256(evidence.soul) };
-      const created = await stack.createSandbox(() => call('POST', '/v1/admin/sandboxes/' + SCOPE, { action: 'create', backend: 'local', name: 's1e-probe' }));
-      const selected = await call('POST', '/v1/admin/sandboxes/' + SCOPE, { action: 'default', sandboxId: (created.body as { id?: string } | null)?.id ?? null });
+      const sandboxScope = o.scope ?? SCOPE;
+      const sandboxBaseline = new Set(names().containers);
+      const created = await stack.createSandbox(() => call('POST', '/v1/admin/sandboxes/' + sandboxScope, { action: 'create', backend: 'local', name: 's1e-probe' }));
+      const selected = await call('POST', '/v1/admin/sandboxes/' + sandboxScope, { action: 'default', sandboxId: (created.body as { id?: string } | null)?.id ?? null });
       machineId = (created.body as { machineId?: string } | null)?.machineId ?? null;
       detail.sandbox = { create_http: created.http, default_http: selected.http, machine_id: machineId };
       const badSandbox = sandboxProblem(created, selected);
@@ -327,6 +334,8 @@ async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promise<{ rec
         const prompts = await call('GET', '/v1/admin/sessions/' + sessionId + '/llm' + q + '&turnSeq=0');
         if (prompts.http === 200) llm = prompts.body; else evidenceError ??= 'GET session llm answered ' + prompts.http;
       } else evidenceError = 'POST /v1/turns returned no sessionId';
+      machineId ??= attributeSandboxes(names().containers, sandboxBaseline, created.body).adopt[0] ?? null;
+      (detail.sandbox as Record<string, unknown>).machine_id = machineId;
       evidence.agent_skills = agentSkills(machineId);
     } finally { stack.down(); }
   } catch (e) {
@@ -341,13 +350,13 @@ async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promise<{ rec
   evidence.first_system = systemOf(requests[0]?.promptEnvelope);
   const { counts, detail: countDetail } = countTrial({ arm: t.arm, matched: matched.name, entries: session?.entries ?? [], edition: o.edition, markers: o.markers, approvalsAnswered: approvals.length, evidence });
   const bare = (m: string) => m.split(':').pop()!;
-  const status = trialStatus({ capStop: usage.cap_stop, stackError, evidenceError, approvalStop, turn: last, lines: lines.filter((l) => !l.model || bare(l.model) !== bare(cell.housekeeping)) });
-  const hk = usage.usage.by_model[cell.housekeeping];
+  const status = trialStatus({ capStop: usage.cap_stop, stackError, evidenceError, approvalStop, turn: last, lines: lines.filter((l) => !l.model || !housekeeping.some((h) => bare(l.model!) === bare(h))) });
+  const hk = housekeeping.map((h) => usage.usage.by_model[h]).filter(Boolean);
   const record: TurnRecord = { trial_id: id, task_id: t.task.id, family: t.task.family, arm: t.arm, model: cell.model, rep: t.rep, status: status.status, reply_text: String((last?.body as { reply?: unknown } | null)?.reply ?? ''), counts, usage: usage.usage, wall_s: last ? wallMs / 1000 : null };
   Object.assign(detail, {
     ended_at: new Date().toISOString(), status_reason: status.reason, cap_stop: usage.cap_stop, approvals, final_turn: last ? { http: last.http, status: (last.body as { status?: string } | null)?.status ?? null } : null,
     evidence: { agent_skills: evidence.agent_skills, first_system_chars: evidence.first_system?.length ?? null, index_lines: Object.fromEntries(o.edition.map((s) => [s.name, evidence.first_system === null ? null : { listed: indexHas(evidence.first_system, s.name), description_intact: indexIntact(evidence.first_system, s) }])), layer_paths: evidence.layer_paths },
-    count_detail: countDetail satisfies CountDetail, reconcile: reconcile(key, meter, lines), housekeeping: { model: cell.housekeeping, requests: hk?.requests ?? 0, usd: hk?.usd ?? 0 },
+    count_detail: countDetail satisfies CountDetail, reconcile: reconcile(key, meter, lines), housekeeping: { model: cell.housekeeping, requests: hk.reduce((s, x) => s + (x!.requests ?? 0), 0), usd: hk.reduce((s, x) => s + (x!.usd ?? 0), 0) },
   });
   writeFileSync(join(dir, 'session.json'), JSON.stringify(session, null, 1) + '\n');
   writeFileSync(join(dir, 'llm-turn0.json'), JSON.stringify(llm, null, 1) + '\n');
@@ -360,7 +369,7 @@ async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promise<{ rec
  *  and reconciled, the injected fault is caught, and nothing is left behind. The claim checks are internal-task's two unverified
  *  claims about the edition: (0) QM lists each skill with its whole description and a skill call returns the body whole,
  *  (1) QM rewrites skills/gstack-review/ to the synced folder, and the synced diff-base.sh runs; plus git on PATH. */
-export function dryRunChecks(rows: Array<{ record: TurnRecord; detail: Record<string, unknown> }>, planned: number, edition: EditionSkill[], leftover: { containers: string[]; volumes: string[]; networks: string[] }, injected: boolean, gitOnPath: boolean) {
+export function dryRunChecks(rows: Array<{ record: TurnRecord; detail: Record<string, unknown> }>, planned: number, edition: EditionSkill[], leftover: { containers: string[]; volumes: string[]; networks: string[] }, injected: boolean, gitOnPath: boolean, approvalsExpected = 1) {
   const counted = rows.filter((r) => !r.detail.injected_fault);
   const arm = (a: Arm) => counted.filter((r) => r.record.arm === a).map((r) => r.record.counts);
   const shipsFiles = new Set(edition.filter((s) => s.files.length > 1).map((s) => s.name));
@@ -379,7 +388,7 @@ export function dryRunChecks(rows: Array<{ record: TurnRecord; detail: Record<st
     forced_body_in_prompt: arm('forced').every((c) => c.complete_read && c.first_step && !c.open_matched),
     plain_untouched: arm('plain').every((c) => !c.open_any && !c.complete_read && !c.first_step),
     no_contamination: counted.every((r) => !r.record.counts.contaminated),
-    one_approval_each: counted.every((r) => r.record.counts.approvals_answered === 1),
+    ...(approvalsExpected === 1 ? { one_approval_each: counted.every((r) => r.record.counts.approvals_answered === 1) } : { approvals_as_shipped: counted.every((r) => r.record.counts.approvals_answered === approvalsExpected) }),
     edition_tree_synced: counted.filter((r) => r.record.arm === 'edition' && shipsFiles.has(skillFor(r.record.family))).every((r) => ((r.detail.evidence as { agent_skills: string[] | null }).agent_skills ?? []).some((p) => p.includes('/' + skillFor(r.record.family) + '/'))),
     usage_reconciled: counted.every((r) => (r.detail.reconcile as { proxy_consistent?: boolean } | null)?.proxy_consistent && (r.record.usage?.requests ?? 0) > 0),
     injected_fault_caught: !injected || rows.filter((r) => r.detail.injected_fault).every((r) => r.record.counts.contaminated),

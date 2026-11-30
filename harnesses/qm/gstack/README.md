@@ -2,13 +2,14 @@
 
 **Raw gstack does not import into QM at `b6786d67`.** QM refuses the pack at its 32 MiB byte cap, so the plan's S1 probe uses gstack's paste-in router instead. The smoke, the staging run and the probe driver's dry run below are keyless and cost $0.
 
-This folder holds five things:
+This folder holds these things, among others:
 
 - **internal-task overlay** (`Dockerfile`, `adapter.sh`): an image that runs `gstack-harness register qm` before the counted adapter. Unchanged here.
 - **internal-task M1 step 6 scripts** (`smoke.ts`, `s1-stage.ts`, `qm-stack.ts`, `Dockerfile.skills`): the skill-pack smoke and the S1 probe fixture, with receipts in [receipts/](receipts/).
 - **S1 probe driver** (`s1-probe.ts`, `s1-count.ts`, `s1-fixture.ts`): the two-arm probe, below.
-- **S1 edition rerun driver** (`s1e-probe.ts`, `s1e-count.ts`): the internal-task rerun of S1 with a QM-native edition, at the end.
+- **S1 edition rerun driver** (`s1e-probe.ts`, `s1e-count.ts`): the internal-task rerun of S1 with a QM-native edition, below.
 - **Edition fixtures, graders and analysis** (`edition-fixture.ts`, `edition-grade.ts`, `edition-analysis.ts`): the keyless task generator, graders and frozen analysis for that rerun, below.
+- **Quick look for edition revisions** (`quicklook.ts`, `quicklook-report.ts`, `eval-audit.md`, with `scripts/qm-quicklook/`): a capped check of one gstack-review revision against plain QM, at the end.
 
 ## Smoke: register, catalog, import
 
@@ -322,3 +323,23 @@ env -i PATH=$PATH HOME=$HOME ANTHROPIC_API_KEY=... bun harnesses/qm/gstack/revie
 - **Dry run:** a scripted fake model behind the metering proxy in capture mode. It loads the skill, runs one git command, opens a testing reader and an adversarial reader, waits for both and ends. It exits 0 only when the signals come out as scripted, the proxy agrees with its own log and nothing is left behind. With `--subagents off` the fake can open no reader, because QM offers no `subagents` tool.
 - **Other flags:** `--plan` (print the resolved plan and stop before docker), `--skip-build`, `--gstack`, `--source`, `--unit <unit.json>`, `--settle-s` (how long to wait for late reader reports after the turn ends), `--work`, `--out`.
 - **Tests:** `tests/qm-review-smoke.test.ts`, on fixtures from the dry run.
+
+
+## Quick look for edition revisions (internal-task)
+
+**What it is:** a cheap check of one gstack-review revision for QM, before anyone pays for a counted rerun. It runs the revision (a gstack commit) against plain QM on the same review tasks, on Claude Opus 5.5 and GPT-6.2 Sol, at most $100 a run. It publishes no number (R112): it only says whether a revision looks worth a full run, and where it fails.
+
+- **Run it:** `UBI_OWNER=<thread code> scripts/qm-quicklook/run.sh --attempt <n> --edition-sha <gstack sha> --qm-commit <QM main at launch> --qm-commit-date <its date> --bank <bank.json> --seed-file <seed> --lease-usd <total> --dest <empty dir> --mirror <dir> [--shards 4] [--reps 3] [--note <line>]`. A paid run needs `--mirror` (a folder off the controller machine), so the VM map and results outlive the controller. It shards the tasks over Ubicloud VMs, one lease each, pulls results while the run goes, destroys every VM, and writes `report.md`.
+- **Prove the VM path first, keyless:** `scripts/qm-quicklook/run.sh --dry-run --edition-sha <sha> --qm-commit <sha> --dest <empty dir>`. Locally, with Docker: `bun harnesses/qm/gstack/quicklook.ts --dry-run --edition-sha <sha> --qm-commit <sha>`.
+- **Why it exists:** [eval-audit.md](eval-audit.md) lists what we found wrong with the S1 review eval and what the quick look changes.
+- **The task bank is held out.** The revision's author never sees it. It is never committed or put in a drive the author can read; only its sha256 (and the seed file's) is recorded in each run's `run.json`. `--mirror` copies the replies, which quote held-out code, so run.sh refuses a `--mirror` or `--dest` inside a Capy drive unless it is a private project-user drive (`--dest` also holds the answer keys).
+- **QM is built at the commit you name** (QM main at launch), not at `pin.json`. `prepare.sh` holds the images to that commit through `QM_PIN_COMMIT`, and the Dockerfile copies the files QM's own `deploy/core/Dockerfile` copies at that commit (`db/` and `cli/src/frontmatter.ts` came after the S1 pin).
+- **Two QM changes after the S1 pin that the driver handles:** a member's personal scope is now named by QM's founding user id (read from the core image, recorded as `personal_scope` in `preflight.json`), and the sandbox container no longer comes back from the create call, so the driver finds it by name. QM's shipped command policy no longer asks approval for a recursive delete; the dry run checks approvals against what the shipped policy decides (`approval_probe_decision`).
+- **Housekeeping models** (metered, never an arm): Haiku 5.5 and Sonnet 5.5 for Opus cells, GPT-5.6 Luna for Sol cells, as QM main picks them (`QL_MODELS` in `quicklook.ts`).
+
+### Report: `quicklook-report.ts`
+
+`bun harnesses/qm/gstack/quicklook-report.ts --results <dir> [--note <line>]` grades every reply with review-grade/3 (the S1 correction's Rule A, plus two fixes: a line reference counts against the hunk it falls inside before a nearby one, and a line reference written against another file is not read as a line of the subject file, neither when counting issues nor when deciding whether the defect or a decoy was found; the S1 correction itself stays on review-grade/2) and writes, per model and arm: valid trials, skill opens, first steps, complete reads, success, defect found, any decoy flagged, more than 3 issues, the distribution of flagged issues, contamination and cost. Edition minus plain is paired by task, per model and pooled, with a task-clustered 95% interval (10,000 draws, seed 7). It writes one line per quick look to `attempts.jsonl` beside the results folder, replacing that folder's earlier line when it is graded again, with an MDD80 estimate (the smallest difference a run of that size would detect, from the interval width; a normal approximation, not a power calculation for the sign-flip test). When run.sh's `launch.json` lists the planned tasks, a shard that brought back nothing counts as missing trials, never as a smaller slice.
+
+- **Tests:** `tests/qm-quicklook.test.ts`. **Dry-run receipt at QM main d6927cb8:** [receipts/quicklook-dry-run-d6927cb8.json](receipts/quicklook-dry-run-d6927cb8.json), every check true.
+

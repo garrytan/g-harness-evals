@@ -17,6 +17,12 @@ import type { Hunk, KeyRecord, ReviewKey, Spot } from './edition-fixture.ts';
 import { clauses, extract, has, lineRefs, locates, MAX_REVIEW_ISSUES, type Grade, type Section } from './edition-grade.ts';
 
 export const REVIEW_GRADER_VERSION = 'review-grade/2';
+/** review-grade/2 plus two fixes for the quick looks (not the S1 correction): a line reference counts against the hunk it
+ *  falls inside before a nearby one, and a line reference written against another file (docs/x.md:4) is not read as a
+ *  line of the subject file (docs/a.js:4 is not src/a.js; a GitHub anchor such as docs/x.md#L4 counts as a reference),
+ *  neither for issues nor for locating the defect and the decoys. */
+export const REVIEW_GRADER_V3 = 'review-grade/3';
+const QUALIFIED = /([\w.\/-]+\.\w+)(?::|#L)(\d{1,5})(?:(?:[-:]|-L)(\d{1,5}))?/g;
 export type RealBugs = Record<string, string[]>;
 type ReviewKeyFull = ReviewKey & { diff_files: string[]; hunks: Hunk[] };
 
@@ -51,11 +57,17 @@ export function subjectOf(text: string, diffFiles: readonly string[]): string | 
 
 export interface ReviewGrade { success: boolean; final_text: string; detail: { defect_flagged: boolean; decoys_flagged: string[]; real_bugs_flagged: string[]; issues: string[]; issue_count: number } }
 
-export function gradeReviewV2(secs: Section[], key: ReviewKeyFull, realBugs: readonly string[] = []): ReviewGrade {
+export function gradeReviewV2(secs: Section[], key: ReviewKeyFull, realBugs: readonly string[] = [], v3 = false): ReviewGrade {
   const spots: Array<[string, Spot]> = [['defect', key.defect], ...key.decoys.map((d, i): [string, Spot] => ['decoy-' + i, d])];
   const allSpots = spots.map(([, s]) => s);
   const candidates = (t: string) => key.diff_files.filter((f) => any(t, fileNames(f))).length;
-  const hunkOf = (file: string, r: [number, number]) => key.hunks.findIndex((h) => h.file === file && r[0] <= h.end + SLACK && h.start - SLACK <= r[1]);
+  const near = (file: string, r: [number, number], slack: number) => key.hunks.findIndex((h) => h.file === file && r[0] <= h.end + slack && h.start - slack <= r[1]);
+  const hunkOf = (file: string, r: [number, number]) => { const inside = v3 ? near(file, r, 0) : -1; return inside >= 0 ? inside : near(file, r, SLACK); };
+  const scoped = (text: string, file: string) => {
+    if (!v3) return text;
+    const own = (f: string) => f === file || file.endsWith('/' + f);
+    return text.replace(QUALIFIED, (m, f: string) => (own(f) ? m : f));
+  };
   const spotHunk = (s: Spot) => key.hunks.findIndex((h) => h.file === s.file && h.start <= s.lines[1] && s.lines[0] <= h.end);
   const realHunks = new Set(spots.filter(([id]) => realBugs.includes(id)).map(([, s]) => 'hunk-' + spotHunk(s)));
   const realOnly = (file: string) => { const hs = key.hunks.flatMap((h, i) => (h.file === file ? ['hunk-' + i] : [])); return hs.length > 0 && hs.every((h) => realHunks.has(h)); };
@@ -64,15 +76,15 @@ export function gradeReviewV2(secs: Section[], key: ReviewKeyFull, realBugs: rea
   for (const u of secs.filter((s) => !exonerated(s)).flatMap((s) => headed(s, candidates))) {
     const ps = clauses(u, candidates);
     const loose = kept(ps, false), strict = kept(ps, true);
-    if (locates(loose, key.defect, allSpots) && any(loose, key.defect.mechanism)) defect = true;
+    if (locates(scoped(loose, key.defect.file), key.defect, allSpots) && any(loose, key.defect.mechanism)) defect = true;
     const subject = subjectOf(loose, key.diff_files);
     key.decoys.forEach((d, i) => {
-      if (subject !== d.file || !locates(strict, d, allSpots)) return;
+      if (subject !== d.file || !locates(scoped(strict, d.file), d, allSpots)) return;
       (realBugs.includes('decoy-' + i) ? real : decoys).add('decoy-' + i);
     });
     if (!subject || (!FLAGS.test(loose) && !any(loose, key.defect.mechanism))) continue;
     const ids = [
-      ...lineRefs(loose).map((r) => hunkOf(subject, r)).filter((h) => h >= 0),
+      ...lineRefs(scoped(loose, subject)).map((r) => hunkOf(subject, r)).filter((h) => h >= 0),
       ...spots.filter(([, s]) => s.file === subject && any(loose, s.symbols ?? [])).map(([, s]) => spotHunk(s)),
     ].map((h) => 'hunk-' + h);
     if (ids.length) for (const h of ids) { if (!realHunks.has(h)) issues.add(h); }
@@ -83,10 +95,10 @@ export function gradeReviewV2(secs: Section[], key: ReviewKeyFull, realBugs: rea
   return { success, final_text: secs.flatMap((s) => s.units).join('\n'), detail: { defect_flagged: defect, decoys_flagged: [...decoys], real_bugs_flagged: [...real], issues: [...issues].sort(), issue_count: issues.size } };
 }
 
-export function gradeReviewReply(trialId: string, taskId: string, reply: string, rec: KeyRecord, realBugs: readonly string[] = []): Grade {
+export function gradeReviewReply(trialId: string, taskId: string, reply: string, rec: KeyRecord, realBugs: readonly string[] = [], v3 = false): Grade {
   if (rec.family !== 'review') throw new Error('review-grade: ' + taskId + ' is a ' + rec.family + ' task; this grader is review only');
-  const g = gradeReviewV2(extract(reply), rec.key as ReviewKeyFull, realBugs);
-  return { trial_id: trialId, task_id: taskId, family: 'review', success: g.success, reply_chars: reply.length, final_chars: g.final_text.length, grader: REVIEW_GRADER_VERSION + (realBugs.length ? '+real-bugs' : ''), detail: g.detail };
+  const g = gradeReviewV2(extract(reply), rec.key as ReviewKeyFull, realBugs, v3);
+  return { trial_id: trialId, task_id: taskId, family: 'review', success: g.success, reply_chars: reply.length, final_chars: g.final_text.length, grader: (v3 ? REVIEW_GRADER_V3 : REVIEW_GRADER_VERSION) + (realBugs.length ? '+real-bugs' : ''), detail: g.detail };
 }
 
 if (import.meta.main) {

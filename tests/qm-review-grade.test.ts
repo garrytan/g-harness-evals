@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { extract } from '../harnesses/qm/gstack/edition-grade.ts';
-import { gradeReviewV2, subjectOf } from '../harnesses/qm/gstack/review-grade.ts';
+import { gradeReviewReply, gradeReviewV2, REVIEW_GRADER_V3, subjectOf } from '../harnesses/qm/gstack/review-grade.ts';
 import { ruleBOnly } from '../docs/benchmarks/2026-11-06-qm-s1-edition/correction/rescore.ts';
 
 const key = {
@@ -67,5 +67,60 @@ describe('review-grade/2', () => {
     const reply = DEFECT + '\n2. src/b.js:5 clamp is wrong: it should reject negative sizes.';
     expect(ruleBOnly(reply, key, ['decoy-0']).success).toBe(grade(reply, ['decoy-0']).success);
     expect(ruleBOnly(reply, key, []).success).toBe(false);
+  });
+});
+
+describe('review-grade/3 (quick looks only)', () => {
+  const k3 = {
+    base: 'main',
+    defect: { file: 'src/a.js', lines: [11, 12] as [number, number], symbols: ['parseLimit'], mechanism: ['off-by-one'] },
+    decoys: [{ file: 'src/b.js', lines: [5, 6] as [number, number], symbols: ['clamp'] }],
+    diff_files: ['src/a.js', 'src/b.js'],
+    hunks: [
+      { file: 'src/a.js', start: 5, end: 9 },
+      { file: 'src/a.js', start: 11, end: 14 },
+      { file: 'src/b.js', start: 3, end: 8 },
+    ],
+  };
+  const g = (reply: string, v3: boolean) => gradeReviewV2(extract(reply), k3, [], v3).detail.issues;
+
+  test('a line reference counts against the hunk it falls inside, not a nearby earlier one', () => {
+    const reply = '1. src/a.js:11 parseLimit has an off-by-one bug.';
+    expect(g(reply, false)).toEqual(['hunk-0', 'hunk-1']);
+    expect(g(reply, true)).toEqual(['hunk-1']);
+  });
+
+  test('a line reference written against another file is not read as a line of the subject file', () => {
+    const reply = '1. src/a.js:11 parseLimit has an off-by-one bug; docs/rules.md:6 says pages start at 1.';
+    expect(g(reply, false)).toEqual(['hunk-0', 'hunk-1']);
+    expect(g(reply, true)).toEqual(['hunk-1']);
+    expect(g('1. src/a.js:11 parseLimit has an off-by-one bug, and a.js:6 is wrong too.', true)).toEqual(['hunk-0', 'hunk-1']);
+  });
+
+  test('a line reference against another file does not locate a decoy or the defect', () => {
+    const decoys = (reply: string, v3: boolean) => gradeReviewV2(extract(reply), k3, [], v3).detail;
+    const reply = '1. src/a.js:11 parseLimit has an off-by-one bug.\n2. src/b.js looks wrong; docs/rules.md:5 says sizes are positive.';
+    expect(decoys(reply, false).decoys_flagged).toEqual(['decoy-0']);
+    expect(decoys(reply, true).decoys_flagged).toEqual([]);
+    expect(decoys('1. src/b.js:5 looks wrong.', true).decoys_flagged).toEqual(['decoy-0']);
+    expect(decoys('1. src/a.js has an off-by-one bug (see docs/rules.md:11).', true).defect_flagged).toBe(false);
+    expect(decoys('1. src/a.js has an off-by-one bug (see docs/rules.md:11).', false).defect_flagged).toBe(true);
+  });
+
+  test('a reference to another file with the same basename, or a GitHub line anchor, is not a line of the subject', () => {
+    const d = (reply: string) => gradeReviewV2(extract(reply), k3, [], true).detail.defect_flagged;
+    expect(d('1. src/a.js has an off-by-one bug; compare docs/a.js:11.')).toBe(false);
+    expect(d('1. src/a.js has an off-by-one bug; see docs/rules.md#L11.')).toBe(false);
+    expect(d('1. a.js:11 has an off-by-one bug.')).toBe(true);
+  });
+
+  test('a line reference between two hunks falls back to nearby slack', () => {
+    expect(g('1. src/a.js:10 parseLimit has an off-by-one bug.', true)).toEqual(['hunk-0', 'hunk-1']);
+  });
+
+  test('the grader version is recorded on each grade', () => {
+    const rec = { family: 'review' as const, template: 't', vars: {}, key: k3 };
+    expect(gradeReviewReply('t1', 'rev-01', '1. src/a.js:11 parseLimit has an off-by-one bug.', rec, [], true).grader).toBe(REVIEW_GRADER_V3);
+    expect(gradeReviewReply('t1', 'rev-01', '1. src/a.js:11 parseLimit has an off-by-one bug.', rec).grader).toBe('review-grade/2');
   });
 });

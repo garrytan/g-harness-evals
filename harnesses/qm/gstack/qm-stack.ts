@@ -82,7 +82,7 @@ export function attributeSandboxes(names: Iterable<string>, baseline: Set<string
 /** Only PATH, HOME and Docker's own variables reach docker compose, plus the stack's values. */
 function baseEnv(): Record<string, string> {
   const keep: Record<string, string> = {};
-  for (const k of ['PATH', 'HOME', 'DOCKER_HOST', 'DOCKER_CONFIG']) if (process.env[k]) keep[k] = process.env[k]!;
+  for (const k of ['PATH', 'HOME', 'DOCKER_HOST', 'DOCKER_CONFIG', 'QM_PIN_COMMIT']) if (process.env[k]) keep[k] = process.env[k]!;
   return keep;
 }
 
