@@ -34,6 +34,7 @@ export interface Recipe {
   run: string;
   about?: string;
   requires?: string[];
+  uses_trials_archive?: boolean;
   steps: Step[];
   known?: Known[];
   volatile?: Volatile[];
@@ -62,6 +63,7 @@ export function validateRecipe(root: string, r: Recipe): string[] {
   const errs: string[] = [];
   const runDir = join(root, 'docs/benchmarks', r.run);
   if (!existsSync(runDir)) errs.push(where + ': there is no folder docs/benchmarks/' + r.run);
+  if (r.uses_trials_archive !== undefined && typeof r.uses_trials_archive !== 'boolean') errs.push(where + ': "uses_trials_archive" must be a boolean');
   if (!Array.isArray(r.steps)) errs.push(where + ': "steps" must be a list (it may be empty when everything is under not_rebuilt)');
   const steps = Array.isArray(r.steps) ? r.steps : [];
   if (!steps.length && !(r.not_rebuilt ?? []).length) errs.push(where + ': it rebuilds nothing and lists nothing under not_rebuilt; say what this run publishes and why it can or cannot be rebuilt');

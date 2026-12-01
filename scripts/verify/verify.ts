@@ -8,19 +8,30 @@
 //   bun run verify --run <folder>     one run (repeatable); skips the coverage and README checks
 //   bun run verify --list             what each recipe rebuilds, its known differences and what it can't rebuild
 //   bun run verify --jobs <n>         runs rebuilt at once (default: CPU count)
+//   bun run verify --fetch-archives   download/verify archived per-trial trees from GitHub Releases into scratch
+//   bun run verify --archive-cache <dir>  cache directory for downloaded trial archives (with --fetch-archives)
+//   bun run verify --offline          with --fetch-archives, fail instead of downloading uncached archives
 //
 // Exit 0 when every published number matches or is listed as known, 1 when anything differs, 2 on a bad recipe or
 // argument. Recipes live in scripts/verify/runs/<folder>.json; docs/verify.md explains them.
 import { spawn, spawnSync } from 'node:child_process';
-import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { checkCommittedTrialManifests, fetchTrialsArchive, readAndValidateRunTrialManifests } from '../archive/trials.ts';
 import { asPublished, compareJson, compareText, countNumbers, describe, describeLine, getAt, MISSING, show, type Difference, type LineDifference } from './compare.ts';
 import { loadRecipes, missingRequirements, publishedRuns, RECIPES_DIR, validateRecipe, volatileHoldsNumber, type Known, type Recipe, type Step } from './recipes.ts';
 
 export const SCRATCH = '.verify-scratch';
 
-export type Status = 'match' | 'known' | 'differs' | 'not-rebuilt' | 'unavailable';
+export type Status = 'match' | 'known' | 'differs' | 'not-rebuilt' | 'unavailable' | 'archived';
+
+export interface VerifyOptions {
+  keep?: boolean;
+  fetchArchives?: boolean;
+  offline?: boolean;
+  archiveCache?: string;
+}
 
 export interface RunResult {
   run: string;
@@ -85,15 +96,32 @@ function report(lines: string[], into: string[]) {
   if (lines.length > MAX_LINES) into.push('... and ' + (lines.length - MAX_LINES) + ' more differences in the same file');
 }
 
-export async function verifyRun(root: string, recipe: Recipe, keep = false): Promise<RunResult> {
+export async function verifyRun(root: string, recipe: Recipe, keepOrOpts: boolean | VerifyOptions = false): Promise<RunResult> {
+  const opts: VerifyOptions = typeof keepOrOpts === 'boolean' ? { keep: keepOrOpts } : keepOrOpts;
+  const keep = Boolean(opts.keep);
   const started = Date.now();
   const result: RunResult = { run: recipe.run, status: 'match', files: 0, numbers: 0, seconds: 0, failures: [], added: 0, known: [], gaps: [] };
+  const src = join(root, 'docs/benchmarks', recipe.run);
+  const trialManifests = readAndValidateRunTrialManifests(src, recipe.run);
+  if (trialManifests.errors.length) {
+    for (const err of trialManifests.errors) result.failures.push('invalid trials manifest ' + err);
+    result.status = 'differs';
+    result.seconds = (Date.now() - started) / 1000;
+    return result;
+  }
   for (const g of recipe.not_rebuilt ?? []) result.gaps.push(g.what + (g.file ? ' (' + g.file + ')' : '') + ': ' + g.reason);
   const steps = recipe.steps ?? [];
   const missing = missingRequirements(root, recipe);
   if (missing.length) { result.status = 'unavailable'; result.gaps.push('this copy of the repository does not have ' + missing.join(', ') + ' (the public copy leaves some private folders out), so the run can only be checked in the full repository'); return result; }
   if (!steps.length) { result.status = 'not-rebuilt'; return result; }
-  const src = join(root, 'docs/benchmarks', recipe.run);
+  const missingArchives = trialManifests.manifests.filter((m) => !existsSync(join(src, m.manifest.target)));
+  if (missingArchives.length && !opts.fetchArchives && recipe.uses_trials_archive) {
+    result.status = 'archived';
+    const summary = missingArchives.map((m) => m.rel + ' (tree ' + m.manifest.tree_sha256.slice(0, 12) + ', ' + m.manifest.totals.files.toLocaleString('en-US') + ' files)').join(', ');
+    result.gaps.push('per-trial files are archived in GitHub Releases (' + summary + '); manifest checked; run with --fetch-archives to download and rebuild');
+    result.seconds = (Date.now() - started) / 1000;
+    return result;
+  }
   mkdirSync(join(root, SCRATCH), { recursive: true });
   const tmp = mkdtempSync(join(root, SCRATCH, recipe.run + '-'));
   const shadow = join(tmp, recipe.run);
@@ -114,8 +142,32 @@ export async function verifyRun(root: string, recipe: Recipe, keep = false): Pro
   };
   try {
     mirror(src, shadow, outputs);
+    let hydrateFailed = false;
+    if (missingArchives.length && opts.fetchArchives && recipe.uses_trials_archive) {
+      const shadowReal = realpathSync(shadow);
+      for (const { rel, manifest } of missingArchives) {
+        try {
+          const targetDir = join(shadow, manifest.target);
+          const parentDir = dirname(targetDir);
+          mkdirSync(parentDir, { recursive: true });
+          const parentReal = realpathSync(parentDir);
+          if (parentReal !== shadowReal && !parentReal.startsWith(shadowReal + '/')) {
+            throw new Error('target parent resolves outside scratch directory: ' + manifest.target);
+          }
+          await fetchTrialsArchive(manifest, {
+            cacheDir: opts.archiveCache,
+            extractDir: targetDir,
+            allowNetwork: !opts.offline,
+          });
+        } catch (e) {
+          result.failures.push(rel + ': could not hydrate archived trials into scratch: ' + (e as Error).message);
+          hydrateFailed = true;
+          break;
+        }
+      }
+    }
     const env = scrubbedEnv(tmp);
-    for (const [i, s] of steps.entries()) {
+    for (const [i, s] of (hydrateFailed ? [] : steps).entries()) {
       const args = s.cmd.map((a) => a.replaceAll('{run}', shadow).replaceAll('{src}', src).replaceAll('{repo}', root));
       const cmd = args[0] === 'bun' ? [process.execPath, '--no-env-file', ...args.slice(1)] : args;
       const r = await run(cmd, root, env, s.timeout_s ?? 900);
@@ -292,16 +344,16 @@ async function pool<T, R>(items: T[], jobs: number, fn: (t: T) => Promise<R>): P
   return out;
 }
 
-const LABEL: Record<Status, string> = { match: 'MATCH  ', known: 'KNOWN  ', differs: 'DIFFERS', 'not-rebuilt': 'CAN\'T REBUILD', unavailable: 'UNAVAILABLE' };
+const LABEL: Record<Status, string> = { match: 'MATCH  ', known: 'KNOWN  ', differs: 'DIFFERS', 'not-rebuilt': 'CAN\'T REBUILD', unavailable: 'UNAVAILABLE', archived: 'ARCHIVED' };
 
 export function printRun(r: RunResult, log: (s: string) => void): void {
-  const head = r.status === 'not-rebuilt' || r.status === 'unavailable'
+  const head = r.status === 'not-rebuilt' || r.status === 'unavailable' || r.status === 'archived'
     ? LABEL[r.status] + ' ' + r.run
     : LABEL[r.status] + ' ' + r.run + ': ' + r.files + ' published file' + (r.files === 1 ? '' : 's') + ' rebuilt, ' + r.numbers.toLocaleString('en-US') + ' numbers compared, ' + r.seconds.toFixed(0) + ' s';
   log(head + (r.added ? '; the rebuild also adds ' + r.added + (r.added === 1 ? ' value or line' : ' values or lines') + ' the published files don\'t have; each is listed under rebuild_only with its reason' : ''));
   for (const f of r.failures) log('    MISMATCH ' + f);
   for (const k of r.known) log('    known: ' + k);
-  for (const g of r.gaps) log('    can\'t rebuild: ' + g);
+  for (const g of r.gaps) log((r.status === 'archived' ? '    archived: ' : '    can\'t rebuild: ') + g);
 }
 
 const ROW_NOTE: Record<Status, string> = {
@@ -310,6 +362,7 @@ const ROW_NOTE: Record<Status, string> = {
   differs: 'its run does NOT rebuild cleanly, see above',
   'not-rebuilt': 'its run can\'t be rebuilt from receipts, see above',
   unavailable: 'its run can\'t be checked in this copy of the repository',
+  archived: 'its run\'s per-trial files are archived in a release (manifest checked; run with --fetch-archives to rebuild)',
 };
 
 export async function checkScoreboard(root: string, log: (s: string) => void, statusOf: Map<string, Status>): Promise<string[]> {
@@ -340,13 +393,19 @@ export async function main(argv: string[], root: string, log: (s: string) => voi
   let list = false;
   let jobs = cpus().length;
   let keep = false;
+  let fetchArchives = false;
+  let offline = false;
+  let archiveCache: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === '--run' && argv[i + 1]) only.push(argv[++i]!);
     else if (a === '--jobs' && Number(argv[i + 1]) > 0) jobs = Number(argv[++i]);
     else if (a === '--list') list = true;
     else if (a === '--keep-temp') keep = true;
-    else { log('verify: unknown argument ' + a + ' (usage: bun run verify [--run <folder>]... [--jobs <n>] [--list] [--keep-temp])'); return 2; }
+    else if (a === '--fetch-archives') fetchArchives = true;
+    else if (a === '--offline') offline = true;
+    else if (a === '--archive-cache' && argv[i + 1]) archiveCache = argv[++i]!;
+    else { log('verify: unknown argument ' + a + ' (usage: bun run verify [--run <folder>]... [--jobs <n>] [--list] [--keep-temp] [--fetch-archives] [--offline] [--archive-cache <dir>])'); return 2; }
   }
   const recipes = loadRecipes(root);
   const problems = recipes.flatMap((r) => validateRecipe(root, r));
@@ -368,7 +427,7 @@ export async function main(argv: string[], root: string, log: (s: string) => voi
   const pinned = existsSync(join(root, 'package.json')) ? /bun@([\d.]+)/.exec(readFileSync(join(root, 'package.json'), 'utf8'))?.[1] : undefined;
   if (pinned && pinned !== Bun.version) log('note: this is bun ' + Bun.version + ' and package.json pins bun ' + pinned + '; CI uses the pinned version, so trust CI if the two disagree.');
   const before = receiptsStatus(root);
-  const results = await pool(chosen, jobs, async (r) => { const res = await verifyRun(root, r, keep); printRun(res, log); return res; });
+  const results = await pool(chosen, jobs, async (r) => { const res = await verifyRun(root, r, { keep, fetchArchives, offline, archiveCache }); printRun(res, log); return res; });
   const after = receiptsStatus(root);
   let failed = results.filter((r) => r.status === 'differs').length;
   const unavailable = results.filter((r) => r.status === 'unavailable').map((r) => r.run);
@@ -391,10 +450,14 @@ export async function main(argv: string[], root: string, log: (s: string) => voi
       if (problems.failures.length) { failed++; log('DIFFERS receipts: docs/receipts-manifest.json no longer matches the committed receipts:\n    ' + problems.failures.slice(0, MAX_LINES).join('\n    ')); }
       else log('MATCH   receipts: docs/receipts-manifest.json matches the hash, trial count and cell counts of every committed receipt' + problems.note);
     }
+    if (existsSync(join(root, 'docs/archive/index.json'))) {
+      const manifestProblems = checkCommittedTrialManifests(root);
+      if (manifestProblems.length) { failed++; log('DIFFERS trial manifests: committed trials.manifest.json files failed validation:\n    ' + manifestProblems.slice(0, MAX_LINES).join('\n    ')); }
+    }
   }
   const count = (s: Status) => results.filter((r) => r.status === s).length;
   log('');
-  log('verify: ' + results.length + ' runs. ' + count('match') + ' rebuilt and match, ' + count('known') + ' match apart from known differences, ' + count('not-rebuilt') + ' can\'t be rebuilt from receipts at all, ' + (count('unavailable') ? count('unavailable') + ' can\'t be checked in this copy, ' : '') + count('differs') + ' differ.');
+  log('verify: ' + results.length + ' runs. ' + count('match') + ' rebuilt and match, ' + count('known') + ' match apart from known differences, ' + count('not-rebuilt') + ' can\'t be rebuilt from receipts at all, ' + (count('archived') ? count('archived') + ' archived (manifest checked; pass --fetch-archives to rebuild), ' : '') + (count('unavailable') ? count('unavailable') + ' can\'t be checked in this copy, ' : '') + count('differs') + ' differ.');
   const gaps = results.reduce((n, r) => n + r.gaps.length, 0);
   const known = results.reduce((n, r) => n + r.known.length, 0);
   if (gaps || known) log('verify: ' + known + ' known differences and ' + gaps + ' published items that can\'t be rebuilt are listed above; ' + RECIPES_DIR + '/ holds the reasons.');

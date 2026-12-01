@@ -1,0 +1,567 @@
+import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { INDEX_SCHEMA, entryHead } from '../scripts/archive/raw.ts';
+import {
+  checkCommittedTrialManifests,
+  discoverTrialDirs,
+  discoverTrialManifests,
+  fetchTrialsArchive,
+  isPerTrialDir,
+  manifestPathForTarget,
+  packTrialsDir,
+  publishTrialsArchive,
+  readSafeTar,
+  runAsyncCommand,
+  scanTrialFile,
+  writeBoundedStream,
+  targetForManifestPath,
+  targetSlug,
+  toTrialsRef,
+  TRIALS_ARCHIVE_SCHEMA,
+  validateSafeRelativePath,
+  validateTrialsManifest,
+  verifyTrialsArchive,
+  type TrialsManifest,
+} from '../scripts/archive/trials.ts';
+
+const p = (...s: string[]) => s.join('');
+const fakeAnthropic = p('sk-', 'ant-', 'api03-', 'A'.repeat(40));
+const fakeAge = p('AGE-SECRET', '-KEY-1', 'Q'.repeat(58));
+const hasZstd = Bun.spawnSync(['sh', '-c', 'command -v zstd && command -v split']).exitCode === 0;
+
+function tmp(prefix = 'trials-archive-'): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function makeSampleTrials(dir: string) {
+  const longDir = join(dir, 'cell-alpha-with-a-very-long-name-that-exceeds-the-ustar-100-byte-header-limit', 'task-01-multi-step-check', 'r1');
+  mkdirSync(longDir, { recursive: true });
+  writeFileSync(join(longDir, 'events.jsonl'), '{"seq":1,"via":"gbrain","tool":"gbrain.search"}\n');
+  writeFileSync(join(longDir, 'grade.json'), JSON.stringify({ passed: true, score: 1 }) + '\n');
+  writeFileSync(join(longDir, 'events.jsonl.gz'), gzipSync(Buffer.from('{"seq":2,"ok":true}\n')));
+  const other = join(dir, 'cell-beta-mu-heldout', 'task-02', 'r2', 'logs');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, 'adapter.log'), 'completed cleanly\n');
+}
+
+describe('path and directory helpers', () => {
+  test('manifestPathForTarget and targetForManifestPath round-trip', () => {
+    expect(manifestPathForTarget('results/trials')).toBe('results/trials.manifest.json');
+    expect(manifestPathForTarget('results/openclaw-760/topup/trials')).toBe('results/openclaw-760/topup/trials.manifest.json');
+    expect(manifestPathForTarget('trials')).toBe('trials.manifest.json');
+    expect(targetForManifestPath('results/trials.manifest.json')).toBe('results/trials');
+    expect(targetForManifestPath('main/trials.manifest.json')).toBe('main/trials');
+    expect(targetForManifestPath('trials.manifest.json')).toBe('trials');
+    expect(targetSlug('results/openclaw-760/trials')).toBe('results-openclaw-760-trials');
+  });
+
+  test('validateSafeRelativePath rejects traversal, absolute paths, and control chars', () => {
+    expect(validateSafeRelativePath('cell/task/r1/events.jsonl')).toBeNull();
+    for (const bad of ['', '/etc/passwd', '../escape', 'a/../b', 'a/./b', 'a\\b', 'a/b/', 'a\x00b', 'a\nb']) {
+      expect(validateSafeRelativePath(bad)).not.toBeNull();
+    }
+  });
+
+  test('isPerTrialDir distinguishes nested trial trees from flat baseline JSONL folders', () => {
+    const dir = tmp();
+    try {
+      const flat = join(dir, 'flat/trials');
+      mkdirSync(flat, { recursive: true });
+      writeFileSync(join(flat, 'baseline-1.jsonl'), '{}\n');
+      expect(isPerTrialDir(flat)).toBe(false);
+
+      const nested = join(dir, 'nested/results/trials');
+      mkdirSync(join(nested, 'cell-a/task-1/r1'), { recursive: true });
+      writeFileSync(join(nested, 'cell-a/task-1/r1/grade.json'), '{}\n');
+      expect(isPerTrialDir(nested)).toBe(true);
+      expect(discoverTrialDirs(join(dir, 'nested'))).toEqual(['results/trials']);
+      expect(discoverTrialDirs(join(dir, 'flat'))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('safety scanning', () => {
+  test('refuses secrets in plain files, gzipped files, and forbidden custody/private paths', () => {
+    expect(scanTrialFile('cell/t1/r1/events.jsonl', new TextEncoder().encode('ok\n'))).toEqual([]);
+    expect(scanTrialFile('cell-mu-heldout/t1/r1/events.jsonl', new TextEncoder().encode('ok\n'))).toEqual([]);
+    expect(scanTrialFile('cell/t1/r1/out.txt', new TextEncoder().encode('sample ' + fakeAnthropic))).toContain('token:anthropic');
+    expect(scanTrialFile('cell/t1/r1/out.gz', new Uint8Array(gzipSync(Buffer.from('id=' + fakeAge))))).toEqual(['token:age_identity']);
+    expect(scanTrialFile('custody/identity.age-key', new TextEncoder().encode('x'))).toContain('forbidden-path:age');
+    expect(scanTrialFile('custody/identity.age-key', new TextEncoder().encode('x'))).toContain('forbidden-path:custody');
+    expect(scanTrialFile('spend-internal.md', new TextEncoder().encode('cost'))).toEqual(['forbidden-path:spend-internal']);
+    expect(scanTrialFile('spend-internal.md.gz', new Uint8Array(gzipSync(Buffer.from('cost'))))).toEqual(['forbidden-path:spend-internal']);
+    expect(scanTrialFile('ledger.sqlite', new TextEncoder().encode('x'))).toEqual(['forbidden-path:spend-internal']);
+    expect(scanTrialFile('ledger.sqlite-wal', new TextEncoder().encode('x'))).toEqual(['forbidden-path:spend-internal']);
+    expect(scanTrialFile('proxy-usage.ndjson', new TextEncoder().encode('x'))).toEqual(['forbidden-path:spend-internal']);
+    expect(scanTrialFile('sealed-tasks/task.json', new TextEncoder().encode('{}'))).toEqual(['forbidden-path:custody']);
+    expect(scanTrialFile('custody.json', new TextEncoder().encode('{}'))).toEqual(['forbidden-path:custody']);
+    expect(scanTrialFile('.env', new TextEncoder().encode('X=1'))).toEqual(['forbidden-path:credentials']);
+    expect(scanTrialFile('cell/t1/r1/blob.tgz', new Uint8Array(gzipSync(Buffer.from('ok'))))).toEqual(['compressed-unscannable:tar']);
+    expect(scanTrialFile('cell/t1/r1/rawblob', new Uint8Array(gzipSync(Buffer.from('id=' + fakeAge))))).toEqual(['token:age_identity']);
+    expect(scanTrialFile('cell/t1/r1/nested.gz', new Uint8Array(gzipSync(gzipSync(Buffer.from('ok')))))).toEqual(['compressed-nested:gzip']);
+    expect(scanTrialFile('cell/t1/r1/blob.zst', new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 0x00]))).toEqual(['compressed-unscannable:zstd']);
+    expect(scanTrialFile('cell/t1/r1/blob.7z', new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]))).toEqual(['compressed-unscannable:7z']);
+    expect(scanTrialFile('cell/t1/r1/events.jsonl', new TextEncoder().encode('Bearer sk-trial-0123456789abcdef'))).toEqual([]);
+  });
+});
+
+describe('validateTrialsManifest', () => {
+  const valid: TrialsManifest = {
+    schema: TRIALS_ARCHIVE_SCHEMA,
+    run: '2026-10-26-fixture',
+    target: 'results/trials',
+    archive_id: '2026-10-26-fixture--results-trials',
+    repo: 'garrytan/g-harness-evals',
+    tag: 'trials-2026-10-26-fixture',
+    created_at: '2026-12-01T00:00:00.000Z',
+    totals: { files: 4, bytes_raw: 100, bytes_compressed: 50 },
+    tree_sha256: 'a'.repeat(64),
+    files_list: {
+      name: 'results-trials.aaaaaaaaaaaa.files.jsonl.gz',
+      url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-2026-10-26-fixture/results-trials.aaaaaaaaaaaa.files.jsonl.gz',
+      bytes: 20,
+      sha256: 'b'.repeat(64),
+    },
+    parts: [
+      {
+        name: 'results-trials.aaaaaaaaaaaa.tar.zst',
+        url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-2026-10-26-fixture/results-trials.aaaaaaaaaaaa.tar.zst',
+        bytes: 50,
+        sha256: 'c'.repeat(64),
+      },
+    ],
+  };
+
+  test('accepts a valid manifest and catches schema, URL, repo, digest, and byte-sum errors', () => {
+    expect(validateTrialsManifest(valid, '2026-10-26-fixture', 'results/trials.manifest.json')).toEqual([]);
+    expect(validateTrialsManifest({ ...valid, repo: 'evil/repo' })).toContain('repo must be garrytan/g-harness-evals or garrytan/harness-evals');
+    expect(validateTrialsManifest({ ...valid, tree_sha256: 'short' })).toContain('tree_sha256 must be 64 lowercase hex characters');
+    expect(validateTrialsManifest({ ...valid, totals: { ...valid.totals, bytes_compressed: 99 } })).toContain('sum of parts bytes (50) does not equal totals.bytes_compressed (99)');
+    expect(validateTrialsManifest(valid, '2026-10-26-other')).toContain('run is 2026-10-26-fixture, expected 2026-10-26-other');
+    expect(validateTrialsManifest({ ...valid, run: '..' })).not.toEqual([]);
+    expect(validateTrialsManifest({ ...valid, run: '-bad' })).not.toEqual([]);
+    expect(validateTrialsManifest({ ...valid, parts: [{ ...valid.parts[0]!, name: '..' }] })).not.toEqual([]);
+    expect(validateTrialsManifest({ ...valid, parts: [{ ...valid.parts[0]!, name: '-flag' }] })).not.toEqual([]);
+  });
+});
+
+describe('readSafeTar', () => {
+  test('refuses symlinks, path traversal, and duplicate entries', async () => {
+    const makeHeader = (name: string, type: string, size = 0): Uint8Array => {
+      const h = new Uint8Array(512);
+      const enc = new TextEncoder();
+      h.set(enc.encode(name).subarray(0, 100), 0);
+      h.set(enc.encode('0000644\0'), 100);
+      h.set(enc.encode('0000000\0'), 108);
+      h.set(enc.encode('0000000\0'), 116);
+      h.set(enc.encode(size.toString(8).padStart(11, '0') + '\0'), 124);
+      h.set(enc.encode('00000000000\0'), 136);
+      h.set(enc.encode('        '), 148);
+      h[156] = type.charCodeAt(0);
+      h.set(enc.encode('ustar\x0000'), 257);
+      let sum = 0;
+      for (const b of h) sum += b;
+      h.set(enc.encode(sum.toString(8).padStart(6, '0') + '\0 '), 148);
+      return h;
+    };
+    const toStream = (chunks: Uint8Array[]) => new ReadableStream<Uint8Array>({
+      start(c) { for (const ch of chunks) c.enqueue(ch); c.close(); },
+    });
+
+    const symlinkTar = toStream([makeHeader('evil-link', '2', 0), new Uint8Array(1024)]);
+    await expect(readSafeTar(symlinkTar, () => {})).rejects.toThrow(/refused non-regular tar entry/);
+
+    const traversalTar = toStream([...entryHead('../escape.txt', 0, 0), new Uint8Array(1024)]);
+    await expect(readSafeTar(traversalTar, () => {})).rejects.toThrow(/unsafe path/);
+
+    const dupTar = toStream([...entryHead('a.txt', 0, 0), ...entryHead('a.txt', 0, 0), new Uint8Array(1024)]);
+    await expect(readSafeTar(dupTar, () => {})).rejects.toThrow(/duplicate tar entry/);
+
+    const hardlinkTar = toStream([makeHeader('hl', '1', 0), new Uint8Array(1024)]);
+    await expect(readSafeTar(hardlinkTar, () => {})).rejects.toThrow(/refused non-regular tar entry/);
+
+    const twoFiles = toStream([...entryHead('a.txt', 0, 0), ...entryHead('b.txt', 0, 0), new Uint8Array(1024)]);
+    await expect(readSafeTar(twoFiles, () => {}, { maxEntries: 1 })).rejects.toThrow(/entry count/);
+
+    const bigFile = toStream([...entryHead('a.txt', 10, 0), new Uint8Array(512), new Uint8Array(1024)]);
+    await expect(readSafeTar(bigFile, () => {}, { maxBytes: 5 })).rejects.toThrow(/uncompressed bytes/);
+
+    const dirEntry = toStream([makeHeader('../../evil/', '5', 0), new Uint8Array(1024)]);
+    await expect(readSafeTar(dirEntry, () => {})).rejects.toThrow(/refused non-regular tar entry/);
+
+    const paxBody = '18 path=../escape\n';
+    const paxPadded = new Uint8Array(512);
+    paxPadded.set(new TextEncoder().encode(paxBody), 0);
+    const paxTraversal = toStream([makeHeader('PaxHeader/x', 'x', paxBody.length), paxPadded, makeHeader('safe', '0', 0), new Uint8Array(1024)]);
+    await expect(readSafeTar(paxTraversal, () => {})).rejects.toThrow(/unsafe path/);
+
+    const paxBadSize = '14 size=0x400\n';
+    const paxBadPad = new Uint8Array(512);
+    paxBadPad.set(new TextEncoder().encode(paxBadSize), 0);
+    const paxHex = toStream([makeHeader('PaxHeader/x', 'x', paxBadSize.length), paxBadPad, makeHeader('safe', '0', 0), new Uint8Array(1024)]);
+    await expect(readSafeTar(paxHex, () => {})).rejects.toThrow(/invalid PAX size/);
+
+    const paxGlobal = toStream([makeHeader('pax_global', 'g', 512), new Uint8Array(512), new Uint8Array(1024)]);
+    await expect(readSafeTar(paxGlobal, () => {})).rejects.toThrow(/refused non-regular tar entry/);
+
+    const smuggled = toStream([...entryHead('a.txt', 0, 0), new Uint8Array(512), ...entryHead('b.txt', 0, 0), new Uint8Array(1024)]);
+    await expect(readSafeTar(smuggled, () => {})).rejects.toThrow(/non-zero trailing data/);
+  });
+});
+
+describe('pack, verify, and offline fetch round-trip', () => {
+  test.skipIf(!hasZstd)('packs PAX paths and gzipped files verbatim, verifies round-trip, and extracts from content-addressed cache', async () => {
+    const dir = tmp();
+    try {
+      const src = join(dir, 'src/results/trials');
+      makeSampleTrials(src);
+      const out = join(dir, 'out');
+      const packed = await packTrialsDir({
+        run: '2026-10-26-fixture',
+        target: 'results/trials',
+        srcDir: src,
+        outDir: out,
+        level: 3,
+      });
+
+      expect(packed.manifest.schema).toBe(TRIALS_ARCHIVE_SCHEMA);
+      expect(packed.manifest.totals.files).toBe(4);
+      expect(packed.manifest.parts).toHaveLength(1);
+      expect(packed.manifest.parts[0]!.name).toContain(packed.manifest.tree_sha256.slice(0, 12));
+
+      const verified = await verifyTrialsArchive(packed.manifestPath, out, src);
+      expect(verified.ok).toBe(true);
+      expect(verified.problems).toEqual([]);
+      expect(verified.files).toBe(4);
+
+      // Populate content-addressed cache and extract offline
+      const cache = join(dir, 'cache');
+      const bucket = join(cache, packed.manifest.tree_sha256);
+      mkdirSync(bucket, { recursive: true });
+      for (const part of packed.manifest.parts) cpSync(join(out, part.name), join(bucket, part.name));
+
+      const extracted = join(dir, 'extracted/trials');
+      const fetched = await fetchTrialsArchive(packed.manifest, { cacheDir: cache, extractDir: extracted, allowNetwork: false });
+      expect(fetched.files).toBe(4);
+      expect(fetched.downloadedParts).toEqual([]);
+
+      const roundTripCheck = await verifyTrialsArchive(packed.manifestPath, out, extracted);
+      expect(roundTripCheck.ok).toBe(true);
+      expect(roundTripCheck.problems).toEqual([]);
+      await expect(publishTrialsArchive(packed.manifestPath, out, 'garrytan/harness-evals')).rejects.toThrow(/does not match manifest repo/);
+
+      // Corrupted cached part fails closed in offline mode
+      const partCachePath = join(bucket, packed.manifest.parts[0]!.name);
+      const orig = readFileSync(partCachePath);
+      orig[orig.length - 1] = orig[orig.length - 1]! ^ 0xff;
+      writeFileSync(partCachePath, orig);
+      await expect(fetchTrialsArchive(packed.manifest, { cacheDir: cache, extractDir: join(dir, 'bad-extract'), allowNetwork: false })).rejects.toThrow(/not in cache/);
+      expect(existsSync(join(dir, 'bad-extract'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!hasZstd)('supports multi-part archives when exceeding partBytes and detects tampering', async () => {
+    const dir = tmp();
+    try {
+      const src = join(dir, 'src/trials');
+      mkdirSync(join(src, 'cell/t1/r1'), { recursive: true });
+      const blob = createHash('sha256').update('seed').digest('hex').repeat(200);
+      // Random bytes do not compress, so compressed size exceeds 2048 bytes and splits into >=2 parts
+      const pseudo = new Uint8Array(6000);
+      crypto.getRandomValues(pseudo);
+      writeFileSync(join(src, 'cell/t1/r1/a.bin'), pseudo);
+      writeFileSync(join(src, 'cell/t1/r1/b.txt'), blob);
+
+      const out = join(dir, 'out');
+      const packed = await packTrialsDir({
+        run: '2026-10-26-multipart',
+        target: 'results/trials',
+        srcDir: src,
+        outDir: out,
+        level: 1,
+        partBytes: 2048,
+      });
+      expect(packed.manifest.parts.length).toBeGreaterThanOrEqual(2);
+      const ok = await verifyTrialsArchive(packed.manifestPath, out, src);
+      expect(ok.ok).toBe(true);
+
+      // Tampering with source breaks --compare
+      writeFileSync(join(src, 'cell/t1/r1/b.txt'), blob + 'x');
+      const mismatch = await verifyTrialsArchive(packed.manifestPath, out, src);
+      expect(mismatch.ok).toBe(false);
+      expect(mismatch.problems.some((x) => x.includes('source file differs'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!hasZstd)('packs and round-trip verifies across a 128 KiB zstd trailer boundary without SIGPIPE', async () => {
+    const dir = tmp();
+    try {
+      const src = join(dir, 'src/trials');
+      mkdirSync(join(src, 'c'), { recursive: true });
+      writeFileSync(join(src, 'c/pad.bin'), new Uint8Array(129024));
+      const out = join(dir, 'out');
+      const packed = await packTrialsDir({ run: '2026-10-26-boundary', target: 'results/trials', srcDir: src, outDir: out, level: 3 });
+      const verified = await verifyTrialsArchive(packed.manifestPath, out, src);
+      expect(verified.ok).toBe(true);
+      expect(verified.problems).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!hasZstd)('verifyTrialsArchive returns ok:false cleanly on corrupt files_list gzip without throwing', async () => {
+    const dir = tmp();
+    try {
+      const src = join(dir, 'src/trials');
+      mkdirSync(join(src, 'c'), { recursive: true });
+      writeFileSync(join(src, 'c/a.txt'), 'ok\n');
+      const out = join(dir, 'out');
+      const packed = await packTrialsDir({ run: '2026-10-26-corrupt', target: 'results/trials', srcDir: src, outDir: out, level: 3 });
+      const badGz = new TextEncoder().encode('not-gzip');
+      const flPath = join(out, packed.manifest.files_list.name);
+      writeFileSync(flPath, badGz);
+      const m = { ...packed.manifest, files_list: { ...packed.manifest.files_list, bytes: badGz.length, sha256: createHash('sha256').update(badGz).digest('hex') } };
+      writeFileSync(packed.manifestPath, JSON.stringify(m));
+      const res = await verifyTrialsArchive(packed.manifestPath, out);
+      expect(res.ok).toBe(false);
+      expect(res.problems.some((x) => x.includes('could not be decompressed or parsed'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('refuses symlinks and secrets during pack', async () => {
+    const dir = tmp();
+    try {
+      const linkSrc = join(dir, 'link-src');
+      mkdirSync(join(linkSrc, 'cell'), { recursive: true });
+      symlinkSync('/etc/hosts', join(linkSrc, 'cell/link'));
+      await expect(packTrialsDir({ run: '2026-10-26-link', target: 'results/trials', srcDir: linkSrc, outDir: join(dir, 'out1') })).rejects.toThrow(/symbolic link/);
+
+      const secretSrc = join(dir, 'secret-src');
+      mkdirSync(join(secretSrc, 'cell'), { recursive: true });
+      writeFileSync(join(secretSrc, 'cell/leak.txt'), 'sample ' + fakeAnthropic + '\n');
+      await expect(packTrialsDir({ run: '2026-10-26-secret', target: 'results/trials', srcDir: secretSrc, outDir: join(dir, 'out2') })).rejects.toThrow(p('token', ':anthropic'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('committed manifests and archive index check', () => {
+  test.skipIf(!hasZstd)('checkCommittedTrialManifests validates committed manifests against docs/archive/index.json', async () => {
+    const root = tmp('trials-repo-');
+    try {
+      const run = '2026-10-26-indexed';
+      const src = join(root, 'src-trials');
+      makeSampleTrials(src);
+      const out = join(root, 'out');
+      const packed = await packTrialsDir({ run, target: 'results/trials', srcDir: src, outDir: out, level: 3 });
+
+      const runDir = join(root, 'docs/benchmarks', run);
+      mkdirSync(join(runDir, 'results'), { recursive: true });
+      mkdirSync(join(root, 'docs/archive'), { recursive: true });
+      writeFileSync(join(runDir, 'results/trials.manifest.json'), JSON.stringify(packed.manifest, null, 2) + '\n');
+      expect(discoverTrialManifests(runDir)).toEqual(['results/trials.manifest.json']);
+
+      const indexObj = {
+        schema: INDEX_SCHEMA,
+        runs: {
+          [run]: {
+            status: 'archived',
+            trials: [toTrialsRef(packed.manifest, 'results/trials.manifest.json')],
+          },
+        },
+      };
+      writeFileSync(join(root, 'docs/archive/index.json'), JSON.stringify(indexObj, null, 2) + '\n');
+      expect(checkCommittedTrialManifests(root)).toEqual([]);
+
+      // Drift between manifest and index.json is caught
+      indexObj.runs[run]!.trials![0]!.tree_sha256 = '0'.repeat(64);
+      writeFileSync(join(root, 'docs/archive/index.json'), JSON.stringify(indexObj, null, 2) + '\n');
+      expect(checkCommittedTrialManifests(root)).toContain(run + '/results/trials.manifest.json: tree_sha256 differs from docs/archive/index.json');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('scanTrialFile catches public-safety key shapes, leak markers, basic_auth, and compressed forbidden paths', () => {
+    const enc = (s: string) => new TextEncoder().encode(s);
+    expect(scanTrialFile('c/a.txt', enc('key=' + p('sk-', 'proj-', 'A'.repeat(24))))).toContain('token:provider-key-shape');
+    expect(scanTrialFile('c/a.txt', enc('g=' + p('AI', 'za', 'B'.repeat(35))))).toContain('token:provider-key-shape');
+    expect(scanTrialFile('c/a.txt', enc('Authorization: ' + p('Bas', 'ic ', 'Q'.repeat(24), '==')))).toContain('token:basic_auth');
+    expect(scanTrialFile('c/a.txt', enc(p('https://capy', '.ai/s/abc123')))).toContain('token:capy-log-link');
+    expect(scanTrialFile('c/a.txt', enc('ref ' + p('jam', '_', '0'.repeat(26))))).toContain('token:jam-id');
+    expect(scanTrialFile('c/a.txt', enc('read ' + p('/home/user/', '.capy/drive/secret/a.md')))).toContain('token:drive-path');
+    // Bare clean-arm preflight JSON line ending with the mount root stays allowed per rules.json
+    expect(scanTrialFile('c/preflight.json', enc('[\n  "' + p('/home/user/', '.capy/drive') + '",\n  "' + p('/home/user/', '.capy/drive') + '"\n]\n'))).toEqual([]);
+    expect(scanTrialFile('c/identity.age.gz', enc('ok'))).toContain('forbidden-path:age');
+    expect(scanTrialFile('c/cert.pem.zst', enc('ok'))).toContain('forbidden-path:ssh');
+    expect(scanTrialFile('c/.netrc.gz', enc('ok'))).toContain('forbidden-path:credentials');
+    expect(scanTrialFile('c/secrets.json.gz', enc('ok'))).toContain('forbidden-path:credentials');
+  });
+
+  test('writeBoundedStream enforces maxBytes and runAsyncCommand enforces timeout without blocking event loop', async () => {
+    const dir = tmp('trials-async-');
+    try {
+      const okDest = join(dir, 'ok.bin');
+      const okStream = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new Uint8Array([1, 2, 3, 4]));
+          c.enqueue(new Uint8Array([5, 6]));
+          c.close();
+        },
+      });
+      expect(await writeBoundedStream(okStream, okDest, 6)).toBe(6);
+      expect(readFileSync(okDest).length).toBe(6);
+
+      const bigDest = join(dir, 'big.bin');
+      const bigStream = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new Uint8Array(10));
+          c.enqueue(new Uint8Array(10));
+          c.close();
+        },
+      });
+      await expect(writeBoundedStream(bigStream, bigDest, 12)).rejects.toThrow(/exceeds max size/);
+
+      let ticks = 0;
+      const timer = setInterval(() => { ticks++; }, 25);
+      try {
+        const res = await runAsyncCommand(['bun', '-e', 'await Bun.sleep(5000)'], 150);
+        expect(res.exitCode).toBe(124);
+        expect(res.stderr).toContain('timed out');
+        expect(ticks).toBeGreaterThanOrEqual(2);
+      } finally {
+        clearInterval(timer);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!hasZstd)('checkCommittedTrialManifests catches duplicate, phantom, and orphan index trials entries', async () => {
+    const root = tmp('trials-dup-');
+    try {
+      const run = '2026-10-26-indexed';
+      const emptyRun = '2026-10-27-nomani';
+      const src = join(root, 'src-trials');
+      makeSampleTrials(src);
+      const out = join(root, 'out');
+      const packed = await packTrialsDir({ run, target: 'results/trials', srcDir: src, outDir: out, level: 3 });
+
+      const runDir = join(root, 'docs/benchmarks', run);
+      mkdirSync(join(runDir, 'results'), { recursive: true });
+      mkdirSync(join(root, 'docs/benchmarks', emptyRun), { recursive: true });
+      mkdirSync(join(root, 'docs/archive'), { recursive: true });
+      writeFileSync(join(runDir, 'results/trials.manifest.json'), JSON.stringify(packed.manifest, null, 2) + '\n');
+
+      const ref = toTrialsRef(packed.manifest, 'results/trials.manifest.json');
+      const phantomRef = { ...ref, target: 'phantom/trials', manifest: 'phantom/trials.manifest.json' };
+      const indexObj = {
+        schema: INDEX_SCHEMA,
+        runs: {
+          [run]: {
+            status: 'archived',
+            trials: [ref, { ...ref, tree_sha256: '0'.repeat(64) }, phantomRef],
+          },
+          [emptyRun]: {
+            status: 'archived',
+            trials: [phantomRef],
+          },
+          '2026-10-28-missing-dir': {
+            status: 'archived',
+            trials: [phantomRef],
+          },
+        },
+      };
+      writeFileSync(join(root, 'docs/archive/index.json'), JSON.stringify(indexObj, null, 2) + '\n');
+      const probs = checkCommittedTrialManifests(root);
+      expect(probs).toContain(run + '/results/trials.manifest.json: duplicate trials entry in docs/archive/index.json');
+      expect(probs).toContain(run + '/phantom/trials.manifest.json: trials entry in docs/archive/index.json has no matching committed manifest');
+      expect(probs).toContain(emptyRun + '/phantom/trials.manifest.json: trials entry in docs/archive/index.json has no matching committed manifest');
+      expect(probs).toContain('2026-10-28-missing-dir/phantom/trials.manifest.json: trials entry in docs/archive/index.json names a run missing from docs/benchmarks');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('discoverTrialDirs skips sealed-results, packTrialsDir refuses sealed targets/heldout/classes-deny/truncated-PEM/reserved paths, and fetch refuses protected extract dirs', async () => {
+    const dir = tmp('trials-step11-');
+    try {
+      const runDir = join(dir, 'run');
+      mkdirSync(join(runDir, 'sealed-results/x/trials/cell/t1/r1'), { recursive: true });
+      writeFileSync(join(runDir, 'sealed-results/x/trials/cell/t1/r1/events.jsonl'), '{}\n');
+      mkdirSync(join(runDir, 'results/trials/cell/t1/r1'), { recursive: true });
+      writeFileSync(join(runDir, 'results/trials/cell/t1/r1/events.jsonl'), '{}\n');
+      expect(discoverTrialDirs(runDir)).toEqual(['results/trials']);
+
+      await expect(packTrialsDir({
+        run: '2026-10-26-sealed',
+        target: 'sealed-results/x/trials',
+        srcDir: join(runDir, 'sealed-results/x/trials'),
+        outDir: join(dir, 'out-sealed'),
+      })).rejects.toThrow(/forbidden-path:custody/);
+
+      await expect(packTrialsDir({
+        run: '2026-10-26-nested',
+        target: 'results/trials/sub/trials',
+        srcDir: join(runDir, 'results/trials'),
+        outDir: join(dir, 'out-nested'),
+      })).rejects.toThrow(/parent path must not contain a trials/);
+
+      const enc = (s: string) => new TextEncoder().encode(s);
+      expect(scanTrialFile('c/heldout/task.toml', enc('ok'))).toContain('forbidden-path:heldout');
+      expect(scanTrialFile('cell-beta-mu-heldout/task-01/r1/grade.json', enc('ok'))).toEqual([]);
+      expect(scanTrialFile('c/preset-system-prompt.txt', enc('ok'))).toContain('forbidden-path:public-safety-deny');
+      expect(scanTrialFile('c/solution/solve.sh', enc('ok'))).toContain('forbidden-path:public-safety-deny');
+      expect(scanTrialFile('c/trunc.log', enc(p('-----BEGIN ', 'EC PRIVATE ', 'KEY-----\nabc')))).toContain('token:pem_header');
+
+      const reservedSrc = join(dir, 'reserved-src');
+      mkdirSync(join(reservedSrc, '_trials_archive'), { recursive: true });
+      writeFileSync(join(reservedSrc, '_trials_archive/files.jsonl'), '{}\n');
+      await expect(packTrialsDir({
+        run: '2026-10-26-res',
+        target: 'results/trials',
+        srcDir: reservedSrc,
+        outDir: join(dir, 'out-res'),
+      })).rejects.toThrow(/reserved archive metadata path/);
+
+      if (hasZstd) {
+        const packed = await packTrialsDir({
+          run: '2026-10-26-ext',
+          target: 'results/trials',
+          srcDir: join(runDir, 'results/trials'),
+          outDir: join(dir, 'out-ext'),
+          level: 3,
+        });
+        const cache = join(dir, 'cache');
+        const bucket = join(cache, packed.manifest.tree_sha256);
+        mkdirSync(bucket, { recursive: true });
+        for (const part of packed.manifest.parts) cpSync(join(dir, 'out-ext', part.name), join(bucket, part.name));
+        const gitProtected = join(dir, 'has-git');
+        mkdirSync(join(gitProtected, '.git'), { recursive: true });
+        await expect(fetchTrialsArchive(packed.manifest, { cacheDir: cache, extractDir: gitProtected, allowNetwork: false })).rejects.toThrow(/protected directory/);
+        const linkExtract = join(dir, 'link-extract');
+        symlinkSync(join(dir, 'out-ext'), linkExtract);
+        await expect(fetchTrialsArchive(packed.manifest, { cacheDir: cache, extractDir: linkExtract, allowNetwork: false })).rejects.toThrow(/symbolic link/);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('this repository has zero invalid committed trials.manifest.json files', () => {
+    expect(checkCommittedTrialManifests()).toEqual([]);
+  });
+});

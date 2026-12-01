@@ -6,6 +6,8 @@
 bun install --frozen-lockfile
 bun run verify                                 # every published run, then the README and scoreboard page (a few minutes)
 bun run verify --run 2026-11-04-matrix-mu      # one run
+bun run verify --fetch-archives                # also download archived trials/ into scratch and rebuild from them
+bun run verify --fetch-archives --offline      # rebuild archived trials/ using only the local archive cache
 bun run verify --list                          # what each run rebuilds, and what it can't
 ```
 
@@ -33,6 +35,7 @@ bun run verify --list                          # what each run rebuilds, and wha
 | `MATCH` | Every value in the run's published files equals the rebuilt one. |
 | `KNOWN` | It matches apart from differences listed in the recipe, each printed with its reason. |
 | `DIFFERS` | A published value doesn't match. Each `MISMATCH` line names the file, the value's path, the published value and what the receipts give. The command exits 1. |
+| `ARCHIVED` | Every `trials.manifest.json` is valid, and the recipe reads archived `trials/` data that was not hydrated in fast mode. Re-run with `--fetch-archives` to download, SHA-256-verify, and rebuild from the archive. |
 | `CAN'T REBUILD` | Nothing in this run can be rebuilt from receipts; the recipe says why. |
 | `UNAVAILABLE` | This copy of the repository lacks a file the rebuild needs. A failure in the full repository; allowed only in the public copy. |
 
@@ -80,6 +83,7 @@ Each published run has one file, `scripts/verify/runs/<folder>.json`, named afte
 - **`public_copy_omits`** lists rebuilt files that the public copy leaves out on purpose, each with the reason, for example a file that carries a cost total. In the public copy, where the committed copy is missing, the file is rebuilt but not compared, and the output says so. In the full repository a missing file is a mismatch. Where it is present, it is compared as usual.
 - **`rebuild_only`** lists what the rebuild produces that the published file doesn't have, each with the reason, usually a field or section a script gained after the run was published. In a JSON file give `paths`, the exact paths of the added values. In a text file give `starts`, the start of the first line of the added block, and `lines`, its number of non-blank lines; one entry covers one block. Anything else the rebuild adds is a mismatch, because it means the published file has lost it. An entry the rebuild no longer needs fails too, so the list can't go stale.
 - **`requires`** lists repository paths the rebuild needs besides the scripts its steps run (those count automatically). If one is missing, the run is `UNAVAILABLE`.
+- **`uses_trials_archive`** marks a recipe whose steps read per-trial files under an archived `trials/` directory. Fast `bun run verify` still validates every committed `trials.manifest.json` and reports `ARCHIVED`; `bun run verify --fetch-archives` downloads the content-addressed `.tar.zst` archive into a local cache (default `~/.cache/harness-evals/trials-archives`, override with `--archive-cache`), verifies every part and file SHA-256, unpacks into `.verify-scratch/`, and runs the full rebuild without touching `docs/benchmarks/`.
 
 ## How it stays safe
 

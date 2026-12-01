@@ -11,7 +11,28 @@
 - **GitHub release assets cost nothing per month.** GitHub does not bill storage or download bandwidth for release assets. The limit is 2 GiB per file, so archives are split into parts of 1,900 MiB.
 - **No new account or key.** The same GitHub access that pushes the repository uploads and downloads the assets, and a public asset downloads with no login.
 - **Raw data stays private by default,** because it carries things we can't or shouldn't publish: the harness vendors' own system prompts inside every captured request (their text, not ours), held-out task text, and simulated-world credentials. Stripping removes keys and tokens, but a public raw transcript would still need a line-by-line read for vendor text, so we open a raw archive only with a stated reason, run by run.
-- **The public tier holds only what is already public:** a trial bundle is built from the public repository's own committed files, so publishing it adds no new data.
+- **The public tier holds only what is already public:** a trial bundle and per-trial `trials/` archives are built from public committed files, so publishing them adds no new data.
+
+## Archived per-trial directories (`trials/`)
+
+Per-trial output folders under `docs/benchmarks/<run>/**/trials/` hold hundreds of thousands of small JSON and log files. Committing them unpacked slows every clone and checkout, so they are packed into content-addressed `.tar.zst` release assets instead.
+
+Each archived `trials/` directory is replaced in git by one compact `trials.manifest.json` beside it (for example `results/trials.manifest.json`). That manifest records the canonical `tree_sha256`, file and byte counts, the gzipped per-file SHA-256 list, and the release asset URLs and digests on tag `trials-<run>`.
+
+Packing refuses symbolic links, private custody or spend paths, and any secret token pattern in plain or gzipped files. Round-trip verification checks every part's SHA-256, extracts safely without symlinks or path traversal, recomputes every file's digest, and confirms the whole tree matches `tree_sha256`.
+
+```sh
+# Pack one run's trials/ directory and verify round-trip before publishing
+bun scripts/archive/trials.ts pack --run <run> --target results/trials --out <dir>
+bun scripts/archive/trials.ts verify --manifest <dir>/results-trials.trials.manifest.json --dir <dir> --compare docs/benchmarks/<run>/results/trials
+bun scripts/archive/trials.ts publish --manifest <dir>/results-trials.trials.manifest.json --dir <dir> --repo garrytan/g-harness-evals
+
+# Fetch and unpack an archived trials/ directory into a local scratch folder
+bun scripts/archive/trials.ts fetch --manifest docs/benchmarks/<run>/results/trials.manifest.json --extract <dir>
+
+# Validate every committed trials.manifest.json against schema and docs/archive/index.json
+bun scripts/archive/trials.ts check
+```
 
 ## What is stripped before anything leaves a machine
 
@@ -61,6 +82,7 @@ After publishing, add the archive to [archive/index.json](archive/index.json) un
 - `status`: `archived`, `partial` (some raw data is gone or unreachable) or `not-archived`, with a `reason` for the last two.
 - `raw`: a list of private archives, each with its manifest URL and sha256, size, file and part counts, what it covers and why it is private.
 - `bundle`: the public trial bundle's URL, sha256 and size, or nothing until the run reaches the public repository.
+- `trials`: optional list of archived `trials/` directories for the run, each naming its target path, committed `trials.manifest.json` path, repository, release tag, asset URL, `tree_sha256`, file count, raw and compressed byte sizes, and part count.
 
 A top-level `other` map lists private archives of working files that belong to no run folder (drive clean-ups such as pilot mirrors, planning checkpoints and check budgets), keyed by archive id, with the same fields as a `raw` entry. Each needs a `covers` note.
 

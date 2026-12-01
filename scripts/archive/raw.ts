@@ -416,11 +416,13 @@ export function fetchArchive(url: string, digest: string, out: string) {
 
 // ---- index and report links ---------------------------------------------------------------------------------------
 export interface RawRef { visibility: 'private' | 'public'; manifest_url: string; manifest_sha256: string; bytes: number; files: number; parts: number; why_private?: string; covers?: string }
+export interface TrialsRef { target: string; manifest: string; tag: string; repo: string; tree_sha256: string; files: number; bytes_raw: number; bytes_compressed: number; parts: number; url: string }
 export interface IndexEntry {
   status: 'archived' | 'partial' | 'not-archived';
   reason?: string;
   raw?: RawRef[];
   bundle?: { url: string; sha256: string; bytes: number } | null;
+  trials?: TrialsRef[];
 }
 /** other: private archives of working files that belong to no run folder (drive clean-ups), keyed by archive id. */
 export interface ArchiveIndex { schema: string; runs: Record<string, IndexEntry>; other?: Record<string, RawRef> }
@@ -432,6 +434,7 @@ export function block(run: string, e: IndexEntry): string {
   const lines = [START, '## Data archive', ''];
   for (const r of e.raw ?? []) lines.push('- **Raw trial data (' + r.visibility + '):** [' + basename(r.manifest_url) + '](' + r.manifest_url + '), sha256 \`' + r.manifest_sha256 + '\`. ' + r.files.toLocaleString('en-US') + ' files, ' + gb(r.bytes) + ' compressed in ' + r.parts + ' part' + (r.parts === 1 ? '' : 's') + (r.covers ? ', covering ' + r.covers : '') + '. Keys, tokens, sealed material and personal data were stripped before upload; the manifest lists what was removed.' + (r.why_private ? ' Private because ' + r.why_private + '.' : ''));
   if (e.bundle) lines.push('- **Trial bundle (public):** [' + basename(e.bundle.url) + '](' + e.bundle.url + '), sha256 \`' + e.bundle.sha256 + '\`. Check it with \`bun scripts/bundle.ts verify <file> --sha256 <digest>\` ([trial-bundle.md](../../trial-bundle.md)).');
+  for (const t of e.trials ?? []) lines.push('- **Per-trial archive (' + (t.repo === 'garrytan/g-harness-evals' ? 'public' : 'private') + ', \`' + t.target + '\`):** [' + basename(t.url) + '](' + t.url + '), tree sha256 \`' + t.tree_sha256 + '\`. ' + t.files.toLocaleString('en-US') + ' files (' + gb(t.bytes_raw) + ' raw, ' + gb(t.bytes_compressed) + ' compressed in ' + t.parts + ' part' + (t.parts === 1 ? '' : 's') + '); manifest in \`' + t.manifest + '\`. Fetch and verify with \`bun run verify --run ' + run + ' --fetch-archives\`.');
   if (e.status !== 'archived' && e.reason) lines.push('- **Not archived' + (e.status === 'partial' ? ' in full' : '') + ':** ' + e.reason);
   lines.push('- Format and how to check a download: [raw-archive.md](../../raw-archive.md).', '', END);
   return lines.join('\n');
@@ -472,17 +475,38 @@ export function checkIndex(root = ROOT): string[] {
     if (!(r.covers && r.covers.length >= 20)) problems.push('other ' + id + ': needs a covers note of at least 20 characters');
   }
   for (const [run, e] of Object.entries(idx.runs)) {
+    const before = problems.length;
     if (!['archived', 'partial', 'not-archived'].includes(e.status)) problems.push(run + ': unknown status ' + e.status);
     if (e.status !== 'archived' && !(e.reason && e.reason.length >= 20)) problems.push(run + ': a ' + e.status + ' entry needs a reason of at least 20 characters');
-    if (e.status !== 'not-archived' && !e.raw?.length && !e.bundle) problems.push(run + ': ' + e.status + ' entry names no archive');
-    for (const [what, url, digest] of [...(e.raw ?? []).map((r) => ['raw', r.manifest_url, r.manifest_sha256] as const), ['bundle', e.bundle?.url, e.bundle?.sha256] as const]) {
-      if (url === undefined) continue;
-      if (!releaseUrl.test(url)) problems.push(run + ': ' + what + ' URL is not a release asset of this repository');
+    if (e.status !== 'not-archived' && !e.raw?.length && !e.bundle && !e.trials?.length) problems.push(run + ': ' + e.status + ' entry names no archive');
+    for (const [what, url, digest] of [
+      ...(e.raw ?? []).map((r) => ['raw', r.manifest_url, r.manifest_sha256] as const),
+      ...(e.bundle ? [['bundle', e.bundle.url, e.bundle.sha256] as const] : []),
+      ...(e.trials ?? []).map((t) => ['trials (' + t.target + ')', t.url, t.tree_sha256] as const),
+    ]) {
+      if (typeof url !== 'string' || !releaseUrl.test(url)) problems.push(run + ': ' + what + ' URL is not a release asset of this repository');
       if (!/^[0-9a-f]{64}$/.test(digest ?? '')) problems.push(run + ': ' + what + ' sha256 must be 64 hex characters');
+    }
+    const seenTrialManifests = new Set<string>();
+    for (const t of e.trials ?? []) {
+      const segs = typeof t.manifest === 'string' ? t.manifest.split('/') : [];
+      const safeManifest = typeof t.manifest === 'string' && !t.manifest.startsWith('/') && !t.manifest.includes('\\') && !segs.some((seg) => seg === '' || seg === '.' || seg === '..') && !segs.slice(0, -1).includes('trials') && (t.manifest === 'trials.manifest.json' || t.manifest.endsWith('/trials.manifest.json'));
+      if (!safeManifest) problems.push(run + ': trials entry needs a safe trials.manifest.json path');
+      else {
+        if (seenTrialManifests.has(t.manifest)) problems.push(run + ': duplicate trials manifest ' + t.manifest);
+        else seenTrialManifests.add(t.manifest);
+        const mPath = join(bench, run, t.manifest);
+        if (existsSync(join(bench, run)) && (!existsSync(mPath) || !lstatSync(mPath).isFile())) problems.push(run + ': missing committed trials manifest ' + t.manifest);
+      }
+      if (typeof t.repo !== 'string' || !t.repo || typeof t.files !== 'number' || !Number.isFinite(t.files) || typeof t.bytes_raw !== 'number' || !Number.isFinite(t.bytes_raw) || typeof t.bytes_compressed !== 'number' || !Number.isFinite(t.bytes_compressed) || typeof t.parts !== 'number' || !Number.isFinite(t.parts)) {
+        problems.push(run + ': trials (' + t.target + ') entry has missing or non-numeric metadata');
+      }
     }
     if (!existsSync(join(bench, run))) continue;
     const rep = reproduceFile(root, run).path;
-    if (!existsSync(rep) || !readFileSync(rep, 'utf8').includes(block(run, e))) problems.push(relative(root, rep) + ': data-archive block is missing or stale; run bun scripts/archive/raw.ts link');
+    if (problems.length === before) {
+      if (!existsSync(rep) || !readFileSync(rep, 'utf8').includes(block(run, e))) problems.push(relative(root, rep) + ': data-archive block is missing or stale; run bun scripts/archive/raw.ts link');
+    }
     const row = reportsRows(root).find((r) => r.folder === run);
     if (row && row.reproduce !== 'reproduce.md') problems.push('docs/scoreboard/reports.json: ' + run + ' needs "reproduce": "reproduce.md" so the index links its data; run bun scripts/archive/raw.ts link');
   }

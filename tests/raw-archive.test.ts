@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -157,6 +157,30 @@ describe('report block', () => {
     expect(twice).toContain('11 files');
     expect(twice).toContain(END);
   });
+
+  test('renders public trials/ release archives in the Data archive block', () => {
+    const withTrials = {
+      ...e,
+      trials: [{
+        target: 'results/trials',
+        manifest: 'results/trials.manifest.json',
+        repo: 'garrytan/g-harness-evals',
+        tag: 'trials-x',
+        tree_sha256: 'b'.repeat(64),
+        files: 1200,
+        bytes_raw: 5_000_000,
+        bytes_compressed: 420_000,
+        parts: 1,
+        url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-x/results-trials.bbbbbbbbbbbb.tar.zst',
+      }],
+    };
+    const out = block('x', withTrials);
+    expect(out).toContain('Per-trial archive (public, `results/trials`)');
+    const priv = block('x', { ...withTrials, trials: [{ ...withTrials.trials[0]!, repo: 'garrytan/harness-evals' }] });
+    expect(priv).toContain('Per-trial archive (private, `results/trials`)');
+    expect(out).toContain('trials-x');
+    expect(out).toContain('1,200 files');
+  });
 });
 
 describe('docs/archive/index.json', () => {
@@ -177,5 +201,134 @@ describe('docs/archive/index.json', () => {
       'other d: sha256 must be 64 hex characters',
       'other e: needs a covers note of at least 20 characters',
     ]);
+  });
+
+  test('validates runs[*].trials entries in docs/archive/index.json', () => {
+    const t = mkdtempSync(join(tmpdir(), 'raw-index-trials-'));
+    mkdirSync(join(t, 'docs/benchmarks/2026-10-26-demo/results'), { recursive: true });
+    mkdirSync(join(t, 'docs/archive'), { recursive: true });
+    mkdirSync(join(t, 'docs/scoreboard'), { recursive: true });
+    writeFileSync(join(t, 'docs/scoreboard/reports.json'), JSON.stringify({ reports: [] }));
+    writeFileSync(join(t, 'docs/benchmarks/2026-10-26-demo/results/trials.manifest.json'), '{}');
+    const bad = {
+      schema: INDEX_SCHEMA,
+      runs: {
+        '2026-10-26-demo': {
+          status: 'archived',
+          trials: [
+            {
+              target: 'results/trials',
+              manifest: 'results/trials.manifest.json',
+              repo: 'garrytan/g-harness-evals',
+              tag: 'trials-2026-10-26-demo',
+              tree_sha256: 'a'.repeat(64),
+              files: 5,
+              bytes_raw: 100,
+              bytes_compressed: 50,
+              parts: 1,
+              url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-2026-10-26-demo/results-trials.aaaaaaaaaaaa.tar.zst',
+            },
+            {
+              target: 'other/trials',
+              manifest: 'other/trials.manifest.json',
+              repo: 'evil/repo',
+              tag: 'bad-tag',
+              tree_sha256: 'short',
+              files: 0,
+              bytes_raw: 0,
+              bytes_compressed: 0,
+              parts: 0,
+              url: 'https://example.com/releases/download/bad-tag/other.tar.zst',
+            },
+          ],
+        },
+      },
+    };
+    writeFileSync(join(t, 'docs/archive/index.json'), JSON.stringify(bad));
+    const errs = checkIndex(t);
+    expect(errs).toContain('2026-10-26-demo: trials (other/trials) URL is not a release asset of this repository');
+    expect(errs).toContain('2026-10-26-demo: trials (other/trials) sha256 must be 64 hex characters');
+    expect(errs).toContain('2026-10-26-demo: missing committed trials manifest other/trials.manifest.json');
+    expect(errs.some((e) => e.includes('results/trials'))).toBe(false);
+  });
+
+  test('rejects undefined URL, duplicate manifest, nested trials/ segment, and directory-as-manifest in runs[*].trials', () => {
+    const t = mkdtempSync(join(tmpdir(), 'raw-index-trials-edge-'));
+    try {
+      mkdirSync(join(t, 'docs/benchmarks/2026-10-26-edge/results'), { recursive: true });
+      mkdirSync(join(t, 'docs/benchmarks/2026-10-26-edge/dircase/trials.manifest.json'), { recursive: true });
+      mkdirSync(join(t, 'docs/archive'), { recursive: true });
+      mkdirSync(join(t, 'docs/scoreboard'), { recursive: true });
+      writeFileSync(join(t, 'docs/scoreboard/reports.json'), JSON.stringify({ reports: [] }));
+      writeFileSync(join(t, 'docs/benchmarks/2026-10-26-edge/reproduce.md'), '# Reproduce\n');
+      writeFileSync(join(t, 'docs/benchmarks/2026-10-26-edge/results/trials.manifest.json'), '{}');
+      const goodUrl = 'https://github.com/garrytan/g-harness-evals/releases/download/trials-2026-10-26-edge/results-trials.aaaaaaaaaaaa.tar.zst';
+      const idx = {
+        schema: INDEX_SCHEMA,
+        runs: {
+          '2026-10-26-edge': {
+            status: 'archived',
+            trials: [
+              {
+                target: 'results/trials',
+                manifest: 'results/trials.manifest.json',
+                repo: 'garrytan/g-harness-evals',
+                tag: 'trials-2026-10-26-edge',
+                tree_sha256: 'a'.repeat(64),
+                files: 1,
+                bytes_raw: 10,
+                bytes_compressed: 10,
+                parts: 1,
+                url: goodUrl,
+              },
+              {
+                target: 'results/trials',
+                manifest: 'results/trials.manifest.json',
+                repo: 'garrytan/g-harness-evals',
+                tag: 'trials-2026-10-26-edge',
+                tree_sha256: 'not-a-hex',
+                files: 1,
+                bytes_raw: 10,
+                bytes_compressed: 10,
+                parts: 1,
+              },
+              {
+                target: 'results/trials/nested/trials',
+                manifest: 'results/trials/nested/trials.manifest.json',
+                repo: 'garrytan/g-harness-evals',
+                tag: 'trials-2026-10-26-edge',
+                tree_sha256: 'b'.repeat(64),
+                files: 1,
+                bytes_raw: 10,
+                bytes_compressed: 10,
+                parts: 1,
+                url: goodUrl,
+              },
+              {
+                target: 'dircase/trials',
+                manifest: 'dircase/trials.manifest.json',
+                repo: 'garrytan/g-harness-evals',
+                tag: 'trials-2026-10-26-edge',
+                tree_sha256: 'c'.repeat(64),
+                files: 1,
+                bytes_raw: 10,
+                bytes_compressed: 10,
+                parts: 1,
+                url: goodUrl,
+              },
+            ],
+          },
+        },
+      };
+      writeFileSync(join(t, 'docs/archive/index.json'), JSON.stringify(idx));
+      const errs = checkIndex(t);
+      expect(errs).toContain('2026-10-26-edge: trials (results/trials) URL is not a release asset of this repository');
+      expect(errs).toContain('2026-10-26-edge: trials (results/trials) sha256 must be 64 hex characters');
+      expect(errs).toContain('2026-10-26-edge: duplicate trials manifest results/trials.manifest.json');
+      expect(errs).toContain('2026-10-26-edge: trials entry needs a safe trials.manifest.json path');
+      expect(errs).toContain('2026-10-26-edge: missing committed trials manifest dircase/trials.manifest.json');
+    } finally {
+      rmSync(t, { recursive: true, force: true });
+    }
   });
 });

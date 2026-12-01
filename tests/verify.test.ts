@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asPublished, compareJson, compareText, describe as describeDiff, MISSING } from '../scripts/verify/compare.ts';
 import { loadRecipes, publishedRuns, validateRecipe, type Recipe } from '../scripts/verify/recipes.ts';
+import { packTrialsDir } from '../scripts/archive/trials.ts';
 import { checkReceiptsManifest, main, verifyRun } from '../scripts/verify/verify.ts';
 
 const repo = join(import.meta.dir, '..');
@@ -379,6 +380,106 @@ describe('receipts manifest and required runs on a fixture', () => {
       expect(code).toBe(2);
       expect(text).toContain('docs/benchmarks/2026-01-02-unindexed has a published report or scoreboard row but no rebuild recipe');
     } finally { f.cleanup(); }
+  });
+});
+
+describe('archived trials/ manifests and --fetch-archives', () => {
+  const hasZstd = spawnSync('sh', ['-c', 'command -v zstd && command -v split']).status === 0;
+
+  test.skipIf(!hasZstd)('fast mode validates trials.manifest.json and reports archived; --fetch-archives hydrates into scratch and verifies match', async () => {
+    const f = fixture({ passes: 3, scored: 4 }, {
+      uses_trials_archive: true,
+      steps: [{ cmd: ['bun', 'gen-trial.ts', '{run}'], outputs: ['results/summary.json', 'results/summary.md'] }],
+    });
+    const cache = mkdtempSync(join(tmpdir(), 'verify-archive-cache-'));
+    const out = mkdtempSync(join(tmpdir(), 'verify-archive-out-'));
+    try {
+      const genTrial = [
+        "import { readFileSync, writeFileSync } from 'node:fs';",
+        'const run = process.argv[2]!;',
+        "const rec = JSON.parse(readFileSync(run + '/results/trials/t0/record.json', 'utf8'));",
+        "if (!rec.passed) throw new Error('missing trial record');",
+        "const rows = readFileSync(run + '/results/trials.jsonl', 'utf8').trim().split('\\n').map((l) => JSON.parse(l));",
+        'const passes = rows.filter((r) => r.passed).length;',
+        "writeFileSync(run + '/results/summary.json', JSON.stringify({ cells: [{ id: 'a', passes, scored: rows.length, pass_rate: passes / rows.length }], commit: 'c1' }, null, 1) + '\\n');",
+        "writeFileSync(run + '/results/summary.md', '| cell | passes |\\n| a | ' + passes + ' / ' + rows.length + ' |\\n');",
+      ].join('\n') + '\n';
+      writeFileSync(join(f.root, 'gen-trial.ts'), genTrial);
+
+      const srcTrials = join(f.root, 'docs/benchmarks', RUN, 'results/trials');
+      const packed = await packTrialsDir({ run: RUN, target: 'results/trials', srcDir: srcTrials, outDir: out, level: 3 });
+      rmSync(srcTrials, { recursive: true, force: true });
+      writeFileSync(join(f.root, 'docs/benchmarks', RUN, 'results/trials.manifest.json'), JSON.stringify(packed.manifest, null, 2) + '\n');
+      const git = (...a: string[]) => spawnSync('git', a, { cwd: f.root, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: f.root, GIT_CONFIG_NOSYSTEM: '1' } });
+      git('add', '-A');
+      git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'archive trials');
+
+      const fast = await verifyRun(f.root, f.recipe);
+      expect(fast.status).toBe('archived');
+      expect(fast.gaps.some((g) => g.includes('results/trials.manifest.json'))).toBe(true);
+      expect(fast.failures).toEqual([]);
+      const cliFast = await runMain(f.root, ['--run', RUN]);
+      expect(cliFast.code).toBe(0);
+      expect(cliFast.text).toContain('ARCHIVED ' + RUN);
+
+      const bucket = join(cache, packed.manifest.tree_sha256);
+      mkdirSync(bucket, { recursive: true });
+      for (const part of packed.manifest.parts) cpSync(join(out, part.name), join(bucket, part.name));
+
+      const hydrated = await verifyRun(f.root, f.recipe, { fetchArchives: true, archiveCache: cache, offline: true });
+      expect(hydrated.status).toBe('match');
+      expect(hydrated.failures).toEqual([]);
+      expect(existsSync(srcTrials)).toBe(false);
+
+      const cliHydrated = await runMain(f.root, ['--run', RUN, '--fetch-archives', '--offline', '--archive-cache', cache]);
+      expect(cliHydrated.code).toBe(0);
+      expect(cliHydrated.text).toMatch(new RegExp('MATCH\\s+' + RUN));
+      expect(existsSync(srcTrials)).toBe(false);
+
+      const partPath = join(bucket, packed.manifest.parts[0]!.name);
+      const bytes = readFileSync(partPath);
+      bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 0xff;
+      writeFileSync(partPath, bytes);
+      const tampered = await verifyRun(f.root, f.recipe, { fetchArchives: true, archiveCache: cache, offline: true });
+      expect(tampered.status).toBe('differs');
+      expect(tampered.failures.some((x) => x.includes('could not hydrate archived trials'))).toBe(true);
+    } finally {
+      f.cleanup();
+      rmSync(cache, { recursive: true, force: true });
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  test('an invalid trials.manifest.json fails verify in fast mode', async () => {
+    const f = fixture({ passes: 3, scored: 4 }, { uses_trials_archive: true });
+    try {
+      rmSync(join(f.root, 'docs/benchmarks', RUN, 'results/trials'), { recursive: true, force: true });
+      writeFileSync(join(f.root, 'docs/benchmarks', RUN, 'results/trials.manifest.json'), JSON.stringify({ schema: 'bad', run: RUN }) + '\n');
+      const r = await verifyRun(f.root, f.recipe);
+      expect(r.status).toBe('differs');
+      expect(r.failures.some((x) => x.includes('results/trials.manifest.json'))).toBe(true);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test.skipIf(!hasZstd)('--fetch-archives --offline skips hydrating archives when recipe does not set uses_trials_archive', async () => {
+    const f = fixture({ passes: 3, scored: 4 });
+    const out = mkdtempSync(join(tmpdir(), 'verify-unused-out-'));
+    const emptyCache = mkdtempSync(join(tmpdir(), 'verify-empty-cache-'));
+    try {
+      const srcTrials = join(f.root, 'docs/benchmarks', RUN, 'results/trials');
+      const packed = await packTrialsDir({ run: RUN, target: 'results/trials', srcDir: srcTrials, outDir: out, level: 3 });
+      rmSync(srcTrials, { recursive: true, force: true });
+      writeFileSync(join(f.root, 'docs/benchmarks', RUN, 'results/trials.manifest.json'), JSON.stringify(packed.manifest, null, 2) + '\n');
+      const r = await verifyRun(f.root, f.recipe, { fetchArchives: true, archiveCache: emptyCache, offline: true });
+      expect(r.status).toBe('match');
+      expect(r.failures).toEqual([]);
+    } finally {
+      f.cleanup();
+      rmSync(out, { recursive: true, force: true });
+      rmSync(emptyCache, { recursive: true, force: true });
+    }
   });
 });
 
