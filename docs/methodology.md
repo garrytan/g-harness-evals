@@ -42,8 +42,14 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
 16. **Every new preregistration states the eval-loop practices.** The org's eval-loop practices page asks four things of every plan, and `bun runner/prereg/prereg.ts` (CI's prereg job, in both repositories) fails a newly registered experiment whose preregistration is missing one. It reads these headings and fields as text (`runner/prereg/practices.ts`):
     - `## Eval loop` declares `- Size:` (`counted run` or `quick look`), `- Paid budget: $<n>` (model calls through the metering proxy) and `- Model judge:` (`none`, or the judge model).
     - **The decision (R97):** `## What the result changes`, with one bullet for each way the result could come out, at least two.
+    - **Stage-0 mechanical smoke check (R139, from 2026-12-02):** for a counted plan frozen on or after 2026-12-02, `## Stage 0` recording observed values for `- Stage-0 spend: $<n>` (under $25), `- Unforced activation: <n>%` (at least 50%), `- Baseline pass rate: <n>%` (below 75%), and `- Plain-arm false-positive marker rate: <n>%` (below 10%, or at least 40 percentage points of treatment-minus-control lift). Optional `- Stage-0 receipt:` and `- Stage-0 receipt sha256:` verify a committed `stage0/1` JSON receipt in the plan folder.
     - **A pilot per arm (R111):** `## Pilot`, with a table of `Arm`, `Arm budget` and `Pilot cap`. Each cap is above $0 and at most a tenth of its arm's budget, and the arm budgets add up to no more than the paid budget. Fields say how the pilot shows, on each arm's own outputs, `- Part under test ran:`, `- Tasks can be supplied:` and, with a model judge, `- Judge passes R78:`.
-    - **The judge check, read per arm (R78):** with a model judge, `## Judge check`, with a table of `Arm`, `Labelled outputs` and `Kappa bar`: one row for each pilot arm and no other rows, at least 100 labelled outputs in all (40 for a plan frozen before 2026-11-22), and a bar of at least 0.6. A plan's freeze date is the UTC date its commit reached main; a plan still on a pull request is checked as frozen today.
+    - **The judge check, read per arm (R78, R138):** with a model judge, `## Judge check`, with a table of `Arm`, `Labelled outputs` and `Kappa bar`: one row for each pilot arm and no other rows, at least 100 labelled outputs in all (40 for a plan frozen before 2026-11-22), and a bar of at least 0.6. A plan's freeze date is the UTC date its commit reached main; a plan still on a pull request is checked as frozen today.
+      - From 2026-12-02, each pilot arm needs at least 20 labelled outputs (or, when any arm plans fewer than 20, at least 25 per single-tested/single-judge canonical `Judge pairing` across at least 2 distinct pairings with at least 10 per arm).
+      - From 2026-12-02, `- Panel weighting:` must specify family-weighted majority with ties counting as "can't tell" (rejecting plurality or tie-breakers, R138), `- Panel families:` (or a per-arm `Panel families` column) must list at least 3 independent provider families excluding every judge's own family (seating a 4th family such as xai, deepseek, or meta whenever a family sits out), and dropped "can't tell" fraction must stay at or below 15% (or a stricter plan cap).
+      - Stratified sampling (`Sampling: stratified` or an `IPW kappa bar`) must declare an `IPW kappa bar` of at least 0.6 and a `- Per-arm FP/FN parity:` reporting plan.
+      - From 2026-12-02, optional `- Judge check receipt:` and `- Judge check receipt sha256:` verify a committed `judge-check/1` JSON receipt in the plan folder: it must report `cant_tell_fraction` (enforcing the cap on exact count-derived ratios when `cant_tell_count`/`dropped_count`/`total_presented` are supplied), exclude abstention labels from confusion matrices, match the plan's declared `judge_model` and `panel_families` (or `per_arm_panel_families`), attribute counts per planned arm (`per_arm_fp_fn`, `per_arm_confusion`, or arm-tagged `strata` for stratified multi-arm plans, checking per-arm floors and raw/IPW kappa bars), reconcile counts cell-for-cell across `confusion[judge_label][panel_label]`, `per_arm_confusion`, `strata`, and `per_arm_fp_fn` (never letting binary `per_arm_fp_fn` disable multiclass parity), compute IPW population kappa on `strata` when stratified, and enforce per-arm class-denominator FPR and FNR parity (binary and multiclass one-vs-rest, requiring a note, reconciled post-rescore counts with unchanged judge predicted-class totals, and `rescored_strata` recomputing post-rescore IPW kappa on stratified receipts whenever `skewed_strata_rescored: true`).
+      - All receipt paths (`Projection receipt`, `Stage-0 receipt`, `Judge check receipt`) must stay inside the plan folder as regular files (no symlinks or path escapes) and match their committed blob in `HEAD` when checked in a git repository.
     - **One look at half the units (R113):** above $500 paid, `## Interim look`, with `- Look at: <n> of <N> units` (n is half of N) and `- Stop bounds:`.
     - **A price from the pilot:** for a plan frozen on or after 2026-11-23, above $500 paid, `## Cost projection`, with `- Spend stop: $<n>`, `- Pilot-priced projection: $<n>` (the total `scripts/plan-cost.ts` printed from the pilot) and `- Projection receipt:` naming its `--out` receipt, committed in the plan folder. The check refuses a projection past the stop, a receipt that is missing, leaves a cell unpriced, or gives another total or stop. See [cost-projection.md](cost-projection.md).
     - **A quick look (R112) is exempt.** It declares `- Size: quick look`, at most $100 paid, and its three-line plan as `- Question:`, `- Decision:` and `- Stop rule:` in `## Eval loop`. It publishes no number.
@@ -65,6 +71,13 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
     - **<one way the result could come out>:** <what we do differently>.
     - **<another way>:** <what we do differently>.
 
+    ## Stage 0
+
+    - Stage-0 spend: $<under 25>
+    - Unforced activation: <at least 50>%
+    - Baseline pass rate: <below 75>%
+    - Plain-arm false-positive marker rate: <below 10%, or at least 40 pp lift>%
+
     ## Pilot
 
     | Arm | Arm budget | Pilot cap |
@@ -79,7 +92,10 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
 
     | Arm | Labelled outputs | Kappa bar |
     |---|---:|---:|
-    | <arm> | <n> | 0.6 |
+    | <arm> | <at least 20 per arm, 100 total> | 0.6 |
+
+    - Panel weighting: family-weighted majority (1 vote per provider family; ties count as "can't tell")
+    - Panel families: <at least 3 independent provider families, excluding the judge's own family>
 
     ## Interim look
 
@@ -94,6 +110,10 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
     ```
 
 ## Changelog
+
+### 2026-12-01: Item 16 adds Stage-0 checks, per-arm judge floors, stratified IPW kappa, and family-weighted panels
+
+From 2026-12-02, new counted plans state a Stage-0 mechanical smoke check (under $25 spend, at least 50% unforced activation, below 75% baseline pass rate, and plain-arm false-positive marker rate below 10% or at least 40 percentage points of lift). Model-judge plans require at least 20 labelled outputs per arm (or, when any arm plans fewer than 20, 25 per canonical model-family/judge pairing across at least 2 distinct pairings with at least 10 per arm), family-weighted majority panel weighting (1 vote per provider family; ties count as "can't tell") across at least 3 independent provider families excluding every judge's own family with at most 15% dropped "can't tell" outputs, and, when sampling is stratified, an inverse-probability weighted (IPW) population kappa bar of at least 0.60 with per-arm class-denominator FP/FN parity reporting and cell-reconciled receipt verification.
 
 ### 2026-12-01: Item 10 adds the pass-rate non-inferiority guard on README rank 1
 
