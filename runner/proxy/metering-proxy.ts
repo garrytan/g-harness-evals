@@ -177,7 +177,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { BudgetExceededError, BudgetRun, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, readBody, reservationUsd, sseIncomplete, sseUsage, streamUsageCost, unbilledAnswer, usageCost, type BudgetAllowance } from '../ledger/budget-ledger.ts';
+import { BudgetExceededError, BudgetRun, DEFAULT_MAX_OUTPUT_TOKENS, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, readBody, reservationUsd, sseIncomplete, sseUsage, stopReached, streamUsageCost, unbilledAnswer, usageCost, type BudgetAllowance } from '../ledger/budget-ledger.ts';
 
 export { sseIncomplete, sseUsage };
 import { findLeaks } from './sanitize.ts';
@@ -286,7 +286,7 @@ const ROUTES: Record<ProviderName, Array<{ method: string; path: RegExp }>> = {
 /** scripts/ubicloud/provider-keys.sh lists the same keys, VOYAGE_API_KEY aside (tests/provider-keys.test.ts). */
 export const KEY_ENV: Record<ProviderName, string> = { openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', voyage: 'VOYAGE_API_KEY', particle: 'PARTICLE_API_KEY', openrouter: 'OPENROUTER_API_KEY', google: 'GEMINI_API_KEY', xai: 'XAI_API_KEY' };
 const CREDENTIAL_HEADERS = ['authorization', 'x-api-key', 'x-goog-api-key', 'api-key', 'openai-organization', 'openai-project', 'cookie', 'proxy-authorization'];
-export const DEFAULT_MAX_OUTPUT_TOKENS = 32_768;
+export { DEFAULT_MAX_OUTPUT_TOKENS };
 /** A provider call may run this long (Bun's own 300-second fetch timeout is off; long reasoning calls exceed it). */
 export const UPSTREAM_DEADLINE_MS = 900_000;
 /** internal-task: how long an install slot waits for a token-bearing request's body before it refuses the request (408). */
@@ -846,6 +846,9 @@ export class MeteringProxy {
     const p = this.options.policy;
     const run = p ? ledgerStatus({ ledgerPath: p.lease.ledgerPath, runId: p.lease.runId }).run : null;
     return { mode: p ? 'lease' : 'in-process', run_id: p?.lease.runId ?? null, lease_usd: p?.lease.budgetUsd ?? null, committed_usd: run?.committed_usd ?? null,
+      settled_usd: run?.settled_usd ?? null, inflight_reserved_usd: run?.inflight_reserved_usd ?? null, max_inflight_reserved_usd: run?.max_inflight_reserved_usd ?? null,
+      cap_basis_usd: run?.committed_usd ?? null,
+      stop_reached: run ? stopReached(run, run.budget_usd) : null,
       max_output_tokens: p ? p.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS : null, log_sections: p?.logSections === true, refuse_hosted_tools: p?.refuseHostedTools === true, capture_bodies: !!p?.captureRoot, ...this.counts };
   }
 
@@ -1338,7 +1341,7 @@ if (import.meta.main) {
       const lines = (existsSync(usageLog) ? readFileSync(usageLog, 'utf8').split('\n') : []).filter((l) => l.includes('"kind":"install_slot"'))
         .map((l) => jsonOrNull(l) as UsageLine | null).filter((l): l is UsageLine => !!l && l.at >= from && (!until || l.at <= until));
       const install = installTotals(lines);
-      console.log(JSON.stringify({ run_id: s.run.run_id, lease_usd: s.run.budget_usd, committed_usd: s.run.committed_usd, measured_usd: s.run.measured_usd, usage_unknown_usd: s.run.usage_unknown_usd, overshoot_usd: s.run.overshoot_usd, requests,
+      console.log(JSON.stringify({ run_id: s.run.run_id, lease_usd: s.run.budget_usd, committed_usd: s.run.committed_usd, settled_usd: s.run.settled_usd, inflight_reserved_usd: s.run.inflight_reserved_usd, max_inflight_reserved_usd: s.run.max_inflight_reserved_usd, cap_basis_usd: s.run.committed_usd, stop_reached: stopReached(s.run, s.run.budget_usd), measured_usd: s.run.measured_usd, usage_unknown_usd: s.run.usage_unknown_usd, overshoot_usd: s.run.overshoot_usd, requests,
         max_output_tokens: BudgetRun.leaseMaxOutputTokens(s.ledger, s.run.run_id) ?? DEFAULT_MAX_OUTPUT_TOKENS, finished_at: s.run.finished_at, ...(Object.keys(install).length ? { install } : {}) }));
     } else {
       const a = parseProxyArgs(argv);

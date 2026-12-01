@@ -300,4 +300,169 @@ describe('the launch check', () => {
     expect(ignored.r.lines.join('\n')).toContain('the plan folder or a --plan-file differs from that commit');
     expect(typeof ignored.receipt.tool_clean).toBe('boolean');
   });
+
+  test('--mode pilot waives HE-BUDGET-006, keeps HE-BUDGET-004 (--ledger required), and enforces R111 <=10% arm cap', async () => {
+    const f = fixture(1000, 0);
+    writeFileSync(join(f.folder, 'PREREGISTRATION.md'), [
+      '## Cost projection',
+      '',
+      '- Spend stop: $1000',
+      '',
+      '## Pilot',
+      '',
+      '| Arm | Arm budget | Pilot cap | Pilot spent |',
+      '| --- | --- | --- | --- |',
+      '| claude | $200 | $20 | $0 |',
+      '| sol | $100 | $10 | $4 |',
+      '',
+    ].join('\n'));
+
+    const counted = await preflight(options(f, transport(), { cells: ['claude'], leaseUsd: 20, pilot: [] }));
+    expect(counted.exit).toBe(3);
+    expect(counted.lines.join('\n')).toContain('HE-BUDGET-006');
+
+    // Missing --ledger is always refused with HE-BUDGET-004, including in --mode pilot.
+    await expect(preflight(options(f, transport(), { mode: 'pilot', cells: ['claude'], leaseUsd: 20, ledgers: [], pilot: [] }))).rejects.toThrow(/HE-BUDGET-004|pass every pilot and counted ledger/);
+
+    const okOpt = options(f, transport(), { mode: 'pilot', cells: ['claude'], leaseUsd: 20, pilot: [] });
+    const ok = await preflight(okOpt);
+    expect(ok.exit, ok.lines.join('\n')).toBe(0);
+    expect(ok.lines.join('\n')).toContain('MODE: pilot');
+    expect(ok.lines.join('\n')).toContain('PILOT CAP: arm claude budget $200.00, R111 cap $20.00, shard lease $20.00');
+    const saved = JSON.parse(readFileSync(join(okOpt.dest, 'launch-preflight.json'), 'utf8'));
+    expect(saved.mode).toBe('pilot');
+    expect(saved.verdict).toBe('pass');
+    expect(saved.remaining_stop_usd).toBeCloseTo(997, 6);
+
+    // Prior Pilot spent ($4 of $10) leaves $6 remaining for sol, so a $7 lease is refused.
+    const solOver = await preflight(options(f, transport(), { mode: 'pilot', cells: ['sol'], leaseUsd: 7, pilot: [] }));
+    expect(solOver.exit).toBe(3);
+    expect(solOver.lines.join('\n')).toContain('prior pilot spent $4.00');
+  });
+
+  test('--mode pilot still enforces --stop, provider probes, table presence, and CLI validation', async () => {
+    const f = fixture(1000, 0);
+    writeFileSync(join(f.folder, 'PREREGISTRATION.md'), [
+      '## Cost projection',
+      '',
+      '- Spend stop: $1000',
+      '',
+      '## Pilot',
+      '',
+      '| Arm | Arm budget | Pilot cap |',
+      '| --- | --- | --- |',
+      '| claude | $200 | $20 |',
+      '',
+    ].join('\n'));
+
+    const overArm = await preflight(options(f, transport(), { mode: 'pilot', cells: ['claude'], leaseUsd: 21, pilot: [] }));
+    expect(overArm.exit).toBe(3);
+    expect(overArm.lines.join('\n')).toContain("exceeds R111's 10% pilot cap $20.00");
+
+    const overStop = await preflight(options(f, transport(), { mode: 'pilot', cells: ['claude'], leaseUsd: 15, stop: 16, pilot: [] }));
+    expect(overStop.exit).toBe(3);
+    expect(overStop.lines.join('\n')).toContain('passes the stop $16.00');
+
+    const badKey = await preflight(options(f, transport({ anthropic: [{ status: 401, body: { error: { message: 'invalid key' } } }] }), { mode: 'pilot', cells: ['claude'], leaseUsd: 10, pilot: [] }));
+    expect(badKey.exit).toBe(3);
+    expect(badKey.lines.join('\n')).toContain('HE-PROVIDER-001');
+
+    const noTable = fixture(1000, 0);
+    const missing = await preflight(options(noTable, transport(), { mode: 'pilot', cells: ['claude'], leaseUsd: 10, pilot: [] }));
+    expect(missing.exit).toBe(3);
+    expect(missing.lines.join('\n')).toContain('no "## Pilot" arm budget table');
+
+    await expect(preflight(options(f, transport(), { mode: 'bogus' as 'pilot', cells: ['claude'], leaseUsd: 10 }))).rejects.toThrow(/--mode must be counted or pilot/);
+    await expect(preflight(options(f, transport(), { mode: 'pilot', cells: ['claude'], leaseUsd: null, pilot: [] }))).rejects.toThrow(/--mode pilot requires a positive shard lease/);
+  });
+
+  test('--mode pilot prefers longest arm match, refuses mixed-arm shards and conflicting --arm (including with an ambiguous sibling cell)', async () => {
+    const f = fixture(1000, 0);
+    const preregPath = join(f.folder, 'prereg-harbor-s0.json');
+    const prereg = JSON.parse(readFileSync(preregPath, 'utf8'));
+    prereg.cells = [
+      { id: 'no-gstack-opus', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', attempts: 1, tasks: { ids: ['t1'] } },
+      { id: 'gstack-opus-a', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', attempts: 1, tasks: { ids: ['t1'] } },
+      { id: 'alpha-beta-opus', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', attempts: 1, tasks: { ids: ['t1'] } },
+    ];
+    writeFileSync(preregPath, JSON.stringify(prereg, null, 2));
+    writeFileSync(join(f.folder, 'PREREGISTRATION.md'), [
+      '## Cost projection',
+      '',
+      '- Spend stop: $1000',
+      '',
+      '## Pilot',
+      '',
+      '| Arm | Arm budget | Pilot cap |',
+      '| --- | --- | --- |',
+      '| gstack | $100 | $10 |',
+      '| no gstack | $100 | $10 |',
+      '| alpha | $100 | $10 |',
+      '| beta | $100 | $10 |',
+      '',
+    ].join('\n'));
+
+    // no-gstack-opus must match ONLY 'no gstack' ($10 cap), NOT both 'no gstack' + 'gstack' ($20).
+    const noGstackOver = await preflight(options(f, transport(), { mode: 'pilot', cells: ['no-gstack-opus'], leaseUsd: 15, pilot: [] }));
+    expect(noGstackOver.exit).toBe(3);
+    expect(noGstackOver.lines.join('\n')).toContain('PILOT CAP: arm no gstack budget $100.00, R111 cap $10.00');
+    expect(noGstackOver.lines.join('\n')).toContain("exceeds R111's 10% pilot cap $10.00");
+
+    // Mixed-arm pilot shard is refused so one arm cannot spend another arm's 10% pilot cap.
+    const mixed = await preflight(options(f, transport(), { mode: 'pilot', cells: ['no-gstack-opus', 'gstack-opus-a'], leaseUsd: 10, pilot: [] }));
+    expect(mixed.exit).toBe(3);
+    expect(mixed.lines.join('\n')).toContain('spans multiple arms');
+
+    // Conflicting --arm override against an unambiguous cell match is refused, even when another cell is ambiguous.
+    await expect(preflight(options(f, transport(), { mode: 'pilot', cells: ['no-gstack-opus'], arm: 'gstack', leaseUsd: 10, pilot: [] }))).rejects.toThrow(/conflicts with shard cells matching arm/);
+    await expect(preflight(options(f, transport(), { mode: 'pilot', cells: ['no-gstack-opus', 'alpha-beta-opus'], arm: 'alpha', leaseUsd: 10, pilot: [] }))).rejects.toThrow(/conflicts with shard cells matching/);
+  });
+
+  test('--mode pilot sums sibling manifest shards per arm without cross-arm spend leakage', async () => {
+    const f = fixture(1000, 0);
+    const preregPath = join(f.folder, 'prereg-harbor-s0.json');
+    const prereg = JSON.parse(readFileSync(preregPath, 'utf8'));
+    prereg.cells = [
+      { id: 'no-gstack-opus', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', attempts: 1, tasks: { ids: ['t1'] } },
+      { id: 'gstack-opus-a', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', attempts: 1, tasks: { ids: ['t1'] } },
+      { id: 'gstack-opus-b', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', attempts: 1, tasks: { ids: ['t1'] } },
+    ];
+    prereg.shards = [
+      { name: 's1', cells: ['gstack-opus-a'] },
+      { name: 's2', cells: ['gstack-opus-b'] },
+      { name: 's3', cells: ['no-gstack-opus'] },
+    ];
+    writeFileSync(preregPath, JSON.stringify(prereg, null, 2));
+    writeFileSync(join(f.folder, 'PREREGISTRATION.md'), [
+      '## Cost projection',
+      '',
+      '- Spend stop: $1000',
+      '',
+      '## Pilot',
+      '',
+      '| Arm | Arm budget | Pilot cap |',
+      '| --- | --- | --- |',
+      '| gstack | $100 | $10 |',
+      '| no gstack | $100 | $10 |',
+      '',
+    ].join('\n'));
+
+    const manifestPath = join(f.folder, 'pilot-fanout.json');
+    writeFileSync(manifestPath, JSON.stringify({
+      plan: f.folder,
+      shards: [
+        { name: 's1', cells: ['gstack-opus-a'], lease_usd: 8 },
+        { name: 's2', cells: ['gstack-opus-b'], lease_usd: 8 },
+        { name: 's3', cells: ['no-gstack-opus'], lease_usd: 8 },
+      ],
+    }));
+    const multiOver = await preflight(options(f, transport(), { mode: 'pilot', manifest: manifestPath, shard: 's1', cells: [], leaseUsd: null, pilot: [] }));
+    expect(multiOver.exit).toBe(3);
+    expect(multiOver.lines.join('\n')).toContain('manifest pilot leases for arm gstack sum to $16.00 across 2 shards');
+
+    const otherArmOk = await preflight(options(f, transport(), { mode: 'pilot', manifest: manifestPath, shard: 's3', arm: 'no gstack', cells: [], leaseUsd: null, pilot: [] }));
+    expect(otherArmOk.exit, otherArmOk.lines.join('\n')).toBe(0);
+    expect((otherArmOk.receipt.pilot_arm as { arm: string; remaining_cap_usd: number }).arm).toBe('no gstack');
+    expect((otherArmOk.receipt.pilot_arm as { arm: string; remaining_cap_usd: number }).remaining_cap_usd).toBe(10);
+  });
 });

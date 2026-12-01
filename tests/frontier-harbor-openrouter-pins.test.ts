@@ -56,8 +56,8 @@ function proxyFor(model: string) {
   return { proxy, post, usage, committed };
 }
 const request = (model: string, extra: Record<string, unknown> = {}) => ({ model, messages: [{ role: 'user', content: 'Say ok.' }], reasoning: { effort: 'high' }, session_id: 'gwk_session', provider: HOSTILE, ...extra });
-const row = (model: string) => priceOnDate(canonicalLookup('openrouter:' + model)!, new Date());
-const listUsd = (model: string) => { const r = row(model); return ((USAGE.prompt - USAGE.cached) * r.input + USAGE.cached * (r.cache_read ?? r.input) + USAGE.completion * r.output) / 1e6; };
+const row = (model: string, at: Date) => priceOnDate(canonicalLookup('openrouter:' + model)!, at);
+const listUsd = (model: string, at: Date) => { const r = row(model, at); return ((USAGE.prompt - USAGE.cached) * r.input + USAGE.cached * (r.cache_read ?? r.input) + USAGE.completion * r.output) / 1e6; };
 
 describe('a bundled provider\'s routing fields never move an OpenRouter cell off its pinned endpoint', () => {
   for (const model of MODELS) {
@@ -71,17 +71,18 @@ describe('a bundled provider\'s routing fields never move an OpenRouter cell off
         await t.proxy.finalize('trial-token:p');
         const [sent, ...more] = seen.slice(before);
         expect(more).toEqual([]);
-        const r = row(model);
+        const [line, ...rest] = t.usage();
+        expect(rest).toEqual([]);
+        const at = new Date(line!.at);
+        const r = row(model, at);
         expect(sent!.provider).toEqual({ only: [PIN_ONLY[model]], allow_fallbacks: false, max_price: { prompt: r.input, completion: r.output } });
         expect(sent!.service_tier).toBe(TIERED.has(model) ? 'default' : undefined);
         expect(sent!.reasoning).toEqual({ effort: 'high' });
-        const [line, ...rest] = t.usage();
-        expect(rest).toEqual([]);
         expect(line).toMatchObject({ provider: 'openrouter', model, outcome: 'forwarded', status: 200, served_provider: OPENROUTER_MODELS[model]!.served, served_model: model,
           input_tokens: USAGE.prompt, cached_tokens: USAGE.cached, output_tokens: USAGE.completion, reasoning_tokens: USAGE.reasoning, openrouter_cost_usd: USAGE.cost, reasoning_effort: 'high' });
         expect(line!.served_elsewhere).toBeUndefined();
-        expect(line!.actual_usd).toBeCloseTo(listUsd(model), 12);
-        expect(t.committed()).toBeCloseTo(listUsd(model), 12);
+        expect(line!.actual_usd).toBeCloseTo(listUsd(model, at), 12);
+        expect(t.committed()).toBeCloseTo(listUsd(model, at), 12);
       } finally { t.proxy.stop(); }
     });
   }

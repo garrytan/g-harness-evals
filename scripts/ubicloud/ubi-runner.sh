@@ -197,6 +197,12 @@ PULL_TRIES="${UBI_PULL_TRIES:-3}"
 PULL_PAUSE="${UBI_PULL_PAUSE:-15}"
 QUOTA_VCPUS="${UBI_QUOTA_VCPUS:-}"
 QUOTA_WAIT="${UBI_QUOTA_WAIT:-0}"
+# harness-evals: crew vCPU ceiling (org rule R16: 208 vCPUs per crew) with a 32-vCPU carve-out held for the merge lane
+# (UBI_MERGE_LANE=1). Applies automatically whenever UBI_OWNER starts with UBI_CREW_PREFIX (default: harn).
+CREW_PREFIX=$(printf %s "${UBI_CREW_PREFIX:-harn}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
+CREW_QUOTA_VCPUS="${UBI_CREW_QUOTA_VCPUS:-208}"
+MERGE_RESERVE_VCPUS="${UBI_MERGE_RESERVE_VCPUS:-32}"
+MERGE_LANE="${UBI_MERGE_LANE:-0}"
 PREFIX="ubirun"
 if [ -n "${UBI_VM_RECORD:-}" ]; then VM_RECORD="$UBI_VM_RECORD"
 elif [ -d "$HOME/.capy/work" ]; then VM_RECORD="$HOME/.capy/work/ubi-runner/vms.tsv"
@@ -230,6 +236,9 @@ for v in IDLE_TIMEOUT RUN_TIMEOUT HEARTBEAT QUOTA_WAIT CHECKPOINT_MAX_AGE REATTA
   [[ "${!v}" =~ ^[0-9]+$ ]] || die "UBI_$v must be a whole number of seconds (0 disables it)"
 done
 [ -z "$QUOTA_VCPUS" ] || [[ "$QUOTA_VCPUS" =~ ^[0-9]+$ ]] || die "UBI_QUOTA_VCPUS must be a whole number of vCPUs"
+[[ "$CREW_QUOTA_VCPUS" =~ ^[0-9]+$ ]] || die "UBI_CREW_QUOTA_VCPUS must be a whole number of vCPUs (0 disables it)"
+[[ "$MERGE_RESERVE_VCPUS" =~ ^[0-9]+$ ]] || die "UBI_MERGE_RESERVE_VCPUS must be a whole number of vCPUs"
+[[ "$MERGE_LANE" =~ ^[01]$ ]] || die "UBI_MERGE_LANE must be 0 or 1"
 
 owner_id() {
   local raw=${UBI_OWNER:-} file="$STATE_ROOT/owner-id" tmp
@@ -1319,7 +1328,22 @@ vcpus() { [[ "$1" =~ -([0-9]+)$ ]] && echo "${BASH_REMATCH[1]}"; }
 # UBI_QUOTA_VCPUS or the maximum the last refusal printed; QUOTA_MAX stays empty
 # when neither is known, and the API's own refusal rules then.
 QUOTA_CACHE_MAX_AGE=86400
-QUOTA_MAX="" QUOTA_SOURCE="" QUOTA_BOOKED=""
+QUOTA_MAX="" QUOTA_SOURCE="" QUOTA_BOOKED="" CREW_MAX="" CREW_SOURCE=""
+# harness-evals: crew_quota_ceiling: sets CREW_MAX when OWNER belongs to CREW_PREFIX and CREW_QUOTA_VCPUS > 0.
+# Normal crew callers cap at CREW_QUOTA_VCPUS - MERGE_RESERVE_VCPUS (176 by default); UBI_MERGE_LANE=1 gets all 208.
+crew_quota_ceiling() {
+  CREW_MAX="" CREW_SOURCE=""
+  [ -n "$CREW_PREFIX" ] && [[ "$OWNER" == "$CREW_PREFIX"* ]] && [ "$CREW_QUOTA_VCPUS" -gt 0 ] || return 0
+  if [ "$MERGE_LANE" = 1 ]; then
+    CREW_MAX=$CREW_QUOTA_VCPUS
+    CREW_SOURCE="UBI_CREW_QUOTA_VCPUS=$CREW_QUOTA_VCPUS (merge lane, UBI_MERGE_LANE=1)"
+  else
+    CREW_MAX=$(( CREW_QUOTA_VCPUS - MERGE_RESERVE_VCPUS ))
+    [ "$CREW_MAX" -gt 0 ] || CREW_MAX=0
+    CREW_SOURCE="UBI_CREW_QUOTA_VCPUS=$CREW_QUOTA_VCPUS minus UBI_MERGE_RESERVE_VCPUS=$MERGE_RESERVE_VCPUS"
+  fi
+}
+
 quota_ceiling() {
   local cache="$STATE_ROOT/quota-max"
   QUOTA_MAX=$QUOTA_VCPUS QUOTA_SOURCE=UBI_QUOTA_VCPUS
@@ -1354,11 +1378,12 @@ while True:
 }
 quota_unlock() { exec 9>&-; }
 
-# quota_booked: under the lock, print the vCPUs this machine's creates have
-# booked and not yet had answered. A booking whose process is gone, or older
-# than any create can take (two API timeouts and the create grace), is dropped.
+# quota_booked [PREFIX]: under the lock, print the vCPUs this machine's creates
+# have booked and not yet had answered (all, or those matching PREFIX- when
+# given). A booking whose process is gone, or older than any create can take
+# (two API timeouts and the create grace), is dropped.
 quota_booked() {
-  local name n pid at now total=0 keep
+  local filter=${1:-} name n pid at now total=0 keep
   [ -s "$QUOTA_LEDGER" ] || { echo 0; return 0; }
   now=$(date +%s) keep="$QUOTA_LEDGER.$$"
   : >"$keep"
@@ -1366,7 +1391,9 @@ quota_booked() {
     [[ "$n" =~ ^[0-9]+$ && "$pid" =~ ^[0-9]+$ && "$at" =~ ^[0-9]+$ ]] || continue
     kill -0 "$pid" 2>/dev/null && [ $(( now - at )) -lt $(( 2 * API_TIMEOUT + CREATE_GRACE + 60 )) ] || continue
     echo "$name $n $pid $at" >>"$keep"
-    total=$(( total + n ))
+    if [ -z "$filter" ] || [[ "$name" == "${PREFIX}-${filter}"* ]]; then
+      total=$(( total + n ))
+    fi
   done <"$QUOTA_LEDGER"
   mv "$keep" "$QUOTA_LEDGER"
   echo "$total"
@@ -1394,22 +1421,31 @@ quota_release() {
 # would let the create through); a cached refusal maximum is the API's own, so
 # there the API's answer decides.
 quota_preflight() {
-  local location=$1 name=$2 size=$3 need used held remaining step why booked_note
+  local location=$1 name=$2 size=$3 need usage used held crew_used crew_held remaining step why fail_kind booked_note
   need=$(vcpus "$size") || return 0
   quota_ceiling
-  [ -n "$QUOTA_MAX" ] || return 0
+  crew_quota_ceiling
+  [ -n "$QUOTA_MAX" ] || [ -n "$CREW_MAX" ] || return 0
   # The budget counts seconds spent waiting for room, not the usage calls
   # between them: a slow first usage read must not shave the printed budget.
   remaining=$QUOTA_WAIT
   while :; do
-    why="" held=0
+    why="" fail_kind="" held=0 crew_used=0 crew_held=0 used=""
     if ! quota_lock 300; then
       why="could not take this machine's quota lock ($QUOTA_LOCK) within 300s"
-    elif ! used=$(cmd_usage 2>/dev/null | awk '$1=="total" {print $3}') || ! [[ "$used" =~ ^[0-9]+$ ]]; then
+    elif ! usage=$(cmd_usage 2>/dev/null) || ! used=$(awk '$1=="total" {print $3}' <<<"$usage") || ! [[ "$used" =~ ^[0-9]+$ ]]; then
       why="could not read the project's vCPU usage"
     else
       held=$(quota_booked)
-      if [ $(( used + held + need )) -le "$QUOTA_MAX" ]; then
+      if [ -n "$CREW_MAX" ]; then
+        crew_used=$(awk -v p="$CREW_PREFIX" 'NR>1 && $1!="total" && index($1, p)==1 {s+=$3} END {print s+0}' <<<"$usage")
+        crew_held=$(quota_booked "$CREW_PREFIX")
+      fi
+      if [ -n "$QUOTA_MAX" ] && [ $(( used + held + need )) -gt "$QUOTA_MAX" ]; then
+        fail_kind=project
+      elif [ -n "$CREW_MAX" ] && [ $(( crew_used + crew_held + need )) -gt "$CREW_MAX" ]; then
+        fail_kind=crew
+      else
         echo "$name $need $$ $(date +%s)" >>"$QUOTA_LEDGER"
         QUOTA_BOOKED=$name
         quota_unlock
@@ -1417,15 +1453,28 @@ quota_preflight() {
       fi
     fi
     quota_unlock
-    booked_note=""
-    [ "$held" -eq 0 ] || booked_note=", with $held more booked by creates in flight on this machine"
+    if [ "$fail_kind" = crew ]; then
+      booked_note=""
+      [ "$crew_held" -eq 0 ] || booked_note=", with $crew_held more booked by creates in flight on this machine"
+    else
+      booked_note=""
+      [ "$held" -eq 0 ] || booked_note=", with $held more booked by creates in flight on this machine"
+    fi
     if [ "$remaining" -le 0 ]; then
       if [ -n "$why" ]; then
-        if [ "$QUOTA_SOURCE" != UBI_QUOTA_VCPUS ]; then
+        if [ "$QUOTA_SOURCE" != UBI_QUOTA_VCPUS ] && [ -z "$CREW_MAX" ]; then
           log "quota preflight: $why; the API's own answer decides"
           return 0
         fi
-        die "create refused before any request: $why, so the UBI_QUOTA_VCPUS=$QUOTA_MAX ceiling can't be checked and nothing was launched (UBI_QUOTA_UNREADABLE); rerun once the API answers, or set UBI_QUOTA_WAIT=<seconds> to retry for that long"
+        local ceil_label
+        if [ -n "$QUOTA_MAX" ] && [ "$QUOTA_SOURCE" = UBI_QUOTA_VCPUS ]; then ceil_label="UBI_QUOTA_VCPUS=$QUOTA_MAX"
+        else ceil_label="crew $CREW_PREFIX ceiling $CREW_MAX ($CREW_SOURCE)"; fi
+        die "create refused before any request: $why, so the $ceil_label ceiling can't be checked and nothing was launched (UBI_QUOTA_UNREADABLE); rerun once the API answers, or set UBI_QUOTA_WAIT=<seconds> to retry for that long"
+      fi
+      if [ "$fail_kind" = crew ]; then
+        log "quota preflight refused $location/$name ($size): it needs $need vCPUs and crew $CREW_PREFIX already uses $crew_used of $CREW_MAX$booked_note (ceiling from $CREW_SOURCE)"
+        cmd_usage >&2 || true
+        die "create refused before any request: crew $CREW_PREFIX vCPU quota exhausted (quota full: $crew_used + $crew_held + $need > $CREW_MAX; merge-lane reserve $MERGE_RESERVE_VCPUS vCPUs); wait for crew VMs to finish (UBI_QUOTA_WAIT=<seconds>), run $0 reap, use UBI_MERGE_LANE=1 on the merge lane, or adjust UBI_CREW_QUOTA_VCPUS"
       fi
       log "quota preflight refused $location/$name ($size): it needs $need vCPUs and the project's VMs already use $used of $QUOTA_MAX$booked_note (ceiling from $QUOTA_SOURCE; other usage such as managed runners counts on top)"
       cmd_usage >&2 || true
@@ -1433,6 +1482,8 @@ quota_preflight() {
     fi
     if [ -n "$why" ]; then
       log "quota: $why; retrying, up to ${remaining}s more"
+    elif [ "$fail_kind" = crew ]; then
+      log "quota: crew $CREW_PREFIX has $crew_used of $CREW_MAX vCPUs in use$booked_note and $need needed; waiting up to ${remaining}s more for room"
     else
       log "quota: $used of $QUOTA_MAX vCPUs in use$booked_note and $need needed; waiting up to ${remaining}s more for room"
     fi
@@ -1446,7 +1497,7 @@ quota_preflight() {
 # one usage read plus this machine's open bookings, so a fan-out can size each
 # batch to the room left. It books nothing; each up still books its own VM.
 cmd_room() {
-  local size=$DEFAULT_SIZE need used held=0 why="" room
+  local size=$DEFAULT_SIZE need usage used held=0 crew_used=0 crew_held=0 why="" room crew_room
   while [ $# -gt 0 ]; do
     case $1 in
       -s|--size) size=$2; shift 2 ;;
@@ -1455,25 +1506,41 @@ cmd_room() {
   done
   need=$(vcpus "$size") || die "room: cannot tell how many vCPUs size $size has"
   quota_ceiling
-  if [ -z "$QUOTA_MAX" ]; then
+  crew_quota_ceiling
+  if [ -z "$QUOTA_MAX" ] && [ -z "$CREW_MAX" ]; then
     echo "UBICLOUD_ROOM: room=unknown size=$size reason=no-ceiling (set UBI_QUOTA_VCPUS)"
     return 1
   fi
   if ! quota_lock 300; then
     why=lock-busy
-  elif ! used=$(cmd_usage 2>/dev/null | awk '$1=="total" {print $3}') || ! [[ "$used" =~ ^[0-9]+$ ]]; then
+  elif ! usage=$(cmd_usage 2>/dev/null) || ! used=$(awk '$1=="total" {print $3}' <<<"$usage") || ! [[ "$used" =~ ^[0-9]+$ ]]; then
     why=usage-unreadable
   else
     held=$(quota_booked)
+    if [ -n "$CREW_MAX" ]; then
+      crew_used=$(awk -v p="$CREW_PREFIX" 'NR>1 && $1!="total" && index($1, p)==1 {s+=$3} END {print s+0}' <<<"$usage")
+      crew_held=$(quota_booked "$CREW_PREFIX")
+    fi
   fi
   quota_unlock
   if [ -n "$why" ]; then
-    echo "UBICLOUD_ROOM: room=unknown size=$size reason=$why max=$QUOTA_MAX"
+    echo "UBICLOUD_ROOM: room=unknown size=$size reason=$why max=${QUOTA_MAX:-$CREW_MAX}"
     return 1
   fi
-  room=$(( (QUOTA_MAX - used - held) / need ))
-  [ "$room" -gt 0 ] || room=0
-  echo "UBICLOUD_ROOM: room=$room size=$size used=$used booked=$held max=$QUOTA_MAX"
+  if [ -n "$QUOTA_MAX" ]; then
+    room=$(( (QUOTA_MAX - used - held) / need ))
+    [ "$room" -gt 0 ] || room=0
+  else
+    room=""
+  fi
+  if [ -n "$CREW_MAX" ]; then
+    crew_room=$(( (CREW_MAX - crew_used - crew_held) / need ))
+    [ "$crew_room" -gt 0 ] || crew_room=0
+    if [ -z "$room" ] || [ "$crew_room" -lt "$room" ]; then room=$crew_room; fi
+    echo "UBICLOUD_ROOM: room=$room size=$size used=$used booked=$held max=${QUOTA_MAX:-none} crew_used=$crew_used crew_booked=$crew_held crew_max=$CREW_MAX"
+  else
+    echo "UBICLOUD_ROOM: room=$room size=$size used=$used booked=$held max=$QUOTA_MAX"
+  fi
 }
 
 valid_name() { [[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; }
@@ -2361,6 +2428,10 @@ env: UBI_TTL_HOURS (${TTL_HOURS}h in the name, 1-999), UBI_REAP (0: up skips the
      UBI_IDLE_TIMEOUT (${IDLE_TIMEOUT}s of silence kills the remote command, exit 124; 0 disables),
      UBI_RUN_TIMEOUT (${RUN_TIMEOUT}s wall clock; 0 unlimited), UBI_HEARTBEAT (${HEARTBEAT}s between heartbeat lines),
      UBI_QUOTA_VCPUS (project vCPU ceiling for the preflight; else the last refusal's maximum),
+     UBI_CREW_PREFIX (crew owner prefix for the per-crew cap; default: harn),
+     UBI_CREW_QUOTA_VCPUS (per-crew vCPU cap for owners matching UBI_CREW_PREFIX; default: 208, 0 disables),
+     UBI_MERGE_RESERVE_VCPUS (vCPUs held back from normal crew callers for the merge lane; default: 32),
+     UBI_MERGE_LANE (1 to use the merge-lane reserve up to UBI_CREW_QUOTA_VCPUS; default: 0),
      UBI_QUOTA_WAIT (${QUOTA_WAIT}s to wait for quota room instead of refusing),
      UBI_QUOTA_LOCK (this machine's quota lock; its bookings sit beside it in .booked),
      UBI_GC_HOURS (unset/0: no sweep on up), UBI_CREATE_GRACE (${CREATE_GRACE}s),

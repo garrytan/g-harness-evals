@@ -222,19 +222,27 @@ describe('public-export legs', () => {
     expect(result({ mode_1: 'split:abc@p1', mode_2: 'split:abc@p1', mode_3: 'split:abc@p1', mode_4: 'split:abc@p1' })).toBe(0);
     expect(result({ mode_1: 'split:abc@p1', mode_2: 'split:abc@p2', mode_3: 'split:abc@p1', mode_4: 'split:abc@p1' })).toBe(1);
   });
-  test('every leg pins its public clone to the one public main commit the plan job read', () => {
+  test('plan pins public_main via authenticated gh api (no git ls-remote) and every public-export leg pins its clone to that exact commit', () => {
+    const ciSource = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+    // Every runnable line in ci.yml must be free of unauthenticated git ls-remote.
+    const runnable = ciSource.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+    expect(runnable).not.toContain('git ls-remote');
+    expect(CI.jobs.plan!.outputs!.public_main).toBe('${{ steps.public.outputs.public_main }}');
+    const pubStep = step('plan', 'Public main commit');
+    expect(pubStep.env!.GH_TOKEN).toBe('${{ github.token }}');
+    expect(pubStep.run!).toContain('gh api repos/garrytan/g-harness-evals/git/ref/heads/main');
     const sha = 'c'.repeat(40);
-    const read = step('plan', 'Public main commit').run!;
-    const gitStub = (reply: string) => {
-      const bin = temp('git-stub-');
-      writeFileSync(join(bin, 'git'), '#!/bin/sh\n' + reply + '\n', { mode: 0o755 });
-      writeFileSync(join(bin, 'sleep'), '#!/bin/sh\n', { mode: 0o755 });
+    const ghStub = (reply: string) => {
+      const bin = temp('gh-stub-');
+      writeFileSync(join(bin, 'gh'), '#!/bin/sh\n' + reply + '\n', { mode: 0o755 });
+      writeFileSync(join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
       return bin + ':' + (process.env.PATH ?? '');
     };
-    expect(runStep(read, {}, gitStub('printf "%s\\trefs/heads/main\\n" ' + sha)).out.public_main).toBe(sha);
-    expect(runStep(read, {}, gitStub('exit 128')).status).not.toBe(0);
-    expect(runStep(read, {}, gitStub('true')).status).toBe(1);
-    expect(CI.jobs.plan!.outputs!.public_main).toBe('${{ steps.public.outputs.public_main }}');
+    expect(runStep(pubStep.run!, { GH_TOKEN: 'stub' }, ghStub('printf "%s\n" ' + sha)).out.public_main).toBe(sha);
+    expect(runStep(pubStep.run!, { GH_TOKEN: 'stub' }, ghStub('exit 1')).status).toBe(1);
+    expect(runStep(pubStep.run!, { GH_TOKEN: 'stub' }, ghStub('true')).status).toBe(1);
+    expect(runStep(pubStep.run!, { GH_TOKEN: 'stub' }, ghStub('printf "%s\n" \'{"message":"Not Found"}\'; exit 1')).status).toBe(1);
+    expect(runStep(pubStep.run!, { GH_TOKEN: 'stub' }, ghStub('printf "%s\n" \'{"message":"Not Found"}\'')).status).toBe(1);
 
     const steps = CI.jobs['public-export']!.steps.map((s) => s.name);
     const pin = step('public-export', 'Wait for the public clone and pin it to the run\'s public main');
@@ -242,20 +250,22 @@ describe('public-export legs', () => {
     expect(pin.if).toBe("steps.plan.outputs.run == 'true'");
     expect(pin.env!.PUBLIC_MAIN).toBe('${{ needs.plan.outputs.public_main }}');
     const runner = temp('pin-');
-    const git = (...args: string[]) => spawnSync('git', ['-C', join(runner, 'public'), '-c', 'user.name=t', '-c', 'user.email=t@invalid', ...args], { encoding: 'utf8' }).stdout.trim();
+    const git = (args: string[], extraEnv: Record<string, string> = {}) => spawnSync('git', ['-C', join(runner, 'public'), '-c', 'user.name=t', '-c', 'user.email=t@invalid', ...args], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: runner, ...extraEnv } }).stdout.trim();
     spawnSync('git', ['init', '-q', '-b', 'main', join(runner, 'public')]);
-    git('commit', '-q', '--allow-empty', '-m', 'one');
-    const first = git('rev-parse', 'HEAD');
-    git('commit', '-q', '--allow-empty', '-m', 'two, published after the plan job read main');
+    git(['commit', '-q', '--allow-empty', '-m', 'one']);
+    const first = git(['rev-parse', 'HEAD']);
+    git(['commit', '-q', '--allow-empty', '-m', 'two, published mid-run']);
+    const second = git(['rev-parse', 'HEAD']);
     writeFileSync(join(runner, 'public-clone.rc'), '0\n');
     writeFileSync(join(runner, 'public-clone.log'), '');
-    const pinTo = (commit: string) => runStep(pin.run!, { RUNNER_TEMP: runner, PUBLIC_MAIN: commit }).status;
-    expect(pinTo('f'.repeat(40))).toBe(2);
-    expect(pinTo('')).toBe(2);
-    expect(git('rev-parse', 'HEAD')).not.toBe(first);
-    expect(pinTo(first)).toBe(0);
-    expect(git('rev-parse', 'main')).toBe(first);
-    expect(git('rev-parse', 'refs/remotes/origin/main')).toBe(first);
+    const pinWith = (sha: string) => runStep(pin.run!, { RUNNER_TEMP: runner, PUBLIC_MAIN: sha }).status;
+    // Empty or absent commit fails loudly; known commit resets main and origin/main to that exact commit.
+    expect(pinWith('')).toBe(1);
+    expect(pinWith('0'.repeat(40))).toBe(1);
+    expect(git(['rev-parse', 'main'])).toBe(second);
+    expect(pinWith(first)).toBe(0);
+    expect(git(['rev-parse', 'main'])).toBe(first);
+    expect(git(['rev-parse', 'refs/remotes/origin/main'])).toBe(first);
   });
   test('ci-result fails unless every leg ran the same mode from the same split', () => {
     const check = step('ci-result', 'Fail when a job above failed or was cancelled').run!;

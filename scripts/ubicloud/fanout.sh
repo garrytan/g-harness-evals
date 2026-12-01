@@ -2,7 +2,7 @@
 # Fan a sharded run out to Ubicloud: one scripts/ubicloud/run-shard.sh (one VM) per shard, all in parallel, from one
 # manifest (docs/ubicloud.md). One command starts a twelve-cell run.
 #
-#   scripts/ubicloud/fanout.sh --manifest <file.json> [--max-vcpus N] [--parallel N] [--dry-run]
+#   scripts/ubicloud/fanout.sh --manifest <file.json> [--max-vcpus N] [--parallel N] [--dry-run] [--pilot]
 #       [--workload harness|gstack-laneb|qm-driver|frontier-harbor] [--replicate-to <dir>] [--replicate-seconds 1200]
 #   scripts/ubicloud/fanout.sh --manifest <file.json> --sweep-dead [--release] [--workload ...] [--replicate-to <dir>]
 #
@@ -98,13 +98,18 @@ runner=${UBI_RUNNER:-$here/ubi-runner.sh}
 # 2026-11-16): ubi-runner.sh's quota preflight refuses a VM that would take the project past UBI_QUOTA_VCPUS, and
 # UBI_QUOTA_WAIT=<seconds> waits for room instead. A caller's own value wins.
 export UBI_QUOTA_VCPUS=${UBI_QUOTA_VCPUS:-464}
-manifest="" max_vcpus=${UBI_MAX_VCPUS:-} parallel="" dry=0 sweep=0 sweep_release=0 workload=harness rep_to=${UBI_REPLICATE_TO:-} rep_s=${UBI_REPLICATE_SECONDS:-}
+export UBI_CREW_PREFIX=${UBI_CREW_PREFIX:-harn}
+export UBI_CREW_QUOTA_VCPUS=${UBI_CREW_QUOTA_VCPUS:-208}
+export UBI_MERGE_RESERVE_VCPUS=${UBI_MERGE_RESERVE_VCPUS:-32}
+export UBI_MERGE_LANE=${UBI_MERGE_LANE:-0}
+manifest="" max_vcpus=${UBI_MAX_VCPUS:-} parallel="" dry=0 pilot=0 sweep=0 sweep_release=0 workload=harness rep_to=${UBI_REPLICATE_TO:-} rep_s=${UBI_REPLICATE_SECONDS:-}
 while [ $# -gt 0 ]; do
   case "$1" in
     --manifest) manifest=$2; shift 2 ;;
     --max-vcpus) max_vcpus=$2; shift 2 ;;
     --parallel) parallel=$2; shift 2 ;;
     --dry-run) dry=1; shift ;;
+    --pilot) pilot=1; shift ;;
     --sweep-dead) sweep=1; shift ;;
     --release) sweep_release=1; shift ;;
     --workload) workload=$2; shift 2 ;;
@@ -117,6 +122,7 @@ done
 [ -n "$manifest" ] && [ -f "$manifest" ] || { echo "fanout: --manifest <file.json> is required" >&2; exit 2; }
 [ "$sweep_release" -eq 0 ] || [ "$sweep" -eq 1 ] || { echo "fanout: --release goes with --sweep-dead" >&2; exit 2; }
 case $workload in harness|gstack-laneb|qm-driver|frontier-harbor) ;; *) echo "fanout: --workload must be harness, gstack-laneb, qm-driver or frontier-harbor" >&2; exit 2 ;; esac
+if [ "$pilot" -eq 1 ]; then case $workload in harness|frontier-harbor) ;; *) echo "fanout: refused --pilot: workload '$workload' does not support --pilot launch checks (harness and frontier-harbor only)" >&2; exit 2 ;; esac; fi
 [ -z "$rep_s" ] || [[ "$rep_s" =~ ^[0-9]+$ ]] || { echo "fanout: --replicate-seconds must be a whole number of seconds" >&2; exit 2; }
 rep_to=${rep_to/#\~/$HOME}
 [ -n "${UBI_OWNER:-}" ] || { echo "fanout: set UBI_OWNER to your thread code so the VMs carry their owner" >&2; exit 2; }
@@ -460,12 +466,15 @@ stage_cap check || exit 2
 # each shard as it launches, so a shard that waited for room past the hour is
 # not launched (its exit is launch-check). Other workloads' cells are not preregistration cells, which the check cannot read.
 launch_check() {
-  python3 - "$manifest" "$workload" "$here" "$@" <<'PY'
+  UBI_PILOT_MODE="$pilot" python3 - "$manifest" "$workload" "$here" "$@" <<'PY'
 import datetime, json, os, subprocess, sys
 m = json.load(open(sys.argv[1])); workload, here, names = sys.argv[2], sys.argv[3], sys.argv[4:]
+pilot = os.environ.get('UBI_PILOT_MODE') == '1'
 root = os.path.dirname(os.path.dirname(here))
 git = lambda *a: subprocess.run(['git', '-C', root, *a], capture_output=True, text=True)
 if workload not in ('harness', 'frontier-harbor') or '--install-check' in m.get('options', []) or git('rev-parse', '--is-inside-work-tree').returncode != 0:
+    if pilot:
+        sys.exit('fanout: refused --pilot: workload %r (or --install-check / non-git tree) does not support --pilot launch checks (harness and frontier-harbor only)' % workload)
     sys.exit(0)
 full = git('rev-parse', '--verify', '--quiet', m['commit'] + '^{commit}').stdout.strip()
 if not full:
@@ -476,6 +485,8 @@ if not full:
     if not names: print('fanout: launch check skipped: commit %s is not in this repository and could not be fetched; run-shard.sh refuses every shard for that before any VM call' % m['commit'], file=sys.stderr)
     sys.exit(0)
 if git('cat-file', '-e', full + ':' + m['prereg']).returncode != 0:
+    if pilot:
+        sys.exit('fanout: refused --pilot: %s is not a path in the repository at %s (pilot runs must use a committed preregistration with a passing pilot launch check)' % (m['prereg'], full[:12]))
     if not names: print('fanout: launch check skipped: %s is not a path in the repository at %s, so this is a scratch (uncounted) run' % (m['prereg'], full[:12]), file=sys.stderr)
     sys.exit(0)
 limit = int(os.environ.get('UBI_LAUNCH_CHECK_SECONDS') or 3600)
@@ -484,6 +495,13 @@ except (ValueError, AttributeError): run_id = None
 planned = {sh['name']: sh for sh in m['shards']}
 cells = lambda c: [x.strip() for x in (c if isinstance(c, list) else str(c or '').split(',')) if x.strip()]
 opts = m.get('options', [])
+def has_lease_flag(argv):
+    return any(a == '--lease-usd' or str(a).startswith('--lease-usd=') for a in (argv or []))
+if has_lease_flag(opts):
+    sys.exit('fanout: refused: manifest options must not set --lease-usd (it would override each shard\'s receipt-verified lease_usd)')
+for sh in m['shards']:
+    if has_lease_flag(sh.get('args')):
+        sys.exit('fanout: refused: shard %s args must not set --lease-usd (it would override its receipt-verified lease_usd)' % sh.get('name', '?'))
 def route(sh):
     extra = (opts[opts.index('--') + 1:] if '--' in opts else []) + list(sh.get('args') or [])
     i = len(extra) - 1 - extra[::-1].index('--gemini-cli-route') if '--gemini-cli-route' in extra else -1
@@ -491,6 +509,9 @@ def route(sh):
 now = datetime.datetime.now(datetime.timezone.utc)
 dest = os.path.expanduser(m['dest'])
 bad = []
+pilot_arm_totals = {}
+pilot_manifest_total = 0.0
+pilot_min_remaining_stop = None
 for name in names or [s['name'] for s in m['shards']]:
     p = os.path.join(dest, name, 'launch-preflight.json')
     try: r = json.load(open(p))
@@ -506,13 +527,42 @@ for name in names or [s['name'] for s in m['shards']]:
         cells((r.get('shard') or {}).get('cells')) != cells((planned.get(name) or {}).get('cells')) and 'checked cells %s, not the manifest\'s %s' % (','.join(cells((r.get('shard') or {}).get('cells'))), ','.join(cells((planned.get(name) or {}).get('cells')))),
         (r.get('shard') or {}).get('gemini_cli_route', 'native') != route(planned.get(name) or {}) and 'checked Gemini CLI route %s, not the manifest\'s %s' % ((r.get('shard') or {}).get('gemini_cli_route', 'native'), route(planned.get(name) or {})),
         (r.get('shard') or {}).get('lease_usd') != (planned.get(name) or {}).get('lease_usd') and 'checked a lease of %r, not the manifest\'s %r' % ((r.get('shard') or {}).get('lease_usd'), (planned.get(name) or {}).get('lease_usd')),
+        (pilot and r.get('mode') != 'pilot') and 'ran in mode %r, not pilot (pass --mode pilot to launch-preflight.ts)' % r.get('mode', 'counted'),
+        (pilot and not (((r.get('projection') or {}).get('inputs') or {}).get('ledgers') or [])) and 'pilot receipt counted no --ledger (pass every prior ledger, or an empty SQLite ledger for a first pilot)',
+        (not pilot and r.get('mode', 'counted') != 'counted') and 'ran in mode %r, not counted (a pilot receipt cannot launch a counted fan-out)' % r.get('mode'),
         r.get('verdict') not in ('pass', 'overridden') and 'verdict %s' % r.get('verdict'),
         age is None and 'its time %r is unreadable' % r.get('at'),
         age is not None and age > limit and 'it is %d minutes old (limit %d)' % (age // 60, limit // 60),
         age is not None and age < -300 and 'its time %s is in the future' % r.get('at'),
     ) if w]
     if why: bad.append('%s: %s (%s)' % (name, '; '.join(why), p))
+    elif pilot and not names:
+        lease_val = (planned.get(name) or {}).get('lease_usd')
+        if isinstance(lease_val, (int, float)):
+            pilot_manifest_total += float(lease_val)
+        rem_stop = r.get('remaining_stop_usd')
+        if isinstance(rem_stop, (int, float)):
+            pilot_min_remaining_stop = float(rem_stop) if pilot_min_remaining_stop is None else min(pilot_min_remaining_stop, float(rem_stop))
+        pa = r.get('pilot_arm') or {}
+        rem_cap = pa.get('remaining_cap_usd', pa.get('cap_usd'))
+        if pa.get('arm') and isinstance(rem_cap, (int, float)) and isinstance(lease_val, (int, float)):
+            key = str(pa['arm']).lower()
+            entry = pilot_arm_totals.setdefault(key, {'arm': str(pa['arm']), 'cap': float(rem_cap), 'total': 0.0, 'shards': []})
+            entry['cap'] = min(entry['cap'], float(rem_cap))
+            entry['total'] += float(lease_val)
+            entry['shards'].append(name)
+if not bad and pilot and not names:
+    for entry in pilot_arm_totals.values():
+        if entry['total'] > entry['cap'] + 1e-9:
+            bad.append('arm %s: combined manifest pilot leases $%.2f across shards (%s) exceed R111 remaining pilot cap $%.2f' % (
+                entry['arm'], entry['total'], ', '.join(entry['shards']), entry['cap']))
+    if pilot_min_remaining_stop is not None and pilot_manifest_total > pilot_min_remaining_stop + 1e-9:
+        bad.append('combined manifest pilot leases $%.2f across all shards exceed remaining spend stop $%.2f' % (
+            pilot_manifest_total, pilot_min_remaining_stop))
 if bad:
+    if pilot:
+        sys.exit('fanout: refused %s: a pilot shard launches only on a passing pilot launch check at commit %s from the last hour:\n  %s\nRun it for each shard on the machine that holds the provider keys, from a checkout at that commit, then launch within the hour: bun scripts/launch-preflight.ts <plan folder> --mode pilot --manifest %s --shard <shard> --dest %s/<shard> --ledger <every prior ledger, or an empty SQLite ledger> (docs/ubicloud.md, docs/cost-projection.md)' % (
+            'shard ' + names[0] if names else 'before any VM call', full[:12], '\n  '.join(bad), sys.argv[1], dest))
     sys.exit('fanout: refused %s: a counted shard launches only on a passing launch check at commit %s from the last hour (internal-task):\n  %s\nRun it for each shard on the machine that holds the provider keys, from a checkout at that commit, then launch within the hour: bun scripts/launch-preflight.ts <plan folder> --manifest %s --shard <shard> --dest %s/<shard> --ledger <every pilot and counted ledger> --pilot <pilot results> (docs/ubicloud.md, docs/cost-projection.md)' % (
         'shard ' + names[0] if names else 'before any VM call', full[:12], '\n  '.join(bad), sys.argv[1], dest))
 PY
@@ -540,7 +590,7 @@ queue=()
 # lists a shard only once its VM exists, so a running shard whose shard-vm.json has no created_epoch from this try still
 # holds a VM's worth of room.
 batch_room() {
-  local usage used room k allow pending=0 p name created
+  local usage used room k allow pending=0 p name created owner_norm crew_pref crew_cap crew_used crew_room crew_note=""
   usage=$(bash "$runner" usage 2>/dev/null) || usage=""
   used=$(awk '$1=="total" {print $3}' <<<"$usage")
   if ! [[ "$used" =~ ^[0-9]+$ ]]; then log "batch: the project's vCPU usage is unreadable, so no VM launches this batch"; echo 0; return; fi
@@ -552,11 +602,24 @@ batch_room() {
     done
   fi
   room=$(( (UBI_QUOTA_VCPUS - used) / per - pending )); [ "$room" -gt 0 ] || room=0
+  owner_norm=$(printf %s "${UBI_OWNER:-}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
+  crew_pref=$(printf %s "${UBI_CREW_PREFIX:-}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
+  if [ -n "$crew_pref" ] && [[ "$owner_norm" == "$crew_pref"* ]] && [[ "${UBI_CREW_QUOTA_VCPUS:-0}" =~ ^[1-9][0-9]*$ ]]; then
+    if [ "${UBI_MERGE_LANE:-0}" = 1 ]; then crew_cap=$UBI_CREW_QUOTA_VCPUS
+    else
+      crew_cap=$(( UBI_CREW_QUOTA_VCPUS - ${UBI_MERGE_RESERVE_VCPUS:-32} ))
+      [ "$crew_cap" -gt 0 ] || crew_cap=0
+    fi
+    crew_used=$(awk -v p="$crew_pref" 'NR>1 && $1!="total" && index($1, p)==1 {s+=$3} END {print s+0}' <<<"$usage")
+    crew_room=$(( (crew_cap - crew_used) / per - pending )); [ "$crew_room" -gt 0 ] || crew_room=0
+    [ "$crew_room" -ge "$room" ] || room=$crew_room
+    crew_note="; crew $crew_pref uses $crew_used of $crew_cap vCPUs"
+  fi
   k=$(( parallel - running )); [ "$room" -ge "$k" ] || k=$room
   if [ -n "$max_vcpus" ]; then allow=$(( max_vcpus / per - running )); [ "$allow" -ge "$k" ] || k=$allow; fi
   [ "${#queue[@]}" -ge "$k" ] || k=${#queue[@]}
   [ "$k" -gt 0 ] || k=0
-  log "batch: the project uses $used of $UBI_QUOTA_VCPUS vCPUs, room for $room $size VM(s)$([ "$pending" -eq 0 ] || echo " after $pending launched shard(s) with no VM yet")${max_vcpus:+; this fan-out runs $running of the $(( max_vcpus / per )) its $max_vcpus vCPUs allow}; launching $k of ${#queue[@]} queued"
+  log "batch: the project uses $used of $UBI_QUOTA_VCPUS vCPUs${crew_note}, room for $room $size VM(s)$([ "$pending" -eq 0 ] || echo " after $pending launched shard(s) with no VM yet")${max_vcpus:+; this fan-out runs $running of the $(( max_vcpus / per )) its $max_vcpus vCPUs allow}; launching $k of ${#queue[@]} queued"
   echo "$k"
 }
 log "$n shard(s) on $size: $needed vCPUs needed; each batch launches only what fits under $UBI_QUOTA_VCPUS project vCPUs${max_vcpus:+ and the $max_vcpus allowed for this fan-out}"

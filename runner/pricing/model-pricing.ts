@@ -79,7 +79,10 @@ export interface RateChange {
  * from that change's day on, else its own. The result never carries
  * `rate_change`, so a consumer cannot pick the other set by mistake.
  */
-export function priceOnDate(pricing: ModelPricing, at: Date = new Date()): ModelPricing {
+export function priceOnDate(pricing: ModelPricing, at: Date): ModelPricing {
+  if (!(at instanceof Date) || Number.isNaN(at.getTime())) {
+    throw new RunnerError('HE-RUN-002', 'priceOnDate requires an explicit valid Date');
+  }
   const { rate_change: change, ...base } = pricing;
   if (!change || at.toISOString().slice(0, 10) < change.from) return change ? base : pricing;
   const { from: _from, ...rates } = change;

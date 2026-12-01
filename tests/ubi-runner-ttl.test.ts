@@ -47,7 +47,7 @@ beforeAll(() => {
       }
       const name = (argv[1] ?? '').split('/')[1] ?? '';
       if (argv[2] === 'create') return new Response('the fake API refuses every create\n', { status: 400 });
-      if (argv[2] === 'show') return api.live.has(name) ? new Response('state: running\n') : new Response('not found\n', { status: 404 });
+      if (argv[2] === 'show') return api.live.has(name) ? new Response('state: running\nsize: standard-16\n') : new Response('not found\n', { status: 404 });
       if (argv[2] === 'destroy') {
         api.live.delete(name);
         return new Response('destroyed\n');

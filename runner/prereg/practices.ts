@@ -124,6 +124,30 @@ function table(lines: string[]): Array<Map<string, string>> {
   return block.slice(1).filter(line => !/^\|?[\s:|-]+$/.test(line.trim())).map(line => new Map(cells(line).map((c, i) => [header[i] ?? '', c])));
 }
 
+export interface PilotArmBudget {
+  arm: string;
+  arm_budget_usd: number;
+  pilot_cap_usd: number | null;
+  pilot_spent_usd: number;
+}
+
+/** Parse the "## Pilot" table (Arm, Arm budget, optional Pilot cap, optional Pilot spent) from a PREREGISTRATION.md body. */
+export function pilotArmBudgets(text: string): PilotArmBudget[] {
+  const pilot = sections(text).get('pilot');
+  if (!pilot) return [];
+  const rows = table(pilot).filter(r => r.has('arm') && r.has('arm budget'));
+  const out: PilotArmBudget[] = [];
+  for (const row of rows) {
+    const arm = row.get('arm')!;
+    const armBudget = dollars(row.get('arm budget'));
+    if (!present(arm) || armBudget === null || armBudget <= 0) continue;
+    const cap = row.has('pilot cap') ? dollars(row.get('pilot cap')) : null;
+    const spent = row.has('pilot spent') ? dollars(row.get('pilot spent')) : null;
+    out.push({ arm: arm.trim(), arm_budget_usd: armBudget, pilot_cap_usd: cap !== null && cap > 0 ? cap : null, pilot_spent_usd: spent !== null && spent > 0 ? spent : 0 });
+  }
+  return out;
+}
+
 /** Problems with one Markdown preregistration's eval-loop practices; empty when it states them all. */
 export function planProblems(text: string, frozen = todayUtc()): string[] {
   const s = sections(text);

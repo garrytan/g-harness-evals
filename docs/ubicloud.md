@@ -40,8 +40,10 @@ Run it as a background operation with a timeout covering the whole shard and reg
 
 **Before each counted shard, run the launch check:** `bun scripts/launch-preflight.ts <plan folder> --manifest <fanout.json> --shard <name> --dest <the shard's results root> --ledger <every pilot and counted ledger> --pilot <pilot results dir>` on the machine that holds the provider keys. It refuses when the plan's pilot-priced total passes its spend stop, when a shard cell has no pilot price, or when a provider the shard calls is out of credit, rejects the key or can't serve the model. Launch only on exit 0. [cost-projection.md](cost-projection.md) has the details and the logged override. `fanout.sh` doesn't run it for you, but it refuses a counted manifest (the harness or frontier-harbor workload, a `prereg` that is a path in the repository at the manifest's commit, no `--install-check`) unless every shard's `<dest>/<shard>/launch-preflight.json` vouches for that commit and that shard, matches the prereg's run id and the manifest's cells, `lease_usd` and Gemini CLI route, says pass or overridden, and is under an hour old. A fetch of a manifest commit the checkout lacks gives up after `UBI_LAUNCH_FETCH_SECONDS` (default 120). For a run pinned at an older commit, point the check at the plan folder in a checkout at that commit; the check can run from a newer checkout. It checks every shard before any VM call, and each shard again as it launches, so a shard that waited for room past the hour is not launched (its exit in the table is `launch-check`). A shard also stops on its own once one provider refuses 3 trials in a row for want of credit (HE-PROVIDER-006, [cost-projection.md](cost-projection.md)); its exit is 8 (a harness shard exits 0 when the stop came on the last trial it selected; a frontier-harbor shard still exits 8) and its VM is destroyed as on any other exit.
 
+**Pilot shards** use `fanout.sh --pilot` (harness and frontier-harbor workloads only). Each shard then needs a passing receipt from `launch-preflight.ts --mode pilot` that counted at least one `--ledger`, under the same commit and one-hour rules ([cost-projection.md](cost-projection.md), "Pilot launches"). On every launch-checked harness or frontier-harbor fan-out (counted and pilot alike), neither the manifest's `options` nor a shard's `args` may set `--lease-usd`, because it would override the shard's checked `lease_usd`.
+
 ```sh
-scripts/ubicloud/fanout.sh --manifest ~/.capy/work/<run>/fanout.json [--max-vcpus N] [--parallel N] [--dry-run] \
+scripts/ubicloud/fanout.sh --manifest ~/.capy/work/<run>/fanout.json [--max-vcpus N] [--parallel N] [--dry-run] [--pilot] \
   [--workload harness|gstack-laneb|qm-driver|frontier-harbor] [--replicate-to <drive folder>] [--replicate-seconds 1200]
 ```
 
@@ -116,6 +118,8 @@ No paid fan-out may depend on one controller machine (CREW R16; internal-task's 
 ### Quota
 
 **Eval fan-outs keep 48 vCPUs free.** The shared project holds 512 vCPUs. `fanout.sh` and `run-shard.sh` export `UBI_QUOTA_VCPUS=464` unless the caller sets its own value, so the runner's quota preflight refuses a VM that would take the project past 464 and leaves room for merge checks and the release canary, which leave it unset. Set `UBI_QUOTA_WAIT=<seconds>` to wait for room instead of being refused; a refused shard logs "quota preflight refused" and the fan-out queues it again like any quota refusal.
+
+**A crew stays within 208 vCPUs.** When `UBI_OWNER` starts with `UBI_CREW_PREFIX` (default `harn`), `ubi-runner.sh` and `fanout.sh` also count the vCPUs of every owner with that prefix. They refuse a VM that would take the crew past `UBI_CREW_QUOTA_VCPUS` (default 208) minus `UBI_MERGE_RESERVE_VCPUS` (default 32), so 176 by default. A merge lane sets `UBI_MERGE_LANE=1` to use all 208. `UBI_CREW_QUOTA_VCPUS=0` turns the crew limit off.
 
 **`fanout.sh` sizes each batch to the room left.** The runner books each new VM's vCPUs under a lock, but the lock holds only on one machine, so callers on other machines still read the same usage and can all pass it. So before each batch `fanout.sh` reads `ubi-runner.sh usage` once and launches at most floor((464 - vCPUs in use) / 16) standard-16 shards. With `--max-vcpus N` (or `UBI_MAX_VCPUS`), your own allowance, it also keeps its own running VMs within N vCPUs. If usage can't be read, nothing launches. If nothing fits and no shard is running, it is refused with exit 3, or with `UBI_QUOTA_WAIT` set it checks again every 60 seconds for that many seconds and then reports the shards it never launched.
 
@@ -192,6 +196,9 @@ The VM's phases: create to ready 82 s (19 s on an earlier VM the same evening), 
 - **Disk.** standard-16 comes with its default disk; pass `--storage <GiB>` for a shard whose trials keep large harness state. `scripts/run-shard.sh`'s prune loop deletes graded trials' caches every five minutes as on a Capy shard.
 
 ## Changelog
+
+### 2026-12-01: pilot shards, crew vCPU ceiling, and --lease-usd refusal
+Added `fanout.sh --pilot` receipt checks, the 208-vCPU crew ceiling (176 outside `UBI_MERGE_LANE=1`, now the default in `pr-check.sh`), and the `--lease-usd` refusal on launch-checked fan-outs. Tested in `tests/fanout-launch-check.test.ts` and `tests/ubi-runner-crew-quota.test.ts`.
 
 ### 2026-11-30: a failed or never-started shard stops holding the stage cap, and a dead fan-out's reservations can be swept
 

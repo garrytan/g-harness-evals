@@ -182,4 +182,74 @@ describe("fanout.sh's launch check", () => {
       expect(out.stderr).toMatch(/released the stage-cap reservation of (s1 s2|s2 s1), which never launched/);
     } finally { rmSync(r.dir, { recursive: true, force: true }); }
   });
+
+  test('--pilot enforces pilot receipts with ledgers, refuses unsupported workloads, lease overrides, arm cap overruns, and combined stop overruns', () => {
+    const r = repo();
+    const withLedger = { projection: { inputs: { ledgers: [{ name: 'pilot.sqlite', usd: 0 }] } } };
+    try {
+      // Pilot receipt missing projection.inputs.ledgers is refused.
+      receipt(r, 's1', { mode: 'pilot' });
+      receipt(r, 's2', { mode: 'pilot' });
+      const file = manifest(r);
+      const noLedgerOut = fanout(r, file, ['--dry-run', '--pilot']);
+      expect(noLedgerOut.status).toBe(2);
+      expect(noLedgerOut.stderr).toContain('pilot receipt counted no --ledger');
+
+      receipt(r, 's1', { mode: 'pilot', ...withLedger, remaining_stop_usd: 50 });
+      receipt(r, 's2', { mode: 'pilot', ...withLedger, remaining_stop_usd: 50 });
+
+      const pilotOk = fanout(r, file, ['--dry-run', '--pilot']);
+      expect(pilotOk.status, pilotOk.stderr).toBe(0);
+      expect(pilotOk.stdout).toContain('--name s1');
+
+      const countedRefused = fanout(r, file, ['--dry-run']);
+      expect(countedRefused.status).toBe(2);
+      expect(countedRefused.stderr).toContain("ran in mode 'pilot', not counted");
+
+      receipt(r, 's1', { mode: 'counted' });
+      const pilotRefused = fanout(r, file, ['--dry-run', '--pilot']);
+      expect(pilotRefused.status).toBe(2);
+      expect(pilotRefused.stderr).toContain("ran in mode 'counted', not pilot");
+      expect(pilotRefused.stderr).toContain('--mode pilot');
+
+      // --pilot refuses unsupported workloads (qm-driver, gstack-laneb) and scratch/uncommitted prereg paths.
+      const qmPilot = fanout(r, manifest(r, { stage_cap_usd: 10 }), ['--dry-run', '--pilot', '--workload', 'qm-driver']);
+      expect(qmPilot.status).toBe(2);
+      expect(qmPilot.stderr).toContain('does not support --pilot');
+
+      const lanebPilot = fanout(r, file, ['--dry-run', '--pilot', '--workload', 'gstack-laneb']);
+      expect(lanebPilot.status).toBe(2);
+      expect(lanebPilot.stderr).toContain('does not support --pilot');
+
+      const scratchFile = manifest(r, { prereg: 'docs/benchmarks/uncommitted-scratch.json' });
+      const scratchPilot = fanout(r, scratchFile, ['--dry-run', '--pilot']);
+      expect(scratchPilot.status).toBe(2);
+      expect(scratchPilot.stderr).toContain('refused --pilot');
+
+      // --lease-usd is refused in manifest options (before or after --) AND per-shard args.
+      receipt(r, 's1', { mode: 'pilot', ...withLedger });
+      const optOverride = fanout(r, manifest(r, { options: ['--', '--lease-usd', '999'] }), ['--dry-run', '--pilot']);
+      expect(optOverride.status).toBe(2);
+      expect(optOverride.stderr).toContain('manifest options must not set --lease-usd');
+
+      const argOverride = fanout(r, manifest(r, { shards: [{ name: 's1', cells: 'c-s1', lease_usd: 1, args: ['--lease-usd=999'] }] }), ['--dry-run', '--pilot']);
+      expect(argOverride.status).toBe(2);
+      expect(argOverride.stderr).toContain('shard s1 args must not set --lease-usd');
+
+      // Combining two single-shard pilot receipts for the same arm exceeding remaining_cap_usd is refused.
+      receipt(r, 's1', { mode: 'pilot', ...withLedger, remaining_stop_usd: 100, shard: { name: 's1', cells: ['c-s1'], lease_usd: 8, gemini_cli_route: 'native' }, pilot_arm: { arm: 'gstack', arm_budget_usd: 100, cap_usd: 10, pilot_spent_usd: 0, remaining_cap_usd: 10 } });
+      receipt(r, 's2', { mode: 'pilot', ...withLedger, remaining_stop_usd: 100, shard: { name: 's2', cells: ['c-s2'], lease_usd: 8, gemini_cli_route: 'native' }, pilot_arm: { arm: 'gstack', arm_budget_usd: 100, cap_usd: 10, pilot_spent_usd: 0, remaining_cap_usd: 10 } });
+      const splitFile = manifest(r, { shards: [{ name: 's1', cells: 'c-s1', lease_usd: 8 }, { name: 's2', cells: 'c-s2', lease_usd: 8 }] });
+      const splitOut = fanout(r, splitFile, ['--dry-run', '--pilot']);
+      expect(splitOut.status).toBe(2);
+      expect(splitOut.stderr).toContain('combined manifest pilot leases $16.00');
+
+      // Two shards on different arms ($8 each = $16) exceeding remaining_stop_usd ($10) are refused.
+      receipt(r, 's1', { mode: 'pilot', ...withLedger, remaining_stop_usd: 10, shard: { name: 's1', cells: ['c-s1'], lease_usd: 8, gemini_cli_route: 'native' }, pilot_arm: { arm: 'arm-a', arm_budget_usd: 100, cap_usd: 10, pilot_spent_usd: 0, remaining_cap_usd: 10 } });
+      receipt(r, 's2', { mode: 'pilot', ...withLedger, remaining_stop_usd: 10, shard: { name: 's2', cells: ['c-s2'], lease_usd: 8, gemini_cli_route: 'native' }, pilot_arm: { arm: 'arm-b', arm_budget_usd: 100, cap_usd: 10, pilot_spent_usd: 0, remaining_cap_usd: 10 } });
+      const stopOverOut = fanout(r, splitFile, ['--dry-run', '--pilot']);
+      expect(stopOverOut.status).toBe(2);
+      expect(stopOverOut.stderr).toContain('exceed remaining spend stop $10.00');
+    } finally { rmSync(r.dir, { recursive: true, force: true }); }
+  });
 });

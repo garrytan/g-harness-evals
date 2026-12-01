@@ -73,7 +73,7 @@ bun scripts/launch-preflight.ts docs/benchmarks/<run>/ \
   [--results <counted results dirs>] [--also <provider:model>] [--gemini-cli-route openrouter-fallback]
 ```
 
-Use `--cells a,b --lease-usd <n>` instead of `--manifest` when there is no manifest. Run it on the machine that holds the launch's provider keys. It does three things.
+Use `--cells a,b --lease-usd <n>` instead of `--manifest` when there is no manifest. Add `--mode pilot` for a pilot launch (see "Pilot launches" below); the default is `--mode counted`. Run it on the machine that holds the launch's provider keys. It does three things.
 
 1. **Price.** It runs plan-cost over the whole plan. If a cell in this shard is UNPRICED, or the projected total passes the stop, it refuses.
 2. **Check the providers.** It sends one tiny request to each provider and model the shard will call: the cells' models, their utility models, and any `--also`. Each request asks for the smallest output the provider accepts. A free "list models" call would answer fine on an account with no credit left, so it isn't enough.
@@ -95,6 +95,20 @@ Use `--cells a,b --lease-usd <n>` instead of `--manifest` when there is no manif
 The output and the receipt only ever carry a provider's status code, error type and error code. They never include its message or body, because some providers echo part of the key back.
 
 **Exit codes:** 0 pass (or overridden), 3 refused, 2 bad input. Bad input can't be overridden.
+
+### Pilot launches
+
+`--mode pilot` checks a pilot shard, before any cell has a pilot price:
+
+- It skips the UNPRICED refusal (HE-BUDGET-006), but still needs `--ledger` (HE-BUDGET-004). For a first pilot, an empty SQLite ledger is fine.
+- It needs a positive shard lease (`lease_usd` in the manifest, or `--lease-usd`).
+- It finds the shard's arm in the `## Pilot` table of the plan's `PREREGISTRATION.md`. Pass `--arm <name>` when the cells match no arm or more than one. A shard may pilot only one arm.
+- The pilot cap is 10% of the arm's budget, or the table's own pilot cap when that is lower, minus any recorded pilot spend. The shard's lease plus the leases of other manifest shards for the same arm must fit that cap.
+- The larger of the shard's lease and the sum of every manifest shard's lease must also fit under the plan's spend stop minus spend so far, and `fanout.sh --pilot` checks that combined manifest total again against the smallest remaining stop.
+- Each of these refusals is HE-BUDGET-005. The provider checks run as usual.
+- The receipt records `mode: pilot` and the arm's cap.
+
+`fanout.sh --pilot` launches pilot shards only on pilot receipts that counted at least one ledger. It works for the harness and frontier-harbor workloads only.
 
 ### Override
 
@@ -139,7 +153,7 @@ A shard stops once one provider has refused 3 of its trials in a row for want of
 
 ## What this doesn't do yet
 
-- `scripts/ubicloud/fanout.sh` doesn't run the preflight for you. It refuses to launch a counted shard without a receipt from it, though: see [ubicloud.md](ubicloud.md).
+- `scripts/ubicloud/fanout.sh` doesn't run the preflight for you. It refuses to launch a counted shard, or a pilot shard under `--pilot`, without a receipt from it, though: see [ubicloud.md](ubicloud.md).
 - Own model use on Capy's meter is only counted when you pass `--own-usd`.
 - Re-projecting between shards means running the same command again with the new `--results` and `--ledger` files. It doesn't happen automatically.
 - Only runner `prereg.json` plans and `frontier-harbor/1` plan files are read.

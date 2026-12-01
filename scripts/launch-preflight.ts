@@ -30,7 +30,10 @@ import { join, relative, resolve } from 'node:path';
 import { RunnerError } from '../runner/errors.ts';
 import { money } from '../runner/cost/projection.ts';
 import { probeTargets, runProbes, type ProbeOptions, type ProbeReport } from '../runner/cost/provider-probe.ts';
+import { pilotArmBudgets, type PilotArmBudget } from '../runner/prereg/practices.ts';
 import { parseArgs, parseMap, planCost, positiveUsd } from './plan-cost.ts';
+
+export type PreflightMode = 'counted' | 'pilot';
 
 export interface PreflightOptions {
   folder: string;
@@ -48,6 +51,10 @@ export interface PreflightOptions {
   own: number | null;
   also: string[];
   override: { reason: string; by: string } | null;
+  /** counted (default): require pilot prices; pilot: waive HE-BUDGET-006, enforce R111 <=10% arm budget & stop. */
+  mode?: PreflightMode;
+  /** Optional explicit arm name from PREREGISTRATION.md's "## Pilot" table when running in --mode pilot. */
+  arm?: string | null;
   /** Gemini CLI's route to google: models (vm-run.sh --gemini-cli-route); with --manifest, the one its options or the shard's
    *  args decide, and a differing flag is bad input. */
   geminiRoute?: 'native' | 'openrouter-fallback';
@@ -57,11 +64,17 @@ export interface PreflightOptions {
 export interface PreflightResult { exit: 0 | 3; lines: string[]; receipt: Record<string, unknown> }
 
 /** The shard's cells and lease: from a fanout.sh manifest (one named shard, or every shard in it) or from --cells. */
-function shardOf(o: PreflightOptions): { name: string; cells: string[]; lease_usd: number | null; gemini_cli_route: string; members: Array<{ name: string; cells: string[] }> } {
+function shardOf(o: PreflightOptions): { name: string; cells: string[]; lease_usd: number | null; gemini_cli_route: string; members: Array<{ name: string; cells: string[] }>; allShards: Array<{ name: string; cells: string[]; lease_usd: number | null }> } {
   if (o.manifest) {
     if (!existsSync(o.manifest)) throw new RunnerError('HE-RUN-002', `manifest ${o.manifest} does not exist`);
     const m = JSON.parse(readFileSync(o.manifest, 'utf8')) as { options?: string[]; shards?: Array<{ name: string; cells: string | string[]; lease_usd?: number; args?: string[] }> };
-    const shards = (m.shards ?? []).filter(s => !o.shard || s.name === o.shard);
+    const allRaw = m.shards ?? [];
+    const allShards = allRaw.map(s => ({
+      name: s.name,
+      cells: (Array.isArray(s.cells) ? s.cells : s.cells.split(',')).map(c => c.trim()).filter(Boolean),
+      lease_usd: typeof s.lease_usd === 'number' ? s.lease_usd : null,
+    }));
+    const shards = allRaw.filter(s => !o.shard || s.name === o.shard);
     if (!shards.length) throw new RunnerError('HE-RUN-002', o.shard ? `manifest ${o.manifest} has no shard ${o.shard}` : `manifest ${o.manifest} has no shards`);
     const members = shards.map(s => ({ name: s.name, cells: (Array.isArray(s.cells) ? s.cells : s.cells.split(',')).map(c => c.trim()).filter(Boolean) }));
     const cells = members.flatMap(s => s.cells);
@@ -74,10 +87,10 @@ function shardOf(o: PreflightOptions): { name: string; cells: string[]; lease_us
     }));
     if (o.geminiRoute && !(routes.size === 1 && routes.has(o.geminiRoute))) throw new RunnerError('HE-RUN-002', `--gemini-cli-route ${o.geminiRoute} disagrees with the manifest, whose shards run ${[...routes].join(', ')} (native unless options after "--" or a shard's args name a route); drop the flag or fix the manifest`);
     if (routes.size > 1) throw new RunnerError('HE-RUN-002', `the shards checked together name different --gemini-cli-route values (${[...routes].join(', ')}); check each with --shard`);
-    return { name: shards.map(s => s.name).join(','), cells, lease_usd: leases.every(l => typeof l === 'number') ? leases.reduce((a, b) => a! + b!, 0)! : o.leaseUsd, gemini_cli_route: [...routes][0]!, members };
+    return { name: shards.map(s => s.name).join(','), cells, lease_usd: leases.every(l => typeof l === 'number') ? leases.reduce((a, b) => a! + b!, 0)! : o.leaseUsd, gemini_cli_route: [...routes][0]!, members, allShards };
   }
   if (!o.cells.length) throw new RunnerError('HE-RUN-002', 'name the shard: --manifest <fanout.json> [--shard <name>], or --cells a,b');
-  return { name: 'cells', cells: o.cells, lease_usd: o.leaseUsd, gemini_cli_route: o.geminiRoute ?? 'native', members: [] };
+  return { name: 'cells', cells: o.cells, lease_usd: o.leaseUsd, gemini_cli_route: o.geminiRoute ?? 'native', members: [], allShards: [] };
 }
 
 /** The commit the receipt vouches for: with --manifest, the manifest's when every plan file read here matches it and none
@@ -98,10 +111,62 @@ function receiptCommit(o: PreflightOptions, tool: string | null): { commit: stri
   return { commit: full, line: `COMMIT: ${full} (the manifest's; the plan files read here match it; this script ran at ${tool?.slice(0, 12) ?? 'unknown'})` };
 }
 
+function matchPilotArms(
+  rows: PilotArmBudget[],
+  shard: { name: string; cells: string[] },
+  explicitArm?: string | null,
+): { matched: PilotArmBudget[]; ambiguous: string[] } {
+  const tokensOf = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const matchOne = (label: string): { arms: PilotArmBudget[]; ambiguous: boolean } => {
+    const norm = label.trim().toLowerCase();
+    if (!norm) return { arms: [], ambiguous: false };
+    const exact = rows.filter(r => r.arm.toLowerCase() === norm);
+    if (exact.length) return { arms: exact, ambiguous: false };
+    const set = new Set(tokensOf(norm));
+    const scored = rows
+      .map(r => ({ row: r, tokens: tokensOf(r.arm) }))
+      .filter(x => x.tokens.length > 0 && x.tokens.every(t => set.has(t)));
+    if (!scored.length) return { arms: [], ambiguous: false };
+    const maxLen = Math.max(...scored.map(x => x.tokens.length));
+    const best = scored.filter(x => x.tokens.length === maxLen).map(x => x.row);
+    return { arms: best, ambiguous: best.length > 1 };
+  };
+  const dedup = new Map<string, PilotArmBudget>();
+  const ambiguous: string[] = [];
+  for (const cell of shard.cells) {
+    const res = matchOne(cell);
+    if (res.ambiguous) ambiguous.push(`${cell} -> [${res.arms.map(a => a.arm).join(', ')}]`);
+    else for (const a of res.arms) dedup.set(a.arm.toLowerCase(), a);
+  }
+  const cellMatches = [...dedup.values()];
+  if (explicitArm) {
+    const exact = rows.find(r => r.arm.toLowerCase() === explicitArm.trim().toLowerCase());
+    if (!exact) throw new RunnerError('HE-RUN-002', `--arm ${JSON.stringify(explicitArm)} not found in "## Pilot" table (available: ${rows.map(r => r.arm).join(', ')})`);
+    const conflicts = cellMatches.filter(a => a.arm.toLowerCase() !== exact.arm.toLowerCase());
+    if (conflicts.length === 1 && cellMatches.length === 1) {
+      throw new RunnerError('HE-RUN-002', `--arm ${JSON.stringify(exact.arm)} conflicts with shard cells matching arm ${JSON.stringify(conflicts[0]!.arm)}`);
+    }
+    if (cellMatches.length > 1 || conflicts.length > 0) {
+      throw new RunnerError('HE-RUN-002', `--arm ${JSON.stringify(exact.arm)} conflicts with shard cells matching [${cellMatches.map(a => a.arm).join(', ')}]; pilot one arm per shard`);
+    }
+    return { matched: [exact], ambiguous: [] };
+  }
+  if (ambiguous.length) return { matched: [], ambiguous };
+  if (cellMatches.length) return { matched: cellMatches, ambiguous: [] };
+  const byName = matchOne(shard.name);
+  if (byName.ambiguous) return { matched: [], ambiguous: [`${shard.name} -> [${byName.arms.map(a => a.arm).join(', ')}]`] };
+  if (byName.arms.length) return { matched: byName.arms, ambiguous: [] };
+  if (rows.length === 1) return { matched: rows, ambiguous: [] };
+  return { matched: [], ambiguous: [] };
+}
+
 export async function preflight(o: PreflightOptions): Promise<PreflightResult> {
-  if (!o.ledgers.length) throw new RunnerError('HE-BUDGET-004', 'pass every pilot and counted ledger with --ledger, so the spend so far is counted');
+  const mode: PreflightMode = o.mode ?? 'counted';
+  if (mode !== 'counted' && mode !== 'pilot') throw new RunnerError('HE-RUN-002', `--mode must be counted or pilot, not ${JSON.stringify(mode)}`);
+  if (!o.ledgers.length) throw new RunnerError('HE-BUDGET-004', 'pass every pilot and counted ledger with --ledger, so the spend so far is counted (an empty SQLite ledger is valid for a first pilot)');
   if (Boolean(o.override?.reason) !== Boolean(o.override?.by)) throw new RunnerError('HE-RUN-002', 'an override needs both --override "<reason>" and --override-by <thread code>');
   const shard = shardOf(o);
+  if (mode === 'pilot' && (shard.lease_usd === null || shard.lease_usd <= 0)) throw new RunnerError('HE-RUN-002', '--mode pilot requires a positive shard lease (--manifest or --lease-usd)');
   if (shard.gemini_cli_route !== 'native' && shard.gemini_cli_route !== 'openrouter-fallback') throw new RunnerError('HE-RUN-002', `--gemini-cli-route is native or openrouter-fallback, not ${JSON.stringify(shard.gemini_cli_route)}`);
   const cost = planCost({ folder: o.folder, pilot: o.pilot, results: o.results, ledgers: o.ledgers, planFiles: o.planFiles, map: o.map, stop: o.stop, own: o.own });
   const byId = new Map(cost.plan.cells.map(c => [c.id, c]));
@@ -111,13 +176,69 @@ export async function preflight(o: PreflightOptions): Promise<PreflightResult> {
     if (planned && [...planned.cells].sort().join(',') !== [...m.cells].sort().join(',')) throw new RunnerError('HE-RUN-002', `manifest shard ${m.name} lists cells ${m.cells.join(',')}, but the plan's shard ${m.name} runs ${planned.cells.join(',')}, and Harbor runs the plan's; fix the manifest`);
   }
   if (missing.length) throw new RunnerError('HE-RUN-002', `shard cell(s) ${missing.join(', ')} are not in the plan ${cost.plan.run_id}`);
-  const lines = [`PREFLIGHT: ${cost.plan.run_id} shard=${shard.name} cells=${shard.cells.join(',')} lease=${money(shard.lease_usd)}`, ...cost.lines.filter(l => !l.startsWith('VERDICT:') && !l.startsWith('NEXT:'))];
+  const lines = [`PREFLIGHT: ${cost.plan.run_id} shard=${shard.name} cells=${shard.cells.join(',')} lease=${money(shard.lease_usd)}${mode === 'pilot' ? ' mode=pilot' : ''}`, ...cost.lines.filter(l => !l.startsWith('VERDICT:') && !l.startsWith('NEXT:'))];
   const refusals: string[] = [];
   const p = cost.projection;
-  const unpricedHere = shard.cells.filter(c => p.unpriced.includes(c));
-  if (unpricedHere.length) refusals.push(`HE-BUDGET-006 ${unpricedHere.join(', ')} ${unpricedHere.length === 1 ? 'has' : 'have'} no pilot price (fewer than 5 scored pilot trials); next: pilot each under its pilot cap and pass the results with --pilot`);
-  if (p.over_stop) refusals.push(`HE-BUDGET-005 projected total ${money(p.total_usd)}${p.lower_bound ? ' (a lower bound)' : ''} = spent ${money(p.spent_usd + p.vm_spent_usd + (p.own_usd ?? 0))} + remaining ${money(p.remaining_usd + p.vm_remaining_usd)}, which passes the stop ${money(p.stop_usd)}; next: shrink the plan or raise the stop by a dated amendment with the owner's approval`);
-  else if (p.lower_bound) lines.push(`WARN: the total leaves out unpriced cells outside this shard (${p.unpriced.filter(c => !shard.cells.includes(c)).join(', ')}); each is refused at its own launch until priced`);
+  let pilotArmMeta: { arm: string; arm_budget_usd: number; cap_usd: number; pilot_spent_usd: number; remaining_cap_usd: number } | null = null;
+  let remainingStopUsd: number | null = null;
+  if (mode === 'pilot') {
+    lines.push('MODE: pilot (HE-BUDGET-006 waived; enforcing R111 <=10% arm budget cap and spend stop)');
+    const spentSoFar = p.spent_usd + p.vm_spent_usd + (p.own_usd ?? 0);
+    remainingStopUsd = Math.max(0, p.stop_usd - spentSoFar);
+    const mdPath = join(o.folder, 'PREREGISTRATION.md');
+    const arms = existsSync(mdPath) ? pilotArmBudgets(readFileSync(mdPath, 'utf8')) : [];
+    if (!arms.length) {
+      refusals.push('HE-BUDGET-005 no "## Pilot" arm budget table in PREREGISTRATION.md to check R111\'s 10% pilot cap; next: add a "## Pilot" table with Arm, Arm budget and Pilot cap columns');
+    } else {
+      const { matched, ambiguous } = matchPilotArms(arms, shard, o.arm);
+      if (ambiguous.length) {
+        refusals.push(`HE-BUDGET-005 pilot shard ${shard.name} ambiguously matched multiple arms (${ambiguous.join('; ')}); next: pass --arm <name> to verify R111's 10% pilot cap`);
+      } else if (!matched.length) {
+        refusals.push(`HE-BUDGET-005 pilot shard ${shard.name} (cells: ${shard.cells.join(', ')}) did not match an arm in PREREGISTRATION.md's "## Pilot" table (${arms.map(a => a.arm).join(', ')}); next: pass --arm <name> to verify R111's 10% pilot cap`);
+      } else if (matched.length > 1) {
+        refusals.push(`HE-BUDGET-005 pilot shard ${shard.name} spans multiple arms (${matched.map(a => a.arm).join(', ')}); pilot one arm per shard so one arm cannot spend another arm's 10% pilot cap`);
+      } else {
+        const armRow = matched[0]!;
+        const r111Cap = armRow.arm_budget_usd * 0.1;
+        const capUsd = armRow.pilot_cap_usd !== null ? Math.min(r111Cap, armRow.pilot_cap_usd) : r111Cap;
+        const remainingCapUsd = Math.max(0, capUsd - armRow.pilot_spent_usd);
+        pilotArmMeta = { arm: armRow.arm, arm_budget_usd: armRow.arm_budget_usd, cap_usd: capUsd, pilot_spent_usd: armRow.pilot_spent_usd, remaining_cap_usd: remainingCapUsd };
+        lines.push(`PILOT CAP: arm ${armRow.arm} budget ${money(armRow.arm_budget_usd)}, R111 cap ${money(capUsd)}${armRow.pilot_spent_usd > 0 ? `, prior pilot spent ${money(armRow.pilot_spent_usd)}, remaining ${money(remainingCapUsd)}` : ''}, shard lease ${money(shard.lease_usd)}`);
+        if (shard.lease_usd! > remainingCapUsd + 1e-9) {
+          refusals.push(`HE-BUDGET-005 pilot shard lease ${money(shard.lease_usd)}${armRow.pilot_spent_usd > 0 ? ` plus prior pilot spent ${money(armRow.pilot_spent_usd)}` : ''} exceeds R111's 10% pilot cap ${money(capUsd)} for arm ${armRow.arm} (arm budget ${money(armRow.arm_budget_usd)}); next: lower the pilot shard lease to at most ${money(remainingCapUsd)}`);
+        }
+        // Sum sibling leases in the same manifest that match this arm (never passing o.arm to other shards).
+        if (shard.allShards.length > 1) {
+          const armKey = armRow.arm.toLowerCase();
+          const siblingLeases = shard.allShards.filter(s => {
+            if (s.name === shard.name) return true;
+            const sib = matchPilotArms(arms, s, null);
+            return sib.matched.some(a => a.arm.toLowerCase() === armKey);
+          });
+          if (siblingLeases.length > 1 && siblingLeases.every(s => s.lease_usd !== null)) {
+            const totalArmLease = siblingLeases.reduce((sum, s) => sum + s.lease_usd!, 0);
+            if (totalArmLease > remainingCapUsd + 1e-9) {
+              refusals.push(`HE-BUDGET-005 manifest pilot leases for arm ${armRow.arm} sum to ${money(totalArmLease)} across ${siblingLeases.length} shards (${siblingLeases.map(s => s.name).join(', ')})${armRow.pilot_spent_usd > 0 ? ` plus prior pilot spent ${money(armRow.pilot_spent_usd)}` : ''}, exceeding R111's 10% pilot cap ${money(capUsd)}; next: lower the combined pilot leases for arm ${armRow.arm} to at most ${money(remainingCapUsd)}`);
+            }
+          }
+        }
+      }
+    }
+    const manifestLeaseSum = shard.allShards.length > 1 && shard.allShards.every(s => s.lease_usd !== null)
+      ? shard.allShards.reduce((sum, s) => sum + s.lease_usd!, 0)
+      : shard.lease_usd!;
+    const effectiveLease = Math.max(shard.lease_usd!, manifestLeaseSum);
+    if (p.over_stop) {
+      refusals.push(`HE-BUDGET-005 projected total ${money(p.total_usd)}${p.lower_bound ? ' (a lower bound)' : ''} = spent ${money(spentSoFar)} + remaining ${money(p.remaining_usd + p.vm_remaining_usd)}, which passes the stop ${money(p.stop_usd)}; next: shrink the plan or raise the stop by a dated amendment with the owner's approval`);
+    } else if (spentSoFar + effectiveLease > p.stop_usd + 1e-9) {
+      refusals.push(`HE-BUDGET-005 pilot shard lease ${money(effectiveLease)} plus spent ${money(spentSoFar)} = ${money(spentSoFar + effectiveLease)}, which passes the stop ${money(p.stop_usd)}; next: lower the pilot lease or raise the stop`);
+    }
+  } else {
+    const unpricedHere = shard.cells.filter(c => p.unpriced.includes(c));
+    if (unpricedHere.length) refusals.push(`HE-BUDGET-006 ${unpricedHere.join(', ')} ${unpricedHere.length === 1 ? 'has' : 'have'} no pilot price (fewer than 5 scored pilot trials); next: pilot each under its pilot cap and pass the results with --pilot`);
+    if (p.over_stop) refusals.push(`HE-BUDGET-005 projected total ${money(p.total_usd)}${p.lower_bound ? ' (a lower bound)' : ''} = spent ${money(p.spent_usd + p.vm_spent_usd + (p.own_usd ?? 0))} + remaining ${money(p.remaining_usd + p.vm_remaining_usd)}, which passes the stop ${money(p.stop_usd)}; next: shrink the plan or raise the stop by a dated amendment with the owner's approval`);
+    else if (p.lower_bound) lines.push(`WARN: the total leaves out unpriced cells outside this shard (${p.unpriced.filter(c => !shard.cells.includes(c)).join(', ')}); each is refused at its own launch until priced`);
+  }
   const via = shard.gemini_cli_route === 'openrouter-fallback';
   const models = shard.cells.flatMap(c => [byId.get(c)!.model, ...byId.get(c)!.also]).concat(o.also)
     .map(m => (via && m.startsWith('google:') ? 'openrouter:google/' + m.slice('google:'.length) : m));
@@ -152,24 +273,24 @@ export async function preflight(o: PreflightOptions): Promise<PreflightResult> {
   if (line) lines.push(line);
   const verdict = refusals.length === 0 ? 'pass' : overridden ? 'overridden' : 'refused';
   lines.push(`VERDICT: ${verdict.toUpperCase()}`);
-  const receipt = { schema: 'launch-preflight/1', at, commit, tool_commit: tool, tool_clean: toolClean, run_id: cost.plan.run_id, shard: { name: shard.name, cells: shard.cells, lease_usd: shard.lease_usd, gemini_cli_route: shard.gemini_cli_route }, verdict, refusals, override, projection: cost.receipt, probes };
+  const receipt = { schema: 'launch-preflight/1', mode, ...(pilotArmMeta ? { pilot_arm: pilotArmMeta } : {}), ...(remainingStopUsd !== null ? { remaining_stop_usd: remainingStopUsd } : {}), at, commit, tool_commit: tool, tool_clean: toolClean, run_id: cost.plan.run_id, shard: { name: shard.name, cells: shard.cells, lease_usd: shard.lease_usd, gemini_cli_route: shard.gemini_cli_route }, verdict, refusals, override, projection: cost.receipt, probes };
   writeFileSync(join(o.dest, 'launch-preflight.json'), JSON.stringify(receipt, null, 2) + '\n');
   lines.push(`RECEIPT: ${join(o.dest, 'launch-preflight.json')}`);
   return { exit: verdict === 'refused' ? 3 : 0, lines, receipt };
 }
 
-export const PREFLIGHT_USAGE = 'usage: bun scripts/launch-preflight.ts <plan folder> (--manifest <fanout.json> [--shard <name>] | --cells a,b [--lease-usd <n>]) --dest <shard results root> --ledger <ledger.sqlite> [--ledger ...] --pilot <results dir> [--pilot ...] [--results <dir> ...] [--plan-file <file> ...] [--map a=b ...] [--stop <usd>] [--own-usd <n>] [--also <provider:model> ...] [--gemini-cli-route native|openrouter-fallback] [--override "<reason>" --override-by <thread code>]';
+export const PREFLIGHT_USAGE = 'usage: bun scripts/launch-preflight.ts <plan folder> (--manifest <fanout.json> [--shard <name>] | --cells a,b [--lease-usd <n>]) --dest <shard results root> [--mode counted|pilot] [--arm <name>] [--ledger <ledger.sqlite> ...] [--pilot <results dir> ...] [--results <dir> ...] [--plan-file <file> ...] [--map a=b ...] [--stop <usd>] [--own-usd <n>] [--also <provider:model> ...] [--gemini-cli-route native|openrouter-fallback] [--override "<reason>" --override-by <thread code>]';
 
 if (import.meta.main) {
   try {
-    const a = parseArgs(process.argv.slice(2), ['--pilot', '--results', '--ledger', '--plan-file', '--map', '--also'], ['--manifest', '--shard', '--cells', '--lease-usd', '--dest', '--stop', '--own-usd', '--override', '--override-by', '--gemini-cli-route']);
+    const a = parseArgs(process.argv.slice(2), ['--pilot', '--results', '--ledger', '--plan-file', '--map', '--also'], ['--manifest', '--shard', '--cells', '--lease-usd', '--dest', '--stop', '--own-usd', '--override', '--override-by', '--gemini-cli-route', '--mode', '--arm']);
     if (a.positional.length !== 1 || !a.one['--dest']) throw new RunnerError('HE-RUN-002', PREFLIGHT_USAGE);
     const reason = a.one['--override']?.trim(), by = a.one['--override-by']?.trim();
     const r = await preflight({
       folder: a.positional[0]!, manifest: a.one['--manifest'] ?? null, shard: a.one['--shard'] ?? null, cells: (a.one['--cells'] ?? '').split(',').map(c => c.trim()).filter(Boolean),
       leaseUsd: positiveUsd(a.one['--lease-usd'], '--lease-usd'), dest: a.one['--dest'], ledgers: a.many['--ledger']!, pilot: a.many['--pilot']!, results: a.many['--results']!,
       planFiles: a.many['--plan-file']!, map: parseMap(a.many['--map']!), stop: positiveUsd(a.one['--stop'], '--stop'), own: positiveUsd(a.one['--own-usd'], '--own-usd'),
-      also: a.many['--also']!, geminiRoute: a.one['--gemini-cli-route'] as PreflightOptions['geminiRoute'], override: reason || by ? { reason: reason ?? '', by: by ?? '' } : null, probe: { env: process.env },
+      also: a.many['--also']!, mode: (a.one['--mode'] ?? 'counted') as PreflightMode, arm: a.one['--arm'] ?? null, geminiRoute: a.one['--gemini-cli-route'] as PreflightOptions['geminiRoute'], override: reason || by ? { reason: reason ?? '', by: by ?? '' } : null, probe: { env: process.env },
     });
     console.log(r.lines.join('\n'));
     process.exit(r.exit);

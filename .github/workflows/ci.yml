@@ -71,19 +71,26 @@ jobs:
       cutover: ${{ steps.cutover.outputs.cutover }}
       public_main: ${{ steps.public.outputs.public_main }}
     steps:
+      # One public main commit for the whole run, read via authenticated gh api (never unauthenticated git ls-remote), so
+      # every public-export leg pins its clone to the same public history even if a publish lands mid-run.
+      - name: Public main commit
+        id: public
+        if: github.repository == 'garrytan/harness-evals'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=""
+          for _ in 1 2 3; do
+            out=$(gh api repos/garrytan/g-harness-evals/git/ref/heads/main --jq .object.sha 2>/dev/null) || out=""
+            if [[ "$out" =~ ^[0-9a-f]{40}$ ]]; then sha="$out"; break; fi
+            sleep 10
+          done
+          [ -n "$sha" ] || { echo "could not read the public main commit via gh api" >&2; exit 1; }
+          echo "public_main=$sha" | tee -a "$GITHUB_OUTPUT"
       # One ledger cutover for the whole run, so every public-export leg exports the same tree.
       - name: Export cutover
         id: cutover
         run: echo "cutover=$(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$GITHUB_OUTPUT"
-      # One public main commit for the whole run, so every public-export leg exports onto the same public history even when
-      # a publish moves public main between the legs' clones.
-      - name: Public main commit
-        id: public
-        if: github.repository == 'garrytan/harness-evals'
-        run: |
-          for _ in 1 2 3; do sha=$(git ls-remote https://github.com/garrytan/g-harness-evals.git refs/heads/main | cut -f1) && [ -n "$sha" ] && break; sleep 10; done
-          [ -n "$sha" ] || { echo "could not read the public main commit" >&2; exit 1; }
-          echo "public_main=$sha" | tee -a "$GITHUB_OUTPUT"
       - name: Concurrency group
         id: group
         env:
@@ -473,8 +480,8 @@ jobs:
       - name: Pinned export tools (checksum-verified)
         if: steps.plan.outputs.run == 'true'
         run: bun scripts/public-export/export.ts tools
-      # The clone holds public main as it was when this leg cloned it; every leg moves it back to the commit the plan job
-      # read, and a commit the clone does not hold (public main was force-pushed) fails the leg.
+      # The clone holds public main as it was when this leg cloned it; every leg moves it back to the exact commit the
+      # plan job read via authenticated gh api, and a commit the clone does not hold fails the leg loudly.
       - name: Wait for the public clone and pin it to the run's public main
         if: steps.plan.outputs.run == 'true'
         env:
@@ -483,7 +490,10 @@ jobs:
           for _ in $(seq 900); do [ -e "$RUNNER_TEMP/public-clone.rc" ] && break; sleep 1; done
           cat "$RUNNER_TEMP/public-clone.log"
           [ "$(cat "$RUNNER_TEMP/public-clone.rc" 2>/dev/null)" = 0 ] || { echo "the public clone failed or did not finish within 15 minutes" >&2; exit 2; }
-          [ -n "$PUBLIC_MAIN" ] && git -C "$RUNNER_TEMP/public" reset -q --hard "$PUBLIC_MAIN" || { echo "the public clone does not hold public main ${PUBLIC_MAIN:-(unread)}, the commit the plan job read: re-run all jobs" >&2; exit 2; }
+          [ -n "$PUBLIC_MAIN" ] || { echo "plan job did not pass public_main" >&2; exit 1; }
+          git -C "$RUNNER_TEMP/public" cat-file -e "$PUBLIC_MAIN^{commit}" 2>/dev/null || { echo "the public clone does not hold $PUBLIC_MAIN (public main moved or was force-pushed); re-run all jobs" >&2; exit 1; }
+          echo "Pinned public clone to $PUBLIC_MAIN"
+          git -C "$RUNNER_TEMP/public" reset -q --hard "$PUBLIC_MAIN"
           git -C "$RUNNER_TEMP/public" update-ref refs/remotes/origin/main "$PUBLIC_MAIN"
       # The export reads the source's identities from refs/heads/main, which a pull request checkout does not create. The
       # public main is cloned first (the background step above): the reference-overlap gate drops only the common phrases its

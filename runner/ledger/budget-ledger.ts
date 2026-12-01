@@ -586,6 +586,12 @@ export interface LedgerTotals {
   /** The recorded program cap; null before the ledger exists (or before a legacy file migrates). */
   program_cap_usd: number | null;
   committed_usd: number;
+  /** Spend on settled entries (reconciled plus charged reservations; excludes open in-flight reservations). */
+  settled_usd: number;
+  /** Sum of worst-case reservations for currently open (unsettled) in-flight requests. */
+  inflight_reserved_usd: number;
+  /** Largest single open (unsettled) in-flight reservation, or 0 when none are in flight. */
+  max_inflight_reserved_usd: number;
   reconciled_usd: number;
   open_reservations_usd: number;
   remaining_usd: number | null;
@@ -602,11 +608,18 @@ const measured = (e: LedgerEntry) => (e.status === 'reconciled' ? e.actual_usd ?
 
 export function ledgerTotals(ledger: LedgerSnapshot): LedgerTotals {
   const committedUsd = sum(ledger.entries.map(committed));
+  const settledUsd = sum(ledger.entries.filter(e => e.actual_usd !== null).map(e => e.actual_usd!));
+  const open = ledger.entries.filter(e => e.actual_usd === null).map(e => e.reserved_usd);
+  const inflightUsd = sum(open);
+  const maxInflightUsd = open.length ? Math.max(...open) : 0;
   return {
     program_cap_usd: ledger.program_cap_usd,
     committed_usd: committedUsd,
-    reconciled_usd: sum(ledger.entries.filter(e => e.actual_usd !== null).map(e => e.actual_usd!)),
-    open_reservations_usd: sum(ledger.entries.filter(e => e.actual_usd === null).map(e => e.reserved_usd)),
+    settled_usd: settledUsd,
+    inflight_reserved_usd: inflightUsd,
+    max_inflight_reserved_usd: maxInflightUsd,
+    reconciled_usd: settledUsd,
+    open_reservations_usd: inflightUsd,
     remaining_usd: ledger.program_cap_usd === null ? null : ledger.program_cap_usd - committedUsd,
     requests: ledger.entries.length,
     overshoot_usd: sum(ledger.entries.map(e => Math.max(0, committed(e) - e.reserved_usd))),
@@ -615,7 +628,21 @@ export function ledgerTotals(ledger: LedgerSnapshot): LedgerTotals {
   };
 }
 
-export type LedgerRunStatus = LedgerRun & { committed_usd: number; remaining_usd: number; overshoot_usd: number; measured_usd: number; usage_unknown_usd: number };
+export type LedgerRunStatus = LedgerRun & {
+  committed_usd: number;
+  settled_usd: number;
+  inflight_reserved_usd: number;
+  max_inflight_reserved_usd: number;
+  remaining_usd: number;
+  overshoot_usd: number;
+  measured_usd: number;
+  usage_unknown_usd: number;
+};
+
+/** True when a run's settled spend has reached stopUsd (excludes open in-flight reservations, with 1e-9 float tolerance). */
+export function stopReached(run: Pick<LedgerRunStatus, 'settled_usd'>, stopUsd: number): boolean {
+  return run.settled_usd + 1e-9 >= stopUsd;
+}
 
 export interface LedgerStatus {
   ledger: string;
@@ -655,15 +682,22 @@ export function ledgerStatus(options: { ledgerPath?: string; runId?: string | nu
     const { db } = connect(paths.ledger);
     const cap = currentCap(db);
     const agg = db.query(`SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS committed_usd, COALESCE(SUM(actual_usd), 0) AS reconciled_usd,
-      COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS open_usd, COUNT(*) AS requests, ${MEASURED_SQL} AS measured_usd FROM entries`).get() as { committed_usd: number; reconciled_usd: number; open_usd: number; requests: number; measured_usd: number };
+      COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS open_usd,
+      COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS max_open_usd,
+      COUNT(*) AS requests, ${MEASURED_SQL} AS measured_usd FROM entries`).get() as { committed_usd: number; reconciled_usd: number; open_usd: number; max_open_usd: number; requests: number; measured_usd: number };
     const program = programRow(db);
-    totals = { program_cap_usd: cap, committed_usd: agg.committed_usd, reconciled_usd: agg.reconciled_usd, open_reservations_usd: agg.open_usd,
+    totals = { program_cap_usd: cap, committed_usd: agg.committed_usd, settled_usd: agg.reconciled_usd, inflight_reserved_usd: agg.open_usd,
+      max_inflight_reserved_usd: agg.max_open_usd, reconciled_usd: agg.reconciled_usd, open_reservations_usd: agg.open_usd,
       remaining_usd: cap - agg.committed_usd, requests: agg.requests, overshoot_usd: program.overshoot_usd, measured_usd: agg.measured_usd, usage_unknown_usd: agg.committed_usd - agg.measured_usd };
     snapshotRuns = db.query(`SELECT ${RUN_COLUMNS} FROM runs`).all() as LedgerRun[];
     lastCap = db.query('SELECT program_cap_usd, kind, reason, by, at FROM caps ORDER BY seq DESC LIMIT 1').get() as LedgerStatus['last_cap_change'];
     if (options.runId) {
-      const r = db.query(`SELECT ${RUN_COLUMNS}, committed_usd, overshoot_usd, (SELECT ${MEASURED_SQL} FROM entries WHERE entries.run_id = runs.run_id) AS measured_usd
-        FROM runs WHERE run_id = ?`).get(options.runId) as (LedgerRun & { committed_usd: number; overshoot_usd: number; measured_usd: number }) | null;
+      const r = db.query(`SELECT ${RUN_COLUMNS}, committed_usd, overshoot_usd,
+        (SELECT COALESCE(SUM(actual_usd), 0) FROM entries WHERE entries.run_id = runs.run_id) AS settled_usd,
+        (SELECT COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) FROM entries WHERE entries.run_id = runs.run_id) AS inflight_reserved_usd,
+        (SELECT COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) FROM entries WHERE entries.run_id = runs.run_id) AS max_inflight_reserved_usd,
+        (SELECT ${MEASURED_SQL} FROM entries WHERE entries.run_id = runs.run_id) AS measured_usd
+        FROM runs WHERE run_id = ?`).get(options.runId) as (LedgerRun & { committed_usd: number; settled_usd: number; inflight_reserved_usd: number; max_inflight_reserved_usd: number; overshoot_usd: number; measured_usd: number }) | null;
       if (r) run = { ...r, remaining_usd: r.budget_usd - r.committed_usd, usage_unknown_usd: r.committed_usd - r.measured_usd };
     }
   } else {
@@ -683,8 +717,12 @@ export function ledgerStatus(options: { ledgerPath?: string; runId?: string | nu
     if (r) {
       const mine = snapshot.entries.filter(e => e.run_id === r.run_id);
       const c = sum(mine.map(committed));
+      const s = sum(mine.filter(e => e.actual_usd !== null).map(e => e.actual_usd!));
+      const open = mine.filter(e => e.actual_usd === null).map(e => e.reserved_usd);
+      const inflight = sum(open);
+      const maxInflight = open.length ? Math.max(...open) : 0;
       const m = sum(mine.map(measured));
-      run = { ...r, committed_usd: c, remaining_usd: r.budget_usd - c, overshoot_usd: sum(mine.map(e => Math.max(0, committed(e) - e.reserved_usd))), measured_usd: m, usage_unknown_usd: c - m };
+      run = { ...r, committed_usd: c, settled_usd: s, inflight_reserved_usd: inflight, max_inflight_reserved_usd: maxInflight, remaining_usd: r.budget_usd - c, overshoot_usd: sum(mine.map(e => Math.max(0, committed(e) - e.reserved_usd))), measured_usd: m, usage_unknown_usd: c - m };
     }
   }
   const size = exists ? statSync(paths.ledger).size + (existsSync(`${paths.ledger}-wal`) ? statSync(`${paths.ledger}-wal`).size : 0) : null;
@@ -785,6 +823,9 @@ export interface RunSummary {
   budget_usd: number;
   reserved_usd: number;
   actual_usd: number;
+  settled_usd: number;
+  inflight_reserved_usd: number;
+  max_inflight_reserved_usd: number;
   /** Requests whose cost was charged at the reservation because usage was unavailable. */
   charged_reservations: number;
   /** What providers reported for requests settled from their final usage (status reconciled): real spend. An allowance settles
@@ -1004,6 +1045,9 @@ export class BudgetRun {
     const { db } = connect(this.ledgerPath);
     const where = this.participant === null ? 'run_id = ?' : 'run_id = ? AND participant = ?';
     const row = db.query(`SELECT COALESCE(SUM(reserved_usd), 0) AS reserved_usd, COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS actual_usd,
+      COALESCE(SUM(actual_usd), 0) AS settled_usd,
+      COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS inflight_reserved_usd,
+      COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS max_inflight_reserved_usd,
       COALESCE(SUM(CASE WHEN status = 'reconciled' THEN 0 ELSE 1 END), 0) AS charged_reservations, COUNT(*) AS requests,
       ${MEASURED_SQL} AS measured_usd,
       COALESCE(SUM(COALESCE(input_tokens, 0)), 0) AS input_tokens, COALESCE(SUM(COALESCE(output_tokens, 0)), 0) AS output_tokens,
@@ -1099,8 +1143,8 @@ const PAID_HOSTS: Record<string, 'openai' | 'anthropic' | 'voyage' | 'openrouter
   'api.x.ai': 'xai',
 };
 
-/** Output-token allowance for a chat request that names no limit. */
-const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
+/** Output-token allowance for a chat request that names no limit (shared with metering-proxy.ts). */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 32_768;
 
 /**
  * Input tokens reserved for an OpenAI `previous_response_id` this process has
@@ -1208,7 +1252,7 @@ export const HARNESS_CHAT_PRICES: Record<string, { input: number; output: number
 
 /** A price-table row as the ledger's chat rates on the UTC day of `at` (its rate change applied from its day on). */
 function chatRates(row: ModelPricing, at: Date | undefined): ChatPrice {
-  const priced = priceOnDate(row, at);
+  const priced = priceOnDate(row, at ?? new Date());
   if (!priced.long_prompt) return priced;
   const { long_prompt: { threshold_tokens: above, ...long }, ...rates } = priced;
   return { ...rates, long: { ...long, above_input_tokens: above } };
