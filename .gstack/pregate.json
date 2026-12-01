@@ -960,6 +960,1133 @@
       ],
       "pattern": "-----BEGIN(?= (?:RSA |EC |ENCRYPTED )?PRIVATE KEY-----)",
       "reason": "celery's published test keys under t/unit/security in the vendored BSD upstream tree of return-v1 task rt-10, matched at the BEGIN line only; public test fixtures, not a key of ours"
+    },
+    {
+      "findings": [
+        "auth.bearer",
+        "creds.basic_auth_url_reserved_host",
+        "env.kv",
+        "internal.hostname",
+        "internal.url_private",
+        "pii.email",
+        "pii.ip_public",
+        "pii.phone.e164",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/better-auth-2026-10-09/environment/snapshots/17259e9c58169425/pnpm-lock.yaml": "53df4a28a6ec6c2294796807433874f81c8a7445328d78a3b3ed6d4853910aea",
+        "tasks/week-eng/better-auth-2026-10-09/environment/snapshots/474233becd1eb83d/pnpm-lock.yaml": "beb7ac2adaeddd42c3d4cf058e4ebd8fcfec39837747cfda50225bc65442eac9",
+        "tasks/week-eng/better-auth-2026-10-09/environment/snapshots/7f43ec4109e4b650/pnpm-lock.yaml": "0d2811f0ceeb7532a1ca4f86b9788c80f9550f9d846da2ce2e25442076b38137",
+        "tasks/week-eng/better-auth-2026-10-09/environment/snapshots/9df4c4c1e9032913/pnpm-lock.yaml": "180eff0610bfb907573ee2d723a059edb54619061d8b1a130f70a91d525aa39e",
+        "tasks/week-eng/better-auth-2026-10-09/t01/tests/hidden/packages/better-auth/src/api/routes/password.test.ts": "3fe51cc2d7333e15faf9fc5173a5a4e3bba6c64b8a84944a0e5b3bd926644eb9",
+        "tasks/week-eng/better-auth-2026-10-09/t01/tests/hidden/packages/better-auth/src/api/routes/update-user.test.ts": "672be15b9def852b5c0f39222da716f1bfde9bd74c21181a1496a7c00564f502",
+        "tasks/week-eng/better-auth-2026-10-09/t01/tests/hidden/packages/better-auth/src/plugins/email-otp/email-otp.test.ts": "2f301eba97ab2af0528f7053c4e5ed78c216542a6ac56ef470eb00b5faa42a84",
+        "tasks/week-eng/better-auth-2026-10-09/t01/tests/hidden/packages/better-auth/src/plugins/phone-number/phone-number.test.ts": "93736d17a34eaa3e56b02d9cd8c482cbd5daf3e051b5fce2088d691b8668e076",
+        "tasks/week-eng/better-auth-2026-10-09/t02/tests/hidden/packages/better-auth/src/api/routes/password.test.ts": "4462acbbdf6b2542d4745c3aafad8e1ffb2a03cceaba6cb60bf0d400e48daa8c",
+        "tasks/week-eng/better-auth-2026-10-09/t02/tests/hidden/packages/better-auth/src/plugins/email-otp/email-otp.test.ts": "a6e69a7e68dd46ae7c32e738c00aa4b92674a6634d3912072b3abdab822874b9",
+        "tasks/week-eng/better-auth-2026-10-09/t02/tests/hidden/packages/better-auth/src/plugins/phone-number/phone-number.test.ts": "1fb29f22df6ba1ad755151c0b01f1a126ec0c6e0ce64c536b8daaf9883a72db2",
+        "tasks/week-eng/better-auth-2026-10-09/t03/tests/hidden/packages/cimd/src/validate-metadata-document.test.ts": "b9fc41bf58ecf67f436e34a5da9841d855a76f177a286592abb161a2d6c0e914",
+        "tasks/week-eng/better-auth-2026-10-09/t03/tests/hidden/packages/core/src/utils/url.test.ts": "65a4972d7141f5d1ee3ce2227c582c20babd728c4e0d2e193c37ddf2f91a44fb",
+        "tasks/week-eng/better-auth-2026-10-09/t03/tests/hidden/packages/oauth-provider/src/pairwise.test.ts": "019cbd71a2d81e0cd98ab48bf1e676b0ea892c8ec2970fdd7e24179b0192bb3d",
+        "tasks/week-eng/better-auth-2026-10-09/t03/tests/hidden/packages/oauth-provider/src/register.test.ts": "6a84b38690e88667e3a9d02a66f8538a1f99dc2de580885fb4789fc3662e83c1",
+        "tasks/week-eng/better-auth-2026-10-09/t04/tests/hidden/packages/sso/src/providers.test.ts": "1be9f3860a313408b23572e9fcb3093d78e4d02f033ef89b6b3c4ab38e13cb66",
+        "tasks/week-eng/better-auth-2026-10-09/t05/tests/hidden/packages/better-auth/src/plugins/magic-link/magic-link.test.ts": "7b331570d386527dca9b2f86901481bdd85250df6734bc8e360beace97e6fbe8",
+        "tasks/week-eng/better-auth-2026-10-09/t06/tests/hidden/packages/better-auth/src/db/secondary-storage.test.ts": "8ea94e0fb067bf129b445cdcf1614b57dbda80bf8b024a76d4b0475f718497bb",
+        "tasks/week-eng/better-auth-2026-10-09/t06/tests/hidden/packages/better-auth/src/plugins/multi-session/multi-session.test.ts": "2be4cb23920ba88a7c7c34fe025bd5e3f02811f74b1625760af1fe2480b45654",
+        "tasks/week-eng/better-auth-2026-10-09/t07/tests/hidden/packages/mongo-adapter/src/mongodb-adapter.test.ts": "db14b4197d29a96f07405129869b99ae531a4070cb4fc5d3104078c22e1ab0c1",
+        "tasks/week-eng/better-auth-2026-10-09/t08/tests/hidden/packages/sso/src/oidc.test.ts": "41822dabe8369d1770bd39b71eb515d87534b240bcc1c9e84b363d813b2107fa",
+        "tasks/week-eng/better-auth-2026-10-09/t09/tests/hidden/packages/sso/src/providers.test.ts": "01813d78f966e8051d483d9d7b08743a7e317b952e1e13f54b0bf61a1554a7c1",
+        "tasks/week-eng/better-auth-2026-10-09/t10/tests/hidden/packages/better-auth/src/plugins/phone-number/phone-number.test.ts": "41895bc8e2d18aaca30c46c328e27090a5bf10e2db50cf3216903351a46bb464",
+        "tasks/week-eng/better-auth-2026-10-09/t11/tests/hidden/packages/oauth-provider/src/resource-startup.test.ts": "01d965dd5fabfc323bb2cd315e0903b596868247e7a2c90e672739af4de296f1",
+        "tasks/week-eng/better-auth-2026-10-09/t12/tests/hidden/packages/mongo-adapter/src/mongodb-adapter.test.ts": "cff384b343ded48a94624aee9604571fcb09e37737ccf6f6bd35d0d9a0d95334"
+      },
+      "source": "https://github.com/better-auth/better-auth.git at the commits tasks/week-eng/better-auth-2026-10-09/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "env.kv.js",
+        "internal.hostname",
+        "internal.url_private",
+        "pii.email",
+        "pii.ip_public",
+        "pii.phone.e164",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/better-auth-2026-11-13/environment/snapshots/32d6d2e7f20eb7dd/pnpm-lock.yaml": "ebe3058e3089e1dee1e5ddcb1293f85ea859f3ebd8de9bb992a10d9444a8d8d5",
+        "tasks/week-eng/better-auth-2026-11-13/environment/snapshots/5685e940aacaf3e8/pnpm-lock.yaml": "bec3c2295fd716cd405d28f1dd7581afd4a1ed744dda25c614edf26cb51d7243",
+        "tasks/week-eng/better-auth-2026-11-13/environment/snapshots/6125706c7bcbdeb5/pnpm-lock.yaml": "f9206df6505ffb837b17917796fe9159a6fb0fb8358111e5641a652219f5a7f3",
+        "tasks/week-eng/better-auth-2026-11-13/environment/snapshots/6b19e9509e34181a/pnpm-lock.yaml": "d9e01d18f3216fe0bfbb9f7b71c1d5d0a27c69f9b6d8700f8fd6f1bdde4b4b9c",
+        "tasks/week-eng/better-auth-2026-11-13/environment/snapshots/a0bc7ab980c76e6f/pnpm-lock.yaml": "db8887ea51fbe70c7bb38465d8638ebe1918ec060d4b2ffc7bde47e2af194e2c",
+        "tasks/week-eng/better-auth-2026-11-13/environment/snapshots/b4d3aba52f34bba5/pnpm-lock.yaml": "a198bfbb44dce62d2e8325ea57a35964c988db1ddc076df5d73dfa16534788fe",
+        "tasks/week-eng/better-auth-2026-11-13/environment/snapshots/e31eadda6c344ab9/pnpm-lock.yaml": "2e201eda4209e3444c6ba0a4d5d22d3b83370cfeabbdb06c004bc7e9e6327797",
+        "tasks/week-eng/better-auth-2026-11-13/t01/tests/hidden/packages/mcp/src/mcp.test.ts": "86a02392dab854854663c260e32fa93bade5f4e891a9b561d1a56bcf4f6e01f5",
+        "tasks/week-eng/better-auth-2026-11-13/t04/tests/hidden/packages/better-auth/src/social.test.ts": "c29d28fc2b3ce47835b3f050f7ddcd27eeff93fe24a716524f6a3ac84bbce587",
+        "tasks/week-eng/better-auth-2026-11-13/t05/tests/hidden/packages/cimd/src/node.test.ts": "7b62bf52f9a8c70ba8b5adaf2b7f22c521c849c122670347d98fb393e153878a",
+        "tasks/week-eng/better-auth-2026-11-13/t06/tests/hidden/packages/oauth-provider/src/private-key-jwt.test.ts": "ec6015fb1bf94a6874500cfa34db152c387da3e8c7630b3946cff0019e9f424b",
+        "tasks/week-eng/better-auth-2026-11-13/t07/tests/hidden/packages/oauth-provider/src/introspect.test.ts": "86525a03660748ada41038f0dc0dee5672b12046a24c2ead742fe087fb1ac90a",
+        "tasks/week-eng/better-auth-2026-11-13/t07/tests/hidden/packages/oauth-provider/src/token.test.ts": "2f4d7a67df1eb51986df322de84056a7448e6f009992670ac3e606be3449c4f0",
+        "tasks/week-eng/better-auth-2026-11-13/t08/tests/hidden/packages/oauth-provider/src/revoke.test.ts": "f1224efef10505b71eb9d89dce1f7c0e4ac5cc05044ea7a5bac1146042daf5e3",
+        "tasks/week-eng/better-auth-2026-11-13/t09/tests/hidden/packages/cimd/src/coalescing.test.ts": "24bfcf71a3d0b9847ce618a557d7ca0097b9a0bf2eec9dd225c5afb46b66651d",
+        "tasks/week-eng/better-auth-2026-11-13/t10/tests/hidden/packages/oauth-provider/src/backchannel-logout.test.ts": "9a0e26229ce49b7aa1446f5c70faf858e2d47d6967656f67009d37b900db6bcc",
+        "tasks/week-eng/better-auth-2026-11-13/t10/tests/hidden/packages/oauth-provider/src/private-key-jwt.test.ts": "e4adc8ee636c655d6d05c4442525761fed59ebcdc367e016b79ac287fdd4d113",
+        "tasks/week-eng/better-auth-2026-11-13/t11/tests/hidden/packages/cimd/src/coalescing.test.ts": "70e14e59b194f93300e136c1db06f60c69f4919c275e84b948e5743cacf3e8d5",
+        "tasks/week-eng/better-auth-2026-11-13/t11/tests/hidden/packages/cimd/src/node.test.ts": "7c8758faf48484e01afe87f2f18627a04f14b46e7f73254d7e7c12b3bbfdd33e",
+        "tasks/week-eng/better-auth-2026-11-13/t12/tests/hidden/packages/cimd/src/node.test.ts": "16b111418f32bff3afbee210ed5fb6628f77a336b55e3b34340e706dfac88db1",
+        "tasks/week-eng/better-auth-2026-11-13/t12/tests/hidden/packages/oauth-provider/src/private-key-jwt.test.ts": "5adc9953a2d36ac0cf152a45b90b2dddd55cee04404dcc3734553489d6882ff7"
+      },
+      "source": "https://github.com/better-auth/better-auth.git at the commits tasks/week-eng/better-auth-2026-11-13/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "pii.email",
+        "pii.phone.e164"
+      ],
+      "files": {
+        "tasks/week-eng/black-2026-10-04/environment/snapshots/319bd9d86f939d41/pyproject.toml": "a169ac0644f7fc1253410217247d1566703d8e26e973e4718742fe2041d4b0f3",
+        "tasks/week-eng/black-2026-10-04/environment/snapshots/3c65b9bee826191e/pyproject.toml": "47bd7ac67c665ceb733c3364a785ea0a3b6ef9882ae340088bcebc1cfc8a3b1c",
+        "tasks/week-eng/black-2026-10-04/environment/snapshots/4440006cbb9136a6/pyproject.toml": "2f12520e954bd289f5a29b2177e4ebd4d6483931b821058640227fdec6d360f4",
+        "tasks/week-eng/black-2026-10-04/t03/tests/hidden/tests/test_black.py": "3b28aa0ace7401ddaa2c89439dd5b010247053e29e288e9230508dca41c9d615",
+        "tasks/week-eng/black-2026-10-04/t04/tests/hidden/tests/test_black.py": "3e0df3c3f03e91b472d22e13b7fa32f67475b0e82df692e30fbca4b12a20de92",
+        "tasks/week-eng/black-2026-10-04/t05/tests/hidden/tests/test_black.py": "a43808571628f9ab42fc89f35f7542ba7c2f64a9d2854e01a41f4cde9c10d0a8",
+        "tasks/week-eng/black-2026-10-04/t05/tests/hidden/tests/test_ranges.py": "d2db146b92447b20ea21481673e0f163aabb08833445637312870ec424d466a0",
+        "tasks/week-eng/black-2026-10-04/t06/tests/hidden/tests/test_black.py": "c7ff0271059e95a14b6dbcc18fdf4c416ce5d846453b643aefdaf2ff79965d4e",
+        "tasks/week-eng/black-2026-10-04/t07/tests/hidden/tests/test_black.py": "40fb0830177d3808f89c076b5a975c61da5a0c200efe32d0c645189aae190a1b",
+        "tasks/week-eng/black-2026-10-04/t08/tests/hidden/tests/data/cases/preview_long_dict_values.py": "caa5beea8a741a75c9dc2d680ee44bb54f8d255567b0095d099e790cb4724890",
+        "tasks/week-eng/black-2026-10-04/t12/tests/hidden/tests/test_black.py": "b19005cdb5ef20ff2a0b07a4d504a8fcca4133171b3b6ded133ebd51760314eb"
+      },
+      "source": "https://github.com/psf/black.git at the commits tasks/week-eng/black-2026-10-04/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "pii.email"
+      ],
+      "files": {
+        "tasks/week-eng/black-2026-10-20/environment/snapshots/319bd9d86f939d41/pyproject.toml": "a169ac0644f7fc1253410217247d1566703d8e26e973e4718742fe2041d4b0f3",
+        "tasks/week-eng/black-2026-10-20/environment/snapshots/3c65b9bee826191e/pyproject.toml": "47bd7ac67c665ceb733c3364a785ea0a3b6ef9882ae340088bcebc1cfc8a3b1c",
+        "tasks/week-eng/black-2026-10-20/environment/snapshots/4440006cbb9136a6/pyproject.toml": "2f12520e954bd289f5a29b2177e4ebd4d6483931b821058640227fdec6d360f4",
+        "tasks/week-eng/black-2026-10-20/t02/tests/hidden/tests/test_black.py": "de9a333488677493b8074b811ee2a1612949e0323a22709c69e811f333461526",
+        "tasks/week-eng/black-2026-10-20/t04/tests/hidden/tests/test_black.py": "7bfae9a9599e2c1a82cd07725712a4a99596d4bc818c20b65ea4025bbebea361",
+        "tasks/week-eng/black-2026-10-20/t06/tests/hidden/tests/test_concurrency_manager_shutdown.py": "9ea36ee67ce01e6a1e4ae05bfbb23b4db0e2398e5f038546098adab83fd62ac6",
+        "tasks/week-eng/black-2026-10-20/t11/tests/hidden/tests/test_trans.py": "d2757b54e80a351ed99d00d9d0fb0e44958d76dc88c00f9908090ce5cf85ca7b",
+        "tasks/week-eng/black-2026-10-20/t12/tests/hidden/tests/data/cases/preview_redundant_comparison_parentheses.py": "eae83a3ff11db618e4273a6918f7a165cd4b6130eb5206c2011b46cb37c22129"
+      },
+      "source": "https://github.com/psf/black.git at the commits tasks/week-eng/black-2026-10-20/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "internal.hostname",
+        "internal.url_private",
+        "pii.ip_public",
+        "pii.phone.e164",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/caddy-2026-10-08/environment/snapshots/c0a567d7c526f236/go.sum": "c4f0fb5c57d37da907d0620d19556c6889b56b82f350adf64da738803fb0a92c",
+        "tasks/week-eng/caddy-2026-10-08/environment/snapshots/cb406babb6f33956/go.sum": "f5aa4c10588b5c26485d88b9944df73859ecf6563cbf4ee8175f41ffcb76e635",
+        "tasks/week-eng/caddy-2026-10-08/environment/snapshots/e7ff539f94179df8/go.sum": "3c6598493f4b5b39f8abde2805fba5c5eef50fb62f496c18c9509e995e48fdf2",
+        "tasks/week-eng/caddy-2026-10-08/t01/tests/hidden/modules/caddyhttp/reverseproxy/fastcgi/incremental_test.go": "cba72ce16661516bce4ff4ef732d51701b8859bea7f234bf6ca262ab41a01f90",
+        "tasks/week-eng/caddy-2026-10-08/t02/tests/hidden/modules/caddyhttp/reverseproxy/headers_test.go": "e663a9e8f8708cf95ac8a6f21aedaab9bda00f9402d92948bf2efbbf6f3300a0",
+        "tasks/week-eng/caddy-2026-10-08/t03/tests/hidden/modules/caddyhttp/encode/encode_conformance_test.go": "ac925b84bd240f28bb48f6596aa4361e5dfb17aa5695f7f1f366cddee4fdcd79",
+        "tasks/week-eng/caddy-2026-10-08/t04/tests/hidden/caddytest/integration/logging_test.go": "696619f5180c6c9ba464127466685936a11a1f62b78561a6cd211344e7f3f09b",
+        "tasks/week-eng/caddy-2026-10-08/t04/tests/hidden/modules/caddyhttp/logging_test.go": "76cb9d6ecbe1503f1fc404e5c5b2f3885973a64bbbd5d7babbd23490e61ddf91",
+        "tasks/week-eng/caddy-2026-10-08/t05/tests/hidden/modules/caddyhttp/reverseproxy/retries_test.go": "4a957b132dd25c88b02e54ca159159fda5970c0dc76cc4fda5935fd83e230a68",
+        "tasks/week-eng/caddy-2026-10-08/t06/tests/hidden/caddytest/integration/request_body_timeout_test.go": "ef786178f72176958ba4dc9107fa7dc179536597fd10ae02903e8e714f3444b3",
+        "tasks/week-eng/caddy-2026-10-08/t06/tests/hidden/modules/caddyhttp/idletimeout_test.go": "b7a736f0f848ef67c20d4cecea5064293c54f34dfed26dbf5cdb3522be5aed3c",
+        "tasks/week-eng/caddy-2026-10-08/t07/tests/hidden/caddytest/integration/try_files_test.go": "0f16f3104fb9847a0933702a7246eecbf15851ec8aeca0f9452e4ccb757ff887",
+        "tasks/week-eng/caddy-2026-10-08/t08/tests/hidden/modules/caddyhttp/celmatcher_test.go": "72650c8476ad569b24dbfc24343335aa2510dac0e44ee22abba84b0b8835107e",
+        "tasks/week-eng/caddy-2026-10-08/t09/tests/hidden/caddyconfig/httpcaddyfile/httptype_test.go": "735c28a84cf1d786bf278456105981b1ba2764ae08bfea3808b7f37a47902843",
+        "tasks/week-eng/caddy-2026-10-08/t10/tests/hidden/caddytest/integration/caddyfile_test.go": "9baf4ba9c7594fb5065d9078fa9cf03ba983b9e7d20567ed908b384dcb17051d",
+        "tasks/week-eng/caddy-2026-10-08/t11/tests/hidden/caddytest/integration/reverseproxy_test.go": "94a2cb4528bb368577f34cc7f6c59445d2f1d9d54dc7544dbb7fdeda359bec9a",
+        "tasks/week-eng/caddy-2026-10-08/t11/tests/hidden/modules/caddyhttp/reverseproxy/buffering_test.go": "05420aa9874863548f31f1958fab10a6ff81eb81de7f713d351a84a29564ac21",
+        "tasks/week-eng/caddy-2026-10-08/t12/tests/hidden/modules/caddyhttp/reverseproxy/fastcgi/redirect_test.go": "ab15ccab623a80d750518f5294b5bb00d7b05d5490fe8cdc5e1dd8338249944b"
+      },
+      "source": "https://github.com/caddyserver/caddy.git at the commits tasks/week-eng/caddy-2026-10-08/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "pii.email",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/chartjs-2026-11-22/environment/snapshots/02dab68e12f4e70a/pnpm-lock.yaml": "8689d5640aff5f944a7c1ca853c3b910cf145b06d1160075b4b56719c3283898",
+        "tasks/week-eng/chartjs-2026-11-22/environment/snapshots/42fb62f9e35b59e8/pnpm-lock.yaml": "683fbf0cba7d7e7d3715c45ff8445c7ef56287bb2a39a8e7b346754253c15afd",
+        "tasks/week-eng/chartjs-2026-11-22/environment/snapshots/7f396b04762de817/pnpm-lock.yaml": "fd4ae18545c6739e6a08a982d6fc330e617880d6ea6804b2ba99e1b07787dc44",
+        "tasks/week-eng/chartjs-2026-11-22/environment/snapshots/8792d2bc911e077f/pnpm-lock.yaml": "4619b464409588785e039dcbe86c2c2e5d060da05c135ad117fc9adc33208967",
+        "tasks/week-eng/chartjs-2026-11-22/environment/snapshots/958db552292416db/pnpm-lock.yaml": "9666c8258d43f5eaf6b7ce9175aa6e59554fa1730211571a4a40cb8f848f48e5",
+        "tasks/week-eng/chartjs-2026-11-22/environment/snapshots/9b9bd195df59cfca/pnpm-lock.yaml": "d511151fddc31c21dca16b30bbf3e79381280f802dcdf9c9cbeec94cbc924ad6",
+        "tasks/week-eng/chartjs-2026-11-22/environment/snapshots/9bad3fb706a8c02f/pnpm-lock.yaml": "ae4ab9db820ca8d6c62611e87af35b4ce6cde7f9180dda1d32f9baaf6f449b96",
+        "tasks/week-eng/chartjs-2026-11-22/environment/snapshots/cf7053977973ddde/pnpm-lock.yaml": "4619b464409588785e039dcbe86c2c2e5d060da05c135ad117fc9adc33208967",
+        "tasks/week-eng/chartjs-2026-11-22/t19/tests/hidden/test/specs/core.animations.spec.js": "7289c6286cefc504d2324ce018b5889bd4b80ececb3190247624892c2a9840f7"
+      },
+      "source": "https://github.com/chartjs/Chart.js.git at the commits tasks/week-eng/chartjs-2026-11-22/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "pii.email",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/chartjs-2026-11-26/environment/snapshots/0695bc80b3838b7c/pnpm-lock.yaml": "4619b464409588785e039dcbe86c2c2e5d060da05c135ad117fc9adc33208967",
+        "tasks/week-eng/chartjs-2026-11-26/environment/snapshots/705e2678718b441d/pnpm-lock.yaml": "0f88051170252ff426bc121e08fe0462c7277731b9a31cd5b90299141803f954",
+        "tasks/week-eng/chartjs-2026-11-26/environment/snapshots/7f396b04762de817/pnpm-lock.yaml": "fd4ae18545c6739e6a08a982d6fc330e617880d6ea6804b2ba99e1b07787dc44",
+        "tasks/week-eng/chartjs-2026-11-26/environment/snapshots/930cc77942152807/pnpm-lock.yaml": "7ea60cf95eae494df9a50ff5ae170cbaa7483f49bf82e6e2c019e094468d0eba",
+        "tasks/week-eng/chartjs-2026-11-26/environment/snapshots/97e618d8f126e119/pnpm-lock.yaml": "0f88051170252ff426bc121e08fe0462c7277731b9a31cd5b90299141803f954",
+        "tasks/week-eng/chartjs-2026-11-26/environment/snapshots/cf7053977973ddde/pnpm-lock.yaml": "4619b464409588785e039dcbe86c2c2e5d060da05c135ad117fc9adc33208967"
+      },
+      "source": "https://github.com/chartjs/Chart.js.git at the commits tasks/week-eng/chartjs-2026-11-26/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "pii.phone.e164"
+      ],
+      "files": {
+        "tasks/week-eng/expr-2026-11-21/t01/tests/hidden/builtin/builtin_test.go": "d7ba52cdcae7795eb54656d0cb7d253657db4553869e7f2c7b318ebdc8ecfcb4",
+        "tasks/week-eng/expr-2026-11-21/t02/tests/hidden/test/issues/825/issue_test.go": "03e46fb13d99e0778911513d5febfab85a5c8ffdbcfd21160853dd458b332846",
+        "tasks/week-eng/expr-2026-11-21/t03/tests/hidden/ast/print_test.go": "fb6cb214ba79a61caf02b08f4117fff9b5d3a14dbfeaed65489fbeed7e928e38",
+        "tasks/week-eng/expr-2026-11-21/t03/tests/hidden/parser/parser_test.go": "e4e2734359dc46128e01789e2c20b40823853a9236ca4e983b205168968e947d",
+        "tasks/week-eng/expr-2026-11-21/t03/tests/hidden/test/issues/822/issue_test.go": "c6142107729bf0268335d2549f845d52fc4159379a1629e76f25b79e0c9d717d",
+        "tasks/week-eng/expr-2026-11-21/t04/tests/hidden/test/issues/710/issue_test.go": "23b1b35dd8a05e72e45fad47ad3e711587aacedb03874d0c336727171e41ce9c",
+        "tasks/week-eng/expr-2026-11-21/t05/tests/hidden/builtin/builtin_test.go": "3f9b475323e1a9c239570db06ae89a4ca43ea4e5d06f4da3f09649f8a110e6bc",
+        "tasks/week-eng/expr-2026-11-21/t06/tests/hidden/builtin/builtin_test.go": "f55b445df651cd677f98d9b33d5e9889a81bcd8a89eeaf52c8557f9ea27f0a6e",
+        "tasks/week-eng/expr-2026-11-21/t06/tests/hidden/test/fuzz/fuzz_test.go": "049fa8ea2be40d37fb0d21a3e85430e4a851144b696761dce61fbdef99993ddc",
+        "tasks/week-eng/expr-2026-11-21/t06/tests/hidden/test/issues/895/issue_test.go": "5785bfc912ad9fe01c717f994f9f538e1a0b022d29e08c13dd62d4ec3c17196d",
+        "tasks/week-eng/expr-2026-11-21/t07/tests/hidden/test/issues/1008/issue_test.go": "3e5f00a3fb32ae9adab3705e91b603a115e3c6cffa10a31b1b5c495e4f4edcd0",
+        "tasks/week-eng/expr-2026-11-21/t08/tests/hidden/test/issues/990/issue_test.go": "7fe688731a2b5b928dd8c0f3042a157a2d15a43c33b10b527218ea2b6b110699",
+        "tasks/week-eng/expr-2026-11-21/t09/tests/hidden/expr_test.go": "b30ce0d6e2b18b870fbedc853313b2ccb85c17d859dc153652f9a5465c85093a",
+        "tasks/week-eng/expr-2026-11-21/t10/tests/hidden/compiler/compiler_test.go": "713fc601e0eb68518f43d52df0c055fb697e3b2e516ea1195b205d8d28b6b71f",
+        "tasks/week-eng/expr-2026-11-21/t10/tests/hidden/expr_test.go": "4eb0ac79a910bdb21919e884b3f86b55090891454fca0e4910f40bd5a2fbedea",
+        "tasks/week-eng/expr-2026-11-21/t11/tests/hidden/builtin/builtin_test.go": "6fa5c988c958ca2c2608a206841aaff82f4a02836c180d3a81054dab7c44d4c5",
+        "tasks/week-eng/expr-2026-11-21/t12/tests/hidden/float32_test.go": "b792b063d8d11a7bf6c5f87711bdf51f10d940e19d87fb04bb991715ddb5bf72"
+      },
+      "source": "https://github.com/expr-lang/expr.git at the commits tasks/week-eng/expr-2026-11-21/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "pii.phone.e164",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/fyne-2026-11-10/environment/snapshots/0638f0e7853d00a6/go.sum": "23f2596131165b87935403664ab2216077b0813bb38e1f8ef17ce919c4a5335e",
+        "tasks/week-eng/fyne-2026-11-10/environment/snapshots/fd08245682974964/go.sum": "fa7b406a01866e9aef3858db615d3037f20149a69a7da380517757747f418392",
+        "tasks/week-eng/fyne-2026-11-10/t01/tests/hidden/widget/popup_test.go": "4eead05ff135879d84ad2ca49ced3f5d8ee3eebb125a3f039931fde046aff1f2",
+        "tasks/week-eng/fyne-2026-11-10/t02/tests/hidden/widget/entry_internal_test.go": "ffe01405fb920200ada9fd4baa1a9b44f5a875d0dca4ce22084613897b5c0532",
+        "tasks/week-eng/fyne-2026-11-10/t03/tests/hidden/internal/driver/mobile/canvas_dragged_test.go": "7e6bf2772f1c21daaa576c1ea25425e7ef70710bf36fd452f336c8ef654726ac",
+        "tasks/week-eng/fyne-2026-11-10/t03/tests/hidden/internal/widget/scroller_internal_test.go": "f0e61ac7ce2fb919eefdcebace762c1f2c8daf2e5b23b76b5f5f313e4cd37870",
+        "tasks/week-eng/fyne-2026-11-10/t03/tests/hidden/widget/testdata/tree/layout_multiple_branch_opened.xml": "35650191b8b68584b8f9578b155ecf8fbcaacaa9719d4f7dfd87b635f3c54088",
+        "tasks/week-eng/fyne-2026-11-10/t03/tests/hidden/widget/testdata/tree/layout_multiple_branch_opened_leaf_selected.xml": "fc093351c807b312710dd09868f805021f61118c96ff7e7422e5f41b8cc52ab7",
+        "tasks/week-eng/fyne-2026-11-10/t03/tests/hidden/widget/testdata/tree/layout_multiple_branch_opened_selected.xml": "eb356788083a1960688b2747dede75287ac0738eadfb5ac4725cd59ca2bdb7e2",
+        "tasks/week-eng/fyne-2026-11-10/t05/tests/hidden/internal/painter/font_scope_test.go": "ed6069311fe949fd9e83b39428dd53ef1e0c462b35825eb0259bc980b32766ef",
+        "tasks/week-eng/fyne-2026-11-10/t06/tests/hidden/widget/richtextentry_undo_internal_test.go": "ea7e296e7118ff380bbf8359ae10e9698e7bc7a09ea9d24242576c36baecfd91",
+        "tasks/week-eng/fyne-2026-11-10/t07/tests/hidden/widget/entry_internal_test.go": "48b10314eeed2fe1c38369004c9a5d9267b1c0adbbae9e9a3b2e9e70194d618f",
+        "tasks/week-eng/fyne-2026-11-10/t08/tests/hidden/widget/entry_touch_test.go": "80950757e6de176e4058fb2b920f469b8d00e6f2a27487092aed95097e08a652",
+        "tasks/week-eng/fyne-2026-11-10/t09/tests/hidden/widget/richtextentry_internal_test.go": "a71fdce256be3089b424861f8dad00a9ae7f28d8f2d6af4a4f1cc38aff1e9110",
+        "tasks/week-eng/fyne-2026-11-10/t10/tests/hidden/widget/markdown_test.go": "fcc60c1b4b0fde00a12ec878b586d51bddd5f120ebcc907d1d6e371e4d45eabf",
+        "tasks/week-eng/fyne-2026-11-10/t10/tests/hidden/widget/richtextentry_internal_test.go": "675f97ec0030607b8037fb0c3cb9e74fe3f87275e4e73a356c66a543813b5fd0",
+        "tasks/week-eng/fyne-2026-11-10/t12/tests/hidden/internal/painter/font_scope_internal_test.go": "1585fc824c482b8a887486e2041512f8e47ee68acc1fb643798a7220fc1eca4a",
+        "tasks/week-eng/fyne-2026-11-10/t12/tests/hidden/internal/painter/font_scope_test.go": "a7d7832d87987213d4d70a2fdde63e7a462b251dec224a82c1a8f798e798e19d",
+        "tasks/week-eng/fyne-2026-11-10/t13/tests/hidden/internal/painter/software/painter_test.go": "47ed708135497988121870d6d3bc0b016640960350ddf0e0bac996b480044d94"
+      },
+      "source": "https://github.com/fyne-io/fyne.git at the commits tasks/week-eng/fyne-2026-11-10/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "creds.basic_auth_url_reserved_host",
+        "env.kv",
+        "hygiene.todo",
+        "internal.url_private",
+        "pii.email",
+        "pii.phone.e164"
+      ],
+      "files": {
+        "tasks/week-eng/go-sdk-2026-10-09/t01/tests/hidden/mcp/mrtr_test.go": "4e47a3dfb2ce1703e024b08da1a4b3e73c7963cdb76aa2deb329c186986ef5ed",
+        "tasks/week-eng/go-sdk-2026-10-09/t02/tests/hidden/auth/authorization_code_test.go": "8c4a2aca4996e41c7720716eff73be3aaae4c1710613c6f19254c0d7dd4e751f",
+        "tasks/week-eng/go-sdk-2026-10-09/t03/tests/hidden/mcp/mrtr_test.go": "428faf1f991961d42e1a5bb1f088b65bafaf7d816e1f7353dd08c060abd19b6b",
+        "tasks/week-eng/go-sdk-2026-10-09/t03/tests/hidden/mcp/server_test.go": "bac4269816a6e7422bc373244071d53b5e1e38dea732f216d81c198bc221c610",
+        "tasks/week-eng/go-sdk-2026-10-09/t04/tests/hidden/mcp/mrtr_test.go": "a229573b76fc50d6570a7890aa5d3b1134aacc761d099a4e2c18b648dc8f4bb3",
+        "tasks/week-eng/go-sdk-2026-10-09/t05/tests/hidden/mcp/event_test.go": "3f4a57e05fb60b7252036ea831dcd1719c49b08072fdd1b8f2f090150430cf6d",
+        "tasks/week-eng/go-sdk-2026-10-09/t05/tests/hidden/mcp/streamable_client_test.go": "bdf8a2c463e8912673878cb5d1c13fc5adcd239f8db85beb73122346ab97e5ef",
+        "tasks/week-eng/go-sdk-2026-10-09/t06/tests/hidden/mcp/server_test.go": "e46bb6d16356bc34e3e3f1acbe5ccf470fbb12d413ff4fcb66377f7b5c660022",
+        "tasks/week-eng/go-sdk-2026-10-09/t06/tests/hidden/mcp/streamable_test.go": "32f0e741b54db39aaaa5386dd60b4687e56a4f12395b0458bbf0c97b320b7e71",
+        "tasks/week-eng/go-sdk-2026-10-09/t07/tests/hidden/mcp/tool_test.go": "731b44d0a26fe5d02f6acb8851da37adc18a2170e9945ffbd1f52905d22e8d28",
+        "tasks/week-eng/go-sdk-2026-10-09/t08/tests/hidden/auth/authorization_code_test.go": "e4a34106b79425489b7048a01e25daa6b1a35b31408edfdb955cd117a6c82f61",
+        "tasks/week-eng/go-sdk-2026-10-09/t08/tests/hidden/auth/extauth/client_credentials_test.go": "eb4f84b06c7493dfaf485af8232d0ca75257b72f92b41e3d763f53f3e0c247a9",
+        "tasks/week-eng/go-sdk-2026-10-09/t09/tests/hidden/mcp/server_test.go": "3d3012234315f25654089796af76cc5f5d1a90796ac520536f08e38b2283e0cf",
+        "tasks/week-eng/go-sdk-2026-10-09/t09/tests/hidden/mcp/streamable_test.go": "25857b9ded1c0cb1cb9e6999acdbbdf737c20855e8c48455fe79652747515a95",
+        "tasks/week-eng/go-sdk-2026-10-09/t10/tests/hidden/internal/jsonrpc2/wire_test.go": "7fa250e512469e2e709cf3b454fab914ee15198f706279bf474a6cb1f3b8be71",
+        "tasks/week-eng/go-sdk-2026-10-09/t11/tests/hidden/internal/jsonrpc2/conn_test.go": "e90148b6ef9931a7ab0e22e10550abd79b4fe71c74374611ae3ce3db2f5a642b",
+        "tasks/week-eng/go-sdk-2026-10-09/t11/tests/hidden/mcp/streamable_test.go": "d7140e7f5723c614136f9ecf2434b96105a7d098be0b0ce9fdc258454431cd66",
+        "tasks/week-eng/go-sdk-2026-10-09/t12/tests/hidden/mcp/shared_test.go": "c1b1888cb85bc536077e5fe9582eed89d540cdfcd77733cace8c8a133bc20ab9"
+      },
+      "source": "https://github.com/modelcontextprotocol/go-sdk.git at the commits tasks/week-eng/go-sdk-2026-10-09/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "creds.basic_auth_url_reserved_host",
+        "env.kv",
+        "hygiene.todo",
+        "internal.url_private",
+        "pii.email"
+      ],
+      "files": {
+        "tasks/week-eng/go-sdk-2026-10-26/t01/tests/hidden/internal/jsonrpc2/conn_test.go": "1f9829c38e9506f4bc42d7ab1841301747e40fecc6957de7063c3cdc46b43dea",
+        "tasks/week-eng/go-sdk-2026-10-26/t01/tests/hidden/mcp/cmd_test.go": "d321a98ee063670c69482752a643fd837ea8379f47176240b105e50a0607f17d",
+        "tasks/week-eng/go-sdk-2026-10-26/t01/tests/hidden/mcp/shared_test.go": "46c182c21a9cf7215f19168e8810ec0c609cece67e26fa00860caa4417af4adc",
+        "tasks/week-eng/go-sdk-2026-10-26/t01/tests/hidden/mcp/transport_test.go": "b70eb212a8c6f6a5a62d82b66f04d474aa92bb86d16fe83e6d67a6bb8877f953",
+        "tasks/week-eng/go-sdk-2026-10-26/t02/tests/hidden/mcp/streamable_client_test.go": "d7f82e889a3ae5a3b7f3b651f29d4fc9d812ac1281ec17960b84df0631226070",
+        "tasks/week-eng/go-sdk-2026-10-26/t02/tests/hidden/mcp/transport_test.go": "03d03f39677f354d9663890f07689720d4b65deceec87304cb2ccd36dc6e5c67",
+        "tasks/week-eng/go-sdk-2026-10-26/t03/tests/hidden/mcp/tool_test.go": "2c096a9f2179d17ffbb66a781072b38fcc29e08aa447f6356d0c76a90a8268b0",
+        "tasks/week-eng/go-sdk-2026-10-26/t04/tests/hidden/mcp/streamable_client_test.go": "10566cba76507df202fe7a246206b884e4e065697889ea4353e34dd0937cbfb6",
+        "tasks/week-eng/go-sdk-2026-10-26/t05/tests/hidden/auth/extauth/client_credentials_test.go": "84841d5d9559c76e9c1dc248d6779bc85101d42cf6d8ae9feeebbbcd6af48c4e",
+        "tasks/week-eng/go-sdk-2026-10-26/t06/tests/hidden/mcp/server_lifecycle_log_test.go": "0fb6d63ca28c0ab034f7a36e78cecfe59497d0cec6ebbca0cdcca676f4c352e2",
+        "tasks/week-eng/go-sdk-2026-10-26/t07/tests/hidden/mcp/mrtr_test.go": "952e3a641bd5789b9fb13c9473819e86fb00eff7e7d306695e9b4ef12ce9b64d",
+        "tasks/week-eng/go-sdk-2026-10-26/t07/tests/hidden/mcp/shared_test.go": "9d95dc78f43f41263c52494251be396e13a6b050846707f01f9da89bf540a65c",
+        "tasks/week-eng/go-sdk-2026-10-26/t08/tests/hidden/auth/authorization_code_test.go": "5bcd7b0cdb718e5202fd6d83112e9edbf276994cd0d52c9805737de5da71f92d",
+        "tasks/week-eng/go-sdk-2026-10-26/t08/tests/hidden/auth/extauth/client_credentials_test.go": "a3c87fbb14dfee56f889c1cabcb19491d7fa48273563c3d01a37e4ee84d6798c",
+        "tasks/week-eng/go-sdk-2026-10-26/t08/tests/hidden/auth/extauth/enterprise_handler_test.go": "79025cde856eff3c1b2bfdb78ee13e636e87b57a932129e1ee2e658469b3e5d9",
+        "tasks/week-eng/go-sdk-2026-10-26/t08/tests/hidden/auth/extauth/oidc_login_test.go": "8f12b86374187abf43a6bc2a8fd3cc7778693787b6dd5429795fb40b11498a1a",
+        "tasks/week-eng/go-sdk-2026-10-26/t08/tests/hidden/internal/authutil/pkce_test.go": "0450ebec5435961ce2abf8e2144ad4fb9c7080d27ee4db358ec6d413f81a7762",
+        "tasks/week-eng/go-sdk-2026-10-26/t08/tests/hidden/oauthex/auth_meta_test.go": "86007c0318a6c321ec07fd8b21b41b5db02b030020d68d50c4f0f59fdfabbdfb",
+        "tasks/week-eng/go-sdk-2026-10-26/t09/tests/hidden/mcp/transport_test.go": "2a513939c3ad9add6a55d14bff2df6a31eb37d7a1aa493c6dc29c51cf8c07103",
+        "tasks/week-eng/go-sdk-2026-10-26/t10/tests/hidden/internal/json/json_test.go": "e44d43b99768c66aa0925ed7375686c00b6bf8f5ecb384a6dbf840af89d7531e",
+        "tasks/week-eng/go-sdk-2026-10-26/t11/tests/hidden/mcp/client_test.go": "a79b6e413b810063ff68d72c4be273935c304a26cdccdf6deb79d294ce576160",
+        "tasks/week-eng/go-sdk-2026-10-26/t12/tests/hidden/mcp/mcp_test.go": "b2d53739b9f2bffa8a8c8b2d6807d0ff9948a24f4a687c56febc4c348216486f"
+      },
+      "source": "https://github.com/modelcontextprotocol/go-sdk.git at the commits tasks/week-eng/go-sdk-2026-10-26/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "internal.url_private"
+      ],
+      "files": {
+        "tasks/week-eng/mcp-go-2026-10-27/t01/tests/hidden/server/sse_body_limit_test.go": "2a50968df3f13712e493d10603ccf2a0c3dfb786c69f29665c08070be4c61fdc",
+        "tasks/week-eng/mcp-go-2026-10-27/t01/tests/hidden/server/streamable_http_body_limit_test.go": "26e399515cecb6ff2124b637019716611596c8415d94779747df3ea0e7b8f3e8",
+        "tasks/week-eng/mcp-go-2026-10-27/t02/tests/hidden/client/transport/message_limit_test.go": "c300464124b15d2103bdbffb93d1ec6b7d35b68fec47ce13cf3a9c6c71935bcb",
+        "tasks/week-eng/mcp-go-2026-10-27/t03/tests/hidden/client/transport/oauth_test.go": "0f47e31974d32dfa7d4a1404375f703c040605437fb51c96240ac23d5111d55d",
+        "tasks/week-eng/mcp-go-2026-10-27/t04/tests/hidden/server/stdio_test.go": "b800fcc2ef488ec357136659614a86055856de9d714c6a7203adeb2b9bad7427",
+        "tasks/week-eng/mcp-go-2026-10-27/t05/tests/hidden/client/mrtr_manual_test.go": "63e67e334d2768ea9d6ba379c2f6eac24499485aaf7db3cb4caca862e27fe50c",
+        "tasks/week-eng/mcp-go-2026-10-27/t06/tests/hidden/server/stdio_test.go": "05ab40d9f35b0ecef4a97e9eda42db8ed830cc9a208e5b445a01035efe4874a4",
+        "tasks/week-eng/mcp-go-2026-10-27/t07/tests/hidden/server/streamable_http_modern_test.go": "d9a9bba8029e381130f2b8febc5f50afcec482f575979bb7d134f8dccf81ef44",
+        "tasks/week-eng/mcp-go-2026-10-27/t08/tests/hidden/server/http_cors_test.go": "0fb775f6ee2b3f043110b4f596237cfc2ff117dbe305cdc567c7290733af74a9",
+        "tasks/week-eng/mcp-go-2026-10-27/t09/tests/hidden/client/transport/streamable_http_get_bodyclose_test.go": "75c9eb0fe1d2eea96e91ff509431b502ff7a41275214d4549afc8285d294b23a",
+        "tasks/week-eng/mcp-go-2026-10-27/t10/tests/hidden/server/task_cancel_result_test.go": "05e8fcfdacd9a7a834a430c5fa627b6fa1bf68784460b2d0a7b8fc6cf7d9c0cc",
+        "tasks/week-eng/mcp-go-2026-10-27/t11/tests/hidden/client/transport/streamable_http_retry_interval_test.go": "1c6a4c2c5114137c22e2f3e815ef957836110f28bf751c7167ffb341e27fd525",
+        "tasks/week-eng/mcp-go-2026-10-27/t13/tests/hidden/client/transport/oauth_pkce_required_test.go": "6c6be366f8b20c6c3d4b52d0aa1c830bc44f2f2b4e9fd127b2844a89723d0872"
+      },
+      "source": "https://github.com/mark3labs/mcp-go.git at the commits tasks/week-eng/mcp-go-2026-10-27/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "internal.hostname",
+        "internal.url_private",
+        "pii.phone.e164"
+      ],
+      "files": {
+        "tasks/week-eng/mcp-go-2026-11-09/t01/tests/hidden/client/transport/sse_closed_notification_test.go": "1275b3cd38f360795f654c90c1ecc44a0bbf27dc7cffb1c42f5dd4469fcec793",
+        "tasks/week-eng/mcp-go-2026-11-09/t02/tests/hidden/client/transport/notification_handler_reentrancy_test.go": "f0b900edeab146a0f0ded62853a57857169b21a35f0cc473a9ac5e729203d4e6",
+        "tasks/week-eng/mcp-go-2026-11-09/t03/tests/hidden/mcp/tools_int_slice_precision_test.go": "de3c9caf4a813ab152bac9852e8f0e68d54290a2a8a1b65b5623e15759d831bb",
+        "tasks/week-eng/mcp-go-2026-11-09/t04/tests/hidden/client/transport/stdio_test.go": "b751c3a16024fd2fd0de8f3893690d4c3cb1bc70c3ec7e2f289f626706ac81bb",
+        "tasks/week-eng/mcp-go-2026-11-09/t05/tests/hidden/mcp/tool_schema_keywords_test.go": "d65e021b45b2d0e7a47e1ace9b575ec2e9dceca6ee4c7ead46db964f8aa053d3",
+        "tasks/week-eng/mcp-go-2026-11-09/t05/tests/hidden/mcp/tool_schema_roundtrip_regression_test.go": "df5b9bf6079d1a9d7009c590def542dcd9c857b9eaa94dd0150df45cbd91a2b4",
+        "tasks/week-eng/mcp-go-2026-11-09/t05/tests/hidden/mcp/tools_schema_additional_fields_test.go": "0bb567aac65e392fb22c543b2fd7024fe1df56262d44c8d0aa1f001dc78fd4e5",
+        "tasks/week-eng/mcp-go-2026-11-09/t06/tests/hidden/client/transport/streamable_http_test.go": "b54ed1c7555f0d39fac48e23cadc2498c6e03b42761bc0f2a3f45156d40e67f3",
+        "tasks/week-eng/mcp-go-2026-11-09/t07/tests/hidden/client/transport/streamable_http_session_publish_test.go": "6179a671fe23cd4d02a63ee785c6fc0a71ae92e912435d5619db5cd70f2c0111",
+        "tasks/week-eng/mcp-go-2026-11-09/t08/tests/hidden/client/transport/oauth_token_response_test.go": "4f5e2dfa24ce060323d237171071c092910445ee475bcc377e0831ec5fdbb3cc",
+        "tasks/week-eng/mcp-go-2026-11-09/t09/tests/hidden/client/inprocess_test.go": "8089cc863f505242d083d254f0db52e143d7f124abccdc6be2b6e3b3ffc14aa0",
+        "tasks/week-eng/mcp-go-2026-11-09/t09/tests/hidden/server/inprocess_session_test.go": "77866fd8b60ac01351866ce92b565d7ec6c791b48273160ce32351198e6ff53f",
+        "tasks/week-eng/mcp-go-2026-11-09/t10/tests/hidden/server/http_localhost_test.go": "8c004112cdd1b6b7e3aca9fb09f189b9dc0680838b5b7d38325ac26ea98f8ffd",
+        "tasks/week-eng/mcp-go-2026-11-09/t11/tests/hidden/server/inflight_request_test.go": "93c0b0cfb33b9d79dd9e487fb6d2b6e08385590a45e09704d729e684ad65dd7c",
+        "tasks/week-eng/mcp-go-2026-11-09/t11/tests/hidden/server/sse_test.go": "a892dc8b5f58b38212f41705365bdb6189642f377ff115eac761781417395343",
+        "tasks/week-eng/mcp-go-2026-11-09/t11/tests/hidden/server/stdio_test.go": "6c2145bdbffc77ce3c85887596be98411230cc6cf2b8ed2732349d932d76ce8a",
+        "tasks/week-eng/mcp-go-2026-11-09/t12/tests/hidden/client/transport/streamable_http_start_after_close_test.go": "29ec168f2a63d8027ff9c1c1bb5401b6c0649b0a6f6aabc77d1ae56976df5dd7"
+      },
+      "source": "https://github.com/mark3labs/mcp-go.git at the commits tasks/week-eng/mcp-go-2026-11-09/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "internal.hostname",
+        "pii.email"
+      ],
+      "files": {
+        "tasks/week-eng/mypy-2026-10-12/environment/snapshots/412e614d71ec3209/pyproject.toml": "52990e8653d69fed7794285b0467a381c719e2bd899131c8ffaef62fc00b60ac",
+        "tasks/week-eng/mypy-2026-10-12/environment/snapshots/50d17e1dd3013422/pyproject.toml": "04187b8844d627b98d77db1365c72921847cfb9cfa333c239adb37163abeaaa7",
+        "tasks/week-eng/mypy-2026-10-12/environment/snapshots/ab940cfc35e8b16e/pyproject.toml": "49f92d90838f23978a6af6fe8e52593039411fe4b3cda76ad61f78833ec45b48",
+        "tasks/week-eng/mypy-2026-10-12/environment/snapshots/cf1442b6cf196913/pyproject.toml": "bb430649af8666014e4888efd1f0f40afaedcc3aaf2a424618e689578494b966",
+        "tasks/week-eng/mypy-2026-10-12/environment/snapshots/f354580f3513dc4b/pyproject.toml": "9a63ebcbe90083624f2f366802fe298ae3e579413310157cabc50238a49413f6",
+        "tasks/week-eng/mypy-2026-10-12/t09/tests/hidden/mypy/test/test_nativeparse.py": "8db438a0d86529b724417cc5458fa468f909da931e698864470ba1a4683ffc11"
+      },
+      "source": "https://github.com/python/mypy.git at the commits tasks/week-eng/mypy-2026-10-12/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "pii.email",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/nitro-2026-10-21/environment/snapshots/09a40debcae0cca5/pnpm-lock.yaml": "7e6d98423849c065f60ef10b341b2f80db54706bac8575a99c36ba585bd094e8",
+        "tasks/week-eng/nitro-2026-10-21/environment/snapshots/09f48523c5031742/pnpm-lock.yaml": "40aafe8382c1a30ab8affa6b4d6afadf50ec46a92bc42a6de0faaf413bf5a13b",
+        "tasks/week-eng/nitro-2026-10-21/environment/snapshots/3e0a40d6718b36da/pnpm-lock.yaml": "bbe50623c736c79a8a8bac3c0e7c675688fda7f3ef3572d0a9611630a7ec74f1",
+        "tasks/week-eng/nitro-2026-10-21/environment/snapshots/5e0a2d97d28eeb72/pnpm-lock.yaml": "b15c401d04cef19912aae72f2830040f1092a307721100ad6d479e6e8ad5f1c7",
+        "tasks/week-eng/nitro-2026-10-21/environment/snapshots/6a97632dac2018ac/pnpm-lock.yaml": "90e435bd3f54ef65bc8ff5491af26d5fc56eeec0f65b1e1a437f1a47558c8e19",
+        "tasks/week-eng/nitro-2026-10-21/environment/snapshots/ad60f0a07b77bdb1/pnpm-lock.yaml": "3d142940236e32008b7fe3f0460f0bd84e16e3646affbd726b604fecc5a888c7",
+        "tasks/week-eng/nitro-2026-10-21/environment/snapshots/baa5b77172095c85/pnpm-lock.yaml": "40704ecbd4427a5ef8d4cc24cfca974898dbd424aa1dd25a233d388cad54bcc0",
+        "tasks/week-eng/nitro-2026-10-21/environment/snapshots/c6f6d5c5ed39c4d3/pnpm-lock.yaml": "97dcfe2e9a8e81edf33e4894cdfa05764fa519e1a6d339e36ab7ddbd6e469760",
+        "tasks/week-eng/nitro-2026-10-21/environment/snapshots/e5216cf91c365074/pnpm-lock.yaml": "71c521769e29b417dee14109feab6111accaac1227b2bd9348e76990e22b6780",
+        "tasks/week-eng/nitro-2026-10-21/t09/tests/hidden/test/prerender/startup.test.ts": "6a23767ac9410e153ff873983d12f37a11a9c8d6583c6ab53b7139cbb8370ce1",
+        "tasks/week-eng/nitro-2026-10-21/t10/tests/hidden/test/presets/_close-hook.ts": "9b2cabb6f0fd0d65b4b8394e58525d83a7ca01bef32d7fabfc17b23ea1f8cdf9"
+      },
+      "source": "https://github.com/nitrojs/nitro.git at the commits tasks/week-eng/nitro-2026-10-21/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "internal.hostname",
+        "pii.email",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/nitro-2026-11-01/environment/snapshots/061433bc0f2d0b40/pnpm-lock.yaml": "11411ff2c2a2c00f9d57fc9f837ace7169beb8d1029c72dbdafb24f8419b6d45",
+        "tasks/week-eng/nitro-2026-11-01/environment/snapshots/09a40debcae0cca5/pnpm-lock.yaml": "7e6d98423849c065f60ef10b341b2f80db54706bac8575a99c36ba585bd094e8",
+        "tasks/week-eng/nitro-2026-11-01/environment/snapshots/56c6494e66d2ea14/pnpm-lock.yaml": "7270b3e3d8817942e32ec4a1639722d7119d57ff3398c7aa8f191322ec1f688f",
+        "tasks/week-eng/nitro-2026-11-01/environment/snapshots/77d30b0393076639/pnpm-lock.yaml": "49d212ff7c5218f95e588e30a85d12edbda8398cf8b45d218c11878b7e46ed50",
+        "tasks/week-eng/nitro-2026-11-01/environment/snapshots/ac77bfaed04bc1c5/pnpm-lock.yaml": "eb2cd213479d0ba70009cdee519b65ebb91cbdfb3b61c5812630af7693ee3701",
+        "tasks/week-eng/nitro-2026-11-01/environment/snapshots/afd4c99c658092e8/pnpm-lock.yaml": "c570fe2f1f70a0103b5cd868135e231bf064a57b8485b01b5a7c2c2c57b00206",
+        "tasks/week-eng/nitro-2026-11-01/t03/tests/hidden/test/unit/scan-suffixes.test.ts": "7ee7a2a83a8bc10faf88ed544f80e34c2bc826a1a6798a4a564aad9ea0e35c09",
+        "tasks/week-eng/nitro-2026-11-01/t04/tests/hidden/test/unit/dev-error-recovery.test.ts": "59e46a11ccfc5fb4f92a2c03e5ef2a33ac9cee612474b82261aa43329fcbcfbe",
+        "tasks/week-eng/nitro-2026-11-01/t04/tests/hidden/test/vite/dev-error-page.test.ts": "8b78a303090de16b07f498d117e40c401dfb0988bb3ad5e3fbf5ffa963afc31b",
+        "tasks/week-eng/nitro-2026-11-01/t04/tests/hidden/test/vite/server-reload.test.ts": "a6e6de49e67fe57b24926e4b936a514992637903a21511ef17839c166276df98",
+        "tasks/week-eng/nitro-2026-11-01/t08/tests/hidden/test/presets/_close-hook.ts": "cda4c42176fa90cc57468f8570fe5cade54608cf794b9d28850b28e0f2859152",
+        "tasks/week-eng/nitro-2026-11-01/t12/tests/hidden/test/vite/dev-error-page.test.ts": "317cc2cf9d05b7ed09d3d34ac92fdba23136649ecdee70039bf501a6cd2bdba5"
+      },
+      "source": "https://github.com/nitrojs/nitro.git at the commits tasks/week-eng/nitro-2026-11-01/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "hygiene.todo",
+        "internal.url_private",
+        "jwt",
+        "pem.private_key",
+        "pii.ip_public",
+        "pii.phone.e164",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/opa-2026-10-01/environment/snapshots/0ba088885422fba2/go.sum": "77629297a1b141d6ea9ec6d99b3af212e5781b9a0feb45bdefaba0c167d91499",
+        "tasks/week-eng/opa-2026-10-01/environment/snapshots/8c0f33b021bd2950/go.sum": "53061d22e8ceaca2c9b7322e37946503c780f62d5b55f0433e9fd44beaed5ff9",
+        "tasks/week-eng/opa-2026-10-01/t01/tests/hidden/v1/plugins/status/plugin_test.go": "c85c80ae1159796ed095ff4cb609554122d9cc42609565b0f4a491157bda266c",
+        "tasks/week-eng/opa-2026-10-01/t02/tests/hidden/v1/ast/compile_test.go": "e69dedc6fc1d37e10079708f925736e762a1a5a0b85c5fb4f6188a44c85fd9e7",
+        "tasks/week-eng/opa-2026-10-01/t03/tests/hidden/cmd/sign_jsonv2_test.go": "80225629b2b2a262e1ef2bf1a3cc05c6cb3ac26d807d5bf8e9e7200cdeb9735f",
+        "tasks/week-eng/opa-2026-10-01/t03/tests/hidden/cmd/sign_test.go": "42275ed8f07f01526fceaf7c0cb1b8cfde16824de02c1e28aeb846de21a1ba44",
+        "tasks/week-eng/opa-2026-10-01/t03/tests/hidden/v1/bundle/bundle_test.go": "be251bdcd70a08d2991dea559d333363ecd64dd1ebd0a2db460f3594a3c3f8f6",
+        "tasks/week-eng/opa-2026-10-01/t04/tests/hidden/internal/bundle/inspect/inspect_test.go": "bb368bc7e73d4711e70a709d336622a4679d7fc1b58047b01c056d32fb3a0247",
+        "tasks/week-eng/opa-2026-10-01/t04/tests/hidden/v1/bundle/bundle_test.go": "5fef19e26aa033dc25f3f6f0647635e4c08cd090f894a31a54263eda850799dd",
+        "tasks/week-eng/opa-2026-10-01/t04/tests/hidden/v1/bundle/store_test.go": "cba67075ff69d4408de80c7caadd54b470b54d6e5885c48e082b8438d991e483",
+        "tasks/week-eng/opa-2026-10-01/t04/tests/hidden/v1/bundle/verify_test.go": "64115a7e1860857034b7dc47384847c92006fea257c5d7997da682332f43dc18",
+        "tasks/week-eng/opa-2026-10-01/t05/tests/hidden/v1/plugins/bundle/plugin_test.go": "a61283b8e5eaa2461f76de47c476551d4276edddef6fb0c8249e46442ec4781a",
+        "tasks/week-eng/opa-2026-10-01/t05/tests/hidden/v1/server/server_test.go": "57002d322e4f0797477bd25079b03171225c9b1fa07bae9e39522126f0226439",
+        "tasks/week-eng/opa-2026-10-01/t06/tests/hidden/internal/prefixtrie/prefixtrie_test.go": "164ef801d9c00d569fdfaddea9f3732896922cee7a2deae5059709b4e87df032",
+        "tasks/week-eng/opa-2026-10-01/t06/tests/hidden/v1/ast/index_prefix_test.go": "56c2567dd0ebf1e6c51779a1641a04969479600f82f63b9385316a3e7cf7fb25",
+        "tasks/week-eng/opa-2026-10-01/t06/tests/hidden/v1/topdown/strings_bench_test.go": "be601bd8fb9f46e90a653df8acf21153052136d02d9e39fba5eecd0c52d151c2",
+        "tasks/week-eng/opa-2026-10-01/t06/tests/hidden/v1/topdown/strings_test.go": "efe605241bb36db52eb48f0bdc96e717459aed624b390ffcd3f51984644f1c17",
+        "tasks/week-eng/opa-2026-10-01/t07/tests/hidden/cmd/run_test.go": "96134c003b9f2e75c340ce786b53631b6cfbc0d73820f2d25ec067a05227b64f",
+        "tasks/week-eng/opa-2026-10-01/t07/tests/hidden/internal/compiler/utils_test.go": "8bd670aff5000546f12ae0fad2a2884570393012f03e57bc1338e82159f43df6",
+        "tasks/week-eng/opa-2026-10-01/t08/tests/hidden/v1/plugins/discovery/discovery_test.go": "248b5c37f209009cb2f74ebf0585e3d8420feeed0adc17e7d104c1dfe01c7862",
+        "tasks/week-eng/opa-2026-10-01/t08/tests/hidden/v1/plugins/plugins_test.go": "14493ec36ea0b77f15d3df859c5ef264defeed5f4b1f84c51096e89ba8504cfc",
+        "tasks/week-eng/opa-2026-10-01/t08/tests/hidden/v1/runtime/config_test.go": "72d09558948b002ea05332ed31db19d6dbe1abcf98299ec7b96a12258ef48e23",
+        "tasks/week-eng/opa-2026-10-01/t09/tests/hidden/v1/server/authorizer/authorizer_test.go": "05062d0150de33108f198441290febb3d245dbe7191018e22491de22496ff9c4",
+        "tasks/week-eng/opa-2026-10-01/t09/tests/hidden/v1/server/server_test.go": "7dc1beb21899a95eecb2ce75e1e55ca5741f747e2302862f24a39a7518f52da8",
+        "tasks/week-eng/opa-2026-10-01/t10/tests/hidden/v1/ast/term_test.go": "3088e00614fe6cf82a5a41edf17d0708ffcf228acf45d5143ff524c297430d36",
+        "tasks/week-eng/opa-2026-10-01/t10/tests/hidden/v1/topdown/casts_range_test.go": "faf03bdd4ce2bdf70a05f511c63d54fea9b5ad77f1bd24bfea226daee556265d",
+        "tasks/week-eng/opa-2026-10-01/t11/tests/hidden/v1/topdown/strings_test.go": "0900bcbb94dd3b93ead257344302a75c28666000c8de3e0c50bd11929a9f519b",
+        "tasks/week-eng/opa-2026-10-01/t12/tests/hidden/v1/plugins/logs/metrics_test.go": "6b55900a161ac8e4d2171723c35f4140ebed0b72cbdfc6f69f7a47e00baec616",
+        "tasks/week-eng/opa-2026-10-01/t12/tests/hidden/v1/plugins/logs/plugin_test.go": "7d5e8a01fae13e6d5a6983eaaa74b74a7f572cedc9c12301ea0571a883da3991",
+        "tasks/week-eng/opa-2026-10-01/t12/tests/hidden/v1/plugins/status/plugin_test.go": "b7ba099fed1bbfc0ac8c4fbff305147ee720c595e5621da59f7ef784490f10b2"
+      },
+      "source": "https://github.com/open-policy-agent/opa.git at the commits tasks/week-eng/opa-2026-10-01/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "pii.email"
+      ],
+      "files": {
+        "tasks/week-eng/pandera-2026-10-23/environment/snapshots/00dd4c2a26cbc5ef/pyproject.toml": "cce7248c9d503d8a9dd4c3e8f0fb3d4e97edd40b489a5476fc0465a6329e35d3",
+        "tasks/week-eng/pandera-2026-10-23/environment/snapshots/00f73d94b91e7d8a/pyproject.toml": "78b253c8ed939bd6e29553030913a049f452c8400718865d9a0802efb3ed9b0a",
+        "tasks/week-eng/pandera-2026-10-23/environment/snapshots/088f9f26c80338cb/pyproject.toml": "0d7eb36b832740fdd9fcb5d769bdf0952d892befed26392070a96a9e4edf85e2",
+        "tasks/week-eng/pandera-2026-10-23/environment/snapshots/264f948231fc1745/pyproject.toml": "2c8045a47b6325fc22270929f94bc0414c27f20090fb5ac2f224a63dfb9d3847",
+        "tasks/week-eng/pandera-2026-10-23/environment/snapshots/af130572d074198b/pyproject.toml": "e205fc1513f8fe9ff710be5ace511addf198e176e7e2d856a0813b5422d2192b",
+        "tasks/week-eng/pandera-2026-10-23/t01/tests/hidden/tests/pandas/test_schemas.py": "21c32fce158e15f023bc1f94e95b4595f07a8e56591d098c77b7afe2fabf8015",
+        "tasks/week-eng/pandera-2026-10-23/t02/tests/hidden/tests/polars/test_polars_model.py": "729bf1a1cecf8422e55ab5dfaeecfe1ba58ee4956a0eb4c8806e73b10caeb682",
+        "tasks/week-eng/pandera-2026-10-23/t03/tests/hidden/tests/narwhals/test_container.py": "a1dd43d52425f546b6d1d6feb718cf2fe2915f4ca23193e6ffb69163064a4c2c",
+        "tasks/week-eng/pandera-2026-10-23/t03/tests/hidden/tests/pandas/test_stacklevel.py": "9e1a591ac2a8e0fced74aa77e52003a486641ebf3c368d74caebb84034f73b89",
+        "tasks/week-eng/pandera-2026-10-23/t03/tests/hidden/tests/polars/test_polars_container.py": "0a6e22aee1cc80c88628e7bb47202b37b19861bf16cd083073c040c5fbba40e7",
+        "tasks/week-eng/pandera-2026-10-23/t03/tests/hidden/tests/polars/test_polars_model.py": "82b05347d79718c059c1f2507d9578709f8790b3c10cf7ea3882c770a1c500ff",
+        "tasks/week-eng/pandera-2026-10-23/t03/tests/hidden/tests/xarray/test_io.py": "a3cf127e768cd73631c951081c2d2684a9e5e6c695fc4002b2c72ba0013a87ab",
+        "tasks/week-eng/pandera-2026-10-23/t04/tests/hidden/tests/pandas/test_schemas.py": "8850c97809427d2619455a12ab3162b3fa0c80d09b165a387fac5df05e68d158",
+        "tasks/week-eng/pandera-2026-10-23/t05/tests/hidden/tests/base/test_patch_numpy2.py": "b0640e82ad9c5633f7d6f0607cbb2448738a26e5f43dec38cb5f344af1c5509c",
+        "tasks/week-eng/pandera-2026-10-23/t06/tests/hidden/tests/pandas/test_drop_invalid_rows_failure_limit.py": "3fdd7e504faf38473ee1b8f3cad41187c239291652f6abe3b90e4c9caf790176",
+        "tasks/week-eng/pandera-2026-10-23/t07/tests/hidden/tests/pandas/test_schemas.py": "5a9c7e36d0e9c3d9c77062a0c33657ce97ad82513c4790793308ed0d91e40554",
+        "tasks/week-eng/pandera-2026-10-23/t08/tests/hidden/tests/io/test_pandas_datetime_statistics.py": "eed3266f9d21015357e00545eb2eb93ad2a1dfa7fb99b6de10b2f166779fbf5b",
+        "tasks/week-eng/pandera-2026-10-23/t09/tests/hidden/tests/base/test_patch_numpy2.py": "58d8c4d5f6d060537fafaf85adf42ca92dc97dbecdd9e4f708bc4ea2eda6d490",
+        "tasks/week-eng/pandera-2026-10-23/t10/tests/hidden/tests/pandas/test_typing.py": "a666099aa173c1d0d036903646af3de8cfda7352cd1e68728cd02280e9caaf2c",
+        "tasks/week-eng/pandera-2026-10-23/t10/tests/hidden/tests/polars/test_polars_container.py": "e893a6b004cf1e8f2c6521c3fc6f32ffb958ce55beadb5f87b3fd3262ed34d12",
+        "tasks/week-eng/pandera-2026-10-23/t11/tests/hidden/tests/ibis/test_ibis_components.py": "acdfaa73ee4a1f88789cc27eed8057bf3e8319cf738f0aa4ed9f8f3550ecc2d9",
+        "tasks/week-eng/pandera-2026-10-23/t12/tests/hidden/tests/io/test_pandas_io.py": "ef17f305d97f5249947bf8fbc7ea2100ec2876b3d2ef7652c5dcb7976a65b774"
+      },
+      "source": "https://github.com/unionai-oss/pandera.git at the commits tasks/week-eng/pandera-2026-10-23/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "creds.basic_auth_url",
+        "creds.basic_auth_url_reserved_host",
+        "pii.email"
+      ],
+      "files": {
+        "tasks/week-eng/pdm-2026-10-08/environment/snapshots/57b7814f053f8214/pyproject.toml": "9a104cc81245dddc75e3c851a370d80108f220bf9a2fe53bf7bbf0e360555c75",
+        "tasks/week-eng/pdm-2026-10-08/environment/snapshots/8b8b907924975b02/pyproject.toml": "42eb4412d46d57baf4b1c289bae8410c9480eb68d017e8d6b6a01cc6130dd2b0",
+        "tasks/week-eng/pdm-2026-10-08/environment/snapshots/b68891728d50ddfb/pyproject.toml": "5df0d368464a16e627f8d3a2821e78e3f3b613997b51f02fb5848902f849995c",
+        "tasks/week-eng/pdm-2026-10-08/environment/snapshots/b9b891da2a5deda6/pyproject.toml": "d2463d53b086beac9ca7aca841b1488e0ff0e8e5c83cbdd58a1d2fc959f8f3f8",
+        "tasks/week-eng/pdm-2026-10-08/t01/tests/hidden/tests/cli/test_others.py": "ffa6d1319a272fe2ff8b911a10b3e0359c2d9b460edefc5d41d2dbfd66a1678f",
+        "tasks/week-eng/pdm-2026-10-08/t02/tests/hidden/tests/test_formats.py": "98f4b3de620c1ca1134fc50f289b12fa9f11f8902eb3bece59e1f4ad3381df48",
+        "tasks/week-eng/pdm-2026-10-08/t03/tests/hidden/tests/cli/test_others.py": "2960696718ab1f6893f03f07deae98774c0f3abb11e6d3a4268be613e2c9cac1",
+        "tasks/week-eng/pdm-2026-10-08/t04/tests/hidden/tests/cli/test_lock.py": "c9b5e5efb042a6192626b31c1fa8163e694f073d88db16c171b67f188828d6e7",
+        "tasks/week-eng/pdm-2026-10-08/t04/tests/hidden/tests/test_utils.py": "9f94cb541d2db88e0f9a3b44b5295b8aaeacf905a290555f2f01d81a823481fc",
+        "tasks/week-eng/pdm-2026-10-08/t05/tests/hidden/tests/test_formats.py": "a5f5a8d76909fe94d30aff695602d18e72a44839141aa4ebcf9f4ba215976194",
+        "tasks/week-eng/pdm-2026-10-08/t06/tests/hidden/tests/test_formats.py": "da6472b2215dd0bd371146b21d88d9040edcf7209eea3511dd69744d50626f6c",
+        "tasks/week-eng/pdm-2026-10-08/t07/tests/hidden/tests/test_formats.py": "f9bfbeb36ebbbc0c0d72c259137ab534d4e7d0d93bca214d5f9a6bc7fda86985",
+        "tasks/week-eng/pdm-2026-10-08/t08/tests/hidden/tests/test_utils.py": "eae580b579d7024a9908e913a82fbef4ae3c1f00c832065b5dd458cdaa698876",
+        "tasks/week-eng/pdm-2026-10-08/t09/tests/hidden/tests/cli/test_others.py": "850806bd38bfd2b421c4f99f76bd55014fa60485c707c6a2154381824fce7d2a",
+        "tasks/week-eng/pdm-2026-10-08/t10/tests/hidden/tests/test_formats.py": "1e263d64c150491fcc634fc26e58b0e12db1e2fcb37f1ba79b00c04405fe2bb2",
+        "tasks/week-eng/pdm-2026-10-08/t11/tests/hidden/tests/cli/test_init.py": "6edca264f7a2770aaa1690979298f22d49b6ea317165fc6bbcb162c0fe5128c8",
+        "tasks/week-eng/pdm-2026-10-08/t12/tests/hidden/tests/test_formats.py": "81b45de8dc2d68794ccd0ee06920350ee3249ea14ec70aa9f8b2c55c3229fd15"
+      },
+      "source": "https://github.com/pdm-project/pdm.git at the commits tasks/week-eng/pdm-2026-10-08/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "creds.basic_auth_url",
+        "creds.basic_auth_url_reserved_host",
+        "internal.hostname",
+        "pii.email"
+      ],
+      "files": {
+        "tasks/week-eng/pdm-2026-11-10/environment/snapshots/15fd69dd6de18e22/pyproject.toml": "61d3d7cf43cc76911404f1d444ba33a5bf060b7204de7f824c4fd93d59f4f10e",
+        "tasks/week-eng/pdm-2026-11-10/environment/snapshots/2db90bec97e6d891/pyproject.toml": "113627fa67f78a5d87ea253decdb12a5a92b8ec442800c31ee085de7ee36ea70",
+        "tasks/week-eng/pdm-2026-11-10/environment/snapshots/379d407fee2e05cd/pyproject.toml": "113627fa67f78a5d87ea253decdb12a5a92b8ec442800c31ee085de7ee36ea70",
+        "tasks/week-eng/pdm-2026-11-10/environment/snapshots/9a6331b5c0981934/pyproject.toml": "113627fa67f78a5d87ea253decdb12a5a92b8ec442800c31ee085de7ee36ea70",
+        "tasks/week-eng/pdm-2026-11-10/t01/tests/hidden/tests/models/test_candidates.py": "a609bb3d354f0373ab52b2d6a5d465ee6a006b6a4b405a228fb19329ff85c89a",
+        "tasks/week-eng/pdm-2026-11-10/t01/tests/hidden/tests/models/test_session.py": "636f8fcc1274391c3ca754067607b7520e45324a19c6b4cd0b2b0a840eec07b1",
+        "tasks/week-eng/pdm-2026-11-10/t02/tests/hidden/tests/models/test_requirements.py": "43dc3c44ef5c9860eee75d6e0b75c19f24e48b00c74c2739420021f0b10a2264",
+        "tasks/week-eng/pdm-2026-11-10/t03/tests/hidden/tests/environments/test_environment.py": "0e406477269affd8599b1384548b1da0248830144ad4c9ac0add607549c7938d",
+        "tasks/week-eng/pdm-2026-11-10/t04/tests/hidden/tests/cli/test_add.py": "00344363fe467f4ef51ea15896575ec0a35cfa0faa11f3d52dd4bcf962710458",
+        "tasks/week-eng/pdm-2026-11-10/t04/tests/hidden/tests/cli/test_lock_extra_markers.py": "3aa34b64bbc0629ba2c7ad5e5e7b5b43fa29d71588f391f1e039d62352d5208f",
+        "tasks/week-eng/pdm-2026-11-10/t04/tests/hidden/tests/models/test_candidates.py": "f9b024703ffc9d8be1f723b4cb97def2036199969ad4a551f5a94fbcd69cc858",
+        "tasks/week-eng/pdm-2026-11-10/t04/tests/hidden/tests/models/test_marker.py": "2e466c618eea52aa9781407db990e2d0ffc4e03671ef81f629181798c50918d5",
+        "tasks/week-eng/pdm-2026-11-10/t04/tests/hidden/tests/models/test_requirements.py": "bdbbdfc20eb3370f8ee18b4210a23f7f6b93d00af970b58ed4d0daef159ea7a8",
+        "tasks/week-eng/pdm-2026-11-10/t04/tests/hidden/tests/test_formats.py": "4fe0b02a5a44ad447fcb4f8c5295c97c1aff50f87f02267ae5842ae8109a0fe1",
+        "tasks/week-eng/pdm-2026-11-10/t05/tests/hidden/tests/test_formats.py": "6a5f139eb171a7e6a6b31c7f250bc55bd23a0328dc88198769f9d4cf9936971e",
+        "tasks/week-eng/pdm-2026-11-10/t06/tests/hidden/tests/test_formats.py": "b993c3f185b1df03ed252028a7b3960ab5604367ea0e8b7656123e0535992951",
+        "tasks/week-eng/pdm-2026-11-10/t07/tests/hidden/tests/test_formats.py": "69f2515501fbb97775116b0d07d62868ce20c1ef75fd615776173fb0f61719cd",
+        "tasks/week-eng/pdm-2026-11-10/t08/tests/hidden/tests/models/test_locked_repository.py": "0b5f94331680a803035ecfa79ef6f8cc38ed5d1d2dcd1273de6f0b80856ce881",
+        "tasks/week-eng/pdm-2026-11-10/t08/tests/hidden/tests/models/test_requirements.py": "182ce227d42f34ade230c3ae7d7eb5ea027e04fe07d1bd04184f3cb40f412a53",
+        "tasks/week-eng/pdm-2026-11-10/t09/tests/hidden/tests/cli/test_lock.py": "8a0300afa42d6c65a585eb6325c59eadc2ea0e9d6dab1779b988edcd6582b5e4",
+        "tasks/week-eng/pdm-2026-11-10/t10/tests/hidden/tests/resolver/test_resolve.py": "f8e1363166e8f5a82e7ae9a9aaffc98b8b4467105b99c29937fd1b003befc648",
+        "tasks/week-eng/pdm-2026-11-10/t11/tests/hidden/tests/test_formats.py": "3eb2d3500b12ee121c9cf39a65f5a4ce51b47593b83ad56d226bda484b47d9c8",
+        "tasks/week-eng/pdm-2026-11-10/t12/tests/hidden/tests/cli/test_python.py": "432ae442eaf32d258069647cdb970d74209e7bfa83e3ad1eb65336dd9f8e8a80"
+      },
+      "source": "https://github.com/pdm-project/pdm.git at the commits tasks/week-eng/pdm-2026-11-10/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "db.url_with_password",
+        "env.kv",
+        "pii.email",
+        "pii.ip_public"
+      ],
+      "files": {
+        "tasks/week-eng/pydantic-settings-2026-10-13/environment/snapshots/45258b0bba4c27ed/pyproject.toml": "22e2c26d2fcf202bd9db80c4551b5941077446eda4c7e903a3ce92101f307e57",
+        "tasks/week-eng/pydantic-settings-2026-10-13/environment/snapshots/65ea72bab12ff7fd/pyproject.toml": "7bea6054e0da3b48f9860d8a0eae22d40f35f94ca6f427fe9f2a78ac375cbd08",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t01/tests/hidden/tests/test_source_azure_key_vault.py": "4c3756c4fde53b6976532988dd5d937a4fa0ceb4e9ea2b26bfa844f4640de654",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t02/tests/hidden/tests/test_settings.py": "355f286222ab34c7b42330051b2ce75c0df23f7849db5df5cbc61faf931ee60d",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t02/tests/hidden/tests/test_source_azure_key_vault.py": "575dcf75d43b9b2e90e4d5907308f33e60c82b8af734e9fb1a1993d4f129120a",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t02/tests/hidden/tests/test_utils.py": "bcae475c58edade2eefbff70bd0bc7ecd8e7ebababda3ecaf205c479e3a575b7",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t03/tests/hidden/tests/test_settings.py": "aa89fcd693ab352efe6ff621c0ad770ced86fabab27c4da8aeae5c67ce6806a3",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t03/tests/hidden/tests/test_source_cli.py": "6d82b108456eb70d57048f73e4f584861d86383b0a85fc7f990d25276ca6df08",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t03/tests/hidden/tests/test_utils.py": "eabca2e1612a105fe88aaecf3f5792dc96e480b331c946a7c74d2b2414921ba9",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t04/tests/hidden/tests/test_settings.py": "5085626250e3b05c9516e9e446cb921b27e4aceef76b2acfaed4f2da4c815f28",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t04/tests/hidden/tests/test_source_cli.py": "7c96bd88ababcd338dd814db074ee6ec6478756fe4e0f0f55c84304f314ba08b",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t04/tests/hidden/tests/test_source_json.py": "ccd7c2639c1d07c3da95704ddbeef610e392cfb5be614033648a64330dbe4425",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t05/tests/hidden/tests/test_source_gcp_secret_manager.py": "128d892cf21f33af270cfbfeb3df28246d21f0594b4079c196f2f0b625abde58",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t06/tests/hidden/tests/test_source_cli.py": "32e219574f2af3d24362264c10f7f9e8bec2d1d1fd671db8959fc84525076e32",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t07/tests/hidden/tests/test_source_cli.py": "98bfed8296dbf9670955531768aa3ff4a8ff9cf71f1f7aa397aedf9a4eb62bd8",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t08/tests/hidden/tests/test_source_cli.py": "987ce6b773fa12d5c600ed356b5a94d72ce0dd1f6255df5c6bc1fbaf3c22fedd",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t09/tests/hidden/tests/test_settings.py": "6552ea1e40f74f7db2487b0616719c686be4c342b71b0708bea7284c9c1ea6f9",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t10/tests/hidden/tests/test_settings.py": "6c304d5ae169db46db1b2c640e8cb10a4f5a8346961fb558c0fc0e41b8578c51",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t11/tests/hidden/tests/test_settings.py": "33a8a714622272f5779e2bbd7cc4f9b6d1a6c7c0ab4858a38f6c3abef50c17ba",
+        "tasks/week-eng/pydantic-settings-2026-10-13/t12/tests/hidden/tests/test_settings.py": "3887e257cd543232717f48a3a6168f2e91a9407f05a3ed005ee70914e1846eab"
+      },
+      "source": "https://github.com/pydantic/pydantic-settings.git at the commits tasks/week-eng/pydantic-settings-2026-10-13/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "internal.hostname",
+        "pii.ip_public",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/quic-go-2026-10-01/environment/snapshots/c91cf2da13c7291c/go.sum": "bae6891ae38ad29ae2752d14ac66dc960b47f247f4a7592d92ba79cfdbe2c0d6",
+        "tasks/week-eng/quic-go-2026-10-01/t01/tests/hidden/internal/congestion/cubic_sender_test.go": "aa04b358602bcba767c44d637d4283213d163b23ed715c64a15b56628ee75830",
+        "tasks/week-eng/quic-go-2026-10-01/t02/tests/hidden/integrationtests/self/rtt_test.go": "d41de6717cf0ebac55bb4d16b2b6b77c829715b7e3e96744029e2bf37da29991",
+        "tasks/week-eng/quic-go-2026-10-01/t03/tests/hidden/connection_test.go": "bf8e1c94572289da569f65b59691e3760f87ac0392c6f149da00729175f33bd7",
+        "tasks/week-eng/quic-go-2026-10-01/t03/tests/hidden/mtu_discoverer_test.go": "99ae2d37d9921fa6b3c526232839591c52284ce1be0d0fefa5782cb1ae116f2b",
+        "tasks/week-eng/quic-go-2026-10-01/t04/tests/hidden/connection_test.go": "b56bdb3ea1c0cea7e17f39310ba16f701205a7eb561e642da8c200dabf21eb31",
+        "tasks/week-eng/quic-go-2026-10-01/t04/tests/hidden/datagram_queue_test.go": "3deb6e8fb37aaf5e0e1e3ac5b60cf336dcc9fb5c0207a3201258dae302f2730f",
+        "tasks/week-eng/quic-go-2026-10-01/t04/tests/hidden/packet_packer_test.go": "d3bdaf20d967c46fbb83da154e969f9548e358b8dbcdb2097df017f096679a4b",
+        "tasks/week-eng/quic-go-2026-10-01/t04/tests/hidden/qlog/event_test.go": "20bb0a754af68848caced26b8a70276187005ff0da8160b402f21dd7d75fc76d",
+        "tasks/week-eng/quic-go-2026-10-01/t05/tests/hidden/integrationtests/self/zero_rtt_test.go": "c14d9d65891efbb8115565627faca85aef273cb88e289a585141f6c825606c3b",
+        "tasks/week-eng/quic-go-2026-10-01/t05/tests/hidden/internal/ackhandler/packet_number_generator_test.go": "d5f16670300e95b0203f7f020a417420826dc90a31bfef5a949382df1607b28d",
+        "tasks/week-eng/quic-go-2026-10-01/t05/tests/hidden/internal/ackhandler/sent_packet_handler_test.go": "e6ec20f36c7ff24d0f7b3a89e149612176295ff0702807e067b3d978f2166d1e",
+        "tasks/week-eng/quic-go-2026-10-01/t05/tests/hidden/internal/ackhandler/sent_packet_history_test.go": "ffab60727a0fd5ebb9bb37c701f72327ca5b51c440ce3bb3686d27856df7c73c",
+        "tasks/week-eng/quic-go-2026-10-01/t05/tests/hidden/packet_packer_test.go": "4256bbf0d607d174f4d17611d50fdf305729a2686c64a17640ef7aa710f6a045",
+        "tasks/week-eng/quic-go-2026-10-01/t06/tests/hidden/internal/ackhandler/sent_packet_handler_test.go": "ef1bd9513a6950224935c8d8727707c954e17952d6b717443139b1e7be404c63",
+        "tasks/week-eng/quic-go-2026-10-01/t06/tests/hidden/internal/congestion/cubic_sender_test.go": "bf815be17fbaf3be7d97e9526852940d1c89c68d74cfc1918ecf82270fdc2d66",
+        "tasks/week-eng/quic-go-2026-10-01/t07/tests/hidden/internal/ackhandler/sent_packet_handler_test.go": "2aa04db891f32df7ed6a352fee34ffae28915258038b622be881dbd530b6bd1e",
+        "tasks/week-eng/quic-go-2026-10-01/t08/tests/hidden/config_test.go": "13a60d0191c71af46dc3151f2a75ed66b21d9a3517ac29bb9258942af9cfbb28",
+        "tasks/week-eng/quic-go-2026-10-01/t08/tests/hidden/connection_test.go": "2b747162441daa97fe07702c2d5e46f4e625dc1897bcb2de45a7a95e59e6e577",
+        "tasks/week-eng/quic-go-2026-10-01/t08/tests/hidden/integrationtests/self/mtu_fallback_test.go": "4784242ae8cad2355a21966b823135522fb8cd266e58e474d352d8b9f08a35c9",
+        "tasks/week-eng/quic-go-2026-10-01/t08/tests/hidden/internal/congestion/cubic_sender_test.go": "df0e0ae7243cec4ceaee6607c915813924ba36d21f23872b4ca323e0c21e9c29",
+        "tasks/week-eng/quic-go-2026-10-01/t09/tests/hidden/http3/qlog/header_redactor_test.go": "df1f72bd7f4748ad39a5a1e34412ae3b1d7e989d35214e7f3a313807db4f940f",
+        "tasks/week-eng/quic-go-2026-10-01/t09/tests/hidden/integrationtests/self/http_qlog_test.go": "ef55ce7f0535f6eaeb6b57ff9eb83118ee46caca91a868b2022e840cc4fa202b",
+        "tasks/week-eng/quic-go-2026-10-01/t10/tests/hidden/http3/stream_test.go": "e2bf2ed84ee94c991537432c3a6e44ae7e2a6d7c5b76f198e73c87516d9a2f60",
+        "tasks/week-eng/quic-go-2026-10-01/t11/tests/hidden/integrationtests/self/nat_rebinding_test.go": "ea1effdd1419a64af5be3731f96c47e8eff1eb9988c4d8bc6f5830f10e4ee3d2",
+        "tasks/week-eng/quic-go-2026-10-01/t11/tests/hidden/path_manager_test.go": "8317ae4b767ef67add12e60909f71fea9cc3fbf8765d5df8e5a48f2395755db2",
+        "tasks/week-eng/quic-go-2026-10-01/t12/tests/hidden/http3/state_tracking_stream_test.go": "f44c5f4160223f18afcca76114771e7d026e6e748dd46ae1b75b1ac2ec692dd2"
+      },
+      "source": "https://github.com/quic-go/quic-go.git at the commits tasks/week-eng/quic-go-2026-10-01/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "hygiene.todo",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/quic-go-2026-10-26/environment/snapshots/c91cf2da13c7291c/go.sum": "bae6891ae38ad29ae2752d14ac66dc960b47f247f4a7592d92ba79cfdbe2c0d6",
+        "tasks/week-eng/quic-go-2026-10-26/t01/tests/hidden/config_test.go": "34098ef70617576a781370b37ee8c86b8b10d5d21bff5110b114d056528fec9e",
+        "tasks/week-eng/quic-go-2026-10-26/t01/tests/hidden/integrationtests/self/http_test.go": "a19cf97a65ef89a7389a9e9339850a2f513bff76130e9ff14c9d69caa8914a24",
+        "tasks/week-eng/quic-go-2026-10-26/t01/tests/hidden/integrationtests/self/stream_test.go": "f3bfa64fe0654f2e4563f1d8b861240b461bcacb2c31fa22e6ab3c0450932e22",
+        "tasks/week-eng/quic-go-2026-10-26/t01/tests/hidden/mock_stream_sender_test.go": "b86b5bbfa63c81666f05d1bd0f6c7809465b6e603416e438b6f269a445f996e7",
+        "tasks/week-eng/quic-go-2026-10-26/t01/tests/hidden/streams_map_incoming_test.go": "956e2e84afb9f159f2197f14e68cee178e7b190a2d3598d6504bd10110ba1af6",
+        "tasks/week-eng/quic-go-2026-10-26/t01/tests/hidden/streams_map_test.go": "60ac06d1bd3493c16c9ddec91a2574c298dafe5de7244981f8b74016a8d46621",
+        "tasks/week-eng/quic-go-2026-10-26/t02/tests/hidden/http3/response_writer_test.go": "d21039d8f15509066a6155812f47f0813e1c1d5091a5b86aa8209b5d33270b3b",
+        "tasks/week-eng/quic-go-2026-10-26/t02/tests/hidden/http3/server_test.go": "d1a90fd238dada55ff96e0de9a16086da58f71c1fbb10592e6039ac7b9465518",
+        "tasks/week-eng/quic-go-2026-10-26/t02/tests/hidden/integrationtests/self/http_stream_error_test.go": "a9a8d0e248801a944af2a62fead6450f286d8c6ef127ff47e7479e87cc2a504a",
+        "tasks/week-eng/quic-go-2026-10-26/t03/tests/hidden/http3/response_writer_test.go": "191ab191e9f558b277fb4b70a10e4b1f3471e2d16a2f8ef1c48b1e5df2cd9f75",
+        "tasks/week-eng/quic-go-2026-10-26/t03/tests/hidden/http3/server_test.go": "09ab414453ba83af3810e8ca77894949770ce2295fdb674df9e1423e5441cc41",
+        "tasks/week-eng/quic-go-2026-10-26/t04/tests/hidden/http3/response_writer_test.go": "c9172f4881e589354063ba0294e3c42243e6259c1e3a89f536a7ef4a6cee227f",
+        "tasks/week-eng/quic-go-2026-10-26/t04/tests/hidden/http3/server_test.go": "69d322db67b7e041dd09ed91f08ccf68c233ad4c2722f0223aacfc3802e15d36",
+        "tasks/week-eng/quic-go-2026-10-26/t04/tests/hidden/integrationtests/self/http_datagram_test.go": "e455e052718c4b5b98735f51d6543ca7d46751a69957b557a380248e3e38ad67",
+        "tasks/week-eng/quic-go-2026-10-26/t04/tests/hidden/integrationtests/self/http_stream_error_test.go": "75fde5248a794b72a0397e2001ea7703b902f470f92dd63b83a74e118fa19a26",
+        "tasks/week-eng/quic-go-2026-10-26/t04/tests/hidden/integrationtests/self/http_test.go": "083bb258aeed390aa9f10abc82853a17d9068de038c5027bba429b5b65745dac",
+        "tasks/week-eng/quic-go-2026-10-26/t05/tests/hidden/http3/response_writer_test.go": "55c71cbaf41b73b891b6d9d68b5fe21048a90cb05dadbaf88451e0bedd911491",
+        "tasks/week-eng/quic-go-2026-10-26/t06/tests/hidden/http3/response_writer_test.go": "90e27fab50fc09df32f8b37813e65ac58192471a0cfca68aca92fb063ffd4b07",
+        "tasks/week-eng/quic-go-2026-10-26/t07/tests/hidden/connection_test.go": "655daefd4fefac4dc7fa3d9c059bd08898367c6cf1df57ce068fc51a0ebe6ae8",
+        "tasks/week-eng/quic-go-2026-10-26/t07/tests/hidden/integrationtests/self/connection_migration_test.go": "8b54f9eacc0be50742088e71702aeaa5faa7e44b1cbcf9f7335e5b04aac45efd",
+        "tasks/week-eng/quic-go-2026-10-26/t07/tests/hidden/path_manager_outgoing_test.go": "14526d9c42c73daefda4028ebbe9bddac4cb16db002cc672a92e0e2efa9ef3e3",
+        "tasks/week-eng/quic-go-2026-10-26/t08/tests/hidden/http3/client_test.go": "4ea8e73352e66717d996fb09b08664cf24ac1a181fd2411f87e69861caf53fdd",
+        "tasks/week-eng/quic-go-2026-10-26/t08/tests/hidden/http3/response_writer_test.go": "4c86faeab0fdf517c9e290b59c1d2b0a0d23ac7b5046e6af36a62d93852ee8d7",
+        "tasks/week-eng/quic-go-2026-10-26/t08/tests/hidden/http3/stream_test.go": "01f5162184faf88edfb23424c14f7f75edd2df2f7328bc1aec36edf23040c09f",
+        "tasks/week-eng/quic-go-2026-10-26/t09/tests/hidden/http3/server_test.go": "73d27d9bfdfaf492de9e7375810990748b88bb4d6ac6a5753c88db4ba76ecf7d",
+        "tasks/week-eng/quic-go-2026-10-26/t09/tests/hidden/integrationtests/self/http_test.go": "1d7d958db70101b2cbebc52108fd58d67744369d1cf89400f5c47d50445753f9",
+        "tasks/week-eng/quic-go-2026-10-26/t10/tests/hidden/conn_id_manager_test.go": "08dde2dc93fd761ffb53bc7f79b6a2ae17d25cfb3a1577cd8d81638570ac75c1",
+        "tasks/week-eng/quic-go-2026-10-26/t11/tests/hidden/receive_stream_test.go": "ebebf3bdb9f1640a0136a0c5ef956587f5df09a80c8b64ba9a12586fd1aa2b20",
+        "tasks/week-eng/quic-go-2026-10-26/t12/tests/hidden/http3/client_test.go": "38d3391a5bda629cf03b46f6e168c8c3949661de00b1da991e226cc231548731"
+      },
+      "source": "https://github.com/quic-go/quic-go.git at the commits tasks/week-eng/quic-go-2026-10-26/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "pii.email"
+      ],
+      "files": {
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/7f1e2ae181ba5c21/package.json": "8699f0f2c68f95c79823e88c210c962cad16da963d20caf5a8fc7a1956f34d98",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/7f1e2ae181ba5c21/pnpm-lock.yaml": "569012bf2e315c2e70875b867bafb78600e8c85588cc0619a1f14cd09f6399b2",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/aca8663e522ebbae/package.json": "e176576c9c5bc0249789faef03b137c66ab9724596fb89ede1d6ddd1b6509d16",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/aca8663e522ebbae/pnpm-lock.yaml": "28eec673e010dd20eb69b988d56ad5e280d0b5e0a2193b9fe752fa4fa1238ebd",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/c901e5b6fc6e3a49/package.json": "d4a28ef9bef1b2c4e400458c448cc24395f8f5fa1f9167d27b47758dcbd7ffde",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/c901e5b6fc6e3a49/pnpm-lock.yaml": "28eec673e010dd20eb69b988d56ad5e280d0b5e0a2193b9fe752fa4fa1238ebd",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/e88c48310354d0e7/package.json": "faead1aee9a3f5c9af45dea685ef45cf21988f8613a37b1552b1fb0585fd0fc7",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/e88c48310354d0e7/pnpm-lock.yaml": "28eec673e010dd20eb69b988d56ad5e280d0b5e0a2193b9fe752fa4fa1238ebd",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/f4ead66efdb77cbf/package.json": "2e820a6e2d2ca01f5e34e4063f87f97ca814645fdf3f928d1c83ffb3631a56db",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/f4ead66efdb77cbf/pnpm-lock.yaml": "0b2c83c4efce2621c643041bee950609708757b0c5735f60600214f517144cb2",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/f8354a7268416c6b/package.json": "cb7f1e0b284c9159cb0f5c9fb6e3dbf8f7f6583b4cd3792708785474eeecd0e6",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/f8354a7268416c6b/pnpm-lock.yaml": "908214d7d2e405b87b5271d9597a1e3ba3921b2c61240f50d890fb9460ad3037",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/f8d6b227f7c2a283/package.json": "d4a28ef9bef1b2c4e400458c448cc24395f8f5fa1f9167d27b47758dcbd7ffde",
+        "tasks/week-eng/react-hook-form-2026-10-25/environment/snapshots/f8d6b227f7c2a283/pnpm-lock.yaml": "a5f90303c043784488c09769bc8a176b833e38c3b8a996df3c7b07fc9a4d70cb",
+        "tasks/week-eng/react-hook-form-2026-10-25/t06/tests/hidden/src/__tests__/useForm/reset.test.tsx": "ae651dd8c983bd2319eba75cc7bd686dd8054f4970bc4cc275ee19c67c564d64",
+        "tasks/week-eng/react-hook-form-2026-10-25/t11/tests/hidden/src/__tests__/useForm/reset.test.tsx": "a5413f55894837d0d1cda6a57582291dcce68e682f1390448593ddc1541e7250",
+        "tasks/week-eng/react-hook-form-2026-10-25/t12/tests/hidden/src/__tests__/useForm/reset.test.tsx": "bd1af23c7bae9e886d8a8d0709d4fd7da7a75f90ea70766019eaa3572954a34c"
+      },
+      "source": "https://github.com/react-hook-form/react-hook-form.git at the commits tasks/week-eng/react-hook-form-2026-10-25/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "internal.url_private",
+        "pii.email",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/react-router-2026-10-14/environment/snapshots/0396983fd89bb449/pnpm-lock.yaml": "e3d428b33f4b8c71808142e702cbd074dc7bff9aad179f417c2d06fc49915cd0",
+        "tasks/week-eng/react-router-2026-10-14/environment/snapshots/37237ba3b653aac9/pnpm-lock.yaml": "47cfa18bbfdddaa58bb5b64ef509823462dfd655c2c86fac017de6a0ec330e27",
+        "tasks/week-eng/react-router-2026-10-14/environment/snapshots/a269099cbbea3e65/pnpm-lock.yaml": "45a344826b9dcd3b2d214565a2b984f7e23161f96d660bfceb77ee3482d7cc16",
+        "tasks/week-eng/react-router-2026-10-14/environment/snapshots/b309b30befb4721e/pnpm-lock.yaml": "27454d6d8e2241200f1e593dbf0efe697079710bbd8d1fbfb7cc0a08380c5caa",
+        "tasks/week-eng/react-router-2026-10-14/t01/tests/hidden/packages/react-router/__tests__/router/lazy-discovery-test.ts": "4d68380e1df4aab7da5e7606cd2b4a687cb7a98a501b3e862e7784b70e1fba04",
+        "tasks/week-eng/react-router-2026-10-14/t05/tests/hidden/packages/react-router/__tests__/dom/data-browser-router-test.tsx": "9be8ab866580b6818d385189ee8c7b6ddd3f6e2a455ee0867d8c4549c67e1671",
+        "tasks/week-eng/react-router-2026-10-14/t06/tests/hidden/packages/react-router-architect/__tests__/server-test.ts": "593ce2955c1ca262f4f794f724303ba05488a255232cc42128ee661051388ed4",
+        "tasks/week-eng/react-router-2026-10-14/t07/tests/hidden/packages/react-router/__tests__/server-runtime/server-test.ts": "5b0f4e428c4431dd4bddd9fe545718789cac80503ac417627e943ce01b668ffe",
+        "tasks/week-eng/react-router-2026-10-14/t10/tests/hidden/packages/react-router/__tests__/router/fetchers-test.ts": "2f1d467c0bd3bc97107bb3c3431d5a236e56e1f6fb837b55a4d8050144478c8f"
+      },
+      "source": "https://github.com/remix-run/react-router.git at the commits tasks/week-eng/react-router-2026-10-14/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "aws.secret_key",
+        "creds.basic_auth_url_reserved_host",
+        "env.kv",
+        "internal.url_private",
+        "pii.email",
+        "pii.ip_public",
+        "pii.phone.e164"
+      ],
+      "files": {
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/000d7eeeffb022e5/pyproject.toml": "c0f6af23061fc512eb42a5a346cf3a7b43471d3b1e17892a25f286844d78a81c",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/06404f8f4220b876/pyproject.toml": "f7f49f63491c9e7e5026e4ecfbd6143471bd3aa96795b2450158dd08633a816f",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/06404f8f4220b876/requirements.in": "4f3e57c7eb02f1e77368da32182eecd78c53efb2246506c31b965101d4fba43e",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/06404f8f4220b876/tox.ini": "658ff3e13e2e143d02d62462160980b2b73af8c0e01b9d4d7de17a423ffff1b4",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/4170c81d16e01025/pyproject.toml": "37c4baae54a0fe202a4e582b07d38613a735e7f9c4d5147d281993ddc7c17c0a",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/4170c81d16e01025/requirements.in": "4f3e57c7eb02f1e77368da32182eecd78c53efb2246506c31b965101d4fba43e",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/4305abe231afa942/pyproject.toml": "afab5fffc26cddb01baf6bbfbe7100b673625e145ec4eb4b3661c96465fdd808",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/6174b678ece95679/pyproject.toml": "a6fb4f50f2d74780ecb1bec02bb9e9c22c409f4508b2d46fc2e79fb3354243d7",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/6174b678ece95679/requirements.in": "4f3e57c7eb02f1e77368da32182eecd78c53efb2246506c31b965101d4fba43e",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/6174b678ece95679/tox.ini": "658ff3e13e2e143d02d62462160980b2b73af8c0e01b9d4d7de17a423ffff1b4",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/95607864725d3055/pyproject.toml": "c29dd1811ed2746269be0821e1dd9d7e6a0dc65960cfb393c06e9a8dc66d656c",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/a49200cef695050b/pyproject.toml": "4c47114b0dc6d5ea044388fcd7fb771fd6f43ab4e776510277ba291a7d88f462",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/a49200cef695050b/requirements.in": "4f3e57c7eb02f1e77368da32182eecd78c53efb2246506c31b965101d4fba43e",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/a67d07ea2495de9b/pyproject.toml": "df25eade9fc1ea2fa7cf456df6b865f07bdc10d24ec0c800789dd34eb6ce0dba",
+        "tasks/week-eng/scrapy-2026-10-14/environment/snapshots/d4737a988b6d21a1/pyproject.toml": "29f22ad33ceab0b4b1f4c610106d49beb0c082636cb7df3a5517871fca031334",
+        "tasks/week-eng/scrapy-2026-10-14/t01/tests/hidden/tests/test_feedexport_batch.py": "12a4593f88f15cfcfe3ff5ef4652de370964ee488735fbc5e0db87665e17c954",
+        "tasks/week-eng/scrapy-2026-10-14/t01/tests/hidden/tests/test_spiderstate.py": "6fe183cefe88c54b06672814f540d3143c237b01f6acefe5b45c69b186a18d7c",
+        "tasks/week-eng/scrapy-2026-10-14/t02/tests/hidden/tests/test_command_complete.py": "dbc59d8a1121fca8874e2780eb3003fc50a47db8eeb3d1c8e05070374dbdf264",
+        "tasks/week-eng/scrapy-2026-10-14/t03/tests/hidden/tests/test_extension_event_loop_lag.py": "4fe40e6f31f0855bda34e925d1a7eeee293e6efd185571072e77744ed16d01af",
+        "tasks/week-eng/scrapy-2026-10-14/t05/tests/hidden/tests/test_downloadermiddleware_httpcache.py": "35721fd9be228026acf68c905a30ff5a66b073bb7f32917deea960c159ce5801",
+        "tasks/week-eng/scrapy-2026-10-14/t06/tests/hidden/tests/test_downloader_handler_aioftp.py": "6c464dc414ba498c7dd6471921fd5736ee2aed53bda170bba475a43996c108fe",
+        "tasks/week-eng/scrapy-2026-10-14/t06/tests/hidden/tests/test_downloader_handler_aiohttp.py": "ec0720b8ddcc2b6db6f1bc3b9559d92c0037194e4363132d1106618bbd409e6c",
+        "tasks/week-eng/scrapy-2026-10-14/t06/tests/hidden/tests/test_downloader_handler_httpx.py": "918755cd98e8c7a380294853e386411b9adabb0ffe0ae5affff7345a5a51b0fa",
+        "tasks/week-eng/scrapy-2026-10-14/t06/tests/hidden/tests/test_downloader_handler_twisted_http11.py": "b9e5e23454d79aa606d03224a7ae124435b2de03921160783e08259868462484",
+        "tasks/week-eng/scrapy-2026-10-14/t06/tests/hidden/tests/utils/bases/download_handlers_http.py": "c491ad7ab37f1a071485174b4ad5296243fe895600eaebb22255dd0af8a704a0",
+        "tasks/week-eng/scrapy-2026-10-14/t08/tests/hidden/tests/test_crawler_subprocess.py": "9d7a0d64a90620503a93e1b96009fced177980088e695241ede50a6a279e1e11",
+        "tasks/week-eng/scrapy-2026-10-14/t09/tests/hidden/tests/test_downloadermiddleware_httpauth.py": "bb321dc54c4856baedd073f050c7f65fb609af945f13ed91b11f590731785c00",
+        "tasks/week-eng/scrapy-2026-10-14/t09/tests/hidden/tests/test_downloadermiddleware_uriuserinfo.py": "9eb6f207b2c2ccec9da963379a37435639b7922eaa82c695305fd381754306cd",
+        "tasks/week-eng/scrapy-2026-10-14/t10/tests/hidden/tests/mockserver/mitm_proxy.py": "12c8343dc352b23842005a041f66a06a61a8f32160599b0066eeaa294749e5fc",
+        "tasks/week-eng/scrapy-2026-10-14/t10/tests/hidden/tests/test_downloader_handler_httpx.py": "8203e58edd32f7ae19c1640df36b5b1328c9979a2d0b2cf494a37358470ae342",
+        "tasks/week-eng/scrapy-2026-10-14/t10/tests/hidden/tests/test_downloader_handler_twisted_http11.py": "5f0df5ba313836f15294bb3712805a7f19ed072ecbe4f8492df24776705679d6",
+        "tasks/week-eng/scrapy-2026-10-14/t10/tests/hidden/tests/utils/bases/download_handlers_http.py": "39b3f4572473edff6d7089a2b6f4e6784325d5e841c844e6ee3e968849fe69fa",
+        "tasks/week-eng/scrapy-2026-10-14/t11/tests/hidden/tests/test_crawl.py": "5acb1d0910c9543ce178b7598d996a699526c399d3f109d684b972d55acec52c",
+        "tasks/week-eng/scrapy-2026-10-14/t11/tests/hidden/tests/test_downloader_handler_aioftp.py": "d5faf5b97d1eb4583e5622be6acc359ee01ca3d6854905996c858c9e46831260",
+        "tasks/week-eng/scrapy-2026-10-14/t11/tests/hidden/tests/test_downloader_handler_twisted_ftp.py": "1d94db2265ec05dc12882111524cd4704edaac8cda441a9a117c6541819c0381",
+        "tasks/week-eng/scrapy-2026-10-14/t11/tests/hidden/tests/test_downloader_handler_twisted_http2.py": "fddf4d0d8f438bc1656e4ce567e35c71c10bf6ca63990cb538fb5e60da72732f",
+        "tasks/week-eng/scrapy-2026-10-14/t11/tests/hidden/tests/test_downloader_handlers.py": "7aa7e176e29e89bd7363802e1a003cf84804b08016eca6be647802816308a8d8",
+        "tasks/week-eng/scrapy-2026-10-14/t11/tests/hidden/tests/test_downloadermiddleware_httpcache.py": "754fd11886fe08c23f6d299f61bdc2bf8fe93a88dfa357bb0e78b00821919b1d",
+        "tasks/week-eng/scrapy-2026-10-14/t11/tests/hidden/tests/test_downloadermiddleware_httpcompression.py": "17a6abb517853a635079a0f410a7eca52b8035ec7df6ca616568b9ab0a7e08c1",
+        "tasks/week-eng/scrapy-2026-10-14/t11/tests/hidden/tests/test_downloadermiddleware_stats.py": "314b64fc98deb88afcb9ed591ee47e19bf3800498e491cd26cee0f8ce0043fce",
+        "tasks/week-eng/scrapy-2026-10-14/t11/tests/hidden/tests/test_http_response_body_file.py": "8db34c914be77064545086628d3b54eb2d0a3d399d6d05ab2e2a684e9c8cebda",
+        "tasks/week-eng/scrapy-2026-10-14/t11/tests/hidden/tests/utils/bases/download_handlers_http.py": "5bbd632eb37975cd1531f0e4b3e0589a0a160dd20e77ff1d328c25bec49c5d14",
+        "tasks/week-eng/scrapy-2026-10-14/t12/tests/hidden/tests/test_downloader_handler_httpx.py": "f2e9049e9fc0d5bd4e868e94a1a5c0a1818dfd6378dcf95feb2b9f268660f5bc",
+        "tasks/week-eng/scrapy-2026-10-14/t12/tests/hidden/tests/test_downloader_handler_twisted_http11.py": "3c25fd468d91e66b7917d98927e89b56ba7ae7c79c355899649ef09f449890fa",
+        "tasks/week-eng/scrapy-2026-10-14/t12/tests/hidden/tests/utils/bases/download_handlers_http.py": "17fc419765208504c4612a41cb9f624620a95746911660066732245001ccf035",
+        "tasks/week-eng/scrapy-2026-10-14/t13/tests/hidden/tests/test_core_downloader.py": "dad950a6c9772f4df84ea5ab877df4b124bcb02a4da81e0837d74a94aa0a2c45",
+        "tasks/week-eng/scrapy-2026-10-14/t14/tests/hidden/tests/test_downloadermiddleware_httpcache.py": "800f6b48b8062a1a8e16c5d0c29bb45fe215db055341ce6782fd6e9e75f69935"
+      },
+      "source": "https://github.com/scrapy/scrapy.git at the commits tasks/week-eng/scrapy-2026-10-14/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "creds.basic_auth_url_reserved_host",
+        "pii.email"
+      ],
+      "files": {
+        "tasks/week-eng/scrapy-2026-10-14/oracle-check.json": "0c55e50e196e847c297ac61e8999da2a00ea9792e6eb6ec115a253705b8321f5"
+      },
+      "source": "scripts/week-eng/build-tasks.py finalize, from the oracle runs of window scrapy-2026-10-14, at harness-evals commit 5a562a62c54f214af8c0e258ebbb0fe81797f53b",
+      "reason": "oracle results written by our build script, not upstream code; each flagged string sits inside an upstream test id (a parametrized test name with an example URL, example path or example address) copied from the upstream test suite, not a credential or personal data"
+    },
+    {
+      "findings": [
+        "pii.cc",
+        "pii.email",
+        "pii.phone.e164"
+      ],
+      "files": {
+        "tasks/week-eng/sh-2026-10-18/t01/tests/hidden/interp/interp_test.go": "8a9cbb3d87f181b5d7cf0d9c13579a7633563d6277c02fb0bb78fa24b7c89641",
+        "tasks/week-eng/sh-2026-10-18/t01/tests/hidden/syntax/filetests_test.go": "56eeac7b2162478bf408362b444488deee246dc985f787f5771dfbfd5fb8ecc2",
+        "tasks/week-eng/sh-2026-10-18/t02/tests/hidden/interp/interp_test.go": "93a5bd6806558466e5d639aac5d7342ed108c150c6c0709d67322f85db8fc3d2",
+        "tasks/week-eng/sh-2026-10-18/t02/tests/hidden/syntax/filetests_test.go": "234bb048a5c9a2ec545ebf7aba53d43da86b16d67ed53d5281ee3a69ddecb0df",
+        "tasks/week-eng/sh-2026-10-18/t02/tests/hidden/syntax/parser_test.go": "a42859c3c4ba2d49f5558f6a0e623003795ef306fb08dd8928b563ea99c07420",
+        "tasks/week-eng/sh-2026-10-18/t02/tests/hidden/syntax/simplify_test.go": "cec2b1d12790b2bdb141ff1600fcf1433d8e56a2d7a51218809ef8d556889462",
+        "tasks/week-eng/sh-2026-10-18/t02/tests/hidden/syntax/typedjson/json_test.go": "958b81c4260d82a3a00ee54d21af083875bcd717addcb66f9be15b1b428af107",
+        "tasks/week-eng/sh-2026-10-18/t03/tests/hidden/interp/interp_test.go": "41df2c8a32d868091961f0338a97d468593627f1ef3905d87be9187186f858b2",
+        "tasks/week-eng/sh-2026-10-18/t03/tests/hidden/syntax/filetests_test.go": "2b5d650647617f1be661942de49639103b1013f21c6442002f5656fe3fde0b75",
+        "tasks/week-eng/sh-2026-10-18/t03/tests/hidden/syntax/typedjson/json_test.go": "450f9cf4a3669aa0b9fdb0f3552f39009ae3ae55b63bd07864db39c84d70840d",
+        "tasks/week-eng/sh-2026-10-18/t04/tests/hidden/interp/interp_test.go": "fc8c7471a6659a9c2581bcf57c14f8a8796c7202117c63bbaea4c9890bfd6bc4",
+        "tasks/week-eng/sh-2026-10-18/t04/tests/hidden/syntax/filetests_test.go": "353c03445044175dbe16b5c37630e7f607258d20f45e737853a87a10ef8947d3",
+        "tasks/week-eng/sh-2026-10-18/t04/tests/hidden/syntax/typedjson/json_test.go": "1715c90d7b061d1ffac025d24bda88febecda70aef4b6361a9cc1974475fdd4b",
+        "tasks/week-eng/sh-2026-10-18/t05/tests/hidden/interp/interp_test.go": "79fab2a161a329f68337622741d031602cc45622bd317781a49e345ff1fbdc88",
+        "tasks/week-eng/sh-2026-10-18/t05/tests/hidden/syntax/filetests_test.go": "a0f2dc30e827145bc9eab1f5e45fbef9314c42eb9b9695417d9e07a720455713",
+        "tasks/week-eng/sh-2026-10-18/t05/tests/hidden/syntax/simplify_test.go": "4940f6b5f4ba83fa3a49183b60821f4790538aa12871f80309c8ab33cbdbcda2",
+        "tasks/week-eng/sh-2026-10-18/t05/tests/hidden/syntax/typedjson/json_test.go": "8cd88a655cb6b39c8e7aadbbdae2e108b43d48e8bf0b80fe82b479ea2787a23e",
+        "tasks/week-eng/sh-2026-10-18/t06/tests/hidden/expand/braces_test.go": "be4bbce194757c517154cc2c7b67f7b7a1253b52e1cd8d81a02fb51632e34293",
+        "tasks/week-eng/sh-2026-10-18/t06/tests/hidden/interp/interp_test.go": "fa2e97f06a73fef8a66530bef9d455cd5bcae59df4800961729904f80ca5bd9e",
+        "tasks/week-eng/sh-2026-10-18/t06/tests/hidden/syntax/braces_test.go": "64832b89c18a26a6f44dd7eb0862334c65ddbf1cfb4dee6f2eb401aee2db48e5",
+        "tasks/week-eng/sh-2026-10-18/t08/tests/hidden/interp/handler_test.go": "d4379018c46da49fe3552d28d9d36ea83b67b74380f10716ac0ce7eb8c6f0a9f",
+        "tasks/week-eng/sh-2026-10-18/t08/tests/hidden/interp/unix_test.go": "6cff540eb3077ab485b427b17e52aded5acefcb12faaf5429067f35b4191ead7",
+        "tasks/week-eng/sh-2026-10-18/t09/tests/hidden/interp/handler_test.go": "9d452478584ed2103c6f9d32f70e2d81f5862f10da39d56887ad69059df96251",
+        "tasks/week-eng/sh-2026-10-18/t09/tests/hidden/interp/interp_test.go": "9517ae4fecc4ce106761993a3125d122b4aeb9e0c763c3ec066c4579bc895231",
+        "tasks/week-eng/sh-2026-10-18/t09/tests/hidden/interp/unix_test.go": "54eda0ef2387913ed7534e660ae8ce6bc0951c3df263cf82863c7645686ebc48",
+        "tasks/week-eng/sh-2026-10-18/t10/tests/hidden/interp/interp_test.go": "92fac9bb2ad228801e9f892751e9a18d6dc756882ca1bd1d8ff804daa30ce955",
+        "tasks/week-eng/sh-2026-10-18/t11/tests/hidden/expand/braces_test.go": "d8176ad0713776c980d80613eddfcc33a6f612f8b3e626c7af6fc8e171afb68e",
+        "tasks/week-eng/sh-2026-10-18/t11/tests/hidden/expand/expand_test.go": "8dfd0ecbd7f24ee2838d66a26e644bdee25443d7fd0a387c3af6823fd37e149d",
+        "tasks/week-eng/sh-2026-10-18/t11/tests/hidden/interp/interp_test.go": "a5acf6f9c12625545e537aa37d04a6949979c1f298c04db05ac7ca80a8a9ffe0",
+        "tasks/week-eng/sh-2026-10-18/t12/tests/hidden/syntax/filetests_test.go": "0b4bab9b0d2266e496dc454012f7dc3070d909835a4bed0a3376d66e6ecedb94",
+        "tasks/week-eng/sh-2026-10-18/t12/tests/hidden/syntax/printer_test.go": "f507be041c6cf11dcf7d3263f8c79773ce51018ad930ed70274a30e254531fd8",
+        "tasks/week-eng/sh-2026-10-18/t13/tests/hidden/interp/interp_test.go": "8002950fa30a62360c18e1b377a274e0702ac519710f0580dd70ec4b9b969ef1"
+      },
+      "source": "https://github.com/mvdan/sh.git at the commits tasks/week-eng/sh-2026-10-18/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "hygiene.todo",
+        "pii.cc",
+        "pii.email",
+        "pii.phone.e164"
+      ],
+      "files": {
+        "tasks/week-eng/sh-2026-11-14/t01/tests/hidden/syntax/printer_test.go": "20eccd9da6f295711374b16ad3a1d3426090b9fe05e72f09b54a0415ddb46e84",
+        "tasks/week-eng/sh-2026-11-14/t02/tests/hidden/interp/interp_test.go": "86e0767d3f120878f7d2f976f69bb82ff05ed66d5867a6ee4bdf812da4783b6a",
+        "tasks/week-eng/sh-2026-11-14/t02/tests/hidden/syntax/filetests_test.go": "445cb6263a088e5e476f92365ab59f5bee2143be7a4213227fc2c86997740650",
+        "tasks/week-eng/sh-2026-11-14/t02/tests/hidden/syntax/parser_test.go": "88a104feec8b1d42d60202affac8fb002bd124433e56829a59eae69938db220b",
+        "tasks/week-eng/sh-2026-11-14/t02/tests/hidden/syntax/printer_test.go": "ac2c04a893e39e589edb95008e384dc30091bb98cd9cdcf05de0ff9a187db541",
+        "tasks/week-eng/sh-2026-11-14/t02/tests/hidden/syntax/quote_test.go": "b73c27af832c2be9dfc11d8f748f15d2f79c2dc3ba4578e2d81882b3ca690078",
+        "tasks/week-eng/sh-2026-11-14/t02/tests/hidden/syntax/typedjson/json_test.go": "fdb9aefb4c11d8a2646463c42820a2ffc0d447b4f57d40578f8bd36b12ad9e74",
+        "tasks/week-eng/sh-2026-11-14/t03/tests/hidden/syntax/printer_test.go": "323268ee2414d75f30feef2ebfe2508ce27a89242644c0011351d2a05cc805fe",
+        "tasks/week-eng/sh-2026-11-14/t04/tests/hidden/syntax/filetests_test.go": "232a54c7fa84e1ab14aa7ff9b7b2a11601ce79719e2207428b8d5a667226f60c",
+        "tasks/week-eng/sh-2026-11-14/t04/tests/hidden/syntax/parser_test.go": "20f665043dd197a6deffe06d10ebf895c52da2c9f7dd451cbe1080fed361dc94",
+        "tasks/week-eng/sh-2026-11-14/t05/tests/hidden/syntax/printer_test.go": "5ba047b42f0b0ded394934a0f2bfbb12f52207e6d16537656efa6f240ebc696e",
+        "tasks/week-eng/sh-2026-11-14/t06/tests/hidden/interp/interp_test.go": "84d7acec88d8483073f5397c8ead832939e2c8d272902bfaf000f664c38b7f2c",
+        "tasks/week-eng/sh-2026-11-14/t07/tests/hidden/syntax/parser_test.go": "4cb6228b63de8b078ca06eccae0133c3b7d44fe4c71c7150a6c09c3d35ba27b1",
+        "tasks/week-eng/sh-2026-11-14/t09/tests/hidden/syntax/printer_test.go": "6b044464676c80d27914c4602855c2a8c29ce14cff5ceb4b7c3bae106cf5abd7",
+        "tasks/week-eng/sh-2026-11-14/t10/tests/hidden/interp/interp_test.go": "253ba04b303be9f9f6f6a6884febf23c5684c55c9927a8d4e4464192a8bf7929",
+        "tasks/week-eng/sh-2026-11-14/t11/tests/hidden/syntax/printer_test.go": "eb7c25e9cb788fd8a5233327e38d12d5e3c417264bd36ba7133d0273e3f03b7d",
+        "tasks/week-eng/sh-2026-11-14/t12/tests/hidden/syntax/typedjson/schema_test.go": "c3ac2b8464e183d9afe462efff647848f57a30bea21046268fd8e24eb41dcf57"
+      },
+      "source": "https://github.com/mvdan/sh.git at the commits tasks/week-eng/sh-2026-11-14/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/svelte-2026-11-20/environment/snapshots/76fe548412bedeea/pnpm-lock.yaml": "17559c71073665214b8cae560afa64d7418d8f80ee9b715c4c0d35f742d75fd4",
+        "tasks/week-eng/svelte-2026-11-20/environment/snapshots/ad36ed08a63f2e0d/pnpm-lock.yaml": "17559c71073665214b8cae560afa64d7418d8f80ee9b715c4c0d35f742d75fd4",
+        "tasks/week-eng/svelte-2026-11-20/environment/snapshots/be084461dd9d5b72/pnpm-lock.yaml": "cafe8e24568e929300afaab1bf688d9bc7fb838b305a569df3977d2ea38f7645",
+        "tasks/week-eng/svelte-2026-11-20/environment/snapshots/d81102c83496f692/pnpm-lock.yaml": "bd98b028562844fbef5d8dd9e1d9be63c837d864f2a837dea60335628e04bb61"
+      },
+      "source": "https://github.com/sveltejs/svelte.git at the commits tasks/week-eng/svelte-2026-11-20/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "pii.email",
+        "pii.phone.e164"
+      ],
+      "files": {
+        "tasks/week-eng/tortoise-2026-10-16/environment/snapshots/dc4cb5f49ba60c61/pyproject.toml": "a85e286bbcd01ad4291b69b209abe695ddb15550152eae1b8a3376736e770ee7",
+        "tasks/week-eng/tortoise-2026-10-16/environment/snapshots/fbbe5d9efa669477/pyproject.toml": "a0bf4800c8acc2b22d83e435a1f27ef8d627bc857b41a445bb3b3fa088413dea",
+        "tasks/week-eng/tortoise-2026-10-16/t01/tests/hidden/tests/fields/test_relation_membership.py": "2f29a89b26fa5b85b512dd8538fa1295d0809c2e86fd7ef458d42872ac5ec622",
+        "tasks/week-eng/tortoise-2026-10-16/t02/tests/hidden/tests/fields/test_decimal.py": "d09ab8a65387c24fe8dc51afdbe7244aa22a9ca6bd6d8f3d956f83e93d44a086",
+        "tasks/week-eng/tortoise-2026-10-16/t03/tests/hidden/tests/test_queryset.py": "254e66a49f146acad72ecb4abbfb941c7a2bad58e376c081c731f139e67ce9f4",
+        "tasks/week-eng/tortoise-2026-10-16/t04/tests/hidden/tests/fields/test_reverse_relation_columns.py": "a96a3aee2b03c0e63bbbb556b41b8e13309bcac8d3baeb86db81ff89fd96bbd8",
+        "tasks/week-eng/tortoise-2026-10-16/t05/tests/hidden/tests/migrations/test_schema_editor_backend_parity.py": "a5a05b0b32324ad8ee3e7bad6ea903fa7aa1c8b6c8135eab5aff9f2103629e97",
+        "tasks/week-eng/tortoise-2026-10-16/t05/tests/hidden/tests/migrations/test_schema_editor_sql.py": "cb4b654a0f044f4e4c96f6f0916ad5d05c15d75a8609eedaa20c78bfb4f96bb9",
+        "tasks/week-eng/tortoise-2026-10-16/t06/tests/hidden/tests/test_case_when.py": "1e3b1acf593c78875ff9fbd7f17c58efb8378b620c3a5de9faaf7e2b086e5a1c",
+        "tasks/week-eng/tortoise-2026-10-16/t07/tests/hidden/tests/test_source_field.py": "580ca54a4df97e9966514d837a3539c09e526f6351e66535df4c09b7bd17a1a0",
+        "tasks/week-eng/tortoise-2026-10-16/t08/tests/hidden/tests/fields/test_default_source_projections.py": "3bc1c564aad7eb0194f4251c625bd91a78f9268c00b015d0ccdcdc379320660e",
+        "tasks/week-eng/tortoise-2026-10-16/t09/tests/hidden/tests/test_case_when.py": "5ff2346ff091f521f7bb84693e7d222ed059372c457950cc1006994ac67e81be",
+        "tasks/week-eng/tortoise-2026-10-16/t09/tests/hidden/tests/test_model_methods.py": "b6fe82f095cff35dbc05a8cb9352ae548d4f8927ed0f7600f8bc7ed24617c522",
+        "tasks/week-eng/tortoise-2026-10-16/t09/tests/hidden/tests/test_query_api.py": "7809ae5525f32c71f8b6b6676f92aad8017d67dfe449e8bd0a63cd979427159e",
+        "tasks/week-eng/tortoise-2026-10-16/t10/tests/hidden/tests/test_refresh_field_iterators.py": "1c7570b14e688c5503f8c154f89d963cf0e0b16c80cd9650533db6d492b7f28b",
+        "tasks/week-eng/tortoise-2026-10-16/t11/tests/hidden/tests/test_datetime_field_bug.py": "4e234193f19a09529d50a19f837daf830d877f5eec006f5fa0193fa8b595b503",
+        "tasks/week-eng/tortoise-2026-10-16/t12/tests/hidden/tests/contrib/test_pydantic.py": "12bccab49b4bc41bdceba80e0d4594706f6f8f2fac13a22f3aa89e47e77daf01"
+      },
+      "source": "https://github.com/tortoise/tortoise-orm.git at the commits tasks/week-eng/tortoise-2026-10-16/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "pii.email",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/18cb7ae54a589a71/package.json": "f24171768c00491888eba8cc945db22c3037afe7f9d06b600a120e6f5b2b2655",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/18cb7ae54a589a71/pnpm-lock.yaml": "6daad7036285f09dd1631057520e921b543fa8d22ff409cc6cb46b08ab2a7b33",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/1fd616c9fa40e0ff/package.json": "364ba6a38b6fb51a0dc631378cf4fd7fb78404c0cd114dd245de205799bf1181",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/1fd616c9fa40e0ff/pnpm-lock.yaml": "67a25912d39db593831de6c652f523b10662a61c1237df8462c01da5bb559570",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/246c41950c668c79/package.json": "c74bacbd00eca831e8f3a1221eb04457730693bc329e285876e99f512108a34e",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/246c41950c668c79/pnpm-lock.yaml": "83ad72c0bdede51305f5f02defedbc79555f63f66c23a569db952d339916c40d",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/292c2ba65d569e05/package.json": "b4af0c4005257a371f17b75bf210952e0e1616811589c2baaeaf1ca57503178a",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/292c2ba65d569e05/pnpm-lock.yaml": "a0bb19de6c6bbaed5891a790b0c5b0e08483177d253ed5826d8015d532025257",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/2cd2ee854d569157/package.json": "b4af0c4005257a371f17b75bf210952e0e1616811589c2baaeaf1ca57503178a",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/2cd2ee854d569157/pnpm-lock.yaml": "b198de2378a2412c32fb8f7d7476f7846d0f4600041c5c9b255bfd3e583f13d7",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/42efc6ec6e3f84aa/package.json": "aad4c26348efd34c01c8ecc119934284c4f4f3e92fe2b6bab6e044a0a5936b9e",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/42efc6ec6e3f84aa/pnpm-lock.yaml": "934f6e20ad819e7005e02a3826cef7ccf3bf0dd200001f49c2052cdbecca30b8",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/78da4a89441bcacd/package.json": "dc360062d45c11aebdeeaf82b998b2c7c32545abd28320a74955dc40f00674ab",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/78da4a89441bcacd/pnpm-lock.yaml": "e6a1dcce119c603360124e9e368aa72216149a421a439bdd301c24ae69631422",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/a16dbf7aa00da236/package.json": "e281da543c8ef54e565a38f9d75f961b60878173c24a6a5bc9e233f8270a8af9",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/a16dbf7aa00da236/pnpm-lock.yaml": "2bdaf7bb410dd391243d7ac77a6d8033f94be5f0b1693c142e73fdef78c63d74",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/c61ec0154cdbad25/package.json": "dccdb6da663059583d2dd6f524cfeaf9fbf673b90cca677ee60ea30e23bee76b",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/c61ec0154cdbad25/pnpm-lock.yaml": "af5e616ef556766c2f1a3572e3dd0c8ebef79e515d3e7d03d41e78fc5858a916",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/d28d3560c9c68deb/package.json": "b4af0c4005257a371f17b75bf210952e0e1616811589c2baaeaf1ca57503178a",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/d28d3560c9c68deb/pnpm-lock.yaml": "a81e029e66fca2ed03897983b9dd773e17856b13c2c9ad7b037d98f620b04a4d",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/df9b120588b5cce7/package.json": "e3b07699a1def3859f1ac888ca7e2551f4bc13910a0ee5e48e7b2be7e72df468",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/df9b120588b5cce7/pnpm-lock.yaml": "d5a7f3fe5627244886784fcfe76af6d2527a39e4ae380a82ce1afb30e7fee87a",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/f290b9e27b84a7bc/package.json": "e281da543c8ef54e565a38f9d75f961b60878173c24a6a5bc9e233f8270a8af9",
+        "tasks/week-eng/typescript-eslint-2026-10-15/environment/snapshots/f290b9e27b84a7bc/pnpm-lock.yaml": "e2821b42954835b7076d522da877889f3afd2a6d1c8fc022c426644c295b10a4"
+      },
+      "source": "https://github.com/typescript-eslint/typescript-eslint.git at the commits tasks/week-eng/typescript-eslint-2026-10-15/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/virtual-2026-10-09/environment/snapshots/133bd32f8ea1a431/pnpm-lock.yaml": "757bc4aac96eb83b4515c099be4d8d04f43aac3dc5ee717484b71306bc48f7a6",
+        "tasks/week-eng/virtual-2026-10-09/environment/snapshots/23d576e1d5c13225/pnpm-lock.yaml": "9249d50c498f5d8067c10b44eac440778ec564e2f05104632c4346a801f21ae2",
+        "tasks/week-eng/virtual-2026-10-09/environment/snapshots/5d5626646efc6ac2/pnpm-lock.yaml": "ca0d9fbf7231c250a2d760698332bad9099366d0ee4948f710b184064a761e93",
+        "tasks/week-eng/virtual-2026-10-09/environment/snapshots/61982aeca5143a27/pnpm-lock.yaml": "2fe32e748fcc3b6dd228fb689bbed96c2664e0cba9bfd9618ccc9adf27997aa0",
+        "tasks/week-eng/virtual-2026-10-09/environment/snapshots/8f9ed9d440362f65/pnpm-lock.yaml": "9e4821d0ed861ec4983a6dded434856c4f2a6069324e7a26f29eb6ad68166280",
+        "tasks/week-eng/virtual-2026-10-09/environment/snapshots/acb1bfd2ef0d8710/pnpm-lock.yaml": "424be359c2b0a8c97b821090cc43a3029194f6e3b2a1b2cb5b5ffaae8efecd7d",
+        "tasks/week-eng/virtual-2026-10-09/environment/snapshots/b8136e4c02c97fe1/pnpm-lock.yaml": "93fd9080835f6614a5b283dcd4ff190b20e5ca59f80a1ee3529bb4be88821320",
+        "tasks/week-eng/virtual-2026-10-09/environment/snapshots/c201182347a2a454/pnpm-lock.yaml": "deba757e770ec8146e18bc177b9ec539d0ae3ba67eb98d4982c1d3c14c8b3131",
+        "tasks/week-eng/virtual-2026-10-09/environment/snapshots/e81188f98dd2e356/pnpm-lock.yaml": "1924c3db19ef0f6fab227100bec6bfcf2fc370782d2bcec3606d385636d3c5eb",
+        "tasks/week-eng/virtual-2026-10-09/environment/snapshots/f174cf7e02921b0b/pnpm-lock.yaml": "3c498031183971df4c27027add7a97dcc94034791d4f0e30d135a43b90f125bb"
+      },
+      "source": "https://github.com/TanStack/virtual.git at the commits tasks/week-eng/virtual-2026-10-09/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "internal.url_private",
+        "pii.email",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/02e9beaf821c94bd/pnpm-lock.yaml": "d8365b3e1782b2283946d764a5ee5aa84b4ddb6d4e79073b69f0e40971efefe9",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/157aa7f4ee100e1b/pnpm-lock.yaml": "13a3c4e980b989d56b630ca66ea904fec28e470f053b86df5f8239a68ab9f1e5",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/25c5ff11995cb69f/pnpm-lock.yaml": "d11e900a2ba46479c21dc44dabcdedc16b9081ad36444393eb72001680a71c39",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/265bb7c90448b1d7/pnpm-lock.yaml": "441bbf9c388b90143655aac979975107ac8859fad8c0ff645f5ecfd0403cfc6a",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/2d7389921e10c4b5/pnpm-lock.yaml": "dbfbc224d16adf1bc755eea144554a497d13c76bff2870e50ec17e228a71cfae",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/30b66734f3b411f5/pnpm-lock.yaml": "a9e6953aa8376635208cf22cc1559dadc669a9931ad54026f52342c70f4a9c44",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/37ef2018d6c5e05e/pnpm-lock.yaml": "5649515fc8198483484c67d58e702530ec173a82b90268dcbe87a14158f84854",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/72bf16169945d603/pnpm-lock.yaml": "6e42889c00d4d7cbd27e1fb38c4f35d332ca950c6fbe2ae4c5eb05f4c72dae1c",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/931da4d9dbc23d64/pnpm-lock.yaml": "c550155b22e910ebb510c2b7869edc68a266c78f4e40cfb616d07ad825089ce9",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/bcd4631e11c47ada/pnpm-lock.yaml": "0dbb6fcd27b064d3f5fe286f7e8ab8fdc042e0a2e213fa76ac13499637f631aa",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/cbb79e1bbbc27f07/pnpm-lock.yaml": "6c03f420a2f87d7b63579809c21368cba4fdf2aeaaae1c24815fda00744a6941",
+        "tasks/week-eng/vite-2026-11-10/environment/snapshots/d468a7031aa4ca6a/pnpm-lock.yaml": "3dedab3e218ed0d79323b8531b4710d28f395f023ec6c839b9833df752e8a103",
+        "tasks/week-eng/vite-2026-11-10/t06/tests/hidden/packages/vite/src/node/__tests__/commandLock.spec.ts": "e403be3845eb19f87ea19bc7b80130640af070016465109d5dca33c864714e14",
+        "tasks/week-eng/vite-2026-11-10/t12/tests/hidden/packages/vite/src/node/__tests__/dev.spec.ts": "0b9e492ca15a36231b2296c1fae1d9edb7a0af3e234f41c4cf2ec257b47f8791"
+      },
+      "source": "https://github.com/vitejs/vite.git at the commits tasks/week-eng/vite-2026-11-10/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "internal.url_private",
+        "internal.user_path",
+        "pii.email",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/vitest-2026-10-06/environment/snapshots/3f788b9fcd5f2217/pnpm-lock.yaml": "66586c90a3dabe54df3068e101cd4e3b967fa1c5b020de33777638377c399e16",
+        "tasks/week-eng/vitest-2026-10-06/environment/snapshots/437711ba8aff55db/pnpm-lock.yaml": "66586c90a3dabe54df3068e101cd4e3b967fa1c5b020de33777638377c399e16",
+        "tasks/week-eng/vitest-2026-10-06/environment/snapshots/8a2a045d16b0204c/pnpm-lock.yaml": "26fe81c525fcf9a92a2dbfbd44bb19990b92ee24717b978679233c12cbf7cbff",
+        "tasks/week-eng/vitest-2026-10-06/t02/tests/hidden/test/ui/test/ui.spec.ts": "a7dc4598bd579131bb978bee6d982ff8cca7872cb5dbda8df69afaef72cc26ab",
+        "tasks/week-eng/vitest-2026-10-06/t07/tests/hidden/test/browser/specs/instance-concurrency.test.ts": "40949d9e6129f35e78e8af57b8a94372d0203b12d4b2afacf824e82e68d25987",
+        "tasks/week-eng/vitest-2026-10-06/t10/tests/hidden/test/unit/test/utils.spec.ts": "21c79408f6236100156ee894e908d7230375bb040bd9fe14ead7b8531a69ca2c"
+      },
+      "source": "https://github.com/vitest-dev/vitest.git at the commits tasks/week-eng/vitest-2026-10-06/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "internal.url_private",
+        "internal.user_path"
+      ],
+      "files": {
+        "tasks/week-eng/vitest-2026-10-06/oracle-check.json": "df683485c5552f76072a8342db38d21c68714c5b0982d777634e9553ac7c263d"
+      },
+      "source": "scripts/week-eng/build-tasks.py finalize, from the oracle runs of window vitest-2026-10-06, at harness-evals commit 5a562a62c54f214af8c0e258ebbb0fe81797f53b",
+      "reason": "oracle results written by our build script, not upstream code; each flagged string sits inside an upstream test id (a parametrized test name with an example URL, example path or example address) copied from the upstream test suite, not a credential or personal data"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "internal.hostname",
+        "pii.email",
+        "pii.phone.e164",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/vitest-2026-10-23/environment/snapshots/46b74d98b65f0dcc/pnpm-lock.yaml": "d8cde4c358ca8fe9e410a3845b1f4785fa0bd9f68a7f2f652e9b22e4ab04ddee",
+        "tasks/week-eng/vitest-2026-10-23/environment/snapshots/4f833e0318adc676/pnpm-lock.yaml": "1f829579f675d57df576c0f2f8f1b0c8402a4a89cf8d3fc8c9f1f9ef36fd1464",
+        "tasks/week-eng/vitest-2026-10-23/environment/snapshots/65c8aa7f4069133c/pnpm-lock.yaml": "e34c2d768f03d0473c396747b81bb5a514106c10346fea21cbb8b1f0e8940a8a",
+        "tasks/week-eng/vitest-2026-10-23/environment/snapshots/7f004df7c5448775/pnpm-lock.yaml": "f272a125d00ae7d25fef3effb9a0f21525672761837beac1f40fb57fbf3bc78e",
+        "tasks/week-eng/vitest-2026-10-23/environment/snapshots/8b9f194115d82fa2/pnpm-lock.yaml": "becfb82d80fd4a7dbbb76648886894ba5e1d84e9e349df3cb7ade86d640ee32a",
+        "tasks/week-eng/vitest-2026-10-23/environment/snapshots/cfe17ecb485251f8/pnpm-lock.yaml": "4652c41fd9bf8a396c5a45ea818c4221a1fa1637220267f2a5b29bedefba826c",
+        "tasks/week-eng/vitest-2026-10-23/environment/snapshots/e15223f0def610db/pnpm-lock.yaml": "e707bc11e4169fbeba31edb956f7848b9a95171724e745724db04df825fe8d4f",
+        "tasks/week-eng/vitest-2026-10-23/t08/tests/hidden/test/e2e/test/related-deps.test.ts": "a6e141e2b759ea0d95b64ef1ba0927285b379e1bd565c8b7876bca7b1b0a8dde",
+        "tasks/week-eng/vitest-2026-10-23/t09/tests/hidden/test/unit/test/cli-test.test.ts": "bc39437d3a49608b536d7e4d03276bf5fba2b9d5a8960a34dd10341ed164f619"
+      },
+      "source": "https://github.com/vitest-dev/vitest.git at the commits tasks/week-eng/vitest-2026-10-23/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "pii.cc",
+        "pii.email",
+        "pii.phone.e164"
+      ],
+      "files": {
+        "tasks/week-eng/xarray-2026-10-02/environment/snapshots/10074e4c92d46064/pyproject.toml": "942e2b67d7b637f4d0834fd84cc658933183ca85d3e480cb3dc11a8fb9985d86",
+        "tasks/week-eng/xarray-2026-10-02/environment/snapshots/3fdc8478c34e1833/pyproject.toml": "b13a52de5713d27fd4e42e62cda143096a9375b70aecd8971e3ea382f3668854",
+        "tasks/week-eng/xarray-2026-10-02/environment/snapshots/72a5707f9d7455ef/pyproject.toml": "9e0d12db1a59045d4bb8e84f9f27757b35bc635f326b926a33fce105b7f080b8",
+        "tasks/week-eng/xarray-2026-10-02/environment/snapshots/8bd69e87065e1080/pyproject.toml": "a58957a9e7e7e6d5fe53b029264c2457b1056b27c1a18d9f5bd1f95a9b18a981",
+        "tasks/week-eng/xarray-2026-10-02/environment/snapshots/aa231fcfd6bf3e0c/pyproject.toml": "f2f1b0ea8b97847442fa213232e96460a68827adea5de65198c66457a753869e",
+        "tasks/week-eng/xarray-2026-10-02/t01/tests/hidden/xarray/tests/test_groupby.py": "046389ccc363e7bb068951eb6372d6d7c3ce3f46d1fcf71f191b2ce2872cdcb8",
+        "tasks/week-eng/xarray-2026-10-02/t02/tests/hidden/xarray/tests/test_interp.py": "99ff92c592f380b07a3a752ccdea54db50fccd1183cdb8dcdbe94be0c3646fbd",
+        "tasks/week-eng/xarray-2026-10-02/t03/tests/hidden/xarray/tests/test_dataarray.py": "a6472f9980d8c0c68b1f0e07a4d80e8cb61a81b764998ead7640fb655f249dcc",
+        "tasks/week-eng/xarray-2026-10-02/t04/tests/hidden/xarray/tests/test_datatree.py": "24be569de3b8329c69acbe31cb34187984976ece6e0723d0aa77ba347db838be",
+        "tasks/week-eng/xarray-2026-10-02/t05/tests/hidden/xarray/tests/test_groupby.py": "f2197e065bb429134eaf1ecc22e6c5d4dde2b49ef4f5a4cadf281891a1add3cd",
+        "tasks/week-eng/xarray-2026-10-02/t06/tests/hidden/xarray/tests/test_utils.py": "c8abe7feee9e0c26215e6542a087a65c53ce9108e8576e355ba6531ce7466885",
+        "tasks/week-eng/xarray-2026-10-02/t07/tests/hidden/xarray/tests/test_dataset.py": "0d7bcd4649c03981018f9e4d1a2c24293ef00ba844ea32be399cd0ce896d08de",
+        "tasks/week-eng/xarray-2026-10-02/t07/tests/hidden/xarray/tests/test_indexes.py": "4723e8668328fb0367abac0ad14a88fd7959c4f8285b126b368da79ab24e58bd",
+        "tasks/week-eng/xarray-2026-10-02/t08/tests/hidden/xarray/tests/test_dataarray.py": "e4920e26cff0369eaac138443fc3bd7721ddc25ce8566531e7aec9196a7f67cf",
+        "tasks/week-eng/xarray-2026-10-02/t09/tests/hidden/xarray/tests/backends/test_zarr.py": "8612717305a16a564e344af81e9682be57e333bab6a0134e9afc00f3b6190bef",
+        "tasks/week-eng/xarray-2026-10-02/t10/tests/hidden/xarray/tests/test_namedarray.py": "9e1d03fe0379a71632179a2fb2888ea56b01529a0b4b5417477411e7288867f0",
+        "tasks/week-eng/xarray-2026-10-02/t11/tests/hidden/xarray/tests/test_dataarray.py": "2b87d7e940966c03d6460d0245cd8ba87dbc9088f118fad27fa0eae9724ddb7f",
+        "tasks/week-eng/xarray-2026-10-02/t11/tests/hidden/xarray/tests/test_dataset.py": "c93175b18bd227d1869c4865f4269ea15051485b3d1e04cc95c71e47dfe62e9b",
+        "tasks/week-eng/xarray-2026-10-02/t12/tests/hidden/xarray/tests/test_rolling.py": "f651d8c6855f69024db6730c99c312b9f522db9c3edaed09bc76368a26b6c414"
+      },
+      "source": "https://github.com/pydata/xarray.git at the commits tasks/week-eng/xarray-2026-10-02/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "internal.hostname",
+        "pii.email",
+        "pii.phone.e164"
+      ],
+      "files": {
+        "tasks/week-eng/xarray-2026-10-14/environment/snapshots/16fa17a4a5beb187/pyproject.toml": "ea64da3b685206213517fabcf87c96a72a835666f44e4260427fc111b7a6b3b1",
+        "tasks/week-eng/xarray-2026-10-14/environment/snapshots/2aad6f8759754a46/pyproject.toml": "ad2f5f35ba6b1aa71b834fe10f72610a2379e48a46d7a0e3650226dfce9c533f",
+        "tasks/week-eng/xarray-2026-10-14/environment/snapshots/333a00c957693036/pyproject.toml": "925262561d26e21c27502abff220b252f54b9727e3ec5b06a5766ed760521462",
+        "tasks/week-eng/xarray-2026-10-14/environment/snapshots/8bd69e87065e1080/pyproject.toml": "a58957a9e7e7e6d5fe53b029264c2457b1056b27c1a18d9f5bd1f95a9b18a981",
+        "tasks/week-eng/xarray-2026-10-14/environment/snapshots/aa231fcfd6bf3e0c/pyproject.toml": "f2f1b0ea8b97847442fa213232e96460a68827adea5de65198c66457a753869e",
+        "tasks/week-eng/xarray-2026-10-14/environment/snapshots/f82a729dc9aa885a/pyproject.toml": "799b246de710f1d086a0407b2ee5abd63eaf9a1e9a3a77c27135d0ef4849c52e",
+        "tasks/week-eng/xarray-2026-10-14/t01/tests/hidden/xarray/tests/test_dataset.py": "2f94d35f47665ea1ad201ee0508e41827f53003379f49dc59d6750ef301275c4",
+        "tasks/week-eng/xarray-2026-10-14/t01/tests/hidden/xarray/tests/test_weighted.py": "662ecfa0df27781870fc5c6ee49f333430acefab0bf2c05d5502364e9c156e25",
+        "tasks/week-eng/xarray-2026-10-14/t02/tests/hidden/xarray/tests/test_parallelcompat.py": "5f10c24fb052f0ca8ca4b4ffba0a59049f2b19ae30bb7f78d47c5d841b9c4682",
+        "tasks/week-eng/xarray-2026-10-14/t03/tests/hidden/xarray/tests/test_datatree.py": "a83047fa57342d28b9101abb4ae42d9d23432c11bfa752b14328fbc22e1dc636",
+        "tasks/week-eng/xarray-2026-10-14/t03/tests/hidden/xarray/tests/test_treenode.py": "4908d5206bfd052f3d5e999fea8de0f78890b42bb6edfb4ddb703b8e1ce89103",
+        "tasks/week-eng/xarray-2026-10-14/t04/tests/hidden/xarray/tests/test_missing.py": "297c2c18be151174b7b2d843b6cb0b48c119c7f1a1a31f225d5fdd02c21bca6a",
+        "tasks/week-eng/xarray-2026-10-14/t05/tests/hidden/xarray/tests/test_weighted.py": "03d29a9c4a015bfbd2e1f8227ef9559469a9b7516e3c120715ae76f15ff2dbcf",
+        "tasks/week-eng/xarray-2026-10-14/t06/tests/hidden/xarray/tests/test_dataarray.py": "8bceb5bf60ecc9e1b1c62d045fdfd534f0894f027ada97b5ea4ff89e531a10c3",
+        "tasks/week-eng/xarray-2026-10-14/t06/tests/hidden/xarray/tests/test_datatree.py": "9c5b834d375ff40ac7b645daf63ec9119b127160a8cc8a0507cd6823cbe13c41",
+        "tasks/week-eng/xarray-2026-10-14/t07/tests/hidden/xarray/tests/test_concat.py": "8eeb4c09ed040ae6088a76bd14a759f479b9ffe8c92527b2fb5106ee1df0f384",
+        "tasks/week-eng/xarray-2026-10-14/t08/tests/hidden/xarray/tests/backends/test_zarr.py": "6a5c4b0881cb6d07b81f13d84ac2c83bae7d85ef0b6e01bb80c24fc4f7b0c992",
+        "tasks/week-eng/xarray-2026-10-14/t09/tests/hidden/xarray/tests/test_plot.py": "98bca264d879201db36ec6475d042aaf70c4b2fbe0d1bc2a1a1157882a2d2590",
+        "tasks/week-eng/xarray-2026-10-14/t10/tests/hidden/xarray/tests/test_cupy.py": "7e6df12b7798c4de23a4a91aa31ea9207c9bdb493cecd41686b9fd98f6b70a1f",
+        "tasks/week-eng/xarray-2026-10-14/t10/tests/hidden/xarray/tests/test_dask.py": "1b9fb72993a3c28db31932604ad675d41b4943e9b197a2849b584de41981a278",
+        "tasks/week-eng/xarray-2026-10-14/t10/tests/hidden/xarray/tests/test_indexing.py": "326e061469aa1566d7e4f2a21161adc4b72f1a974ca64e8593238b988083bb5c",
+        "tasks/week-eng/xarray-2026-10-14/t10/tests/hidden/xarray/tests/test_variable.py": "b356c296b87797fed9e33f42deff9ae0e6bbe7a151619e37f15b632460d21cbe",
+        "tasks/week-eng/xarray-2026-10-14/t11/tests/hidden/xarray/tests/backends/test_datatree.py": "4d68806d75ccb186e6c35a71ab1092da62797f38fa184d925677fbca0be94da8",
+        "tasks/week-eng/xarray-2026-10-14/t12/tests/hidden/xarray/tests/backends/base.py": "07268aae01c9083018a967fb5c2305997f65bd6a1e52c6f1434d1a27860a5da2",
+        "tasks/week-eng/xarray-2026-10-14/t12/tests/hidden/xarray/tests/test_conventions.py": "34320f232e559935b7b4ebf396c5a7402e06ed940a8c1167ca0d969bc6410951"
+      },
+      "source": "https://github.com/pydata/xarray.git at the commits tasks/week-eng/xarray-2026-10-14/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv",
+        "pii.email",
+        "pii.wallet"
+      ],
+      "files": {
+        "tasks/week-eng/xstate-2026-11-10/environment/snapshots/18ab148062b598b6/package.json": "e457419cacba5849f9cc701847a4977cfaeef372bfd80e8aceb9529507a1c7c1",
+        "tasks/week-eng/xstate-2026-11-10/environment/snapshots/18ab148062b598b6/pnpm-lock.yaml": "2485fa8f145692c815590a4429afd38628c09fab8b6331440cadcce0ec0046c9",
+        "tasks/week-eng/xstate-2026-11-10/environment/snapshots/6b4095edb88bd0f8/package.json": "e457419cacba5849f9cc701847a4977cfaeef372bfd80e8aceb9529507a1c7c1",
+        "tasks/week-eng/xstate-2026-11-10/environment/snapshots/6b4095edb88bd0f8/pnpm-lock.yaml": "b5f8fd17df8c24aeddb7abf719100a811a1cd14af9620e7b2675885e8ba432ad",
+        "tasks/week-eng/xstate-2026-11-10/environment/snapshots/716cabea7b9e335a/package.json": "e457419cacba5849f9cc701847a4977cfaeef372bfd80e8aceb9529507a1c7c1",
+        "tasks/week-eng/xstate-2026-11-10/environment/snapshots/716cabea7b9e335a/pnpm-lock.yaml": "917c0640ce2fe449cf15a8c5372d67bf27292feac15928e7a2b02bfaf2469303",
+        "tasks/week-eng/xstate-2026-11-10/environment/snapshots/f465e3f56cf761b9/package.json": "e457419cacba5849f9cc701847a4977cfaeef372bfd80e8aceb9529507a1c7c1",
+        "tasks/week-eng/xstate-2026-11-10/environment/snapshots/f465e3f56cf761b9/pnpm-lock.yaml": "cb2fb5f4372f7b83c5024138cbdd0e25cc4c2c941ae5ec6b5780f1e2a0f52841",
+        "tasks/week-eng/xstate-2026-11-10/t02/tests/hidden/packages/core/test/transition.test.ts": "f873bdc6db83769721762936ef70b8a07c9f61f1af8c430c82f3bd95cb9c7f16",
+        "tasks/week-eng/xstate-2026-11-10/t04/tests/hidden/packages/core/test/transition.test.ts": "ffab702263c3767c777b8596a96e8dc3253f881a776b9e822ae36050c12c4551",
+        "tasks/week-eng/xstate-2026-11-10/t13/tests/hidden/packages/core/test/json.test.ts": "1186580f066cb08166d806810327f3bb556f3b69d544fc8dc83feb806269f2ab"
+      },
+      "source": "https://github.com/statelyai/xstate.git at the commits tasks/week-eng/xstate-2026-11-10/window.json names, built by scripts/week-eng/build-tasks.py",
+      "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
     }
   ]
 }
