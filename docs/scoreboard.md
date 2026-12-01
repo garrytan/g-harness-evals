@@ -8,6 +8,8 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 
 ### 52 public Terminal-Bench 2.1 dev tasks (frontier-harness-2026-11, dev, public)
 
+**Effort setting:** effort-pinned: high.
+
 23 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 7.5 to 13.3 points (8.7 to 15.3 at the first Holm step). Each harness is compared only with its model's home harness: Claude Code on Opus 5.5, Codex on GPT-6.1 Sol.
 
 - **Opus 5.5:** 3 preregistered pairs: 2 within 15 points, 1 behind.
@@ -44,6 +46,8 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 
 ### 107 SWE-rebench July 2026 tasks (frontier-shootout-2026-11-fresh, dev, public)
 
+**Effort setting:** effort-pinned: high.
+
 **Saturated task set.** 56 of 107 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 8.4 to 9.8 points (8.4 to 9.8 at the first Holm step). Each model is compared only with Claude Opus 5.5 in Pi, the one harness on this set; each cell is 2 tries at each of 107 GitHub issues from July 2026.
 
 - **Gemini 4 Carbon:** 1 preregistered pairs against Claude Opus 5.5 in the same harness: 1 within 10 points.
@@ -76,6 +80,8 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 
 ### 52 public Terminal-Bench 2.1 dev tasks (frontier-shootout-2026-11-qm, dev, public)
 
+**Effort setting:** effort-pinned: high.
+
 **Saturated task set.** 32 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 6.2 to 10.4 points (7.2 to 12.0 at the first Holm step). QM ran Claude Opus 5.5 on the same 52 tasks as the November shootout, and is compared with Hermes Agent, OpenClaw and Pi on the same model, from the shootout's published records. The Claude Code row is descriptive. QM's trials ran 4 to 8 days after the comparators' (2026-11-20 to 2026-11-23).
 
 - **Claude Opus 5.5:** 3 preregistered pairs: 3 within 10 points.
@@ -106,6 +112,8 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 **Receipts:** [report](benchmarks/2026-11-21-qm-shootout-followup/README.md) · [analysis.json](benchmarks/2026-11-21-qm-shootout-followup/results/analysis/analysis.json) · results PR #664 · no claim check on record
 
 ### 52 public Terminal-Bench 2.1 dev tasks (frontier-shootout-2026-11-tb, dev, public)
+
+**Effort setting:** effort-pinned: high.
 
 0 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 6.7 to 19.9 points (7.8 to 23.0 at the first Holm step). Each model is compared only with Claude Opus 5.5 in the same harness: Hermes Agent, OpenClaw and Pi for the frontier models, Pi and one other harness for the rest. The own-harness rows (Claude Code, Codex, Gemini CLI, Grok Build, Muse Code) are descriptive.
 
@@ -165,7 +173,7 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 - A provider safety-filter stop counts as a fail. Stops hit more than 5% of trials in every Claude Opus 5.5, Claude Fable 5.2, Gemini 4 Carbon and Gemini 4 Hydrogen cell (6.4% to 16.7%).
 - The calls lean on that rule. With stopped trials left out, 14 of the 29 calls here change: 7 go from within 10 points to can't tell apart (GPT-6 Astra in all three harnesses, Muse Wonder in Hermes Agent and Pi, GPT-6.1 Sol in Pi and Hermes Agent), 6 go from can't tell apart to behind (Grok 4.7 in all three, Muse Wonder in OpenClaw, DeepSeek V4.1 Flash 1017 in Pi and Hermes Agent), and Claude Fable 5.2 in Hermes Agent goes from behind to within 10 points. The analysis gives every call both ways.
 - GLM 5.3 ran on Novita's fp8 host through OpenRouter, not Z.ai's own endpoint. The preregistered Baidu fp8 host is reported as provider endpoint unavailable (host delisted 2026-11-24 23:26Z), amendment 25.
-- Ranks and cost ratios score the 3 Gemini 4 Carbon trials in Hermes Agent that amendment 6 rescored by the original rule, as infra errors left out of their pair; pass rates and costs per solve score them by amendment 6. With them scored, no rank or shown ratio changes.
+- Ranks, paired pass-rate guards, and cost ratios score the 3 Gemini 4 Carbon trials in Hermes Agent that amendment 6 rescored by the original rule, as infra errors left out of their pair (51 paired tasks); pass rates and costs per solve score them by amendment 6 (52 tasks). With them scored, no rank or shown cost ratio changes (the Carbon Hermes paired pass-rate gap shifts slightly from -10.5 points, p = 0.014 vs Pi and -9.2 points, p = 0.043 vs Gemini CLI to -10.3 points, p = 0.011 and -10.3 points, p = 0.026).
 - Gemini 4 Carbon's list price doubles from 2026-12-01, which doubles its cost per solved task; the analysis gives each Carbon cell's figure at the new rate.
 - Own-harness rows (Claude Code, Codex, Gemini CLI, Grok Build, Muse Code) are descriptive: each runs only its own lab's model, so it is in no comparison.
 - Claude Sonnet 5.5 ran in Pi and OpenClaw as a one-run exception. This page shows no appendix-grade model, so its two cells and their two calls are in the run's analysis only.
@@ -183,6 +191,8 @@ No results yet.
 ## Company brain
 
 ### 20 public v0.3 multi-user dev tasks (matrix-mu-2026-11, dev, public)
+
+**Effort setting:** shipped defaults: thinking effort differs on Opus, matched medium on Sol.
 
 **Saturated task set.** On these tasks pass rate can't separate the harnesses: 14 of 20 tasks scored the same in every cell, and this run had less than an 80% chance to detect a gap smaller than 7.7 to 14.2 points (9.5 to 17.6 at the first Holm step). What it does show is cost: OpenClaw on Opus paid about twice as much per pass as the other Opus harnesses (descriptive, no test).
 
@@ -226,7 +236,7 @@ No results yet.
 
 Each of these runs used the same task set on its own dates, repetitions and machines. Compare rows within one run; each call comes from that run's own preregistered comparisons.
 
-- **waterfall-frontier-2026-11:** A cost run: its preregistered contrasts compare cost per trial between harnesses on the same model, so its calls are about cost, not pass rate.
+- **waterfall-frontier-2026-11** (shipped defaults: thinking effort differs on Opus, matched medium on Sol): A cost run: its preregistered contrasts compare cost per trial between harnesses on the same model, so its calls are about cost, not pass rate.
 
 | Harness | Version | Model | Run | Pass rate [95% range] | Passes / scored | Cost per solved task [95% range] | Cost per trial | Median time per trial | Run's preregistered call |
 |---|---|---|---|---|---|---|---|---|---|
@@ -265,7 +275,7 @@ Each of these runs used the same task set on its own dates, repetitions and mach
 - **Interval only, not tested:** the run reports a range for this pair but its preregistration made no test of it.
 - **Cheaper per trial / costs more per trial:** the run's preregistered cost contrast has a 95% range wholly below or wholly above zero. **Cost per trial: can't tell apart:** that range includes zero.
 - **Cost per solved task:** what the cell spent at list price, metered by our proxy, divided by its passes. **Cost per trial** is the same spend divided by the trials recorded.
-- **Rank (README only):** a harness's rank is 1 plus the number of harnesses on the same model and task set that cost clearly less per solved task: on the tasks both scored, the 95% range of their paired cost ratio (tasks resampled with replacement) sits wholly below 1. Harnesses can share a rank, and ranks can skip (1, 1, 3). The costs are each trial record's own, after any correction the run has had (the 2026-11-09 correction today, and for frontier-harness-2026-11 also the 2026-11-10 correction), so a ‡ marks a row where that differs from the cost per solved task shown. These ranges are descriptive, not a preregistered test.
+- **Rank (README only):** compares harnesses on the same model and task set by cost per solved task, with a pass-rate non-inferiority guard on rank 1. A harness can hold rank 1 only if it is not clearly behind the model's pass-rate leader on the tasks both scored (either the 95% paired task-bootstrap range of its pass-rate gap against the leader includes 0 or the paired clustered sign-flip test has p >= 0.05). An eligible harness that no other eligible harness clearly undercuts on cost per solved task (95% paired cost-ratio range wholly below 1) holds rank 1. Any other harness keeps 1 plus the number of harnesses that cost clearly less, except a harness clearly behind the pass-rate leader that would otherwise hold rank 1 is held behind the rank 1 harnesses (1 plus the number of rank 1 harnesses, marked §). Harnesses can share a rank, and ranks can skip (1, 1, 3). Costs come from each trial record after any published correction (2026-11-09, and 2026-11-10 for frontier-harness-2026-11); the README displays corrected dollar figures inline marked with ‡ and puts the originally published figure in the note below. Each README table header also states whether model effort was pinned across harnesses (effort-pinned) or left at shipped defaults. These ranges are descriptive, not a preregistered test.
 - **Cost vs the cheapest (README only):** a harness's cost per solved task divided by that of the cheapest harness on the same model, over the tasks both scored, with the same paired 95% range. The cheapest is the harness no other undercuts on the tasks both scored.
 - **Median time per trial:** wall-clock time from start to finish of one trial.
 - **Saturated task set:** half or more of the tasks scored the same in every cell, so the tasks, not the harness, decide most of the score.

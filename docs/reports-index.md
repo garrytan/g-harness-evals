@@ -6,7 +6,7 @@ Every run folder under [benchmarks/](benchmarks/), one table per grade. Words ar
 
 ## Frontier
 
-Runs whose results rest on frontier models (Opus 5.5, GPT-6.1 Sol).
+Runs whose results rest on frontier models (Opus 5.5, GPT-6.1 Sol, GPT-6.2 Sol, and other frontier models).
 
 | Folder | Question | Status | Claim check | Verdict | Next time | Superseded by | Note |
 |---|---|---|---|---|---|---|---|

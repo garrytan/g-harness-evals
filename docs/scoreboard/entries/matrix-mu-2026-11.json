@@ -15,6 +15,21 @@
     "public": true
   },
   "use_case": "company-brain",
+  "effort": {
+    "mode": "shipped-default",
+    "label": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
+    "by_model": {
+      "Opus 5.5": {
+        "mode": "shipped-default",
+        "label": "shipped defaults: thinking effort differs",
+        "detail": "Shipped defaults, not effort-pinned: Claude Code and OpenClaw use adaptive thinking at effort medium, QM uses adaptive thinking at effort low, and Hermes Agent uses no thinking. These rows mix harness design with effort level."
+      },
+      "GPT-6.1 Sol": {
+        "mode": "shipped-default",
+        "label": "shipped defaults: all at reasoning effort medium"
+      }
+    }
+  },
   "cant_run": [
     {
       "harness": "Claude Code",

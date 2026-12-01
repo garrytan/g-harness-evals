@@ -37,6 +37,14 @@ export interface CantRun { harness: string; model: string; reason: string }
 export interface PairedCostCorrection { label: string; link: string; regrade?: 'withhold' | 'v031' | 'both'; reservations?: 'harbor' | 'matrix'; cut?: { label: string; link: string } }
 export interface PairedCostSource { trials: string | string[]; lookup_fails?: string; extra_usd?: string[]; correction?: PairedCostCorrection; analysis?: Source; seed: Source; draws: Source }
 
+export const EFFORT_MODES = ['effort-pinned', 'shipped-default'] as const;
+export type EffortMode = (typeof EFFORT_MODES)[number];
+export interface EffortSetting {
+  mode: EffortMode;
+  label: string;
+  detail?: string;
+}
+
 export interface Entry {
   schema: 'harness-evals/scoreboard-entry@1';
   run_id: string;
@@ -46,6 +54,7 @@ export interface Entry {
   claim_check: { pr: string; reader: string } | null;
   task_set: { id: string; label: string; split: 'dev' | 'held-out'; public: boolean };
   use_case: UseCase;
+  effort: EffortSetting & { by_model?: Record<string, EffortSetting> };
   cant_run?: CantRun[];
   tasks?: Source;
   /** When absent, a main entry counts these tasks from its per-task cost table (build.ts sameEverywhere). */
@@ -81,6 +90,23 @@ export function validateEntry(e: unknown, where: string): Entry {
   for (const k of ['run_id', 'report', 'results_pr', 'lead_note'] as const) if (typeof x?.[k] !== 'string' || !x[k]) errors.push(`${where}: ${k} is required`);
   if (x?.role !== 'main' && x?.role !== 'other') errors.push(`${where}: role must be main or other`);
   if (!USE_CASES.some(([id]) => id === x?.use_case)) errors.push(`${where}: use_case must be one of ${USE_CASES.map(([id]) => id).join(', ')}`);
+  const checkEffort = (ef: EffortSetting | undefined, at: string) => {
+    if (!ef || !EFFORT_MODES.includes(ef.mode)) errors.push(`${at}.mode must be effort-pinned or shipped-default`);
+    if (typeof ef?.label !== 'string' || !ef.label.trim()) errors.push(`${at}.label is required`);
+    if (ef?.detail !== undefined && (typeof ef.detail !== 'string' || !ef.detail.trim())) errors.push(`${at}.detail must be a non-empty string`);
+  };
+  checkEffort(x?.effort, `${where}: effort`);
+  if (x?.effort?.by_model !== undefined) {
+    if (!x.effort.by_model || typeof x.effort.by_model !== 'object' || Array.isArray(x.effort.by_model)) {
+      errors.push(`${where}: effort.by_model must be a map from model name to effort setting`);
+    } else {
+      const models = new Set(Array.isArray(x?.cells) ? x.cells.map((c) => (c && typeof c === 'object' ? (c as { model?: unknown }).model : undefined)).filter((m): m is string => typeof m === 'string') : []);
+      for (const [m, ef] of Object.entries(x.effort.by_model)) {
+        if (!models.has(m)) errors.push(`${where}: effort.by_model names unknown model ${m}`);
+        checkEffort(ef, `${where}: effort.by_model[${m}]`);
+      }
+    }
+  }
   if (x?.cant_run !== undefined && (!Array.isArray(x.cant_run) || x.cant_run.some((c) => ['harness', 'model', 'reason'].some((k) => typeof (c as unknown as Record<string, unknown>)?.[k] !== 'string' || !(c as unknown as Record<string, string>)[k])))) errors.push(`${where}: cant_run must be a list of { harness, model, reason } strings`);
   if (x?.role === 'main') for (const k of ['tasks', 'mdd', 'paired_cost'] as const) if (!x[k]) errors.push(`${where}: a main entry needs ${k}`);
   const pc = x?.paired_cost;
@@ -106,7 +132,7 @@ export function validateEntry(e: unknown, where: string): Entry {
   for (const [k, w] of Object.entries(x?.family?.words ?? {})) if (!CALL_WORD.test(w)) errors.push(`${where}: family.words.${k} is ${JSON.stringify(w)}, not a call word from docs/glossary.md`);
   for (const f of CELL_FIELDS) if (!x?.fields?.[f]?.file || !x.fields[f].path) errors.push(`${where}: fields.${f} needs file and path`);
   if (!Array.isArray(x?.cells) || x.cells.length === 0) errors.push(`${where}: cells must be a non-empty list`);
-  for (const c of x?.cells ?? []) for (const k of ['id', 'harness', 'version', 'model'] as const) if (typeof c[k] !== 'string' || !c[k]) errors.push(`${where}: cell ${c.id ?? '?'} needs ${k}`);
+  for (const c of Array.isArray(x?.cells) ? x.cells : []) for (const k of ['id', 'harness', 'version', 'model'] as const) if (!c || typeof c !== 'object' || typeof c[k] !== 'string' || !c[k]) errors.push(`${where}: cell ${c?.id ?? '?'} needs ${k}`);
   if (!Array.isArray(x?.caveats) || !Array.isArray(x?.disclosures)) errors.push(`${where}: caveats and disclosures must be lists`);
   if (errors.length) throw new Error(errors.join('\n'));
   return x;

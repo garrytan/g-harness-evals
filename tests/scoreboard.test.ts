@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-  benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, getPath, loadEntries, modelLines, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderReadme, renderReportsIndex, sameEverywhere, usd, withoutUnindexed,
-  RANKING_END, type Comparison, type PairRatio, type Row,
+  benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, effortFor, getPath, loadEntries, modelLines, pairedPassDeltas, passDeltaOf, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderReadme, renderReportsIndex, sameEverywhere, usd, withoutUnindexed,
+  RANKING_END, type Comparison, type PairPassDelta, type PairRatio, type Row,
 } from '../scripts/scoreboard/build.ts';
 import { NO_RESULTS } from '../scripts/scoreboard/build.ts';
 import { USE_CASES, validateEntry, validateReports, type ReportRow } from '../scripts/scoreboard/schema.ts';
@@ -24,21 +24,36 @@ describe('scoreboard', () => {
   const readmeText = readFileSync(join(root, 'README.md'), 'utf8');
   const blocks = () => [...readmeText.matchAll(/<!-- ranking:([a-z0-9-]+):([^():]+?) \(generated[^\n]*-->\n([\s\S]*?)<!-- ranking:end -->/g)];
 
-  test("each README ranking row's pass, cost and time cells match its harness and model on the generated scoreboard page", () => {
+  test("each README ranking row's effort header, pass, cost (inline corrected when marked ‡) and time cells match its scoreboard data", () => {
     const rows: Record<string, number> = {};
+    let correctedCount = 0;
     for (const [, runId, model, body] of blocks()) {
+      const t = tables.find((x) => x.entry.run_id === runId)!;
+      const ef = effortFor(t.entry, model!);
+      expect(body!.startsWith(`**${model} (${ef.label})**\n`)).toBe(true);
+      if (ef.detail) expect(body!).toContain(`${ef.detail}\n\n| Rank |`);
       const tableStart = page.indexOf('| Harness | Version | Model | Pass rate', page.indexOf(`(${runId}, `));
       expect(tableStart).toBeGreaterThan(-1);
       const pageRows = new Map(page.slice(tableStart, page.indexOf('\n\n', tableStart)).split('\n').map((l) => l.split('|').map((c) => c.trim())).map((c) => [`${c[1]} / ${c[3]}`, c]));
-      expect(body!.startsWith(`**${model}**\n`)).toBe(true);
       for (const line of body!.split('\n').filter((l) => /^\| \d/.test(l))) {
-        const [, , harness, , cost, pass, time] = line.split('|').map((c) => c.trim());
+        const [, , harness, vsCheapest, cost, pass, time] = line.split('|').map((c) => c.trim());
+        expect(vsCheapest).not.toContain('‡');
         const row = pageRows.get(`${harness} / ${model}`);
         expect(row).toBeDefined();
-        expect([pass, cost, time]).toEqual([row![4], row![6], row![8]]);
+        expect([pass, time]).toEqual([row![4], row![8]]);
+        const cell = t.rows.find((r) => r.harness === harness && r.model === model)!;
+        const bc = t.basis_cost[cell.id]!;
+        if (cost!.endsWith('‡')) {
+          correctedCount++;
+          expect(cost).toBe(`${usd(bc.usd_per_solve!)} [${usd(bc.ci95![0])}, ${usd(bc.ci95![1])}]‡`);
+          expect(body!).toContain(`${usd(cell.usd_per_solved!)} for ${harness}`);
+        } else {
+          expect(cost).toBe(row![6]);
+        }
         rows[runId!] = (rows[runId!] ?? 0) + 1;
       }
     }
+    expect(correctedCount).toBe(8);
     expect(rows).toEqual({ 'frontier-harness-2026-11': 8, 'matrix-mu-2026-11': 7, 'frontier-shootout-2026-11-tb': 33, 'frontier-shootout-2026-11-qm': 5 });
   });
 
@@ -86,26 +101,176 @@ describe('scoreboard', () => {
     const rec = (cell: string) => ({ trial_id: `${cell}/t/a1`, cell, task: 't', grade: 'pass', usage: { usd: 1 } }) as unknown as TrialRecord;
     expect(() => perTaskCosts([{ id: 'X' }, { id: 'Y' }], [rec('X')], new Set(), [])).toThrow(/no trial record for Y/);
     const infra = { trial_id: 'X/t/a2', cell: 'X', task: 't', termination: 'infra_error', grade: 'n/a', usage: { usd: 1 } } as unknown as TrialRecord;
-    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], new Set(['X/t/a1', 'X/t/a2']), []).X!.t).toEqual({ usd: 2, solves: 0, scored: 2 });
+    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], new Set(['X/t/a1', 'X/t/a2']), []).X!.t).toEqual({ usd: 2, solves: 0, scored: 2, outcomes: '00' });
+    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], new Set(), []).X!.t).toEqual({ usd: 2, solves: 1, scored: 1, outcomes: '1.' });
   });
 
-  test('the four README rank sets are the ones the computed rule gives', () => {
-    const ranks = Object.fromEntries(blocks().filter(([, r]) => r === 'frontier-harness-2026-11' || r === 'matrix-mu-2026-11').map(([, r, m, body]) => [`${r}:${m}`, body!.split('\n').filter((l) => /^\| \d/.test(l)).map((l) => l.split('|').map((c) => c.trim())).map((c) => `${c[2]} ${c[1]}`)]));
+  test('the README rank sets enforce the pass-rate guard on rank 1 (Carbon Hermes guarded; Opus Pi keeps rank 1 and Opus shootout OpenClaw stays rank 3 without §)', () => {
+    const ranks = Object.fromEntries(blocks().filter(([, r, m]) => r === 'frontier-harness-2026-11' || r === 'matrix-mu-2026-11' || (r === 'frontier-shootout-2026-11-tb' && (m === 'Gemini 4 Carbon' || m === 'Claude Opus 5.5')) || (r === 'frontier-shootout-2026-11-qm' && m === 'Claude Opus 5.5')).map(([, r, m, body]) => [`${r}:${m}`, body!.split('\n').filter((l) => /^\| \d/.test(l)).map((l) => l.split('|').map((c) => c.trim())).map((c) => `${c[2]} ${c[1]}`)]));
     expect(ranks).toEqual({
       'frontier-harness-2026-11:Opus 5.5': ['Pi 1', 'Claude Code 1', 'OpenClaw 3†', 'Hermes Agent 3'],
       'frontier-harness-2026-11:GPT-6.1 Sol': ['Pi 1', 'Codex 2', 'Hermes Agent 3', 'OpenClaw 4'],
       'matrix-mu-2026-11:Opus 5.5': ['QM (Pi loop) 1', 'Claude Code 1', 'Hermes Agent 2', 'OpenClaw 4'],
       'matrix-mu-2026-11:GPT-6.1 Sol': ['Codex 1', 'OpenClaw 1', 'Hermes Agent 3'],
+      'frontier-shootout-2026-11-tb:Claude Opus 5.5': ['Pi 1', 'Claude Code 1', 'Hermes Agent 1', 'OpenClaw 3'],
+      'frontier-shootout-2026-11-tb:Gemini 4 Carbon': ['Pi 1†', 'Gemini CLI 1', 'Hermes Agent 3†§', 'OpenClaw 4†'],
+      'frontier-shootout-2026-11-qm:Claude Opus 5.5': ['Pi 1', 'Claude Code 1', 'Hermes Agent 1', 'QM 2', 'OpenClaw 3'],
     });
   });
 
-  test('a ratio with no range prints its reason and never makes a row clearly cheaper', () => {
+  test('pass-rate non-inferiority guard bars rank 1 only when clearly behind a leader (95% CI < 0 and sign-flip p < 0.05)', () => {
+    const row = (id: string, usdVal: number, passRate: number) => ({ id, harness: id, model: 'm', usd_per_solved: usdVal, pass_rate: passRate }) as unknown as Row;
+    const costPair = (a: string, b: string, lo: number, hi: number): PairRatio => ({ a, b, tasks: 50, ratio: (lo + hi) / 2, ci95: [lo, hi], note: null });
+    const passPair = (a: string, b: string, delta: number, lo: number, hi: number, p: number): PairPassDelta => ({ a, b, tasks: 50, delta, ci95: [lo, hi], p_two_sided: p });
+
+    // Even when CheapBad is clearly cheaper than Leader (Leader/CheapBad in [4, 6]), being clearly behind on
+    // pass rate bars it from rank 1 and keeps Leader at rank 1 (never producing a table with no rank 1).
+    const guarded = rankRows(
+      [row('CheapBad', 0.1, 0.45), row('Leader', 0.5, 0.85), row('Slow', 1.2, 0.84)],
+      [costPair('CheapBad', 'Leader', 4.0, 6.0), costPair('CheapBad', 'Slow', 8.0, 16.0), costPair('Leader', 'Slow', 2.0, 3.0)],
+      (r) => r.usd_per_solved,
+      [passPair('Leader', 'CheapBad', -0.40, -0.52, -0.28, 0.001), passPair('Leader', 'Slow', -0.01, -0.08, 0.06, 0.80)],
+      (r) => r.pass_rate,
+    );
+    expect(guarded.map((r) => [r.row.id, r.rank, r.pass_guarded, r.cheapest])).toEqual([
+      ['Leader', 1, false, false],
+      ['CheapBad', 2, true, true],
+      ['Slow', 3, false, false],
+    ]);
+
+    // When two leaders tie at rank 1, a guarded row behind both lands at rank 3 (1 + 2 rank-1 rows).
+    const twoLeaders = rankRows(
+      [row('L1', 1.0, 0.60), row('L2', 1.02, 0.60), row('Low', 1.05, 0.48)],
+      [costPair('L1', 'L2', 0.90, 1.15), costPair('L1', 'Low', 0.92, 1.20), costPair('L2', 'Low', 0.90, 1.18)],
+      (r) => r.usd_per_solved,
+      [passPair('L1', 'L2', 0, -0.08, 0.08, 1.0), passPair('L1', 'Low', -0.12, -0.19, -0.04, 0.012), passPair('L2', 'Low', -0.12, -0.20, -0.03, 0.025)],
+      (r) => r.pass_rate,
+    );
+    expect(twoLeaders.map((r) => [r.row.id, r.rank, r.pass_guarded])).toEqual([
+      ['L1', 1, false],
+      ['L2', 1, false],
+      ['Low', 3, true],
+    ]);
+
+    // Small-sample bootstrap artifact (CI wholly below 0, but sign-flip p >= 0.05) does NOT block rank 1.
+    const smallSample = rankRows(
+      [row('Cheap', 0.2, 0.75), row('Leader', 0.4, 0.85)],
+      [costPair('Cheap', 'Leader', 1.5, 2.5)],
+      (r) => r.usd_per_solved,
+      [passPair('Leader', 'Cheap', -0.10, -0.20, -0.02, 0.0625)],
+      (r) => r.pass_rate,
+    );
+    expect(smallSample.map((r) => [r.row.id, r.rank, r.pass_guarded])).toEqual([
+      ['Cheap', 1, false],
+      ['Leader', 2, false],
+    ]);
+
+    // Two rank-1 leaders plus two ineligible rows (CheapBad clearly cheaper than MidBad): CheapBad stays ahead of MidBad (no rank inversion).
+    const noInversion = rankRows(
+      [row('L1', 1.0, 0.80), row('L2', 1.02, 0.80), row('CheapBad', 0.5, 0.50), row('MidBad', 0.9, 0.50)],
+      [
+        costPair('L1', 'L2', 0.90, 1.15),
+        costPair('CheapBad', 'L1', 0.95, 1.40), costPair('CheapBad', 'L2', 0.95, 1.40),
+        costPair('CheapBad', 'MidBad', 1.50, 2.20),
+        costPair('MidBad', 'L1', 0.90, 1.25), costPair('MidBad', 'L2', 0.90, 1.25),
+      ],
+      (r) => r.usd_per_solved,
+      [
+        passPair('L1', 'L2', 0, -0.05, 0.05, 1.0),
+        passPair('L1', 'CheapBad', -0.30, -0.40, -0.20, 0.001),
+        passPair('L2', 'CheapBad', -0.30, -0.40, -0.20, 0.001),
+        passPair('L1', 'MidBad', -0.30, -0.40, -0.20, 0.001),
+        passPair('L2', 'MidBad', -0.30, -0.40, -0.20, 0.001),
+      ],
+      (r) => r.pass_rate,
+    );
+    expect(noInversion.map((r) => [r.row.id, r.rank, r.pass_guarded])).toEqual([
+      ['L1', 1, false],
+      ['L2', 1, false],
+      ['CheapBad', 3, true],
+      ['MidBad', 4, false],
+    ]);
+
+    // Boundary checks: ci95[1] === 0 or p_two_sided === 0.05 does NOT trigger the guard, and null cost stays unranked.
+    const boundary = rankRows(
+      [row('EdgeCi', 0.2, 0.70), row('EdgeP', 0.25, 0.70), row('Leader', 0.4, 0.85), ({ id: 'Zero', harness: 'Zero', model: 'm', usd_per_solved: null, pass_rate: 0 }) as unknown as Row],
+      [costPair('EdgeCi', 'EdgeP', 0.9, 1.3), costPair('EdgeCi', 'Leader', 1.2, 2.5), costPair('EdgeP', 'Leader', 1.1, 2.2)],
+      (r) => r.usd_per_solved,
+      [passPair('Leader', 'EdgeCi', -0.15, -0.30, 0, 0.01), passPair('Leader', 'EdgeP', -0.15, -0.25, -0.05, 0.05)],
+      (r) => r.pass_rate,
+    );
+    expect(boundary.map((r) => [r.row.id, r.rank, r.pass_guarded])).toEqual([
+      ['EdgeCi', 1, false],
+      ['EdgeP', 1, false],
+      ['Leader', 3, false],
+      ['Zero', null, false],
+    ]);
+
+    // Reversing a pass pair negates delta and interval while preserving p_two_sided.
+    const rev = passDeltaOf([passPair('A', 'B', -0.10, -0.18, -0.02, 0.02)], 'A', 'B')!;
+    expect([rev.delta, rev.ci95, rev.p_two_sided]).toEqual([0.10, [0.02, 0.18], 0.02]);
+  });
+
+  test('pairedPassDeltas pairs shared attempts when outcomes are recorded and handles 0/1-task edge cases', () => {
+    // Attempt-level exclusion: on t1, a scored attempt 1 only ('1.') while b scored both ('10'); pairing attempt 1 gives delta 0.
+    const costs = {
+      a: { t1: { usd: 1, solves: 1, scored: 1, outcomes: '1.' }, t2: { usd: 1, solves: 1, scored: 1, outcomes: '1' }, t3: { usd: 1, solves: 1, scored: 1, outcomes: '1' }, t4: { usd: 1, solves: 1, scored: 1, outcomes: '1.' } },
+      b: { t1: { usd: 1, solves: 1, scored: 2, outcomes: '10' }, t2: { usd: 1, solves: 0, scored: 1, outcomes: '0' }, t3: { usd: 1, solves: 1, scored: 1, outcomes: '1' }, t4: { usd: 1, solves: 0, scored: 1, outcomes: '.0' } },
+    };
+    const [d] = pairedPassDeltas([{ id: 'a', model: 'm' }, { id: 'b', model: 'm' }], costs, { seed: 7, draws: 1000 });
+    expect(d!.tasks).toBe(3); // t4 dropped: no shared scored attempt
+    expect(d!.delta).toBeCloseTo(-1 / 3, 9);
+
+    // 0 paired tasks returns null stats; 1 paired task returns delta with null ci95.
+    const [zero] = pairedPassDeltas([{ id: 'a', model: 'm' }, { id: 'b', model: 'm' }], { a: { t1: { usd: 1, solves: 1, scored: 1, outcomes: '1.' } }, b: { t1: { usd: 1, solves: 0, scored: 1, outcomes: '.0' } } }, { seed: 7, draws: 1000 });
+    expect([zero!.tasks, zero!.delta, zero!.ci95, zero!.p_two_sided]).toEqual([0, null, null, null]);
+    const [one] = pairedPassDeltas([{ id: 'a', model: 'm' }, { id: 'b', model: 'm' }], { a: { t1: { usd: 1, solves: 1, scored: 1 } }, b: { t1: { usd: 1, solves: 0, scored: 1 } } }, { seed: 7, draws: 1000 });
+    expect([one!.tasks, one!.delta, one!.ci95]).toEqual([1, -1, null]);
+  });
+
+  test('a ratio with no range prints its reason, and corrected cost rendering handles null basis_cost.ci95 and zero-solve flips', () => {
     const t = structuredClone(tables.find((x) => x.entry.run_id === 'frontier-harness-2026-11')!);
     const p = t.pairs.find((q) => [q.a, q.b].sort().join() === ['sol-codex', 'sol-pi'].join())!;
     p.ci95 = null;
     p.note = 'one paired task: no interval';
     const block = renderRankingBlock(t, 'GPT-6.1 Sol');
-    expect(block).toContain('| 1 | Codex | 1.35x (no range: one paired task: no interval)‡ |');
+    expect(block).toContain('| 1 | Codex | 1.35x (no range: one paired task: no interval) | $0.31 [$0.23, $0.40]‡ |');
+
+    // Null basis_cost.ci95 prints the note beside the corrected cost; a correction flipping a cell to 0 solves prints 'no solved tasks‡'.
+    t.basis_cost['sol-codex'] = { usd: 0.31, solves: 1, usd_per_solve: 0.31, ci95: null, undefined_draws: 0, note: 'too few tasks' };
+    t.basis['sol-openclaw'] = null;
+    t.basis_cost['sol-openclaw'] = { usd: 10, solves: 0, usd_per_solve: null, ci95: null, undefined_draws: 0, note: 'no solved tasks' };
+    const edgeBlock = renderRankingBlock(t, 'GPT-6.1 Sol');
+    expect(edgeBlock).toContain('$0.31 (no range: too few tasks)‡');
+    expect(edgeBlock).toContain('| unranked (no solved tasks) | OpenClaw | no paired ratio | no solved tasks‡ |');
+  });
+
+  test('effort metadata is required, validated, and rendered in README table headers and docs/scoreboard.md', () => {
+    const e = readJson('docs/scoreboard/entries/matrix-mu-2026-11.json');
+    delete e.effort;
+    expect(() => validateEntry(e, 'fixture')).toThrow(/effort.mode must be effort-pinned or shipped-default/);
+    e.effort = { mode: 'mixed', label: 'mixed' };
+    expect(() => validateEntry(e, 'fixture')).toThrow(/effort.mode must be effort-pinned or shipped-default/);
+    e.effort = { mode: 'shipped-default', label: '' };
+    expect(() => validateEntry(e, 'fixture')).toThrow(/effort.label is required/);
+    e.effort = { mode: 'shipped-default', label: 'ok', detail: ' ' };
+    expect(() => validateEntry(e, 'fixture')).toThrow(/effort.detail must be a non-empty string/);
+    e.effort = { mode: 'shipped-default', label: 'ok', by_model: [] };
+    expect(() => validateEntry(e, 'fixture')).toThrow(/effort.by_model must be a map/);
+    e.effort = { mode: 'shipped-default', label: 'ok', by_model: { 'Opus 5.5': { mode: 'bad', label: '' } } };
+    expect(() => validateEntry(e, 'fixture')).toThrow(/effort.by_model\[Opus 5.5\].mode must be/);
+    e.effort = { mode: 'shipped-default', label: 'ok', by_model: { 'Unknown Model': { mode: 'effort-pinned', label: 'high' } } };
+    expect(() => validateEntry(e, 'fixture')).toThrow(/effort.by_model names unknown model Unknown Model/);
+    const badCells = structuredClone(readJson('docs/scoreboard/entries/matrix-mu-2026-11.json'));
+    badCells.cells = 'not-an-array';
+    expect(() => validateEntry(badCells, 'fixture')).toThrow(/cells must be a non-empty list/);
+
+    // Multi-user Opus table explicitly calls out mixed thinking effort above the table, not only in footnotes.
+    const muOpus = blocks().find(([, r, m]) => r === 'matrix-mu-2026-11' && m === 'Opus 5.5')![3]!;
+    expect(muOpus).toContain('**Opus 5.5 (shipped defaults: thinking effort differs)**');
+    expect(muOpus).toContain('Shipped defaults, not effort-pinned: Claude Code and OpenClaw use adaptive thinking at effort medium, QM uses adaptive thinking at effort low, and Hermes Agent uses no thinking.');
+    expect(page).toContain('**Effort setting:** shipped defaults: thinking effort differs on Opus, matched medium on Sol.');
+    expect(page).toContain('**Effort setting:** effort-pinned: high.');
   });
 
   test('paired_cost.trials may list several files, each inside the run folder, but not beside a correction', () => {

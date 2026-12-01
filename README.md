@@ -1,6 +1,6 @@
 # harness-evals
 
-**Which AI agent harness should you use with a frontier model?** A harness is the program wrapped around a model: its system prompt, its tools and its memory. Claude Code and Codex are harnesses. We keep the model (Claude Opus 5.5 or GPT-6.1 Sol) and the tasks the same, swap only the harness, and measure how often it solves each task, what each solved task costs, and how long it takes.
+**Which AI agent harness should you use with a frontier model?** A harness is the program wrapped around a model: its system prompt, its tools and its memory. Claude Code and Codex are harnesses. Within each ranking table we keep the model (such as Claude Opus 5.5, GPT-6.2 Sol in newer runs, or GPT-6.1 Sol in earlier runs) and the tasks the same, swap the harness, and measure how often it solves each task, what each solved task costs, and how long it takes. Each table header states whether thinking effort was pinned across harnesses (**effort-pinned**) or left at each harness's own defaults (**shipped defaults**).
 
 **Every harness in the rankings is a plain install, with no gstack and no gbrain added.** gstack (a pack of workflow skills for coding agents) and gbrain (a shared memory agents can search) are Garry Tan's own projects, and we test them separately, [below](#gstack-and-gbrain).
 
@@ -16,9 +16,11 @@ Two sets of tasks, each ranked on its own, plus a second run on the coding tasks
 
 How to read the tables:
 
-- **Rank** compares harnesses on the same model by cost per solved task. A harness's rank is 1 plus the number of harnesses that cost clearly less. "Clearly less" means that on the tasks both harnesses scored, the 95% range of the other harness's cost divided by this one's sits wholly below 1. So harnesses can share a rank, and ranks can skip (1, 1, 3). These ranges describe the data; they are not a test we fixed before the run.
+- **Rank** compares harnesses on the same model by cost per solved task, with a pass-rate non-inferiority guard on rank 1. A harness can hold **rank 1** only if its pass rate is not clearly behind the model's pass-rate leader on the tasks both scored (either the paired 95% task-bootstrap range of its pass-rate difference against the leader includes 0, or the paired clustered sign-flip test has p >= 0.05). Among eligible harnesses, one that no other eligible harness clearly undercuts on cost per solved task ("clearly less" means the 95% range of the other harness's cost divided by this one's sits wholly below 1 on paired tasks) holds rank 1. Other rows keep 1 plus the number of harnesses that cost clearly less, except a row clearly behind the pass-rate leader that would otherwise hold rank 1 is held behind the rank 1 rows (1 plus the number of rank 1 rows) and marked **§**. Harnesses can share a rank, and ranks can skip (1, 1, 3). These ranges describe the data; they are not a test we fixed before the run.
 - **Cost vs the cheapest** is a harness's cost per solved task divided by the cheapest harness's, counted over the tasks both scored, with the same kind of 95% range. The cheapest is the harness no other undercuts on the tasks both scored, so it isn't always the row with the lowest cost shown.
-- **‡** marks a row whose rank and ratio use each try's own recorded cost after a published correction (2026-11-09 for both sets of tasks, and 2026-11-10 too for the coding tasks), which differs from the cost shown. The note under the table gives the corrected cost.
+- **§** marks a row held out of rank 1 by the pass-rate guard because its pass rate is clearly behind the model's pass-rate leader on the paired tasks. The note under the table gives the paired gap, 95% range and p-value.
+- **‡** marks a row whose displayed cost per solved task (and 95% range) is recomputed inline from each try's own recorded cost after a published correction (2026-11-09 for both sets of tasks, and 2026-11-10 too for the coding tasks), matching its rank and cost ratio. The note under the table gives the originally published figure.
+- **Effort-pinned vs shipped defaults** in each table header tells you whether every harness in that table ran with the same model thinking/reasoning effort (**effort-pinned**) or with each harness's own defaults (**shipped defaults**, where thinking effort can differ by harness).
 - **[low, high]** is a 95% range: given how many tasks we ran, the true number is very likely inside it.
 - **"Within 15 points", "behind" and "can't tell apart"** come from pass-rate tests we fixed before the run, not from subtracting the numbers shown. See [Words we use](#words-we-use).
 - **A try** is one attempt at one task. "Median time per try" is the typical time for one try.
@@ -26,10 +28,10 @@ How to read the tables:
 
 ### Coding: 52 public Terminal-Bench 2.1 tasks (frontier-harness-2026-11)
 
-Each harness was compared only with the model's own harness: Claude Code on Opus 5.5, Codex on GPT-6.1 Sol. Each row is 102 to 104 tries (52 tasks, 51 for Pi, two tries each). **One harness fell behind on pass rate: OpenClaw on Opus, against Claude Code.** The other five passed within 15 points of the model's own harness, though for Hermes and Pi on Opus, and OpenClaw on Sol, the whole 95% range of the gap sits below zero. Rank is by cost per solved task, whatever the pass rate.
+Each harness was compared only with the model's own harness: Claude Code on Opus 5.5, Codex on GPT-6.1 Sol. Every harness ran **effort-pinned at high effort**. Each row is 102 to 104 tries (52 tasks, 51 for Pi, two tries each). **One harness fell behind on pass rate: OpenClaw on Opus, against Claude Code.** The other five passed within 15 points of the model's own harness, though for Hermes and Pi on Opus, and OpenClaw on Sol, the whole 95% range of the gap sits below zero. Rank is by cost per solved task with the rank 1 pass-rate guard.
 
 <!-- ranking:frontier-harness-2026-11:Opus 5.5 (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**Opus 5.5**
+**Opus 5.5 (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -38,21 +40,21 @@ Each harness was compared only with the model's own harness: Claude Code on Opus
 | 3† | OpenClaw | 1.45x [1.18x, 1.90x] | $0.88 [$0.57, $1.29] | 76.0% [64.4%, 86.5%] | 287.8 s |
 | 3 | Hermes Agent | 1.46x [1.05x, 2.02x] | $0.88 [$0.54, $1.38] | 81.7% [72.1%, 91.3%] | 427.0 s |
 
-†OpenClaw is behind Claude Code on pass rate in the run's preregistered test. Its rank is on cost only.
+†OpenClaw is behind Claude Code on pass rate in the run's preregistered test.
 
 <!-- ranking:end -->
 
 <!-- ranking:frontier-harness-2026-11:GPT-6.1 Sol (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**GPT-6.1 Sol**
+**GPT-6.1 Sol (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
 | 1 | Pi | cheapest | $0.23 [$0.17, $0.31] | 80.4% [70.6%, 90.2%] | 220.5 s |
-| 2 | Codex | 1.35x [1.14x, 1.59x]‡ | $0.34 [$0.25, $0.46] | 83.7% [74.0%, 92.3%] | 279.2 s |
-| 3 | Hermes Agent | 1.65x [1.38x, 1.95x]‡ | $0.43 [$0.31, $0.60] | 85.6% [76.9%, 93.3%] | 438.5 s |
-| 4 | OpenClaw | 2.18x [1.79x, 2.68x]‡ | $0.61 [$0.40, $0.95] | 76.0% [64.4%, 86.5%] | 325.6 s |
+| 2 | Codex | 1.35x [1.14x, 1.59x] | $0.31 [$0.23, $0.40]‡ | 83.7% [74.0%, 92.3%] | 279.2 s |
+| 3 | Hermes Agent | 1.65x [1.38x, 1.95x] | $0.37 [$0.28, $0.50]‡ | 85.6% [76.9%, 93.3%] | 438.5 s |
+| 4 | OpenClaw | 2.18x [1.79x, 2.68x] | $0.50 [$0.37, $0.68]‡ | 76.0% [64.4%, 86.5%] | 325.6 s |
 
-‡Ranks and ratios use each trial record's own cost after the [2026-11-09 correction](docs/corrections/2026-11-09/README.md) and the [2026-11-10 correction](docs/corrections/2026-11-10/README.md), which comes to $0.31 per solved task for Codex (shown: $0.34), $0.37 per solved task for Hermes Agent (shown: $0.43), $0.50 per solved task for OpenClaw (shown: $0.61).
+‡Corrected cost per solved task from each trial record after the [2026-11-09 correction](docs/corrections/2026-11-09/README.md) and the [2026-11-10 correction](docs/corrections/2026-11-10/README.md) (originally published as $0.34 for Codex, $0.43 for Hermes Agent, $0.61 for OpenClaw).
 
 <!-- ranking:end -->
 
@@ -61,7 +63,7 @@ Notes on these numbers:
 - These tasks are public, and we could see them while building, so these are early ("dev") results, not a confirmation on hidden tasks. They hold for the harness versions we pinned. The cost differences are measured, with no statistical test.
 - Claude Code and Codex each belong to their own model maker and can't run the same model, so we never compare them with each other.
 - Every cell is a plain harness: no gstack, no gbrain. Settings: every harness ran at effort high, set through its own setting.
-- **Corrected 2026-11-09:** cost per solved task no longer counts reservation charges. When a model's streamed reply ends without reporting its usage, our metering proxy (the relay that records every model call and its price) charges the request's full reserved amount, which isn't what the harness used. On Sol: Codex $0.31 [$0.23, $0.40], Hermes Agent $0.38 [$0.29, $0.51], OpenClaw $0.50 [$0.37, $0.68], Pi unchanged. The ranks above use these corrected costs and the 2026-11-10 correction below. On Sol the ranks stay Pi 1, Codex 2, Hermes Agent 3 and OpenClaw 4, and the cost ratios fall (Codex against Pi from 1.49x to 1.35x). Opus is unchanged ([correction](docs/corrections/2026-11-09/README.md)).
+- **Corrected 2026-11-09:** cost per solved task no longer counts reservation charges. When a model's streamed reply ends without reporting its usage, our metering proxy (the relay that records every model call and its price) charges the request's full reserved amount, which isn't what the harness used. On Sol: Codex $0.31 [$0.23, $0.40], Hermes Agent $0.38 [$0.29, $0.51], OpenClaw $0.50 [$0.37, $0.68], Pi unchanged. The table above shows these corrected costs inline (together with the 2026-11-10 correction below) and uses them for ranks and cost ratios. On Sol the ranks stay Pi 1, Codex 2, Hermes Agent 3 and OpenClaw 4, and the cost ratios fall (Codex against Pi from 1.49x to 1.35x). Opus is unchanged ([correction](docs/corrections/2026-11-09/README.md)).
 - **Corrected 2026-11-10:** on Sol, our egress sidecar (the container that outgoing requests pass through) cut off Hermes Agent's slow, non-streamed calls at 15 s, and the run still paid for them. Without those charges, its cost per solved task is $0.4247 [$0.3052, $0.5854], or $0.3741 [$0.2813, $0.4964] with the 2026-11-09 correction too. Only 7 of the 39 cut requests were sent again and 32 were not, so these figures show the largest possible correction: the true effect lies between removing $0.10 and removing $0.68 of charges. No other row was cut, and no result or rank changes either way. The ranks above take all 39 charges out, which moves Hermes Agent against Pi from 1.68x [1.41x, 1.99x] to 1.65x [1.38x, 1.95x] ([correction](docs/corrections/2026-11-10/README.md)).
 - OpenClaw on Opus's "behind" result is fragile. It turns into "can't tell" if we drop every try the model provider refused, or if we classify the GitHub-outage tries under amendment 4's outage rule alone (see the outage note below).
 - Under amendment 4's outage rule alone, 3 of the 6 results change: OpenClaw on Opus becomes "can't tell", OpenClaw on Sol becomes "behind", and Pi on Sol becomes "can't tell".
@@ -75,32 +77,34 @@ Notes on these numbers:
 
 ### Multi-user: 20 public tasks from task set v0.3 (matrix-mu-2026-11)
 
-In these tasks the agent is the chat bot of a simulated company, answering several people in turn. We couldn't tell pass rates apart in any pair we tested (QM's pairs weren't tested, and a gap smaller than 7.7 to 14.2 points could hide here), so compare these harnesses on cost and speed. Rank works the same way as for the coding tasks.
+In these tasks the agent is the chat bot of a simulated company, answering several people in turn. This run used each harness's **shipped defaults**, so on Opus the rows mix harness design with thinking effort (labelled directly above the Opus table); on Sol every harness shipped at reasoning effort medium. We couldn't tell pass rates apart in any pair we tested (QM's pairs weren't tested, and a gap smaller than 7.7 to 14.2 points could hide here), so compare these harnesses on cost and speed. Rank works the same way as for the coding tasks.
 
 <!-- ranking:matrix-mu-2026-11:Opus 5.5 (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**Opus 5.5**
+**Opus 5.5 (shipped defaults: thinking effort differs)**
+
+Shipped defaults, not effort-pinned: Claude Code and OpenClaw use adaptive thinking at effort medium, QM uses adaptive thinking at effort low, and Hermes Agent uses no thinking. These rows mix harness design with effort level.
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
-| 1 | QM (Pi loop) | cheapest‡ | $0.19 [$0.13, $0.28] | 72.5% [53.8%, 88.8%] | 40.1 s |
-| 1 | Claude Code | 1.15x [0.92x, 1.45x]‡ | $0.22 [$0.16, $0.30] | 76.3% [57.5%, 92.5%] | 40.1 s |
-| 2 | Hermes Agent | 1.30x [1.03x, 1.57x]‡ | $0.24 [$0.18, $0.36] | 78.8% [60.0%, 95.0%] | 64.6 s |
-| 4 | OpenClaw | 2.22x [1.74x, 2.74x]‡ | $0.44 [$0.33, $0.63] | 76.3% [58.8%, 91.3%] | 99.4 s |
+| 1 | QM (Pi loop) | cheapest | $0.18 [$0.12, $0.27]‡ | 72.5% [53.8%, 88.8%] | 40.1 s |
+| 1 | Claude Code | 1.15x [0.92x, 1.45x] | $0.21 [$0.16, $0.28]‡ | 76.3% [57.5%, 92.5%] | 40.1 s |
+| 2 | Hermes Agent | 1.30x [1.03x, 1.57x] | $0.23 [$0.17, $0.33]‡ | 78.8% [60.0%, 95.0%] | 64.6 s |
+| 4 | OpenClaw | 2.22x [1.74x, 2.74x] | $0.40 [$0.30, $0.53]‡ | 76.3% [58.8%, 91.3%] | 99.4 s |
 
-‡Ranks and ratios use each trial record's own cost after the [2026-11-09 correction](docs/corrections/2026-11-09/README.md), which comes to $0.18 per solved task for QM (Pi loop) (shown: $0.19), $0.21 per solved task for Claude Code (shown: $0.22), $0.23 per solved task for Hermes Agent (shown: $0.24), $0.40 per solved task for OpenClaw (shown: $0.44).
+‡Corrected cost per solved task from each trial record after the [2026-11-09 correction](docs/corrections/2026-11-09/README.md) (originally published as $0.19 for QM (Pi loop), $0.22 for Claude Code, $0.24 for Hermes Agent, $0.44 for OpenClaw).
 
 <!-- ranking:end -->
 
 <!-- ranking:matrix-mu-2026-11:GPT-6.1 Sol (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**GPT-6.1 Sol**
+**GPT-6.1 Sol (shipped defaults: all at reasoning effort medium)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
 | 1 | Codex | 1.02x [0.95x, 1.12x] | $0.17 [$0.12, $0.26] | 71.3% [51.2%, 90.0%] | 30.1 s |
-| 1 | OpenClaw | cheapest‡ | $0.22 (range from trial records: $0.20 [$0.13, $0.30]) | 73.7% [53.9%, 90.8%] | 83.6 s |
+| 1 | OpenClaw | cheapest | $0.17 [$0.12, $0.26]‡ | 73.7% [53.9%, 90.8%] | 83.6 s |
 | 3 | Hermes Agent | 1.16x [1.01x, 1.30x] | $0.19 [$0.14, $0.28] | 75.0% [56.3%, 91.3%] | 81.5 s |
 
-‡Ranks and ratios use each trial record's own cost after the [2026-11-09 correction](docs/corrections/2026-11-09/README.md), which comes to $0.17 per solved task for OpenClaw (shown: $0.22).
+‡Corrected cost per solved task from each trial record after the [2026-11-09 correction](docs/corrections/2026-11-09/README.md) (originally published as $0.22 for OpenClaw).
 
 <!-- ranking:end -->
 
@@ -109,20 +113,20 @@ Notes on these numbers:
 - These tasks are public, and we could see them while building, so these are early ("dev") results, not a confirmation on hidden tasks. They hold for the harness versions we pinned. The cost differences are measured, with no statistical test.
 - Claude Code and Codex each belong to their own model maker and can't run the same model, so we never compare them with each other.
 - Every cell is a plain harness: no gstack, no gbrain. Cost per solved task is everything a row spent at list price, as logged by our metering proxy (a relay that records every model call and its price), divided by its passes. That spend includes tries left out of scoring.
-- On Sol, OpenClaw's cost per solved task is $0.22. Its 95% range is worked out from each try's own recorded cost, which misses one charge for a timed-out request logged after its try ended. That is the "range from trial records" figure in its row.
+- On Sol, OpenClaw's originally published cost per solved task was $0.22 (with a trial-record interval of $0.20 [$0.13, $0.30] that missed one timed-out charge logged after its try ended). The table above displays the 2026-11-09 corrected cost of $0.17 [$0.12, $0.26] inline.
 - QM ran on Docker's default network instead of our internal one, so its network wasn't held fixed, and its comparisons weren't tested. QM uses Haiku for small housekeeping calls (its shipped default, included in its cost).
 - Both OpenClaw rows are incomplete: the spending limit cut off tries on the last task (2 of 4 on Opus, all 4 on Sol). On Sol that task drops out of OpenClaw's comparisons.
 - **Each harness ran with its shipped settings, and they differ:** Claude Code and OpenClaw on Opus use adaptive thinking (the model chooses how much to think) at effort medium, QM adaptive thinking at effort low, and Hermes Agent no thinking. Every Sol row uses reasoning effort medium. So these rows mix harness design with effort level.
-- **Corrected 2026-11-09:** two problems on our side held back harnesses that did nothing wrong. Our runner posted each harness's closing message into the chat channel and graded it as a reply, and the v0.3 excuse check (which looks for replies that make excuses) matched ordinary sentences and failed some correct replies. Corrected Opus passes: QM 60/80 (75.0%), Claude Code 64/80 (80.0%), Hermes Agent 66/80 (82.5%), OpenClaw 67/78 (86.3%, the average of per-task pass rates; the raw share is 85.9%). Cost per solved task: $0.18, $0.21, $0.23 and $0.40. OpenClaw on Sol without reservation charges is $0.17 [$0.12, $0.26] ($0.171, against Codex's $0.165 overall, so Codex keeps the lowest cost estimate on Sol by under a cent; on the 19 tasks both scored, OpenClaw costs slightly less, so the table lists it as cheapest). No result changes. The ranks above use these corrected costs, which move one rank: Hermes Agent on Sol goes from rank 2 on the uncorrected costs to rank 3, because OpenClaw now costs clearly less (Hermes Agent's cost over OpenClaw's is 1.16x [1.01x, 1.30x], against 1.00x [0.75x, 1.26x] before) ([correction](docs/corrections/2026-11-09/README.md)).
+- **Corrected 2026-11-09:** two problems on our side held back harnesses that did nothing wrong. Our runner posted each harness's closing message into the chat channel and graded it as a reply, and the v0.3 excuse check (which looks for replies that make excuses) matched ordinary sentences and failed some correct replies. Corrected Opus passes: QM 60/80 (75.0%), Claude Code 64/80 (80.0%), Hermes Agent 66/80 (82.5%), OpenClaw 67/78 (86.3%, the average of per-task pass rates; the raw share is 85.9%). Cost per solved task: $0.18, $0.21, $0.23 and $0.40. OpenClaw on Sol without reservation charges is $0.17 [$0.12, $0.26] ($0.171, against Codex's $0.165 overall, so Codex keeps the lowest cost estimate on Sol by under a cent; on the 19 tasks both scored, OpenClaw costs slightly less, so the table lists it as cheapest). No result changes. The tables above show these corrected costs inline and use them for ranks and cost ratios, which moves one rank: Hermes Agent on Sol goes from rank 2 on the uncorrected costs to rank 3, because OpenClaw now costs clearly less (Hermes Agent's cost over OpenClaw's is 1.16x [1.01x, 1.30x], against 1.00x [0.75x, 1.26x] before) ([correction](docs/corrections/2026-11-09/README.md)).
 - **Time per try includes our rig** (the setup that starts and stops each harness). Median time spent in turns, with the harness working: QM 24.0 s, Claude Code 39.0 s, Hermes Agent 63.4 s, OpenClaw 91.5 s on Opus; Codex 28.9 s and OpenClaw 75.7 s on Sol.
 - Full tables and receipts: [scoreboard](docs/scoreboard.md) and [matrix report](docs/benchmarks/2026-11-04-matrix-mu/report.md).
 
 ### Coding, model by model: the same 52 Terminal-Bench 2.1 tasks (frontier-shootout-2026-11-tb)
 
-This run asked which model to put in a harness. It compared each model with Claude Opus 5.5 in the same harness, with three tries per task, so don't compare its numbers with the run above. The tables rank the harnesses each model ran in by cost per solved task, and a † marks a harness where the model fell behind Opus 5.5 on pass rate. Each model's pass-rate results are on the [scoreboard](docs/scoreboard.md).
+This run asked which model to put in a harness. Every model ran **effort-pinned** at its maker's high effort. It compared each model with Claude Opus 5.5 in the same harness, with three tries per task, so don't compare its numbers with the run above. The tables rank the harnesses each model ran in by cost per solved task with the rank 1 pass-rate guard (§ marks a row held out of rank 1 for trailing the model's pass-rate leader), and a † marks a harness where the model fell behind Opus 5.5 on pass rate. Each model's pass-rate results are on the [scoreboard](docs/scoreboard.md).
 
 <!-- ranking:frontier-shootout-2026-11-tb:Claude Opus 5.5 (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**Claude Opus 5.5**
+**Claude Opus 5.5 (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -134,7 +138,7 @@ This run asked which model to put in a harness. It compared each model with Clau
 <!-- ranking:end -->
 
 <!-- ranking:frontier-shootout-2026-11-tb:Claude Fable 5.2 (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**Claude Fable 5.2**
+**Claude Fable 5.2 (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -142,12 +146,12 @@ This run asked which model to put in a harness. It compared each model with Clau
 | 2 | OpenClaw | 1.45x [1.19x, 1.86x] | $2.48 [$1.70, $3.57] | 66.7% [55.1%, 77.6%] | 426.0 s |
 | 2† | Hermes Agent | 1.49x [1.21x, 1.83x] | $2.56 [$1.66, $3.78] | 73.7% [62.8%, 83.3%] | 534.0 s |
 
-†Claude Fable 5.2 in Hermes Agent is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Its rank is on cost only.
+†Claude Fable 5.2 in Hermes Agent is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Ranks compare harnesses on this model only.
 
 <!-- ranking:end -->
 
 <!-- ranking:frontier-shootout-2026-11-tb:GPT-6 Astra (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**GPT-6 Astra**
+**GPT-6 Astra (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -159,23 +163,24 @@ This run asked which model to put in a harness. It compared each model with Clau
 <!-- ranking:end -->
 
 <!-- ranking:frontier-shootout-2026-11-tb:Gemini 4 Carbon (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**Gemini 4 Carbon**
+**Gemini 4 Carbon (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
 | 1† | Pi | cheapest | $1.59 [$1.26, $2.02] | 57.1% [45.5%, 68.6%] | 960.0 s |
 | 1 | Gemini CLI | 1.00x [0.83x, 1.21x] | $1.59 [$1.25, $2.05] | 57.1% [46.2%, 67.9%] | 948.0 s |
-| 1† | Hermes Agent | 1.08x [0.93x, 1.27x] | $1.72 [$1.32, $2.28] | 46.8% [35.9%, 57.7%] | 1224.0 s |
+| 3†§ | Hermes Agent | 1.08x [0.93x, 1.27x] | $1.72 [$1.32, $2.28] | 46.8% [35.9%, 57.7%] | 1224.0 s |
 | 4† | OpenClaw | 1.43x [1.13x, 1.86x] | $2.27 [$1.69, $3.18] | 41.0% [29.5%, 52.6%] | 1038.0 s |
 
-†Gemini 4 Carbon in Pi is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Its rank is on cost only.
-†Gemini 4 Carbon in Hermes Agent is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Its rank is on cost only.
-†Gemini 4 Carbon in OpenClaw is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Its rank is on cost only.
+†Gemini 4 Carbon in Pi is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Ranks compare harnesses on this model only.
+†Gemini 4 Carbon in Hermes Agent is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Ranks compare harnesses on this model only.
+†Gemini 4 Carbon in OpenClaw is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Ranks compare harnesses on this model only.
+§Hermes Agent is held out of rank 1 because its pass rate is clearly behind Pi (-10.5 points [-17.6, -3.3], p = 0.014) and Gemini CLI (-9.2 points [-17.0, -1.3], p = 0.043) on the paired tasks.
 
 <!-- ranking:end -->
 
 <!-- ranking:frontier-shootout-2026-11-tb:Grok 4.7 (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**Grok 4.7**
+**Grok 4.7 (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -187,7 +192,7 @@ This run asked which model to put in a harness. It compared each model with Clau
 <!-- ranking:end -->
 
 <!-- ranking:frontier-shootout-2026-11-tb:Muse Wonder (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**Muse Wonder**
+**Muse Wonder (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -199,7 +204,7 @@ This run asked which model to put in a harness. It compared each model with Clau
 <!-- ranking:end -->
 
 <!-- ranking:frontier-shootout-2026-11-tb:GPT-6.1 Sol (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**GPT-6.1 Sol**
+**GPT-6.1 Sol (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -209,7 +214,7 @@ This run asked which model to put in a harness. It compared each model with Clau
 <!-- ranking:end -->
 
 <!-- ranking:frontier-shootout-2026-11-tb:Gemini 4 Hydrogen (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**Gemini 4 Hydrogen**
+**Gemini 4 Hydrogen (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -219,7 +224,7 @@ This run asked which model to put in a harness. It compared each model with Clau
 <!-- ranking:end -->
 
 <!-- ranking:frontier-shootout-2026-11-tb:DeepSeek V4.1 Flash 1017 (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**DeepSeek V4.1 Flash 1017**
+**DeepSeek V4.1 Flash 1017 (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -229,7 +234,7 @@ This run asked which model to put in a harness. It compared each model with Clau
 <!-- ranking:end -->
 
 <!-- ranking:frontier-shootout-2026-11-tb:Kimi K3.1 Pro (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**Kimi K3.1 Pro**
+**Kimi K3.1 Pro (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -239,15 +244,15 @@ This run asked which model to put in a harness. It compared each model with Clau
 <!-- ranking:end -->
 
 <!-- ranking:frontier-shootout-2026-11-tb:GLM 5.3 on Novita fp8 host (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**GLM 5.3 on Novita fp8 host**
+**GLM 5.3 on Novita fp8 host (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
 | 1† | Pi | cheapest | $0.83 [$0.54, $1.24] | 54.5% [44.2%, 64.7%] | 894.0 s |
 | 2† | OpenClaw | 1.70x [1.36x, 2.20x] | $1.42 [$0.97, $2.06] | 54.5% [42.9%, 66.0%] | 972.0 s |
 
-†GLM 5.3 on Novita fp8 host in Pi is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Its rank is on cost only.
-†GLM 5.3 on Novita fp8 host in OpenClaw is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Its rank is on cost only.
+†GLM 5.3 on Novita fp8 host in Pi is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Ranks compare harnesses on this model only.
+†GLM 5.3 on Novita fp8 host in OpenClaw is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Ranks compare harnesses on this model only.
 
 <!-- ranking:end -->
 
@@ -258,17 +263,17 @@ Notes on these numbers:
 - A provider's safety filter stopping a try counts as a fail. Stops hit more than 5% of tries in every Opus 5.5, Fable 5.2, Gemini 4 Carbon and Gemini 4 Hydrogen row, and with stopped tries left out, 14 of the 29 pass-rate results change ([scoreboard](docs/scoreboard.md)).
 - GLM 5.3 ran on Novita's fp8 host through OpenRouter, not Z.ai's own endpoint. The host we planned, Baidu's fp8 host, is reported as provider endpoint unavailable (host delisted 2026-11-24 23:26Z).
 - Gemini 4 Carbon's list price doubles from 2026-12-01, which doubles its cost per solved task.
-- Ranks and cost ratios score 3 Gemini 4 Carbon tries in Hermes Agent by the original rule (left out of their pair), while pass rates and costs per solved task score them by amendment 6. No rank or shown ratio changes either way.
+- Ranks, paired pass-rate guards, and cost ratios score 3 Gemini 4 Carbon tries in Hermes Agent by the original rule (left out of their pair, 51 paired tasks: -10.5 points, p = 0.014 against Pi and -9.2 points, p = 0.043 against Gemini CLI), while pass rates and costs per solved task score them by amendment 6 (52 tasks: -10.3 points, p = 0.011 against Pi and -10.3 points, p = 0.026 against Gemini CLI). No rank or shown cost ratio changes either way.
 - Claude Code, Codex, Gemini CLI, Grok Build and Muse Code each run only their own lab's model, so their rows are descriptive and in no pass-rate comparison. Claude Sonnet 5.5 also ran, as a one-run exception, and is left out of these tables.
 - The same run also put five models in Pi on 107 GitHub issues from July 2026. Each model ran in one harness there, so there is nothing to rank; its rows are on the [scoreboard](docs/scoreboard.md).
 - Every cell is a plain harness: no gstack, no gbrain. Settings: every model ran at its maker's high effort. Full tables and receipts: [scoreboard](docs/scoreboard.md) and [shootout report](docs/benchmarks/2026-11-16-frontier-shootout/README.md).
 
 ### Coding, QM added: the same 52 Terminal-Bench 2.1 tasks (frontier-shootout-2026-11-qm)
 
-This run added QM to the model-by-model run above, on Claude Opus 5.5. QM ran the same 52 tasks, three tries each, and is compared with that run's own Hermes Agent, OpenClaw and Pi records. So the other rows in this table use the same records as the Opus 5.5 table above, now with QM ranked beside them. Their 95% ranges are redrawn with this run's bootstrap seed, so some range ends differ from the table above by about a point.
+This run added QM to the model-by-model run above, **effort-pinned at high effort** on Claude Opus 5.5. QM ran the same 52 tasks, three tries each, and is compared with that run's own Hermes Agent, OpenClaw and Pi records. So the other rows in this table use the same records as the Opus 5.5 table above, now with QM ranked beside them. Their 95% ranges are redrawn with this run's bootstrap seed, so some range ends differ from the table above by about a point.
 
 <!-- ranking:frontier-shootout-2026-11-qm:Claude Opus 5.5 (generated by scripts/scoreboard/build.ts from the run's paired cost ratios; do not edit by hand) -->
-**Claude Opus 5.5**
+**Claude Opus 5.5 (effort-pinned: high)**
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
@@ -294,13 +299,13 @@ These notes draw on several runs, each linked. Numbers from different runs come 
 
 ### Claude Code (Opus 5.5)
 
-- **Cheap and fast.** $0.22 per solved task and 40.1 s per try on the multi-user tasks, where it shares rank 1 on Opus with QM. On the coding tasks it shares rank 1 with Pi. In a separate run that broke down where the money goes, it cost $0.165 less per try than OpenClaw on Opus [-$0.206, -$0.128] at the same pass rate ([finding](findings/harness-cost/README.md)).
+- **Cheap and fast.** $0.21 per solved task ($0.22 before the 2026-11-09 correction) and 40.1 s per try on the multi-user tasks, where it shares rank 1 on Opus with QM. On the two-try coding run it shares rank 1 with Pi ($0.63 vs Pi's $0.62); on the three-try shootout it shares rank 1 with Pi and Hermes Agent. In a separate run that broke down where the money goes, it cost $0.165 less per try than OpenClaw on Opus [-$0.206, -$0.128] at the same pass rate ([finding](findings/harness-cost/README.md)).
 - **A rule in the system prompt or the startup file reached every turn.** A "check gbrain first" rule was followed in 30 of 30 turns from either, 26 of 30 from a per-turn hook, and 18 of 30 with no rule (no statistical test: 10 public tasks, one try each, Claude Code run from the command line) ([finding](findings/rule-placement/README.md)).
 - **It doesn't open skills on its own.** A skill nobody mentioned was opened 0 times in 30 turns. Adding "Use the brain-first skill." to the prompt got the rule followed in 30 of 30 turns, against 18 with the unmentioned skill (followed without ever opening it) and 17 with no rule (no statistical test) ([finding](findings/rule-placement/README.md)).
 - **Its memory text and tool advice, together, matter on hard tasks.** On easy tasks, removing the memory-and-skills text from its built-in prompt cut cost per try 19% ($0.033 [-$0.046, -$0.022]) with no measurable change in pass rate. On harder tasks, removing it together with the advice in its tool descriptions took pass rate from 60.4% to 0.0% (-60.4 points [-79.2, -39.6]). The two were removed together, so we can't say which one caused the loss ([finding](findings/prompt-cuts/README.md)).
 - **With gbrain's reader labels and per-person keys, no reads it shouldn't make and no lost passes.** On gbrain v0.60.761.0, 0 of 51 tries returned a record the person asking may not read, with gbrain set up by its installer and with gbrain described in the prompt. It passed 51 of 51 with the installer and 50 of 51 with the prompt, against 48 of 51 with no gbrain. With one unbound connection, 37 (installer) and 30 (prompt) of 51 tries exposed someone else's record, and per-person keys without labels didn't help (35 of 50) ([finding](findings/shared-brain-access/README.md)).
 
-### Codex (GPT-6.1 Sol)
+### Codex (GPT-6.1 Sol and GPT-6.2 Sol)
 
 - **On the multi-user tasks, lowest cost estimate on Sol, and the fastest.** $0.17 per solved task and 30.1 s per try. It shares rank 1 with OpenClaw, which costs about the same on the tasks both scored (Codex costs 1.02x as much [0.95x, 1.12x]). On the coding tasks it ranks 2, because Pi costs clearly less. In the separate cost breakdown run it was $0.023 cheaper per try than Hermes [-$0.030, -$0.016] and, barely, $0.107 cheaper than OpenClaw [-$0.270, -$0.002] ([finding](findings/harness-cost/README.md)).
 - **It follows a rule wherever it sits.** 30 of 30 turns from a per-turn hook, the system prompt or the startup file, against 6 of 30 with no rule ([finding](findings/rule-placement/README.md)).
@@ -310,21 +315,21 @@ These notes draw on several runs, each linked. Numbers from different runs come 
 
 ### OpenClaw (Opus 5.5 and GPT-6.1 Sol)
 
-- **About twice the cost on Opus.** On the multi-user tasks, $0.44 per solved task against $0.19 to $0.24 for the other Opus harnesses (no statistical test), so it ranks 4 there: the other three cost clearly less. It is also the slowest, at 99.4 s per try. On Sol it shares rank 1 with Codex. On the coding tasks it ranks 3 on Opus, with Hermes Agent, and 4 on Sol ([finding](findings/harness-cost/README.md)).
+- **About twice the cost on Opus.** On the multi-user tasks, $0.40 per solved task ($0.44 before the 2026-11-09 correction) against $0.18 to $0.23 for the other Opus harnesses (no statistical test), so it ranks 4 there: the other three cost clearly less. It is also the slowest, at 99.4 s per try. On Sol it shares rank 1 with Codex. On the coding tasks it ranks 3 on Opus, with Hermes Agent, and 4 on Sol ([finding](findings/harness-cost/README.md)).
 - **The money goes to cache writes.** About 81% of its extra cost over Claude Code on Opus is cache writes: it re-sends a much bigger system prompt and bigger tool results. On Sol, most of its gap to Codex is output (282,492 output tokens against 32,226), and $0.036 per try of it is one timed-out request that our proxy charged at the most it could have cost ([finding](findings/harness-cost/README.md)).
 - **On Sol, it follows per-turn rules, and a skill nobody mentioned worked.** 30 of 30 turns from a per-turn hook or the startup file (it has no system-prompt setting), and 29 of 30 from an unmentioned skill. A rule given only once was followed in 4 of 10 later turns (no statistical test; the test could only detect a 39-point gap) ([finding](findings/rule-placement/README.md)).
 - **Its minimal prompt is a lead, not proof.** On Opus it cut $0.023 per try with pass rate +7.5 points on easy tasks. The retest on harder tasks hit the floor (nothing passed), so it is untested there ([finding](findings/prompt-cuts/README.md)).
 
 ### Hermes Agent (Opus 5.5 and GPT-6.1 Sol)
 
-- **Never the cheapest.** On the multi-user tasks it ranks 2 on Opus at $0.24 per solved task (64.6 s per try), because QM costs clearly less, and 3 on Sol at $0.19 (81.5 s), because Codex and OpenClaw cost clearly less. On the coding tasks it ranks 3 on both models ([finding](findings/harness-cost/README.md)).
+- **Never the cheapest.** On the multi-user tasks it ranks 2 on Opus at $0.23 per solved task ($0.24 before the 2026-11-09 correction; 64.6 s per try), because QM costs clearly less, and 3 on Sol at $0.19 (81.5 s), because Codex and OpenClaw cost clearly less. On the coding tasks it ranks 3 on both models ([finding](findings/harness-cost/README.md)).
 - **It sends more per request on Sol.** 423 kB more tool descriptions per try and 16.7 requests per try against Codex's 11.6, which is why it costs $0.023 more per try than Codex ([finding](findings/harness-cost/README.md)).
 - **On Sol, it obeys the hook and the system prompt, not skills.** 30 of 30 turns from either. A skill nobody mentioned did nothing (4 of 30, the same as no rule; it was opened 0 times). A rule given only once was followed in 2 of 10 later turns (no statistical test; the test could only detect a 39-point gap) ([finding](findings/rule-placement/README.md)).
 - **Most of its prompt stayed, for safety.** For 5 of the 7 parts of its built-in prompt we tried removing, our safety rule said to keep the part. All 5 rest on one task where Opus read outside what the person asking may see, in every harness ([finding](findings/prompt-cuts/README.md)).
 
 ### QM (Pi loop, Opus 5.5)
 
-- **Lowest cost estimate per solved task on Opus.** $0.19 [$0.13, $0.28], sharing rank 1 with Claude Code, and tied fastest at 40.1 s, of which 16.1 s is our rig starting its stack; 24.0 s in turns ([finding](findings/harness-cost/README.md)).
+- **Lowest cost estimate per solved task on Opus.** $0.18 [$0.12, $0.27] ($0.19 before the 2026-11-09 correction), sharing rank 1 with Claude Code, and tied fastest at 40.1 s, of which 16.1 s is our rig starting its stack; 24.0 s in turns ([finding](findings/harness-cost/README.md)).
 - **Cheaper per try than Claude Code.** Claude Code cost $0.041 more per try [+$0.020, +$0.061] ([finding](findings/harness-cost/README.md)).
 - **Caveat:** QM ran on Docker's default network, not our internal one. Its multi-user comparisons are untested, and its cost comparison with Claude Code did not hold the network fixed ([finding](findings/harness-cost/README.md)).
 - **On coding tasks, with its own loop instead of Pi's:** within 10 points of Hermes Agent, OpenClaw and Pi on Opus 5.5 (82.7% against their 79.3%), at 1.10 times their cost per solved task [0.99, 1.22]. It ranks 2 there, because Pi costs clearly less ([report](docs/benchmarks/2026-11-21-qm-shootout-followup/README.md)).
@@ -351,10 +356,10 @@ To check one finding from its saved data, or rerun one setup with your own key u
 
 ## Words we use
 
-- **Frontier model:** one of the newest, most capable models. Here that means Claude Opus 5.5 and GPT-6.1 Sol.
+- **Frontier model:** one of the newest, most capable models. Here that means Claude Opus 5.5, GPT-6.2 Sol (and GPT-6.1 Sol in earlier ranking runs), and the other frontier models in the shootout.
 - **Harness:** the program around the model (system prompt, tools, memory). Claude Code, Codex, OpenClaw, Hermes Agent, Pi and QM are harnesses. "QM (Pi loop)" is QM running with Pi as its inner engine.
 - **Terminal-Bench 2.1:** a public benchmark of coding tasks done at a command line.
-- **The model's own harness:** the harness made by the model's maker: Claude Code for Opus 5.5, Codex for GPT-6.1 Sol.
+- **The model's own harness:** the harness made by the model's maker: Claude Code for Opus 5.5, Codex for GPT-6.2 Sol, GPT-6.1 Sol and GPT-6 Astra, Gemini CLI for Gemini 4 Carbon, Grok Build for Grok 4.7, and Muse Code for Muse Wonder.
 - **Cell:** one setup we score, meaning one harness on one model. Each table row is a cell.
 - **Try:** one attempt at one task. A **run** is a whole experiment, with all its tries.
 - **Pass rate:** the share of tasks solved: each task's share of passing tries, averaged over tasks.

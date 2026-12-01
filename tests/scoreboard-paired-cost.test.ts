@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildAll, loadEntries, pairedCostPath, perTaskCosts, ratioOf, readResults } from '../scripts/scoreboard/build.ts';
+import { buildAll, loadEntries, pairedCostPath, passDeltaOf, perTaskCosts, ratioOf, readResults } from '../scripts/scoreboard/build.ts';
 import { entryRecords, pairedCostTable } from '../scripts/scoreboard/paired-cost.ts';
 import { analyzeFrontier, type FrontierSpec } from '../scripts/frontier-harbor/analyze.ts';
 import type { TrialRecord } from '../runner/contracts.ts';
@@ -52,6 +52,22 @@ describe('scoreboard paired cost tables', () => {
       }
     }
     expect(checked).toBe(24);
+  });
+
+  test("pairedPassDeltas reproduces frontier-harness-2026-11's published paired pass-rate differences and p-values (including opus-pi vs opus-cc)", () => {
+    const t = tables.find((x) => x.entry.run_id === 'frontier-harness-2026-11')!;
+    const analysis = readJson('docs/benchmarks/2026-11-07-frontier-harness/results/analysis/analysis.json') as {
+      pairs: Array<{ cell: string; home: string; delta: number; ci95: [number, number]; p_two_sided: number }>;
+    };
+    const r4 = (x: number) => Number(x.toFixed(4));
+    for (const p of analysis.pairs) {
+      const mine = passDeltaOf(t.pass_pairs, p.cell, p.home)!;
+      expect([p.cell, p.home, r4(mine.delta!), mine.ci95!.map(r4), r4(mine.p_two_sided!)] as unknown[]).toEqual([
+        p.cell, p.home, r4(p.delta), p.ci95.map(r4), r4(p.p_two_sided),
+      ]);
+    }
+    const piVsCc = passDeltaOf(t.pass_pairs, 'opus-pi', 'opus-cc')!;
+    expect(piVsCc.p_two_sided).toBeGreaterThan(0.05);
   });
 
   test('a lookup-fails id with no trial record is refused, so a typo never turns a lookup back into a solve', () => {

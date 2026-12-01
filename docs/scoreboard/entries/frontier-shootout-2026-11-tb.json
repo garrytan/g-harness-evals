@@ -12,6 +12,10 @@
     "public": true
   },
   "use_case": "codegen",
+  "effort": {
+    "mode": "effort-pinned",
+    "label": "effort-pinned: high"
+  },
   "tasks": {
     "file": "results/analysis/analysis.json",
     "path": "cells[id=opus-claude-code].pass_rate.n"
@@ -339,7 +343,7 @@
     "A provider safety-filter stop counts as a fail. Stops hit more than 5% of trials in every Claude Opus 5.5, Claude Fable 5.2, Gemini 4 Carbon and Gemini 4 Hydrogen cell (6.4% to 16.7%).",
     "The calls lean on that rule. With stopped trials left out, 14 of the 29 calls here change: 7 go from within 10 points to can't tell apart (GPT-6 Astra in all three harnesses, Muse Wonder in Hermes Agent and Pi, GPT-6.1 Sol in Pi and Hermes Agent), 6 go from can't tell apart to behind (Grok 4.7 in all three, Muse Wonder in OpenClaw, DeepSeek V4.1 Flash 1017 in Pi and Hermes Agent), and Claude Fable 5.2 in Hermes Agent goes from behind to within 10 points. The analysis gives every call both ways.",
     "GLM 5.3 ran on Novita's fp8 host through OpenRouter, not Z.ai's own endpoint. The preregistered Baidu fp8 host is reported as provider endpoint unavailable (host delisted 2026-11-24 23:26Z), amendment 25.",
-    "Ranks and cost ratios score the 3 Gemini 4 Carbon trials in Hermes Agent that amendment 6 rescored by the original rule, as infra errors left out of their pair; pass rates and costs per solve score them by amendment 6. With them scored, no rank or shown ratio changes.",
+    "Ranks, paired pass-rate guards, and cost ratios score the 3 Gemini 4 Carbon trials in Hermes Agent that amendment 6 rescored by the original rule, as infra errors left out of their pair (51 paired tasks); pass rates and costs per solve score them by amendment 6 (52 tasks). With them scored, no rank or shown cost ratio changes (the Carbon Hermes paired pass-rate gap shifts slightly from -10.5 points, p = 0.014 vs Pi and -9.2 points, p = 0.043 vs Gemini CLI to -10.3 points, p = 0.011 and -10.3 points, p = 0.026).",
     "Gemini 4 Carbon's list price doubles from 2026-12-01, which doubles its cost per solved task; the analysis gives each Carbon cell's figure at the new rate.",
     "Own-harness rows (Claude Code, Codex, Gemini CLI, Grok Build, Muse Code) are descriptive: each runs only its own lab's model, so it is in no comparison.",
     "Claude Sonnet 5.5 ran in Pi and OpenClaw as a one-run exception. This page shows no appendix-grade model, so its two cells and their two calls are in the run's analysis only.",
