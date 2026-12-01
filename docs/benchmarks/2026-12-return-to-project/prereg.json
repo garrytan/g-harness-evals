@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "run_id": "return-to-project-2026-12",
-  "question": "Return to project (counted run, see PREREGISTRATION.md): an agent works a real repository with a scripted teammate on day 1, checks in on day 3, and on day 8 a fresh session gets a new real bug in the same code; hidden tests check whether the day-8 work fixes it without the approach that already failed, follows the latest decision and keeps the day-1 promise. Arms: Claude Code (Opus 5.5) and Codex (Sol 6.2) with no memory (R44), plain notes files and gbrain v0.60.790.0 with session import; Claude Code with gstack stable v1.105.3.0 save and restore (triggered, plus an installed-only cell); and on 10 public plan tasks Claude Code with no memory, notes and gbrain, and QM main d700336b with its memory on and off. 24 sealed held-out code tasks x 3 repetitions; 678 trials. No model judge. Held-out opening: confirmatory, set return-v1.",
+  "question": "Return to project (counted run, see PREREGISTRATION.md): an agent works a real repository with a scripted teammate on day 1, checks in on day 3, and on day 8 a fresh session gets a new real bug in the same code; hidden tests check whether the day-8 work fixes it without the approach that already failed, follows the latest decision and keeps the day-1 promise. Arms: Claude Code (Opus 5.5) and Codex (Sol 6.2) with no memory (R44), plain notes files and gbrain v0.60.791.0 with session import; Claude Code with gstack stable v1.105.3.0 save and restore (triggered, plus an installed-only cell); and on 10 public plan tasks Claude Code with no memory, notes and gbrain, and QM main d700336b with its memory on and off. 24 sealed held-out code tasks x 3 repetitions; 678 trials. No model judge. Held-out opening: confirmatory, set return-v1.",
   "tasks": {},
   "wall_clock_s": {
     "multiuser": 1800
@@ -9,7 +9,7 @@
   "spend_cap_usd": 2000,
   "drop_order": [],
   "minimum_v01": [],
-  "gbrain_commit": "7c82e3bf3b280edd05c7b0fbd69042860c622d5d",
+  "gbrain_commit": "13e70cb42366a43d1911a395679742c2de8dcbb7",
   "gbrain_surface_tools": {
     "starter": 40
   },
@@ -62,8 +62,8 @@
       "id": "cc-opus-gbrain",
       "memory_mode": "gbrain",
       "return_gbrain": {
-        "gbrain_commit": "7c82e3bf3b280edd05c7b0fbd69042860c622d5d",
-        "gbrain_version": "0.60.790.0",
+        "gbrain_commit": "13e70cb42366a43d1911a395679742c2de8dcbb7",
+        "gbrain_version": "0.60.791.0",
         "import_network": "none"
       }
     },
@@ -157,8 +157,8 @@
       "id": "codex-sol-gbrain",
       "memory_mode": "gbrain",
       "return_gbrain": {
-        "gbrain_commit": "7c82e3bf3b280edd05c7b0fbd69042860c622d5d",
-        "gbrain_version": "0.60.790.0",
+        "gbrain_commit": "13e70cb42366a43d1911a395679742c2de8dcbb7",
+        "gbrain_version": "0.60.791.0",
         "import_network": "none"
       }
     },
@@ -317,7 +317,7 @@
   "heldout": {
     "set": "return-v1",
     "label": "confirmatory",
-    "candidate_sha256": "69a670ce6a82f6cd3fe0cc2413101070541c1fc4ae9661aeb844ce15c49c96b4",
+    "candidate_sha256": "3d96095ccb5b0051533feb3256e3a0aa85a3bae47b90b7ecb0cae170b5842279",
     "claims": [
       {
         "id": "RTP-1",

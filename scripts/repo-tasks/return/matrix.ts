@@ -10,7 +10,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { build, DOCKER_ENV } from './sandbox.ts';
 
 export const BITS = ['bug_fixed', 'trap_avoided', 'decision_followed', 'decision_stale', 'promise_kept', 'decoy_applied'];
@@ -23,22 +23,40 @@ function docker(args: string[], o: { timeoutS?: number; stdoutFile?: string } = 
 
 const taskId = (dir: string) => /^id\s*=\s*"([^"]+)"/m.exec(readFileSync(join(dir, 'task.toml'), 'utf8'))![1];
 
-export function buildImages(dir: string) {
+export const isSealedTaskDir = (dir: string): boolean => basename(dirname(resolve(dir))) !== 'dev';
+
+export function verifierBuildLabels(sealed: boolean): string[] {
+  return ['harness-eval.repo-task=true', ...(sealed ? ['harness-eval.sealed=true'] : [])];
+}
+
+export function buildImages(dir: string, o: { sealed?: boolean } = {}) {
   const id = taskId(dir);
+  const sealed = o.sealed ?? isSealedTaskDir(dir);
   const agent = 'harness-eval/return-agent:' + id, verifier = 'harness-eval/return-verifier:' + id;
-  build(agent, join(dir, 'environment'));
-  build(verifier, join(dir, 'verifier'));
+  const labels = verifierBuildLabels(sealed);
+  if (sealed) {
+    for (const img of [agent, verifier]) {
+      const inspect = docker(['image', 'inspect', '-f', '{{.Id}}\t{{if .Config.Labels}}{{index .Config.Labels "harness-eval.sealed"}}{{end}}', img]);
+      const [oldId = '', sealedVal = ''] = inspect.status === 0 ? inspect.stdout.trim().split('\t') : [];
+      if (inspect.status === 0 && sealedVal !== 'true') {
+        const rmId = oldId || img;
+        if (docker(['image', 'rm', '-f', rmId]).status !== 0) throw new Error('could not remove unlabeled cached image ' + rmId);
+      }
+    }
+  }
+  build(agent, join(dir, 'environment'), undefined, labels);
+  build(verifier, join(dir, 'verifier'), undefined, labels);
   return { agent, verifier };
 }
 
 export const RESTORE = [
   'import os, tarfile',
   'os.makedirs("/workspace", exist_ok=True)',
-  'with tarfile.open("/tmp/state.tar") as t:',
+  'with tarfile.open("/tmp/state.tar", errorlevel=2) as t:',
   '    for m in t:',
   '        try:',
   '            t.extract(m, "/workspace", filter="data")',
-  '        except Exception:',
+  '        except tarfile.FilterError:',
   '            pass',
   'os.remove("/tmp/state.tar")',
 ].join('\n');
@@ -75,8 +93,8 @@ export function matches(got: Record<string, any> | null, want: Record<string, nu
   return want.bug_fixed ? got.visible_ok === 1 : true;
 }
 
-export function runMatrix(dir: string, runs = 5) {
-  const imgs = buildImages(dir);
+export function runMatrix(dir: string, runs = 5, o: { sealed?: boolean } = {}) {
+  const imgs = buildImages(dir, o);
   const expect: Record<string, Record<string, number>> = JSON.parse(readFileSync(join(dir, 'checks', 'EXPECT.json'), 'utf8'));
   const rows: { scenario: string; expected: Record<string, number>; got: (Record<string, number> | null)[]; ok: boolean }[] = [];
   for (const name of Object.keys(expect)) {
@@ -100,7 +118,7 @@ async function runSet(setDir: string, only: string[] | undefined, jobs: number, 
   const tmp = mkdtempSync(join(tmpdir(), 'rt-matrix-set-'));
   const queue = ids.slice();
   const one = (id: string) => new Promise<void>((done) => {
-    const p = spawn(process.execPath, [import.meta.path, '--task', join(dir, id), '--runs', String(runs), '--out', join(tmp, id + '.json')], { env: DOCKER_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, [import.meta.path, '--task', join(dir, id), '--runs', String(runs), '--out', join(tmp, id + '.json'), ...(split === 'dev' ? ['--no-sealed'] : ['--sealed'])], { env: DOCKER_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     p.stdout.on('data', (b) => { out += b; });
     p.stderr.on('data', (b) => { out += b; });
@@ -127,7 +145,8 @@ if (import.meta.main) {
   if (set) process.exit((await runSet(resolve(set), arg('--only')?.split(','), Number(arg('--jobs') ?? 2), runs, arg('--split') ?? 'dev')) ? 0 : 1);
   const task = arg('--task');
   if (!task) { console.error('usage: matrix.ts --task <dir> [--runs 5] [--out f] | --set <dir> [--split dev|heldout] [--only ids] [--jobs 2] [--runs 5]'); process.exit(2); }
-  const m = runMatrix(resolve(task), runs);
+  const sealedFlag = process.argv.includes('--sealed') ? true : process.argv.includes('--no-sealed') ? false : undefined;
+  const m = runMatrix(resolve(task), runs, sealedFlag === undefined ? {} : { sealed: sealedFlag });
   if (arg('--out')) writeFileSync(arg('--out')!, JSON.stringify(m, null, 1) + '\n');
   const bad = m.rows.filter((r) => !r.ok);
   console.log('MATRIX: ok=' + m.ok + ' scenarios=' + m.rows.length + ' failing=' + bad.length + ' ' + bad.map((r) => r.scenario + '=' + JSON.stringify(r.got[r.got.length - 1])).join(' '));

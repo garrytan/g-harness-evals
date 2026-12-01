@@ -355,8 +355,8 @@ test('every committed preregistration still loads; only the gbrain arm, the comp
         expect(c.gbrain).toEqual({ surface: 'starter', install: c.harness === 'qm' ? 'mcp' : 'gbrain-installer', llm: 'proxy', extraction_model: 'anthropic:claude-haiku-5-5' });
       }
       else if (p.run_id === 'return-to-project-2026-12') {
-        // The return-to-project run at gbrain v0.60.790.0 (7c82e3bf): only Claude Code's plan cell carries gbrain, as a member brain with live ingestion.
-        expect(p.gbrain_commit).toBe('7c82e3bf3b280edd05c7b0fbd69042860c622d5d');
+        // The return-to-project run at gbrain v0.60.791.0 (13e70cb4, Amendment 1; the plan froze at v0.60.790.0): only Claude Code's plan cell carries gbrain, as a member brain with live ingestion.
+        expect(p.gbrain_commit).toBe('13e70cb42366a43d1911a395679742c2de8dcbb7');
         if (!c.gbrain) continue;
         expect(c.id).toBe('cc-opus-gbrain-plan');
         expect(c.gbrain).toEqual({ surface: 'starter', brain: 'member', scope: 'member-sources', channel_remember: 'conversation', ingest: 'live' });

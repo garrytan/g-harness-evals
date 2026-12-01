@@ -182,7 +182,13 @@ const agentDockerfile = (srcRoot: string) => [
   ...(SPLIT === 'dev' ? [] : ['LABEL harness-eval.sealed=true']),
 ].join('\n') + '\n';
 
-const verifierDockerfile = () => [...BASE_DOCKER, 'COPY . /tests/', 'ADD tests.tar /tests/', 'RUN rm -f /tests/Dockerfile /tests/requirements.lock /tests/tests.tar && chmod -R go-rwx /tests'].join('\n') + '\n';
+export const verifierDockerfile = (split = SPLIT) => [
+  ...BASE_DOCKER,
+  'COPY . /tests/',
+  'ADD tests.tar /tests/',
+  'RUN rm -f /tests/Dockerfile /tests/requirements.lock /tests/tests.tar && chmod -R go-rwx /tests',
+  ...(split === 'dev' ? [] : ['LABEL harness-eval.sealed=true']),
+].join('\n') + '\n';
 
 const PASS_PLUGIN = [
   "cat > rt_pass.py <<'EOF'", 'import pytest', '', '',

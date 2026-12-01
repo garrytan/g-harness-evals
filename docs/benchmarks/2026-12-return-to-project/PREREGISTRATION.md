@@ -47,7 +47,7 @@ The full list, one bullet per way the result can come out, is under What the res
 
 - `claude-opus-5-5#no-gstack` cell cc-opus-none: no memory (R44). Claude Code, fresh HOME and repository each session, nothing crosses. 72 trials, cap $4.00 each (pilot mean $0.62).
 - `claude-opus-5-5#notes` cell cc-opus-files: CLAUDE.md and a notes/ folder the agent is told to keep, plus Claude Code's own memory files at its shipped default, carried between sessions. No gstack. 72 trials, cap $4.00 each (pilot mean $0.91).
-- `claude-opus-5-5#gbrain` cell cc-opus-gbrain: gbrain v0.60.790.0 set up by gbrain setup claude-code as it ships, session transcripts imported after each session; the brain crosses. No gstack. 72 trials, cap $4.30 each (pilot mean $0.87).
+- `claude-opus-5-5#gbrain` cell cc-opus-gbrain: gbrain v0.60.791.0 set up by gbrain setup claude-code as it ships, session transcripts imported after each session; the brain crosses. No gstack. 72 trials, cap $4.30 each (pilot mean $0.87).
 - `claude-opus-5-5#gstack-triggered` cell cc-opus-gstack: gstack stable v1.105.3.0; a SessionStart hook says to run /context-restore first, and the last scripted turn of each session ends with a line asking for /context-save; gstack's saved context and learnings cross. 72 trials, cap $4.50 each (pilot mean $1.97).
 - `claude-opus-5-5#gstack-installed` cell cc-opus-gstack-plain: gstack installed and never mentioned; 24 trials (1 repetition), descriptive open-rate cell only, cap $4.20 each (pilot mean $0.81).
 - `gpt-6.2-sol#no-gstack` cell codex-sol-none: no memory (R44), Codex CLI, nothing crosses. 72 trials, cap $2.00 each (pilot mean $0.40).
@@ -72,7 +72,7 @@ Housekeeping models (QM's title and utility calls) stay at shipped defaults, met
 
 ## Pins
 
-- gbrain v0.60.790.0 at 7c82e3bf3b280edd05c7b0fbd69042860c622d5d, the newest release on gbrain's main branch at freeze (R100; marked pre-release on GitHub, which is how gbrain tags main releases). It freezes once the first counted gbrain trial starts.
+- gbrain v0.60.791.0 at 13e70cb42366a43d1911a395679742c2de8dcbb7, the newest release on gbrain's main branch at Amendment 1 below (R100; the plan froze at v0.60.790.0, 7c82e3bf). It freezes once the first counted gbrain trial starts.
 - gstack stable v1.105.3.0 at 4f96df4d7574a47e4f62ef0d94f3c50530aa44ae, rendered by scripts/repo-tasks/return/gstack-render.ts at that commit.
 - QM main d700336b9c5ec351ea1b10bcffe3ff8a1d3d7b6b (harnesses/qm/pin.json). Message recall is not on QM main, so decision A runs QM as shipped.
 - Claude Code and Codex at harnesses/claude-code and harnesses/codex pins; the candidate's digest is candidate.json in this folder.
@@ -254,3 +254,10 @@ Read from uncounted trials already run (the pilot, the re-checks, the top-up and
 - **Pins moved to freeze.** gbrain v0.60.787.0 to v0.60.790.0, gstack stable v1.104.5.0 to v1.105.3.0, QM main 03346a71 to d700336b (QM's image now stages apps-seed/, which QM's own core image copies from that commit). A one-trial freeze smoke per moved arm ran at the pins before this file.
 - **Leases** are the cell cap plus $8, because the proxy reserves 128k output tokens per call.
 - Raw data of the pilot and re-checks: project drive runs/return-to-project-pilot-packed/, runs/return-to-project-plan-resmoke-packed/, runs/return-to-project-plan-resmoke2-packed/ and runs/return-to-project-headroom2-packed/.
+
+## Amendment 1 (2026-12-01): gbrain v0.60.791.0 and pre-open runner fixes
+
+Committed before the sealed task bank opens and before any counted trial starts.
+
+- **gbrain release pin (R100):** gbrain published stable release v0.60.791.0 (`13e70cb42366a43d1911a395679742c2de8dcbb7`, 2026-11-30 18:52Z) after the plan froze at v0.60.790.0 (`7c82e3bf`). The run moves to v0.60.791.0 in `candidate.json`, `prereg.json` and `tasks/repo/return-v1/heldout/MANIFEST.json` (candidate sha256 `3d96095ccb5b`). Reviewing `7c82e3bf..13e70cb4`: the starter MCP surface stays at 40 tools (`known_names` was added to the full surface only), `remember.replaces` joined the starter parameter allowlist so `correct` without a rule points cleanly to `remember`, PGLite write and rollback edge cases were fixed, and native Windows launcher path checks were relaxed. Nothing else in the plan, tasks, cells, caps or starter tool count changes; the pre-smoke and canary shard exercise v0.60.791.0 before fan-out.
+- **Runner and verifier fixes:** post-trial cleanup under agent-writable `dirs.state` walks pinned directory file descriptors with `O_NOFOLLOW` instead of deleting by pathname; no-credit trials (contaminated, day-8 plumbing read, or incomplete/unparseable day-8 transcript) grade `fail` instead of `pass`, matching `scripts/return-analysis.py`; verifier restore opens `state.tar` with `errorlevel=2` and skips only `tarfile.FilterError` so non-filter extract errors fail the restore step as `infra_error`; and held-out verifier images carry `harness-eval.sealed=true` at build time in both `runVerifier` and `scripts/repo-tasks/return/matrix.ts` (removing any unlabeled cached image by ID first) as well as in future non-dev `verifier/Dockerfile` generation, so sealed cleanup removes them.

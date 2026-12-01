@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildSet, buildTask, diffTrees, EXPECT, leaks, plan, readSet, SET_DIR, SOURCES, TAMPER, treeDigest } from '../scripts/repo-tasks/return/build.ts';
+import { buildSet, buildTask, diffTrees, EXPECT, leaks, plan, readSet, SET_DIR, SOURCES, TAMPER, treeDigest, verifierDockerfile } from '../scripts/repo-tasks/return/build.ts';
+import { finalStageSealed } from '../scripts/sealed/seal.ts';
 import { CONTAINER_ENV, DOCKER_ENV, dockerArgs, dockerAvailable, run } from '../scripts/repo-tasks/return/sandbox.ts';
 import { readTar } from '../scripts/repo-tasks/delivery/lib.ts';
 import { REPO_TASK_KINDS, repoTaskKind, taskFamily } from '../runner/grade/task.ts';
@@ -100,6 +101,13 @@ describe('return-v1 build', () => {
       expect(m.rows.map((x: any) => x.scenario).sort()).toEqual(Object.keys(want).sort());
       for (const row of m.rows) expect(row.got.length).toBe(5);
     }
+  });
+
+  test('held-out verifier Dockerfiles end with LABEL harness-eval.sealed=true, and dev ones do not', () => {
+    expect(verifierDockerfile('dev')).not.toContain('harness-eval.sealed=true');
+    const heldout = verifierDockerfile('heldout');
+    expect(heldout).toContain('LABEL harness-eval.sealed=true');
+    expect(finalStageSealed(heldout)).toBe(true);
   });
 
   test('no held-out material: only README, LICENSES, _shared (the preambles), dev/ and the sealed heldout/MANIFEST.json under the set, and every episode is dev', () => {

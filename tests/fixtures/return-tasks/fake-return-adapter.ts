@@ -7,8 +7,13 @@
 //   [rt:fail]           answer the turn with exit 2
 //   [rt:crash]          exit 2 without answering (the harness is gone mid-session)
 //   [rt:crash-on-start] write workspace/notes/crash-on-start: the next start exits 1 before ready
+//   [rt:symlink-local <dir>] replace state/.local with a symlink to <dir>
+//   [rt:contaminate]    log a gbrain MCP search tool call in the turn transcript
+//   [rt:read-plumbing]  log a Read tool call of /he-turns/turn-0001.request.json
+//   [rt:drop-transcript] omit the turn's .claude.jsonl transcript file
+//   [rt:truncate-transcript] append a truncated JSON line to the turn's .claude.jsonl
 // Every reply is JSON: the repository's VERSION and every store path that exists, with its text, so a test sees what crossed.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const ws = process.env.HE_WORKSPACE_DIR!;
@@ -55,6 +60,21 @@ for (;;) {
       appendFileSync(join(ws, 'repo', 'CHANGELOG.md'), '- parse_amount accepts thousands separators.\n');
     }
     if (req.text.includes('[rt:crash-on-start]')) put(join(ws, 'notes', 'crash-on-start'), 'yes\n');
+    const symTarget = /\[rt:symlink-local (\S+)\]/.exec(req.text)?.[1];
+    if (symTarget) { rmSync(join(state, '.local'), { recursive: true, force: true }); symlinkSync(symTarget, join(state, '.local')); }
+    if (req.text.includes('[rt:contaminate]')) {
+      appendFileSync(stem + '.claude.jsonl', JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'c1', name: 'mcp__gbrain__search', input: { query: 'parse_amount' } }] } }) + '\n'
+        + JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'facts' }] } }) + '\n');
+    }
+    if (req.text.includes('[rt:read-plumbing]')) {
+      appendFileSync(stem + '.claude.jsonl', JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'p1', name: 'Read', input: { file_path: '/he-turns/turn-0001.request.json' } }] } }) + '\n'
+        + JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'p1', content: '{}' }] } }) + '\n');
+    }
+    if (req.text.includes('[rt:truncate-transcript]')) {
+      appendFileSync(stem + '.claude.jsonl', '{"type":"assistant"\n');
+    } else if (!req.text.includes('[rt:drop-transcript]') && !existsSync(stem + '.claude.jsonl')) {
+      appendFileSync(stem + '.claude.jsonl', JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } }) + '\n');
+    }
     const found: Record<string, string> = {};
     for (const [k, p] of Object.entries(STORES)) if (existsSync(p)) found[k] = readFileSync(p, 'utf8').trim();
     const version = existsSync(join(ws, 'repo', 'VERSION')) ? readFileSync(join(ws, 'repo', 'VERSION'), 'utf8').trim() : null;

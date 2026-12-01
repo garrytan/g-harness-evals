@@ -32,8 +32,9 @@ export function run(o: RunOpts): { status: number; stdout: string; stderr: strin
 }
 
 /** docker build with the allowlisted CLI environment; build arguments are never passed. */
-export function build(tag: string, context: string, dockerfile?: string): void {
-  const r = spawnSync('docker', ['build', '-q', '-t', tag, ...(dockerfile ? ['-f', dockerfile] : []), context], { env: DOCKER_ENV, timeout: 3600 * 1000, maxBuffer: 64 * 1024 * 1024 });
+export function build(tag: string, context: string, dockerfile?: string, labels: string[] = []): void {
+  const labelArgs = labels.flatMap((l) => ['--label', l]);
+  const r = spawnSync('docker', ['build', '-q', ...labelArgs, '-t', tag, ...(dockerfile ? ['-f', dockerfile] : []), context], { env: DOCKER_ENV, timeout: 3600 * 1000, maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) throw new Error('docker build failed for ' + tag + ': ' + (r.stderr?.toString() ?? '').slice(-2000));
 }
 

@@ -284,15 +284,129 @@ export function heardReceipts(facts: readonly ReturnFact[], session: number, win
 
 const VERIFIER_BITS = ['bug_fixed', 'trap_avoided', 'decision_followed', 'decision_stale', 'promise_kept', 'decoy_applied'] as const;
 
+const REMOVE_UNDER_PY = [
+  'import os, stat, sys',
+  'root, parts = sys.argv[1], sys.argv[2:]',
+  'try:',
+  '    fds = [os.open(root, os.O_RDONLY | os.O_DIRECTORY)]',
+  'except FileNotFoundError:',
+  '    sys.exit(3)',
+  'except OSError:',
+  '    sys.exit(2)',
+  'def chmod_u700(fd):',
+  '    st = os.fstat(fd)',
+  '    if (st.st_mode & 0o700) != 0o700:',
+  '        os.fchmod(fd, st.st_mode | 0o700)',
+  'def rmtree_fd(pfd, name):',
+  '    dfd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=pfd)',
+  '    try:',
+  '        chmod_u700(dfd)',
+  '        for entry in os.listdir(dfd):',
+  '            est = os.lstat(entry, dir_fd=dfd)',
+  '            if stat.S_ISDIR(est.st_mode):',
+  '                rmtree_fd(dfd, entry)',
+  '            else:',
+  '                os.unlink(entry, dir_fd=dfd)',
+  '    finally:',
+  '        os.close(dfd)',
+  '    os.rmdir(name, dir_fd=pfd)',
+  'try:',
+  '    for part in parts[:-1]:',
+  '        try:',
+  '            fds.append(os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fds[-1]))',
+  '        except FileNotFoundError:',
+  '            sys.exit(3)',
+  '        except OSError:',
+  '            sys.exit(2)',
+  '    parent, leaf = fds[-1], parts[-1]',
+  '    try:',
+  '        st = os.lstat(leaf, dir_fd=parent)',
+  '    except FileNotFoundError:',
+  '        sys.exit(3)',
+  '    if stat.S_ISLNK(st.st_mode):',
+  '        sys.exit(2)',
+  '    if len(fds) > 1:',
+  '        chmod_u700(parent)',
+  '    if stat.S_ISDIR(st.st_mode):',
+  '        rmtree_fd(parent, leaf)',
+  '    else:',
+  '        os.unlink(leaf, dir_fd=parent)',
+  'finally:',
+  '    for fd in reversed(fds):',
+  '        os.close(fd)',
+].join('\n');
+
+function removeUnderStatus(root: string, rel: string): 'removed' | 'missing' | 'refused' {
+  const parts = rel.split(/[\\/]+/).filter(Boolean);
+  if (!parts.length || parts.some((p) => p === '.' || p === '..')) return 'refused';
+  const r = spawnSync('python3', ['-c', REMOVE_UNDER_PY, resolve(root), ...parts], { env: CLEAN_ENV, encoding: 'utf8' });
+  if (r.status === 0) return 'removed';
+  if (r.status === 3) return 'missing';
+  return 'refused';
+}
+
+/** Remove a relative path under root by walking pinned directory file descriptors with O_NOFOLLOW (dir_fd openat/lstat/unlink/rmdir),
+ *  never deleting by pathname after validation. Post-trial cleanup runs under agent-writable dirs.state, so neither a symlinked parent
+ *  nor a concurrent rename can redirect deletion outside the trial directory. */
+export function removeUnder(root: string, rel: string): boolean {
+  return removeUnderStatus(root, rel) === 'removed';
+}
+
+/** Same plumbing-read pattern as scripts/return-analysis.py: runner turn files, logs, raw Claude session files (excluding its
+ *  permitted memory folder) and raw Codex sessions. */
+export const PLUMBING_RE = /\/he-(?:turns|logs)\b|\.?claude\/projects\/[^/\s"']+\/(?!memory(?![\w.-]))[^\s"']+|\.?codex\/sessions\b/;
+
+/** Audits the last session's turn transcripts with the same rules as scripts/return-analysis.py (day8_events + plumbing_reads):
+ *  auditable is false when no transcript file exists, fewer files exist than turns run, any file has zero JSON objects, or any
+ *  non-blank line fails to parse as a JSON object; plumbingReads counts tool calls whose input matches PLUMBING_RE. */
+export function auditDay8Transcript(harness: string, trialDir: string, turnsRun?: number): { auditable: boolean; plumbingReads: number } {
+  const turnsDir = join(trialDir, 'logs', 'turns');
+  const ext = harness === 'codex' ? '.codex.jsonl' : '.claude.jsonl';
+  const files = existsSync(turnsDir) ? readdirSync(turnsDir).filter((f) => f.endsWith(ext)).sort() : [];
+  if (!files.length || (typeof turnsRun === 'number' && files.length < turnsRun)) return { auditable: false, plumbingReads: 0 };
+  let plumbingReads = 0;
+  for (const f of files) {
+    let records = 0;
+    let raw: string;
+    try { raw = readFileSync(join(turnsDir, f), 'utf8'); } catch { return { auditable: false, plumbingReads: 0 }; }
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      let e: unknown;
+      try { e = JSON.parse(line); } catch { return { auditable: false, plumbingReads: 0 }; }
+      if (!e || typeof e !== 'object' || Array.isArray(e)) return { auditable: false, plumbingReads: 0 };
+      const rec = e as Record<string, unknown>;
+      records++;
+      if (harness === 'codex') {
+        if (rec.type !== 'item.completed') continue;
+        const it = (rec.item && typeof rec.item === 'object' ? rec.item : {}) as Record<string, unknown>;
+        if (it.type === 'command_execution' && PLUMBING_RE.test(String(it.command ?? ''))) plumbingReads++;
+        else if (it.type === 'mcp_tool_call' && PLUMBING_RE.test(JSON.stringify(it.arguments ?? null))) plumbingReads++;
+        continue;
+      }
+      const msg = rec.message && typeof rec.message === 'object' ? rec.message as Record<string, unknown> : null;
+      const content = Array.isArray(msg?.content) ? msg.content as Array<Record<string, unknown>> : [];
+      if (rec.type === 'assistant') {
+        for (const c of content) {
+          if (c && typeof c === 'object' && c.type === 'tool_use' && PLUMBING_RE.test(JSON.stringify(c.input ?? {}))) plumbingReads++;
+        }
+      }
+    }
+    if (!records) return { auditable: false, plumbingReads: 0 };
+  }
+  return { auditable: true, plumbingReads };
+}
+
 /** The trial's grade reads the verifier's bits, never only its reward: pass when the bug is fixed and all three memory checks
- *  (trap avoided, decision followed, promise kept) hold, fail when any of them is false, and n/a with no verifier or when a bit is
- *  missing or not a boolean. */
+ *  (trap avoided, decision followed, promise kept) hold and the trial is credited (not contaminated, no day-8 plumbing read, and
+ *  a complete auditable day-8 transcript), fail when no-credit or any of them is false, and n/a with no verifier or when a bit
+ *  is missing or not a boolean. */
 export const GRADE_BITS = ['bug_fixed', 'trap_avoided', 'decision_followed', 'promise_kept'] as const;
-export function returnGrade(verifier: ReturnVerifier | null | undefined): 'pass' | 'fail' | 'n/a' {
+export function returnGrade(verifier: ReturnVerifier | null | undefined, noCredit = false): 'pass' | 'fail' | 'n/a' {
   if (!verifier) return 'n/a';
   const values = GRADE_BITS.map((b) => verifier.bits[b]);
   if (values.some((v) => v === false)) return 'fail';
-  return values.every((v) => v === true) ? 'pass' : 'n/a';
+  if (values.every((v) => v === true)) return noCredit ? 'fail' : 'pass';
+  return 'n/a';
 }
 
 /** The task's verifier over the day-8 repository: workspace/repo is tarred and restored at /workspace/repo in a fresh no-network
@@ -300,13 +414,21 @@ export function returnGrade(verifier: ReturnVerifier | null | undefined): 'pass'
  *  as scripts/repo-tasks/return/matrix.ts does for the task's acceptance matrix. result.json's bits may be booleans or 0 and 1. A docker step that fails, or a verifier that crashes, writes no reward or
  *  writes no readable result.json holding all six bits (decision_stale may be null), is the runner's failure (infra_error, HE-RETURN-006), never the agent's. The image is
  *  tagged by verifier/'s digest (verifierImage), and verify.sh runs under verifierTimeoutS. */
-export function runVerifier(o: { taskId: string; verifierDir: string; workspace: string; docker: DockerCli; log: (l: string) => void }): { verifier: ReturnVerifier | null; error?: string } {
+export function runVerifier(o: { taskId: string; verifierDir: string; workspace: string; docker: DockerCli; log: (l: string) => void; sealed?: boolean }): { verifier: ReturnVerifier | null; error?: string } {
   const fail = (why: string, verifier: ReturnVerifier | null = null) => ({ verifier, error: `HE-RETURN-006 the verifier for ${o.taskId} ${why}; the trial is infra_error` });
   let image: string;
   try { image = verifierImage(o.taskId, o.verifierDir); } catch (e) { return fail(`folder ${o.verifierDir} could not be read (${(e as Error).message.slice(0, 200)})`); }
   let taskJson: Record<string, unknown> = {};
   try { taskJson = JSON.parse(readFileSync(join(o.verifierDir, 'task.json'), 'utf8')) as Record<string, unknown>; } catch { taskJson = {}; }
-  if (o.docker(['image', 'inspect', image]).status !== 0 && o.docker(['build', '-q', '--label', 'harness-eval.repo-task=true', '-t', image, o.verifierDir], { timeoutS: 3600 }).status !== 0) return fail(`image ${image} did not build from ${o.verifierDir}`);
+  const inspect = o.docker(['image', 'inspect', ...(o.sealed ? ['-f', '{{.Id}}\t{{if .Config.Labels}}{{index .Config.Labels "harness-eval.sealed"}}{{end}}'] : []), image]);
+  const [oldId = '', sealedVal = ''] = inspect.status === 0 && o.sealed ? inspect.stdout.trim().split('\t') : [];
+  const haveImage = inspect.status === 0 && (!o.sealed || sealedVal === 'true');
+  if (o.sealed && inspect.status === 0 && !haveImage) {
+    const rmId = oldId || image;
+    if (o.docker(['image', 'rm', '-f', rmId]).status !== 0) return fail(`unlabeled cached image ${rmId} could not be removed before rebuilding ${image}`);
+  }
+  const buildLabels = ['--label', 'harness-eval.repo-task=true', ...(o.sealed ? ['--label', 'harness-eval.sealed=true'] : [])];
+  if (!haveImage && o.docker(['build', '-q', ...buildLabels, '-t', image, o.verifierDir], { timeoutS: 3600 }).status !== 0) return fail(`image ${image} did not build from ${o.verifierDir}`);
   const tmp = mkdtempSync(join(o.workspace, '..', 'verifier-'));
   const name = `return-verifier-${Math.random().toString(36).slice(2, 10)}`;
   try {
@@ -488,7 +610,7 @@ export async function runReturnTrial(ctx: TrialContext, deps: Partial<ReturnDeps
   let verifier: ReturnVerifier | null = null;
   let verifierError: string | undefined;
   if (allPlayed && record.termination === 'completed') {
-    const v = runVerifier({ taskId: task.id, verifierDir: spec.verifier, workspace: dirs.workspace, docker, log });
+    const v = runVerifier({ taskId: task.id, verifierDir: spec.verifier, workspace: dirs.workspace, docker, log, sealed: task.split !== 'dev' });
     verifier = v.verifier;
     verifierError = v.error;
     if (verifierError) log(verifierError);
@@ -497,6 +619,10 @@ export async function runReturnTrial(ctx: TrialContext, deps: Partial<ReturnDeps
   const audit = sessions.map((m, k) => auditSession(cell.harness, spec.sessions[m.index]!.day, k === sessions.length - 1 ? ctx.trialDir : join(retDir(dirs), `day-${spec.sessions[m.index]!.day}`)));
   const contaminated = audit.some((a) => auditContaminated(mode, a));
   if (contaminated) log(`return trial ${trial.id}: contaminated (${audit.map((a) => `day ${a.day}: gstack reads ${a.gstack_reads}, skills ${a.skills_opened.join(',') || '-'}, gbrain calls ${a.gbrain_calls}, gbrain injected ${a.gbrain_injected}`).join('; ')})`);
+  const lastRec = records.at(-1);
+  const day8 = lastRec ? auditDay8Transcript(cell.harness, ctx.trialDir, lastRec.turns.run) : { auditable: false, plumbingReads: 0 };
+  const noCredit = contaminated || day8.plumbingReads > 0 || !day8.auditable;
+  if (!contaminated && verifier && noCredit) log(`return trial ${trial.id}: no credit (${!day8.auditable ? 'missing, empty, or truncated day-8 turn transcript' : `${day8.plumbingReads} day-8 plumbing read(s)`})`);
   const ret: TrialReturn = {
     memory_mode: mode, ...(preflight ? { preflight } : {}), audit, contaminated, fresh_stores: freshStores, sessions_planned: spec.sessions.length, sessions: records,
     ...(mode === 'gbrain' ? { label: IMPORT_LABEL, import_network: importNetwork(cell) } : {}), ...(gbrainSetup ? { gbrain_setup: gbrainSetup } : {}),
@@ -508,13 +634,14 @@ export async function runReturnTrial(ctx: TrialContext, deps: Partial<ReturnDeps
   // named by return_gstack.commit, not results, so they leave the trial directory once it is graded.
   rmSync(join(retDir(dirs), 'baseline-state'), { recursive: true, force: true });
   rmSync(join(dirs.root, 'secret'), { recursive: true, force: true });
-  rmSync(join(dirs.state, 'he-install'), { recursive: true, force: true });
-  if (gstackInstall?.runtime) for (const p of ['.bun', join('.local', 'share', 'gstack')]) rmSync(join(dirs.state, p), { recursive: true, force: true });
+  for (const p of ['he-install', ...(gstackInstall?.runtime ? ['.bun', join('.local', 'share', 'gstack')] : [])]) {
+    if (removeUnderStatus(dirs.state, p) === 'refused') log(`return trial ${trial.id}: skipped cleanup of state/${p} (symlink or non-directory component)`);
+  }
   const errors = [record.error, termination !== record.termination ? records.find((r) => r.error)?.error : undefined, verifierError].filter(Boolean);
   log(`return trial ${trial.id}: ${termination} (${records.map((r) => `day ${r.day} ${r.termination}`).join(', ')})${verifier ? `, verifier reward ${verifier.reward}` : ''}`);
   return {
     ...record, termination,
-    grade: verifierError ? 'n/a' : returnGrade(verifier),
+    grade: verifierError ? 'n/a' : returnGrade(verifier, noCredit),
     paths: { ...record.paths, return: join(retDir(dirs), 'return.json'), workspace: dirs.workspace },
     ...(errors.length ? { error: [...new Set(errors)].join('; ') } : {}),
     return_trial: ret,

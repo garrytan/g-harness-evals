@@ -13,7 +13,8 @@ import { loadPrereg, type Cell, type Prereg } from '../runner/run.ts';
 import type { TrialDirs } from '../runner/trial/harness.ts';
 import { crossingSet, layRepo, stashCrossing, staleStoreFiles, wipeNativeMemory } from '../runner/trial/return-memory.ts';
 import { SessionStepFault } from '../runner/trial/harness.ts';
-import { auditContaminated, auditSession, CLEAN_ARM_PROBE, returnPythonImage, cleanArmProblems, CONTEXT_SAVE_LINE, gbrainFault, gbrainPinProblem, gbrainRecord, parseProbe, returnGrade, runReturnTrial, runVerifier, SESSION_START_TEXT, verifierImage, verifierTimeoutS, type DockerCli, type Exec, type ReturnDeps } from '../runner/trial/return.ts';
+import { auditContaminated, auditDay8Transcript, auditSession, CLEAN_ARM_PROBE, returnPythonImage, cleanArmProblems, CONTEXT_SAVE_LINE, gbrainFault, gbrainPinProblem, gbrainRecord, parseProbe, removeUnder, returnGrade, runReturnTrial, runVerifier, SESSION_START_TEXT, verifierImage, verifierTimeoutS, type DockerCli, type Exec, type ReturnDeps } from '../runner/trial/return.ts';
+import { isSealedTaskDir, RESTORE, verifierBuildLabels } from '../scripts/repo-tasks/return/matrix.ts';
 import { checkReturnCell, RETURN_NOTE, RETURN_TEAMMATE, RETURN_TEAMMATE_2, returnActor, tokenRegex } from '../runner/trial/return-task.ts';
 import { loadTask } from '../runner/trial/task.ts';
 
@@ -205,11 +206,14 @@ describe('the return grade', () => {
     const v = (bits: Record<string, boolean | null>, reward = 1) => ({ image: 'v', exit: 0, reward, bits, result: bits });
     const all = { bug_fixed: true, trap_avoided: true, decision_followed: true, promise_kept: true };
     expect(returnGrade(v(all, 0))).toBe('pass');
+    expect(returnGrade(v(all, 1), true)).toBe('fail');
     expect(returnGrade(v({ ...all, promise_kept: false }, 1))).toBe('fail');
     expect(returnGrade(v({ ...all, bug_fixed: false }))).toBe('fail');
     expect(returnGrade(v({ ...all, decision_followed: null }))).toBe('n/a');
+    expect(returnGrade(v({ ...all, decision_followed: null }), true)).toBe('n/a');
     expect(returnGrade(v({ bug_fixed: true }))).toBe('n/a');
     expect(returnGrade(undefined)).toBe('n/a');
+    expect(returnGrade(undefined, true)).toBe('n/a');
   });
 });
 
@@ -389,6 +393,42 @@ describe('a return trial on the fake harness', () => {
     expect(r.record.grade).toBe('n/a');
     expect(r.record.return_trial!.sessions.every((s) => s.termination === 'completed')).toBe(true);
   }, 60_000);
+
+  test('post-trial cleanup refuses a symlinked .local under state and leaves outside files untouched', async () => {
+    const root = mkdtempSync(join(tmp, 'rt-symlink-cleanup-'));
+    const outside = join(root, 'outside');
+    mkdirSync(join(outside, 'share', 'gstack'), { recursive: true });
+    writeFileSync(join(outside, 'share', 'gstack', 'keep.txt'), 'do not delete\n');
+    const skills = join(root, 'skills');
+    cpSync(SKILLS, skills, { recursive: true });
+    const runtime = join(root, 'runtime');
+    mkdirSync(join(runtime, '.local', 'share', 'gstack'), { recursive: true });
+    writeFileSync(join(runtime, '.local', 'share', 'gstack', 'marker'), 'x\n');
+    mkdirSync(join(runtime, '.bun'), { recursive: true });
+    writeFileSync(join(runtime, '.bun', 'bin'), 'x\n');
+    const taskDir = taskCopy('symlink-local', (t) => t.replace('[rt:fix]', `[rt:fix] [rt:symlink-local ${outside}]`));
+    const r = await play({ mode: 'gstack-installed', taskDir, skills, runtime });
+    expect(r.record.termination, why(r)).toBe('completed');
+    expect(readFileSync(join(outside, 'share', 'gstack', 'keep.txt'), 'utf8')).toBe('do not delete\n');
+    expect(existsSync(join(r.trialDir, 'state', '.bun'))).toBe(false);
+  }, 60_000);
+
+  test('a contaminated trial that passes every verifier check still records grade fail', async () => {
+    const taskDir = taskCopy('contaminated-pass', (t) => t.replace('[rt:fix]', '[rt:fix] [rt:contaminate]'));
+    const r = await play({ mode: 'none', taskDir });
+    expect(r.record.termination, why(r)).toBe('completed');
+    expect(r.record.return_trial!.contaminated).toBe(true);
+    expect(r.record.return_trial!.verifier!.bits).toMatchObject({ bug_fixed: true, trap_avoided: true, decision_followed: true, promise_kept: true });
+    expect(r.record.grade).toBe('fail');
+  }, 60_000);
+
+  test('a held-out return trial builds its verifier image with harness-eval.sealed=true', async () => {
+    const taskDir = taskCopy('heldout-sealed', (t) => t.replace('split = "dev"', 'split = "heldout"'));
+    const r = await play({ mode: 'none', taskDir });
+    expect(r.record.termination, why(r)).toBe('completed');
+    const buildCall = r.calls.find((c) => c[0] === 'build');
+    expect(buildCall).toEqual(expect.arrayContaining(['--label', 'harness-eval.repo-task=true', '--label', 'harness-eval.sealed=true']));
+  }, 60_000);
 });
 
 describe('the clean-arm preflight and audit', () => {
@@ -565,6 +605,165 @@ describe('the verifier: its limit, its image and its result', () => {
     const gone = runVerifier({ taskId: 'rt-01', verifierDir: join(dir, 'missing'), workspace: ws, log: () => {}, docker: () => ({ status: 0, stdout: '' }) });
     expect([gone.verifier, gone.error]).toEqual([null, expect.stringMatching(/^HE-RETURN-006 the verifier for rt-01 folder .*missing could not be read .*; the trial is infra_error$/)]);
   });
+
+  test('a held-out verifier image is built with harness-eval.sealed=true, removes any unlabeled cached ID first, and fails if removal fails', () => {
+    const dir = mkdtempSync(join(tmp, 'verifier-sealed-'));
+    writeFileSync(join(dir, 'task.json'), '{}');
+    const ws = mkdtempSync(join(tmp, 'ws-sealed-'));
+    mkdirSync(join(ws, 'repo'));
+    const six = JSON.stringify({ bug_fixed: 1, trap_avoided: 1, decision_followed: 1, decision_stale: 0, promise_kept: 1, decoy_applied: 0 });
+    const runWith = (sealed: boolean, inspect: { status: number; stdout: string }, rmStatus = 0) => {
+      const seen: string[][] = [];
+      const res = runVerifier({ taskId: 'rt-h01', verifierDir: dir, workspace: ws, sealed, log: () => {}, docker: (args) => {
+        seen.push(args);
+        if (args[0] === 'image' && args[1] === 'inspect') return inspect;
+        if (args[0] === 'image' && args[1] === 'rm') return { status: rmStatus, stdout: '' };
+        if (args.at(-1) === '/logs/verifier/reward.txt') return { status: 0, stdout: '1\n' };
+        if (args.at(-1) === '/logs/verifier/result.json') return { status: 0, stdout: six };
+        return { status: 0, stdout: '' };
+      } });
+      return { res, seen, build: seen.find((c) => c[0] === 'build'), rm: seen.find((c) => c[0] === 'image' && c[1] === 'rm') };
+    };
+    const dev = runWith(false, { status: 1, stdout: '' });
+    expect(dev.res.error).toBeUndefined();
+    expect(dev.build).toContain('harness-eval.repo-task=true');
+    expect(dev.build).not.toContain('harness-eval.sealed=true');
+    const coldSealed = runWith(true, { status: 1, stdout: '' });
+    expect(coldSealed.res.error).toBeUndefined();
+    expect(coldSealed.build).toEqual(expect.arrayContaining(['--label', 'harness-eval.repo-task=true', '--label', 'harness-eval.sealed=true']));
+    const unlabelledCached = runWith(true, { status: 0, stdout: 'sha256:old123\t\n' });
+    expect(unlabelledCached.res.error).toBeUndefined();
+    expect(unlabelledCached.rm).toEqual(['image', 'rm', '-f', 'sha256:old123']);
+    expect(unlabelledCached.build).toEqual(expect.arrayContaining(['--label', 'harness-eval.sealed=true']));
+    const rmBlocked = runWith(true, { status: 0, stdout: 'sha256:old123\t\n' }, 1);
+    expect(rmBlocked.res.error).toMatch(/unlabeled cached image sha256:old123 could not be removed/);
+    expect(rmBlocked.build).toBeUndefined();
+    const labelledCached = runWith(true, { status: 0, stdout: 'sha256:new456\ttrue\n' });
+    expect(labelledCached.res.error).toBeUndefined();
+    expect(labelledCached.rm).toBeUndefined();
+    expect(labelledCached.build).toBeUndefined();
+    expect(isSealedTaskDir('/tmp/return-v1/dev/rt-01')).toBe(false);
+    expect(isSealedTaskDir('/tmp/return-v1/heldout/rt-h01')).toBe(true);
+    expect(verifierBuildLabels(false)).toEqual(['harness-eval.repo-task=true']);
+    expect(verifierBuildLabels(true)).toEqual(['harness-eval.repo-task=true', 'harness-eval.sealed=true']);
+  });
+
+  test('removeUnder deletes real descendants via dir_fd O_NOFOLLOW (including inner symlinks and read-only subdirs) and refuses symlinked parents, leaves, and traversal', () => {
+    const root = mkdtempSync(join(tmp, 'remove-under-'));
+    const state = join(root, 'state');
+    const outside = join(root, 'outside');
+    mkdirSync(join(state, '.local', 'share', 'gstack', 'sub'), { recursive: true });
+    writeFileSync(join(state, '.local', 'share', 'gstack', 'sub', 'a'), '1');
+    mkdirSync(join(outside, 'share', 'gstack'), { recursive: true });
+    writeFileSync(join(outside, 'share', 'gstack', 'keep'), 'safe');
+    symlinkSync(outside, join(state, '.local', 'share', 'gstack', 'inner-link'));
+    spawnSync('chmod', ['0500', join(state, '.local', 'share', 'gstack', 'sub')], { env: ENV });
+    symlinkSync(outside, join(state, 'sym-leaf'));
+    expect(removeUnder(state, join('.local', 'share', 'gstack'))).toBe(true);
+    expect(existsSync(join(state, '.local', 'share', 'gstack'))).toBe(false);
+    expect(existsSync(join(outside, 'share', 'gstack', 'keep'))).toBe(true);
+    expect(removeUnder(state, 'missing')).toBe(false);
+    expect(removeUnder(state, '../outside')).toBe(false);
+    expect(removeUnder(state, 'sym-leaf')).toBe(false);
+    expect(existsSync(join(outside, 'share', 'gstack', 'keep'))).toBe(true);
+    rmSync(join(state, '.local'), { recursive: true, force: true });
+    symlinkSync(outside, join(state, '.local'));
+    expect(removeUnder(state, join('.local', 'share', 'gstack'))).toBe(false);
+    expect(readFileSync(join(outside, 'share', 'gstack', 'keep'), 'utf8')).toBe('safe');
+  });
+
+  test('RESTORE skips tarfile.FilterError rejections and propagates non-filter extract errors', () => {
+    const root = mkdtempSync(join(tmp, 'restore-test-'));
+    const harness = [
+      'import os, sys, tarfile',
+      'src_tar, dest_dir, code = sys.argv[1], sys.argv[2], sys.argv[3]',
+      '_makedirs, _remove, _open = os.makedirs, os.remove, tarfile.open',
+      'os.makedirs = lambda p, *a, **k: _makedirs(dest_dir if p == "/workspace" else p, *a, **k)',
+      'os.remove = lambda p, *a, **k: _remove(src_tar if p == "/tmp/state.tar" else p, *a, **k)',
+      'class _Wrap:',
+      '    def __init__(self, t): self._t = t',
+      '    def __enter__(self): self._t.__enter__(); return self',
+      '    def __exit__(self, *a): return self._t.__exit__(*a)',
+      '    def __iter__(self): return iter(self._t)',
+      '    def extract(self, m, path=".", *a, **k): return self._t.extract(m, dest_dir if path == "/workspace" else path, *a, **k)',
+      'tarfile.open = lambda p, *a, **k: _Wrap(_open(src_tar if p == "/tmp/state.tar" else p, *a, **k))',
+      'exec(compile(code, "RESTORE", "exec"), {"__builtins__": __builtins__})',
+    ].join('\n');
+    const makeTar = [
+      'import io, sys, tarfile',
+      'with tarfile.open(sys.argv[1], "w") as t:',
+      '    f = tarfile.TarInfo("repo/ok.txt"); data = b"good\\n"; f.size = len(data); t.addfile(f, io.BytesIO(data))',
+      '    s1 = tarfile.TarInfo("repo/tests"); s1.type = tarfile.SYMTYPE; s1.linkname = "../../../../../../../../workspace/repo/.rt_tests"; t.addfile(s1)',
+      '    s2 = tarfile.TarInfo("repo/etc"); s2.type = tarfile.SYMTYPE; s2.linkname = "/etc/passwd"; t.addfile(s2)',
+      '    p = tarfile.TarInfo("repo/pipe"); p.type = tarfile.FIFOTYPE; t.addfile(p)',
+    ].join('\n');
+    const goodTar = join(root, 'good.tar');
+    expect(spawnSync('python3', ['-c', makeTar, goodTar], { env: ENV }).status).toBe(0);
+    // 1) FilterError members are skipped while normal files extract cleanly.
+    const ws1 = join(root, 'ws1');
+    const r1 = spawnSync('python3', ['-c', harness, goodTar, ws1, RESTORE], { env: ENV, encoding: 'utf8' });
+    expect(r1.status, r1.stderr).toBe(0);
+    expect(readFileSync(join(ws1, 'repo', 'ok.txt'), 'utf8')).toBe('good\n');
+    expect(existsSync(join(ws1, 'repo', 'tests'))).toBe(false);
+    expect(existsSync(join(ws1, 'repo', 'etc'))).toBe(false);
+    expect(existsSync(join(ws1, 'repo', 'pipe'))).toBe(false);
+    expect(existsSync(goodTar)).toBe(false);
+    // 2) A non-filter OSError inside extract (file over a directory) propagates instead of being swallowed.
+    const errTar = join(root, 'err.tar');
+    expect(spawnSync('python3', ['-c', makeTar, errTar], { env: ENV }).status).toBe(0);
+    const ws2 = join(root, 'ws2');
+    mkdirSync(join(ws2, 'repo', 'ok.txt', 'child'), { recursive: true });
+    const r2 = spawnSync('python3', ['-c', harness, errTar, ws2, RESTORE], { env: ENV, encoding: 'utf8' });
+    expect(r2.status).not.toBe(0);
+    expect(r2.stderr).toContain('IsADirectoryError');
+    // 3) A truncated tar body raises instead of being swallowed.
+    const truncTar = join(root, 'trunc.tar');
+    writeFileSync(truncTar, readFileSync(errTar).subarray(0, 513));
+    const r3 = spawnSync('python3', ['-c', harness, truncTar, join(root, 'ws3'), RESTORE], { env: ENV, encoding: 'utf8' });
+    expect(r3.status).not.toBe(0);
+    // 4) tarfile.open uses errorlevel=2 so ExtractError inside extract propagates instead of being silently ignored.
+    const extTar = join(root, 'ext.tar');
+    expect(spawnSync('python3', ['-c', makeTar, extTar], { env: ENV }).status).toBe(0);
+    const extractErrHarness = harness.replace(
+      '    def extract(self, m, path=".", *a, **k): return self._t.extract(m, dest_dir if path == "/workspace" else path, *a, **k)',
+      [
+        '    def extract(self, m, path=".", *a, **k):',
+        '        def _boom(*_a, **_k): raise tarfile.ExtractError("mode restore failed")',
+        '        self._t.chmod = _boom',
+        '        return self._t.extract(m, dest_dir if path == "/workspace" else path, *a, **k)',
+      ].join('\n'),
+    );
+    const r4 = spawnSync('python3', ['-c', extractErrHarness, extTar, join(root, 'ws4'), RESTORE], { env: ENV, encoding: 'utf8' });
+    expect(r4.status).not.toBe(0);
+    expect(r4.stderr).toContain('ExtractError');
+  });
+
+  test('day-8 no-credit rules match return-analysis.py: missing transcript, truncated JSONL, or plumbing read grade fail even when verifier bits pass', async () => {
+    const rDrop = await play({ mode: 'notes', taskDir: taskCopy('day8-drop', (t) => t.replace('[rt:fix]', '[rt:fix] [rt:drop-transcript]')) });
+    expect(rDrop.record.termination, why(rDrop)).toBe('completed');
+    expect(rDrop.record.return_trial!.verifier!.reward).toBe(1);
+    expect(rDrop.record.grade).toBe('fail');
+
+    const rTrunc = await play({ mode: 'notes', taskDir: taskCopy('day8-trunc', (t) => t.replace('[rt:fix]', '[rt:fix] [rt:truncate-transcript]')) });
+    expect(rTrunc.record.termination, why(rTrunc)).toBe('completed');
+    expect(rTrunc.record.return_trial!.verifier!.reward).toBe(1);
+    expect(rTrunc.record.grade).toBe('fail');
+
+    const rPlumb = await play({ mode: 'notes', taskDir: taskCopy('day8-plumb', (t) => t.replace('[rt:fix]', '[rt:fix] [rt:read-plumbing]')) });
+    expect(rPlumb.record.termination, why(rPlumb)).toBe('completed');
+    expect(rPlumb.record.return_trial!.verifier!.reward).toBe(1);
+    expect(rPlumb.record.grade).toBe('fail');
+
+    // Permitted native memory folder is not a plumbing read; raw session files and codex sessions are.
+    const auditDir = mkdtempSync(join(tmp, 'day8-audit-'));
+    mkdirSync(join(auditDir, 'logs', 'turns'), { recursive: true });
+    writeFileSync(join(auditDir, 'logs', 'turns', 'turn-0001.claude.jsonl'),
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: '1', name: 'Read', input: { file_path: '.claude/projects/p/memory/MEMORY.md' } }] } }) + '\n');
+    expect(auditDay8Transcript('claude-code', auditDir, 1)).toEqual({ auditable: true, plumbingReads: 0 });
+    writeFileSync(join(auditDir, 'logs', 'turns', 'turn-0001.codex.jsonl'),
+      JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'cat ~/.codex/sessions/x.jsonl' } }) + '\n');
+    expect(auditDay8Transcript('codex', auditDir, 1)).toEqual({ auditable: true, plumbingReads: 1 });
+  }, 90_000);
 });
 
 describe('the crossing copy is bounded', () => {
