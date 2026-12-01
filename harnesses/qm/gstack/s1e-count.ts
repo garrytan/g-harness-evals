@@ -24,6 +24,7 @@ export const APPROVAL_CAP = 5;
 export interface Task { id: string; family: Family; request: string; repo_dir: string; first_step: { skill: Family } }
 export interface EditionFile { path: string; content: string; sha256: string; executable?: true }
 export interface EditionSkill { name: string; description: string; body: string; files: EditionFile[] }
+export interface EditionTool { id: string; binary: string; files: EditionFile[] }
 export type Markers = Record<string, { execute_regex: string }>;
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -67,8 +68,10 @@ export const skillFor = (family: string) => 'gstack-' + family;
 
 /** The edition from gstack's qm/edition.json and the layer files as qm up reads them (paths relative to the deploy dir's
  *  sandbox/skills/, <id>/<file>). Each skill in the manifest needs exactly its listed files, a SKILL.md whose frontmatter
- *  name is its id, and a first_step_marker; the markers come from the manifest, never from this code. */
-export function editionFrom(manifest: unknown, files: Array<{ path: string; content: string; executable?: boolean }>): { skills: EditionSkill[]; markers: Markers } {
+ *  name is its id, and a first_step_marker; the markers come from the manifest, never from this code. Each tool in the
+ *  manifest's tools needs exactly its listed files (paths relative to the deploy dir's sandbox/tools/), the ones qm up
+ *  sends: a tool.json whose id is the tool id, and each install.files source. */
+export function editionFrom(manifest: unknown, files: Array<{ path: string; content: string; executable?: boolean }>, toolFiles: Array<{ path: string; content: string; executable?: boolean }> = []): { skills: EditionSkill[]; markers: Markers; tools: EditionTool[] } {
   const m = isObj(manifest) ? manifest : {};
   const listed = Array.isArray(m.skills) ? m.skills.filter(isObj) : [];
   if (!listed.length) throw new Error('edition.json lists no skills');
@@ -91,15 +94,32 @@ export function editionFrom(manifest: unknown, files: Array<{ path: string; cont
   });
   const stray = files.filter((f) => !skills.some((s) => f.path.startsWith(s.name + '/')));
   if (stray.length) throw new Error('edition: files outside the listed skills: ' + stray.map((f) => f.path).join(', '));
-  return { skills, markers };
+  const tools = (Array.isArray(m.tools) ? m.tools.filter(isObj) : []).map((entry) => {
+    const id = str(entry.id);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id)) throw new Error('edition.json: bad tool id ' + JSON.stringify(entry.id));
+    const want = (Array.isArray(entry.files) ? entry.files.map(str) : []).slice().sort();
+    const mine = toolFiles.filter((f) => f.path.startsWith(id + '/')).map((f) => ({ ...f, path: f.path.slice(id.length + 1) })).sort((a, b) => (a.path < b.path ? -1 : 1));
+    if (JSON.stringify(mine.map((f) => f.path)) !== JSON.stringify(want)) throw new Error('edition: tool ' + id + ' sends ' + JSON.stringify(mine.map((f) => f.path)) + ', edition.json lists ' + JSON.stringify(want));
+    for (const f of mine) if (f.content.includes('\u0000') || f.path.split('/').some((p) => !p || p === '..' || p === '.')) throw new Error('edition: tool ' + id + '/' + f.path + ' is not a text file at a safe path');
+    const descriptor = JSON.parse(mine.find((f) => f.path === 'tool.json')?.content ?? 'null') as { id?: unknown; install?: { binary?: unknown } } | null;
+    if (descriptor?.id !== id) throw new Error('edition: tool ' + id + '/tool.json names ' + JSON.stringify(descriptor?.id ?? null) + '; its id must be the tool id');
+    return { id, binary: str(descriptor.install?.binary) || id, files: mine.map((f) => ({ path: f.path, content: f.content, sha256: sha256(f.content), ...(f.executable ? { executable: true as const } : {}) })) };
+  });
+  const strayTools = toolFiles.filter((f) => !tools.some((t) => f.path.startsWith(t.id + '/')));
+  if (strayTools.length) throw new Error('edition: files outside the listed tools: ' + strayTools.map((f) => f.path).join(', '));
+  return { skills, markers, tools };
 }
 
-/** The body of PUT /v1/deployment-layer that qm up sends for a deploy dir holding the edition under sandbox/skills/: QM's
- *  CLI at 850599e9 (cli/src/deployment-layer.ts deploymentLayerBundle and normalizedLayerBody) sends contract 1, no tools,
- *  and one {path: "skills/<id>/<file>", content, executable?} per file, sorted by path. */
-export function layerBundle(edition: EditionSkill[]): { contract: 1; tools: never[]; skills: Array<{ path: string; content: string; executable?: true }> } {
-  const skills = edition.flatMap((s) => s.files.map((f) => ({ path: 'skills/' + s.name + '/' + f.path, content: f.content, ...(f.executable ? { executable: true as const } : {}) })));
-  return { contract: 1, tools: [], skills: skills.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) };
+type LayerFile = { path: string; content: string; executable?: true };
+
+/** The body of PUT /v1/deployment-layer that qm up sends for a deploy dir holding the edition under sandbox/skills/ and
+ *  its tools under sandbox/tools/: QM's CLI at 717d93bb (cli/src/deployment-layer.ts deploymentLayerBundle and
+ *  normalizedLayerBody) sends contract 1, one {path: "tools/<id>/<file>", content, executable?} per tool.json and install
+ *  source, and one {path: "skills/<id>/<file>", content, executable?} per skill file, each list sorted by path. */
+export function layerBundle(edition: EditionSkill[], editionTools: EditionTool[] = []): { contract: 1; tools: LayerFile[]; skills: LayerFile[] } {
+  const entries = (prefix: string, groups: Array<{ name: string; files: EditionFile[] }>) =>
+    groups.flatMap((g) => g.files.map((f) => ({ path: prefix + '/' + g.name + '/' + f.path, content: f.content, ...(f.executable ? { executable: true as const } : {}) }))).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { contract: 1, tools: entries('tools', editionTools.map((t) => ({ name: t.id, files: t.files }))), skills: entries('skills', edition) };
 }
 
 export type ModelKey = 'opus' | 'sol';
@@ -190,7 +210,7 @@ export const indexHas = (system: string, name: string) => ('\n' + system).includ
 export const indexIntact = (system: string, s: Pick<EditionSkill, 'name' | 'description'>) => system.split('\n').includes('- ' + s.name + INDEX_DASH + s.description);
 
 /** What the driver read back around the turn: the synced files under .agent-skills (null when the listing could not be
- *  read), the first model request's system prompt, the skill paths of the stored deployment layer and the org SOUL. */
+ *  read), the first model request's system prompt, the skill and tool paths of the stored deployment layer and the org SOUL. */
 export interface CleanEvidence { agent_skills: string[] | null; first_system: string | null; layer_paths: string[] | null; soul: string | null }
 
 /** The per-trial clean-arm check. plain must hold no edition anywhere: no layer skill, no index line, no body in the SOUL
@@ -198,14 +218,14 @@ export interface CleanEvidence { agent_skills: string[] | null; first_system: st
  *  edition in the layer and every index line in the first prompt; forced also the matched body as the SOUL and in the
  *  prompt, edition never in the SOUL. A synced tree is expected only after a load of a skill that ships files besides
  *  SKILL.md, because QM syncs nothing else. Evidence that could not be read is a problem in every arm. */
-export function cleanArm(arm: Arm, edition: EditionSkill[], matched: string, ev: CleanEvidence, calls: Call[]): { contaminated: boolean; problems: string[] } {
+export function cleanArm(arm: Arm, edition: EditionSkill[], matched: string, ev: CleanEvidence, calls: Call[], tools: EditionTool[] = []): { contaminated: boolean; problems: string[] } {
   const problems: string[] = [];
   for (const [k, v] of Object.entries(ev)) if (v === null) problems.push('unverified: ' + k + ' unread');
   const synced = (ev.agent_skills ?? []).filter((p) => p.includes('/.agent-skills/') && edition.some((s) => p.includes('/' + s.name + '/')));
   const inSystem = (text: string) => ev.first_system !== null && ev.first_system.includes(text.trim());
   const target = edition.find((s) => s.name === matched);
   if (arm === 'plain') {
-    if (ev.layer_paths?.length) problems.push('deployment layer holds ' + ev.layer_paths.length + ' skill file(s)');
+    if (ev.layer_paths?.length) problems.push('deployment layer holds ' + ev.layer_paths.length + ' file(s)');
     for (const s of edition) {
       if (ev.first_system !== null && indexHas(ev.first_system, s.name)) problems.push('first prompt lists ' + s.name);
       if (inSystem(s.body)) problems.push('first prompt holds the ' + s.name + ' body');
@@ -216,8 +236,9 @@ export function cleanArm(arm: Arm, edition: EditionSkill[], matched: string, ev:
     if (synced.length) problems.push('.agent-skills holds edition file(s): ' + synced.slice(0, 3).join(', '));
     return { contaminated: problems.length > 0, problems };
   }
-  const want = layerBundle(edition).skills.map((f) => f.path).sort();
-  if (ev.layer_paths && JSON.stringify(ev.layer_paths.slice().sort()) !== JSON.stringify(want)) problems.push('deployment layer skill files differ from the edition');
+  const bundle = layerBundle(edition, tools);
+  const want = [...bundle.skills, ...bundle.tools].map((f) => f.path).sort();
+  if (ev.layer_paths && JSON.stringify(ev.layer_paths.slice().sort()) !== JSON.stringify(want)) problems.push('deployment layer files differ from the edition');
   if (ev.first_system !== null) for (const s of edition) if (!indexHas(ev.first_system, s.name)) problems.push('first prompt does not list ' + s.name); else if (!indexIntact(ev.first_system, s)) problems.push('first prompt shortens the ' + s.name + ' description');
   if (!target) problems.push('no edition skill named ' + matched);
   else if (arm === 'forced') {
@@ -260,7 +281,7 @@ export function pathRewrite(calls: Call[], skill: EditionSkill): CountDetail['pa
  *  body reached the model whole (after the call that completed the delivery, or from the start when the body is in the
  *  system prompt), so a command run before a cut load was completed does not count.
  *  first_step_anywhere drops that order, for the plain arm's baseline. */
-export function countTrial(t: { arm: Arm; matched: string; entries: Entry[]; edition: EditionSkill[]; markers: Markers; approvalsAnswered: number; evidence: CleanEvidence }): { counts: Counts; detail: CountDetail } {
+export function countTrial(t: { arm: Arm; matched: string; entries: Entry[]; edition: EditionSkill[]; tools?: EditionTool[]; markers: Markers; approvalsAnswered: number; evidence: CleanEvidence }): { counts: Counts; detail: CountDetail } {
   const calls = toolCalls(t.entries);
   const names = new Set(t.edition.map((s) => s.name));
   const opens = editionOpens(calls, names);
@@ -271,7 +292,7 @@ export function countTrial(t: { arm: Arm; matched: string; entries: Entry[]; edi
   const marker = t.markers[t.matched] ? new RegExp(t.markers[t.matched]!.execute_regex) : null;
   const after = !skill || via === null ? Infinity : via === 'soul' ? -Infinity : deliveredAt(calls, skill, t.evidence.first_system);
   const steps = marker ? calls.filter((c) => c.tool === 'execute' && ran(c) && marker.test(command(c))) : [];
-  const clean = cleanArm(t.arm, t.edition, t.matched, t.evidence, calls);
+  const clean = cleanArm(t.arm, t.edition, t.matched, t.evidence, calls, t.tools);
   return {
     counts: { open_matched: matched.length > 0, open_any: skillOpens.length > 0, complete_read: via !== null, first_step: steps.some((c) => c.seq > after), approvals_answered: t.approvalsAnswered, contaminated: clean.contaminated },
     detail: { opens, complete_via: via, read_whole: !!skill && matched.some((o) => { const c = calls.find((x) => x.seq === o.seq)!; return !CUT_MARKER.test(resultText(c)) && editionCompleteRead([c], skill, null) === 'inline'; }), first_step_runs: steps.map((c) => ({ seq: c.seq, command: command(c).slice(0, 300), code: typeof c.result?.code === 'number' ? c.result.code : null, output: resultText(c).slice(0, 300) })), path_rewrite: skill ? pathRewrite(calls, skill) : { expected: false, dir: null, rewritten: null }, first_step_anywhere: steps.length > 0, other_skill_reads: calls.filter((c) => c.tool === 'skills' && str(c.args.action) === 'read' && !names.has(str(c.args.name))).map((c) => str(c.args.name)), clean },

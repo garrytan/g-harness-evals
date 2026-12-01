@@ -5,13 +5,13 @@
 // real edition.json's marker regexes; the requests are test-only. None of it is the private task bank. The end-to-end
 // dry run against the real edition needs Docker and the rig images; it is a command in harnesses/qm/gstack/README.md.
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SKILL_ROOT, toolCalls, type Entry } from '../harnesses/qm/gstack/s1-count.ts';
 import { systemOf } from '../harnesses/qm/gstack/s1-probe.ts';
-import { ARMS, INDEX_DASH, cleanArm, countTrial, editionCompleteRead, editionFrom, editionOpens, indexHas, indexIntact, layerBundle, nextApproval, parseTasks, pathRewrite, skillFor, splitFrontmatter, summarize, trialPlan, trialStatus, type CleanEvidence, type EditionSkill, type Task, type TurnRecord } from '../harnesses/qm/gstack/s1e-count.ts';
-import { APPROVAL_PROBE, DRY_RUN_FIRST_STEP, DRY_RUN_TASKS, TEST_FIXTURES, dryRunScript, imageProblems, inputProblems, leaseProblem, nextAttempts, readEdition } from '../harnesses/qm/gstack/s1e-probe.ts';
+import { ARMS, INDEX_DASH, cleanArm, countTrial, editionCompleteRead, editionFrom, editionOpens, indexHas, indexIntact, layerBundle, nextApproval, parseTasks, pathRewrite, skillFor, splitFrontmatter, summarize, trialPlan, trialStatus, type CleanEvidence, type EditionSkill, type EditionTool, type Task, type TurnRecord } from '../harnesses/qm/gstack/s1e-count.ts';
+import { APPROVAL_PROBE, DRY_RUN_FIRST_STEP, DRY_RUN_TASKS, TEST_FIXTURES, dryRunChecks, dryRunScript, imageProblems, inputProblems, leaseProblem, nextAttempts, readEdition } from '../harnesses/qm/gstack/s1e-probe.ts';
 
 const S1_TURNS = join(import.meta.dir, '..', 'docs', 'benchmarks', '2026-11-03-qm-s1-gstack-probe', 'results', 'turns');
 const DEPLOY = mkdtempSync(join(tmpdir(), 's1e-deploy-'));
@@ -79,6 +79,62 @@ describe('s1e inputs: tasks and the edition', () => {
     expect(bundle.skills.some((f) => 'executable' in f)).toBe(false);
     const exe = layerBundle([{ ...byName(REV), files: byName(REV).files.map((f) => (f.path.endsWith('.sh') ? { ...f, executable: true as const } : f)) }]);
     expect(exe.skills.find((f) => f.path.endsWith('.sh'))).toMatchObject({ executable: true });
+  });
+
+  test('an edition that ships a tool: the layer body carries tool.json and each install source under tools/<id>/, the executable bit kept, as qm up sends', () => {
+    const root = mkdtempSync(join(tmpdir(), 's1e-tools-'));
+    cpSync(join(TEST_FIXTURES, 'gstack'), root, { recursive: true });
+    const toolDir = join(root, 'qm', 'sandbox', 'tools', 'gstack');
+    mkdirSync(toolDir, { recursive: true });
+    const descriptor = { id: 'gstack', hints: ['Test-only hint.'], install: { binary: 'gstack-diff-base', files: [{ from: 'gstack-diff-base', to: '/usr/local/bin/gstack-diff-base', mode: '0755' }] } };
+    writeFileSync(join(toolDir, 'tool.json'), JSON.stringify(descriptor));
+    writeFileSync(join(toolDir, 'gstack-diff-base'), '#!/bin/sh\necho "MERGE_BASE: test-only"\n');
+    chmodSync(join(toolDir, 'gstack-diff-base'), 0o755);
+    writeFileSync(join(toolDir, 'NOTES.md'), 'not declared, so qm up leaves it out\n');
+    const manifestPath = join(root, 'qm', 'edition.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    const withTools = (files: string[], id = 'gstack') => writeFileSync(manifestPath, JSON.stringify({ ...manifest, tools_root: 'qm/sandbox/tools', tools: [{ id, files }] }));
+    withTools(['tool.json', 'gstack-diff-base']);
+    const deploy = mkdtempSync(join(tmpdir(), 's1e-tools-deploy-'));
+    const loaded = readEdition(root, deploy);
+    expect(loaded.tools.map((t) => [t.id, t.binary, t.files.map((f) => f.path)])).toEqual([['gstack', 'gstack-diff-base', ['gstack-diff-base', 'tool.json']]]);
+    const bundle = layerBundle(loaded.skills, loaded.tools);
+    expect(bundle.tools).toEqual([
+      { path: 'tools/gstack/gstack-diff-base', content: '#!/bin/sh\necho "MERGE_BASE: test-only"\n', executable: true },
+      { path: 'tools/gstack/tool.json', content: JSON.stringify(descriptor) },
+    ]);
+    expect(bundle.skills).toEqual(layerBundle(EDITION).skills);
+    expect(readdirSync(join(deploy, 'sandbox', 'tools'))).toEqual(['gstack']);
+    expect(LOADED.tools).toEqual([]);
+    withTools(['tool.json', 'gstack-diff-base', 'NOTES.md']);
+    expect(() => readEdition(root, deploy)).toThrow(/edition.json lists/);
+    withTools(['tool.json', 'gstack-diff-base'], 'other');
+    cpSync(toolDir, join(root, 'qm', 'sandbox', 'tools', 'other'), { recursive: true });
+    expect(() => readEdition(root, deploy)).toThrow(/its id must be the tool id/);
+  });
+
+  test('a tool source that leaves the tool folder or goes through a symlink is refused before it is read', () => {
+    const root = mkdtempSync(join(tmpdir(), 's1e-tools-'));
+    cpSync(join(TEST_FIXTURES, 'gstack'), root, { recursive: true });
+    const toolDir = join(root, 'qm', 'sandbox', 'tools', 'gstack');
+    mkdirSync(toolDir, { recursive: true });
+    const outside = mkdtempSync(join(tmpdir(), 's1e-host-'));
+    writeFileSync(join(outside, 'gstack-diff-base'), 'host-only\n');
+    symlinkSync(outside, join(toolDir, 'lib'));
+    const manifestPath = join(root, 'qm', 'edition.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, tools_root: 'qm/sandbox/tools', tools: [{ id: 'gstack', files: ['tool.json', 'lib/gstack-diff-base'] }] }));
+    const deploy = mkdtempSync(join(tmpdir(), 's1e-tools-deploy-'));
+    for (const from of ['lib/gstack-diff-base', '../../../../../' + outside.slice(1) + '/gstack-diff-base']) {
+      writeFileSync(join(toolDir, 'tool.json'), JSON.stringify({ id: 'gstack', install: { binary: 'gstack-diff-base', files: [{ from, to: '/usr/local/bin/gstack-diff-base' }] } }));
+      expect(() => readEdition(root, deploy)).toThrow(/leaves the tool folder or goes through a symlink/);
+    }
+  });
+
+  test('the edition review step runs gstack-diff-base when it is on PATH and the synced diff-base.sh otherwise; either marker matches it', () => {
+    const step = DRY_RUN_FIRST_STEP['review-edition']!;
+    expect(step).toContain('if command -v gstack-diff-base; then gstack-diff-base main; else sh /root/workspace/.agent-skills/*/*/gstack-review/scripts/diff-base.sh main; fi');
+    for (const marker of [MARKERS[REV]!.execute_regex, 'gstack-diff-base|\\bgit\\s+(diff|merge-base)\\b']) expect(new RegExp(marker).test(step)).toBe(true);
   });
 
   test('a manifest whose files differ from the folder, a missing marker, a stray file or a wrong name is refused', () => {
@@ -282,6 +338,14 @@ describe('s1e clean-arm check', () => {
     expect(count('edition', [loadBody(byName(PLAN))], PLAN).counts.contaminated).toBe(false);
     expect(cleanArm('edition', EDITION, 'gstack-ship', evidence('edition'), []).problems).toEqual(['no edition skill named gstack-ship']);
   });
+  test('the layer check covers tool files: a tool in plain contaminates it, and edition must hold every tool file the edition ships', () => {
+    const tool = { id: 'gstack', binary: 'gstack-diff-base', files: [{ path: 'tool.json', content: '{}', sha256: 'x' }] } as EditionTool;
+    const skills = layerBundle(EDITION).skills.map((f) => f.path);
+    const trial = (arm: 'plain' | 'edition', layer_paths: string[]) => countTrial({ arm, matched: INV, entries: session([]), edition: EDITION, tools: [tool], markers: MARKERS, approvalsAnswered: 0, evidence: evidence(arm, INV, { layer_paths }) }).detail.clean.problems;
+    expect(trial('plain', ['tools/gstack/tool.json'])).toEqual(['deployment layer holds 1 file(s)']);
+    expect(trial('edition', skills)).toEqual(['deployment layer files differ from the edition']);
+    expect(trial('edition', [...skills, 'tools/gstack/tool.json'])).toEqual([]);
+  });
 });
 
 describe('s1e leases: each stage fits its cap across its shards', () => {
@@ -323,6 +387,40 @@ describe('s1e trial status and summary', () => {
     const s = summarize([rec('a', 'edition', 'ok'), rec('b', 'edition', 'timeout'), rec('c', 'plain', 'ok', { ...counts, open_matched: false, contaminated: true })]) as Record<string, Record<string, unknown>>;
     expect(s['anthropic:claude-opus-5-5/edition']).toMatchObject({ trials: 2, ok: 1, open_matched: 1, approvals_answered: 2, not_ok: [{ trial_id: 'b', status: 'timeout' }], wall_s: 4 });
     expect(s['anthropic:claude-opus-5-5/plain']).toMatchObject({ open_matched: 0, contaminated: ['c'] });
+  });
+});
+
+describe('s1e dry-run checks: claim 1 and tools on PATH', () => {
+  const STEP = DRY_RUN_FIRST_STEP['review-edition']!;
+  const LEFT = { containers: [], volumes: [], networks: [] };
+  const DIFF_BASE: EditionTool = { id: 'gstack', binary: 'gstack-diff-base', files: [] };
+  const viaTool = { seq: 1, command: STEP, code: 0, output: '/usr/local/bin/gstack-diff-base\nMERGE_BASE: abc123' };
+  const viaScript = { seq: 1, command: STEP, code: 0, output: 'MERGE_BASE: abc123' };
+  const neither = { seq: 1, command: STEP, code: 2, output: 'sh: 1: cannot open /root/workspace/.agent-skills/*/*/gstack-review/scripts/diff-base.sh: No such file' };
+  const checks = (run: typeof viaTool, tools: EditionTool[] = [], edition = EDITION) => dryRunChecks([{
+    record: { trial_id: 'dry-rev-01-edition', task_id: 'dry-rev-01', family: 'review', arm: 'edition', model: 'anthropic:claude-opus-5-5', rep: 1, status: 'ok', reply_text: '', counts: {}, usage: null, wall_s: 1 } as unknown as TurnRecord,
+    detail: { count_detail: { read_whole: true, path_rewrite: { expected: false }, first_step_runs: [run] }, evidence: { index_lines: {}, agent_skills: [] }, leftover: LEFT },
+  }], 1, edition, LEFT, false, true, 1, tools) as Record<string, boolean | undefined>;
+
+  test('without tools, claim 1 holds only when the synced diff-base.sh itself ran', () => {
+    expect(checks(viaScript)).toMatchObject({ claim1_synced_diff_base_runs: true });
+    expect(checks(viaScript).tools_on_path).toBeUndefined();
+    expect(checks(viaTool).claim1_synced_diff_base_runs).toBe(false);
+    expect(checks(neither).claim1_synced_diff_base_runs).toBe(false);
+  });
+
+  test('a review skill that ships only SKILL.md has nothing to rewrite, but its first step still has to run', () => {
+    const bare = EDITION.map((s) => (s.name === REV ? { ...s, files: s.files.filter((f) => f.path.endsWith('SKILL.md')) } : s));
+    expect(checks(neither, [], bare)).toMatchObject({ claim1_review_path_rewritten: true, claim1_synced_diff_base_runs: false });
+  });
+
+  test('with tools, the dry run checks the probed tool ran from PATH instead of the script', () => {
+    expect(checks(viaTool, [DIFF_BASE])).toMatchObject({ tools_on_path: true });
+    expect(checks(viaTool, [DIFF_BASE]).claim1_synced_diff_base_runs).toBeUndefined();
+    expect(checks(viaScript, [DIFF_BASE]).tools_on_path).toBe(false);
+    expect(checks(neither, [DIFF_BASE]).tools_on_path).toBe(false);
+    expect(checks(viaTool, [DIFF_BASE, { id: 'other', binary: 'gstack-other', files: [] }]).tools_on_path).toBe(true);
+    expect(checks(viaTool, [{ id: 'other', binary: 'gstack-other', files: [] }]).tools_on_path).toBe(false);
   });
 });
 

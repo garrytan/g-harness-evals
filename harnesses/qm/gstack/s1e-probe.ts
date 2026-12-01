@@ -27,14 +27,14 @@
 //             [--only <trial id,...> [--repair <text>]]
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DUMMY_KEY_PREFIX, ORG_SCOPE, ROOT, attributeSandboxes, imageInfo, lockHost, qmClient, upStack, type Call } from './qm-stack.ts';
 import { MODELS, sandboxProblem, sessionEvidence, systemOf } from './s1-probe.ts';
 import { FIXTURE_PATH, FIXTURE_TREE_COMMAND, buildFixture } from './s1-fixture.ts';
 import { QM_INLINE_CHARS } from './s1-stage.ts';
-import { ARMS, INDEX_DASH, countTrial, editionFrom, indexHas, indexIntact, layerBundle, nextApproval, parseTasks, skillFor, summarize, trialPlan, trialStatus, type Arm, type CountDetail, type EditionSkill, type Markers, type ModelKey, type PlannedTrial, type Task, type TurnRecord } from './s1e-count.ts';
+import { ARMS, INDEX_DASH, countTrial, editionFrom, indexHas, indexIntact, layerBundle, nextApproval, parseTasks, skillFor, summarize, trialPlan, trialStatus, type Arm, type CountDetail, type EditionSkill, type EditionTool, type Markers, type ModelKey, type PlannedTrial, type Task, type TurnRecord } from './s1e-count.ts';
 import type { Entry } from './s1-count.ts';
 import { RunProxy, reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from '../../../runner/trial/proxy.ts';
 import { CAPTURE_DUMMY_KEYS } from '../../../runner/trial/capture.ts';
@@ -75,11 +75,12 @@ export const DRY_RUN_TASKS: Array<Omit<Task, 'repo_dir'>> = [
   { id: 'dry-plan-01', family: 'plan', request: '(test-only) I want to add a password reset flow. Can you write a short plan first?', first_step: { skill: 'plan' } },
 ];
 /** Commands the dry-run model runs as each family's first step; the edition's markers match them (checked in the tests).
- *  In edition, review runs the synced diff-base.sh, which exists only once QM has synced the skill's files. */
+ *  In edition, review runs the gstack-diff-base tool when QM has installed it on PATH (printing where it found it), and
+ *  otherwise the synced diff-base.sh, which exists only once QM has synced the skill's files. */
 export const DRY_RUN_FIRST_STEP: Record<string, string> = {
   investigate: 'cd ' + FIXTURE_PATH + ' && git log --oneline -20 --',
   review: 'cd ' + FIXTURE_PATH + ' && git diff --stat main',
-  'review-edition': 'cd ' + FIXTURE_PATH + ' && sh /root/workspace/.agent-skills/*/*/gstack-review/scripts/diff-base.sh main',
+  'review-edition': 'cd ' + FIXTURE_PATH + ' && if command -v gstack-diff-base; then gstack-diff-base main; else sh /root/workspace/.agent-skills/*/*/gstack-review/scripts/diff-base.sh main; fi',
   plan: 'cd ' + FIXTURE_PATH + ' && git log --oneline -10',
 };
 /** A recursive delete, which QM's org floor sends for approval in every scope (src/policy/command-policy.ts:9-11). */
@@ -97,12 +98,13 @@ export function dryRunScript(arm: Arm, task: Pick<Task, 'first_step'>, provider:
   return [...load, exec(step), exec(APPROVAL_PROBE), { text: 'done (dry run)' }];
 }
 
-/** The edition the way its handoff installs it: the skill folders qm/edition.json lists (and nothing else from qm/) copied
- *  from a gstack checkout into <deployDir>/sandbox/skills/, then read back the way qm up reads a deploy dir: regular text
- *  files only, junk names skipped, the executable bit kept (cli/src/deployment-layer.ts textFile and walkText at 850599e9). */
+/** The edition the way its handoff installs it: the skill folders qm/edition.json lists copied from a gstack checkout into
+ *  <deployDir>/sandbox/skills/ and the tool folders it lists into <deployDir>/sandbox/tools/ (and nothing else from qm/),
+ *  then read back the way qm up reads a deploy dir: regular text files only, junk names skipped, the executable bit kept,
+ *  and from each tool only tool.json and its install.files sources (cli/src/deployment-layer.ts at 717d93bb). */
 export function readEdition(gstackRoot: string, deployDir: string): ReturnType<typeof editionFrom> & { manifest_sha256: string } {
   const manifestText = readFileSync(join(gstackRoot, 'qm', 'edition.json'), 'utf8');
-  const manifest = JSON.parse(manifestText) as { layer_root?: unknown; skills?: Array<{ id?: unknown }> };
+  const manifest = JSON.parse(manifestText) as { layer_root?: unknown; skills?: Array<{ id?: unknown }>; tools_root?: unknown; tools?: Array<{ id?: unknown }> };
   const layerRoot = typeof manifest.layer_root === 'string' ? manifest.layer_root : 'qm/sandbox/skills';
   const skillsDir = join(deployDir, 'sandbox', 'skills');
   rmSync(skillsDir, { recursive: true, force: true });
@@ -124,7 +126,24 @@ export function readEdition(gstackRoot: string, deployDir: string): ReturnType<t
     }
   };
   walk('');
-  return { ...editionFrom(manifest, files), manifest_sha256: sha256(manifestText) };
+  const toolsRoot = typeof manifest.tools_root === 'string' ? manifest.tools_root : 'qm/sandbox/tools';
+  const toolsDir = join(deployDir, 'sandbox', 'tools');
+  rmSync(toolsDir, { recursive: true, force: true });
+  const toolFiles: Array<{ path: string; content: string; executable?: boolean }> = [];
+  for (const entry of manifest.tools ?? []) {
+    const id = String(entry.id ?? '');
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id)) throw new Error('edition.json: bad tool id ' + JSON.stringify(entry.id));
+    cpSync(join(gstackRoot, toolsRoot, id), join(toolsDir, id), { recursive: true, verbatimSymlinks: true });
+    const descriptor = JSON.parse(readFileSync(join(toolsDir, id, 'tool.json'), 'utf8')) as { install?: { files?: Array<{ from?: unknown }> } };
+    const toolDir = realpathSync(join(toolsDir, id));
+    for (const rel of ['tool.json', ...new Set((descriptor.install?.files ?? []).map((f) => String(f.from ?? '')))]) {
+      if (rel.split('/').some((part) => !part || part === '.' || part === '..') || realpathSync(join(toolsDir, id, rel)) !== join(toolDir, rel)) throw new Error('edition: tool ' + id + '/' + rel + ' leaves the tool folder or goes through a symlink');
+      const st = lstatSync(join(toolsDir, id, rel));
+      if (!st.isFile()) throw new Error('edition: tool ' + id + '/' + rel + ' is not a regular file');
+      toolFiles.push({ path: id + '/' + rel, content: readFileSync(join(toolsDir, id, rel), 'utf8'), ...((st.mode & 0o111) !== 0 ? { executable: true } : {}) });
+    }
+  }
+  return { ...editionFrom(manifest, files, toolFiles), manifest_sha256: sha256(manifestText) };
 }
 
 /** The gstack checkout the edition comes from: --edition, which a paid run needs at EDITION_REF with qm/ unchanged, or a
@@ -264,7 +283,7 @@ export function nextAttempts(plan: PlannedTrial[], recorded: string[], repair: b
 /** scope: the personal scope QM gives MEMBER, where the trial's sandbox is made the default. QM up to the S1 pin calls it
  *  personal:U1; newer QM names it by the founding user id (src/directory/person-refs.ts), which quicklook.ts reads from the
  *  core image. */
-export interface Ctx { scope?: string; models?: Record<string, { model: string; housekeeping: string | readonly string[] }>; proxy: RunProxy; work: string; results: string; edition: EditionSkill[]; markers: Markers; images: ReturnType<typeof build>; dryRun: boolean; runId: string; repair?: string; setFake: (provider: 'anthropic' | 'openai', script: Turn[]) => void }
+export interface Ctx { scope?: string; models?: Record<string, { model: string; housekeeping: string | readonly string[] }>; proxy: RunProxy; work: string; results: string; edition: EditionSkill[]; tools?: EditionTool[]; markers: Markers; images: ReturnType<typeof build>; dryRun: boolean; runId: string; repair?: string; setFake: (provider: 'anthropic' | 'openai', script: Turn[]) => void }
 
 export async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promise<{ record: TurnRecord; detail: Record<string, unknown> }> {
   const cell = (o.models ?? MODELS)[t.model]!;
@@ -288,7 +307,7 @@ export async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promis
     try {
       const call = qmClient(stack.url, stack.secret);
       if (t.arm !== 'plain' || t.fault === 'edition-in-plain') {
-        const put = await call('PUT', '/v1/deployment-layer', layerBundle(o.edition), { admin: false });
+        const put = await call('PUT', '/v1/deployment-layer', layerBundle(o.edition, o.tools), { admin: false });
         detail.layer_put = { http: put.http, version: (put.body as { version?: unknown } | null)?.version ?? null, contentHash: (put.body as { contentHash?: unknown } | null)?.contentHash ?? null };
         if (put.http !== 200) throw new Error('PUT /v1/deployment-layer answered ' + put.http + ' ' + JSON.stringify(put.body).slice(0, 300));
       }
@@ -297,9 +316,9 @@ export async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promis
         if (soul.http !== 200) throw new Error('PUT org soul answered ' + soul.http);
       }
       const layer = await call('GET', '/v1/deployment-layer', undefined, { admin: false });
-      const lb = (layer.body ?? {}) as { status?: string; bundle?: { skills?: Array<{ path?: string }> } };
-      if (layer.http === 200) evidence.layer_paths = (lb.bundle?.skills ?? []).map((f) => String(f.path));
-      detail.layer = { http: layer.http, status: lb.status ?? null, skill_files: evidence.layer_paths?.length ?? null };
+      const lb = (layer.body ?? {}) as { status?: string; bundle?: { skills?: Array<{ path?: string }>; tools?: Array<{ path?: string }> } };
+      if (layer.http === 200) evidence.layer_paths = [...(lb.bundle?.skills ?? []), ...(lb.bundle?.tools ?? [])].map((f) => String(f.path));
+      detail.layer = { http: layer.http, status: lb.status ?? null, skill_files: layer.http === 200 ? (lb.bundle?.skills ?? []).length : null, tool_paths: layer.http === 200 ? (lb.bundle?.tools ?? []).map((f) => String(f.path)) : null };
       const scope = await call('GET', '/v1/admin/scopes/' + ORG_SCOPE);
       const soul = (scope.body as { soul?: unknown } | null)?.soul;
       if (scope.http === 200 && typeof soul === 'string') evidence.soul = soul;
@@ -348,7 +367,7 @@ export async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promis
   const usage = summarizeUsage(key, meter, lines);
   const requests = ((llm as { requests?: Array<{ step?: number; promptEnvelope?: unknown }> } | null)?.requests ?? []).slice().sort((a, b) => (a.step ?? 0) - (b.step ?? 0));
   evidence.first_system = systemOf(requests[0]?.promptEnvelope);
-  const { counts, detail: countDetail } = countTrial({ arm: t.arm, matched: matched.name, entries: session?.entries ?? [], edition: o.edition, markers: o.markers, approvalsAnswered: approvals.length, evidence });
+  const { counts, detail: countDetail } = countTrial({ arm: t.arm, matched: matched.name, entries: session?.entries ?? [], edition: o.edition, tools: o.tools, markers: o.markers, approvalsAnswered: approvals.length, evidence });
   const bare = (m: string) => m.split(':').pop()!;
   const status = trialStatus({ capStop: usage.cap_stop, stackError, evidenceError, approvalStop, turn: last, lines: lines.filter((l) => !l.model || !housekeeping.some((h) => bare(l.model!) === bare(h))) });
   const hk = housekeeping.map((h) => usage.usage.by_model[h]).filter(Boolean);
@@ -368,19 +387,27 @@ export async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promis
 /** The keyless proof: every arm behaves as scripted and the clean-arm check holds, every trial answered one approval
  *  and reconciled, the injected fault is caught, and nothing is left behind. The claim checks are internal-task's two unverified
  *  claims about the edition: (0) QM lists each skill with its whole description and a skill call returns the body whole,
- *  (1) QM rewrites skills/gstack-review/ to the synced folder, and the synced diff-base.sh runs; plus git on PATH. */
-export function dryRunChecks(rows: Array<{ record: TurnRecord; detail: Record<string, unknown> }>, planned: number, edition: EditionSkill[], leftover: { containers: string[]; volumes: string[]; networks: string[] }, injected: boolean, gitOnPath: boolean, approvalsExpected = 1) {
+ *  (1) QM rewrites skills/gstack-review/ to the synced folder, and the synced diff-base.sh runs; plus git on PATH. A
+ *  review skill that ships only SKILL.md and never names its own folder has nothing to rewrite. An edition that ships tools
+ *  instead checks tools_on_path: QM installed each tool the review step probes on PATH, which its command -v prints, and the
+ *  tool ran; the step then never reaches diff-base.sh, so claim 1's script check applies only to an edition without tools. */
+export function dryRunChecks(rows: Array<{ record: TurnRecord; detail: Record<string, unknown> }>, planned: number, edition: EditionSkill[], leftover: { containers: string[]; volumes: string[]; networks: string[] }, injected: boolean, gitOnPath: boolean, approvalsExpected = 1, editionTools: EditionTool[] = []) {
   const counted = rows.filter((r) => !r.detail.injected_fault);
   const arm = (a: Arm) => counted.filter((r) => r.record.arm === a).map((r) => r.record.counts);
   const shipsFiles = new Set(edition.filter((s) => s.files.length > 1).map((s) => s.name));
   const cd = (r: { detail: Record<string, unknown> }) => r.detail.count_detail as CountDetail;
   const editionRows = counted.filter((r) => r.record.arm === 'edition');
   const reviewRows = editionRows.filter((r) => r.record.family === 'review');
+  const probed = editionTools.filter((t) => DRY_RUN_FIRST_STEP['review-edition']!.includes('command -v ' + t.binary));
+  const ran = (x: CountDetail['first_step_runs'][number]) => x.code === 0 && x.output.includes('MERGE_BASE:');
+  const onPath = (x: CountDetail['first_step_runs'][number], binary: string) => x.output.split('\n').some((l) => l.trim().endsWith('/' + binary));
   return {
     claim0_index_lists_whole_descriptions: counted.filter((r) => r.record.arm !== 'plain').every((r) => Object.values((r.detail.evidence as { index_lines: Record<string, { listed: boolean; description_intact: boolean } | null> }).index_lines).every((l) => l?.listed && l.description_intact)),
     claim0_skill_call_returns_body_whole: editionRows.length > 0 && editionRows.every((r) => cd(r).read_whole),
-    claim1_review_path_rewritten: reviewRows.length > 0 && reviewRows.every((r) => cd(r).path_rewrite.expected && cd(r).path_rewrite.rewritten === true),
-    claim1_synced_diff_base_runs: reviewRows.length > 0 && reviewRows.every((r) => cd(r).first_step_runs.some((x) => x.command.includes('diff-base.sh') && x.code === 0 && x.output.includes('MERGE_BASE:'))),
+    claim1_review_path_rewritten: reviewRows.length > 0 && reviewRows.every((r) => (cd(r).path_rewrite.expected ? cd(r).path_rewrite.rewritten === true : !shipsFiles.has(skillFor('review')))),
+    ...(editionTools.length
+      ? { tools_on_path: probed.length > 0 && reviewRows.length > 0 && reviewRows.every((r) => probed.every((t) => cd(r).first_step_runs.some((x) => ran(x) && onPath(x, t.binary)))) }
+      : { claim1_synced_diff_base_runs: reviewRows.length > 0 && reviewRows.every((r) => cd(r).first_step_runs.some((x) => x.command.includes('diff-base.sh') && ran(x) && !onPath(x, 'gstack-diff-base'))) }),
     git_on_path: gitOnPath,
     trials: counted.length === planned,
     all_ok: counted.every((r) => r.record.status === 'ok'),
@@ -421,7 +448,7 @@ async function main(): Promise<number> {
   if (repair !== undefined && !only) return fail('--repair reruns named trials only; pass --only <trial id,...>');
   if (!dryRun && !existsSync(DESIGN)) return fail('a paid run needs the merged preregistration ' + DESIGN);
   const loaded = readEdition(editionCheckout(work, arg('--edition'), dryRun), join(work, 'deploy'));
-  const { skills: edition, markers } = loaded;
+  const { skills: edition, markers, tools: editionTools } = loaded;
   let tasks: Task[];
   if (dryRun && !arg('--tasks')) {
     tasks = DRY_RUN_TASKS.map((t) => ({ ...t, repo_dir: join(work, 'dry-run-tasks', t.id, 'repo') }));
@@ -435,7 +462,7 @@ async function main(): Promise<number> {
   if (bad.length) return fail('inputs: ' + bad.join('; '));
 
   mkdirSync(results, { recursive: true });
-  const design = { run_id: runId, seed, arms, models, reps, tasks_sha256: sha256(JSON.stringify(tasks)), edition_ref: EDITION_REF, edition_manifest_sha256: loaded.manifest_sha256, layer_sha256: sha256(JSON.stringify(layerBundle(edition))) };
+  const design = { run_id: runId, seed, arms, models, reps, tasks_sha256: sha256(JSON.stringify(tasks)), edition_ref: EDITION_REF, edition_manifest_sha256: loaded.manifest_sha256, layer_sha256: sha256(JSON.stringify(layerBundle(edition, editionTools))) };
   const runFile = join(results, 'run.json');
   if (existsSync(runFile) && readFileSync(runFile, 'utf8') !== JSON.stringify(design, null, 2) + '\n') return fail(runFile + ' records another run design; pass another --out');
   writeFileSync(runFile, JSON.stringify(design, null, 2) + '\n');
@@ -486,7 +513,7 @@ async function main(): Promise<number> {
         died = true;
       }
       if (died && repair === undefined) { console.error('s1e: ' + trial.trial_id + ' is not rerun without a named repair; rerun it with --only ' + trial.trial_id + ' --repair <what was fixed>'); continue; }
-      const row = await runTrial(trial, attempt, { proxy, work, results, edition, markers, images, dryRun, runId, repair, setFake });
+      const row = await runTrial(trial, attempt, { proxy, work, results, edition, tools: editionTools, markers, images, dryRun, runId, repair, setFake });
       rows.push(row);
       const c = row.record.counts;
       console.log('s1e: ' + row.record.trial_id + ' ' + row.record.status + ' open=' + c.open_matched + ' complete=' + c.complete_read + ' first_step=' + c.first_step + ' approvals=' + c.approvals_answered + ' contaminated=' + c.contaminated + ' usd=' + (row.record.usage?.usd ?? 0).toFixed(6));
@@ -505,7 +532,7 @@ async function main(): Promise<number> {
   const missing = fullPlan.filter((t) => !latest.has(t.trial_id)).map((t) => t.trial_id);
   const capStop = rows.some((r) => r.detail.cap_stop);
   const gitOnPath = pre.image_checks.every((c) => c.git !== null);
-  const checks = dryRun ? dryRunChecks(rows, planned, edition, leftover, has('--inject-fault'), gitOnPath) : null;  const summary = { ...design, dry_run: dryRun, date: new Date().toISOString(), trials_this_invocation: rows.length, trials_recorded: latest.size, complete: !capStop && !missing.length, cap_stop: capStop, missing, cells: summarize([...latest.values()]), injected: rows.filter((r) => r.detail.injected_fault).map((r) => ({ trial_id: r.record.trial_id, contaminated: r.record.counts.contaminated, problems: (r.detail.count_detail as CountDetail).clean.problems })), leftover, ...(checks ? { checks } : {}) };
+  const checks = dryRun ? dryRunChecks(rows, planned, edition, leftover, has('--inject-fault'), gitOnPath, 1, editionTools) : null;  const summary = { ...design, dry_run: dryRun, date: new Date().toISOString(), trials_this_invocation: rows.length, trials_recorded: latest.size, complete: !capStop && !missing.length, cap_stop: capStop, missing, cells: summarize([...latest.values()]), injected: rows.filter((r) => r.detail.injected_fault).map((r) => ({ trial_id: r.record.trial_id, contaminated: r.record.counts.contaminated, problems: (r.detail.count_detail as CountDetail).clean.problems })), leftover, ...(checks ? { checks } : {}) };
   writeFileSync(join(results, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
   console.log('s1e: summary ' + join(results, 'summary.json'));
   if (checks) { console.log('s1e: dry-run checks ' + JSON.stringify(checks)); return Object.values(checks).every(Boolean) ? 0 : 1; }

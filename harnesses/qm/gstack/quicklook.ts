@@ -22,7 +22,7 @@ import { generate, type KeyRecord } from './edition-fixture.ts';
 import { imageInfo, lockHost, DUMMY_KEY_PREFIX } from './qm-stack.ts';
 import { buildFixture } from './s1-fixture.ts';
 import { APPROVAL_PROBE, build, MEMBER, DRY_RUN_TASKS, dryRunChecks, dryRunScript, empty, inputProblems, names, newSince, nextAttempts, preflight, readEdition, runTrial } from './s1e-probe.ts';
-import { summarize, trialPlan, type Task, type TurnRecord } from './s1e-count.ts';
+import { layerBundle, summarize, trialPlan, type Task, type TurnRecord } from './s1e-count.ts';
 import { RunProxy } from '../../../runner/trial/proxy.ts';
 import { CAPTURE_DUMMY_KEYS } from '../../../runner/trial/capture.ts';
 import { startFakeAnthropic, type FakeAnthropic, type Turn } from '../../../scripts/gsta-135/fake-anthropic.ts';
@@ -98,7 +98,7 @@ async function main(): Promise<number> {
   if (dryRun) for (const f of ['run.json', 'turns.jsonl', 'summary.json']) rmSync(join(results, f), { force: true });
 
   const loaded = readEdition(editionAt(work, editionSha!), join(work, 'deploy'));
-  const { skills: edition, markers } = loaded;
+  const { skills: edition, markers, tools: editionTools } = loaded;
   let tasks: Task[];
   let keys: Record<string, KeyRecord> = {};
   let bankSha: string | null = null, seedSha: string | null = null;
@@ -124,7 +124,7 @@ async function main(): Promise<number> {
 
   const arms = ['plain', 'edition'] as const;
   const models = ['opus', 'sol'] as const;
-  const design = { run_id: runId, attempt, edition_sha: editionSha, edition_manifest_sha256: loaded.manifest_sha256, qm_commit: qmCommit, qm_commit_date: arg('--qm-commit-date') ?? null, bank_sha256: bankSha, seed_file_sha256: seedSha, tasks: tasks.map((t) => t.id), seed, arms, models: models.map((m) => QL_MODELS[m].model), reps, lease_usd: leaseUsd };
+  const design = { run_id: runId, attempt, edition_sha: editionSha, edition_manifest_sha256: loaded.manifest_sha256, layer_sha256: sha256(JSON.stringify(layerBundle(edition, editionTools))), qm_commit: qmCommit, qm_commit_date: arg('--qm-commit-date') ?? null, bank_sha256: bankSha, seed_file_sha256: seedSha, tasks: tasks.map((t) => t.id), seed, arms, models: models.map((m) => QL_MODELS[m].model), reps, lease_usd: leaseUsd };
   if (existsSync(runFile) && readFileSync(runFile, 'utf8') !== JSON.stringify(design, null, 2) + '\n') return fail(runFile + ' records another quick look; pass another --out');
   writeFileSync(runFile, JSON.stringify(design, null, 2) + '\n');
   if (!dryRun) writeFileSync(join(results, 'keys.json'), JSON.stringify(keys, null, 2) + '\n');
@@ -170,7 +170,7 @@ async function main(): Promise<number> {
     for (const { trial, attempt: next } of todo) {
       const residue = newSince(baseline, names());
       if (!empty(residue)) { console.error('quicklook: an earlier trial left ' + JSON.stringify(residue) + '; the run stops'); break; }
-      const row = await runTrial(trial, next, { scope, models: QL_MODELS, proxy, work, results, edition, markers, images, dryRun, runId, setFake });
+      const row = await runTrial(trial, next, { scope, models: QL_MODELS, proxy, work, results, edition, tools: editionTools, markers, images, dryRun, runId, setFake });
       rows.push(row);
       const c = row.record.counts;
       console.log('quicklook: ' + row.record.trial_id + ' ' + row.record.status + ' open=' + c.open_matched + ' first_step=' + c.first_step + ' contaminated=' + c.contaminated + ' usd=' + (row.record.usage?.usd ?? 0).toFixed(4));
@@ -186,7 +186,7 @@ async function main(): Promise<number> {
   for (const r of [...prior, ...rows.map((x) => x.record)]) latest.set(r.trial_id.replace(/-r\d+$/, ''), r);
   const missing = plan.filter((t) => !latest.has(t.trial_id)).map((t) => t.trial_id);
   const leftover = newSince(baseline, names());
-  const checks = dryRun ? dryRunChecks(rows, plan.length, edition, leftover, false, pre.image_checks.every((c) => c.git !== null), probeDecision === 'require_approval' ? 1 : 0) : null;
+  const checks = dryRun ? dryRunChecks(rows, plan.length, edition, leftover, false, pre.image_checks.every((c) => c.git !== null), probeDecision === 'require_approval' ? 1 : 0, editionTools) : null;
   const summary = { ...design, dry_run: dryRun, date: new Date().toISOString(), trials_recorded: latest.size, complete: !missing.length && !rows.some((r) => r.detail.cap_stop), missing, cells: summarize([...latest.values()]), leftover, ...(checks ? { checks } : {}) };
   writeFileSync(join(results, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
   if (checks) { console.log('quicklook: dry-run checks ' + JSON.stringify(checks)); return Object.values(checks).every(Boolean) ? 0 : 1; }
