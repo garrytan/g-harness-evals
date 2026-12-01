@@ -5,7 +5,7 @@
  * candidate's settlement never exceeds it.
  * Keyless: the upstream is a Bun server on the loopback and every key is a placeholder.
  */
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, setSystemTime, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -87,9 +87,10 @@ describe('the reservation covers thinking on top of the output limit', () => {
     expect(price({})).toBe(65_536 + 65_536);
   });
 
-  test('a single candidate that thinks at length settles within its reservation', async () => {
+  const settles = (at: Date, inputUsd: number, outputUsd: number) => async () => {
     const t = leaseProxy();
     try {
+      setSystemTime(at);
       const thought = { promptTokenCount: 10, candidatesTokenCount: 1000, thoughtsTokenCount: 60_000, totalTokenCount: 61_010 };
       expect((await t.google({ ...contents, generationConfig: { maxOutputTokens: 1000, thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } } }, thought)).status).toBe(200);
       expect((await t.google({ ...contents, generationConfig: { maxOutputTokens: 1000, thinkingConfig: { thinkingBudget: 2048 } } }, { ...thought, thoughtsTokenCount: 2048 })).status).toBe(200);
@@ -98,7 +99,10 @@ describe('the reservation covers thinking on top of the output limit', () => {
         expect(l).toMatchObject({ outcome: 'forwarded', charged_reservation: false });
         expect(l.reserved_usd!).toBeGreaterThanOrEqual(l.actual_usd!);
       }
-      expect(level!.actual_usd).toBeCloseTo((10 * 2 + 61_000 * 10) / 1e6, 12);
-    } finally { t.stop(); }
-  });
+      expect(level!.actual_usd).toBeCloseTo((10 * inputUsd + 61_000 * outputUsd) / 1e6, 12);
+    } finally { t.stop(); setSystemTime(); }
+  };
+  test('a single candidate that thinks at length settles within its reservation', settles(NOV, 2, 10));
+  test('the last instant of 2026-11-30 UTC still settles at the November rate', settles(new Date('2026-11-30T23:59:59.999Z'), 2, 10));
+  test('from 2026-12-01T00:00Z the same call settles at the December rate', settles(new Date('2026-12-01T00:00:00Z'), 4, 20));
 });

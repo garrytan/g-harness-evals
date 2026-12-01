@@ -32,7 +32,7 @@ describe('Gemini 4 Carbon in the v0.3 model client', () => {
   test('a Carbon call goes through the metering proxy, which adds the key, meters it and logs no key', async () => {
     process.env.GEMINI_API_KEY = KEY;
     const dir = join(tmp, 'proxy'), cacheDir = join(tmp, 'cache');
-    const llm = await createLlm({ cacheDir, proxy: { dir, leaseUsd: 1, runId: 'v03-llm-carbon-test', upstream: { google: 'http://127.0.0.1:' + fake.port } } });
+    const llm = await createLlm({ cacheDir, proxy: { dir, leaseUsd: 2, runId: 'v03-llm-carbon-test', upstream: { google: 'http://127.0.0.1:' + fake.port } } });
     const text = await llm.complete({ model: 'google:gemini-4-carbon', system: 'You write requests.', prompt: 'Write one request.', maxTokens: 512 });
     const again = await llm.complete({ model: 'google:gemini-4-carbon', system: 'You write requests.', prompt: 'Write one request.', maxTokens: 512 });
     const stats = await llm.close();
