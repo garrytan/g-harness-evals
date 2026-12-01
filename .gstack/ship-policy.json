@@ -4,9 +4,16 @@
   "readers": {
     "forbid_paths": [
       "scripts/repo-tasks/delivery/specs/**",
-      "tasks/repo/gstack-delivery-v1/**"
+      "tasks/repo/gstack-delivery-v1/**",
+      "tasks/week-eng/*/environment/snapshots/**/pnpm-lock.yaml",
+      "tasks/week-eng/*/environment/snapshots/**/package.json",
+      "tasks/week-eng/*/environment/snapshots/**/go.sum",
+      "tasks/week-eng/*/environment/snapshots/**/pdm.lock",
+      "tasks/week-eng/*/environment/snapshots/**/*.patch",
+      "tasks/week-eng/*/t*/tests/hidden/**",
+      "tasks/week-eng/*/t*/tests/week-grade.py"
     ],
-    "brief_note": "Sealed custody: never read, list, hash, cat, grep, copy or attach custody objects or the custody key, and never run any git command against the custody remote or the custody branch. Never run commands that print environment variables. The delivery task trees are vendored MIT code that scripts/repo-tasks/delivery/build.ts --check verifies; review the build code, not its outputs."
+    "brief_note": "Sealed custody: never read, list, hash, cat, grep, copy or attach custody objects or the custody key, and never run any git command against the custody remote or the custody branch. Never run commands that print environment variables. Delivery trees are vendored MIT code that scripts/repo-tasks/delivery/build.ts --check verifies; week-eng upstream and grader copies are omitted. Review build code."
   },
   "ci_record_timeout_s": 900,
   "merge": "direct",

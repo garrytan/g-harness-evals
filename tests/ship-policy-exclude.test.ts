@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -281,6 +281,74 @@ test('SQLite files anywhere under a benchmark and per-shard merge manifests are 
     'docs/benchmarks/run-x/merge/c-s01.manifest.json',
   ];
   expect(reviewed([...kept, ...dropped])).toEqual([...kept].sort());
+});
+
+/** The files a /ship reader still sees under readers.forbid_paths, which gstack drops with one `:(top,exclude,glob)` pathspec each and never keeps back. */
+function readable(paths: string[]): string[] {
+  const forbid = (JSON.parse(readFileSync(resolve(import.meta.dir, '..', '.gstack', 'ship-policy.json'), 'utf8')) as { readers: { forbid_paths: string[] } }).readers.forbid_paths;
+  const dir = mkdtempSync(join(tmpdir(), 'ship-policy-forbid-'));
+  try {
+    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir };
+    spawnSync('git', ['init', '-q'], { cwd: dir, env });
+    for (const p of paths) { mkdirSync(join(dir, dirname(p)), { recursive: true }); writeFileSync(join(dir, p), 'x\n'); }
+    spawnSync('git', ['add', '--', ...paths], { cwd: dir, env });
+    const r = spawnSync('git', ['ls-files', '--', '.', ...forbid.map((p) => ':(top,exclude,glob)' + p)], { cwd: dir, env, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    return r.stdout.trim().split('\n').filter(Boolean).sort();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Value: protects=readers skip only the always-on engineer task tree's copied upstream files (snapshot lockfiles,
+// package manifests and patches, hidden tests) and its per-ticket week-grade.py copies, so the window manifests, run order,
+// Dockerfiles, recipes, the builder's requirements files, test scripts and ticket files still reach /ship's readers; fails_when=a forbid pattern is widened to tasks/week-eng/** or to a
+// whole window or ticket folder; why_new=the task tree's 128 MB diff is over the review ceiling, and forbid_paths, unlike
+// review_exclude_paths, keeps no code back; seam=a throwaway git repository and git's own glob pathspecs;
+// no_claim=whether the copied files match upstream or the reviewed grader.
+test('week-eng readers skip only copied upstream lockfiles, manifests, patches, hidden tests and grader copies, and builder-written files stay readable', () => {
+  const kept = [
+    'tasks/week-eng/README.md',
+    'tasks/week-eng/run-order.json',
+    'tasks/week-eng/w-x/window.json',
+    'tasks/week-eng/w-x/oracle-check.json',
+    'tasks/week-eng/w-x/environment/Dockerfile',
+    'tasks/week-eng/w-x/environment/recipe.json',
+    'tasks/week-eng/w-x/environment/snapshots/abc/requirements.in',
+    'tasks/week-eng/w-x/environment/snapshots/abc/groups.txt',
+    'tasks/week-eng/w-x/environment/snapshots/abc/reqfiles.txt',
+    'tasks/week-eng/w-x/environment/snapshots/abc/lockpins.txt',
+    'tasks/week-eng/w-x/environment/snapshots/abc/pyproject.toml',
+    'tasks/week-eng/w-x/t01/task.toml',
+    'tasks/week-eng/w-x/t01/tests/test.sh',
+    'tasks/week-eng/w-x/t01/tests/weekgrade_pytest.py',
+    'tasks/week-eng/w-x/t01/tests/p2p-shared.json.gz',
+  ];
+  const dropped = [
+    'tasks/week-eng/w-x/environment/snapshots/abc/pnpm-lock.yaml',
+    'tasks/week-eng/w-x/environment/snapshots/abc/packages/core/package.json',
+    'tasks/week-eng/w-x/environment/snapshots/abc/go.sum',
+    'tasks/week-eng/w-x/environment/snapshots/abc/pdm.lock',
+    'tasks/week-eng/w-x/environment/snapshots/abc/patches/cac@6.7.14.patch',
+    'tasks/week-eng/w-x/t01/tests/hidden/tests/test_x.py',
+    'tasks/week-eng/w-x/t12/tests/week-grade.py',
+  ];
+  expect(readable([...kept, ...dropped])).toEqual([...kept].sort());
+});
+
+// Value: protects=every per-ticket week-grade.py, which readers.forbid_paths hides from /ship, stays byte-identical to
+// the reviewed scripts/week-eng/week-grade.py, so a grader edit can only land through the reviewed copy;
+// fails_when=one ticket's copy drifts from the script or is missing beside its test.sh; why_new=hiding the 452 copies keeps the task tree under the review
+// ceiling, and this check takes review's place for them; seam=the checked-in task tree; no_claim=what the grader scores or
+// whether the other task files match what the build script writes.
+test('every ticket has a week-grade.py copy that matches the reviewed grader script byte for byte', () => {
+  const root = resolve(import.meta.dir, '..');
+  if (!existsSync(join(root, 'tasks', 'week-eng'))) return;
+  const tickets = [...new Bun.Glob('tasks/week-eng/*/t*/tests/test.sh').scanSync({ cwd: root })].map((p) => dirname(p)).sort();
+  expect(tickets.length).toBeGreaterThan(0);
+  const source = readFileSync(join(root, 'scripts', 'week-eng', 'week-grade.py'));
+  const differs = (p: string) => !existsSync(join(root, p)) || !readFileSync(join(root, p)).equals(source);
+  expect(tickets.map((d) => d + '/week-grade.py').filter(differs)).toEqual([]);
 });
 
 // Value: protects=review_exclude_paths keeps headroom below gstack's 64-pattern ceiling and contains only unique,
