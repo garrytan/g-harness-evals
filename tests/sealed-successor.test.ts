@@ -182,7 +182,7 @@ describe('a remote helper never runs from a custody network call', () => {
     git(f.repo, 'remote', 'set-url', 'origin', 'evil::harness-evals');
     try {
       expect(() => refuseSetState(cloneCustody(f, 'helper-check'), SET, 'Nothing was decrypted', f.repo, 'origin')).not.toThrow();
-      await expect(openRun({ repo: f.repo, prereg: 'docs/benchmarks/none/prereg.json', ...co(f), out: join(f.work, 'helper-root'), log: () => undefined })).rejects.toThrow(/^HE-SEALED-013 the custody remote URL evil::harness-evals is not garrytan\/harness-evals/);
+      await expect(openRun({ repo: f.repo, prereg: 'docs/benchmarks/none/prereg.json', ...co(f), out: join(f.work, 'helper-root'), log: () => undefined })).rejects.toThrow(/^HE-SEALED-013 the public checkout remote URL evil::harness-evals is not garrytan\/g-harness-evals or garrytan\/harness-evals/);
       expect(existsSync(marker)).toBe(false);
     } finally {
       git(f.repo, 'remote', 'set-url', 'origin', f.bare);

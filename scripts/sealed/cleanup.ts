@@ -71,7 +71,7 @@ function sweepIntake(): number {
   return failed.length;
 }
 
-export interface CleanupOptions { repo: string; exportJson: string; sealedRoot: string; results: string[]; images?: boolean; custody?: string; remote?: string; docker?: string; log?: (l: string) => void; /** Where the inventory goes (default ~/.capy/work/custody/logs). */ logDir?: string }
+export interface CleanupOptions { repo: string; exportJson: string; sealedRoot: string; results: string[]; images?: boolean; custody?: string; custodyUrl?: string; remote?: string; docker?: string; log?: (l: string) => void; /** Where the inventory goes (default ~/.capy/work/custody/logs). */ logDir?: string }
 
 /** The Harbor job directories under a directory: each directory directly under its jobs/. */
 const harborJobs = (dir: string): string[] => { const j = join(dir, 'jobs'); return lstatSync(j, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(j, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(j, e.name)).sort() : []; };
@@ -110,7 +110,7 @@ export function cleanup(o: CleanupOptions): { removed: string[]; files: number; 
   const receipt = readReceipt(receiptPath);
   const want = join(repo, dirname(String(receipt.prereg_json)), 'sealed-results', 'export.json');
   if (receipt.run_id !== exp.run_id || exportPath !== want || !/^docs\/benchmarks\/[^/]+\/sealed-results\/export\.json$/.test(relative(repo, want))) fail(`--export ${exportPath} is not the sealed-results/export.json beside the preregistration of ${exp.run_id} (docs/benchmarks/<run>/sealed-results/export.json, where export.ts writes it); nothing was removed`);
-  const clone = custodyClone({ dir: o.custody, repo, remote });
+  const clone = custodyClone({ dir: o.custody, repo, remote, custodyUrl: o.custodyUrl, custodyRemote: remote });
   withCustodyLock(clone, () => {
     syncCustody(clone, remote);
     const bundle = join(clone, exp.sealed_results.repository_path);
@@ -198,9 +198,9 @@ if (import.meta.main) {
   const results = argv.flatMap((a, i) => (a === '--results' && argv[i + 1] ? [argv[i + 1]!] : []));
   const intakeFailed = sweepIntake();
   if (argv.includes('--intake') && !flag('export')) process.exit(intakeFailed ? 3 : 0);
-  if (!flag('export') || !flag('sealed-root') || !results.length) { console.error('HE-RUN-002 usage: bun scripts/sealed/cleanup.ts --intake (stale seal.ts intake directories only) | --export <export.json> --sealed-root <dir> --results <dir> [--results <dir> ...] [--images] [--custody <clone>] [--repo .] [--remote origin]'); process.exit(2); }
+  if (!flag('export') || !flag('sealed-root') || !results.length) { console.error('HE-RUN-002 usage: bun scripts/sealed/cleanup.ts --intake (stale seal.ts intake directories only) | --export <export.json> --sealed-root <dir> --results <dir> [--results <dir> ...] [--images] [--custody <clone>] [--custody-url <url>] [--repo .] [--remote origin]'); process.exit(2); }
   try {
-    const r = cleanup({ repo: flag('repo') ?? process.cwd(), exportJson: flag('export')!, sealedRoot: flag('sealed-root')!, results, images: argv.includes('--images'), custody: flag('custody'), remote: flag('remote') });
+    const r = cleanup({ repo: flag('repo') ?? process.cwd(), exportJson: flag('export')!, sealedRoot: flag('sealed-root')!, results, images: argv.includes('--images'), custody: flag('custody'), custodyUrl: flag('custody-url'), remote: flag('remote') });
     process.exit(r.unresolvedVms.length || r.unresolvedCopies.length || intakeFailed ? 3 : 0);
   } catch (e) {
     console.error(e instanceof RunnerError ? e.message : `HE-SEALED-014 cleanup failed: ${e instanceof Error ? e.constructor.name : 'error'} (message withheld)`);

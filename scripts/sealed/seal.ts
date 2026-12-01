@@ -65,7 +65,7 @@ import { RunnerError } from '../../runner/errors.ts';
 import { randomBytes } from 'node:crypto';
 import { corpusDigest, decryptWith, encryptTo, OPAQUE_SALT_FILE, ownWorldProblems, packTar, safeRelPath, sha256, sliceProblems, sliceRecords, WORLD_COLLECTIONS, type TarEntry, type WorldSlice } from '../../runner/heldout/sealed.ts';
 import { BACKUPS_FILE, heldoutSet, openingsLedger, OWN_WORLD_PATH, readManifest, recordedBackups, SET_KINDS, treeFiles, walk, type BackupCommitment, type Exposure, type HeldoutManifest, type SetKind } from '../seal-heldout.ts';
-import { checkPrivate, compareAndPush, CUSTODY_REF, CUSTODY_REPO, custodyClone, DEFAULT_CUSTODY_CLONE, ESCROW_FILE, insideGitTree, liveSharersCurrent, PUBLIC_TREES, readAccessLog, syncCustody } from './custody.ts';
+import { checkPrivate, compareAndPush, CUSTODY_REF, CUSTODY_REPO, custodyClone, DEFAULT_CUSTODY_CLONE, ESCROW_FILE, insideGitTree, liveSharersCurrent, PUBLIC_TREES, readAccessLog, redactRemote, safeFlagName, syncCustody } from './custody.ts';
 import { custodyIdentity } from './identity.ts';
 import { backupEntries, INTAKE_ROOT, makeIntakeDir, removeIntakeDir, sweepStaleIntake, writeBackup } from './intake.ts';
 import type { World } from '../../world/types.ts';
@@ -112,6 +112,10 @@ export interface SealOptions {
   generator?: string;
   /** The isolated custody clone (default ~/.capy/work/custody/harness-evals, made when missing). */
   custody?: string;
+  /** Explicit private custody repository URL (defaults to mapping --repo's remote to private garrytan/harness-evals). */
+  custodyUrl?: string;
+  /** Explicit public repository URL for reading main during shared-set / backups checks (tests and split-repo overrides). */
+  publicMainUrl?: string;
   recipient: string;
   /** The gh binary asked for the repository's visibility (default gh on PATH). */
   gh?: string;
@@ -277,7 +281,7 @@ export async function sealSet(o: SealOptions): Promise<{ manifest: HeldoutManife
   const ciphertext = await encryptTo(recipient, packTar(entries));
   const bundleRel = `${o.set}/bundle.tar.age`;
   const remote = o.remote ?? 'origin';
-  const clone = custodyClone({ dir: o.custody, repo, remote });
+  const clone = custodyClone({ dir: o.custody, repo, remote, custodyUrl: o.custodyUrl, custodyRemote: remote });
   const bundlePath = join(clone, bundleRel);
   const now = o.now ?? (() => new Date().toISOString());
   const pushed = compareAndPush(clone, {
@@ -361,9 +365,9 @@ export async function sealFromBackup(o: BackupSealOptions): Promise<Awaited<Retu
   const backup = new Uint8Array(readFileSync(o.backup));
   if (sha256(backup) !== want) fail(`--from-backup ${o.backup} has sha256 ${sha256(backup).slice(0, 12)}, --sha256 asks for ${want.slice(0, 12)}; nothing was decrypted`);
   const remote = o.remote ?? 'origin';
-  const clone = custodyClone({ dir: o.custody, repo: resolve(o.repo), remote });
+  const clone = custodyClone({ dir: o.custody, repo: resolve(o.repo), remote, custodyUrl: o.custodyUrl, custodyRemote: remote });
   syncCustody(clone, remote);
-  const onMain = recordedBackups(liveSharersCurrent(o.set, resolve(o.repo), clone, remote).backups).find((b) => b.sha256 === want && b.set !== o.set);
+  const onMain = recordedBackups(liveSharersCurrent(o.set, resolve(o.repo), clone, remote, o.publicMainUrl ? { publicMainUrl: o.publicMainUrl } : undefined).backups).find((b) => b.sha256 === want && b.set !== o.set);
   if (onMain) fail(`${BACKUPS_FILE} on main records this backup for set ${onMain.set}; a backup belongs to one set, so it cannot seal ${o.set}. Nothing was decrypted`);
   const identity = await custodyIdentity({ identityPath: o.identityPath, escrowPath: join(clone, ESCROW_FILE), recipient: readRecipient(o.recipient), env: o.env });
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
@@ -440,10 +444,10 @@ if (import.meta.main) {
   const repo = flag('repo') ?? join(import.meta.dir, '..', '..');
   const need = ['task-set', 'tasks', ...(flag('kind') === 'repo' || flag('world') ? [] : ['slice'])].filter((k) => !flag(k));
   const include = argv.flatMap((a, i) => (a === '--include' && argv[i + 1] ? [argv[i + 1]!] : []));
-  const usage = 'usage: bun scripts/sealed/seal.ts --task-set <set> --tasks <dir> --slice <slice.json> [--corpus <dir>] | --task-set <set> --tasks <dir> --world <own world dir> --corpus <dir> | --kind repo --task-set <set> --tasks <dir> [--generator <dir>]; then [--exposures <file.json>] [--custodian <name>] [--custody <clone>] [--recipient sealed/recipient.txt] [--remote origin]; from an author\'s encrypted backup add --from-backup <file.tar.age> --sha256 <hex> [--include <path> ...] [--identity <drive copy>], with --tasks, --slice, --corpus and --include as paths under the unpacked backup';
-  const known = new Set(['repo', 'task-set', 'kind', 'tasks', 'slice', 'world', 'corpus', 'generator', 'exposures', 'custodian', 'custody', 'recipient', 'remote', 'from-backup', 'sha256', 'include', 'identity']);
+  const usage = 'usage: bun scripts/sealed/seal.ts --task-set <set> --tasks <dir> --slice <slice.json> [--corpus <dir>] | --task-set <set> --tasks <dir> --world <own world dir> --corpus <dir> | --kind repo --task-set <set> --tasks <dir> [--generator <dir>]; then [--exposures <file.json>] [--custodian <name>] [--custody <clone>] [--custody-url <url>] [--public-main-url <url>] [--recipient sealed/recipient.txt] [--remote origin]; from an author\'s encrypted backup add --from-backup <file.tar.age> --sha256 <hex> [--include <path> ...] [--identity <drive copy>], with --tasks, --slice, --corpus and --include as paths under the unpacked backup';
+  const known = new Set(['repo', 'task-set', 'kind', 'tasks', 'slice', 'world', 'corpus', 'generator', 'exposures', 'custodian', 'custody', 'custody-url', 'public-main-url', 'recipient', 'remote', 'from-backup', 'sha256', 'include', 'identity']);
   const unknown = argv.filter((a, i) => i % 2 === 0 && !(a.startsWith('--') && known.has(a.slice(2))));
-  if (unknown.length || argv.length % 2) { console.error(`HE-RUN-002 ${unknown.length ? `unknown argument(s) ${unknown.join(' ')}` : 'a flag without a value'}; every flag takes one value; ${usage}`); process.exit(2); }
+  if (unknown.length || argv.length % 2) { console.error(`HE-RUN-002 ${unknown.length ? `unknown argument(s) ${unknown.map(safeFlagName).join(' ')}` : 'a flag without a value'}; every flag takes one value; ${usage}`); process.exit(2); }
   const flags = argv.filter((_, i) => i % 2 === 0);
   const repeated = [...new Set(flags.filter((a, i) => a !== '--include' && flags.indexOf(a) !== i))];
   if (repeated.length) { console.error(`HE-RUN-002 ${repeated.join(' ')} given more than once; only --include repeats; ${usage}`); process.exit(2); }
@@ -455,7 +459,7 @@ if (import.meta.main) {
   try {
     const exposures = flag('exposures') ? JSON.parse(readFileSync(flag('exposures')!, 'utf8')) as Exposure[] : undefined;
     if (exposures !== undefined && !Array.isArray(exposures)) throw new SealRefusal('--exposures must hold a JSON list of exposures');
-    const base = { repo, set: flag('task-set')!, kind: flag('kind') as SetKind | undefined, tasks: flag('tasks')!, slice: flag('slice'), world: flag('world'), corpus: flag('corpus'), generator: flag('generator'), custody: flag('custody'), recipient: flag('recipient') ?? join(repo, 'sealed', 'recipient.txt'), remote: flag('remote'), exposures, custodian: flag('custodian') };
+    const base = { repo, set: flag('task-set')!, kind: flag('kind') as SetKind | undefined, tasks: flag('tasks')!, slice: flag('slice'), world: flag('world'), corpus: flag('corpus'), generator: flag('generator'), custody: flag('custody'), custodyUrl: flag('custody-url'), publicMainUrl: flag('public-main-url'), recipient: flag('recipient') ?? join(repo, 'sealed', 'recipient.txt'), remote: flag('remote'), exposures, custodian: flag('custodian') };
     const r = flag('from-backup')
       ? await sealFromBackup({ ...base, backup: flag('from-backup')!, sha256: flag('sha256')!, include, identityPath: flag('identity'), log: (l) => console.log(l) })
       : await (async () => {
@@ -478,7 +482,12 @@ if (import.meta.main) {
     else {
       mkdirSync(logDir, { recursive: true, mode: 0o700 });
       const log = join(logDir, `seal-${Date.now()}-${process.pid}.log`);
-      writeFileSync(log, `${new Date().toISOString()} scripts/sealed/seal.ts ${argv.join(' ')}\n${e instanceof Error ? e.message : String(e)}\n`, { mode: 0o600 });
+      const urlFlags = new Set(['--custody-url', '--remote', '--public-main-url']);
+      const safeArgv = argv.map((a, i) => (urlFlags.has(argv[i - 1] ?? '') || /(?:https?|ssh):\/\/|^[^/\s]+@[^/\s]+:/i.test(a) ? redactRemote(a) : a));
+      const safeMsg = (e instanceof Error ? e.message : String(e))
+        .replace(/\b(?:https?|ssh):\/\/[^\s'"]+/gi, redactRemote)
+        .replace(/(^|[\s'"])[^/\s'"]+@[^/\s'"]+:[^\s'"]+/g, (m, pre: string) => `${pre}${redactRemote(m.slice(pre.length))}`);
+      writeFileSync(log, `${new Date().toISOString()} scripts/sealed/seal.ts ${safeArgv.join(' ')}\n${safeMsg}\n`, { mode: 0o600 });
       console.error(`${code} ${what} (${count} problem(s)); the message can name sealed tasks or slice records, so it is withheld from this terminal; read ${log} inside custody only`);
     }
     process.exit(2);

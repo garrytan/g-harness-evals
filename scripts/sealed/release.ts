@@ -55,7 +55,7 @@ import { compareAndPush, CUSTODY_REF, custodyClone, ESCROW_FILE, liveSharersCurr
 import { custodyIdentity } from './identity.ts';
 import { entriesDigest } from './export.ts';
 
-export interface ReleaseOptions { repo: string; set: string; custody?: string; identityPath?: string; env?: Record<string, string | undefined>; remote?: string; custodian?: string; now?: () => string; log?: (l: string) => void; beforePush?: () => void }
+export interface ReleaseOptions { repo: string; set: string; custody?: string; custodyUrl?: string; publicMainUrl?: string; identityPath?: string; env?: Record<string, string | undefined>; remote?: string; custodian?: string; now?: () => string; log?: (l: string) => void; beforePush?: () => void }
 
 export async function releaseSet(o: ReleaseOptions): Promise<{ runs: string[]; tasks: number }> {
   const repo = resolve(o.repo);
@@ -68,10 +68,10 @@ export async function releaseSet(o: ReleaseOptions): Promise<{ runs: string[]; t
   if (m?.custody !== 'sealed' || !m.sealed) return fail(`set ${o.set} is not in sealed custody`);
   const s = m.sealed;
   const remote = o.remote ?? 'origin';
-  const clone = custodyClone({ dir: o.custody, repo, remote });
+  const clone = custodyClone({ dir: o.custody, repo, remote, custodyUrl: o.custodyUrl, custodyRemote: remote });
   syncCustody(clone, remote);
   const refuseShared = (outcome: string) => {
-    const { live, unknown } = liveSharersCurrent(o.set, repo, clone, remote);
+    const { live, unknown } = liveSharersCurrent(o.set, repo, clone, remote, o.publicMainUrl ? { publicMainUrl: o.publicMainUrl } : undefined);
     if (unknown.length) fail(`set ${o.set}: ${unknown.join(', ')} ha${unknown.length === 1 ? 's' : 've'} a bundle on ${CUSTODY_REF} and no manifest on main or in this checkout that commits to ${unknown.length === 1 ? 'its' : 'their'} sha256, so whether ${unknown.length === 1 ? 'it shares' : 'they share'} the world slice or corpus of ${o.set} is unknown; releasing ${o.set} could publish that set's content. Release it once ${unknown.length === 1 ? 'that manifest is' : 'those manifests are'} on main and in this checkout. ${outcome}`);
     if (ownUnreadable(o.set, live)) fail(`set ${o.set}: its own MANIFEST.json on main or in this checkout does not parse or validate, so it counts as live; fix it first. ${outcome}`);
     if (live.length) fail(`set ${o.set} shares its world slice or corpus with ${live.join(', ')}, still in sealed custody and not retired; releasing ${o.set} would publish that set's content. Release it after the retirement of ${live.join(', ')} is on main and in this checkout. ${outcome}`);
@@ -175,9 +175,9 @@ export async function releaseSet(o: ReleaseOptions): Promise<{ runs: string[]; t
 if (import.meta.main) {
   const argv = process.argv.slice(2);
   const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
-  if (!flag('task-set') || !argv.includes('--retire')) { console.error('HE-RUN-002 usage: bun scripts/sealed/release.ts --task-set <set> --retire [--custody <clone>] [--identity <drive copy>] [--repo .]  (--retire confirms the set is retired: no opening of it will ever count again)'); process.exit(2); }
+  if (!flag('task-set') || !argv.includes('--retire')) { console.error('HE-RUN-002 usage: bun scripts/sealed/release.ts --task-set <set> --retire [--custody <clone>] [--custody-url <url>] [--public-main-url <url>] [--identity <drive copy>] [--repo .] [--remote origin]  (--retire confirms the set is retired: no opening of it will ever count again)'); process.exit(2); }
   try {
-    await releaseSet({ repo: flag('repo') ?? process.cwd(), set: flag('task-set')!, custody: flag('custody'), identityPath: flag('identity'), remote: flag('remote') });
+    await releaseSet({ repo: flag('repo') ?? process.cwd(), set: flag('task-set')!, custody: flag('custody'), custodyUrl: flag('custody-url'), publicMainUrl: flag('public-main-url'), identityPath: flag('identity'), remote: flag('remote') });
   } catch (e) {
     console.error(e instanceof RunnerError ? e.message : `HE-SEALED-008 release failed: ${e instanceof Error ? e.constructor.name : 'error'} (message withheld)`);
     process.exit(2);

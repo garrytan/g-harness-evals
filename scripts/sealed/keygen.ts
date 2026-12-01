@@ -37,7 +37,7 @@ import { join, resolve } from 'node:path';
 import { generateX25519Identity, identityToRecipient } from 'age-encryption';
 import { RunnerError } from '../../runner/errors.ts';
 import { sha256 } from '../../runner/heldout/sealed.ts';
-import { checkPrivate, compareAndPush, CUSTODY_REPO, custodyClone, ESCROW_FILE, syncCustody } from './custody.ts';
+import { checkPrivate, compareAndPush, CUSTODY_REPO, custodyClone, ESCROW_FILE, safeFlagName, syncCustody } from './custody.ts';
 import { createExclusive, custodyIdentity, decryptEscrow, encryptEscrow, ESCROW_ENV, identityFileText, identityFromText, identityPath as resolveIdentityPath } from './identity.ts';
 
 export async function keygen(o: { identityPath?: string; escrowPath?: string; repo?: string; env?: Record<string, string | undefined>; now?: () => string; scryptLogN?: number }): Promise<{ recipient: string; fingerprint: string }> {
@@ -69,7 +69,7 @@ export async function keygen(o: { identityPath?: string; escrowPath?: string; re
   return { recipient, fingerprint: sha256(recipient) };
 }
 
-export interface EscrowOptions { identityPath?: string; custody?: string; repo?: string; remote?: string; env?: Record<string, string | undefined>; scryptLogN?: number; now?: () => string; /** The gh binary asked for the repository's visibility before a re-escrow push (default gh on PATH). */ gh?: string }
+export interface EscrowOptions { identityPath?: string; custody?: string; custodyUrl?: string; repo?: string; remote?: string; env?: Record<string, string | undefined>; scryptLogN?: number; now?: () => string; /** The gh binary asked for the repository's visibility before a re-escrow push (default gh on PATH). */ gh?: string }
 
 function escrowContext(o: EscrowOptions) {
   const repo = resolve(o.repo ?? '.');
@@ -77,7 +77,7 @@ function escrowContext(o: EscrowOptions) {
   if (!existsSync(recipientFile)) throw new RunnerError('HE-SEALED-012', `${recipientFile} is missing; the escrow is checked against the committed custody recipient`);
   const recipient = readFileSync(recipientFile, 'utf8').trim();
   const remote = o.remote ?? 'origin';
-  const clone = custodyClone({ dir: o.custody, repo, remote });
+  const clone = custodyClone({ dir: o.custody, repo, remote, custodyUrl: o.custodyUrl, custodyRemote: remote });
   const commit = syncCustody(clone, remote);
   return { repo, recipient, remote, clone, commit, identityPath: resolve(resolveIdentityPath(o.identityPath)), escrowPath: join(clone, ESCROW_FILE), env: o.env ?? process.env };
 }
@@ -135,12 +135,12 @@ export async function restoreIdentity(o: EscrowOptions = {}): Promise<{ fingerpr
 if (import.meta.main) {
   const argv = process.argv.slice(2);
   const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
-  const valued = ['--identity', '--escrow', '--repo', '--custody', '--remote', '--gh'];
+  const valued = ['--identity', '--escrow', '--repo', '--custody', '--custody-url', '--remote', '--gh'];
   const modes = ['--check-escrow', '--re-escrow', '--restore'];
   const unknown = argv.filter((a, i) => a.startsWith('--') && !valued.includes(a) && !modes.includes(a) && !valued.includes(argv[i - 1] ?? ''));
   const mode = modes.filter((m) => argv.includes(m));
-  if (unknown.length || mode.length > 1 || (mode.length && flag('escrow'))) { console.error(`HE-RUN-002 ${unknown.length ? `unknown argument ${unknown[0]}` : 'one mode at a time'} (usage: bun scripts/sealed/keygen.ts [--identity <path>] [--escrow <path>] [--repo .] | --check-escrow | --re-escrow | --restore [--identity <path>] [--custody <clone>] [--repo .] [--remote origin] [--gh <path>])`); process.exit(2); }
-  const eo: EscrowOptions = { identityPath: flag('identity'), custody: flag('custody'), repo: flag('repo'), remote: flag('remote'), gh: flag('gh') };
+  if (unknown.length || mode.length > 1 || (mode.length && flag('escrow'))) { console.error(`HE-RUN-002 ${unknown.length ? `unknown argument ${safeFlagName(unknown[0]!)}` : 'one mode at a time'} (usage: bun scripts/sealed/keygen.ts [--identity <path>] [--escrow <path>] [--repo .] | --check-escrow | --re-escrow | --restore [--identity <path>] [--custody <clone>] [--custody-url <url>] [--repo .] [--remote origin] [--gh <path>])`); process.exit(2); }
+  const eo: EscrowOptions = { identityPath: flag('identity'), custody: flag('custody'), custodyUrl: flag('custody-url'), repo: flag('repo'), remote: flag('remote'), gh: flag('gh') };
   try {
     if (mode[0] === '--check-escrow') {
       const r = await checkEscrow(eo);

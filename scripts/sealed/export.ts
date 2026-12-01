@@ -322,6 +322,8 @@ export interface ExportOptions {
   receipt: string;
   /** The isolated custody clone (default ~/.capy/work/custody/harness-evals, made when missing). */
   custody?: string;
+  /** Explicit private custody repository URL (defaults to mapping --repo's remote to private garrytan/harness-evals). */
+  custodyUrl?: string;
   /** The gh binary asked for the repository's visibility (default gh on PATH). */
   gh?: string;
   out?: string;
@@ -380,7 +382,7 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   if (priorRun !== undefined && priorRun !== receipt.run_id) throw new RunnerError('HE-SEALED-007', `${prior} belongs to another run`);
   // staged files live under the digest of the bundle they name, so two exports of one run never publish each other's files
   const pendingRoot = join(raw, EXPORT_PENDING);
-  const clone = custodyClone({ dir: o.custody, repo, remote });
+  const clone = custodyClone({ dir: o.custody, repo, remote, custodyUrl: o.custodyUrl, custodyRemote: remote });
   const resultsRel = `${receipt.set}/results/${receipt.run_id}.tar.age`;
   /** Refuses a released set, and a receipt unless its access.event_sha256 is a sha256 equal to the digest of the run's first
    *  "opened" line in the access log (a missing line and a missing digest are refused, never taken as equal). */
@@ -561,7 +563,7 @@ if (import.meta.main) {
   const mode = flag('mode');
   if (mode && mode !== 'embargo') { console.error('HE-RUN-002 --mode takes embargo only; full mode follows from the ledger and the access log'); process.exit(2); }
   try {
-    await exportRun({ repo: flag('repo') ?? process.cwd(), results: flag('results')!, sealedRoot: flag('sealed-root')!, receipt: flag('opening-receipt')!, custody: flag('custody'), out: flag('out'), mode: mode as 'embargo' | undefined, remote: flag('remote'), custodian: flag('custodian') });
+    await exportRun({ repo: flag('repo') ?? process.cwd(), results: flag('results')!, sealedRoot: flag('sealed-root')!, receipt: flag('opening-receipt')!, custody: flag('custody'), custodyUrl: flag('custody-url'), out: flag('out'), mode: mode as 'embargo' | undefined, remote: flag('remote'), custodian: flag('custodian') });
   } catch (e) {
     if (e instanceof RunnerError) { console.error(e.message); process.exit(e.exit); }
     console.error(`HE-SEALED-007 export failed: ${e instanceof Error ? e.constructor.name : 'error'} (message withheld; it may quote sealed content)`);

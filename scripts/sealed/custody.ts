@@ -1,18 +1,20 @@
 #!/usr/bin/env bun
 /**
  * The custody branch (docs/sealed-custody.md). Sealed bundles, encrypted raw results, the identity
- * escrow and the access log live on an orphan branch, refs/heads/custody, of the public repository, never on main. Every
- * custody command works in an isolated custody clone (a separate directory whose HEAD is the custody branch, never the
- * public checkout) and keeps two refs apart: the public ref (<remote>/main) for preregistrations and the ledger, and the
- * custody ref for ciphertext and the access log.
+ * escrow and the access log live on an orphan branch, refs/heads/custody, of private garrytan/harness-evals, never on
+ * main. Every custody command works in an isolated custody clone (a separate directory whose HEAD is the custody branch,
+ * never the public checkout) and keeps two refs apart: the public ref (<remote>/main, on garrytan/g-harness-evals or
+ * legacy garrytan/harness-evals) for preregistrations and the ledger, and the custody ref (refs/heads/custody on private
+ * garrytan/harness-evals) for ciphertext and the access log.
  *
  * Every write is one compare-and-push transaction under the clone's lock (withCustodyLock: a custody.lock directory in the
  * clone's git directory, so two processes sharing the default clone take turns): fetch the custody ref, reset the clone to
  * it, let the caller decide on the current state (admission), commit one appended access-log line plus any new ciphertext,
  * validate that commit (validateCustodyChange) and push that commit's sha to refs/heads/custody without force. A rejected
- * push means another custodian step landed first; the loop fetches and decides again. Every fetch and push first checks
- * each URL the remote resolves to (checkCustodyRemoteOf): a network URL must name garrytan/harness-evals on github.com or
- * git.capy.ai, over https or ssh.
+ * push means another custodian step landed first; the loop fetches and decides again. Every custody fetch and push first
+ * checks each URL the remote resolves to (checkCustodyRemoteOf): a network URL must name garrytan/harness-evals on
+ * github.com or git.capy.ai, over https or ssh; public main fetches check checkPublicRemoteOf (garrytan/g-harness-evals
+ * or garrytan/harness-evals on the same hosts and schemes).
  *
  *   bun scripts/sealed/custody.ts --init <dir> --url <remote url> [--repo <public checkout>]   make an isolated clone
  *   bun scripts/sealed/custody.ts --validate <clone> [--base <commit>]                         check HEAD against base
@@ -21,6 +23,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Encrypter } from 'age-encryption';
 import { RunnerError } from '../../runner/errors.ts';
 import { sha256 } from '../../runner/heldout/sealed.ts';
@@ -28,6 +31,14 @@ import { BACKUPS_FILE, heldoutSet, heldoutSets, isUnreadable, liveSharers, liveS
 
 /** The repository whose custody branch holds the ciphertext; it must stay private (checkPrivate). */
 export const CUSTODY_REPO = 'garrytan/harness-evals';
+/** The public repository whose main branch holds preregistrations, ledgers and manifests after the public-first cutover. */
+export const PUBLIC_REPO = 'garrytan/g-harness-evals';
+/** Repositories accepted as a public checkout remote for main: public garrytan/g-harness-evals and legacy garrytan/harness-evals. */
+export const PUBLIC_REPOS = [PUBLIC_REPO, CUSTODY_REPO] as const;
+export type PublicRepo = (typeof PUBLIC_REPOS)[number];
+/** Committed file on main naming the single authoritative repository for main (garrytan/harness-evals before cutover,
+ *  garrytan/g-harness-evals at and after cutover). Missing defaults to CUSTODY_REPO for legacy checkouts and fixtures. */
+export const MAIN_REPO_FILE = 'sealed/main-repo.txt';
 export const CUSTODY_HOSTS = ['github.com', 'git.capy.ai'];
 export const CUSTODY_BRANCH = 'custody';
 export const CUSTODY_REF = 'refs/heads/custody';
@@ -156,11 +167,42 @@ export const netEnv = (): NodeJS.ProcessEnv => ({ ...process.env, GIT_ALLOW_PROT
  *    that main (null when it has none), which rekey.ts and compare-backups.ts bind a backup to its set by.
  * release.ts, rekey.ts and compare-backups.ts call it before decrypting and again in decide().
  */
-export function liveSharersCurrent(set: string, repo: string, clone: string, remote = 'origin'): { live: string[]; unknown: string[]; main: Map<string, ManifestEntry>; backups: string | null } {
+export function liveSharersCurrent(
+  set: string,
+  repo: string,
+  clone: string,
+  remote = 'origin',
+  opts?: { publicMainUrl?: string },
+): { live: string[]; unknown: string[]; main: Map<string, ManifestEntry>; backups: string | null } {
   const urls = [...new Set(checkCustodyRemoteOf(clone, remote))];
-  if (urls.length !== 1) throw new RunnerError('HE-SEALED-013', `the custody remote ${remote} of ${clone} has more than one fetch or push URL, so main fetched from it might not be main of the repository the custody branch is pushed to; give the remote one URL. Refused, and nothing was pushed or written`);
-  const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(urls[0]!) || /^[^/]*:/.test(urls[0]!) ? urls[0]! : resolve(clone, urls[0]!);
-  if (git(repo, ['ls-remote', '--get-url', url]) !== url) throw new RunnerError('HE-SEALED-013', `the public checkout ${repo} rewrites the custody remote URL (a url.<base>.insteadOf rule in its git config), so main fetched there could come from another repository; remove the rule. Refused, and nothing was pushed or written`);
+  if (urls.length !== 1) throw new RunnerError('HE-SEALED-013', `the custody remote ${redactRemote(remote)} of ${clone} has more than one fetch or push URL, so main fetched from it might not be main of the repository the custody branch is pushed to; give the remote one URL. Refused, and nothing was pushed or written`);
+  const custodyUrl = resolveLocalRemote(urls[0]!, clone);
+  const custodyParsed = parseRepoRemote(custodyUrl, clone);
+  if (git(repo, ['ls-remote', '--get-url', custodyUrl]) !== custodyUrl) throw new RunnerError('HE-SEALED-013', `the public checkout ${repo} rewrites the custody remote URL (a url.<base>.insteadOf rule in its git config), so main fetched there could come from another repository; remove the rule. Refused, and nothing was pushed or written`);
+  const derivedPublic = publicUrlFromCustodyUrl(custodyUrl, clone);
+  if (derivedPublic && git(repo, ['ls-remote', '--get-url', derivedPublic]) !== derivedPublic) {
+    throw new RunnerError('HE-SEALED-013', `the public checkout ${repo} rewrites the public remote URL (a url.<base>.insteadOf rule in its git config), so main fetched there could come from another repository; remove the rule. Refused, and nothing was pushed or written`);
+  }
+  let explicitMain: string | null = null;
+  let explicitOrigParsed: ParsedRepoRemote | null = null;
+  let explicitParsed: ParsedRepoRemote | null = null;
+  if (opts?.publicMainUrl !== undefined) {
+    const base = isLocalDir(resolve(opts.publicMainUrl)) ? process.cwd() : repo;
+    checkPublicRemote(opts.publicMainUrl, base);
+    const origExplicit = parseRepoRemote(opts.publicMainUrl, base);
+    const rawMain = resolveLocalRemote(opts.publicMainUrl, base);
+    for (const u of remoteUrlsOf(clone, rawMain)) checkPublicRemote(u, clone);
+    const baseline = git(clone, ['ls-remote', '--get-url', rawMain]);
+    checkPublicRemote(baseline, clone);
+    const baselineParsed = parseRepoRemote(baseline, clone);
+    if (custodyParsed?.kind === 'network' && (origExplicit?.kind !== 'network' || baselineParsed?.kind !== 'network')) {
+      throw new RunnerError('HE-SEALED-013', `--public-main-url must name a network repository when custody uses a network remote (local overrides are only for local test fixtures); nothing was pushed or written`);
+    }
+    if (git(repo, ['ls-remote', '--get-url', baseline]) !== baseline) throw new RunnerError('HE-SEALED-013', `the public checkout ${repo} rewrites the public remote URL (a url.<base>.insteadOf rule in its git config), so main fetched there could come from another repository; remove the rule. Refused, and nothing was pushed or written`);
+    explicitMain = baseline;
+    explicitOrigParsed = origExplicit;
+    explicitParsed = baselineParsed;
+  }
   for (const r of git(repo, ['for-each-ref', '--format=%(refname)', 'refs/sealed/']).split('\n').filter(Boolean)) {
     const pid = /^refs\/sealed\/main-(\d+)$/.exec(r)?.[1];
     if (r === 'refs/sealed/main' || (pid && !running(Number(pid)))) spawnSync('git', ['update-ref', '-d', r], { cwd: repo });
@@ -168,11 +210,45 @@ export function liveSharersCurrent(set: string, repo: string, clone: string, rem
   const ref = `refs/sealed/main-${process.pid}`;
   const main = new Map<string, ManifestEntry>();
   let backups: string | null = null;
-  try {
+  const fetchMainRef = (src: string, label: string) => {
     try {
-      git(repo, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', url, `+refs/heads/main:${ref}`], netEnv());
+      git(repo, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', src, `+refs/heads/main:${ref}`], netEnv());
     } catch {
-      throw new RunnerError('HE-SEALED-011', `could not fetch main from the custody remote into ${repo} to check for a sealed set that shares set ${set}'s world slice or corpus; refused, and nothing was pushed or written`);
+      throw new RunnerError('HE-SEALED-011', `could not fetch main from ${label} into ${repo} to check for a sealed set that shares set ${set}'s world slice or corpus; refused, and nothing was pushed or written`);
+    }
+  };
+  const refMainRepo = () => readMainRepoAuthority(repo, ref);
+  try {
+    if (explicitMain !== null) {
+      if (custodyParsed?.kind === 'network') {
+        fetchMainRef(custodyUrl, 'the custody remote');
+        const auth = refMainRepo();
+        if (explicitOrigParsed?.kind !== 'network' || explicitOrigParsed.repo !== auth || explicitParsed?.kind !== 'network' || explicitParsed.repo !== auth) {
+          const named = explicitOrigParsed?.kind === 'network' ? explicitOrigParsed.repo : explicitParsed?.kind === 'network' ? explicitParsed.repo : 'a non-network remote';
+          throw new RunnerError('HE-SEALED-013', `--public-main-url names ${named}, but ${MAIN_REPO_FILE} on ${CUSTODY_REPO} designates ${auth} as the authoritative main repository; nothing was pushed or written`);
+        }
+        fetchMainRef(explicitMain, 'the public remote');
+        const overrideAuth = refMainRepo();
+        if (overrideAuth !== auth) {
+          throw new RunnerError('HE-SEALED-013', `${MAIN_REPO_FILE} on ${CUSTODY_REPO} designates ${auth}, but --public-main-url main designates ${overrideAuth}; nothing was pushed or written`);
+        }
+      } else {
+        fetchMainRef(explicitMain, 'the public remote');
+        const auth = refMainRepo();
+        if (explicitParsed?.kind === 'network' && explicitParsed.repo !== auth) {
+          throw new RunnerError('HE-SEALED-013', `--public-main-url names ${explicitParsed.repo}, but ${MAIN_REPO_FILE} on its main designates ${auth} as the authoritative main repository; nothing was pushed or written`);
+        }
+      }
+    } else {
+      fetchMainRef(custodyUrl, 'the custody remote');
+      const auth = refMainRepo();
+      if (auth === PUBLIC_REPO && derivedPublic) {
+        fetchMainRef(derivedPublic, 'the public remote');
+        const publicAuth = refMainRepo();
+        if (publicAuth !== PUBLIC_REPO) {
+          throw new RunnerError('HE-SEALED-013', `${MAIN_REPO_FILE} on ${CUSTODY_REPO} designates ${PUBLIC_REPO}, but ${PUBLIC_REPO} main still designates ${publicAuth}; wait for the cutover sync to finish before running custody checks. Refused, and nothing was pushed or written`);
+        }
+      }
     }
     for (const p of git(repo, ['ls-tree', '-r', '--name-only', ref, '--', 'tasks']).split('\n')) {
       const name = manifestSetName(p);
@@ -222,27 +298,155 @@ export function checkCustodyClone(clone: string, publicRepo?: string): void {
 }
 
 /** Make an isolated custody clone at dir from url: the custody branch when the remote has it, else an unborn orphan. */
-export function initCustodyClone(dir: string, url: string, publicRepo?: string): void {
+export function initCustodyClone(dir: string, url: string, publicRepo?: string, remote = 'origin'): void {
   const d = resolve(dir);
   if (existsSync(d)) throw new RunnerError('HE-SEALED-011', `${d} exists; a custody clone is made in a new directory`);
   if (insideGitTree(d)) throw new RunnerError('HE-SEALED-011', `${d} is inside a git work tree; the custody clone is its own repository`);
-  mkdirSync(d, { recursive: true, mode: 0o700 });
-  git(d, ['init', '-q']);
-  git(d, ['remote', 'add', 'origin', url]);
-  git(d, ['symbolic-ref', 'HEAD', CUSTODY_REF]);
-  syncCustody(d, 'origin');
-  checkCustodyClone(d, publicRepo);
+  checkCustodyRemote(url);
+  mkdirSync(dirname(d), { recursive: true, mode: 0o700 });
+  try {
+    mkdirSync(d, { mode: 0o700 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new RunnerError('HE-SEALED-011', `${d} exists; a custody clone is made in a new directory`);
+    throw e;
+  }
+  try {
+    git(d, ['init', '-q']);
+    git(d, ['remote', 'add', remote, url]);
+    const origParsed = parseRepoRemote(url, process.cwd());
+    const existing = checkCustodyRemoteOf(d, remote);
+    if (origParsed?.kind === 'network') {
+      const expanded = git(d, ['ls-remote', '--get-url', url]);
+      checkCustodyRemote(expanded, d);
+      const wantParsed = parseRepoRemote(expanded, d);
+      const allNet = wantParsed?.kind === 'network' && wantParsed.repo === CUSTODY_REPO && existing.every((u) => {
+        const p = parseRepoRemote(u, d);
+        return p?.kind === 'network' && p.repo === CUSTODY_REPO;
+      });
+      if (!allNet) {
+        throw new RunnerError('HE-SEALED-013', `custody URL ${redactRemote(url)} was rewritten to a local destination in ${d} (${redactRemote(remote)}); a network custody URL must stay on ${CUSTODY_REPO}. Nothing was read or written`);
+      }
+    }
+    git(d, ['symbolic-ref', 'HEAD', CUSTODY_REF]);
+    syncCustody(d, remote);
+    checkCustodyClone(d, publicRepo);
+  } catch (e) {
+    rmSync(d, { recursive: true, force: true });
+    throw e;
+  }
 }
 
-/** The custody clone a command uses: dir (default DEFAULT_CUSTODY_CLONE), made from the public checkout's remote URL when
- *  it does not exist yet, and checked isolated either way. */
-export function custodyClone(o: { dir?: string; repo: string; remote?: string }): string {
+/** The custody clone a command uses: dir (default DEFAULT_CUSTODY_CLONE), made from custodyUrl or derived from the
+ *  public checkout's remote URL (mapping garrytan/g-harness-evals to private garrytan/harness-evals) when it does not
+ *  exist yet, and checked isolated and custody-only either way. */
+export function custodyClone(o: { dir?: string; repo: string; remote?: string; custodyUrl?: string; custodyRemote?: string }): string {
   const d = resolve(o.dir ?? DEFAULT_CUSTODY_CLONE);
-  const repo = resolve(o.repo), remote = o.remote ?? 'origin';
-  if (!existsSync(d)) { checkCustodyRemoteOf(repo, remote); initCustodyClone(d, git(repo, ['remote', 'get-url', remote]), o.repo); }
-  checkCustodyClone(d, o.repo);
-  checkCustodyRemoteOf(d, 'origin');
+  const repo = resolve(o.repo), remote = o.remote ?? 'origin', cRemote = o.custodyRemote ?? 'origin';
+  const explicit = o.custodyUrl !== undefined
+    ? (() => {
+        const base = isLocalDir(resolve(o.custodyUrl)) ? process.cwd() : repo;
+        checkCustodyRemote(o.custodyUrl, base);
+        return { url: resolveLocalRemote(o.custodyUrl, base), orig: parseRepoRemote(o.custodyUrl, base)! };
+      })()
+    : undefined;
+  const created = !existsSync(d);
+  if (created) {
+    if (explicit !== undefined) {
+      initCustodyClone(d, explicit.url, o.repo, cRemote);
+    } else {
+      checkPublicRemoteOf(repo, remote);
+      const named = git(repo, ['remote']).split('\n').includes(remote);
+      const rawUrl = named ? git(repo, ['remote', 'get-url', remote]) : remote;
+      const derived = custodyUrlFromPublicUrl(rawUrl, repo);
+      initCustodyClone(d, resolveLocalRemote(derived, repo), o.repo, cRemote);
+    }
+  }
+  try {
+    checkCustodyClone(d, o.repo);
+    const existing = checkCustodyRemoteOf(d, cRemote);
+    if (explicit !== undefined) {
+      for (const u of remoteUrlsOf(d, explicit.url)) checkCustodyRemote(u, d);
+      const wantExpanded = git(d, ['ls-remote', '--get-url', explicit.url]);
+      checkCustodyRemote(wantExpanded, d);
+      if (explicit.orig.kind === 'network') {
+        const wantParsed = parseRepoRemote(wantExpanded, d);
+        const allNet = wantParsed?.kind === 'network' && wantParsed.repo === CUSTODY_REPO && existing.every((u) => {
+          const p = parseRepoRemote(u, d);
+          return p?.kind === 'network' && p.repo === CUSTODY_REPO;
+        });
+        if (!allNet) {
+          throw new RunnerError('HE-SEALED-013', `--custody-url ${redactRemote(o.custodyUrl!)} was rewritten to a local destination in ${d} (${redactRemote(cRemote)}); a network custody URL must stay on ${CUSTODY_REPO}. Nothing was read or written`);
+        }
+      }
+      const want = canonicalRemote(wantExpanded, d);
+      const got = [...new Set(existing.map((u) => canonicalRemote(u, d)))];
+      if (got.length !== 1 || got[0] !== want) {
+        throw new RunnerError('HE-SEALED-013', `--custody ${d} (${redactRemote(cRemote)}) points to ${redactRemote(existing[0] ?? '')}, not --custody-url ${redactRemote(o.custodyUrl!)}; nothing was read or written`);
+      }
+    }
+  } catch (e) {
+    if (created) rmSync(d, { recursive: true, force: true });
+    throw e;
+  }
   return d;
+}
+
+type ParsedRepoRemote =
+  | { kind: 'local' }
+  | { kind: 'network'; host: string; repo: string; prefix: string; suffix: string };
+
+const isLocalDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+
+/** Redact userinfo, query strings and fragments from a remote URL before printing or logging it. */
+export function redactRemote(url: string): string {
+  const hasQf = /[?#]/.test(url);
+  const base = url
+    .replace(/[?#][\s\S]*$/, '')
+    .replace(/:\/\/[^/]*@/, '://')
+    .replace(/^[^/]*@/, '');
+  return hasQf ? `${base} (query/fragment redacted)` : base;
+}
+
+/** Redact the value half of an unknown --flag=<value> argument (or any raw URL) before printing it to stderr. */
+export function safeFlagName(arg: string): string {
+  if (arg.startsWith('--') && arg.includes('=')) return `${arg.slice(0, arg.indexOf('='))}=<redacted>`;
+  return redactRemote(arg);
+}
+
+function parseRepoRemote(url: string, cwd = process.cwd()): ParsedRepoRemote | null {
+  if (/^file:\/\//i.test(url) || (url && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !/^[^/]*:/.test(url) && isLocalDir(resolve(cwd, url)))) return { kind: 'local' };
+  if (/[\s?#\\]/.test(url)) return null;
+  const m = /^((?:https|ssh):\/\/(?:[^/@]*@)?([^/:@]+)(?::\d*)?\/)([^/]+\/[^/]+?)((?:\.git)?\/?)$/.exec(url)
+    ?? /^((?:[^/@:]+@)?([^/:@]+):\/?)([^/]+\/[^/]+?)((?:\.git)?\/?)$/.exec(url);
+  if (!m || !CUSTODY_HOSTS.includes(m[2]!.toLowerCase())) return null;
+  return { kind: 'network', prefix: m[1]!, host: m[2]!.toLowerCase(), repo: m[3]!, suffix: m[4]! };
+}
+
+function resolveLocalRemote(url: string, cwd: string): string {
+  return /^file:\/\//i.test(url) || /^[a-z][a-z0-9+.-]*:\/\//i.test(url) || /^[^/]*:/.test(url) ? url : resolve(cwd, url);
+}
+
+function canonicalRemote(url: string, cwd: string): string {
+  const parsed = parseRepoRemote(url, cwd);
+  if (parsed?.kind === 'local') {
+    let fsPath: string;
+    if (/^file:\/\//i.test(url)) {
+      try { fsPath = fileURLToPath(url); } catch { return url; }
+    } else {
+      fsPath = resolve(cwd, url);
+    }
+    try { return `local:${realpathSync(fsPath)}`; } catch { return `local:${resolve(fsPath)}`; }
+  }
+  if (parsed?.kind === 'network') return `network:${parsed.host}/${parsed.repo}`;
+  return url;
+}
+
+function remoteUrlsOf(dir: string, remote: string): string[] {
+  const named = git(dir, ['remote']).split('\n').includes(remote);
+  const rules = (spawnSync('git', ['config', '--get-regexp', '^url\\..*\\.(pushinsteadof|insteadof)$'], { cwd: dir, encoding: 'utf8' }).stdout ?? '').split('\n').filter(Boolean);
+  return named
+    ? [...git(dir, ['remote', 'get-url', '--all', remote]).split('\n'), ...git(dir, ['remote', 'get-url', '--push', '--all', remote]).split('\n')]
+    : [remote, ...rules.flatMap((l) => { const [key, prefix = ''] = l.split(' '); return prefix && remote.startsWith(prefix) ? [key!.slice(4, key!.lastIndexOf('.')) + remote.slice(prefix.length)] : []; })];
 }
 
 /** checkPrivate asks about CUSTODY_REPO, so a network URL a custody command fetches from or pushes to must name that
@@ -253,10 +457,10 @@ export function custodyClone(o: { dir?: string; repo: string; remote?: string })
  *  before the first slash) that is an existing directory, resolved from cwd (a bare repository on this machine, as the
  *  tests use); it publishes nothing. Everything else, the scp form without a user included, is network. */
 export function checkCustodyRemote(url: string, cwd = process.cwd()): string {
-  const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
-  if (/^file:\/\//i.test(url) || (url && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !/^[^/]*:/.test(url) && isDir(resolve(cwd, url)))) return url;
-  const m = /^(?:https|ssh):\/\/(?:[^/@]*@)?([^/:@]+)(?::\d*)?\/([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url) ?? /^(?:[^/@:]+@)?([^/:@]+):\/?([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url);
-  if (/[\s?#\\]/.test(url) || !m || !CUSTODY_HOSTS.includes(m[1]!.toLowerCase()) || m[2] !== CUSTODY_REPO) throw new RunnerError('HE-SEALED-013', `the custody remote URL ${url.replace(/\/\/[^/@]*@/, '//').replace(/^[^/@:]+@/, '')} is not ${CUSTODY_REPO} on ${CUSTODY_HOSTS.join(' or ')} over https or ssh, the repository whose visibility is checked; custody material goes nowhere else. Nothing was read or written`);
+  const parsed = parseRepoRemote(url, cwd);
+  if (!parsed || (parsed.kind === 'network' && parsed.repo !== CUSTODY_REPO)) {
+    throw new RunnerError('HE-SEALED-013', `the custody remote URL ${redactRemote(url)} is not ${CUSTODY_REPO} on ${CUSTODY_HOSTS.join(' or ')} over https or ssh, the repository whose visibility is checked; custody material goes nowhere else. Nothing was read or written`);
+  }
   return url;
 }
 
@@ -264,13 +468,74 @@ export function checkCustodyRemote(url: string, cwd = process.cwd()): string {
  *  fetch and push URLs (git remote get-url --all and --push --all, which expand insteadOf and pushInsteadOf); any other
  *  value is itself the URL or path git uses, plus whatever an insteadOf or pushInsteadOf rule rewrites it to. */
 export function checkCustodyRemoteOf(clone: string, remote: string): string[] {
-  const named = git(clone, ['remote']).split('\n').includes(remote);
-  const rules = (spawnSync('git', ['config', '--get-regexp', '^url\\..*\\.(pushinsteadof|insteadof)$'], { cwd: clone, encoding: 'utf8' }).stdout ?? '').split('\n').filter(Boolean);
-  const urls = named
-    ? [...git(clone, ['remote', 'get-url', '--all', remote]).split('\n'), ...git(clone, ['remote', 'get-url', '--push', '--all', remote]).split('\n')]
-    : [remote, ...rules.flatMap((l) => { const [key, prefix = ''] = l.split(' '); return prefix && remote.startsWith(prefix) ? [key!.slice(4, key!.lastIndexOf('.')) + remote.slice(prefix.length)] : []; })];
+  const urls = remoteUrlsOf(clone, remote);
   for (const u of urls) checkCustodyRemote(u, clone);
   return urls;
+}
+
+/** Check a public checkout remote URL used to read main or derive the private custody repository URL: local, or
+ *  garrytan/g-harness-evals or garrytan/harness-evals on CUSTODY_HOSTS over https or ssh. Custody writes never use it. */
+export function checkPublicRemote(url: string, cwd = process.cwd()): string {
+  const parsed = parseRepoRemote(url, cwd);
+  if (!parsed || (parsed.kind === 'network' && !(PUBLIC_REPOS as readonly string[]).includes(parsed.repo))) {
+    throw new RunnerError('HE-SEALED-013', `the public checkout remote URL ${redactRemote(url)} is not ${PUBLIC_REPOS.join(' or ')} on ${CUSTODY_HOSTS.join(' or ')} over https or ssh. Nothing was read or written`);
+  }
+  return url;
+}
+
+/** Check every URL a fetch through remote reaches from the public checkout (fetch and push URLs, plus insteadOf/pushInsteadOf). */
+export function checkPublicRemoteOf(repo: string, remote: string): string[] {
+  const urls = remoteUrlsOf(repo, remote);
+  for (const u of urls) checkPublicRemote(u, repo);
+  return urls;
+}
+
+/** Map a validated public checkout remote URL to the private custody repository URL on the same host and scheme.
+ *  Local directories and garrytan/harness-evals URLs stay unchanged; garrytan/g-harness-evals rewrites to garrytan/harness-evals. */
+export function custodyUrlFromPublicUrl(url: string, cwd = process.cwd()): string {
+  checkPublicRemote(url, cwd);
+  const parsed = parseRepoRemote(url, cwd)!;
+  if (parsed.kind === 'local' || parsed.repo === CUSTODY_REPO) return url;
+  return checkCustodyRemote(`${parsed.prefix}${CUSTODY_REPO}${parsed.suffix}`, cwd);
+}
+
+/** Parse sealed/main-repo.txt (null when absent on legacy checkouts, defaulting to CUSTODY_REPO). Any unrecognized value fails closed. */
+export function parseMainRepoAuthority(text: string | null): PublicRepo {
+  if (text === null) return CUSTODY_REPO;
+  const v = text.trim();
+  if ((PUBLIC_REPOS as readonly string[]).includes(v)) return v as PublicRepo;
+  throw new RunnerError('HE-SEALED-013', `${MAIN_REPO_FILE} holds ${JSON.stringify(v.slice(0, 64))}, not ${PUBLIC_REPOS.join(' or ')}; refusing to guess the authoritative main repository. Nothing was read or written`);
+}
+
+/** Read committed sealed/main-repo.txt at rev (default HEAD) in repo (defaults to CUSTODY_REPO when absent; ignores untracked files). */
+export function readMainRepoAuthority(repo: string, rev = 'HEAD'): PublicRepo {
+  const cwd = resolve(repo);
+  const tracked = git(cwd, ['ls-tree', '--name-only', rev, '--', MAIN_REPO_FILE]);
+  return parseMainRepoAuthority(tracked ? git(cwd, ['show', `${rev}:${MAIN_REPO_FILE}`]) : null);
+}
+
+/** Verify that every network fetch URL of remote in repo names the authoritative main repository (expected). Local test repos pass. */
+export function checkMainRepoRemoteOf(repo: string, remote: string, expected: PublicRepo): string[] {
+  const named = git(repo, ['remote']).split('\n').includes(remote);
+  const rules = (spawnSync('git', ['config', '--get-regexp', '^url\\..*\\.insteadof$'], { cwd: repo, encoding: 'utf8' }).stdout ?? '').split('\n').filter(Boolean);
+  const fetchUrls = named
+    ? git(repo, ['remote', 'get-url', '--all', remote]).split('\n').filter(Boolean)
+    : [remote, ...rules.flatMap((l) => { const [key, prefix = ''] = l.split(' '); return prefix && remote.startsWith(prefix) ? [key!.slice(4, key!.lastIndexOf('.')) + remote.slice(prefix.length)] : []; })];
+  for (const u of fetchUrls) {
+    checkPublicRemote(u, repo);
+    const parsed = parseRepoRemote(u, repo);
+    if (parsed?.kind === 'network' && parsed.repo !== expected) {
+      throw new RunnerError('HE-SEALED-013', `the public checkout remote URL ${redactRemote(u)} fetches ${parsed.repo}, but ${MAIN_REPO_FILE} on main designates ${expected} as the authoritative main repository; nothing was read or written`);
+    }
+  }
+  return fetchUrls;
+}
+
+/** Map a validated network custody repository URL to the public repository URL on the same host and scheme, or null when local. */
+export function publicUrlFromCustodyUrl(url: string, cwd = process.cwd()): string | null {
+  const parsed = parseRepoRemote(url, cwd);
+  if (parsed?.kind !== 'network' || parsed.repo !== CUSTODY_REPO) return null;
+  return `${parsed.prefix}${PUBLIC_REPO}${parsed.suffix}`;
 }
 
 const heldLocks = new Set<string>();
@@ -338,10 +603,10 @@ export function syncCustody(clone: string, remote: string): string | null {
     checkCustodyRemoteOf(clone, remote);
     const ls = spawnSync('git', ['ls-remote', '--exit-code', remote, CUSTODY_REF], { cwd: clone, encoding: 'utf8', env: netEnv() });
     if (ls.status === 2) {
-      if (spawnSync('git', ['rev-parse', '-q', '--verify', 'HEAD'], { cwd: clone }).status === 0) throw new RunnerError('HE-SEALED-011', `${remote} has no ${CUSTODY_REF} but the clone ${clone} has commits on it; refusing to create the branch from a stale clone`);
+      if (spawnSync('git', ['rev-parse', '-q', '--verify', 'HEAD'], { cwd: clone }).status === 0) throw new RunnerError('HE-SEALED-011', `${redactRemote(remote)} has no ${CUSTODY_REF} but the clone ${clone} has commits on it; refusing to create the branch from a stale clone`);
       return null;
     }
-    if (ls.status !== 0) throw new RunnerError('HE-SEALED-011', `could not read ${CUSTODY_REF} from ${remote} (git ls-remote exit ${ls.status})`);
+    if (ls.status !== 0) throw new RunnerError('HE-SEALED-011', `could not read ${CUSTODY_REF} from ${redactRemote(remote)} (git ls-remote exit ${ls.status})`);
     git(clone, ['fetch', '-q', remote, `+${CUSTODY_REF}:refs/remotes/${remote}/${CUSTODY_BRANCH}`], netEnv());
     git(clone, ['checkout', '-q', '-B', CUSTODY_BRANCH, `refs/remotes/${remote}/${CUSTODY_BRANCH}`]);
     git(clone, ['reset', '-q', '--hard', `refs/remotes/${remote}/${CUSTODY_BRANCH}`]);

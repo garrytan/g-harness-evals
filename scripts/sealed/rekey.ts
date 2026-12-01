@@ -37,7 +37,7 @@ import { dirname, join, resolve } from 'node:path';
 import { RunnerError } from '../../runner/errors.ts';
 import { decryptWith, encryptTo, sha256 } from '../../runner/heldout/sealed.ts';
 import { BACKUPS_FILE, isUnreadable, liveSharersAmong, liveTarget, manifestEntries, ownUnreadable, recordedBackups, type BackupCommitment, type ManifestEntry } from '../seal-heldout.ts';
-import { checkPrivate, compareAndPush, CUSTODY_REF, CUSTODY_REPO, custodyClone, ESCROW_FILE, insideGitTree, isX25519Recipient, liveSharersCurrent, openedRuns, readAccessLog, SET_NAME, syncCustody } from './custody.ts';
+import { checkPrivate, compareAndPush, CUSTODY_REF, CUSTODY_REPO, custodyClone, ESCROW_FILE, insideGitTree, isX25519Recipient, liveSharersCurrent, openedRuns, readAccessLog, safeFlagName, SET_NAME, syncCustody } from './custody.ts';
 import { custodyIdentity } from './identity.ts';
 import { backupEntries, type BackupEntry } from './intake.ts';
 import { SealRefusal } from './seal.ts';
@@ -53,6 +53,10 @@ export interface CustodianOptions {
   custodian?: string;
   /** The isolated custody clone (default ~/.capy/work/custody/harness-evals). */
   custody?: string;
+  /** Explicit private custody repository URL (defaults to mapping --repo's remote to private garrytan/harness-evals). */
+  custodyUrl?: string;
+  /** Explicit public repository URL for reading main during shared-set / backups checks (tests and split-repo overrides). */
+  publicMainUrl?: string;
   /** The drive copy of the custody identity (default identity.ts DEFAULT_IDENTITY_PATH). */
   identityPath?: string;
   remote?: string;
@@ -100,8 +104,8 @@ export function checkSetName(set: string): void {
  * another set has a bundle on the custody branch and no manifest on main or in the checkout that commits to its sha256
  * (liveSharersCurrent). Returns what liveSharersCurrent read from main.
  */
-export function refuseSetState(clone: string, set: string, outcome: string, repo: string, remote: string): { main: Map<string, ManifestEntry>; backups: string | null } {
-  const { live, unknown, main, backups } = liveSharersCurrent(set, repo, clone, remote);
+export function refuseSetState(clone: string, set: string, outcome: string, repo: string, remote: string, mainOpts?: { publicMainUrl?: string }): { main: Map<string, ManifestEntry>; backups: string | null } {
+  const { live, unknown, main, backups } = liveSharersCurrent(set, repo, clone, remote, mainOpts);
   if (unknown.length) fail(`set ${set}: ${unknown.join(', ')} ha${unknown.length === 1 ? 's' : 've'} a bundle on ${CUSTODY_REF} and no manifest on main or in this checkout that commits to ${unknown.length === 1 ? 'its' : 'their'} sha256, so whether ${unknown.length === 1 ? 'it shares' : 'they share'} the world slice or corpus of ${set} is unknown; a backup of ${set} could hold that set's content, so run this once ${unknown.length === 1 ? 'that manifest is' : 'those manifests are'} on main. ${outcome}`);
   if (ownUnreadable(set, live)) fail(`set ${set}: its own MANIFEST.json on main or in this checkout does not parse or validate, so it counts as live; fix it first. ${outcome}`);
   const target = liveTarget(live);
@@ -195,9 +199,10 @@ export async function openBackups(o: CustodianOptions, backups: Array<{ flag: st
     return bytes;
   });
   const remote = o.remote ?? 'origin';
-  const clone = custodyClone({ dir: o.custody, repo: resolve(o.repo), remote });
+  const clone = custodyClone({ dir: o.custody, repo: resolve(o.repo), remote, custodyUrl: o.custodyUrl, custodyRemote: remote });
   syncCustody(clone, remote);
-  const onMain = refuseSetState(clone, o.set, 'Nothing was decrypted', resolve(o.repo), remote);
+  const mainOpts = o.publicMainUrl ? { publicMainUrl: o.publicMainUrl } : undefined;
+  const onMain = refuseSetState(clone, o.set, 'Nothing was decrypted', resolve(o.repo), remote, mainOpts);
   const bound = bindBackups(o.set, backups, o.declared ?? [], onMain.main, recordedBindings(clone, onMain.backups), manifestEntries(resolve(o.repo)));
   refuseOpenedVia(clone, o.set, bound.via, 'Nothing was decrypted');
   const declared = bound.declared;
@@ -208,7 +213,7 @@ export async function openBackups(o: CustodianOptions, backups: Array<{ flag: st
     plain.push({ bytes, entries: backupEntries(bytes) });
   }
   const recheck = (outcome: string) => {
-    const fresh = refuseSetState(clone, o.set, outcome, resolve(o.repo), remote);
+    const fresh = refuseSetState(clone, o.set, outcome, resolve(o.repo), remote, mainOpts);
     refuseOpenedVia(clone, o.set, bindBackups(o.set, backups, o.declared ?? [], fresh.main, recordedBindings(clone, fresh.backups), manifestEntries(resolve(o.repo)), outcome).via, outcome);
   };
   return { clone, plain, declared, recheck };
@@ -275,7 +280,7 @@ export function parseFlags(argv: string[], known: string[], repeatable: string[]
     seen.push([name, v]);
     i++;
   }
-  if (unknown.length || missing) usageError(`${unknown.length ? `unknown argument(s) ${unknown.join(' ')}` : 'a flag without a value'}; every flag takes one value${booleans.length ? ` except --${booleans.join(', --')}` : ''}`);
+  if (unknown.length || missing) usageError(`${unknown.length ? `unknown argument(s) ${unknown.map(safeFlagName).join(' ')}` : 'a flag without a value'}; every flag takes one value${booleans.length ? ` except --${booleans.join(', --')}` : ''}`);
   const names = seen.map(([n]) => n);
   const repeated = [...new Set(names.filter((n, i) => !repeatable.includes(n) && names.indexOf(n) !== i))].map((n) => `--${n}`);
   if (repeated.length) usageError(`${repeated.join(' ')} given more than once; ${repeatable.length ? `only --${repeatable.join(', --')} repeats` : 'no flag repeats'}`);
@@ -290,9 +295,9 @@ export function refusalLine(e: unknown, what: string): string {
 
 if (import.meta.main) {
   const argv = process.argv.slice(2);
-  const usage = 'usage: bun scripts/sealed/rekey.ts --from-backup <file.tar.age> --sha256 <hex> --to <age1 recipient> --out <path> --set <set> [--declare-backup <hex>] [--custodian <name>] [--custody <clone>] [--identity <drive copy>] [--recipient sealed/recipient.txt] [--repo <checkout>] [--remote origin]';
+  const usage = 'usage: bun scripts/sealed/rekey.ts --from-backup <file.tar.age> --sha256 <hex> --to <age1 recipient> --out <path> --set <set> [--declare-backup <hex>] [--custodian <name>] [--custody <clone>] [--custody-url <url>] [--public-main-url <url>] [--identity <drive copy>] [--recipient sealed/recipient.txt] [--repo <checkout>] [--remote origin]';
   const usageError = (msg: string): never => { console.error(`HE-RUN-002 ${msg}; ${usage}`); process.exit(2); };
-  const { flag } = parseFlags(argv, ['from-backup', 'sha256', 'to', 'out', 'set', 'declare-backup', 'custodian', 'custody', 'identity', 'recipient', 'repo', 'remote'], [], usage);
+  const { flag } = parseFlags(argv, ['from-backup', 'sha256', 'to', 'out', 'set', 'declare-backup', 'custodian', 'custody', 'custody-url', 'public-main-url', 'identity', 'recipient', 'repo', 'remote'], [], usage);
   const repo = flag('repo') ?? join(import.meta.dir, '..', '..');
   const recipient = flag('recipient') ?? join(repo, 'sealed', 'recipient.txt');
   if (!flag('sha256')) usageError('--sha256 <hex> is required, the sha256 of the backup file the author sent; nothing was decrypted');
@@ -303,7 +308,7 @@ if (import.meta.main) {
   if (!isX25519Recipient(flag('to'))) usageError('--to must be an age X25519 recipient (age1 and 58 bech32 characters); nothing was decrypted');
   if (flag('to') === readRecipient(recipient)) usageError('--to is the custody recipient; re-encrypt to the author\'s own recipient. Nothing was decrypted');
   try {
-    const r = await rekeyBackup({ repo, set: flag('set')!, backup: flag('from-backup')!, sha256: flag('sha256')!, to: flag('to')!, out: flag('out')!, recipient, declared: flag('declare-backup') ? [flag('declare-backup')!] : [], custodian: flag('custodian'), custody: flag('custody'), identityPath: flag('identity'), remote: flag('remote') });
+    const r = await rekeyBackup({ repo, set: flag('set')!, backup: flag('from-backup')!, sha256: flag('sha256')!, to: flag('to')!, out: flag('out')!, recipient, declared: flag('declare-backup') ? [flag('declare-backup')!] : [], custodian: flag('custodian'), custody: flag('custody'), custodyUrl: flag('custody-url'), publicMainUrl: flag('public-main-url'), identityPath: flag('identity'), remote: flag('remote') });
     console.log(`REKEY: backup sha256 ${r.sourceSha256} re-encrypted to the --to recipient as sha256 ${r.outputSha256}; "reencrypted" access-log line pushed to ${CUSTODY_REF} in ${r.commit}`);
   } catch (e) {
     console.error(refusalLine(e, 'rekey'));

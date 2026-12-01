@@ -3,14 +3,16 @@
  * Open a sealed held-out set for one preregistered run (custodian only; docs/sealed-custody.md).
  *
  *   bun scripts/sealed/open.ts --prereg docs/benchmarks/<run>/prereg.json [--custody <isolated custody clone>]
- *        [--identity <drive copy>] [--repo <public checkout, default .>] [--out <dir>, default ~/.capy/work/sealed/<run_id>]
+ *        [--custody-url <private custody repo URL>] [--custody-remote origin] [--identity <drive copy>]
+ *        [--repo <public checkout, default .>] [--out <dir>, default ~/.capy/work/sealed/<run_id>]
  *        [--remote origin] [--custodian <name>]
  *   bun scripts/sealed/open.ts --close <dir>      remove an opened root after export (the custody close step)
  *
- * Two refs, never mixed: the public ref <remote>/main (always main; there is no --branch) holds the preregistration, the
- * ledger and the set's MANIFEST.json; the custody ref refs/heads/custody of the same repository holds the bundle, the
- * escrow and the access log, and is read and written only through the isolated custody clone (--custody, default
- * ~/.capy/work/custody/harness-evals; scripts/sealed/custody.ts). In order, before anything is decrypted:
+ * Two refs, never mixed: the public ref <remote>/main (always main; there is no --branch, on garrytan/g-harness-evals or
+ * legacy garrytan/harness-evals) holds the preregistration, the ledger and the set's MANIFEST.json; the custody ref
+ * refs/heads/custody of private garrytan/harness-evals holds the bundle, the escrow and the access log, and is read and
+ * written only through the isolated custody clone (--custody, default ~/.capy/work/custody/harness-evals;
+ * scripts/sealed/custody.ts). In order, before anything is decrypted:
  *   0. The repository must be private (gh api repos/garrytan/harness-evals -q .private answers true; HE-SEALED-013).
  *   1. The public checkout must be clean and at <remote>/main after a fetch: the preregistration, its heldout block and
  *      the set's MANIFEST.json are read there, so the ledger row is checked against current main (runner/heldout/openings.ts
@@ -45,6 +47,7 @@
  * world and corpus digests null. open.ts does not hand off to runner/run.ts, which runs multi-user cells only: it prints
  * the access-log line, the root's path and its counts, and the bridge that runs repository tasks reads the root.
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -53,7 +56,7 @@ import { checkPlan, claimProblems, deriveSet, heldoutSetsOf, type HeldoutBlock }
 import { bundleEntryProblem, corpusDigest, decryptWith, mergeWorld, OPAQUE_SALT_FILE, ownWorldProblems, RECEIPT_FILE, readReceipt, renderWorld, sealedPaths, sha256, sliceProblems, unpackTar, type OpeningReceipt, type WorldSlice } from '../../runner/heldout/sealed.ts';
 import { heldoutSet, openingsLedger, readManifest, treeFiles, type HeldoutManifest } from '../seal-heldout.ts';
 import type { World } from '../../world/types.ts';
-import { checkCustodyRemoteOf, checkPrivate, compareAndPush, CUSTODY_REF, CUSTODY_REPO, custodyClone, ESCROW_FILE, git, insideGitTree, netEnv, openedRuns, readAccessLog, syncCustody, type AccessEvent } from './custody.ts';
+import { checkMainRepoRemoteOf, checkPrivate, checkPublicRemoteOf, compareAndPush, CUSTODY_REF, CUSTODY_REPO, custodyClone, ESCROW_FILE, git, insideGitTree, netEnv, openedRuns, readAccessLog, readMainRepoAuthority, redactRemote, syncCustody, type AccessEvent } from './custody.ts';
 import { custodyIdentity } from './identity.ts';
 
 export interface OpenOptions {
@@ -61,6 +64,10 @@ export interface OpenOptions {
   prereg: string;
   /** The isolated custody clone (default ~/.capy/work/custody/harness-evals, made when missing). */
   custody?: string;
+  /** Explicit private custody repository URL (defaults to mapping --repo's remote to private garrytan/harness-evals). */
+  custodyUrl?: string;
+  /** Remote name inside the isolated custody clone (default origin). */
+  custodyRemote?: string;
   /** The drive copy of the custody identity (default identity.ts DEFAULT_IDENTITY_PATH). */
   identityPath?: string;
   /** Where UBICLOUD_API_KEY is read for the escrow check (default process.env). */
@@ -79,7 +86,7 @@ export interface OpenOptions {
 export interface OpenResult { root: string; receipt: OpeningReceipt; resumed: boolean; opening: number | null }
 
 export async function openRun(o: OpenOptions): Promise<OpenResult> {
-  const remote = o.remote ?? 'origin', branch = 'main';
+  const remote = o.remote ?? 'origin', safeRemote = redactRemote(remote), custodyRemote = o.custodyRemote ?? 'origin', branch = 'main';
   const now = o.now ?? (() => new Date().toISOString());
   const log = o.log ?? ((l: string) => console.log(l));
   const repo = resolve(o.repo);
@@ -87,14 +94,28 @@ export async function openRun(o: OpenOptions): Promise<OpenResult> {
   checkPrivate(CUSTODY_REPO, o.gh);
 
   // 1. the public checkout at current main (read again at every admission attempt, step 3)
+  const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
   const readMain = () => {
-    checkCustodyRemoteOf(repo, remote);
-    git(repo, ['fetch', '-q', remote, branch], netEnv());
-    const publicCommit = git(repo, ['rev-parse', `${remote}/${branch}`]);
-    if (git(repo, ['rev-parse', 'HEAD']) !== publicCommit) fail('HE-SEALED-006', `the public checkout ${repo} is at ${git(repo, ['rev-parse', '--short', 'HEAD'])}, not ${remote}/${branch} (${publicCommit.slice(0, 12)}); open checks the ledger at current main: git checkout --detach ${remote}/${branch}`);
-    if (git(repo, ['status', '--porcelain', '--untracked-files=no'])) fail('HE-SEALED-006', `the public checkout ${repo} has local changes; open reads the ledger from a clean checkout of ${remote}/${branch}`);
+    checkPublicRemoteOf(repo, remote);
+    for (const r of git(repo, ['for-each-ref', '--format=%(refname)', 'refs/sealed/']).split('\n').filter(Boolean)) {
+      const pid = /^refs\/sealed\/open-main-(\d+)$/.exec(r)?.[1];
+      if (pid && !pidAlive(Number(pid))) spawnSync('git', ['update-ref', '-d', r], { cwd: repo });
+    }
+    const fetchRef = `refs/sealed/open-main-${process.pid}`;
+    let publicCommit: string;
+    let mainRepo: ReturnType<typeof readMainRepoAuthority>;
+    try {
+      git(repo, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', remote, `+refs/heads/${branch}:${fetchRef}`], netEnv());
+      publicCommit = git(repo, ['rev-parse', fetchRef]);
+      if (git(repo, ['rev-parse', 'HEAD']) !== publicCommit) fail('HE-SEALED-006', `the public checkout ${repo} is at ${git(repo, ['rev-parse', '--short', 'HEAD'])}, not ${safeRemote}/${branch} (${publicCommit.slice(0, 12)}); open checks the ledger at current main: git checkout --detach ${safeRemote}/${branch}`);
+      if (git(repo, ['status', '--porcelain', '--untracked-files=no'])) fail('HE-SEALED-006', `the public checkout ${repo} has local changes; open reads the ledger from a clean checkout of ${safeRemote}/${branch}`);
+      mainRepo = readMainRepoAuthority(repo, publicCommit);
+      checkMainRepoRemoteOf(repo, remote, mainRepo);
+    } finally {
+      spawnSync('git', ['update-ref', '-d', fetchRef], { cwd: repo });
+    }
     const preregPath = relative(repo, resolve(repo, o.prereg));
-    if (!existsSync(join(repo, preregPath))) fail('HE-SEALED-006', `${preregPath} is not on ${remote}/${branch}; a sealed set opens only for a preregistration merged to main`);
+    if (!existsSync(join(repo, preregPath))) fail('HE-SEALED-006', `${preregPath} is not on ${safeRemote}/${branch}; a sealed set opens only for a preregistration merged to main`);
     const raw = readFileSync(join(repo, preregPath));
     const preregSha = sha256(raw);
     const prereg = JSON.parse(raw.toString('utf8')) as { run_id: string; cells: Array<{ id?: string; split: string; task_set?: string }>; heldout?: HeldoutBlock };
@@ -108,23 +129,23 @@ export async function openRun(o: OpenOptions): Promise<OpenResult> {
     const claimed = claimProblems(block!.claims, prereg.cells.map((c) => String(c.id)), block!.owner_identity);
     if (claimed.length) fail('HE-SEALED-006', `${preregPath}: ${claimed.join('; ')}; nothing was opened, since export.ts could not decide these claims and the opening would be spent`);
     const m = manifest as HeldoutManifest & { sealed: NonNullable<HeldoutManifest['sealed']> };
-    return { publicCommit, preregPath, preregSha, prereg, block: block!, setName, set, m, ledger: openingsLedger(m) };
+    return { mainRepo, publicCommit, preregPath, preregSha, prereg, block: block!, setName, set, m, ledger: openingsLedger(m) };
   };
   const atStart = readMain();
-  const { preregPath, preregSha, prereg, block, setName, set, m } = atStart;
+  const { mainRepo, preregPath, preregSha, prereg, block, setName, set, m } = atStart;
   let publicCommit = atStart.publicCommit;
   let planLines = checkPlan(prereg, preregSha, repo);
   let ledger = atStart.ledger!;
 
   // 2. the custody ref: bundle, escrow check, identity and output directory
-  const clone = custodyClone({ dir: o.custody, repo, remote });
-  syncCustody(clone, remote);
+  const clone = custodyClone({ dir: o.custody, repo, remote, custodyUrl: o.custodyUrl, custodyRemote });
+  syncCustody(clone, custodyRemote);
   const bundlePath = join(clone, m.sealed.bundle);
   if (!existsSync(bundlePath)) fail('HE-SEALED-006', `${CUSTODY_REF} has no ${m.sealed.bundle}`);
   const bundle = readFileSync(bundlePath);
   if (sha256(bundle) !== m.sealed.bundle_sha256) fail('HE-SEALED-006', `${m.sealed.bundle} has sha256 ${sha256(bundle).slice(0, 12)}, the public commitment is ${m.sealed.bundle_sha256.slice(0, 12)}; the bundle changed since sealing`);
   const recipientFile = join(repo, 'sealed', 'recipient.txt');
-  if (!existsSync(recipientFile)) fail('HE-SEALED-012', `sealed/recipient.txt is not on ${remote}/${branch}; the escrow check compares against it`);
+  if (!existsSync(recipientFile)) fail('HE-SEALED-012', `sealed/recipient.txt is not on ${safeRemote}/${branch}; the escrow check compares against it`);
   const recipient = readFileSync(recipientFile, 'utf8').trim();
   if (recipient !== m.sealed.recipient) fail('HE-SEALED-006', `sealed/recipient.txt (${recipient.slice(0, 16)}...) is not the recipient set ${setName} was sealed to (${m.sealed.recipient.slice(0, 16)}...)`);
   const identity = await custodyIdentity({ identityPath: o.identityPath, escrowPath: join(clone, ESCROW_FILE), recipient, env: o.env });
@@ -141,18 +162,18 @@ export async function openRun(o: OpenOptions): Promise<OpenResult> {
   let resumedFrom: { event: AccessEvent; sha256: string } | undefined;
   const canonical = (block: object) => JSON.stringify(Object.entries(block).sort(([a], [b]) => (a < b ? -1 : 1)));
   const pushed = compareAndPush(clone, {
-    remote, beforePush: o.beforePush,
+    remote: custodyRemote, beforePush: o.beforePush,
     message: (e) => `${e.event === 'opened' ? 'open' : 'resume'} ${e.run_id} (set ${e.set}, ${e.label})`,
     decide: () => {
       const fresh = readMain();
       const freshRecipient = existsSync(recipientFile) ? readFileSync(recipientFile, 'utf8').trim() : '';
-      if (fresh.preregSha !== preregSha || fresh.setName !== setName || canonical(fresh.m.sealed) !== canonical(m.sealed) || freshRecipient !== recipient) fail('HE-SEALED-006', `${preregPath}, the sealed block of set ${setName} or sealed/recipient.txt changed on ${remote}/${branch} during admission (prereg sha256 ${preregSha.slice(0, 12)} now ${fresh.preregSha.slice(0, 12)}, bundle sha256 ${m.sealed.bundle_sha256.slice(0, 12)} now ${fresh.m.sealed.bundle_sha256.slice(0, 12)}); nothing was pushed or decrypted, rerun open`);
-      if (!fresh.ledger) fail('HE-SEALED-006', `${relative(repo, set.manifest)} lost its openings ledger on ${remote}/${branch} during admission; nothing was pushed or decrypted`);
+      if (fresh.mainRepo !== mainRepo || fresh.preregSha !== preregSha || fresh.setName !== setName || canonical(fresh.m.sealed) !== canonical(m.sealed) || freshRecipient !== recipient) fail('HE-SEALED-006', `${preregPath}, the sealed block of set ${setName} or sealed/recipient.txt changed on ${safeRemote}/${branch} during admission (prereg sha256 ${preregSha.slice(0, 12)} now ${fresh.preregSha.slice(0, 12)}, bundle sha256 ${m.sealed.bundle_sha256.slice(0, 12)} now ${fresh.m.sealed.bundle_sha256.slice(0, 12)}); nothing was pushed or decrypted, rerun open`);
+      if (!fresh.ledger) fail('HE-SEALED-006', `${relative(repo, set.manifest)} lost its openings ledger on ${safeRemote}/${branch} during admission; nothing was pushed or decrypted`);
       publicCommit = fresh.publicCommit;
       ledger = fresh.ledger!;
       if (readAccessLog(clone).some((e) => e.event === 'released' && e.set === setName)) fail('HE-SEALED-006', `set ${setName} has a "released" line in the access log on ${CUSTODY_REF}; a released set takes no opening or resume, since its plaintext is on its way to main. Nothing was pushed or decrypted`);
       const opened = openedRuns(clone, setName);
-      const base = { schema_version: 1 as const, at: now(), run_id: prereg.run_id, set: setName, label: block!.label, candidate_sha256: block!.candidate_sha256, prereg_json: preregPath, prereg_sha256: preregSha, public_ref: `${remote}/${branch}`, public_commit: publicCommit, bundle_sha256: m.sealed.bundle_sha256, custodian };
+      const base = { schema_version: 1 as const, at: now(), run_id: prereg.run_id, set: setName, label: block!.label, candidate_sha256: block!.candidate_sha256, prereg_json: preregPath, prereg_sha256: preregSha, public_ref: `${safeRemote}/${branch}`, public_commit: publicCommit, bundle_sha256: m.sealed.bundle_sha256, custodian };
       const mine = opened.get(prereg.run_id);
       if (mine) {
         for (const k of ['candidate_sha256', 'prereg_sha256', 'label', 'bundle_sha256'] as const) {
@@ -201,7 +222,7 @@ export async function openRun(o: OpenOptions): Promise<OpenResult> {
     const openingNumber = () => { try { return deriveSet(repo, setName)?.openings.find((x) => x.run_id === prereg.run_id)?.number ?? null; } catch { return null; } };
     const base = {
       schema_version: 1 as const, tool: 'scripts/sealed/open.ts' as const, run_id: prereg.run_id, set: setName, label: block!.label, reason: block!.reason ?? null, candidate_sha256: block!.candidate_sha256,
-      prereg_json: preregPath, prereg_sha256: preregSha, public_ref: `${remote}/${branch}`, public_commit: publicCommit, public_manifest_sha256: sha256(readFileSync(set.manifest)),
+      prereg_json: preregPath, prereg_sha256: preregSha, public_ref: `${safeRemote}/${branch}`, public_commit: publicCommit, public_manifest_sha256: sha256(readFileSync(set.manifest)),
       bundle_sha256: m.sealed.bundle_sha256,
     };
     const access = { event_sha256: first.sha256, custody_ref: CUSTODY_REF, custody_commit: pushed.commit, opened_at: first.event.at, resumed };
@@ -270,8 +291,8 @@ if (import.meta.main) {
   try {
     if (flag('close')) { closeRoot(flag('close')!); console.log(`CUSTODY: closed ${resolve(flag('close')!)}`); process.exit(0); }
     const prereg = flag('prereg');
-    if (!prereg) throw new RunnerError('HE-RUN-002', 'usage: bun scripts/sealed/open.ts --prereg <prereg.json> [--custody <clone>] [--identity <drive copy>] [--repo .] [--out <dir>] [--remote origin] [--custodian <name>] | --close <dir>');
-    await openRun({ repo: flag('repo') ?? process.cwd(), prereg, custody: flag('custody'), identityPath: flag('identity'), out: flag('out'), remote: flag('remote'), custodian: flag('custodian') });
+    if (!prereg) throw new RunnerError('HE-RUN-002', 'usage: bun scripts/sealed/open.ts --prereg <prereg.json> [--custody <clone>] [--custody-url <url>] [--custody-remote origin] [--identity <drive copy>] [--repo .] [--out <dir>] [--remote origin] [--custodian <name>] | --close <dir>');
+    await openRun({ repo: flag('repo') ?? process.cwd(), prereg, custody: flag('custody'), custodyUrl: flag('custody-url'), custodyRemote: flag('custody-remote'), identityPath: flag('identity'), out: flag('out'), remote: flag('remote'), custodian: flag('custodian') });
   } catch (e) {
     if (e instanceof RunnerError) { console.error(e.message); process.exit(e.exit); }
     console.error(`HE-SEALED-006 open failed: ${e instanceof Error ? e.constructor.name : 'error'} (message withheld; it may quote sealed content)`);
