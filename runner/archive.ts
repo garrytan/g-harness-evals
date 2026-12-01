@@ -17,8 +17,10 @@ export type { TarEntry };
 export interface ArchiveCaps { maxEntries: number; maxBytes: number }
 export const DEFAULT_CAPS: ArchiveCaps = { maxEntries: 200_000, maxBytes: 2 * 1024 ** 3 };
 
-/** The largest tar a bundle under the caps can be: its file bytes plus a header and padding per entry and the end blocks. */
-export const tarLimit = (caps: ArchiveCaps): number => Math.min(caps.maxBytes + caps.maxEntries * 1024 + 10240, bufferConstants.MAX_LENGTH);
+/** The largest tar a bundle under the caps can be: its file bytes plus, per entry, a header, padding and a pax path header
+ *  for a long path (a header and up to three blocks of record, enough for the 1024-character path limit), and the end
+ *  blocks. */
+export const tarLimit = (caps: ArchiveCaps): number => Math.min(caps.maxBytes + caps.maxEntries * 3072 + 10240, bufferConstants.MAX_LENGTH);
 
 /** A gzipped ustar of the entries, sorted by path, mtime 0, owner 0, mode 0644, no gzip name or time: the same entries
  *  give the same bytes on the same Bun. */
@@ -40,14 +42,21 @@ export function readBundleArchive(bytes: Uint8Array, caps: ArchiveCaps = DEFAULT
   }
   let count = 0;
   let total = 0;
+  let pax = false;
   for (let at = 0; at + 512 <= tar.length; ) {
     const h = tar.subarray(at, at + 512);
     if (h.every((b) => b === 0)) break;
     const raw = Buffer.from(h.subarray(124, 136)).toString('latin1').replace(/\0.*$/s, '').trim();
     if (!/^[0-7]*$/.test(raw)) throw new RunnerError('HE-BUNDLE-004', `the archive's entry ${count + 1} has a size field that is not plain octal; fix: it is not a trial bundle this tool reads`);
     const size = parseInt(raw || '0', 8);
-    count += 1;
-    total += size;
+    if (h[156] === 0x78) {
+      if (pax || size > 8192) throw new RunnerError('HE-BUNDLE-004', `the archive's entry ${count + 1} has two pax headers in a row or one over 8192 bytes; fix: it is not a trial bundle this tool reads`);
+      pax = true;
+    } else {
+      pax = false;
+      count += 1;
+      total += size;
+    }
     if (count > caps.maxEntries) throw new RunnerError('HE-BUNDLE-004', `the archive holds more than ${caps.maxEntries} files, past the cap`);
     if (total > caps.maxBytes) throw new RunnerError('HE-BUNDLE-004', `the archive's files total more than ${caps.maxBytes} bytes, past the cap`);
     at += 512 + Math.ceil(size / 512) * 512;

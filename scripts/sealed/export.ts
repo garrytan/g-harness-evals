@@ -287,10 +287,15 @@ export function rawEntries(raw: string): TarEntry[] {
     }
     return ran;
   };
-  for (const f of walk(raw)) {
+  const trialMount = (segs: string[]) => segs[0] === 'trials' && (segs.includes('state') || segs.includes('workspace'));
+  const unarchived = (segs: string[]) => segs[0] === EXPORT_PENDING || trialMount(segs);
+  const onLink = (p: string) => {
+    if (!trialMount(relative(raw, p).split('/'))) throw new RunnerError('HE-SEALED-007', `raw results hold a symbolic link outside a trial's state or workspace (path sha256 ${sha256(relative(raw, p)).slice(0, 12)}); export never follows a link and would leave it out of the archive, so replace it with the file it names or remove it before export`);
+  };
+  for (const f of walk(raw, onLink)) {
     const rel = relative(raw, f);
     const segs = rel.split('/');
-    if (segs[0] === EXPORT_PENDING || (segs[0] === 'trials' && (segs.includes('state') || segs.includes('workspace')))) continue;
+    if (unarchived(segs)) continue;
     if (/(^|\.)gbrain-install$/.test(segs[0]!) && /^(claude-code|codex)-installer$/.test(segs[1] ?? '') && segs.slice(3).join('/') === 'home/.local/bin/gbrain') {
       const view = segs.slice(0, 3).join('/');
       const harness = segs[1]!.slice(0, -'-installer'.length);

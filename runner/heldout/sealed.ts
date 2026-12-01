@@ -55,36 +55,53 @@ export const opaqueId = (salt: string, task: string): string => `T-${sha256(`${s
  *  0755, else 0644. */
 export interface TarEntry { path: string; data: Uint8Array; exec?: boolean }
 
-/** A relative path a bundle may hold: forward slashes, no leading slash, no empty, "." or ".." segment, printable ASCII. */
+/** A relative path a bundle may hold: forward slashes, no leading slash, no empty, "." or ".." segment, printable ASCII, at
+ *  most 1024 characters with no segment over 240, so every extractor's root and release's ".release-part" suffix still fit
+ *  Linux's 4096-byte path and 255-byte name limits. */
 export function safeRelPath(p: string): boolean {
-  if (!p || p.length > 255 || p.startsWith('/') || p.includes('\\') || !/^[\x20-\x7e]+$/.test(p)) return false;
-  return p.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
+  if (!p || p.length > 1024 || p.startsWith('/') || p.includes('\\') || !/^[\x20-\x7e]+$/.test(p)) return false;
+  return p.split('/').every((s) => s !== '' && s !== '.' && s !== '..' && s.length <= 240);
 }
 
 const BLOCK = 512;
 const enc = new TextEncoder();
-const dec = new TextDecoder();
+const dec = new TextDecoder('utf-8', { ignoreBOM: true });
+const decFatal = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const octal = (n: number, width: number): string => n.toString(8).padStart(width - 1, '0') + '\0';
 
-function header(path: string, size: number, exec = false): Uint8Array {
+/** The ustar name and prefix fields for a path, or null when it fits neither the 100-byte name nor a split at a slash
+ *  into a 155-byte prefix and a 100-byte name. */
+function ustarSplit(path: string): { name: string; prefix: string } | null {
+  if (enc.encode(path).length <= 100) return { name: path, prefix: '' };
+  const cut = path.lastIndexOf('/', 155);
+  if (cut <= 0 || path.length - cut - 1 > 100) return null;
+  return { name: path.slice(cut + 1), prefix: path.slice(0, cut) };
+}
+
+/** One POSIX pax extended header record, "<length> <key>=<value>\n", where length counts the whole record, its own
+ *  digits included. */
+export function paxRecord(key: string, value: string): string {
+  const base = enc.encode(` ${key}=${value}\n`).length;
+  let n = base + 1;
+  while (n !== base + String(n).length) n = base + String(n).length;
+  return `${n} ${key}=${value}\n`;
+}
+
+const PAX_MAX = 8192;
+const PAX_KEYS_IGNORED = new Set(['mtime', 'atime', 'ctime', 'uid', 'gid', 'uname', 'gname']);
+
+function header(name: string, prefix: string, size: number, mode: number, type = '0'): Uint8Array {
   const h = new Uint8Array(BLOCK);
-  let name = path, prefix = '';
-  if (path.length > 100) {
-    const cut = path.lastIndexOf('/', 155);
-    if (cut <= 0 || path.length - cut - 1 > 100) throw new Error(`tar: path too long for ustar: ${path}`);
-    prefix = path.slice(0, cut);
-    name = path.slice(cut + 1);
-  }
   const put = (s: string, at: number) => h.set(enc.encode(s), at);
   put(name, 0);
-  put(octal(exec ? 0o755 : 0o644, 8), 100);
+  put(octal(mode, 8), 100);
   put(octal(0, 8), 108);
   put(octal(0, 8), 116);
   put(octal(size, 12), 124);
   put(octal(0, 12), 136);
   put('        ', 148);
-  put('0', 156);
+  put(type, 156);
   put('ustar\0', 257);
   put('00', 263);
   put(prefix, 345);
@@ -94,7 +111,23 @@ function header(path: string, size: number, exec = false): Uint8Array {
   return h;
 }
 
-/** A reproducible ustar archive of the entries, sorted by path. */
+/** A path's headers: one ustar header when the path fits ustar's name and prefix fields (the bytes every earlier archive
+ *  has), else a pax 'x' header carrying the whole path followed by a ustar header with a truncated ASCII fallback name. */
+function headers(path: string, size: number, exec: boolean): Uint8Array[] {
+  const mode = exec ? 0o755 : 0o644;
+  const fit = ustarSplit(path);
+  if (fit) return [header(fit.name, fit.prefix, size, mode)];
+  const slash = path.lastIndexOf('/');
+  const dir = path.slice(0, Math.max(slash, 0));
+  const base = path.slice(slash + 1).slice(0, 100);
+  const prefix = dir.length <= 155 ? dir : dir.slice(0, Math.max(dir.lastIndexOf('/', 155), 0));
+  const record = enc.encode(paxRecord('path', path));
+  const data = new Uint8Array(Math.ceil(record.length / BLOCK) * BLOCK);
+  data.set(record);
+  return [header(`PaxHeader/${base}`.slice(0, 100), '', record.length, 0o644, 'x'), data, header(base, prefix, size, mode)];
+}
+
+/** A reproducible archive of the entries, sorted by path: ustar, with a pax 'x' path header for a path ustar cannot hold. */
 export function packTar(entries: TarEntry[]): Uint8Array {
   const sorted = [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const seen = new Set<string>();
@@ -103,7 +136,7 @@ export function packTar(entries: TarEntry[]): Uint8Array {
     if (!safeRelPath(e.path)) throw new Error(`tar: unsafe path ${JSON.stringify(e.path)}`);
     if (seen.has(e.path)) throw new Error(`tar: duplicate path ${e.path}`);
     seen.add(e.path);
-    parts.push(header(e.path, e.data.length, e.exec === true), e.data);
+    parts.push(...headers(e.path, e.data.length, e.exec === true), e.data);
     const pad = (BLOCK - (e.data.length % BLOCK)) % BLOCK;
     if (pad) parts.push(new Uint8Array(pad));
   }
@@ -116,27 +149,69 @@ export function packTar(entries: TarEntry[]): Uint8Array {
 
 const field = (h: Uint8Array, at: number, len: number) => { const s = dec.decode(h.subarray(at, at + len)); const nul = s.indexOf('\0'); return nul >= 0 ? s.slice(0, nul) : s; };
 
-/** The regular files of a ustar archive. Refuses an unsafe path, a link, device or other non-regular entry, a duplicate,
- *  a bad header checksum and a truncated archive; directory entries are skipped. */
+/** The path a pax extended header sets, or undefined when it sets none. Refuses a malformed record (a byte-order mark
+ *  included), a repeated key, and any key other than path and the time and owner keys it ignores (size, linkpath and the
+ *  rest change what follows). */
+function paxPath(data: Uint8Array, which: string): string | undefined {
+  let path: string | undefined;
+  const keys = new Set<string>();
+  for (let at = 0; at < data.length; ) {
+    const sp = data.indexOf(0x20, at);
+    const digits = sp > at ? dec.decode(data.subarray(at, sp)) : '';
+    const len = /^[1-9][0-9]{0,5}$/.test(digits) ? Number(digits) : NaN;
+    if (!(len > sp - at + 1) || at + len > data.length || data[at + len - 1] !== 0x0a) throw new Error(`tar: malformed pax record in ${which}`);
+    let kv: string;
+    try { kv = decFatal.decode(data.subarray(sp + 1, at + len - 1)); } catch { throw new Error(`tar: pax record in ${which} is not UTF-8`); }
+    const eq = kv.indexOf('=');
+    if (eq <= 0) throw new Error(`tar: malformed pax record in ${which}`);
+    const key = kv.slice(0, eq);
+    if (keys.has(key)) throw new Error(`tar: pax header in ${which} sets ${key === 'path' ? 'path' : 'a key'} twice`);
+    keys.add(key);
+    if (key === 'path') path = kv.slice(eq + 1);
+    else if (!PAX_KEYS_IGNORED.has(key)) throw new Error(`tar: pax header in ${which} sets ${JSON.stringify(key.slice(0, 40))}, which a bundle never uses`);
+    at += len;
+  }
+  return path;
+}
+
+/** The regular files of a ustar archive, with pax 'x' path headers applied. Refuses an unsafe path (checked after a pax
+ *  path replaces the header's name), a link, device, global pax header or other non-regular entry, a duplicate, a bad
+ *  header checksum, a malformed, oversized or dangling pax header and a truncated archive; directory entries are skipped. */
 export function unpackTar(buf: Uint8Array): TarEntry[] {
   const out: TarEntry[] = [];
   const seen = new Set<string>();
   let at = 0;
+  let pax: string | undefined;
+  let paxPending = false;
   while (true) {
     if (at + BLOCK > buf.length) throw new Error('tar: truncated archive (no end marker)');
     const h = buf.subarray(at, at + BLOCK);
-    if (h.every((b) => b === 0)) return out;
+    if (h.every((b) => b === 0)) {
+      if (paxPending) throw new Error('tar: pax header with no entry after it');
+      return out;
+    }
     let sum = 0;
     for (let i = 0; i < BLOCK; i++) sum += i >= 148 && i < 156 ? 32 : h[i]!;
     if (parseInt(field(h, 148, 8).trim(), 8) !== sum) throw new Error('tar: header checksum mismatch');
     const prefix = field(h, 345, 155);
     const name = field(h, 0, 100);
-    const path = prefix ? `${prefix}/${name}` : name;
+    const path = pax ?? (prefix ? `${prefix}/${name}` : name);
     const type = String.fromCharCode(h[156]!);
     const size = parseInt(field(h, 124, 12).trim() || '0', 8);
     const which = `entry ${out.length + 1} (path sha256 ${sha256(path).slice(0, 12)})`;
     if (!Number.isFinite(size) || size < 0) throw new Error(`tar: bad size for ${which}`);
     at += BLOCK;
+    if (type === 'x') {
+      if (paxPending) throw new Error(`tar: two pax headers in a row before ${which}`);
+      if (size > PAX_MAX) throw new Error(`tar: pax header before ${which} is ${size} bytes, over the ${PAX_MAX}-byte cap`);
+      if (at + size > buf.length) throw new Error(`tar: truncated pax header before ${which}`);
+      pax = paxPath(buf.subarray(at, at + size), `the pax header before ${which}`);
+      paxPending = true;
+      at += Math.ceil(size / BLOCK) * BLOCK;
+      continue;
+    }
+    pax = undefined;
+    paxPending = false;
     if (type === '5') { at += Math.ceil(size / BLOCK) * BLOCK; continue; }
     if (type !== '0' && type !== '\0') throw new Error(`tar: ${which} is not a regular file (type ${JSON.stringify(type)}); a bundle holds regular files only`);
     if (!safeRelPath(path)) throw new Error(`tar: unsafe path in ${which}`);

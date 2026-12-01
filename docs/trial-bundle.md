@@ -8,7 +8,7 @@
 
 ## What is in a bundle
 
-The archive is a gzipped, reproducible ustar (sorted paths, mtime 0, owner 0, mode 0644, no gzip name or time). The same receipts built from the same checkout `HEAD` by the same Bun give the same bytes, so the digest is a stable name. `bundle.json` records the generator's `HEAD`, so a build from another commit gets another digest.
+The archive is a gzipped, reproducible ustar (sorted paths, mtime 0, owner 0, mode 0644, no gzip name or time). A path longer than ustar's name and prefix fields hold gets a POSIX pax `path` header before its entry; every other path is written exactly as before. The same receipts built from the same checkout `HEAD` by the same Bun give the same bytes, so the digest is a stable name. `bundle.json` records the generator's `HEAD`, so a build from another commit gets another digest.
 
 **Build a published bundle from main, after the results merge.** Pull requests are squash-merged, so a branch commit is not reachable from main afterwards and `--rebuild` could not find it. The finding file that prints the bundle's digest comes in a later pull request.
 

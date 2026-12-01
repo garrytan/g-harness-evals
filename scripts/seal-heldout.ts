@@ -478,11 +478,15 @@ function sha256(buf: Buffer | string): string {
   return createHash('sha256').update(buf).digest('hex');
 }
 
-export function walk(dir: string): string[] {
+/** The regular files under dir, depth first in name order. With onLink, each symbolic link below dir is passed to it and
+ *  never followed or listed (export's raw results, whose harness homes hold dangling links); without it, a link is
+ *  resolved as before. */
+export function walk(dir: string, onLink?: (path: string) => void): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const p = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(p));
+    if (onLink && entry.isSymbolicLink()) { onLink(p); continue; }
+    if (entry.isDirectory()) out.push(...walk(p, onLink));
     else if (statSync(p).isFile()) out.push(p);
   }
   return out;
