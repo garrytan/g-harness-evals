@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -9,13 +9,17 @@ const POLICY = JSON.parse(readFileSync(resolve(import.meta.dir, '..', '.gstack',
 /** The files a /ship reader still sees: gstack adds one `:(top,exclude,glob)` pathspec per review_exclude_paths entry. */
 function reviewed(paths: string[]): string[] {
   const dir = mkdtempSync(join(tmpdir(), 'ship-policy-exclude-'));
-  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir };
-  spawnSync('git', ['init', '-q'], { cwd: dir, env });
-  for (const p of paths) { mkdirSync(join(dir, dirname(p)), { recursive: true }); writeFileSync(join(dir, p), 'x\n'); }
-  spawnSync('git', ['add', '--', ...paths], { cwd: dir, env });
-  const r = spawnSync('git', ['ls-files', '--', '.', ...POLICY.review_exclude_paths.map((p) => ':(top,exclude,glob)' + p)], { cwd: dir, env, encoding: 'utf8' });
-  expect(r.status).toBe(0);
-  return r.stdout.trim().split('\n').filter(Boolean).sort();
+  try {
+    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir };
+    expect(spawnSync('git', ['init', '-q'], { cwd: dir, env }).status).toBe(0);
+    for (const p of paths) { mkdirSync(join(dir, dirname(p)), { recursive: true }); writeFileSync(join(dir, p), 'x\n'); }
+    expect(spawnSync('git', ['add', '--', ...paths], { cwd: dir, env }).status).toBe(0);
+    const r = spawnSync('git', ['ls-files', '--', '.', ...POLICY.review_exclude_paths.map((p) => ':(top,exclude,glob)' + p)], { cwd: dir, env, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    return r.stdout.trim().split('\n').filter(Boolean).sort();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // Value: protects=the stage-folder exclusions (main, forced, headroom, calibration, pilot) hide only bulk trial data, so a
@@ -277,4 +281,135 @@ test('SQLite files anywhere under a benchmark and per-shard merge manifests are 
     'docs/benchmarks/run-x/merge/c-s01.manifest.json',
   ];
   expect(reviewed([...kept, ...dropped])).toEqual([...kept].sort());
+});
+
+// Value: protects=review_exclude_paths keeps headroom below gstack's 64-pattern ceiling and contains only unique,
+// well-formed relative globs; fails_when=review_exclude_paths grows past 52 entries, gains duplicates, or embeds path
+// traversal or raw git pathspec prefixes; why_new=the list reached 61/64 before collapsing redundant single-run patterns;
+// seam=the policy file itself; no_claim=gstack's own schema validator.
+test('review_exclude_paths keeps headroom below 64 and has only unique, well-formed relative globs', () => {
+  expect(POLICY.review_exclude_paths.length).toBeLessThanOrEqual(52);
+  expect(new Set(POLICY.review_exclude_paths).size).toBe(POLICY.review_exclude_paths.length);
+  for (const p of POLICY.review_exclude_paths) {
+    expect(typeof p).toBe('string');
+    expect(p.trim()).toBe(p);
+    expect(p.length).toBeGreaterThan(0);
+    expect(p.startsWith('/')).toBe(false);
+    expect(p.startsWith(':(')).toBe(false);
+    expect(p.split('/').includes('..')).toBe(false);
+  }
+});
+
+// Value: protects=collapsing single-run stage, probe-manifest, and shootout analysis globs never widens onto other runs,
+// results/shards receipts, run-root scoring files, sibling docs, or non-regenerated analysis.json files; fails_when=a
+// collapsed glob drops its run anchor or widens over sibling files or other benchmarks; why_new=keeping 12 collapsed slots
+// free without hiding any extra file across other benchmarks; seam=a throwaway git repository and git's own glob pathspecs;
+// no_claim=gstack's reader selection.
+test('collapsed single-run globs stay anchored and keep receipts, sibling docs, and other runs in review', () => {
+  const qmRun = ['docs', 'benchmarks', '2026-11-06-qm-s1-edition'].join('/');
+  const probeRun = ['docs', 'benchmarks', '2026-11-06-prompt-archaeology-joint'].join('/');
+  const shootoutRun = ['docs', 'benchmarks', '2026-11-16-frontier-shootout'].join('/');
+  const kept = [
+    'docs/benchmarks/run-x/results/shards/s1/preflight-clean-arm.json',
+    'docs/benchmarks/run-x/results/shards/s1/attestation.json',
+    'docs/benchmarks/run-x/results/shards/s1/accounting.json',
+    'docs/benchmarks/run-x/grader-audit-overrides.jsonl',
+    'docs/benchmarks/run-x/gold.jsonl',
+    'docs/benchmarks/run-x/correction/regraded/A/grades.jsonl',
+    'docs/benchmarks/run-x/probe/stand-in.manifest.json',
+    'docs/benchmarks/run-x/probe/sub/manifest.json',
+    'docs/benchmarks/run-x/main/shards/s1/stand-in.json',
+    'docs/benchmarks/2026-11-14-fable-5-2-coding-diagnosis/results/stand-in/analysis.json',
+    'docs/benchmarks/run-x/results/stand-in/summary-extra.json',
+    'docs/benchmarks/run-x/merge/nested/stand-in.manifest.json',
+    qmRun + '/main/stand-in-report.md',
+    qmRun + '/headroom/stand-in-analysis.py',
+    probeRun + '/probe/sub/stand-in.manifest.json',
+    probeRun + '/probe/stand-in-decision.json',
+    shootoutRun + '/stand-in-spec.json',
+    shootoutRun + '/results/analysis/stand-in.md',
+    'world/seed/stand-in.json',
+  ];
+  const dropped = [
+    qmRun + '/main/trials/t1/stand-in.json',
+    qmRun + '/forced/shards/s1/stand-in.json',
+    qmRun + '/pilot/trials/t1/stand-in.json',
+    probeRun + '/probe/manifest.json',
+    probeRun + '/probe/stand-in.manifest.json',
+    shootoutRun + '/results/analysis/analysis-stand-in.json',
+    'docs/benchmarks/run-x/results/stand-in/summary.json',
+    'docs/benchmarks/run-x/results/stand-in/summary.regraded.json',
+  ];
+  expect(reviewed([...kept, ...dropped])).toEqual([...kept].sort());
+});
+
+// Value: protects=review_exclude_paths never hides tracked code, test, workflow, policy, harness, or world files, and the
+// collapsed patterns match the exact same tracked file set as the 12 patterns they replaced (0 lost, 0 added); fails_when=
+// any exclusion pattern hides executable/policy/world files or drifts from the pre-collapse tracked exclusion set;
+// why_new=proving zero widening across every tracked file in the repository; seam=git ls-files on the live repository with
+// git's own :(top,exclude,glob) and :(top,glob) pathspecs; no_claim=untracked or ignored local files.
+test('review_exclude_paths hides zero tracked code/policy/world files and preserves exact tracked-file coverage for collapsed globs', () => {
+  const root = resolve(import.meta.dir, '..');
+  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? tmpdir() };
+  const all = spawnSync('git', ['ls-files'], { cwd: root, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  expect(all.status).toBe(0);
+  const kept = spawnSync(
+    'git',
+    ['ls-files', '--', '.', ...POLICY.review_exclude_paths.map((p) => ':(top,exclude,glob)' + p)],
+    { cwd: root, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  expect(kept.status).toBe(0);
+  const keptSet = new Set(kept.stdout.split('\n').filter(Boolean));
+  const codeExt = /\.(ts|tsx|js|jsx|mjs|cjs|py|sh|yml|yaml|toml|sql|rs|go)$/i;
+  const protectedRoot = /^(runner|gbrain|tests|\.github|\.gstack|publication|harnesses|world)\//;
+  const hiddenCode = all.stdout
+    .split('\n')
+    .filter((f) => f && !keptSet.has(f) && (codeExt.test(f) || protectedRoot.test(f)));
+  expect(hiddenCode).toEqual([]);
+
+  const shootoutDir = ['docs', 'benchmarks', '2026-11-16-frontier-shootout', 'results', 'analysis'].join('/');
+  const replaced = [
+    'docs/benchmarks/*/probe/*.manifest.json',
+    'docs/benchmarks/*/probe/**/manifest.json',
+    'docs/benchmarks/*/main/trials/**',
+    'docs/benchmarks/*/main/shards/**',
+    'docs/benchmarks/*/main/*.ndjson',
+    'docs/benchmarks/*/forced/trials/**',
+    'docs/benchmarks/*/forced/shards/**',
+    'docs/benchmarks/*/headroom/shards/**',
+    'docs/benchmarks/*/headroom/*.ndjson',
+    'docs/benchmarks/*/calibration/trials/**',
+    'docs/benchmarks/*/calibration/shards/**',
+    'docs/benchmarks/*/pilot/trials/**',
+    'docs/benchmarks/*/pilot/shards/**',
+    'docs/benchmarks/*/pilot/*.ndjson',
+    shootoutDir + '/analysis.json',
+    shootoutDir + '/analysis-original-rule.json',
+  ];
+  const replacements = [
+    ['docs', 'benchmarks', '2026-11-06-prompt-archaeology-joint', 'probe', '*manifest.json'].join('/'),
+    ['docs', 'benchmarks', '2026-11-06-qm-s1-edition', '*', 'trials', '**'].join('/'),
+    ['docs', 'benchmarks', '2026-11-06-qm-s1-edition', '*', 'shards', '**'].join('/'),
+    shootoutDir + '/analysis*.json',
+  ];
+  for (const p of replacements) expect(POLICY.review_exclude_paths).toContain(p);
+  const baseline = [...POLICY.review_exclude_paths.filter((p) => !replacements.includes(p)), ...replaced];
+  const baselineKept = spawnSync(
+    'git',
+    ['ls-files', '--', '.', ...baseline.map((p) => ':(top,exclude,glob)' + p)],
+    { cwd: root, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  expect(baselineKept.status).toBe(0);
+  const baselineKeptSet = new Set(baselineKept.stdout.split('\n').filter(Boolean));
+  const migratedRoots = [
+    ['docs', 'benchmarks', '2026-11-06-qm-s1-edition'].join('/') + '/',
+    ['docs', 'benchmarks', '2026-11-06-prompt-archaeology-joint', 'probe'].join('/') + '/',
+    shootoutDir + '/',
+  ];
+  const lostInMigratedRuns = [...keptSet].filter(
+    (f) => !baselineKeptSet.has(f) && migratedRoots.some((prefix) => f.startsWith(prefix)),
+  );
+  const newlyHidden = [...baselineKeptSet].filter((f) => !keptSet.has(f));
+  expect(lostInMigratedRuns).toEqual([]);
+  expect(newlyHidden).toEqual([]);
 });
