@@ -30,6 +30,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DUMMY_KEY_PREFIX, ORG_SCOPE, ROOT, imageInfo, lockHost, qmClient, upStack, type Call } from './qm-stack.ts';
+import { humanOrigin, postQmTurn } from '../client.ts';
 import { ARMS, REQUESTS, SKILL_ROOT, countTurn, entryFromItem, type Arm, type Entry, type Request, type StagedFile, type TurnCounts } from './s1-count.ts';
 import { FIXTURE_PATH, FIXTURE_REFS_COMMAND, FIXTURE_TREE_COMMAND, buildFixture, type Fixture } from './s1-fixture.ts';
 import { RunProxy, reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from '../../../runner/trial/proxy.ts';
@@ -346,7 +347,7 @@ async function runTurn(t: PlannedTurn, o: { proxy: RunProxy; work: string; resul
         const retire = await call('POST', '/v1/admin/sandboxes/' + SCOPE, { action: 'retire', sandboxId });
         rec.sandbox.removed = { unset_http: unset.http, retire_http: retire.http };
       }
-      const turn = await call('POST', '/v1/turns', { surface: 'harness-eval', actor: { externalId: MEMBER, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + MEMBER + ':' + id }, text: t.request.text }, { admin: false, timeoutMs: 900_000 });
+      const turn = await postQmTurn({ call, actor: { externalId: MEMBER, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + MEMBER + ':' + id }, origin: humanOrigin(), text: t.request.text, timeoutMs: 900_000 });
       const body = (turn.body ?? {}) as { status?: string; sessionId?: string };
       rec.wall_ms = turn.ms;
       rec.turn = { http: turn.http, status: body.status ?? null, session_id: body.sessionId ?? null };

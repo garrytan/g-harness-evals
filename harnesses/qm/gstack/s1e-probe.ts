@@ -31,6 +31,7 @@ import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync,
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DUMMY_KEY_PREFIX, ORG_SCOPE, ROOT, attributeSandboxes, imageInfo, lockHost, qmClient, upStack, type Call } from './qm-stack.ts';
+import { humanOrigin, postQmTurnWithApprovals } from '../client.ts';
 import { MODELS, sandboxProblem, sessionEvidence, systemOf } from './s1-probe.ts';
 import { FIXTURE_PATH, FIXTURE_TREE_COMMAND, buildFixture } from './s1-fixture.ts';
 import { QM_INLINE_CHARS } from './s1-stage.ts';
@@ -331,20 +332,17 @@ export async function runTrial(t: PlannedTrial, attempt: number, o: Ctx): Promis
       detail.sandbox = { create_http: created.http, default_http: selected.http, machine_id: machineId };
       const badSandbox = sandboxProblem(created, selected);
       if (badSandbox) throw new Error(badSandbox);
-      const turnBody = { surface: 'harness-eval', actor: { externalId: MEMBER, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + MEMBER + ':' + id }, text: t.task.request };
-      last = await call('POST', '/v1/turns', turnBody, { admin: false, timeoutMs: 900_000 });
-      wallMs += last.ms;
-      const answered = new Set<string>();
-      for (;;) {
-        if (last.http === 0) break;
-        const next = nextApproval(last.body, answered);
-        if (!next) break;
-        if ('stop' in next) { approvalStop = 'pending approval left unanswered: ' + next.stop + ' after ' + answered.size + ' approval(s)'; break; }
-        answered.add(next.requestId);
-        last = await call('POST', '/v1/turns', { ...turnBody, approval: { requestId: next.requestId, approved: true, scope: 'once' } }, { admin: false, timeoutMs: 900_000 });
-        wallMs += last.ms;
-        approvals.push({ requestId: next.requestId, command: next.command.slice(0, 500), http: last.http, status: (last.body as { status?: string } | null)?.status ?? null });
-      }
+      const res = await postQmTurnWithApprovals({
+        turn: { call, actor: { externalId: MEMBER, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + MEMBER + ':' + id }, origin: humanOrigin(), text: t.task.request, timeoutMs: 900_000 },
+        nextApproval: (body, answered) => {
+          const next = nextApproval(body, answered);
+          return next && 'stop' in next ? { stop: 'pending approval left unanswered: ' + next.stop + ' after ' + answered.size + ' approval(s)' } : next;
+        },
+      });
+      last = res.last;
+      wallMs += res.wallMs;
+      approvalStop = res.approvalStop ?? undefined;
+      approvals.push(...res.approvals);
       const sessionId = (last.body as { sessionId?: string } | null)?.sessionId;
       if (sessionId) {
         const q = '?scope=' + encodeURIComponent(SCOPE);

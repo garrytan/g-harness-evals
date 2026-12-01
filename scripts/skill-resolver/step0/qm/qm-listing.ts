@@ -22,6 +22,7 @@ import { CAPTURE_DUMMY_KEYS } from '../../../../runner/trial/capture.ts';
 import { startFakeAnthropic, type FakeAnthropic } from '../../../gsta-135/fake-anthropic.ts';
 import { startFakeResponses, type FakeResponses } from '../../../../tests/fixtures/fake-responses.ts';
 import { DUMMY_KEY_PREFIX, ORG_SCOPE, imageInfo, qmClient, upStack } from '../../../../harnesses/qm/gstack/qm-stack.ts';
+import { humanOrigin, postQmTurn } from '../../../../harnesses/qm/client.ts';
 
 const PIN = 'main@90e4ced7 (90e4ced75dba0f711e9737e5bb2f2d718870fb0f)';
 const MODELS = {
@@ -170,7 +171,7 @@ async function main(): Promise<number> {
             const md = JSON.stringify({ contract: 1, tools: [], skills: [...listCatalog(catalog)].map(([n, c]) => ({ path: 'skills/' + n + '/SKILL.md', content: c })) });
             detail.layer_put_skill_md_only_bytes = Buffer.byteLength(md);
           }
-          const turn = await call('POST', '/v1/turns', { surface: 'harness-eval', actor: { externalId: MEMBER, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + MEMBER + ':' + id }, text: TURN_TEXT }, { admin: false, timeoutMs: 300_000 });
+          const turn = await postQmTurn({ call, actor: { externalId: MEMBER, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + MEMBER + ':' + id }, origin: humanOrigin(), text: TURN_TEXT, timeoutMs: 300_000 });
           detail.turn = { http: turn.http, status: (turn.body as { status?: string } | null)?.status ?? null, reply: (turn.body as { reply?: string } | null)?.reply ?? null, ms: turn.ms };
           const sessionId = (turn.body as { sessionId?: string } | null)?.sessionId;
           if (sessionId) {

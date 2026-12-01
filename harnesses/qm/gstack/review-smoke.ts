@@ -37,6 +37,7 @@ import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync,
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ORG_SCOPE, ROOT, imageInfo, lockHost, qmClient, upStack, type Call } from './qm-stack.ts';
+import { humanOrigin, postQmTurnWithApprovals } from '../client.ts';
 import { MODELS, sandboxProblem } from './s1-probe.ts';
 import { nextApproval } from './s1e-count.ts';
 import { entriesOf, reviewSignals, SignalError, type ReaderMap, type ReviewSignals } from './review-signals.ts';
@@ -392,22 +393,19 @@ async function main(): Promise<number> {
       calls.sandbox = { create_http: created.http, default_http: selected.http, machine_id: machineId };
       const bad = sandboxProblem(created, selected);
       if (bad) throw new Error(bad);
-      const turnBody = { surface: 'harness-eval', actor: { externalId: MEMBER, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + MEMBER + ':' + id }, text: told };
       const turnTimeout = Number(arg('--turn-timeout-s') ?? 3600) * 1000;
       console.log('review-smoke: turn started ' + new Date().toISOString());
-      last = await call('POST', '/v1/turns', turnBody, { admin: false, timeoutMs: turnTimeout });
-      turnMs += last.ms;
-      const answered = new Set<string>();
-      for (;;) {
-        if (last.http === 0) break;
-        const next = nextApproval(last.body, answered, APPROVAL_CAP);
-        if (!next) break;
-        if ('stop' in next) { approvalStop = next.stop + ' after ' + answered.size; break; }
-        answered.add(next.requestId);
-        last = await call('POST', '/v1/turns', { ...turnBody, approval: { requestId: next.requestId, approved: true, scope: 'once' } }, { admin: false, timeoutMs: turnTimeout });
-        turnMs += last.ms;
-        approvals.push({ command: next.command.slice(0, 500), http: last.http, status: (last.body as { status?: string } | null)?.status ?? null });
-      }
+      const res = await postQmTurnWithApprovals({
+        turn: { call, actor: { externalId: MEMBER, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + MEMBER + ':' + id }, origin: humanOrigin(), text: told, timeoutMs: turnTimeout },
+        nextApproval: (body, answered) => {
+          const next = nextApproval(body, answered, APPROVAL_CAP);
+          return next && 'stop' in next ? { stop: next.stop + ' after ' + answered.size } : next;
+        },
+      });
+      last = res.last;
+      turnMs += res.wallMs;
+      approvalStop = res.approvalStop;
+      for (const a of res.approvals) approvals.push({ command: a.command, http: a.http, status: a.status });
       console.log('review-smoke: turn ended ' + new Date().toISOString() + ' http=' + last.http + ' status=' + String((last.body as { status?: unknown } | null)?.status ?? null));
       sessionId = (last.body as { sessionId?: string } | null)?.sessionId ?? null;
       const q = '?scope=' + encodeURIComponent(SCOPE);

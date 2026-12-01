@@ -29,6 +29,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DUMMY_KEY_PREFIX, ORG_SCOPE, ROOT, imageInfo, lockHost, qmClient, upStack } from './qm-stack.ts';
+import { humanOrigin, postQmTurn } from '../client.ts';
 import { startFakeAnthropic, type Turn } from '../../../scripts/gsta-135/fake-anthropic.ts';
 
 export const SANDBOX_ROOT = '/root/workspace/gstack';
@@ -146,7 +147,7 @@ async function main(): Promise<number> {
     sbxCreate = await stack.createSandbox(() => call('POST', '/v1/admin/sandboxes/' + scope, { action: 'create', backend: 'local', name: 'gstack-probe' }));
     const sandboxId = (sbxCreate.body as { id?: string } | null)?.id ?? null;
     sbxDefault = await call('POST', '/v1/admin/sandboxes/' + scope, { action: 'default', sandboxId });
-    turn = await call('POST', '/v1/turns', { surface: 'harness-eval', actor: { externalId: member, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + member }, text: 'Something in my branch broke the login test. Can you figure out why?' }, { admin: false });
+    turn = await postQmTurn({ call, actor: { externalId: member, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + member }, origin: humanOrigin(), text: 'Something in my branch broke the login test. Can you figure out why?' });
     const sessionId = (turn.body as { sessionId?: string })?.sessionId;
     sessions = await call('GET', '/v1/admin/sessions?scope=' + encodeURIComponent(scope));
     const q = '?scope=' + encodeURIComponent(scope);

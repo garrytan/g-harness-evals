@@ -204,7 +204,7 @@ if (import.meta.main) {
       const textFile = join(out, 'turns', name + '.txt');
       const job = join(out, 'turns', name + '.job.json');
       writeFileSync(textFile, 'Please run the ' + name + ' check.');
-      writeFileSync(job, JSON.stringify({ actor: { externalId: 'U1', displayName: 'Gate Five' }, conversation: { kind: 'dm', threadRef: 'dm:gate5' }, text_file: textFile }));
+      writeFileSync(job, JSON.stringify({ actor: { externalId: 'U1', displayName: 'Gate Five' }, conversation: { kind: 'dm', threadRef: 'dm:gate5' }, origin: { kind: 'human', messageTs: (Date.now() / 1000).toFixed(6) }, text_file: textFile }));
       const proc = Bun.spawn(['node', join(QM_DIR, 'qm-api.mjs'), 'turn', coreUrl, signing, job, '900'], { cwd: ROOT, env: baseEnv(), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
       const [stdout] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
       let parsed: { http?: number; body?: { status?: string } } = {};

@@ -32,6 +32,7 @@ import { CAPTURE_DUMMY_KEYS } from '../../../../../runner/trial/capture.ts';
 import { startFakeAnthropic, type FakeAnthropic } from '../../../../gsta-135/fake-anthropic.ts';
 import { startFakeResponses, type FakeResponses } from '../../../../../tests/fixtures/fake-responses.ts';
 import { DUMMY_KEY_PREFIX, imageInfo, qmClient, upStack } from '../../../../../harnesses/qm/gstack/qm-stack.ts';
+import { humanOrigin, postQmTurn } from '../../../../../harnesses/qm/client.ts';
 
 const HERE = import.meta.dir;
 /** The QM commit an image was built from: the harness-eval.commit label harnesses/qm/Dockerfile sets, which images built FROM it
@@ -164,7 +165,7 @@ async function main(): Promise<number> {
           const selected = await call('POST', '/v1/admin/sandboxes/' + SCOPE, { action: 'default', sandboxId: (created.body as { id?: string } | null)?.id ?? null });
           const machineId = (created.body as { machineId?: string } | null)?.machineId ?? null;
           detail.sandbox = { create_http: created.http, default_http: selected.http, machine_id: machineId };
-          const turn = await call('POST', '/v1/turns', { surface: 'harness-eval', actor: { externalId: MEMBER, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + MEMBER + ':' + id }, text: TURN_TEXT }, { admin: false, timeoutMs: 300_000 });
+          const turn = await postQmTurn({ call, actor: { externalId: MEMBER, displayName: 'Dana Okafor' }, conversation: { kind: 'dm', threadRef: 'dm:' + MEMBER + ':' + id }, origin: humanOrigin(), text: TURN_TEXT, timeoutMs: 300_000 });
           detail.turn = { http: turn.http, status: (turn.body as { status?: string } | null)?.status ?? null, reply: (turn.body as { reply?: string } | null)?.reply ?? null, ms: turn.ms };
           if (machineId) {
             const calls = spawnSync('docker', ['exec', machineId, 'cat', '/tmp/gbrain-stub/calls.ndjson'], { encoding: 'utf8' });

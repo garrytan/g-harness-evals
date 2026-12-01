@@ -56,13 +56,26 @@ if (mode === 'turn') {
   const [jobPath, timeoutS = '300'] = rest;
   if (!jobPath) usage();
   const job = JSON.parse(readFileSync(jobPath, 'utf8'));
+  let wireOrigin = {};
+  if (job.origin !== undefined && job.origin !== null) {
+    if (typeof job.origin !== 'object' || (job.origin.kind !== 'human' && job.origin.kind !== 'direct')) {
+      console.error('qm-api: origin must be { kind: "human", messageTs } or { kind: "direct" }');
+      process.exit(2);
+    }
+    if (job.origin.kind === 'human') {
+      if (typeof job.origin.messageTs !== 'string' || !job.origin.messageTs.trim()) {
+        console.error('qm-api: human origin requires a non-empty messageTs string');
+        process.exit(2);
+      }
+      wireOrigin = { origin: { kind: 'human', messageTs: job.origin.messageTs.trim() } };
+    }
+  }
   const body = JSON.stringify({
     surface: 'harness-eval',
     actor: job.actor,
     conversation: job.conversation,
-    ...(job.origin ? { origin: job.origin } : {}),
+    ...wireOrigin,
     text: readFileSync(job.text_file, 'utf8'),
-    ...(job.origin ? { origin: job.origin } : {}),
   });
   const out = await signed('POST', '/v1/turns', body, {}, timeoutS);
   console.log(JSON.stringify(out));

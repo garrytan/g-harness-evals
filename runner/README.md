@@ -164,6 +164,10 @@ A `gbrain-install` cell asks a freshly set-up harness to install gbrain, then ch
 
 ## Changelog
 
+### 2026-12-01: shared per-file post-run workspace secret sanitizer
+
+Added `runner/sanitize-workspace.ts` (library and CLI) to sanitize post-run workspace trees without recursive directory deletion: unchanged blobs matching both path and SHA-256 at `--base-ref` (default `HEAD`) in a separate `--base-repo` checkout are skipped, plain-text `.git` metadata (`config`, `COMMIT_EDITMSG`, `FETCH_HEAD`, `packed-refs`, `description`, `MERGE_MSG`, `logs/**`) is scanned, valid UTF-8 text matches are redacted in place (or quarantined per file outside `rootDir` in `--mode quarantine`), and binary or non-UTF-8 matches fall back to individual quarantine outside `rootDir` while leaving clean sibling files and session directories intact. The library's `baseBlobHashes` option skips a file by digest alone. The rest of `.git` is not scanned: not `objects/` (so a token committed to the workspace repository's history stays in its objects), `refs/`, `HEAD`, `index` or `hooks/`. Symlinks are skipped, never followed. `--dry-run` reports matches without changing a file and exits 1 on any match or unreadable path. Nothing in the runner calls it yet. Tested in `tests/sanitize-workspace.test.ts`.
+
 ### 2026-11-27: harness memory snapshots walk by file descriptor
 
 The harness memory paragraph (2026-11-08 entry) now says the walk opens each name from its parent directory's open descriptor without following a symlink and reads each file from the descriptor it opened, so a symlink met on the way is skipped, and that a host without Linux's `/proc` takes no snapshot. It no longer names the `outside_mount` and `swapped` skip reasons, which the runner no longer writes. Why: the old check resolved the path again after the open, which left a window for a directory swapped for a symlink to move the copy outside the mount.

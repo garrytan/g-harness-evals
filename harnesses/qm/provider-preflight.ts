@@ -260,7 +260,7 @@ if (import.meta.main) {
       const textFile = join(out, 'turns', `${name}.txt`);
       const job = join(out, 'turns', `${name}.job.json`);
       writeFileSync(textFile, text);
-      writeFileSync(job, JSON.stringify({ actor: { externalId: 'U1', displayName: 'Preflight Member' }, conversation: { kind: 'dm', threadRef }, text_file: textFile }));
+      writeFileSync(job, JSON.stringify({ actor: { externalId: 'U1', displayName: 'Preflight Member' }, conversation: { kind: 'dm', threadRef }, origin: { kind: 'human', messageTs: (Date.now() / 1000).toFixed(6) }, text_file: textFile }));
       const before = ws.log.events.length;
       const proc = Bun.spawn(['node', join(QM_DIR, 'qm-api.mjs'), 'turn', coreUrl, signing, job, '180'], { cwd: ROOT, env: baseEnv(), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
       const [stdout, status] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);

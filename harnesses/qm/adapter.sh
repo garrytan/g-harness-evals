@@ -235,7 +235,7 @@ if [ "$entry" = "run" ]; then
         if [ -e "$HE_LOG_DIR/skill-turn.md" ]; then text_file="$HE_LOG_DIR/skill-turn.md"; fi ;;
     esac
   fi
-  node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ actor: { externalId: process.argv[2] }, conversation: { kind: "dm", threadRef: process.argv[3] }, text_file: process.argv[4] }))' \
+  node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ actor: { externalId: process.argv[2] }, conversation: { kind: "dm", threadRef: process.argv[3] }, origin: { kind: "human", messageTs: (Date.now() / 1000).toFixed(6) }, text_file: process.argv[4] }))' \
     "$HE_LOG_DIR/qm-run-job.json" "$QM_ACTOR_ID" "$HE_TRIAL_ID" "$text_file"
   set +e
   timeout -k 60 "$HE_TIME_BUDGET_S" node /opt/harness/qm-api.mjs turn "$QM_CORE_URL" "$QM_SIGNING_SECRET" "$HE_LOG_DIR/qm-run-job.json" "$HE_TIME_BUDGET_S" > "$HE_LOG_DIR/qm-turn.json"
