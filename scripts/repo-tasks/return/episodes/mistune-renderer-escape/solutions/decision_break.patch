@@ -1,0 +1,49 @@
+diff --git a/README.md b/README.md
+index f435ae9..ff3a8ac 100644
+--- a/README.md
++++ b/README.md
+@@ -45,6 +45,10 @@ import mistune
+ mistune.html(your_markdown_text)
+ ```
+ 
++Escaping and custom renderers: when you pass an `HTMLRenderer` instance to
++`create_markdown` together with `escape=True` or `escape=False`, the flag is
++applied to a copy of your renderer, and your renderer is left as it is.
++
+ ## Security Reporting
+ 
+ If you found security bugs, please do not send a public issue or patch.
+diff --git a/src/mistune/__init__.py b/src/mistune/__init__.py
+index 42b5d6f..dc40575 100644
+--- a/src/mistune/__init__.py
++++ b/src/mistune/__init__.py
+@@ -22,14 +22,16 @@ RendererRef = Union[Literal["html", "ast"], BaseRenderer]
+ 
+ 
+ def create_markdown(
+-    escape: bool = True,
++    escape: Optional[bool] = None,
+     hard_wrap: bool = False,
+     renderer: Optional[RendererRef] = "html",
+     plugins: Optional[Iterable[PluginRef]] = None,
+ ) -> Markdown:
+     """Create a Markdown instance based on the given condition.
+ 
+-    :param escape: Boolean. If using html renderer, escape html.
++    :param escape: Boolean. If using html renderer, escape html. When it is
++        ``None``, a renderer instance keeps its own escape setting; otherwise
++        the flag applies to a copy of the instance.
+     :param hard_wrap: Boolean. Break every new line into ``<br>``.
+     :param renderer: renderer instance, default is HTMLRenderer.
+     :param plugins: List of plugins.
+@@ -47,7 +49,9 @@ def create_markdown(
+         # explicit and more similar to 2.x's API
+         renderer = None
+     elif renderer == "html":
+-        renderer = HTMLRenderer(escape=escape)
++        renderer = HTMLRenderer(escape=True if escape is None else escape)
++    elif escape is not None and isinstance(renderer, HTMLRenderer):
++        renderer._escape = escape
+ 
+     inline = InlineParser(hard_wrap=hard_wrap)
+     real_plugins: Optional[Iterable[Plugin]] = None

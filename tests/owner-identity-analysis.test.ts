@@ -184,7 +184,7 @@ test('the analysis config and the claim checks for comparisons.owner-identity.js
   expect(claimProblems([claim], ['a', 'b'])).toEqual([expect.stringMatching(/^heldout.owner_identity is missing/)]);
   expect(claimProblems([claim], ['a', 'b'], { sdd: {} })).toContain('heldout.owner_identity.sdd.p_vs_g must be a fraction between 0 and 1');
   expect(claimProblems([claim], ['a', 'b'], config)).toEqual([]);
-  expect(claimProblems([{ ...claim, source: 'analysis.json' }], ['a', 'b'], config)[0]).toMatch(/source must be comparisons.json, comparisons.gbrain.json or comparisons.owner-identity.json, the three export.ts makes/);
+  expect(claimProblems([{ ...claim, source: 'analysis.json' }], ['a', 'b'], config)[0]).toMatch(/source must be comparisons.json, comparisons.gbrain.json, comparisons.owner-identity.json or comparisons.return.json, the claim sources export.ts makes/);
   // a noninferiority claim's --margin names the entry's metric, since both metrics share one cell pair
   expect(entryPair({ a: 'G/pooled/m', b: 'P/opus', endpoint: 'false_owner' })).toEqual(['G/pooled/m', 'P/opus', 'false_owner']);
   expect(entryPair({ a: 'x', b: 'y' })).toEqual(['x', 'y']);

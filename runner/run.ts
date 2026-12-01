@@ -68,17 +68,18 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import type { GbrainCellConfig, HarnessMode } from './contracts.ts';
+import { MEMORY_MODES, type GbrainCellConfig, type HarnessMode, type MemoryMode } from './contracts.ts';
 import { RunnerError } from './errors.ts';
 import { canonicalLookup, priceOnDate } from './pricing/model-pricing.ts';
 import { lookupEmbeddingPrice } from './pricing/embedding-pricing.ts';
 import { loadTask, taskHasTimers, taskTurnCount, timerTurnsCertified } from './trial/task.ts';
 import { notesSeedDir } from '../world/services/notes.ts';
 import { DEFAULT_GBRAIN_IMAGE, SOURCE_PROBE_QUERIES } from './trial/gbrain.ts';
+import { DEFAULT_WORLD_PATH } from './trial/world.ts';
 import { CLIENT_ID_ENV, CLIENT_SECRET_ENV, MEMORY_PROVIDER_CONFIG_NAME, isQmMemoryProvider, providerConfig, memoryProviderWiring } from '../harnesses/qm/memory-provider.ts';
 import { checkPlan, type HeldoutBlock } from './heldout/openings.ts';
 import { planReplication, type ReplicationOf } from './heldout/replication.ts';
-import { corpusDigest, openingDiff, publicImageProblem, readJsonFile, readReceipt, receiptProblems, sealedImageProblem, sealedImageTag, sha256 as sha256Of, verifySealedRoot, type OpeningReceipt } from './heldout/sealed.ts';
+import { corpusDigest, openingDiff, publicImageProblem, readJsonFile, readReceipt, receiptKind, receiptProblems, sealedImageProblem, sealedImageTag, sha256 as sha256Of, verifySealedRoot, type OpeningReceipt } from './heldout/sealed.ts';
 import { insideGitTree } from '../scripts/sealed/custody.ts';
 import { heldoutSet, isSealed, readManifest } from '../scripts/seal-heldout.ts';
 import { sealedGuard } from './heldout/guard.ts';
@@ -89,6 +90,8 @@ import { checkCursorCell, isCursorCell, offlineCanary, requireCursorCells, takeC
 import { SET_T_DIR, SET_T_SLICE, setTTaskIds, skillArmImage } from './trial/set-t.ts';
 import { REQUEST_HALVES, SKILL_REQUESTS_SLICE, privateSetProblem, requestSetIds } from './trial/skill-requests.ts';
 import { INSTALL_SLICE, INSTALL_TASK, checkInstallCell, type InstallCellConfig } from './trial/install-cell.ts';
+import { NATIVE_MEMORY_PATHS } from './trial/harness-memory.ts';
+import { checkReturnCell, type ReturnGbrainCell, type ReturnGstackCell } from './trial/return-task.ts';
 import { brainHostImage, checkFirstWowCell, imageFor as firstWowImage, otherHarness, secondImageFor, type FirstWowCellConfig } from './trial/first-wow-cell.ts';
 
 export { RunnerError };
@@ -214,8 +217,9 @@ export interface Cell {
   slice: 'multiuser' | 'work' | 'continuity' | 'coding-calibration' | 'hello' | 'smoke' | 'skill-tasks' | 'skill-requests' | 'gbrain-install' | 'gbrain-first-wow';
   split: 'dev' | 'heldout';
   /** Harness-specific configuration name, handed to the adapter as HE_HARNESS_CONFIG. QM accepts pi (the
-   *  default), pi-probe, pi-strict, pi-command-deny and pi-memory-provider (gbrain as QM's per-turn memory provider,
-   *  no gbrain MCP server; harnesses/qm/memory-provider.ts) (harnesses/qm/pin.json configs). OpenClaw and
+   *  default), pi-probe, pi-strict, pi-command-deny, pi-memory-provider (gbrain as QM's per-turn memory provider,
+   *  no gbrain MCP server; harnesses/qm/memory-provider.ts) and pi-memory-off (QM's own memory recall and capture off
+   *  through its shipped settings; harnesses/qm/memory-off.ts) (harnesses/qm/pin.json configs). OpenClaw and
    *  Hermes accept default and the instruction routes route-tool, route-system (Hermes only), route-startup, route-hook and
    *  route-skill (harnesses/routes/README.md). Claude Code and Codex accept default and official-minimal (prompt archaeology:
    *  the harness's own system prompt or base instructions replaced by harnesses/ablation/official-minimal.txt, through the
@@ -299,9 +303,20 @@ export interface Cell {
   install?: InstallCellConfig;
   /** gbrain first-wow cells only: the arm and the gbrain build (runner/trial/first-wow-cell.ts). */
   first_wow?: FirstWowCellConfig;
+  /** Return tasks only (docs/tasks.md "Return tasks", runner/trial/return.ts): what crosses between the sessions of a trial,
+   *  none, notes, gbrain, gstack-triggered or gstack-installed (runner/trial/return-memory.ts crossingSet). A cell with it runs every task as a return task,
+   *  on a multiuser slice with task_set naming a tree under tasks/repo/. */
+  memory_mode?: MemoryMode;
+  /** Week cells on [clock] timers tasks: "off" removes the harness's own memory (runner/trial/harness-memory.ts NATIVE_MEMORY_PATHS,
+   *  Claude Code's auto memory or Codex's memories) at every restart_before, so a no-memory arm carries nothing across the restart. */
+  native_memory?: 'off';
+  /** Return tasks, memory_mode gbrain: the gbrain build the harness image must carry and the import's network (runner/trial/return-task.ts). */
+  return_gbrain?: ReturnGbrainCell;
+  /** Return tasks, the gstack memory modes: the rendered skills root and its gstack commit (runner/trial/return-task.ts). */
+  return_gstack?: ReturnGstackCell;
 }
 
-const CELL_KEYS = new Set(['id', 'harness', 'model', 'slice', 'split', 'config', 'repetitions', 'ceiling', 'tasks', 'harness_mode', 'script', 'adapter', 'gbrain', 'preamble', 'task_set', 'session_scope', 'utility_models', 'network', 'ablation', 'log_sections', 'skill_arm', 'rung', 'requests', 'request_set', 'half', 'catalog', 'private', 'request_cap', 'install', 'first_wow', 'owner_card', 'notes', 'families']);
+const CELL_KEYS = new Set(['id', 'harness', 'model', 'slice', 'split', 'config', 'repetitions', 'ceiling', 'tasks', 'harness_mode', 'script', 'adapter', 'gbrain', 'preamble', 'task_set', 'session_scope', 'utility_models', 'network', 'ablation', 'log_sections', 'skill_arm', 'rung', 'requests', 'request_set', 'half', 'catalog', 'private', 'request_cap', 'install', 'first_wow', 'owner_card', 'notes', 'families', 'memory_mode', 'return_gbrain', 'return_gstack', 'native_memory']);
 export const DEFAULT_TASK_SET = 'v0.1';
 /** A held-out cell's owner_card: the path of its bank's card inside the sealed root (scripts/sealed/open.ts writes the
  *  set's own world/owner-card.md there; runner/trial/run.ts resolves it against the root). */
@@ -574,6 +589,9 @@ export function loadPrereg(path: string): { prereg: Prereg; sha256: string } {
     if (c.log_sections === true && c.harness_mode === 'scripted') throw new RunnerError('HE-PREREG-007', `cell ${c.id}: log_sections needs a cell that calls a model; a scripted cell calls none. fix: drop log_sections from the cell`);
     checkInstallCell(c);
     checkFirstWowCell(c);
+    if (c.memory_mode !== undefined && (!(MEMORY_MODES as readonly string[]).includes(c.memory_mode) || c.slice !== 'multiuser' || c.gbrain !== undefined || c.notes !== undefined || c.harness_mode === 'scripted')) throw new RunnerError('HE-RETURN-003', `cell ${c.id}: memory_mode is one of ${MEMORY_MODES.join(', ')} on a multiuser cell that runs a harness, with no gbrain sidecar and no notes store (got ${JSON.stringify(c.memory_mode)} on slice ${c.slice}); the gbrain arm installs gbrain in the harness image`);
+    checkReturnCell(c);
+    if (c.native_memory !== undefined && (c.native_memory !== 'off' || !NATIVE_MEMORY_PATHS[c.harness] || c.slice !== 'multiuser' || c.memory_mode !== undefined || c.gbrain !== undefined || c.notes !== undefined || c.harness_mode === 'scripted')) throw new RunnerError('HE-PREREG-007', `cell ${c.id}: native_memory is "off" or absent, on a multiuser cell of a harness with its own memory (${Object.keys(NATIVE_MEMORY_PATHS).join(', ')}), with no memory_mode, gbrain or notes (got ${JSON.stringify(c.native_memory)} on ${c.harness}); it removes the harness's own memory at each restart_before`);
     if (c.network !== undefined) {
       if (c.network !== 'internal' && c.network !== 'install') throw new RunnerError('HE-PREREG-007', `cell ${c.id}: network must be "internal" or absent, the default docker bridge, or "install" on a gbrain-install cell (got ${JSON.stringify(c.network)})`);
       if (c.harness_mode === 'scripted' || c.harness_mode === 'process') throw new RunnerError('HE-NET-001', `cell ${c.id}: network "internal" needs a harness container; harness_mode "${c.harness_mode}" runs none. fix: drop network or harness_mode`);
@@ -768,7 +786,14 @@ export function sealedSetsOf(cells: Array<Pick<Cell, 'split' | 'task_set'>>, roo
   return sets.filter((s) => isSealed(readManifest(heldoutSet(s, root)))).sort();
 }
 
+/** worldPath is the root's world/world.json for a multiuser opening, and the public world (the path a dev run reads) for a
+ *  repo set's, which has no world (runner/heldout/sealed.ts). */
 export interface SealedContext { root: string; set: string; receipt: OpeningReceipt; receipt_sha256: string; worldPath: string }
+
+/** The sealed context whose gbrain sidecar image is built from the sealed root: a multiuser opening. A repo set has no world
+ *  slice or corpus, so its run keeps the public gbrain image for any gbrain sidecar cell beside it (the return gbrain arms
+ *  install gbrain in the harness image, harnesses/_first-wow/build.sh). */
+export const sealedBrain = (s: SealedContext | undefined): SealedContext | undefined => (s && receiptKind(s.receipt) === 'multiuser' ? s : undefined);
 
 /**
  * Check a sealed root and its opening receipt before any sealed task or record is read: both flags given (HE-SEALED-001),
@@ -794,7 +819,7 @@ export function openSealedContext(o: { sealedRoot?: string; receiptPath?: string
   try { rootProblems = verifySealedRoot(o.sealedRoot, receipt, root); } catch (e) { throw new RunnerError('HE-SEALED-004', `the sealed root ${o.sealedRoot} could not be read (${e instanceof Error ? e.name : 'error'}); the message is withheld, since it can name a sealed task path; fix: reopen with scripts/sealed/open.ts (the same run id resumes)`); }
   if (rootProblems.length) throw new RunnerError('HE-SEALED-004', `the sealed root does not match its opening receipt: ${rootProblems.join('; ')}; fix: reopen with scripts/sealed/open.ts (the same run id resumes)`);
   const abs = resolve(o.sealedRoot);
-  return { root: abs, set: o.set, receipt, receipt_sha256: receiptSha, worldPath: join(abs, 'world', 'world.json') };
+  return { root: abs, set: o.set, receipt, receipt_sha256: receiptSha, worldPath: receiptKind(receipt) === 'repo' ? DEFAULT_WORLD_PATH : join(abs, 'world', 'world.json') };
 }
 
 export function cellTasks(prereg: Prereg, cell: Cell, tasksRoot = 'tasks'): string[] {
@@ -822,7 +847,7 @@ export function cellTasks(prereg: Prereg, cell: Cell, tasksRoot = 'tasks'): stri
     throw new RunnerError('HE-PREREG-004', `cell ${cell.id}: no tasks in tasks.${cell.slice} or cell.tasks; fix: add the task list`);
   }
   const dir = taskSetDir(cell, tasksRoot);
-  if (taskSetName(cell) !== DEFAULT_TASK_SET && !existsSync(join(tasksRoot, 'multiuser', taskSetName(cell)))) throw new RunnerError('HE-PREREG-004', `cell ${cell.id}: task_set "${cell.task_set}" has no directory ${join(tasksRoot, 'multiuser', taskSetName(cell))}/; fix: name an existing set (v0.1 is tasks/multiuser/<split>/) or add the tree (docs/tasks.md)`);
+  if (taskSetName(cell) !== DEFAULT_TASK_SET && !existsSync(join(tasksRoot, 'multiuser', taskSetName(cell))) && !(cell.memory_mode && existsSync(join(tasksRoot, 'repo', taskSetName(cell))))) throw new RunnerError('HE-PREREG-004', `cell ${cell.id}: task_set "${cell.task_set}" has no directory ${join(tasksRoot, 'multiuser', taskSetName(cell))}/; fix: name an existing set (v0.1 is tasks/multiuser/<split>/) or add the tree (docs/tasks.md)`);
   const inFamilies = (ids: string[]) => {
     if (!cell.families) return ids;
     const kept = ids.filter((t) => cell.families!.includes(loadTask(join(dir, t)).family ?? ''));
@@ -1071,7 +1096,7 @@ async function main(argv: string[]): Promise<number> {
     if (scope) console.log(`PREFLIGHT: scope --cells ${scope.join(',')} (${m.trials.length} of ${loaded.trials.length} trials)`);
     const sealed = sealedContextFor(loaded, flag, runDir);
     if (sealed) installSealedGuard(sealed, join(runDir, 'sealed-console.log'), 'preflight');
-    if (sealed) console.log(`SEALED: root and receipt match the manifest's opening (set ${sealed.set}, receipt ${sealed.receipt_sha256.slice(0, 12)}); the world probe reads world ${String(sealed.receipt.world_sha256).slice(0, 12)}`);
+    if (sealed) console.log(`SEALED: root and receipt match the manifest's opening (set ${sealed.set}, receipt ${sealed.receipt_sha256.slice(0, 12)}); the world probe reads ${sealedBrain(sealed) ? `world ${String(sealed.receipt.world_sha256).slice(0, 12)}` : 'the public world (a repo set has none)'}`);
     const missing = m.cells.filter(c => c.harness !== 'scripted' && !existsSync(join('harnesses', c.harness, 'pin.json'))).map(c => c.harness);
     if (missing.length) throw new RunnerError('HE-PIN-001', `no harnesses/<name>/pin.json for: ${[...new Set(missing)].join(', ')}; fix: add the pin before any cell runs`);
     for (const c of m.cells) { checkZeroConfig(c); checkCursorCell(c); }
@@ -1140,18 +1165,19 @@ async function main(argv: string[]): Promise<number> {
     const gbrainCells = m.cells.filter((c) => c.gbrain);
     if (gbrainCells.length) {
       const setWorld = gbrainSetWorld(gbrainCells);
-      const image = flag('--gbrain-image') ?? setWorld?.image ?? (sealed ? sealedImageTag(sealed.receipt) : DEFAULT_GBRAIN_IMAGE);
+      const brain = sealedBrain(sealed);
+      const image = flag('--gbrain-image') ?? setWorld?.image ?? (brain ? sealedImageTag(brain.receipt) : DEFAULT_GBRAIN_IMAGE);
       const { gbrainImagePresent, gbrainImageCommit, gbrainImageInputs, imageCommitProblem, preregCommitProblem, installerHookProblem, probeGbrainImage, exportInstallView } = await import('./trial/gbrain.ts');
-      if (!gbrainImagePresent(image)) throw new RunnerError('HE-GBRAIN-002', `gbrain sidecar image ${image} is not present for cells ${gbrainCells.map((c) => c.id).join(', ')}; fix: scripts/build-gbrain-image.sh ${setWorld ? `--world ${setWorld.path}` : sealed ? '--sealed-root <the sealed root>' : `--tag ${image}`}`);
+      if (!gbrainImagePresent(image)) throw new RunnerError('HE-GBRAIN-002', `gbrain sidecar image ${image} is not present for cells ${gbrainCells.map((c) => c.id).join(', ')}; fix: scripts/build-gbrain-image.sh ${setWorld ? `--world ${setWorld.path}` : brain ? '--sealed-root <the sealed root>' : `--tag ${image}`}`);
       // A sealed run needs the image built from its root; a run with no sealed root refuses an image built from one.
       const inputs = gbrainImageInputs(image);
       // internal-task v0.4: cells of a set with its own world need the image built from that world and its dev corpus pages.
       const worldProblem = setWorldImageProblem(image, inputs, setWorld);
       if (worldProblem) throw new RunnerError('HE-GBRAIN-002', worldProblem);
       if (setWorld) console.log(`WORLD: gbrain image ${image} was built from the set world ${setWorld.sha256.slice(0, 12)} and its dev corpus ${setWorld.corpus_sha256.slice(0, 12)}`);
-      const imageProblem = setWorld ? null : sealed ? sealedImageProblem(image, inputs, sealed.receipt) : publicImageProblem(image, inputs);
+      const imageProblem = setWorld ? null : brain ? sealedImageProblem(image, inputs, brain.receipt) : publicImageProblem(image, inputs);
       if (imageProblem) throw new RunnerError('HE-SEALED-005', imageProblem);
-      if (sealed && !setWorld) console.log(`SEALED: gbrain image ${image} was built from the sealed world ${String(sealed.receipt.world_sha256).slice(0, 12)} and corpus ${String(sealed.receipt.heldout_corpus_sha256).slice(0, 12)}`);
+      if (brain && !setWorld) console.log(`SEALED: gbrain image ${image} was built from the sealed world ${String(brain.receipt.world_sha256).slice(0, 12)} and corpus ${String(brain.receipt.heldout_corpus_sha256).slice(0, 12)}`);
       const pin = JSON.parse(readFileSync(join('gbrain', 'pin.json'), 'utf8')) as { gbrain: { commit: string }; surfaces: Record<string, { tools: number }>; embeddings: { model: string }; install?: { installer?: { turn_hook_expected?: boolean } } };
       // The image records the gbrain commit it was built from (/opt/sidecar/image.json); a counted run's cells, the told cells
       // with no install view included, run the pinned commit or not at all, and the run log says which.
@@ -1332,7 +1358,8 @@ async function main(argv: string[]): Promise<number> {
     const sealed = sealedContextFor(loaded, flag, runDir);
     if (sealed) installSealedGuard(sealed, join(runDir, 'sealed-console.log'), 'leak-preflight');
     const setWorld = gbrainSetWorld(gbrainCells);
-    const image = flag('--gbrain-image') ?? setWorld?.image ?? (sealed ? sealedImageTag(sealed.receipt) : DEFAULT_GBRAIN_IMAGE);
+    const brain = sealedBrain(sealed);
+    const image = flag('--gbrain-image') ?? setWorld?.image ?? (brain ? sealedImageTag(brain.receipt) : DEFAULT_GBRAIN_IMAGE);
     const { gbrainImagePresent } = await import('./trial/gbrain.ts');
     if (!gbrainImagePresent(image)) throw new RunnerError('HE-GBRAIN-002', `gbrain sidecar image ${image} is not present for cells ${gbrainCells.map((c) => c.id).join(', ')}; fix: build it as the shard does (scripts/run-shard.sh) before the resume's run`);
     const cellLayout = await leakCellLayoutProblem(gbrainCells);
@@ -1376,14 +1403,15 @@ async function main(argv: string[]): Promise<number> {
     if (sealed) installSealedGuard(sealed, join(dirname(path), 'sealed-console.log'), 'run');
     // A sealed run's trials default to the sealed image tag, and run repeats preflight's image check (HE-SEALED-005).
     const setWorld = gbrainSetWorld(manifest.cells.filter((c) => cells ? cells.includes(c.id) : true));
-    const gbrainImage = flag('--gbrain-image') ?? setWorld?.image ?? (sealed ? sealedImageTag(sealed.receipt) : undefined);
+    const brain = sealedBrain(sealed);
+    const gbrainImage = flag('--gbrain-image') ?? setWorld?.image ?? (brain ? sealedImageTag(brain.receipt) : undefined);
     if (manifest.cells.some((c) => c.gbrain && (cells ? cells.includes(c.id) : true))) {
       const { gbrainImageCommit, gbrainImageInputs, gbrainImagePresent, preregCommitProblem } = await import('./trial/gbrain.ts');
       const image = gbrainImage ?? DEFAULT_GBRAIN_IMAGE;
-      const inputs = sealed || setWorld || gbrainImagePresent(image) ? gbrainImageInputs(image) : undefined;
+      const inputs = brain || setWorld || gbrainImagePresent(image) ? gbrainImageInputs(image) : undefined;
       const worldProblem = inputs === undefined ? null : setWorldImageProblem(image, inputs, setWorld);
       if (worldProblem) throw new RunnerError('HE-GBRAIN-002', worldProblem);
-      const problem = setWorld || inputs === undefined ? null : sealed ? sealedImageProblem(image, inputs, sealed.receipt) : publicImageProblem(image, inputs);
+      const problem = setWorld || inputs === undefined ? null : brain ? sealedImageProblem(image, inputs, brain.receipt) : publicImageProblem(image, inputs);
       if (problem) throw new RunnerError('HE-SEALED-005', problem);
       // internal-task: run repeats preflight's check of the preregistration's gbrain_commit; an image it cannot read counts as another commit.
       if (manifest.gbrain_commit) {

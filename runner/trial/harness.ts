@@ -34,8 +34,16 @@ export interface Harness {
   /** Immediate kill, for a turn past its budget. */
   kill(): Promise<void>;
   /** Week events (a turn with restart_before): end the harness the way stop does, keep its workspace, state and logs, start
-   *  it again and wait for the new ready file. Rejects with a HarnessGone when the new start is not ready in time. */
-  restart?(graceMs: number, readyTimeoutMs: number): Promise<void>;
+   *  it again and wait for the new ready file. Rejects with a HarnessGone when the new start is not ready in time. Return tasks:
+   *  between runs after the old harness has ended and before the new one starts (the session boundary, runner/trial/return.ts);
+   *  what it throws ends the restart there, and the harness is not started again. */
+  restart?(graceMs: number, readyTimeoutMs: number, between?: () => Promise<void>): Promise<void>;
+}
+
+/** A session boundary step that failed (runner/trial/return.ts), charged as the termination it names: a docker CLI failure is
+ *  infra_error, a failed gbrain import harness_error, a task whose files the runner cannot lay down exam_fault. */
+export class SessionStepFault extends Error {
+  constructor(readonly termination: 'infra_error' | 'harness_error' | 'exam_fault', message: string) { super(message); }
 }
 
 /** Before a restart: the ready file belongs to the old start, so it moves aside under the restart's number. */
@@ -135,9 +143,10 @@ export function startProcessHarness(opts: ProcessHarnessOptions): Harness {
       return stopped;
     },
     async kill() { if (await exited() === null) { proc.kill('SIGKILL'); await proc.exited; } },
-    async restart(graceMs, readyTimeoutMs) {
+    async restart(graceMs, readyTimeoutMs, between) {
       await end(graceMs);
       clearReady(opts.dirs.logs, (restarts += 1));
+      await between?.();
       proc = spawn();
       await pollReady(opts.dirs.logs, readyTimeoutMs, exited);
     },

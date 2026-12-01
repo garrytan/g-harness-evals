@@ -669,10 +669,10 @@
   },
   "qm": {
    "kind": "service",
-   "version": "main@77024e79",
-   "commit": "77024e79699565296bdde10974ae3d26fd393df8",
+   "version": "main@d700336b",
+   "commit": "d700336b9c5ec351ea1b10bcffe3ff8a1d3d7b6b",
    "pin": "harnesses/qm/pin.json",
-   "images": "harnesses/qm/Dockerfile at the commit: harness-eval/qm:77024e796995 (QM core, label harness-eval.commit checked) and its src stage harness-eval/qm-src:77024e796995 (QM's source, for the exec daemon); vm-run.sh builds both before the first QM trial",
+   "images": "harnesses/qm/Dockerfile at the commit: harness-eval/qm:d700336b9c5e (QM core, label harness-eval.commit checked) and its src stage harness-eval/qm-src:d700336b9c5e (QM's source, for the exec daemon); vm-run.sh builds both before the first QM trial",
    "postgres_image": "pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337",
    "daemon": "cli/templates/aws/microvm-agent/agent.mjs in QM's source at the commit: QM's own exec daemon (POST /exec, /write, /read, GET /health on AGENT_PORT), run in the task container",
    "daemon_sha256": "e3c27de02390c170cdb9d9dce357fd25cbb7164366593321f477d43aed8f8ba3",
@@ -682,7 +682,7 @@
    "harbor_class": "none: Harbor 0.24.0 ships no QM agent, so agents.py FrontierQm is a BaseInstalledAgent of its own; QM's agent loop runs in QM core beside the task container, not in it",
    "housekeeping_default": "QM's auxiliary model per provider: claude-haiku-5-5 on Anthropic, gpt-5.6-luna on OpenAI, the cell model on a custom provider (src/model/pi-models.ts auxiliaryModelFor)",
    "status": "runnable on the frontier path (internal-task): agents.py FrontierQm, qm_harbor.py, qm-call.mjs and qm-docker-shim.sh; keyless check install-check-qm.json",
-   "licence": "MIT (LICENSE at yc-software/qm 77024e79)"
+   "licence": "MIT (LICENSE at yc-software/qm d700336b)"
   }
  },
  "models": {

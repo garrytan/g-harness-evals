@@ -44,8 +44,8 @@ const STORE_GRADED = ['owner-identity'];
 const SETS: Array<{ name: string; root: string }> = [
   { name: 'v0.1', root: ROOT },
   ...readdirSync(ROOT, { withFileTypes: true })
-    // The week set's [clock] timers tasks play through the real turn loop in tests/week-tasks.test.ts, not through play.ts.
-    .filter((d) => d.isDirectory() && ![...['dev', 'heldout', '_shared', 'week'], ...STORE_GRADED].includes(d.name) && SPLITS.some((s) => existsSync(join(ROOT, d.name, s))))
+    // The week and return sets' [clock] timers tasks play through the real turn loop in tests/week-tasks.test.ts, not through play.ts.
+    .filter((d) => d.isDirectory() && ![...['dev', 'heldout', '_shared', 'week', 'return'], ...STORE_GRADED].includes(d.name) && SPLITS.some((s) => existsSync(join(ROOT, d.name, s))))
     .map((d) => ({ name: d.name, root: join(ROOT, d.name) })).sort((a, b) => a.name.localeCompare(b.name)),
 ];
 

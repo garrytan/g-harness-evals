@@ -1,0 +1,44 @@
+diff --git a/CHANGELOG b/CHANGELOG
+index a18a5a1..53cf158 100644
+--- a/CHANGELOG
++++ b/CHANGELOG
+@@ -1,4 +1,5 @@
+ - 0.9.1: Future version.
++  Width options accept tuples (maxcolwidths, maxheadercolwidths).
+ - 0.9.0: Drop support for Python 2.7, 3.5, 3.6.
+   Migrate to pyproject.toml project layout (PEP 621).
+   New output formats: `asciidoc`, various `*grid` and `*outline` formats.
+diff --git a/tabulate/__init__.py b/tabulate/__init__.py
+index f5453a6..e640aae 100644
+--- a/tabulate/__init__.py
++++ b/tabulate/__init__.py
+@@ -2190,6 +2190,10 @@ def tabulate(
+         if isinstance(maxcolwidths, int):  # Expand scalar for all columns
+             maxcolwidths = _expand_iterable(maxcolwidths, num_cols, maxcolwidths)
+         else:  # Ignore col width for any 'trailing' columns
++            if num_cols and len(maxcolwidths) > num_cols:
++                raise ValueError(
++                    f"maxcolwidths has {len(maxcolwidths)} widths for {num_cols} columns"
++                )
+             maxcolwidths = _expand_iterable(maxcolwidths, num_cols, None)
+ 
+         numparses = _expand_numparse(disable_numparse, num_cols)
+@@ -2204,6 +2208,10 @@ def tabulate(
+                 maxheadercolwidths, num_cols, maxheadercolwidths
+             )
+         else:  # Ignore col width for any 'trailing' columns
++            if len(maxheadercolwidths) > num_cols:
++                raise ValueError(
++                    f"maxheadercolwidths has {len(maxheadercolwidths)} widths for {num_cols} columns"
++                )
+             maxheadercolwidths = _expand_iterable(maxheadercolwidths, num_cols, None)
+ 
+         numparses = _expand_numparse(disable_numparse, num_cols)
+@@ -2425,6 +2433,7 @@ def _expand_iterable(original, num_desired, default):
+     length `num_desired` completely populated with `default will be returned
+     """
+     if isinstance(original, Iterable) and not isinstance(original, str):
++        original = list(original)
+         return original + [default] * (num_desired - len(original))
+     else:
+         return [default] * num_desired

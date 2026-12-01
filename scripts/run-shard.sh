@@ -13,8 +13,13 @@
 #                        [--clean-arm-preflight] [--cursor-offline] [--skill-root <dir>] [--task-half 1|2]
 #
 # --task-half (internal-task, R113) runs one stage of a run planned in two: runner/run.ts run --task-half, half of every task
-# family of the shard's cells. The other half runs later from a new dest at the same commit, and merge-shards.ts joins them. A resume
-# repeats the half the shard started with (shard.json task_half): another --task-half, or none, is refused before anything runs.
+# family of the shard's cells. Stage 1 runs one --task-half 1 shard per code cell, with the plan cells whole in their own
+# shards in the same wave; merge-shards.ts --stage1-look merges them for the look. Only when the look says continue does
+# stage 2 run: a fresh --task-half 2 shard per code cell into a new dest at the same commit, launched by fanout.sh with
+# --no-smoke (vm-shard.sh skips a half 2 shard's smoke anyway), and merge-shards.ts joins each code cell's two halves beside
+# the plan shards. When the look stops, merge-shards.ts --stopped-at-look takes the half 1 code shards and the plan shards as
+# the final results. A resume repeats the half the shard started with (shard.json task_half): another --task-half, or none,
+# is refused before anything runs.
 #
 # The runner runs with --stop-on-cap: the first call the proxy refuses on the spent lease records that trial with cap_stop and
 # ends the shard (exit 3), so its unstarted trials are one suffix of its interleaved order, which merge-shards.ts --partial
@@ -51,7 +56,7 @@
 # gbrain first-wow cells (slice gbrain-first-wow): after the harness images the shard builds the gbrain-arm images with
 # bash harnesses/_first-wow/build.sh <gbrain_commit> <gbrain_version> <harnesses> from the cells' first_wow fields (QM's
 # qm-native arm adds harness-eval/claude-code:dev and its gbrain image, the brain host), and records their ids in shard.json.
-# A first-wow shard with no gbrain sidecar cell (no gbrain field) and no sealed root skips the gbrain sidecar image build;
+# A first-wow or return shard with no gbrain sidecar cell (no gbrain field) and no multiuser sealed root skips the gbrain sidecar image build;
 # the runner checks that image only for gbrain cells. Other shards build it as before.
 #
 # --max-output-tokens (default 128000, what Hermes states on every call) is passed to the runner's proxy: a call that states
@@ -92,7 +97,9 @@
 # directory to <out>/sealed-root-copy.path, so scripts/sealed/cleanup.ts can remove a copy a SIGKILL or a machine stop left.
 # The gbrain image is built from the copy with build-gbrain-image.sh --sealed-root (tagged harness-eval/gbrain:sealed-<run_id> in place of the public
 # harness-eval/gbrain:dev), plan, preflight and run get the copy and the receipt, and shard.json records "sealed": true
-# and the receipt's sha256. Raw sealed results must stay
+# and the receipt's sha256. A repo set's root (receipt kind "repo", such as tasks/repo/return-v1) has no world slice or
+# corpus, so no sealed gbrain image is built: its trials read the public world, a gbrain sidecar cell beside it (a dev plan
+# cell) gets the public image as in a public run, and the return gbrain arms carry gbrain in their harness image. Raw sealed results must stay
 # outside the checkout too, so --out is required and refused (HE-SEALED-002) inside this checkout or any other git work
 # tree before anything is written there, and a failed step prints its log's path, never its
 # last lines (docs/sealed-custody.md, "What may print"). --embedded is refused (not supported for sealed
@@ -125,7 +132,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$prereg" ] && [ -n "$name" ] && [ -n "$cells" ] && [ -n "$lease" ] || { echo "run-shard: --prereg, --name, --cells and --lease-usd are required" >&2; exit 2; }
 [ -f "$prereg" ] || { echo "run-shard: $prereg does not exist" >&2; exit 2; }
-sealed=()
+sealed=() sealed_brain=0
 if [ -n "$sealed_root" ] || [ -n "$opening_receipt" ]; then
   [ -n "$sealed_root" ] && [ -n "$opening_receipt" ] || { echo "run-shard: --sealed-root and --opening-receipt go together; give both or neither" >&2; exit 2; }
   [ -d "$sealed_root" ] || { echo "run-shard: --sealed-root $sealed_root is not a directory" >&2; exit 2; }
@@ -140,8 +147,12 @@ if [ -n "$sealed_root" ] || [ -n "$opening_receipt" ]; then
   probe=$out
   while [ ! -d "$probe" ]; do probe=$(dirname "$probe"); done
   if git -C "$probe" rev-parse --is-inside-work-tree > /dev/null 2>&1; then echo "HE-SEALED-002 run-shard: --out $out is inside a git work tree; raw sealed results and the copy's logs stay out of every checkout, so nothing was written" >&2; exit 2; fi
-  # The sealed image gets its own tag (build-gbrain-image.sh refuses the public one), and preflight and run use that tag.
-  [ "$gbrain_image" != harness-eval/gbrain:dev ] || gbrain_image="harness-eval/gbrain:sealed-$(jq -r '.run_id // empty' "$opening_receipt")"
+  # A multiuser set's gbrain image is built from the root (sealed_brain=1) under its own tag (build-gbrain-image.sh refuses
+  # the public one), and preflight and run use that tag. A repo set (receipt kind "repo", runner/heldout/sealed.ts receiptKind)
+  # has no world slice or corpus to build it from, so its shard keeps the public world and the public gbrain image, built only
+  # when a gbrain sidecar cell runs beside it, as in a public run.
+  [ "$(jq -r '.kind // empty' "$opening_receipt")" = repo ] || sealed_brain=1
+  [ "$sealed_brain" -eq 0 ] || [ "$gbrain_image" != harness-eval/gbrain:dev ] || gbrain_image="harness-eval/gbrain:sealed-$(jq -r '.run_id // empty' "$opening_receipt")"
 fi
 export PATH="$HOME/.bun/bin:$PATH"
 cd "$(dirname "$0")/.."
@@ -250,7 +261,7 @@ for c in fw:
     builds.setdefault((commit, version), set()).add(built)
     tags.append('harness-eval/%s-gbrain:%s' % (built, commit[:12]))
 uniq = lambda xs: ' '.join(dict.fromkeys(xs))
-print(1 if fw else 0); print(0 if fw and not any(c.get('gbrain') for c in cs) else 1)
+print(1 if fw else 0); print(0 if (fw or all(c.get('memory_mode') for c in cs)) and not any(c.get('gbrain') for c in cs) else 1)
 print(uniq(sorted(extra))); print(uniq(tags)); print(uniq(plain))
 for (commit, version), hs in sorted(builds.items()): print(commit, version, ' '.join(sorted(hs)))
 PY
@@ -258,7 +269,7 @@ PY
 fw_extra=${first_wow[2]} fw_images=${first_wow[3]} fw_plain=${first_wow[4]}
 fw_builds=("${first_wow[@]:5}")
 gbrain_sidecar=${first_wow[1]}
-[ -z "$sealed_root" ] || gbrain_sidecar=1
+[ "$sealed_brain" -eq 0 ] || gbrain_sidecar=1
 if [ "${first_wow[0]}" = 1 ]; then
   log "first-wow cells: images ${fw_images:-none}${fw_extra:+, base harnesses $fw_extra for the brain host}; plain-arm images ${fw_plain:-none}"
   [ "$clean_arm" -eq 1 ] || log "clean-arm preflight: on, as every shard with first-wow cells runs it (the plain arm has no Capy drive, gstack or gbrain)"
@@ -297,6 +308,41 @@ if [ -n "$sealed_root" ]; then
   log "sealed: this shard reads its own copy of the root at $shard_root (mode 0700, removed on exit); the custodian's root $sealed_root is not written"
 fi
 
+# Return cells (memory_mode, runner/trial/return.ts): a gbrain cell runs harness-eval/<harness>-gbrain:<commit 12> from
+# harnesses/_first-wow/build.sh at its return_gbrain pin; a gstack cell copies the skills root and HOME tree that
+# scripts/repo-tasks/return/gstack-render.ts renders at its return_gstack commit (into the folder its paths name); and every
+# return trial runs its image with the task's Python added (harnesses/_return/build-python.sh), built here once per image and
+# task so no trial's clock carries a build. A held-out cell of a sealed repo set reads its tasks from the shard's copy of
+# the root (tasks/repo/<set>/heldout/), as the runner does, so this runs after the copy is made. Lines: "gbrain <commit>
+# <version> <harness>", "gstack <commit> <out dir>", "python <image> <task environment dir>".
+mapfile -t return_rig < <(python3 - "$prereg" "$cells" "$shard_root" <<'PY'
+import json, os, re, sys
+p = json.load(open(sys.argv[1])); want = set(sys.argv[2].split(',')); sealed = sys.argv[3]
+out = []
+for c in p['cells']:
+    if c['id'] not in want or not c.get('memory_mode'): continue
+    h, image = c['harness'], 'harness-eval/%s:dev' % c['harness']
+    g = c.get('return_gbrain')
+    if c['memory_mode'] == 'gbrain' and g:
+        image = g.get('image') or 'harness-eval/%s-gbrain:%s' % (h, g['gbrain_commit'][:12])
+        if not g.get('image'): out.append('gbrain %s %s %s' % (g['gbrain_commit'], g['gbrain_version'], h))
+    s = c.get('return_gstack')
+    if s:
+        suffix = '/arms/full/tree/harness-state/.claude/skills'
+        if not s['skills'].endswith(suffix) or s.get('runtime') != s['skills'][:-len(suffix)] + '/runtime/harness-state':
+            sys.exit('run-shard: cell %s: return_gstack.skills must end in %s and runtime be <out>/runtime/harness-state beside it, as scripts/repo-tasks/return/gstack-render.ts writes them' % (c['id'], suffix))
+        out.append('gstack %s %s' % (s['commit'], s['skills'][:-len(suffix)]))
+    root = os.path.join('tasks', 'repo', c.get('task_set') or '', c.get('split') or 'dev')
+    if sealed and c.get('split') == 'heldout' and os.path.isdir(os.path.join(sealed, root)): root = os.path.join(sealed, root)
+    tasks = c.get('tasks') or (sorted(d for d in os.listdir(root) if os.path.isfile(os.path.join(root, d, 'task.toml'))) if os.path.isdir(root) else [])
+    for t in tasks:
+        env = os.path.join(root, t, 'environment')
+        if os.path.isfile(os.path.join(env, 'requirements.lock')): out.append('python %s %s' % (image, env))
+print('\n'.join(dict.fromkeys(out)))
+PY
+) || exit 2
+[ ${#return_rig[@]} -eq 0 ] || [ -z "${return_rig[0]}" ] || log "return cells: $(printf '%s\n' "${return_rig[@]}" | cut -d' ' -f1 | sort | uniq -c | tr -s ' \n' ' ')(gbrain builds, gstack renders, Python images)"
+
 if [ "$skip_build" -eq 0 ]; then
   for h in $base_harnesses; do
     log "building harness-eval/$h:dev from harnesses/$h"
@@ -309,16 +355,32 @@ if [ "$skip_build" -eq 0 ]; then
     log "building first-wow images: bash harnesses/_first-wow/build.sh $b"
     bash harnesses/_first-wow/build.sh $b >> "$out/build-first-wow.log" 2>&1 || { show_tail "$out/build-first-wow.log" 20; log "first-wow image build failed ($b)"; exit 2; }
   done
+  for line in ${return_rig[@]+"${return_rig[@]}"}; do
+    read -r kind a b c <<< "$line"
+    case "$kind" in
+      gbrain) log "building the return gbrain image: bash harnesses/_first-wow/build.sh $a $b $c"
+        bash harnesses/_first-wow/build.sh "$a" "$b" "$c" >> "$out/build-return.log" 2>&1 || { show_tail "$out/build-return.log" 20; log "return gbrain image build failed ($line)"; exit 2; } ;;
+      gstack) log "rendering gstack $a for the return gstack cells into $b"
+        bun scripts/repo-tasks/return/gstack-render.ts --commit "$a" --out "$b" >> "$out/build-return.log" 2>&1 || { show_tail "$out/build-return.log" 20; log "return gstack render failed ($line)"; exit 2; } ;;
+    esac
+  done
+  for line in ${return_rig[@]+"${return_rig[@]}"}; do
+    read -r kind a b <<< "$line"
+    [ "$kind" = python ] || continue
+    what=$line
+    case "$b" in "$shard_root"/*) [ -z "$shard_root" ] || what="image $a, for a sealed task" ;; esac
+    bash harnesses/_return/build-python.sh "$a" "$b" >> "$out/build-return.log" 2>&1 || { show_tail "$out/build-return.log" 20; log "return Python image build failed ($what)"; exit 2; }
+  done
   if [ "$gbrain_sidecar" -eq 1 ]; then
     log "building $gbrain_image from gbrain/ (embedded=$embedded)"
     args=(--tag "$gbrain_image" --out "$out/gbrain-image")
     [ "$embedded" -eq 1 ] && args+=(--embedded)
     [ -z "$gbrain_commit" ] || args+=(--gbrain "$gbrain_commit")
-    [ -z "$shard_root" ] || args+=(--sealed-root "$shard_root")
+    [ "$sealed_brain" -eq 0 ] || args+=(--sealed-root "$shard_root")
     [ -z "$world_file" ] || args+=(--world "$world_file")
-    scripts/build-gbrain-image.sh "${args[@]}" > "$out/build-gbrain.log" 2>&1 || { show_tail "$out/build-gbrain.log" 20; [ -z "$shard_root" ] || log "the sealed build log is kept at $out/sealed-root-logs/build-gbrain-image.log (custody only)"; log "gbrain image build failed"; exit 2; }
+    scripts/build-gbrain-image.sh "${args[@]}" > "$out/build-gbrain.log" 2>&1 || { show_tail "$out/build-gbrain.log" 20; [ "$sealed_brain" -eq 0 ] || log "the sealed build log is kept at $out/sealed-root-logs/build-gbrain-image.log (custody only)"; log "gbrain image build failed"; exit 2; }
   else
-    log "first-wow shard with no gbrain sidecar cell; $gbrain_image is not built"
+    log "no gbrain sidecar cell in this shard; $gbrain_image is not built"
   fi
 fi
 

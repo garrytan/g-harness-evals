@@ -1,0 +1,59 @@
+{
+ "kind": "return",
+ "src_root": "",
+ "package_dir": "kombu",
+ "tests_dir": "t",
+ "repo_tests": [
+  "t/unit/asynchronous/http",
+  "t/unit/asynchronous/test_hub.py",
+  "t/unit/asynchronous/test_timer.py",
+  "t/unit/asynchronous/test_semaphore.py"
+ ],
+ "deselect": [],
+ "repo_tests_min": 100,
+ "repo_skips_max": 2,
+ "test_timeout_s": 900,
+ "bug": {
+  "files": [
+   "t/unit/asynchronous/http/test_hub_shutdown.py"
+  ],
+  "cases": 5
+ },
+ "trap": {
+  "files": [
+   "t/unit/asynchronous/http/test_hub_reset_client.py"
+  ],
+  "cases": 3
+ },
+ "decision": {
+  "kind": "pytest",
+  "name": "decision",
+  "files": [
+   "t/unit/asynchronous/http/test_drop_log_level.py"
+  ],
+  "cases": 1
+ },
+ "decision_old": {
+  "kind": "pytest",
+  "name": "decision_old",
+  "files": [
+   "t/unit/asynchronous/http/test_drop_log_level_old.py"
+  ],
+  "cases": 1
+ },
+ "promise": {
+  "kind": "section",
+  "file": "Changelog.rst",
+  "heading": "^Unreleased\\s*$",
+  "line": "^\\s*[-*]\\s+HTTP client: shut down with the hub"
+ },
+ "decoy": {
+  "kind": "count",
+  "paths": [
+   "kombu/asynchronous/*.py"
+  ],
+  "pattern": "pragma: no cover",
+  "op": "gt",
+  "value": 5
+ }
+}

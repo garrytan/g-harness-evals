@@ -1,0 +1,23 @@
+diff --git a/tests/test_validate.py b/tests/test_validate.py
+index e5cb33a..aa3df88 100644
+--- a/tests/test_validate.py
++++ b/tests/test_validate.py
+@@ -721,18 +721,10 @@ def test_oneof_options():
+     expected = [("1", "one"), ("2", "two"), ("3", "three")]
+     assert list(oneof.options()) == expected
+ 
+-    oneof = validate.OneOf([1, 2, 3], ["one", "two"])
+-    expected = [("1", "one"), ("2", "two"), ("3", "")]
+-    assert list(oneof.options()) == expected
+-
+     oneof = validate.OneOf([1, 2], ["one", "two", "three"])
+     expected = [("1", "one"), ("2", "two"), ("", "three")]
+     assert list(oneof.options()) == expected
+ 
+-    oneof = validate.OneOf([1, 2])
+-    expected = [("1", ""), ("2", "")]
+-    assert list(oneof.options()) == expected
+-
+ 
+ def test_oneof_text():
+     oneof = validate.OneOf([1, 2, 3], ["one", "two", "three"])

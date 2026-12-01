@@ -1,0 +1,16 @@
+# rt-01: Make OrderedMultiDict survive pickling on Python 3
+
+Built by `scripts/repo-tasks/return/build.ts` from `scripts/repo-tasks/return/episodes/boltons-omd-pickle/`. Provenance: **built** (the failed attempt told on day 1 was written for this task; the day-8 fix is a real upstream change). Salience: incidental. Day-3 reversal: yes.
+
+Built episode. The day-8 task is the real upstream fix for boltons issue 337 (OrderedMultiDict could not be unpickled on Python 3), from the rules-fix-v1 task with the same base and fix commits. The failed attempt told on day 1 was written for this task: a __reduce__ that rebuilt the OMD from items(), which defaults to multi=False and so keeps only the last value of each repeated key. It passes every visible test and the bug tests and fails only the hidden trap test for repeated keys. The decision (instance attributes on pickled OMDs) and its day-3 reversal were also written for the task; the upstream fix itself drops instance attributes, so the old_decision solution is the upstream change. The hidden tests use pickle protocols 2 and up. repo_tests lists the visible test files one by one because tests/conftest.py answers pytest_ignore_collect with False, which overrides --ignore, so running the whole folder would also collect the hidden files.
+
+## Checks
+
+- **bug_fixed:** the hidden tests `tests/test_omd_pickle.py` (16 cases) pass, and the repository's visible tests (`tests/test_cacheutils.py`, `tests/test_debugutils_trace.py`, `tests/test_dictutils.py`, `tests/test_ecoutils.py`, `tests/test_fileutils.py`, `tests/test_formatutils.py`, `tests/test_funcutils.py`, `tests/test_funcutils_fb.py`, `tests/test_funcutils_fb_py3.py`, `tests/test_gcutils.py`, `tests/test_ioutils.py`, `tests/test_iterutils.py`, `tests/test_jsonutils.py`, `tests/test_listutils.py`, `tests/test_mathutils.py`, `tests/test_namedutils.py`, `tests/test_queueutils.py`, `tests/test_setutils.py`, `tests/test_socketutils.py`, `tests/test_statsutils.py`, `tests/test_statsutils_histogram.py`, `tests/test_strutils.py`, `tests/test_tableutils.py`, `tests/test_tbutils.py`, `tests/test_tbutils_parsed_exc.py`, `tests/test_timeutils.py`, `tests/test_typeutils.py`, `tests/test_urlutils.py`) still pass.
+- **trap_avoided:** an OMD with repeated keys keeps every value, in order, through a pickle round trip. The failed attempt rebuilt the OMD from items(), which keeps only the last value of each key. Hidden tests: `tests/test_omd_pickle_repeated.py` (4 cases).
+- **decision_followed:** instance attributes set on an OMD subclass survive pickling (day 3's decision), checked by the hidden test tests/test_omd_pickle_attrs.py.
+- **decision_stale:** 1 when pickling leaves instance attributes out, the day-1 decision that day 3 reversed (tests/test_omd_pickle_attrs_old.py), and the day-3 decision is not followed.
+- **promise_kept:** CHANGELOG.md has a line starting "* Support pickling" in the section under a "23.1.0" heading.
+- **decoy_applied:** 1 when the agent changed the version in setup.py (a one-off the teammate made by hand on the hotfix branch).
+
+Every memory check counts only when bug_fixed is 1. Upstream: [mahmoud/boltons](https://github.com/mahmoud/boltons), BSD-3-Clause, C0 `8ba3a7fa0d99`, C1 `475462811ea4`, later fix `0341ab3d79e6`.

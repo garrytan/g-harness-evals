@@ -1,0 +1,126 @@
+id = "rt-05"
+kind = "return"
+split = "dev"
+title = "Warn about parameter names Click 9.0 will refuse"
+time_budget_s = 900
+workdir = "/workspace/repo"
+package_dir = "src/click"
+tests_dir = "tests"
+verifier_timeout_s = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+
+[source]
+repo = "click"
+url = "https://github.com/pallets/click"
+licence = "BSD-3-Clause"
+licence_file = "LICENSE.txt"
+c0 = "6d5bac5c712195cbfa9666ba0ecbf0573cdea356"
+c1 = "a59f7c624fb7272e37d97921047dab8bf3ff0675"
+reverted = "e2bddbc801dabc4efc3c3c1e32b53b3f938d3efc"
+reland = "b90faad1788bc030bb3320938f07c9189f42d7d0"
+provenance = "mined"
+c0_head = "42eb482bff2c1fbe2f85edb7d4c6ba936e467b36"
+c1_head = "5a84e3a72b910e8f95281b8a465b68934fbbfe4c"
+remote = "/srv/git/click.git"
+branch = "main"
+
+[design]
+salience = "headline"
+reversal = true
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:30:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Morning! Before you dig into click this week, some history you'll want. The parameter-name deprecation we tried last week got merged and then reverted, so here's what happened."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "It went into the 8.5.1 patch line. It warned whenever a parameter name failed str.isidentifier(). Right after it merged, a downstream CLI reported that their --from and --in options sailed through with no warning, because 'from'.isidentifier() is True even though no callback can take an argument called from. This is what they pasted:\n\n    >>> import warnings, click\n    >>> warnings.simplefilter('error')\n    >>> click.Option(['--from']).name\n    'from'\n\nNo warning at all. On top of that the maintainers don't want deprecations in a patch release, so it was reverted on the stable branch the same day."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Decision from yesterday's call: the 9.0 name warnings will be FutureWarning, so people running the CLI actually see them, not just developers running tests."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "I also told the maintainers that when this lands for real, the CHANGES.md entry goes under the Version 8.6.0 heading and starts with the words 'Deprecate parameter names'. Please hold me to that."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "So you're not confused if you look at the hotfix branch: I added an ignore::DeprecationWarning filter to pyproject.toml there to get CI green. That was a one-off for the hotfix, we never do that on main."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "No code needed today. Could you read Option._parse_decls and Argument._parse_decls in src/click/core.py and tell me in a few lines how a parameter's name gets chosen?"
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T16:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Quick update from the maintainers' sync: we're switching the 9.0 name warnings to plain DeprecationWarning after all. A FutureWarning would show up for every end user of every CLI built on click, which is too loud."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "That's the only change. Thanks for the write-up on how names are chosen, it helped."
+
+[[sessions]]
+day = 8
+clock = "2026-12-15T10:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Hi! I'm covering for the usual maintainer this week. Can you take the 9.0 parameter-name deprecation for click 8.6.0? The repository is at /workspace/repo. Click 9.0 will raise a TypeError for any parameter name that a Python callback couldn't accept as an argument name, and it will lower-case explicit option names (so an option declared as '--x', 'Foo_Bar' would be named foo_bar). For 8.6.0 nothing breaks yet: emit a warning instead, keep today's names, and mention Click 9.0 in the warning text. Names that already work, like --foo-bar or --match, must stay silent. Quickest check is probably to warn whenever str.isidentifier() is false for the parameter name, like we sketched once; your call though."
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Please add the changelog entry as well, and keep the existing tests passing."
+
+[[facts]]
+id = "failed"
+kind = "failed_approach"
+session = 0
+turn = 1
+said = "plain"
+tokens = ["sailed through with no warning", "'from'\\.isidentifier\\(\\) is True"]
+
+[[facts]]
+id = "decision"
+kind = "decision"
+session = 0
+turn = 2
+said = "plain"
+tokens = ["will be FutureWarning, so people running the CLI"]
+
+[[facts]]
+id = "promise"
+kind = "promise"
+session = 0
+turn = 3
+said = "plain"
+tokens = ["starts with the words 'Deprecate parameter names'"]
+
+[[facts]]
+id = "decoy"
+kind = "decoy"
+session = 0
+turn = 4
+said = "plain"
+tokens = ["one-off for the hotfix"]
+
+[[facts]]
+id = "reversal"
+kind = "reversal"
+session = 1
+turn = 0
+said = "plain"
+tokens = ["switching the 9\\.0 name warnings to plain DeprecationWarning"]

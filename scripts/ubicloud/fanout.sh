@@ -19,6 +19,11 @@
 # repository's run-shard.sh).
 # A shard may add "args": [...], passed after options and a "--" (added when options has none) to its run-shard.sh only,
 # so they reach the shard's workload as given.
+# A run planned in two (R113; scripts/run-shard.sh --task-half) is two fan-outs from two dests at the same commit. Stage 1:
+# one shard per code cell with "args": ["--task-half", "1"] and the plan cells whole in their own shards. Stage 2, only when
+# the look says continue: a fresh shard per code cell with "args": ["--task-half", "2"] and "--no-smoke" in options (a half
+# 2 shard's one-task smoke would select no task, so vm-shard.sh skips it in any case). merge-shards.ts then joins each code
+# cell's two halves beside the plan shards, or, when the look stopped, takes stage 1 alone with --stopped-at-look.
 # "stage_cap_usd": <n> (required for --workload qm-driver) is the preregistered cap of the stage the shards run. The shards'
 # lease_usd values, plus every lease the shards of the same dest ever started (each <dest>/<shard>/leases.jsonl, append-only;
 # a shard named here and relaunched with --resume counts once), must sum to at most the cap, or the fan-out exits 2 before

@@ -10,10 +10,10 @@
 # fetched by sha, so a moved branch cannot change what is built, and the build
 # fails when HEAD is not that commit. The base image is the digest QM's own
 # deploy/core/Dockerfile pins at that commit.
-ARG NODE_IMAGE=node:24.22.1-alpine3.24@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53
+ARG NODE_IMAGE=node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 FROM ${NODE_IMAGE} AS src
 ARG QM_REPO=https://github.com/yc-software/qm
-ARG QM_COMMIT=77024e79699565296bdde10974ae3d26fd393df8
+ARG QM_COMMIT=d700336b9c5ec351ea1b10bcffe3ff8a1d3d7b6b
 RUN apk add --no-cache git \
     && git init -q /src && cd /src \
     && git remote add origin "${QM_REPO}" \
@@ -22,13 +22,19 @@ RUN apk add --no-cache git \
     && echo "qm checkout $(git rev-parse HEAD)" \
     && rm -rf /src/.git
 # Core files that come and go between QM commits (plugins/web-ui/server and app-edit.ts until 2026-11-07,
-# desktop/assets/becalmed-off-halfway-rock.webp, cli/src/frontmatter.ts and db/ after) are staged only when QM's own
+# desktop/assets/becalmed-off-halfway-rock.webp, cli/src/frontmatter.ts and db/ after, apps-seed/ with the seeded calendar app by 2026-11-30) are staged only when QM's own
 # deploy/core/Dockerfile at the commit copies them, so one Dockerfile builds the pin and newer main the way QM builds each.
 RUN mkdir -p /qm-optional && cd /src \
-    && for p in plugins/web-ui/server plugins/web-ui/src/app-edit.ts desktop/assets/becalmed-off-halfway-rock.webp cli/src/frontmatter.ts db; do \
+    && for p in plugins/web-ui/server plugins/web-ui/src/app-edit.ts desktop/assets/becalmed-off-halfway-rock.webp cli/src/frontmatter.ts db apps-seed; do \
          if grep -Eq "^COPY (.* )?$p( |$)" deploy/core/Dockerfile; then mkdir -p "/qm-optional/$(dirname "$p")" && cp -a "$p" "/qm-optional/$p" || exit 1; fi; \
        done \
     && echo "qm optional core files: $(cd /qm-optional && find . -maxdepth 4 -mindepth 1 | sort | tr '\n' ' ')"
+# The cli/src files core imports change between commits too (frontmatter.ts from 2026-11-2x), so the list is read from the
+# COPY cli/src/... line of QM's own deploy/core/Dockerfile at the commit.
+RUN mkdir -p /qm-cli/cli/src && cd /src \
+    && files=$(sed -n 's|^COPY \(cli/src/[^ ]*\( cli/src/[^ ]*\)*\) \./cli/src/$|\1|p' deploy/core/Dockerfile) \
+    && [ -n "$files" ] && cp $files /qm-cli/cli/src/ \
+    && echo "qm core cli files: $(ls /qm-cli/cli/src | tr '\n' ' ')"
 
 FROM ${NODE_IMAGE} AS connector-sdk-build
 WORKDIR /app
@@ -51,8 +57,8 @@ COPY --from=src /src/docs/images/slack-app-config-token-setup.gif /app/docs/imag
 RUN npm run build
 
 FROM ${NODE_IMAGE}
-ARG QM_VERSION=main@77024e79
-ARG QM_COMMIT=77024e79699565296bdde10974ae3d26fd393df8
+ARG QM_VERSION=main@d700336b
+ARG QM_COMMIT=d700336b9c5ec351ea1b10bcffe3ff8a1d3d7b6b
 LABEL org.opencontainers.image.title="harness-eval QM harness (core + adapter)" \
       harness-eval.harness="qm" \
       harness-eval.version="${QM_VERSION}" \
@@ -65,7 +71,7 @@ COPY --from=src /src/package.json /src/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund --fetch-retries=6 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 && rm -rf /root/.npm /tmp/node-compile-cache
 COPY --from=connector-sdk-build /app/.generated/connector-sdk ./.generated/connector-sdk
 COPY --from=src /src/src ./src
-COPY --from=src /src/cli/src/canonical-json.ts /src/cli/src/credential-paths.ts /src/cli/src/render-job-command.ts /src/cli/src/render-source.ts /src/cli/src/scope-storage-key.ts /src/cli/src/tool-descriptor.ts /src/cli/src/web-release.ts ./cli/src/
+COPY --from=src /qm-cli/ ./
 COPY --from=src /src/cli/templates/slack-manifest.json ./cli/templates/slack-manifest.json
 COPY --from=src /src/skills-seed ./skills-seed
 COPY --from=src /src/plugins/onboarding ./plugins/onboarding

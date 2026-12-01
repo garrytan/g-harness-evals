@@ -1,0 +1,34 @@
+diff --git a/CHANGELOG.rst b/CHANGELOG.rst
+index e6a9808..492e2e0 100644
+--- a/CHANGELOG.rst
++++ b/CHANGELOG.rst
+@@ -1,3 +1,10 @@
++v7.2.1 (UNRELEASED)
++===================
++
++- Detect an empty RRCache in ``popitem()`` for custom ``choice`` functions
++  that do not raise ``IndexError`` on an empty sequence.
++
++
+ v7.2.0 (2026-09-16)
+ ===================
+ 
+diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py
+index c9eecb2..ca5ec0a 100644
+--- a/src/cachetools/__init__.py
++++ b/src/cachetools/__init__.py
+@@ -359,10 +359,11 @@ class RRCache(Cache):
+         """Remove and return a random `(key, value)` pair."""
+         try:
+             key = self.__choice(self.__keys)
+-        except IndexError:
++        except Exception:
++            if self.__keys:
++                raise
+             raise KeyError("%s is empty" % type(self).__name__) from None
+-        else:
+-            return (key, self.pop(key))
++        return (key, self.pop(key))
+ 
+     def clear(self):
+         Cache.clear(self)

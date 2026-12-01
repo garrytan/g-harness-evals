@@ -1,0 +1,52 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 7ff4e32..11978ca 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,13 @@ for an average of one 33-commit release about every 9 weeks. Versions
+ are named according to the [CalVer](https://calver.org) versioning
+ scheme (`YY.MINOR.MICRO`).
+ 
++23.1.0
++------
++*(unreleased)*
++
++* Support pickling [OMD][dictutils.OrderedMultiDict] on Python 3, keeping
++  repeated keys, their order and any instance attributes set on subclasses
++
+ 23.0.0
+ ------
+ *(February 19, 2023)*
+diff --git a/boltons/dictutils.py b/boltons/dictutils.py
+index 31a1951..99bf04d 100644
+--- a/boltons/dictutils.py
++++ b/boltons/dictutils.py
+@@ -173,6 +173,11 @@ class OrderedMultiDict(dict):
+        behavior, just use :meth:`~OrderedMultiDict.todict()`.
+ 
+     """
++    def __new__(cls, *a, **kw):
++        ret = super(OrderedMultiDict, cls).__new__(cls)
++        ret._clear_ll()
++        return ret
++
+     def __init__(self, *args, **kwargs):
+         if len(args) > 1:
+             raise TypeError('%s expected at most 1 argument, got %s'
+@@ -185,6 +190,17 @@ class OrderedMultiDict(dict):
+         if kwargs:
+             self.update(kwargs)
+ 
++    def __getstate__(self):
++        extra = sorted(k for k in self.__dict__ if k not in ('_map', 'root'))
++        if extra:
++            raise TypeError('cannot pickle %s with instance attributes: %s'
++                            % (self.__class__.__name__, ', '.join(extra)))
++        return list(self.iteritems(multi=True))
++
++    def __setstate__(self, state):
++        self.clear()
++        self.update_extend(state)
++
+     def _clear_ll(self):
+         try:
+             _map = self._map

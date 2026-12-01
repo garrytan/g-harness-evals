@@ -1,0 +1,43 @@
+diff --git a/src/mistune/__init__.py b/src/mistune/__init__.py
+index 42b5d6f..843805b 100644
+--- a/src/mistune/__init__.py
++++ b/src/mistune/__init__.py
+@@ -8,6 +8,7 @@ plugins, compatible with CommonMark 0.31.2.
+ Documentation: https://mistune.lepture.com/
+ """
+ 
++import copy
+ from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple, Union
+ 
+ from .block_parser import BlockParser
+@@ -22,14 +23,16 @@ RendererRef = Union[Literal["html", "ast"], BaseRenderer]
+ 
+ 
+ def create_markdown(
+-    escape: bool = True,
++    escape: Optional[bool] = None,
+     hard_wrap: bool = False,
+     renderer: Optional[RendererRef] = "html",
+     plugins: Optional[Iterable[PluginRef]] = None,
+ ) -> Markdown:
+     """Create a Markdown instance based on the given condition.
+ 
+-    :param escape: Boolean. If using html renderer, escape html.
++    :param escape: Boolean. If using html renderer, escape html. When it is
++        ``None``, a renderer instance keeps its own escape setting; otherwise
++        the flag applies to a copy of the instance.
+     :param hard_wrap: Boolean. Break every new line into ``<br>``.
+     :param renderer: renderer instance, default is HTMLRenderer.
+     :param plugins: List of plugins.
+@@ -47,7 +50,10 @@ def create_markdown(
+         # explicit and more similar to 2.x's API
+         renderer = None
+     elif renderer == "html":
+-        renderer = HTMLRenderer(escape=escape)
++        renderer = HTMLRenderer(escape=True if escape is None else escape)
++    elif escape is not None and isinstance(renderer, HTMLRenderer):
++        renderer = copy.copy(renderer)
++        renderer._escape = escape
+ 
+     inline = InlineParser(hard_wrap=hard_wrap)
+     real_plugins: Optional[Iterable[Plugin]] = None

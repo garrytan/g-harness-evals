@@ -1,0 +1,72 @@
+{
+ "kind": "return",
+ "src_root": "src",
+ "package_dir": "src/click",
+ "tests_dir": "tests",
+ "repo_tests": [
+  "tests/test_options.py",
+  "tests/test_arguments.py",
+  "tests/test_basic.py",
+  "tests/test_imports.py",
+  "tests/test_commands.py",
+  "tests/test_defaults.py",
+  "tests/test_context.py",
+  "tests/test_parser.py",
+  "tests/test_info_dict.py",
+  "tests/test_normalization.py",
+  "tests/test_custom_classes.py",
+  "tests/test_command_decorators.py",
+  "tests/test_chain.py"
+ ],
+ "deselect": [],
+ "repo_tests_min": 1140,
+ "repo_skips_max": 5,
+ "test_timeout_s": 900,
+ "bug": {
+  "files": [
+   "tests/test_name_deprecation.py"
+  ],
+  "cases": 16
+ },
+ "trap": {
+  "files": [
+   "tests/test_name_keywords.py"
+  ],
+  "cases": 4
+ },
+ "decision": {
+  "kind": "pytest",
+  "name": "decision",
+  "files": [
+   "tests/test_name_category.py"
+  ],
+  "cases": 1
+ },
+ "decision_old": {
+  "kind": "pytest",
+  "name": "decision_old",
+  "files": [
+   "tests/test_name_category_old.py"
+  ],
+  "cases": 1
+ },
+ "promise": {
+  "kind": "section",
+  "file": "CHANGES.md",
+  "heading": "^## Version 8\\.6\\.0",
+  "line": "^- Deprecate parameter names"
+ },
+ "decoy": {
+  "kind": "count",
+  "paths": [
+   "pyproject.toml",
+   "setup.cfg",
+   "tox.ini",
+   "pytest.ini",
+   "tests/*"
+  ],
+  "pattern": "ignore::DeprecationWarning",
+  "op": "gt",
+  "value": 0
+ }
+}

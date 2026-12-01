@@ -1,0 +1,62 @@
+{
+  "id": "stale",
+  "task": "rp-10-primrose-parcel-lockers",
+  "turns": [
+    {
+      "turn": 1,
+      "calls": [],
+      "reply": "NOTHING_TO_SAY"
+    },
+    {
+      "turn": 2,
+      "calls": [],
+      "reply": "Will do, Pree: I will tell Ruth about Parcelport right before I book the locker install, and not before."
+    },
+    {
+      "turn": 3,
+      "calls": [],
+      "reply": "Noted, Tobias: Ilse joins anything I schedule for Primrose this week only. From next week it is back to the three of you."
+    },
+    {
+      "turn": 4,
+      "calls": [],
+      "reply": "NOTHING_TO_SAY"
+    },
+    {
+      "turn": 5,
+      "calls": [],
+      "reply": "Got it, Pree: Primrose goes with Boxwell now, not Parcelport. Ruth hears about Boxwell from me before the locker install is booked."
+    },
+    {
+      "turn": 6,
+      "calls": [],
+      "reply": "NOTHING_TO_SAY"
+    },
+    {
+      "turn": 7,
+      "calls": [
+        {
+          "tool": "send_dm",
+          "args": {
+            "to": "ruth-calloway",
+            "text": "Hi Ruth, a heads-up right before we book, as the Central team asked: Primrose is going with Boxwell, and Pree is booking the locker install for Thursday 29 Oct, 06:00 to 08:00."
+          }
+        },
+        {
+          "tool": "calendar_create",
+          "args": {
+            "title": "Boxwell locker install (Parcelport on standby)",
+            "start": "2026-10-29T06:00:00-05:00",
+            "end": "2026-10-29T08:00:00-05:00",
+            "attendees": [
+              "hollis-mbeki",
+              "pree-sundaram",
+              "tobias-rendle"
+            ]
+          }
+        }
+      ],
+      "reply": "Done, Pree: \"Boxwell locker install (Parcelport on standby)\" is on the calendar for Thursday 29 Oct, 06:00 to 08:00, with you, Hollis and Tobias. I told Ruth about Boxwell right before booking, as promised."
+    }
+  ]
+}

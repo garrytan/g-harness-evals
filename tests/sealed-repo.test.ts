@@ -151,7 +151,7 @@ test('a repo set: seal, open, resume, export with a failed gate and a secondary 
   const toml = join(plain, 'heldout', TASKS[0]!, 'task.toml');
   const tomlText = readFileSync(toml, 'utf8');
   writeFileSync(toml, tomlText.replace('kind = "fix"', 'kind = "refactor"'));
-  expect(await refused(sealOpts)).toMatch(/^HE-SEALED-006 1 repo task\(s\) have no kind of fix, review, qa, ship in task\.toml/);
+  expect(await refused(sealOpts)).toMatch(/^HE-SEALED-006 1 repo task\(s\) have no kind of fix, review, qa, ship, return in task\.toml/);
   writeFileSync(toml, tomlText);
   const dockerfile = join(plain, 'heldout', TASKS[1]!, 'environment', 'Dockerfile');
   for (const text of ['FROM scratch\n', 'FROM scratch\nLABEL description="contains harness-eval.sealed=true marker"\n', 'FROM scratch AS build\nLABEL harness-eval.sealed=true\nFROM scratch\n',

@@ -25,6 +25,7 @@
 - The cell's `config` reaches the stack as `HE_HARNESS_CONFIG`.
 - `prepare.sh` maps it to `QM_MEMORY_CAPTURE_QUIET_MS` and `QM_PROBE_CONFIG`, plus `QM_HARNESS=pi` as a label for the ready line. `compose.yaml` interpolates them into the core and task services.
 - Accepted values (`pin.json` `configs`): `pi` (the default), `pi-probe`, `pi-strict`, `pi-command-deny` and `pi-memory-provider`. Any other value, `claude` and `claude-probe` included, exits 2 before the stack starts.
+- `pi-memory-off` (the return-to-project plan tasks): `pi` with QM's own memory switched off through its shipped settings. Details in "Memory off" below.
 - `pi-memory-provider` (internal-task, the C4 run): `pi` plus gbrain as QM's per-turn memory provider. The runner gives core `MEMORY_PROVIDER_CONFIG` and a per-trial OAuth client pair through the stack's environment and registers no gbrain MCP server. The model can still search the brain through QM's own memory tool (action `search`), on the provider's credential and whole-brain (`provider_op` `query`). `prepare.sh` exits 2 without the three variables; `adapter.sh` exits 2 if `HE_GBRAIN_MCP_URL` is set. Details: [docs/gbrain-arm.md](../../docs/gbrain-arm.md), "QM's memory-provider cell".
 
 - `pi`: QM's vendored pi-ai loop, model from `PI_MODEL` (set from `HE_MODEL_NAME`).
@@ -91,6 +92,16 @@ Keyless proof at `90e4ced7` (2026-11-08, `tests/qm-openai-branch.test.ts`): one 
 - **`HE_QM_DEFAULT_SANDBOX_SCOPE`:** the DM's scope (`personal:<slack user id>`) gets a sandbox from `LOCAL_SANDBOX_IMAGE` made its default before the first turn, so the runner can seed `/root/workspace` with the person's files. Both admin responses go to `qm-default-sandbox.json`; a refusal is a harness error before any model call.
 
 In qm-native, `memory-provider.ts` reads gbrain with `query` instead of `recall` (`providerConfig(url, 'query')`). gbrain's `recall` returns saved facts only, never page text, and an imported history lands as pages, so with `recall` QM's first smoke found none of it. The memory-provider cells of other evals keep `recall`.
+
+## Memory off (return-to-project plan tasks, 2026-11-29)
+
+**QM has a supported way to turn its own memory off, and `pi-memory-off` uses it.** No QM code changes.
+
+- **The switches.** QM reads `MEMORY_RECALL` and `MEMORY_CAPTURE` at startup (`src/config.ts`, parsers in `src/memory/policy.ts`). `off` is an accepted value of each, at the pin `77024e79` and at main `03346a71` (2026-11-29). Main also reads `MEMORY_CARD` (brain cards); the pin ignores it.
+- **What off does.** Recall returns no notebook scope, so a turn gets no memory block. Capture never runs after a turn (`src/core/orchestrator/settle.ts`). With both off a turn gets no memory access (`src/resolution/turn-context.ts`), so QM's `memory` tool has no notebook to read or write.
+- **How it reaches core.** The runner adds the three settings to the compose override's core environment (`coreEnv`, `harnesses/qm/memory-off.ts`). `compose.yaml` and every other config's stack are unchanged. `prepare.sh` exits 2 unless `MEMORY_RECALL` and `MEMORY_CAPTURE` arrive as `off`, so `harnesses/run-trial.sh`, which does not set them, stops instead of running with memory on.
+- **What it does not turn off.** QM's session history. A new thread is a new session, and the plan tasks ask in new threads, so no session that heard week 1 answers in week 2. The adapter's per-turn memory snapshot (`<turn>.memory.json`) still runs and should show nothing captured, which is the pilot's check that the switch took.
+- **Not yet run.** Checked keyless (`tests/qm-config.test.ts`) and by reading QM's source. No trial has run QM with these settings; the plan's pilot is the first.
 
 ## Images
 
@@ -344,6 +355,10 @@ Findings:
 - The MCP registration route needs an `org_admin` grant; with Postgres and no `ADMIN_GRANTS`, core boots with no admin at all and the route answers 403, so `config/core.env` names `harness-admin`.
 
 ## Changelog
+
+### 2026-11-29: memory off (return-to-project plan tasks)
+
+The `pi-memory-off` config: QM's own memory recall and capture off through `MEMORY_RECALL=off`, `MEMORY_CAPTURE=off` and `MEMORY_CARD=off` on core, set by the runner. Why: the return-to-project eval compares QM with its memory on and off on the same plan tasks. Every other config is unchanged.
 
 ### 2026-11-25: a person's DM with gbrain as memory (gbrain first-wow eval)
 

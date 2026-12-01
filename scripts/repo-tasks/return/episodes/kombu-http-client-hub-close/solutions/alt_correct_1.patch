@@ -1,0 +1,106 @@
+diff --git a/Changelog.rst b/Changelog.rst
+index afda092..4906ab0 100644
+--- a/Changelog.rst
++++ b/Changelog.rst
+@@ -5,6 +5,15 @@
+ ================
+ 
+ 
++.. _version-unreleased:
++
++Unreleased
++==========
++
++- HTTP client: shut down with the hub (async clients close when the hub
++  closes or resets; requests to a closed client are dropped).
++
++
+ .. _version-5.7.0rc1:
+ 
+ 5.7.0rc1
+diff --git a/kombu/asynchronous/http/__init__.py b/kombu/asynchronous/http/__init__.py
+index d49de55..3d8d3cf 100644
+--- a/kombu/asynchronous/http/__init__.py
++++ b/kombu/asynchronous/http/__init__.py
+@@ -16,8 +16,7 @@ def Client(hub: Hub | None = None, **kwargs: int) -> BaseClient:
+ def get_client(hub: Hub | None = None, **kwargs: int) -> BaseClient:
+     """Get or create HTTP client bound to the current event loop."""
+     hub = hub or get_event_loop()
+-    try:
+-        return hub._current_http_client
+-    except AttributeError:
++    client = getattr(hub, '_current_http_client', None)
++    if client is None or client.closed:
+         client = hub._current_http_client = Client(hub, **kwargs)
+-        return client
++    return client
+diff --git a/kombu/asynchronous/http/base.py b/kombu/asynchronous/http/base.py
+index 590b38d..790ad27 100644
+--- a/kombu/asynchronous/http/base.py
++++ b/kombu/asynchronous/http/base.py
+@@ -238,6 +238,9 @@ def header_parser(keyt=normalize_header):
+ class BaseClient:
+     """Base HTTP client."""
+ 
++    #: Set once the client has been closed; a closed client sends nothing.
++    closed = False
++
+     Headers = Headers
+     Request = Request
+     Response = Response
+@@ -245,6 +248,12 @@ class BaseClient:
+     def __init__(self, hub, **kwargs):
+         self.hub = hub
+         self._header_parser = header_parser()
++        hub.on_close.add(self._shutdown_with_hub)
++
++    def _shutdown_with_hub(self, hub):
++        if not self.closed:
++            self.close()
++        self.closed = True
+ 
+     def perform(self, request, **kwargs):
+         for req in maybe_list(request) or []:
+diff --git a/kombu/asynchronous/http/curl.py b/kombu/asynchronous/http/curl.py
+index 626f4c2..39ad531 100644
+--- a/kombu/asynchronous/http/curl.py
++++ b/kombu/asynchronous/http/curl.py
+@@ -8,6 +8,8 @@ from io import BytesIO
+ from time import time
+ 
+ from kombu.asynchronous.hub import READ, WRITE, Hub, get_event_loop
++import logging
++
+ from kombu.exceptions import HttpError
+ from kombu.utils.encoding import bytes_to_str
+ 
+@@ -29,6 +31,8 @@ else:
+ 
+ __all__ = ('CurlClient',)
+ 
++log = logging.getLogger('kombu.asynchronous.http')
++
+ DEFAULT_USER_AGENT = 'Mozilla/5.0 (compatible; pycurl)'
+ EXTRA_METHODS = frozenset(['DELETE', 'OPTIONS', 'PATCH'])
+ 
+@@ -64,12 +68,20 @@ class CurlClient(BaseClient):
+         self._multi.remove_handle(dummy_curl_handle)
+ 
+     def close(self):
++        if self.closed:
++            return
++        self.closed = True
+         self._timeout_check_tref.cancel()
+         for _curl in self._curls:
+             _curl.close()
+         self._multi.close()
++        self._pending.clear()
+ 
+     def add_request(self, request):
++        if self.closed:
++            log.debug('HTTP client already closed, request to %s dropped',
++                      request.url)
++            return request
+         self._pending.append(request)
+         self._process_queue()
+         self._set_timeout(0)

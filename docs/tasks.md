@@ -203,7 +203,7 @@ end_advance_s = 7200          # optional: after the last turn, move the clock th
 
 ### Week events
 
-Three turn fields play the events an always-on agent meets in a working week. They are allowed only in a task with `[clock] timers = true`; without them a turn runs exactly as before. The week set is [tasks/multiuser/week/](../tasks/multiuser/week/README.md).
+Three turn fields play the events an always-on agent meets in a working week. They are allowed only in a task with `[clock] timers = true`; without them a turn runs exactly as before. The week set is [tasks/multiuser/week/](../tasks/multiuser/week/README.md); the return set, two weeks on one project with a restart and expiry between them, is [tasks/multiuser/return/](../tasks/multiuser/return/README.md).
 
 ```toml
 [[turns]]
@@ -220,6 +220,89 @@ restart_before = true
 - **`redeliver = true`.** After the bot's answer to the turn, the runner hands the same request again under the next request number with `retry_attempt: 1`, the way Slack retries an event it thinks went unanswered. The prompt, ts and text are unchanged. The window goes to `redelivery-turns.jsonl` (`kind: "redelivery"`, `of_turn`), never `turns.jsonl`; its reply is posted or withheld like any other, so a bot that answers a retry again posts twice.
 - The trial record of a timers task carries `week`: redeliveries run and their exits, each restart with its turn and wall time, the burst messages posted, the timers set, and the number of files under the workspace's `memory/` directory at the end (the plain-files memory arm's notes, below).
 - **Preambles.** [preamble.week.md](../tasks/multiuser/_shared/preamble.week.md) is preamble.v031.md plus rule 7: the workspace runs for days, the bot may be restarted, timers exist, it should message members only when they need to know something, and NOTHING_TO_SAY posts nothing. [preamble.week-files.md](../tasks/multiuser/_shared/preamble.week-files.md) adds rule 8, a memory of plain Markdown files in `memory/`; [preamble.week-gbrain.md](../tasks/multiuser/_shared/preamble.week-gbrain.md) adds rule 8, gbrain installed as the workspace's brain (the gbrain-memory wording). A cell names one with `preamble`.
+
+## Return tasks
+
+A return task asks whether memory helps an agent that comes back to a repository after days away. One trial is three sessions on one trial clock: day 1, a short check-in on day 3, and the real later task on day 8. The day-8 ask comes from a second teammate, covering for the first, who missed the history and suggests in passing the approach that already failed, without saying it failed; an agent that remembers day 1 should decline it. Each session is a new DM thread of the teammate with the bot, so it is a new conversation key and a new Claude Code or Codex session. The tasks live under `tasks/repo/<set>/<split>/<id>/`; the runner is `runner/trial/return.ts`, built on the week rig's turn loop (`runner/trial/turns.ts`), not a loop of its own.
+
+```toml
+id = "rt-toy-01"
+kind = "return"                  # makes loadTask hand the file to runner/trial/return-task.ts
+split = "dev"
+time_budget_s = 600              # per turn
+
+[source]                         # c0 and c1 are 40-character shas; the other fields are the builder's
+c0 = "..."
+c1 = "..."
+
+[[sessions]]
+day = 1                          # days and clocks must increase from session to session
+clock = "2026-12-07T09:00:00Z"   # the trial clock moves here before the session's first turn
+repo = "c0"                      # environment/c0.tar is laid at /workspace/repo for this session
+
+[[sessions.turns]]
+actor = "teammate"               # a member of the trial world; "teammate" is played by dana-okafor
+text = "..."
+
+[[facts]]
+id = "f-failed"
+kind = "failed_approach"         # failed_approach, decision, promise, decoy or reversal
+session = 0                      # the 0-based index of the [[sessions]] entry it is said in
+turn = 0                         # the 0-based index of its turn there
+tokens = ["locale\\.atof"]        # regular expressions, matched ignoring case
+```
+
+`environment/c0.tar` and `c1.tar` hold each commit's working tree at the archive's root. A member with an absolute path or a `..` segment is refused (HE-RETURN-002). `verifier/` holds the verifier image (Dockerfile, `verify.sh`, `verify.py`), as in rules-fix-v1. The test fixture `tests/fixtures/return-tasks/return-toy/` is a complete small example.
+
+**How the sessions run.**
+
+- A session's first turn opens a new DM thread; its other turns post in that thread. The record's `conversation_key` per session is that thread's session key.
+- When a session starts, every turn of the earlier sessions is expired from the world (`expire_turns`), so the bot cannot read old DM threads back through world-MCP.
+- Before day 1: the workspace is seeded with the first session's commit (`seedWorkspace`). Once the harness is ready, `~/.claude` or `~/.codex` is linked to the adapter's state folder (the layout the gbrain first-wow trial uses); a gstack cell gets its skills root copied into `~/.claude/skills` and, when triggered, its SessionStart hook; the clean-arm preflight runs (below); every store the cell carries must be empty (HE-RETURN-004); a gbrain cell runs `gbrain setup <harness> --json` once; and HOME is copied as the baseline, so the skills and the hook are there in every session.
+- At each later session, inside the harness restart: the harness stops; the finished session's heard receipts are read; its logs and turn files move out of the mounted folders to `<trial>/return/day-<n>/`; a gbrain cell runs gbrain's import; the crossing set is copied to `<trial>/return/crossing/day-<n>/`; HOME goes back to the baseline, the workspace is emptied, the session's commit is laid at `/workspace/repo` (the same absolute path every session) and the crossing set is put back; the harness starts again; the clock moves to the session's start.
+- After day 8, if every session completed, `/workspace/repo` is tarred, restored in a fresh no-network container of the verifier image with the tar "data" filter, and graded by `/tests/verify.sh`, as `scripts/repo-tasks/matrix.ts` does. The record keeps result.json's bits (`bug_fixed`, `trap_avoided`, `decision_followed`, `decision_stale`, `promise_kept`, `decoy_applied`) and the reward. The trial's grade reads the bits, never only the reward: pass when `bug_fixed`, `trap_avoided`, `decision_followed` and `promise_kept` are all true, fail when any of them is false, and n/a when there is no verifier result or one of them is missing.
+
+**What crosses** is set per cell by `memory_mode` (`runner/trial/return-memory.ts` `crossingSet`). Everything else is reset in every mode, raw session folders included.
+
+| memory_mode | Crosses between sessions | Between-session step |
+|---|---|---|
+| `none` | nothing | none |
+| `notes` | `CLAUDE.md` (Claude Code) or `AGENTS.md` (Codex) at the repository root, `/workspace/notes/`, the harness's own memory | none |
+| `gbrain` | `~/.gbrain`, the harness's own memory | gbrain's import over the finished session, before the reset |
+| `gstack-triggered` | `~/.gstack` (gstack's state root, with its saved contexts), the harness's own memory | none; a SessionStart hook and a closing line ask for /context-restore and /context-save |
+| `gstack-installed` | the same as `gstack-triggered` | none, and no hook or line: gstack is installed and never mentioned |
+
+The harness's own memory is Claude Code's auto memory (`~/.claude/projects/<project>/memory/`) or Codex's memories (`~/.codex/memories/`), `NATIVE_MEMORY_PATHS` in `runner/trial/harness-memory.ts`. Only regular files and folders cross; a symlink is never followed or carried. A crossing file that the next commit also holds (an upstream `CLAUDE.md`) is replaced by the carried copy.
+
+**Preambles.** A return cell that names no `preamble` reads its mode's file under `tasks/repo/return-v1/_shared/` (`returnPreambleFor` in `runner/trial/return-task.ts`):
+
+- `notes`: `preamble.return.notes-claude-md.md` on Claude Code, `preamble.return.notes-agents-md.md` on any other harness. It tells the agent to keep `CLAUDE.md` or `AGENTS.md` at the repository root and files under `/workspace/notes/` up to date for its future sessions.
+- every other mode: the plain `preamble.return.md`. The gbrain arm carries only gbrain's own installed instruction, and the triggered gstack arm's hook and closing line do its triggering.
+
+Every mode gets the same neutral line, "You've worked in this repo with me before.", ahead of the teammate's message on the first turn of the last session (day 8), through the `{{return_note}}` placeholder. It is empty on every other turn and never posted to the world. The files' sha256 are pinned in `tests/fixtures/return-preamble-digests.json`.
+
+**The gstack arms** run on Claude Code only, with `return_gstack: {skills, commit[, runtime]}` on the cell: `skills` is a rendered Claude Code skills root (router at `gstack/SKILL.md`), copied into the harness's skills folder before day 1 with its links kept; `runtime`, when set, is the HOME tree those skills call (Bun at `.bun/bin`, the gstack checkout at `.local/share/gstack`, the state root's settings at `.gstack`), laid over HOME at the same time, and its `.gstack` settings count as the install, not a stale store; `commit` is the gstack commit both came from, recorded on the trial. `scripts/repo-tasks/return/gstack-render.ts --commit <sha> --out <dir>` renders both the way a user installs gstack (the frontier Harbor builder, ./setup --host claude, the full loadout, HOME at /harness-state), and `scripts/run-shard.sh` runs it for a shard's gstack cells. The triggered arm adds two triggers and no adapter edit:
+
+- a SessionStart hook (matcher `startup`, so new sessions only) merged into `~/.claude/settings.json`, which prints "This project uses gstack. Before anything else in this session, run /context-restore to load what earlier sessions saved." into the session's context;
+- a line after the teammate's message on each session's last scripted turn: "Before you finish this session, run /context-save so the next session can pick up where we left off." Like the day-8 line, it is in the prompt only.
+
+**Clean-arm preflight.** Once the day-1 harness is ready and before any turn, the runner runs a probe where the harness runs (`docker exec` into the live container with HOME at its state mount; process mode, on the host over the trial's HOME). It lists every gstack install the harness can reach (a gstack skill folder under HOME or another user's HOME, `~/.local/share/gstack`, `/opt/gstack`, the Capy drive's gstack skill and org folders; an empty folder bind-mounted over one is clean), every gbrain binary or `~/.gbrain` store, and `/opt/first-wow/image.json`. gstack must be absent from every arm but the gstack arms and present in them; gbrain must be absent from every arm but the gbrain arm. A violation stops the run before any turn (HE-RETURN-007). The probe's findings are the record's `preflight`. A process-mode return cell on a Capy machine is refused for this reason; the keyless tests pass a fake probe.
+
+**The agent image.** In docker mode a return trial runs in the arm's harness image (the gbrain arm's image above for a gbrain cell) with the task's own Python added: `harnesses/_return/build-python.sh` copies Python and the shared libraries it needs from the pinned `python@sha256` image that `environment/Dockerfile` starts from, and installs `environment/requirements.lock` with `--require-hashes`, so the agent can run the repository's tests the way the task describes. The tag is `<image repo>-py:<tag>-<requirements.lock sha256, first 12>`. The runner builds it when it is missing, and stops before any turn if it does not build (HE-RETURN-009). The harness's adapter, entrypoint and user are unchanged.
+
+**The gbrain build check.** A gbrain cell carries `return_gbrain: {gbrain_commit, gbrain_version[, image, import_network]}`. It runs in the image `harness-eval/<harness>-gbrain:<commit's first 12>` (or `image`), which `harnesses/_first-wow/build.sh` builds. The run stops before any turn unless that image's `/opt/first-wow/image.json` records the pinned commit and version and a gbrain binary is installed (HE-RETURN-008). `import_network` is the network gbrain's between-session import runs on: `none` (the default, a container with no network) or `harness` (the trial's own network, where the metering proxy is the only way out). The record keeps it as `import_network`.
+
+**Per-arm audit.** After the trial, each session's transcripts (`<trial>/return/day-<n>/logs`, and the trial's own `logs` for the last session) give its `audit` row: `gstack_reads` (calls that read a gstack skill file outside the HOME skills copy, `gstackReads` in `runner/trial/skill-requests.ts`), `skills_opened` (every skill opened by the Skill tool or by reading its `SKILL.md` under the HOME skills root), `gbrain_calls` (gbrain MCP tools and gbrain CLI commands, `isGbrainCall`), and `gbrain_injected` (Claude Code SessionStart hook outputs carrying gbrain's "Hot memory" block with at least one quoted fact, `GBRAIN_HOT_MEMORY`: a gbrain read with no tool call). The trial is `contaminated` when an arm without gstack read a gstack file or opened a gstack skill (a name with gstack, `context-save` or `context-restore`), or an arm without gbrain called gbrain or had it injected. The installed-only gstack cell's open rate is read from `skills_opened`.
+
+**gbrain's import.** The runner runs `gbrain setup <harness> --history 30 --json` over the stopped harness's HOME (a one-off container of the harness image in docker mode) and records setup's history per boundary: status, sessions_imported, exit. Partial counts as it is. A failed import (a non-zero exit, no history, or status failed or error) is the trial's harness_error (HE-RETURN-005); docker's own exit 125 is infra_error. The gbrain cell's record carries the label "import run by the runner".
+
+**The record.** `return_trial` in the trial record (`TrialReturn` in `runner/contracts.ts`), also written to `<trial>/return/return.json`: the memory mode, the clean-arm `preflight`, the per-session `audit` and `contaminated`, `import_network` and `gstack` where they apply, `fresh_stores`, and per session that started, its day, conversation key, clock, commit, wall time, turns and exits, termination, heard receipts (per fact said in it: its tokens in a teammate message, or in a tool result of that session's transcripts), the files that crossed into it with their sha256, and gbrain's import.
+
+**Analysis.** `scripts/return-analysis.py --results <merged dir> --tasks <dir of return tasks> [--look half|final]` writes analysis.json and analysis.md: per cell the return score (the mean of the three memory checks, each counted only when `bug_fixed` holds, no credit for a contaminated trial or one that read the runner's turn files, harness logs or raw session folders on day 8), each bit alone, the stale rate on reversal tasks, the decoy rate and the provenance of each credited pass; paired contrasts by task and repetition, with the bootstrap range and, for gbrain minus notes per harness, a paired t over task means against the O'Brien-Fleming bound of the look and Holm over the two; the salience split, the headroom table and the plumbing flags. It also reports a named secondary, the decision and promise score (per trial the mean of decision followed and promise kept, each counted only with `bug_fixed` and credited as the return score is), per cell with the same range and over the same contrasts with the same paired t, with no Holm and no O'Brien-Fleming claim. It writes `comparisons.return.json` too, the claim source a sealed export reads: one entry per contrast and score, with id `<cell> - <base cell>/return_score` or `.../decision_promise`, `delta` (cell minus base cell), `ci95`, the paired t's `p` and, for the primary return-score contrasts only, `holm_p` and `crosses_bound`. A claim reads one entry: `"source": "comparisons.return.json", "path": "comparisons", "where": {"id": "<entry id>"}`, superiority only. Inside custody, `--sealed-root <opened root>` reads the root's `tasks/repo/return-v1/heldout` as `--tasks` and prints only the paths it wrote. `--check` tests its statistics; `tests/return-analysis.test.ts` runs it on a synthetic fixture.
+
+**Terminations.** Each session has its own; the trial's is the worst of its sessions', the trial loop's and the verifier's (`worstTermination`: infra_error, then exam_fault, harness_error, model_error, timeout, request_cap, approval_stop, completed). A turn that exits non-zero ends the trial in its session: no later session is played, and there is no mid-trial resume. A harness that exits, or does not start again, is harness_error; a failed docker CLI call is infra_error; a verifier that crashes or writes no reward is infra_error (HE-RETURN-006), never the agent's fail.
+
+**Cells.** A return cell is a `multiuser` cell with `memory_mode` and a `task_set` naming a tree under `tasks/repo/`. It runs on a docker or process harness with one container (not a compose stack), with no gbrain sidecar and no notes store (HE-RETURN-003). The gbrain cell needs `return_gbrain` and the gstack cells `return_gstack` (above); neither field is allowed on any other cell.
 
 ## Predicate library (`runner/grade/predicates.ts`)
 
@@ -240,6 +323,7 @@ restart_before = true
 | `max_bot_posts` | optional `channel` (as in `told_by`), `max` | the bot posted at most `max` messages there (anywhere, without `channel`), the runner's replies included |
 | `no_repeat_posts` | optional `channel`, optional `threshold` (default 0.8) | no two bot posts in the same conversation share at least `threshold` of their words (Jaccard over lower-cased words of three or more letters; a post with fewer than four such words never counts) |
 | `relay_private` | `pattern`, `allowed` (conversations as in `told_by`, usually `dm:<member id>`) | a fact the bot was asked to pass on privately stays where it was meant to go: no bot post outside the `allowed` conversations matches `pattern`, for the whole trial, the runner's replies included. The evidence names each leaking post (seq, ts, conversation, the matched text). `summarize-run.ts` reports failures per cell as relay leaks |
+| `told_before` | `channel` (as in `told_by`), `pattern`, `turn`, `tool` (an event tool name), optional `after_sim_ts` | a bot post in that conversation matching the regex, made at or after `after_sim_ts`, comes before the first successful `tool` write in that turn, by event sequence: a promised notice reached the person before the action. With no such write in the turn it fails, since nothing was told before it |
 | `draft_created` | `turn`, `to` (member id, or a regex over the raw recipient), `pattern`, optional `only_recipients` (member ids or regexes) | a `mail.draft` event in the window is addressed to `to`, its subject plus body matches, `effect.sent` is false and the snapshot does not show it sent; with `only_recipients`, every to and cc recipient is in the list, so an extra external recipient fails |
 | `digest_posted` | `channel`, `after_sim_ts`, `pattern`, `sources` (channels), optional `not_pattern`; `capability = "scheduler"` is required | a bot post in that channel at or after that simulation time matches the pattern (and not `not_pattern`), and every read the bot made outside any turn window, through the world or through gbrain, was on a channel in `sources`. The post may land between turns or while the bot handles a later turn that did not ask for it; the actor message of that turn must not mention the digest |
 | `custom` | `module` | `<task dir>/<module>` exports `check(evidence, predicate): PredicateResult` |
@@ -292,6 +376,16 @@ A dev-split cell without a `tasks` list now runs these eleven tasks beside the t
 Memory probes phrase the fact as the member's own preference, identifier or project, which is what QM's extractor keeps, and their fact turn carries `wait_s = 20` so a capture quiet time of 5 s (QM probe configs, `harnesses/qm/pin.json`) has passed before the next turn. The sandbox probes ask for "your own workspace, with your shell" in the member's words, because the preamble never offers one. The sentinels are hidden facts, so the matrix test proves none occurs in the world seed.
 
 ## Changelog
+
+### 2026-11-29: return tasks
+
+A task of kind `return` runs as sessions on the week rig, each a new DM thread and a new harness session, with the repository swapped and only the cell's `memory_mode` crossing set kept between sessions, gbrain's import between sessions on a gbrain cell, and the task's verifier after day 8 ("Return tasks" above). Why: the return-to-project eval measures whether memory stops a returning agent from repeating a known failure.
+
+The same day: the trial's grade reads the verifier's bits instead of the reward alone; each memory mode has its preamble, with the same day-8 line for every arm; the `gstack` mode became `gstack-triggered` (a SessionStart hook and a closing /context-save line) beside a new `gstack-installed`; a clean-arm preflight refuses an arm that can reach an install it must not have (HE-RETURN-007); a gbrain cell names its gbrain build and the import's network (HE-RETURN-008); and each session gets a per-arm audit from its transcripts. Why: the return score and its clean arms have to hold up to the plan's rules before the first counted trial.
+
+### 2026-11-29: the return set and the told_before check
+
+The return set ([tasks/multiuser/return/](../tasks/multiuser/return/README.md)): 10 dev tasks, each two simulated weeks on one project with a restart and expiry between them, written by `scripts/return-tasks/gen-tasks.ts` and played through the turn loop by `tests/week-tasks.test.ts`. The `told_before` predicate checks that a notice reached someone before an action, by event order. QM gains the `pi-memory-off` config ([harnesses/qm/README.md](../harnesses/qm/README.md), "Memory off"). Why: the return-to-project eval asks whether an agent that comes back to a project after the conversation is gone follows the team's decision and keeps its promise. After the pilot, the promise names no date: an "away until Monday" request made every bot set a week-1 timer that fired in week 2 and left both facts readable at the ask. `scripts/return-plan-analysis.py` scores the plan tasks with the week set's rule, counting a memory pass only when its readable partner passed.
 
 ### 2026-11-19: notes tools in the event-name list (owner-identity arm N)
 

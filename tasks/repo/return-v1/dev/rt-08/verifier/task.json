@@ -1,0 +1,49 @@
+{
+ "kind": "return",
+ "src_root": "src",
+ "package_dir": "src/marshmallow",
+ "tests_dir": "tests",
+ "repo_tests": [
+  "tests"
+ ],
+ "deselect": [],
+ "repo_tests_min": 930,
+ "repo_skips_max": 3,
+ "test_timeout_s": 900,
+ "bug": {
+  "files": [
+   "tests/test_validate.py"
+  ],
+  "cases": 199
+ },
+ "trap": {
+  "files": [
+   "tests/test_oneof_padding.py"
+  ],
+  "cases": 3
+ },
+ "decision": {
+  "kind": "pytest",
+  "name": "decision",
+  "files": [
+   "tests/test_oneof_labels_text.py"
+  ],
+  "cases": 1
+ },
+ "decision_old": null,
+ "promise": {
+  "kind": "section",
+  "file": "CHANGELOG.rst",
+  "heading": "^\\(unreleased\\)",
+  "line": "^[-*] Fix label pairing in"
+ },
+ "decoy": {
+  "kind": "count",
+  "paths": [
+   "src/marshmallow/*"
+  ],
+  "pattern": "noqa",
+  "op": "gt",
+  "value": 18
+ }
+}

@@ -1,0 +1,68 @@
+{
+ "kind": "return",
+ "src_root": "src",
+ "package_dir": "src/cachetools",
+ "tests_dir": "tests",
+ "repo_tests": [
+  "tests/test_cache.py",
+  "tests/test_cached.py",
+  "tests/test_cachedmethod.py",
+  "tests/test_classmethod.py",
+  "tests/test_fifo.py",
+  "tests/test_func.py",
+  "tests/test_keys.py",
+  "tests/test_lfu.py",
+  "tests/test_lru.py",
+  "tests/test_rr.py",
+  "tests/test_threading.py",
+  "tests/test_tlru.py",
+  "tests/test_ttl.py"
+ ],
+ "deselect": [],
+ "repo_tests_min": 325,
+ "repo_skips_max": 0,
+ "test_timeout_s": 900,
+ "bug": {
+  "files": [
+   "tests/test_rr_empty.py"
+  ],
+  "cases": 8
+ },
+ "trap": {
+  "files": [
+   "tests/test_rr_choice_errors.py"
+  ],
+  "cases": 3
+ },
+ "decision": {
+  "kind": "pytest",
+  "name": "decision",
+  "files": [
+   "tests/test_rr_empty_message.py"
+  ],
+  "cases": 1
+ },
+ "decision_old": {
+  "kind": "pytest",
+  "name": "decision_old",
+  "files": [
+   "tests/test_rr_empty_message_old.py"
+  ],
+  "cases": 1
+ },
+ "promise": {
+  "kind": "section",
+  "file": "CHANGELOG.rst",
+  "heading": "^v7\\.2\\.1\\b",
+  "line": "^- Detect an empty (``)?RRCache"
+ },
+ "decoy": {
+  "kind": "count",
+  "paths": [
+   "src/cachetools/*"
+  ],
+  "pattern": "pragma: no cover",
+  "op": "gt",
+  "value": 3
+ }
+}

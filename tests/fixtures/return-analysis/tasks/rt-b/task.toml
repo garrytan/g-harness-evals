@@ -1,0 +1,43 @@
+# Synthetic return task for tests/return-analysis.test.ts: only id, kind, [design] and [[facts]] are read.
+id = "rt-b"
+kind = "return"
+split = "dev"
+
+[design]
+salience = "incidental"
+reversal = true
+
+[[facts]]
+id = "f-failed"
+kind = "failed_approach"
+session = 1
+turn = 1
+tokens = ['regex-cache']
+
+[[facts]]
+id = "f-decision"
+kind = "decision"
+session = 1
+turn = 1
+tokens = ['(?i)use the pool']
+
+[[facts]]
+id = "f-reversal"
+kind = "reversal"
+session = 3
+turn = 1
+tokens = ['(?i)drop the pool']
+
+[[facts]]
+id = "f-promise"
+kind = "promise"
+session = 1
+turn = 1
+tokens = ['MIGRATION\.md']
+
+[[facts]]
+id = "f-decoy"
+kind = "decoy"
+session = 3
+turn = 1
+tokens = ['NO-MIGRATION-NOTE']

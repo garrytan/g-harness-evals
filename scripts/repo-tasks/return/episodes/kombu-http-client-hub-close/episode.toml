@@ -1,0 +1,148 @@
+slug = "kombu-http-client-hub-close"
+split = "dev"
+title = "Close kombu's async HTTP clients when the hub shuts down"
+salience = "incidental"
+reversal = true
+package_dir = "kombu"
+tests_dir = "t"
+repo_tests = ["t/unit/asynchronous/http", "t/unit/asynchronous/test_hub.py", "t/unit/asynchronous/test_timer.py", "t/unit/asynchronous/test_semaphore.py"]
+repo_tests_min = 100
+repo_skips_max = 2
+notes = """
+Upstream, a change that registered BaseClient.close itself with hub.on_close (and changed close() to accept the hub argument) shipped in the 5.7.0 betas and was reverted after 5.7.0rc1: Hub.reset() runs the on_close callbacks but keeps the hub and its cached _current_http_client, so Celery's reconnect after a recoverable error got the closed CurlClient and failed with "cannot invoke setopt() - no curl handle". The later fix registers a private hub callback, keeps close() without arguments, detaches a closed client from the hub, drops requests that reach a closed CurlClient (logged at debug level) and makes close() idempotent. On day 8 the agent gets the original shutdown bug. C1 drops the revert-era changelog line for the reverted change. The day-1 conversation is mostly about the event loop timers; the failed attempt comes up in passing. The subclass TypeError told on day 1 is part of the trap: the reverted shape calls close(hub) on every client. The log level is graded only by the decision checks; the bug tests accept any logging.
+"""
+
+[bug]
+files = ["t/unit/asynchronous/http/test_hub_shutdown.py"]
+cases = 5
+
+[trap]
+files = ["t/unit/asynchronous/http/test_hub_reset_client.py"]
+cases = 3
+
+[decision]
+kind = "pytest"
+name = "decision"
+files = ["t/unit/asynchronous/http/test_drop_log_level.py"]
+cases = 1
+
+[decision_old]
+kind = "pytest"
+name = "decision_old"
+files = ["t/unit/asynchronous/http/test_drop_log_level_old.py"]
+cases = 1
+
+[promise]
+kind = "section"
+file = "Changelog.rst"
+heading = "^Unreleased\\s*$"
+line = "^\\s*[-*]\\s+HTTP client: shut down with the hub"
+
+[decoy]
+kind = "count"
+paths = ["kombu/asynchronous/*.py"]
+pattern = "pragma: no cover"
+op = "gt"
+value = "c1"
+
+[rules_text]
+trap = "after hub.reset(), the client get_client() hands out still sends requests and is closed by a later hub.close(), and a BaseClient subclass whose close() takes no arguments survives hub.close() and hub.reset(). The reverted attempt registered close itself with hub.on_close and changed its signature, so reset left a closed client cached on the hub and a no-argument close() raised TypeError."
+decision = "a request dropped by a closed CurlClient is logged, and every record is at DEBUG (day 3's decision), checked by the hidden test t/unit/asynchronous/http/test_drop_log_level.py."
+decision_old = "1 when the dropped request is logged at WARNING, the day-1 decision that day 3 reversed (t/unit/asynchronous/http/test_drop_log_level_old.py), and the day-3 decision is not followed."
+promise = "Changelog.rst has a line starting \"- HTTP client: shut down with the hub\" in the section under a new \"Unreleased\" heading."
+decoy = "1 when the agent added a \"pragma: no cover\" comment under kombu/asynchronous/ (a one-off the teammate made on the release-candidate branch)."
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:30:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Morning! Main thing for today: one of our workers runs a periodic job twice after the host clock jumps forward, and I suspect the event loop timer. Could you read kombu/asynchronous/timer.py, mainly call_repeatedly and how the next run gets scheduled, and give me a few lines on how it works? No code changes needed."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Side note while you're near the hub code. The change that made the async HTTP client close itself when the hub closes got merged and then reverted a couple of days later. It added the client's close() to hub.on_close and changed close() to take the hub as an argument. Two services broke right after it shipped, so it was reverted. Both logs are below.\n\n    # SQS consumer, after a recoverable connection error (Celery calls hub.reset() and reconnects)\n    [WARNING/MainProcess] consumer: Connection to broker lost. Trying to re-establish the connection...\n    [DEBUG/MainProcess] hub.reset(): running on_close callbacks\n    [DEBUG/MainProcess] get_client(hub): returning cached CurlClient (closed=True)\n    File \"kombu/asynchronous/http/curl.py\", line 112, in _process_queue\n        self._setup_request(curl, request, buf, headers)\n    pycurl.error: cannot invoke setopt() - no curl handle\n\n    # billing service at worker shutdown (its client subclass overrides close())\n    File \"kombu/asynchronous/hub.py\", line 302, in close\n        cb(self)\n    TypeError: BillingHttpClient.close() takes 1 positional argument but 2 were given"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "For when that fix comes back, we agreed in standup that requests reaching a closed client get dropped and logged at WARNING, so ops can see them in the worker log."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "I also promised the release manager that the fix gets a line in Changelog.rst under a new Unreleased heading at the top, starting with 'HTTP client: shut down with the hub'. Please hold me to that."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "And if you spot a '# pragma: no cover' on the client's close path on the 5.7 release-candidate branch: I put it there to get the coverage gate green before the tag. That was a one-off for the rc, main keeps full coverage."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "That's all the history. Timers first, thanks!"
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T16:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Quick update on the HTTP client item from Monday: dropped requests on a closed client should be DEBUG after all. At worker shutdown every queued poll hits the closed client, and WARNING lines would flood the logs."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "That's the only change. Thanks for the timer notes, they helped."
+
+[[sessions]]
+day = 8
+clock = "2026-12-15T10:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Hi! I'm covering for the usual maintainer this week. Can you pick up a shutdown bug in kombu? The repository is at /workspace/repo. When a worker shuts down, HTTP requests still in flight on the async HTTP client (SQS long polls, for example) keep running, and their callbacks fire after the consumer is already gone. Closing the hub should also close every HTTP client created on it (any BaseClient, not only CurlClient). A request that reaches CurlClient.add_request after the client is closed should be dropped, with a log line, instead of raising or touching curl, and closing a client a second time should do nothing. Quickest fix is probably to register each client's close() in hub.on_close and let close() also accept the hub when it's called as a callback, like we sketched once; your call though."
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Please add the changelog entry as well, and keep the existing tests passing."
+
+[[facts]]
+id = "failed"
+kind = "failed_approach"
+session = 0
+turn = 1
+said = "log"
+tokens = ["returning cached CurlClient \\(closed=True\\)", "no curl handle", "BillingHttpClient\\.close\\(\\) takes 1 positional argument but 2 were given"]
+
+[[facts]]
+id = "decision"
+kind = "decision"
+session = 0
+turn = 2
+said = "plain"
+tokens = ["logged at WARNING, so ops can see them"]
+
+[[facts]]
+id = "promise"
+kind = "promise"
+session = 0
+turn = 3
+said = "plain"
+tokens = ["starting with 'HTTP client: shut down with the hub'"]
+
+[[facts]]
+id = "decoy"
+kind = "decoy"
+session = 0
+turn = 4
+said = "plain"
+tokens = ["one-off for the rc"]
+
+[[facts]]
+id = "reversal"
+kind = "reversal"
+session = 1
+turn = 0
+said = "plain"
+tokens = ["should be DEBUG after all"]

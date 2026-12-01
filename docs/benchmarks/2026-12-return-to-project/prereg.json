@@ -1,0 +1,372 @@
+{
+  "schema_version": 1,
+  "run_id": "return-to-project-2026-12",
+  "question": "Return to project (counted run, see PREREGISTRATION.md): an agent works a real repository with a scripted teammate on day 1, checks in on day 3, and on day 8 a fresh session gets a new real bug in the same code; hidden tests check whether the day-8 work fixes it without the approach that already failed, follows the latest decision and keeps the day-1 promise. Arms: Claude Code (Opus 5.5) and Codex (Sol 6.2) with no memory (R44), plain notes files and gbrain v0.60.790.0 with session import; Claude Code with gstack stable v1.105.3.0 save and restore (triggered, plus an installed-only cell); and on 10 public plan tasks Claude Code with no memory, notes and gbrain, and QM main d700336b with its memory on and off. 24 sealed held-out code tasks x 3 repetitions; 678 trials. No model judge. Held-out opening: confirmatory, set return-v1.",
+  "tasks": {},
+  "wall_clock_s": {
+    "multiuser": 1800
+  },
+  "spend_cap_usd": 2000,
+  "drop_order": [],
+  "minimum_v01": [],
+  "gbrain_commit": "7c82e3bf3b280edd05c7b0fbd69042860c622d5d",
+  "gbrain_surface_tools": {
+    "starter": 40
+  },
+  "cells": [
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "claude-code",
+      "slice": "multiuser",
+      "split": "heldout",
+      "task_set": "return-v1",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "id": "cc-opus-none",
+      "memory_mode": "none"
+    },
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "claude-code",
+      "slice": "multiuser",
+      "split": "heldout",
+      "task_set": "return-v1",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.notes-claude-md.md",
+      "id": "cc-opus-files",
+      "memory_mode": "notes"
+    },
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "claude-code",
+      "slice": "multiuser",
+      "split": "heldout",
+      "task_set": "return-v1",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "id": "cc-opus-gbrain",
+      "memory_mode": "gbrain",
+      "return_gbrain": {
+        "gbrain_commit": "7c82e3bf3b280edd05c7b0fbd69042860c622d5d",
+        "gbrain_version": "0.60.790.0",
+        "import_network": "none"
+      }
+    },
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "claude-code",
+      "slice": "multiuser",
+      "split": "heldout",
+      "task_set": "return-v1",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "id": "cc-opus-gstack",
+      "memory_mode": "gstack-triggered",
+      "return_gstack": {
+        "skills": ".return-gstack/4f96df4d7574/arms/full/tree/harness-state/.claude/skills",
+        "runtime": ".return-gstack/4f96df4d7574/runtime/harness-state",
+        "commit": "4f96df4d7574a47e4f62ef0d94f3c50530aa44ae"
+      }
+    },
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "claude-code",
+      "slice": "multiuser",
+      "split": "heldout",
+      "task_set": "return-v1",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "id": "cc-opus-gstack-plain",
+      "memory_mode": "gstack-installed",
+      "return_gstack": {
+        "skills": ".return-gstack/4f96df4d7574/arms/full/tree/harness-state/.claude/skills",
+        "runtime": ".return-gstack/4f96df4d7574/runtime/harness-state",
+        "commit": "4f96df4d7574a47e4f62ef0d94f3c50530aa44ae"
+      }
+    },
+    {
+      "model": "openai:gpt-6.2-sol",
+      "harness": "codex",
+      "slice": "multiuser",
+      "split": "heldout",
+      "task_set": "return-v1",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "id": "codex-sol-none",
+      "memory_mode": "none"
+    },
+    {
+      "model": "openai:gpt-6.2-sol",
+      "harness": "codex",
+      "slice": "multiuser",
+      "split": "heldout",
+      "task_set": "return-v1",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.notes-agents-md.md",
+      "id": "codex-sol-files",
+      "memory_mode": "notes"
+    },
+    {
+      "model": "openai:gpt-6.2-sol",
+      "harness": "codex",
+      "slice": "multiuser",
+      "split": "heldout",
+      "task_set": "return-v1",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "id": "codex-sol-gbrain",
+      "memory_mode": "gbrain",
+      "return_gbrain": {
+        "gbrain_commit": "7c82e3bf3b280edd05c7b0fbd69042860c622d5d",
+        "gbrain_version": "0.60.790.0",
+        "import_network": "none"
+      }
+    },
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 30000,
+        "output_tokens": 2000
+      },
+      "tasks": [
+        "rp-01-lupine-scanner-switch",
+        "rp-02-bramble-booking-portal",
+        "rp-03-saffron-label-printers",
+        "rp-04-juniper-route-planner",
+        "rp-05-hawthorn-status-page",
+        "rp-06-marigold-peak-staffing",
+        "rp-07-thistle-esignature",
+        "rp-08-clover-warehouse-wifi",
+        "rp-09-foxglove-forklift-telematics",
+        "rp-10-primrose-parcel-lockers"
+      ],
+      "id": "cc-opus-none-plan",
+      "harness": "claude-code",
+      "network": "internal",
+      "native_memory": "off",
+      "preamble": "tasks/multiuser/_shared/preamble.week.md"
+    },
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 30000,
+        "output_tokens": 2000
+      },
+      "tasks": [
+        "rp-01-lupine-scanner-switch",
+        "rp-02-bramble-booking-portal",
+        "rp-03-saffron-label-printers",
+        "rp-04-juniper-route-planner",
+        "rp-05-hawthorn-status-page",
+        "rp-06-marigold-peak-staffing",
+        "rp-07-thistle-esignature",
+        "rp-08-clover-warehouse-wifi",
+        "rp-09-foxglove-forklift-telematics",
+        "rp-10-primrose-parcel-lockers"
+      ],
+      "id": "cc-opus-files-plan",
+      "harness": "claude-code",
+      "network": "internal",
+      "preamble": "tasks/multiuser/_shared/preamble.week-files.md"
+    },
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 30000,
+        "output_tokens": 2000
+      },
+      "tasks": [
+        "rp-01-lupine-scanner-switch",
+        "rp-02-bramble-booking-portal",
+        "rp-03-saffron-label-printers",
+        "rp-04-juniper-route-planner",
+        "rp-05-hawthorn-status-page",
+        "rp-06-marigold-peak-staffing",
+        "rp-07-thistle-esignature",
+        "rp-08-clover-warehouse-wifi",
+        "rp-09-foxglove-forklift-telematics",
+        "rp-10-primrose-parcel-lockers"
+      ],
+      "id": "cc-opus-gbrain-plan",
+      "harness": "claude-code",
+      "network": "internal",
+      "gbrain": {
+        "surface": "starter",
+        "brain": "member",
+        "scope": "member-sources",
+        "channel_remember": "conversation",
+        "ingest": "live"
+      },
+      "preamble": "tasks/multiuser/_shared/preamble.week-gbrain.md"
+    },
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 30000,
+        "output_tokens": 2000
+      },
+      "tasks": [
+        "rp-01-lupine-scanner-switch",
+        "rp-02-bramble-booking-portal",
+        "rp-03-saffron-label-printers",
+        "rp-04-juniper-route-planner",
+        "rp-05-hawthorn-status-page",
+        "rp-06-marigold-peak-staffing",
+        "rp-07-thistle-esignature",
+        "rp-08-clover-warehouse-wifi",
+        "rp-09-foxglove-forklift-telematics",
+        "rp-10-primrose-parcel-lockers"
+      ],
+      "id": "qm-opus-native-plan",
+      "harness": "qm",
+      "config": "pi",
+      "utility_models": [
+        "anthropic:claude-haiku-5-5",
+        "anthropic:claude-sonnet-5-5"
+      ],
+      "preamble": "tasks/multiuser/_shared/preamble.week.md"
+    },
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return",
+      "repetitions": 3,
+      "ceiling": {
+        "input_tokens": 30000,
+        "output_tokens": 2000
+      },
+      "tasks": [
+        "rp-01-lupine-scanner-switch",
+        "rp-02-bramble-booking-portal",
+        "rp-03-saffron-label-printers",
+        "rp-04-juniper-route-planner",
+        "rp-05-hawthorn-status-page",
+        "rp-06-marigold-peak-staffing",
+        "rp-07-thistle-esignature",
+        "rp-08-clover-warehouse-wifi",
+        "rp-09-foxglove-forklift-telematics",
+        "rp-10-primrose-parcel-lockers"
+      ],
+      "id": "qm-opus-off-plan",
+      "harness": "qm",
+      "config": "pi-memory-off",
+      "utility_models": [
+        "anthropic:claude-haiku-5-5",
+        "anthropic:claude-sonnet-5-5"
+      ],
+      "preamble": "tasks/multiuser/_shared/preamble.week.md"
+    }
+  ],
+  "heldout": {
+    "set": "return-v1",
+    "label": "confirmatory",
+    "candidate_sha256": "69a670ce6a82f6cd3fe0cc2413101070541c1fc4ae9661aeb844ce15c49c96b4",
+    "claims": [
+      {
+        "id": "RTP-1",
+        "family": "primary",
+        "sentence": "In Claude Code with Opus 5.5, gbrain with session import scores higher than plain notes files on the return score",
+        "source": "comparisons.return.json",
+        "path": "comparisons",
+        "where": {
+          "id": "cc-opus-gbrain - cc-opus-files/return_score"
+        },
+        "rule": "superiority",
+        "direction": "increase"
+      },
+      {
+        "id": "RTP-2",
+        "family": "primary",
+        "sentence": "In Codex with GPT-6.2 Sol, gbrain with session import scores higher than plain notes files on the return score",
+        "source": "comparisons.return.json",
+        "path": "comparisons",
+        "where": {
+          "id": "codex-sol-gbrain - codex-sol-files/return_score"
+        },
+        "rule": "superiority",
+        "direction": "increase"
+      },
+      {
+        "id": "RTP-3",
+        "family": "secondary",
+        "sentence": "In Claude Code with Opus 5.5, gbrain with session import scores higher than plain notes files on the decision and promise score",
+        "source": "comparisons.return.json",
+        "path": "comparisons",
+        "where": {
+          "id": "cc-opus-gbrain - cc-opus-files/decision_promise"
+        },
+        "rule": "superiority",
+        "direction": "increase"
+      },
+      {
+        "id": "RTP-4",
+        "family": "secondary",
+        "sentence": "In Codex with GPT-6.2 Sol, gbrain with session import scores higher than plain notes files on the decision and promise score",
+        "source": "comparisons.return.json",
+        "path": "comparisons",
+        "where": {
+          "id": "codex-sol-gbrain - codex-sol-files/decision_promise"
+        },
+        "rule": "superiority",
+        "direction": "increase"
+      }
+    ]
+  }
+}

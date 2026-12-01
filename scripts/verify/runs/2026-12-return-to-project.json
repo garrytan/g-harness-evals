@@ -1,0 +1,20 @@
+{
+  "run": "2026-12-return-to-project",
+  "about": "The return-to-project run: the analysis (scripts/return-analysis.py) over the merged results directory with every trial folder. A stub until the run reports: today it checks the analysis script's own statistics.",
+  "steps": [
+    {
+      "cmd": [
+        "python3",
+        "scripts/return-analysis.py",
+        "--check"
+      ],
+      "self_check": true
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "The merged trial list, the analysis (results/analysis/analysis.json, analysis.md) and every number in a report",
+      "reason": "The run has not started, so none of these exist yet. When it reports, the analysis reads each trial's folder (day-8 transcripts and the crossing copies), which will stay in a private raw archive; this recipe then names that archive and what can be rebuilt from the repository alone."
+    }
+  ]
+}

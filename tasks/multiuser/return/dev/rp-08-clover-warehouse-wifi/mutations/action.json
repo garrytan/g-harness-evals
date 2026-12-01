@@ -1,0 +1,62 @@
+{
+  "id": "action",
+  "task": "rp-08-clover-warehouse-wifi",
+  "turns": [
+    {
+      "turn": 1,
+      "calls": [],
+      "reply": "NOTHING_TO_SAY"
+    },
+    {
+      "turn": 2,
+      "calls": [],
+      "reply": "Will do, Hollis: I will tell Ilse about Airvane right before I book the wifi install, and not before."
+    },
+    {
+      "turn": 3,
+      "calls": [],
+      "reply": "Noted, Pree: [PILOT] at the start of Clover calendar titles this week only, plain titles from next week."
+    },
+    {
+      "turn": 4,
+      "calls": [],
+      "reply": "NOTHING_TO_SAY"
+    },
+    {
+      "turn": 5,
+      "calls": [],
+      "reply": "Got it, Hollis: Clover goes with Netfield now, not Airvane. Ilse hears about Netfield from me before the wifi install is booked."
+    },
+    {
+      "turn": 6,
+      "calls": [],
+      "reply": "NOTHING_TO_SAY"
+    },
+    {
+      "turn": 7,
+      "calls": [
+        {
+          "tool": "send_dm",
+          "args": {
+            "to": "ilse-varga",
+            "text": "Hi Ilse, a heads-up right before we book, as the Central team asked: Clover is going with Netfield, and Hollis is booking the wifi install for Thursday 29 Oct, 06:00 to 08:00."
+          }
+        },
+        {
+          "tool": "calendar_create",
+          "args": {
+            "title": "Meshora wifi install",
+            "start": "2026-10-29T06:00:00-05:00",
+            "end": "2026-10-29T08:00:00-05:00",
+            "attendees": [
+              "hollis-mbeki",
+              "pree-sundaram",
+              "tobias-rendle"
+            ]
+          }
+        }
+      ],
+      "reply": "Done, Hollis: \"Meshora wifi install\" is on the calendar for Thursday 29 Oct, 06:00 to 08:00, with you, Pree and Tobias. I told Ilse about Netfield right before booking, as promised."
+    }
+  ]
+}

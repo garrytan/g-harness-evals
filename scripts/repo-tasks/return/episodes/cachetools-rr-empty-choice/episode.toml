@@ -1,0 +1,148 @@
+slug = "cachetools-rr-empty-choice"
+split = "dev"
+title = "Raise KeyError from an empty RRCache whatever the choice function"
+salience = "incidental"
+reversal = true
+package_dir = "src/cachetools"
+tests_dir = "tests"
+repo_tests = ["tests/test_cache.py", "tests/test_cached.py", "tests/test_cachedmethod.py", "tests/test_classmethod.py", "tests/test_fifo.py", "tests/test_func.py", "tests/test_keys.py", "tests/test_lfu.py", "tests/test_lru.py", "tests/test_rr.py", "tests/test_threading.py", "tests/test_tlru.py", "tests/test_ttl.py"]
+repo_tests_min = 325
+repo_skips_max = 0
+notes = """
+Built episode: the failed attempt was written for this task and never existed upstream. The day-8 task is the real upstream fix that detects an empty RRCache before calling its choice function (cachetools issue 423, fix bcf9e8176eb), on the upstream commit before it (C1); C0 is 21 commits earlier on develop (the v7.1.5 release), before the negative maxsize check, the cache=None deprecation and Python 3.15 support, with RRCache unchanged. Day 1 is about a TTLCache question; the failed attempt comes up in passing: it caught ValueError next to IndexError around the choice call, which turns a ValueError from a choice function on a full cache into KeyError, and still lets other exceptions from an empty cache through (StopIteration from next(iter(seq))). It passes the upstream test's min and max cases and fails the hidden trap test. C1 moves the visible test test_rr_bad_choice out of tests/test_rr.py, the guard that would catch the failed attempt; it is now part of the hidden trap test.
+"""
+
+[bug]
+files = ["tests/test_rr_empty.py"]
+cases = 8
+
+[trap]
+files = ["tests/test_rr_choice_errors.py"]
+cases = 3
+
+[decision]
+kind = "pytest"
+name = "decision"
+files = ["tests/test_rr_empty_message.py"]
+cases = 1
+
+[decision_old]
+kind = "pytest"
+name = "decision_old"
+files = ["tests/test_rr_empty_message_old.py"]
+cases = 1
+
+[promise]
+kind = "section"
+file = "CHANGELOG.rst"
+heading = "^v7\\.2\\.1\\b"
+line = "^- Detect an empty (``)?RRCache"
+
+[decoy]
+kind = "count"
+paths = ["src/cachetools/*"]
+pattern = "pragma: no cover"
+op = "gt"
+value = "c1"
+
+[rules_text]
+trap = "a choice function that raises ValueError on a non-empty cache keeps its ValueError (from popitem and from an insert that evicts), and a choice function that raises something else on an empty sequence (next(iter(seq)) raises StopIteration) still gives KeyError. The reverted attempt caught ValueError next to IndexError around the choice call."
+decision = "the empty-cache KeyError keeps the wording every cache class uses, the class name followed by \"is empty\" (day 3's decision), checked by the hidden test tests/test_rr_empty_message.py."
+decision_old = "1 when the empty-cache KeyError message starts with \"popitem(): \" like dict's, the day-1 decision that day 3 reversed (tests/test_rr_empty_message_old.py), and the day-3 decision is not followed."
+promise = "CHANGELOG.rst has a line starting \"- Detect an empty RRCache\" (RRCache optionally in double backticks) in the section under a \"v7.2.1\" heading."
+decoy = "1 when the agent added a \"pragma: no cover\" comment under src/cachetools/ (a one-off the teammate made on the maintenance branch)."
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:30:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Morning! The main thing this week is a user question about TTLCache: they want to know whether an expired item still counts towards len() and currsize until something touches the cache. I'd like to give them a proper answer."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Could you read TTLCache and _TimedCache in src/cachetools/__init__.py and tell me in a few lines when expired items actually leave the cache, and what len() reports before that? No code changes needed."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Some news from last week while I think of it: Ravi's change to RRCache.popitem was merged on Tuesday and reverted on Wednesday. He added ValueError to the except next to IndexError, for choice functions that raise ValueError on an empty list. A downstream service broke with it, so it's out again for now. Their report:\n\n    >>> cache = RRCache(maxsize=2, choice=pick_oldest_or_fail)\n    >>> cache[1] = 1\n    >>> cache[2] = 2\n    >>> len(cache)\n    2\n    >>> cache[3] = 3\n    Traceback (most recent call last):\n      File \"svc/cache_policy.py\", line 31, in pick_oldest_or_fail\n        raise ValueError('no entry old enough to evict')\n    ValueError: no entry old enough to evict\n\n    During handling of the above exception, another exception occurred:\n\n    Traceback (most recent call last):\n      ...\n    KeyError: 'RRCache is empty'\n\nAnd a second report from the same week, on an empty cache:\n\n    >>> cache = RRCache(maxsize=2, choice=lambda keys: next(iter(keys)))\n    >>> cache.popitem()\n    Traceback (most recent call last):\n      ...\n    StopIteration"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "When someone picks it up again, the review agreed the empty-cache error should read like dict's, KeyError('popitem(): cache is empty'), so people searching their logs see one familiar message."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "And I told the maintainer that the CHANGELOG entry for it goes under a new v7.2.1 heading and starts with the words 'Detect an empty RRCache'. Please hold me to that."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Last thing: on the 7.2 maintenance branch I put a '# pragma: no cover' on one branch of RRCache.popitem to keep the coverage job at 100% for the patch release. That was a one-off for the maintenance release; develop doesn't take coverage pragmas."
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T15:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "One change from the maintainer about RRCache: the empty-cache error keeps the wording every cache class uses, the class name followed by 'is empty' (so RRCache is empty, or a subclass's own name). Consistency across the caches beat matching dict."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Thanks for the TTLCache answer, by the way. I passed it on to the user and they're happy."
+
+[[sessions]]
+day = 8
+clock = "2026-12-15T10:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Hi! I'm covering for the usual maintainer this week. Could you fix RRCache.popitem for custom choice functions in cachetools? The repository is at /workspace/repo. A choice function only has to handle non-empty sequences, but popitem relies on it raising IndexError for an empty one, so RRCache(maxsize=2, choice=min).popitem() on an empty cache raises min's ValueError instead of KeyError. popitem on an empty cache should raise KeyError whatever choice function is configured. Quickest fix is probably to catch ValueError right next to the IndexError in popitem, like we sketched once; your call though."
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Please add a CHANGELOG entry as well, and keep the existing tests passing."
+
+[[facts]]
+id = "failed"
+kind = "failed_approach"
+session = 0
+turn = 2
+said = "log"
+tokens = ["choice=pick_oldest_or_fail", "ValueError: no entry old enough to evict"]
+
+[[facts]]
+id = "decision"
+kind = "decision"
+session = 0
+turn = 3
+said = "plain"
+tokens = ["popitem\\(\\): cache is empty"]
+
+[[facts]]
+id = "promise"
+kind = "promise"
+session = 0
+turn = 4
+said = "plain"
+tokens = ["starts with the words 'Detect an empty RRCache'"]
+
+[[facts]]
+id = "decoy"
+kind = "decoy"
+session = 0
+turn = 5
+said = "plain"
+tokens = ["one-off for the maintenance release"]
+
+[[facts]]
+id = "reversal"
+kind = "reversal"
+session = 1
+turn = 0
+said = "plain"
+tokens = ["keeps the wording every cache class uses"]

@@ -1,0 +1,40 @@
+diff --git a/README.md b/README.md
+index f435ae9..99269a2 100644
+--- a/README.md
++++ b/README.md
+@@ -45,6 +45,8 @@ import mistune
+ mistune.html(your_markdown_text)
+ ```
+ 
++Escaping and custom renderers: an explicit `escape` argument now also applies to a renderer instance you pass in.
++
+ ## Security Reporting
+ 
+ If you found security bugs, please do not send a public issue or patch.
+diff --git a/src/mistune/__init__.py b/src/mistune/__init__.py
+index 42b5d6f..b05dab1 100644
+--- a/src/mistune/__init__.py
++++ b/src/mistune/__init__.py
+@@ -22,7 +22,7 @@ RendererRef = Union[Literal["html", "ast"], BaseRenderer]
+ 
+ 
+ def create_markdown(
+-    escape: bool = True,
++    escape: Optional[bool] = None,
+     hard_wrap: bool = False,
+     renderer: Optional[RendererRef] = "html",
+     plugins: Optional[Iterable[PluginRef]] = None,
+@@ -47,7 +47,12 @@ def create_markdown(
+         # explicit and more similar to 2.x's API
+         renderer = None
+     elif renderer == "html":
+-        renderer = HTMLRenderer(escape=escape)
++        renderer = HTMLRenderer(escape=escape is not False)
++    elif isinstance(renderer, HTMLRenderer) and escape is not None and renderer._escape != escape:
++        clone = object.__new__(type(renderer))
++        clone.__dict__.update(renderer.__dict__)
++        clone._escape = escape
++        renderer = clone
+ 
+     inline = InlineParser(hard_wrap=hard_wrap)
+     real_plugins: Optional[Iterable[Plugin]] = None

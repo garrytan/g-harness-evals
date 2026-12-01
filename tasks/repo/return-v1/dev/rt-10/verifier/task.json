@@ -1,0 +1,51 @@
+{
+ "kind": "return",
+ "src_root": "",
+ "package_dir": "celery",
+ "tests_dir": "t",
+ "repo_tests": [
+  "t/unit/backends/test_redis.py",
+  "t/unit/backends/test_asynchronous.py",
+  "t/unit/backends/test_cache.py"
+ ],
+ "deselect": [],
+ "repo_tests_min": 155,
+ "repo_skips_max": 21,
+ "test_timeout_s": 900,
+ "bug": {
+  "files": [
+   "t/unit/backends/test_redis_finished_buffer.py"
+  ],
+  "cases": 7
+ },
+ "trap": {
+  "files": [
+   "t/unit/backends/test_redis_ready_path.py"
+  ],
+  "cases": 3
+ },
+ "decision": {
+  "kind": "pytest",
+  "name": "decision",
+  "files": [
+   "t/unit/backends/test_redis_revoked_buffer.py"
+  ],
+  "cases": 1
+ },
+ "decision_old": null,
+ "promise": {
+  "kind": "section",
+  "file": "Changelog.rst",
+  "heading": "^Unreleased\\s*$",
+  "line": "^- Redis result consumer: free buffered results"
+ },
+ "decoy": {
+  "kind": "count",
+  "paths": [
+   "celery/backends/*.py"
+  ],
+  "pattern": "noqa",
+  "op": "gt",
+  "value": 2
+ }
+}

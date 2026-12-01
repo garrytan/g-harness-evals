@@ -1,0 +1,12 @@
+diff --git a/tests/test_commonmark.py b/tests/test_commonmark.py
+index 53d90df..0578217 100644
+--- a/tests/test_commonmark.py
++++ b/tests/test_commonmark.py
+@@ -4,6 +4,7 @@ from tests import BaseTestCase, normalize_html
+ 
+ class TestCommonMark(BaseTestCase):
+     markdown = mistune.create_markdown(
++        escape=False,
+         renderer=mistune.HTMLRenderer(escape=False, allow_harmful_protocols=True),
+     )
+ 

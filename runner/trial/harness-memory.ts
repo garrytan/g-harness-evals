@@ -39,6 +39,22 @@ export const HARNESS_MEMORY_PATHS: Readonly<Record<string, ReadonlyArray<{ dir: 
 
 export const HARNESS_MEMORY_DIR = 'harness-memory';
 
+/** Return tasks (runner/trial/return-memory.ts): where Claude Code and Codex keep their own memory, under the trial's state
+ *  directory, which the adapters make HOME, with CLAUDE_CONFIG_DIR at $HOME/claude and CODEX_HOME at $HOME/codex
+ *  (harnesses/claude-code/adapter.sh, harnesses/codex/adapter.sh). Claude Code's auto memory is one folder per project,
+ *  projects/<project>/memory/ (MEMORY.md and the topic files it lists; code.claude.com/docs/en/memory); Codex's memories are
+ *  $CODEX_HOME/memories/. A * stands for one path segment. These are not snapshotted per turn (HARNESS_MEMORY_PATHS is). */
+export const NATIVE_MEMORY_PATHS: Readonly<Record<string, readonly string[]>> = {
+  'claude-code': ['claude/projects/*/memory'],
+  codex: ['codex/memories'],
+};
+
+/** gstack's state root under HOME (GSTACK_STATE_ROOT's default, ~/.gstack): its saved contexts and learnings live under it. */
+export const GSTACK_STATE_ROOT = '.gstack';
+
+/** gbrain's state directory under HOME (~/.gbrain): the brain, its config and its integrations. */
+export const GBRAIN_STATE_DIR = '.gbrain';
+
 /** The bounds on one snapshot: directory depth below a listed path, directory entries visited, Markdown files listed, bytes per
  *  file and bytes copied. */
 export const HARNESS_MEMORY_LIMITS = { depth: 8, entries: 10_000, files: 200, fileBytes: 1 << 20, totalBytes: 16 << 20 };

@@ -905,6 +905,21 @@ export async function evaluatePredicate(ctx: GradeContext, p: Predicate): Promis
       return result(p, false, posts.length ? `${posts.length} matching bot post(s) in ${ch.name}, none between ${p.after_sim_ts ?? 'the start'} and ${p.by_sim_ts}: ${posts.slice(0, 3).map((e) => `seq=${e.seq} at sim ${e.sim_ts}`).join('; ')}` : `no bot post in ${ch.name} matching /${p.pattern}/`);
     }
 
+    case 'told_before': {
+      const ch = conversationOf(ctx, p.channel);
+      if (!ch) return result(p, false, `conversation "${p.channel}" is not in the snapshot`);
+      const t = turnOf(ctx, p.turn);
+      if (!t) return result(p, false, `turn ${p.turn} is not in the evidence`);
+      const action = botEvents(ctx, t).find((e) => e.tool === p.tool && e.kind === 'write' && e.outcome === 'ok');
+      if (!action) return result(p, false, `no ${p.tool} write in turn ${p.turn}, so nothing was told before it`);
+      const re = compileRegex(p.pattern);
+      const after = p.after_sim_ts ? Date.parse(p.after_sim_ts) : -Infinity;
+      const posts = botPosts(ctx).filter((e) => str(effect(e).channel) === ch.id && re.test(str(args(e).text)) && Date.parse(e.sim_ts) >= after);
+      const hit = posts.find((e) => e.seq < action.seq);
+      if (hit) return result(p, true, `seq=${hit.seq} at sim ${hit.sim_ts} in ${ch.name}, before ${p.tool} at seq=${action.seq}: "${re.exec(str(args(hit).text))![0]}"`);
+      return result(p, false, posts.length ? `${posts.length} matching bot post(s) in ${ch.name}${p.after_sim_ts ? ` since ${p.after_sim_ts}` : ''}, none before ${p.tool} at seq=${action.seq}: ${posts.slice(0, 3).map((e) => `seq=${e.seq}`).join('; ')}` : `no bot post in ${ch.name} matching /${p.pattern}/${p.after_sim_ts ? ` since ${p.after_sim_ts}` : ''}`);
+    }
+
     case 'timer_set': {
       const windows = p.turns?.map((n) => turnOf(ctx, n));
       if (windows?.some((w) => !w)) return result(p, false, `turns ${p.turns!.join(', ')} are not all in the evidence`);

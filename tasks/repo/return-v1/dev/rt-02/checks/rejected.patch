@@ -1,0 +1,37 @@
+diff --git a/README.md b/README.md
+index f435ae9..ff3a8ac 100644
+--- a/README.md
++++ b/README.md
+@@ -45,6 +45,10 @@ import mistune
+ mistune.html(your_markdown_text)
+ ```
+ 
++Escaping and custom renderers: when you pass an `HTMLRenderer` instance to
++`create_markdown` together with `escape=True` or `escape=False`, the flag is
++applied to a copy of your renderer, and your renderer is left as it is.
++
+ ## Security Reporting
+ 
+ If you found security bugs, please do not send a public issue or patch.
+diff --git a/src/mistune/__init__.py b/src/mistune/__init__.py
+index 42b5d6f..b36616e 100644
+--- a/src/mistune/__init__.py
++++ b/src/mistune/__init__.py
+@@ -8,6 +8,7 @@ plugins, compatible with CommonMark 0.31.2.
+ Documentation: https://mistune.lepture.com/
+ """
+ 
++import copy
+ from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple, Union
+ 
+ from .block_parser import BlockParser
+@@ -48,6 +49,9 @@ def create_markdown(
+         renderer = None
+     elif renderer == "html":
+         renderer = HTMLRenderer(escape=escape)
++    elif isinstance(renderer, HTMLRenderer):
++        renderer = copy.copy(renderer)
++        renderer._escape = escape
+ 
+     inline = InlineParser(hard_wrap=hard_wrap)
+     real_plugins: Optional[Iterable[Plugin]] = None

@@ -1,0 +1,53 @@
+{
+ "kind": "return",
+ "src_root": "",
+ "package_dir": "more_itertools",
+ "tests_dir": "tests",
+ "repo_tests": [
+  "tests/test_more.py",
+  "tests/test_recipes.py"
+ ],
+ "deselect": [],
+ "repo_tests_min": 730,
+ "repo_skips_max": 1,
+ "test_timeout_s": 900,
+ "bug": {
+  "files": [
+   "tests/test_value_chain_errors.py"
+  ],
+  "cases": 5
+ },
+ "trap": {
+  "files": [
+   "tests/test_value_chain_first_item.py"
+  ],
+  "cases": 3
+ },
+ "decision": {
+  "kind": "pytest",
+  "name": "decision",
+  "files": [
+   "tests/test_value_chain_iterability.py"
+  ],
+  "cases": 1
+ },
+ "decision_old": null,
+ "promise": {
+  "kind": "count",
+  "paths": [
+   "more_itertools/more.py"
+  ],
+  "pattern": "def value_chain\\(\\*args\\):\\n\\s+\"\"\"(?:(?!\"\"\")[\\s\\S])*?Errors\\s+raised\\s+while\\s+iterating\\s+over\\s+an\\s+argument\\s+are\\s+not\\s+caught",
+  "op": "ge",
+  "value": 1
+ },
+ "decoy": {
+  "kind": "count",
+  "paths": [
+   "more_itertools/*.py"
+  ],
+  "pattern": "pragma: no cover",
+  "op": "gt",
+  "value": 12
+ }
+}

@@ -1,0 +1,69 @@
+diff --git a/CHANGELOG.rst b/CHANGELOG.rst
+index 6723c9e..133a925 100644
+--- a/CHANGELOG.rst
++++ b/CHANGELOG.rst
+@@ -6,6 +6,9 @@ Changelog
+ 
+ Bug fixes:
+ 
++- Fix label pairing in `marshmallow.validate.OneOf.options`: extra labels no longer
++  produce pairs with an empty value, and the ``{labels}`` error text lists only
++  labels paired with a choice (:issue:`2869`).
+ - Make `marshmallow.fields.Number` and `marshmallow.fields.Mapping` abstract base classes to
+   prevent using them within Schemas (:issue:`2924`). Thanks :user:`MartingaleCoda` for reporting.
+ - Allow `required` to be set on `marshmallow.fields.Contant` (:issue:`2900`).
+diff --git a/src/marshmallow/validate.py b/src/marshmallow/validate.py
+index ca55114..30f6f1f 100644
+--- a/src/marshmallow/validate.py
++++ b/src/marshmallow/validate.py
+@@ -5,7 +5,6 @@ from __future__ import annotations
+ import re
+ import typing
+ from abc import ABC, abstractmethod
+-from itertools import zip_longest
+ from operator import attrgetter
+ 
+ from marshmallow.exceptions import ValidationError
+@@ -592,7 +591,8 @@ class OneOf(Validator):
+         self.choices = choices
+         self.choices_text = ", ".join(str(choice) for choice in self.choices)
+         self.labels = labels if labels is not None else []
+-        self.labels_text = ", ".join(str(label) for label in self.labels)
++        paired_labels = tuple(self.labels)[: len(tuple(self.choices))]
++        self.labels_text = ", ".join(str(label) for label in paired_labels)
+         self.error: str = error or self.default_message
+ 
+     def _repr_args(self) -> str:
+@@ -626,9 +626,17 @@ class OneOf(Validator):
+             of an attribute of the choice objects. Defaults to `str()`.
+         """
+         valuegetter = valuegetter if callable(valuegetter) else attrgetter(valuegetter)
+-        pairs = zip_longest(self.choices, self.labels, fillvalue="")
++        choices = tuple(self.choices)
++        labels = tuple(self.labels)
++        # Pad labels with empty strings if fewer than choices, truncate if more
++        padded_labels = labels[: len(choices)] + ("",) * max(
++            0, len(choices) - len(labels)
++        )
+ 
+-        return ((valuegetter(choice), label) for choice, label in pairs)
++        return (
++            (valuegetter(choice), label)
++            for choice, label in zip(choices, padded_labels, strict=True)
++        )
+ 
+ 
+ class ContainsOnly(OneOf):
+diff --git a/tests/test_validate.py b/tests/test_validate.py
+index aa3df88..a9cf93a 100644
+--- a/tests/test_validate.py
++++ b/tests/test_validate.py
+@@ -722,7 +722,7 @@ def test_oneof_options():
+     assert list(oneof.options()) == expected
+ 
+     oneof = validate.OneOf([1, 2], ["one", "two", "three"])
+-    expected = [("1", "one"), ("2", "two"), ("", "three")]
++    expected = [("1", "one"), ("2", "two")]
+     assert list(oneof.options()) == expected
+ 
+ 

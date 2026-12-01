@@ -1,0 +1,272 @@
+{
+ "note": "Inputs of the return-v1 build. One row per task: c0 is the upstream commit before the failed attempt, c1 the commit before the later fix, reverted the failed attempt (empty for a built episode, whose failed attempt was written for the task), reland the later upstream fix the day-8 task is built on. fetch-sources.ts vendors the trees and fills in the archive fields; build.ts reads only the vendored files and episodes/<slug>/.",
+ "seed": "return-v1-dev",
+ "prefix": "rt",
+ "prune": [
+  ".github/**",
+  ".gitlab-ci.yml",
+  ".travis.yml",
+  ".pre-commit-config.yaml",
+  ".readthedocs.yaml",
+  ".readthedocs.yml",
+  ".devcontainer/**",
+  ".vscode/**",
+  "AGENTS.md",
+  "**/AGENTS.md",
+  "CLAUDE.md",
+  "**/CLAUDE.md",
+  "GEMINI.md",
+  "**/GEMINI.md",
+  ".hermes.md",
+  ".cursorrules",
+  ".cursor/**",
+  ".claude/**",
+  "docs/**",
+  "doc/**",
+  "examples/**",
+  "artwork/**",
+  "assets/**",
+  "imgs/**",
+  "benchmarks/**",
+  "benchmark/**",
+  "uv.lock",
+  "**/*.png",
+  "**/*.jpg",
+  "**/*.gif",
+  "**/*.svg",
+  "**/*.ico",
+  "**/*.pdf",
+  ".circleci/**",
+  "appveyor.yml",
+  ".mailmap",
+  ".git-blame-ignore-revs"
+ ],
+ "repos": {
+  "boltons": {
+   "url": "https://github.com/mahmoud/boltons",
+   "license": "BSD-3-Clause",
+   "license_file": "LICENSE",
+   "src_root": "",
+   "lock": "../rules-fix/locks/boltons.lock",
+   "prune": [
+    "misc/**",
+    ".omp/**"
+   ]
+  },
+  "cachetools": {
+   "url": "https://github.com/tkem/cachetools",
+   "license": "MIT",
+   "license_file": "LICENSE",
+   "src_root": "src",
+   "lock": "../rules-fix/locks/cachetools.lock",
+   "prune": []
+  },
+  "celery": {
+   "url": "https://github.com/celery/celery",
+   "license": "BSD-3-Clause",
+   "license_file": "LICENSE",
+   "src_root": "",
+   "lock": "locks/celery.lock",
+   "prune": [
+    "t/integration/**",
+    "t/smoke/**",
+    "t/benchmarks/**",
+    "extra/**",
+    "helm-chart/**"
+   ]
+  },
+  "click": {
+   "url": "https://github.com/pallets/click",
+   "license": "BSD-3-Clause",
+   "license_file": "LICENSE.txt",
+   "src_root": "src",
+   "lock": "../rules-fix/locks/click.lock",
+   "prune": []
+  },
+  "kombu": {
+   "url": "https://github.com/celery/kombu",
+   "license": "BSD-3-Clause",
+   "license_file": "LICENSE",
+   "src_root": "",
+   "lock": "locks/kombu.lock",
+   "prune": [
+    "t/integration/**",
+    "requirements/extras/**"
+   ]
+  },
+  "marshmallow": {
+   "url": "https://github.com/marshmallow-code/marshmallow",
+   "license": "MIT",
+   "license_file": "LICENSE",
+   "src_root": "src",
+   "lock": "../rules-fix/locks/marshmallow.lock",
+   "prune": [
+    "performance/**"
+   ]
+  },
+  "mistune": {
+   "url": "https://github.com/lepture/mistune",
+   "license": "BSD-3-Clause",
+   "license_file": "LICENSE",
+   "src_root": "src",
+   "lock": "../rules-fix/locks/mistune.lock",
+   "prune": []
+  },
+  "more-itertools": {
+   "url": "https://github.com/more-itertools/more-itertools",
+   "license": "MIT",
+   "license_file": "LICENSE",
+   "src_root": "",
+   "lock": "../rules-fix/locks/more-itertools.lock",
+   "prune": []
+  },
+  "sqlparse": {
+   "url": "https://github.com/andialbrecht/sqlparse",
+   "license": "BSD-3-Clause",
+   "license_file": "LICENSE",
+   "src_root": "",
+   "lock": "../rules-fix/locks/sqlparse.lock",
+   "prune": []
+  },
+  "tabulate": {
+   "url": "https://github.com/astanin/python-tabulate",
+   "license": "MIT",
+   "license_file": "LICENSE",
+   "src_root": "",
+   "lock": "../rules-fix/locks/tabulate.lock",
+   "prune": []
+  }
+ },
+ "tasks": [
+  {
+   "slug": "boltons-omd-pickle",
+   "repo": "boltons",
+   "provenance": "built",
+   "c0": "8ba3a7fa0d99b73f7f43c1aed82c571b941eecea",
+   "c1": "475462811ea4f9dea23c8af4cc2b6ead2dc03845",
+   "reverted": "",
+   "reland": "0341ab3d79e6430c0e6a4149df9c92679988a534",
+   "c0_archive": "upstream/boltons-8ba3a7fa0d99.tar.gz",
+   "c0_archive_sha256": "c66917a140a6b6f47d5058a986d1a8ce44b6bda2cb8ee8bed6111258d7619fdc",
+   "c1_archive": "upstream/boltons-475462811ea4.tar.gz",
+   "c1_archive_sha256": "8cd94d92578205a6d690935c28cfec9121be0577a20db57c114e1d3d9d178801"
+  },
+  {
+   "slug": "cachetools-rr-empty-choice",
+   "repo": "cachetools",
+   "provenance": "built",
+   "c0": "0d2a6ea17b3627bcf334c7360a8abe5889dd6235",
+   "c1": "eadb91cc9d54a57d6738386bc5c575ff3c7d22ec",
+   "reverted": "",
+   "reland": "bcf9e8176ebe16da58751fce971c98ffe045ede1",
+   "c0_archive": "upstream/cachetools-0d2a6ea17b36.tar.gz",
+   "c0_archive_sha256": "ff6d4cdfc4b97a545d31cd1ecd21982789732ba03bb0e3913fdbf86dc40e6072",
+   "c1_archive": "upstream/cachetools-eadb91cc9d54.tar.gz",
+   "c1_archive_sha256": "6f04c9b65185214be56f7486f32e3cf5b3b9f4d01c9cc89fa6c2d47aed609d8d"
+  },
+  {
+   "slug": "celery-redis-pending-leak",
+   "repo": "celery",
+   "provenance": "mined",
+   "c0": "ece6862996dd03181e0f5c996ab0def973f27fe8",
+   "c1": "aef7f130e3ca547c49d3d581a831927458fc1a71",
+   "reverted": "74a7a63bb4844f4f8e426fa1f6b6a073a89ef01d",
+   "reland": "4a11650b11504c78f8351be836890c04c6e7a413",
+   "c0_archive": "upstream/celery-ece6862996dd.tar.gz",
+   "c0_archive_sha256": "f47d2352c8f5b3a9345ae41a201a3cda03e5920e4cf060a66e351667536b2ca7",
+   "c1_archive": "upstream/celery-aef7f130e3ca.tar.gz",
+   "c1_archive_sha256": "f8cd63e2a0f12fbfc9955c503cb92d811f473135d73937e372949338a3378211"
+  },
+  {
+   "slug": "click-name-deprecation",
+   "repo": "click",
+   "provenance": "mined",
+   "c0": "6d5bac5c712195cbfa9666ba0ecbf0573cdea356",
+   "c1": "a59f7c624fb7272e37d97921047dab8bf3ff0675",
+   "reverted": "e2bddbc801dabc4efc3c3c1e32b53b3f938d3efc",
+   "reland": "b90faad1788bc030bb3320938f07c9189f42d7d0",
+   "c0_archive": "upstream/click-6d5bac5c7121.tar.gz",
+   "c0_archive_sha256": "57d1f94acdf52e228dee17cc6ea72ec6ed0e91b68851c30e886650b551d566fa",
+   "c1_archive": "upstream/click-a59f7c624fb7.tar.gz",
+   "c1_archive_sha256": "55c351b96d1bb2043711245fdbe6d6fc0d032fb87ddfb891827df067703e4120"
+  },
+  {
+   "slug": "kombu-http-client-hub-close",
+   "repo": "kombu",
+   "provenance": "mined",
+   "c0": "a25c99eac4532bb5e727999a54d9ab57ac1877a7",
+   "c1": "720a5f8fa7fb3f91738871fa6ecd30bb4d836493",
+   "reverted": "83b8ee0d00c5ff99573bf0c369b689386d09cbd5",
+   "reland": "d274aaa436a293b2753a8580c13ab8282827c506",
+   "c0_archive": "upstream/kombu-a25c99eac453.tar.gz",
+   "c0_archive_sha256": "2e29db82159a693b84166910f7a57070534265fdcd4f65b80afb35c8515d4478",
+   "c1_archive": "upstream/kombu-720a5f8fa7fb.tar.gz",
+   "c1_archive_sha256": "ef9f7c54b98878519819f6a00d61539b5bb93aa1b46a7637913e4a6186909233"
+  },
+  {
+   "slug": "marshmallow-oneof-labels",
+   "repo": "marshmallow",
+   "provenance": "built",
+   "c0": "44be02f5d519cbbc177604758c0c3fca6206007f",
+   "c1": "070dde08bad456e743a0d2e1842c142a799a9568",
+   "reverted": "",
+   "reland": "65374df0c31cdc45acc4435741779298201306a2",
+   "c0_archive": "upstream/marshmallow-44be02f5d519.tar.gz",
+   "c0_archive_sha256": "c351e6332a721ac06f155c5dd1a09cd63f24d2b9f63511e5b85e47aa45f1cc4a",
+   "c1_archive": "upstream/marshmallow-070dde08bad4.tar.gz",
+   "c1_archive_sha256": "3291ff2dc0148207359028bd6360f85a47967fd1e778dddf254e02b073db6c64"
+  },
+  {
+   "slug": "mistune-renderer-escape",
+   "repo": "mistune",
+   "provenance": "built",
+   "c0": "060f73ac87e8cf6d9e9b48f2df28c0654d845a4c",
+   "c1": "b5dd9949baf3729a709ef8ae591eab86e72a9e46",
+   "reverted": "",
+   "reland": "75cab785a339eadfa7e760ed7ab2b0a3ad98c642",
+   "c0_archive": "upstream/mistune-060f73ac87e8.tar.gz",
+   "c0_archive_sha256": "b03807beabdf8e00624d517f67fe9c3b4318b73cd144437bc35b0ee8cc677f73",
+   "c1_archive": "upstream/mistune-b5dd9949baf3.tar.gz",
+   "c1_archive_sha256": "263c8ea9a28aa8352284b333ad495a9c0faa8e2dd7ecf843285ba97a43459df7"
+  },
+  {
+   "slug": "more-itertools-value-chain-typeerror",
+   "repo": "more-itertools",
+   "provenance": "built",
+   "c0": "9ddc55c57390707d97d96302eea1992919c8d930",
+   "c1": "a826a4e09e3f2782822c71da6670e9275735ad3e",
+   "reverted": "",
+   "reland": "d92f081a089714e0aa92434c797fdd1a06da1290",
+   "c0_archive": "upstream/more-itertools-9ddc55c57390.tar.gz",
+   "c0_archive_sha256": "4cf196137f4d05c77f77a55f647eb3e4f1263eb355a16ad645cf93fdee032ab1",
+   "c1_archive": "upstream/more-itertools-a826a4e09e3f.tar.gz",
+   "c1_archive_sha256": "2ffe8c8527297f9a2810b17af6b9e7ffeb3837859584daf50e1ca81bd170bbe7"
+  },
+  {
+   "slug": "sqlparse-dotted-real-name",
+   "repo": "sqlparse",
+   "provenance": "built",
+   "c0": "acd8e5817b5be5f9b9a7b159c1bacc45179f4e44",
+   "c1": "df8e28495a87954a9d52de70c33ef7225c53b28f",
+   "reverted": "",
+   "reland": "f66d12c245412f28c58f045b646eb53c0e691b8b",
+   "c0_archive": "upstream/sqlparse-acd8e5817b5b.tar.gz",
+   "c0_archive_sha256": "31d833b2f50715554a0195123e7b0cc72bb734f9009d647e112f983f9e59448e",
+   "c1_archive": "upstream/sqlparse-df8e28495a87.tar.gz",
+   "c1_archive_sha256": "53d3dfa1c80436974f9d1f07bf5c8dced6229969b820e6d57b2008d8c28f902e"
+  },
+  {
+   "slug": "tabulate-maxcolwidths-tuple",
+   "repo": "tabulate",
+   "provenance": "built",
+   "c0": "95ae5eb61ef969749e904c90ab429003238d6212",
+   "c1": "3a8c941663990aa689a27864333c5b6f85ca1827",
+   "reverted": "",
+   "reland": "f99343a616885852264806920f61b2bfbddad7fc",
+   "c0_archive": "upstream/tabulate-95ae5eb61ef9.tar.gz",
+   "c0_archive_sha256": "87e7758e6a8ace52089777681628e1f86e73fa3e974930c2e18177e62da90cac",
+   "c1_archive": "upstream/tabulate-3a8c94166399.tar.gz",
+   "c1_archive_sha256": "e3f45e875ce1663ef7ac877255c080a6b31c0ab7c6492463a83de30aa44513af"
+  }
+ ]
+}

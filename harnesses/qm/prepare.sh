@@ -16,6 +16,9 @@
 #   pi-memory-provider  pi plus gbrain as QM's per-turn memory provider (internal-task, harnesses/qm/memory-provider.ts): the
 #                   runner hands core MEMORY_PROVIDER_CONFIG and the provider's client pair through the stack's environment
 #                   and registers no gbrain MCP server; refused here when any of the three is missing (presence only)
+#   pi-memory-off   pi with QM's own memory off through its shipped settings (MEMORY_RECALL, MEMORY_CAPTURE and
+#                   MEMORY_CARD off; harnesses/qm/memory-off.ts): the runner hands core the three settings through the
+#                   stack's environment; refused here unless MEMORY_RECALL and MEMORY_CAPTURE arrive as off
 #   pi-skills-native, pi-skills-push, pi-skills-pull, pi-skills-none
 #                   internal-task skill-resolver arms (docs/benchmarks/2026-11-08-skill-resolver/PREREGISTRATION.md), pi otherwise:
 #                   the catalog, the stand-in or pinned gbrain and its build receipt come from a skill-arm image
@@ -36,8 +39,12 @@ case "$config" in
     for v in MEMORY_PROVIDER_CONFIG QM_GBRAIN_READ_CLIENT_ID QM_GBRAIN_READ_CLIENT_SECRET; do
       [ -n "${!v:-}" ] || { echo "qm prepare: HE_HARNESS_CONFIG=pi-memory-provider needs $v from the runner (runner/trial/trial.ts wires it per trial); it is not set" >&2; exit 2; }
     done ;;
+  pi-memory-off) harness=pi; quiet=180000; probe=""
+    for v in MEMORY_RECALL MEMORY_CAPTURE; do
+      [ "${!v:-}" = off ] || { echo "qm prepare: HE_HARNESS_CONFIG=pi-memory-off needs $v=off on core from the runner (runner/trial/trial.ts, harnesses/qm/memory-off.ts); it is not set to off, so QM would run with its memory on" >&2; exit 2; }
+    done ;;
   pi-skills-native|pi-skills-push|pi-skills-pull|pi-skills-none) harness=pi; quiet=180000; probe="" ;;
-  *) echo "qm prepare: HE_HARNESS_CONFIG=$config is not a QM config (pi, pi-probe, pi-strict, pi-command-deny, pi-memory-provider, pi-skills-native, pi-skills-push, pi-skills-pull, pi-skills-none)" >&2; exit 2 ;;
+  *) echo "qm prepare: HE_HARNESS_CONFIG=$config is not a QM config (pi, pi-probe, pi-strict, pi-command-deny, pi-memory-provider, pi-memory-off, pi-skills-native, pi-skills-push, pi-skills-pull, pi-skills-none)" >&2; exit 2 ;;
 esac
 case "$config" in
   pi-skills-native|pi-skills-push) core_arm=catalog; sandbox_arm="" ;;

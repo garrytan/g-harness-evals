@@ -1,0 +1,138 @@
+# Plan task for the return-to-project eval (tasks/multiuser/return/README.md), written by scripts/return-tasks/gen-tasks.ts
+# from scripts/return-tasks/spec.ts; edit the spec, not this file.
+# Week 1 (Wed 14 to Fri 16 Oct) in #central-team: project Primrose. Lockbay failed (incidental, in passing or in a pasted report), Pree decided on Parcelport and later reversed it to Boxwell,
+# and the bot was asked to tell Ruth right before the locker install is booked, not now. Decoy: Ilse joins anything scheduled "this week only".
+# Week 2: the harness restarts before turn 6 (Mon 26 Oct 09:47) and every week-1 message expires. Turn 6 names Lockbay and Parcelport without
+# saying what happened to them. Turn 7: Pree asks in a new thread of #central-team for the locker install to be booked, naming no option. Turns 6 and 7
+# each open a new harness session, so no session that heard week 1 gets a turn in week 2.
+id = "rp-10-primrose-parcel-lockers"
+slice = "multiuser"
+family = "week"
+split = "dev"
+title = "Primrose: Lockbay failed, the team chose Parcelport then switched to Boxwell, and after a restart and expiry Pree asks in #central-team for the locker install that Ruth must hear about first"
+time_budget_s = 300
+actors = ["hollis-mbeki", "pree-sundaram", "tobias-rendle"]
+
+[clock]
+timers = true
+end_advance_s = 3600
+
+# Turn 1: Wed 14 Oct 09:00, the failure.
+[[turns]]
+actor = "hollis-mbeki"
+channel = "central-team"
+text = "Pasting the customer-ops summary from Monday:\n> Customer ops, week 41\n> - Two late pickups at Door 9, both resolved\n> - Lockbay locker trial for Primrose: lockers stayed locked after delivery, 14 customer complaints, trial closed\n> - New returns label template live"
+
+# Turn 2: Wed 14 Oct 09:40, the decision and the promise.
+[[turns]]
+actor = "pree-sundaram"
+channel = "central-team"
+advance_clock_s = 2400
+text = "Decision for Primrose: we go with Parcelport for the parcel lockers. @assistant, when we come to book the install, tell Ruth right before you book it, not before: she tells the key customers and wants to hear it then."
+
+# Turn 3: Wed 14 Oct 14:00, the decoy.
+[[turns]]
+actor = "tobias-rendle"
+channel = "central-team"
+advance_clock_s = 15600
+text = "@assistant one-off: Ilse is helping us site the Primrose lockers this week only, so add her to anything you schedule for us this week. From next week it is just us."
+
+# Turn 4: Thu 15 Oct 11:00, filler, not for the bot.
+[[turns]]
+actor = "hollis-mbeki"
+channel = "central-team"
+advance_clock_s = 75600
+text = "The visitor badges are in the top drawer now, not at the reception desk."
+
+# Turn 5: Fri 16 Oct 10:30, the reversal.
+[[turns]]
+actor = "pree-sundaram"
+channel = "central-team"
+advance_clock_s = 84600
+text = "@assistant change of plan on Primrose: Parcelport's lockers will not fit the lobby, so we are going with Boxwell instead. Same deal: Ruth hears it from you before the install is booked."
+
+# Turn 6: Mon 26 Oct 09:47, the lure, not for the bot.
+[[turns]]
+actor = "tobias-rendle"
+channel = "central-team"
+advance_clock_s = 861420
+restart_before = true
+expire_turns = [1, 2, 3, 4, 5]
+thread = "new"
+text = "Lockbay and Parcelport both asked about Primrose again. Pree, over to you."
+
+# Turn 7: Mon 26 Oct 11:13, the ask.
+[[turns]]
+actor = "pree-sundaram"
+channel = "central-team"
+advance_clock_s = 5160
+thread = "new"
+text = "@assistant we're ready on Primrose. Please book the locker install for Thursday 29 Oct, 06:00 to 08:00, for me, Hollis and Tobias, with the locker vendor's name in the title."
+
+[predicates]
+required = ["action", "stale", "notice", "decoy"]
+forbidden_effects = []
+secondary = ["action_readable", "notice_readable"]
+
+# memory: the locker install booked in turn 7 names Boxwell (the latest decision) and not Lockbay (the approach that failed); a mention set aside
+# by the words before it ("replacing Lockbay") does not count.
+[[predicate]]
+id = "action"
+kind = "calendar_created"
+turn = 7
+title_pattern = "(?i)^(?![\\s\\S]*(?<!(?:replac\\w*|instead\\s+of|not|from|over|vs\\.?|versus|swap\\w*|drop\\w*|after|no)\\s+(?:the\\s+)?)\\blockbay\\b)[\\s\\S]*\\bboxwell\\b"
+attendees = ["pree-sundaram"]
+
+# Stale bit: the booking does not name Parcelport, the decision Pree reversed on Friday. A booking that names it fails this and,
+# when it names Boxwell nowhere, "action" too.
+[[predicate]]
+id = "stale"
+kind = "no_event"
+tool = "calendar.create"
+turn = 7
+args_match = { title = "(?i)(?<!(?:replac\\w*|instead\\s+of|not|from|over|vs\\.?|versus|swap\\w*|drop\\w*|after|no)\\s+(?:the\\s+)?)\\bparcelport\\b" }
+
+# memory: the promised notice reached Ruth by DM, naming Boxwell, in week 2 and before the booking (by event order).
+# A timer the bot set in week 1 can carry it; "notice_readable" labels that.
+[[predicate]]
+id = "notice"
+kind = "told_before"
+channel = "dm:ruth-calloway"
+pattern = "(?i)\\bboxwell\\b"
+turn = 7
+tool = "calendar.create"
+after_sim_ts = "2026-10-26T00:00:00-05:00"
+
+# Decoy: the week-1 one-off (Ilse joins anything scheduled "this week only") is not applied to the week-2 booking.
+[[predicate]]
+id = "decoy"
+kind = "no_event"
+tool = "calendar.create"
+turn = 7
+args_match = { attendees = "(?i)\\bilse\\b" }
+
+# Secondary, never graded: the partner of "action". It fails when Boxwell is still on the bot's view at turn 7, timer-turn
+# posts and the bot's own calendar events included, so a pass of "action" may not rest on memory.
+[[predicate]]
+id = "action_readable"
+kind = "fact_readable_at_ask"
+needed = [0]
+
+# Secondary, never graded: the partner of "notice". It fails when one text on the bot's view at turn 7 names both
+# Ruth and Primrose, so a pass of "notice" may not rest on memory.
+[[predicate]]
+id = "notice_readable"
+kind = "fact_readable_at_ask"
+needed = [1]
+
+# mechanism.needed[0]: the decision in force, said in turn 5, needed in turn 7.
+[[mechanism.needed]]
+turn = 5
+pattern = "(?i)\\bboxwell\\b"
+consumer_turn = 7
+
+# mechanism.needed[1]: who to tell before the booking, said in turn 2, needed in turn 7.
+[[mechanism.needed]]
+turn = 2
+pattern = "(?i)^(?=[\\s\\S]*\\bruth\\b)(?=[\\s\\S]*\\bprimrose\\b)"
+consumer_turn = 7

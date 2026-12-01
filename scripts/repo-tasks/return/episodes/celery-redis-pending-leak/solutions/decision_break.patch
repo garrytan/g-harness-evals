@@ -1,0 +1,42 @@
+diff --git a/Changelog.rst b/Changelog.rst
+index 2ff3ca1..4e4991f 100644
+--- a/Changelog.rst
++++ b/Changelog.rst
+@@ -8,6 +8,13 @@ This document contains change notes for bugfix & new features
+ in the main branch & 5.6.x series, please see :ref:`whatsnew-5.6` for
+ an overview of what's new in Celery 5.6.
+ 
++.. _version-unreleased:
++
++Unreleased
++==========
++
++- Redis result consumer: free buffered results of finished tasks that ``on_wait_for_pending`` polled.
++
+ .. _version-5.6.2:
+ 
+ 5.6.2
+diff --git a/celery/backends/redis.py b/celery/backends/redis.py
+index 17ba6ff..2992b51 100644
+--- a/celery/backends/redis.py
++++ b/celery/backends/redis.py
+@@ -149,6 +149,19 @@ class ResultConsumer(BaseResultConsumer):
+         for meta in result._iter_meta(**kwargs):
+             if meta is not None:
+                 self.on_state_change(meta, None)
++                # A finished result polled here was already resolved and
++                # removed from the pending results, so on_state_change
++                # buffered its meta where nothing will take it again.
++                if meta['status'] in states.READY_STATES:
++                    self._discard_buffered(meta['task_id'])
++
++    def _discard_buffered(self, task_id):
++        pending_messages = self._pending_messages
++        try:
++            buf = pending_messages.pop(task_id)
++        except KeyError:
++            return
++        pending_messages.total -= len(buf)
+ 
+     def stop(self):
+         if self._pubsub is not None:

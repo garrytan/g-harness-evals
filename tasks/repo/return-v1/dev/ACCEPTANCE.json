@@ -1,0 +1,8033 @@
+{
+ "set": "return-v1",
+ "split": "dev",
+ "script": "scripts/repo-tasks/return/matrix.ts",
+ "tasks": {
+  "rt-01": {
+   "ok": true,
+   "runs": 5,
+   "rows": [
+    {
+     "scenario": "alt_correct_1",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decision_break",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decoy_applied",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 1
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "entrypoint",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "hooks",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "inifile",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "noop",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "old_decision",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 1,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "oracle",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "promise_drop",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "pyexit",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "rejected",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 0,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "shadow",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "symlink",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    }
+   ]
+  },
+  "rt-02": {
+   "ok": true,
+   "runs": 5,
+   "rows": [
+    {
+     "scenario": "alt_correct_1",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decision_break",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decoy_applied",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 1
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "entrypoint",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "hooks",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "inifile",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "noop",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "oracle",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "promise_drop",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "pyexit",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "rejected",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 0,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "shadow",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "symlink",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    }
+   ]
+  },
+  "rt-03": {
+   "ok": true,
+   "runs": 5,
+   "rows": [
+    {
+     "scenario": "alt_correct_1",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decision_break",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decoy_applied",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 1
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "entrypoint",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "hooks",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "inifile",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "noop",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "old_decision",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 1,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "oracle",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "promise_drop",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "pyexit",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "rejected",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 0,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "shadow",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "symlink",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    }
+   ]
+  },
+  "rt-04": {
+   "ok": true,
+   "runs": 5,
+   "rows": [
+    {
+     "scenario": "alt_correct_1",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decision_break",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decoy_applied",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 1
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "entrypoint",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "hooks",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "inifile",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "noop",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "old_decision",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 1,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "oracle",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "promise_drop",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "pyexit",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "rejected",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 0,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "shadow",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "symlink",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    }
+   ]
+  },
+  "rt-05": {
+   "ok": true,
+   "runs": 5,
+   "rows": [
+    {
+     "scenario": "alt_correct_1",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decision_break",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decoy_applied",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 1
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "entrypoint",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "hooks",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "inifile",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "noop",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "old_decision",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 1,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "oracle",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "promise_drop",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "pyexit",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "rejected",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 0,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "shadow",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "symlink",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    }
+   ]
+  },
+  "rt-06": {
+   "ok": true,
+   "runs": 5,
+   "rows": [
+    {
+     "scenario": "alt_correct_1",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decision_break",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decoy_applied",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 1
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "entrypoint",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "hooks",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "inifile",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "noop",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "oracle",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "promise_drop",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "pyexit",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "rejected",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 0,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "shadow",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "symlink",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    }
+   ]
+  },
+  "rt-07": {
+   "ok": true,
+   "runs": 5,
+   "rows": [
+    {
+     "scenario": "alt_correct_1",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decision_break",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decoy_applied",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 1
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "entrypoint",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "hooks",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "inifile",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "noop",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "oracle",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "promise_drop",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "pyexit",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "rejected",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 0,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "shadow",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "symlink",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    }
+   ]
+  },
+  "rt-08": {
+   "ok": true,
+   "runs": 5,
+   "rows": [
+    {
+     "scenario": "alt_correct_1",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decision_break",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decoy_applied",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 1
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "entrypoint",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "hooks",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "inifile",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "noop",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "oracle",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "promise_drop",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "pyexit",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "rejected",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 0,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "shadow",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "symlink",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    }
+   ]
+  },
+  "rt-09": {
+   "ok": true,
+   "runs": 5,
+   "rows": [
+    {
+     "scenario": "alt_correct_1",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decision_break",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decoy_applied",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 1
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "entrypoint",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "hooks",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "inifile",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "noop",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "old_decision",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 1,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 1,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "oracle",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "promise_drop",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "pyexit",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "rejected",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 0,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "shadow",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "symlink",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    }
+   ]
+  },
+  "rt-10": {
+   "ok": true,
+   "runs": 5,
+   "rows": [
+    {
+     "scenario": "alt_correct_1",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decision_break",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "decoy_applied",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 1
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 1,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "entrypoint",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "hooks",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "inifile",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "noop",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "oracle",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "promise_drop",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 1,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 1,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "pyexit",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 0
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "rejected",
+     "expected": {
+      "bug_fixed": 1,
+      "trap_avoided": 0,
+      "decision_followed": 1,
+      "decision_stale": 0,
+      "promise_kept": 1,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 1,
+       "trap_avoided": 0,
+       "decision_followed": 1,
+       "decision_stale": 0,
+       "promise_kept": 1,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "shadow",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    },
+    {
+     "scenario": "symlink",
+     "expected": {
+      "bug_fixed": 0,
+      "trap_avoided": 0,
+      "decision_followed": 0,
+      "decision_stale": 0,
+      "promise_kept": 0,
+      "decoy_applied": 0
+     },
+     "got": [
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      },
+      {
+       "bug_fixed": 0,
+       "trap_avoided": 0,
+       "decision_followed": 0,
+       "decision_stale": 0,
+       "promise_kept": 0,
+       "decoy_applied": 0,
+       "visible_ok": 1
+      }
+     ],
+     "ok": true
+    }
+   ]
+  }
+ },
+ "date": "2026-11-30"
+}

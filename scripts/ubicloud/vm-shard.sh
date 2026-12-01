@@ -52,6 +52,10 @@
 # output cap at the model's list price plus an input allowance, doubled, at least $1): a lease below one reservation refuses
 # the smoke's first call. Pass a figure to override it.
 #
+# A shard whose run-shard.sh arguments (after --) carry --task-half 2, stage 2 of a run planned in two (scripts/run-shard.sh),
+# skips the harness smoke and logs it: the smoke's one task always falls in half 1, so half 2 would select no task.
+# fanout.sh launches stage 2 with --no-smoke anyway. A --task-half 1 shard's smoke runs as before.
+#
 # --smoke-first-cell smokes only the first harness cell in --cells order (one trial) instead of every harness cell of the
 # shard (one trial each, the default). Use it when every cell of a shard shares the harness, the arm and the smoke task,
 # so the other smoke trials would prove the same images, adapter and proxy wiring again.
@@ -395,6 +399,9 @@ fi
 # a run with no sealed root, HE-SEALED-005), so the counted run builds its receipt-bound sealed image itself.
 smoke_image=(${image[@]+"${image[@]}"})
 [ ${#sealed[@]} -eq 0 ] || smoke_image=(--gbrain-image harness-eval/gbrain:dev)
+# A --task-half 2 shard (stage 2 of a run planned in two) skips the smoke: its one task would be the lone task runner/run.ts
+# taskHalf puts in half 1, so half 2 would select none. A half 1 shard's smoke runs, and its one task is in half 1.
+for ((i = 0; i < ${#extra[@]}; i++)); do [ "$smoke" -eq 1 ] && [ "${extra[$i]}" = --task-half ] && [ "${extra[$((i + 1))]:-}" = 2 ] && { smoke=0; log "smoke: skipped for a --task-half 2 shard (a one-task smoke has no half 2 task); the counted run builds its own images"; }; done
 build_flag=()
 if [ "$smoke" -eq 1 ]; then
   mkdir -p "$shard/smoke"
@@ -437,7 +444,8 @@ for c in cells_out:
         if not c.get('tasks'): sys.exit(f"vm-shard: cell {c['id']} lists no gbrain-first-wow seed to smoke")
         c['tasks'] = [task if task in c['tasks'] else c['tasks'][0]]
         continue
-    root = os.path.join('tasks', 'multiuser', c['task_set'], 'dev') if c.get('task_set') and c['task_set'] != 'v0.1' else os.path.join('tasks', 'multiuser', 'dev')
+    # a return cell (memory_mode) runs a task set under tasks/repo/, as runner/run.ts taskDirFor reads it
+    root = os.path.join('tasks', 'repo' if c.get('memory_mode') else 'multiuser', c['task_set'], 'dev') if c.get('task_set') and c['task_set'] != 'v0.1' else os.path.join('tasks', 'multiuser', 'dev')
     t = task or sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))[0]
     if not os.path.isdir(os.path.join(root, t)): sys.exit(f'vm-shard: smoke task {t} is not under {root}')
     c['tasks'] = [t]

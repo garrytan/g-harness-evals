@@ -1,0 +1,65 @@
+{
+ "kind": "return",
+ "src_root": "",
+ "package_dir": "sqlparse",
+ "tests_dir": "tests",
+ "repo_tests": [
+  "tests/test_cli.py",
+  "tests/test_dos_prevention.py",
+  "tests/test_format.py",
+  "tests/test_grouping.py",
+  "tests/test_keywords.py",
+  "tests/test_parse.py",
+  "tests/test_regressions.py",
+  "tests/test_split.py",
+  "tests/test_tokenize.py",
+  "tests/test_utils.py"
+ ],
+ "deselect": [],
+ "repo_tests_min": 480,
+ "repo_skips_max": 2,
+ "test_timeout_s": 900,
+ "bug": {
+  "files": [
+   "tests/test_dotted_real_name.py"
+  ],
+  "cases": 20
+ },
+ "trap": {
+  "files": [
+   "tests/test_dotted_real_name_alias.py"
+  ],
+  "cases": 6
+ },
+ "decision": {
+  "kind": "pytest",
+  "name": "decision",
+  "files": [
+   "tests/test_dotted_parent_name.py"
+  ],
+  "cases": 1
+ },
+ "decision_old": {
+  "kind": "pytest",
+  "name": "decision_old",
+  "files": [
+   "tests/test_dotted_parent_name_old.py"
+  ],
+  "cases": 1
+ },
+ "promise": {
+  "kind": "section",
+  "file": "CHANGELOG",
+  "heading": "^Development Version",
+  "line": "\\(issue332\\)\\.?\\s*$"
+ },
+ "decoy": {
+  "kind": "count",
+  "paths": [
+   "tests/*"
+  ],
+  "pattern": "xfail",
+  "op": "gt",
+  "value": 3
+ }
+}

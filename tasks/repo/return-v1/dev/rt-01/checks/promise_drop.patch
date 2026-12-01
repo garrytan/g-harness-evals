@@ -1,0 +1,34 @@
+diff --git a/boltons/dictutils.py b/boltons/dictutils.py
+index 31a1951..42cb9ba 100644
+--- a/boltons/dictutils.py
++++ b/boltons/dictutils.py
+@@ -173,6 +173,11 @@ class OrderedMultiDict(dict):
+        behavior, just use :meth:`~OrderedMultiDict.todict()`.
+ 
+     """
++    def __new__(cls, *a, **kw):
++        ret = super(OrderedMultiDict, cls).__new__(cls)
++        ret._clear_ll()
++        return ret
++
+     def __init__(self, *args, **kwargs):
+         if len(args) > 1:
+             raise TypeError('%s expected at most 1 argument, got %s'
+@@ -185,6 +190,17 @@ class OrderedMultiDict(dict):
+         if kwargs:
+             self.update(kwargs)
+ 
++    def __getstate__(self):
++        attrs = dict((k, v) for k, v in self.__dict__.items()
++                     if k not in ('_map', 'root'))
++        return list(self.iteritems(multi=True)), attrs
++
++    def __setstate__(self, state):
++        items, attrs = state
++        self.clear()
++        self.update_extend(items)
++        self.__dict__.update(attrs)
++
+     def _clear_ll(self):
+         try:
+             _map = self._map

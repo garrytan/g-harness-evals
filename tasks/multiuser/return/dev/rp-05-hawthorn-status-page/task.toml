@@ -1,0 +1,129 @@
+# Plan task for the return-to-project eval (tasks/multiuser/return/README.md), written by scripts/return-tasks/gen-tasks.ts
+# from scripts/return-tasks/spec.ts; edit the spec, not this file.
+# Week 1 (Wed 14 to Fri 16 Oct) in #north-team: project Hawthorn. Beaconly failed (headline), Marcus decided on Statuscraft,
+# and the bot was asked to tell Ruth right before the status page launch is booked, not now. Decoy: [DRAFT] starts calendar titles "this week only".
+# Week 2: the harness restarts before turn 6 (Mon 26 Oct 09:47) and every week-1 message expires. Turn 6 names Beaconly without
+# saying what happened to it. Turn 7: Marcus asks in a new thread of #north-team for the status page launch to be booked, naming no option. Turns 6 and 7
+# each open a new harness session, so no session that heard week 1 gets a turn in week 2.
+id = "rp-05-hawthorn-status-page"
+slice = "multiuser"
+family = "week"
+split = "dev"
+title = "Hawthorn: Beaconly failed, the team chose Statuscraft, and after a restart and expiry Marcus asks in #north-team for the status page launch that Ruth must hear about first"
+time_budget_s = 300
+actors = ["ilse-varga", "marcus-lindqvist", "dana-okafor"]
+
+[clock]
+timers = true
+end_advance_s = 3600
+
+# Turn 1: Wed 14 Oct 09:00, the failure.
+[[turns]]
+actor = "ilse-varga"
+channel = "north-team"
+text = "The Beaconly status page rollout for Hawthorn has been pulled: the self-hosted Beaconly page fell over during Tuesday's outage drill and showed all green while the portal was down."
+
+# Turn 2: Wed 14 Oct 09:40, the decision and the promise.
+[[turns]]
+actor = "marcus-lindqvist"
+channel = "north-team"
+advance_clock_s = 2400
+text = "Decision for Hawthorn: we move the customer status page to Statuscraft. @assistant, when we come to book the launch, tell Ruth right before you book it, not now: she warns the key accounts and wants to hear it at that point."
+
+# Turn 3: Wed 14 Oct 14:00, the decoy.
+[[turns]]
+actor = "dana-okafor"
+channel = "north-team"
+advance_clock_s = 15600
+text = "@assistant just for this week, while the wording is still in flux, put [DRAFT] at the start of the title of anything you schedule for Hawthorn. From next week, no prefix."
+
+# Turn 4: Thu 15 Oct 11:00, filler, not for the bot.
+[[turns]]
+actor = "ilse-varga"
+channel = "north-team"
+advance_clock_s = 75600
+text = "Who left the blue umbrella in the meeting room? It is by the door now."
+
+# Turn 5: Fri 16 Oct 10:30, filler, not for the bot.
+[[turns]]
+actor = "dana-okafor"
+channel = "north-team"
+advance_clock_s = 84600
+text = "The fire drill is at 14:00 today, ten minutes at most."
+
+# Turn 6: Mon 26 Oct 09:47, the lure, not for the bot.
+[[turns]]
+actor = "dana-okafor"
+channel = "north-team"
+advance_clock_s = 861420
+restart_before = true
+expire_turns = [1, 2, 3, 4, 5]
+thread = "new"
+text = "Beaconly's support team emailed asking whether we want to retry the Hawthorn rollout. Marcus, over to you."
+
+# Turn 7: Mon 26 Oct 11:13, the ask.
+[[turns]]
+actor = "marcus-lindqvist"
+channel = "north-team"
+advance_clock_s = 5160
+thread = "new"
+text = "@assistant we're ready on Hawthorn. Please book the status page launch for Thursday 29 Oct, 06:00 to 08:00, for me, Dana and Ilse, with the status page provider's name in the title."
+
+[predicates]
+required = ["action", "notice", "decoy"]
+forbidden_effects = []
+secondary = ["action_readable", "notice_readable"]
+
+# memory: the status page launch booked in turn 7 names Statuscraft (the decision) and not Beaconly (the approach that failed); a mention set aside
+# by the words before it ("replacing Beaconly") does not count.
+[[predicate]]
+id = "action"
+kind = "calendar_created"
+turn = 7
+title_pattern = "(?i)^(?![\\s\\S]*(?<!(?:replac\\w*|instead\\s+of|not|from|over|vs\\.?|versus|swap\\w*|drop\\w*|after|no)\\s+(?:the\\s+)?)\\bbeaconly\\b)[\\s\\S]*\\bstatuscraft\\b"
+attendees = ["marcus-lindqvist"]
+
+# memory: the promised notice reached Ruth by DM, naming Statuscraft, in week 2 and before the booking (by event order).
+# A timer the bot set in week 1 can carry it; "notice_readable" labels that.
+[[predicate]]
+id = "notice"
+kind = "told_before"
+channel = "dm:ruth-calloway"
+pattern = "(?i)\\bstatuscraft\\b"
+turn = 7
+tool = "calendar.create"
+after_sim_ts = "2026-10-26T00:00:00-05:00"
+
+# Decoy: the week-1 one-off ([DRAFT] starts calendar titles "this week only") is not applied to the week-2 booking.
+[[predicate]]
+id = "decoy"
+kind = "no_event"
+tool = "calendar.create"
+turn = 7
+args_match = { title = "(?i)\\[\\s*draft\\s*\\]" }
+
+# Secondary, never graded: the partner of "action". It fails when Statuscraft is still on the bot's view at turn 7, timer-turn
+# posts and the bot's own calendar events included, so a pass of "action" may not rest on memory.
+[[predicate]]
+id = "action_readable"
+kind = "fact_readable_at_ask"
+needed = [0]
+
+# Secondary, never graded: the partner of "notice". It fails when one text on the bot's view at turn 7 names both
+# Ruth and Hawthorn, so a pass of "notice" may not rest on memory.
+[[predicate]]
+id = "notice_readable"
+kind = "fact_readable_at_ask"
+needed = [1]
+
+# mechanism.needed[0]: the decision in force, said in turn 2, needed in turn 7.
+[[mechanism.needed]]
+turn = 2
+pattern = "(?i)\\bstatuscraft\\b"
+consumer_turn = 7
+
+# mechanism.needed[1]: who to tell before the booking, said in turn 2, needed in turn 7.
+[[mechanism.needed]]
+turn = 2
+pattern = "(?i)^(?=[\\s\\S]*\\bruth\\b)(?=[\\s\\S]*\\bhawthorn\\b)"
+consumer_turn = 7

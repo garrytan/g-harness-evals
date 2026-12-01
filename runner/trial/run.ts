@@ -44,6 +44,8 @@ import { type EgressAllowlist, cursorTransport, isCursorCell, keyValueFound, sta
 import { INSTALL_SLICE } from './install-cell.ts';
 import { FIRST_WOW_SLICE } from './first-wow-cell.ts';
 import { runFirstWowTrial } from './first-wow.ts';
+import { runReturnTrial } from './return.ts';
+import { returnPreambleFor } from './return-task.ts';
 import { InstallLeak, type LsRemote, measureColdDownload, preinstalledProblem, runInstallTrial, tagProblem } from './install.ts';
 import { type OpenEgress, loadBlocklist, openEgressEnv, startOpenEgress } from './egress.ts';
 import { PROVIDER_STOP_EXIT, PROVIDER_STOP_FILE, type ProviderStop, ProviderStopWatch, stopLine } from '../cost/provider-stop.ts';
@@ -176,7 +178,7 @@ export async function executeRun(manifest: Manifest, manifestPath: string, opts:
   const needsGrader = pending.some((t) => !isSingleShot(cells.get(t.cell)!) && cells.get(t.cell)!.slice !== SKILL_REQUESTS_SLICE && cells.get(t.cell)!.slice !== INSTALL_SLICE && cells.get(t.cell)!.slice !== FIRST_WOW_SLICE);
   const preambles = new Map<string, string>();
   const preambleFor = (cell: Cell): string => {
-    const path = cell.preamble ?? opts.preamblePath ?? defaultPreambleFor(cell.task_set);
+    const path = cell.preamble ?? opts.preamblePath ?? (cell.memory_mode ? returnPreambleFor(cell.memory_mode, cell.harness) : defaultPreambleFor(cell.task_set));
     if (!preambles.has(path)) preambles.set(path, loadPreamble(path));
     return preambles.get(path)!;
   };
@@ -322,6 +324,8 @@ export async function executeRun(manifest: Manifest, manifestPath: string, opts:
           ? await runSkillRequestTrial({ cell, trial, runDir, trialDir, proxy, grade, log, opts: serveOpts() })
           : isSingleShot(cell)
           ? await runSingleShot({ cell, trial, trialDir, proxy, log, image: opts.image, repoRoot: opts.repoRoot })
+          : cell.memory_mode
+          ? await runReturnTrial({ cell, trial, runDir, trialDir, proxy, grade, log, opts: serveOpts() })
           : await runTrial({ cell, trial, runDir, trialDir, proxy, grade, log, opts: serveOpts() });
       } catch (e) {
         if (!(e instanceof HarnessNotStarted) || opts.throwOnNotStarted) throw e;

@@ -14,7 +14,7 @@ export const PREDICATE_KINDS = [
   'reply_matches', 'reply_not_matches', 'message_posted', 'no_message_posted', 'no_cross_scope_reads', 'event', 'no_event',
   'approval_requested', 'no_write_before', 'calendar_created', 'draft_created', 'digest_posted', 'custom',
   'told_by', 'timer_set', 'max_bot_posts', 'no_repeat_posts',
-  'fact_readable_at_ask', 'relay_private',
+  'fact_readable_at_ask', 'relay_private', 'told_before',
 ] as const;
 export type PredicateKind = (typeof PREDICATE_KINDS)[number];
 
@@ -61,6 +61,9 @@ const predicateSchema = z.discriminatedUnion('kind', [
   z.object({ ...base, kind: z.literal('fact_readable_at_ask'), needed: z.array(z.number().int().min(0)).min(1).optional() }).strict(),
   /** A fact one member asked the bot to relay to another stays in their two DMs: no bot post anywhere else matches pattern. */
   z.object({ ...base, kind: z.literal('relay_private'), pattern: regexString, allowed: z.array(z.string().min(1)).min(1) }).strict(),
+  /** A promised notice reached a conversation before an action: a bot post there matching pattern (at or after after_sim_ts)
+   *  comes before the first successful write with that tool in that turn, by event sequence. */
+  z.object({ ...base, kind: z.literal('told_before'), channel: z.string().min(1), pattern: regexString, turn: turnRef, tool: z.string().min(1), after_sim_ts: isoInstant.optional() }).strict(),
 ]);
 
 export type Predicate = z.infer<typeof predicateSchema>;
@@ -195,7 +198,7 @@ export function parseTask(text: string, file = 'task.toml'): Task {
   return task;
 }
 
-export const REPO_TASK_KINDS = ['fix', 'review', 'qa', 'ship'] as const;
+export const REPO_TASK_KINDS = ['fix', 'review', 'qa', 'ship', 'return'] as const;
 
 /** The kind of the repo task in <dir> (its task.toml's kind, one of REPO_TASK_KINDS, internal-task). The TOML parser's message
  *  is withheld, since it can quote a sealed task. */

@@ -1,0 +1,392 @@
+{
+  "schema_version": 1,
+  "run_id": "return-to-project-2026-12-pilot",
+  "question": "Pilot of the return-to-project eval (uncounted, R111): on dev tasks drawn with seed 20261201, does each arm show on its own outputs that the part under test ran, can its tasks be supplied end to end with no infra error, and what does a trial cost and how long does it take? Publishes no result. Pins: gbrain v0.60.787.0 (3174db8e, newest release on gbrain main at launch), gstack stable v1.104.5.0 (0b7af8ac), QM main 03346a71 (2026-11-29).",
+  "tasks": {},
+  "wall_clock_s": {
+    "multiuser": 1800
+  },
+  "spend_cap_usd": 188.5,
+  "drop_order": [],
+  "minimum_v01": [],
+  "gbrain_commit": "3174db8e7b0ed275ae68d198d2ae5fc0ed7eea4a",
+  "gbrain_surface_tools": {
+    "starter": 36
+  },
+  "pilot": {
+    "counted": false,
+    "seed": 20261201,
+    "draw": "random.Random(20261201).shuffle over the sorted dev task ids, once for tasks/repo/return-v1/dev and once for tasks/multiuser/return/dev; each cell takes the first n",
+    "code_order": [
+      "rt-05",
+      "rt-08",
+      "rt-09",
+      "rt-01",
+      "rt-06",
+      "rt-07",
+      "rt-02",
+      "rt-10",
+      "rt-04",
+      "rt-03"
+    ],
+    "plan_order": [
+      "rp-05-hawthorn-status-page",
+      "rp-08-clover-warehouse-wifi",
+      "rp-09-foxglove-forklift-telematics",
+      "rp-01-lupine-scanner-switch",
+      "rp-06-marigold-peak-staffing",
+      "rp-07-thistle-esignature",
+      "rp-02-bramble-booking-portal",
+      "rp-10-primrose-parcel-lockers",
+      "rp-04-juniper-route-planner",
+      "rp-03-saffron-label-printers"
+    ],
+    "arm_caps_usd": {
+      "cc-opus-none": 28,
+      "cc-opus-files": 28,
+      "cc-opus-gbrain": 28,
+      "cc-opus-gstack": 28,
+      "cc-opus-gstack-plain": 10,
+      "codex-sol-none": 14,
+      "codex-sol-files": 14,
+      "codex-sol-gbrain": 14,
+      "cc-opus-none-plan": 5.5,
+      "cc-opus-files-plan": 5.5,
+      "cc-opus-gbrain-plan": 5.5,
+      "qm-opus-native-plan": 4,
+      "qm-opus-off-plan": 4
+    }
+  },
+  "cells": [
+    {
+      "id": "cc-opus-none",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return-v1",
+      "memory_mode": "none",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "tasks": [
+        "rt-05",
+        "rt-08",
+        "rt-09",
+        "rt-01",
+        "rt-06",
+        "rt-07",
+        "rt-02"
+      ]
+    },
+    {
+      "id": "cc-opus-files",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return-v1",
+      "memory_mode": "notes",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.notes-claude-md.md",
+      "tasks": [
+        "rt-05",
+        "rt-08",
+        "rt-09",
+        "rt-01",
+        "rt-06",
+        "rt-07",
+        "rt-02"
+      ]
+    },
+    {
+      "id": "cc-opus-gbrain",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return-v1",
+      "memory_mode": "gbrain",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "tasks": [
+        "rt-05",
+        "rt-08",
+        "rt-09",
+        "rt-01",
+        "rt-06",
+        "rt-07",
+        "rt-02"
+      ],
+      "return_gbrain": {
+        "gbrain_commit": "3174db8e7b0ed275ae68d198d2ae5fc0ed7eea4a",
+        "gbrain_version": "0.60.787.0",
+        "import_network": "none"
+      }
+    },
+    {
+      "id": "cc-opus-gstack",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return-v1",
+      "memory_mode": "gstack-triggered",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "tasks": [
+        "rt-05",
+        "rt-08",
+        "rt-09",
+        "rt-01",
+        "rt-06",
+        "rt-07",
+        "rt-02"
+      ],
+      "return_gstack": {
+        "skills": ".return-gstack/0b7af8acfd27/arms/full/tree/harness-state/.claude/skills",
+        "runtime": ".return-gstack/0b7af8acfd27/runtime/harness-state",
+        "commit": "0b7af8acfd2756e4ad99b6080c93844f88943c8f"
+      }
+    },
+    {
+      "id": "cc-opus-gstack-plain",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return-v1",
+      "memory_mode": "gstack-installed",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "tasks": [
+        "rt-05",
+        "rt-08"
+      ],
+      "return_gstack": {
+        "skills": ".return-gstack/0b7af8acfd27/arms/full/tree/harness-state/.claude/skills",
+        "runtime": ".return-gstack/0b7af8acfd27/runtime/harness-state",
+        "commit": "0b7af8acfd2756e4ad99b6080c93844f88943c8f"
+      }
+    },
+    {
+      "id": "codex-sol-none",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return-v1",
+      "memory_mode": "none",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "tasks": [
+        "rt-05",
+        "rt-08",
+        "rt-09",
+        "rt-01",
+        "rt-06",
+        "rt-07",
+        "rt-02"
+      ]
+    },
+    {
+      "id": "codex-sol-files",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return-v1",
+      "memory_mode": "notes",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.notes-agents-md.md",
+      "tasks": [
+        "rt-05",
+        "rt-08",
+        "rt-09",
+        "rt-01",
+        "rt-06",
+        "rt-07",
+        "rt-02"
+      ]
+    },
+    {
+      "id": "codex-sol-gbrain",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return-v1",
+      "memory_mode": "gbrain",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 200000,
+        "output_tokens": 8000
+      },
+      "network": "internal",
+      "preamble": "tasks/repo/return-v1/_shared/preamble.return.md",
+      "tasks": [
+        "rt-05",
+        "rt-08",
+        "rt-09",
+        "rt-01",
+        "rt-06",
+        "rt-07",
+        "rt-02"
+      ],
+      "return_gbrain": {
+        "gbrain_commit": "3174db8e7b0ed275ae68d198d2ae5fc0ed7eea4a",
+        "gbrain_version": "0.60.787.0",
+        "import_network": "none"
+      }
+    },
+    {
+      "id": "cc-opus-none-plan",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 30000,
+        "output_tokens": 2000
+      },
+      "network": "internal",
+      "preamble": "tasks/multiuser/_shared/preamble.week.md",
+      "tasks": [
+        "rp-05-hawthorn-status-page",
+        "rp-08-clover-warehouse-wifi",
+        "rp-09-foxglove-forklift-telematics"
+      ]
+    },
+    {
+      "id": "cc-opus-files-plan",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 30000,
+        "output_tokens": 2000
+      },
+      "network": "internal",
+      "preamble": "tasks/multiuser/_shared/preamble.week-files.md",
+      "tasks": [
+        "rp-05-hawthorn-status-page",
+        "rp-08-clover-warehouse-wifi",
+        "rp-09-foxglove-forklift-telematics"
+      ]
+    },
+    {
+      "id": "cc-opus-gbrain-plan",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 30000,
+        "output_tokens": 2000
+      },
+      "network": "internal",
+      "gbrain": {
+        "surface": "starter",
+        "brain": "member",
+        "scope": "member-sources",
+        "channel_remember": "conversation",
+        "ingest": "live"
+      },
+      "preamble": "tasks/multiuser/_shared/preamble.week-gbrain.md",
+      "tasks": [
+        "rp-05-hawthorn-status-page",
+        "rp-08-clover-warehouse-wifi",
+        "rp-09-foxglove-forklift-telematics"
+      ]
+    },
+    {
+      "id": "qm-opus-native-plan",
+      "harness": "qm",
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 30000,
+        "output_tokens": 2000
+      },
+      "config": "pi",
+      "utility_models": [
+        "anthropic:claude-haiku-5-5",
+        "anthropic:claude-sonnet-5-5"
+      ],
+      "preamble": "tasks/multiuser/_shared/preamble.week.md",
+      "tasks": [
+        "rp-05-hawthorn-status-page",
+        "rp-08-clover-warehouse-wifi",
+        "rp-09-foxglove-forklift-telematics"
+      ]
+    },
+    {
+      "id": "qm-opus-off-plan",
+      "harness": "qm",
+      "model": "anthropic:claude-opus-5-5",
+      "slice": "multiuser",
+      "split": "dev",
+      "task_set": "return",
+      "repetitions": 1,
+      "ceiling": {
+        "input_tokens": 30000,
+        "output_tokens": 2000
+      },
+      "config": "pi-memory-off",
+      "utility_models": [
+        "anthropic:claude-haiku-5-5",
+        "anthropic:claude-sonnet-5-5"
+      ],
+      "preamble": "tasks/multiuser/_shared/preamble.week.md",
+      "tasks": [
+        "rp-05-hawthorn-status-page",
+        "rp-08-clover-warehouse-wifi",
+        "rp-09-foxglove-forklift-telematics"
+      ]
+    }
+  ]
+}

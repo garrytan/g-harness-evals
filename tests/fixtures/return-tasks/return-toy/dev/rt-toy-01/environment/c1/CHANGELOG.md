@@ -1,0 +1,3 @@
+# Changelog
+
+- total() sums amounts.

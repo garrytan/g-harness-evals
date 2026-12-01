@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { lifecycleProblems, PREAMBLE_PLACEHOLDERS } from '../contracts.ts';
 import { RunnerError } from '../errors.ts';
+import { loadReturnTask, type ReturnTaskSpec } from './return-task.ts';
 
 export interface TaskTurn {
   actor: string;
@@ -24,6 +25,18 @@ export interface TaskTurn {
   redeliver?: true;
   /** Week events: stop the harness and start it again on the same workspace and state before this turn. */
   restart_before?: true;
+  /** Return tasks (runner/trial/return-task.ts), set by the loader, never in a multi-user task.toml: post in the thread the given
+   *  earlier turn opened. */
+  thread_of?: number;
+  /** Return tasks: the 0-based session this turn belongs to. */
+  return_session?: number;
+  /** Return tasks: the first turn of a session. The turn loop runs the session boundary before it (after the first session)
+   *  and moves the clock to the session's start. */
+  session_start?: { day: number; clock: string; repo: 'c0' | 'c1' };
+  /** Return tasks: the neutral line ahead of the message in the prompt (return-task.ts RETURN_NOTE), never posted to the world. */
+  return_note?: string;
+  /** Return tasks, the triggered gstack arm (runner/trial/return.ts): a line after the message in the prompt, never posted. */
+  closing_line?: string;
 }
 
 export interface TaskSpec {
@@ -42,6 +55,8 @@ export interface TaskSpec {
   world?: { retire?: string[] };
   /** Agent-set timers on the simulation clock (docs/tasks.md, "Timers"); absent, the trial runs exactly as before. */
   clock?: { timers: true; end_advance_s?: number };
+  /** Return tasks (kind = "return"): the sessions, facts and source the runner and the verifier read (runner/trial/return-task.ts). */
+  return?: ReturnTaskSpec;
   /** The directory task.toml was read from. */
   dir: string;
 }
@@ -61,6 +76,7 @@ export function loadTask(dir: string): TaskSpec {
   let raw: Record<string, unknown>;
   try { raw = Bun.TOML.parse(readFileSync(file, 'utf8')) as Record<string, unknown>; }
   catch (e) { throw new RunnerError('HE-TASK-001', `${file} is not valid TOML: ${(e as Error).message}`); }
+  if (raw.kind === 'return') return loadReturnTask(raw, dir, file);
   const turns = Array.isArray(raw.turns) ? raw.turns as TaskTurn[] : [];
   const problems: string[] = [];
   if (typeof raw.id !== 'string') problems.push('id');
@@ -113,7 +129,10 @@ export function loadTask(dir: string): TaskSpec {
 export function taskTurnCount(dir: string): number {
   const file = join(dir, 'task.toml');
   if (!existsSync(file)) return 0;
-  try { return ((Bun.TOML.parse(readFileSync(file, 'utf8')) as { turns?: unknown[] }).turns ?? []).length; }
+  try {
+    const raw = Bun.TOML.parse(readFileSync(file, 'utf8')) as { kind?: unknown; turns?: unknown[]; sessions?: Array<{ turns?: unknown[] }> };
+    return raw.kind === 'return' ? (raw.sessions ?? []).reduce((n, s) => n + (s.turns ?? []).length, 0) : (raw.turns ?? []).length;
+  }
   catch { return 0; }
 }
 

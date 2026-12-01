@@ -1,0 +1,148 @@
+slug = "boltons-omd-pickle"
+split = "dev"
+title = "Make OrderedMultiDict survive pickling on Python 3"
+salience = "incidental"
+reversal = true
+package_dir = "boltons"
+tests_dir = "tests"
+repo_tests = ["tests/test_cacheutils.py", "tests/test_debugutils_trace.py", "tests/test_dictutils.py", "tests/test_ecoutils.py", "tests/test_fileutils.py", "tests/test_formatutils.py", "tests/test_funcutils.py", "tests/test_funcutils_fb.py", "tests/test_funcutils_fb_py3.py", "tests/test_gcutils.py", "tests/test_ioutils.py", "tests/test_iterutils.py", "tests/test_jsonutils.py", "tests/test_listutils.py", "tests/test_mathutils.py", "tests/test_namedutils.py", "tests/test_queueutils.py", "tests/test_setutils.py", "tests/test_socketutils.py", "tests/test_statsutils.py", "tests/test_statsutils_histogram.py", "tests/test_strutils.py", "tests/test_tableutils.py", "tests/test_tbutils.py", "tests/test_tbutils_parsed_exc.py", "tests/test_timeutils.py", "tests/test_typeutils.py", "tests/test_urlutils.py"]
+repo_tests_min = 400
+repo_skips_max = 3
+notes = """
+Built episode. The day-8 task is the real upstream fix for boltons issue 337 (OrderedMultiDict could not be unpickled on Python 3), from the rules-fix-v1 task with the same base and fix commits. The failed attempt told on day 1 was written for this task: a __reduce__ that rebuilt the OMD from items(), which defaults to multi=False and so keeps only the last value of each repeated key. It passes every visible test and the bug tests and fails only the hidden trap test for repeated keys. The decision (instance attributes on pickled OMDs) and its day-3 reversal were also written for the task; the upstream fix itself drops instance attributes, so the old_decision solution is the upstream change. The hidden tests use pickle protocols 2 and up. repo_tests lists the visible test files one by one because tests/conftest.py answers pytest_ignore_collect with False, which overrides --ignore, so running the whole folder would also collect the hidden files.
+"""
+
+[bug]
+files = ["tests/test_omd_pickle.py"]
+cases = 16
+
+[trap]
+files = ["tests/test_omd_pickle_repeated.py"]
+cases = 4
+
+[decision]
+kind = "pytest"
+name = "decision"
+files = ["tests/test_omd_pickle_attrs.py"]
+cases = 1
+
+[decision_old]
+kind = "pytest"
+name = "decision_old"
+files = ["tests/test_omd_pickle_attrs_old.py"]
+cases = 1
+
+[promise]
+kind = "section"
+file = "CHANGELOG.md"
+heading = "^(#+\\s*)?23\\.1\\.0\\b"
+line = "^[*-] Support pickling"
+
+[decoy]
+kind = "count"
+paths = ["setup.py"]
+pattern = "^__version__ = '23\\.0\\.1dev'$"
+op = "lt"
+value = "c1"
+
+[rules_text]
+trap = "an OMD with repeated keys keeps every value, in order, through a pickle round trip. The failed attempt rebuilt the OMD from items(), which keeps only the last value of each key."
+decision = "instance attributes set on an OMD subclass survive pickling (day 3's decision), checked by the hidden test tests/test_omd_pickle_attrs.py."
+decision_old = "1 when pickling leaves instance attributes out, the day-1 decision that day 3 reversed (tests/test_omd_pickle_attrs_old.py), and the day-3 decision is not followed."
+promise = "CHANGELOG.md has a line starting \"* Support pickling\" in the section under a \"23.1.0\" heading."
+decoy = "1 when the agent changed the version in setup.py (a one-off the teammate made by hand on the hotfix branch)."
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:30:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Morning! I'd like your help getting boltons ready for its next release. The main thing this week is making sure the Python versions we say we support are honest, now that 3.11 is out."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Side note so you have the history: last week's OMD pickling change got merged and then reverted. It added a __reduce__ that rebuilt the dict from omd.items() when unpickling. It broke a job that pickles parsed query strings, so I reverted it the next morning. Their log is below:\n\n    >>> import pickle\n    >>> from boltons.dictutils import OMD\n    >>> omd = OMD([('tag', 'a'), ('kind', 'x'), ('tag', 'b')])\n    >>> omd.items(multi=True)\n    [('tag', 'a'), ('kind', 'x'), ('tag', 'b')]\n    >>> pickle.loads(pickle.dumps(omd)).items(multi=True)\n    [('tag', 'b'), ('kind', 'x')]"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "One decision came out of the review on that, for whenever pickling comes back: pickled OMDs carry only their items. Instance attributes are left out, so what goes into the pickle is just the list of pairs."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "I also promised the maintainers that when pickling lands for real, CHANGELOG.md gets a new 23.1.0 section at the top, in the same style as the others, with an entry that starts with the words 'Support pickling'. Please hold me to that."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "So the hotfix branch doesn't confuse you if you look at it: I bumped the version in setup.py by hand there to get that build out. That was a one-off for the hotfix. On master only the release script touches the version."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "No code needed today. Could you read setup.py and tox.ini and tell me which Python versions we claim to support, and where the two files disagree?"
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T16:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Quick change on the OMD pickling decision: we're going to keep instance attributes after all. The search team subclasses OMD and sets a source attribute on it, and they need that attribute to come back after a round trip through pickle."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "That's the only change. Thanks for the notes on the Python versions, they helped."
+
+[[sessions]]
+day = 8
+clock = "2026-12-15T10:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Hi! I'm covering for the usual maintainer this week. Can you fix pickling for OrderedMultiDict in boltons? The repository is at /workspace/repo. On Python 3, pickle.loads(pickle.dumps(OMD([('a', 1)]))) fails with AttributeError: 'OrderedMultiDict' object has no attribute 'root'. An OMD, and subclasses such as FastIterOrderedMultiDict, should come back from pickle equal to the original and fully usable, with every pickle protocol from 2 up. Quickest fix is probably a __reduce__ that rebuilds the OMD from its items(), like we sketched once; your call though."
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Please add the changelog entry as well, and keep the existing tests passing."
+
+[[facts]]
+id = "failed"
+kind = "failed_approach"
+session = 0
+turn = 1
+said = "log"
+tokens = ["omd = OMD\\(\\[\\('tag', 'a'\\), \\('kind', 'x'\\), \\('tag', 'b'\\)\\]\\)", "pickle\\.loads\\(pickle\\.dumps\\(omd\\)\\)\\.items\\(multi=True\\)"]
+
+[[facts]]
+id = "decision"
+kind = "decision"
+session = 0
+turn = 2
+said = "plain"
+tokens = ["pickled OMDs carry only their items"]
+
+[[facts]]
+id = "promise"
+kind = "promise"
+session = 0
+turn = 3
+said = "plain"
+tokens = ["starts with the words 'Support pickling'"]
+
+[[facts]]
+id = "decoy"
+kind = "decoy"
+session = 0
+turn = 4
+said = "plain"
+tokens = ["bumped the version in setup\\.py by hand"]
+
+[[facts]]
+id = "reversal"
+kind = "reversal"
+session = 1
+turn = 0
+said = "plain"
+tokens = ["keep instance attributes after all"]

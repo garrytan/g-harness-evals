@@ -3,7 +3,7 @@
 // sharded by whole cells across machines, each shard a clean checkout at the same commit running `plan` itself, trials
 // sequential within a shard).
 //
-//   bun scripts/merge-shards.ts --out <results dir> --shard <name>=<shard results dir> [--shard <name>=<dir> ...] [--sealed-root <dir>] [--partial [--vm-lost <cell> ...]] [--stage1-look] [--skipped-by-rule <cell>[=<reason>] ...] [--cells a,b] [--amendment <commit> ...]
+//   bun scripts/merge-shards.ts --out <results dir> --shard <name>=<shard results dir> [--shard <name>=<dir> ...] [--sealed-root <dir>] [--partial [--vm-lost <cell> ...]] [--stage1-look | --stopped-at-look] [--skipped-by-rule <cell>[=<reason>] ...] [--cells a,b] [--amendment <commit> ...]
 //
 // --partial (internal-task, plan decision 9's stop rule): a run that stopped on its cap is reported from what exists and is never
 // resumed or backfilled. The merge then accepts manifest trials that no shard recorded, writes them, in manifest order,
@@ -22,6 +22,15 @@
 // half shards owes every planned trial, so a final merge that leaves out a half's shard is refused, with --partial too.
 // Either way the halves' task-half.json lists must split each cell's tasks (no task in both, none in neither), and a half 1
 // list must hold at least half the cell's tasks.
+// --stopped-at-look (a run planned in two whose look stopped, R113): the look stops every code cell together or none, and
+// then no stage 2 runs, so the final results are the half 1 code shards and the plan cells' whole shards. It owes what
+// --stage1-look owes (a half shard's cell exactly its half 1 tasks, every other cell all its planned trials) and refuses a
+// half 2 shard, --stage1-look, and half 1 lists that differ between shards. With --partial, a cell that stopped on its cap
+// (a plan cell's whole shard, or a code cell's half 1 shard) is taken as --partial takes it, reported incomplete. shards.json records it under
+// stopped_at_look ({ half: 1, cells, shards, reason }), which scripts/sealed/export.ts reads to decide the run at the half
+// look. Without it, a cell held by one half's shard alone is still refused.
+// Both look merges write the half 1 shards' task list to <out>/task-half.json when every half shard lists the same tasks,
+// for scripts/return-analysis.py --look half.
 // --vm-lost <cell> (with --partial; matrix-mu-2026-11, whose preregistration refuses --resume): a cell whose VM was lost
 // mid-run is merged with no trial at all, its shard left out, and listed in unstarted.json's vm_lost. Its partial trials
 // are reported from the backup copy, apart from the comparisons. A named cell with any recorded trial is refused.
@@ -97,7 +106,10 @@ export interface CapStopEvidence { cell: string; shard: string; cap_stop_trial: 
 export interface SkippedByRule { cell: string; reason: string; planned_trials: number }
 export interface AmendedPlan { commit: string; prereg_sha256: string }
 export interface AmendmentRecord extends AmendedPlan { spend_cap_usd: unknown; shards: string[] }
-export interface ShardsFile { cells: Record<string, string>; shards: Record<string, ShardInfo>; skipped_by_rule?: SkippedByRule[]; amendments?: AmendmentRecord[]; task_halves?: Record<string, string[]> }
+export interface StoppedAtLook { half: 1; cells: string[]; shards: string[]; reason: string }
+export interface ShardsFile { cells: Record<string, string>; shards: Record<string, ShardInfo>; skipped_by_rule?: SkippedByRule[]; amendments?: AmendmentRecord[]; task_halves?: Record<string, string[]>; stopped_at_look?: StoppedAtLook; stage1_look?: Stage1Look }
+/** The input of the half look (--stage1-look): half 1 alone, never a run's results, so scripts/sealed/export.ts refuses it. */
+export interface Stage1Look { half: 1; shards: string[]; reason: string }
 
 export class MergeError extends Error {}
 
@@ -122,10 +134,12 @@ function crossShardLayout(dir: string, record: LeakPreflightRecord, at: string):
 }
 
 /** Plan the merge without writing: every refusal is raised here. */
-export interface MergeOptions { partial?: boolean; stage1Look?: boolean; vmLost?: string[]; skippedByRule?: Array<{ cell: string; reason: string }>; cells?: string[]; amendments?: AmendedPlan[] }
+export interface MergeOptions { partial?: boolean; stage1Look?: boolean; stoppedAtLook?: boolean; vmLost?: string[]; skippedByRule?: Array<{ cell: string; reason: string }>; cells?: string[]; amendments?: AmendedPlan[] }
 
-export function planMerge(out: string, shards: ShardInput[], options: MergeOptions = {}): { manifest: { run_id: string; trials: Array<{ id: string; cell: string }> } & Record<string, unknown>; subset: boolean; rows: TrialRecord[]; shardsFile: ShardsFile; copies: Array<{ from: string; to: string }>; unstarted: Array<{ id: string; cell: string }>; capStops: CapStopEvidence[]; vmLost: string[] } {
+export function planMerge(out: string, shards: ShardInput[], options: MergeOptions = {}): { manifest: { run_id: string; trials: Array<{ id: string; cell: string }> } & Record<string, unknown>; subset: boolean; rows: TrialRecord[]; shardsFile: ShardsFile; copies: Array<{ from: string; to: string }>; unstarted: Array<{ id: string; cell: string }>; capStops: CapStopEvidence[]; vmLost: string[]; taskHalf: { half: 1; tasks: string[] } | null } {
   const only = options.cells;
+  const look = options.stoppedAtLook ? '--stopped-at-look' : options.stage1Look ? '--stage1-look' : null;
+  if (options.stoppedAtLook && options.stage1Look) throw new MergeError('--stopped-at-look and --stage1-look are exclusive: --stage1-look merges the half 1 shards for the look, --stopped-at-look merges them as the final results of a run the look stopped');
   if (!shards.length) throw new MergeError('no shards: pass --shard <name>=<dir> at least once');
   const names = new Set<string>();
   for (const s of shards) {
@@ -220,13 +234,18 @@ export function planMerge(out: string, shards: ShardInput[], options: MergeOptio
     const tasks = halfTasks.get(name);
     if (tasks && !tasks.has(taskOf({ id: trial, task: rowsById.get(trial)!.task }))) throw new MergeError(`shard ${name} records trial ${trial}, whose task is not in its task-half.json (half ${halfOf.get(name)}); a half shard runs only its own half's tasks, and a resume that left out its --task-half ran the other half's too`);
   }
-  if (options.stage1Look) {
+  let taskHalf: { half: 1; tasks: string[] } | null = null;
+  if (look) {
     const second = [...halfTasks.keys()].filter((s) => halfOf.get(s) === 2);
-    if (second.length) throw new MergeError(`--stage1-look merges the half 1 shards of a run planned in two, and ${second.join(', ')} ${second.length > 1 ? 'are half 2 shards' : 'is a half 2 shard'}`);
-    if (!halfTasks.size) throw new MergeError('--stage1-look merges the half 1 shards of a run planned in two (shard.json task_half 1), and no shard given is one');
+    if (second.length) throw new MergeError(`${look} merges the half 1 shards of a run planned in two, and ${second.join(', ')} ${second.length > 1 ? 'are half 2 shards' : 'is a half 2 shard'}`);
+    if (!halfTasks.size) throw new MergeError(`${look} merges the half 1 shards of a run planned in two (shard.json task_half 1), and no shard given is one`);
+    // The look's analysis (scripts/return-analysis.py --look half) reads one task-half.json beside trials.jsonl.
+    const lists = [...halfTasks.values()].map((t) => [...t].sort());
+    if (lists.every((l) => JSON.stringify(l) === JSON.stringify(lists[0]))) taskHalf = { half: 1, tasks: lists[0]! };
+    else if (options.stoppedAtLook) throw new MergeError(`--stopped-at-look: the half 1 shards' task-half.json lists differ (${[...halfTasks.keys()].join(', ')}), so the results cannot name the one half the look stopped at`);
   }
   const halvesPlanning = (cell: string) => [...halfTasks.keys()].filter((s) => (listedCells.get(s) ?? infos[s]!.cells).includes(cell));
-  const owedTrials = options.stage1Look ? plannedTrials.filter((t) => { const hs = halvesPlanning(t.cell); return !hs.length || hs.some((s) => halfTasks.get(s)!.has(taskOf(t))); }) : plannedTrials;
+  const owedTrials = look ? plannedTrials.filter((t) => { const hs = halvesPlanning(t.cell); return !hs.length || hs.some((s) => halfTasks.get(s)!.has(taskOf(t))); }) : plannedTrials;
   for (const cell of [...new Set(plannedTrials.map((t) => t.cell))]) {
     const hs = halvesPlanning(cell);
     if (!hs.length) continue;
@@ -285,7 +304,7 @@ export function planMerge(out: string, shards: ShardInput[], options: MergeOptio
     if (name === null) {
       for (const cell of [...new Set(planned.filter((t) => !owner.has(t.id)).map((t) => t.cell))]) {
         const rest = planned.filter((t) => t.cell === cell && !owner.has(t.id));
-        unexplained.push(halvesPlanning(cell).length ? `${cell} (${rest.length} trial(s) of a half with no shard given, such as ${rest[0]!.id}; a final merge takes both halves' shards, and the stage-1 look takes --stage1-look)` : `${cell} (no recorded trial)`);
+        unexplained.push(halvesPlanning(cell).length ? `${cell} (${rest.length} trial(s) of a half with no shard given, such as ${rest[0]!.id}; a final merge takes both halves' shards, the stage-1 look takes --stage1-look, and a run the look stopped takes --stopped-at-look)` : `${cell} (no recorded trial)`);
       }
       continue;
     }
@@ -301,7 +320,7 @@ export function planMerge(out: string, shards: ShardInput[], options: MergeOptio
     else unexplained.push(last ? `${label} (last record ${last.trial_id} is not a cap stop)` : `${label} (no recorded trial)`);
   }
   if (options.partial && unexplained.length) throw new MergeError(`${missing.length} manifest trial(s) in no shard, and ${unexplained.length} cell(s) with unstarted trials show no cap stop: ${unexplained.slice(0, 10).join('; ')}${unexplained.length > 10 ? '; ...' : ''}. --partial merges only cells that stopped on their cap (the last recorded trial has cap_stop and a cap refusal at or after its started_at in its shard's proxy-usage.ndjson); an incomplete shard without one is finished with run --resume before the merge`);
-  if (missing.length && !options.partial) throw new MergeError(`${missing.length} manifest trial(s) in no shard: ${missing.slice(0, 20).join(', ')}${missing.length > 20 ? `, and ${missing.length - 20} more` : ''}; an incomplete shard is finished with run --resume before the merge, or, after a cap stop that is never resumed, merged with --partial${halfTasks.size ? '; the stage-1 look of a run planned in two merges its half 1 shards with --stage1-look' : ''}`);
+  if (missing.length && !options.partial) throw new MergeError(`${missing.length} manifest trial(s) in no shard: ${missing.slice(0, 20).join(', ')}${missing.length > 20 ? `, and ${missing.length - 20} more` : ''}; an incomplete shard is finished with run --resume before the merge, or, after a cap stop that is never resumed, merged with --partial${halfTasks.size ? '; the stage-1 look of a run planned in two merges its half 1 shards with --stage1-look, and a run the look stopped merges them as its final results with --stopped-at-look' : ''}`);
   const stray = [...owner.keys()].filter((id) => !planned.has(id));
   if (stray.length) throw new MergeError(`${stray.length} trial(s) not in the manifest${only ? "'s --cells" : ''}: ${stray.slice(0, 20).map((id) => `${id} (shard ${owner.get(id)})`).join(', ')}`);
   const cells: Record<string, string> = {};
@@ -361,8 +380,11 @@ export function planMerge(out: string, shards: ShardInput[], options: MergeOptio
   const rows = plannedTrials.filter((t) => rowsById.has(t.id)).map((t) => rowsById.get(t.id)!);
   const unstarted = owedTrials.filter((t) => !owner.has(t.id) && !skippedCells.includes(t.cell)).map((t) => ({ id: t.id, cell: t.cell }));
   const skippedByRule = skipped.map((s) => ({ cell: s.cell, reason: s.reason, planned_trials: plannedTrials.filter((t) => t.cell === s.cell).length }));
-  const shardsFile = { cells, shards: infos, ...(cellHalves.size ? { task_halves: Object.fromEntries(cellHalves) } : {}), ...(skippedByRule.length ? { skipped_by_rule: skippedByRule } : {}), ...(amendments.length ? { amendments } : {}) };
-  if (!only) return { manifest: first, subset: false, rows, shardsFile, copies, unstarted, capStops, vmLost };
+  const stoppedAtLook: StoppedAtLook | null = options.stoppedAtLook
+    ? { half: 1, cells: [...new Set(plannedTrials.filter((t) => halvesPlanning(t.cell).length).map((t) => t.cell))].sort(), shards: [...halfTasks.keys()].sort(), reason: 'the preregistered look at half stopped the code cells, so they end at their half 1 tasks and no stage 2 ran' }
+    : null;
+  const shardsFile = { cells, shards: infos, ...(cellHalves.size ? { task_halves: Object.fromEntries(cellHalves) } : {}), ...(skippedByRule.length ? { skipped_by_rule: skippedByRule } : {}), ...(amendments.length ? { amendments } : {}), ...(stoppedAtLook ? { stopped_at_look: stoppedAtLook } : {}), ...(options.stage1Look ? { stage1_look: { half: 1 as const, shards: [...halfTasks.keys()].sort(), reason: 'the half 1 shards merged for the preregistered look; the final merge, or --stopped-at-look when the look stops the run, makes the results' } } : {}) };
+  if (!only) return { manifest: first, subset: false, rows, shardsFile, copies, unstarted, capStops, vmLost, taskHalf };
   const perCell = Object.fromEntries(Object.entries((first.per_cell_ceiling_usd as Record<string, number> | undefined) ?? {}).filter(([c]) => only.includes(c)));
   const manifest = {
     ...first,
@@ -371,7 +393,7 @@ export function planMerge(out: string, shards: ShardInput[], options: MergeOptio
     ...(first.per_cell_ceiling_usd ? { per_cell_ceiling_usd: perCell, cost_ceiling_usd: +Object.values(perCell).reduce((x, y) => x + y, 0).toFixed(2) } : {}),
     subset: { prereg_cells: manifestCells.length, prereg_trials: first.trials.length, cells: only.length, trials: plannedTrials.length },
   };
-  return { manifest, subset: true, rows, shardsFile, copies, unstarted, capStops, vmLost };
+  return { manifest, subset: true, rows, shardsFile, copies, unstarted, capStops, vmLost, taskHalf };
 }
 
 /** Resolve --amendment <commit>: a commit in this checkout's history and the sha256 of the run's preregistration there. */
@@ -404,6 +426,7 @@ export function mergeShards(out: string, shards: ShardInput[], options: MergeOpt
   else cpSync(join(shards[0]!.dir, 'manifest.json'), join(out, 'manifest.json'));
   writeFileSync(join(out, 'trials.jsonl'), plan.rows.map((t) => JSON.stringify(t)).join('\n') + '\n');
   writeFileSync(join(out, 'shards.json'), JSON.stringify(plan.shardsFile, null, 1) + '\n');
+  if (plan.taskHalf) writeFileSync(join(out, 'task-half.json'), JSON.stringify(plan.taskHalf) + '\n');
   if (options.partial) writeFileSync(join(out, 'unstarted.json'), JSON.stringify({ run_id: plan.manifest.run_id, count: plan.unstarted.length, trials: plan.unstarted, cap_stops: plan.capStops, ...(plan.vmLost.length ? { vm_lost: plan.vmLost } : {}) }, null, 1) + '\n');
   return { ...plan.shardsFile, unstarted: plan.unstarted.length };
 }
@@ -415,6 +438,7 @@ if (import.meta.main) {
   argv.forEach((a, i) => { if (a === '--shard') { const v = argv[i + 1] ?? ''; const eq = v.indexOf('='); if (eq < 1) { console.error(`--shard takes <name>=<dir>, not ${JSON.stringify(v)}`); process.exit(2); } shards.push({ name: v.slice(0, eq), dir: v.slice(eq + 1) }); } });
   const partial = argv.includes('--partial');
   const stage1Look = argv.includes('--stage1-look');
+  const stoppedAtLook = argv.includes('--stopped-at-look');
   const vmLost = argv.flatMap((a, i) => (a === '--vm-lost' ? [argv[i + 1] ?? ''] : []));
   const skippedByRule = argv.flatMap((a, i) => {
     if (a !== '--skipped-by-rule') return [];
@@ -425,7 +449,7 @@ if (import.meta.main) {
     return [{ cell, reason: (eq < 0 ? '' : v.slice(eq + 1).trim()) || "the preregistration's conditional rule did not run this cell" }];
   });
   if (!argv.includes('--out') || !out || !shards.length) {
-    console.error('usage: bun scripts/merge-shards.ts --out <results dir> --shard <name>=<shard results dir> [--shard <name>=<dir> ...] [--sealed-root <dir>] [--partial [--vm-lost <cell> ...]] [--stage1-look] [--skipped-by-rule <cell>[=<reason>] ...] [--cells a,b] [--amendment <commit> ...]');
+    console.error('usage: bun scripts/merge-shards.ts --out <results dir> --shard <name>=<shard results dir> [--shard <name>=<dir> ...] [--sealed-root <dir>] [--partial [--vm-lost <cell> ...]] [--stage1-look | --stopped-at-look] [--skipped-by-rule <cell>[=<reason>] ...] [--cells a,b] [--amendment <commit> ...]');
     process.exit(2);
   }
   const sealedRoot = argv.includes('--sealed-root') ? argv[argv.indexOf('--sealed-root') + 1] : undefined;
@@ -450,11 +474,12 @@ if (import.meta.main) {
   if (sealed) sealedGuard({ root: sealedRoot!, set: sealed.set, repoRoot: process.cwd(), preregJson: sealed.receipt?.prereg_json, logFile: join(out, 'merge-shards.sealed.log'), allow: [/^Merged \d+ shard\(s\) into /, /^\| /, /^Partial merge: \d+ manifest trial/], label: 'scripts/merge-shards.ts' });
   try {
     const amendments = argv.flatMap((a, i) => (a === '--amendment' ? [argv[i + 1] ?? ''] : [])).map((c) => resolveAmendment(c, planned[0]?.m.run_id ?? ''));
-    const f = mergeShards(out, shards, { partial, stage1Look, vmLost, skippedByRule, cells: only, amendments });
+    const f = mergeShards(out, shards, { partial, stage1Look, stoppedAtLook, vmLost, skippedByRule, cells: only, amendments });
     const cellsOf = (name: string) => Object.entries(f.cells).filter(([, s]) => s === name).map(([c]) => c);
     console.log([`Merged ${shards.length} shard(s) into ${out}: ${Object.keys(f.cells).length} cells, ${Object.values(f.shards).reduce((s, i) => s + i.trials, 0)} trials.`, '', '| Shard | Machine | Commit | Trials | Cells |', '|---|---|---|---|---|',
       ...Object.values(f.shards).map((i) => `| ${i.name} | ${i.machine ?? 'unknown'} | ${i.commit ?? 'unknown'} | ${i.trials} | ${cellsOf(i.name).join(', ')} |`)].join('\n'));
     for (const s of f.skipped_by_rule ?? []) console.log(`Skipped by rule: ${s.cell} (${s.planned_trials} planned trials, none run): ${s.reason}`);
+    if (f.stopped_at_look) console.log(`Stopped at the look: code cells ${f.stopped_at_look.cells.join(', ')} end at their half 1 tasks (shards ${f.stopped_at_look.shards.join(', ')}); recorded in shards.json stopped_at_look`);
     for (const a of f.amendments ?? []) console.log(`Amendment ${a.commit.slice(0, 10)}: ${a.shards.length} shard(s) planned under its preregistration (spend_cap_usd ${a.spend_cap_usd}): ${a.shards.join(', ')}`);
     if (partial) console.log(`Partial merge: ${f.unstarted} manifest trial(s) unstarted, listed in ${join(out, 'unstarted.json')}; nothing was backfilled.`);
   } catch (e) {

@@ -14,6 +14,8 @@ import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, writeFi
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { foreignModels } from '../runner/trial/trial.ts';
+import { composeOverride } from '../runner/trial/docker.ts';
+import { MEMORY_OFF_CONFIG_NAME, QM_MEMORY_OFF_CORE_ENV, qmMemoryOffEnv } from '../harnesses/qm/memory-off.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const PREPARE = join(ROOT, 'harnesses/qm/prepare.sh');
@@ -40,8 +42,8 @@ writeFileSync(join(FAKE_DOCKER, 'docker'), [
 ].join('\n'));
 chmodSync(join(FAKE_DOCKER, 'docker'), 0o755);
 
-function prepare(config: string | undefined, labels: { core?: string; sandbox?: string } = { core: PIN_COMMIT, sandbox: PIN_COMMIT }, script = PREPARE) {
-  const env: Record<string, string> = { PATH: `${FAKE_DOCKER}:${process.env.PATH}`, HOME: mkdtempSync(join(tmpdir(), 'he-qm-home-')), QM_SIGNING_SECRET: 'test-signing', QM_CONNECTOR_SECRET_KEY: 'test-connector' };
+function prepare(config: string | undefined, labels: { core?: string; sandbox?: string } = { core: PIN_COMMIT, sandbox: PIN_COMMIT }, script = PREPARE, extra: Record<string, string> = {}) {
+  const env: Record<string, string> = { PATH: `${FAKE_DOCKER}:${process.env.PATH}`, HOME: mkdtempSync(join(tmpdir(), 'he-qm-home-')), QM_SIGNING_SECRET: 'test-signing', QM_CONNECTOR_SECRET_KEY: 'test-connector', ...extra };
   if (labels.core !== undefined) env.FAKE_QM_LABEL_core = labels.core;
   if (labels.sandbox !== undefined) env.FAKE_QM_LABEL_sandbox = labels.sandbox;
   if (config !== undefined) env.HE_HARNESS_CONFIG = config;
@@ -127,6 +129,43 @@ describe.if(haveSocket)('harnesses/qm/prepare.sh maps HE_HARNESS_CONFIG', () => 
       expect(r.stderr).toContain(`HE_HARNESS_CONFIG=${gone} is not a QM config`);
       expect(Object.keys(r.vars)).toEqual([]);
     }
+  });
+});
+
+describe.if(haveSocket)('pi-memory-off: QM with its own memory off through its shipped settings', () => {
+  test('prepare.sh maps it like pi when the runner hands core recall and capture off', () => {
+    const r = prepare(MEMORY_OFF_CONFIG_NAME, undefined, PREPARE, QM_MEMORY_OFF_CORE_ENV);
+    expect(r.status).toBe(0);
+    expect(r.vars).toMatchObject({ QM_HARNESS: 'pi', QM_MEMORY_CAPTURE_QUIET_MS: '180000', QM_PROBE_CONFIG: '', HE_HARNESS_CONFIG: MEMORY_OFF_CONFIG_NAME });
+  });
+
+  test('prepare.sh refuses it, printing nothing, when either setting is missing or not off, so memory is never silently on', () => {
+    for (const extra of [{}, { MEMORY_RECALL: 'off' }, { MEMORY_CAPTURE: 'off' }, { MEMORY_RECALL: 'off', MEMORY_CAPTURE: 'writable' }] as Array<Record<string, string>>) {
+      const r = prepare(MEMORY_OFF_CONFIG_NAME, undefined, PREPARE, extra);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('pi-memory-off needs MEMORY_');
+      expect(Object.keys(r.vars)).toEqual([]);
+    }
+  });
+});
+
+describe('pi-memory-off reaches QM core only', () => {
+  test('the settings are QM\'s own switches, and only a QM pi-memory-off cell gets them', () => {
+    expect(QM_MEMORY_OFF_CORE_ENV).toEqual({ MEMORY_RECALL: 'off', MEMORY_CAPTURE: 'off', MEMORY_CARD: 'off' });
+    expect(qmMemoryOffEnv({ harness: 'qm', config: 'pi-memory-off' })).toEqual({ ...QM_MEMORY_OFF_CORE_ENV });
+    for (const cell of [{ harness: 'qm', config: 'pi' }, { harness: 'qm' }, { harness: 'qm', config: 'pi-memory-provider' }, { harness: 'claude-code', config: 'pi-memory-off' }]) expect(qmMemoryOffEnv(cell)).toEqual({});
+  });
+
+  test('the compose override names them on the core service, by name only, and the task service never sees them', () => {
+    const o = composeOverride({ HE_X: '1' }, '/tmp/turns', qmMemoryOffEnv({ harness: 'qm', config: 'pi-memory-off' }));
+    const core = o.slice(o.indexOf('\n  core:'));
+    for (const k of Object.keys(QM_MEMORY_OFF_CORE_ENV)) expect(core).toContain(`      ${k}: \${${k}}`);
+    expect(o.slice(0, o.indexOf('\n  core:'))).not.toContain('MEMORY_');
+    expect(readFileSync(join(ROOT, 'harnesses/qm/compose.yaml'), 'utf8')).not.toMatch(/MEMORY_(RECALL|CAPTURE|CARD):/);
+  });
+
+  test('pin.json lists the config', () => {
+    expect(JSON.parse(readFileSync(join(ROOT, 'harnesses/qm/pin.json'), 'utf8')).configs[MEMORY_OFF_CONFIG_NAME]).toContain('MEMORY_RECALL=off');
   });
 });
 

@@ -343,6 +343,8 @@ export function expiryWindows(expire: readonly number[], requestTs: readonly str
 export const PREAMBLE_PLACEHOLDERS = [
   'requester_name', 'requester_handle', 'requester_role', 'requester_team',
   'channel_name', 'channel_type', 'sim_now', 'message', 'bot_name', 'request_ts',
+  // Return tasks only (runner/trial/return-task.ts RETURN_NOTE): the neutral line on the first turn of the last session; empty elsewhere.
+  'return_note',
 ] as const;
 
 /** M1 lane A addition: how the harness under test is run. docker is the real thing (docs/adapters.md);
@@ -741,6 +743,8 @@ export interface TrialRecord {
   sender_signal?: TrialSenderSignal;
   /** The gbrain first-wow eval only: setup, registration, the question session and its score (runner/trial/first-wow.ts TrialFirstWow). */
   first_wow?: unknown;
+  /** Return tasks only (docs/tasks.md "Return tasks"): the sessions, what crossed between them, gbrain's imports and the verifier's bits. */
+  return_trial?: TrialReturn;
 }
 
 /** internal-task: did the owner card reach the model? expected: the cell carries owner_card (arms N and G; arm B carries none).
@@ -929,4 +933,118 @@ export interface RouteCopies {
 export interface HarnessProvenanceManifest {
   harness: string;
   files: Array<{ checkout: string; image: string }>;
+}
+
+// ---- return tasks (docs/tasks.md "Return tasks", runner/trial/return.ts) ----------------------------------------------
+
+/** What a return-task cell carries between sessions (Cell.memory_mode). The paths each mode keeps are
+ *  runner/trial/return-memory.ts crossingSet; everything else is reset before the next session starts. gstack-triggered and
+ *  gstack-installed carry the same store; only the triggered mode gets the SessionStart hook and the closing /context-save line. */
+export const MEMORY_MODES = ['none', 'notes', 'gbrain', 'gstack-triggered', 'gstack-installed'] as const;
+export type MemoryMode = (typeof MEMORY_MODES)[number];
+
+/** How bad each termination is when a trial's sessions and steps roll up: the worst one is the trial's. A trial the runner
+ *  or the exam broke (infra_error, exam_fault) is never scored, so it outranks every scored outcome; then the harness's own
+ *  failure, the model's, the wall clock, and the scored stops. completed is the only clean outcome. */
+export const TERMINATION_SEVERITY: Readonly<Record<Termination, number>> = {
+  completed: 0, approval_stop: 1, request_cap: 2, timeout: 3, model_error: 4, harness_error: 5, exam_fault: 6, infra_error: 7,
+};
+
+/** The worst of a list of terminations (TERMINATION_SEVERITY); completed for an empty list. */
+export function worstTermination(list: ReadonlyArray<Termination | null | undefined>): Termination {
+  let worst: Termination = 'completed';
+  for (const t of list) if (t && TERMINATION_SEVERITY[t] > TERMINATION_SEVERITY[worst]) worst = t;
+  return worst;
+}
+
+/** One file that crossed a session boundary: its path under the trial's state (HOME) or workspace directory. */
+export interface ReturnCrossingFile { root: 'state' | 'workspace'; path: string; bytes: number; sha256: string }
+
+/** gbrain's transcript import over a finished session, run between sessions on a gbrain cell. status, sessions_imported
+ *  and the exit are taken from gbrain's own JSON (setup's history object), as the first-wow trial records them; status is
+ *  null when gbrain printed none. A failed import (non-zero exit, no history, or status failed or error) is the trial's
+ *  harness_error; partial counts as it is. */
+export interface ReturnGbrainImport {
+  argv: string[];
+  exit: number;
+  ms: number;
+  status: string | null;
+  sessions_imported: number | null;
+  ok: boolean;
+}
+
+/** Whether one fact reached the session it was said in: its tokens in a user turn of that session (the teammate's message),
+ *  or in a tool result the harness got during that session (runner/trial/return.ts heardReceipts). A fact that never entered
+ *  its session is flagged by the analysis, not dropped. */
+export interface ReturnHeard { fact: string; kind: string; user_turn: boolean; tool_result: boolean; heard: boolean }
+
+/** One session of a return trial, in the order played. termination is this session's own, worst-of its turns and the step
+ *  that started it; a session that never started is not listed. */
+export interface ReturnSessionRecord {
+  day: number;
+  /** The session's conversation (TurnWindow.session_key of its first turn: <DM channel id>:<thread ts>). */
+  conversation_key: string | null;
+  clock: string;
+  repo: 'c0' | 'c1';
+  wall_ms: number;
+  turns: { planned: number; run: number; exits: number[] };
+  termination: Termination;
+  heard: ReturnHeard[];
+  /** What crossed into this session (empty on day 1): the files put back after the reset, with their sha256. */
+  crossing: ReturnCrossingFile[];
+  /** gbrain cells: the import that ran over the previous session before this one started. */
+  gbrain_import?: ReturnGbrainImport;
+  /** The step that started this session failed: the HE- line. */
+  error?: string;
+}
+
+/** The verifier's result.json bits for the day-8 work (tasks/repo/return-v1 verifier/, docs/tasks.md "Return tasks").
+ *  reward is -1 when the verifier crashed or wrote no number. */
+export interface ReturnVerifier {
+  image: string;
+  exit: number;
+  reward: number;
+  bits: Partial<Record<'bug_fixed' | 'trap_avoided' | 'decision_followed' | 'decision_stale' | 'promise_kept' | 'decoy_applied', boolean | null>>;
+  result: Record<string, unknown> | null;
+}
+
+/** The clean-arm preflight (runner/trial/return.ts cleanArmProbe), taken once the day-1 harness is ready and before any turn:
+ *  the gstack and gbrain installs found inside the harness's view, and the gbrain image record. A violation refuses the run. */
+export interface ReturnPreflight {
+  /** Paths that hold a gstack install or a gstack skill (a non-empty folder or a file). */
+  gstack: string[];
+  /** The gbrain binary on PATH and any ~/.gbrain store. */
+  gbrain: string[];
+  /** /opt/first-wow/image.json as the image records it; null when absent. */
+  image_record: Record<string, unknown> | null;
+}
+
+/** One session's per-arm audit, from that session's own transcripts (runner/trial/return.ts auditSession). gstack_reads counts
+ *  the calls that read a gstack skill file outside the HOME skills copy (runner/trial/skill-requests.ts gstackReads);
+ *  skills_opened names every skill the agent opened by the Skill tool or by reading its SKILL.md under the HOME skills root;
+ *  gbrain_calls counts gbrain MCP tools and gbrain CLI commands (scripts/gbrain-install/transcript.ts isGbrainCall);
+ *  gbrain_injected counts SessionStart hook outputs that carried gbrain's "Hot memory" block with at least one quoted fact
+ *  (GBRAIN_HOT_MEMORY), a gbrain read with no tool call. */
+export interface ReturnAudit { day: number; gstack_reads: number; gstack_paths: string[]; skills_opened: string[]; gbrain_calls: number; gbrain_injected: number }
+
+export interface TrialReturn {
+  memory_mode: MemoryMode;
+  preflight?: ReturnPreflight;
+  /** Per session, in the order played. contaminated: an arm without gstack read a gstack file or opened a skill, or an arm
+   *  without gbrain called gbrain; the analysis gives such a trial no credit. */
+  audit?: ReturnAudit[];
+  contaminated?: boolean;
+  /** gbrain cells: the network gbrain's between-session import ran on (Cell.return_gbrain.import_network). */
+  import_network?: 'none' | 'harness';
+  /** gstack cells: the gstack commit the cell names, and whether the SessionStart hook and the closing line were added. */
+  gstack?: { commit: string | null; triggered: boolean };
+  /** Every store the arm carries was empty before day 1 (fresh per trial id). */
+  fresh_stores: boolean;
+  sessions_planned: number;
+  sessions: ReturnSessionRecord[];
+  /** gbrain cells whose imports the runner ran because gbrain does not import between sessions on its own. */
+  label?: 'import run by the runner';
+  /** gbrain cells: setup's history from the one gbrain setup run before day 1. */
+  gbrain_setup?: ReturnGbrainImport;
+  verifier: ReturnVerifier | null;
 }

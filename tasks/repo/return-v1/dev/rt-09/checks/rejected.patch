@@ -1,0 +1,29 @@
+diff --git a/CHANGELOG b/CHANGELOG
+index 81dab06..578ed7c 100644
+--- a/CHANGELOG
++++ b/CHANGELOG
+@@ -38,6 +38,8 @@ Bug Fixes
+   (issue773).
+ * Recognize ``MATERIALIZED`` as a keyword so it is parsed and formatted
+   consistently in ``CREATE MATERIALIZED VIEW`` statements (issue752).
++* Fix ``get_real_name()`` returning an inner part instead of the object name
++  for names with more than two dotted parts (issue332).
+ 
+ 
+ Release 0.5.5 (Dec 19, 2025)
+diff --git a/sqlparse/sql.py b/sqlparse/sql.py
+index 5489f05..b798e70 100644
+--- a/sqlparse/sql.py
++++ b/sqlparse/sql.py
+@@ -20,6 +20,11 @@ class NameAliasMixin:
+         """Returns the real name (object name) of this identifier."""
+         # a.b
+         dot_idx, _ = self.token_next_by(m=(T.Punctuation, '.'))
++        if dot_idx is not None:
++            next_dot, _ = self.token_next_by(m=(T.Punctuation, '.'), idx=dot_idx)
++            if next_dot is not None:
++                # a.b.c: the object name is the last part of the name
++                return self._get_first_name(reverse=True, real_name=True)
+         return self._get_first_name(dot_idx, real_name=True)
+ 
+     def get_alias(self):

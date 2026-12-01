@@ -19,7 +19,7 @@
 // and after the meter is read the trial's receipts are copied to <trial dir>/ablation.ndjson and summarized into the
 // record's ablation field. The filter's outcome never changes the termination: the primary analysis is intention to treat.
 
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { GbrainLlmReceipt, GradeResult, HarnessMode, Termination, TrialAblation, TrialGbrainDrain, TrialEvidence, TrialEmbeddingUsage, TrialGbrain, TrialGbrainEvents, TrialGbrainInstall, TrialNotes, TrialOwnerCard, TrialRecord, TrialUsage, TimerTurnWindow, TurnWindow } from '../contracts.ts';
 import { RunnerError } from '../errors.ts';
@@ -29,6 +29,7 @@ import type { World } from '../../world/types.ts';
 import { loadScript, startScriptedHarness } from '../scripted/executor.ts';
 import { type InternalNetwork, startComposeHarness, startDockerHarness } from './docker.ts';
 import { snapshotHarnessMemory } from './harness-memory.ts';
+import { wipeNativeMemory } from './return-memory.ts';
 import { type GbrainSidecar, type InstallViewManifest, checkCompanyGrants, checkCompanyTokens, checkIngestTokens, exportInstallView, startGbrainSidecar, verifyInstallView } from './gbrain.ts';
 import { GBRAIN_WRITE_TOOLS, type GbrainUpstream } from '../../world/services/gbrain-tap.ts';
 import { drainGbrain, drainProblem, gbrainLlmOn } from './gbrain-drain.ts';
@@ -38,12 +39,13 @@ import { captureEnv, captureLines, checkCapture, corpusDirOf } from './oi-captur
 import { ownerCardCheck, qmSenderSignal } from './owner-card.ts';
 import { tokenMembers } from '../../gbrain/build-brain.ts';
 import { isQmMemoryProvider, memoryProviderWiring, type QmProviderBlock, type QmProviderWiring } from '../../harnesses/qm/memory-provider.ts';
+import { qmMemoryOffEnv } from '../../harnesses/qm/memory-off.ts';
 import { canReadFile } from '../grade/predicates.ts';
-import { HarnessGone, type Harness, makeTrialDirs, startProcessHarness, writeAtomic } from './harness.ts';
+import { HarnessGone, SessionStepFault, type Harness, type TrialDirs, makeTrialDirs, startProcessHarness, writeAtomic } from './harness.ts';
 import type { SlotLimits } from '../proxy/metering-proxy.ts';
 import { GBRAIN_CALLER, RunProxy, embeddingUsage, gbrainLlmUsage, reconcile, summarizeAblation, summarizeUsage, trialKey, trialSlug, trialToken } from './proxy.ts';
 import { wireOfModel } from '../proxy/ablate.ts';
-import { loadTask, type TaskSpec } from './task.ts';
+import { loadTask, type TaskSpec, type TaskTurn } from './task.ts';
 import { flushIngestAfterFence, runTurns, type TurnLoopResult } from './turns.ts';
 import { cellRoute } from './routes.ts';
 import { CURSOR_KEY_ENV, cursorEgressEnv } from './cursor.ts';
@@ -129,6 +131,19 @@ export interface TrialOptions {
   cursor?: { proxyUrl: string; key: string };
   /** internal-task: the bound on the facts drain's wait for gbrain to go quiet on a cell with gbrain's model on (default 120 s). */
   gbrainDrainTimeoutS?: number;
+  /** Return tasks (runner/trial/return.ts): afterReady runs once the day-1 harness is ready, before the first turn; between is
+   *  the session boundary the turn loop runs inside the harness restart before each later session. A SessionStepFault from
+   *  either ends the trial as the termination it names; a RunnerError from afterReady (the clean-arm preflight) stops the run.
+   *  prepareTask, when set, changes the loaded task before the trial plays it (the triggered gstack arm's closing lines). */
+  sessions?: {
+    prepareTask?(task: TaskSpec): TaskSpec;
+    /** The adapter's install mode (HE_INSTALL_MODE=1, docs/adapters.md "Install mode"), docker only: the harness starts from its
+     *  shipped defaults with no world MCP server and no MCP config of ours, so it loads only what the agent and the arm's install
+     *  register; the proxy token reaches it as a 0600 file at /he-secret/token, as a gbrain-install trial's does. */
+    installMode?: boolean;
+    afterReady(dirs: TrialDirs): Promise<void>;
+    between(turn: TaskTurn, n: number, windows: readonly TurnWindow[], dirs: TrialDirs): Promise<void>;
+  };
 }
 
 export interface TrialContext {
@@ -231,7 +246,8 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
   if (existsSync(ctx.trialDir)) for (const e of readdirSync(ctx.trialDir)) rmSync(join(ctx.trialDir, e), { recursive: true, force: true });
   const dirs = makeTrialDirs(ctx.trialDir);
   if (opts.seedWorkspace) cpSync(opts.seedWorkspace, dirs.workspace, { recursive: true });
-  const task: TaskSpec = loadTask(trial.task_dir ?? taskDirFor(cell, trial.task));
+  const loaded: TaskSpec = loadTask(trial.task_dir ?? taskDirFor(cell, trial.task));
+  const task: TaskSpec = opts.sessions?.prepareTask?.(loaded) ?? loaded;
   const mode: HarnessMode = cell.harness_mode === 'scripted' ? 'scripted' : opts.harnessMode;
   const docker = mode === 'docker';
   const key = trialKey(trial.id);
@@ -344,6 +360,18 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
     ...captureVars,
     ...(opts.harnessEnv ?? {}),
   };
+  const installMode = docker && opts.sessions?.installMode === true;
+  const installMounts: Record<string, string> = {};
+  if (installMode) {
+    const secretDir = join(dirs.root, 'secret');
+    mkdirSync(secretDir, { recursive: true, mode: 0o700 });
+    chmodSync(secretDir, 0o700);
+    writeFileSync(join(secretDir, 'token'), token, { mode: 0o600 });
+    for (const k of ['HE_MODEL_API_KEY', 'HE_WORLD_MCP_URL', 'HE_WORLD_MCP_TOKEN', 'HE_SLACK_API_URL', 'HE_SLACK_BOT_TOKEN', 'HE_SLACK_APP_TOKEN']) delete env[k];
+    Object.assign(env, { HE_INSTALL_MODE: '1', HE_INSTALL_DIR: '/he-install', HE_MODEL_API_KEY_FILE: '/he-secret/token' });
+    installMounts[secretDir] = '/he-secret';
+    installMounts[join(opts.repoRoot ?? '.', 'harnesses', '_install')] = '/he-install';
+  }
 
   let harness: Harness | null = null;
   let readyFailure: HarnessGone | null = null;
@@ -388,13 +416,19 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
         const image = opts.image ?? skillArmImage(cell) ?? `harness-eval/${cell.harness.replace(/^_/, '')}:dev`;
         const compose = join(harnessDir, 'compose.yaml');
         harness = existsSync(compose)
-          ? await startComposeHarness({ harness: cell.harness, image, trialSlug: slot, dirs, env, composeFile: compose, timeBudgetS: task.time_budget_s, repoRoot: opts.repoRoot, stackEnv: { HE_MODEL_BASE_URL: env.HE_MODEL_BASE_URL!, HE_MODEL_API_KEY: token, HE_MODEL_NAME: modelName, HE_TIME_BUDGET_S: env.HE_TIME_BUDGET_S!, HE_TASK_SLICE: 'multiuser', HE_TRIAL_ID: trial.id, ...(cell.config ? { HE_HARNESS_CONFIG: cell.config } : {}) }, coreEnv: { ...(cell.harness === 'qm' ? { PRIVATE_NETWORK_ALLOWED_ORIGINS: [...new Set([new URL(world.harnessUrl).origin, ...(/\/particle\/?$/.test(env.HE_MODEL_BASE_URL!) ? [new URL(env.HE_MODEL_BASE_URL!).origin] : [])])].join(',') } : {}), ...providerWiring?.coreEnv }, modelProvider: provider })
-          : await startDockerHarness({ harness: cell.harness, image, trialSlug: slot, dirs, env, repoRoot: opts.repoRoot, ...(installViewPath ? { readOnlyMounts: { [installViewPath]: '/he-gbrain-install' } } : {}), ...(network ? { network } : {}), ...(opts.captureDns ? { dns: opts.captureDns } : {}), ...(opts.cursor ? { secretEnv: { [CURSOR_KEY_ENV]: opts.cursor.key } } : {}) });
+          ? await startComposeHarness({ harness: cell.harness, image, trialSlug: slot, dirs, env, composeFile: compose, timeBudgetS: task.time_budget_s, repoRoot: opts.repoRoot, stackEnv: { HE_MODEL_BASE_URL: env.HE_MODEL_BASE_URL!, HE_MODEL_API_KEY: token, HE_MODEL_NAME: modelName, HE_TIME_BUDGET_S: env.HE_TIME_BUDGET_S!, HE_TASK_SLICE: 'multiuser', HE_TRIAL_ID: trial.id, ...(cell.config ? { HE_HARNESS_CONFIG: cell.config } : {}) }, coreEnv: { ...(cell.harness === 'qm' ? { PRIVATE_NETWORK_ALLOWED_ORIGINS: [...new Set([new URL(world.harnessUrl).origin, ...(/\/particle\/?$/.test(env.HE_MODEL_BASE_URL!) ? [new URL(env.HE_MODEL_BASE_URL!).origin] : [])])].join(',') } : {}), ...qmMemoryOffEnv(cell), ...providerWiring?.coreEnv }, modelProvider: provider })
+          : await startDockerHarness({ harness: cell.harness, image, trialSlug: slot, dirs, env, repoRoot: opts.repoRoot, ...(installViewPath || installMode ? { readOnlyMounts: { ...(installViewPath ? { [installViewPath]: '/he-gbrain-install' } : {}), ...installMounts } } : {}), ...(network ? { network } : {}), ...(opts.captureDns ? { dns: opts.captureDns } : {}), ...(opts.cursor ? { secretEnv: { [CURSOR_KEY_ENV]: opts.cursor.key } } : {}) });
       }
       await harness.waitReady(opts.readyTimeoutS * 1000);
       log(`harness ready (${harness.kind})`);
       // The adapter writes ready before any turn; /he-logs is writable by the harness, so the hook status is taken now, not after the turns.
       try { readyTurnHook = String((JSON.parse(readFileSync(join(dirs.logs, 'ready'), 'utf8')) as { gbrain_install?: { turn_hook?: string } }).gbrain_install?.turn_hook ?? 'absent from ready'); } catch { readyTurnHook = 'unreadable ready file'; }
+      try { await opts.sessions?.afterReady(dirs); }
+      catch (e) {
+        if (!(e instanceof SessionStepFault)) throw e;
+        if (e.termination === 'exam_fault') { examFault = e.message; throw new HarnessGone(null, e.message); }
+        throw new HarnessGone(e.termination === 'harness_error' ? 2 : null, e.message, e.termination === 'infra_error');
+      }
     } catch (e) {
       if (!(e instanceof HarnessGone)) throw e;
       if (examFault) { endedEarly = 'exam_fault'; error = examFault; }
@@ -410,7 +444,9 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
       const memory = (n: number) => { if (mode !== 'scripted') snapshotHarnessMemory(cell.harness, dirs, n); };
       memory(0);
       const loop = await runTurns({ task, preamble: opts.preamble, world, harness: harness!, turnsDir: dirs.turns, trialId: trial.id, graceS: opts.turnGraceS, log, ...(opts.withholdDetail ? { withholdDetail: true } : {}),
-        ...(task.clock?.timers ? { restart: { graceMs: opts.stopGraceS * 1000, readyTimeoutMs: opts.readyTimeoutS * 1000 } } : {}),
+        ...(task.clock?.timers || opts.sessions ? { restart: { graceMs: opts.stopGraceS * 1000, readyTimeoutMs: opts.readyTimeoutS * 1000 } } : {}),
+        ...(cell.native_memory === 'off' ? { restartBetween: async (n: number) => { log(`turn ${n}: native_memory off: removed ${wipeNativeMemory(dirs, cell.harness).length} file(s) of the harness's own memory before the restart`); } } : {}),
+        ...(opts.sessions ? { sessionBetween: (turn: TaskTurn, n: number, w: readonly TurnWindow[]) => opts.sessions!.between(turn, n, w, dirs) } : {}),
         onAnswered: (turn, exit) => { if (readyTurnHook === 'ran') noteAnsweredTurn(answeredHook, dirs.logs, turn, exit); }, afterTurn: memory });
       windows = loop.windows;
       timerWindows = loop.timer_windows;

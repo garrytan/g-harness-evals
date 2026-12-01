@@ -1,0 +1,32 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 7ff4e32..d34c662 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,11 @@ for an average of one 33-commit release about every 9 weeks. Versions
+ are named according to the [CalVer](https://calver.org) versioning
+ scheme (`YY.MINOR.MICRO`).
+ 
++23.1.0
++------
++
++* Support pickling for `OrderedMultiDict` and `FastIterOrderedMultiDict` under Python 3
++
+ 23.0.0
+ ------
+ *(February 19, 2023)*
+diff --git a/boltons/dictutils.py b/boltons/dictutils.py
+index 31a1951..7a04414 100644
+--- a/boltons/dictutils.py
++++ b/boltons/dictutils.py
+@@ -185,6 +185,11 @@ class OrderedMultiDict(dict):
+         if kwargs:
+             self.update(kwargs)
+ 
++    def __reduce_ex__(self, protocol):
++        attrs = dict((k, v) for k, v in self.__dict__.items()
++                     if k not in ('_map', 'root'))
++        return (self.__class__, (list(self.iteritems(multi=True)),), attrs or None)
++
+     def _clear_ll(self):
+         try:
+             _map = self._map

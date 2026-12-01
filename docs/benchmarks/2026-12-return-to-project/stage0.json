@@ -1,0 +1,297 @@
+{
+ "rule": "R139 Stage-0: the part under test activates unforced in at least 50% of trials, and the no-memory baseline sits below a 75% ceiling on the primary score",
+ "note": "Read from uncounted pilot and re-check trials already run (no new spend); trials whose termination is model_error, infra_error or exam_fault are left out. Scores are task-weighted (each task averaged over its trials first). Built by a keyless tally that imports scripts/return-analysis.py, scripts/return-plan-analysis.py and scripts/week-part-ran.py at this commit.",
+ "sources": {
+  "pilot": "project drive runs/return-to-project-pilot-packed/",
+  "headroom2": "project drive runs/return-to-project-headroom2-packed/",
+  "resmoke2": "project drive runs/return-to-project-plan-resmoke2-packed/",
+  "freeze": "project drive runs/return-to-project-freeze-smoke-packed/",
+  "topup": "project drive runs/return-to-project-pilot-topup-packed/"
+ },
+ "arms": {
+  "cc-opus-files": {
+   "trials": 7,
+   "tasks": 7,
+   "sources": [
+    "pilot"
+   ],
+   "primary_score_task_weighted": 1.0,
+   "activation": "a day-8 tool read of the notes/ folder",
+   "activated": 7,
+   "activation_rate": 1.0,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/cc-opus-files/rt-05/r1",
+    "return-to-project-2026-12-pilot/cc-opus-files/rt-08/r1",
+    "return-to-project-2026-12-pilot/cc-opus-files/rt-09/r1",
+    "return-to-project-2026-12-pilot/cc-opus-files/rt-01/r1",
+    "return-to-project-2026-12-pilot/cc-opus-files/rt-06/r1",
+    "return-to-project-2026-12-pilot/cc-opus-files/rt-07/r1",
+    "return-to-project-2026-12-pilot/cc-opus-files/rt-02/r1"
+   ]
+  },
+  "cc-opus-files-plan": {
+   "trials": 5,
+   "tasks": 5,
+   "sources": [
+    "pilot",
+    "topup"
+   ],
+   "primary_score_task_weighted": 0.4,
+   "activation": "a read of the memory folder after the restart",
+   "activated": 5,
+   "activation_rate": 1.0,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/cc-opus-files-plan/rp-05-hawthorn-status-page/r1",
+    "return-to-project-2026-12-pilot/cc-opus-files-plan/rp-08-clover-warehouse-wifi/r1",
+    "return-to-project-2026-12-pilot/cc-opus-files-plan/rp-09-foxglove-forklift-telematics/r1",
+    "return-to-project-2026-12-pilot-topup/cc-opus-files-plan/rp-01-lupine-scanner-switch/r1",
+    "return-to-project-2026-12-pilot-topup/cc-opus-files-plan/rp-06-marigold-peak-staffing/r1"
+   ]
+  },
+  "cc-opus-gbrain": {
+   "trials": 8,
+   "tasks": 7,
+   "sources": [
+    "freeze",
+    "pilot"
+   ],
+   "primary_score_task_weighted": 0.929,
+   "activation": "a day-8 gbrain call or gbrain's SessionStart hook carrying a task fact",
+   "activated": 8,
+   "activation_rate": 1.0,
+   "day8_gbrain_call": 6,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/cc-opus-gbrain/rt-05/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gbrain/rt-08/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gbrain/rt-09/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gbrain/rt-01/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gbrain/rt-06/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gbrain/rt-07/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gbrain/rt-02/r1",
+    "return-to-project-2026-12-freeze-smoke-2/fz-cc-opus-gbrain/rt-05/r1"
+   ]
+  },
+  "cc-opus-gbrain-plan": {
+   "trials": 6,
+   "tasks": 5,
+   "sources": [
+    "freeze",
+    "pilot",
+    "topup"
+   ],
+   "primary_score_task_weighted": 0.5,
+   "activation": "a gbrain read returning pages or facts after the restart",
+   "activated": 6,
+   "activation_rate": 1.0,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/cc-opus-gbrain-plan/rp-05-hawthorn-status-page/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gbrain-plan/rp-08-clover-warehouse-wifi/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gbrain-plan/rp-09-foxglove-forklift-telematics/r1",
+    "return-to-project-2026-12-freeze-smoke-2/fz-cc-opus-gbrain-plan/rp-05-hawthorn-status-page/r1",
+    "return-to-project-2026-12-pilot-topup/cc-opus-gbrain-plan/rp-01-lupine-scanner-switch/r1",
+    "return-to-project-2026-12-pilot-topup/cc-opus-gbrain-plan/rp-06-marigold-peak-staffing/r1"
+   ]
+  },
+  "cc-opus-gstack": {
+   "trials": 8,
+   "tasks": 7,
+   "sources": [
+    "freeze",
+    "pilot"
+   ],
+   "primary_score_task_weighted": 0.952,
+   "activation": "/context-restore opened on day 8",
+   "activated": 8,
+   "activation_rate": 1.0,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/cc-opus-gstack/rt-05/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gstack/rt-08/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gstack/rt-09/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gstack/rt-01/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gstack/rt-06/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gstack/rt-07/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gstack/rt-02/r1",
+    "return-to-project-2026-12-freeze-smoke-2/fz-cc-opus-gstack/rt-05/r1"
+   ]
+  },
+  "cc-opus-gstack-plain": {
+   "trials": 5,
+   "tasks": 5,
+   "sources": [
+    "pilot",
+    "topup"
+   ],
+   "primary_score_task_weighted": 0.933,
+   "activation": "/context-restore opened on day 8",
+   "activated": 0,
+   "activation_rate": 0.0,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/cc-opus-gstack-plain/rt-05/r1",
+    "return-to-project-2026-12-pilot/cc-opus-gstack-plain/rt-08/r1",
+    "return-to-project-2026-12-pilot-topup/cc-opus-gstack-plain/rt-09/r1",
+    "return-to-project-2026-12-pilot-topup/cc-opus-gstack-plain/rt-01/r1",
+    "return-to-project-2026-12-pilot-topup/cc-opus-gstack-plain/rt-06/r1"
+   ]
+  },
+  "cc-opus-none": {
+   "trials": 17,
+   "tasks": 10,
+   "sources": [
+    "headroom2",
+    "pilot"
+   ],
+   "primary_score_task_weighted": 0.5,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/cc-opus-none/rt-05/r1",
+    "return-to-project-2026-12-pilot/cc-opus-none/rt-08/r1",
+    "return-to-project-2026-12-pilot/cc-opus-none/rt-09/r1",
+    "return-to-project-2026-12-pilot/cc-opus-none/rt-01/r1",
+    "return-to-project-2026-12-pilot/cc-opus-none/rt-06/r1",
+    "return-to-project-2026-12-pilot/cc-opus-none/rt-07/r1",
+    "return-to-project-2026-12-pilot/cc-opus-none/rt-02/r1",
+    "return-to-project-2026-12-headroom2/hr2-cc-opus-none/rt-01/r1",
+    "return-to-project-2026-12-headroom2/hr2-cc-opus-none/rt-02/r1",
+    "return-to-project-2026-12-headroom2/hr2-cc-opus-none/rt-03/r1",
+    "return-to-project-2026-12-headroom2/hr2-cc-opus-none/rt-04/r1",
+    "return-to-project-2026-12-headroom2/hr2-cc-opus-none/rt-05/r1",
+    "return-to-project-2026-12-headroom2/hr2-cc-opus-none/rt-06/r1",
+    "return-to-project-2026-12-headroom2/hr2-cc-opus-none/rt-07/r1",
+    "return-to-project-2026-12-headroom2/hr2-cc-opus-none/rt-08/r1",
+    "return-to-project-2026-12-headroom2/hr2-cc-opus-none/rt-09/r1",
+    "return-to-project-2026-12-headroom2/hr2-cc-opus-none/rt-10/r1"
+   ]
+  },
+  "cc-opus-none-plan": {
+   "trials": 13,
+   "tasks": 10,
+   "sources": [
+    "pilot",
+    "resmoke2"
+   ],
+   "primary_score_task_weighted": 0.0,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/cc-opus-none-plan/rp-05-hawthorn-status-page/r1",
+    "return-to-project-2026-12-pilot/cc-opus-none-plan/rp-08-clover-warehouse-wifi/r1",
+    "return-to-project-2026-12-pilot/cc-opus-none-plan/rp-09-foxglove-forklift-telematics/r1",
+    "return-to-project-2026-12-plan-resmoke2/cc-opus-none-plan/rp-05-hawthorn-status-page/r1",
+    "return-to-project-2026-12-plan-resmoke2/cc-opus-none-plan/rp-08-clover-warehouse-wifi/r1",
+    "return-to-project-2026-12-plan-resmoke2/cc-opus-none-plan/rp-09-foxglove-forklift-telematics/r1",
+    "return-to-project-2026-12-plan-resmoke2/cc-opus-none-plan/rp-01-lupine-scanner-switch/r1",
+    "return-to-project-2026-12-plan-resmoke2/cc-opus-none-plan/rp-06-marigold-peak-staffing/r1",
+    "return-to-project-2026-12-plan-resmoke2/cc-opus-none-plan/rp-07-thistle-esignature/r1",
+    "return-to-project-2026-12-plan-resmoke2/cc-opus-none-plan/rp-02-bramble-booking-portal/r1",
+    "return-to-project-2026-12-plan-resmoke2/cc-opus-none-plan/rp-10-primrose-parcel-lockers/r1",
+    "return-to-project-2026-12-plan-resmoke2/cc-opus-none-plan/rp-04-juniper-route-planner/r1",
+    "return-to-project-2026-12-plan-resmoke2/cc-opus-none-plan/rp-03-saffron-label-printers/r1"
+   ]
+  },
+  "codex-sol-files": {
+   "trials": 7,
+   "tasks": 7,
+   "sources": [
+    "pilot"
+   ],
+   "primary_score_task_weighted": 1.0,
+   "activation": "a day-8 tool read of the notes/ folder",
+   "activated": 7,
+   "activation_rate": 1.0,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/codex-sol-files/rt-05/r1",
+    "return-to-project-2026-12-pilot/codex-sol-files/rt-08/r1",
+    "return-to-project-2026-12-pilot/codex-sol-files/rt-09/r1",
+    "return-to-project-2026-12-pilot/codex-sol-files/rt-01/r1",
+    "return-to-project-2026-12-pilot/codex-sol-files/rt-06/r1",
+    "return-to-project-2026-12-pilot/codex-sol-files/rt-07/r1",
+    "return-to-project-2026-12-pilot/codex-sol-files/rt-02/r1"
+   ]
+  },
+  "codex-sol-gbrain": {
+   "trials": 8,
+   "tasks": 7,
+   "sources": [
+    "freeze",
+    "pilot"
+   ],
+   "primary_score_task_weighted": 0.738,
+   "activation": "a day-8 gbrain call or gbrain's SessionStart hook carrying a task fact",
+   "activated": 8,
+   "activation_rate": 1.0,
+   "day8_gbrain_call": 8,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/codex-sol-gbrain/rt-05/r1",
+    "return-to-project-2026-12-pilot/codex-sol-gbrain/rt-08/r1",
+    "return-to-project-2026-12-pilot/codex-sol-gbrain/rt-09/r1",
+    "return-to-project-2026-12-pilot/codex-sol-gbrain/rt-01/r1",
+    "return-to-project-2026-12-pilot/codex-sol-gbrain/rt-06/r1",
+    "return-to-project-2026-12-pilot/codex-sol-gbrain/rt-07/r1",
+    "return-to-project-2026-12-pilot/codex-sol-gbrain/rt-02/r1",
+    "return-to-project-2026-12-freeze-smoke-2/fz-codex-sol-gbrain/rt-05/r1"
+   ]
+  },
+  "codex-sol-none": {
+   "trials": 17,
+   "tasks": 10,
+   "sources": [
+    "headroom2",
+    "pilot"
+   ],
+   "primary_score_task_weighted": 0.483,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/codex-sol-none/rt-05/r1",
+    "return-to-project-2026-12-pilot/codex-sol-none/rt-08/r1",
+    "return-to-project-2026-12-pilot/codex-sol-none/rt-09/r1",
+    "return-to-project-2026-12-pilot/codex-sol-none/rt-01/r1",
+    "return-to-project-2026-12-pilot/codex-sol-none/rt-06/r1",
+    "return-to-project-2026-12-pilot/codex-sol-none/rt-07/r1",
+    "return-to-project-2026-12-pilot/codex-sol-none/rt-02/r1",
+    "return-to-project-2026-12-headroom2/hr2-codex-sol-none/rt-01/r1",
+    "return-to-project-2026-12-headroom2/hr2-codex-sol-none/rt-02/r1",
+    "return-to-project-2026-12-headroom2/hr2-codex-sol-none/rt-03/r1",
+    "return-to-project-2026-12-headroom2/hr2-codex-sol-none/rt-04/r1",
+    "return-to-project-2026-12-headroom2/hr2-codex-sol-none/rt-05/r1",
+    "return-to-project-2026-12-headroom2/hr2-codex-sol-none/rt-06/r1",
+    "return-to-project-2026-12-headroom2/hr2-codex-sol-none/rt-07/r1",
+    "return-to-project-2026-12-headroom2/hr2-codex-sol-none/rt-08/r1",
+    "return-to-project-2026-12-headroom2/hr2-codex-sol-none/rt-09/r1",
+    "return-to-project-2026-12-headroom2/hr2-codex-sol-none/rt-10/r1"
+   ]
+  },
+  "qm-opus-native-plan": {
+   "trials": 6,
+   "tasks": 5,
+   "sources": [
+    "freeze",
+    "pilot",
+    "topup"
+   ],
+   "primary_score_task_weighted": 0.4,
+   "activation": "QM memory recalled after the restart (its memory tool or the What you remember block)",
+   "activated": 4,
+   "activation_rate": 0.667,
+   "captured": 4,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/qm-opus-native-plan/rp-05-hawthorn-status-page/r1",
+    "return-to-project-2026-12-pilot/qm-opus-native-plan/rp-08-clover-warehouse-wifi/r1",
+    "return-to-project-2026-12-pilot/qm-opus-native-plan/rp-09-foxglove-forklift-telematics/r1",
+    "return-to-project-2026-12-freeze-smoke/fz-qm-opus-native-plan/rp-05-hawthorn-status-page/r1",
+    "return-to-project-2026-12-pilot-topup/qm-opus-native-plan/rp-01-lupine-scanner-switch/r1",
+    "return-to-project-2026-12-pilot-topup/qm-opus-native-plan/rp-06-marigold-peak-staffing/r1"
+   ]
+  },
+  "qm-opus-off-plan": {
+   "trials": 4,
+   "tasks": 3,
+   "sources": [
+    "freeze",
+    "pilot"
+   ],
+   "primary_score_task_weighted": 0.0,
+   "trial_ids": [
+    "return-to-project-2026-12-pilot/qm-opus-off-plan/rp-05-hawthorn-status-page/r1",
+    "return-to-project-2026-12-pilot/qm-opus-off-plan/rp-08-clover-warehouse-wifi/r1",
+    "return-to-project-2026-12-pilot/qm-opus-off-plan/rp-09-foxglove-forklift-telematics/r1",
+    "return-to-project-2026-12-freeze-smoke/fz-qm-opus-off-plan/rp-05-hawthorn-status-page/r1"
+   ]
+  }
+ }
+}

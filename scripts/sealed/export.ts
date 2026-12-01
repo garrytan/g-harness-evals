@@ -17,7 +17,9 @@
  * Inside custody it runs scripts/summarize-run.ts and makes every claim source again from the current trials.jsonl with
  * scripts/compare-run.ts (both with --sealed-root; the sources are comparisons.json and comparisons.gbrain.json) or, for
  * comparisons.owner-identity.json, with scripts/owner-identity/analyze.ts (from each trial's owner-identity verdicts, row P
- * output under <results>/row-p, and the preregistration's heldout.owner_identity config); any other claim source is refused:
+ * output under <results>/row-p, and the preregistration's heldout.owner_identity config) or, for comparisons.return.json,
+ * with python3 scripts/return-analysis.py --sealed-root (superiority claims only; with --look half when the raw results'
+ * shards.json records stopped_at_look, merge-shards.ts --stopped-at-look); any other claim source is refused:
  * the preregistered defaults, plus one --margin per noninferiority claim
  * of that source. A comparisons file already in the raw results is overwritten, never read. It then writes an allowlisted
  * public export into --out:
@@ -114,6 +116,7 @@ export function failedGates(claims: HeldoutClaim[], raw: string): Set<string> {
 }
 
 const pts = (x: number) => `${x >= 0 ? '+' : ''}${(100 * x).toFixed(1)}`;
+const RETURN_SOURCE = 'comparisons.return.json';
 
 function at(obj: unknown, path: string): unknown {
   return path.split('.').filter(Boolean).reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined), obj);
@@ -137,7 +140,12 @@ export function claimEntry(c: HeldoutClaim, file: unknown): Record<string, unkno
 }
 
 /**
- * One accept or reject per claim. The opening's alpha is split by Holm across the claims of each family (primary, the
+ * One accept or reject per claim. A comparisons.return.json claim (superiority only) enters no Holm family here. In family
+ * primary it is accepted iff the entry says proven true in the claim's direction (claimed_direction), read and never
+ * recomputed: scripts/return-analysis.py's one rule, Holm-adjusted p over its primary family below the look's
+ * O'Brien-Fleming nominal alpha and the 95% range above zero. The file must be the final look or a half look that recorded
+ * a stop (stopped true, stop effect or futility); any other file is refused. In family secondary the entry's 95% range
+ * excluding zero in the claimed direction decides, with no Holm. For the other sources the opening's alpha is split by Holm across the claims of each family (primary, the
  * default, and secondary): a superiority claim enters with its two-sided p and is accepted when its Holm-adjusted p is
  * at most alpha and the estimate points in the claimed direction; a noninferiority claim enters with its one-sided p
  * against the preregistered margin (compare-run.ts --margin, from the cluster bootstrap) and is accepted when its
@@ -149,10 +157,19 @@ export function decide(claims: HeldoutClaim[], read: (source: string) => unknown
   const familyOf = (c: HeldoutClaim) => c.family ?? 'primary';
   const named = claims.some((c) => familyOf(c) !== 'primary' || dropped.has(c.id));
   const rows = claims.filter((c) => !dropped.has(c.id)).map((c) => {
-    const e = claimEntry(c, read(c.source));
+    const file = read(c.source);
+    const e = claimEntry(c, file);
     const estimate = e[c.estimate ?? 'delta'] as number;
     const interval = e[c.interval ?? 'ci95'] as [number, number];
     if (typeof estimate !== 'number' || !Array.isArray(interval)) throw new RunnerError('HE-SEALED-007', `claim ${c.id}: the matched entry has no numeric estimate or interval`);
+    if (c.source === RETURN_SOURCE) {
+      if (c.rule !== 'superiority') throw new RunnerError('HE-SEALED-007', `claim ${c.id}: a ${RETURN_SOURCE} claim must be superiority`);
+      const { look, stopped, stop } = file as { look?: unknown; stopped?: unknown; stop?: unknown };
+      const decided = look === 'final' || (look === 'half' && stopped === true && (stop === 'effect' || stop === 'futility'));
+      if (familyOf(c) === 'primary' && !decided) throw new RunnerError('HE-SEALED-007', `claim ${c.id}: ${RETURN_SOURCE} is from the ${String(look)} look, and a primary claim is decided at the final O'Brien-Fleming bound or at a half look that recorded a stop (stopped true, stop effect or futility)`);
+      const p = typeof e[c.p ?? 'p'] === 'number' ? e[c.p ?? 'p'] as number : null;
+      return { c, estimate, interval, p, holmP: null, ret: { proven: e.proven === true && e.claimed_direction === c.direction, holm: typeof e.holm_p === 'number' ? e.holm_p : null, alpha: typeof e.alpha === 'number' ? e.alpha : null, look: String(look), stop: typeof stop === 'string' ? stop : null } };
+    }
     let p: unknown;
     if (c.rule === 'superiority') p = e[c.p ?? 'p'];
     else {
@@ -161,24 +178,34 @@ export function decide(claims: HeldoutClaim[], read: (source: string) => unknown
       if (typeof c.margin !== 'number' || c.margin < 0) throw new RunnerError('HE-SEALED-007', `claim ${c.id}: a noninferiority claim needs a margin >= 0`);
       if (!ni || ni.margin !== c.margin || ni.direction !== want) throw new RunnerError('HE-SEALED-007', `claim ${c.id}: the matched entry has no noninferiority p for margin ${c.margin} (${want}); compare-run.ts needs --margin <a>,<b>,${c.margin},${want}`);
       p = ni.p;
-      if (p === null) return { c, estimate, interval, p: null, holmP: 1 };
+      if (p === null) return { c, estimate, interval, p: null, holmP: 1, ret: null };
     }
     if (typeof p !== 'number') throw new RunnerError('HE-SEALED-007', `claim ${c.id}: the matched entry has no numeric p`);
-    return { c, estimate, interval, p, holmP: p };
+    return { c, estimate, interval, p, holmP: p, ret: null };
   });
   const holm = new Map<string, number>();
   const size = new Map<string, number>();
   for (const fam of CLAIM_FAMILIES) {
-    const members = rows.filter((r) => familyOf(r.c) === fam);
+    const members = rows.filter((r) => familyOf(r.c) === fam && r.holmP !== null);
     size.set(fam, members.length);
-    if (members.length) holmAdjusted(members.map((r) => r.holmP)).forEach((x, i) => holm.set(members[i]!.c.id, x));
+    if (members.length) holmAdjusted(members.map((r) => r.holmP!)).forEach((x, i) => holm.set(members[i]!.c.id, x));
   }
   return claims.map((c) => {
     const family = familyOf(c);
     if (dropped.has(c.id)) return { claim: c.id, family, decision: 'dropped' as const, rule: c.rule, estimate: null, interval: null, p: null, holm_p: null, sentence: `${c.id}: dropped from the ${family} Holm family, not measuring skill bodies (the gate ${c.requires_gate!.key} in ${c.requires_gate!.file} failed). ${c.sentence.trim().replace(/\.$/, '')}.` };
     const r = rows.find((x) => x.c === c)!;
-    const h = holm.get(c.id)!;
     const up = c.direction === 'increase';
+    if (r.ret) {
+      const primary = family === 'primary';
+      const excludes = up ? r.interval[0] > 0 : r.interval[1] < 0;
+      const accept = primary ? r.ret.proven : excludes;
+      const range = `Estimate ${pts(r.estimate)} points, 95% interval ${pts(r.interval[0])} to ${pts(r.interval[1])}, which ${excludes ? 'excludes' : 'does not exclude'} zero in the claimed direction`;
+      const rest = primary
+        ? `; ${r.ret.proven ? 'proven' : 'not proven'} at the ${r.ret.look} look${r.ret.stop ? ` (stopped for ${r.ret.stop})` : ''}: Holm-adjusted p ${r.ret.holm === null ? 'none' : r.ret.holm.toPrecision(2)} over the preregistered primary family against the look's O'Brien-Fleming alpha ${r.ret.alpha === null ? 'none' : r.ret.alpha.toPrecision(3)}, with the range above zero.`
+        : '; a secondary claim, decided on the interval alone with no Holm.';
+      return { claim: c.id, family, decision: accept ? 'accept' as const : 'reject' as const, rule: c.rule, estimate: r.estimate, interval: r.interval, p: r.p, holm_p: primary ? r.ret.holm : null, sentence: `${c.id}: ${accept ? 'accepted' : 'rejected'}. ${c.sentence.trim().replace(/\.$/, '')}. ${range}${rest}` };
+    }
+    const h = holm.get(c.id)!;
     const accept = h <= alpha && (c.rule === 'noninferiority' || (up ? r.estimate > 0 : r.estimate < 0));
     const test = c.rule === 'superiority' ? 'superiority' : `noninferiority with a margin of ${(100 * (c.margin ?? 0)).toFixed(1)} points`;
     const sentence = `${c.id}: ${accept ? 'accepted' : 'rejected'}. ${c.sentence.trim().replace(/\.$/, '')}. Estimate ${pts(r.estimate)} points, 95% interval ${pts(r.interval[0])} to ${pts(r.interval[1])}, ${test}, Holm-adjusted p ${h.toPrecision(2)} across the opening's ${size.get(family)}${named ? ` ${family}` : ''} claim(s) against alpha ${alpha}.`;
@@ -305,6 +332,19 @@ export interface ExportOptions {
   log?: (l: string) => void;
 }
 
+/** The look a return run's results are decided at, from shards.json: a run the half look stopped (merge-shards.ts
+ *  --stopped-at-look) at that look, every other run at the final one. The half look's own merge (--stage1-look) holds half 1
+ *  alone and is never a run's results, so it is refused: deciding it at the final bound would publish a claim from half the
+ *  planned trials. A folder with no shards.json (an unmerged shard, or a merge that stopped before writing it) and a
+ *  task-half.json with no stopped_at_look are refused for the same reason: only a finished merge says which look it is. */
+export function returnLookArgs(raw: string): string[] {
+  if (!existsSync(join(raw, 'shards.json'))) throw new RunnerError('HE-SEALED-007', `${raw} has no shards.json, so it is not a finished merge-shards.ts merge (an unmerged shard folder, or a merge that stopped before writing it); a return run's results are decided only from a finished merge of its shards`);
+  const shards = readJsonFile<{ stopped_at_look?: unknown; stage1_look?: unknown }>(join(raw, 'shards.json'));
+  if (shards.stage1_look) throw new RunnerError('HE-SEALED-007', "the results are the half look's merge (merge-shards.ts --stage1-look, shards.json stage1_look), not a run's results; export the final merge of both stages, or the --stopped-at-look merge when the look stopped the run");
+  if (!shards.stopped_at_look && existsSync(join(raw, 'task-half.json'))) throw new RunnerError('HE-SEALED-007', `${raw} holds task-half.json but its shards.json records no stopped_at_look, so its trials are one half of the run; export the final merge of both stages, or the --stopped-at-look merge when the look stopped the run`);
+  return shards.stopped_at_look ? ['--look', 'half'] : [];
+}
+
 export async function exportRun(o: ExportOptions): Promise<{ out: string; export: Record<string, unknown> }> {
   const repo = resolve(o.repo), raw = resolve(o.results);
   const log = o.log ?? ((l: string) => console.log(l));
@@ -380,9 +420,9 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   }
 
   const bun = process.execPath;
-  const runScript = (args: string[]) => {
-    const r = spawnSync(bun, args, { cwd: repo, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-    const logFile = join(raw, `export.${basename(args[0]!, '.ts')}.log`);
+  const runScript = (args: string[], cmd = bun) => {
+    const r = spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    const logFile = join(raw, `export.${basename(args[0]!).replace(/\.(ts|py)$/, '')}.log`);
     appendFileSync(logFile, `--- ${args.slice(1).join(' ')}\n${r.stdout ?? ''}${r.stderr ?? ''}`, { mode: 0o600 });
     if (r.status !== 0) throw new RunnerError('HE-SEALED-007', `${basename(args[0]!)} failed inside custody (exit ${r.status}); its output is in ${logFile} (custody only)`);
   };
@@ -391,6 +431,9 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
     if (source === 'comparisons.json') runScript([join(ROOT, 'scripts', 'compare-run.ts'), '--results', raw, '--sealed-root', ctx.root, ...extra]);
     else if (source === 'comparisons.gbrain.json') runScript([join(ROOT, 'scripts', 'compare-run.ts'), '--results', raw, '--pair', 'gbrain', '--sealed-root', ctx.root, ...extra]);
     else if (source === 'comparisons.owner-identity.json') runScript([join(ROOT, 'scripts', 'owner-identity', 'analyze.ts'), '--results', raw, '--sealed-root', ctx.root, ...extra]);
+    else if (source === 'comparisons.return.json') {
+      runScript([join(ROOT, 'scripts', 'return-analysis.py'), '--results', raw, '--sealed-root', ctx.root, ...returnLookArgs(raw), ...extra], 'python3');
+    }
     else throw new RunnerError('HE-SEALED-007', `claim source ${source} is not one export.ts makes: it makes only ${CLAIM_SOURCES.join(', ')}, from the raw results, and refuses any other claim source`);
   };
   // A claim whose gate failed is dropped before any comparison is read, so it never enters a Holm family.

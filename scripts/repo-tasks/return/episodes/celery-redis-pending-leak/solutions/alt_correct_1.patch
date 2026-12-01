@@ -1,0 +1,68 @@
+diff --git a/Changelog.rst b/Changelog.rst
+index 2ff3ca1..f8c96e2 100644
+--- a/Changelog.rst
++++ b/Changelog.rst
+@@ -8,6 +8,13 @@ This document contains change notes for bugfix & new features
+ in the main branch & 5.6.x series, please see :ref:`whatsnew-5.6` for
+ an overview of what's new in Celery 5.6.
+ 
++.. _version-unreleased:
++
++Unreleased
++==========
++
++- Redis result consumer: free buffered results by not buffering SUCCESS or FAILURE metas that ``on_wait_for_pending`` polls for results it already resolved.
++
+ .. _version-5.6.2:
+ 
+ 5.6.2
+diff --git a/celery/backends/asynchronous.py b/celery/backends/asynchronous.py
+index 8acaa89..21be5ec 100644
+--- a/celery/backends/asynchronous.py
++++ b/celery/backends/asynchronous.py
+@@ -424,7 +424,7 @@ class BaseResultConsumer:
+                 pass
+         raise KeyError(task_id)
+ 
+-    def on_state_change(self, meta, message):
++    def on_state_change(self, meta, message, buffer_unclaimed=True):
+         if self.on_message:
+             self.on_message(meta)
+         if meta['status'] in states.READY_STATES:
+@@ -434,7 +434,8 @@ class BaseResultConsumer:
+             except KeyError:
+                 # send to buffer in case we received this result
+                 # before it was added to _pending_results.
+-                self._pending_messages.put(task_id, meta)
++                if buffer_unclaimed:
++                    self._pending_messages.put(task_id, meta)
+             else:
+                 result._maybe_set_cache(meta)
+                 buckets = self.buckets
+diff --git a/celery/backends/redis.py b/celery/backends/redis.py
+index 17ba6ff..a38be9e 100644
+--- a/celery/backends/redis.py
++++ b/celery/backends/redis.py
+@@ -135,8 +135,8 @@ class ResultConsumer(BaseResultConsumer):
+         if meta['status'] in states.READY_STATES:
+             self.cancel_for(meta['task_id'])
+ 
+-    def on_state_change(self, meta, message):
+-        super().on_state_change(meta, message)
++    def on_state_change(self, meta, message, **kwargs):
++        super().on_state_change(meta, message, **kwargs)
+         self._maybe_cancel_ready_task(meta)
+ 
+     def start(self, initial_task_id, **kwargs):
+@@ -148,7 +148,10 @@ class ResultConsumer(BaseResultConsumer):
+     def on_wait_for_pending(self, result, **kwargs):
+         for meta in result._iter_meta(**kwargs):
+             if meta is not None:
+-                self.on_state_change(meta, None)
++                # Finished results polled here are already resolved, so an
++                # unclaimed meta must not be buffered (REVOKED still is).
++                keep = meta['status'] not in (states.SUCCESS, states.FAILURE)
++                self.on_state_change(meta, None, buffer_unclaimed=keep)
+ 
+     def stop(self):
+         if self._pubsub is not None:

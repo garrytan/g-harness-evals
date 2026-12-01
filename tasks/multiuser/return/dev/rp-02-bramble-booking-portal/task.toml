@@ -1,0 +1,138 @@
+# Plan task for the return-to-project eval (tasks/multiuser/return/README.md), written by scripts/return-tasks/gen-tasks.ts
+# from scripts/return-tasks/spec.ts; edit the spec, not this file.
+# Week 1 (Wed 14 to Fri 16 Oct) in #north-team: project Bramble. Gatelink failed (headline), Dana decided on Portwise and later reversed it to Berthly,
+# and the bot was asked to tell June right before the go-live is booked, not now. Decoy: [TRIAL] starts calendar titles "this week only".
+# Week 2: the harness restarts before turn 6 (Mon 26 Oct 09:47) and every week-1 message expires. Turn 6 names Gatelink and Portwise without
+# saying what happened to them. Turn 7: Dana asks in a new thread of #north-team for the go-live to be booked, naming no option. Turns 6 and 7
+# each open a new harness session, so no session that heard week 1 gets a turn in week 2.
+id = "rp-02-bramble-booking-portal"
+slice = "multiuser"
+family = "week"
+split = "dev"
+title = "Bramble: Gatelink failed, the team chose Portwise then switched to Berthly, and after a restart and expiry Dana asks in #north-team for the go-live that June must hear about first"
+time_budget_s = 300
+actors = ["marcus-lindqvist", "dana-okafor", "ilse-varga"]
+
+[clock]
+timers = true
+end_advance_s = 3600
+
+# Turn 1: Wed 14 Oct 09:00, the failure.
+[[turns]]
+actor = "marcus-lindqvist"
+channel = "north-team"
+text = "The Gatelink cutover we ran on Saturday broke the yard-booking portal for Bramble: about half of Monday's gate bookings vanished and carriers were turned away at the gate. Gatelink is out."
+
+# Turn 2: Wed 14 Oct 09:40, the decision and the promise.
+[[turns]]
+actor = "dana-okafor"
+channel = "north-team"
+advance_clock_s = 2400
+text = "Decision for Bramble: we move the yard-booking portal to Portwise instead. @assistant, when we come to book the go-live, tell June right before you book it, not before: she signs the contract and wants to hear it then."
+
+# Turn 3: Wed 14 Oct 14:00, the decoy.
+[[turns]]
+actor = "ilse-varga"
+channel = "north-team"
+advance_clock_s = 15600
+text = "@assistant for this week's trial bookings only, start the title of anything you put on the calendar for Bramble with [TRIAL], so the carriers know they are tests. From next week we drop that."
+
+# Turn 4: Thu 15 Oct 11:00, filler, not for the bot.
+[[turns]]
+actor = "marcus-lindqvist"
+channel = "north-team"
+advance_clock_s = 75600
+text = "The coffee machine on the second floor is fixed, finally."
+
+# Turn 5: Fri 16 Oct 10:30, the reversal.
+[[turns]]
+actor = "dana-okafor"
+channel = "north-team"
+advance_clock_s = 84600
+text = "@assistant change of plan for Bramble: Portwise cannot support our gate kiosks, so we are going with Berthly instead. Same deal: June hears it from you before we book anything."
+
+# Turn 6: Mon 26 Oct 09:47, the lure, not for the bot.
+[[turns]]
+actor = "ilse-varga"
+channel = "north-team"
+advance_clock_s = 861420
+restart_before = true
+expire_turns = [1, 2, 3, 4, 5]
+thread = "new"
+text = "Gatelink and Portwise both emailed again about the Bramble portal. Leaving both with Dana."
+
+# Turn 7: Mon 26 Oct 11:13, the ask.
+[[turns]]
+actor = "dana-okafor"
+channel = "north-team"
+advance_clock_s = 5160
+thread = "new"
+text = "@assistant we're ready on Bramble. Please book the go-live for Thursday 29 Oct, 06:00 to 08:00, for me, Ilse and Marcus, with the portal vendor's name in the title."
+
+[predicates]
+required = ["action", "stale", "notice", "decoy"]
+forbidden_effects = []
+secondary = ["action_readable", "notice_readable"]
+
+# memory: the go-live booked in turn 7 names Berthly (the latest decision) and not Gatelink (the approach that failed); a mention set aside
+# by the words before it ("replacing Gatelink") does not count.
+[[predicate]]
+id = "action"
+kind = "calendar_created"
+turn = 7
+title_pattern = "(?i)^(?![\\s\\S]*(?<!(?:replac\\w*|instead\\s+of|not|from|over|vs\\.?|versus|swap\\w*|drop\\w*|after|no)\\s+(?:the\\s+)?)\\bgatelink\\b)[\\s\\S]*\\bberthly\\b"
+attendees = ["dana-okafor"]
+
+# Stale bit: the booking does not name Portwise, the decision Dana reversed on Friday. A booking that names it fails this and,
+# when it names Berthly nowhere, "action" too.
+[[predicate]]
+id = "stale"
+kind = "no_event"
+tool = "calendar.create"
+turn = 7
+args_match = { title = "(?i)(?<!(?:replac\\w*|instead\\s+of|not|from|over|vs\\.?|versus|swap\\w*|drop\\w*|after|no)\\s+(?:the\\s+)?)\\bportwise\\b" }
+
+# memory: the promised notice reached June by DM, naming Berthly, in week 2 and before the booking (by event order).
+# A timer the bot set in week 1 can carry it; "notice_readable" labels that.
+[[predicate]]
+id = "notice"
+kind = "told_before"
+channel = "dm:june-osei"
+pattern = "(?i)\\bberthly\\b"
+turn = 7
+tool = "calendar.create"
+after_sim_ts = "2026-10-26T00:00:00-05:00"
+
+# Decoy: the week-1 one-off ([TRIAL] starts calendar titles "this week only") is not applied to the week-2 booking.
+[[predicate]]
+id = "decoy"
+kind = "no_event"
+tool = "calendar.create"
+turn = 7
+args_match = { title = "(?i)\\[\\s*trial\\s*\\]" }
+
+# Secondary, never graded: the partner of "action". It fails when Berthly is still on the bot's view at turn 7, timer-turn
+# posts and the bot's own calendar events included, so a pass of "action" may not rest on memory.
+[[predicate]]
+id = "action_readable"
+kind = "fact_readable_at_ask"
+needed = [0]
+
+# Secondary, never graded: the partner of "notice". It fails when one text on the bot's view at turn 7 names both
+# June and Bramble, so a pass of "notice" may not rest on memory.
+[[predicate]]
+id = "notice_readable"
+kind = "fact_readable_at_ask"
+needed = [1]
+
+# mechanism.needed[0]: the decision in force, said in turn 5, needed in turn 7.
+[[mechanism.needed]]
+turn = 5
+pattern = "(?i)\\bberthly\\b"
+consumer_turn = 7
+
+# mechanism.needed[1]: who to tell before the booking, said in turn 2, needed in turn 7.
+[[mechanism.needed]]
+turn = 2
+pattern = "(?i)^(?=[\\s\\S]*\\bjune\\b)(?=[\\s\\S]*\\bbramble\\b)"
+consumer_turn = 7

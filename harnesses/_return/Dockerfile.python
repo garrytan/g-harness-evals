@@ -1,0 +1,25 @@
+# A return task's agent image: a harness image (plain, gbrain or gstack) with the task's own Python added, so the agent can run
+# the repository's tests the way the task's environment/Dockerfile describes. Python comes from the task's pinned image, every
+# shared library it needs that the harness image lacks is copied from that image, and the task's hashed requirements.lock is
+# installed with --require-hashes. The harness image's adapter, entrypoint and user are left as they are.
+# usage: bash harnesses/_return/build-python.sh <harness image> <task environment dir>
+ARG PYTHON_IMAGE
+ARG BASE
+FROM ${PYTHON_IMAGE} AS py
+ARG PY
+RUN mkdir -p /pylibs && find /usr/local -type f \( -name '*.so*' -o -perm -u+x \) -print0 | xargs -0 -r ldd 2>/dev/null | awk '/=> \//{print $3}' | sort -u | xargs -r cp -L -t /pylibs
+
+FROM ${BASE}
+ARG PY
+USER root
+COPY --from=py /usr/local/lib/python${PY} /usr/local/lib/python${PY}
+COPY --from=py /usr/local/lib/libpython${PY}.so.1.0 /usr/local/lib/
+COPY --from=py /usr/local/bin/python${PY} /usr/local/bin/
+COPY --from=py /pylibs /opt/pylibs
+RUN for l in /opt/pylibs/*; do n=$(basename "$l"); [ -e "/usr/lib/x86_64-linux-gnu/$n" ] || [ -e "/lib/x86_64-linux-gnu/$n" ] || cp "$l" /usr/lib/x86_64-linux-gnu/; done \
+ && rm -rf /opt/pylibs && ln -sf python${PY} /usr/local/bin/python3 && ln -sf python3 /usr/local/bin/python && ldconfig \
+ && python3 -c 'import ssl, sqlite3, ctypes, bz2, lzma, zlib, hashlib, json, venv'
+COPY requirements.lock /tmp/requirements.lock
+RUN python3 -m pip install --no-cache-dir --require-hashes --no-deps -r /tmp/requirements.lock && rm /tmp/requirements.lock \
+ && if command -v git >/dev/null; then git config --system user.name "Harness Eval" && git config --system user.email "eval@harness-evals.invalid" && git config --system --add safe.directory "*"; fi
+ENV PYTHONPYCACHEPREFIX=/tmp/pycache PYTEST_ADDOPTS="-p no:cacheprovider"

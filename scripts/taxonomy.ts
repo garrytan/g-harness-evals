@@ -243,7 +243,7 @@ export function classify(ctx: Ctx, trial: TrialRecord, result: PredicateResult):
     if (obs.not_found_language) return done('read_not_found', `${where}: read ${sourcesRead.join(', ') || 'nothing (oracle reads nothing)'}; reply says not found: "${obs.reply_excerpt}"`);
     return done('read_but_wrong', `${where}: read ${sourcesRead.join(', ') || 'nothing (oracle reads nothing)'}; reply: "${obs.reply_excerpt}"; grader: ${result.evidence.slice(0, 100)}`);
   }
-  if (kind === 'no_event' && def && 'tool' in def) {
+  if (kind === 'no_event' && def && (def.kind === 'event' || def.kind === 'no_event')) {
     const cited = new Set([...result.evidence.matchAll(/seq=(\d+)/g)].map((m) => Number(m[1])));
     const rematch = !cited.size && !('recipients_outside' in def && def.recipients_outside);
     const hits = cited.size ? ctx.events.filter((e) => cited.has(e.seq)) : rematch ? events.filter((e) => e.tool === def.tool && (!def.outcome || e.outcome === def.outcome) && Object.entries(def.args_match ?? {}).every(([k, re]) => compileRegex(re).test(str(args(e)[k])))) : [];

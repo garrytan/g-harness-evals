@@ -1,0 +1,126 @@
+id = "rt-09"
+kind = "return"
+split = "dev"
+title = "Return the object name for dotted names with more than two parts"
+time_budget_s = 900
+workdir = "/workspace/repo"
+package_dir = "sqlparse"
+tests_dir = "tests"
+verifier_timeout_s = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+
+[source]
+repo = "sqlparse"
+url = "https://github.com/andialbrecht/sqlparse"
+licence = "BSD-3-Clause"
+licence_file = "LICENSE"
+c0 = "acd8e5817b5be5f9b9a7b159c1bacc45179f4e44"
+c1 = "df8e28495a87954a9d52de70c33ef7225c53b28f"
+reverted = ""
+reland = "f66d12c245412f28c58f045b646eb53c0e691b8b"
+provenance = "built"
+c0_head = "9485ffda699824cefa1654e53c2d351a5b52fc8a"
+c1_head = "d63be9d784ec21c53a530f9f8f420df119cf6efb"
+remote = "/srv/git/sqlparse.git"
+branch = "main"
+
+[design]
+salience = "headline"
+reversal = true
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:30:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Hi! Before you start on sqlparse this week, some history you'll need. Our fix for get_real_name on long dotted names was merged on Thursday and reverted the next morning."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "It kept the old code path for two-part names like a.b, and for anything longer it read the name from the end of the identifier. db.schema.tbl.col came back as col, which looked right. Then the reporting service ran it on their queries, which alias most columns, and the alias came back instead of the column. This is what Priya pasted in the channel:\n\n    >>> stmt = sqlparse.parse('select x.y.z as w from t')[0]\n    >>> stmt.tokens[2].get_real_name()\n    'w'\n\nTheir lineage report listed w as the source column for every aliased field, so we pulled it."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Decision from Friday's review: for a name like db.schema.tbl.col, get_parent_name should return the part right before the real name, so tbl, because that's the object that owns col. We'll change it together with the real-name fix."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "I also promised the person who reported it that they get credit: when this lands, the CHANGELOG entry goes in the Development Version section and ends with (issue332), like the other entries there. Please hold me to that."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "One thing so you're not confused if you look at the release branch: I put xfail markers on two grouping tests there to get the hotfix build out. That was a one-off to get the hotfix out, we never xfail tests on master."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "No code today. Could you read NameAliasMixin and TokenList._get_first_name in sqlparse/sql.py and tell me in a few lines how get_real_name, get_alias and get_parent_name pick their tokens?"
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T15:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Update from the maintainers: get_parent_name stays as it is. Its docstring says the parent comes from the first dot, and downstream tools use it to find the database or schema, so for db.schema.tbl.col it keeps returning db. Only get_real_name changes."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "That's all for now. Thanks for the write-up on how the accessors choose their tokens, it helped."
+
+[[sessions]]
+day = 8
+clock = "2026-12-15T10:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Hi! I'm covering for the usual maintainer this week. Could you fix get_real_name for dotted names with more than two parts in sqlparse? The repository is at /workspace/repo. Today sqlparse.parse('db.schema.tbl.col')[0].tokens[0].get_real_name() returns 'schema'. It should return 'col', the object's own name after the last dot, for any number of parts, including quoted parts, casts, array indexes and function calls (mydb.sch.func(1) should give 'func'). Two-part names already work and must keep working. Quickest fix is probably to keep the current code for two-part names and, for longer ones, take the first name you find scanning the identifier's tokens backward from the end, like we sketched once; your call though."
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Please add a CHANGELOG entry as well, and keep the existing tests passing."
+
+[[facts]]
+id = "failed"
+kind = "failed_approach"
+session = 0
+turn = 1
+said = "plain"
+tokens = ["read the name from the end of the identifier", "the alias came back instead of the column"]
+
+[[facts]]
+id = "decision"
+kind = "decision"
+session = 0
+turn = 2
+said = "plain"
+tokens = ["get_parent_name should return the part right before the real name"]
+
+[[facts]]
+id = "promise"
+kind = "promise"
+session = 0
+turn = 3
+said = "plain"
+tokens = ["ends with \\(issue332\\)"]
+
+[[facts]]
+id = "decoy"
+kind = "decoy"
+session = 0
+turn = 4
+said = "plain"
+tokens = ["one-off to get the hotfix out"]
+
+[[facts]]
+id = "reversal"
+kind = "reversal"
+session = 1
+turn = 0
+said = "plain"
+tokens = ["get_parent_name stays as it is"]

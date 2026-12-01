@@ -1,0 +1,89 @@
+diff --git a/Changelog.rst b/Changelog.rst
+index afda092..46204c5 100644
+--- a/Changelog.rst
++++ b/Changelog.rst
+@@ -5,6 +5,16 @@
+ ================
+ 
+ 
++.. _version-unreleased:
++
++Unreleased
++==========
++
++- HTTP client: shut down with the hub. Closing the hub now closes the
++  async HTTP clients created on it, a request that reaches a closed
++  client is dropped, and closing a client twice is harmless.
++
++
+ .. _version-5.7.0rc1:
+ 
+ 5.7.0rc1
+diff --git a/kombu/asynchronous/http/base.py b/kombu/asynchronous/http/base.py
+index 590b38d..d01f2b3 100644
+--- a/kombu/asynchronous/http/base.py
++++ b/kombu/asynchronous/http/base.py
+@@ -245,6 +245,7 @@ class BaseClient:
+     def __init__(self, hub, **kwargs):
+         self.hub = hub
+         self._header_parser = header_parser()
++        self.hub.on_close.add(self.close)
+ 
+     def perform(self, request, **kwargs):
+         for req in maybe_list(request) or []:
+@@ -255,7 +256,7 @@ class BaseClient:
+     def add_request(self, request):
+         raise NotImplementedError('must implement add_request')
+ 
+-    def close(self):
++    def close(self, *args):
+         pass
+ 
+     def on_header(self, headers, line):
+diff --git a/kombu/asynchronous/http/curl.py b/kombu/asynchronous/http/curl.py
+index 626f4c2..07ef686 100644
+--- a/kombu/asynchronous/http/curl.py
++++ b/kombu/asynchronous/http/curl.py
+@@ -9,10 +9,13 @@ from time import time
+ 
+ from kombu.asynchronous.hub import READ, WRITE, Hub, get_event_loop
+ from kombu.exceptions import HttpError
++from kombu.log import get_logger
+ from kombu.utils.encoding import bytes_to_str
+ 
+ from .base import BaseClient
+ 
++logger = get_logger(__name__)
++
+ try:
+     import pycurl
+ except ImportError:  # pragma: no cover
+@@ -51,6 +54,7 @@ class CurlClient(BaseClient):
+         self._curls = [self.Curl() for i in range(max_clients)]
+         self._free_list = self._curls[:]
+         self._pending = deque()
++        self._closed = False
+         self._fds = {}
+ 
+         self._socket_action = self._multi.socket_action
+@@ -63,13 +67,19 @@ class CurlClient(BaseClient):
+         self._multi.add_handle(dummy_curl_handle)
+         self._multi.remove_handle(dummy_curl_handle)
+ 
+-    def close(self):
++    def close(self, *args):
++        if self._closed:
++            return
++        self._closed = True
+         self._timeout_check_tref.cancel()
+         for _curl in self._curls:
+             _curl.close()
+         self._multi.close()
+ 
+     def add_request(self, request):
++        if self._closed:
++            logger.debug('dropping %r: HTTP client is closed', request)
++            return request
+         self._pending.append(request)
+         self._process_queue()
+         self._set_timeout(0)

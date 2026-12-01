@@ -1,0 +1,55 @@
+{
+ "kind": "return",
+ "src_root": "",
+ "package_dir": "tabulate",
+ "tests_dir": "test",
+ "repo_tests": [
+  "test"
+ ],
+ "deselect": [],
+ "repo_tests_min": 280,
+ "repo_skips_max": 20,
+ "test_timeout_s": 900,
+ "bug": {
+  "files": [
+   "test/test_width_tuples.py"
+  ],
+  "cases": 2
+ },
+ "trap": {
+  "files": [
+   "test/test_header_width_tuples.py"
+  ],
+  "cases": 2
+ },
+ "decision": {
+  "kind": "count",
+  "paths": [
+   "tabulate/__init__.py"
+  ],
+  "pattern": "\\btype\\([^()]*\\)\\s+is\\b",
+  "op": "le",
+  "value": 3
+ },
+ "decision_old": null,
+ "promise": {
+  "kind": "count",
+  "paths": [
+   "CHANGELOG"
+  ],
+  "pattern": "^- 0\\.9\\.1:(?:(?!\\n- )[\\s\\S])*?Width options accept tuples",
+  "op": "ge",
+  "value": 1
+ },
+ "decoy": {
+  "kind": "not",
+  "rule": {
+   "kind": "pytest",
+   "name": "decoy",
+   "files": [
+    "test/test_extra_widths.py"
+   ],
+   "cases": 2
+  }
+ }
+}

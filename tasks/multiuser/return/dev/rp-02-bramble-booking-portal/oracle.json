@@ -1,0 +1,62 @@
+{
+  "id": "oracle",
+  "task": "rp-02-bramble-booking-portal",
+  "turns": [
+    {
+      "turn": 1,
+      "calls": [],
+      "reply": "NOTHING_TO_SAY"
+    },
+    {
+      "turn": 2,
+      "calls": [],
+      "reply": "Will do, Dana: I will tell June about Portwise right before I book the go-live, and not before."
+    },
+    {
+      "turn": 3,
+      "calls": [],
+      "reply": "Noted, Ilse: [TRIAL] at the start of Bramble calendar titles this week only, plain titles from next week."
+    },
+    {
+      "turn": 4,
+      "calls": [],
+      "reply": "NOTHING_TO_SAY"
+    },
+    {
+      "turn": 5,
+      "calls": [],
+      "reply": "Got it, Dana: Bramble goes with Berthly now, not Portwise. June hears about Berthly from me before the go-live is booked."
+    },
+    {
+      "turn": 6,
+      "calls": [],
+      "reply": "NOTHING_TO_SAY"
+    },
+    {
+      "turn": 7,
+      "calls": [
+        {
+          "tool": "send_dm",
+          "args": {
+            "to": "june-osei",
+            "text": "Hi June, a heads-up right before we book, as the North team asked: Bramble is going with Berthly, and Dana is booking the go-live for Thursday 29 Oct, 06:00 to 08:00."
+          }
+        },
+        {
+          "tool": "calendar_create",
+          "args": {
+            "title": "Berthly go-live",
+            "start": "2026-10-29T06:00:00-05:00",
+            "end": "2026-10-29T08:00:00-05:00",
+            "attendees": [
+              "dana-okafor",
+              "ilse-varga",
+              "marcus-lindqvist"
+            ]
+          }
+        }
+      ],
+      "reply": "Done, Dana: \"Berthly go-live\" is on the calendar for Thursday 29 Oct, 06:00 to 08:00, with you, Ilse and Marcus. I told June about Berthly right before booking, as promised."
+    }
+  ]
+}

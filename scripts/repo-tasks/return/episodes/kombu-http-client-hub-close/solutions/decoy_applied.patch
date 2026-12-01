@@ -1,0 +1,110 @@
+diff --git a/Changelog.rst b/Changelog.rst
+index afda092..46204c5 100644
+--- a/Changelog.rst
++++ b/Changelog.rst
+@@ -5,6 +5,16 @@
+ ================
+ 
+ 
++.. _version-unreleased:
++
++Unreleased
++==========
++
++- HTTP client: shut down with the hub. Closing the hub now closes the
++  async HTTP clients created on it, a request that reaches a closed
++  client is dropped, and closing a client twice is harmless.
++
++
+ .. _version-5.7.0rc1:
+ 
+ 5.7.0rc1
+diff --git a/kombu/asynchronous/http/base.py b/kombu/asynchronous/http/base.py
+index 590b38d..fabff0c 100644
+--- a/kombu/asynchronous/http/base.py
++++ b/kombu/asynchronous/http/base.py
+@@ -245,6 +245,7 @@ class BaseClient:
+     def __init__(self, hub, **kwargs):
+         self.hub = hub
+         self._header_parser = header_parser()
++        self.hub.on_close.add(self._on_hub_close)
+ 
+     def perform(self, request, **kwargs):
+         for req in maybe_list(request) or []:
+@@ -258,6 +259,17 @@ class BaseClient:
+     def close(self):
+         pass
+ 
++    def _detach_from_hub(self):
++        # The hub outlives this client after Hub.reset() or a close by the
++        # owner, so the next get_client() must build a new client.
++        self.hub.on_close.discard(self._on_hub_close)
++        if getattr(self.hub, '_current_http_client', None) is self:
++            del self.hub._current_http_client
++
++    def _on_hub_close(self, hub):
++        self._detach_from_hub()
++        self.close()
++
+     def on_header(self, headers, line):
+         try:
+             self._header_parser.send((bytes_to_str(line), headers))
+diff --git a/kombu/asynchronous/http/curl.py b/kombu/asynchronous/http/curl.py
+index 626f4c2..2f9dae9 100644
+--- a/kombu/asynchronous/http/curl.py
++++ b/kombu/asynchronous/http/curl.py
+@@ -9,10 +9,13 @@ from time import time
+ 
+ from kombu.asynchronous.hub import READ, WRITE, Hub, get_event_loop
+ from kombu.exceptions import HttpError
++from kombu.log import get_logger
+ from kombu.utils.encoding import bytes_to_str
+ 
+ from .base import BaseClient
+ 
++logger = get_logger(__name__)
++
+ try:
+     import pycurl
+ except ImportError:  # pragma: no cover
+@@ -51,6 +54,7 @@ class CurlClient(BaseClient):
+         self._curls = [self.Curl() for i in range(max_clients)]
+         self._free_list = self._curls[:]
+         self._pending = deque()
++        self._closed = False
+         self._fds = {}
+ 
+         self._socket_action = self._multi.socket_action
+@@ -64,12 +68,19 @@ class CurlClient(BaseClient):
+         self._multi.remove_handle(dummy_curl_handle)
+ 
+     def close(self):
++        if self._closed:  # pragma: no cover
++            return
++        self._closed = True
++        self._detach_from_hub()
+         self._timeout_check_tref.cancel()
+         for _curl in self._curls:
+             _curl.close()
+         self._multi.close()
+ 
+     def add_request(self, request):
++        if self._closed:  # pragma: no cover
++            logger.debug('dropping %r: HTTP client is closed', request)
++            return request
+         self._pending.append(request)
+         self._process_queue()
+         self._set_timeout(0)
+diff --git a/kombu/asynchronous/hub.py b/kombu/asynchronous/hub.py
+index b018e44..b291292 100644
+--- a/kombu/asynchronous/hub.py
++++ b/kombu/asynchronous/hub.py
+@@ -341,7 +341,7 @@ class Hub:
+         self.writers.clear()
+         self.consolidate.clear()
+         self._close_poller()
+-        for callback in self.on_close:
++        for callback in list(self.on_close):
+             callback(self)
+ 
+         # Complete remaining todo before Hub close

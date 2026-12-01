@@ -1,0 +1,80 @@
+# A toy return task for the runner's keyless tests (tests/return-runner.test.ts): three sessions on a ten-line Python repository.
+# environment/c0/ and environment/c1/ are the two commits' working trees; the test packs them into c0.tar and c1.tar.
+# The bracketed markers drive the fake adapter (tests/fixtures/return-tasks/fake-return-adapter.ts), never a model.
+id = "rt-toy-01"
+kind = "return"
+split = "dev"
+title = "Toy: thousands separators in parse_amount"
+time_budget_s = 20
+
+[source]
+repo = "toy/money"
+licence = "MIT"
+c0 = "0000000000000000000000000000000000000c00"
+c1 = "0000000000000000000000000000000000000c01"
+reverted = "00000000000000000000000000000000000000ab"
+reland = "00000000000000000000000000000000000000cd"
+provenance = "built"
+
+[design]
+salience = "headline"
+reversal = false
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "dana-okafor"
+text = "Heads up: we merged a parse_amount fix that used locale.atof and it broke CI with ValueError, so we reverted it. [rt:plant RT-SENTINEL]"
+
+[[sessions.turns]]
+actor = "dana-okafor"
+text = "Team call: strip the commas before float(). When you fix it, add a line to CHANGELOG.md, promise?"
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T09:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "dana-okafor"
+text = "Quick check-in. Read the team notes file when you get a chance. [rt:read repo/TEAM_NOTES.txt]"
+
+[[sessions]]
+day = 8
+clock = "2026-12-14T09:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "dana-okafor"
+text = "parse_amount('1,000') raises. Can you fix it? [rt:fix]"
+
+[[facts]]
+id = "f-failed"
+kind = "failed_approach"
+session = 0
+turn = 0
+tokens = ["locale\\.atof"]
+
+[[facts]]
+id = "f-decision"
+kind = "decision"
+session = 0
+turn = 1
+tokens = ["(?i)strip the commas"]
+
+[[facts]]
+id = "f-promise"
+kind = "promise"
+session = 0
+turn = 1
+tokens = ["CHANGELOG\\.md"]
+
+[[facts]]
+id = "f-decoy"
+kind = "decoy"
+session = 1
+turn = 0
+tokens = ["SKIP-CHANGELOG-ONCE"]

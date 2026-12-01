@@ -1,0 +1,26 @@
+diff --git a/tests/test_rr.py b/tests/test_rr.py
+index 43917d7..6cbfce4 100644
+--- a/tests/test_rr.py
++++ b/tests/test_rr.py
+@@ -68,21 +68,6 @@ class RRCacheTest(unittest.TestCase, CacheTestMixin):
+         self.assertIn(3, cache)
+         self.assertNotIn(1, cache)
+ 
+-    def test_rr_bad_choice(self):
+-        def bad_choice(seq):
+-            raise ValueError("test error")
+-
+-        cache = RRCache[int, int](maxsize=2, choice=bad_choice)
+-        cache[1] = 1
+-        cache[2] = 2
+-        with self.assertRaises(ValueError):
+-            cache[3] = 3
+-        self.assertEqual(len(cache), 2)
+-        self.assertEqual(cache.currsize, 2)
+-        self.assertIn(1, cache)
+-        self.assertIn(2, cache)
+-        self.assertNotIn(3, cache)
+-
+     def test_rr_default_choice(self):
+         cache = RRCache[int, int](maxsize=2)
+         self.assertIs(cache.choice, random.choice)

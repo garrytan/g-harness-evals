@@ -48,10 +48,22 @@ function fake(dir: string, name: string, body: string) {
   chmodSync(f, 0o755);
 }
 
-// A synthetic custodian's root, with the receipt's digests computed by the definitions in docs/sealed-custody.md.
-function sealedRoot(opts: { worldDigest?: string; corpusDigest?: string; emptyCorpus?: boolean } = {}) {
+// A synthetic custodian's root, with the receipt's digests computed by the definitions in docs/sealed-custody.md. A repo
+// root (kind repo) holds one return task under tasks/repo/rset1/heldout/ and no world or corpus, and its receipt says kind
+// "repo" with null world digests.
+function sealedRoot(opts: { worldDigest?: string; corpusDigest?: string; emptyCorpus?: boolean; kind?: 'repo' } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'he-sealed-root-')));
   const root = join(base, 'root');
+  if (opts.kind === 'repo') {
+    const env = join(root, 'tasks', 'repo', 'rset1', 'heldout', 'rt1', 'environment');
+    mkdirSync(env, { recursive: true });
+    writeFileSync(join(env, '..', 'task.toml'), 'id = "rt1"\nkind = "return"\n');
+    writeFileSync(join(env, 'requirements.lock'), 'synthetic==1.0\n');
+    writeFileSync(join(root, 'opening-receipt.json'), JSON.stringify({ run_id: 'sealed-repo-test', kind: 'repo', set: 'rset1', world_sha256: null, heldout_corpus_sha256: null }) + '\n');
+    const receipt = join(base, 'opening-receipt.json');
+    copyFileSync(join(root, 'opening-receipt.json'), receipt);
+    return { base, root, receipt, world: '', corpus: '' };
+  }
   mkdirSync(join(root, 'tasks', 'multiuser', 'set1', 'heldout', 't1'), { recursive: true });
   mkdirSync(join(root, 'world'), { recursive: true });
   mkdirSync(join(root, 'corpus', 'heldout'), { recursive: true });
@@ -597,33 +609,36 @@ describe('scripts/run-shard.sh sealed shard copy of the root', () => {
     walk('');
     return files;
   };
-  function shard(s: ReturnType<typeof sealedRoot>, opts: { runExit?: number; buildExit?: number } = {}) {
+  function shard(s: ReturnType<typeof sealedRoot>, opts: { runExit?: number; buildExit?: number; cells?: Array<Record<string, unknown>> } = {}) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'he-sealed-shard-copy-')));
     try {
       const repo = laneRepo(dir);
       const seen = join(dir, 'seen.log');
-      const record = 'echo "$step $root $(stat -c %a "$root") $(sha256sum "$root/world/world.json" | cut -d\' \' -f1)" >> "$SEEN"';
-      fake(join(repo, 'scripts'), 'build-gbrain-image.sh', ['step=build; root=""', 'while [ $# -gt 0 ]; do [ "$1" = --sealed-root ] && root=$2; shift; done', record,
-        'mkdir -p "$root/logs" && echo "synthetic sealed build log" > "$root/logs/build-gbrain-image.log"', 'exit "${BUILD_EXIT:-0}"'].join('\n'));
+      // each line: the step, the root it was given, the root's mode, its world.json digest, and the gbrain tag it was given
+      const record = 'echo "$step $root $(stat -c %a "$root" 2>/dev/null) $(sha256sum "$root/world/world.json" 2>/dev/null | cut -d\' \' -f1) $tag" >> "$SEEN"';
+      fake(join(repo, 'scripts'), 'build-gbrain-image.sh', ['step=build; root=""; tag=""', 'while [ $# -gt 0 ]; do case "$1" in --sealed-root) root=$2 ;; --tag) tag=$2 ;; esac; shift; done', record,
+        '[ -z "$root" ] || { mkdir -p "$root/logs" && echo "synthetic sealed build log" > "$root/logs/build-gbrain-image.log"; }', 'exit "${BUILD_EXIT:-0}"'].join('\n'));
+      mkdirSync(join(repo, 'harnesses', '_return'), { recursive: true });
+      fake(join(repo, 'harnesses', '_return'), 'build-python.sh', ['step=python; root=$2; tag=$1', record].join('\n'));
       execFileSync('git', ['add', '.'], { cwd: repo });
       execFileSync('git', ['commit', '-q', '-m', 'fake build'], { cwd: repo });
       const bin = join(dir, 'fakebin');
       mkdirSync(bin);
       fake(bin, 'docker', 'case "$1" in image) echo "sha256:0000" ;; *) exit 0 ;; esac');
-      fake(bin, 'bun', ['step=$2; root=""; out=""; manifest=""', 'while [ $# -gt 0 ]; do case "$1" in --sealed-root) root=$2 ;; --out) out=$2 ;; --manifest) manifest=$2 ;; esac; shift; done', record,
+      fake(bin, 'bun', ['step=$2; root=""; out=""; manifest=""; tag=""', 'while [ $# -gt 0 ]; do case "$1" in --sealed-root) root=$2 ;; --out) out=$2 ;; --manifest) manifest=$2 ;; --gbrain-image) tag=$2 ;; esac; shift; done', record,
         'case "$step" in', '  plan) mkdir -p "$out" && echo "{}" > "$out/manifest.json" ;;', '  preflight) echo "PREFLIGHT: ok" ;;',
         '  run) echo \'{"trial_id":"t"}\' >> "$(dirname "$manifest")/trials.jsonl"; exit "${RUN_EXIT:-0}" ;;', 'esac'].join('\n'));
       const tmp = join(dir, 'tmp');
       mkdirSync(tmp);
-      writeFileSync(join(dir, 'prereg.json'), JSON.stringify({ run_id: 'shard-copy-test', cells: CELLS }));
+      writeFileSync(join(dir, 'prereg.json'), JSON.stringify({ run_id: 'shard-copy-test', cells: opts.cells ?? CELLS }));
       const out = join(dir, 'out'), printed = join(dir, 'run-shard.out');
       // the prune loop leaves a sleep holding the script's stdout, so the output goes through a file rather than a pipe
-      const r = spawnSync('bash', ['-c', 'bash "$1" "${@:2}" > "$0" 2>&1', printed, join(repo, 'scripts', 'run-shard.sh'), '--prereg', join(dir, 'prereg.json'), '--name', 's1', '--cells', 'sonnet', '--lease-usd', '1',
+      const r = spawnSync('bash', ['-c', 'bash "$1" "${@:2}" > "$0" 2>&1', printed, join(repo, 'scripts', 'run-shard.sh'), '--prereg', join(dir, 'prereg.json'), '--name', 's1', '--cells', (opts.cells ?? CELLS).map((c) => c.id).join(','), '--lease-usd', '1',
         '--out', out, '--sealed-root', s.root, '--opening-receipt', s.receipt], {
         cwd: repo, encoding: 'utf8', timeout: 60_000,
         env: { PATH: bin + ':' + process.env.PATH, HOME: dir, TMPDIR: tmp, SEEN: seen, RUN_EXIT: String(opts.runExit ?? 0), BUILD_EXIT: String(opts.buildExit ?? 0) },
       });
-      const steps = existsSync(seen) ? readFileSync(seen, 'utf8').split('\n').filter(Boolean).map((l) => { const [step, root, mode, world] = l.split(' '); return { step, root, mode, world }; }) : [];
+      const steps = existsSync(seen) ? readFileSync(seen, 'utf8').split('\n').filter(Boolean).map((l) => { const [step, root, mode, world, tag] = l.split(' '); return { step, root, mode, world, tag }; }) : [];
       const keptLog = join(out, 'sealed-root-logs', 'build-gbrain-image.log');
       const copyPath = join(out, 'sealed-root-copy.path');
       return { code: r.status, out: readFileSync(printed, 'utf8'), steps, tmpLeft: readdirSync(tmp), copiesLeft: steps.filter((x) => existsSync(x.root!)).length, keptLog: existsSync(keptLog) ? readFileSync(keptLog, 'utf8') : '', copyPath: existsSync(copyPath) ? readFileSync(copyPath, 'utf8') : '', tmp };
@@ -680,6 +695,51 @@ describe('scripts/run-shard.sh sealed shard copy of the root', () => {
       expect(snapshot(s.root)).toEqual(before);
     } finally {
       rmSync(s.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  // A repo set (receipt kind "repo", such as tasks/repo/return-v1) has no world slice or corpus: the shard builds no sealed
+  // gbrain image, keeps the public tag for preflight and run, and prebuilds each held-out return task's Python image from
+  // its copy of the root. A multiuser root still gets the sealed build from the copy, under the sealed tag.
+  const RETURN_CELLS = [{ id: 'ret', harness: 'claude-code', split: 'heldout', task_set: 'rset1', memory_mode: 'none' }];
+  test('a repo set root builds no sealed gbrain image and passes the public tag; its return task images build from the copy', () => {
+    const s = sealedRoot({ kind: 'repo' });
+    try {
+      const before = snapshot(s.root);
+      const r = shard(s, { cells: RETURN_CELLS });
+      expect(r.code, r.out).toBe(0);
+      expect(r.steps.map((x) => x.step)).toEqual(['python', 'plan', 'preflight', 'run']);
+      const copy = r.steps.find((x) => x.step === 'plan')!.root!;
+      expect(copy).toMatch(new RegExp('^' + r.tmp + '/harness-eval-sealed-shard\\.[A-Za-z0-9]+/root$'));
+      expect(r.steps[0]).toMatchObject({ root: copy + '/tasks/repo/rset1/heldout/rt1/environment', tag: 'harness-eval/claude-code:dev' });
+      // plan takes no image; preflight and run get the public tag, not harness-eval/gbrain:sealed-<run_id>
+      expect(r.steps.slice(1).map((x) => [x.step, x.root, x.tag])).toEqual([['plan', copy, ''], ['preflight', copy, 'harness-eval/gbrain:dev'], ['run', copy, 'harness-eval/gbrain:dev']]);
+      expect(r.out).toContain('no gbrain sidecar cell in this shard; harness-eval/gbrain:dev is not built');
+      expect(r.out).not.toContain('rt1');
+      expect(r.copiesLeft).toBe(0);
+      expect(snapshot(s.root)).toEqual(before);
+    } finally {
+      rmSync(s.base, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('a repo set root with a gbrain sidecar cell beside it builds the public image, without --sealed-root; a multiuser root still builds the sealed one', () => {
+    const repo = sealedRoot({ kind: 'repo' });
+    const mu = sealedRoot();
+    try {
+      const r = shard(repo, { cells: [...RETURN_CELLS, { id: 'plan', harness: 'claude-code', split: 'dev', task_set: 'return', gbrain: { surface: 'starter' } }] });
+      expect(r.code, r.out).toBe(0);
+      expect(r.steps.find((x) => x.step === 'build')).toMatchObject({ root: '', tag: 'harness-eval/gbrain:dev' });
+      for (const x of r.steps.filter((x) => x.step === 'preflight' || x.step === 'run')) expect(x.tag).toBe('harness-eval/gbrain:dev');
+      expect(r.out).not.toContain('sealed-root-logs');
+      const m = shard(mu);
+      expect(m.code, m.out).toBe(0);
+      const copy = m.steps[0]!.root!;
+      const sealedTag = 'harness-eval/gbrain:sealed-sealed-test';
+      expect(m.steps.map((x) => [x.step, x.root, x.world, x.tag])).toEqual([['build', copy, mu.world, sealedTag], ['plan', copy, mu.world, ''], ['preflight', copy, mu.world, sealedTag], ['run', copy, mu.world, sealedTag]]);
+    } finally {
+      rmSync(repo.base, { recursive: true, force: true });
+      rmSync(mu.base, { recursive: true, force: true });
     }
   }, 60_000);
 });

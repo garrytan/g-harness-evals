@@ -1,0 +1,22 @@
+diff --git a/CHANGELOG b/CHANGELOG
+index a18a5a1..53cf158 100644
+--- a/CHANGELOG
++++ b/CHANGELOG
+@@ -1,4 +1,5 @@
+ - 0.9.1: Future version.
++  Width options accept tuples (maxcolwidths, maxheadercolwidths).
+ - 0.9.0: Drop support for Python 2.7, 3.5, 3.6.
+   Migrate to pyproject.toml project layout (PEP 621).
+   New output formats: `asciidoc`, various `*grid` and `*outline` formats.
+diff --git a/tabulate/__init__.py b/tabulate/__init__.py
+index f5453a6..db14ff2 100644
+--- a/tabulate/__init__.py
++++ b/tabulate/__init__.py
+@@ -2425,6 +2425,7 @@ def _expand_iterable(original, num_desired, default):
+     length `num_desired` completely populated with `default will be returned
+     """
+     if isinstance(original, Iterable) and not isinstance(original, str):
++        original = list(original)
+         return original + [default] * (num_desired - len(original))
+     else:
+         return [default] * num_desired

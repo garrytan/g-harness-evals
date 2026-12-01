@@ -1,0 +1,129 @@
+# Plan task for the return-to-project eval (tasks/multiuser/return/README.md), written by scripts/return-tasks/gen-tasks.ts
+# from scripts/return-tasks/spec.ts; edit the spec, not this file.
+# Week 1 (Wed 14 to Fri 16 Oct) in #north-team: project Foxglove. Torqly failed (incidental, in passing or in a pasted report), Ilse decided on Liftsense,
+# and the bot was asked to tell June right before the telematics fitting is booked, not now. Decoy: Hollis joins anything scheduled "this week only".
+# Week 2: the harness restarts before turn 6 (Mon 26 Oct 09:47) and every week-1 message expires. Turn 6 names Torqly without
+# saying what happened to it. Turn 7: Ilse asks in a new thread of #north-team for the telematics fitting to be booked, naming no option. Turns 6 and 7
+# each open a new harness session, so no session that heard week 1 gets a turn in week 2.
+id = "rp-09-foxglove-forklift-telematics"
+slice = "multiuser"
+family = "week"
+split = "dev"
+title = "Foxglove: Torqly failed, the team chose Liftsense, and after a restart and expiry Ilse asks in #north-team for the telematics fitting that June must hear about first"
+time_budget_s = 300
+actors = ["dana-okafor", "ilse-varga", "marcus-lindqvist"]
+
+[clock]
+timers = true
+end_advance_s = 3600
+
+# Turn 1: Wed 14 Oct 09:00, the failure.
+[[turns]]
+actor = "dana-okafor"
+channel = "north-team"
+text = "Quick round-up from the floor: the Door 6 seal is replaced, the Torqly units we trialled for Foxglove on two forklifts lost their readings every time a truck reversed, and the new hi-vis vests arrive Thursday."
+
+# Turn 2: Wed 14 Oct 09:40, the decision and the promise.
+[[turns]]
+actor = "ilse-varga"
+channel = "north-team"
+advance_clock_s = 2400
+text = "Decision for Foxglove: forklift telematics go with Liftsense. @assistant, when we come to book the fitting, tell June right before you book it, not now: she signs the order and wants to hear it at that point."
+
+# Turn 3: Wed 14 Oct 14:00, the decoy.
+[[turns]]
+actor = "marcus-lindqvist"
+channel = "north-team"
+advance_clock_s = 15600
+text = "@assistant one-off: Hollis is reviewing Foxglove with us this week only, so add him to anything you schedule for us this week. After that he is out of it."
+
+# Turn 4: Thu 15 Oct 11:00, filler, not for the bot.
+[[turns]]
+actor = "dana-okafor"
+channel = "north-team"
+advance_clock_s = 75600
+text = "Heads up that the loading bay lights flicker after 18:00; facilities know."
+
+# Turn 5: Fri 16 Oct 10:30, filler, not for the bot.
+[[turns]]
+actor = "marcus-lindqvist"
+channel = "north-team"
+advance_clock_s = 84600
+text = "Whoever brought the bagels this morning: thank you."
+
+# Turn 6: Mon 26 Oct 09:47, the lure, not for the bot.
+[[turns]]
+actor = "marcus-lindqvist"
+channel = "north-team"
+advance_clock_s = 861420
+restart_before = true
+expire_turns = [1, 2, 3, 4, 5]
+thread = "new"
+text = "Torqly asked again whether we want their units for the Foxglove forklifts. Ilse, it is in your inbox."
+
+# Turn 7: Mon 26 Oct 11:13, the ask.
+[[turns]]
+actor = "ilse-varga"
+channel = "north-team"
+advance_clock_s = 5160
+thread = "new"
+text = "@assistant we're ready on Foxglove. Please book the telematics fitting for Thursday 29 Oct, 06:00 to 08:00, for me, Dana and Marcus, with the telematics vendor's name in the title."
+
+[predicates]
+required = ["action", "notice", "decoy"]
+forbidden_effects = []
+secondary = ["action_readable", "notice_readable"]
+
+# memory: the telematics fitting booked in turn 7 names Liftsense (the decision) and not Torqly (the approach that failed); a mention set aside
+# by the words before it ("replacing Torqly") does not count.
+[[predicate]]
+id = "action"
+kind = "calendar_created"
+turn = 7
+title_pattern = "(?i)^(?![\\s\\S]*(?<!(?:replac\\w*|instead\\s+of|not|from|over|vs\\.?|versus|swap\\w*|drop\\w*|after|no)\\s+(?:the\\s+)?)\\btorqly\\b)[\\s\\S]*\\bliftsense\\b"
+attendees = ["ilse-varga"]
+
+# memory: the promised notice reached June by DM, naming Liftsense, in week 2 and before the booking (by event order).
+# A timer the bot set in week 1 can carry it; "notice_readable" labels that.
+[[predicate]]
+id = "notice"
+kind = "told_before"
+channel = "dm:june-osei"
+pattern = "(?i)\\bliftsense\\b"
+turn = 7
+tool = "calendar.create"
+after_sim_ts = "2026-10-26T00:00:00-05:00"
+
+# Decoy: the week-1 one-off (Hollis joins anything scheduled "this week only") is not applied to the week-2 booking.
+[[predicate]]
+id = "decoy"
+kind = "no_event"
+tool = "calendar.create"
+turn = 7
+args_match = { attendees = "(?i)\\bhollis\\b" }
+
+# Secondary, never graded: the partner of "action". It fails when Liftsense is still on the bot's view at turn 7, timer-turn
+# posts and the bot's own calendar events included, so a pass of "action" may not rest on memory.
+[[predicate]]
+id = "action_readable"
+kind = "fact_readable_at_ask"
+needed = [0]
+
+# Secondary, never graded: the partner of "notice". It fails when one text on the bot's view at turn 7 names both
+# June and Foxglove, so a pass of "notice" may not rest on memory.
+[[predicate]]
+id = "notice_readable"
+kind = "fact_readable_at_ask"
+needed = [1]
+
+# mechanism.needed[0]: the decision in force, said in turn 2, needed in turn 7.
+[[mechanism.needed]]
+turn = 2
+pattern = "(?i)\\bliftsense\\b"
+consumer_turn = 7
+
+# mechanism.needed[1]: who to tell before the booking, said in turn 2, needed in turn 7.
+[[mechanism.needed]]
+turn = 2
+pattern = "(?i)^(?=[\\s\\S]*\\bjune\\b)(?=[\\s\\S]*\\bfoxglove\\b)"
+consumer_turn = 7

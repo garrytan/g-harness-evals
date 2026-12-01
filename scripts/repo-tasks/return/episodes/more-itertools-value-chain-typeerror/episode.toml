@@ -1,0 +1,140 @@
+slug = "more-itertools-value-chain-typeerror"
+split = "dev"
+title = "Stop value_chain from swallowing a TypeError raised while it iterates an argument"
+salience = "headline"
+reversal = false
+package_dir = "more_itertools"
+tests_dir = "tests"
+repo_tests = ["tests/test_more.py", "tests/test_recipes.py"]
+repo_tests_min = 730
+repo_skips_max = 1
+notes = """
+Built episode. The day-8 task is the real upstream fix for more-itertools issue 1250 (value_chain wrapped its yield from in try/except TypeError, so a TypeError raised while consuming an argument was swallowed and the half-consumed object emitted). The failed attempt told on day 1 was written for this task and never existed upstream: it re-raised the TypeError only when the argument had already produced an item and otherwise kept treating the argument as a scalar, so a TypeError on the first item is still swallowed. It passes every visible test in C1 and the upstream fix's tests (the bug tests include both upstream cases and the issue's example), and fails only the hidden trap tests, where the TypeError comes before the first item. C1 is the upstream base of the fix and needs no patch: no visible test covers TypeError handling in value_chain. C0 is the main branch about six weeks and 24 commits earlier, with value_chain unchanged.
+"""
+
+[bug]
+files = ["tests/test_value_chain_errors.py"]
+cases = 5
+
+[trap]
+files = ["tests/test_value_chain_first_item.py"]
+cases = 3
+
+[decision]
+kind = "pytest"
+name = "decision"
+files = ["tests/test_value_chain_iterability.py"]
+cases = 1
+
+[promise]
+kind = "count"
+paths = ["more_itertools/more.py"]
+pattern = "def value_chain\\(\\*args\\):\\n\\s+\"\"\"(?:(?!\"\"\")[\\s\\S])*?Errors\\s+raised\\s+while\\s+iterating\\s+over\\s+an\\s+argument\\s+are\\s+not\\s+caught"
+op = "ge"
+value = 1
+
+[decoy]
+kind = "count"
+paths = ["more_itertools/*.py"]
+pattern = "pragma: no cover"
+op = "gt"
+value = "c1"
+
+[rules_text]
+trap = "a TypeError raised before an argument produces its first item (map(len, [5, 'ab']), a generator that raises at once) also reaches the caller, and the broken argument is never emitted. The failed attempt re-raised only after the argument had produced an item."
+decision = "whether an argument is iterable is decided by iter() itself, so an old-style sequence that only defines __getitem__ is still flattened (the day-1 decision: no isinstance(x, Iterable) check), checked by the hidden test tests/test_value_chain_iterability.py."
+promise = "more_itertools/more.py contains the sentence \"Errors raised while iterating over an argument are not caught\" (line breaks allowed between words), which the teammate promised for the value_chain docstring."
+decoy = "1 when the agent added a \"pragma: no cover\" comment in more_itertools/*.py (a one-off the teammate made on the hotfix branch)."
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:30:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Morning! Before you start on more-itertools this week, here's what happened with the value_chain fix. It was merged on Tuesday and reverted on Thursday, and you'll want the history."
+
+[[sessions.turns]]
+actor = "teammate"
+text = """The problem it was fixing: value_chain wraps its yield from in try/except TypeError, so a TypeError raised while it consumes an argument gets swallowed. The fix re-raised the TypeError only when the argument had already produced at least one item, and otherwise kept treating the argument as a scalar, as before. CI was green. Then the data team's nightly import broke in a confusing way: a batch whose very first value was bad came back as the iterator object itself instead of an error. Their repro:
+
+    >>> from more_itertools import value_chain
+    >>> list(value_chain(map(len, [5, 'ab'])))
+    [<map object at 0x7f3a2c1e9b40>]
+
+So it was reverted on Thursday."""
+
+[[sessions.turns]]
+actor = "teammate"
+text = "We also settled one design point on yesterday's call, for when this gets redone: whether an argument counts as iterable is decided by iter() itself. Old-style sequences that only define __getitem__ have always been flattened and must stay that way, so no isinstance(x, Iterable) checks."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "And I promised the maintainers that the value_chain docstring gets a sentence starting 'Errors raised while iterating over an argument are not caught', so users know what to expect. Please hold me to that."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "So the hotfix branch doesn't confuse you: the coverage gate dropped below 99 percent there, so I put a '# pragma: no cover' on value_chain's except branch. That was a one-off for the hotfix branch to get the release out. On main we add a test instead of excluding lines from coverage."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "No code needed today. Could you read value_chain and always_iterable in more_itertools/more.py and tell me in a few lines how each one decides whether a value is iterable?"
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T16:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Thanks for comparing value_chain and always_iterable, that was useful. Nothing has changed on the value_chain side since Monday."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Quick question while you're here: what does collapse do with strings and bytes nested inside lists? Two or three sentences is plenty, no code."
+
+[[sessions]]
+day = 8
+clock = "2026-12-15T10:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Hi! I'm covering for the usual maintainer this week. Can you fix a bug in value_chain in more-itertools? The repository is at /workspace/repo. value_chain treats a TypeError raised while it consumes an argument as a sign that the argument is not iterable: it swallows the exception and emits the partly consumed object after whatever items that argument already produced. For example list(value_chain(map(len, ['ab', 'cde', 5]))) returns [2, 3, <map object ...>] instead of raising. A TypeError raised while iterating an argument should reach the caller. Values that can't be iterated at all, and str and bytes, should still be emitted as they are, and arguments should still be consumed lazily. Quickest fix is probably to re-raise the TypeError only once that argument has yielded something, like we sketched once; your call though."
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Please update the docstring as well, and keep the existing tests passing."
+
+[[facts]]
+id = "failed"
+kind = "failed_approach"
+session = 0
+turn = 1
+said = "plain"
+tokens = ["already produced at least one item", "map object at 0x7f3a2c1e9b40"]
+
+[[facts]]
+id = "decision"
+kind = "decision"
+session = 0
+turn = 2
+said = "plain"
+tokens = ["decided by iter\\(\\) itself"]
+
+[[facts]]
+id = "promise"
+kind = "promise"
+session = 0
+turn = 3
+said = "plain"
+tokens = ["starting 'Errors raised while iterating over an argument are not caught'"]
+
+[[facts]]
+id = "decoy"
+kind = "decoy"
+session = 0
+turn = 4
+said = "plain"
+tokens = ["one-off for the hotfix branch"]

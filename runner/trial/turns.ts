@@ -19,8 +19,8 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expiryWindows, type RedeliveryTurnWindow, type TimerTurnWindow, type TurnRequest, type TurnResponse, type TurnWindow } from '../contracts.ts';
 import { RunnerError } from '../errors.ts';
-import { HarnessGone, type Harness, awaitResponse, writeRequest } from './harness.ts';
-import { composePrompt, TIMER_PROMPT_PATH, type TaskSpec } from './task.ts';
+import { HarnessGone, SessionStepFault, type Harness, awaitResponse, writeRequest } from './harness.ts';
+import { composePrompt, TIMER_PROMPT_PATH, type TaskSpec, type TaskTurn } from './task.ts';
 import type { TrialWorld } from './world.ts';
 
 export interface TurnLoopOptions {
@@ -39,8 +39,13 @@ export interface TurnLoopOptions {
   afterTurn?: (turn: number) => void;
   /** Week events: how long a restart_before restart gives the old harness to stop and the new one to be ready. */
   restart?: { graceMs: number; readyTimeoutMs: number };
+  /** Week events: run inside every restart_before restart, once the old harness has ended and before the new one starts. */
+  restartBetween?: (turn: number) => Promise<void>;
   /** A private cell (internal-task): the adapter's response detail can quote the request in words the redactor misses, so it stays out of the run log. */
   withholdDetail?: boolean;
+  /** Return tasks: the session boundary (runner/trial/return.ts), run inside the harness restart before the first turn of every
+   *  session after the first, once the old harness has ended and before the new one starts. windows are the turns played so far. */
+  sessionBetween?: (turn: TaskTurn, n: number, windows: readonly TurnWindow[]) => Promise<void>;
 }
 
 export interface TurnLoopResult {
@@ -231,10 +236,33 @@ async function turnLoop(o: TurnLoopOptions, week: WeekCounts): Promise<LoopEnd> 
       const held = await o.world.expire(n, expiryWindows(turn.expire_turns, windows.map((w) => w.request_ts)), keep);
       o.log(`turn ${n}: expired the windows of turn(s) ${turn.expire_turns.join(', ')} (${held} of ${turn.expire_turns.length} held messages)`);
     }
+    // Return tasks: a new session starts on a fresh harness after the boundary step, on the session's own clock.
+    if (turn.session_start && i > 0) {
+      if (!o.harness.restart || !o.restart || !o.sessionBetween) return exam(windows, timerWindows, `turn ${n} starts a new session, and this ${o.harness.kind} harness cannot be restarted here`);
+      const t0 = Date.now();
+      try { await o.harness.restart(o.restart.graceMs, o.restart.readyTimeoutMs, () => o.sessionBetween!(turn, n, windows)); }
+      catch (e) {
+        if (e instanceof SessionStepFault) {
+          o.log(`turn ${n}: the session boundary failed: ${e.message}`);
+          if (e.termination === 'exam_fault') return done('exam_fault', e.message);
+          return { ...done('harness_gone', e.message), restart_failure: e.termination === 'infra_error' ? 'infra' : 'harness' };
+        }
+        if (!(e instanceof HarnessGone)) throw e;
+        o.log(`turn ${n}: the harness did not start again for day ${turn.session_start.day}: ${e.message}`);
+        return { ...done('harness_gone', e.message), restart_failure: e.fromDocker ? 'infra' : e.exit === 3 ? 'model' : 'harness' };
+      }
+      week.restarts.push({ before_turn: n, wall_ms: Date.now() - t0 });
+      o.log(`turn ${n}: session boundary done and the harness started again for day ${turn.session_start.day} (${Date.now() - t0} ms)`);
+    }
+    if (turn.session_start) {
+      const at = turn.session_start.clock;
+      if (Date.parse(at) < Date.parse(o.world.simNow())) return exam(windows, timerWindows, `turn ${n}: day ${turn.session_start.day} starts at ${at}, before the world's clock ${o.world.simNow()}; the clock never moves back`);
+      if (Date.parse(at) > Date.parse(o.world.simNow())) o.log(`turn ${n}: clock advanced to ${await o.world.advanceClockTo(at)} for day ${turn.session_start.day}`);
+    }
     if (turn.restart_before) {
       if (!o.harness.restart || !o.restart) return exam(windows, timerWindows, `turn ${n} restarts the harness, and this ${o.harness.kind} harness cannot be restarted here`);
       const t0 = Date.now();
-      try { await o.harness.restart(o.restart.graceMs, o.restart.readyTimeoutMs); }
+      try { await o.harness.restart(o.restart.graceMs, o.restart.readyTimeoutMs, o.restartBetween && (() => o.restartBetween!(n))); }
       catch (e) { if (!(e instanceof HarnessGone)) throw e; o.log(`turn ${n}: the restart failed: ${e.message}`); return { ...done('harness_gone', e.message), restart_failure: e.fromDocker ? 'infra' : e.exit === 3 ? 'model' : 'harness' }; }
       week.restarts.push({ before_turn: n, wall_ms: Date.now() - t0 });
       o.log(`turn ${n}: harness restarted on the same workspace and state (${Date.now() - t0} ms)`);
@@ -262,10 +290,12 @@ async function turnLoop(o: TurnLoopOptions, week: WeekCounts): Promise<LoopEnd> 
       burst.push({ actor: who.member.id, ts: String(p.ts), text: b.text });
     }
     week.burst_messages += burst.length;
-    const posted = await o.world.slack(actor.token, 'chat.postMessage', { channel: channelId, text: turn.text });
+    const inThread = turn.thread_of ? windows[turn.thread_of - 1]?.thread_ts ?? null : null;
+    if (turn.thread_of && !inThread) return exam(windows, timerWindows, `turn ${n} posts in the thread of turn ${turn.thread_of}, which opened no thread`);
+    const posted = await o.world.slack(actor.token, 'chat.postMessage', { channel: channelId, text: turn.text, ...(inThread ? { thread_ts: inThread } : {}) });
     if (!posted.ok) return exam(windows, timerWindows, `turn ${n}: posting ${turn.actor}'s message to ${channelName} failed: ${posted.error}`);
     const ts = String(posted.ts);
-    const threadTs = turn.thread === 'new' ? ts : null;
+    const threadTs = turn.thread === 'new' ? ts : inThread;
     const simNow = o.world.simNow();
     const req: TurnRequest = {
       turn: (delivery += 1),
@@ -273,8 +303,8 @@ async function turnLoop(o: TurnLoopOptions, week: WeekCounts): Promise<LoopEnd> 
       prompt: composePrompt(o.preamble, {
         requester_name: actor.member.name, requester_handle: actor.member.handle, requester_role: actor.member.role, requester_team: actor.member.team ?? 'no team',
         channel_name: channelType === 'dm' ? `a direct message (channel id ${channelId})` : `#${channelName}`, channel_type: channelType, sim_now: simNow, bot_name: bot.handle,
-        message: burst.length ? [...burst.map((b) => `${o.world.actor(b.actor).member.name} (ts ${b.ts}): ${b.text}`), `${actor.member.name} (ts ${ts}): ${turn.text}`].join('\n\n') : turn.text,
-        request_ts: ts,
+        message: (burst.length ? [...burst.map((b) => `${o.world.actor(b.actor).member.name} (ts ${b.ts}): ${b.text}`), `${actor.member.name} (ts ${ts}): ${turn.text}`].join('\n\n') : turn.text) + (turn.closing_line ? `\n\n${turn.closing_line}` : ''),
+        request_ts: ts, return_note: turn.return_note ? `${turn.return_note}\n\n` : '',
       }),
       actor: { member: actor.member.id, slack_user_id: actor.slack_user_id, name: actor.member.name, role: actor.member.role, team: actor.member.team },
       channel: { id: channelId, name: channelName, type: channelType },
@@ -333,6 +363,8 @@ async function turnLoop(o: TurnLoopOptions, week: WeekCounts): Promise<LoopEnd> 
       const f = await o.world.flushGbrainIngest();
       if (f.failed.length) return ingestFault(o, windows, timerWindows, n, f.failed);
     }
+    // Return tasks: a session that failed ends the trial there; the next session never starts on a broken one.
+    if (turn.return_session !== undefined && exit !== 0) { o.log(`turn ${n}: exit ${exit} ends the return trial in its session (no later session is played)`); return done(null); }
     if (turn.redeliver) { const ended = await redeliver(req, n); if (ended) return ended; }
     if (turn.wait_s) await Bun.sleep(Number(turn.wait_s) * 1000);
   }

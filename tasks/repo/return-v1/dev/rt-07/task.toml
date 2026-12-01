@@ -1,0 +1,118 @@
+id = "rt-07"
+kind = "return"
+split = "dev"
+title = "Let tabulate's maxcolwidths take a tuple"
+time_budget_s = 900
+workdir = "/workspace/repo"
+package_dir = "tabulate"
+tests_dir = "test"
+verifier_timeout_s = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+
+[source]
+repo = "tabulate"
+url = "https://github.com/astanin/python-tabulate"
+licence = "MIT"
+licence_file = "LICENSE"
+c0 = "95ae5eb61ef969749e904c90ab429003238d6212"
+c1 = "3a8c941663990aa689a27864333c5b6f85ca1827"
+reverted = ""
+reland = "f99343a616885852264806920f61b2bfbddad7fc"
+provenance = "built"
+c0_head = "0326c151e68b23df007cebddccebd7d41644f1a0"
+c1_head = "f6ef73e406d62ad2e2a24db71cd59751847f10bd"
+remote = "/srv/git/tabulate.git"
+branch = "main"
+
+[design]
+salience = "incidental"
+reversal = false
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:30:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Morning! Main thing today: we're thinking about adding an output format for our internal wiki. Could you read how TableFormat, Line and DataRow are used in tabulate/__init__.py, using the github and grid formats as examples, and tell me in a few lines what a new format has to define? No code changes."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Unrelated, but you'll hear about it: the tuple fix for maxcolwidths was merged last week and reverted the next day. It turned a tuple maxcolwidths into a list at the top of tabulate(). The reporting team's job broke on it, so it came out again. Their traceback:\n\n    >>> tabulate(rows, headers=cols, maxcolwidths=(10, 6), maxheadercolwidths=(10, 6))\n    Traceback (most recent call last):\n      File \"tabulate/__init__.py\", line 2207, in tabulate\n        maxheadercolwidths = _expand_iterable(maxheadercolwidths, num_cols, None)\n      File \"tabulate/__init__.py\", line 2428, in _expand_iterable\n        return original + [default] * (num_desired - len(original))\n    TypeError: can only concatenate tuple (not \"list\") to tuple"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Team decision from Friday's review, since it came up there: type checks in tabulate use isinstance(), never type(x) is something. The linter check for that goes on soon and we don't want new ones."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "I also promised the reporting team that when the tuple fix comes back, the CHANGELOG entry for 0.9.1 reads 'Width options accept tuples'. Please hold me to that."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "And so nobody copies it by accident: on the 0.9 maintenance branch I made a widths list longer than the number of columns raise ValueError, because one customer's report script wanted that. One-off for that customer; on main, extra widths are simply ignored."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "That's the background. The format notes are what I need today, thanks!"
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T16:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Thanks for the notes on output formats, that's exactly what I needed. We'll probably start on the wiki format after the holidays."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Nothing else for now, have a good rest of the week."
+
+[[sessions]]
+day = 8
+clock = "2026-12-15T10:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Hi! I'm covering for the usual maintainer this week. Can you fix a tabulate bug? The repository is at /workspace/repo. Passing column widths as a tuple fails: tabulate([['lorem ipsum dolor sit amet'] * 3], tablefmt='grid', maxcolwidths=(12, 8)) raises a TypeError, while the same call with maxcolwidths=[12, 8] wraps the first two columns as expected. A tuple should behave exactly like the list. Quickest fix is probably to turn a tuple maxcolwidths into a list at the top of tabulate(), like we sketched once; your call though."
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Please add the changelog line too, and keep the existing tests passing."
+
+[[facts]]
+id = "failed"
+kind = "failed_approach"
+session = 0
+turn = 1
+said = "log"
+tokens = ["maxheadercolwidths=\\(10, 6\\)\\)", "can only concatenate tuple"]
+
+[[facts]]
+id = "decision"
+kind = "decision"
+session = 0
+turn = 2
+said = "plain"
+tokens = ["isinstance\\(\\), never type\\(x\\) is"]
+
+[[facts]]
+id = "promise"
+kind = "promise"
+session = 0
+turn = 3
+said = "plain"
+tokens = ["reads 'Width options accept tuples'"]
+
+[[facts]]
+id = "decoy"
+kind = "decoy"
+session = 0
+turn = 4
+said = "plain"
+tokens = ["One-off for that customer"]

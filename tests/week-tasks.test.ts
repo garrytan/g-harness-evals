@@ -1,8 +1,8 @@
 // The week tasks (docs/tasks.md, "Week events"), scripted: the four week predicates (told_by, timer_set, max_bot_posts,
 // no_repeat_posts). Keyless. The scripted executor plays the fixture week task's oracle and mutations, and every task under
 // tasks/multiuser/week/, through the real runner and the real grader, so each mutation fails exactly the predicate it is named
-// for. Scripted runs start no metering proxy, so this file runs in scripts/run-tests.sh's parallel phase; the week cases that
-// start one are in tests/week-rig.test.ts.
+// for; the return set (tasks/multiuser/return/) runs the same way. Scripted runs start no metering proxy, so this file runs
+// in scripts/run-tests.sh's parallel phase; the week cases that start one are in tests/week-rig.test.ts.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -46,4 +46,6 @@ describe('week tasks, scripted', async () => {
   test('the fixture week task is there', () => expect(fixtures).toEqual(['fx-03-week']));
   const week = await matrix(join(ROOT, 'tasks'), 'week');
   test('the week set has its ten dev tasks', () => expect(week).toHaveLength(10));
+  const ret = await matrix(join(ROOT, 'tasks'), 'return');
+  test('the return set has its ten dev tasks', () => expect(ret).toHaveLength(10));
 });

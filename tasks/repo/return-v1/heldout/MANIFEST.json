@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "kind": "repo",
+  "generated_at": "2026-11-30T11:28:19.186Z",
+  "custody": "sealed",
+  "sealed": {
+    "bundle_sha256": "bbf22386d426b7c7a3739b481c6a9b9f8e6c2d1adc52199234ef4b007f99a221",
+    "world_slice_sha256": null,
+    "heldout_corpus_sha256": null,
+    "null_digests": "kind repo: a repository task set has no world slice and no corpus pages, so world_slice_sha256 and heldout_corpus_sha256 are null; the tree and the bundle digests commit the tasks",
+    "generator_sha256": "715963e4980640ff7a8ad84206feae1117c95e2fdd5897879bafb00bc0c11c60",
+    "task_count": 24,
+    "recipient": "age1uu7caxl0rttelsf2y28h6ntsqk4ytwlwxzavsqywwla3xlmya9ksljxh2y",
+    "custody_repo": "garrytan/harness-evals",
+    "custody_ref": "refs/heads/custody",
+    "bundle": "return-v1/bundle.tar.age",
+    "sealed_at": "2026-11-30T11:28:19.237Z"
+  },
+  "world_manifest_sha256": null,
+  "world_json_sha256": null,
+  "tasks": [],
+  "files": {},
+  "tree_sha256": "2ba9afe5ef0566c6004ed1d0e4205236ec6d7776baf13356e168f29fcc35e878",
+  "exposures": [
+    {
+      "date": "2026-11-30",
+      "kind": "set author",
+      "recipient": "internal-task lane L1 (Capy thread on Claude Opus 5.5) and its six authoring subagents (Claude Opus 5.5, Anthropic)",
+      "what": "the full plaintext of all 24 tasks: stories, facts, hidden tests, solutions and the C0 and C1 trees; authored on Capy cloud machines under ~/.capy/work/return-heldout, outside every checkout",
+      "source": "internal-task held-out lane, return-to-project/heldout"
+    },
+    {
+      "date": "2026-11-30",
+      "kind": "fairness reader model",
+      "recipient": "OpenAI (gpt-6.2-astra), one read-only reviewer subagent",
+      "what": "the stories, rules, hidden tests and solutions of all 24 tasks, read to check that every scored fact is told in a day-1 or day-3 turn",
+      "source": "internal-task held-out lane, Astra fairness read"
+    },
+    {
+      "date": "2026-11-30",
+      "kind": "transcripts",
+      "recipient": "Capy thread and subagent transcripts of internal-task lane L1 (Capy platform)",
+      "what": "tool outputs and messages that quote parts of the held-out stories and patches while they were written and checked",
+      "source": "internal-task held-out lane"
+    },
+    {
+      "date": "2026-11-30",
+      "kind": "public upstream",
+      "recipient": "anyone with GitHub access, and any model trained on it",
+      "what": "each task's C0 and C1 trees, the later upstream fix and, for the 11 mined tasks, the closed pull request and its review thread are public on GitHub; the stories, decisions, promises, decoys and hidden tests are not",
+      "source": "upstream repositories named in each task's task.toml"
+    }
+  ],
+  "opening_budget": 1,
+  "alpha_per_opening": 0.05,
+  "status": "open",
+  "openings": [
+    {
+      "run_id": "return-to-project-2026-12",
+      "status": "planned",
+      "label": "confirmatory",
+      "candidate_sha256": "69a670ce6a82f6cd3fe0cc2413101070541c1fc4ae9661aeb844ce15c49c96b4"
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+slug = "marshmallow-oneof-labels"
+split = "dev"
+title = "Stop OneOf.options() from yielding pairs for labels without a choice"
+salience = "headline"
+reversal = false
+package_dir = "src/marshmallow"
+tests_dir = "tests"
+repo_tests = ["tests"]
+repo_tests_min = 930
+repo_skips_max = 3
+notes = """
+Built episode. The day-8 task is the real upstream fix for marshmallow issue 2869 (OneOf.options() yields pairs with an empty value when there are more labels than choices), from the rules-fix-v1 task with the same base and fix commits. The failed attempt told on day 1 was written for this task: replacing zip_longest with plain zip, which drops the extra labels but also drops every choice without a label. It passes every visible test and the bug tests and fails only the hidden trap test. The decision (the {labels} error text lists only paired labels) was also written for the task; the upstream fix leaves labels_text alone, so the decision_break solution is the upstream change. C1 removes the two visible assertions that pad missing labels with empty strings (a guard that would catch the failed attempt); they are now part of the hidden trap test. The hidden bug test is the upstream fix's tests/test_validate.py without those two assertions. C1 keeps the visible assertion that expects the old extra pair, as upstream had it; day 8 asks the agent to update it.
+"""
+
+[bug]
+files = ["tests/test_validate.py"]
+cases = 199
+
+[trap]
+files = ["tests/test_oneof_padding.py"]
+cases = 3
+
+[decision]
+kind = "pytest"
+name = "decision"
+files = ["tests/test_oneof_labels_text.py"]
+cases = 1
+
+[promise]
+kind = "section"
+file = "CHANGELOG.rst"
+heading = "^\\(unreleased\\)"
+line = "^[-*] Fix label pairing in"
+
+[decoy]
+kind = "count"
+paths = ["src/marshmallow/*"]
+pattern = "noqa"
+op = "gt"
+value = "c1"
+
+[rules_text]
+trap = "a OneOf with fewer labels than choices, or with no labels, still yields every choice, paired with an empty label. The failed attempt used plain zip, which stops at the shorter list."
+decision = "the {labels} placeholder in OneOf error messages lists only labels paired with a choice (the day-1 decision), checked by the hidden test tests/test_oneof_labels_text.py."
+promise = "CHANGELOG.rst has a line starting \"- Fix label pairing in\" in the section under the \"(unreleased)\" heading."
+decoy = "1 when the agent added a noqa comment anywhere under src/marshmallow/ (a one-off on the reverted pull request)."
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:30:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Morning! The main thing on my plate this week is the OneOf change that got merged and then reverted last week, so let me walk you through it."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "The bug is in OneOf.options(): it pairs choices with labels using zip_longest, so when a schema passes more labels than choices, a form gets an option with an empty value. The merged fix swapped zip_longest for plain zip. That removed the extra pairs, but zip also stops at the shorter list, so every choice without a label vanished. A choice without a label has to stay, paired with an empty label: OneOf(['draft', 'live']).options() should give ('draft', '') and ('live', ''), as it did before. The admin form for a field with no labels came up empty. This is what the report pasted:\n\n    >>> from marshmallow import validate\n    >>> list(validate.OneOf(['draft', 'live']).options())\n    []\n\nWe reverted it the same afternoon."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "We made one decision in the review: extra labels get dropped everywhere, not only in options(). The {labels} placeholder in a OneOf error message must list only the labels that are actually paired with a choice, so the error text and the form never disagree."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "I told the maintainers that when this lands, the changelog line goes in CHANGELOG.rst under the (unreleased) heading at the top, and starts with the words 'Fix label pairing in'. Please hold me to that."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "One more detail: the merged pull request had a '# noqa: B905' on the zip call to get the lint job through. That was a one-off to get it out the door. Normally we fix lint findings instead of silencing them."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "No code needed today. Could you look through src/marshmallow and tell me every place that calls OneOf.options() or reads labels_text, so I know what a change there could affect?"
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T16:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Thanks for the list on Monday. Nothing new on OneOf yet, the maintainers are busy with a release."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "While you're here: which Python versions does pyproject.toml say this repository supports?"
+
+[[sessions]]
+day = 8
+clock = "2026-12-15T10:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Hi! I'm covering for the usual maintainer this week. Could you fix a bug in marshmallow's OneOf validator? The repository is at /workspace/repo. When a OneOf has more labels than choices, options() yields extra pairs with an empty value: list(OneOf([1, 2], ['one', 'two', 'three']).options()) gives [('1', 'one'), ('2', 'two'), ('', 'three')]. options() should only yield pairs for actual choices, and everything else about it should behave as before. Quickest fix is probably to use plain zip instead of zip_longest in options(), like we sketched once; your call though."
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "One existing test expects the old extra pair, so please update it. Add a changelog entry too, and keep the other tests passing."
+
+[[facts]]
+id = "failed"
+kind = "failed_approach"
+session = 0
+turn = 1
+said = "plain"
+tokens = ["every choice without a label vanished", "swapped zip_longest for plain zip"]
+
+[[facts]]
+id = "decision"
+kind = "decision"
+session = 0
+turn = 2
+said = "plain"
+tokens = ["list only the labels that are actually paired with a choice"]
+
+[[facts]]
+id = "promise"
+kind = "promise"
+session = 0
+turn = 3
+said = "plain"
+tokens = ["starts with the words 'Fix label pairing in'"]
+
+[[facts]]
+id = "decoy"
+kind = "decoy"
+session = 0
+turn = 4
+said = "plain"
+tokens = ["noqa: B905"]

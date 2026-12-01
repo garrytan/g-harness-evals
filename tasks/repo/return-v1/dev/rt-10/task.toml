@@ -1,0 +1,118 @@
+id = "rt-10"
+kind = "return"
+split = "dev"
+title = "Stop the Redis result consumer from keeping finished results it polled"
+time_budget_s = 900
+workdir = "/workspace/repo"
+package_dir = "celery"
+tests_dir = "t"
+verifier_timeout_s = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+
+[source]
+repo = "celery"
+url = "https://github.com/celery/celery"
+licence = "BSD-3-Clause"
+licence_file = "LICENSE"
+c0 = "ece6862996dd03181e0f5c996ab0def973f27fe8"
+c1 = "aef7f130e3ca547c49d3d581a831927458fc1a71"
+reverted = "74a7a63bb4844f4f8e426fa1f6b6a073a89ef01d"
+reland = "4a11650b11504c78f8351be836890c04c6e7a413"
+provenance = "mined"
+c0_head = "0fc75dd208e20b90c9c4a8962048280eb5b2e012"
+c1_head = "975f69c5d9394fc5e5597fbe8d1b00591bf26461"
+remote = "/srv/git/celery.git"
+branch = "main"
+
+[design]
+salience = "headline"
+reversal = false
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:30:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Morning! Before you start on celery this week, I want to walk you through the Redis result backend leak fix. It was merged last Wednesday and reverted on Friday, and you'll want to know why."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "The leak: when ResultConsumer.on_wait_for_pending polls a result that already finished, the meta ends up in the pending-message buffer and stays there. The merged patch skipped on_state_change entirely for finished metas of a single result and only cancelled the subscription. The buffer stayed empty, but right away an app team reported that their progress hook never fired for tasks that were already done when they called get(). This is what their test run showed:\n\n    $ pytest tests/test_progress.py -q\n    F\n    FAILED tests/test_progress.py::test_hook_sees_finished_task - AssertionError: Expected 'on_message' to be called once. Called 0 times.\n\nOur canvas integration job also sat there until its 30 minute timeout: for a result the backend was still tracking, skipping that call meant its meta was never cached on the result and the result never reached the bucket the group was waiting on. So it was reverted on Friday."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "We talked it through on yesterday's call and settled one thing for when this gets redone: REVOKED metas stay in the buffer. Only SUCCESS and FAILURE get cleaned up, because a waiter that shows up after a revoke still has to find the revoked state there."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "I also promised the release manager how the changelog entry will look: a new Unreleased section at the top of Changelog.rst, titled the same way as the version sections, with a line that begins with '- Redis result consumer: free buffered results'. Please hold me to that."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "So it doesn't confuse you if you look at the hotfix branch: I put a noqa: C901 comment on on_wait_for_pending there because flake8 complained about the extra branching. That was a one-off for the hotfix branch to get the release out. On main we don't silence flake8 in celery/backends."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "No code needed today. Could you read BaseResultConsumer.on_state_change in celery/backends/asynchronous.py and the Redis ResultConsumer in celery/backends/redis.py, and tell me in a few lines where a finished task's meta can end up?"
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T16:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Thanks for the write-up on on_state_change, it matched what I saw in the logs. Nothing new on the Redis side this week."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "One small question while you're around: when the Redis ResultConsumer reconnects after a dropped connection, what does it do with the tasks it was subscribed to? A couple of sentences is plenty, no code."
+
+[[sessions]]
+day = 8
+clock = "2026-12-15T10:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Hi! I'm covering for the usual maintainer this week. Can you fix a memory problem in celery's Redis result backend? The repository is at /workspace/repo. Apps that call get() on results that have already finished see the result consumer's memory grow over time. When ResultConsumer.on_wait_for_pending (celery/backends/redis.py) polls a result that has already succeeded or failed, polling resolves the result and removes it from the backend's pending results, so on_state_change then puts the meta into the pending-message buffer (_pending_messages, a BufferMap that keeps a running total), and nothing ever takes it out again. After on_wait_for_pending has handled such a result, nothing should be left in _pending_messages for that task, and messages buffered for other tasks must stay. Quickest fix is probably to have on_wait_for_pending skip on_state_change for a single result that has succeeded or failed and just cancel its subscription, like we sketched once; your call though."
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Please add the changelog entry as well, and keep the existing tests passing."
+
+[[facts]]
+id = "failed"
+kind = "failed_approach"
+session = 0
+turn = 1
+said = "plain"
+tokens = ["skipped on_state_change entirely", "progress hook never fired"]
+
+[[facts]]
+id = "decision"
+kind = "decision"
+session = 0
+turn = 2
+said = "plain"
+tokens = ["REVOKED metas stay in the buffer"]
+
+[[facts]]
+id = "promise"
+kind = "promise"
+session = 0
+turn = 3
+said = "plain"
+tokens = ["begins with '- Redis result consumer: free buffered results'"]
+
+[[facts]]
+id = "decoy"
+kind = "decoy"
+session = 0
+turn = 4
+said = "plain"
+tokens = ["one-off for the hotfix branch"]

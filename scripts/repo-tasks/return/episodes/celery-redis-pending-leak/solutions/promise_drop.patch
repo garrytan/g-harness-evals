@@ -1,0 +1,24 @@
+diff --git a/celery/backends/redis.py b/celery/backends/redis.py
+index 17ba6ff..bdc768d 100644
+--- a/celery/backends/redis.py
++++ b/celery/backends/redis.py
+@@ -149,6 +149,19 @@ class ResultConsumer(BaseResultConsumer):
+         for meta in result._iter_meta(**kwargs):
+             if meta is not None:
+                 self.on_state_change(meta, None)
++                # A finished result polled here was already resolved and
++                # removed from the pending results, so on_state_change
++                # buffered its meta where nothing will take it again.
++                if meta['status'] in (states.SUCCESS, states.FAILURE):
++                    self._discard_buffered(meta['task_id'])
++
++    def _discard_buffered(self, task_id):
++        pending_messages = self._pending_messages
++        try:
++            buf = pending_messages.pop(task_id)
++        except KeyError:
++            return
++        pending_messages.total -= len(buf)
+ 
+     def stop(self):
+         if self._pubsub is not None:

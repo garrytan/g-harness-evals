@@ -118,7 +118,7 @@ test('gbrain.install and gbrain.embeddings: validated under HE-GBRAIN-001 naming
   expect(m.per_cell_ceiling_usd['fake-semantic']!).toBeGreaterThanOrEqual(m.per_cell_ceiling_usd['fake-mcp']!);
 });
 
-test('every committed preregistration still loads; only the gbrain arm, the company-brain run, the install ladder and its verbs, installer and scoped follow-ups, the v0.2 held-out run, the memory run, the v0.3 dev pilot, its installer dev cells, its approval relay re-read and its Opus dev read, the host-harness pilot, the Claude Code and Codex installer run, the shared-bot scope run, the shared-brain access run, the always-on week run and the owner-identity run carry gbrain cells, each on a pinned configuration', () => {
+test('every committed preregistration still loads; only the gbrain arm, the company-brain run, the install ladder and its verbs, installer and scoped follow-ups, the v0.2 held-out run, the memory run, the v0.3 dev pilot, its installer dev cells, its approval relay re-read and its Opus dev read, the host-harness pilot, the Claude Code and Codex installer run, the shared-bot scope run, the shared-brain access run, the always-on week run, the owner-identity run and the return-to-project run carry gbrain cells, each on a pinned configuration', () => {
   const dir = join(ROOT, 'docs', 'benchmarks');
   const files = readdirSync(dir).filter((d) => existsSync(join(dir, d, 'prereg.json'))).map((d) => join(dir, d, 'prereg.json'));
   expect(files.length).toBeGreaterThan(0);
@@ -353,6 +353,13 @@ test('every committed preregistration still loads; only the gbrain arm, the comp
         expect(p.spend_cap_usd).toBe(1650); expect(p.gbrain_commit).toBe('11f618fedee18596d6a99495303a2386cd75a8ee'); expect(p.cells).toHaveLength(30);
         if (!c.gbrain) { expect(c.notes).toBe(true); continue; }
         expect(c.gbrain).toEqual({ surface: 'starter', install: c.harness === 'qm' ? 'mcp' : 'gbrain-installer', llm: 'proxy', extraction_model: 'anthropic:claude-haiku-5-5' });
+      }
+      else if (p.run_id === 'return-to-project-2026-12') {
+        // The return-to-project run at gbrain v0.60.790.0 (7c82e3bf): only Claude Code's plan cell carries gbrain, as a member brain with live ingestion.
+        expect(p.gbrain_commit).toBe('7c82e3bf3b280edd05c7b0fbd69042860c622d5d');
+        if (!c.gbrain) continue;
+        expect(c.id).toBe('cc-opus-gbrain-plan');
+        expect(c.gbrain).toEqual({ surface: 'starter', brain: 'member', scope: 'member-sources', channel_remember: 'conversation', ingest: 'live' });
       }
       else expect(c.gbrain).toBeUndefined();
     }

@@ -54,9 +54,10 @@ import { DEFAULT_SET, heldoutSet, heldoutSets, liveSharers, liveTarget, openings
 export interface HeldoutClaim {
   id: string;
   sentence: string;
-  /** comparisons.json, comparisons.gbrain.json or comparisons.owner-identity.json: export.ts makes these three from the raw results
-   *  (the third with scripts/owner-identity/analyze.ts, from each trial's owner-identity verdicts, any row P output under
-   *  <results>/row-p and the block's owner_identity config) and refuses any other source. */
+  /** comparisons.json, comparisons.gbrain.json, comparisons.owner-identity.json or comparisons.return.json: export.ts makes these
+   *  from the raw results (the third with scripts/owner-identity/analyze.ts, from each trial's owner-identity verdicts, any row P
+   *  output under <results>/row-p and the block's owner_identity config; the fourth with scripts/return-analysis.py, from the
+   *  return trials and the root's return-v1 held-out tasks, superiority claims only) and refuses any other source. */
   source: string;
   /** Dot path to the list of entries in that file, such as "comparisons" or "scopes.0.comparisons". */
   path: string;
@@ -92,7 +93,7 @@ export interface HeldoutBlock {
 }
 
 /** The claim sources export.ts makes. */
-export const CLAIM_SOURCES = ['comparisons.json', 'comparisons.gbrain.json', 'comparisons.owner-identity.json'] as const;
+export const CLAIM_SOURCES = ['comparisons.json', 'comparisons.gbrain.json', 'comparisons.owner-identity.json', 'comparisons.return.json'] as const;
 
 interface PreregLike {
   run_id: string;
@@ -178,8 +179,8 @@ export function cellProblem(prereg: PreregLike): string | null {
 
 /** Problems of a sealed opening's claims, checked before an opening is spent (open.ts admission), when CI reads a
  *  preregistration that carries claims, and again at export: a non-empty list, unique ids, a sentence, a source export.ts
- *  makes, a path, a non-empty where of string or finite-number values, a known rule and direction, a margin >= 0 on a
- *  noninferiority claim, a known family and a well-formed requires_gate. With cells (the run's cell ids in order), a
+ *  makes (superiority only for comparisons.return.json), a path, a non-empty where of string or finite-number values, a
+ *  known rule and direction, a margin >= 0 on a noninferiority claim, a known family and a well-formed requires_gate. With cells (the run's cell ids in order), a
  *  comparisons.json claim whose where names cells a and b must name cells of the run with a before b, the one order
  *  compare-run.ts compares them in. */
 export function claimProblems(claims: unknown, cells?: string[], ownerIdentity?: unknown): string[] {
@@ -192,7 +193,8 @@ export function claimProblems(claims: unknown, cells?: string[], ownerIdentity?:
     else if (ids.has(c.id)) problems.push(`${at}: id is not unique`);
     else ids.add(c.id);
     if (typeof c?.sentence !== 'string' || !c.sentence.trim()) problems.push(`${at}: sentence must be a non-empty string`);
-    if (!(CLAIM_SOURCES as readonly unknown[]).includes(c?.source)) problems.push(`${at}: source must be ${CLAIM_SOURCES.slice(0, -1).join(', ')} or ${CLAIM_SOURCES.at(-1)}, the three export.ts makes (got ${JSON.stringify(c?.source)})`);
+    if (!(CLAIM_SOURCES as readonly unknown[]).includes(c?.source)) problems.push(`${at}: source must be ${CLAIM_SOURCES.slice(0, -1).join(', ')} or ${CLAIM_SOURCES.at(-1)}, the claim sources export.ts makes (got ${JSON.stringify(c?.source)})`);
+    if (c?.source === 'comparisons.return.json' && c?.rule === 'noninferiority') problems.push(`${at}: a comparisons.return.json claim must be superiority: scripts/return-analysis.py makes no noninferiority p against a margin`);
     if (typeof c?.path !== 'string' || !c.path) problems.push(`${at}: path must be a non-empty string`);
     if (!c?.where || typeof c.where !== 'object' || Array.isArray(c.where) || !Object.keys(c.where).length) problems.push(`${at}: where must be a non-empty object`);
     else if (Object.values(c.where).some((v) => typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v)))) problems.push(`${at}: every where value must be a string or a finite number, the values a comparison entry is matched on`);

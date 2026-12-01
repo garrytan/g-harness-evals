@@ -162,11 +162,12 @@ export async function startDockerHarness(opts: DockerHarnessOptions): Promise<Ha
       return stopped;
     },
     async kill() { await sh(['docker', 'kill', name]); },
-    async restart(graceMs, readyTimeoutMs) {
+    async restart(graceMs, readyTimeoutMs, between) {
       const n = (restarts += 1);
       await halt(graceMs);
       await collect(`docker.before-restart-${n}.log`);
       clearReady(opts.dirs.logs, n);
+      await between?.();
       const again = await sh(dockerRunArgs(opts, name), opts.secretEnv ? { env: opts.secretEnv } : {});
       if (again.status !== 0) throw new HarnessGone(again.status, `docker run failed on restart ${n}: ${(again.stderr || again.stdout).trim().slice(0, 400)}`, true);
       await pollReady(opts.dirs.logs, readyTimeoutMs, exited);

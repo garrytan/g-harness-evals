@@ -1,0 +1,13 @@
+diff --git a/tests/test_options.py b/tests/test_options.py
+index 0656a0b..26761d3 100644
+--- a/tests/test_options.py
++++ b/tests/test_options.py
+@@ -794,7 +794,7 @@ def test_file_type_help_default():
+     getting the default value.
+     """
+     option = click.Option(
+-        ["--in"], type=click.File(), default=__file__, show_default=True
++        ["--infile"], type=click.File(), default=__file__, show_default=True
+     )
+     context = click.Context(click.Command("test"))
+     assert option.get_help_extra(context) == {"default": __file__}

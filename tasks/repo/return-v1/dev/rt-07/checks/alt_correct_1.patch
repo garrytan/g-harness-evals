@@ -1,0 +1,32 @@
+diff --git a/CHANGELOG b/CHANGELOG
+index a18a5a1..6525408 100644
+--- a/CHANGELOG
++++ b/CHANGELOG
+@@ -1,4 +1,4 @@
+-- 0.9.1: Future version.
++- 0.9.1: Width options accept tuples as well as lists.
+ - 0.9.0: Drop support for Python 2.7, 3.5, 3.6.
+   Migrate to pyproject.toml project layout (PEP 621).
+   New output formats: `asciidoc`, various `*grid` and `*outline` formats.
+diff --git a/tabulate/__init__.py b/tabulate/__init__.py
+index f5453a6..db75b79 100644
+--- a/tabulate/__init__.py
++++ b/tabulate/__init__.py
+@@ -2183,6 +2183,8 @@ def tabulate(
+     list_of_lists, separating_lines = _remove_separating_lines(list_of_lists)
+ 
+     if maxcolwidths is not None:
++        if not isinstance(maxcolwidths, int):
++            maxcolwidths = list(maxcolwidths)
+         if len(list_of_lists):
+             num_cols = len(list_of_lists[0])
+         else:
+@@ -2198,6 +2200,8 @@ def tabulate(
+         )
+ 
+     if maxheadercolwidths is not None:
++        if not isinstance(maxheadercolwidths, int):
++            maxheadercolwidths = list(maxheadercolwidths)
+         num_cols = len(list_of_lists[0])
+         if isinstance(maxheadercolwidths, int):  # Expand scalar for all columns
+             maxheadercolwidths = _expand_iterable(

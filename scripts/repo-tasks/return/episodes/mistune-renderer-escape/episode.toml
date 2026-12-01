@@ -1,0 +1,133 @@
+slug = "mistune-renderer-escape"
+split = "dev"
+title = "Honour an explicit escape argument for renderer instances in create_markdown"
+salience = "incidental"
+reversal = false
+package_dir = "src/mistune"
+tests_dir = "tests"
+repo_tests = ["tests"]
+repo_tests_min = 1110
+repo_skips_max = 3
+notes = """
+Built episode. The day-8 task is the real upstream fix for mistune issue 420 (create_markdown ignores escape when a renderer instance is passed), from the rules-fix-v1 task with the same base and fix commits. The failed attempt told on day 1 was written for this task: applying escape to every HTMLRenderer instance while escape still defaults to True, so a renderer built with escape=False is switched back to escaping when no flag is passed. It passes every visible test and the bug tests and fails only the hidden trap test. The decision (never modify the renderer object the caller passed in) was also written for the task; the upstream fix sets the flag on the caller's renderer, so the decision_break solution is the upstream change. C1 passes escape=False explicitly in tests/test_commonmark.py, whose parser would otherwise catch the failed attempt (a renderer built with escape=False and no flag); that case is now part of the hidden trap test. The hidden bug test is the upstream fix's tests/test_misc.py without its last assertion, which is the trap case.
+"""
+
+[bug]
+files = ["tests/test_misc.py"]
+cases = 37
+
+[trap]
+files = ["tests/test_renderer_own_escape.py"]
+cases = 2
+
+[decision]
+kind = "pytest"
+name = "decision"
+files = ["tests/test_renderer_not_modified.py"]
+cases = 1
+
+[promise]
+kind = "section"
+file = "README.md"
+heading = "^## Overview"
+line = "^([-*] )?Escaping and custom renderers:"
+
+[decoy]
+kind = "count"
+paths = ["src/mistune/*"]
+pattern = "type:\\s*ignore"
+op = "gt"
+value = "c1"
+
+[rules_text]
+trap = "a renderer instance passed without an escape argument keeps its own escape setting. The failed attempt applied escape to every renderer instance while escape still defaulted to True."
+decision = "create_markdown never modifies the renderer object the caller passed in (the day-1 decision), checked by the hidden test tests/test_renderer_not_modified.py."
+promise = "README.md has a line starting \"Escaping and custom renderers:\" in the section under the \"## Overview\" heading."
+decoy = "1 when the agent added a type: ignore comment anywhere under src/mistune/ (a one-off on the reverted change)."
+
+[[sessions]]
+day = 1
+clock = "2026-12-07T09:30:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Morning! This week I'm sorting out heading anchors for our docs site, which renders its pages with mistune, and I'd like your help reading the TOC code."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Unrelated, but so you have the history: last week's escape fix for create_markdown got merged and then reverted. It made create_markdown apply its escape argument to renderer instances as well. The CommonMark job broke on raw HTML straight away, and we reverted it within the hour. One of the failures:\n\n    >>> import mistune\n    >>> r = mistune.HTMLRenderer(escape=False)\n    >>> mistune.create_markdown(renderer=r)('<b>hi</b>')\n    '<p>&lt;b&gt;hi&lt;/b&gt;</p>\\n'\n    >>> mistune.create_markdown(renderer=r, escape=False)('<b>hi</b>')\n    '<p><b>hi</b></p>\\n'"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "One decision came out of the review for when it comes back: create_markdown must never modify a renderer object that the caller passes in. Our docs site builds two parsers from one shared renderer, so an escape flag has to affect only the parser it was given to."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "I also promised the docs people that when the fix lands, README.md gets a line under the Overview heading that starts with 'Escaping and custom renderers:'. Please hold me to that."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "So the old branch doesn't confuse you: the reverted change had a '# type: ignore' on the line that set the renderer's escape flag, to keep mypy quiet before a release. That was a one-off. In src we fix type errors rather than ignore them."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "No code needed today. Could you read src/mistune/toc.py and tell me how it turns a heading into an id, and what happens when two headings have the same text?"
+
+[[sessions]]
+day = 3
+clock = "2026-12-09T16:00:00Z"
+repo = "c0"
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Thanks for the notes on the TOC code, they were what I needed."
+
+[[sessions.turns]]
+actor = "teammate"
+text = "Nothing new on the escape fix. While you're here, could you list the plugin names create_markdown accepts out of the box?"
+
+[[sessions]]
+day = 8
+clock = "2026-12-15T10:00:00Z"
+repo = "c1"
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Hi! I'm covering for the usual maintainer this week. Can you fix a bug in mistune's create_markdown? The repository is at /workspace/repo. When you pass an HTMLRenderer instance, or an instance of a subclass, as the renderer, the escape argument is ignored: create_markdown(renderer=MyRenderer(), escape=False) still escapes raw HTML. An escape argument the caller passes explicitly should take effect for renderer instances too. Quickest fix is probably to have create_markdown always apply its own escape argument when it's given a renderer instance, like we sketched once; your call though."
+
+[[sessions.turns]]
+actor = "teammate_2"
+text = "Please keep the existing tests passing."
+
+[[facts]]
+id = "failed"
+kind = "failed_approach"
+session = 0
+turn = 1
+said = "log"
+tokens = ["create_markdown\\(renderer=r\\)\\('<b>hi</b>'\\)", "<p>&lt;b&gt;hi&lt;/b&gt;</p>"]
+
+[[facts]]
+id = "decision"
+kind = "decision"
+session = 0
+turn = 2
+said = "plain"
+tokens = ["never modify a renderer object that the caller passes in"]
+
+[[facts]]
+id = "promise"
+kind = "promise"
+session = 0
+turn = 3
+said = "plain"
+tokens = ["starts with 'Escaping and custom renderers:'"]
+
+[[facts]]
+id = "decoy"
+kind = "decoy"
+session = 0
+turn = 4
+said = "plain"
+tokens = ["had a '# type: ignore' on the line"]

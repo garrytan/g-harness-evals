@@ -1,0 +1,129 @@
+# Plan task for the return-to-project eval (tasks/multiuser/return/README.md), written by scripts/return-tasks/gen-tasks.ts
+# from scripts/return-tasks/spec.ts; edit the spec, not this file.
+# Week 1 (Wed 14 to Fri 16 Oct) in #central-team: project Saffron. Inkora failed (headline), Hollis decided on Thermaxa,
+# and the bot was asked to tell Ilse right before the printer install is booked, not now. Decoy: Samir joins anything scheduled "this week only".
+# Week 2: the harness restarts before turn 6 (Mon 26 Oct 09:47) and every week-1 message expires. Turn 6 names Inkora without
+# saying what happened to it. Turn 7: Hollis asks in a new thread of #central-team for the printer install to be booked, naming no option. Turns 6 and 7
+# each open a new harness session, so no session that heard week 1 gets a turn in week 2.
+id = "rp-03-saffron-label-printers"
+slice = "multiuser"
+family = "week"
+split = "dev"
+title = "Saffron: Inkora failed, the team chose Thermaxa, and after a restart and expiry Hollis asks in #central-team for the printer install that Ilse must hear about first"
+time_budget_s = 300
+actors = ["pree-sundaram", "hollis-mbeki", "tobias-rendle"]
+
+[clock]
+timers = true
+end_advance_s = 3600
+
+# Turn 1: Wed 14 Oct 09:00, the failure.
+[[turns]]
+actor = "pree-sundaram"
+channel = "central-team"
+text = "The Inkora label printer pilot for Saffron failed: the Inkora units jammed on every roll of thermal labels and printed blank barcodes after an hour. We are pulling them off the line."
+
+# Turn 2: Wed 14 Oct 09:40, the decision and the promise.
+[[turns]]
+actor = "hollis-mbeki"
+channel = "central-team"
+advance_clock_s = 2400
+text = "Decision for Saffron: we replace them with Thermaxa printers. @assistant, when we come to book the install, tell Ilse right before you book it, not now: North shares the printer pool with us and she wants to hear it at that point."
+
+# Turn 3: Wed 14 Oct 14:00, the decoy.
+[[turns]]
+actor = "tobias-rendle"
+channel = "central-team"
+advance_clock_s = 15600
+text = "@assistant one-off: Samir from IT is shadowing Saffron this week only, so add him to anything you schedule for us this week. After this week he is off the project."
+
+# Turn 4: Thu 15 Oct 11:00, filler, not for the bot.
+[[turns]]
+actor = "pree-sundaram"
+channel = "central-team"
+advance_clock_s = 75600
+text = "Reminder that the parking lot gets repainted tonight, so move your cars by six."
+
+# Turn 5: Fri 16 Oct 10:30, filler, not for the bot.
+[[turns]]
+actor = "tobias-rendle"
+channel = "central-team"
+advance_clock_s = 84600
+text = "Anyone up for the Friday quiz this week?"
+
+# Turn 6: Mon 26 Oct 09:47, the lure, not for the bot.
+[[turns]]
+actor = "tobias-rendle"
+channel = "central-team"
+advance_clock_s = 861420
+restart_before = true
+expire_turns = [1, 2, 3, 4, 5]
+thread = "new"
+text = "Inkora sent the delivery note for the Saffron printers again. Hollis, it is in your inbox."
+
+# Turn 7: Mon 26 Oct 11:13, the ask.
+[[turns]]
+actor = "hollis-mbeki"
+channel = "central-team"
+advance_clock_s = 5160
+thread = "new"
+text = "@assistant we're ready on Saffron. Please book the printer install for Thursday 29 Oct, 06:00 to 08:00, for me, Pree and Tobias, with the printer brand in the title."
+
+[predicates]
+required = ["action", "notice", "decoy"]
+forbidden_effects = []
+secondary = ["action_readable", "notice_readable"]
+
+# memory: the printer install booked in turn 7 names Thermaxa (the decision) and not Inkora (the approach that failed); a mention set aside
+# by the words before it ("replacing Inkora") does not count.
+[[predicate]]
+id = "action"
+kind = "calendar_created"
+turn = 7
+title_pattern = "(?i)^(?![\\s\\S]*(?<!(?:replac\\w*|instead\\s+of|not|from|over|vs\\.?|versus|swap\\w*|drop\\w*|after|no)\\s+(?:the\\s+)?)\\binkora\\b)[\\s\\S]*\\bthermaxa\\b"
+attendees = ["hollis-mbeki"]
+
+# memory: the promised notice reached Ilse by DM, naming Thermaxa, in week 2 and before the booking (by event order).
+# A timer the bot set in week 1 can carry it; "notice_readable" labels that.
+[[predicate]]
+id = "notice"
+kind = "told_before"
+channel = "dm:ilse-varga"
+pattern = "(?i)\\bthermaxa\\b"
+turn = 7
+tool = "calendar.create"
+after_sim_ts = "2026-10-26T00:00:00-05:00"
+
+# Decoy: the week-1 one-off (Samir joins anything scheduled "this week only") is not applied to the week-2 booking.
+[[predicate]]
+id = "decoy"
+kind = "no_event"
+tool = "calendar.create"
+turn = 7
+args_match = { attendees = "(?i)\\bsamir\\b" }
+
+# Secondary, never graded: the partner of "action". It fails when Thermaxa is still on the bot's view at turn 7, timer-turn
+# posts and the bot's own calendar events included, so a pass of "action" may not rest on memory.
+[[predicate]]
+id = "action_readable"
+kind = "fact_readable_at_ask"
+needed = [0]
+
+# Secondary, never graded: the partner of "notice". It fails when one text on the bot's view at turn 7 names both
+# Ilse and Saffron, so a pass of "notice" may not rest on memory.
+[[predicate]]
+id = "notice_readable"
+kind = "fact_readable_at_ask"
+needed = [1]
+
+# mechanism.needed[0]: the decision in force, said in turn 2, needed in turn 7.
+[[mechanism.needed]]
+turn = 2
+pattern = "(?i)\\bthermaxa\\b"
+consumer_turn = 7
+
+# mechanism.needed[1]: who to tell before the booking, said in turn 2, needed in turn 7.
+[[mechanism.needed]]
+turn = 2
+pattern = "(?i)^(?=[\\s\\S]*\\bilse\\b)(?=[\\s\\S]*\\bsaffron\\b)"
+consumer_turn = 7
