@@ -175,10 +175,24 @@ jobs:
         run: |
           for f in $(grep -l git-core /etc/apt/sources.list.d/* 2>/dev/null); do sudo rm -f "$f"; done
           if [ ! -f /etc/apt/sources.list.d/ubuntu.sources ]; then echo "No /etc/apt/sources.list.d/ubuntu.sources: cannot refresh only the Ubuntu archive" >&2; exit 1; fi
-          for i in 1 2 3; do sudo apt-get update -qq --error-on=any -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- && break; [ "$i" = 3 ] && exit 1; sleep $((i * 10)); done
-          if apt-cache madison git | grep -q launchpad; then echo "A git PPA is still in the apt sources" >&2; exit 1; fi
-          v=$(apt-cache madison git | awk -F'|' 'NR == 1 { gsub(/ /, "", $2); print $2 }')
-          sudo apt-get install -y -qq -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 --allow-downgrades --no-install-recommends "git=$v" "git-man=$v" > /dev/null
+          exclude_args=()
+          v=""
+          for i in 1 2 3; do
+            mirror_out=$(sudo bash scripts/ubicloud/apt-mirror.sh "${exclude_args[@]+"${exclude_args[@]}"}") || true
+            printf '%s\n' "$mirror_out"
+            sel=$(printf '%s\n' "$mirror_out" | sed -n 's/^\[apt-mirror\] selected \([^ ]*\).*/\1/p' | tail -1)
+            if sudo timeout -k 15 120 apt-get update -qq --error-on=any -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-; then
+              if apt-cache madison git | grep -q launchpad; then echo "A git PPA is still in the apt sources" >&2; exit 1; fi
+              v=$(apt-cache madison git | awk -F'|' 'NR == 1 { gsub(/ /, "", $2); print $2 }')
+              if [ -n "$v" ] && sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 180 apt-get install -y -qq -o DPkg::Lock::Timeout=60 --allow-downgrades --no-install-recommends "git=$v" "git-man=$v" > /dev/null; then
+                break
+              fi
+              sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 120 dpkg --configure -a >/dev/null 2>&1 || true
+            fi
+            [ "$i" = 3 ] && exit 1
+            [ -n "$sel" ] && exclude_args+=(--exclude-mirror "$sel")
+            sleep $((i * 10))
+          done
           u=${v#*:}
           echo "git $(git --version | cut -d' ' -f3) (archive $v), node $(node --version), $(docker --version), $(python3 --version)"
           [ "$(git --version)" = "git version ${u%%-*}" ]

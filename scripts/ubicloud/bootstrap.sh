@@ -71,6 +71,122 @@ fetch_script() {
 }
 # Each install script and package step runs under this many seconds (the scripts fetch keys and run apt themselves).
 step_s=900
+apt_tries=${HE_APT_TRIES:-3}
+apt_step_s=${HE_APT_STEP_S:-300}
+node_setup_s=${HE_NODE_SETUP_TIMEOUT_S:-300}
+last_apt_mirror=""
+
+# Configure resilient apt timeouts/retries and probe for a healthy official Ubuntu mirror before any apt step runs.
+# Extra arguments (such as --exclude-mirror URL) are forwarded to apt-mirror.sh.
+configure_apt_mirror() {
+  local helper="" here out="" sel=""
+  here=$(cd "$(dirname "$0")" && pwd)
+  if [ -f "$here/apt-mirror.sh" ]; then
+    helper="$here/apt-mirror.sh"
+  elif [ -f ./scripts/ubicloud/apt-mirror.sh ]; then
+    helper="./scripts/ubicloud/apt-mirror.sh"
+  fi
+  if [ -n "$helper" ]; then
+    out=$(sudo bash "$helper" "$@")
+    [ -z "$out" ] || printf '%s\n' "$out"
+    sel=$(printf '%s\n' "$out" | sed -n 's/^\[apt-mirror\] selected \([^ ]*\).*/\1/p' | tail -1)
+    if [ -n "$sel" ]; then
+      last_apt_mirror="$sel"
+    fi
+  else
+    log "warning: apt-mirror.sh not found; writing fallback apt.conf.d timeouts/retries only"
+    sudo tee /etc/apt/apt.conf.d/99-resilient-apt >/dev/null <<'APTCONF'
+Acquire::Retries "5";
+Acquire::http::Timeout "15";
+Acquire::https::Timeout "15";
+DPkg::Lock::Timeout "60";
+APTCONF
+  fi
+}
+
+# Refresh Ubuntu package indexes strictly (--error-on=any scoped to ubuntu.sources with APT::List-Cleanup=0 so
+# third-party indexes like NodeSource and Docker are preserved and unrelated repo hiccups never fail Ubuntu mirror
+# selection), then best-effort refresh any extra sources if present.
+apt_update_ubuntu() {
+  local f has_extra=0 etc_dir=${HE_APT_ETC_DIR:-/etc/apt}
+  if [ -f "$etc_dir/sources.list.d/ubuntu.sources" ]; then
+    sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 "$apt_step_s" apt-get update -qq --error-on=any \
+      -o APT::List-Cleanup=0 \
+      -o Dir::Etc::sourcelist="$etc_dir/sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts=- || return $?
+    for f in "$etc_dir/sources.list.d"/*; do
+      if [ -f "$f" ] && [ "${f##*/}" != "ubuntu.sources" ]; then
+        has_extra=1
+        break
+      fi
+    done
+    if [ "$has_extra" = 1 ]; then
+      sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 "$apt_step_s" apt-get update -qq >/dev/null 2>&1 || true
+    fi
+  else
+    sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 "$apt_step_s" apt-get update -qq --error-on=any || return $?
+  fi
+}
+
+# run_apt_retry <label> <timeout_s> <mirror_failover: 1|0> <cmd...>
+# Scopes failed-mirror exclusions to this retry call only (never blacklisting a recovered mirror across later steps
+# or on non-Ubuntu-mirror failures like NodeSource setup), repairs dpkg between tries, and tracks index_dirty so
+# an apt-get install never runs against stale package lists after a mirror switch until apt_update_ubuntu succeeds.
+run_apt_retry() {
+  local label=$1 limit=$2 use_failover=$3
+  shift 3
+  case $use_failover in 0|1) ;; *) echo "bootstrap: invalid failover flag $use_failover for $label" >&2; return 2 ;; esac
+  local preserve_env=0
+  if [ "${1:-}" = "__preserve_env__" ]; then
+    preserve_env=1
+    shift
+  fi
+  local i wait=$base_s errlog rc=0 prev_mirror="" m index_dirty=0
+  local failed_mirrors=() exclude_args=()
+  errlog=$(mktemp)
+  for ((i = 1; i <= apt_tries; i++)); do
+    rc=0
+    if [ "$1" = "__ubuntu_update__" ]; then
+      apt_update_ubuntu >"$errlog" 2>&1 || rc=$?
+    else
+      if [ "$index_dirty" = 1 ]; then
+        apt_update_ubuntu >"$errlog" 2>&1 || rc=$?
+        [ "$rc" -eq 0 ] && index_dirty=0
+      fi
+      if [ "$rc" -eq 0 ]; then
+        if [ "$preserve_env" = 1 ]; then
+          sudo -E DEBIAN_FRONTEND=noninteractive timeout -k 15 "$limit" "$@" >"$errlog" 2>&1 || rc=$?
+        else
+          sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 "$limit" "$@" >"$errlog" 2>&1 || rc=$?
+        fi
+      fi
+    fi
+    if [ "$rc" -eq 0 ]; then
+      rm -f "$errlog"
+      return 0
+    fi
+    if [ "$i" -lt "$apt_tries" ]; then
+      log "$label try $i of $apt_tries failed (exit $rc, limit ${limit}s); repairing dpkg and retrying in ${wait}s"
+      sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 120 dpkg --configure -a >/dev/null 2>&1 || true
+      sleep "$wait"; wait=$(( wait * 2 > max_s ? max_s : wait * 2 ))
+      if [ "$use_failover" = 1 ]; then
+        prev_mirror="$last_apt_mirror"
+        [ -n "$prev_mirror" ] && failed_mirrors+=("$prev_mirror")
+        exclude_args=()
+        for m in "${failed_mirrors[@]+"${failed_mirrors[@]}"}"; do
+          exclude_args+=(--exclude-mirror "$m")
+        done
+        configure_apt_mirror "${exclude_args[@]+"${exclude_args[@]}"}" || true
+        if [ "$1" = apt-get ] && [ "${2:-}" != update ] && [ -n "$last_apt_mirror" ] && [ "$last_apt_mirror" != "$prev_mirror" ]; then
+          index_dirty=1
+        fi
+      fi
+    fi
+  done
+  echo "bootstrap: $label failed after $apt_tries tries (last exit $rc, limit ${limit}s)" >&2
+  tail -20 "$errlog" >&2 || true
+  rm -f "$errlog"
+  return 1
+}
 
 install_bun() {
   local i wait=$base_s
@@ -84,8 +200,9 @@ install_bun() {
 }
 
 if [ "${HE_BOOTSTRAP_ONLY:-}" != bun ]; then
-  sudo apt-get update -qq
-  sudo apt-get install -y -qq --no-install-recommends ca-certificates curl git jq python3 unzip >/dev/null
+  configure_apt_mirror || log "warning: apt-mirror.sh exited non-zero; continuing with existing apt sources"
+  run_apt_retry "apt-get update" "$apt_step_s" 1 __ubuntu_update__ || exit 2
+  run_apt_retry "apt-get install base packages" "$apt_step_s" 1 apt-get install -y -qq --no-install-recommends ca-certificates curl git jq python3 unzip || exit 2
   log "apt done ($(( $(date +%s) - t0 ))s)"
 fi
 
@@ -104,17 +221,21 @@ log "bun $bun_version, python3 $(python3 --version | cut -d' ' -f2), jq $(jq --v
 
 if ! command -v node >/dev/null; then
   setup=$(mktemp)
-  fetch_script https://deb.nodesource.com/setup_22.x "$setup" || exit 2
-  sudo -E timeout "$step_s" bash "$setup" >/dev/null 2>&1 || { echo "bootstrap: the NodeSource setup script failed or ran past ${step_s}s" >&2; exit 2; }
+  fetch_script "${HE_NODESOURCE_SETUP_URL:-https://deb.nodesource.com/setup_22.x}" "$setup" || { rm -f "$setup"; exit 2; }
+  run_apt_retry "NodeSource setup" "$node_setup_s" 0 __preserve_env__ bash "$setup" || { rm -f "$setup"; exit 2; }
   rm -f "$setup"
-  sudo timeout "$step_s" apt-get install -y -qq --no-install-recommends nodejs >/dev/null || { echo "bootstrap: apt-get install nodejs failed or ran past ${step_s}s" >&2; exit 2; }
+  run_apt_retry "apt-get install nodejs" "$apt_step_s" 1 apt-get install -y -qq --no-install-recommends nodejs || exit 2
 fi
+case $(node --version) in
+  v22.*) ;;
+  *) echo "bootstrap: expected Node 22.x from NodeSource, got $(node --version)" >&2; exit 2 ;;
+esac
 log "node $(node --version) ($(( $(date +%s) - t0 ))s)"
 
 if ! command -v docker >/dev/null; then
   setup=$(mktemp)
-  fetch_script https://get.docker.com "$setup" || exit 2
-  sudo timeout "$step_s" sh "$setup" >/dev/null || { echo "bootstrap: the Docker install script failed or ran past ${step_s}s" >&2; exit 2; }
+  fetch_script https://get.docker.com "$setup" || { rm -f "$setup"; exit 2; }
+  sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 "$step_s" sh "$setup" >/dev/null || { echo "bootstrap: the Docker install script failed or ran past ${step_s}s" >&2; rm -f "$setup"; exit 2; }
   rm -f "$setup"
 fi
 sudo systemctl enable --now docker >/dev/null 2>&1
@@ -127,7 +248,7 @@ log "$(sudo docker --version) ($(( $(date +%s) - t0 ))s)"
 # neighbour discovery. Its own nftables table, so Docker's iptables rules (FORWARD and NAT) are untouched. Idempotent.
 # HE_LANE_FIREWALL=off skips it, for a debugging VM nobody runs a proxy on.
 if [ "${HE_LANE_FIREWALL:-on}" != off ]; then
-  command -v nft >/dev/null || sudo apt-get install -y -qq --no-install-recommends nftables >/dev/null
+  command -v nft >/dev/null || run_apt_retry "apt-get install nftables" "$apt_step_s" 1 apt-get install -y -qq --no-install-recommends nftables || exit 2
   sudo nft -f - <<'EOF'
 table inet he_lane
 delete table inet he_lane

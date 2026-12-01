@@ -452,7 +452,42 @@ rc=$?; rm -rf "$idx"; exit $rc'
 
 # vm_tree NAME QDEST: the content tree of QDEST on the VM.
 vm_tree() {
-  remote "$1" "command -v git >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git; } >/dev/null 2>&1; cd $2 && bash -c $(sq "$TREE_SH")" </dev/null
+  local out="" rc=0 helper i m mirror_out="" sel="" remote_args=""
+  local exclude_mirrors=()
+  out=$(remote "$1" "command -v git >/dev/null || exit 125; cd $2 && bash -c $(sq "$TREE_SH")" </dev/null) || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  if [ "$rc" -ne 125 ]; then
+    return "$rc"
+  fi
+  # harness-evals: stream controller-owned apt-mirror.sh on a Git-less VM with mirror-advancing retry before installing git (never execute remote checkout code).
+  helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/apt-mirror.sh"
+  for i in 1 2; do
+    sel=""
+    if [ -f "$helper" ]; then
+      remote_args=""
+      for m in "${exclude_mirrors[@]+"${exclude_mirrors[@]}"}"; do
+        remote_args="$remote_args --exclude-mirror $(sq "$m")"
+      done
+      if [ -n "$remote_args" ]; then
+        mirror_out=$(remote "$1" "sudo bash -s --$remote_args" < "$helper" 2>/dev/null || true)
+      else
+        mirror_out=$(remote "$1" "sudo bash -s" < "$helper" 2>/dev/null || true)
+      fi
+      sel=$(printf '%s\n' "$mirror_out" | sed -n 's/^\[apt-mirror\] selected \([^ ]*\).*/\1/p' | tail -1)
+    fi
+    if remote "$1" "bash -c $(sq 'update_opts=(); [ -f /etc/apt/sources.list.d/ubuntu.sources ] && update_opts=(-o APT::List-Cleanup=0 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-); sudo timeout -k 15 120 apt-get update -qq --error-on=any "${update_opts[@]+"${update_opts[@]}"}" -o Acquire::Retries=5 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 && sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 180 apt-get install -y -qq -o Acquire::Retries=5 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o DPkg::Lock::Timeout=60 git')" </dev/null >/dev/null 2>&1; then
+      break
+    fi
+    remote "$1" 'sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 120 dpkg --configure -a' </dev/null >/dev/null 2>&1 || true
+    if [ "$i" = 2 ]; then
+      return 1
+    fi
+    [ -n "$sel" ] && exclude_mirrors+=("$sel")
+  done
+  remote "$1" "cd $2 && bash -c $(sq "$TREE_SH")" </dev/null
 }
 
 base_sha() { git -C "$1" rev-parse -q --verify 'refs/remotes/origin/HEAD^{commit}' 2>/dev/null || echo none; }

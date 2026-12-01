@@ -1029,6 +1029,7 @@ PY
   rm -rf "$scratch"
   vssh 'mkdir -p ~/shard/bin && cat > ~/shard/bin/provider-keys.sh' < "$here/provider-keys.sh"
   for f in bootstrap.sh vm-shard.sh smoke-lease.ts; do vssh "cat > ~/shard/bin/$f" < "$here/$f"; done
+  [ ! -f "$here/apt-mirror.sh" ] || vssh "cat > ~/shard/bin/apt-mirror.sh" < "$here/apt-mirror.sh"
   [ -z "$scratch_prereg" ] || vssh 'cat > ~/shard/prereg.json' < "$scratch_prereg"
   t_sync1=$(now)
   t_boot0=$(now)

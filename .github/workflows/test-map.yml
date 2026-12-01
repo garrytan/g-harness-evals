@@ -49,7 +49,24 @@ jobs:
         with:
           bun-version: 1.4.3
       - name: Install strace
-        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq strace
+        run: |
+          exclude_args=()
+          for i in 1 2 3; do
+            mirror_out=$(sudo bash scripts/ubicloud/apt-mirror.sh "${exclude_args[@]+"${exclude_args[@]}"}") || true
+            printf '%s\n' "$mirror_out"
+            sel=$(printf '%s\n' "$mirror_out" | sed -n 's/^\[apt-mirror\] selected \([^ ]*\).*/\1/p' | tail -1)
+            update_opts=()
+            if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+              update_opts=(-o APT::List-Cleanup=0 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            fi
+            if sudo timeout -k 15 120 apt-get update -qq --error-on=any "${update_opts[@]+"${update_opts[@]}"}" && sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 180 apt-get install -y -qq -o DPkg::Lock::Timeout=60 strace; then
+              break
+            fi
+            sudo DEBIAN_FRONTEND=noninteractive timeout -k 15 120 dpkg --configure -a >/dev/null 2>&1 || true
+            [ "$i" = 3 ] && exit 1
+            [ -n "$sel" ] && exclude_args+=(--exclude-mirror "$sel")
+            sleep $((i * 10))
+          done
       - name: Install (frozen lockfile)
         run: bun install --frozen-lockfile
       - name: Trace every test file
