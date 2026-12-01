@@ -211,7 +211,7 @@ function runVm(bundle: string, dest: string, ttl: number, log: string): Promise<
   return new Promise((done) => {
     const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', UBI_OWNER: 'internal-task', UBI_TTL_HOURS: String(ttl), UBI_IDLE_TIMEOUT: '3600' };
     if (process.env.UBICLOUD_API_KEY) env.UBICLOUD_API_KEY = process.env.UBICLOUD_API_KEY;
-    const child = spawn('bash', ['-c', 'exec bash "$0" run -s standard-16 --src "$1" --setup setup.sh --pull "rr/out:$2" -- bash run-all.sh >>"$3" 2>&1', RUNNER, bundle, dest, log], { env, stdio: 'ignore', cwd: bundle });
+    const child = spawn('bash', ['-c', 'exec bash "$0" run -s standard-16 --src "$1" --setup setup.sh --pull "/home/ubi/rr/out:$2" -- bash run-all.sh >>"$3" 2>&1', RUNNER, bundle, dest, log], { env, stdio: 'ignore', cwd: bundle });
     child.on('exit', (c) => done(c ?? 1));
   });
 }

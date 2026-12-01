@@ -1,0 +1,7 @@
+End your reply with one fenced json block that lists your findings: a JSON array with one object per finding, or [] when you have none. Each object has these fields:
+- "file": the path of the file the finding is about, relative to the repository root
+- "lines": the line range the finding is about, as "start-end" or one number, in that file's own line numbers on this branch (HEAD), not positions in the diff
+- "quote": one line of code copied exactly from that range
+- "blocking": "yes" if the problem would fail a test, break production, or lose data or secrets, and "no" otherwise
+- "claim": what is wrong, in one line
+Each finding is about one file and one range. Name other files only inside the claim.

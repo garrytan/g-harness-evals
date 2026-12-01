@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs';
 import { BudgetExceededError, BudgetRun, initLedger, installPaidRequestGuard, ledgerPaths, ledgerStatus, priceRequest, reservationUsd, setProgramCap, unguardedFetch } from '../ledger/budget-ledger.ts';
 import { canonicalLookup, priceOnDate } from '../pricing/model-pricing.ts';
-import { KEY_ENV, OPENROUTER_MODELS, UPSTREAM, type ProviderName } from '../proxy/metering-proxy.ts';
+import { KEY_ENV, OPENROUTER_MESSAGES_MODELS, OPENROUTER_MODELS, UPSTREAM, type ProviderName } from '../proxy/metering-proxy.ts';
 import { RunnerError } from '../errors.ts';
 import { creditRefusal } from './provider-stop.ts';
 
@@ -84,11 +84,12 @@ export function probeRequest(t: ProbeTarget, key: string, at = new Date()): { ur
     case 'particle':
       return { url: `${UPSTREAM.particle}/v1/chat/completions`, headers: bearer, body: { model: t.model, messages: chat, max_tokens: 16 } };
     case 'openrouter': {
-      const pin = OPENROUTER_MODELS[t.model];
+      const messages = Object.hasOwn(OPENROUTER_MESSAGES_MODELS, t.model);
+      const pin = messages ? OPENROUTER_MESSAGES_MODELS[t.model] : OPENROUTER_MODELS[t.model];
       const row = canonicalLookup(`openrouter:${t.model}`);
       if (!pin || !row) throw new RunnerError('HE-BUDGET-007', `openrouter:${t.model} has no endpoint pin or price row in the metering proxy, so the shard's own calls would be refused too`);
       const price = priceOnDate(row, at);
-      return { url: `${UPSTREAM.openrouter}/v1/chat/completions`, headers: bearer, body: { model: t.model, messages: chat, max_tokens: 16,
+      return { url: `${UPSTREAM.openrouter}/v1/${messages ? 'messages' : 'chat/completions'}`, headers: bearer, body: { model: t.model, messages: chat, max_tokens: 16,
         provider: { only: [pin.only], allow_fallbacks: false, max_price: { prompt: price.input, completion: price.output } }, ...(pin.service_tier ? { service_tier: pin.service_tier } : {}) } };
     }
   }

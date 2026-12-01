@@ -26,7 +26,7 @@ export const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8');
  * an ssh config IdentityFile names it, which ssh offers even under IdentitiesOnly=yes unless -F /dev/null. The fake VM is the directory vm/:
  * the fake ssh records every remote command in ssh.log, keeps copies of
  * ~/.ubirun-env and ~/.ubirun-setup.sh under the fixture root, serves pulls
- * from remote-fs/ (a pull's existence check matches only what remote-fs/ holds; with a count N in pull-fails, the next N
+ * from remote-fs/ (a pull's existence check and run's file hashes after a pull see only what remote-fs/ holds; with a count N in pull-fails, the next N
  * pulls send a cut archive and exit 255, as a dropped connection does), and runs every other command there for real (HOME=vm/,
  * vmbin/ first on PATH), so uploads unpack, detached phases write their pid,
  * output and exit files, tail --pid follows them and pkill ends them. The stub
@@ -69,6 +69,7 @@ export function fakeVm(opts: { listed?: string; refuse?: string } = {}) {
     '  *"cat > ~/.ubirun-setup.sh"*) tee "$root/ubirun-setup.sh" > "$vm/.ubirun-setup.sh" ;;\n' +
     '  *"tar -czf -"*) base=${cmd##* }; n=$(cat "$root/pull-fails" 2>/dev/null || echo 0); if [ "$n" -gt 0 ]; then echo $(( n - 1 )) > "$root/pull-fails"; tar -czf - -C "$root/remote-fs" "$base" | head -c 64; exit 255; fi; tar -czf - -C "$root/remote-fs" "$base" ;;\n' +
     '  *"ls -d -- "*) g=${cmd#*ls -d -- }; g=${g%% *}; cd "$root/remote-fs" 2>/dev/null && ls -d -- $g >/dev/null 2>&1 || exit 3 ;;\n' +
+    '  *"| xargs -0 -r sha256sum"*) g=${cmd#*find }; g=${g%% -type*}; cd "$root/remote-fs" && find $g -type f -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r sha256sum ;;\n' +
     '  *) exec bash -c "$cmd" ;;\n' +
     'esac\n');
   writeFileSync(join(vmbin, 'make'), '#!/usr/bin/env bash\n' +

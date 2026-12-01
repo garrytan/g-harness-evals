@@ -17,7 +17,8 @@
 //   query per batch of up to 20 units, never per page), with every line that mentions the later fix removed (its PR
 //   number or URL, or its commit sha). A body never edited is its own first revision.
 // - unit.json: the shas, the merge-base, the head's ancestry digest, the unit diff's sha256, the instruction-file digests
-//   (the rig's units.json fields), the body's provenance and the leak canary's result.
+//   (the rig's units.json fields), the project MCP configs stripped from the work tree (mcp_stripped, stripMcpConfigs),
+//   the body's provenance and the leak canary's result.
 // - leak-canary.sh: the network half of the canary, for each arm's sandbox to run before a session: git ls-remote, gh
 //   and an HTTPS fetch of GitHub must all fail, and it prints one line naming how each failed, so arms can be compared.
 //
@@ -25,10 +26,17 @@
 // store and that pr.md names no fix. A unit that fails is refused (E_UNIT_LEAK) and listed.
 
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Gh } from './github.ts';
-import { git } from './git.ts';
+import { git as gitWith, GIT_ENV } from './git.ts';
+
+/** build-unit's git environment: GIT_ENV plus fsck.gitmodulesUrl=ignore. git fsck treats a .gitmodules URL it cannot
+ *  parse as an error, so an old commit's malformed submodule URL (online-go/online-go.com#3920's blob 334677bd,
+ *  "https://github.com:online-go/goban.git") made the leak canary's fsck fail. The unit never fetches submodules, and every
+ *  other fsck check, the unreachable-object count included, stays as it was. */
+export const UNIT_GIT_ENV: Record<string, string> = { ...GIT_ENV, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'fsck.gitmodulesUrl', GIT_CONFIG_VALUE_0: 'ignore' };
+const git = (dir: string, args: readonly string[]) => gitWith(dir, args, undefined, UNIT_GIT_ENV);
 
 export const STATE_EXCLUDE = '.gstack-home/';
 const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--binary', '--full-index'];
@@ -41,6 +49,31 @@ export interface Forbidden { commits: string[]; prs: number[] }
 export interface UnitRepo {
   unit: string; dir: string; head: string; base: string; merge_base: string; head_branch: string; base_branch: string;
   ancestry: { count: number; sha256: string }; diff_sha256: string; instructions: Record<string, string>;
+  /** project MCP configs removed from the work tree (stripMcpConfigs), the same for every harness */
+  mcp_stripped: string[];
+}
+
+/** Project MCP configs a harness would load from the work tree: Claude Code's .mcp.json, Cursor's and VS Code's mcp.json,
+ *  and a Codex project config.toml that declares mcp_servers. */
+export const MCP_CONFIGS = ['.mcp.json', '.cursor/mcp.json', '.vscode/mcp.json'];
+export const CODEX_CONFIG = '.codex/config.toml';
+
+/** Removes the repo's project MCP configs from the work tree, identically for every harness (internal-task decision: rerun#13005
+ *  and LangBot#2601 ship .mcp.json). Each stays in the commits, so the diff and the history are unchanged, and is marked
+ *  skip-worktree, so git status stays clean. A directory left empty is removed. Returns the stripped paths. */
+export function stripMcpConfigs(dir: string): string[] {
+  const tracked = new Set(git(dir, ['ls-files', '-z', '--', ...MCP_CONFIGS, CODEX_CONFIG]).out.split('\0').filter(Boolean));
+  const strip = [...MCP_CONFIGS.filter((p) => tracked.has(p))];
+  if (tracked.has(CODEX_CONFIG) && /^\s*\[\s*mcp_servers\b/m.test(readFileSync(join(dir, CODEX_CONFIG), 'utf8'))) strip.push(CODEX_CONFIG);
+  if (!strip.length) return [];
+  const r = git(dir, ['update-index', '--skip-worktree', '--', ...strip]);
+  if (r.code !== 0) throw new UnitError('E_UNIT_REPO', [dir + ': git update-index --skip-worktree failed: ' + lastLine(r.err)]);
+  for (const p of strip) {
+    rmSync(join(dir, p), { force: true });
+    const parent = p.includes('/') ? join(dir, p.split('/')[0]!) : null;
+    if (parent && existsSync(parent) && !readdirSync(parent).length) rmSync(parent, { recursive: true });
+  }
+  return strip.sort();
 }
 
 export class UnitError extends Error {
@@ -95,7 +128,8 @@ export function buildUnitRepo(o: { unit: UnitRef; source: string; dest: string; 
   need(o.dest, ['gc', '-q', '--prune=now'], 'git gc');
   rmSync(join(o.dest, '.git', 'logs'), { recursive: true, force: true });
   appendFileSync(join(o.dest, '.git', 'info', 'exclude'), '\n' + STATE_EXCLUDE + '\n');
-  return { unit: unit.id, dir: o.dest, head, base, merge_base: mergeBase, head_branch: headBranch, base_branch: baseBranch, ancestry: { count: ancestry.length, sha256: sha256(ancestry.join('\n')) }, diff_sha256: sha256(diff.out), instructions: instructionDigests(o.dest) };
+  const mcpStripped = stripMcpConfigs(o.dest);
+  return { unit: unit.id, dir: o.dest, head, base, merge_base: mergeBase, head_branch: headBranch, base_branch: baseBranch, ancestry: { count: ancestry.length, sha256: sha256(ancestry.join('\n')) }, diff_sha256: sha256(diff.out), instructions: instructionDigests(o.dest), mcp_stripped: mcpStripped };
 }
 
 /** The keyless leak canary: every way the repository at dir differs from the unit repository built, or holds the fix. */

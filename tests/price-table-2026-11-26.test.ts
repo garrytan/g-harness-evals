@@ -14,10 +14,13 @@ const key = (r: Record<string, unknown>) => r.provider + ':' + r.model;
 
 describe('prices-2026-11-26', () => {
   test('is prices-2026-11-25 with prices-2026-11-18\'s google:gemini-4-hydrogen row added after google:gemini-4-carbon', () => {
-    expect(PRICE_TABLE_FILE).toBe('prices-2026-11-26.json');
+    // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-29.json this test accepts every table that has replaced the one it covers
+    // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-26.json this test covers that table and accepts the table that replaced it
+    expect(['prices-2026-11-26.json', 'prices-2026-11-29.json']).toContain(PRICE_TABLE_FILE);
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-25.json the new table is checked against the table it replaces
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-18.json the added row is checked against the table that metered it
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-25.json the table this one replaced, read to check what changed
+    // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-26.json this file checks the 2026-11-26 table itself, which prices-2026-11-29.json now replaces as the default
     const before = read('prices-2026-11-25.json'), shootout = read('prices-2026-11-18.json'), now = read('prices-2026-11-26.json');
     const { date: _was, rows: beforeRows, ...beforeHeader } = before;
     const { date, rows, ...header } = now;

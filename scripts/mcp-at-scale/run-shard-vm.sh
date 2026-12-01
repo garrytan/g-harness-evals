@@ -121,7 +121,7 @@ printf '{"vm": "%s", "shard": "%s", "owner": "%s", "commit": "%s", "started": "%
 left_file=$dest/ubi-left.log
 : > "$left_file"
 UBI_LEFT_FILE="$left_file" "$ubi" run -n "$vm" -s "$size" --src "$stage" --setup "$repo/scripts/ubicloud/bootstrap.sh" ${pass[@]+"${pass[@]}"} \
-  --pull "mcp-out/$name:$dest/final" -- bash scripts/mcp-at-scale/vm-shard.sh "$name" "$deadline_epoch" "${mode_args[@]}" "${phase_args[@]}" > "$dest/runner.log" 2>&1 &
+  --pull "/home/ubi/mcp-out/$name:$dest/final" -- bash scripts/mcp-at-scale/vm-shard.sh "$name" "$deadline_epoch" "${mode_args[@]}" "${phase_args[@]}" > "$dest/runner.log" 2>&1 &
 runner=$!
 finished=0
 cleanup=unknown

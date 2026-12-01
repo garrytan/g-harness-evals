@@ -26,11 +26,14 @@
 #                         HE_HARNESS_CONFIG this way): -e on docker run, exported for a compose stack
 #   --host-gateway IP     map host.docker.internal to IP instead of host-gateway (opt-in; with --network naming the
 #                         run's internal network, IP is its gateway, as runner/trial/docker.ts maps it)
+#   --security-opt OPT    docker run --security-opt OPT, repeatable (opt-in, in-container harnesses only; the
+#                         review-proven-bugs Claude Code cells pass seccomp, apparmor and systempaths=unconfined so the
+#                         second-model reader's bubblewrap sandbox can start, scripts/review-proven-bugs/rig/README.md)
 # Writes <out>/workspace, <out>/state, <out>/logs and <out>/result.json.
 set -euo pipefail
 
 harness="" image="" task="" trial="" base_url="" api_key="" model="claude-sonnet-5-5" budget="" network="bridge" out=""
-extra_env=() host_gateway="host-gateway"
+extra_env=() host_gateway="host-gateway" security_opts=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --harness) harness=$2; shift 2 ;;
@@ -45,6 +48,7 @@ while [ $# -gt 0 ]; do
     --out) out=$2; shift 2 ;;
     --env) [[ $2 =~ ^[A-Z_][A-Z0-9_]*=.*$ ]] || { echo "--env needs NAME=VALUE" >&2; exit 64; }; extra_env+=("$2"); shift 2 ;;
     --host-gateway) host_gateway=$2; shift 2 ;;
+    --security-opt) [[ $2 =~ ^(seccomp|apparmor|systempaths)=unconfined$ ]] || { echo "--security-opt takes seccomp, apparmor or systempaths=unconfined" >&2; exit 64; }; security_opts+=(--security-opt "$2"); shift 2 ;;
     *) echo "unknown option $1" >&2; exit 64 ;;
   esac
 done
@@ -103,7 +107,7 @@ env_args=()
 for kv in ${extra_env[@]+"${extra_env[@]}"}; do env_args+=(-e "$kv"); done
 timeout -k 10 "$((budget + 60))" docker run -i --rm --name "he-$trial" \
   --user "$(id -u):$(id -g)" \
-  --network "$network" --add-host "host.docker.internal:$host_gateway" \
+  --network "$network" --add-host "host.docker.internal:$host_gateway" ${security_opts[@]+"${security_opts[@]}"} \
   -v "$abs_out/workspace:/workspace" \
   -v "$abs_out/state:/harness-state" \
   -v "$abs_out/logs:/he-logs" \

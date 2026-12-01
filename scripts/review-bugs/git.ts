@@ -11,8 +11,8 @@ export const GIT_ENV: Record<string, string> = {
 
 export interface GitResult { code: number; out: string; err: string }
 
-export function git(dir: string, args: readonly string[], input?: string): GitResult {
-  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: GIT_ENV, input, maxBuffer: 1024 * 1024 * 1024 });
+export function git(dir: string, args: readonly string[], input?: string, env: Record<string, string> = GIT_ENV): GitResult {
+  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env, input, maxBuffer: 1024 * 1024 * 1024 });
   return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? r.error?.message ?? '' };
 }
 

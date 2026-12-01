@@ -15,8 +15,9 @@ const NOV = new Date('2026-11-30T23:59:59Z'), DEC = new Date('2026-12-01T00:00:0
 
 describe('prices-2026-11-18', () => {
   test('is the table model-pricing.ts reads: every prices-2026-11-17 row unchanged and in order, with google:gemini-4-hydrogen added after google:gemini-4-carbon', () => {
+    // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-29.json this test accepts every table that has replaced the one it covers
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-26.json this test accepts every table that has replaced the one it covers
-    expect(['prices-2026-11-18.json', 'prices-2026-11-26.json']).toContain(PRICE_TABLE_FILE);
+    expect(['prices-2026-11-18.json', 'prices-2026-11-26.json', 'prices-2026-11-29.json']).toContain(PRICE_TABLE_FILE);
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-17.json the new table is checked against the table it replaces
     const before = read('prices-2026-11-17.json'), now = read('prices-2026-11-18.json');
     const { date: _was, rows: wasRows, ...beforeRest } = before;

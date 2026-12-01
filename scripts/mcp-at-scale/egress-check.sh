@@ -5,7 +5,7 @@
 # which the Capy machine lacks, so it runs on a Ubicloud VM after scripts/ubicloud/bootstrap.sh:
 #
 #   UBI_OWNER=<thread> UBI_TTL_HOURS=2 ubi-runner.sh run -s standard-8 --setup scripts/ubicloud/bootstrap.sh \
-#       --pull egress-out:<local dir> -- bash scripts/mcp-at-scale/egress-check.sh
+#       --pull /home/ubi/egress-out:<local dir> -- bash scripts/mcp-at-scale/egress-check.sh
 #
 # Harbor comes from the hashed lock file, and the QM images from qm-images.sh, since QM is one of the harnesses listed. No
 # key is read: the model side is listing-map.ts's fake upstream. The results

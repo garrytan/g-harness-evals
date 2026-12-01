@@ -233,7 +233,17 @@ export const GEMINI_HOUSEKEEPING_MODELS: Record<string, OpenRouterPin> = {
   'google/gemini-3-flash-preview': { only: 'google-ai-studio', served: 'Google AI Studio', service_tier: 'default' },
   'google/gemini-3.1-pro-preview-customtools': { only: 'google-ai-studio', served: 'Google AI Studio', service_tier: 'default' },
 };
-const OPENROUTER_PINS: Record<string, OpenRouterPin> = { ...OPENROUTER_MODELS, ...GEMINI_HOUSEKEEPING_MODELS };
+/**
+ * The OpenRouter models forwarded on OpenRouter's Anthropic Messages endpoint (POST /openrouter/v1/messages), each pinned
+ * like the models above, for Claude Code, which speaks only Anthropic Messages (review-proven-bugs H4). Particle's own API
+ * has no Messages route. openrouter.ai/api/v1/models/particle-ai/particle-1/endpoints, read 2026-11-29: one endpoint,
+ * Particle AI's own (tag particle-ai/us, service_tier null). The other OpenRouter routes refuse these models, and this
+ * route refuses every other model.
+ */
+export const OPENROUTER_MESSAGES_MODELS: Record<string, OpenRouterPin> = {
+  'particle-ai/particle-1': { only: 'particle-ai', served: 'Particle AI' },
+};
+const OPENROUTER_PINS: Record<string, OpenRouterPin> = { ...OPENROUTER_MODELS, ...GEMINI_HOUSEKEEPING_MODELS, ...OPENROUTER_MESSAGES_MODELS };
 /** The catalog Muse Code reads at startup (GET <origin>/muse-code/models, Meta's shape {data: [{id}]}): the one OpenRouter
  *  model it runs on here, by OpenRouter's id, which is the id it then sends. */
 export const MUSE_CODE_CATALOG = { data: [{ id: 'meta/muse-wonder' }] };
@@ -277,8 +287,9 @@ const ROUTES: Record<ProviderName, Array<{ method: string; path: RegExp }>> = {
   voyage: [{ method: 'POST', path: /^\/v1\/embeddings$/ }, { method: 'POST', path: /^\/v1\/rerank$/ }],
   // Particle serves OpenAI Chat Completions over HTTP and nothing else a harness needs: no Responses over HTTP, no embeddings.
   particle: [{ method: 'POST', path: /^\/v1\/chat\/completions$/ }],
-  // OpenRouter: Chat Completions, and the Responses API for Muse Code's catalog only (OPENROUTER_MODELS pins the endpoint on both).
-  openrouter: [{ method: 'POST', path: /^\/v1\/chat\/completions$/ }, { method: 'POST', path: /^\/v1\/responses$/ }],
+  // OpenRouter: Chat Completions, the Responses API for Muse Code's catalog only (OPENROUTER_MODELS pins the endpoint on both),
+  // and Anthropic Messages for OPENROUTER_MESSAGES_MODELS only.
+  openrouter: [{ method: 'POST', path: /^\/v1\/chat\/completions$/ }, { method: 'POST', path: /^\/v1\/responses$/ }, { method: 'POST', path: /^\/v1\/messages$/ }],
   // Gemini: generation only; countTokens, caches, files and model listings are not forwarded.
   google: [{ method: 'POST', path: GOOGLE_ROUTE }],
   xai: [{ method: 'POST', path: /^\/v1\/chat\/completions$/ }, { method: 'POST', path: /^\/v1\/responses$/ }],
@@ -555,10 +566,12 @@ export function routeCopies(body: Record<string, unknown> | undefined, texts: Ro
   return out;
 }
 
-/** The model id a Chat Completions response echoed (the body's `model`, or the last streamed chunk's), when it is a plain id. */
+/** The model id a Chat Completions response echoed (the body's `model`, or the last streamed chunk's; an Anthropic Messages stream's
+ *  message_start `message.model`), when it is a plain id. */
 function echoedModel(text: string, streamed: boolean, responses = false): string | undefined {
   const named = (m: unknown) => (typeof m === 'string' && /^[A-Za-z0-9._:/-]{1,200}$/.test(m) ? m : undefined);
-  const pick = (v: unknown) => named((v as { model?: unknown } | null)?.model) ?? (responses ? named((v as { response?: { model?: unknown } } | null)?.response?.model) : undefined);
+  const pick = (v: unknown) => named((v as { model?: unknown } | null)?.model) ?? named((v as { message?: { model?: unknown } } | null)?.message?.model)
+    ?? (responses ? named((v as { response?: { model?: unknown } } | null)?.response?.model) : undefined);
   if (!streamed) { try { return pick(JSON.parse(text)); } catch { return undefined; } }
   let last: string | undefined;
   for (const line of text.split(/\r?\n/)) {
@@ -591,7 +604,8 @@ export function openrouterRefusal(body: Record<string, unknown> | undefined, mod
  *  the echoed model only (internal-task). Particle: the
  *  echoed model, and on a non-2xx answer its error code and type. OpenRouter: the echoed model, the provider that answered and
  *  the generation id, the same error fields, and `served_elsewhere` on a 2xx answer that names a provider other than the
- *  pinned endpoint's, or names none and still reported usage (OPENROUTER_MODELS). Nothing else from the body is kept. */
+ *  pinned endpoint's, or names none and still reported usage (OPENROUTER_MODELS). On the Messages route a stream's message_start
+ *  carries the provider and id inside `message`. Nothing else from the body is kept. */
 function responseFacts(prov: ProviderName, model: string | null, text: string, streamed: boolean, ok: boolean, route = '/v1/chat/completions'): Partial<UsageLine> {
   if (prov === 'xai') {
     const ticks = (streamed ? sseUsage(text) : (jsonOrNull(text) as { usage?: Record<string, unknown> } | null)?.usage)?.cost_in_usd_ticks;
@@ -608,7 +622,8 @@ function responseFacts(prov: ProviderName, model: string | null, text: string, s
   for (const o of objects) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) continue;
     const top = o as Record<string, unknown>;
-    const r = top.response && typeof top.response === 'object' && !Array.isArray(top.response) ? top.response as Record<string, unknown> : top;
+    const nested = top.response ?? top.message;
+    const r = nested && typeof nested === 'object' && !Array.isArray(nested) ? nested as Record<string, unknown> : top;
     provider = token(r.provider, /^[A-Za-z0-9 ._()-]{1,100}$/) ?? provider;
     generation = token(r.id, /^[A-Za-z0-9._:-]{1,200}$/) ?? generation;
     tier = token(r.service_tier, /^[a-z_]{1,20}$/) ?? tier;
@@ -676,7 +691,7 @@ const json = (status: number, kind: string, message: string) =>
 
 /** The output-token fields a provider honors on a route; the first is the one the proxy injects when the request states none of them. */
 function outputFields(provider: ProviderName, route: string): string[] {
-  if (provider === 'anthropic') return ['max_tokens'];
+  if (provider === 'anthropic' || (provider === 'openrouter' && route === '/v1/messages')) return ['max_tokens'];
   if ((provider === 'openai' || provider === 'particle' || provider === 'openrouter' || provider === 'xai') && route === '/v1/chat/completions') return ['max_completion_tokens', 'max_tokens'];
   if ((provider === 'openai' || provider === 'xai' || provider === 'openrouter') && route === '/v1/responses') return ['max_output_tokens'];
   return [];
@@ -1037,7 +1052,7 @@ export class MeteringProxy {
     const upModel = via ? (body!.model as string) : model;
     const upRoute = via ? '/v1/chat/completions' : route;
     const upSearch = via ? '' : search;
-    const pinned = upProv === 'openrouter' ? openrouterRefusal(body, upModel, via ? OPENROUTER_PINS : OPENROUTER_MODELS) : null;
+    const pinned = upProv === 'openrouter' ? openrouterRefusal(body, upModel, via ? OPENROUTER_PINS : route === '/v1/messages' ? OPENROUTER_MESSAGES_MODELS : OPENROUTER_MODELS) : null;
     if (pinned) return refuse(400, 'invalid_request', `HE-PROXY-008 ${pinned}; the metering proxy forwards an OpenRouter request only for an allowlisted model on its pinned endpoint (docs/errors.md). fix: name the bare model id and drop OpenRouter routing fields`, model);
     if (prov === 'xai' && body?.previous_response_id !== undefined && body.previous_response_id !== null) return refuse(400, 'invalid_request', 'HE-PROXY-013 the request sets previous_response_id, which continues a conversation stored on xAI\'s servers that this proxy can neither see nor price; it sends every Responses request with store false (docs/errors.md). fix: send the whole conversation in input', model);
     if (prov === 'openrouter' && route === '/v1/responses' && !MUSE_CODE_CATALOG.data.some((d) => d.id === upModel)) return refuse(403, 'invalid_request', 'route POST /openrouter/v1/responses is allowlisted only for the Muse Code catalog (' + MUSE_CODE_CATALOG.data.map((d) => d.id).join(', ') + '); every other OpenRouter model goes through /v1/chat/completions', model);

@@ -32,6 +32,7 @@
 #        HTTP error status), a CLI version other than pin.json's, a session id
 #        already in use, an error result without an API error, SIGTERM during
 #        a turn (run or serve), HE_MODEL_BASE_URL not ending in /anthropic
+#        or /openrouter
 set -euo pipefail
 
 # >>> stop supervisor: the same lines in every bash adapter (tests/adapter-stop.test.ts checks them)
@@ -110,12 +111,15 @@ case "$entry" in
   *) log "unknown entry point: $entry; 'run' and 'serve' are implemented"; exit 2 ;;
 esac
 
-# The CLI speaks the Anthropic Messages API only, so the runner's proxy route must be the anthropic provider's
-# (<proxy>/<slot>/anthropic, runner/trial/proxy.ts baseUrlFor). A cell on another provider stops here instead of sending
+# The CLI speaks the Anthropic Messages API only, so the runner's proxy route must be one that serves it: the anthropic
+# provider's (<proxy>/<slot>/anthropic, runner/trial/proxy.ts baseUrlFor), or the openrouter provider's for particle-1, which
+# the proxy forwards to OpenRouter's Messages endpoint and refuses for any other model (<proxy>/<slot>/openrouter,
+# OPENROUTER_MESSAGES_MODELS in runner/proxy/metering-proxy.ts). A cell on another provider stops here instead of sending
 # Anthropic requests to that provider's route.
 case "${HE_MODEL_BASE_URL%/}" in
-  */anthropic) ;;
-  *) log "HE_MODEL_BASE_URL $HE_MODEL_BASE_URL does not end in /anthropic: claude-code runs only on an anthropic cell (the proxy route <proxy>/<slot>/anthropic)"; exit 2 ;;
+  */anthropic) model_provider=anthropic ;;
+  */openrouter) model_provider=openrouter ;;
+  *) log "HE_MODEL_BASE_URL $HE_MODEL_BASE_URL does not end in /anthropic: claude-code runs only on an anthropic cell (the proxy route <proxy>/<slot>/anthropic) or the openrouter particle-1 cell (<proxy>/<slot>/openrouter)"; exit 2 ;;
 esac
 
 # internal-task, install mode (docs/adapters.md, "Install mode"): HE_INSTALL_MODE=1 runs the gbrain install eval. The serve entry starts
@@ -676,7 +680,7 @@ export MCP_CONNECTION_NONBLOCKING=false
 pinned_version=$(node -e 'process.stdout.write(String(require(process.argv[1]).version))' "$harness_dir/pin.json")
 claude_version=$(claude --version 2>/dev/null || true)
 claude_version=${claude_version%% *}
-log "claude-code $claude_version model=anthropic/$HE_MODEL_NAME budget=${HE_TIME_BUDGET_S}s entry=$entry"
+log "claude-code $claude_version model=$model_provider/$HE_MODEL_NAME budget=${HE_TIME_BUDGET_S}s entry=$entry"
 if [ "$claude_version" != "$pinned_version" ]; then
   log "claude --version is '$claude_version', pin.json says $pinned_version"
   exit 2

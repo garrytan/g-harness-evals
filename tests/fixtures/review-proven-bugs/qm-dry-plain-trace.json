@@ -1,0 +1,182 @@
+{
+ "session": {
+  "id": "57bd3c4f-04ba-4b7f-b98a-8c8caa2f1af2",
+  "type": "dm",
+  "scopeId": "personal:U1",
+  "threadRef": "dm:U1:rpb-H3-plain-sindresorhus-ky-846-e9f5444874b7-p1-dry",
+  "surface": "harness-eval",
+  "createdAt": 1795990335892,
+  "title": "Review the changes on this branch against the base branch m…",
+  "origin": "conversation",
+  "spawnMeta": {
+   "origin": {
+    "kind": "direct"
+   },
+   "surface": "harness-eval",
+   "conversation": {
+    "kind": "dm",
+    "threadRef": "dm:U1:rpb-H3-plain-sindresorhus-ky-846-e9f5444874b7-p1-dry",
+    "audience": [
+     {
+      "id": "U1",
+      "type": "internal",
+      "displayName": "Dana Okafor"
+     }
+    ]
+   },
+   "actor": {
+    "id": "U1",
+    "type": "internal",
+    "displayName": "Dana Okafor"
+   }
+  },
+  "runtime": {
+   "label": "Opus 5.5",
+   "modelId": "claude-opus-5-5"
+  }
+ },
+ "items": [
+  {
+   "sessionId": "57bd3c4f-04ba-4b7f-b98a-8c8caa2f1af2",
+   "seq": 0,
+   "createdAt": 1795990336285,
+   "turnId": "7c89d7ab-bfba-45c7-a205-b1c67b91f145",
+   "kind": "UserMessage",
+   "author": "U1",
+   "callId": null,
+   "elicitId": null,
+   "wakeCause": null,
+   "errorCode": null,
+   "text": "Review the changes on this branch against the base branch main: the commits this branch adds since it left main, as git diff main...HEAD shows them.\n\nThe pull request's title and description, as its author first wrote them:\n\n# Add `replaceOption` helper for `.extend()`\n\nFixes #762\n\nYou may write and run throwaway tests, repro scripts and commands, but only under a scratch directory outside this repository (for example one made with mktemp -d). Do not change the code under review, and do not commit or push.\n\nEnd your reply with one fenced json block that lists your findings: a JSON array with one object per finding, or [] when you have none. Each object has these fields:\n- \"file\": the path of the file the finding is about, relative to the repository root\n- \"lines\": the line range the finding is about, as \"start-end\" or one number, in that file's own line numbers on this branch (HEAD), not positions in the diff\n- \"quote\": one line of code copied exactly from that range\n- \"blocking\": \"yes\" if the problem would fail a test, break production, or lose data or secrets, and \"no\" otherwise\n- \"claim\": what is wrong, in one line\nEach finding is about one file and one range. Name other files only inside the claim.\n",
+   "tool": null,
+   "step": null,
+   "variant": null,
+   "isError": null,
+   "hidden": null,
+   "externalId": null,
+   "throughSeq": null,
+   "approved": null,
+   "blobSha": null,
+   "body": {
+    "name": "Dana Okafor",
+    "environment": "<environment>\nLocal time: 2026-11-29 14:12 PST (America/Los_Angeles)\n</environment>",
+    "guidanceSnapshot": {
+     "version": 0,
+     "sessionId": "57bd3c4f-04ba-4b7f-b98a-8c8caa2f1af2"
+    }
+   }
+  },
+  {
+   "sessionId": "57bd3c4f-04ba-4b7f-b98a-8c8caa2f1af2",
+   "seq": 1,
+   "createdAt": 1795990336327,
+   "turnId": "7c89d7ab-bfba-45c7-a205-b1c67b91f145",
+   "kind": "ToolCall",
+   "author": null,
+   "callId": "toolu_fake_93177d59",
+   "elicitId": null,
+   "wakeCause": null,
+   "errorCode": null,
+   "text": null,
+   "tool": "execute",
+   "step": 0,
+   "variant": null,
+   "isError": null,
+   "hidden": null,
+   "externalId": null,
+   "throughSeq": null,
+   "approved": null,
+   "blobSha": null,
+   "body": {
+    "wire": {
+     "message": {
+      "id": "40e8030b-0429-4e8f-8578-631ebd1d3f72",
+      "api": "anthropic-messages",
+      "model": "claude-opus-5-5",
+      "provider": "anthropic",
+      "stopReason": "toolUse"
+     },
+     "argumentsJson": "{\"command\":\"git diff --stat main...HEAD\",\"purpose\":\"See the diff under review\"}"
+    },
+    "scope": "scoped",
+    "command": "git diff --stat main...HEAD",
+    "purpose": "See the diff under review"
+   }
+  },
+  {
+   "sessionId": "57bd3c4f-04ba-4b7f-b98a-8c8caa2f1af2",
+   "seq": 2,
+   "createdAt": 1795990336704,
+   "turnId": "7c89d7ab-bfba-45c7-a205-b1c67b91f145",
+   "kind": "ToolResult",
+   "author": null,
+   "callId": "toolu_fake_93177d59",
+   "elicitId": null,
+   "wakeCause": null,
+   "errorCode": null,
+   "text": " readme.md             |  38 +++++\n source/index.ts       |   1 +\n source/utils/merge.ts |  49 +++++-\n test/main.ts          | 406 ++++++++++++++++++++++++++++++++++++++++++++++++++\n 4 files changed, 490 insertions(+), 4 deletions(-)\n\n[exit 0]",
+   "tool": "execute",
+   "step": null,
+   "variant": null,
+   "isError": false,
+   "hidden": null,
+   "externalId": null,
+   "throughSeq": null,
+   "approved": null,
+   "blobSha": null,
+   "body": {
+    "code": 0,
+    "load": {
+     "load1": 0.64,
+     "ioFull60": 0.42,
+     "memUsedMb": 1573,
+     "sampledAt": 1795990336683,
+     "diskUsedGb": 16.1,
+     "memTotalMb": 32091,
+     "diskTotalGb": 153.9
+    },
+    "scope": "scoped",
+    "timedOut": false
+   }
+  },
+  {
+   "sessionId": "57bd3c4f-04ba-4b7f-b98a-8c8caa2f1af2",
+   "seq": 3,
+   "createdAt": 1795990336758,
+   "turnId": "7c89d7ab-bfba-45c7-a205-b1c67b91f145",
+   "kind": "AgentMessage",
+   "author": null,
+   "callId": null,
+   "elicitId": null,
+   "wakeCause": null,
+   "errorCode": null,
+   "text": "Dry run review.\n\n```json\n[{\"file\":\"readme.md\",\"lines\":\"1\",\"quote\":\"\",\"blocking\":\"no\",\"claim\":\"dry run finding (scripted)\"}]\n```",
+   "tool": null,
+   "step": 0,
+   "variant": null,
+   "isError": null,
+   "hidden": null,
+   "externalId": null,
+   "throughSeq": null,
+   "approved": null,
+   "blobSha": null,
+   "body": {
+    "wire": {
+     "message": {
+      "id": "bf6a8a77-86d2-4e56-afd2-596c5423d3e1",
+      "api": "anthropic-messages",
+      "model": "claude-opus-5-5",
+      "provider": "anthropic",
+      "stopReason": "stop"
+     }
+    },
+    "workStartedAt": 1795990335751,
+    "workFinishedAt": 1795990336754
+   }
+  }
+ ],
+ "deliveryEvents": [],
+ "hasMore": false,
+ "limit": 50000,
+ "origin": null
+}

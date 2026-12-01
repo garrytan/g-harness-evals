@@ -13,7 +13,8 @@
 # v1.100.0.0) on 2026-11-18, plus the additions this repository's callers need, each marked "harness-evals:"
 # where it sits: a decimal UBI_TTL_HOURS rounds up (and `ttl` prints the result), `pull --skip-unreadable`, a -n
 # name must carry this owner and a TTL, `capacity` asks the vCPU quota without creating a VM, and run retries a
-# failed --pull and keeps the VM when the pull never succeeds.
+# failed --pull and keeps the VM when the pull never succeeds; run (not verify) also refuses a relative --pull remote
+# path before any VM, counts a --pull that matches nothing as failed, and checks each pulled copy before teardown.
 # Re-sync by copying gstack main's file and carrying those forward.
 #
 # Scratch record: every VM this machine creates is appended to a VM-id file
@@ -1965,7 +1966,8 @@ cmd_pull() {
   remote "$name" "cd $dir 2>/dev/null || exit 3; ls -d -- $(basename "$from") >/dev/null 2>&1 || exit 3" || rc=$?
   case $rc in
     0) ;;
-    3) log "pull: nothing matches $from"; return 0 ;;
+    # harness-evals: PULL_EMPTY tells run's loop that nothing matched; other callers still get 0
+    3) log "pull: nothing matches $from"; PULL_EMPTY=1; return 0 ;;
     *) log "pull failed: could not check $from on $name (exit $rc)"; return 1 ;;
   esac
   mkdir -p "$to"
@@ -1978,6 +1980,19 @@ cmd_pull() {
   [ "$rc" -le 1 ] || return "$rc"
   remote "$name" "[ ! -f $m.next ] || mv -f $m.next $m"
   return "$rc"
+}
+
+# harness-evals: pull_verified NAME REMOTE_GLOB LOCAL_DIR: run's check, before teardown, that a pull really copied
+# its results: every regular file the VM holds under REMOTE_GLOB (what tar copies; tar skips sockets) is in
+# LOCAL_DIR with the same sha256, listed and hashed on the VM over the same multiplexed ssh, and there is at least one.
+# Anything else keeps the VM.
+pull_verified() {
+  local name=$1 from=$2 to=$3 base sums
+  base=$(basename "$from")
+  sums=$(remote "$name" "cd $(printf %q "$(dirname "$from")") && find $base -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum") || { log "pull verify: could not hash the files under $from on $name"; return 1; }
+  [ -n "$sums" ] || { log "pull verify: $to/$base holds no files after the pull"; return 1; }
+  local check=(sha256sum -c --strict -); command -v sha256sum >/dev/null 2>&1 || check=(shasum -a 256 -c -)
+  (cd "$to" 2>/dev/null && printf '%s\n' "$sums" | "${check[@]}" >/dev/null 2>&1) || { log "pull verify: $to does not hold every file under $base that $name holds, byte for byte"; return 1; }
 }
 
 # pass_name NAME: a variable this runner may forward to a VM: one the caller's
@@ -2091,6 +2106,16 @@ cmd_run() {
   command -v git >/dev/null || die "git is required: the run key fingerprints the checkout with it"
   src=$(cd "$src" && pwd)
   [ -n "$dest" ] || dest="work/$(basename "$src")"
+  # harness-evals: run refuses a relative --pull remote path before any VM exists. pull resolves it against the ssh
+  # login directory (/home/ubi), not the checkout, so on 2026-11-29 a smoke that wrote rpb-results inside its checkout
+  # pulled nothing and its VM was destroyed with the only copy of its ledger. verify's committed pulls (PULL_ROOT set)
+  # keep gstack's rules.
+  local p checkout=$dest
+  [[ "$checkout" = /* ]] || checkout="/home/ubi/$checkout"
+  for p in ${pulls[@]+"${pulls[@]}"}; do
+    [ -z "$PULL_ROOT" ] || break
+    [[ "${p%%:*}" = /* ]] || die "run --pull $p: the remote path ${p%%:*} must be absolute (start with /). A relative path resolves against the VM's login directory /home/ubi, not the checkout at $checkout, so it can match nothing and the VM would go down with the results. Write $checkout/${p%%:*} if the command writes it inside the checkout, or /home/ubi/${p%%:*} if it writes it under \$HOME."
+  done
 
   local i name="" size=$DEFAULT_SIZE location=$DEFAULT_LOCATION image=ubuntu-noble storage="" e n sink=${UBI_SINK:-} sink_paths=()
   for (( i = 0; i < ${#up_args[@]}; i += 2 )); do
@@ -2253,7 +2278,9 @@ cmd_run() {
   # harness-evals: a failed pull is tried again (UBI_PULL_TRIES in all, waiting UBI_PULL_PAUSE seconds times the try
   # number between them), and a pull that never succeeds keeps the VM until its TTL ends instead of destroying the
   # only copy of its results; the run still exits non-zero and prints how to copy them and take the VM down.
-  local p tries lost=()
+  # harness-evals: for run (not verify), a pull that matches nothing is lost at once, and a pull counts as done only
+  # once pull_verified confirms the copy, so teardown never follows an empty or partial copy (2026-11-29).
+  local tries lost=()
   for p in ${pulls[@]+"${pulls[@]}"}; do
     if [ -n "$PULL_ROOT" ] && ! inside_dir "${p#*:}" "$PULL_ROOT"; then
       log "pull refused: ${p#*:} resolves outside $PULL_ROOT"
@@ -2261,7 +2288,13 @@ cmd_run() {
       continue
     fi
     tries=1
-    until cmd_pull "$name" "${p%%:*}" "${p#*:}"; do
+    while :; do
+      PULL_EMPTY=0
+      if cmd_pull "$name" "${p%%:*}" "${p#*:}"; then
+        [ -z "$PULL_ROOT" ] || break
+        if [ "$PULL_EMPTY" = 1 ]; then log "pull failed: nothing on $name matches ${p%%:*}, so nothing was copied: $p"; lost+=("$p"); [ "$rc" -ne 0 ] || rc=1; break; fi
+        if pull_verified "$name" "${p%%:*}" "${p#*:}"; then break; fi
+      fi
       if [ "$tries" -ge "$PULL_TRIES" ]; then log "pull failed: $p"; lost+=("$p"); [ "$rc" -ne 0 ] || rc=1; break; fi
       log "pull of $p failed (try $tries of $PULL_TRIES); trying again in $(( tries * PULL_PAUSE ))s"
       sleep $(( tries * PULL_PAUSE ))

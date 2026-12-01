@@ -247,7 +247,8 @@ function calledNames(route: string, response: unknown, events: Obj[]): string[] 
  * streamed (SSE) body. Cache writes follow the ledger's usageCost: Anthropic cache_creation_input_tokens plus an OpenAI
  * input or prompt tokens detail cache_write_tokens; the 1-hour part is Anthropic cache_creation.ephemeral_1h_input_tokens,
  * capped at the cache-write total as the ledger prices it. Reasoning tokens are OpenAI output or completion tokens
- * details reasoning_tokens (already inside output_tokens). A called name the request did not declare is UNLISTED_TOOL; a
+ * details reasoning_tokens, or the output_tokens_details thinking_tokens OpenRouter's Messages endpoint reports (each already
+ * inside output_tokens). A called name the request did not declare is UNLISTED_TOOL; a
  * Responses built-in call matches the declared built-in of its type: the type itself, or its _use, _preview and dated
  * variants (web_search_call: web_search, web_search_preview, web_search_preview_2025_03_11), never another function name.
  */
@@ -269,7 +270,7 @@ export function responseExtras(provider: string, route: string, response: unknow
   const oneHour = Math.min(cacheWrite, count(details('cache_creation').ephemeral_1h_input_tokens));
   // Gemini (internal-task) reports thinking in usageMetadata.thoughtsTokenCount, on the body or on each streamed chunk (the last is final).
   const meta = provider !== 'google' ? null : typeof response === 'string' ? events.map((e) => e.usageMetadata).filter(isObj).at(-1) : isObj(response) ? response.usageMetadata : null;
-  const reasoning = count(details('output_tokens_details').reasoning_tokens) + count(details('completion_tokens_details').reasoning_tokens) + (isObj(meta) ? count(meta.thoughtsTokenCount) : 0);
+  const reasoning = count(details('output_tokens_details').reasoning_tokens) + count(details('output_tokens_details').thinking_tokens) + count(details('completion_tokens_details').reasoning_tokens) + (isObj(meta) ? count(meta.thoughtsTokenCount) : 0);
   const known = new Set(declared);
   const called = sectionRoute(provider, route) ? calledNames(route, response, events) : [];
   return { cache_write_tokens: cacheWrite, cache_write_1h_tokens: oneHour, reasoning_tokens: reasoning, tools_called: called.map((n) => {

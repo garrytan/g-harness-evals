@@ -90,7 +90,7 @@ for loc in "${locations[@]}"; do
   ( while sleep 600; do bash "$runner" pull "$vm" canary/out "$out/vm-replica" || true; done ) > /dev/null 2>&1 &
   rep_pid=$!
   set +e
-  bash "$runner" run -n "$vm" -l "$loc" --src "$scratch/harness-evals" --setup "$root/scripts/ubicloud/bootstrap.sh" ${pass[@]+"${pass[@]}"} --pull "canary/out:$out/vm" -- "$cmd" > "$scratch/try.log" 2>&1
+  bash "$runner" run -n "$vm" -l "$loc" --src "$scratch/harness-evals" --setup "$root/scripts/ubicloud/bootstrap.sh" ${pass[@]+"${pass[@]}"} --pull "/home/ubi/canary/out:$out/vm" -- "$cmd" > "$scratch/try.log" 2>&1
   rc=$?
   set -e
   kill "$rep_pid" 2>/dev/null || true; rep_pid=""

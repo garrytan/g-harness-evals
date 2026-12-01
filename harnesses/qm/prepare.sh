@@ -57,10 +57,11 @@ sandbox_image=${QM_SANDBOX_IMAGE:-harness-eval/qm-sandbox:dev}
 # Both images must be builds of the pinned commit. The tags are reused across
 # pins, and a v0.1.15 core with HARNESS unset runs QM's mock harness (canned
 # replies, no model call), so a stale or missing image stops the trial here.
-# QM_PIN_COMMIT (the quick look, harnesses/qm/gstack/quicklook.ts) names another commit to hold the images to: QM main at
-# launch, which that run records. Nothing else sets it.
+# QM_PIN_COMMIT names another commit to hold the images to: QM main at launch, which the run records. Only the quick
+# look (harnesses/qm/gstack/quicklook.ts) and the review-proven-bugs rig (scripts/review-proven-bugs/rig/qm-session.ts,
+# through qm-stack.ts's qmCommit) set it.
 pin=${QM_PIN_COMMIT:-$(jq -r '.commit // empty' "$(dirname "$0")/pin.json")}
-[[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo "qm prepare: no commit in pin.json" >&2; exit 2; }
+[[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo "qm prepare: no commit in pin.json or QM_PIN_COMMIT" >&2; exit 2; }
 for image in "${QM_IMAGE:-harness-eval/qm:dev}" "$sandbox_image"; do
   label=$(docker image inspect --format '{{index .Config.Labels "harness-eval.commit"}}' "$image" 2>/dev/null) \
     || { echo "qm prepare: image $image is missing; build it (harnesses/qm/README.md, Images)" >&2; exit 2; }

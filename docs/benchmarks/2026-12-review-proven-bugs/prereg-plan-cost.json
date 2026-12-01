@@ -1,0 +1,201 @@
+{
+  "schema": "frontier-harbor/1",
+  "run_id": "review-proven-bugs-2026-12",
+  "concurrency": 4,
+  "cells": [
+    {
+      "id": "H1-plain",
+      "model": "anthropic:claude-opus-5-5",
+      "attempts": 4,
+      "tasks": {
+        "from": 0,
+        "to": 200
+      }
+    },
+    {
+      "id": "H1-installed",
+      "model": "anthropic:claude-opus-5-5",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 200
+      }
+    },
+    {
+      "id": "H1-told",
+      "model": "anthropic:claude-opus-5-5",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 200
+      }
+    },
+    {
+      "id": "H2-plain",
+      "model": "openai:gpt-6.2-sol",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 200
+      }
+    },
+    {
+      "id": "H2-installed",
+      "model": "openai:gpt-6.2-sol",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 200
+      }
+    },
+    {
+      "id": "H2-told",
+      "model": "openai:gpt-6.2-sol",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 200
+      }
+    },
+    {
+      "id": "H3-plain",
+      "model": "anthropic:claude-opus-5-5",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 200
+      }
+    },
+    {
+      "id": "H4-plain",
+      "model": "particle:particle-1",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 200
+      }
+    },
+    {
+      "id": "H4-told",
+      "model": "particle:particle-1",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 200
+      }
+    },
+    {
+      "id": "judge-neon",
+      "model": "google:gemini-4-neon",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 210
+      }
+    },
+    {
+      "id": "panel-astra",
+      "model": "openai:gpt-6.2-astra",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 120
+      }
+    },
+    {
+      "id": "panel-opus",
+      "model": "anthropic:claude-opus-5-5",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 120
+      }
+    }
+  ],
+  "shards": [
+    {
+      "name": "H1-plain",
+      "cells": [
+        "H1-plain"
+      ],
+      "lease_usd": 420
+    },
+    {
+      "name": "H1-installed",
+      "cells": [
+        "H1-installed"
+      ],
+      "lease_usd": 270
+    },
+    {
+      "name": "H1-told",
+      "cells": [
+        "H1-told"
+      ],
+      "lease_usd": 1750
+    },
+    {
+      "name": "H2-plain",
+      "cells": [
+        "H2-plain"
+      ],
+      "lease_usd": 70
+    },
+    {
+      "name": "H2-installed",
+      "cells": [
+        "H2-installed"
+      ],
+      "lease_usd": 180
+    },
+    {
+      "name": "H2-told",
+      "cells": [
+        "H2-told"
+      ],
+      "lease_usd": 840
+    },
+    {
+      "name": "H3-plain",
+      "cells": [
+        "H3-plain"
+      ],
+      "lease_usd": 40
+    },
+    {
+      "name": "H4-plain",
+      "cells": [
+        "H4-plain"
+      ],
+      "lease_usd": 90
+    },
+    {
+      "name": "H4-told",
+      "cells": [
+        "H4-told"
+      ],
+      "lease_usd": 790
+    },
+    {
+      "name": "judge-neon",
+      "cells": [
+        "judge-neon"
+      ],
+      "lease_usd": 110
+    },
+    {
+      "name": "panel-astra",
+      "cells": [
+        "panel-astra"
+      ],
+      "lease_usd": 20
+    },
+    {
+      "name": "panel-opus",
+      "cells": [
+        "panel-opus"
+      ],
+      "lease_usd": 15
+    }
+  ]
+}

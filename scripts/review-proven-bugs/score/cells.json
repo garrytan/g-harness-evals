@@ -1,0 +1,53 @@
+[
+  {
+    "id": "H1",
+    "harness": "claude-code",
+    "model": "anthropic:claude-opus-5-5",
+    "arms": [
+      "plain",
+      "installed",
+      "told"
+    ],
+    "primary": true,
+    "exposure": null,
+    "judge_check": {}
+  },
+  {
+    "id": "H2",
+    "harness": "codex",
+    "model": "openai:gpt-6.2-sol",
+    "arms": [
+      "plain",
+      "installed",
+      "told"
+    ],
+    "primary": true,
+    "exposure": null,
+    "judge_check": {}
+  },
+  {
+    "id": "H3",
+    "harness": "qm",
+    "model": "anthropic:claude-opus-5-5",
+    "arms": [
+      "plain"
+    ],
+    "primary": false,
+    "exposure": null,
+    "judge_check": {},
+    "versus": "H1",
+    "no_verdict": "H3 has no gstack verdict, because its edition never activated unasked (R139)"
+  },
+  {
+    "id": "H4",
+    "harness": "claude-code",
+    "model": "particle:particle-1",
+    "arms": [
+      "plain",
+      "told"
+    ],
+    "primary": true,
+    "exposure": null,
+    "judge_check": {}
+  }
+]

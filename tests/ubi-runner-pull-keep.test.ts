@@ -20,7 +20,7 @@ function setup(fails: number) {
   writeFileSync(join(f.root, 'remote-fs/out/trials.jsonl'), ROWS);
   writeFileSync(join(f.root, 'pull-fails'), String(fails));
   const dest = join(f.root, 'local');
-  const r = f.run(['run', '--src', f.src, '--pull', 'out:' + dest, '--', 'true'], { UBI_REAP: '0', UBI_PULL_PAUSE: '0' });
+  const r = f.run(['run', '--src', f.src, '--pull', '/home/ubi/out:' + dest, '--', 'true'], { UBI_REAP: '0', UBI_PULL_PAUSE: '0' });
   return { f, dest, r, err: r.stderr.toString() };
 }
 
@@ -28,7 +28,7 @@ describe('ubi-runner run --pull', () => {
   test('a pull cut once is tried again; the results arrive whole and the VM is destroyed', () => {
     const { f, dest, r, err } = setup(1);
     expect(r.exitCode, err).toBe(0);
-    expect(err).toContain('pull of out:' + dest + ' failed (try 1 of 3)');
+    expect(err).toContain('pull of /home/ubi/out:' + dest + ' failed (try 1 of 3)');
     expect(err).not.toContain('pull failed:');
     expect(readFileSync(join(dest, 'out/trials.jsonl'), 'utf8')).toBe(ROWS);
     expect(f.calls()).toContain('destroy');
@@ -40,13 +40,13 @@ describe('ubi-runner run --pull', () => {
     const { f, dest, r, err } = setup(99);
     expect(r.exitCode, err).toBe(1);
     expect(err).toContain('failed (try 2 of 3)');
-    expect(err).toContain('pull failed: out:' + dest);
+    expect(err).toContain('pull failed: /home/ubi/out:' + dest);
     expect(f.calls()).not.toContain('destroy');
     const vm = /UBICLOUD: left=1 owner=thrd1 vm=(\S+) kept=1/.exec(err)?.[1];
     expect(vm, err).toBeTruthy();
     expect(f.listed()).toContain(vm!);
     expect(err).toContain('UBI_PULL_FAILED: kept ' + vm + ' (it carries its TTL)');
-    expect(err).toContain('pull ' + vm + ' out ' + dest + ', then destroy it with: ');
+    expect(err).toContain('pull ' + vm + ' /home/ubi/out ' + dest + ', then destroy it with: ');
     writeFileSync(join(f.root, 'pull-fails'), '0');
     const pull = f.run(['pull', vm!, 'out', dest]);
     expect(pull.exitCode, pull.stderr.toString()).toBe(0);
