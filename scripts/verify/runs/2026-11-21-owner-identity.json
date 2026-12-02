@@ -1,0 +1,17 @@
+{
+  "run": "2026-11-21-owner-identity",
+  "about": "Owner identity on sealed bank owner-identity-b1: the 30 preregistered claim decisions and per-cell aggregates from the custodian's sealed export. Every input the analysis reads stays in sealed custody until the bank is released, so nothing is rebuilt from the public tree yet.",
+  "steps": [],
+  "not_rebuilt": [
+    {
+      "what": "the claim decisions",
+      "file": "sealed-results/export.json",
+      "reason": "scripts/sealed/export.ts decides them inside custody from comparisons.owner-identity.json, which scripts/owner-identity/analyze.ts writes from the sealed trials.jsonl, the row P outputs and the opened bank. Those inputs are in the encrypted raw results (release sealed-raw-owner-identity-2026-11, sha256 and size pinned in export.json) until scripts/sealed/release.ts retires the bank and writes them under results/; the release pull request then adds the rebuild step, whose output must match export.json's raw_files entry for comparisons.owner-identity.json."
+    },
+    {
+      "what": "the per-cell, per-arm, hard-case, session-capture and row P aggregates behind report.md's tables",
+      "file": "custodian-aggregates.json",
+      "reason": "they are copied unchanged from the sealed comparisons.owner-identity.json into custodian-aggregates.json by the custodian (deviations.md); they are rebuilt with the decisions once the bank is released."
+    }
+  ]
+}

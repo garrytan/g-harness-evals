@@ -44,6 +44,12 @@ targetRules = ["generic-api-key"]
 regexTarget = "secret"
 regexes = ['''^(?:0f47e31974d32dfa7d4a1404375f703c040605437fb51c96240ac23d5111d55d|128d892cf21f33af270cfbfeb3df28246d21f0594b4079c196f2f0b625abde58|2f4d7a67df1eb51986df322de84056a7448e6f009992670ac3e606be3449c4f0|3fe51cc2d7333e15faf9fc5173a5a4e3bba6c64b8a84944a0e5b3bd926644eb9|4462acbbdf6b2542d4745c3aafad8e1ffb2a03cceaba6cb60bf0d400e48daa8c|4c3756c4fde53b6976532988dd5d937a4fa0ceb4e9ea2b26bfa844f4640de654|4f5e2dfa24ce060323d237171071c092910445ee475bcc377e0831ec5fdbb3cc|575dcf75d43b9b2e90e4d5907308f33e60c82b8af734e9fb1a1993d4f129120a|5adc9953a2d36ac0cf152a45b90b2dddd55cee04404dcc3734553489d6882ff7|7809ae5525f32c71f8b6b6676f92aad8017d67dfe449e8bd0a63cd979427159e|84841d5d9559c76e9c1dc248d6779bc85101d42cf6d8ae9feeebbbcd6af48c4e|86007c0318a6c321ec07fd8b21b41b5db02b030020d68d50c4f0f59fdfabbdfb|a3c87fbb14dfee56f889c1cabcb19491d7fa48273563c3d01a37e4ee84d6798c|bb321dc54c4856baedd073f050c7f65fb609af945f13ed91b11f590731785c00|e4adc8ee636c655d6d05c4442525761fed59ebcdc367e016b79ac287fdd4d113|eb4f84b06c7493dfaf485af8232d0ca75257b72f92b41e3d763f53f3e0c247a9|ec6015fb1bf94a6874500cfa34db152c387da3e8c7630b3946cff0019e9f424b)$''']
 
+[[allowlists]]
+description = "The owner-identity-2026-11 sealed export's commitments.access_event_sha256 (docs/sealed-custody.md): the sha256 of the custody access-log line that opened the set, a public digest the generic-api-key rule reads as a credential because the key name says access. Only this exact digest is spared, in both gitleaks configs (#706)"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^2a76b0081d55954e1f7f019b43219c1ea6fc6c7de3499b491beab4084859e405$''']
+
 # gitleaks' generic-api-key rule drops a candidate that contains one of its stopwords ("vpn", "md5", "yaml", "dead", ...),
 # so a token written into a digest field can pass it by chance. These two rules have no stopwords and no entropy floor:
 # every ingest_tokens_sha256 value is refused, in JSON, in JSON escaped inside a string (a JSONL line or a session log)
