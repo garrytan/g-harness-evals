@@ -4,7 +4,7 @@
 // export skips the links in a trial's state or workspace and refuses any other link in raw results.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -189,6 +189,46 @@ describe('raw results for export', () => {
     expect(entries.map((e) => e.path).sort()).toEqual(['trials.jsonl', MANAGED_RAW]);
   });
 
+  test('return/baseline-state snapshots are pruned without descending, while sibling return artifacts and a task named baseline-state stay archived', () => {
+    const raw = rawDir();
+    const outside = scratch();
+    writeFileSync(join(outside, 'tool-bin'), 'binary');
+    const retDir = join(raw, TRIAL, 'return');
+    const baseline = join(retDir, 'baseline-state');
+    const locked = join(baseline, 'home', 'unreadable');
+    mkdirSync(join(baseline, 'home', '.local', 'bin'), { recursive: true });
+    mkdirSync(locked, { recursive: true });
+    writeFileSync(join(retDir, 'return.json'), '{"sessions":[]}');
+    writeFileSync(join(baseline, 'home', '.local', 'bin', 'cached-file'), 'snapshot');
+    symlinkSync('/nonexistent/runtime/tool', join(baseline, 'home', '.local', 'bin', 'dangling-tool'));
+    symlinkSync(join(outside, 'tool-bin'), join(baseline, 'home', '.local', 'bin', 'live-tool'));
+    // Scripted 5-segment trial root (trials/<cell>/<task>/<script>/r<n>/return/baseline-state) is pruned too.
+    const scripted = 'trials/cell/task/s1/r1';
+    mkdirSync(join(raw, scripted, 'return', 'baseline-state', 'home'), { recursive: true });
+    writeFileSync(join(raw, scripted, 'return', 'return.json'), '{"scripted":true}');
+    writeFileSync(join(raw, scripted, 'return', 'baseline-state', 'home', 'snap'), 'x');
+    // A task literally named baseline-state keeps its receipts; only its own return/baseline-state is skipped.
+    const namedTask = 'trials/cell/baseline-state/r1';
+    mkdirSync(join(raw, namedTask, 'return', 'baseline-state'), { recursive: true });
+    writeFileSync(join(raw, namedTask, 'turns.jsonl'), '{"turn":1}\n');
+    writeFileSync(join(raw, namedTask, 'return', 'return.json'), '{"named":true}');
+    writeFileSync(join(raw, namedTask, 'return', 'baseline-state', 'snap'), 'drop');
+    chmodSync(locked, 0o000);
+    try {
+      const entries = rawEntries(raw);
+      expect(entries.map((e) => e.path).sort()).toEqual([
+        `${namedTask}/return/return.json`,
+        `${namedTask}/turns.jsonl`,
+        MANAGED_RAW,
+        `${TRIAL}/return/return.json`,
+        `${scripted}/return/return.json`,
+        'trials.jsonl',
+      ].sort());
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  });
+
   test('a link export would have to archive is refused, live or dangling, and never followed', () => {
     const outside = scratch();
     writeFileSync(join(outside, 'trials.jsonl'), '{"trial":1}\n');
@@ -205,6 +245,14 @@ describe('raw results for export', () => {
     expect(() => rawEntries(dangling)).toThrow(/symbolic link outside/);
     const err = (() => { try { rawEntries(dangling); return ''; } catch (e) { return (e as Error).message; } })();
     expect(err).not.toContain('linked.json');
+    const retSibling = rawDir();
+    mkdirSync(join(retSibling, TRIAL, 'return'), { recursive: true });
+    symlinkSync('/nonexistent/return-secret', join(retSibling, TRIAL, 'return', 'linked-return.json'));
+    expect(() => rawEntries(retSibling)).toThrow(/HE-SEALED-007 raw results hold a symbolic link outside a trial's state or workspace/);
+    const topBaseline = rawDir();
+    mkdirSync(join(topBaseline, 'baseline-state'), { recursive: true });
+    symlinkSync('/nonexistent/top', join(topBaseline, 'baseline-state', 'link'));
+    expect(() => rawEntries(topBaseline)).toThrow(/HE-SEALED-007 raw results hold a symbolic link outside a trial's state or workspace/);
   });
 });
 
@@ -228,5 +276,25 @@ describe('walk', () => {
     expect(links).toEqual(['dangling', 'sub/live-dir', 'sub/live-file', 'sub/relative']);
     rmSync(join(d, 'dangling'));
     expect(walk(d).map((p) => p.slice(d.length + 1))).toEqual(['a.txt', 'sub/b.txt', 'sub/deeper/c.txt', 'sub/live-file', 'sub/relative']);
+  });
+
+  test('with skipDir, matching directories are pruned before readdirSync without visiting children or links inside them', () => {
+    const d = scratch();
+    const pruned = join(d, 'pruned');
+    const kept = join(d, 'kept');
+    mkdirSync(join(pruned, 'nested'), { recursive: true });
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(join(kept, 'ok.txt'), 'ok');
+    writeFileSync(join(pruned, 'nested', 'skip.txt'), 'skip');
+    symlinkSync('/nonexistent/inside-pruned', join(pruned, 'nested', 'link'));
+    chmodSync(pruned, 0o000);
+    try {
+      const links: string[] = [];
+      const seen = walk(d, (p) => links.push(p), (p) => p === pruned);
+      expect(seen.map((p) => p.slice(d.length + 1))).toEqual(['kept/ok.txt']);
+      expect(links).toEqual([]);
+    } finally {
+      chmodSync(pruned, 0o755);
+    }
   });
 });

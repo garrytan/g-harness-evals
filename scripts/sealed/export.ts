@@ -40,7 +40,7 @@
  * Before anything is published, a leak scan refuses the export when any task id, task string, hidden fact, slice record
  * string, corpus line or raw summary string (eight characters or more, absent from the public world and preregistration)
  * appears in a public file (HE-SEALED-007); the refusal names the file and the kind, never the text.
- * Then the raw results directory (harness state and workspaces under trials/ excluded, and each Claude Code or Codex installer view's
+ * Then the raw results directory (harness state, workspaces and return/baseline-state snapshots under trials/ excluded, and each Claude Code or Codex installer view's
  * compiled gbrain once its view manifest's sha256 vouches for it) is packed, gzipped, encrypted to the
  * set's recipient and pushed to <set>/results/<run_id>.tar.age on refs/heads/custody, without force, with an "exported"
  * access-log line. A bundle over 95 MiB (GitHub refuses a pushed file over 100 MiB) goes instead to asset
@@ -270,7 +270,7 @@ export function leakScan(files: Record<string, string>, secrets: Secret[]): Arra
   return hits;
 }
 
-/** Raw results as tar entries: every regular file except harness state and workspaces under trials/, the staged public
+/** Raw results as tar entries: every regular file except harness state, workspaces and return/baseline-state snapshots under trials/, the staged public
  *  files under export-pending/, and the compiled gbrain in a Claude Code or Codex installer view (gbrain-install/<harness>-installer/<split>/
  *  home/.local/bin/gbrain, and the same under each <shard>.gbrain-install/ after merge-shards; issue #192): 207 MB, about 67 MiB
  *  gzipped, so two copies alone pass the 95 MiB bundle limit. The view's manifest.json, which stays in the bundle, records its sha256
@@ -291,12 +291,14 @@ export function rawEntries(raw: string): TarEntry[] {
     }
     return ran;
   };
-  const trialMount = (segs: string[]) => segs[0] === 'trials' && (segs.includes('state') || segs.includes('workspace'));
+  const isBaselineState = (segs: string[]) => ((/^r\d+$/.test(segs[3] ?? '') && segs[4] === 'return' && segs[5] === 'baseline-state') || (/^r\d+$/.test(segs[4] ?? '') && segs[5] === 'return' && segs[6] === 'baseline-state'));
+  const trialMount = (segs: string[]) => segs[0] === 'trials' && (segs.includes('state') || segs.includes('workspace') || isBaselineState(segs));
   const unarchived = (segs: string[]) => segs[0] === EXPORT_PENDING || trialMount(segs);
   const onLink = (p: string) => {
     if (!trialMount(relative(raw, p).split('/'))) throw new RunnerError('HE-SEALED-007', `raw results hold a symbolic link outside a trial's state or workspace (path sha256 ${sha256(relative(raw, p)).slice(0, 12)}); export never follows a link and would leave it out of the archive, so replace it with the file it names or remove it before export`);
   };
-  for (const f of walk(raw, onLink)) {
+  const skipDir = (p: string) => trialMount(relative(raw, p).split('/'));
+  for (const f of walk(raw, onLink, skipDir)) {
     const rel = relative(raw, f);
     const segs = rel.split('/');
     if (unarchived(segs)) continue;
