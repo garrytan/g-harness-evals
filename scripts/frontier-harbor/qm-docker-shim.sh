@@ -5,6 +5,10 @@
 # name running, `port` answers the port of QM's own exec daemon (cli/templates/aws/microvm-agent/agent.mjs at the pin),
 # which FrontierQm starts inside the task container, and networks, volumes and images are answered as present. Every call
 # is appended to $HE_QM_SHIM_STATE/calls.log. Any other command fails, so a new docker use in QM shows up as an error.
+# `inspect` answers both forms QM has used to read a sandbox container (containerState in local-sandbox.ts): the pin asks
+# for "{{.State.Running}} {{.Image}}", and QM main at 3a305695 asks for the JSON array [running, image, CapDrop] and
+# refuses a sandbox whose CapDrop lacks CAP_NET_RAW. The array names CAP_NET_RAW so QM adopts the task container. That is
+# the shim answering, not the container: Harbor starts it for every harness alike, with Docker default capabilities.
 set -u
 state=${HE_QM_SHIM_STATE:-/tmp/he-qm-shim}
 port=${HE_QM_SANDBOX_PORT:?HE_QM_SANDBOX_PORT must name the port of the exec daemon}
@@ -22,7 +26,11 @@ case $cmd in
   inspect)
     name=$(last "$@")
     [ -e "$state/known/$name" ] || { echo "Error: No such object: $name" >&2; exit 1; }
-    if [ -e "$state/running/$name" ]; then echo "true $image_id"; else echo "false $image_id"; fi ;;
+    if [ -e "$state/running/$name" ]; then running=true; else running=false; fi
+    case "$*" in
+      *.HostConfig.CapDrop*) echo "[$running,\"$image_id\",[\"CAP_NET_RAW\"]]" ;;
+      *) echo "$running $image_id" ;;
+    esac ;;
   run)
     name=
     while [ $# -gt 0 ]; do if [ "$1" = --name ]; then name=${2:-}; break; fi; shift; done
