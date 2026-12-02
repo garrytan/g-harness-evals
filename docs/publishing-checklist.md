@@ -73,7 +73,7 @@ The 20 v0.1 held-out task texts are already disclosed: every committed `turns.js
 
 From v0.3, sealed sets keep their ciphertext, the custody access log and the identity escrow on the orphan branch `custody` of this repository ([sealed custody](sealed-custody.md#if-the-repository-is-to-become-public)). Making the repository public would publish them. `scripts/sealed/open.ts`, `export.ts` and `seal.ts` check `gh api repos/garrytan/harness-evals -q .private` and refuse (HE-SEALED-013) when it is not `true` or cannot be read, but that guard only stops later custody work. The step that must come first:
 
-1. Move `refs/heads/custody` to a private repository or delete it, and confirm `git ls-remote origin refs/heads/custody` prints nothing.
+1. Move `refs/heads/custody` to a private repository or delete it, and confirm `git ls-remote origin refs/heads/custody` prints nothing. Move and delete every `sealed-raw-*` release the same way (its assets are encrypted raw results), as [sealed custody](sealed-custody.md#if-the-repository-is-to-become-public) lists.
 2. If any set is to stay sealed, generate a new identity (`scripts/sealed/keygen.ts`), reseal those sets under it as new sets, and re-escrow; whatever was on the old branch counts as published once the repository is public.
 3. Run `bun scripts/check-sealed-publication.ts` on main (no `*.age`, no identity, no access log, no raw sealed receipts), then change the visibility.
 

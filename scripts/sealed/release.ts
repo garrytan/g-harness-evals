@@ -10,7 +10,9 @@
  * Decrypts the set's bundle and every raw results bundle its sealed exports name, verifies each against the digests the
  * public files committed (bundle_sha256, tree_sha256, world_slice_sha256, heldout_corpus_sha256 in the set's
  * MANIFEST.json; results_bundle_sha256, raw_tree_sha256 and raw_files in each docs/benchmarks/<run>/sealed-results/
- * export.json; the task tree and corpus digests are computed on the decrypted entries in memory), and only when every
+ * export.json; the task tree and corpus digests are computed on the decrypted entries in memory; a raw results bundle
+ * export.ts put on a release asset is downloaded from the private custody repository, after checkPrivate, and checked
+ * against the digest and size its export.json and exported line both record before it is decrypted), and only when every
  * digest holds and no destination exists as a link or with other bytes (an identical file is accepted, so a rerun can
  * finish a release) writes into the public checkout:
  *   tasks/multiuser/<set>/heldout/<task>/...         the task tree
@@ -51,11 +53,11 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { RunnerError } from '../../runner/errors.ts';
 import { bundleEntryProblem, decryptWith, sha256, unpackTar, type TarEntry } from '../../runner/heldout/sealed.ts';
 import { heldoutSet, openingsLedger, ownUnreadable, readManifest, walk, type HeldoutManifest } from '../seal-heldout.ts';
-import { compareAndPush, CUSTODY_REF, custodyClone, ESCROW_FILE, liveSharersCurrent, readAccessLog, syncCustody, type AccessEvent } from './custody.ts';
+import { compareAndPush, CUSTODY_REF, custodyClone, ESCROW_FILE, fetchResultsAsset, liveSharersCurrent, readAccessLog, resultsAssetOf, syncCustody, type AccessEvent, type ResultsAsset } from './custody.ts';
 import { custodyIdentity } from './identity.ts';
 import { entriesDigest } from './export.ts';
 
-export interface ReleaseOptions { repo: string; set: string; custody?: string; custodyUrl?: string; publicMainUrl?: string; identityPath?: string; env?: Record<string, string | undefined>; remote?: string; custodian?: string; now?: () => string; log?: (l: string) => void; beforePush?: () => void }
+export interface ReleaseOptions { repo: string; set: string; custody?: string; custodyUrl?: string; publicMainUrl?: string; identityPath?: string; env?: Record<string, string | undefined>; remote?: string; /** The gh binary that fetches a release-stored raw results bundle (default gh on PATH). */ gh?: string; custodian?: string; now?: () => string; log?: (l: string) => void; beforePush?: () => void }
 
 export async function releaseSet(o: ReleaseOptions): Promise<{ runs: string[]; tasks: number }> {
   const repo = resolve(o.repo);
@@ -116,10 +118,24 @@ export async function releaseSet(o: ReleaseOptions): Promise<{ runs: string[]; t
   if (treeSha !== m.tree_sha256) fail(`the bundle's task tree has digest ${treeSha.slice(0, 12)}, the manifest committed ${m.tree_sha256.slice(0, 12)}; nothing was written`);
   if (kind === 'multiuser' && dirDigest('corpus/') !== s.heldout_corpus_sha256) fail('the bundle\'s corpus pages do not have the committed heldout_corpus_sha256; nothing was written');
 
-  const exports: Array<{ dir: string; run_id: string; exp: { sealed_results: { repository_path: string; results_bundle_sha256: string; raw_tree_sha256: string; raw_files: Record<string, string> } }; entries: TarEntry[] }> = [];
+  const exports: Array<{ dir: string; run_id: string; exp: { sealed_results: { repository_path?: string; results_bundle_sha256: string; raw_tree_sha256: string; raw_files: Record<string, string> } }; entries: TarEntry[] }> = [];
   for (const { d, p, exp } of published) {
-    const rb = readFileSync(join(clone, exp.sealed_results.repository_path));
-    if (sha256(rb) !== exp.sealed_results.results_bundle_sha256) fail(`${exp.sealed_results.repository_path} does not have the results_bundle_sha256 that ${relative(repo, p)} committed`);
+    // A bundle too large for the custody branch is a release asset on the private custody repository (custody.ts
+    // resultsAsset), pinned by the run's exported line; it is downloaded and checked against that digest before decryption.
+    const named = resultsAssetOf(exp.run_id, exp.sealed_results);
+    if (typeof named === 'string') fail(`${relative(repo, p)}: ${named}; nothing was written`);
+    const asset = named as ResultsAsset | null;
+    let rb: Uint8Array;
+    if (asset) {
+      const line = logged.find((e) => e.event === 'exported' && e.run_id === exp.run_id && e.results_bundle_sha256 === exp.sealed_results.results_bundle_sha256);
+      if (!line || JSON.stringify(resultsAssetOf(exp.run_id, line as unknown as Record<string, unknown>)) !== JSON.stringify(asset)) fail(`${relative(repo, p)} names ${asset.repo} release ${asset.release_tag} asset ${asset.asset_name}, and no "exported" line of ${exp.run_id} on ${CUSTODY_REF} pins that asset with the same digest; nothing was written`);
+      const got = fetchResultsAsset(asset, exp.sealed_results.results_bundle_sha256, o.gh);
+      if ('problem' in got) fail(`${got.problem}, so it is not the raw results bundle ${relative(repo, p)} committed; nothing was written`);
+      rb = (got as { bytes: Buffer }).bytes;
+    } else {
+      rb = readFileSync(join(clone, String(exp.sealed_results.repository_path)));
+      if (sha256(rb) !== exp.sealed_results.results_bundle_sha256) fail(`${exp.sealed_results.repository_path} does not have the results_bundle_sha256 that ${relative(repo, p)} committed`);
+    }
     const es = unpackTar(gunzipSync(await decryptWith(identity, new Uint8Array(rb))));
     if (entriesDigest(es) !== exp.sealed_results.raw_tree_sha256) fail(`the raw results of ${exp.run_id} do not have the committed raw_tree_sha256`);
     for (const [f, h] of Object.entries(exp.sealed_results.raw_files as Record<string, string>)) if (sha256(es.find((e) => e.path === f)?.data ?? new Uint8Array()) !== h) fail(`${exp.run_id}: ${f} does not have the committed sha256`);

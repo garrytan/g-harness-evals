@@ -43,12 +43,18 @@
  * Then the raw results directory (harness state and workspaces under trials/ excluded, and each Claude Code or Codex installer view's
  * compiled gbrain once its view manifest's sha256 vouches for it) is packed, gzipped, encrypted to the
  * set's recipient and pushed to <set>/results/<run_id>.tar.age on refs/heads/custody, without force, with an "exported"
- * access-log line; a bundle over 95 MiB (GitHub refuses a pushed file over 100 MiB) is refused before anything is written.
+ * access-log line. A bundle over 95 MiB (GitHub refuses a pushed file over 100 MiB) goes instead to asset
+ * <run_id>-<first 12 of its sha256>.tar.age of release sealed-raw-<run_id> on the private custody repository (made when
+ * missing; checkPrivate first; an asset of that name with other bytes is never replaced), and the exported line records
+ * storage "release", repo, release_tag, asset_name and size_bytes beside results_bundle_sha256, as export.json's
+ * sealed_results does; the line is pushed only after GitHub lists the asset with that size and sha256, so a failed upload
+ * pushes nothing. A bundle over 1 GiB is refused before anything is written.
  * Before the push the three public files are staged in <results>/export-pending/<bundle sha256>/ (mode 0700, outside every git tree, left
  * out of the bundle); only after the push lands are they copied into --out (which must be the run's sealed-results
  * directory), opening-receipt.json and README.md first and export.json last, each through a temporary name, so an
  * export.json in --out marks a complete copy. A push that landed but was reported as failed is recognised on the retry by
- * its exported line (the bundle digest is new to each export), so the run never gets a second line. The custody state is
+ * its exported line (the bundle digest is new to each export), so the run never gets a second line. For a release-stored
+ * bundle, "custody holds its bundle" below means its exported line names a release asset that verifies. The custody state is
  * read under the custody clone's lock, in the same hold as the sync that fetched it. A run already exported is never
  * exported again: when custody holds its bundle, every exported line of the run names that bundle's digest and the
  * staged export.json names it too, a rerun finishes a write the earlier export did not complete (a crash or
@@ -74,11 +80,9 @@ import { encryptTo, idValues, OPAQUE_SALT_FILE, opaqueId, ownWorldFiles, packTar
 import { CLAIM_FAMILIES, CLAIM_SOURCES, claimProblems, deriveSet, type HeldoutClaim } from '../../runner/heldout/openings.ts';
 import { heldoutSet, openingsLedger, readManifest, walk } from '../seal-heldout.ts';
 import type { TrialRecord } from '../../runner/contracts.ts';
-import { checkPrivate, compareAndPush, CUSTODY_REF, CUSTODY_REPO, custodyClone, git, insideGitTree, openedRuns, readAccessLog, syncCustody, withCustodyLock } from './custody.ts';
+import { checkPrivate, compareAndPush, CUSTODY_REF, CUSTODY_REPO, custodyClone, git, insideGitTree, MAX_INLINE_RESULTS_BYTES, MAX_RESULTS_ASSET_BYTES, openedRuns, readAccessLog, resultsAsset, resultsAssetOf, syncCustody, uploadResultsAsset, verifyResultsAsset, withCustodyLock } from './custody.ts';
 
 const ROOT = join(import.meta.dir, '..', '..');
-/** GitHub refuses a pushed file over 100 MiB; the gzipped, encrypted raw results bundle must stay under this. */
-export const MAX_RESULTS_BUNDLE_BYTES = 95 * 1024 * 1024;
 const EXCLUDED = new Set(['model_error', 'infra_error', 'exam_fault']);
 /** The public files staged under <results>/export-pending/ before the custody push and copied into sealed-results/ after it,
  *  in copy order: export.json last, so its presence in sealed-results/ marks a complete copy. */
@@ -329,8 +333,10 @@ export interface ExportOptions {
   custody?: string;
   /** Explicit private custody repository URL (defaults to mapping --repo's remote to private garrytan/harness-evals). */
   custodyUrl?: string;
-  /** The gh binary asked for the repository's visibility (default gh on PATH). */
+  /** The gh binary asked for the repository's visibility and that puts a large bundle on a release (default gh on PATH). */
   gh?: string;
+  /** Bundles over this go to a release asset instead of the custody branch (default MAX_INLINE_RESULTS_BYTES; tests lower it). */
+  maxInlineBytes?: number;
   out?: string;
   mode?: 'embargo';
   remote?: string;
@@ -403,26 +409,30 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
     const p = join(clone, resultsRel);
     return { logged: readAccessLog(clone).filter((e) => e.event === 'exported' && e.run_id === receipt.run_id), onCustody: existsSync(p) ? sha256(readFileSync(p)) : null };
   });
-  if (onCustody || logged.length) {
+  // A bundle too large for the custody branch is a release asset its exported line names (custody.ts resultsAsset).
+  const asset = onCustody || !logged.length ? null : resultsAssetOf(receipt.run_id, logged[0] as unknown as Record<string, unknown>);
+  const assetProblem = asset && typeof asset === 'object' ? verifyResultsAsset(asset, String(logged[0]!.results_bundle_sha256), o.gh) : null;
+  const held = asset && typeof asset === 'object' ? { at: `${asset.repo} release ${asset.release_tag} asset ${asset.asset_name}`, by: `which its exported line on ${CUSTODY_REF} pins`, sha: assetProblem ? null : String(logged[0]!.results_bundle_sha256) } : { at: resultsRel, by: `which ${CUSTODY_REF} holds with its exported line`, sha: onCustody };
+  if (held.sha || logged.length) {
     // A sealed results bundle is never replaced (its encryption is randomized, so a new one would have another digest).
     // The public files staged before the push can still finish an export whose write into --out did not complete.
-    const pushed = onCustody && logged.length && logged.every((e) => e.results_bundle_sha256 === onCustody) ? onCustody : null;
+    const pushed = held.sha && logged.length && logged.every((e) => e.results_bundle_sha256 === held.sha) ? held.sha : null;
     const names = (dir: string): Record<string, unknown> | null => {
-      try { const e = JSON.parse(readFileSync(join(dir, 'export.json'), 'utf8')); return pushed && e.run_id === receipt.run_id && e.sealed_results?.results_bundle_sha256 === pushed && PUBLIC_FILES.every((n) => existsSync(join(dir, n))) ? e : null; } catch { return null; }
+      try { const e = JSON.parse(readFileSync(join(dir, 'export.json'), 'utf8')); return pushed && e.run_id === receipt.run_id && e.sealed_results?.results_bundle_sha256 === pushed && JSON.stringify(resultsAssetOf(receipt.run_id, e.sealed_results)) === JSON.stringify(asset) && PUBLIC_FILES.every((n) => existsSync(join(dir, n))) ? e : null; } catch { return null; }
     };
     const pending = join(pendingRoot, pushed ?? 'none');
     const staged = names(pending);
     if (staged && PUBLIC_FILES.some((n) => !existsSync(join(out, n)) || !readFileSync(join(out, n)).equals(readFileSync(join(pending, n))))) {
       publish(pending, out);
-      log(`EXPORT: ${relative(repo, out)} finished from the files staged in ${pending} before the push; they name ${resultsRel} (${pushed!.slice(0, 12)}), which ${CUSTODY_REF} holds with its exported line`);
+      log(`EXPORT: ${relative(repo, out)} finished from the files staged in ${pending} before the push; they name ${held.at} (${pushed!.slice(0, 12)}), ${held.by}`);
       log(`EXPORT: next: commit ${relative(repo, out)}/ in a results pull request; remove the plaintext with bun scripts/sealed/cleanup.ts --export ${relative(repo, out)}/export.json --results ${raw} --sealed-root ${ctx.root}`);
       return { out, export: staged };
     }
-    if (staged || names(out)) throw new RunnerError('HE-SEALED-007', `run ${receipt.run_id} is already exported and its public export is complete: ${relative(repo, out)}/ holds the three files, and its export.json names ${resultsRel} (${pushed!.slice(0, 12)}), which ${CUSTODY_REF} holds with its exported line; a sealed results bundle is never replaced. Nothing was written`);
+    if (staged || names(out)) throw new RunnerError('HE-SEALED-007', `run ${receipt.run_id} is already exported and its public export is complete: ${relative(repo, out)}/ holds the three files, and its export.json names ${held.at} (${pushed!.slice(0, 12)}), ${held.by}; a sealed results bundle is never replaced. Nothing was written`);
     const state = (dir: string) => (existsSync(join(dir, 'export.json')) ? 'names another run or bundle, or lacks one of the three files' : 'is missing');
-    const missing = !onCustody ? `${CUSTODY_REF} has ${logged.length} exported line(s) for the run but no ${resultsRel}`
-      : !pushed ? `${CUSTODY_REF} holds ${resultsRel} (${onCustody.slice(0, 12)}) with ${logged.length} exported line(s) for the run, naming ${logged.map((e) => String(e.results_bundle_sha256 ?? 'no digest').slice(0, 12)).join(', ') || 'nothing'}`
-      : `${CUSTODY_REF} holds ${resultsRel} (${pushed.slice(0, 12)}) with its exported line, but ${relative(repo, out)}/export.json ${state(out)} and the staged ${pending}/export.json ${state(pending)}`;
+    const missing = !held.sha ? `${CUSTODY_REF} has ${logged.length} exported line(s) for the run but no ${resultsRel}${typeof asset === 'string' ? `, and in the first line ${asset}` : assetProblem ? `, and the first line names ${held.at}, which does not verify: ${assetProblem}` : ''}`
+      : !pushed ? `${CUSTODY_REF} holds ${held.at} (${held.sha.slice(0, 12)}) with ${logged.length} exported line(s) for the run, naming ${logged.map((e) => String(e.results_bundle_sha256 ?? 'no digest').slice(0, 12)).join(', ') || 'nothing'}`
+      : `${CUSTODY_REF} holds ${held.at} (${pushed.slice(0, 12)}) with its exported line, but ${relative(repo, out)}/export.json ${state(out)} and the staged ${pending}/export.json ${state(pending)}`;
     throw new RunnerError('HE-SEALED-007', `run ${receipt.run_id} is already exported and its public export cannot be finished: ${missing}. A sealed results bundle is never replaced, so a new export cannot stand in for it; nothing was written (report this to the Captain)`);
   }
 
@@ -489,7 +499,12 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   const rawFiles = Object.fromEntries(entries.filter((e) => !e.path.includes('/') && /\.(jsonl|json|sqlite|ndjson)$/.test(e.path)).map((e) => [e.path, sha256(e.data)]));
   const receiptBytes = readFileSync(o.receipt);
   const resultsBundle = await encryptTo(recipient, gzipSync(packTar(entries)));
-  if (resultsBundle.length > MAX_RESULTS_BUNDLE_BYTES) throw new RunnerError('HE-SEALED-007', `the encrypted raw results bundle is ${(resultsBundle.length / 1048576).toFixed(1)} MiB after gzip, over the ${MAX_RESULTS_BUNDLE_BYTES / 1048576} MiB one pushed file may hold; split bundles are not supported yet, so nothing was written or pushed (ask the Captain before removing anything from --results)`);
+  const bundleSha = sha256(resultsBundle);
+  if (resultsBundle.length > MAX_RESULTS_ASSET_BYTES) throw new RunnerError('HE-SEALED-007', `the encrypted raw results bundle is ${(resultsBundle.length / 1048576).toFixed(1)} MiB after gzip, over the ${(MAX_RESULTS_ASSET_BYTES / 1073741824).toFixed(1)} GiB one release asset may hold; split bundles are not supported yet, so nothing was written or pushed (ask the Captain before removing anything from --results)`);
+  // Over what one pushed file may hold, the bundle goes to a release asset on the private custody repository instead of
+  // the custody branch; the exported line pins it by sha256 and size.
+  const inlineLimit = o.maxInlineBytes ?? MAX_INLINE_RESULTS_BYTES;
+  const stored = resultsBundle.length > inlineLimit ? resultsAsset(receipt.run_id, bundleSha, resultsBundle.length) : null;
 
   const exp: Record<string, unknown> = {
     schema_version: 1, kind: 'sealed-export', tool: 'scripts/sealed/export.ts', written_at: now(),
@@ -500,7 +515,7 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
     spend_usd: +rows.reduce((a, t) => a + (t.usage?.usd ?? 0), 0).toFixed(4),
     receipt_sha256: sha256(receiptBytes),
     commitments: { bundle_sha256: receipt.bundle_sha256, tree_sha256: receipt.tree_sha256, world_slice_sha256: receipt.world_slice_sha256, heldout_corpus_sha256: receipt.heldout_corpus_sha256, world_sha256: receipt.world_sha256, candidate_sha256: receipt.candidate_sha256, prereg_sha256: receipt.prereg_sha256, access_event_sha256: receipt.access.event_sha256 },
-    sealed_results: { repository_path: resultsRel, results_bundle_sha256: sha256(resultsBundle), raw_tree_sha256: entriesDigest(entries), raw_files: rawFiles, trials_jsonl_sha256: fileSha('trials.jsonl') },
+    sealed_results: { ...(stored ?? { repository_path: resultsRel }), results_bundle_sha256: bundleSha, raw_tree_sha256: entriesDigest(entries), raw_files: rawFiles, trials_jsonl_sha256: fileSha('trials.jsonl') },
   };
   if (mode === 'full') {
     const summary = JSON.parse(readFileSync(join(raw, 'summary.json'), 'utf8')) as { cells: Record<string, Record<string, unknown>> };
@@ -529,12 +544,15 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
 
   // The public files are staged in the raw results before the push and reach --out only once custody holds the bundle they
   // name: a failed push leaves no export.json, and a crash after the push is finished by a rerun from the staged files.
-  const pending = join(pendingRoot, sha256(resultsBundle));
+  const pending = join(pendingRoot, bundleSha);
   mkdirSync(pending, { recursive: true, mode: 0o700 });
   chmodSync(pendingRoot, 0o700);
   chmodSync(pending, 0o700);
   for (const n of PUBLIC_FILES) writeFileSync(join(pending, n), files[n]!, { mode: 0o600 });
-  const bundleSha = sha256(resultsBundle);
+  if (stored) {
+    const problem = uploadResultsAsset(stored, resultsBundle, bundleSha, pending, o.gh);
+    if (problem) throw new RunnerError('HE-SEALED-007', `the raw results bundle is ${(resultsBundle.length / 1048576).toFixed(1)} MiB, over the ${+(inlineLimit / 1048576).toFixed(1)} MiB one pushed file may hold, so it goes to a release asset on the private custody repository, and ${problem}; no exported line was pushed and nothing was published`);
+  }
   // A push reported as failed may still have landed; the retry then finds this export's line (its digest is new to this
   // export) and stops instead of appending a second one.
   const landed = new Error('the exported line already landed');
@@ -545,17 +563,19 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
       message: () => `export ${receipt.run_id} (set ${receipt.set}, ${mode})`, onFailure: 'nothing was published',
       decide: () => {
         checkCustody();
-        if (readAccessLog(clone).some((e) => e.event === 'exported' && e.run_id === receipt.run_id && e.results_bundle_sha256 === bundleSha) && existsSync(join(clone, resultsRel)) && sha256(readFileSync(join(clone, resultsRel))) === bundleSha) throw landed;
-        return { schema_version: 1, event: 'exported', at: now(), run_id: receipt.run_id, set: receipt.set, label: receipt.label, results_bundle_sha256: bundleSha, custodian: o.custodian ?? 'scripts/sealed/export.ts' };
+        const prior = readAccessLog(clone).filter((e) => e.event === 'exported' && e.run_id === receipt.run_id);
+        if (prior.some((e) => e.results_bundle_sha256 === bundleSha) && (stored || (existsSync(join(clone, resultsRel)) && sha256(readFileSync(join(clone, resultsRel))) === bundleSha))) throw landed;
+        if (prior.length) throw new RunnerError('HE-SEALED-007', `another export of run ${receipt.run_id} pushed its exported line (${String(prior[0]!.results_bundle_sha256 ?? 'no digest').slice(0, 12)}) while this one ran; a sealed results bundle is never replaced, so this export (${bundleSha.slice(0, 12)}) pushed nothing and published nothing. Rerun to finish the public export from the line that landed`);
+        return { schema_version: 1, event: 'exported', at: now(), run_id: receipt.run_id, set: receipt.set, label: receipt.label, results_bundle_sha256: bundleSha, ...(stored ?? {}), custodian: o.custodian ?? 'scripts/sealed/export.ts' };
       },
-      stage: () => { const p = join(clone, resultsRel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, resultsBundle); return [resultsRel]; },
+      stage: stored ? undefined : () => { const p = join(clone, resultsRel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, resultsBundle); return [resultsRel]; },
     }).commit;
   } catch (e) {
     if (e !== landed) throw e;
     commit = git(clone, ['rev-parse', 'HEAD']);
   }
   publish(pending, out);
-  log(`EXPORT: ${relative(repo, out)} (${mode}; ${decisions.filter((d) => d.decision === 'accept').length} of ${decisions.length} claims accepted${dropped.size ? `, ${dropped.size} dropped by a failed gate` : ''}); raw results sealed at ${resultsRel} (${bundleSha.slice(0, 12)}) on ${CUSTODY_REF} in ${commit.slice(0, 12)}; leak scan clean`);
+  log(`EXPORT: ${relative(repo, out)} (${mode}; ${decisions.filter((d) => d.decision === 'accept').length} of ${decisions.length} claims accepted${dropped.size ? `, ${dropped.size} dropped by a failed gate` : ''}); raw results sealed at ${stored ? `${stored.repo} release ${stored.release_tag} asset ${stored.asset_name}` : resultsRel} (${bundleSha.slice(0, 12)}), exported line on ${CUSTODY_REF} in ${commit.slice(0, 12)}; leak scan clean`);
   log(`EXPORT: next: commit ${relative(repo, out)}/ in a results pull request; remove the plaintext with bun scripts/sealed/cleanup.ts --export ${relative(repo, out)}/export.json --results ${raw} --sealed-root ${ctx.root}`);
   return { out, export: exp };
 }

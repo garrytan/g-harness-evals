@@ -5,7 +5,8 @@
  * main. Every custody command works in an isolated custody clone (a separate directory whose HEAD is the custody branch,
  * never the public checkout) and keeps two refs apart: the public ref (<remote>/main, on garrytan/g-harness-evals or
  * legacy garrytan/harness-evals) for preregistrations and the ledger, and the custody ref (refs/heads/custody on private
- * garrytan/harness-evals) for ciphertext and the access log.
+ * garrytan/harness-evals) for ciphertext and the access log. A raw results bundle too large for one pushed file is an asset
+ * of a release on the same private repository instead (resultsAsset), pinned by the exported line's sha256 and size.
  *
  * Every write is one compare-and-push transaction under the clone's lock (withCustodyLock: a custody.lock directory in the
  * clone's git directory, so two processes sharing the default clone take turns): fetch the custody ref, reset the clone to
@@ -20,8 +21,8 @@
  *   bun scripts/sealed/custody.ts --validate <clone> [--base <commit>]                         check HEAD against base
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Encrypter } from 'age-encryption';
@@ -67,6 +68,12 @@ export interface AccessEvent {
   bundle_sha256?: string;
   opened_event_sha256?: string;
   results_bundle_sha256?: string;
+  /** export.ts, for a raw results bundle too large for the custody branch: where the bundle is instead (resultsAsset). */
+  storage?: 'release';
+  repo?: string;
+  release_tag?: string;
+  asset_name?: string;
+  size_bytes?: number;
   escrow_sha256?: string;
   /** rekey.ts ("reencrypted") and compare-backups.ts ("compared"): the backup read, and the file written (rekey) or the
    *  second backup read (compare). seal.ts --from-backup ("sealed"): the backup the set was sealed from, which no other
@@ -82,8 +89,9 @@ export interface AccessEvent {
 
 export const ACCESS_EVENTS = ['sealed', 'opened', 'resumed', 'exported', 'released', 'escrowed', 'reencrypted', 'compared'] as const;
 
-const EVENT_FIELDS: Record<string, 'string' | 'hex' | 'hexlist' | 'label' | 'recipient'> = {
+const EVENT_FIELDS: Record<string, 'string' | 'hex' | 'hexlist' | 'label' | 'recipient' | 'count'> = {
   at: 'string', run_id: 'string', set: 'string', custodian: 'string', prereg_json: 'string', public_ref: 'string', label: 'label',
+  storage: 'string', repo: 'string', release_tag: 'string', asset_name: 'string', size_bytes: 'count',
   candidate_sha256: 'hex', prereg_sha256: 'hex', bundle_sha256: 'hex', opened_event_sha256: 'hex', results_bundle_sha256: 'hex', escrow_sha256: 'hex', public_commit: 'string',
   source_sha256: 'hex', output_sha256: 'hex', recipient: 'recipient', declared_sha256: 'hexlist',
 };
@@ -127,6 +135,9 @@ export function eventProblems(line: string): string[] {
     if (k === 'source_sha256' && e.event === 'sealed') continue;
     if (k in e) problems.push(`${k} is only on ${k === 'source_sha256' ? 'sealed, ' : ''}reencrypted and compared lines`);
   }
+  const stored = RELEASE_FIELDS.filter((k) => k in e);
+  if (stored.length && e.event !== 'exported') problems.push(`${stored.join(', ')} only on exported lines`);
+  else if (stored.length) { const a = resultsAssetOf(String(e.run_id), e); if (typeof a === 'string') problems.push(a); }
   for (const k of ['at', 'run_id', 'set', 'custodian']) if (typeof e[k] !== 'string' || !e[k]) problems.push(`${k} missing`);
   for (const [k, v] of Object.entries(e)) {
     if (k === 'schema_version' || k === 'event') continue;
@@ -137,6 +148,7 @@ export function eventProblems(line: string): string[] {
     if (kind === 'label' && v !== 'confirmatory' && v !== 'dev') problems.push(`${k} is not confirmatory or dev`);
     if (kind === 'recipient' && !isX25519Recipient(v)) problems.push(`${k} is not an age X25519 recipient`);
     if (kind === 'string' && (typeof v !== 'string' || v.length > 512)) problems.push(`${k} is not a short string`);
+    if (kind === 'count' && !(Number.isSafeInteger(v) && (v as number) > 0)) problems.push(`${k} is not a positive integer`);
   }
   if (IDENTITY_MARKER.test(line)) problems.push('carries an age identity');
   return problems;
@@ -587,12 +599,128 @@ export function withCustodyLock<T>(clone: string, fn: () => T, waitMs = CUSTODY_
  * Refuse unless the custody repository is private: the custody branch's ciphertext and escrow are only as hidden as the
  * repository. Asks gh api repos/<repo> for .private; anything but "true" (false, an error, no gh, no answer) refuses.
  */
-export function checkPrivate(repo = CUSTODY_REPO, gh = 'gh'): void {
-  const r = spawnSync(gh, ['api', `repos/${repo}`, '-q', '.private'], { encoding: 'utf8', timeout: 20_000 });
+export function checkPrivate(repo = CUSTODY_REPO, gh = 'gh', env = ghEnv(gh)): void {
+  const r = spawnSync(gh, ['api', `repos/${repo}`, '-q', '.private'], { encoding: 'utf8', timeout: 20_000, env });
   const answer = r.status === 0 ? (r.stdout ?? '').trim() : '';
   if (answer === 'true') return;
-  if (answer === 'false') throw new RunnerError('HE-SEALED-013', `${repo} is not private; its custody branch would publish the sealed ciphertext and the escrow. Nothing was read or written. Before any visibility change, move or delete the custody branch and re-key (docs/sealed-custody.md, "If the repository is to become public")`);
+  if (answer === 'false') throw new RunnerError('HE-SEALED-013', `${repo} is not private; its custody branch would publish the sealed ciphertext and the escrow. Nothing was read or written. Before any visibility change, move or delete the custody branch and every sealed-raw-* release, and re-key (docs/sealed-custody.md, "If the repository is to become public")`);
   throw new RunnerError('HE-SEALED-013', `could not read the visibility of ${repo} (gh api repos/${repo} -q .private ${r.error ? 'did not run' : `exited ${r.status}`}${answer ? ` and answered ${JSON.stringify(answer.slice(0, 40))}` : ''}); an unknown visibility counts as public, so nothing was read or written`);
+}
+
+/** GitHub refuses a pushed file over 100 MiB, so an encrypted raw results bundle over this goes to a release asset. */
+export const MAX_INLINE_RESULTS_BYTES = 95 * 1024 * 1024;
+/** A bundle over this is refused (split bundles are not supported). GitHub keeps release assets up to 2 GiB, but export.ts
+ *  and release.ts hold the whole tar, gzip and age stream in memory (about 8.5 times the bundle at peak, measured on a
+ *  100 MiB bundle), so 1 GiB keeps a release under 16 GiB of RAM. */
+export const MAX_RESULTS_ASSET_BYTES = 1024 ** 3;
+const RELEASE_FIELDS = ['storage', 'repo', 'release_tag', 'asset_name', 'size_bytes'] as const;
+
+/** Where export.ts puts a raw results bundle over MAX_INLINE_RESULTS_BYTES: an asset of a release on the private custody
+ *  repository, one release per run, one asset per bundle digest, so an export retried after a crash adds an asset to the
+ *  run's release and never replaces one. The exported line and export.json's sealed_results record these fields. */
+export interface ResultsAsset { storage: 'release'; repo: string; release_tag: string; asset_name: string; size_bytes: number }
+const safeRunId = (runId: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(runId) && !runId.includes('..') && !runId.endsWith('.') && !runId.endsWith('.lock');
+export const resultsAsset = (runId: string, bundleSha: string, size: number): ResultsAsset => {
+  if (!safeRunId(runId)) throw new RunnerError('HE-SEALED-007', `run id ${JSON.stringify(runId.slice(0, 80))} is not 1 to 100 letters, digits, dots, dashes and underscores starting with a letter or digit, without ".." and not ending in "." or ".lock", so it cannot name a release asset; nothing was uploaded or pushed`);
+  return { storage: 'release', repo: CUSTODY_REPO, release_tag: `sealed-raw-${runId}`, asset_name: `${runId}-${bundleSha.slice(0, 12)}.tar.age`, size_bytes: size };
+};
+/** The release asset a record (an exported line or export.json's sealed_results) names, null for a bundle on the custody
+ *  branch, or a problem when its fields are not exactly the asset resultsAsset names for its run and digest. */
+export function resultsAssetOf(runId: string, r: Record<string, unknown>): ResultsAsset | null | string {
+  if (!RELEASE_FIELDS.some((k) => k in r)) return null;
+  const sha = r.results_bundle_sha256, size = r.size_bytes;
+  const want = safeRunId(runId) && typeof sha === 'string' && /^[0-9a-f]{64}$/.test(sha) && Number.isSafeInteger(size) && (size as number) > 0 ? resultsAsset(runId, sha, size as number) : null;
+  return want && RELEASE_FIELDS.every((k) => r[k] === want[k]) ? want : `its release fields are not ${CUSTODY_REPO} release sealed-raw-${runId} with asset ${runId}-<first 12 of results_bundle_sha256>.tar.age and a positive size_bytes`;
+}
+const where = (a: ResultsAsset) => `${a.repo} release ${a.release_tag} asset ${a.asset_name}`;
+
+/** The environment gh runs in for a visibility check or a release call, with GH_HOST pinned to a host of CUSTODY_HOSTS:
+ *  GH_HOST when it names one, else the first of them with an active, working gh login, else github.com when gh names no
+ *  working login (an old gh, a timeout, an unreadable answer). When gh's only working logins are on other hosts it is
+ *  refused, so a check or a bundle never reaches a same-named repository on another GitHub host. gh's update notice and
+ *  prompts are off. */
+function ghEnv(gh: string): NodeJS.ProcessEnv {
+  const set = process.env.GH_HOST?.toLowerCase();
+  if (set && !CUSTODY_HOSTS.includes(set)) throw new RunnerError('HE-SEALED-013', `GH_HOST is ${set}, not ${CUSTODY_HOSTS.join(' or ')}; custody visibility and the sealed raw results release are read on ${CUSTODY_REPO} there only. Nothing was read or written`);
+  const quiet = { ...process.env, GH_NO_UPDATE_NOTIFIER: '1', GH_PROMPT_DISABLED: '1' };
+  if (set) return { ...quiet, GH_HOST: set };
+  const r = spawnSync(gh, ['auth', 'status', '--json', 'hosts'], { encoding: 'utf8', timeout: 20_000, env: quiet });
+  let working: string[] = [];
+  try {
+    const hosts = (JSON.parse(r.stdout ?? '') as { hosts?: Record<string, Array<{ state?: string; active?: boolean }>> }).hosts ?? {};
+    working = Object.entries(hosts).filter(([, accounts]) => Array.isArray(accounts) && accounts.some((a) => a.active && a.state === 'success')).map(([h]) => h.toLowerCase());
+  } catch { working = []; }
+  const host = CUSTODY_HOSTS.find((h) => working.includes(h));
+  if (host) return { ...quiet, GH_HOST: host };
+  if (working.length) throw new RunnerError('HE-SEALED-013', `gh is logged in to ${working.join(', ')}, none of them ${CUSTODY_HOSTS.join(' or ')}, so ${CUSTODY_REPO} would be read on another host. Nothing was read or written`);
+  return { ...quiet, GH_HOST: 'github.com' };
+}
+
+function ghRun(gh: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string) {
+  const r = spawnSync(gh, args, { encoding: 'utf8', timeout: 30 * 60_000, maxBuffer: 64 * 1024 * 1024, env, cwd });
+  return { ok: r.status === 0, out: r.stdout ?? '', missing: /release not found/i.test(r.stderr ?? ''), err: `${r.error ? 'did not run' : `exited ${r.status}`}: ${(r.stderr ?? '').trim().split('\n').pop() ?? ''}`.slice(0, 300) };
+}
+
+/** The asset as GitHub lists it on its release, null when the release or the asset is missing; throws when gh cannot say. */
+function viewAsset(a: ResultsAsset, gh: string, env: NodeJS.ProcessEnv): { size: number; digest: string | null } | null {
+  const r = ghRun(gh, ['release', 'view', a.release_tag, '-R', a.repo, '--json', 'assets'], env);
+  if (!r.ok) { if (r.missing) return null; throw new Error(`gh release view ${a.release_tag} ${r.err}`); }
+  const found = (JSON.parse(r.out) as { assets?: Array<{ name?: string; size?: number; digest?: string | null }> }).assets?.find((x) => x.name === a.asset_name);
+  return found ? { size: Number(found.size), digest: typeof found.digest === 'string' ? found.digest : null } : null;
+}
+
+/** Download the asset into a fresh private temporary directory and return its bytes once its size and sha256 are the ones
+ *  given; a problem otherwise. checkPrivate runs first. */
+export function fetchResultsAsset(a: ResultsAsset, bundleSha: string, gh = 'gh'): { bytes: Buffer } | { problem: string } {
+  const env = ghEnv(gh);
+  checkPrivate(a.repo, gh, env);
+  const dir = mkdtempSync(join(tmpdir(), 'sealed-raw-'));
+  try {
+    const file = join(dir, 'bundle.tar.age');
+    const r = ghRun(gh, ['release', 'download', a.release_tag, '-R', a.repo, '-p', a.asset_name, '-O', file, '--clobber'], env);
+    if (!r.ok || !existsSync(file)) return { problem: `${where(a)} could not be downloaded (gh release download ${r.err})` };
+    const bytes = readFileSync(file);
+    if (bytes.length !== a.size_bytes || sha256(bytes) !== bundleSha) return { problem: `${where(a)} is ${bytes.length} bytes with sha256 ${sha256(bytes).slice(0, 12)}, not the recorded ${a.size_bytes} bytes with ${bundleSha.slice(0, 12)}` };
+    return { bytes };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** Null when the asset is on its release with the recorded size and sha256 (GitHub's digest, or the downloaded bytes when
+ *  GitHub lists none), a problem otherwise. checkPrivate runs first. */
+export function verifyResultsAsset(a: ResultsAsset, bundleSha: string, gh = 'gh'): string | null {
+  const env = ghEnv(gh);
+  checkPrivate(a.repo, gh, env);
+  let seen: ReturnType<typeof viewAsset>;
+  try { seen = viewAsset(a, gh, env); } catch (e) { return `${where(a)} could not be read (${(e as Error).message})`; }
+  if (!seen) return `${where(a)} does not exist`;
+  if (seen.size !== a.size_bytes) return `${where(a)} is ${seen.size} bytes, not the recorded ${a.size_bytes}`;
+  if (seen.digest) return seen.digest === `sha256:${bundleSha}` ? null : `${where(a)} has GitHub digest ${seen.digest.slice(0, 19)}, not sha256:${bundleSha.slice(0, 12)}`;
+  const got = fetchResultsAsset(a, bundleSha, gh);
+  return 'problem' in got ? got.problem : null;
+}
+
+/** Put the bundle on the asset's release (made, not marked latest, when missing) unless that asset already holds these
+ *  exact bytes, then verify it; an asset of that name with other bytes is never replaced. The bytes pass through a 0600
+ *  file in dir, removed after. Returns a problem, or null once the asset verifies. checkPrivate runs first. */
+export function uploadResultsAsset(a: ResultsAsset, bytes: Uint8Array, bundleSha: string, dir: string, gh = 'gh'): string | null {
+  const env = ghEnv(gh);
+  checkPrivate(a.repo, gh, env);
+  let seen: ReturnType<typeof viewAsset>;
+  try { seen = viewAsset(a, gh, env); } catch (e) { return `${where(a)} could not be read (${(e as Error).message})`; }
+  if (seen) { const p = verifyResultsAsset(a, bundleSha, gh); return p && `${where(a)} already exists with other bytes and is never replaced (${p})`; }
+  const made = ghRun(gh, ['release', 'view', a.release_tag, '-R', a.repo, '--json', 'tagName'], env);
+  if (!made.ok) {
+    if (!made.missing) return `${where(a)}: gh release view ${made.err}`;
+    const c = ghRun(gh, ['release', 'create', a.release_tag, '-R', a.repo, '--target', 'main', '--latest=false', '--title', `sealed raw results ${a.release_tag.slice('sealed-raw-'.length)}`, '--notes', 'Encrypted (age) raw results of a sealed run, custody only (docs/sealed-custody.md); the exported line on refs/heads/custody pins each asset by sha256. Never make this repository or release public.'], env);
+    if (!c.ok) return `${where(a)}: gh release create ${c.err}`;
+  }
+  const file = join(dir, a.asset_name);
+  try {
+    writeFileSync(file, bytes, { mode: 0o600 });
+    const u = ghRun(gh, ['release', 'upload', a.release_tag, '-R', a.repo, a.asset_name], env, dir);
+    if (!u.ok) return `${where(a)}: gh release upload ${u.err}`;
+  } catch (e) { return `${where(a)}: the bundle could not be staged for upload (${(e as Error).message})`; } finally { rmSync(file, { force: true }); }
+  return verifyResultsAsset(a, bundleSha, gh);
 }
 
 /** Fetch the custody ref and reset the clone to it, holding the clone's lock and after checking every URL of remote.

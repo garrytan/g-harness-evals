@@ -18,9 +18,11 @@
  * run the export's (export.ts copies export.json last, so a partial copy lacks one of the other two). Then it proves the
  * encrypted copy exists: the custody clone is synced to refs/heads/custody, and under the clone's lock the raw results
  * bundle the export names is there with the export's results_bundle_sha256 and the access log has the run's "exported"
- * line with the same digest. Then it checks that export.json, opening-receipt.json and README.md are committed as they
- * stand (git ls-files, git diff HEAD) in a commit on a remote-tracking branch, since the export-pending/ copy under the
- * results goes too. Otherwise nothing is
+ * line with the same digest. A bundle export.ts put on a release asset (export.json's sealed_results and the exported line
+ * both name it) must instead be listed on that release of the private custody repository with the recorded size and
+ * sha256 (GitHub's digest, or the downloaded bytes when GitHub lists none), after checkPrivate. Then it checks that
+ * export.json, opening-receipt.json and README.md are committed as they stand (git ls-files, git diff HEAD) in a commit on
+ * a remote-tracking branch, since the export-pending/ copy under the results goes too. Otherwise nothing is
  * removed (HE-SEALED-014). Then it removes the opened root (only a
  * directory holding this run's opening-receipt.json), every --results directory (raw shard results, the merged results and the custody logs
  * export.ts wrote into them; each must be outside every git work tree, hold a manifest.json, trials.jsonl, shard.json or
@@ -56,7 +58,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { RunnerError } from '../../runner/errors.ts';
 import { readReceipt, receiptKind, RECEIPT_FILE, sha256 } from '../../runner/heldout/sealed.ts';
-import { custodyClone, DEFAULT_CUSTODY_CLONE, insideGitTree, readAccessLog, syncCustody, withCustodyLock } from './custody.ts';
+import { custodyClone, DEFAULT_CUSTODY_CLONE, insideGitTree, readAccessLog, resultsAssetOf, syncCustody, verifyResultsAsset, withCustodyLock, type ResultsAsset } from './custody.ts';
 import { INTAKE_ROOT, sweepStaleIntake } from './intake.ts';
 
 /** Remove the stale intake directories seal.ts --from-backup left (a SIGKILL or a machine stop skips its own removal),
@@ -71,7 +73,7 @@ function sweepIntake(): number {
   return failed.length;
 }
 
-export interface CleanupOptions { repo: string; exportJson: string; sealedRoot: string; results: string[]; images?: boolean; custody?: string; custodyUrl?: string; remote?: string; docker?: string; log?: (l: string) => void; /** Where the inventory goes (default ~/.capy/work/custody/logs). */ logDir?: string }
+export interface CleanupOptions { repo: string; exportJson: string; sealedRoot: string; results: string[]; images?: boolean; custody?: string; custodyUrl?: string; remote?: string; docker?: string; /** The gh binary that checks a release-stored bundle (default gh on PATH). */ gh?: string; log?: (l: string) => void; /** Where the inventory goes (default ~/.capy/work/custody/logs). */ logDir?: string }
 
 /** The Harbor job directories under a directory: each directory directly under its jobs/. */
 const harborJobs = (dir: string): string[] => { const j = join(dir, 'jobs'); return lstatSync(j, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(j, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(j, e.name)).sort() : []; };
@@ -102,7 +104,7 @@ export function cleanup(o: CleanupOptions): { removed: string[]; files: number; 
   const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
   const within = (p: string, dir: string) => p === dir || p.startsWith(dir + sep);
   for (const t of [root, ...o.results.map((x) => resolve(x))]) if ([exportPath, real(exportPath)].some((p) => within(p, t) || within(p, real(t)))) fail(`--export ${exportPath} is inside ${t}, which cleanup removes; the export is read from the run's sealed-results directory in the checkout, so nothing was removed`);
-  const exp = JSON.parse(readFileSync(exportPath, 'utf8')) as { run_id: string; set: string; receipt_sha256?: string; sealed_results: { repository_path: string; results_bundle_sha256: string } };
+  const exp = JSON.parse(readFileSync(exportPath, 'utf8')) as { run_id: string; set: string; receipt_sha256?: string; sealed_results: { repository_path?: string; results_bundle_sha256: string } & Record<string, unknown> };
   const receiptPath = join(dirname(exportPath), RECEIPT_FILE);
   const missing = [RECEIPT_FILE, 'README.md'].filter((n) => !existsSync(join(dirname(exportPath), n)));
   if (missing.length) fail(`${dirname(exportPath)} has export.json but no ${missing.join(' or ')}, so the public export is not a complete copy; finish it with export.ts first; nothing was removed`);
@@ -111,12 +113,20 @@ export function cleanup(o: CleanupOptions): { removed: string[]; files: number; 
   const want = join(repo, dirname(String(receipt.prereg_json)), 'sealed-results', 'export.json');
   if (receipt.run_id !== exp.run_id || exportPath !== want || !/^docs\/benchmarks\/[^/]+\/sealed-results\/export\.json$/.test(relative(repo, want))) fail(`--export ${exportPath} is not the sealed-results/export.json beside the preregistration of ${exp.run_id} (docs/benchmarks/<run>/sealed-results/export.json, where export.ts writes it); nothing was removed`);
   const clone = custodyClone({ dir: o.custody, repo, remote, custodyUrl: o.custodyUrl, custodyRemote: remote });
+  // A bundle too large for the custody branch is a release asset on the private custody repository (custody.ts resultsAsset).
+  const named = resultsAssetOf(exp.run_id, exp.sealed_results);
+  if (typeof named === 'string') fail(`${exportPath}: ${named}; nothing was removed`);
+  const asset = named as ResultsAsset | null;
   withCustodyLock(clone, () => {
     syncCustody(clone, remote);
-    const bundle = join(clone, exp.sealed_results.repository_path);
-    if (!existsSync(bundle) || sha256(readFileSync(bundle)) !== exp.sealed_results.results_bundle_sha256) fail(`refs/heads/custody has no ${exp.sealed_results.repository_path} with the export's results_bundle_sha256; the encrypted copy is not proven, so nothing was removed`);
-    if (!readAccessLog(clone).some((e) => e.event === 'exported' && e.run_id === exp.run_id && e.results_bundle_sha256 === exp.sealed_results.results_bundle_sha256)) fail(`the access log has no "exported" line for ${exp.run_id} with that digest; nothing was removed`);
+    const bundle = join(clone, String(exp.sealed_results.repository_path));
+    if (!asset && (!existsSync(bundle) || sha256(readFileSync(bundle)) !== exp.sealed_results.results_bundle_sha256)) fail(`refs/heads/custody has no ${exp.sealed_results.repository_path} with the export's results_bundle_sha256; the encrypted copy is not proven, so nothing was removed`);
+    const line = readAccessLog(clone).find((e) => e.event === 'exported' && e.run_id === exp.run_id && e.results_bundle_sha256 === exp.sealed_results.results_bundle_sha256);
+    if (!line) fail(`the access log has no "exported" line for ${exp.run_id} with that digest; nothing was removed`);
+    if (JSON.stringify(resultsAssetOf(exp.run_id, line as unknown as Record<string, unknown>)) !== JSON.stringify(asset)) fail(`the "exported" line for ${exp.run_id} does not name where export.json says the bundle is (${asset ? `${asset.repo} release ${asset.release_tag} asset ${asset.asset_name}` : exp.sealed_results.repository_path}); nothing was removed`);
   });
+  const assetProblem = asset && verifyResultsAsset(asset, exp.sealed_results.results_bundle_sha256, o.gh);
+  if (assetProblem) fail(`${assetProblem}; the encrypted copy is not proven, so nothing was removed`);
   const pub = ['export.json', RECEIPT_FILE, 'README.md'].map((n) => relative(repo, join(dirname(exportPath), n)));
   const committed = spawnSync('git', ['-C', repo, 'ls-files', '--error-unmatch', '--', ...pub], { encoding: 'utf8' }).status === 0 && spawnSync('git', ['-C', repo, 'diff', '--quiet', 'HEAD', '--', ...pub]).status === 0;
   if (!committed) fail(`${dirname(exportPath)} is not committed as it stands (git ls-files, git diff HEAD); commit and push the export first, since cleanup removes export-pending/ under the results, the only other copy; nothing was removed`);
@@ -185,7 +195,7 @@ export function cleanup(o: CleanupOptions): { removed: string[]; files: number; 
       pruned = true;
     }
   }
-  log(`CLEANUP: ${exp.run_id}: encrypted copy verified on refs/heads/custody; removed ${targets.length} plaintext director${targets.length === 1 ? 'y' : 'ies'}${laneCopies.length ? ` and ${laneCopies.length} Ubicloud lane cop${laneCopies.length === 1 ? 'y' : 'ies'} beside results (${[...new Set(laneCopies.map((p) => dirname(p)))].join(', ')}; shard-vm.json and lane.log kept)` : ''}${shardCopies.length ? ` and ${shardCopies.length} sealed shard cop${shardCopies.length === 1 ? 'y' : 'ies'} of the root a killed shard left (${shardCopies.join(', ')})` : ''} (${files} files)${pruned ? `, ${images} sealed image(s) and the build cache` : ''}`);
+  log(`CLEANUP: ${exp.run_id}: encrypted copy verified ${asset ? `as ${asset.repo} release ${asset.release_tag} asset ${asset.asset_name}, pinned on` : 'on'} refs/heads/custody; removed ${targets.length} plaintext director${targets.length === 1 ? 'y' : 'ies'}${laneCopies.length ? ` and ${laneCopies.length} Ubicloud lane cop${laneCopies.length === 1 ? 'y' : 'ies'} beside results (${[...new Set(laneCopies.map((p) => dirname(p)))].join(', ')}; shard-vm.json and lane.log kept)` : ''}${shardCopies.length ? ` and ${shardCopies.length} sealed shard cop${shardCopies.length === 1 ? 'y' : 'ies'} of the root a killed shard left (${shardCopies.join(', ')})` : ''} (${files} files)${pruned ? `, ${images} sealed image(s) and the build cache` : ''}`);
   if (inventory) log(`CLEANUP: inventory: ${jobs.length} Harbor job director${jobs.length === 1 ? 'y' : 'ies'} removed with the director${targets.length === 1 ? 'y' : 'ies'} holding them, ${images} sealed image(s) removed${repoSet && !o.images ? ' (a repo set\'s task images are always removed)' : ''}; the list is in ${inventory} (custody only)`);
   if (unresolvedVms.length) log(`CLEANUP: unresolved VM cleanup: ${unresolvedVms.join(', ')} (no confirmed destroy in shard-vm.json); sweep with bash scripts/ubicloud/ubi-runner.sh list --mine and down <vm>`);
   if (unresolvedCopies.length) log(`CLEANUP: unresolved sealed shard copies: ${unresolvedCopies.join(', ')} (named by sealed-root-copy.path, but no readable opening receipt binds them to a run); inspect and remove them by hand`);
