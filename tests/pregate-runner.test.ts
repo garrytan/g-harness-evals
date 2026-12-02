@@ -28,12 +28,17 @@ const repo = join(tmp, 'repo');
 mkdirSync(repo);
 writeFileSync(join(repo, 'real.test.ts'), "import { expect, test } from 'bun:test';\ntest('real', () => expect(1).toBe(1));\n");
 const BUN_PATH = `${dirname(process.execPath)}:/usr/bin:/bin`;
-const FIXTURES = ['tasks/community-claims/rules/a/solution/files/test/cli.spec.ts', './tasks/community-claims/rules/b/environment/app/x.test.ts'];
+const FIXTURES = [
+  'tasks/community-claims/rules/a/solution/files/test/cli.spec.ts',
+  './tasks/community-claims/rules/b/environment/app/x.test.ts',
+  'tasks/week-eng/demo-2026-10-01/environment/snapshots/abc/packages/core/src/a.test.ts',
+  './tasks/week-eng/demo-2026-10-01/t01/tests/hidden/packages/core/src/b.spec.ts',
+];
 
 test('a fixtures-only selection exits 0 with a skip record and runs nothing', () => {
   const r = run(FIXTURES, repo, BUN_PATH);
   expect(r.status).toBe(0);
-  expect(record(r.out)).toEqual([{ ran: 0, skipped: 2, reason: 'community-claims fixtures' }]);
+  expect(record(r.out)).toEqual([{ ran: 0, skipped: 4, reason: 'task fixtures' }]);
   expect(r.out).not.toContain('Ran ');
 });
 
@@ -41,7 +46,7 @@ test('fixtures beside a real test still run the real test', () => {
   const r = run([...FIXTURES, 'real.test.ts'], repo, BUN_PATH);
   expect(r.status).toBe(0);
   expect(r.out).toMatch(/Ran 1 test across 1 file/);
-  expect(r.out).toContain('skipped 2 fixtures');
+  expect(r.out).toContain('skipped 4 fixtures');
   expect(record(r.out)).toEqual([]);
 });
 
