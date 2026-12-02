@@ -109,6 +109,22 @@ test('run-tests.sh runs the PROXY files that exist, skips the missing ones and s
   expect({ status: none.status, ran: none.stdout.includes('phase 1'), message: none.stderr.includes('no PROXY file exists') }).toEqual({ status: 2, ran: false, message: true });
 });
 
+// Value: protects=the full run's parallel phase collects only files under tests/, so a task's own upstream tests (a
+// tests/ folder under tasks/) never run on main, and the ignore patterns still keep the other phases' files out of it;
+// fails_when=phase 3 goes back to bare `bun test tests/`, which bun reads as a path filter that matches tasks/*/tests/;
+// why_new=main's full run failed on #694's tasks/week-eng/**/tests/hidden files (internal-task); seam=a copy of the script
+// over stub test files in a temp dir; no_claim=the real suite's results.
+test('run-tests.sh runs only files under tests/ and keeps the other phases out of phase 3', () => {
+  const dir = fixture();
+  const [serial] = phase('SERIAL');
+  mkdirSync(join(dir, 'tasks/x/tests/hidden'), { recursive: true });
+  writeFileSync(join(dir, 'tasks/x/tests/hidden/upstream.test.ts'), "import { test } from 'bun:test';\ntest('upstream', () => { throw new Error('ran'); });\n");
+  const out = join(dir, 'junit');
+  const r = spawnSync('bash', [join(dir, 'scripts/run-tests.sh'), '--junit-dir', out], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: dir, HE_TEST_PARALLEL: '2' } });
+  const main = readFileSync(join(out, 'main.xml'), 'utf8');
+  expect({ status: r.status, other: main.includes('other.test.ts'), upstream: main.includes('upstream'), serial: main.includes(serial!.slice('tests/'.length)) }).toEqual({ status: 0, other: true, upstream: false, serial: false });
+});
+
 // Value: protects=a pull request's selected run keeps the four phases (builders first, PROXY files one at a time, serial
 // files alone) and runs nothing it was not given; fails_when=--only runs an unlisted file, drops a listed one, or runs a
 // PROXY or serial file in the parallel phase; why_new=PR test selection (scripts/ci/select-tests.ts); seam=a copy of the script over stub test

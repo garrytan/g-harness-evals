@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The keyless test suite (every file bun test tests/ runs) in four phases, for the CI checks job and
+# The keyless test suite (every file bun test ./tests/ runs) in four phases, for the CI checks job and
 # scripts/ubicloud/checks.sh. Phase 1 runs BUILDERS: they docker-build the images other test files look for when they
 # load (harness-eval/claude-code:dev, codex:dev, fake:dev), and a file that loaded before an image existed skips its
 # docker cases, so run beside the builders those files (claude-code-sdk-driver, instruction-route-cc-codex,
@@ -137,7 +137,7 @@ report proxy
 bun test "${proxy[@]/#/./}" "${one_at_a_time[@]}" "${reporter[@]}" || rc=$?
 echo "run-tests: phase 3: every other test file"
 report main
-bun test tests/ "${ignore[@]}" "${parallel[@]}" "${reporter[@]}" || rc=$?
+bun test ./tests/ "${ignore[@]}" "${parallel[@]}" "${reporter[@]}" || rc=$?
 echo "run-tests: phase 4 (serial): ${SERIAL[*]}"
 report serial
 bun test "${SERIAL[@]/#/./}" --timeout=30000 "${reporter[@]}" || rc=$?
