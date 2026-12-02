@@ -61,6 +61,7 @@
 | [gstack-check.sh](gstack-check.sh), [gstack-check.ts](gstack-check.ts), [install-check-gstack-prereg.json](install-check-gstack-prereg.json) | the keyless gstack install check (install-check.sh step 6) and its preregistration |
 | [gstack-exposure.ts](gstack-exposure.ts) | gstack arms (internal-task): the skills each host listed in the first agent-loop request against the arm's lock, removed skills seen, skill opens and section reads, listing bytes and opened-body tokens, per trial |
 | [ablation.ts](ablation.ts) | the frozen analysis of the gstack skill ablation (internal-task), read from [ablation-spec.json](../../docs/benchmarks/2026-11-10-gstack-skill-ablation/ablation-spec.json): `headroom` (stage 0, the none arm on each model's subset), `select` (stage 0, the minus arms and the diet from full-arm open rates), `opens` (amendment 2: re-measures each gstack record's opens from its unchanged capture, for `select --opens`) and `analyze` (main stage: per-arm rates, tokens and cost per solve, task-level pairs with Holm, pooled readings and the per-skill verdicts). `--stages` takes `plan.ts show --stages-out`, so a rerun record counts in the stage that planned its trial |
+| [context_arms.py](context_arms.py), [context-arms/](context-arms/), [context-audit.ts](context-audit.ts), [d1-analyze.ts](d1-analyze.ts), [d1-tasks.ts](d1-tasks.ts) | the context arms of `context-folding-2026-12` ([Context arms](#context-arms)): the plain, fold and api arms at a token budget, the per-trial budget and part-ran audit with its pilot check, and the frozen analysis |
 
 ## The preregistration (`frontier-harbor/1`)
 
@@ -399,6 +400,26 @@ QM (yc-software/qm, pinned in `harnesses/qm/pin.json`) is a service, not a CLI, 
 - **Settings.** Effort high through QM's org runtime. Housekeeping stays at QM's shipped default: Haiku 5.5 for utility calls and Sonnet 5.5 for session titles on Opus, GPT-5.6 Luna on Sol, the cell model on a custom provider (Carbon, particle-1). Setup checks that every title model QM's source names at the commit is allowed in the trial's proxy slot, and that QM's model registry at the commit has an Anthropic or OpenAI cell model. GPT-6.2 Sol is in the registry at the 77024e79 pin but not at the older 90e4ced7. pin.json carries one GPT-6.2 Sol row with no harness restriction, shared with the MCP-at-scale Codex cells, and `harnesses.qm.models` lists it. The task goes to QM as a person's message (`origin: {kind: "human", messageTs}` on POST /v1/turns, `qm-call.mjs`), because QM treats a turn with no origin as an automated caller, which changes its memory, screening, approvals and author checks. At the pin, a keyless run sent the model byte-identical requests either way. The command policy has no rules, so a headless turn never stops for approval. QM's budget is off and the ledger lease caps spend.
 - **Secrets.** The per-trial token goes to core alone, through a 0600 env file deleted once core starts. The task container gets no QM credential, and core's log is redacted.
 - **Check.** `qm-install-check.sh` runs one keyless trial per model against the fake upstream, plus the ZDR, web-tools and canary checks, and writes `install-check-qm.json`. On the counted Ubicloud path, a shard of QM cells takes this check as its smoke and as its `--install-check` lane (`scripts/ubicloud/vm-shard.sh`), so the web-tools check finds QM's captures, and `run-shard.sh --zdr-gate` takes its results directory (it reads `install-check-qm.json`). A shard can't mix QM cells with another harness's, because QM's check runs only its own cells. One metered trial each on Opus 5.5, GPT-6.1 Sol and Gemini 4 Carbon (`install-check-qm-smoke.json`, $0.18 in all) showed the real providers accept QM's requests, including Carbon's top-level `reasoning_effort` and replayed `reasoning_details` on OpenRouter; particle-1's live check is the paid MCP-at-scale QM pilot (Amendment 6). Unit tests: `tests/frontier-harbor-qm.test.ts`.
+
+## Context arms
+
+A cell's `context` block, `{ "arm": "plain" | "fold" | "api", "budget": 32000 | 64000 }`, squeezes the model's window so each request carries at most `budget` input tokens (`context_arms.py`). Every arm runs with a window of the budget plus a 16,000-token output cap and that output cap.
+
+- **plain:** the harness's own context handling (OpenClaw, Claude Code or Codex), nothing added.
+- **fold (OpenClaw only):** `context-arms/he-fold`, a context engine that owns compaction. When OpenClaw's budget check asks it to compact, it replaces the oldest tool outputs with short digests, each with an id, and the model can read one back with `unfold(id)`. The outputs of the last 2 tool-calling steps stay whole. If OpenClaw asks again before a request went out, it hands over to OpenClaw's own compaction.
+- **api (OpenClaw only):** `context-arms/he-ctxapi`. Past 85% of the budget, tool outputs carry a one-line cue, and the model can call `context_compact(summary, keep_recent)`. OpenClaw has no call to re-assemble the current turn on demand, so the plugin applies a staged compaction by making the next step's budget check fail before anything is sent. If the model never calls it, OpenClaw's own compaction runs. The audit fails a trial whose request carried the placeholder that forces the check.
+- **OpenClaw version:** an OpenClaw context cell needs `harness_versions.openclaw` set to a release in `pin.json` with `context_engine: true` (2026.11.12), so every arm runs the same OpenClaw.
+
+Errors, each stopping the trial before the agent starts:
+
+| Code | What happened | Fix |
+|---|---|---|
+| HE-CONTEXT-001 | the cell's context block names an arm, budget or harness the arms don't take | use an arm and budget the message lists, on a harness the arm runs on |
+| HE-CONTEXT-002 | a plugin file couldn't be written, or `openclaw plugins inspect <plugin> --runtime --json` didn't show the engine and its tool loaded; the error carries the last 300 characters of its stderr | run that inspect command in the task container and read the error |
+| HE-CONTEXT-003 | the installed `openclaw --version` isn't the job's version | set `harness_versions.openclaw` to a pinned release with `context_engine: true` and read the install log |
+| HE-CONTEXT-004 | `d1-tasks.ts --check`: the run's task list isn't what d1-tasks.ts builds from its source | rerun `bun scripts/frontier-harbor/d1-tasks.ts` and commit the result |
+
+`context-audit.ts` reads each trial's proxy usage lines and captured requests: the largest agent-loop request against its budget (a request over it is a budget breach), and the counters that show the arm's part ran. `--pilot-check` is the per-arm pilot gate. `d1-analyze.ts` is the frozen analysis.
 
 ## Known gaps
 

@@ -1,0 +1,44 @@
+{
+ "schema": "frontier-harbor/1",
+ "run_id": "context-folding-2026-12-pilot3",
+ "task_list": {
+  "file": "scripts/frontier-harbor/pin-swe-rebench-07-2026.json"
+ },
+ "shared_order_seed": "context-folding-2026-11",
+ "cap_usd": 12,
+ "reserve_usd": 0,
+ "concurrency": 1,
+ "harness_versions": {
+  "openclaw": "2026.11.12"
+ },
+ "cells": [
+  {
+   "id": "oc-opus-api-64k",
+   "model": "anthropic:claude-opus-5-5",
+   "harness": "openclaw",
+   "attempts": 1,
+   "tasks": {
+    "from": 0,
+    "to": 6
+   },
+   "stage": "core",
+   "priority": 1,
+   "task_list": {
+    "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+   },
+   "context": {
+    "arm": "api",
+    "budget": 64000
+   }
+  }
+ ],
+ "shards": [
+  {
+   "name": "r-opus-api",
+   "cells": [
+    "oc-opus-api-64k"
+   ],
+   "lease_usd": 11
+  }
+ ]
+}

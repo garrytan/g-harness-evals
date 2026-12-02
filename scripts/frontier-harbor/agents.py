@@ -55,6 +55,7 @@ from harbor.agents.options import InstalledAgentOptions
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
+import context_arms as cx
 import delivery as dl
 import frontier_settings as fs
 import qm_harbor as qm
@@ -94,15 +95,17 @@ class _Frontier:
 
     HARNESS = ""
     LAUNCH = ""
-    KWARGS = ("broker_url", "cell", "attempt", "gstack", "delivery")
+    KWARGS = ("broker_url", "cell", "attempt", "gstack", "delivery", "context")
     GSTACK_REMOTE_TAR = "/tmp/gstack-arm.tar.gz"
+    _frontier_context: dict[str, Any] | None = None
 
     @classmethod
     def parse_options(cls, kwargs: Mapping[str, Any] | None = None, env: Mapping[str, str] | None = None) -> Any:
         return super().parse_options({k: v for k, v in (kwargs or {}).items() if k not in cls.KWARGS}, env)
 
-    def __init__(self, *args: Any, broker_url: str | None = None, cell: str | None = None, attempt: int | None = None, gstack: dict[str, Any] | None = None, delivery: dict[str, Any] | None = None, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, broker_url: str | None = None, cell: str | None = None, attempt: int | None = None, gstack: dict[str, Any] | None = None, delivery: dict[str, Any] | None = None, context: dict[str, Any] | None = None, **kwargs: Any) -> None:
         model = cell_model(kwargs.get("model_name"))
+        self._frontier_context = cx.resolve(self.HARNESS, context) if context is not None else None
         kwargs.update(fs.harbor_kwargs(self.HARNESS, model))
         release = gstack is not None and fs.is_gstack_release(gstack)
         if release:
@@ -140,10 +143,10 @@ class _Frontier:
         job = Path(self.logs_dir).parent.parent.name
         slot = await asyncio.to_thread(bind_slot, self._frontier_broker, self.frontier_trial, self.HARNESS, self._frontier_model, self._frontier_cell, self._frontier_attempt, job)
         self._frontier_url = slot["base_url"]
-        self._extra_env.update(fs.container_env(self.HARNESS, self._frontier_model, slot["base_url"], slot["token"], self._frontier_gstack))
+        self._extra_env.update(fs.container_env(self.HARNESS, self._frontier_model, slot["base_url"], slot["token"], self._frontier_gstack, self._frontier_context))
 
     def _write_settings(self) -> None:
-        settings = fs.harness_settings(self.HARNESS, self._frontier_model, self._frontier_gstack_release, getattr(self, "_frontier_version", None))
+        settings = fs.harness_settings(self.HARNESS, self._frontier_model, self._frontier_gstack_release, getattr(self, "_frontier_version", None), self._frontier_context)
         settings["trial"] = self.frontier_trial
         settings["cell"] = self._frontier_cell
         settings["attempt"] = self._frontier_attempt
@@ -247,11 +250,11 @@ class _Frontier:
         if not self._frontier_checks["gstack"]["matches"]:
             raise RuntimeError(f"HE-FRONTIER-002 the gstack arm did not install as built: {facts} (expected {want})")
 
-    async def _frontier_sh(self, environment: BaseEnvironment, command: str, code: str, what: str) -> str:
+    async def _frontier_sh(self, environment: BaseEnvironment, command: str, code: str, what: str, refused: type[Exception] = dl.DeliveryRefused) -> str:
         try:
             res = await self.exec_as_agent(environment, command=command)
         except Exception as e:
-            raise dl.DeliveryRefused(code, f"{what} failed: {str(e)[-400:]}") from None
+            raise refused(code, f"{what} failed: {str(e)[-400:]}") from None
         return (res.stdout or "").strip()
 
     async def _frontier_gstack_probe(self, environment: BaseEnvironment, when: str) -> list[str]:
@@ -366,6 +369,50 @@ class _Frontier:
             pass
 
 
+class _VendoredNvm:
+    """Harbor's Pi, OpenClaw and Codex install Node by piping nvm's install script from raw.githubusercontent.com. The
+    SWE-rebench source's blocklist refuses *.githubusercontent.com (pin-swe-rebench-07-2026.json egress.why), so every
+    fresh-set Pi trial ended at setup with no model request (HE-FRONTIER-006, s05 on 2026-11-19), and so did OpenClaw and
+    Codex in the context run's keyless check (internal-task, 2026-11-30). In a task source environment the same nvm v0.40.2
+    files, vendored under vendor/nvm-v0.40.2 and checked against NVM_SHA256, are copied into ~/.nvm instead, and the rest of
+    Harbor's install runs unchanged (Node from nodejs.org and the harness from the npm registry, neither refused).
+    Terminal-Bench cells keep Harbor's install as it is. NVM_CURLS holds each class's piped nvm install command, byte for
+    byte as Harbor 0.24.0 writes it."""
+
+    NVM_CURLS = (
+        "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | env -u NODE_VERSION bash",
+        "curl -fsSL --retry 5 --retry-delay 2 $retry_all https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | bash",
+        "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | bash",
+    )
+    NVM_VENDOR = fs.HERE / "vendor" / "nvm-v0.40.2"
+    NVM_REMOTE = "/tmp/frontier-nvm"
+    NVM_SHA256 = {
+        "nvm.sh": "9290aec6cc2efc89273e16a77214eb37303caaff8c943102de5116fdef47ba86",
+        "nvm-exec": "e6b7a2bafac6994e1ba14282cff82c75476fba0788f68a9ecf558dfdf3331621",
+    }
+
+    async def install(self, environment: BaseEnvironment) -> None:
+        from egress import SourceBlocklistDockerEnvironment
+
+        self._frontier_nvm_staged = isinstance(environment, SourceBlocklistDockerEnvironment)
+        if self._frontier_nvm_staged:
+            self._frontier_checks["nvm"] = "vendored v0.40.2"
+            for name, sha in self.NVM_SHA256.items():
+                if hashlib.sha256((self.NVM_VENDOR / name).read_bytes()).hexdigest() != sha:
+                    raise RuntimeError(f"HE-FRONTIER-002 vendor/nvm-v0.40.2/{name} is not the sha256 _VendoredNvm pins")
+            await environment.upload_dir(self.NVM_VENDOR, self.NVM_REMOTE)
+        await super().install(environment)
+
+    async def _exec(self, environment: BaseEnvironment, command: str, *args: Any, **kwargs: Any) -> Any:
+        if getattr(self, "_frontier_nvm_staged", False):
+            curl = next((c for c in self.NVM_CURLS if c in command), None)
+            if curl is not None:
+                command = command.replace(curl, (
+                    f'mkdir -p "$HOME/.nvm" && cp {self.NVM_REMOTE}/nvm.sh {self.NVM_REMOTE}/nvm-exec "$HOME/.nvm/" && '
+                    'chmod 755 "$HOME/.nvm/nvm-exec"'))
+        return await super()._exec(environment, command, *args, **kwargs)
+
+
 class FrontierClaudeCode(_Frontier, ClaudeCode):
     HARNESS = "claude-code"
     LAUNCH = "claude --verbose --output-format=stream-json"
@@ -400,12 +447,12 @@ class FrontierClaudeCode(_Frontier, ClaudeCode):
                     self._write_settings()
 
 
-class FrontierCodex(_Frontier, Codex):
+class FrontierCodex(_VendoredNvm, _Frontier, Codex):
     HARNESS = "codex"
     LAUNCH = "codex exec "
 
     def _build_effective_config(self, openai_base_url: str | None = None) -> dict[str, Any]:
-        return fs.codex_config(self._frontier_model, self._frontier_url)
+        return fs.codex_config(self._frontier_model, self._frontier_url, self._frontier_context)
 
 
 class FrontierHermes(_Frontier, Hermes):
@@ -498,7 +545,7 @@ class FrontierHermes(_Frontier, Hermes):
         self._write_settings()
 
 
-class FrontierOpenClaw(_Frontier, OpenClaw):
+class FrontierOpenClaw(_VendoredNvm, _Frontier, OpenClaw):
     """Harbor's OpenClaw class on Node 24: OpenClaw 2026.10.6 refuses Node 22 (engines >=24.22.1 <25), which Harbor's
     commands name; every command Harbor runs gets the pinned Node major instead. Particle and openrouter are added to
     Harbor's providers with no variable forwarded for them: the overlay's particle provider reads the per-trial token from
@@ -524,7 +571,7 @@ class FrontierOpenClaw(_Frontier, OpenClaw):
     def _provider_env_keys(cls, provider: str) -> tuple[str, ...]:
         return () if provider in ("particle", "openrouter", "google") else super()._provider_env_keys(provider)
 
-    async def _exec(self, environment: BaseEnvironment, command: str, *args: Any, **kwargs: Any) -> Any:
+    async def _exec_node(self, environment: BaseEnvironment, command: str, *args: Any, **kwargs: Any) -> Any:
         command = command.replace("nvm install 22", "nvm install " + self.NODE).replace("nvm use 22", "nvm use " + self.NODE)
         return await super()._exec(environment, command, *args, **kwargs)
 
@@ -532,6 +579,30 @@ class FrontierOpenClaw(_Frontier, OpenClaw):
         res = await environment.exec(command=". ~/.nvm/nvm.sh >/dev/null && nvm use %s >/dev/null && node -v && openclaw --version" % self.NODE)
         words = (res.stdout or "").split()
         self._frontier_checks.update({"node": words[0] if words else None, "openclaw_version": " ".join(words[1:]) or None})
+        if self._frontier_context is None:
+            return
+        want = getattr(self, "_version", None)
+        if want and (len(words) < 3 or words[2] != want):
+            raise cx.ContextRefused("HE-CONTEXT-003", f"the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}; fix: set harness_versions.openclaw to a pin.json release with context_engine: true and check its npm install in agent/install logs")
+        files = cx.files(self._frontier_context)
+        if files:
+            await self.exec_as_root(environment, command=f"mkdir -p {cx.ROOT} && chmod 755 {cx.ROOT}")
+            for f in files:
+                res = await self.exec_as_root(environment, command=f["command"])
+                if getattr(res, "return_code", 0) not in (0, None):
+                    raise cx.ContextRefused("HE-CONTEXT-002", f"writing {f['path']} exited {res.return_code}: {str(getattr(res, 'stderr', '') or '')[-300:]!r}; fix: check that the task container lets root write {cx.ROOT}")
+        self._frontier_context_check = cx.launch_check(self._frontier_context, self.NODE)
+
+    async def _exec(self, environment: BaseEnvironment, command: str, *args: Any, **kwargs: Any) -> Any:
+        check = getattr(self, "_frontier_context_check", None)
+        if check is not None and self.LAUNCH in command:
+            self._frontier_context_check = None
+            got = (await self._frontier_sh(environment, check["command"], "HE-CONTEXT-002", check["name"], cx.ContextRefused)).strip()
+            self._frontier_checks["context_launch_check"] = {"name": check["name"], "got": got[-300:], "ok": got.splitlines()[-1:] == [check["expect"]]}
+            self._write_settings()
+            if not self._frontier_checks["context_launch_check"]["ok"]:
+                raise cx.ContextRefused("HE-CONTEXT-002", f"{check['name']}: got {got[-300:]!r}; the arm is not loaded, so the trial stops before the agent starts; fix: run the check's openclaw plugins inspect command in the task container and read its error (scripts/frontier-harbor/README.md, Context arms)")
+        return await self._exec_node(environment, command, *args, **kwargs)
 
     async def _frontier_before_gstack(self, environment: BaseEnvironment) -> None:
         """openclaw.json in place as Harbor's run() writes it (its setup baseline, then our full config copied over it)."""
@@ -542,7 +613,7 @@ class FrontierOpenClaw(_Frontier, OpenClaw):
 
     def _build_full_openclaw_config(self) -> dict[str, Any]:
         cfg = super()._build_full_openclaw_config()
-        overlay = fs.openclaw_config(self._frontier_model, self._frontier_url)
+        overlay = fs.openclaw_config(self._frontier_model, self._frontier_url, self._frontier_context)
         deny = overlay["tools"].pop("deny")
         self._deep_merge(cfg, overlay)
         cfg["tools"]["deny"] += [d for d in deny if d not in cfg["tools"]["deny"]]
@@ -551,42 +622,11 @@ class FrontierOpenClaw(_Frontier, OpenClaw):
         return cfg
 
 
-class FrontierPi(_Frontier, Pi):
-    """Harbor's Pi installs Node by piping nvm's install script from raw.githubusercontent.com. The SWE-rebench source's
-    blocklist refuses *.githubusercontent.com (pin-swe-rebench-07-2026.json egress.why), so every fresh-set Pi trial ended
-    at setup with no model request (HE-FRONTIER-006, s05 on 2026-11-19). In a task source environment the same nvm v0.40.2
-    files, vendored under vendor/nvm-v0.40.2 and checked against NVM_SHA256, are copied into ~/.nvm instead, and the rest of
-    Harbor's install runs unchanged (Node from nodejs.org and Pi from the npm registry, neither refused). Terminal-Bench
-    cells keep Harbor's install as it is."""
+class FrontierPi(_VendoredNvm, _Frontier, Pi):
+    """Pi, with nvm vendored on a task source (_VendoredNvm)."""
 
     HARNESS = "pi"
     LAUNCH = "pi --print --mode json"
-    NVM_CURL = "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | env -u NODE_VERSION bash"
-    NVM_VENDOR = fs.HERE / "vendor" / "nvm-v0.40.2"
-    NVM_REMOTE = "/tmp/frontier-nvm"
-    NVM_SHA256 = {
-        "nvm.sh": "9290aec6cc2efc89273e16a77214eb37303caaff8c943102de5116fdef47ba86",
-        "nvm-exec": "e6b7a2bafac6994e1ba14282cff82c75476fba0788f68a9ecf558dfdf3331621",
-    }
-
-    async def install(self, environment: BaseEnvironment) -> None:
-        from egress import SourceBlocklistDockerEnvironment
-
-        self._frontier_nvm_staged = isinstance(environment, SourceBlocklistDockerEnvironment)
-        if self._frontier_nvm_staged:
-            self._frontier_checks["nvm"] = "vendored v0.40.2"
-            for name, sha in self.NVM_SHA256.items():
-                if hashlib.sha256((self.NVM_VENDOR / name).read_bytes()).hexdigest() != sha:
-                    raise RuntimeError(f"HE-FRONTIER-002 vendor/nvm-v0.40.2/{name} is not the sha256 FrontierPi pins")
-            await environment.upload_dir(self.NVM_VENDOR, self.NVM_REMOTE)
-        await super().install(environment)
-
-    async def _exec(self, environment: BaseEnvironment, command: str, *args: Any, **kwargs: Any) -> Any:
-        if getattr(self, "_frontier_nvm_staged", False) and self.NVM_CURL in command:
-            command = command.replace(self.NVM_CURL, (
-                f'mkdir -p "$HOME/.nvm" && cp {self.NVM_REMOTE}/nvm.sh {self.NVM_REMOTE}/nvm-exec "$HOME/.nvm/" && '
-                'chmod 755 "$HOME/.nvm/nvm-exec"'))
-        return await super()._exec(environment, command, *args, **kwargs)
 
     def build_cli_flags(self) -> str:
         """Harbor's Pi puts these flags right before the instruction, which it passes as an argument. Pi 1.5.0 reads an

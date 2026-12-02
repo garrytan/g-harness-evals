@@ -1,0 +1,113 @@
+{
+ "schema": "stage0/1",
+ "unforced_activation_rate": 0.5,
+ "baseline_pass_rate": 0.45454545454545453,
+ "plain_arm_fp_rate": 0.0,
+ "spend_usd": 22.5986,
+ "rule": "R139 Stage-0: the part under test activates unforced in at least 50% of trials, the plain baseline sits below a 75% ceiling, and the plain arm shows the marker in under 10% of trials",
+ "note": "Read from uncounted 64K pilot trials already run (no new spend): context-audit.ts lines over the pilot results. Activation counts a fold trial whose he-fold log shows a fold and whose captured requests carry a fold digest. Baseline counts scored plain trials (model_error left out).",
+ "sources": {
+  "pilot": "docs/benchmarks/2026-11-30-context-folding/pilot (run context-folding-2026-11-pilot, shard p-plain)",
+  "pilot2": "docs/benchmarks/2026-11-30-context-folding/pilot-2 (run context-folding-2026-11-pilot2, shards q-opus-fold, q-sol-a, q-sol-b)"
+ },
+ "activation": {
+  "arm": "fold",
+  "budget": 64000,
+  "trials": 12,
+  "activated": 6,
+  "rate": 0.5,
+  "by_model": {
+   "opus": {
+    "trials": 6,
+    "activated": 3
+   },
+   "sol": {
+    "trials": 6,
+    "activated": 3
+   }
+  },
+  "trial_ids": [
+   "context-folding-2026-11-pilot2/oc-opus-fold-64k/cloudflare__vinext-1371/a1",
+   "context-folding-2026-11-pilot2/oc-opus-fold-64k/kestra-io__kestra-16067/a1",
+   "context-folding-2026-11-pilot2/oc-opus-fold-64k/langchain4j__langchain4j-5328/a1",
+   "context-folding-2026-11-pilot2/oc-opus-fold-64k/pydantic__pydantic-ai-5842/a1",
+   "context-folding-2026-11-pilot2/oc-opus-fold-64k/stablyai__orca-4331/a1",
+   "context-folding-2026-11-pilot2/oc-opus-fold-64k/withcoral__coral-1179/a1",
+   "context-folding-2026-11-pilot2/oc-sol-fold-64k/cloudflare__vinext-1371/a1",
+   "context-folding-2026-11-pilot2/oc-sol-fold-64k/kestra-io__kestra-16067/a1",
+   "context-folding-2026-11-pilot2/oc-sol-fold-64k/langchain4j__langchain4j-5328/a1",
+   "context-folding-2026-11-pilot2/oc-sol-fold-64k/pydantic__pydantic-ai-5842/a1",
+   "context-folding-2026-11-pilot2/oc-sol-fold-64k/stablyai__orca-4331/a1",
+   "context-folding-2026-11-pilot2/oc-sol-fold-64k/withcoral__coral-1179/a1"
+  ],
+  "activated_ids": [
+   "context-folding-2026-11-pilot2/oc-opus-fold-64k/cloudflare__vinext-1371/a1",
+   "context-folding-2026-11-pilot2/oc-opus-fold-64k/pydantic__pydantic-ai-5842/a1",
+   "context-folding-2026-11-pilot2/oc-opus-fold-64k/stablyai__orca-4331/a1",
+   "context-folding-2026-11-pilot2/oc-sol-fold-64k/cloudflare__vinext-1371/a1",
+   "context-folding-2026-11-pilot2/oc-sol-fold-64k/pydantic__pydantic-ai-5842/a1",
+   "context-folding-2026-11-pilot2/oc-sol-fold-64k/stablyai__orca-4331/a1"
+  ]
+ },
+ "baseline": {
+  "arm": "plain",
+  "budget": 64000,
+  "trials": 18,
+  "scored": 11,
+  "passes": 5,
+  "rate": 0.45454545454545453,
+  "by_model": {
+   "opus": {
+    "scored": 5,
+    "passes": 2
+   },
+   "sol": {
+    "scored": 6,
+    "passes": 3
+   }
+  },
+  "trial_ids": [
+   "context-folding-2026-11-pilot/oc-opus-plain-64k/cloudflare__vinext-1371/a1",
+   "context-folding-2026-11-pilot/oc-opus-plain-64k/kestra-io__kestra-16067/a1",
+   "context-folding-2026-11-pilot/oc-opus-plain-64k/langchain4j__langchain4j-5328/a1",
+   "context-folding-2026-11-pilot/oc-opus-plain-64k/pydantic__pydantic-ai-5842/a1",
+   "context-folding-2026-11-pilot/oc-opus-plain-64k/stablyai__orca-4331/a1",
+   "context-folding-2026-11-pilot/oc-opus-plain-64k/withcoral__coral-1179/a1",
+   "context-folding-2026-11-pilot/oc-sol-plain-64k/cloudflare__vinext-1371/a1",
+   "context-folding-2026-11-pilot/oc-sol-plain-64k/kestra-io__kestra-16067/a1",
+   "context-folding-2026-11-pilot/oc-sol-plain-64k/langchain4j__langchain4j-5328/a1",
+   "context-folding-2026-11-pilot/oc-sol-plain-64k/pydantic__pydantic-ai-5842/a1",
+   "context-folding-2026-11-pilot/oc-sol-plain-64k/stablyai__orca-4331/a1",
+   "context-folding-2026-11-pilot/oc-sol-plain-64k/withcoral__coral-1179/a1",
+   "context-folding-2026-11-pilot2/oc-sol-plain-64k/cloudflare__vinext-1371/a1",
+   "context-folding-2026-11-pilot2/oc-sol-plain-64k/kestra-io__kestra-16067/a1",
+   "context-folding-2026-11-pilot2/oc-sol-plain-64k/langchain4j__langchain4j-5328/a1",
+   "context-folding-2026-11-pilot2/oc-sol-plain-64k/pydantic__pydantic-ai-5842/a1",
+   "context-folding-2026-11-pilot2/oc-sol-plain-64k/stablyai__orca-4331/a1",
+   "context-folding-2026-11-pilot2/oc-sol-plain-64k/withcoral__coral-1179/a1"
+  ]
+ },
+ "plain_false_positive": {
+  "trials": 18,
+  "with_marker": 0,
+  "rate": 0.0
+ },
+ "api_call_rate_reported": {
+  "sol_64k": {
+   "trials": 6,
+   "cued": 5,
+   "called": 5
+  },
+  "opus_64k": {
+   "trials": 18,
+   "cued": 0,
+   "called": 0
+  }
+ },
+ "spend_by_cell_usd": {
+  "oc-opus-fold-64k (pilot2)": 11.0011,
+  "oc-sol-fold-64k (pilot2)": 2.3695,
+  "oc-sol-plain-64k (pilot2)": 2.7901,
+  "oc-opus-plain-64k (pilot)": 6.4379
+ }
+}

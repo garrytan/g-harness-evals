@@ -21,6 +21,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import context_arms as cx
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 PIN = json.loads((HERE / "pin.json").read_text())
@@ -280,12 +282,13 @@ def workspace_git_agent_command() -> str:
     return 'echo "AGENT_GIT git=$(command -v git || echo none) origin_main=$(git rev-parse --verify -q origin/main 2>/dev/null || echo none) pwd=$(pwd -P)"'
 
 
-def model_spec(model: str) -> dict[str, Any]:
-    """The pin.json row of a provider:model id, with its provider and bare name."""
+def model_spec(model: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The pin.json row of a provider:model id, with its provider and bare name; with a resolved D1 context block
+    (context.py), the arm's window and output cap in place of the model's own."""
     if model not in PIN["models"]:
         raise ValueError(f"model {model} is not in scripts/frontier-harbor/pin.json models ({', '.join(PIN['models'])})")
     provider, name = model.split(":", 1)
-    return {**PIN["models"][model], "id": model, "name": name, "provider": provider}
+    return cx.limits({**PIN["models"][model], "id": model, "name": name, "provider": provider}, context)
 
 
 def check_cell(harness: str, model: str) -> dict[str, Any]:
@@ -336,9 +339,10 @@ def _pin_text(path: str) -> str:
     return (REPO / path).read_text()
 
 
-def codex_config(model: str, url: str) -> dict[str, Any]:
-    """Our harnesses/codex/config/config.toml for the cell, effort high, the trial's proxy route and the model's window."""
-    spec = model_spec(model)
+def codex_config(model: str, url: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Our harnesses/codex/config/config.toml for the cell, effort high, the trial's proxy route and the model's window
+    (a D1 context block's window instead when the cell has one)."""
+    spec = model_spec(model, context)
     pin = json.loads(_pin_text("harnesses/codex/pin.json"))["codex_config"]
     text = _pin_text("harnesses/codex/config/config.toml")
     for k, v in {"MODEL": spec["name"], "BASE_URL": f"{url}/v1", "EFFORT": EFFORT,
@@ -346,13 +350,13 @@ def codex_config(model: str, url: str) -> dict[str, Any]:
         text = text.replace(f"@{k}@", json.dumps(v))
     cfg = tomllib.loads(text)
     cfg["model_providers"]["he-proxy"]["env_key"] = "OPENAI_API_KEY"
-    cfg["model_context_window"] = codex_window(model)
+    cfg["model_context_window"] = codex_window(model, context)
     return cfg
 
 
-def codex_window(model: str) -> int:
+def codex_window(model: str, context: dict[str, Any] | None = None) -> int:
     """The window Codex 0.165.0 runs the model at: its built-in max_context_window caps model_context_window."""
-    return min(model_spec(model)["context_window"], PIN["harnesses"]["codex"]["max_context_window"]["value"])
+    return min(model_spec(model, context)["context_window"], PIN["harnesses"]["codex"]["max_context_window"]["value"])
 
 
 def hermes_config(model: str) -> dict[str, Any]:
@@ -401,10 +405,16 @@ def hermes_openrouter_plugin_files(model: str) -> list[dict[str, str]]:
     return out
 
 
-def openclaw_config(model: str, url: str) -> dict[str, Any]:
+def openclaw_config(model: str, url: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
+    """See _openclaw_config; the D1 arm's plugin overlay merged on top (context.openclaw_config)."""
+    return {**_openclaw_config(model, url, context), **cx.openclaw_config(context)}
+
+
+def _openclaw_config(model: str, url: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
     """Our OpenClaw config overlay for the cell: the provider over the trial's proxy route with the model's real limits,
-    and the web tools off. agents.py appends tools.deny to the denies Harbor's class writes instead of replacing them."""
-    spec = model_spec(model)
+    and the web tools off. agents.py appends tools.deny to the denies Harbor's class writes instead of replacing them.
+    With a D1 context block the model row gets the arm's window and output cap, and the arm's plugin is selected."""
+    spec = model_spec(model, context)
     tools = {"deny": list(OPENCLAW_WEB_DENY), "web": {"search": {"enabled": False}, "fetch": {"enabled": False}}}
     entry = {"id": spec["name"], "name": spec["name"], "reasoning": True, "input": ["text"],
              "contextWindow": spec["context_window"], "maxTokens": spec["max_output_tokens"]}
@@ -664,7 +674,7 @@ def binary_check(harness: str, stdout: str | None, version: str | None = None) -
     return {"binary_sha256": got, "matches_pin": True}
 
 
-def container_env(harness: str, model: str, url: str, token: str, gstack: dict[str, Any] | None = None) -> dict[str, str]:
+def container_env(harness: str, model: str, url: str, token: str, gstack: dict[str, Any] | None = None, context: dict[str, Any] | None = None) -> dict[str, str]:
     """Everything the task container's agent process gets in its environment for the model: the proxy route and the
     per-trial token under the names the harness reads, and the harness's own switches. No other credential. A gstack
     arm (its manifest, gstack_manifest()) adds gstack's eval markers (GSTACK_EVAL_DIR, EVALS_RUN_ID). A Cursor trial
@@ -679,7 +689,7 @@ def container_env(harness: str, model: str, url: str, token: str, gstack: dict[s
         if url.rstrip("/").rsplit("/", 1)[-1] != route:
             raise ValueError(f"a qm cell on {model} runs on the proxy's {route} route <proxy>/<slot>/{route}, not {url}")
         return {}
-    spec = model_spec(model)
+    spec = model_spec(model, context)
     anthropic = spec["provider"] == "anthropic"
     if harness == "muse-code":
         muse_settings(model, url)
@@ -934,10 +944,16 @@ def direct_replay(harness: str, provider: str) -> dict[str, Any] | None:
     return {"field": "thinking blocks with signature", "verdict": "replays", "how": how + " sends each earlier thinking block back with its signature on the replayed tool-use turn; seen, thinking text and signature byte for byte", "checked": checked}
 
 
-def harness_settings(harness: str, model: str, gstack: dict[str, Any] | None = None, version: str | None = None) -> dict[str, Any]:
+def harness_settings(harness: str, model: str, gstack: dict[str, Any] | None = None, version: str | None = None, context: dict[str, Any] | None = None) -> dict[str, Any]:
     """The harness_settings.json record for one harness and cell model at the harness version the job names (pin.json's
-    when none); with a gstack arm, plus what the arm installs."""
-    record = _harness_settings(harness, model, version)
+    when none); with a gstack arm, plus what the arm installs; with a D1 context block, the arm and its limits."""
+    record = _harness_settings(harness, model, version, context)
+    if context is not None:
+        record["context"] = cx.record(context)
+        record["differences_from_pin"] = [*record["differences_from_pin"],
+            "D1 context arm %s at budget %d: window %d and output cap %d in place of the model's own limits%s" % (
+                context["arm"], context["budget"], context["window"], context["output_cap"],
+                "" if context["arm"] == "plain" else "; the %s context engine plugin selected" % cx.PLUGINS[context["arm"]][0])]
     if gstack is None:
         return record
     arm = gstack_arm(harness, gstack)
@@ -1095,9 +1111,9 @@ def drop_skill_links_command(skills_dir: str = SKILL_LINKS_DIR) -> str:
     return f'n=$(find {d} -type l 2>/dev/null | wc -l); find {d} -type l -delete 2>/dev/null; echo "SKILL_LINKS_DROPPED $n"'
 
 
-def _harness_settings(harness: str, model: str, version: str | None = None) -> dict[str, Any]:
+def _harness_settings(harness: str, model: str, version: str | None = None, context: dict[str, Any] | None = None) -> dict[str, Any]:
     """The harness_settings.json record for one harness and cell model, without a gstack arm."""
-    spec = model_spec(model)
+    spec = model_spec(model, context)
     hp = harness_pin(harness, version)
     cw, mo = spec["context_window"], spec["max_output_tokens"]
     anthropic = spec["provider"] == "anthropic"
@@ -1121,7 +1137,7 @@ def _harness_settings(harness: str, model: str, version: str | None = None) -> d
             ])
     if harness == "codex":
         return _record(harness, model,
-            context_window={"value": codex_window(model), "set_by": "config.toml model_context_window=%d, the model's %d capped by Codex 0.165.0's built-in max_context_window (codex-rs/models-manager/models.json, 872,000 for GPT-6.1 Sol and GPT-6 Astra; models-manager/src/model_info.rs with_config_overrides takes the smaller). Declared harness behaviour: only model_catalog_json lifts the cap, and a custom catalog also changes Codex's prompt (update_plan instructions, multi-agent and collaboration-mode hints)" % (codex_window(model), cw)},
+            context_window={"value": codex_window(model, context), "set_by": "config.toml model_context_window=%d, the model's %d capped by Codex 0.165.0's built-in max_context_window (codex-rs/models-manager/models.json, 872,000 for GPT-6.1 Sol and GPT-6 Astra; models-manager/src/model_info.rs with_config_overrides takes the smaller). Declared harness behaviour: only model_catalog_json lifts the cap, and a custom catalog also changes Codex's prompt (update_plan instructions, multi-agent and collaboration-mode hints)" % (codex_window(model, context), cw)},
             max_output_tokens={"value": mo, "set_by": "the metering proxy writes max_output_tokens %d into every /v1/responses request (Codex 0.165.0 sends none), as our pin's deviation says" % mo},
             compaction={"threshold": "Codex default (auto_compact_token_limit unset; remote compaction off)", "set_by": "shipped default"},
             tools={"hosted_web_search": "off: web_search = disabled, tools.web_search = false, capabilities.external_web_access = false, as our pin", "disabled": ["web_search"], "enabled": "Codex built-in tools; plugins off"},

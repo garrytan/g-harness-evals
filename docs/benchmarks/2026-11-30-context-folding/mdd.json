@@ -1,0 +1,38 @@
+{
+  "schema": "d1-plan-mdd/1",
+  "source_cell": "swe-opus-pi",
+  "tasks": 80,
+  "scored_attempts": 160,
+  "mean_pair_variance": 0.1375,
+  "alpha": 0.05,
+  "power": 0.8,
+  "model": "per pair, variance 2p(1-p) under no effect, p per task from the source cell's rerun flip; the task is the cluster and its value averages attempts x strata pairs; the strata share the source task rates; no task-by-arm interaction",
+  "designs": [
+    {
+      "line": "fold minus plain, pooled over 2 strata (both model families at 64K)",
+      "attempts": 4,
+      "strata": 2,
+      "tasks": 80,
+      "trial_pairs": 640,
+      "se_cluster": 0.014657549249448218,
+      "mdd": 0.04106437332177334
+    },
+    {
+      "line": "api minus plain, per model family at 64K",
+      "attempts": 2,
+      "strata": 1,
+      "tasks": 80,
+      "trial_pairs": 160,
+      "se_cluster": 0.029315098498896436,
+      "mdd": 0.08212874664354668
+    }
+  ],
+  "source": {
+    "file": "docs/benchmarks/2026-11-16-frontier-shootout/results/shards/s15/trials.jsonl",
+    "sha256": "daaaff120697b647c613cfff7ae2c24d8ea31145fe291d5a246369935e3d8b3b"
+  },
+  "tasks_file": {
+    "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json",
+    "sha256": "fd9f551b6f007dab1e668ab33eb1ad24f6945695de3bc510c6165d82f074439b"
+  }
+}

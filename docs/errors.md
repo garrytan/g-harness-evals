@@ -350,3 +350,12 @@ A return task's sessions, crossing set and verifier ([tasks.md](tasks.md), "Retu
 | HE-PROVIDER-004 | a probe was rate limited twice (one retry after Retry-After, at most 30 seconds) | rerun in a few minutes | runner/cost/provider-probe.ts |
 | HE-PROVIDER-005 | a probe got a 5xx or no answer twice, or the OpenRouter key limit could not be read | rerun in a few minutes | runner/cost/provider-probe.ts |
 | HE-PROVIDER-006 | during a run, one provider refused 3 trials in a row for want of credit: a 402 at any point in the trial, or a last answer that HE-PROVIDER-002 reads as a credit refusal (a bare 401 or 403 is missing access and does not count). The run stops after that trial, writes `provider-stop.json` (provider, the three trials, the last status and error code) in the run directory and exits 8 (when that was the last trial the run selected, all of them or its `--cells`, nothing is left to stop, so it exits 0 with the same file, and the run counts as complete only when every trial in the manifest is recorded); a frontier-harbor shard checks every 60 s (only lines logged since the shard started, and only trials quiet for 5 minutes), stops Harbor, writes its records and the same file, and exits 8 | a person tops up or fixes access at the provider's billing page, the launch check passes again, then the shard resumes with `--resume` | runner/cost/provider-stop.ts, runner/trial/run.ts, scripts/frontier-harbor/vm-run.sh |
+
+## The context arms
+
+| Code | What | Fix / recovery | Where |
+|---|---|---|---|
+| HE-CONTEXT-001 | a cell's context block names an arm, budget or harness the context arms don't take, or carries other keys | use an arm and budget the message lists, on a harness the arm runs on | scripts/frontier-harbor/context_arms.py |
+| HE-CONTEXT-002 | a context plugin file couldn't be written into the task container, or `openclaw plugins inspect <plugin> --runtime --json` didn't show the engine and its tool loaded; the trial stops before the agent starts | run that inspect command in the task container and read its stderr | scripts/frontier-harbor/agents.py |
+| HE-CONTEXT-003 | the installed `openclaw --version` isn't the job's version | set `harness_versions.openclaw` to a pinned release with `context_engine: true` and read the install log | scripts/frontier-harbor/agents.py |
+| HE-CONTEXT-004 | `d1-tasks.ts --check`: the run's task list isn't what d1-tasks.ts builds from its source | rerun `bun scripts/frontier-harbor/d1-tasks.ts` and commit the result | scripts/frontier-harbor/d1-tasks.ts |

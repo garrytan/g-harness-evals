@@ -83,15 +83,15 @@ VERSIONS = json.loads((Path(__file__).resolve().parent / "versions.json").read_t
 _pin_model_spec = fs.model_spec
 
 
-def model_spec(model: str) -> dict[str, Any]:
+def model_spec(model: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
     """pin.json's row of a provider:model id when pin.json lists it, else versions.json's "models" row, with its provider and
-    bare name; a model in neither file is refused."""
+    bare name; a model in neither file is refused. A D1 context block applies as in fs.model_spec."""
     if model in fs.PIN["models"]:
-        return _pin_model_spec(model)
+        return _pin_model_spec(model, context)
     if model not in VERSIONS["models"]:
         raise ValueError(f"HE-MCP-048 model {model} is in neither scripts/frontier-harbor/pin.json models nor scripts/mcp-at-scale/versions.json models")
     provider, name = model.split(":", 1)
-    return {**VERSIONS["models"][model], "id": model, "name": name, "provider": provider}
+    return fs.cx.limits({**VERSIONS["models"][model], "id": model, "name": name, "provider": provider}, context)
 
 
 fs.model_spec = model_spec

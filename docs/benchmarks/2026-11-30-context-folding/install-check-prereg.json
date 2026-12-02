@@ -1,0 +1,73 @@
+{
+  "schema": "frontier-harbor/1",
+  "run_id": "context-folding-install-check",
+  "task_list": {
+    "file": "scripts/frontier-harbor/pin.json"
+  },
+  "shared_order_seed": "harn50-frontier-2026-11-07",
+  "cap_usd": 300,
+  "reserve_usd": 30,
+  "concurrency": 4,
+  "cells": [
+    {
+      "id": "cc-opus",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "claude-code",
+      "attempts": 1,
+      "tasks": {
+        "from": 4,
+        "to": 5
+      },
+      "stage": "core",
+      "priority": 1
+    },
+    {
+      "id": "codex-sol",
+      "model": "openai:gpt-6.1-sol",
+      "harness": "codex",
+      "attempts": 1,
+      "tasks": {
+        "from": 4,
+        "to": 5
+      },
+      "stage": "core",
+      "priority": 3
+    },
+    {
+      "id": "openclaw-opus",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 4,
+        "to": 5
+      },
+      "stage": "core",
+      "priority": 7
+    },
+    {
+      "id": "openclaw-sol",
+      "model": "openai:gpt-6.1-sol",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 4,
+        "to": 5
+      },
+      "stage": "core",
+      "priority": 8
+    }
+  ],
+  "shards": [
+    {
+      "name": "install-check",
+      "cells": [
+        "cc-opus",
+        "codex-sol",
+        "openclaw-opus",
+        "openclaw-sol"
+      ],
+      "lease_usd": 200
+    }
+  ]
+}

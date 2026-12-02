@@ -1,0 +1,65 @@
+{
+ "schema_version": 1,
+ "counted": false,
+ "question": "Pilots of the D1 context run (uncounted, R111 and R139): does each arm part run on its own trials, do the 6 pilot tasks supply cleanly, does the plain arm stay inside the budget, and what does a trial cost? Publishes no result.",
+ "tasks": "the first 6 tasks of tasks.json in the shared order (seed context-folding-2026-11), one attempt each",
+ "runs": [
+  {
+   "run_id": "context-folding-2026-11-pilot",
+   "plan": "pilot/prereg-pilot.json",
+   "spec": "pilot/spec-pilot.json",
+   "budgets": [
+    32000,
+    64000
+   ],
+   "trials": 96,
+   "paid_usd": 107.26,
+   "found": [
+    "32K is infeasible for Opus 5.5 in OpenClaw: 200 of 220 plain requests over 32K",
+    "fold fired in 11 of 12 trials at 32K and 7 of 12 at 64K; all 35 unfolds resolved",
+    "he-fold fallback never fired (fixed in 2cebfa13)",
+    "Opus api: no note reached the model in 12 trials",
+    "shared shard limits starved the Sol plain and Codex cells (0 scored)"
+   ]
+  },
+  {
+   "run_id": "context-folding-2026-11-pilot2",
+   "plan": "pilot-2/prereg-pilot.json",
+   "spec": "pilot-2/spec-pilot.json",
+   "commit": "2fbb3fff101f9019037a4633ee3f098b068ed521",
+   "budgets": [
+    64000
+   ],
+   "trials": 36,
+   "paid_usd": 28.16,
+   "found": [
+    "fold: 0 budget breaches on both models, fallback fired, activation 6 of 12",
+    "Sol api: note reached the model in 5 of 6, context_compact called in all 5",
+    "Sol plain: 3 of 6 passed",
+    "Opus api: no note in 6 trials",
+    "the one budget breach was in the Codex descriptive row"
+   ]
+  },
+  {
+   "run_id": "context-folding-2026-12-pilot3",
+   "plan": "pilot-3/prereg-pilot.json",
+   "spec": "pilot-3/spec-pilot.json",
+   "commit": "fb2444d734e819ba88ed528da0ad12bbe5e2f0f8",
+   "budgets": [
+    64000
+   ],
+   "trials": 6,
+   "paid_usd": 8.47,
+   "found": [
+    "Opus api with the self-estimated note: still no note and no call in 6 trials, though 4 crossed 85%; 3 of 6 passed, 0 breaches",
+    "first launch stopped in the keyless smoke on a Terminal-Bench oracle flake (configure-git-webserver, HTTP 000) before any paid trial; the retry passed"
+   ]
+  }
+ ],
+ "paid_usd_total": 143.89,
+ "gates": {
+  "part_ran": "context-audit.ts --pilot-check: fold and Sol api pass at 64K; Opus api fails (no note reached the model) and is left out",
+  "supply": "no setup or infra error in any OpenClaw trial of the 64K re-pilots",
+  "stage0": "stage0.json"
+ }
+}

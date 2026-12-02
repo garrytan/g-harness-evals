@@ -1,0 +1,32 @@
+{
+  "id": "he-ctxapi",
+  "name": "harness-evals context API",
+  "description": "harness-evals D1 arm A2 (eval only): model-driven context_compact with an 85% budget cue.",
+  "kind": "context-engine",
+  "contextEngineIds": [
+    "he-ctxapi"
+  ],
+  "contracts": {
+    "tools": [
+      "context_compact"
+    ],
+    "agentToolResultMiddleware": [
+      "openclaw"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "log": {
+        "type": "string"
+      },
+      "budget": {
+        "type": "integer"
+      },
+      "cueAt": {
+        "type": "number"
+      }
+    }
+  }
+}

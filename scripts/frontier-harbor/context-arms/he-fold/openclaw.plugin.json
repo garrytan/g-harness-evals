@@ -1,0 +1,35 @@
+{
+  "id": "he-fold",
+  "name": "harness-evals context folding",
+  "description": "harness-evals D1 arm A1 (eval only): fold old tool results into digests with unfold(id).",
+  "kind": "context-engine",
+  "contextEngineIds": [
+    "he-fold"
+  ],
+  "contracts": {
+    "tools": [
+      "unfold"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "log": {
+        "type": "string"
+      },
+      "dir": {
+        "type": "string"
+      },
+      "target": {
+        "type": "number"
+      },
+      "keep": {
+        "type": "integer"
+      },
+      "unfoldCap": {
+        "type": "integer"
+      }
+    }
+  }
+}

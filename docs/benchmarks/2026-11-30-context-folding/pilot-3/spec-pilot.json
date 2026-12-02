@@ -1,0 +1,28 @@
+{
+  "run_id": "context-folding-2026-12-pilot3",
+  "seed": 20261130,
+  "draws": 2000,
+  "models": [
+    {
+      "id": "anthropic:claude-opus-5-5",
+      "label": "Opus 5.5"
+    }
+  ],
+  "cells": [
+    {
+      "id": "oc-opus-api-64k",
+      "harness": "openclaw",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "api",
+      "budget": 64000
+    }
+  ],
+  "order": [
+    "pydantic__pydantic-ai-5842/a1",
+    "langchain4j__langchain4j-5328/a1",
+    "stablyai__orca-4331/a1",
+    "withcoral__coral-1179/a1",
+    "cloudflare__vinext-1371/a1",
+    "kestra-io__kestra-16067/a1"
+  ]
+}

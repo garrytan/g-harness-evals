@@ -1,0 +1,194 @@
+{
+ "schema": "frontier-harbor/1",
+ "run_id": "context-folding-2026-12",
+ "task_list": {
+  "file": "scripts/frontier-harbor/pin-swe-rebench-07-2026.json"
+ },
+ "shared_order_seed": "context-folding-2026-11",
+ "cap_usd": 1700,
+ "reserve_usd": 0,
+ "concurrency": 4,
+ "harness_versions": {
+  "openclaw": "2026.11.12"
+ },
+ "cells": [
+  {
+   "id": "oc-opus-plain-64k",
+   "model": "anthropic:claude-opus-5-5",
+   "harness": "openclaw",
+   "attempts": 4,
+   "tasks": {
+    "subset": "docs/benchmarks/2026-11-30-context-folding/subsets.json",
+    "key": "d1",
+    "sha256": "e497c3e7d5b0a23b2af241332ee2457f969975dab5f66b6eddb631f875dcf484"
+   },
+   "stage": "core",
+   "priority": 1,
+   "context": {
+    "arm": "plain",
+    "budget": 64000
+   }
+  },
+  {
+   "id": "oc-opus-fold-64k",
+   "model": "anthropic:claude-opus-5-5",
+   "harness": "openclaw",
+   "attempts": 4,
+   "tasks": {
+    "subset": "docs/benchmarks/2026-11-30-context-folding/subsets.json",
+    "key": "d1",
+    "sha256": "e497c3e7d5b0a23b2af241332ee2457f969975dab5f66b6eddb631f875dcf484"
+   },
+   "stage": "core",
+   "priority": 2,
+   "context": {
+    "arm": "fold",
+    "budget": 64000
+   }
+  },
+  {
+   "id": "oc-sol-plain-64k",
+   "model": "openai:gpt-6.2-sol",
+   "harness": "openclaw",
+   "attempts": 4,
+   "tasks": {
+    "subset": "docs/benchmarks/2026-11-30-context-folding/subsets.json",
+    "key": "d1",
+    "sha256": "e497c3e7d5b0a23b2af241332ee2457f969975dab5f66b6eddb631f875dcf484"
+   },
+   "stage": "core",
+   "priority": 3,
+   "context": {
+    "arm": "plain",
+    "budget": 64000
+   }
+  },
+  {
+   "id": "oc-sol-fold-64k",
+   "model": "openai:gpt-6.2-sol",
+   "harness": "openclaw",
+   "attempts": 4,
+   "tasks": {
+    "subset": "docs/benchmarks/2026-11-30-context-folding/subsets.json",
+    "key": "d1",
+    "sha256": "e497c3e7d5b0a23b2af241332ee2457f969975dab5f66b6eddb631f875dcf484"
+   },
+   "stage": "core",
+   "priority": 4,
+   "context": {
+    "arm": "fold",
+    "budget": 64000
+   }
+  },
+  {
+   "id": "oc-sol-api-64k",
+   "model": "openai:gpt-6.2-sol",
+   "harness": "openclaw",
+   "attempts": 2,
+   "tasks": {
+    "subset": "docs/benchmarks/2026-11-30-context-folding/subsets.json",
+    "key": "d1",
+    "sha256": "e497c3e7d5b0a23b2af241332ee2457f969975dab5f66b6eddb631f875dcf484"
+   },
+   "stage": "core",
+   "priority": 5,
+   "context": {
+    "arm": "api",
+    "budget": 64000
+   }
+  }
+ ],
+ "shards": [
+  {
+   "name": "c-opus-plain",
+   "cells": [
+    "oc-opus-plain-64k"
+   ],
+   "lease_usd": 490
+  },
+  {
+   "name": "c-opus-fold",
+   "cells": [
+    "oc-opus-fold-64k"
+   ],
+   "lease_usd": 760
+  },
+  {
+   "name": "c-sol-plain",
+   "cells": [
+    "oc-sol-plain-64k"
+   ],
+   "lease_usd": 190
+  },
+  {
+   "name": "c-sol-fold",
+   "cells": [
+    "oc-sol-fold-64k"
+   ],
+   "lease_usd": 170
+  },
+  {
+   "name": "c-sol-api",
+   "cells": [
+    "oc-sol-api-64k"
+   ],
+   "lease_usd": 90
+  }
+ ],
+ "stages": [
+  {
+   "name": "half",
+   "trials": {
+    "oc-opus-plain-64k": {
+     "attempts": [
+      1,
+      2
+     ],
+     "tasks": {
+      "from": 0,
+      "to": 80
+     }
+    },
+    "oc-opus-fold-64k": {
+     "attempts": [
+      1,
+      2
+     ],
+     "tasks": {
+      "from": 0,
+      "to": 80
+     }
+    },
+    "oc-sol-plain-64k": {
+     "attempts": [
+      1,
+      2
+     ],
+     "tasks": {
+      "from": 0,
+      "to": 80
+     }
+    },
+    "oc-sol-fold-64k": {
+     "attempts": [
+      1,
+      2
+     ],
+     "tasks": {
+      "from": 0,
+      "to": 80
+     }
+    },
+    "oc-sol-api-64k": {
+     "attempts": [
+      1
+     ],
+     "tasks": {
+      "from": 0,
+      "to": 80
+     }
+    }
+   }
+  }
+ ]
+}

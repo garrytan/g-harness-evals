@@ -1,0 +1,362 @@
+{
+  "schema": "frontier-harbor/1",
+  "run_id": "context-folding-2026-11-pilot",
+  "task_list": {
+    "file": "scripts/frontier-harbor/pin-swe-rebench-07-2026.json"
+  },
+  "shared_order_seed": "context-folding-2026-11",
+  "cap_usd": 124,
+  "reserve_usd": 0,
+  "concurrency": 3,
+  "harness_versions": {
+    "openclaw": "2026.11.12"
+  },
+  "cells": [
+    {
+      "id": "oc-opus-plain-32k",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 1,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "plain",
+        "budget": 32000
+      }
+    },
+    {
+      "id": "oc-opus-plain-64k",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 2,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "plain",
+        "budget": 64000
+      }
+    },
+    {
+      "id": "oc-sol-plain-32k",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 3,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "plain",
+        "budget": 32000
+      }
+    },
+    {
+      "id": "oc-sol-plain-64k",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 4,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "plain",
+        "budget": 64000
+      }
+    },
+    {
+      "id": "oc-opus-fold-32k",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 5,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "fold",
+        "budget": 32000
+      }
+    },
+    {
+      "id": "oc-opus-fold-64k",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 6,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "fold",
+        "budget": 64000
+      }
+    },
+    {
+      "id": "oc-sol-fold-32k",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 7,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "fold",
+        "budget": 32000
+      }
+    },
+    {
+      "id": "oc-sol-fold-64k",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 8,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "fold",
+        "budget": 64000
+      }
+    },
+    {
+      "id": "oc-opus-api-32k",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 9,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "api",
+        "budget": 32000
+      }
+    },
+    {
+      "id": "oc-opus-api-64k",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 10,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "api",
+        "budget": 64000
+      }
+    },
+    {
+      "id": "oc-sol-api-32k",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 11,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "api",
+        "budget": 32000
+      }
+    },
+    {
+      "id": "oc-sol-api-64k",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 12,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "api",
+        "budget": 64000
+      }
+    },
+    {
+      "id": "cc-opus-plain-32k",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "claude-code",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 13,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "plain",
+        "budget": 32000
+      }
+    },
+    {
+      "id": "cc-opus-plain-64k",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "claude-code",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 14,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "plain",
+        "budget": 64000
+      }
+    },
+    {
+      "id": "codex-sol-plain-32k",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "codex",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 15,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "plain",
+        "budget": 32000
+      }
+    },
+    {
+      "id": "codex-sol-plain-64k",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "codex",
+      "attempts": 1,
+      "tasks": {
+        "from": 0,
+        "to": 6
+      },
+      "stage": "core",
+      "priority": 16,
+      "task_list": {
+        "file": "docs/benchmarks/2026-11-30-context-folding/tasks.json"
+      },
+      "context": {
+        "arm": "plain",
+        "budget": 64000
+      }
+    }
+  ],
+  "shards": [
+    {
+      "name": "p-plain",
+      "cells": [
+        "oc-opus-plain-32k",
+        "oc-opus-plain-64k",
+        "oc-sol-plain-32k",
+        "oc-sol-plain-64k"
+      ],
+      "lease_usd": 28
+    },
+    {
+      "name": "p-fold",
+      "cells": [
+        "oc-opus-fold-32k",
+        "oc-opus-fold-64k",
+        "oc-sol-fold-32k",
+        "oc-sol-fold-64k"
+      ],
+      "lease_usd": 40
+    },
+    {
+      "name": "p-api",
+      "cells": [
+        "oc-opus-api-32k",
+        "oc-opus-api-64k",
+        "oc-sol-api-32k",
+        "oc-sol-api-64k"
+      ],
+      "lease_usd": 28
+    },
+    {
+      "name": "p-desc",
+      "cells": [
+        "cc-opus-plain-32k",
+        "cc-opus-plain-64k",
+        "codex-sol-plain-32k",
+        "codex-sol-plain-64k"
+      ],
+      "lease_usd": 28
+    }
+  ]
+}
