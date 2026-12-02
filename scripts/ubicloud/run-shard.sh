@@ -394,7 +394,11 @@ lines() { if [ -f "$1" ]; then wc -l < "$1"; else echo 0; fi; }
 # merged over <dest>/results, so a failed, cut or empty pull never removes what an earlier pull brought back, and files the
 # VM never had (a --resume upload leaves out each trial's state/ and workspace/) stay. An earlier pull leaves read-only
 # files (git objects in a trial's workspace are 0444) that cp cannot open for writing, so both trees are made writable
-# before the merge and before a removal. A merge that still fails (a full disk, a file where the tree has a directory)
+# before the merge and before a removal. The merge passes --remove-destination so an earlier pull's dangling or live
+# symlink is unlinked and replaced instead of failing with "not writing through dangling symlink" or writing through a
+# symlink target, and unlinks any destination symlink whose incoming path is a real directory (GNU cp refuses to
+# overwrite a non-directory with a directory even with --remove-destination) without removing real directories or files.
+# A merge that still fails (a full disk, a file where the tree has a directory)
 # returns 2 and deletes the staged copy, except that teardown (`pull_results keep-staged`) keeps the complete staged copy in
 # <dest>/.pull to move into place; a sealed shard's staged plaintext is always deleted (scripts/sealed/cleanup.ts does not
 # know .pull and the VM still holds the results). Removal diagnostics go to $errs, so a failure can name no sealed path on stderr. A *.sqlite that comes back without
@@ -405,6 +409,15 @@ lines() { if [ -f "$1" ]; then wc -l < "$1"; else echo 0; fi; }
 # pull left them, with a warning, and this pull's copy of that database is not used: an old -wal is never paired with a
 # newer database, and a -wal that may hold committed pages is never deleted. A ledger.sqlite kept that way sets
 # ledger_stale=1 until the next pull, so settle_lease does not settle from it.
+merge_pull_results() {
+  local src=$1 dst=$2 errs=$3 d
+  mkdir -p "$dst" || return 1
+  while IFS= read -r -d '' d; do
+    d=${d#./}
+    if [ -L "$dst/$d" ]; then rm -f -- "$dst/$d" 2>>"$errs" || return 1; fi
+  done < <(cd "$src" && find . -mindepth 1 -type d -print0)
+  cp -a --remove-destination "$src/." "$dst/" 2>>"$errs"
+}
 pull_results() {
   local rc=0 db s p a keep=0 skip=() inc=() err=$dest/.pull/pull.err live=() other=() errs=$dest/lane.log
   for a in "$@"; do case $a in keep-staged) keep=1 ;; --skip-unreadable) skip=(--skip-unreadable) ;; since-mark) inc=(--since-mark shard/.pull-mark --exclude '*/.gbrain/brain.pglite' --exclude '*/.bun/install/cache') ;; esac; done
@@ -429,7 +442,7 @@ pull_results() {
     fi
   done < <(cd "$dest/.pull/results" && find . -name '*.sqlite')
   chmod -R u+w "$dest/results" 2>/dev/null
-  if ! { mkdir -p "$dest/results" && cp -a "$dest/.pull/results/." "$dest/results/" 2>>"$errs"; }; then
+  if ! merge_pull_results "$dest/.pull/results" "$dest/results" "$errs"; then
     [ ${#inc[@]} -eq 0 ] || vssh 'rm -f ~/shard/.pull-mark' >>"$errs" 2>&1 || mark_fresh=0
     [ "$sealed" -eq 1 ] || [ "$keep" -eq 0 ] || return 2
     chmod -R u+w "$dest/.pull" 2>/dev/null; rm -rf "$dest/.pull" 2>>"$errs"

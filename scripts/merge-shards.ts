@@ -88,8 +88,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { UsageLine } from '../runner/proxy/metering-proxy.ts';
 import { isCapRefusal } from '../runner/trial/proxy.ts';
 import type { TrialRecord } from '../runner/contracts.ts';
@@ -412,15 +412,48 @@ export function resolveAmendment(commit: string, runId: string, cwd = process.cw
   return { commit: sha, prereg_sha256: createHash('sha256').update(hits[0]!).digest('hex') };
 }
 
+export function shouldCopyShardEntry(src: string): boolean {
+  if (SECRET_FILES.has(basename(src))) return false;
+  const st = lstatSync(src);
+  return st.isFile() || st.isDirectory() || st.isSymbolicLink();
+}
+
 export function mergeShards(out: string, shards: ShardInput[], options: MergeOptions = {}): ShardsFile & { unstarted: number } {
   const plan = planMerge(out, shards, options);
   mkdirSync(out, { recursive: true });
+  const eligibleCopies = plan.copies.filter((c) => shouldCopyShardEntry(c.from));
+  const copied = new Map<string, string>(eligibleCopies.map((c) => [resolve(c.from), resolve(c.to)]));
+  copied.set(resolve(shards[0]!.dir, 'manifest.json'), resolve(out, 'manifest.json'));
+  const copiedDirs = eligibleCopies
+    .filter((c) => lstatSync(c.from).isDirectory())
+    .map((c) => [resolve(c.from), resolve(c.to)] as const);
+  const remapTarget = (absTarget: string): string | null => {
+    const exact = copied.get(absTarget);
+    if (exact) return exact;
+    for (const [src, dst] of copiedDirs) {
+      const rel = relative(src, absTarget);
+      if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return join(dst, rel);
+    }
+    return null;
+  };
   for (const c of plan.copies) {
     // A preflight directory is a sidecar's own out directory: its bearer token (`token`) and, on a brain with member tokens,
     // tokens.json and ingest-tokens.json (gbrain/entrypoint.sh). They stay on the shard and never enter the merged results
-    // directory, whatever its .gitignore says.
-    if (statSync(c.from).isDirectory()) cpSync(c.from, c.to, { recursive: true, filter: (src) => !SECRET_FILES.has(basename(src)) });
-    else { mkdirSync(join(c.to, '..'), { recursive: true }); cpSync(c.from, c.to); }
+    // directory, whatever its .gitignore says. Special files (FIFOs, sockets, devices) under trial scratch dirs are skipped
+    // because cpSync fails with EINVAL on them, symlinks inside unchanged subtrees are copied verbatim without dereferencing,
+    // and top-level symlinks between renamed shard artifacts are remapped to their merged destinations.
+    if (!shouldCopyShardEntry(c.from)) continue;
+    const st = lstatSync(c.from);
+    if (st.isDirectory()) cpSync(c.from, c.to, { recursive: true, verbatimSymlinks: true, filter: shouldCopyShardEntry });
+    else if (st.isSymbolicLink()) {
+      mkdirSync(dirname(c.to), { recursive: true });
+      const rawTarget = readlinkSync(c.from);
+      const mapped = remapTarget(resolve(dirname(c.from), rawTarget));
+      symlinkSync(mapped ? relative(dirname(resolve(c.to)), mapped) : rawTarget, c.to);
+    } else {
+      mkdirSync(dirname(c.to), { recursive: true });
+      cpSync(c.from, c.to);
+    }
   }
   if (plan.subset) writeFileSync(join(out, 'manifest.json'), JSON.stringify(plan.manifest, null, 2) + '\n');
   else cpSync(join(shards[0]!.dir, 'manifest.json'), join(out, 'manifest.json'));

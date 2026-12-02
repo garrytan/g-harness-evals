@@ -179,6 +179,16 @@ describe('raw results for export', () => {
     expect(unpackTar(packTar(entries)).map((e) => [e.path, text(e.data)])).toEqual([['trials.jsonl', ''], [MANAGED_RAW, '{"root":1}']]);
   });
 
+  test('FIFO pipes and Unix sockets under a trial\'s state directory are skipped without error', () => {
+    const raw = rawDir();
+    const stateTmp = join(raw, TRIAL, 'state', 'tmp');
+    mkdirSync(stateTmp, { recursive: true });
+    expect(spawnSync('mkfifo', [join(stateTmp, 'pipe.fifo')]).status).toBe(0);
+    expect(spawnSync('python3', ['-c', 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])', join(stateTmp, 'ipc.sock')]).status).toBe(0);
+    const entries = rawEntries(raw);
+    expect(entries.map((e) => e.path).sort()).toEqual(['trials.jsonl', MANAGED_RAW]);
+  });
+
   test('a link export would have to archive is refused, live or dangling, and never followed', () => {
     const outside = scratch();
     writeFileSync(join(outside, 'trials.jsonl'), '{"trial":1}\n');
