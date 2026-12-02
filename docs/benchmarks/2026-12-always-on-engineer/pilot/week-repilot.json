@@ -1,0 +1,56 @@
+{
+  "schema": "frontier-harbor-week/1",
+  "run_id": "always-on-engineer-2026-12-repilot",
+  "pin": "scripts/frontier-harbor/pin-week-eng-2026-12.json",
+  "note": "R111 re-pilot of the two Codex gstack cells on the dev window only (caddy-2026-10-08, never counted), its first 6 tickets. The first pilot left them out because gstack's concurrent Codex sessions held more reservation than a $12-$14 lease. Here each week-run gets a $30 lease, and a spend stop keeps the cell inside its tenth (max_cell_usd): no new ticket starts once the week-run's metered spend reaches spend_stop_usd, which sits $6 (one ticket plus one stream charged at reservation) under the tenth. Pins as on the branch (gstack v1.105.3.0, gbrain v0.60.790.0) and the final grader layout (window fbb74701). One standard-16 VM, shards c1 and c2, whole week-runs only.",
+  "windows": [
+    {
+      "id": "caddy-2026-10-08",
+      "dir": "tasks/week-eng/caddy-2026-10-08",
+      "window_sha256": "fbb747018c2ecc28c21eb7b2b1894562390f201b2bc5edec78ae078d76001f3d"
+    }
+  ],
+  "runs_per_window": 1,
+  "first_tickets": 6,
+  "cells": [
+    {
+      "id": "cx-sol-gstack",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "arm": "gstack",
+      "runs": 1,
+      "lease_usd": 30,
+      "max_cell_usd": 18.5,
+      "spend_stop_usd": 12.5
+    },
+    {
+      "id": "cx-sol-both",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "arm": "both",
+      "runs": 1,
+      "lease_usd": 30,
+      "max_cell_usd": 24.5,
+      "spend_stop_usd": 18.5
+    }
+  ],
+  "lease_usd_per_week_run": 0,
+  "cap_usd": 60,
+  "reserve_usd": 0,
+  "agent_timeout_sec": 1800,
+  "verifier_timeout_sec": 1800,
+  "shards": [
+    {
+      "name": "c1",
+      "week_runs": [
+        "cx-sol-gstack/caddy-2026-10-08/r1"
+      ]
+    },
+    {
+      "name": "c2",
+      "week_runs": [
+        "cx-sol-both/caddy-2026-10-08/r1"
+      ]
+    }
+  ]
+}

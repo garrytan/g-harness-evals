@@ -9,7 +9,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { BudgetRun, closeLedgers } from '../runner/ledger/budget-ledger.ts';
@@ -146,6 +146,26 @@ describe('the projection prices each cell from its own pilot', () => {
     expect(r.projection.cells[0]!.usd_per_unit_upper!).toBeGreaterThan(r.projection.cells[0]!.usd_per_unit!);
     expect(r.exit).toBe(0);
     expect(r.lines.join('\n')).toMatch(/WARN: the upper95 total \$\d+\.\d\d passes the stop \$70\.00/);
+  });
+});
+
+describe('a week plan (frontier-harbor-week/1)', () => {
+  test.if(existsSync(join(ROOT, 'tasks', 'week-eng', 'caddy-2026-10-08', 'window.json')))('units are tickets x runs per cell, from the window file or a given count; week records price by status', () => {
+    const d = mkdtempSync(join(tmpdir(), 'plan-cost-week-'));
+    const plan = { schema: 'frontier-harbor-week/1', run_id: 'wk', runs_per_window: 2,
+      windows: [{ id: 'caddy-2026-10-08', dir: 'tasks/week-eng/caddy-2026-10-08' }, { id: 'future', dir: 'tasks/week-eng/none', tickets: 12 }],
+      cells: [{ id: 'cc-plain', model: 'anthropic:claude-opus-5-5' }, { id: 'cc-told', model: 'anthropic:claude-opus-5-5', runs: 1, max_cell_usd: 30 }],
+      shards: [{ name: 's1', week_runs: ['cc-plain/caddy-2026-10-08/r1', 'cc-told/future/r1'] }] };
+    writeFileSync(join(d, 'prereg-week.json'), JSON.stringify(plan));
+    const { plan: units } = readPlan(d, []);
+    expect(units.cells.map(c => [c.id, c.units, c.lease_usd])).toEqual([['cc-plain', 48, null], ['cc-told', 24, 30]]);
+    const pilot = join(d, 'pilot');
+    mkdirSync(pilot);
+    const rec = (status: string, usd: number) => JSON.stringify({ schema: 'week-ticket-trial/1', cell: 'cc-plain', status, usage: { usd }, wall_seconds: 60 });
+    writeFileSync(join(pilot, 'trials.jsonl'), [rec('scored', 1), rec('scored', 1), rec('harness_error', 1), rec('scored', 1), rec('scored', 1), rec('infra_error', 1), rec('incomplete', 0)].join('\n') + '\n');
+    const r = planCost({ folder: d, pilot: [pilot], results: [], ledgers: [], planFiles: [], map: {}, stop: 1000, own: null });
+    const c = r.projection.cells.find(x => x.id === 'cc-plain')!;
+    expect([c.pilot_records, c.pilot_scored, c.usd_per_unit]).toEqual([7, 5, 6 / 5]);
   });
 });
 

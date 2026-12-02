@@ -1,0 +1,113 @@
+{
+ "schema": "frontier-harbor-week/1",
+ "run_id": "week-standin-smoke",
+ "pin": "scripts/frontier-harbor/pin-week-eng-2026-12.json",
+ "windows": [
+  {
+   "id": "standin-itsdangerous",
+   "dir": "out/standin-itsdangerous"
+  }
+ ],
+ "runs_per_window": 1,
+ "cells": [
+  {
+   "id": "cc-plain",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain"
+  },
+  {
+   "id": "cc-plain-told",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain-told"
+  },
+  {
+   "id": "cc-gstack",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "gstack"
+  },
+  {
+   "id": "cc-gbrain",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "gbrain"
+  },
+  {
+   "id": "cc-both",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "both"
+  },
+  {
+   "id": "cx-plain",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "plain"
+  },
+  {
+   "id": "cx-plain-told",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "plain-told"
+  },
+  {
+   "id": "cx-gstack",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "gstack"
+  },
+  {
+   "id": "cx-gbrain",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "gbrain"
+  },
+  {
+   "id": "cx-both",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "both"
+  },
+  {
+   "id": "qm-plain",
+   "harness": "qm",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain"
+  }
+ ],
+ "lease_usd_per_week_run": 50,
+ "cap_usd": 550,
+ "reserve_usd": 0,
+ "agent_timeout_sec": 900,
+ "verifier_timeout_sec": 600,
+ "shards": [
+  {
+   "name": "claude",
+   "week_runs": [
+    "cc-plain/standin-itsdangerous/r1",
+    "cc-plain-told/standin-itsdangerous/r1",
+    "cc-gstack/standin-itsdangerous/r1",
+    "cc-gbrain/standin-itsdangerous/r1",
+    "cc-both/standin-itsdangerous/r1"
+   ]
+  },
+  {
+   "name": "codex",
+   "week_runs": [
+    "cx-plain/standin-itsdangerous/r1",
+    "cx-plain-told/standin-itsdangerous/r1",
+    "cx-gstack/standin-itsdangerous/r1",
+    "cx-gbrain/standin-itsdangerous/r1",
+    "cx-both/standin-itsdangerous/r1"
+   ]
+  },
+  {
+   "name": "qm",
+   "week_runs": [
+    "qm-plain/standin-itsdangerous/r1"
+   ]
+  }
+ ]
+}

@@ -22,7 +22,9 @@ Everything here is a pure rendering of that: core's environment, the admin calls
 from __future__ import annotations
 
 import json
+import os
 import re
+import secrets
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -184,12 +186,12 @@ def admin_calls(model: str, url: str) -> list[dict[str, Any]]:
     return calls
 
 
-def sandbox_create() -> dict[str, Any]:
-    return {"method": "POST", "path": f"/v1/admin/sandboxes/{SANDBOX_SCOPE}", "body": {"action": "create", "backend": "local", "name": "task"}}
+def sandbox_create(name: str = "task", scope: str = SANDBOX_SCOPE) -> dict[str, Any]:
+    return {"method": "POST", "path": f"/v1/admin/sandboxes/{scope}", "body": {"action": "create", "backend": "local", "name": name}}
 
 
-def sandbox_default(sandbox_id: str) -> dict[str, Any]:
-    return {"method": "POST", "path": f"/v1/admin/sandboxes/{SANDBOX_SCOPE}", "body": {"action": "default", "sandboxId": sandbox_id}}
+def sandbox_default(sandbox_id: str, scope: str = SANDBOX_SCOPE) -> dict[str, Any]:
+    return {"method": "POST", "path": f"/v1/admin/sandboxes/{scope}", "body": {"action": "default", "sandboxId": sandbox_id}}
 
 
 NODE_BIN = DAEMON_DIR + "/node"
@@ -212,6 +214,73 @@ def daemon_command() -> str:
         f"for i in $(seq 50); do {probe} >/dev/null 2>&1 && break; sleep 0.2; done; "
         f'{probe} && echo "workdir $(pwd)" && echo "link $(readlink {WORKDIR})"'
     )
+
+
+# The always-on-engineer week run (week.ts, internal-task): one QM per week-run, restarted for every ticket on the state the
+# previous ticket left. Core and Postgres carry this label with the week-run's thread, so a container left from an
+# earlier ticket shows up at the next restart.
+WEEK_LABEL = "harness-eval.frontier-qm.week"
+WEEK_NODE = "/opt/he-qm-node/bin/node"
+WEEK_SHIM = HERE / "qm-docker-shim-week.sh"
+# QM's local sandbox runs with --cap-drop=CAP_NET_RAW and refuses one that keeps it (src/sandbox/local-sandbox.ts at main),
+# so a week QM cell's task container, QM's sandbox here, drops it too (week.ts, egress.py WeekDockerEnvironment).
+WEEK_CAP_DROP = ["CAP_NET_RAW"]
+WEEK_DB_COUNTS = ("select string_agg(t || '=' || (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.' || t, false, true, '')))[1]::text, ' ' order by t) "
+                  "from unnest(array['sessions', 'items', 'runs', 'memory_facts']) as t where to_regclass('public.' || t) is not null")
+# The DM scope a turn from actor U1 runs in. QM main keys a person's scope by a user id it derives from the actor
+# (personUserId, src/directory/person-refs.ts: personal:<uuid> from 2026-11), where the pin used personal:U1, and a scope's
+# default sandbox is looked up by that exact id. The week path asks QM's own code in the core container, and keeps
+# personal:U1 when the commit has no such function.
+WEEK_PERSON_JS = f'import("/app/src/directory/person-refs.ts").then((m) => console.log(m.personUserId("{ACTOR}")), () => process.exit(3))'
+
+
+def week_sandbox_scope(node_out: str, code: int) -> str:
+    uid = node_out.strip().splitlines()[-1] if code == 0 and node_out.strip() else ""
+    return f"personal:{uid}" if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", uid) else SANDBOX_SCOPE
+
+
+WEEK_SECRETS = ("pg_password", "core_signing_secret", "connector_secret_key")
+WEEK_MEMORY_POSTURE = {
+    "conversation": "one DM thread for the whole week-run (TurnRequest conversation {kind: dm, threadRef: the week-run's thread}); each ticket is the next human-origin message in it, with the shared sentence, the feedback on the previous ticket and the ticket text, so QM's session holds every earlier ticket and reply as its own history (and compacts it as shipped)",
+    "database": "Postgres's data folder is <week-run>/qm-state/pg on the host, bind-mounted for every ticket: sessions, runs, memory and the sandbox record carry over; on a rerun it is put back as it stood after the previous scored ticket, with work/ and home/",
+    "core_data": "core's DATA_DIR /data is <week-run>/qm-state/data on the host, kept the same way",
+    "memory_tool": "QM's shipped memory (the memory tool and per-turn capture after MEMORY_CAPTURE_QUIET_MS, shipped default) writes to that Postgres, so it carries over; the org embedder (embeddingModelId) is unset, as shipped, so no embedding model is called",
+    "home": "/root is the persisted home folder, as in the other week cells; QM's workspace /root/workspace is a link to the repository (/work/<repo>) made again before every ticket",
+    "secrets": "the Postgres password, CORE_SIGNING_SECRET and CONNECTOR_SECRET_KEY are made once per week-run into <week-run>/qm-state/secrets.json (0600, host only, never mounted into the task container) so the database opens again at every restart; the per-ticket proxy token still reaches core alone, through a 0600 env file deleted once core starts",
+    "not_carried": "no gstack, no gbrain, no told line, no skills seed beyond QM's built-in ones, no MCP server or connector",
+}
+
+
+def week_ports_command() -> str:
+    """In the task container, before QM starts: one 'busy <port>' line for each QM port something already listens on."""
+    ports = " ".join(str(PORTS[k]) for k in ("postgres", "core", "daemon"))
+    return f"bash -c 'for p in {ports}; do (exec 3<>/dev/tcp/127.0.0.1/$p) 2>/dev/null && echo busy $p; done; true'"
+
+
+def week_busy(ports_out: str, leftovers: list[str]) -> list[str]:
+    """Why QM cannot restart for this ticket: a QM port already taken in the task container, or a core or Postgres
+    container of this week-run still there from an earlier ticket. Either is a harness error (HE-WEEK-011), counted
+    against QM, not an infra error (crew rule, internal-task 2026-11-24)."""
+    out = [f"port {ln.split()[1]} is already in use in the task container" for ln in ports_out.splitlines() if ln.startswith("busy ") and len(ln.split()) == 2]
+    out += [f"container {c} of this week-run is still there from an earlier ticket" for c in leftovers if c]
+    return out
+
+
+def week_secrets(state: str) -> dict[str, str]:
+    """The week-run's QM secrets: read from <state>/secrets.json, or made once (0600, created exclusively)."""
+    path = Path(state) / "secrets.json"
+    if path.exists():
+        if path.stat().st_mode & 0o077:
+            raise RuntimeError(f"HE-WEEK-005 {path} is readable by others; it must stay 0600")
+        got = json.loads(path.read_text())
+        if sorted(got) != sorted(WEEK_SECRETS) or not all(isinstance(v, str) and len(v) >= 32 for v in got.values()):
+            raise RuntimeError(f"HE-WEEK-005 {path} does not hold the week-run's QM secrets")
+        return got
+    made = {"pg_password": secrets.token_hex(16), "core_signing_secret": secrets.token_hex(32), "connector_secret_key": secrets.token_hex(32)}
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(made) + "\n")
+    return made
 
 
 def turn_status(out: dict[str, Any] | None) -> dict[str, Any]:

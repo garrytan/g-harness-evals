@@ -1,0 +1,167 @@
+{
+ "schema": "frontier-harbor-week/1",
+ "run_id": "always-on-engineer-2026-12-pilot",
+ "pin": "scripts/frontier-harbor/pin-week-eng-2026-12.json",
+ "note": "R111 pilot of always-on-engineer-2026-12 on the dev window only (caddy-2026-10-08, never counted). Leases: each cell's lease per week-run is the smaller of its tenth of the counted cell budget divided by its runs, and 1.35 x the planned mean week-run cost (counted cell budget / 240 ticket-trials x 12 tickets) plus the proxy's per-call reservation ($2.80 Opus, $1.40 Sol); max_cell_usd is the tenth. Total pilot cap $260 paid. Shards a1-a4 on one standard-16 VM and b1-b4 on another, whole week-runs only.",
+ "windows": [
+  {
+   "id": "caddy-2026-10-08",
+   "dir": "tasks/week-eng/caddy-2026-10-08",
+   "window_sha256": "ef5d250688dc0a588bdef86404cd5b1b17255ea8dd7190921d21b88d516d4b7b"
+  }
+ ],
+ "runs_per_window": 1,
+ "cells": [
+  {
+   "id": "cc-opus-plain",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain",
+   "runs": 2,
+   "lease_usd": 14.5,
+   "max_cell_usd": 29
+  },
+  {
+   "id": "cc-opus-both",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "both",
+   "runs": 2,
+   "lease_usd": 24.5,
+   "max_cell_usd": 49
+  },
+  {
+   "id": "cc-opus-plain-told",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain-told",
+   "runs": 1,
+   "lease_usd": 23.05,
+   "max_cell_usd": 30
+  },
+  {
+   "id": "cc-opus-gstack",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "gstack",
+   "runs": 1,
+   "lease_usd": 27.78,
+   "max_cell_usd": 37
+  },
+  {
+   "id": "cc-opus-gbrain",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "gbrain",
+   "runs": 1,
+   "lease_usd": 30.48,
+   "max_cell_usd": 41
+  },
+  {
+   "id": "cx-sol-plain",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "plain",
+   "runs": 2,
+   "lease_usd": 7.25,
+   "max_cell_usd": 14.5
+  },
+  {
+   "id": "cx-sol-both",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "both",
+   "runs": 2,
+   "lease_usd": 12.25,
+   "max_cell_usd": 24.5
+  },
+  {
+   "id": "cx-sol-gstack",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "gstack",
+   "runs": 1,
+   "lease_usd": 13.89,
+   "max_cell_usd": 18.5
+  },
+  {
+   "id": "cx-sol-gbrain",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "gbrain",
+   "runs": 1,
+   "lease_usd": 15.24,
+   "max_cell_usd": 20.5
+  },
+  {
+   "id": "qm-opus",
+   "harness": "qm",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain",
+   "runs": 1,
+   "lease_usd": 19.0,
+   "max_cell_usd": 24
+  }
+ ],
+ "lease_usd_per_week_run": 0,
+ "cap_usd": 260,
+ "reserve_usd": 13.56,
+ "agent_timeout_sec": 1800,
+ "verifier_timeout_sec": 1800,
+ "shards": [
+  {
+   "name": "a1",
+   "week_runs": [
+    "cc-opus-plain/caddy-2026-10-08/r1",
+    "cc-opus-gstack/caddy-2026-10-08/r1"
+   ]
+  },
+  {
+   "name": "a2",
+   "week_runs": [
+    "cc-opus-plain/caddy-2026-10-08/r2",
+    "cc-opus-gbrain/caddy-2026-10-08/r1"
+   ]
+  },
+  {
+   "name": "a3",
+   "week_runs": [
+    "cc-opus-both/caddy-2026-10-08/r1",
+    "cc-opus-plain-told/caddy-2026-10-08/r1"
+   ]
+  },
+  {
+   "name": "a4",
+   "week_runs": [
+    "cc-opus-both/caddy-2026-10-08/r2"
+   ]
+  },
+  {
+   "name": "b1",
+   "week_runs": [
+    "cx-sol-plain/caddy-2026-10-08/r1",
+    "cx-sol-plain/caddy-2026-10-08/r2"
+   ]
+  },
+  {
+   "name": "b2",
+   "week_runs": [
+    "cx-sol-both/caddy-2026-10-08/r1",
+    "cx-sol-gstack/caddy-2026-10-08/r1"
+   ]
+  },
+  {
+   "name": "b3",
+   "week_runs": [
+    "cx-sol-both/caddy-2026-10-08/r2",
+    "cx-sol-gbrain/caddy-2026-10-08/r1"
+   ]
+  },
+  {
+   "name": "b4",
+   "week_runs": [
+    "qm-opus/caddy-2026-10-08/r1"
+   ]
+  }
+ ]
+}

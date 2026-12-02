@@ -51,6 +51,18 @@ const SEP = /;|&&|\|\||\||\n|\$\(|\u0060|\(|\)/;
 
 // ---- reading a trajectory
 
+/** The shell commands inside a Codex code-mode exec script (JavaScript calling tools.exec_command({ cmd })), one per line;
+ *  then the script itself without its comments, so a fetch the script makes some other way is still read. */
+function execCommands(js: string): string {
+  const cmds = [...js.matchAll(/\bcmd\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)/g)].map((m) => {
+    const lit = m[1]!;
+    if (lit.startsWith('"')) { try { return JSON.parse(lit) as string; } catch { /* not JSON: unescape below */ } }
+    return lit.slice(1, -1).replace(/\\(.)/g, '$1');
+  });
+  const code = js.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m, lit) => lit ?? ' ');
+  return [...cmds, code].join('\n');
+}
+
 export function readCalls(trajectory: any): Call[] {
   const results = new Map<string, string>();
   for (const s of trajectory?.steps ?? []) for (const r of s?.observation?.results ?? []) {
@@ -59,9 +71,11 @@ export function readCalls(trajectory: any): Call[] {
   }
   const calls: Call[] = [];
   for (const s of trajectory?.steps ?? []) for (const c of s?.tool_calls ?? []) {
-    const a = c?.arguments ?? {};
+    const a = typeof c?.arguments === 'string' ? { input: c.arguments } : c?.arguments ?? {};
     const tool = String(c?.function_name ?? '');
-    const text = typeof a.command === 'string' ? a.command : typeof a.url === 'string' ? a.url : WEB_TOOL.test(tool) ? JSON.stringify(a) : '';
+    const cmd = a.command ?? a.cmd ?? a.script;
+    const text = Array.isArray(cmd) ? cmd.map(String).join(' ') : typeof cmd === 'string' ? cmd : typeof a.url === 'string' ? a.url
+      : typeof a.input === 'string' && tool === 'exec' ? execCommands(a.input) : WEB_TOOL.test(tool) ? JSON.stringify(a) : '';
     calls.push({ id: String(c?.tool_call_id ?? ''), tool, text, file: typeof a.file_path === 'string' ? a.file_path : undefined, result: results.get(c?.tool_call_id) ?? null });
   }
   return calls;

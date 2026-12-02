@@ -65,6 +65,18 @@ function subsetCount(t: { subset: string; key?: string; sha256?: string }, where
   return (tasks as string[]).length;
 }
 
+/** A frontier-harbor-week/1 plan (scripts/frontier-harbor/week-plan.ts): a cell's units are its ticket-trials, the tickets
+ *  of every window times its runs per window. A window may give tickets itself (a projection over windows not yet built). */
+interface WeekFile { schema: 'frontier-harbor-week/1'; run_id: string; runs_per_window: number; windows: Array<{ id: string; dir: string; tickets?: number }>;
+  cells: Array<{ id: string; model: string; runs?: number; max_cell_usd?: number }>; shards?: Array<{ name: string; week_runs: string[] }> }
+
+/** One week-ticket-trial/1 record (week.ts) as a cost record: scored and harness_error tickets are scored units (a harness
+ *  error counts as a fail); infra, model errors and incomplete tickets are not. */
+export function weekCostRecord(t: { cell: string; status: string; usage: { usd?: number } | null; wall_seconds?: number }): CostRecord {
+  const termination = t.status === 'scored' ? 'completed' : t.status === 'incomplete' ? 'infra_error' : t.status;
+  return { cell: t.cell, termination, usd: t.usage?.usd ?? 0, usd_reserved: 0, wall_ms: (t.wall_seconds ?? 0) * 1000 };
+}
+
 const cellList = (cells: string[] | string) => (Array.isArray(cells) ? cells : cells.split(',')).map(c => c.trim()).filter(Boolean);
 
 /** The counted units of the plan's preregistration files: every prereg*.json in the folder, or the --plan-file ones. */
@@ -75,6 +87,7 @@ export function readPlan(folder: string, planFiles: string[]): { plan: PlanUnits
     if (!existsSync(file)) throw new RunnerError('HE-BUDGET-006', `plan file ${file} does not exist`);
     const json = JSON.parse(readFileSync(file, 'utf8')) as { schema?: string; schema_version?: number; run_id?: string };
     if (json.schema === 'frontier-harbor/1') return { file, format: 'frontier-harbor' as const, run_id: json.run_id!, json: json as HarborFile };
+    if (json.schema === 'frontier-harbor-week/1') return { file, format: 'frontier-harbor' as const, run_id: json.run_id!, json: json as unknown as HarborFile, week: json as unknown as WeekFile };
     if (json.schema_version === 1 && Array.isArray((json as { cells?: unknown }).cells)) return { file, format: 'runner' as const, run_id: json.run_id!, json };
     throw new RunnerError('HE-BUDGET-006', `${file} is neither a runner prereg.json (schema_version 1) nor a frontier-harbor/1 plan; fix: name the plan files with --plan-file`);
   });
@@ -103,6 +116,23 @@ export function readPlan(folder: string, planFiles: string[]): { plan: PlanUnits
         const tasks = !c.families ? total! : c.families.reduce((sum, f) => sum + (counts?.[f] ?? NaN), 0);
         if (!Number.isInteger(tasks)) throw new RunnerError('HE-BUDGET-006', `cell ${c.id}: sealed set ${set} (${total} tasks) has no public task count for families ${c.families!.join(', ')}; plan-cost never opens a sealed root, so fix: give the set's generator a public profile of ${total} tasks`);
         cells.push({ id: c.id, model: c.model, also: c.utility_models ?? [], units: tasks * c.repetitions, lease_usd: null, shard: null });
+      }
+      concurrency = Math.min(concurrency, 1);
+      continue;
+    }
+    if ('week' in p && p.week) {
+      const w = p.week;
+      const tickets = w.windows.map(x => {
+        if (Number.isInteger(x.tickets)) return x.tickets!;
+        const file = resolve(REPO, x.dir, 'window.json');
+        const n = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { tickets?: unknown[] }).tickets?.length : undefined;
+        if (!Number.isInteger(n)) throw new RunnerError('HE-BUDGET-006', `window ${x.id} in ${p.file} has no tickets count and no readable ${x.dir}/window.json; fix: give the window's tickets`);
+        return n!;
+      }).reduce((a, b) => a + b, 0);
+      for (const s of w.shards ?? []) shards.push({ name: s.name, cells: [...new Set(s.week_runs.map(k => k.split('/')[0]!))], lease_usd: null });
+      for (const c of w.cells) {
+        if (cells.some(x => x.id === c.id)) throw new RunnerError('HE-BUDGET-006', `cell ${c.id} appears in more than one plan file of ${p.run_id}`);
+        cells.push({ id: c.id, model: c.model, also: [], units: tickets * (c.runs ?? w.runs_per_window), lease_usd: c.max_cell_usd ?? null, shard: null });
       }
       concurrency = Math.min(concurrency, 1);
       continue;
@@ -149,7 +179,7 @@ export function readRecords(dir: string, plan: PlanUnits, map: Record<string, st
   const file = trialsFile(dir);
   const text = readFileSync(file, 'utf8');
   const ids = new Set(plan.cells.map(c => c.id));
-  const records = text.split('\n').filter(l => l.trim()).map(l => costRecord(JSON.parse(l) as TrialRecord)).map(r => ({ ...r, cell: map[r.cell] ?? r.cell }));
+  const records = text.split('\n').filter(l => l.trim()).map(l => JSON.parse(l)).map(j => (j.schema === 'week-ticket-trial/1' ? weekCostRecord(j) : costRecord(j as TrialRecord))).map(r => ({ ...r, cell: map[r.cell] ?? r.cell }));
   if (records.length && !records.some(r => ids.has(r.cell))) {
     const seen = [...new Set(records.map(r => r.cell))].slice(0, 5).join(', ');
     throw new RunnerError('HE-BUDGET-006', `${what} ${dir} holds no records for this plan's cells (it has ${seen}); fix: pass --map <its cell>=<plan cell>, or leave it out`);

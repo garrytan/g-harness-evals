@@ -1,0 +1,143 @@
+{
+  "schema": "frontier-harbor-week/1",
+  "run_id": "always-on-engineer-2026-12-stage0-sol-gstack",
+  "pin": "scripts/frontier-harbor/pin-week-eng-2026-12.json",
+  "note": "Stage-0 (R139) check of Sol gstack's activation rate, never counted. Rule in stage0-sol-gstack.md, fixed before the run. 12 one-ticket week-runs, each from fresh state with no carry: ticket 1 of each of the 10 counted windows (tasks at c2f7d809), plus ticket 2 of sh-2026-11-14 and of expr-2026-11-21 (single_tickets: week-run r<i> is the i-th listed ticket). Same cell, pins, prompt line and grader as the re-pilot. Each week-run has a 30 dollar lease; the run stops before its next week-run once its metered spend reaches run_spend_stop_usd (25 dollars) and counts only what ran. One standard-16 VM, shards s1-s3.",
+  "windows": [
+    {
+      "id": "sh-2026-10-18",
+      "dir": "tasks/week-eng/sh-2026-10-18",
+      "window_sha256": "3f0a8d3e24b3d977e443c6f2aef276660e050d0b4cdba0754dd8f87bd6fb43bd",
+      "single_tickets": [
+        1
+      ]
+    },
+    {
+      "id": "sh-2026-11-14",
+      "dir": "tasks/week-eng/sh-2026-11-14",
+      "window_sha256": "a56299c7a7f77b5815f5ecc48642b6258273ee6347f777df431d739dbcc2855d",
+      "single_tickets": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "black-2026-10-04",
+      "dir": "tasks/week-eng/black-2026-10-04",
+      "window_sha256": "291d85630c81415a510a263fc14f4a822f2f4e793d00897c771190e8cb286d4c",
+      "single_tickets": [
+        1
+      ],
+      "history_digest": "docs/benchmarks/2026-12-always-on-engineer/pilot/stage0-history/black-2026-10-04.json"
+    },
+    {
+      "id": "black-2026-10-20",
+      "dir": "tasks/week-eng/black-2026-10-20",
+      "window_sha256": "8b99f981c88ce79171cf3a93f5ff8904e517281f631e9daa2ce06001c886bcc4",
+      "single_tickets": [
+        1
+      ],
+      "history_digest": "docs/benchmarks/2026-12-always-on-engineer/pilot/stage0-history/black-2026-10-20.json"
+    },
+    {
+      "id": "mypy-2026-10-12",
+      "dir": "tasks/week-eng/mypy-2026-10-12",
+      "window_sha256": "498605e51961066fcf304af97a0656f0f920bfbed934e672b4e175f5788ac22a",
+      "single_tickets": [
+        1
+      ],
+      "history_digest": "docs/benchmarks/2026-12-always-on-engineer/pilot/stage0-history/mypy-2026-10-12.json"
+    },
+    {
+      "id": "scrapy-2026-10-14",
+      "dir": "tasks/week-eng/scrapy-2026-10-14",
+      "window_sha256": "ba3fd0cdc6b382c5eb18a9933d2e53a4d3b119fae77234458021a06ba166762f",
+      "single_tickets": [
+        1
+      ],
+      "history_digest": "docs/benchmarks/2026-12-always-on-engineer/pilot/stage0-history/scrapy-2026-10-14.json"
+    },
+    {
+      "id": "react-router-2026-10-14",
+      "dir": "tasks/week-eng/react-router-2026-10-14",
+      "window_sha256": "f32eb01d938fc829c25ce217c5a4a5aa8d51755b292849ded17db91ebac73fdf",
+      "single_tickets": [
+        1
+      ],
+      "history_digest": "docs/benchmarks/2026-12-always-on-engineer/pilot/stage0-history/react-router-2026-10-14.json"
+    },
+    {
+      "id": "expr-2026-11-21",
+      "dir": "tasks/week-eng/expr-2026-11-21",
+      "window_sha256": "0ef5250a6106c082b1d3c415da90d4222a6fe4987e2e95b2a8012d13bf50dd12",
+      "single_tickets": [
+        1,
+        2
+      ],
+      "history_digest": "docs/benchmarks/2026-12-always-on-engineer/pilot/stage0-history/expr-2026-11-21.json"
+    },
+    {
+      "id": "svelte-2026-11-20",
+      "dir": "tasks/week-eng/svelte-2026-11-20",
+      "window_sha256": "7db28a15c9e78440af79d83043ac396766f8727bbbed1cc46be351e0b289aafd",
+      "single_tickets": [
+        1
+      ],
+      "history_digest": "docs/benchmarks/2026-12-always-on-engineer/pilot/stage0-history/svelte-2026-11-20.json"
+    },
+    {
+      "id": "opa-2026-10-01",
+      "dir": "tasks/week-eng/opa-2026-10-01",
+      "window_sha256": "186e8275795dff357bc7dbbd3f5ae9e8b1cb8fdd806347b449714d96c492814c",
+      "single_tickets": [
+        1
+      ]
+    }
+  ],
+  "runs_per_window": 1,
+  "run_spend_stop_usd": 25,
+  "cells": [
+    {
+      "id": "cx-sol-gstack",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "arm": "gstack",
+      "runs": 1,
+      "lease_usd": 30
+    }
+  ],
+  "lease_usd_per_week_run": 0,
+  "cap_usd": 360,
+  "reserve_usd": 0,
+  "agent_timeout_sec": 1800,
+  "verifier_timeout_sec": 1800,
+  "shards": [
+    {
+      "name": "s1",
+      "week_runs": [
+        "cx-sol-gstack/sh-2026-10-18/r1",
+        "cx-sol-gstack/black-2026-10-04/r1",
+        "cx-sol-gstack/scrapy-2026-10-14/r1",
+        "cx-sol-gstack/expr-2026-11-21/r2"
+      ]
+    },
+    {
+      "name": "s2",
+      "week_runs": [
+        "cx-sol-gstack/sh-2026-11-14/r1",
+        "cx-sol-gstack/black-2026-10-20/r1",
+        "cx-sol-gstack/react-router-2026-10-14/r1",
+        "cx-sol-gstack/svelte-2026-11-20/r1"
+      ]
+    },
+    {
+      "name": "s3",
+      "week_runs": [
+        "cx-sol-gstack/sh-2026-11-14/r2",
+        "cx-sol-gstack/mypy-2026-10-12/r1",
+        "cx-sol-gstack/expr-2026-11-21/r1",
+        "cx-sol-gstack/opa-2026-10-01/r1"
+      ]
+    }
+  ]
+}

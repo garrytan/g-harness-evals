@@ -13,6 +13,10 @@
 //                                              person's message, and QM treats a turn with no origin as an automated
 //                                              caller (direct), which changes its memory, screening, approvals and author
 //                                              checks
+//   node qm-call.mjs turn <thread-ref> <level> the same turn with thinkingLevel <level> in the TurnRequest, as QM's web surface
+//                                              sends its effort picker: a continuing session keeps its model but not the org
+//                                              runtime's effortLevel at the QM pin (resolveRuntimeChoice), so the week cell
+//                                              names the effort on every turn
 //   node qm-call.mjs health                    GET /healthz
 //
 // Prints {http, body} as JSON on stdout. It uses node:http with no request timeout, unlike qm-api.mjs's fetch (undici's
@@ -75,10 +79,10 @@ try {
     }
     out = await call(rest[0], rest[1], body, { 'x-admin-actor': ADMIN });
     if (token) out = JSON.parse(JSON.stringify(out).replaceAll(token, '<per-trial token>'));
-  } else if (mode === 'turn' && rest.length === 1) {
-    const body = JSON.stringify({ surface: 'harness-eval', actor: { externalId: 'U1' }, conversation: { kind: 'dm', threadRef: rest[0] }, origin: { kind: 'human', messageTs: (Date.now() / 1000).toFixed(6) }, text: await stdin() });
+  } else if (mode === 'turn' && (rest.length === 1 || rest.length === 2)) {
+    const body = JSON.stringify({ surface: 'harness-eval', actor: { externalId: 'U1' }, conversation: { kind: 'dm', threadRef: rest[0] }, origin: { kind: 'human', messageTs: (Date.now() / 1000).toFixed(6) }, text: await stdin(), ...(rest[1] ? { thinkingLevel: rest[1] } : {}) });
     out = await call('POST', '/v1/turns', body);
-  } else fail(64, 'usage: qm-call.mjs admin <GET|PUT|POST|DELETE> <path> < body | turn <thread-ref> < text | health');
+  } else fail(64, 'usage: qm-call.mjs admin <GET|PUT|POST|DELETE> <path> < body | turn <thread-ref> [thinking level] < text | health');
 } catch (e) {
   fail(2, `${mode} failed: ${e?.message ?? e}`);
 }

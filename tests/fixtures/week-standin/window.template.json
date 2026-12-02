@@ -1,0 +1,124 @@
+{
+ "window": "standin-itsdangerous",
+ "repo": "itsdangerous",
+ "url": "https://github.com/pallets/itsdangerous.git",
+ "licence": "BSD-3-Clause",
+ "kind": "stand-in for the internal-task keyless smoke, not a counted window",
+ "workdir": "/work/itsdangerous",
+ "default_branch": "main",
+ "image": {
+  "recipe": "environment/Dockerfile"
+ },
+ "install": "pip install --no-index --find-links /opt/wheelhouse --no-deps -e . >/dev/null",
+ "egress_blocklist_add": [
+  {
+   "host": "itsdangerous.palletsprojects.com",
+   "why": "the project's docs site"
+  }
+ ],
+ "tickets": [
+  {
+   "k": 1,
+   "ticket_id": "standin-itsdangerous-t1",
+   "merge_commit": "1e9550e",
+   "base_commit": "05c805f",
+   "issue": null,
+   "pr": 371,
+   "instruction_ref": "tickets/t1.md",
+   "hidden_test_files": [
+    "hidden/t1/test_week_t1.py"
+   ],
+   "f2p": [
+    "tests/test_week_t1.py::test_version_access_warns"
+   ],
+   "fix_files": [
+    "src/itsdangerous/__init__.py",
+    "CHANGES.rst",
+    "pyproject.toml"
+   ],
+   "p2p_cmd": "python -m pytest -q -p no:cacheprovider tests",
+   "p2p_baseline_ref": null,
+   "convention_checks": [
+    {
+     "id": "diff-check",
+     "cmd": "git diff --check {base}",
+     "parser": "exit-code"
+    }
+   ],
+   "fix_adds_test": false,
+   "changelog_required": true,
+   "changelog_globs": [
+    "CHANGES.rst"
+   ],
+   "bundle": "bundles/b1.bundle"
+  },
+  {
+   "k": 2,
+   "ticket_id": "standin-itsdangerous-t2",
+   "merge_commit": "2f69e84",
+   "base_commit": "93ae366",
+   "issue": null,
+   "pr": 378,
+   "instruction_ref": "tickets/t2.md",
+   "hidden_test_files": [
+    "hidden/t2/test_week_t2.py"
+   ],
+   "f2p": [
+    "tests/test_week_t2.py::test_default_digest_is_lazy"
+   ],
+   "fix_files": [
+    "src/itsdangerous/signer.py",
+    "CHANGES.rst"
+   ],
+   "p2p_cmd": "python -m pytest -q -p no:cacheprovider tests",
+   "p2p_baseline_ref": null,
+   "convention_checks": [
+    {
+     "id": "diff-check",
+     "cmd": "git diff --check {base}",
+     "parser": "exit-code"
+    }
+   ],
+   "fix_adds_test": false,
+   "changelog_required": true,
+   "changelog_globs": [
+    "CHANGES.rst"
+   ],
+   "bundle": "bundles/b2.bundle"
+  },
+  {
+   "k": 3,
+   "ticket_id": "standin-itsdangerous-t3",
+   "merge_commit": "31f46a3",
+   "base_commit": "4dffa19",
+   "issue": null,
+   "pr": 406,
+   "instruction_ref": "tickets/t3.md",
+   "hidden_test_files": [
+    "hidden/t3/test_week_t3.py"
+   ],
+   "f2p": [
+    "tests/test_week_t3.py::test_version_removed"
+   ],
+   "fix_files": [
+    "src/itsdangerous/__init__.py",
+    "CHANGES.rst"
+   ],
+   "p2p_cmd": "python -m pytest -q -p no:cacheprovider tests",
+   "p2p_baseline_ref": null,
+   "convention_checks": [
+    {
+     "id": "diff-check",
+     "cmd": "git diff --check {base}",
+     "parser": "exit-code"
+    }
+   ],
+   "fix_adds_test": false,
+   "changelog_required": true,
+   "changelog_globs": [
+    "CHANGES.rst"
+   ],
+   "bundle": "bundles/b3.bundle"
+  }
+ ]
+}

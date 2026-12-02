@@ -1,0 +1,223 @@
+{
+  "schema": "week-pilot-evidence/1",
+  "run_id": "always-on-engineer-2026-12-pilot-smoke",
+  "plan": "docs/benchmarks/2026-12-always-on-engineer/pilot/week-smoke.json",
+  "cells": [
+    {
+      "cell": "cc-both",
+      "harness": "claude-code",
+      "arm": "both",
+      "week_runs": 1,
+      "week_runs_present": 0,
+      "tickets": 0,
+      "attempts": 0,
+      "statuses": {},
+      "stop_codes": {},
+      "timed_out": 0,
+      "graded": 0,
+      "solved": 0,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": null,
+        "p90": null
+      },
+      "usd_per_week_run": [
+        0
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": null,
+        "p90": null
+      },
+      "wall_seconds_per_week_run": [
+        0
+      ],
+      "lease_usd": 50,
+      "max_cell_usd": 50,
+      "carry_last": {
+        "cc-both/caddy-2026-10-08/r1": {
+          "ticket": 0,
+          "carry": null
+        }
+      },
+      "part_ran": {
+        "setup_ok": 0,
+        "gstack_tickets_used": 0,
+        "skill_calls": 0,
+        "gbrain_tickets_used": 0,
+        "gbrain_calls": 0,
+        "history_imported": "0/0",
+        "sync_nonzero": 0
+      },
+      "clean_audit": {
+        "clean": true
+      }
+    },
+    {
+      "cell": "cx-both",
+      "harness": "codex",
+      "arm": "both",
+      "week_runs": 1,
+      "week_runs_present": 1,
+      "tickets": 12,
+      "attempts": 12,
+      "statuses": {
+        "scored": 12
+      },
+      "stop_codes": {},
+      "timed_out": 0,
+      "graded": 12,
+      "solved": 0,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 0.0035507016666666666,
+        "p90": 0.00014
+      },
+      "usd_per_week_run": [
+        0.0426
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 112.10000000000001,
+        "p90": 119.4
+      },
+      "wall_seconds_per_week_run": [
+        1345.2
+      ],
+      "lease_usd": 50,
+      "max_cell_usd": 50,
+      "carry_last": {
+        "cx-both/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": [
+            {
+              "path": "CLAUDE.md",
+              "action": "agent",
+              "added_lines": 9
+            },
+            {
+              "path": "AGENTS.md",
+              "action": "agent",
+              "added_lines": 9
+            }
+          ]
+        }
+      },
+      "part_ran": {
+        "setup_ok": 12,
+        "gstack_tickets_used": 0,
+        "skill_calls": 0,
+        "gbrain_tickets_used": 0,
+        "gbrain_calls": 0,
+        "history_imported": "1/1",
+        "sync_nonzero": 0
+      },
+      "clean_audit": {
+        "clean": true
+      }
+    },
+    {
+      "cell": "cc-plain",
+      "harness": "claude-code",
+      "arm": "plain",
+      "week_runs": 1,
+      "week_runs_present": 1,
+      "tickets": 12,
+      "attempts": 12,
+      "statuses": {
+        "scored": 12
+      },
+      "stop_codes": {},
+      "timed_out": 0,
+      "graded": 12,
+      "solved": 0,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 0.00028,
+        "p90": 0.00028
+      },
+      "usd_per_week_run": [
+        0.0034
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 69.10000000000001,
+        "p90": 76.7
+      },
+      "wall_seconds_per_week_run": [
+        829.2
+      ],
+      "lease_usd": 50,
+      "max_cell_usd": 50,
+      "carry_last": {
+        "cc-plain/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": [
+            {
+              "path": "AGENTS.md",
+              "action": "agent",
+              "added_lines": 0
+            }
+          ]
+        }
+      },
+      "part_ran": {
+        "setup_ok": 12
+      },
+      "clean_audit": {
+        "gstack_tool_calls": 0,
+        "requests_mentioning_gstack": 0,
+        "gbrain_tool_calls": 0,
+        "requests_mentioning_gbrain": 0,
+        "clean": true
+      }
+    },
+    {
+      "cell": "qm",
+      "harness": "qm",
+      "arm": "plain",
+      "week_runs": 1,
+      "week_runs_present": 0,
+      "tickets": 0,
+      "attempts": 0,
+      "statuses": {},
+      "stop_codes": {},
+      "timed_out": 0,
+      "graded": 0,
+      "solved": 0,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": null,
+        "p90": null
+      },
+      "usd_per_week_run": [
+        0
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": null,
+        "p90": null
+      },
+      "wall_seconds_per_week_run": [
+        0
+      ],
+      "lease_usd": 50,
+      "max_cell_usd": 50,
+      "carry_last": {
+        "qm/caddy-2026-10-08/r1": {
+          "ticket": 0,
+          "carry": null
+        }
+      },
+      "part_ran": {
+        "setup_ok": 0,
+        "memory_facts_last": null,
+        "turns_ok": 0,
+        "turns_timed_out": 0
+      },
+      "clean_audit": {
+        "gstack_tool_calls": 0,
+        "requests_mentioning_gstack": 0,
+        "gbrain_tool_calls": 0,
+        "requests_mentioning_gbrain": 0,
+        "clean": true
+      }
+    }
+  ]
+}

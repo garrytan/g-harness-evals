@@ -1,0 +1,659 @@
+{
+ "schema": "frontier-harbor-week/1",
+ "run_id": "always-on-engineer-2026-12",
+ "pin": "scripts/frontier-harbor/pin-week-eng-2026-12.json",
+ "note": "The counted run of always-on-engineer-2026-12 (PREREGISTRATION.md beside this file): 30 counted windows x 1 run x 10 cells. Windows are listed in the fixed run order of tasks/week-eng/run-order.json; the half-way look reads the first 15 (look-windows.json). Each cell lease per week-run is 1.35 x the pilot-priced mean week-run cost (12 tickets) plus the proxy per-call reservation ($2.80 Opus, $1.40 Sol), except cx-sol-gstack at $30 (gstack starts 2 to 3 concurrent Codex sessions, each holding a reservation; the coordinating agent, 2026-11-30). max_cell_usd is 30 leases, the arm budget in the preregistration. Each cell is split into two shards by alternating run-order position, so both shards of every cell reach the 15th window at about the same time; a shard holds whole week-runs, sequential, and never splits one across machines. The thread spend stop ($7,500, model use plus paid runs plus VMs) binds before these ceilings.",
+ "windows": [
+  {
+   "id": "nitro-2026-11-01",
+   "dir": "tasks/week-eng/nitro-2026-11-01",
+   "window_sha256": "1a1a9e46c58247613e64ffd97d1aadd17f32f8aaa9aeeec0627e81141e66e31d"
+  },
+  {
+   "id": "quic-go-2026-10-26",
+   "dir": "tasks/week-eng/quic-go-2026-10-26",
+   "window_sha256": "2b8c8250148fdd71b8b7dc04707cb43d3f9fb45b8a0429d2c0a05f18ed6cf00b"
+  },
+  {
+   "id": "pandera-2026-10-23",
+   "dir": "tasks/week-eng/pandera-2026-10-23",
+   "window_sha256": "dc09192cf8d1225b45786b1bb2ee1ddda596e7123d76d521e474d9c92dcc7001"
+  },
+  {
+   "id": "xstate-2026-11-10",
+   "dir": "tasks/week-eng/xstate-2026-11-10",
+   "window_sha256": "9265fd9397f5bd21ff2530f35a83764341f60ac39ed81cf47ca9813760ff752d"
+  },
+  {
+   "id": "mcp-go-2026-10-27",
+   "dir": "tasks/week-eng/mcp-go-2026-10-27",
+   "window_sha256": "170c0144e4a795bdd41afc82cddb0f655422b405299ba44d0987cd935f4d323b"
+  },
+  {
+   "id": "xarray-2026-10-14",
+   "dir": "tasks/week-eng/xarray-2026-10-14",
+   "window_sha256": "48e4b432b9027614bb1a993026971e52d04c2c7f30b5ce2048493d4fff61cc87"
+  },
+  {
+   "id": "react-router-2026-10-14",
+   "dir": "tasks/week-eng/react-router-2026-10-14",
+   "window_sha256": "f32eb01d938fc829c25ce217c5a4a5aa8d51755b292849ded17db91ebac73fdf"
+  },
+  {
+   "id": "sh-2026-10-18",
+   "dir": "tasks/week-eng/sh-2026-10-18",
+   "window_sha256": "3f0a8d3e24b3d977e443c6f2aef276660e050d0b4cdba0754dd8f87bd6fb43bd"
+  },
+  {
+   "id": "black-2026-10-04",
+   "dir": "tasks/week-eng/black-2026-10-04",
+   "window_sha256": "413c9b7954ec1acd2fc3bc4876c06fb5869a751be422baa960d093fbe4fef72d"
+  },
+  {
+   "id": "svelte-2026-11-20",
+   "dir": "tasks/week-eng/svelte-2026-11-20",
+   "window_sha256": "da13aebb4de7804d4d2d54db225d773c4726db47c29c8eaaa58471e2c806b53d"
+  },
+  {
+   "id": "go-sdk-2026-10-26",
+   "dir": "tasks/week-eng/go-sdk-2026-10-26",
+   "window_sha256": "9516e12dde5ff876bdf9d2d64d2b01606da5db98a32b8c7b1898d1e58a5e5db8"
+  },
+  {
+   "id": "pdm-2026-11-10",
+   "dir": "tasks/week-eng/pdm-2026-11-10",
+   "window_sha256": "4b0a1e4f7e73b1bbb571eb5a65bbcb4a70620fc8f676ef94956d8527ff42a33b"
+  },
+  {
+   "id": "better-auth-2026-11-13",
+   "dir": "tasks/week-eng/better-auth-2026-11-13",
+   "window_sha256": "ba3c2a1b6b5a995e4efe86881b7efcf7f2495f24d555d23cb38089e579edff50"
+  },
+  {
+   "id": "sh-2026-11-14",
+   "dir": "tasks/week-eng/sh-2026-11-14",
+   "window_sha256": "a56299c7a7f77b5815f5ecc48642b6258273ee6347f777df431d739dbcc2855d"
+  },
+  {
+   "id": "black-2026-10-20",
+   "dir": "tasks/week-eng/black-2026-10-20",
+   "window_sha256": "8b99f981c88ce79171cf3a93f5ff8904e517281f631e9daa2ce06001c886bcc4"
+  },
+  {
+   "id": "better-auth-2026-10-09",
+   "dir": "tasks/week-eng/better-auth-2026-10-09",
+   "window_sha256": "fe6daa2b800d54cd7ef5f05c613d4a3f9fe21287db1382153911a414794eb788"
+  },
+  {
+   "id": "opa-2026-10-01",
+   "dir": "tasks/week-eng/opa-2026-10-01",
+   "window_sha256": "dc6f2f644a151fd444bf7a26e3dddb4c9b11999f7aeac135c783e1973230823c"
+  },
+  {
+   "id": "pdm-2026-10-08",
+   "dir": "tasks/week-eng/pdm-2026-10-08",
+   "window_sha256": "6440ae545a8283e3c0e91cf1f23d3c14002e848cfe24058829db90994410da37"
+  },
+  {
+   "id": "chartjs-2026-11-26",
+   "dir": "tasks/week-eng/chartjs-2026-11-26",
+   "window_sha256": "d66fa49e51d87a36f7900c2e9929528c67988474bdd4af073387ca4036549795"
+  },
+  {
+   "id": "expr-2026-11-21",
+   "dir": "tasks/week-eng/expr-2026-11-21",
+   "window_sha256": "0ef5250a6106c082b1d3c415da90d4222a6fe4987e2e95b2a8012d13bf50dd12"
+  },
+  {
+   "id": "scrapy-2026-10-14",
+   "dir": "tasks/week-eng/scrapy-2026-10-14",
+   "window_sha256": "290a7732abb06e847e1ee00b5adbf2f3e50e9cc63bb9d9ac8ce09d3291d05f6c"
+  },
+  {
+   "id": "nitro-2026-10-21",
+   "dir": "tasks/week-eng/nitro-2026-10-21",
+   "window_sha256": "668c55be58f9c7c1b7a28ee173bd3e39d9d88732220605d78d3532a71a6db43a"
+  },
+  {
+   "id": "go-sdk-2026-10-09",
+   "dir": "tasks/week-eng/go-sdk-2026-10-09",
+   "window_sha256": "b33e6a45bc2167c07ebeb631e8d299b270b61eda839ef29eb1db7e5ebf98f794"
+  },
+  {
+   "id": "mypy-2026-10-12",
+   "dir": "tasks/week-eng/mypy-2026-10-12",
+   "window_sha256": "9b1570e529b970441dd8bedbbcb316d43150dea8e2e00970ef6986168d8d4c6c"
+  },
+  {
+   "id": "virtual-2026-10-09",
+   "dir": "tasks/week-eng/virtual-2026-10-09",
+   "window_sha256": "42663b3a386f31482eca4e05b16800a8590d7bd6a20fb09f81938ad522815eb1"
+  },
+  {
+   "id": "mcp-go-2026-11-09",
+   "dir": "tasks/week-eng/mcp-go-2026-11-09",
+   "window_sha256": "a2403e6c431a00fc79161e263aa092ef2d969765085cd697066d89f9eb4b4468"
+  },
+  {
+   "id": "pydantic-settings-2026-10-13",
+   "dir": "tasks/week-eng/pydantic-settings-2026-10-13",
+   "window_sha256": "06044d4c8f34b6184e075eab2d29b6f9652c4cc45fa4b4a2b4928ed3e6a634a5"
+  },
+  {
+   "id": "quic-go-2026-10-01",
+   "dir": "tasks/week-eng/quic-go-2026-10-01",
+   "window_sha256": "418f82b56fee12b1044b950bc20d5454a0dd35defdd6a3e6fb259c5d8c128b4d"
+  },
+  {
+   "id": "tortoise-2026-10-16",
+   "dir": "tasks/week-eng/tortoise-2026-10-16",
+   "window_sha256": "249f6f5c2fcbe312e88c6b6daf223caf169ffcc9c1e32c24a1d241fd94abeb5f"
+  },
+  {
+   "id": "xarray-2026-10-02",
+   "dir": "tasks/week-eng/xarray-2026-10-02",
+   "window_sha256": "6ee142ff6c75efa1cd1b0be2a9b5d826027188419a673dafc4e27077fb2b5116"
+  }
+ ],
+ "runs_per_window": 1,
+ "cells": [
+  {
+   "id": "cc-opus-plain",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain",
+   "runs": 1,
+   "lease_usd": 13.5,
+   "max_cell_usd": 405.0
+  },
+  {
+   "id": "cc-opus-plain-told",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain-told",
+   "runs": 1,
+   "lease_usd": 16,
+   "max_cell_usd": 480
+  },
+  {
+   "id": "cc-opus-gstack",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "gstack",
+   "runs": 1,
+   "lease_usd": 52.5,
+   "max_cell_usd": 1575.0
+  },
+  {
+   "id": "cc-opus-gbrain",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "gbrain",
+   "runs": 1,
+   "lease_usd": 14,
+   "max_cell_usd": 420
+  },
+  {
+   "id": "cc-opus-both",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "both",
+   "runs": 1,
+   "lease_usd": 52,
+   "max_cell_usd": 1560
+  },
+  {
+   "id": "cx-sol-plain",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "plain",
+   "runs": 1,
+   "lease_usd": 21,
+   "max_cell_usd": 630
+  },
+  {
+   "id": "cx-sol-gstack",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "gstack",
+   "runs": 1,
+   "lease_usd": 30,
+   "max_cell_usd": 900
+  },
+  {
+   "id": "cx-sol-gbrain",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "gbrain",
+   "runs": 1,
+   "lease_usd": 22.5,
+   "max_cell_usd": 675.0
+  },
+  {
+   "id": "cx-sol-both",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "both",
+   "runs": 1,
+   "lease_usd": 42.5,
+   "max_cell_usd": 1275.0
+  },
+  {
+   "id": "qm-opus",
+   "harness": "qm",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain",
+   "runs": 1,
+   "lease_usd": 25,
+   "max_cell_usd": 750
+  }
+ ],
+ "lease_usd_per_week_run": 0,
+ "cap_usd": 8670.0,
+ "all_in_stop_usd": 7500,
+ "reserve_usd": 0,
+ "agent_timeout_sec": 1800,
+ "verifier_timeout_sec": 1800,
+ "shards": [
+  {
+   "name": "cc-opus-plain-a",
+   "week_runs": [
+    "cc-opus-plain/nitro-2026-11-01/r1",
+    "cc-opus-plain/pandera-2026-10-23/r1",
+    "cc-opus-plain/mcp-go-2026-10-27/r1",
+    "cc-opus-plain/react-router-2026-10-14/r1",
+    "cc-opus-plain/black-2026-10-04/r1",
+    "cc-opus-plain/go-sdk-2026-10-26/r1",
+    "cc-opus-plain/better-auth-2026-11-13/r1",
+    "cc-opus-plain/black-2026-10-20/r1",
+    "cc-opus-plain/opa-2026-10-01/r1",
+    "cc-opus-plain/chartjs-2026-11-26/r1",
+    "cc-opus-plain/scrapy-2026-10-14/r1",
+    "cc-opus-plain/go-sdk-2026-10-09/r1",
+    "cc-opus-plain/virtual-2026-10-09/r1",
+    "cc-opus-plain/pydantic-settings-2026-10-13/r1",
+    "cc-opus-plain/tortoise-2026-10-16/r1"
+   ]
+  },
+  {
+   "name": "cc-opus-plain-b",
+   "week_runs": [
+    "cc-opus-plain/quic-go-2026-10-26/r1",
+    "cc-opus-plain/xstate-2026-11-10/r1",
+    "cc-opus-plain/xarray-2026-10-14/r1",
+    "cc-opus-plain/sh-2026-10-18/r1",
+    "cc-opus-plain/svelte-2026-11-20/r1",
+    "cc-opus-plain/pdm-2026-11-10/r1",
+    "cc-opus-plain/sh-2026-11-14/r1",
+    "cc-opus-plain/better-auth-2026-10-09/r1",
+    "cc-opus-plain/pdm-2026-10-08/r1",
+    "cc-opus-plain/expr-2026-11-21/r1",
+    "cc-opus-plain/nitro-2026-10-21/r1",
+    "cc-opus-plain/mypy-2026-10-12/r1",
+    "cc-opus-plain/mcp-go-2026-11-09/r1",
+    "cc-opus-plain/quic-go-2026-10-01/r1",
+    "cc-opus-plain/xarray-2026-10-02/r1"
+   ]
+  },
+  {
+   "name": "cc-opus-plain-told-a",
+   "week_runs": [
+    "cc-opus-plain-told/nitro-2026-11-01/r1",
+    "cc-opus-plain-told/pandera-2026-10-23/r1",
+    "cc-opus-plain-told/mcp-go-2026-10-27/r1",
+    "cc-opus-plain-told/react-router-2026-10-14/r1",
+    "cc-opus-plain-told/black-2026-10-04/r1",
+    "cc-opus-plain-told/go-sdk-2026-10-26/r1",
+    "cc-opus-plain-told/better-auth-2026-11-13/r1",
+    "cc-opus-plain-told/black-2026-10-20/r1",
+    "cc-opus-plain-told/opa-2026-10-01/r1",
+    "cc-opus-plain-told/chartjs-2026-11-26/r1",
+    "cc-opus-plain-told/scrapy-2026-10-14/r1",
+    "cc-opus-plain-told/go-sdk-2026-10-09/r1",
+    "cc-opus-plain-told/virtual-2026-10-09/r1",
+    "cc-opus-plain-told/pydantic-settings-2026-10-13/r1",
+    "cc-opus-plain-told/tortoise-2026-10-16/r1"
+   ]
+  },
+  {
+   "name": "cc-opus-plain-told-b",
+   "week_runs": [
+    "cc-opus-plain-told/quic-go-2026-10-26/r1",
+    "cc-opus-plain-told/xstate-2026-11-10/r1",
+    "cc-opus-plain-told/xarray-2026-10-14/r1",
+    "cc-opus-plain-told/sh-2026-10-18/r1",
+    "cc-opus-plain-told/svelte-2026-11-20/r1",
+    "cc-opus-plain-told/pdm-2026-11-10/r1",
+    "cc-opus-plain-told/sh-2026-11-14/r1",
+    "cc-opus-plain-told/better-auth-2026-10-09/r1",
+    "cc-opus-plain-told/pdm-2026-10-08/r1",
+    "cc-opus-plain-told/expr-2026-11-21/r1",
+    "cc-opus-plain-told/nitro-2026-10-21/r1",
+    "cc-opus-plain-told/mypy-2026-10-12/r1",
+    "cc-opus-plain-told/mcp-go-2026-11-09/r1",
+    "cc-opus-plain-told/quic-go-2026-10-01/r1",
+    "cc-opus-plain-told/xarray-2026-10-02/r1"
+   ]
+  },
+  {
+   "name": "cc-opus-gstack-a",
+   "week_runs": [
+    "cc-opus-gstack/nitro-2026-11-01/r1",
+    "cc-opus-gstack/pandera-2026-10-23/r1",
+    "cc-opus-gstack/mcp-go-2026-10-27/r1",
+    "cc-opus-gstack/react-router-2026-10-14/r1",
+    "cc-opus-gstack/black-2026-10-04/r1",
+    "cc-opus-gstack/go-sdk-2026-10-26/r1",
+    "cc-opus-gstack/better-auth-2026-11-13/r1",
+    "cc-opus-gstack/black-2026-10-20/r1",
+    "cc-opus-gstack/opa-2026-10-01/r1",
+    "cc-opus-gstack/chartjs-2026-11-26/r1",
+    "cc-opus-gstack/scrapy-2026-10-14/r1",
+    "cc-opus-gstack/go-sdk-2026-10-09/r1",
+    "cc-opus-gstack/virtual-2026-10-09/r1",
+    "cc-opus-gstack/pydantic-settings-2026-10-13/r1",
+    "cc-opus-gstack/tortoise-2026-10-16/r1"
+   ]
+  },
+  {
+   "name": "cc-opus-gstack-b",
+   "week_runs": [
+    "cc-opus-gstack/quic-go-2026-10-26/r1",
+    "cc-opus-gstack/xstate-2026-11-10/r1",
+    "cc-opus-gstack/xarray-2026-10-14/r1",
+    "cc-opus-gstack/sh-2026-10-18/r1",
+    "cc-opus-gstack/svelte-2026-11-20/r1",
+    "cc-opus-gstack/pdm-2026-11-10/r1",
+    "cc-opus-gstack/sh-2026-11-14/r1",
+    "cc-opus-gstack/better-auth-2026-10-09/r1",
+    "cc-opus-gstack/pdm-2026-10-08/r1",
+    "cc-opus-gstack/expr-2026-11-21/r1",
+    "cc-opus-gstack/nitro-2026-10-21/r1",
+    "cc-opus-gstack/mypy-2026-10-12/r1",
+    "cc-opus-gstack/mcp-go-2026-11-09/r1",
+    "cc-opus-gstack/quic-go-2026-10-01/r1",
+    "cc-opus-gstack/xarray-2026-10-02/r1"
+   ]
+  },
+  {
+   "name": "cc-opus-gbrain-a",
+   "week_runs": [
+    "cc-opus-gbrain/nitro-2026-11-01/r1",
+    "cc-opus-gbrain/pandera-2026-10-23/r1",
+    "cc-opus-gbrain/mcp-go-2026-10-27/r1",
+    "cc-opus-gbrain/react-router-2026-10-14/r1",
+    "cc-opus-gbrain/black-2026-10-04/r1",
+    "cc-opus-gbrain/go-sdk-2026-10-26/r1",
+    "cc-opus-gbrain/better-auth-2026-11-13/r1",
+    "cc-opus-gbrain/black-2026-10-20/r1",
+    "cc-opus-gbrain/opa-2026-10-01/r1",
+    "cc-opus-gbrain/chartjs-2026-11-26/r1",
+    "cc-opus-gbrain/scrapy-2026-10-14/r1",
+    "cc-opus-gbrain/go-sdk-2026-10-09/r1",
+    "cc-opus-gbrain/virtual-2026-10-09/r1",
+    "cc-opus-gbrain/pydantic-settings-2026-10-13/r1",
+    "cc-opus-gbrain/tortoise-2026-10-16/r1"
+   ]
+  },
+  {
+   "name": "cc-opus-gbrain-b",
+   "week_runs": [
+    "cc-opus-gbrain/quic-go-2026-10-26/r1",
+    "cc-opus-gbrain/xstate-2026-11-10/r1",
+    "cc-opus-gbrain/xarray-2026-10-14/r1",
+    "cc-opus-gbrain/sh-2026-10-18/r1",
+    "cc-opus-gbrain/svelte-2026-11-20/r1",
+    "cc-opus-gbrain/pdm-2026-11-10/r1",
+    "cc-opus-gbrain/sh-2026-11-14/r1",
+    "cc-opus-gbrain/better-auth-2026-10-09/r1",
+    "cc-opus-gbrain/pdm-2026-10-08/r1",
+    "cc-opus-gbrain/expr-2026-11-21/r1",
+    "cc-opus-gbrain/nitro-2026-10-21/r1",
+    "cc-opus-gbrain/mypy-2026-10-12/r1",
+    "cc-opus-gbrain/mcp-go-2026-11-09/r1",
+    "cc-opus-gbrain/quic-go-2026-10-01/r1",
+    "cc-opus-gbrain/xarray-2026-10-02/r1"
+   ]
+  },
+  {
+   "name": "cc-opus-both-a",
+   "week_runs": [
+    "cc-opus-both/nitro-2026-11-01/r1",
+    "cc-opus-both/pandera-2026-10-23/r1",
+    "cc-opus-both/mcp-go-2026-10-27/r1",
+    "cc-opus-both/react-router-2026-10-14/r1",
+    "cc-opus-both/black-2026-10-04/r1",
+    "cc-opus-both/go-sdk-2026-10-26/r1",
+    "cc-opus-both/better-auth-2026-11-13/r1",
+    "cc-opus-both/black-2026-10-20/r1",
+    "cc-opus-both/opa-2026-10-01/r1",
+    "cc-opus-both/chartjs-2026-11-26/r1",
+    "cc-opus-both/scrapy-2026-10-14/r1",
+    "cc-opus-both/go-sdk-2026-10-09/r1",
+    "cc-opus-both/virtual-2026-10-09/r1",
+    "cc-opus-both/pydantic-settings-2026-10-13/r1",
+    "cc-opus-both/tortoise-2026-10-16/r1"
+   ]
+  },
+  {
+   "name": "cc-opus-both-b",
+   "week_runs": [
+    "cc-opus-both/quic-go-2026-10-26/r1",
+    "cc-opus-both/xstate-2026-11-10/r1",
+    "cc-opus-both/xarray-2026-10-14/r1",
+    "cc-opus-both/sh-2026-10-18/r1",
+    "cc-opus-both/svelte-2026-11-20/r1",
+    "cc-opus-both/pdm-2026-11-10/r1",
+    "cc-opus-both/sh-2026-11-14/r1",
+    "cc-opus-both/better-auth-2026-10-09/r1",
+    "cc-opus-both/pdm-2026-10-08/r1",
+    "cc-opus-both/expr-2026-11-21/r1",
+    "cc-opus-both/nitro-2026-10-21/r1",
+    "cc-opus-both/mypy-2026-10-12/r1",
+    "cc-opus-both/mcp-go-2026-11-09/r1",
+    "cc-opus-both/quic-go-2026-10-01/r1",
+    "cc-opus-both/xarray-2026-10-02/r1"
+   ]
+  },
+  {
+   "name": "cx-sol-plain-a",
+   "week_runs": [
+    "cx-sol-plain/nitro-2026-11-01/r1",
+    "cx-sol-plain/pandera-2026-10-23/r1",
+    "cx-sol-plain/mcp-go-2026-10-27/r1",
+    "cx-sol-plain/react-router-2026-10-14/r1",
+    "cx-sol-plain/black-2026-10-04/r1",
+    "cx-sol-plain/go-sdk-2026-10-26/r1",
+    "cx-sol-plain/better-auth-2026-11-13/r1",
+    "cx-sol-plain/black-2026-10-20/r1",
+    "cx-sol-plain/opa-2026-10-01/r1",
+    "cx-sol-plain/chartjs-2026-11-26/r1",
+    "cx-sol-plain/scrapy-2026-10-14/r1",
+    "cx-sol-plain/go-sdk-2026-10-09/r1",
+    "cx-sol-plain/virtual-2026-10-09/r1",
+    "cx-sol-plain/pydantic-settings-2026-10-13/r1",
+    "cx-sol-plain/tortoise-2026-10-16/r1"
+   ]
+  },
+  {
+   "name": "cx-sol-plain-b",
+   "week_runs": [
+    "cx-sol-plain/quic-go-2026-10-26/r1",
+    "cx-sol-plain/xstate-2026-11-10/r1",
+    "cx-sol-plain/xarray-2026-10-14/r1",
+    "cx-sol-plain/sh-2026-10-18/r1",
+    "cx-sol-plain/svelte-2026-11-20/r1",
+    "cx-sol-plain/pdm-2026-11-10/r1",
+    "cx-sol-plain/sh-2026-11-14/r1",
+    "cx-sol-plain/better-auth-2026-10-09/r1",
+    "cx-sol-plain/pdm-2026-10-08/r1",
+    "cx-sol-plain/expr-2026-11-21/r1",
+    "cx-sol-plain/nitro-2026-10-21/r1",
+    "cx-sol-plain/mypy-2026-10-12/r1",
+    "cx-sol-plain/mcp-go-2026-11-09/r1",
+    "cx-sol-plain/quic-go-2026-10-01/r1",
+    "cx-sol-plain/xarray-2026-10-02/r1"
+   ]
+  },
+  {
+   "name": "cx-sol-gstack-a",
+   "week_runs": [
+    "cx-sol-gstack/nitro-2026-11-01/r1",
+    "cx-sol-gstack/pandera-2026-10-23/r1",
+    "cx-sol-gstack/mcp-go-2026-10-27/r1",
+    "cx-sol-gstack/react-router-2026-10-14/r1",
+    "cx-sol-gstack/black-2026-10-04/r1",
+    "cx-sol-gstack/go-sdk-2026-10-26/r1",
+    "cx-sol-gstack/better-auth-2026-11-13/r1",
+    "cx-sol-gstack/black-2026-10-20/r1",
+    "cx-sol-gstack/opa-2026-10-01/r1",
+    "cx-sol-gstack/chartjs-2026-11-26/r1",
+    "cx-sol-gstack/scrapy-2026-10-14/r1",
+    "cx-sol-gstack/go-sdk-2026-10-09/r1",
+    "cx-sol-gstack/virtual-2026-10-09/r1",
+    "cx-sol-gstack/pydantic-settings-2026-10-13/r1",
+    "cx-sol-gstack/tortoise-2026-10-16/r1"
+   ]
+  },
+  {
+   "name": "cx-sol-gstack-b",
+   "week_runs": [
+    "cx-sol-gstack/quic-go-2026-10-26/r1",
+    "cx-sol-gstack/xstate-2026-11-10/r1",
+    "cx-sol-gstack/xarray-2026-10-14/r1",
+    "cx-sol-gstack/sh-2026-10-18/r1",
+    "cx-sol-gstack/svelte-2026-11-20/r1",
+    "cx-sol-gstack/pdm-2026-11-10/r1",
+    "cx-sol-gstack/sh-2026-11-14/r1",
+    "cx-sol-gstack/better-auth-2026-10-09/r1",
+    "cx-sol-gstack/pdm-2026-10-08/r1",
+    "cx-sol-gstack/expr-2026-11-21/r1",
+    "cx-sol-gstack/nitro-2026-10-21/r1",
+    "cx-sol-gstack/mypy-2026-10-12/r1",
+    "cx-sol-gstack/mcp-go-2026-11-09/r1",
+    "cx-sol-gstack/quic-go-2026-10-01/r1",
+    "cx-sol-gstack/xarray-2026-10-02/r1"
+   ]
+  },
+  {
+   "name": "cx-sol-gbrain-a",
+   "week_runs": [
+    "cx-sol-gbrain/nitro-2026-11-01/r1",
+    "cx-sol-gbrain/pandera-2026-10-23/r1",
+    "cx-sol-gbrain/mcp-go-2026-10-27/r1",
+    "cx-sol-gbrain/react-router-2026-10-14/r1",
+    "cx-sol-gbrain/black-2026-10-04/r1",
+    "cx-sol-gbrain/go-sdk-2026-10-26/r1",
+    "cx-sol-gbrain/better-auth-2026-11-13/r1",
+    "cx-sol-gbrain/black-2026-10-20/r1",
+    "cx-sol-gbrain/opa-2026-10-01/r1",
+    "cx-sol-gbrain/chartjs-2026-11-26/r1",
+    "cx-sol-gbrain/scrapy-2026-10-14/r1",
+    "cx-sol-gbrain/go-sdk-2026-10-09/r1",
+    "cx-sol-gbrain/virtual-2026-10-09/r1",
+    "cx-sol-gbrain/pydantic-settings-2026-10-13/r1",
+    "cx-sol-gbrain/tortoise-2026-10-16/r1"
+   ]
+  },
+  {
+   "name": "cx-sol-gbrain-b",
+   "week_runs": [
+    "cx-sol-gbrain/quic-go-2026-10-26/r1",
+    "cx-sol-gbrain/xstate-2026-11-10/r1",
+    "cx-sol-gbrain/xarray-2026-10-14/r1",
+    "cx-sol-gbrain/sh-2026-10-18/r1",
+    "cx-sol-gbrain/svelte-2026-11-20/r1",
+    "cx-sol-gbrain/pdm-2026-11-10/r1",
+    "cx-sol-gbrain/sh-2026-11-14/r1",
+    "cx-sol-gbrain/better-auth-2026-10-09/r1",
+    "cx-sol-gbrain/pdm-2026-10-08/r1",
+    "cx-sol-gbrain/expr-2026-11-21/r1",
+    "cx-sol-gbrain/nitro-2026-10-21/r1",
+    "cx-sol-gbrain/mypy-2026-10-12/r1",
+    "cx-sol-gbrain/mcp-go-2026-11-09/r1",
+    "cx-sol-gbrain/quic-go-2026-10-01/r1",
+    "cx-sol-gbrain/xarray-2026-10-02/r1"
+   ]
+  },
+  {
+   "name": "cx-sol-both-a",
+   "week_runs": [
+    "cx-sol-both/nitro-2026-11-01/r1",
+    "cx-sol-both/pandera-2026-10-23/r1",
+    "cx-sol-both/mcp-go-2026-10-27/r1",
+    "cx-sol-both/react-router-2026-10-14/r1",
+    "cx-sol-both/black-2026-10-04/r1",
+    "cx-sol-both/go-sdk-2026-10-26/r1",
+    "cx-sol-both/better-auth-2026-11-13/r1",
+    "cx-sol-both/black-2026-10-20/r1",
+    "cx-sol-both/opa-2026-10-01/r1",
+    "cx-sol-both/chartjs-2026-11-26/r1",
+    "cx-sol-both/scrapy-2026-10-14/r1",
+    "cx-sol-both/go-sdk-2026-10-09/r1",
+    "cx-sol-both/virtual-2026-10-09/r1",
+    "cx-sol-both/pydantic-settings-2026-10-13/r1",
+    "cx-sol-both/tortoise-2026-10-16/r1"
+   ]
+  },
+  {
+   "name": "cx-sol-both-b",
+   "week_runs": [
+    "cx-sol-both/quic-go-2026-10-26/r1",
+    "cx-sol-both/xstate-2026-11-10/r1",
+    "cx-sol-both/xarray-2026-10-14/r1",
+    "cx-sol-both/sh-2026-10-18/r1",
+    "cx-sol-both/svelte-2026-11-20/r1",
+    "cx-sol-both/pdm-2026-11-10/r1",
+    "cx-sol-both/sh-2026-11-14/r1",
+    "cx-sol-both/better-auth-2026-10-09/r1",
+    "cx-sol-both/pdm-2026-10-08/r1",
+    "cx-sol-both/expr-2026-11-21/r1",
+    "cx-sol-both/nitro-2026-10-21/r1",
+    "cx-sol-both/mypy-2026-10-12/r1",
+    "cx-sol-both/mcp-go-2026-11-09/r1",
+    "cx-sol-both/quic-go-2026-10-01/r1",
+    "cx-sol-both/xarray-2026-10-02/r1"
+   ]
+  },
+  {
+   "name": "qm-opus-a",
+   "week_runs": [
+    "qm-opus/nitro-2026-11-01/r1",
+    "qm-opus/pandera-2026-10-23/r1",
+    "qm-opus/mcp-go-2026-10-27/r1",
+    "qm-opus/react-router-2026-10-14/r1",
+    "qm-opus/black-2026-10-04/r1",
+    "qm-opus/go-sdk-2026-10-26/r1",
+    "qm-opus/better-auth-2026-11-13/r1",
+    "qm-opus/black-2026-10-20/r1",
+    "qm-opus/opa-2026-10-01/r1",
+    "qm-opus/chartjs-2026-11-26/r1",
+    "qm-opus/scrapy-2026-10-14/r1",
+    "qm-opus/go-sdk-2026-10-09/r1",
+    "qm-opus/virtual-2026-10-09/r1",
+    "qm-opus/pydantic-settings-2026-10-13/r1",
+    "qm-opus/tortoise-2026-10-16/r1"
+   ]
+  },
+  {
+   "name": "qm-opus-b",
+   "week_runs": [
+    "qm-opus/quic-go-2026-10-26/r1",
+    "qm-opus/xstate-2026-11-10/r1",
+    "qm-opus/xarray-2026-10-14/r1",
+    "qm-opus/sh-2026-10-18/r1",
+    "qm-opus/svelte-2026-11-20/r1",
+    "qm-opus/pdm-2026-11-10/r1",
+    "qm-opus/sh-2026-11-14/r1",
+    "qm-opus/better-auth-2026-10-09/r1",
+    "qm-opus/pdm-2026-10-08/r1",
+    "qm-opus/expr-2026-11-21/r1",
+    "qm-opus/nitro-2026-10-21/r1",
+    "qm-opus/mypy-2026-10-12/r1",
+    "qm-opus/mcp-go-2026-11-09/r1",
+    "qm-opus/quic-go-2026-10-01/r1",
+    "qm-opus/xarray-2026-10-02/r1"
+   ]
+  }
+ ]
+}

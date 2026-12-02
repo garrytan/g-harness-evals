@@ -1,0 +1,140 @@
+{
+  "schema": "frontier-harbor-week/1",
+  "run_id": "always-on-engineer-2026-12-projection-10w",
+  "note": "Cost projection only, never run. 10 windows x 2 runs x 10 cells, 12 tickets per window; max_cell_usd is the counted cell budget the pilot leases were sized from (ten times the pilot tenth).",
+  "windows": [
+    {
+      "id": "black-2026-10-04",
+      "dir": "tasks/week-eng/black-2026-10-04",
+      "tickets": 12
+    },
+    {
+      "id": "black-2026-10-20",
+      "dir": "tasks/week-eng/black-2026-10-20",
+      "tickets": 12
+    },
+    {
+      "id": "expr-2026-11-21",
+      "dir": "tasks/week-eng/expr-2026-11-21",
+      "tickets": 12
+    },
+    {
+      "id": "mypy-2026-10-12",
+      "dir": "tasks/week-eng/mypy-2026-10-12",
+      "tickets": 12
+    },
+    {
+      "id": "react-router-2026-10-14",
+      "dir": "tasks/week-eng/react-router-2026-10-14",
+      "tickets": 12
+    },
+    {
+      "id": "scrapy-2026-10-14",
+      "dir": "tasks/week-eng/scrapy-2026-10-14",
+      "tickets": 12
+    },
+    {
+      "id": "sh-2026-10-18",
+      "dir": "tasks/week-eng/sh-2026-10-18",
+      "tickets": 12
+    },
+    {
+      "id": "sh-2026-11-14",
+      "dir": "tasks/week-eng/sh-2026-11-14",
+      "tickets": 12
+    },
+    {
+      "id": "vitest-2026-10-06",
+      "dir": "tasks/week-eng/vitest-2026-10-06",
+      "tickets": 12
+    },
+    {
+      "id": "vitest-2026-10-23",
+      "dir": "tasks/week-eng/vitest-2026-10-23",
+      "tickets": 12
+    }
+  ],
+  "runs_per_window": 2,
+  "cells": [
+    {
+      "id": "cc-opus-plain",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "plain",
+      "runs": 2,
+      "max_cell_usd": 290.0
+    },
+    {
+      "id": "cc-opus-both",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "both",
+      "runs": 2,
+      "max_cell_usd": 490.0
+    },
+    {
+      "id": "cc-opus-plain-told",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "plain-told",
+      "runs": 2,
+      "max_cell_usd": 300.0
+    },
+    {
+      "id": "cc-opus-gstack",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "gstack",
+      "runs": 2,
+      "max_cell_usd": 370.0
+    },
+    {
+      "id": "cc-opus-gbrain",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "gbrain",
+      "runs": 2,
+      "max_cell_usd": 410.0
+    },
+    {
+      "id": "cx-sol-plain",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "arm": "plain",
+      "runs": 2,
+      "max_cell_usd": 145.0
+    },
+    {
+      "id": "cx-sol-both",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "arm": "both",
+      "runs": 2,
+      "max_cell_usd": 245.0
+    },
+    {
+      "id": "cx-sol-gstack",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "arm": "gstack",
+      "runs": 2,
+      "max_cell_usd": 185.0
+    },
+    {
+      "id": "cx-sol-gbrain",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "arm": "gbrain",
+      "runs": 2,
+      "max_cell_usd": 205.0
+    },
+    {
+      "id": "qm-opus",
+      "harness": "qm",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "plain",
+      "runs": 2,
+      "max_cell_usd": 240.0
+    }
+  ]
+}

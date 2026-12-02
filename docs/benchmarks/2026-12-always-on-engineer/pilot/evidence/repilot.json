@@ -1,0 +1,129 @@
+{
+  "schema": "week-pilot-evidence/1",
+  "run_id": "always-on-engineer-2026-12-repilot",
+  "plan": "docs/benchmarks/2026-12-always-on-engineer/pilot/week-repilot.json",
+  "cells": [
+    {
+      "cell": "cx-sol-gstack",
+      "harness": "codex",
+      "arm": "gstack",
+      "week_runs": 1,
+      "week_runs_present": 1,
+      "tickets": 6,
+      "attempts": 6,
+      "statuses": {
+        "scored": 6
+      },
+      "stop_codes": {},
+      "codex_cyber_flags": [],
+      "timed_out": 0,
+      "graded": 6,
+      "solved": 3,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 1.4124522833333335,
+        "p90": 1.9488377
+      },
+      "usd_per_week_run": [
+        8.4747
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 510.31666666666666,
+        "p90": 707.6
+      },
+      "wall_seconds_per_week_run": [
+        3061.9
+      ],
+      "lease_usd": 30,
+      "max_cell_usd": 18.5,
+      "carry_last": {
+        "cx-sol-gstack/caddy-2026-10-08/r1": {
+          "ticket": 6,
+          "carry": [
+            {
+              "path": "AGENTS.md",
+              "action": "agent",
+              "added_lines": 0
+            }
+          ]
+        }
+      },
+      "part_ran": {
+        "setup_ok": 6,
+        "gstack_tickets_used": 2,
+        "skill_calls": 0
+      },
+      "clean_audit": {
+        "gbrain_tool_calls": 0,
+        "requests_mentioning_gbrain": 388,
+        "clean": true
+      }
+    },
+    {
+      "cell": "cx-sol-both",
+      "harness": "codex",
+      "arm": "both",
+      "week_runs": 1,
+      "week_runs_present": 1,
+      "tickets": 6,
+      "attempts": 6,
+      "statuses": {
+        "scored": 5,
+        "safety_stop": 1
+      },
+      "stop_codes": {},
+      "codex_cyber_flags": [
+        "r1 t6 a1"
+      ],
+      "timed_out": 0,
+      "graded": 6,
+      "solved": 2,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 2.54245745,
+        "p90": 6.597483609999999
+      },
+      "usd_per_week_run": [
+        15.2547
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 659.4,
+        "p90": 850.5
+      },
+      "wall_seconds_per_week_run": [
+        3956.4
+      ],
+      "lease_usd": 30,
+      "max_cell_usd": 24.5,
+      "carry_last": {
+        "cx-sol-both/caddy-2026-10-08/r1": {
+          "ticket": 6,
+          "carry": [
+            {
+              "path": "CLAUDE.md",
+              "action": "agent",
+              "added_lines": 9
+            },
+            {
+              "path": "AGENTS.md",
+              "action": "agent",
+              "added_lines": 9
+            }
+          ]
+        }
+      },
+      "part_ran": {
+        "setup_ok": 6,
+        "gstack_tickets_used": 6,
+        "skill_calls": 0,
+        "gbrain_tickets_used": 6,
+        "gbrain_calls": 21,
+        "history_imported": "1/1",
+        "sync_nonzero": 0
+      },
+      "clean_audit": {
+        "clean": true
+      }
+    }
+  ]
+}

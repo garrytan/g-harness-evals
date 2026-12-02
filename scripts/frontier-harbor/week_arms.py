@@ -1,0 +1,337 @@
+"""Arms of the always-on-engineer week run (week.ts, internal-task): what each ticket's task container holds before the agent
+starts, for Claude Code and Codex. No Harbor import, so the keyless tests render every arm (tests/frontier-week.test.ts).
+
+  plain       nothing: the probe records that no gstack or gbrain file is anywhere the agent can reach
+  plain-told  plain, plus one sentence asking the agent to keep its lessons in its memory files
+  gstack      gstack's stable release from the offline bundle (pin bundle), gstack's own ./setup --host <h> --no-browser
+              with its default hooks, and the told sentence naming /build-check, /review and /learn
+  gbrain      gbrain's release binary; gstack installed only for /setup-gbrain and /sync-gbrain (every other skill
+              disabled through disabled_skills, helper hooks off); /setup-gbrain's commands with recorded answers on the
+              first ticket (gstack v1.105.3.0: gbrain setup <host> --no-hooks registers the MCP server, the Step 8 block goes to
+              CLAUDE.md and to AGENTS.md, and gbrain embed --stale --yes runs once after the import); gstack's
+              gstack-gbrain-sync.ts --full before every ticket
+  both        gstack as in the gstack arm plus the gbrain wiring of the gbrain arm
+
+Layout (week.ts): the window's repository at /work/<repo> on a bind mount kept for the whole week-run (gbrain stamps the
+repository folder and the folder above it, so both stay on one physical directory), and the agent's home folder
+(/root) on a second one, so ~/.gstack, ~/.gbrain, ~/.claude (also CLAUDE_CONFIG_DIR) and ~/.codex (also CODEX_HOME)
+persist. The bundles unpack into /opt every ticket from tarballs agents.py uploads; nothing is fetched in the container,
+where the week source's blocklist refuses every package registry, forge and CDN mirror for the whole trial.
+
+The harness binaries are in the window's harness layer (week.ts image), so Harbor's install step finds them at the
+pinned version and runs nothing. Codex's config.toml is rewritten by Harbor on every run, so agents.py carries the
+tables the arm adds (mcp_servers and the hook trust entries, codex_extras) into Harbor's effective config.
+
+  python3 week_arms.py setup <harness> <arm> <ticket>     prints the setup script of a stand-in week kwarg
+  python3 week_arms.py told <harness> <arm>               prints the told sentence, or nothing
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shlex
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+PIN_FILE = "pin-week-eng-2026-12.json"
+PIN = json.loads((HERE / PIN_FILE).read_text())
+SOURCE = PIN["source"]["name"]
+ARMS = ("plain", "plain-told", "gstack", "gbrain", "both")
+HOSTS = ("claude-code", "codex")
+# QM as shipped (yc-software/qm main at launch, the pin's qm entry): one arm, no gstack or gbrain, its own memory only.
+QM_HOST = "qm"
+QM_ARMS = ("plain",)
+GSTACK_ARMS = ("gstack", "gbrain", "both")
+FULL_GSTACK_ARMS = ("gstack", "both")
+GBRAIN_ARMS = ("gbrain", "both")
+HOME = "/root"
+CLAUDE_HOME = HOME + "/.claude"
+CODEX_HOME = HOME + "/.codex"
+GSTACK_DIR = "/opt/gstack-bundle"
+GBRAIN_DIR = "/opt/gbrain-bundle"
+UPLOAD = "/tmp/he-week"
+GSTACK_TARBALL = UPLOAD + "/gstack-bundle.tgz"
+GBRAIN_TARBALL = UPLOAD + "/gbrain-bundle.tgz"
+LOGS = "/logs/agent/week"
+# The background folder (plan C1) week.ts copies into the home folder before ticket 1; the gbrain arms import it into the
+# brain on their first ticket, so gbrain is measured on finding and keeping the same information every arm has.
+HISTORY = HOME + "/team-history"
+SETUP_HOST = {"claude-code": "claude", "codex": "codex"}
+GBRAIN_ONLY_KEEP = ("setup-gbrain", "sync-gbrain")
+GSTACK_CANNOT_DISABLE = ("gstack", "gstack-upgrade")
+GBRAIN_ONLY_FLAGS = ("--no-skill-routing", "--no-skill-contracts", "--no-destructive-guard", "--no-timeline-stop-hook")
+EMBED_MODEL = "openai:" + PIN["embeddings"]["model"]
+CODEX_EVENTS = {"SessionStart": "session_start", "UserPromptSubmit": "user_prompt_submit", "PreToolUse": "pre_tool_use",
+                "PermissionRequest": "permission_request", "PostToolUse": "post_tool_use", "Stop": "stop"}
+CODEX_NO_MATCHER = ("user_prompt_submit", "stop")
+CODEX_DEFAULT_TIMEOUT = 600
+
+
+class WeekRefused(RuntimeError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code} {message}")
+        self.code = code
+
+
+def sha256(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def resolve(harness: str, week: dict[str, Any]) -> dict[str, Any]:
+    """The agent kwarg week, checked: arm, ticket, the repository folder and origin URL, the week-run's start time, the
+    bundle tarballs an install arm uploads (gbrain's sha256 must be the pin's; gstack's content was checked by week.ts
+    against the pin's content digest, and its tarball sha256 here is that receipt's), and the smoke-only injected
+    failure."""
+    if harness not in HOSTS and harness != QM_HOST:
+        raise WeekRefused("HE-WEEK-001", f"the week run has arms for {', '.join(HOSTS + (QM_HOST,))}, not {harness}")
+    arm = week.get("arm")
+    if arm not in (QM_ARMS if harness == QM_HOST else ARMS):
+        raise WeekRefused("HE-WEEK-001", f"week arm {arm!r} is not one of {', '.join(QM_ARMS if harness == QM_HOST else ARMS)}" + (" (QM runs as shipped)" if harness == QM_HOST else ""))
+    ticket = week.get("ticket")
+    if not isinstance(ticket, int) or ticket < 1:
+        raise WeekRefused("HE-WEEK-001", f"week ticket must be a positive integer, not {ticket!r}")
+    repo = str(week.get("repo") or "")
+    if not repo.startswith("/work/") or "/" in repo[len("/work/"):] or repo == "/work/":
+        raise WeekRefused("HE-WEEK-001", f"week repo must be /work/<name>, not {repo!r}")
+    out = {"arm": arm, "ticket": ticket, "repo": repo, "origin": str(week.get("origin") or ""), "week_start": str(week.get("week_start") or ""),
+           "inject_failure": week.get("inject_failure") is True}
+    if not out["origin"] or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", out["week_start"]):
+        raise WeekRefused("HE-WEEK-001", "week needs origin (the upstream URL) and week_start (the week-run's start, YYYY-MM-DDTHH:MM:SSZ, the form gstack's transcript_ingest_mode new@ takes)")
+    if harness == QM_HOST:
+        q = week.get("qm")
+        if not isinstance(q, dict) or not str(q.get("state") or "").startswith("/") or not q.get("thread"):
+            raise WeekRefused("HE-WEEK-001", "a QM week ticket needs qm: {state: <absolute host folder for Postgres, core's /data and the secrets>, thread: <the week-run's DM thread>}")
+        out["qm"] = {"state": str(q["state"]), "thread": str(q["thread"])}
+        for k in ("turn_timeout_sec", "memory_wait_sec"):
+            if q.get(k) is not None:
+                if not isinstance(q[k], int) or q[k] < 0:
+                    raise WeekRefused("HE-WEEK-001", f"qm {k} must be a whole number of seconds, not {q[k]!r}")
+                out["qm"][k] = q[k]
+    if arm in GSTACK_ARMS:
+        out["gstack_tarball"] = _tarball(week, "gstack_tarball", None)
+    if arm in GBRAIN_ARMS:
+        out["gbrain_tarball"] = _tarball(week, "gbrain_tarball", PIN["gbrain"]["tarball"]["sha256"])
+    return out
+
+
+def _tarball(week: dict[str, Any], key: str, want: str | None) -> dict[str, str]:
+    t = week.get(key)
+    if not isinstance(t, dict) or not t.get("path") or not t.get("sha256"):
+        raise WeekRefused("HE-WEEK-004", f"week arm {week.get('arm')} needs {key}: {{path, sha256}} (week.ts checks the tarball once per run)")
+    if want is not None and t["sha256"] != want:
+        raise WeekRefused("HE-WEEK-004", f"{key} {t['path']} is {t['sha256']}, not the pin's {want}")
+    return {"path": str(t["path"]), "sha256": str(t["sha256"])}
+
+
+def told(harness: str, arm: str) -> str | None:
+    if arm == "plain-told":
+        return PIN["told"]["plain-told"][harness]
+    if arm in FULL_GSTACK_ARMS:
+        return PIN["told"]["gstack"][harness]
+    return None
+
+
+def slot_extra_models(arm: str) -> list[str]:
+    """Models the trial's proxy slot allows besides the cell's: gbrain's embedding model in the two gbrain arms."""
+    return [EMBED_MODEL] if arm in GBRAIN_ARMS else []
+
+
+def probe_script(repo: str) -> str:
+    """Every gstack or gbrain file the agent could reach, one line each as '<kind> <path>'."""
+    q = shlex.quote
+    gstack = [GSTACK_DIR, "$HOME/.gstack", "$HOME/.claude/skills/gstack", "$HOME/.codex/skills/gstack", "$HOME/.agents/skills/gstack",
+              "$HOME/.local/share/gstack", "/usr/local/bin/bun"]
+    gbrain = [GBRAIN_DIR, "$HOME/.gbrain", "$HOME/.local/bin/gbrain", f"{q(repo)}/.gbrain-source", f"{q(repo)}/.gbrain-owner.json"]
+    return "; ".join([
+        f'for p in {" ".join(gstack)}; do if [ -e "$p" ] || [ -L "$p" ]; then echo "gstack $p"; fi; done',
+        f'for p in {" ".join(gbrain)}; do if [ -e "$p" ] || [ -L "$p" ]; then echo "gbrain $p"; fi; done',
+        'for p in /work/.gbrain-owner-*.json; do if [ -e "$p" ]; then echo "gbrain $p"; fi; done',
+        'grep -lsE "gbrain|gstack" "$HOME/.claude/settings.json" "$HOME/.claude/.claude.json" "$HOME/.codex/config.toml" "$HOME/.codex/hooks.json" 2>/dev/null | sed "s/^/config /"',
+        "true",
+    ])
+
+
+def _setup_gstack(harness: str, arm: str) -> list[str]:
+    b = PIN["bundle"]
+    host = SETUP_HOST[harness]
+    flags = " ".join(b["setup_flags"] + (list(GBRAIN_ONLY_FLAGS) if arm == "gbrain" else []))
+    config = " ".join(f"{k}={v}" for k, v in b["config"].items())
+    lines = [
+        f'mkdir -p {GSTACK_DIR} && tar -xzf {GSTACK_TARBALL} -C {GSTACK_DIR} || fail 6 unpack-gstack',
+        f'[ "$(cat {GSTACK_DIR}/gstack/.git/HEAD 2>/dev/null)" = {b["commit"]} ] || fail 4 gstack-commit',
+        f'ln -sf {GSTACK_DIR}/bun/bin/bun /usr/local/bin/bun && ln -sf {GSTACK_DIR}/bun/bin/bunx /usr/local/bin/bunx || fail 6 link-bun',
+        f'export PATH="{GSTACK_DIR}/bun/bin:$HOME/.local/bin:$PATH"',
+        f'for kv in {config}; do {GSTACK_DIR}/gstack/bin/gstack-config set "${{kv%%=*}}" "${{kv#*=}}" >> $L/gstack-setup.log 2>&1 || fail 6 gstack-config; done',
+        f'(cd {GSTACK_DIR}/gstack && ./setup --host {host} {flags}) >> $L/gstack-setup.log 2>&1 || fail 6 gstack-setup',
+    ]
+    if arm == "gbrain":
+        keep = " ".join(f"-e {k}" for k in GBRAIN_ONLY_KEEP + GSTACK_CANNOT_DISABLE)
+        lines += [
+            f'ALL=$(ls {GSTACK_DIR}/gstack/*/SKILL.md.tmpl | xargs -n1 dirname | xargs -n1 basename | grep -v -x {keep} | paste -sd, -)',
+            f'{GSTACK_DIR}/gstack/bin/gstack-config set disabled_skills "$ALL" >> $L/gstack-setup.log 2>&1 || fail 6 disabled-skills',
+            f'(cd {GSTACK_DIR}/gstack && ./setup --host {host} {flags}) >> $L/gstack-setup.log 2>&1 || fail 6 gstack-setup-2',
+        ]
+    if arm in FULL_GSTACK_ARMS:
+        root = "$HOME/.claude/skills" if harness == "claude-code" else "$CODEX_HOME/skills $HOME/.agents/skills"
+        for name in PIN["told"]["skills"][harness]:
+            lines.append(f'{{ find -L {root} -maxdepth 2 -path "*/{name}/SKILL.md" 2>/dev/null || true; }} | grep -q . || fail 6 told-skill-{name}-missing')
+    lines.append(f'G={GSTACK_DIR}/gstack/bin')
+    return lines
+
+
+def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
+    g = PIN["gbrain"]
+    q = shlex.quote
+    sync = 'bun --no-env-file --config=/dev/null run "$G/gstack-gbrain-sync.ts" --full'
+    if harness == "claude-code":
+        mcp_check = 'grep -q \'"gbrain"\' "$CLAUDE_CONFIG_DIR/.claude.json"'
+    else:
+        mcp_check = 'grep -q "^\\[mcp_servers.gbrain\\]" "$CODEX_HOME/config.toml"'
+    block = "\\n".join(["", "## GBrain Configuration (configured by /setup-gbrain)", "- Mode: local-stdio", "- Engine: pglite",
+                        "- Config file: ~/.gbrain/config.json (mode 0600)", "- Setup date: %s", "- MCP registered: %s",
+                        "- Artifacts sync: off", "- Current repo policy: read-write", ""])
+    persist = ('  for F in CLAUDE.md AGENTS.md; do if [ $F = AGENTS.md ] && [ ! -e AGENTS.md ] && [ -z "$CX" ]; then continue; fi; '
+               'R=$([ -e $F ] && realpath $F || echo "$(pwd)/$F"); case " $DONE " in *" $R "*) continue ;; esac; DONE="$DONE $R"; '
+               'case "$R" in "$(git rev-parse --show-toplevel)"/*) ;; *) echo "persist-skip=$F" >> $L/setup-gbrain.txt; continue ;; esac; '
+               f'grep -q "^## GBrain Configuration" "$R" 2>/dev/null || printf "{block}" "$(date -u +%F)" "$REG" >> "$R"; done')
+    return [
+        f'mkdir -p {GBRAIN_DIR} "$HOME/.local/bin" && tar -xzf {GBRAIN_TARBALL} -C {GBRAIN_DIR} || fail 6 unpack-gbrain',
+        f'[ "$(sha256sum {GBRAIN_DIR}/gbrain/bin/gbrain | cut -d" " -f1)" = {g["binary_sha256"]} ] || fail 4 gbrain-binary',
+        f'ln -sf {GBRAIN_DIR}/gbrain/bin/gbrain "$HOME/.local/bin/gbrain"',
+        '[ -n "${OPENAI_API_KEY:+x}" ] && [ -n "${OPENAI_BASE_URL:+x}" ] || fail 6 no-embedding-route',
+        f'cd {q(r["repo"])} || fail 6 cd-repo',
+        'if [ ! -f "$HOME/.gbrain/config.json" ]; then',
+        '  echo first > $L/setup-gbrain.txt',
+        '  "$G/gstack-gbrain-detect" > $L/detect.json 2>> $L/setup-gbrain.log',
+        '  bun --no-env-file --config=/dev/null "$G/gstack-code-intelligence" select gbrain >> $L/setup-gbrain.log 2>&1 || fail 6 code-intelligence',
+        '  gbrain init --pglite --json >> $L/setup-gbrain.log 2>&1 || fail 6 gbrain-init',
+        '  "$G/gstack-gbrain-detect" --doctor > $L/doctor.json 2>> $L/setup-gbrain.log',
+        '  REG=""; CX=""; DONE=""',
+        '  if command -v claude >/dev/null 2>&1; then gbrain setup claude-code --no-hooks --json > $L/mcp-setup-claude-code.json 2>> $L/setup-gbrain.log || fail 6 mcp-setup-claude-code; REG="Claude Code"; fi',
+        '  if command -v codex >/dev/null 2>&1; then gbrain setup codex --no-hooks --json > $L/mcp-setup-codex.json 2>> $L/setup-gbrain.log || fail 6 mcp-setup-codex; REG="${REG:+$REG, }Codex"; CX=1; fi',
+        f'  "$G/gstack-gbrain-repo-policy" set {q(r["origin"])} read-write >> $L/setup-gbrain.log 2>&1 || fail 6 repo-policy',
+        '  gbrain import "$(pwd)" --no-embed >> $L/setup-gbrain.log 2>&1 || fail 6 gbrain-import',
+        f'  if [ -d {HISTORY} ]; then gbrain import {HISTORY} --no-embed >> $L/setup-gbrain.log 2>&1 || fail 6 gbrain-import-history; echo history=imported >> $L/setup-gbrain.txt; fi',
+        f'  "$G/gstack-config" set transcript_ingest_mode {q("new@" + r["week_start"])} >> $L/setup-gbrain.log 2>&1 || fail 6 transcript-mode',
+        persist,
+        '  gbrain embed --stale --yes > $L/embed.log 2>&1 || fail 6 gbrain-embed',
+        '  S="setup-gbrain-smoke-test-$(date +%s)"; echo "Smoke test for /setup-gbrain." | gbrain put "$S" >> $L/setup-gbrain.log 2>&1',
+        '  gbrain search "smoke test" 2>> $L/setup-gbrain.log | grep -q "$S" && echo smoke=ok >> $L/setup-gbrain.txt || echo smoke=fail >> $L/setup-gbrain.txt',
+        '  [ "$("$G/gstack-config" endpoint-hash 2>/dev/null)" = local ] && "$G/gstack-config" set brain_trust_policy@local personal >> $L/setup-gbrain.log 2>&1',
+        'else echo later > $L/setup-gbrain.txt; fi',
+        f'{mcp_check} || fail 6 mcp-not-registered',
+        f'{sync} > $L/sync.log 2>&1; s=$?; echo "sync=$s" >> $L/setup-gbrain.txt; [ "$s" = 0 ] || fail 6 memory-sync',
+        'gbrain sources list --json > $L/sources.json 2>> $L/setup-gbrain.log; grep -q gstack-code $L/sources.json || fail 6 no-code-source',
+    ]
+
+
+def setup_script(harness: str, r: dict[str, Any]) -> str:
+    """The arm's script, run as the agent user at the end of Harbor's agent setup, after the harness is installed. It
+    ends with one line, week-setup: arm=<a> ticket=<k> ok=1, or week-setup: fail=<code> step=<name> and a non-zero exit."""
+    arm, ticket, repo = r["arm"], r["ticket"], r["repo"]
+    q = shlex.quote
+    clean = {"plain": "gstack|gbrain|config", "plain-told": "gstack|gbrain|config", "gstack": "gbrain", "gbrain": "", "both": ""}[arm]
+    lines = [
+        "set -uo pipefail",
+        "umask 022",
+        f"L={LOGS}; mkdir -p $L",
+        f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GSTACK_SESSION_KIND=unattended TZ=UTC',
+        'fail() { echo "week-setup: fail=HE-WEEK-00$1 step=$2" | tee $L/setup.txt; exit 1$1; }',
+        *(['mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" || fail 6 homes'] if harness in HOSTS else []),
+        f'git config --global --get-all safe.directory 2>/dev/null | grep -qxF {q(repo)} || git config --global --add safe.directory {q(repo)}',
+        f'( {probe_script(repo)} ) > $L/probe-before.txt',
+        f'[ {ticket} != 1 ] || [ ! -s $L/probe-before.txt ] || fail 3 ticket-1-home-not-empty',
+    ]
+    if clean:
+        lines.append(f'grep -E "^({clean}) " $L/probe-before.txt > $L/contamination.txt && fail 3 contaminated')
+    if arm in GSTACK_ARMS:
+        lines += _setup_gstack(harness, arm)
+    if harness == "codex" and arm in FULL_GSTACK_ARMS:
+        lines.append('GSTACK_HOOKS_FORMAT=codex "$G/gstack-settings-hook" trust-status > $L/codex-trust-before.txt 2>&1 || true')
+    if arm in GBRAIN_ARMS:
+        lines += _setup_gbrain(harness, r)
+    lines += [
+        f'( {probe_script(repo)} ) > $L/probe-after-setup.txt',
+        f'echo "week-setup: arm={arm} ticket={ticket} ok=1" | tee $L/setup.txt',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def collect_script(harness: str, r: dict[str, Any], marker: str) -> str:
+    """After the agent: the probe again, and this ticket's Claude Code transcripts copied where Harbor reads them
+    (CLAUDE_CONFIG_DIR is the persisted ~/.claude, not Harbor's /logs/agent/sessions)."""
+    lines = [f"L={LOGS}; mkdir -p $L", f'( {probe_script(r["repo"])} ) > $L/probe-after-run.txt']
+    if harness == "claude-code":
+        lines.append(f'cd {CLAUDE_HOME} 2>/dev/null && find projects -name "*.jsonl" -newer {marker} 2>/dev/null | while read -r f; do '
+                     'mkdir -p "/logs/agent/sessions/$(dirname "$f")" && cp "$f" "/logs/agent/sessions/$f"; done')
+    if r["arm"] in GBRAIN_ARMS:
+        lines.append('"$HOME/.local/bin/gbrain" stats > $L/gbrain-stats-after.txt 2>&1 || true')
+    lines.append("chmod -R a+rX /logs/agent 2>/dev/null; true")
+    return "\n".join(lines) + "\n"
+
+
+def codex_trust(hooks_json: str, hooks_path: str) -> dict[str, dict[str, Any]]:
+    """The hook trust entries a user accepts at Codex's startup prompt, for every handler in hooks.json: the key
+    '<hooks.json path>:<event>:<group>:<handler>' and trusted_hash 'sha256:' + sha256 of the canonical JSON
+    {event_name, matcher?, hooks: [{type, command, timeout, async}]} (codex-rs hooks command_hook_hash: keys sorted, no
+    spaces, the matcher dropped for user_prompt_submit and stop)."""
+    out: dict[str, dict[str, Any]] = {}
+    hooks = json.loads(hooks_json).get("hooks", {}) if hooks_json.strip() else {}
+    for event, groups in hooks.items():
+        label = CODEX_EVENTS.get(event)
+        if label is None:
+            continue
+        for gi, group in enumerate(groups or []):
+            for hi, h in enumerate(group.get("hooks") or []):
+                if h.get("type", "command") != "command":
+                    continue
+                handler = {"type": "command", "command": h["command"], "timeout": max(1, int(h.get("timeout") or CODEX_DEFAULT_TIMEOUT)), "async": bool(h.get("async", False))}
+                identity: dict[str, Any] = {"event_name": label, "hooks": [handler]}
+                if label not in CODEX_NO_MATCHER and group.get("matcher") is not None:
+                    identity["matcher"] = group["matcher"]
+                canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                out[f"{hooks_path}:{label}:{gi}:{hi}"] = {"enabled": True, "trusted_hash": "sha256:" + sha256(canonical.encode())}
+    return out
+
+
+def codex_extras(config_toml: str, hooks_json: str) -> dict[str, Any]:
+    """What the arm added to $CODEX_HOME/config.toml (gbrain's MCP server, with the slot's OpenAI variables passed
+    through so gbrain can embed queries) plus the hook trust entries, as tables to merge into Harbor's effective config,
+    which Harbor writes over config.toml on every run."""
+    cfg = tomllib.loads(config_toml) if config_toml.strip() else {}
+    out: dict[str, Any] = {}
+    servers = cfg.get("mcp_servers") or {}
+    if servers:
+        out["mcp_servers"] = {k: dict(v) for k, v in servers.items()}
+        if "gbrain" in out["mcp_servers"]:
+            out["mcp_servers"]["gbrain"]["env_vars"] = ["OPENAI_API_KEY", "OPENAI_BASE_URL"]
+    trust = codex_trust(hooks_json, CODEX_HOME + "/hooks.json")
+    if trust:
+        out["hooks"] = {"state": trust}
+    return out
+
+
+def stand_in(harness: str, arm: str, ticket: int) -> dict[str, Any]:
+    week: dict[str, Any] = {"arm": arm, "ticket": ticket, "repo": "/work/repo", "origin": "https://github.com/example/repo.git", "week_start": "2026-12-01T00:00:00Z"}
+    if harness == QM_HOST:
+        week["qm"] = {"state": "/tmp/qm-state", "thread": "week-qm-plain-w-r1"}
+    if arm in GSTACK_ARMS:
+        week["gstack_tarball"] = {"path": "/tmp/gstack.tgz", "sha256": "0" * 64}
+    if arm in GBRAIN_ARMS:
+        week["gbrain_tarball"] = {"path": "/tmp/gbrain.tgz", "sha256": PIN["gbrain"]["tarball"]["sha256"]}
+    return resolve(harness, week)
+
+
+if __name__ == "__main__":
+    cmd, *args = sys.argv[1:]
+    if cmd == "setup":
+        sys.stdout.write(setup_script(args[0], stand_in(args[0], args[1], int(args[2]))))
+    elif cmd == "told":
+        sys.stdout.write(told(args[0], args[1]) or "")
+    else:
+        raise SystemExit(f"unknown command {cmd}")

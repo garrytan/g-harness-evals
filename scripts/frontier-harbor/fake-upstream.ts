@@ -32,9 +32,17 @@
 // Codex 0.165.0 declares its tools inside a Responses input item (additional_tools) and its shell is the freeform code-mode
 // tool exec, so Codex gets a custom_tool_call whose JavaScript runs the command through tools.exec_command.
 // Without the flag every reply is the text reply, as before.
+// With --fake-run as well (the week run's keyless smoke, week.ts), that one tool call runs the command a request carries
+// base64-encoded after FAKE-RUN-B64: (the last one in the body; the stand-in window's ticket texts hold one each), so a
+// scripted "agent" can leave a note or a learning for a later ticket; a request with no marker gets the probe as before.
+// Only the conversation from the last message carrying a marker counts toward "holds a tool result", so a harness that
+// keeps one conversation for the whole week (QM's DM thread) gets each ticket's call although earlier tickets' tool
+// results are in its history; for a fresh session per ticket that is the whole conversation, as before.
+// POST /v1/embeddings answers OpenAI's embeddings shape with deterministic unit vectors (sha256 of each input, at the
+// requested dimensions, 1536 by default), for gbrain's embeddings through the proxy's openai route.
 //
 //   bun scripts/frontier-harbor/fake-upstream.ts --listen 127.0.0.1:8799 --log <requests.jsonl> [--bodies <bodies.jsonl>]
-//       [--canary-env FAKE_UPSTREAM_CANARY] [--tool-call]
+//       [--canary-env FAKE_UPSTREAM_CANARY] [--tool-call [--fake-run]]
 import { appendFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { chatBody, chatStream, DEEPSEEK_REPLAY_ERROR, errorBody, replayedAssistants } from '../../tests/fixtures/openrouter/fake-openrouter.ts';
@@ -106,7 +114,27 @@ export const PROBE_COMMAND = 'echo he-delivery-probe-$((6*7))';
 export const PROBE_OUTPUT = 'he-delivery-probe-42';
 
 /** Codex 0.165.0's shell in code mode: the freeform custom tool exec runs JavaScript whose nested tools.exec_command runs the command. */
-export const CODEX_EXEC_SOURCE = 'const r = await tools.exec_command({ cmd: ' + JSON.stringify(PROBE_COMMAND) + ' });\ntext(r);\n';
+export const codexExecSource = (command: string) => 'const r = await tools.exec_command({ cmd: ' + JSON.stringify(command) + ' });\ntext(r);\n';
+export const CODEX_EXEC_SOURCE = codexExecSource(PROBE_COMMAND);
+/** The command a --fake-run request carries: the last FAKE-RUN-B64:<base64> in its body, decoded, or null. */
+export function fakeRunCommand(raw: string): string | null {
+  const all = [...raw.matchAll(/FAKE-RUN-B64:([A-Za-z0-9+/=]+)/g)];
+  return all.length ? Buffer.from(all[all.length - 1]![1]!, 'base64').toString('utf8') : null;
+}
+/** OpenAI's embeddings answer with deterministic unit vectors: sha256 chains of each input, at the requested dimensions. */
+export function embeddingsReply(body: Record<string, any>): Response {
+  const inputs: unknown[] = Array.isArray(body.input) ? body.input : body.input != null ? [body.input] : [];
+  const dims = Number(body.dimensions ?? 1536);
+  const vec = (text: string) => {
+    const out: number[] = [];
+    let seed = createHash('sha256').update(text).digest();
+    while (out.length < dims) { for (const b of seed) { if (out.length >= dims) break; out.push((b - 127.5) / 127.5); } seed = createHash('sha256').update(seed).digest(); }
+    const n = Math.sqrt(out.reduce((s, x) => s + x * x, 0)) || 1;
+    return out.map((x) => x / n);
+  };
+  const tokens = inputs.reduce((s: number, t) => s + Math.ceil(String(t).length / 4), 0);
+  return Response.json({ object: 'list', data: inputs.map((t, i) => ({ object: 'embedding', index: i, embedding: vec(String(t)) })), model: body.model ?? 'fake', usage: { prompt_tokens: tokens, total_tokens: tokens } });
+}
 
 /** Every tool the request declares: body.tools, and the namespaces Codex 0.165.0 sends as a Responses input item of type additional_tools. */
 export function declaredTools(body: Record<string, any>): { name: string; type: string | null }[] {
@@ -122,6 +150,17 @@ export function shellTool(body: Record<string, any>): { name: string; custom: bo
   return t ? { name: t.name, custom: t.type === 'custom' } : null;
 }
 
+/** --fake-run: the request with its conversation cut to start at the last message or input item carrying a FAKE-RUN-B64
+ *  marker (unchanged when none does). */
+export function sinceLastMarker(body: Record<string, any>): Record<string, any> {
+  const cut = (xs: any[]) => {
+    let at = -1;
+    xs.forEach((x, i) => { if (JSON.stringify(x).includes('FAKE-RUN-B64:')) at = i; });
+    return at < 0 ? xs : xs.slice(at);
+  };
+  return { ...body, ...(Array.isArray(body.messages) ? { messages: cut(body.messages) } : {}), ...(Array.isArray(body.input) ? { input: cut(body.input) } : {}) };
+}
+
 /** True when the conversation already holds a tool result (Messages tool_result, Chat Completions role tool, Responses *_call_output). */
 export function hasToolResult(body: Record<string, any>): boolean {
   const messages = Array.isArray(body.messages) ? body.messages : [];
@@ -129,11 +168,11 @@ export function hasToolResult(body: Record<string, any>): boolean {
   return Array.isArray(body.input) && body.input.some((i: any) => typeof i?.type === 'string' && i.type.endsWith('_call_output'));
 }
 
-function toolReply(path: string, body: Record<string, any>, n: number, tool: { name: string; custom: boolean }): Response | null {
+function toolReply(path: string, body: Record<string, any>, n: number, tool: { name: string; custom: boolean }, command: string = PROBE_COMMAND): Response | null {
   const model = body.model ?? 'fake';
   const stream = body.stream === true;
   const name = tool.name;
-  const args = SHELL_TOOLS[name]!(PROBE_COMMAND);
+  const args = SHELL_TOOLS[name]!(command);
   const json = JSON.stringify(args);
   if (path.endsWith('/v1/messages')) {
     const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -152,7 +191,7 @@ function toolReply(path: string, body: Record<string, any>, n: number, tool: { n
   if (path.endsWith('/v1/responses')) {
     const id = 'resp_fake_' + n;
     const item: Record<string, unknown> = tool.custom
-      ? { type: 'custom_tool_call', id: 'ctc_fake_' + n, call_id: 'call_fake_' + n, name, input: CODEX_EXEC_SOURCE, status: 'completed' }
+      ? { type: 'custom_tool_call', id: 'ctc_fake_' + n, call_id: 'call_fake_' + n, name, input: codexExecSource(command), status: 'completed' }
       : { type: 'function_call', id: 'fc_fake_' + n, call_id: 'call_fake_' + n, name, arguments: json, status: 'completed' };
     const response = { id, object: 'response', created_at: Math.floor(Date.now() / 1000), status: 'completed', model, output: [item], usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } } };
     if (!stream) return Response.json(response);
@@ -162,8 +201,8 @@ function toolReply(path: string, body: Record<string, any>, n: number, tool: { n
       ['response.in_progress', { type: 'response.in_progress', sequence_number: 1, response: pending }],
       ['response.output_item.added', { type: 'response.output_item.added', sequence_number: 2, output_index: 0, item: { ...item, status: 'in_progress', ...(tool.custom ? { input: '' } : { arguments: '' }) } }],
       ...(tool.custom ? [
-        ['response.custom_tool_call_input.delta', { type: 'response.custom_tool_call_input.delta', sequence_number: 3, item_id: item.id, output_index: 0, delta: CODEX_EXEC_SOURCE }],
-        ['response.custom_tool_call_input.done', { type: 'response.custom_tool_call_input.done', sequence_number: 4, item_id: item.id, output_index: 0, input: CODEX_EXEC_SOURCE }],
+        ['response.custom_tool_call_input.delta', { type: 'response.custom_tool_call_input.delta', sequence_number: 3, item_id: item.id, output_index: 0, delta: codexExecSource(command) }],
+        ['response.custom_tool_call_input.done', { type: 'response.custom_tool_call_input.done', sequence_number: 4, item_id: item.id, output_index: 0, input: codexExecSource(command) }],
       ] : [
         ['response.function_call_arguments.delta', { type: 'response.function_call_arguments.delta', sequence_number: 3, item_id: item.id, output_index: 0, delta: json }],
         ['response.function_call_arguments.done', { type: 'response.function_call_arguments.done', sequence_number: 4, item_id: item.id, output_index: 0, arguments: json }],
@@ -372,10 +411,11 @@ function museReply(body: Record<string, any>, n: number, stream: boolean): Respo
   return sse(all.map(([e, d], i) => [e, { type: e, sequence_number: i, ...d }]));
 }
 
-export function reply(path: string, body: Record<string, any>, n: number, opts: { toolCall?: boolean } = {}): Response {
+export function reply(path: string, body: Record<string, any>, n: number, opts: { toolCall?: boolean; fakeRun?: string | null } = {}): Response {
   const model = body.model ?? 'fake';
   const stream = body.stream === true;
   if (path.endsWith('/v1/models')) return Response.json({ object: 'list', data: [] });
+  if (path.endsWith('/v1/embeddings')) return embeddingsReply(body);
   if (GOOGLE_METHOD.test(path)) return googleReply(path, body, path.endsWith(':streamGenerateContent'));
   if (path.startsWith('/xai/') && (path.endsWith('/v1/chat/completions') || path.endsWith('/v1/responses'))) return xaiReply(path, body, n, stream);
   if (path.startsWith('/openrouter/') && (path.endsWith('/v1/responses') || path.endsWith('/v1/chat/completions'))) {
@@ -383,8 +423,8 @@ export function reply(path: string, body: Record<string, any>, n: number, opts: 
     if (off) return Response.json(errorBody(400, 'fake upstream: ' + off), { status: 400 });
   }
   if (path.startsWith('/openrouter/') && path.endsWith('/v1/responses') && String(body.model ?? '').startsWith('meta/')) return museReply(body, n, stream);
-  const tool = opts.toolCall && !hasToolResult(body) ? shellTool(body) : null;
-  const called = tool ? toolReply(path, body, n, tool) : null;
+  const tool = opts.toolCall && !hasToolResult(opts.fakeRun ? sinceLastMarker(body) : body) ? shellTool(body) : null;
+  const called = tool ? toolReply(path, body, n, tool, opts.fakeRun ?? PROBE_COMMAND) : null;
   if (called) return called;
   if (path.endsWith('/v1/messages')) {
     const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -469,6 +509,7 @@ if (import.meta.main) {
   const bodies = flag('--bodies');
   const canary = flag('--canary-env') ? process.env[flag('--canary-env')!] ?? null : null;
   const toolCall = argv.includes('--tool-call');
+  const fakeRun = argv.includes('--fake-run');
   let n = 0;
   Bun.serve({ hostname: host, port: Number(port), async fetch(req) {
     const path = new URL(req.url).pathname;
@@ -479,7 +520,7 @@ if (import.meta.main) {
     const cred = req.headers.get('x-api-key') ?? req.headers.get('x-goog-api-key') ?? (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
     appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), n, method: req.method, ...requestFacts(path, body), credential_present: !!cred, credential_is_canary: canary ? cred === canary : null, body_sha256: createHash('sha256').update(raw).digest('hex'), ...(path.startsWith('/openrouter/') ? { replayed: replayedAssistants(body) } : {}) }) + '\n');
     if (bodies && raw) appendFileSync(bodies, JSON.stringify({ n, path, body: raw }) + '\n');
-    return reply(path, body, n, { toolCall });
+    return reply(path, body, n, { toolCall, fakeRun: fakeRun ? fakeRunCommand(raw) : null });
   } });
-  console.log('fake upstream on ' + host + ':' + port + (toolCall ? ' (one shell tool call per session)' : ''));
+  console.log('fake upstream on ' + host + ':' + port + (toolCall ? ' (one shell tool call per session' + (fakeRun ? ', the FAKE-RUN command of the request' : '') + ')' : ''));
 }

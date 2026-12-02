@@ -22,7 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SIDECAR = HERE / "egress-sidecar"
-SOURCES = {"swe-rebench-07-2026": "pin-swe-rebench-07-2026.json"}
+SOURCES = {"swe-rebench-07-2026": "pin-swe-rebench-07-2026.json", "week-eng-2026-12": "pin-week-eng-2026-12.json"}
 
 
 def fail(message: str) -> None:
@@ -50,10 +50,15 @@ def source_blocklist(source: str, here: Path = HERE) -> list[str]:
     return hosts
 
 
-def render_sidecar(source: str, root: Path | None = None, here: Path = HERE) -> tuple[Path, str]:
+def render_sidecar(source: str, root: Path | None = None, here: Path = HERE, extra: list[str] | tuple[str, ...] = ()) -> tuple[Path, str]:
     """egress-sidecar/ with blocklist.txt replaced by the source's list, at <root>/<source>-<12 hex>; returns the
-    directory and the sha256 over its files ('<relative path>\0<file sha256>\n', sorted)."""
-    body = ("\n".join(source_blocklist(source, here)) + "\n").encode()
+    directory and the sha256 over its files ('<relative path>\0<file sha256>\n', sorted). extra appends a window's
+    own hosts after the source's (the week run's docs site and forge, egress.py WeekDockerEnvironment)."""
+    hosts = source_blocklist(source, here)
+    added = list(extra)
+    if any(not h or any(c.isspace() for c in h) for h in added) or len(set(added)) != len(added) or set(added) & set(hosts):
+        fail(f"the extra hosts for {source} must be non-empty, unspaced, unrepeated and not already on its list: {added}")
+    body = ("\n".join(hosts + added) + "\n").encode()
     sidecar = here / "egress-sidecar"
     files = {p.relative_to(sidecar).as_posix(): p for p in sorted(sidecar.rglob("*")) if p.is_file()}
     content = {rel: (body if rel == "blocklist.txt" else p.read_bytes()) for rel, p in files.items()}

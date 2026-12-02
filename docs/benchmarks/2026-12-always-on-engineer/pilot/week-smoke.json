@@ -1,0 +1,83 @@
+{
+ "schema": "frontier-harbor-week/1",
+ "run_id": "always-on-engineer-2026-12-pilot-smoke",
+ "pin": "scripts/frontier-harbor/pin-week-eng-2026-12.json",
+ "note": "Keyless smoke of the pilot on the dev window (fake upstream, --uncounted): one week-run each of Claude Code both and plain, Codex both and QM, every ticket, one shard each on one VM.",
+ "windows": [
+  {
+   "id": "caddy-2026-10-08",
+   "dir": "tasks/week-eng/caddy-2026-10-08",
+   "window_sha256": "fbb747018c2ecc28c21eb7b2b1894562390f201b2bc5edec78ae078d76001f3d"
+  }
+ ],
+ "runs_per_window": 1,
+ "cells": [
+  {
+   "id": "cc-both",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "both",
+   "runs": 1,
+   "lease_usd": 50,
+   "max_cell_usd": 50
+  },
+  {
+   "id": "cx-both",
+   "harness": "codex",
+   "model": "openai:gpt-6.2-sol",
+   "arm": "both",
+   "runs": 1,
+   "lease_usd": 50,
+   "max_cell_usd": 50
+  },
+  {
+   "id": "cc-plain",
+   "harness": "claude-code",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain",
+   "runs": 1,
+   "lease_usd": 50,
+   "max_cell_usd": 50
+  },
+  {
+   "id": "qm",
+   "harness": "qm",
+   "model": "anthropic:claude-opus-5-5",
+   "arm": "plain",
+   "runs": 1,
+   "lease_usd": 50,
+   "max_cell_usd": 50
+  }
+ ],
+ "lease_usd_per_week_run": 0,
+ "cap_usd": 200,
+ "reserve_usd": 0,
+ "agent_timeout_sec": 1800,
+ "verifier_timeout_sec": 1800,
+ "shards": [
+  {
+   "name": "cc-both",
+   "week_runs": [
+    "cc-both/caddy-2026-10-08/r1"
+   ]
+  },
+  {
+   "name": "cx-both",
+   "week_runs": [
+    "cx-both/caddy-2026-10-08/r1"
+   ]
+  },
+  {
+   "name": "cc-plain",
+   "week_runs": [
+    "cc-plain/caddy-2026-10-08/r1"
+   ]
+  },
+  {
+   "name": "qm",
+   "week_runs": [
+    "qm/caddy-2026-10-08/r1"
+   ]
+  }
+ ]
+}

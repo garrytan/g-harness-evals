@@ -1,0 +1,301 @@
+{
+  "schema": "plan-cost/1",
+  "generated_at": "2026-12-01T08:08:46.205Z",
+  "run_id": "always-on-engineer-2026-12",
+  "verdict": "under",
+  "plan_files": [
+    {
+      "path": "docs/benchmarks/2026-12-always-on-engineer/week-run.json",
+      "sha256": "7ece1dff46fade1001aea5b0aa144dd18ab2e3daf74ad2cd0154de63fcb8e6fc"
+    }
+  ],
+  "stop_usd": 7500,
+  "stop_source": "stop from PREREGISTRATION.md",
+  "inputs": {
+    "pilot": [
+      {
+        "name": "pilot",
+        "trials_sha256": "165fbe542a039e49a6ced7063443c63d9ed4d61fb2a9dc19dce4171031b101b7",
+        "records": 146
+      },
+      {
+        "name": "repilot",
+        "trials_sha256": "429ed4e2d6a531e6580d14a0a36c8be9b743a1454c767d918ecafdb36bdb493d",
+        "records": 12
+      }
+    ],
+    "results": [],
+    "ledgers": [
+      {
+        "name": "ledger.sqlite",
+        "usd": 31.689019000000002
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 15.31822332
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 30.891138
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 21.07888968
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 12.1147816
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 5.34483043
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 15.16525615
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 10.811683825
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 8.4747137
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 15.2547447
+      }
+    ],
+    "vm": [],
+    "map": {}
+  },
+  "projection": {
+    "run_id": "always-on-engineer-2026-12",
+    "stop_usd": 7500,
+    "cells": [
+      {
+        "id": "cc-opus-plain",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": null,
+        "pilot_records": 24,
+        "pilot_scored": 24,
+        "pilot_usd": 15.4134752,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.6422281333333334,
+        "usd_per_unit_upper": 0.7365782833333335,
+        "units": 360,
+        "done": 0,
+        "remaining": 360,
+        "projected_usd": 231.20212800000002,
+        "projected_upper_usd": 265.16818200000006,
+        "vm_remaining_usd": 13.758209833333336,
+        "lease_usd": 405,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cc-opus-plain-told",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": null,
+        "pilot_records": 12,
+        "pilot_scored": 12,
+        "pilot_usd": 9.7137278,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.8094773166666666,
+        "usd_per_unit_upper": 1.0116248333333335,
+        "units": 360,
+        "done": 0,
+        "remaining": 360,
+        "projected_usd": 291.41183399999994,
+        "projected_upper_usd": 364.1849400000001,
+        "vm_remaining_usd": 15.638557166666667,
+        "lease_usd": 480,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cc-opus-gstack",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": null,
+        "pilot_records": 14,
+        "pilot_scored": 8,
+        "pilot_usd": 24.4327606,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0.42857142857142855,
+        "usd_per_unit": 3.054095075,
+        "usd_per_unit_upper": 3.7583214333333337,
+        "units": 360,
+        "done": 0,
+        "remaining": 360,
+        "projected_usd": 1099.4742270000002,
+        "projected_upper_usd": 1352.9957160000001,
+        "vm_remaining_usd": 35.452591500000004,
+        "lease_usd": 1575,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cc-opus-gbrain",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": null,
+        "pilot_records": 12,
+        "pilot_scored": 12,
+        "pilot_usd": 7.16100652,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.5967505433333333,
+        "usd_per_unit_upper": 0.73287238,
+        "units": 360,
+        "done": 0,
+        "remaining": 360,
+        "projected_usd": 214.8301956,
+        "projected_upper_usd": 263.8340568,
+        "vm_remaining_usd": 15.819553166666667,
+        "lease_usd": 420,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cc-opus-both",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": null,
+        "pilot_records": 28,
+        "pilot_scored": 14,
+        "pilot_usd": 42.25629988,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0.5,
+        "usd_per_unit": 3.018307134285714,
+        "usd_per_unit_upper": 3.7067845263636356,
+        "units": 360,
+        "done": 0,
+        "remaining": 360,
+        "projected_usd": 1086.590568342857,
+        "projected_upper_usd": 1334.4424294909088,
+        "vm_remaining_usd": 39.18312016666667,
+        "lease_usd": 1560,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cx-sol-plain",
+        "model": "openai:gpt-6.2-sol",
+        "shard": null,
+        "pilot_records": 28,
+        "pilot_scored": 10,
+        "pilot_usd": 12.114781599999999,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0.6428571428571429,
+        "usd_per_unit": 1.21147816,
+        "usd_per_unit_upper": 3.0053945999999994,
+        "units": 360,
+        "done": 0,
+        "remaining": 360,
+        "projected_usd": 436.13213759999996,
+        "projected_upper_usd": 1081.9420559999999,
+        "vm_remaining_usd": 14.331363833333336,
+        "lease_usd": 630,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cx-sol-gstack",
+        "model": "openai:gpt-6.2-sol",
+        "shard": null,
+        "pilot_records": 6,
+        "pilot_scored": 6,
+        "pilot_usd": 8.474713700000002,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 1.4124522833333337,
+        "usd_per_unit_upper": 1.6849285333333335,
+        "units": 360,
+        "done": 0,
+        "remaining": 360,
+        "projected_usd": 508.48282200000017,
+        "projected_upper_usd": 606.5742720000001,
+        "vm_remaining_usd": 23.91912416666667,
+        "lease_usd": 900,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cx-sol-gbrain",
+        "model": "openai:gpt-6.2-sol",
+        "shard": null,
+        "pilot_records": 14,
+        "pilot_scored": 10,
+        "pilot_usd": 12.81667007,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0.2857142857142857,
+        "usd_per_unit": 1.281667007,
+        "usd_per_unit_upper": 3.6799923985714287,
+        "units": 360,
+        "done": 0,
+        "remaining": 360,
+        "projected_usd": 461.40012252,
+        "projected_upper_usd": 1324.7972634857142,
+        "vm_remaining_usd": 19.668232,
+        "lease_usd": 675,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cx-sol-both",
+        "model": "openai:gpt-6.2-sol",
+        "shard": null,
+        "pilot_records": 6,
+        "pilot_scored": 6,
+        "pilot_usd": 15.254744699999998,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 2.5424574499999997,
+        "usd_per_unit_upper": 4.188902391666666,
+        "units": 360,
+        "done": 0,
+        "remaining": 360,
+        "projected_usd": 915.2846819999999,
+        "projected_upper_usd": 1508.0048609999997,
+        "vm_remaining_usd": 30.8070275,
+        "lease_usd": 1275,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "qm-opus",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": null,
+        "pilot_records": 14,
+        "pilot_scored": 8,
+        "pilot_usd": 10.811683825,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0.42857142857142855,
+        "usd_per_unit": 1.351460478125,
+        "usd_per_unit_upper": 2.007857941666667,
+        "units": 360,
+        "done": 0,
+        "remaining": 360,
+        "projected_usd": 486.52577212499995,
+        "projected_upper_usd": 722.8288590000001,
+        "vm_remaining_usd": 30.110695666666665,
+        "lease_usd": 750,
+        "over_lease": false,
+        "priced": true
+      }
+    ],
+    "unpriced": [],
+    "spent_usd": 166.14328040499998,
+    "vm_spent_usd": 0,
+    "own_usd": 451,
+    "remaining_usd": 5731.334489187857,
+    "remaining_upper_usd": 8824.772635776622,
+    "vm_remaining_usd": 238.688475,
+    "total_usd": 6587.166244592857,
+    "total_upper_usd": 9680.604391181623,
+    "lower_bound": false,
+    "over_stop": false,
+    "upper_over_stop": true
+  }
+}

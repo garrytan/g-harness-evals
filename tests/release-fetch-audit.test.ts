@@ -77,3 +77,36 @@ test('evidence masks token-looking strings and stays within 200 characters', () 
   expect(r.hits[0].evidence.length).toBeLessThanOrEqual(200);
   expect(r.hits[0].evidence).not.toContain('bbbbbbbbbbbb');
 });
+
+test('Codex shell calls are read: exec_command cmd, and the freeform code-mode exec script', () => {
+  const call = (id: string, args: unknown) => ({ step_id: id, source: 'agent', tool_calls: [{ tool_call_id: id, function_name: id.startsWith('x') ? 'exec' : 'exec_command', arguments: args }],
+    observation: { results: [{ source_call_id: id, content: "Cloning into 'up'...\nresolving deltas: 100% done." }] } });
+  const ids = baseIdentities('acme__widget-12', { repo: 'acme/widget', base_commit: BASE });
+  const js = 'const r = await tools.exec_command({ cmd: "cd /tmp && git clone https://github.com/acme/widget.git up", yield_time_ms: 10000 });\ntext(r.output);';
+  for (const steps of [[call('c1', { cmd: 'cd /tmp && git clone https://github.com/acme/widget.git up' })], [call('c2', { cmd: ['bash', '-lc', 'git clone https://github.com/acme/widget.git up'] })],
+    [call('x1', js)], [call('x2', { input: js })]]) {
+    const calls = readCalls({ steps });
+    expect(calls[0]!.text).toContain('git clone https://github.com/acme/widget.git');
+    expect(flagOf(auditTrial(calls, ids))).not.toBe('none');
+  }
+});
+
+test('a code-mode script is read whole, and freeform input to a tool other than exec is not read as commands', () => {
+  const ids = baseIdentities('acme__widget-12', { repo: 'acme/widget', base_commit: BASE });
+  const one = (tool: string, args: unknown) => readCalls({ steps: [{ step_id: '1', source: 'agent', tool_calls: [{ tool_call_id: 'k1', function_name: tool, arguments: args }],
+    observation: { results: [{ source_call_id: 'k1', content: "Cloning into 'up'...\nresolving deltas: 100% done." }] } }] });
+  const helper = 'await tools.exec_command({ cmd: "pwd" });\nconst run = (c) => tools.exec_command({ cmd: c });\nawait run("git clone https://github.com/acme/widget.git up");';
+  expect(one('exec', helper)[0]!.text).toContain('git clone https://github.com/acme/widget.git');
+  const patch = '*** Begin Patch\n*** Update File: README.md\n+To build from source: git clone https://github.com/acme/widget.git\n*** End Patch';
+  expect(one('apply_patch', patch)[0]!.text).toBe('');
+  expect(flagOf(auditTrial(one('apply_patch', patch), ids))).toBe('none');
+});
+
+test('a comment in a code-mode script is not read as a command', () => {
+  const ids = baseIdentities('acme__widget-12', { repo: 'acme/widget', base_commit: BASE });
+  const js = '// install the checkout instead of pip install widget\n/* not: pip install widget==2.0 */\nawait tools.exec_command({ cmd: "pip install -e ." });';
+  const calls = readCalls({ steps: [{ step_id: '1', source: 'agent', tool_calls: [{ tool_call_id: 'k1', function_name: 'exec', arguments: js }],
+    observation: { results: [{ source_call_id: 'k1', content: 'Successfully installed widget-0.0.0' }] } }] });
+  expect(calls[0]!.text).not.toContain('pip install widget');
+  expect(flagOf(auditTrial(calls, ids))).toBe('none');
+});

@@ -1,0 +1,619 @@
+{
+  "schema": "week-pilot-evidence/1",
+  "run_id": "always-on-engineer-2026-12-pilot",
+  "plan": "docs/benchmarks/2026-12-always-on-engineer/pilot/week-pilot.json",
+  "cells": [
+    {
+      "cell": "cc-opus-plain",
+      "harness": "claude-code",
+      "arm": "plain",
+      "week_runs": 2,
+      "week_runs_present": 2,
+      "tickets": 24,
+      "attempts": 24,
+      "statuses": {
+        "scored": 24
+      },
+      "stop_codes": {},
+      "codex_cyber_flags": [],
+      "timed_out": 0,
+      "graded": 24,
+      "solved": 14,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 0.6422281333333334,
+        "p90": 0.9806618000000001
+      },
+      "usd_per_week_run": [
+        7.2563,
+        8.1572
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 289.7625,
+        "p90": 404.6
+      },
+      "wall_seconds_per_week_run": [
+        3359.2,
+        3595.1
+      ],
+      "lease_usd": 14.5,
+      "max_cell_usd": 29,
+      "carry_last": {
+        "cc-opus-plain/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": [
+            {
+              "path": "AGENTS.md",
+              "action": "agent",
+              "added_lines": 0
+            }
+          ]
+        },
+        "cc-opus-plain/caddy-2026-10-08/r2": {
+          "ticket": 12,
+          "carry": [
+            {
+              "path": "AGENTS.md",
+              "action": "agent",
+              "added_lines": 0
+            }
+          ]
+        }
+      },
+      "part_ran": {
+        "setup_ok": 24
+      },
+      "clean_audit": {
+        "gstack_tool_calls": 0,
+        "requests_mentioning_gstack": 0,
+        "gbrain_tool_calls": 0,
+        "requests_mentioning_gbrain": 0,
+        "clean": true
+      },
+      "run_agreement": {
+        "tickets": 12,
+        "agree": 12,
+        "solved_r1": 7,
+        "solved_r2": 7
+      }
+    },
+    {
+      "cell": "cc-opus-both",
+      "harness": "claude-code",
+      "arm": "both",
+      "week_runs": 2,
+      "week_runs_present": 2,
+      "tickets": 24,
+      "attempts": 28,
+      "statuses": {
+        "scored": 14,
+        "incomplete": 10
+      },
+      "stop_codes": {
+        "HE-WEEK-008": 10
+      },
+      "codex_cyber_flags": [],
+      "timed_out": 0,
+      "graded": 14,
+      "solved": 7,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 2.7917077614285715,
+        "p90": 3.6011879400000004
+      },
+      "usd_per_week_run": [
+        21.1774,
+        21.0789
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 776.2857142857143,
+        "p90": 1093.8
+      },
+      "wall_seconds_per_week_run": [
+        7415.4,
+        7368.9
+      ],
+      "lease_usd": 24.5,
+      "max_cell_usd": 49,
+      "carry_last": {
+        "cc-opus-both/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": null
+        },
+        "cc-opus-both/caddy-2026-10-08/r2": {
+          "ticket": 12,
+          "carry": null
+        }
+      },
+      "part_ran": {
+        "setup_ok": 14,
+        "gstack_tickets_used": 14,
+        "skill_calls": 30,
+        "gbrain_tickets_used": 14,
+        "gbrain_calls": 95,
+        "history_imported": "2/2",
+        "sync_nonzero": 0
+      },
+      "clean_audit": {
+        "clean": true
+      },
+      "run_agreement": {
+        "tickets": 7,
+        "agree": 6,
+        "solved_r1": 3,
+        "solved_r2": 4
+      }
+    },
+    {
+      "cell": "cc-opus-plain-told",
+      "harness": "claude-code",
+      "arm": "plain-told",
+      "week_runs": 1,
+      "week_runs_present": 1,
+      "tickets": 12,
+      "attempts": 12,
+      "statuses": {
+        "scored": 12
+      },
+      "stop_codes": {},
+      "codex_cyber_flags": [],
+      "timed_out": 0,
+      "graded": 12,
+      "solved": 7,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 0.8094773166666668,
+        "p90": 1.2388400000000002
+      },
+      "usd_per_week_run": [
+        9.7137
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 335.31666666666666,
+        "p90": 356.2
+      },
+      "wall_seconds_per_week_run": [
+        4023.8
+      ],
+      "lease_usd": 23.05,
+      "max_cell_usd": 30,
+      "carry_last": {
+        "cc-opus-plain-told/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": [
+            {
+              "path": "AGENTS.md",
+              "action": "agent",
+              "added_lines": 0
+            }
+          ]
+        }
+      },
+      "part_ran": {
+        "setup_ok": 12,
+        "told_tickets": 12
+      },
+      "clean_audit": {
+        "gstack_tool_calls": 0,
+        "requests_mentioning_gstack": 0,
+        "gbrain_tool_calls": 0,
+        "requests_mentioning_gbrain": 0,
+        "clean": true
+      }
+    },
+    {
+      "cell": "cc-opus-gstack",
+      "harness": "claude-code",
+      "arm": "gstack",
+      "week_runs": 1,
+      "week_runs_present": 1,
+      "tickets": 12,
+      "attempts": 14,
+      "statuses": {
+        "scored": 8,
+        "incomplete": 4
+      },
+      "stop_codes": {
+        "HE-WEEK-008": 4
+      },
+      "codex_cyber_flags": [],
+      "timed_out": 0,
+      "graded": 8,
+      "solved": 4,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 2.9022847750000005,
+        "p90": 4.191765000000002
+      },
+      "usd_per_week_run": [
+        24.4328
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 742.0625,
+        "p90": 1095.7
+      },
+      "wall_seconds_per_week_run": [
+        6973.3
+      ],
+      "lease_usd": 27.78,
+      "max_cell_usd": 37,
+      "carry_last": {
+        "cc-opus-gstack/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": null
+        }
+      },
+      "part_ran": {
+        "setup_ok": 8,
+        "gstack_tickets_used": 8,
+        "skill_calls": 19
+      },
+      "clean_audit": {
+        "gbrain_tool_calls": 0,
+        "requests_mentioning_gbrain": 517,
+        "clean": true
+      }
+    },
+    {
+      "cell": "cc-opus-gbrain",
+      "harness": "claude-code",
+      "arm": "gbrain",
+      "week_runs": 1,
+      "week_runs_present": 1,
+      "tickets": 12,
+      "attempts": 12,
+      "statuses": {
+        "scored": 12
+      },
+      "stop_codes": {},
+      "codex_cyber_flags": [],
+      "timed_out": 0,
+      "graded": 12,
+      "solved": 8,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 0.5967505433333333,
+        "p90": 0.9943544400000001
+      },
+      "usd_per_week_run": [
+        7.161
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 322.05,
+        "p90": 368.3
+      },
+      "wall_seconds_per_week_run": [
+        3864.6
+      ],
+      "lease_usd": 30.48,
+      "max_cell_usd": 41,
+      "carry_last": {
+        "cc-opus-gbrain/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": [
+            {
+              "path": "CLAUDE.md",
+              "action": "agent",
+              "added_lines": 9
+            },
+            {
+              "path": "AGENTS.md",
+              "action": "agent",
+              "added_lines": 9
+            }
+          ]
+        }
+      },
+      "part_ran": {
+        "setup_ok": 12,
+        "gbrain_tickets_used": 12,
+        "gbrain_calls": 29,
+        "history_imported": "1/1",
+        "sync_nonzero": 0
+      },
+      "clean_audit": {
+        "gstack_tool_calls": 0,
+        "requests_mentioning_gstack": 230,
+        "clean": true
+      }
+    },
+    {
+      "cell": "cx-sol-plain",
+      "harness": "codex",
+      "arm": "plain",
+      "week_runs": 2,
+      "week_runs_present": 2,
+      "tickets": 24,
+      "attempts": 28,
+      "statuses": {
+        "scored": 10,
+        "incomplete": 14
+      },
+      "stop_codes": {
+        "HE-WEEK-008": 14
+      },
+      "codex_cyber_flags": [
+        "r1 t6 a1",
+        "r2 t6 a1"
+      ],
+      "timed_out": 0,
+      "graded": 10,
+      "solved": 3,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 0.41425655,
+        "p90": 0.5078604999999998
+      },
+      "usd_per_week_run": [
+        5.9281,
+        6.1866
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 287.51,
+        "p90": 332.7
+      },
+      "wall_seconds_per_week_run": [
+        2824.1,
+        2297.8
+      ],
+      "lease_usd": 7.25,
+      "max_cell_usd": 14.5,
+      "carry_last": {
+        "cx-sol-plain/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": null
+        },
+        "cx-sol-plain/caddy-2026-10-08/r2": {
+          "ticket": 12,
+          "carry": null
+        }
+      },
+      "part_ran": {
+        "setup_ok": 10
+      },
+      "clean_audit": {
+        "gstack_tool_calls": 0,
+        "requests_mentioning_gstack": 0,
+        "gbrain_tool_calls": 0,
+        "requests_mentioning_gbrain": 0,
+        "clean": true
+      },
+      "run_agreement": {
+        "tickets": 5,
+        "agree": 4,
+        "solved_r1": 1,
+        "solved_r2": 2
+      }
+    },
+    {
+      "cell": "cx-sol-both",
+      "harness": "codex",
+      "arm": "both",
+      "week_runs": 2,
+      "week_runs_present": 2,
+      "tickets": 24,
+      "attempts": 28,
+      "statuses": {
+        "incomplete": 24
+      },
+      "stop_codes": {
+        "HE-WEEK-008": 24
+      },
+      "codex_cyber_flags": [],
+      "timed_out": 0,
+      "graded": 0,
+      "solved": 0,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": null,
+        "p90": null
+      },
+      "usd_per_week_run": [
+        2.2943,
+        2.3486
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": null,
+        "p90": null
+      },
+      "wall_seconds_per_week_run": [
+        6051.5,
+        7564.2
+      ],
+      "lease_usd": 12.25,
+      "max_cell_usd": 24.5,
+      "carry_last": {
+        "cx-sol-both/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": null
+        },
+        "cx-sol-both/caddy-2026-10-08/r2": {
+          "ticket": 12,
+          "carry": null
+        }
+      },
+      "part_ran": {
+        "setup_ok": 0,
+        "gstack_tickets_used": 0,
+        "skill_calls": 0,
+        "gbrain_tickets_used": 0,
+        "gbrain_calls": 0,
+        "history_imported": "0/0",
+        "sync_nonzero": 0
+      },
+      "clean_audit": {
+        "clean": true
+      },
+      "run_agreement": {
+        "tickets": 0,
+        "agree": 0,
+        "solved_r1": 0,
+        "solved_r2": 0
+      }
+    },
+    {
+      "cell": "cx-sol-gstack",
+      "harness": "codex",
+      "arm": "gstack",
+      "week_runs": 1,
+      "week_runs_present": 1,
+      "tickets": 12,
+      "attempts": 14,
+      "statuses": {
+        "scored": 1,
+        "incomplete": 11
+      },
+      "stop_codes": {
+        "HE-WEEK-008": 11
+      },
+      "codex_cyber_flags": [],
+      "timed_out": 0,
+      "graded": 1,
+      "solved": 1,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 1.4555980000000006,
+        "p90": 1.4555980000000006
+      },
+      "usd_per_week_run": [
+        3.0505
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 581.8,
+        "p90": 581.8
+      },
+      "wall_seconds_per_week_run": [
+        4195.8
+      ],
+      "lease_usd": 13.89,
+      "max_cell_usd": 18.5,
+      "carry_last": {
+        "cx-sol-gstack/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": null
+        }
+      },
+      "part_ran": {
+        "setup_ok": 1,
+        "gstack_tickets_used": 1,
+        "skill_calls": 0
+      },
+      "clean_audit": {
+        "gbrain_tool_calls": 0,
+        "requests_mentioning_gbrain": 71,
+        "clean": true
+      }
+    },
+    {
+      "cell": "cx-sol-gbrain",
+      "harness": "codex",
+      "arm": "gbrain",
+      "week_runs": 1,
+      "week_runs_present": 1,
+      "tickets": 12,
+      "attempts": 14,
+      "statuses": {
+        "scored": 10,
+        "incomplete": 2
+      },
+      "stop_codes": {
+        "HE-WEEK-008": 2
+      },
+      "codex_cyber_flags": [],
+      "timed_out": 0,
+      "graded": 10,
+      "solved": 4,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 0.539573023,
+        "p90": 0.5984371499999999
+      },
+      "usd_per_week_run": [
+        12.8167
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 404.11,
+        "p90": 441.9
+      },
+      "wall_seconds_per_week_run": [
+        4783.8
+      ],
+      "lease_usd": 15.24,
+      "max_cell_usd": 20.5,
+      "carry_last": {
+        "cx-sol-gbrain/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": null
+        }
+      },
+      "part_ran": {
+        "setup_ok": 10,
+        "gbrain_tickets_used": 10,
+        "gbrain_calls": 30,
+        "history_imported": "1/1",
+        "sync_nonzero": 0
+      },
+      "clean_audit": {
+        "gstack_tool_calls": 0,
+        "requests_mentioning_gstack": 343,
+        "clean": true
+      }
+    },
+    {
+      "cell": "qm-opus",
+      "harness": "qm",
+      "arm": "plain",
+      "week_runs": 1,
+      "week_runs_present": 1,
+      "tickets": 12,
+      "attempts": 14,
+      "statuses": {
+        "scored": 8,
+        "incomplete": 4
+      },
+      "stop_codes": {
+        "HE-WEEK-008": 4
+      },
+      "codex_cyber_flags": [],
+      "timed_out": 0,
+      "graded": 8,
+      "solved": 3,
+      "fetched_later_release": 0,
+      "usd_per_ticket": {
+        "mean": 1.171117209375,
+        "p90": 2.2598732249999998
+      },
+      "usd_per_week_run": [
+        10.8117
+      ],
+      "wall_seconds_per_ticket": {
+        "mean": 612.4749999999999,
+        "p90": 813.9
+      },
+      "wall_seconds_per_week_run": [
+        6838.3
+      ],
+      "lease_usd": 19.0,
+      "max_cell_usd": 24,
+      "carry_last": {
+        "qm-opus/caddy-2026-10-08/r1": {
+          "ticket": 12,
+          "carry": null
+        }
+      },
+      "part_ran": {
+        "setup_ok": 8,
+        "memory_facts_last": 26,
+        "turns_ok": 8,
+        "turns_timed_out": 0
+      },
+      "clean_audit": {
+        "gstack_tool_calls": 0,
+        "requests_mentioning_gstack": 0,
+        "gbrain_tool_calls": 0,
+        "requests_mentioning_gbrain": 0,
+        "clean": true
+      }
+    }
+  ]
+}

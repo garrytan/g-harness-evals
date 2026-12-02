@@ -520,6 +520,15 @@
     "value": 872000,
     "source": "codex-rs/models-manager/models.json at rust-v0.165.0 (gpt-6-astra line 35, gpt-6.1-sol line 207: context_window 272000, max_context_window 872000)",
     "clamp": "codex-rs/models-manager/src/model_info.rs:19-27 at rust-v0.165.0: with_config_overrides sets context_window to min(model_context_window, max_context_window), so model_context_window = 1050000 becomes 872000"
+   },
+   "releases": {
+    "0.172.0": {
+     "npm_integrity": "sha512-yHf/6wbw4Zvha2M2ylDhDrU9FgfKLYgV6xSzSjlz3gxQNsiVLkXo+fPGwBqvP0A5geLtZs9wAbq+1v7+ZVWJ0g==",
+     "native_binary_sha256": "ad83b94c093f0cdd8176a6bc8005a461bdf23a759863e157d40f562b8a9d664d",
+     "native_binary": "vendor/x86_64-unknown-linux-musl/bin/codex of @openai/codex@0.172.0-linux-x64 (npm integrity sha512-YJq6Wz3PFXV5LZ0OQc3/o+gpM3pLmQ/8n8uM2zF/m0O/8zED+uSPT8Ln1KGRrqR8Q6eon9YdWlhueAunVTZ+eg==, checked 2026-11-29)",
+     "install": "the always-on-engineer week run's harness layer (week.ts image): npm install -g @openai/codex@0.172.0 at image build, so Harbor Codex.install finds it at the version and runs nothing; agents.py then requires the native binary's sha256 to equal native_binary_sha256",
+     "why": "the newest Codex release on npm on 2026-11-29 and the first line that registers gstack's hooks (gstack refuses below 0.170.0); used only by the week run (pin-week-eng-2026-12.json)"
+    }
    }
   },
   "hermes": {

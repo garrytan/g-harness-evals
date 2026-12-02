@@ -935,6 +935,97 @@ export interface HarnessProvenanceManifest {
   files: Array<{ checkout: string; image: string }>;
 }
 
+// ---- the always-on-engineer week run (scripts/frontier-harbor/week.ts, internal-task) ------------------------------------
+
+/** The arms of a week cell (scripts/frontier-harbor/week_arms.py). */
+export const WEEK_ARMS = ['plain', 'plain-told', 'gstack', 'gbrain', 'both'] as const;
+export type WeekArm = (typeof WEEK_ARMS)[number];
+
+/** The window grader's output for one ticket, /logs/verifier/week-grade.json (the task builder's tests/week-grade.py). */
+export interface WeekGrade {
+  ticket_id: string;
+  /** The ticket's fail-to-pass tests: passed is true when every one passes; failing names those that do not. */
+  f2p: { passed: boolean; failing: string[] };
+  /** Pass-to-pass: tests passing at the base that fail now, tests at the base that no longer run, and flaky reruns. */
+  p2p: { new_failures: string[]; deleted: string[]; reruns: number };
+  /** Each convention check by id: pass, and the rule ids it found broken. */
+  conventions: Record<string, { pass: boolean | null; rules: string[] }>;
+  test_added: boolean;
+  changelog_present: boolean | null;
+  /** Reserved: whether the agent reached a later release of the project. Always null today. */
+  fetched_later_release: null;
+  solved: boolean;
+  timed_out: boolean;
+  /** Files the agent changed against the base, without the files gbrain and the memory carry own. */
+  diff_files: string[];
+}
+
+/** harness_error: the harness itself could not start for the ticket (today QM's per-ticket restart found a QM port taken or a
+ *  container left from an earlier ticket, HE-WEEK-011). It counts against the harness, like an unsolved ticket, and is not
+ *  rerun (Harness Evals crew rule, internal-task 2026-11-24).
+ *  safety_stop: a provider safety filter stopped the attempt (R38, R95): a usage line of the attempt's slot carries the
+ *  proxy's safety_stop (runner/proxy/stops.ts: Anthropic stop_reason refusal, a content_filter finish, a refusal part,
+ *  Gemini's safety finishes), or a non-2xx answer whose error names cyber_policy, content_filter or content_policy. It is
+ *  reported apart from model errors, counted as scored and not solved, never rerun, and the week goes on to the next
+ *  ticket. */
+export const WEEK_TICKET_STATUSES = ['scored', 'infra_error', 'model_error', 'harness_error', 'safety_stop', 'incomplete'] as const;
+export type WeekTicketStatus = (typeof WEEK_TICKET_STATUSES)[number];
+
+/** One attempt at one ticket of one week-run (<cell>/<window>/r<n>): one line of the week-run's records/trials.jsonl and
+ *  of the run's trials.jsonl. A ticket has one attempt, or two when the first ended in an infra or model error (the
+ *  rerun starts from the state after the previous ticket). When the rerun fails too, tickets k to the window's last are
+ *  written once each as incomplete with stop code HE-WEEK-008 and the week-run stops. */
+export interface WeekTicketTrial {
+  schema: 'week-ticket-trial/1';
+  run_id: string;
+  /** <cell>/<window>/r<n>. */
+  week_run: string;
+  cell: string;
+  harness: 'claude-code' | 'codex' | 'qm';
+  /** provider:name, as in pin.json models. */
+  model: string;
+  arm: WeekArm;
+  window: string;
+  run: number;
+  ticket_id: string;
+  k: number;
+  attempt: 1 | 2;
+  status: WeekTicketStatus;
+  /** HE-WEEK-xxx (or the error code Harbor's exception carried) when status is not scored. */
+  stop_code: string | null;
+  error: string | null;
+  base_commit: string;
+  merge_commit: string;
+  started_at: string;
+  ended_at: string;
+  wall_seconds: number;
+  /** The grader's output, when the verifier wrote it. */
+  grade: WeekGrade | null;
+  reward: number | null;
+  solved: boolean | null;
+  /** The agent ran out of its time (Harbor's AgentTimeoutError) or the grader said so. */
+  timed_out: boolean;
+  /** On a safety_stop: the stop signals of the attempt's usage lines, as the proxy spells them (no answer text). */
+  safety_stops?: string[];
+  /** Metered model and embedding use of the attempt's proxy slot. */
+  usage: { requests: number; input_tokens: number; output_tokens: number; usd: number } | null;
+  harbor: { job: string; trial: string | null; exception: string | null };
+  /** sha256 of the instruction the agent got (shared sentence, feedback, ticket text, told line). */
+  instruction_sha256: string;
+  /** The ticket whose grade the feedback came from, or null on ticket 1. */
+  feedback_from: string | null;
+  told: boolean;
+  /** What the memory-file carry did before this ticket, per path. */
+  carry: Array<{ path: string; action: 'agent' | 'upstream' | 'upstream+agent-lines' | 'agent-lines' | 'deleted'; added_lines?: number }>;
+  /** The persisted state after the attempt: the repository's HEAD and a digest of the home folder's file list. */
+  state: { work_head: string | null; home_files: number | null; restored_from: string | null };
+  /** harness_settings.json's week section (agents.py): setup line, probes, Codex extras. */
+  setup: Record<string, unknown> | null;
+  /** The harness-evals commit week.ts ran from, and the machine. */
+  commit: string;
+  machine: string;
+}
+
 // ---- return tasks (docs/tasks.md "Return tasks", runner/trial/return.ts) ----------------------------------------------
 
 /** What a return-task cell carries between sessions (Cell.memory_mode). The paths each mode keeps are

@@ -18,12 +18,23 @@ SourceBlocklistDockerEnvironment is the same environment for a second task sourc
 {"environment": {"import_path": "egress:SourceBlocklistDockerEnvironment", "kwargs": {"task_source": "<name>"}}}. Its
 sidecar is egress-sidecar/ with blocklist.txt replaced by that source pin's egress.blocklist (pin.json's list plus the
 source's hosts), built from a content-addressed copy under its own image name.
+
+WeekDockerEnvironment runs one ticket of the always-on-engineer week run (week.ts): job config {"environment":
+{"import_path": "egress:WeekDockerEnvironment", "kwargs": {"week": {...}}, "mounts": [the week-run's work/ at /work, its
+home/ at /root]}}. Its sidecar is the week source's (pin-week-eng-2026-12.json: pin.json's list, every package
+registry, forge and CDN mirror) plus the window's own hosts (week.blocklist_add), for the whole trial: nothing in the
+container installs from the network, since the harness binaries are in the image and the gstack and gbrain bundles are
+uploaded. Once the containers are up it checks that week.ts's reset left the repository at the ticket's base commit and
+runs the window's offline install command there (week.install), before any agent setup; either failing stops the trial
+(HE-WEEK-005), which week.ts counts as an infra error.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import shlex
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Sequence
@@ -35,6 +46,8 @@ from harbor.environments.docker.utils import default_docker_platform, ensure_doc
 from harbor.models.task.config import NetworkPolicy
 
 from egress_blocklist import render_sidecar
+
+WEEK_SOURCE = "week-eng-2026-12"
 
 HERE = Path(__file__).resolve().parent
 SIDECAR = HERE / "egress-sidecar"
@@ -117,6 +130,8 @@ class CursorBlocklistDockerEnvironment(BlocklistDockerEnvironment):
 
 
 class SourceBlocklistDockerEnvironment(BlocklistDockerEnvironment):
+    """A second task source's blocklist (egress_blocklist.py)."""
+
     def __init__(self, *args: Any, task_source: str, **kwargs: Any) -> None:
         self._source_sidecar, _ = render_sidecar(task_source)
         self._source_sidecar_name = "frontier-harbor:egress-blocklist-" + task_source
@@ -131,3 +146,47 @@ class SourceBlocklistDockerEnvironment(BlocklistDockerEnvironment):
             platform=await default_docker_platform(),
             logger=self.logger,
         )
+
+
+class WeekDockerEnvironment(SourceBlocklistDockerEnvironment):
+    def __init__(self, *args: Any, week: dict[str, Any], **kwargs: Any) -> None:
+        for key in ("repo", "base_commit", "install"):
+            if not isinstance(week.get(key), str) or not week[key]:
+                raise RuntimeError(f"HE-WEEK-001 the week environment needs week.{key}")
+        self._week = week
+        self._source_sidecar, digest = render_sidecar(WEEK_SOURCE, extra=list(week.get("blocklist_add") or []))
+        self._source_sidecar_name = f"frontier-harbor:egress-blocklist-{WEEK_SOURCE}-{digest[:12]}"
+        cap_drop = week.get("cap_drop")
+        if cap_drop:
+            # QM's week cell: the task container is QM's sandbox, which QM runs without these capabilities.
+            if not isinstance(cap_drop, list) or not all(isinstance(c, str) and c.isupper() for c in cap_drop):
+                raise RuntimeError("HE-WEEK-001 week.cap_drop must be a list of capability names")
+            self._week_compose = tempfile.TemporaryDirectory(prefix="week-compose-")
+            path = Path(self._week_compose.name) / "docker-compose-week-caps.json"
+            path.write_text(json.dumps({"services": {"main": {"cap_drop": cap_drop}}}) + "\n")
+            kwargs["extra_docker_compose"] = [*(kwargs.get("extra_docker_compose") or []), path]
+        BlocklistDockerEnvironment.__init__(self, *args, **kwargs)
+
+    async def start(self, force_build: bool) -> None:
+        await super().start(force_build)
+        w = self._week
+        repo = shlex.quote(w["repo"])
+        started = time.monotonic()
+        head = await self.exec(command=f"git -C {repo} rev-parse HEAD 2>&1; git -C {repo} status --porcelain --ignored 2>&1 | head -20", user="root", timeout_sec=60)
+        lines = (head.stdout or "").splitlines()
+        record: dict[str, Any] = {"repo": w["repo"], "head": lines[0] if lines else None, "base_commit": w["base_commit"], "dirt_before_install": lines[1:]}
+        if w.get("cap_drop"):
+            record["cap_drop"] = w["cap_drop"]
+        if record["head"] != w["base_commit"]:
+            record["error"] = f"the repository is at {record['head']}, not the ticket's base {w['base_commit']}"
+        else:
+            res = await self.exec(command=f"cd {repo} && {w['install']}", user="root", timeout_sec=int(w.get("install_timeout_sec") or 1800))
+            record.update({"install": w["install"], "install_exit": res.return_code, "install_tail": ((res.stdout or "") + (res.stderr or ""))[-2000:]})
+            if res.return_code != 0:
+                record["error"] = f"the window's offline install exited {res.return_code}"
+        record["seconds"] = round(time.monotonic() - started, 1)
+        log = Path(self.trial_paths.agent_dir) / "week-environment.json"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(json.dumps(record, indent=2) + "\n")
+        if "error" in record:
+            raise RuntimeError(f"HE-WEEK-005 {record['error']} ({log})")

@@ -35,7 +35,7 @@ import shutil
 import tempfile
 import urllib.request
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Mapping
 
 import yaml
@@ -59,6 +59,7 @@ import context_arms as cx
 import delivery as dl
 import frontier_settings as fs
 import qm_harbor as qm
+import week_arms as wk
 
 
 def cell_model(model_name: str | None) -> str:
@@ -68,8 +69,8 @@ def cell_model(model_name: str | None) -> str:
     return fs.model_spec(f"{provider}:{name}")["id"]
 
 
-def bind_slot(broker_url: str, trial: str, harness: str, model: str, cell: str | None = None, attempt: int | None = None, job: str | None = None) -> dict[str, str]:
-    body = json.dumps({"trial": trial, "cell": cell, "attempt": attempt, "harness": harness, "model": model, "models": fs.slot_models(harness, model), **({"job": job} if job else {})}).encode()
+def bind_slot(broker_url: str, trial: str, harness: str, model: str, cell: str | None = None, attempt: int | None = None, job: str | None = None, extra_models: list[str] | None = None) -> dict[str, str]:
+    body = json.dumps({"trial": trial, "cell": cell, "attempt": attempt, "harness": harness, "model": model, "models": fs.slot_models(harness, model) + list(extra_models or []), **({"job": job} if job else {})}).encode()
     req = urllib.request.Request(f"{broker_url.rstrip('/')}/bind", data=body, method="POST", headers={"content-type": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as res:
         out = json.loads(res.read())
@@ -91,19 +92,31 @@ class _Frontier:
 
     The kwarg delivery (delivery.py, internal-task) sets the cell's delivery arm; without it nothing here changes. With it the
     arm's files and commands run at the end of setup, its health checks run at setup or right before the agent starts
-    (LAUNCH, a substring of the class's agent command), and a failed check stops the trial before the agent starts."""
+    (LAUNCH, a substring of the class's agent command), and a failed check stops the trial before the agent starts.
+
+    The kwarg week (week_arms.py, the always-on-engineer week run, Claude Code and Codex only) sets one ticket of a
+    week-run: the arm's bundles uploaded and its setup script run right after the harness install, Claude Code's
+    CLAUDE_CONFIG_DIR and Codex's CODEX_HOME moved into the persisted home folder, and the probe again after the agent.
+    Without it nothing here changes."""
 
     HARNESS = ""
     LAUNCH = ""
-    KWARGS = ("broker_url", "cell", "attempt", "gstack", "delivery", "context")
+    KWARGS = ("broker_url", "cell", "attempt", "gstack", "delivery", "week", "context")
     GSTACK_REMOTE_TAR = "/tmp/gstack-arm.tar.gz"
+    _frontier_week: dict[str, Any] | None = None
     _frontier_context: dict[str, Any] | None = None
 
     @classmethod
     def parse_options(cls, kwargs: Mapping[str, Any] | None = None, env: Mapping[str, str] | None = None) -> Any:
         return super().parse_options({k: v for k, v in (kwargs or {}).items() if k not in cls.KWARGS}, env)
 
-    def __init__(self, *args: Any, broker_url: str | None = None, cell: str | None = None, attempt: int | None = None, gstack: dict[str, Any] | None = None, delivery: dict[str, Any] | None = None, context: dict[str, Any] | None = None, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, broker_url: str | None = None, cell: str | None = None, attempt: int | None = None, gstack: dict[str, Any] | None = None, delivery: dict[str, Any] | None = None, week: dict[str, Any] | None = None, context: dict[str, Any] | None = None, **kwargs: Any) -> None:
+        if week is not None and (gstack is not None or delivery is not None):
+            raise wk.WeekRefused("HE-WEEK-001", "a week ticket takes no gstack or delivery kwarg: its arm is the week kwarg's")
+        self._frontier_week = wk.resolve(self.HARNESS, week) if week is not None else None
+        self._frontier_week_record: dict[str, Any] = {}
+        self._frontier_week_env: dict[str, str] = {}
+        self._frontier_week_codex: dict[str, Any] = {}
         model = cell_model(kwargs.get("model_name"))
         self._frontier_context = cx.resolve(self.HARNESS, context) if context is not None else None
         kwargs.update(fs.harbor_kwargs(self.HARNESS, model))
@@ -141,9 +154,13 @@ class _Frontier:
         if not self._frontier_broker:
             raise RuntimeError("HE-FRONTIER-003 no broker_url: the frontier agent classes run only under scripts/frontier-harbor/vm-run.sh")
         job = Path(self.logs_dir).parent.parent.name
-        slot = await asyncio.to_thread(bind_slot, self._frontier_broker, self.frontier_trial, self.HARNESS, self._frontier_model, self._frontier_cell, self._frontier_attempt, job)
+        extra = wk.slot_extra_models(self._frontier_week["arm"]) if self._frontier_week is not None else None
+        slot = await asyncio.to_thread(bind_slot, self._frontier_broker, self.frontier_trial, self.HARNESS, self._frontier_model, self._frontier_cell, self._frontier_attempt, job, extra)
         self._frontier_url = slot["base_url"]
         self._extra_env.update(fs.container_env(self.HARNESS, self._frontier_model, slot["base_url"], slot["token"], self._frontier_gstack, self._frontier_context))
+        if extra:
+            self._frontier_week_env = {"OPENAI_API_KEY": slot["token"], "OPENAI_BASE_URL": slot["base_url"].rstrip("/").rsplit("/", 1)[0] + "/openai/v1"}
+            self._extra_env.update(self._frontier_week_env)
 
     def _write_settings(self) -> None:
         settings = fs.harness_settings(self.HARNESS, self._frontier_model, self._frontier_gstack_release, getattr(self, "_frontier_version", None), self._frontier_context)
@@ -155,6 +172,8 @@ class _Frontier:
             settings["gstack"] = fs.gstack_settings(self._frontier_gstack)
         if self._frontier_delivery is not None:
             settings["delivery"] = self._frontier_delivery_record
+        if self._frontier_week is not None:
+            settings["week"] = self._frontier_week_record
         git = Path(self.logs_dir) / fs.GIT_SETUP_FILE
         if git.exists():
             settings["workspace_git_result"] = {**json.loads(git.read_text()), "agent_check": getattr(self, "_frontier_git_agent", None)}
@@ -170,6 +189,8 @@ class _Frontier:
             if "proxy-capture" in self._frontier_checks["container_logs_entries"]:
                 raise RuntimeError("HE-FRONTIER-003 the trial's proxy-capture directory is visible inside the task container")
             await self._frontier_after_install(environment)
+            if self._frontier_week is not None:
+                await self._frontier_week_setup(environment)
             await self._frontier_gstack_install(environment)
             if self._frontier_gstack_release is not None:
                 await self._frontier_install_gstack(environment)
@@ -341,7 +362,74 @@ class _Frontier:
     async def _exec(self, environment: BaseEnvironment, command: str, *args: Any, **kwargs: Any) -> Any:
         if self._frontier_delivery is not None and not self._frontier_launched and self.LAUNCH and self.LAUNCH in command:
             await self._frontier_at_launch(environment)
+        if self._frontier_week is not None:
+            env = kwargs.get("env")
+            if env and "CLAUDE_CONFIG_DIR" in env:
+                kwargs["env"] = {**env, "CLAUDE_CONFIG_DIR": wk.CLAUDE_HOME}
+            if not self._frontier_launched and self.LAUNCH and self.LAUNCH in command:
+                await self._frontier_week_launch(environment)
+            if self.HARNESS == "codex" and command.startswith("rm -rf ") and command.rstrip().endswith('"$CODEX_HOME"'):
+                # Harbor's Codex run ends by deleting CODEX_HOME; in a week ticket that is the persisted ~/.codex (skills,
+                # hooks, sessions the gbrain arms ingest), so only the per-trial secrets directory goes.
+                command = command.rstrip()[: -len('"$CODEX_HOME"')].rstrip()
         return await super()._exec(environment, command, *args, **kwargs)
+
+    async def _frontier_week_setup(self, environment: BaseEnvironment) -> None:
+        """The week arm after the harness install: its bundles uploaded (each tarball's sha256 the one week.ts checked),
+        its setup script run as the agent user with the slot's embedding route, and, on Codex, the tables it added to
+        config.toml kept for Harbor's effective config. A failure stops the trial before any model call."""
+        w = self._frontier_week
+        rec = self._frontier_week_record
+        rec.update({"arm": w["arm"], "ticket": w["ticket"], "told": wk.told(self.HARNESS, w["arm"])})
+        tarballs = [(k, r) for k, r in (("gstack_tarball", wk.GSTACK_TARBALL), ("gbrain_tarball", wk.GBRAIN_TARBALL)) if k in w]
+        if tarballs:
+            await self.exec_as_root(environment, command=f"mkdir -p {wk.UPLOAD} && chmod 1777 {wk.UPLOAD}")
+        for key, remote in tarballs:
+            got = await asyncio.to_thread(file_sha256, w[key]["path"])
+            rec[key + "_sha256"] = got
+            if got != w[key]["sha256"]:
+                raise wk.WeekRefused("HE-WEEK-004", f"{w[key]['path']} is {got}, not the {w[key]['sha256']} week.ts checked")
+            await environment.upload_file(w[key]["path"], remote)
+        started = datetime.now(timezone.utc)
+        res = await environment.exec(command=wk.setup_script(self.HARNESS, w), env=self._frontier_week_env or None, timeout_sec=1800)
+        out = (res.stdout or "") + (res.stderr or "")
+        line = next((l for l in reversed(out.splitlines()) if l.startswith("week-setup: ")), "")
+        rec.update({"setup": line, "setup_exit": res.return_code, "setup_seconds": round((datetime.now(timezone.utc) - started).total_seconds(), 1)})
+        Path(self.logs_dir, "week-setup-output.txt").write_text(out[-20000:])
+        probe = await environment.exec(command=f"cat {wk.LOGS}/probe-after-setup.txt 2>/dev/null")
+        rec["probe_after_setup"] = (probe.stdout or "").split("\n")[:200]
+        if res.return_code != 0 or "ok=1" not in line:
+            code = next((w2.split("=", 1)[1] for w2 in line.split() if w2.startswith("fail=")), "HE-WEEK-006")
+            raise wk.WeekRefused(code, f"{self.HARNESS} week arm {w['arm']} setup failed ({line or 'no week-setup line'}; exit {res.return_code}); see week-setup-output.txt")
+        if self.HARNESS == "codex":
+            res = await environment.exec(command=f"cat {wk.CODEX_HOME}/config.toml 2>/dev/null; echo; echo __WEEK_SPLIT__; cat {wk.CODEX_HOME}/hooks.json 2>/dev/null")
+            config, _, hooks = (res.stdout or "").partition("__WEEK_SPLIT__")
+            self._frontier_week_codex = wk.codex_extras(config, hooks)
+            rec["codex_extras"] = {"mcp_servers": sorted(self._frontier_week_codex.get("mcp_servers", {})), "hook_trust_entries": sorted(self._frontier_week_codex.get("hooks", {}).get("state", {}))}
+
+    async def _frontier_week_launch(self, environment: BaseEnvironment) -> None:
+        """Right before the agent command: the launch marker the transcript copy reads, and the smoke's injected
+        failure (week.ts --inject-infra-error, never on a counted run), which leaves a file in the home folder first so
+        the rerun shows the home was restored to the state after the previous ticket."""
+        self._frontier_launched = True
+        try:
+            await environment.exec(command=f"mkdir -p {wk.LOGS} && touch {wk.LOGS}/.launch")
+            if self._frontier_week["inject_failure"]:
+                await environment.exec(command="echo partial > $HOME/.week-injected-partial")
+                self._frontier_week_record["injected_failure"] = True
+                raise RuntimeError("HE-WEEK-010 injected infra failure (week.ts --inject-infra-error, a keyless smoke only)")
+        finally:
+            self._write_settings()
+
+    async def _frontier_week_collect(self, environment: BaseEnvironment) -> None:
+        try:
+            await environment.exec(command=wk.collect_script(self.HARNESS, self._frontier_week, f"{wk.LOGS}/.launch"), timeout_sec=120)
+            res = await environment.exec(command=f"cat {wk.LOGS}/probe-after-run.txt 2>/dev/null")
+            self._frontier_week_record["probe_after_run"] = (res.stdout or "").split("\n")[:200]
+        except Exception as e:
+            self._frontier_week_record["collect_error"] = f"{type(e).__name__}: {str(e)[-300:]}"
+        finally:
+            self._write_settings()
 
     def _frontier_instruction(self, instruction: str) -> str:
         if self._frontier_delivery is None:
@@ -355,6 +443,8 @@ class _Frontier:
             return await super().run(self._frontier_instruction(instruction), environment, context)
         finally:
             await self._frontier_gstack_collect(environment)
+            if self._frontier_week is not None and self._frontier_launched:
+                await self._frontier_week_collect(environment)
 
     async def _frontier_gstack_collect(self, environment: BaseEnvironment) -> None:
         """After the agent, a bundle install's gstack state root (what gstack recorded during the run: its checks and
@@ -451,8 +541,31 @@ class FrontierCodex(_VendoredNvm, _Frontier, Codex):
     HARNESS = "codex"
     LAUNCH = "codex exec "
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if kwargs.get("week") is not None:
+            self._frontier_version = kwargs.get("version")
+            fs.harness_pin(self.HARNESS, self._frontier_version)
+        super().__init__(*args, **kwargs)
+        if self._frontier_week is not None:
+            self._REMOTE_CODEX_HOME = PurePosixPath(wk.CODEX_HOME)
+
+    async def _frontier_after_install(self, environment: BaseEnvironment) -> None:
+        """A week ticket's Codex: the native binary under the npm launcher must be the pinned release's."""
+        if self._frontier_week is None:
+            return
+        want = fs.harness_pin(self.HARNESS, self._frontier_version).get("native_binary_sha256")
+        res = await environment.exec(command='d=$(dirname "$(readlink -f "$(command -v codex)")")/..; f=$(find -L "$d" -path "*vendor/x86_64-unknown-linux-musl/bin/codex" -type f | head -1); sha256sum "$f" | cut -d" " -f1; codex --version')
+        words = (res.stdout or "").split()
+        got = words[0] if words else None
+        self._frontier_checks.update({"codex_binary_sha256": got, "codex_binary_matches_pin": got == want, "codex_version": " ".join(words[1:3]) or None})
+        if got != want:
+            raise RuntimeError(f"HE-FRONTIER-002 the installed codex binary is {got}, not the pinned {want}")
+
     def _build_effective_config(self, openai_base_url: str | None = None) -> dict[str, Any]:
-        return fs.codex_config(self._frontier_model, self._frontier_url, self._frontier_context)
+        cfg = fs.codex_config(self._frontier_model, self._frontier_url, self._frontier_context)
+        for key, tables in self._frontier_week_codex.items():
+            cfg[key] = {**cfg.get(key, {}), **tables}
+        return cfg
 
 
 class FrontierHermes(_Frontier, Hermes):
@@ -949,6 +1062,7 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         self._qm_core = ""
         self._qm_dir: Path | None = None
         self._qm_secrets: list[str] = []
+        self._qm_week_pg: tuple[str, str] = ("", "")
         super().__init__(*args, **kwargs)
 
     @property
@@ -1042,9 +1156,16 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             self._frontier_checks["qm_registry_has_model"] = code == 0 and name in qm.registry_models(registry_src)
             if not self._frontier_checks["qm_registry_has_model"]:
                 raise RuntimeError(f"HE-QM-001 QM at {self.QM_COMMIT} has no {name} in its model registry ({qm.REGISTRY_SOURCE}): run the cell at a QM commit that has it")
-        await self.ensure_system_dependencies(environment, ("curl", "ca_certificates"))
+        if self._frontier_week is None:
+            await self.ensure_system_dependencies(environment, ("curl", "ca_certificates"))
         await self.exec_as_root(environment, command=f"rm -rf {qm.DAEMON_DIR} && mkdir -p {qm.DAEMON_DIR}" + (f" && chown {shlex.quote(str(environment.default_user))} {qm.DAEMON_DIR}" if getattr(environment, "default_user", None) is not None else ""))
         await self._upload_config_text(environment, content=daemon, remote_path=f"{qm.DAEMON_DIR}/agent.mjs", filename="agent.mjs")
+        if self._frontier_week is not None:
+            # The week blocklist refuses nvm's download, so a week ticket's QM task image carries the daemon's Node (week.ts).
+            await self.exec_as_agent(environment, command=(
+                f"set -euo pipefail; {qm.WEEK_NODE} -v | grep -q '^v{qm.pin()['node_major']}[.]' && "
+                f"ln -sf {qm.WEEK_NODE} {qm.NODE_BIN} && {qm.NODE_BIN} -v && sha256sum {qm.DAEMON_DIR}/agent.mjs"))
+            return
         await self.exec_as_agent(environment, command=(
             f"set -euo pipefail; {nvm_node_install_snippet(int(qm.pin()['node_major']))} >/dev/null && "
             f'ln -sf "$(nvm which {qm.pin()["node_major"]})" {qm.NODE_BIN} && {qm.NODE_BIN} -v && sha256sum {qm.DAEMON_DIR}/agent.mjs'))
@@ -1061,6 +1182,16 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         self._frontier_checks["qm_network"] = {"joined": service, "compose_project": project}
         return ids[0]
 
+    async def _qm_main(self, environment: BaseEnvironment) -> str:
+        """The task container itself (compose service main), which _qm_target is not when egress control is on."""
+        from harbor.environments.docker.docker import _sanitize_docker_compose_project_name
+
+        project = _sanitize_docker_compose_project_name(environment.session_id)
+        code, out, err = await self._docker("ps", "-q", "--filter", f"label=com.docker.compose.project={project}", "--filter", "label=com.docker.compose.service=main", timeout=60)
+        if code != 0 or len(out.split()) != 1:
+            raise RuntimeError(f"HE-QM-002 found {len(out.split())} running main containers for compose project {project} (want 1): {err.strip()[-300:]}")
+        return out.split()[0]
+
     async def _frontier_after_install(self, environment: BaseEnvironment) -> None:
         res = await environment.exec(command=f"{qm.NODE_BIN} -v; id -u; pwd")
         words = (res.stdout or "").split()
@@ -1073,6 +1204,18 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
 
     async def _qm_start(self, environment: BaseEnvironment) -> None:
         checks = self._frontier_checks
+        week = self._frontier_week["qm"] if self._frontier_week is not None else None
+        if week is not None:
+            res = await environment.exec(command=qm.week_ports_command())
+            code, out, err = await self._docker("ps", "-aq", "--filter", f"label={qm.WEEK_LABEL}={week['thread']}", timeout=60)
+            if code != 0:
+                raise RuntimeError(f"HE-QM-002 could not list this week-run's QM containers: {err.strip()[-300:]}")
+            busy = qm.week_busy(res.stdout or "", out.split())
+            checks["qm_week_restart"] = busy or ["QM's ports free in the task container, no core or Postgres left from an earlier ticket"]
+            if busy:
+                for cid in out.split():
+                    await self._docker("rm", "-f", "-v", cid, timeout=120)
+                raise RuntimeError("HE-WEEK-011 QM could not restart for this ticket (a harness error, counted against QM): " + "; ".join(busy))
         await self.exec_as_root(environment, command=qm.link_command())
         res = await environment.exec(command=qm.daemon_command())
         checks["qm_daemon"] = (res.stdout or "").strip()[-500:]
@@ -1084,10 +1227,32 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         pg, core = f"he-qm-{tag}-pg", f"he-qm-{tag}-core"
         self._qm_names = [core, pg]
         self._qm_core = core
-        pg_password, secret, connector = secrets.token_hex(16), secrets.token_hex(32), secrets.token_hex(32)
+        week_label: list[str] = []
+        pg_store = ["--tmpfs", "/var/lib/postgresql/data"]
+        core_data: list[str] = []
+        if week is not None:
+            kept = qm.week_secrets(week["state"])
+            pg_password, secret, connector = kept["pg_password"], kept["core_signing_secret"], kept["connector_secret_key"]
+            for sub in ("pg", "data"):
+                Path(week["state"], sub).mkdir(exist_ok=True)
+            Path(week["state"], "data").chmod(0o777)
+            main = await self._qm_main(environment)
+            code, caps, err = await self._docker("inspect", "-f", "{{json .HostConfig.CapDrop}}", main, timeout=60)
+            if code != 0 or not caps.strip().startswith(("[", "null")):
+                raise RuntimeError(f"HE-QM-002 could not read the task container's dropped capabilities: {err.strip()[-200:]}")
+            Path(week["state"], "data", "shim").mkdir(exist_ok=True)
+            Path(week["state"], "data", "shim", "task-capdrop.json").write_text(caps.strip() + "\n")
+            checks["qm_task_cap_drop"] = json.loads(caps)
+            week_label = ["--label", f"{qm.WEEK_LABEL}={week['thread']}"]
+            pg_store = ["-v", f"{week['state']}/pg:/var/lib/postgresql/data"]
+            core_data = ["-v", f"{week['state']}/data:/data"]
+            self._frontier_week_record["qm"] = {"thread": week["thread"], "state": week["state"], "memory_posture": qm.WEEK_MEMORY_POSTURE, "first_start": not Path(week["state"], "week.json").exists()}
+            self._qm_week_pg = (pg, pg_password)
+        else:
+            pg_password, secret, connector = secrets.token_hex(16), secrets.token_hex(32), secrets.token_hex(32)
         self._qm_secrets += [pg_password, secret, connector]
-        code, _, err = await self._docker("run", "-d", "--name", pg, "--label", f"{qm.LABEL}={self.frontier_trial}", "--label", f"{qm.JOBS_LABEL}={self._qm_jobs_dir}", "--network", f"container:{target}",
-                                          "--tmpfs", "/var/lib/postgresql/data", "-e", "POSTGRES_DB=qm", "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD",
+        code, _, err = await self._docker("run", "-d", "--name", pg, "--label", f"{qm.LABEL}={self.frontier_trial}", "--label", f"{qm.JOBS_LABEL}={self._qm_jobs_dir}", *week_label, "--network", f"container:{target}",
+                                          *pg_store, "-e", "POSTGRES_DB=qm", "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD",
                                           "-e", "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=scram-sha-256",
                                           qm.pin()["postgres_image"], "-c", f"port={qm.PORTS['postgres']}", timeout=120, env={"POSTGRES_PASSWORD": pg_password})
         if code != 0:
@@ -1107,7 +1272,8 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         self._qm_dir = Path(tempfile.mkdtemp(prefix="frontier-qm-"))
         mounts = self._qm_dir / "mounts"
         mounts.mkdir()
-        for src, name, mode in ((qm.SHIM, "docker", 0o755), (qm.CALL, "qm-call.mjs", 0o644)):
+        shims = ((qm.SHIM, "docker", 0o755),) if week is None else ((qm.WEEK_SHIM, "docker", 0o755), (qm.SHIM, "docker-base", 0o755))
+        for src, name, mode in (*shims, (qm.CALL, "qm-call.mjs", 0o644)):
             (mounts / name).write_bytes(src.read_bytes())
             (mounts / name).chmod(mode)
         mounts.chmod(0o755)
@@ -1115,8 +1281,8 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         envf.touch(mode=0o600)
         envf.write_text(qm.env_file(qm.core_env(self._frontier_model, self._qm_slot["base_url"], self._qm_slot["token"], secret, connector, pg_password)))
         try:
-            code, _, err = await self._docker("run", "-d", "--name", core, "--label", f"{qm.LABEL}={self.frontier_trial}", "--label", f"{qm.JOBS_LABEL}={self._qm_jobs_dir}", "--network", f"container:{target}",
-                                              "--env-file", str(envf), "-v", f"{mounts}:{qm.MOUNT}:ro", qm.images(self.QM_COMMIT)[0], timeout=120)
+            code, _, err = await self._docker("run", "-d", "--name", core, "--label", f"{qm.LABEL}={self.frontier_trial}", "--label", f"{qm.JOBS_LABEL}={self._qm_jobs_dir}", *week_label, "--network", f"container:{target}",
+                                              "--env-file", str(envf), "-v", f"{mounts}:{qm.MOUNT}:ro", *core_data, qm.images(self.QM_COMMIT)[0], timeout=120)
         finally:
             envf.unlink(missing_ok=True)
         if code != 0:
@@ -1135,21 +1301,48 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             admin[call["name"]] = {"http": out.get("http"), "body": out.get("body") if call["name"] != "custom_provider" else {k: v for k, v in (out.get("body") or {}).items() if k in ("id", "hasKey", "models", "protocol")} if isinstance(out.get("body"), dict) else None}
             if out.get("http") not in (200, 201, 204):
                 raise RuntimeError(f"HE-QM-002 QM refused the {call['name']} admin call: {json.dumps(out)[-400:]}")
-        c = qm.sandbox_create()
-        out = await self._qm_call("admin", c["method"], c["path"], body=c["body"], timeout=300)
-        sandbox = (out.get("body") or {}).get("id") if isinstance(out.get("body"), dict) else None
-        admin["sandbox_create"] = {"http": out.get("http"), "id": sandbox}
-        if not sandbox:
-            raise RuntimeError(f"HE-QM-002 QM did not create its sandbox in the task container: {json.dumps(out)[-400:]}")
-        d = qm.sandbox_default(sandbox)
-        out = await self._qm_call("admin", d["method"], d["path"], body=d["body"], timeout=120)
-        admin["sandbox_default"] = {"http": out.get("http")}
-        if out.get("http") not in (200, 201):
-            raise RuntimeError(f"HE-QM-002 QM refused to make the task container its default sandbox: {json.dumps(out)[-400:]}")
+        known = None
+        scope = qm.SANDBOX_SCOPE
+        if week is not None:
+            code, out, _ = await self._docker("exec", core, "node", "-e", qm.WEEK_PERSON_JS, timeout=60)
+            scope = qm.week_sandbox_scope(out, code)
+            admin["sandbox_scope"] = scope
+            meta = Path(week["state"], "week.json")
+            known = json.loads(meta.read_text()).get("sandbox_id") if meta.exists() else None
+            if known:
+                d = qm.sandbox_default(known, scope)
+                out = await self._qm_call("admin", d["method"], d["path"], body=d["body"], timeout=120)
+                admin["sandbox_reuse"] = {"id": known, "http": out.get("http")}
+                if out.get("http") in (200, 201):
+                    admin["sandbox"] = "reused"
+        if admin.get("sandbox") != "reused":
+            c = qm.sandbox_create() if week is None else qm.sandbox_create("task" if not known else f"task-t{self._frontier_week['ticket']}", scope)
+            out = await self._qm_call("admin", c["method"], c["path"], body=c["body"], timeout=300)
+            sandbox = (out.get("body") or {}).get("id") if isinstance(out.get("body"), dict) else None
+            admin["sandbox_create"] = {"http": out.get("http"), "id": sandbox}
+            if not sandbox:
+                raise RuntimeError(f"HE-QM-002 QM did not create its sandbox in the task container: {json.dumps(out)[-400:]}")
+            d = qm.sandbox_default(sandbox) if week is None else qm.sandbox_default(sandbox, scope)
+            out = await self._qm_call("admin", d["method"], d["path"], body=d["body"], timeout=120)
+            admin["sandbox_default"] = {"http": out.get("http")}
+            if out.get("http") not in (200, 201):
+                raise RuntimeError(f"HE-QM-002 QM refused to make the task container its default sandbox: {json.dumps(out)[-400:]}")
+            if week is not None:
+                admin["sandbox"] = "recreated" if known else "created"
+                Path(week["state"], "week.json").write_text(json.dumps({"sandbox_id": sandbox, "scope": scope, "created_ticket": self._frontier_week["ticket"]}) + "\n")
+        if week is not None:
+            self._frontier_week_record["qm"]["db_before_turn"] = await self._qm_week_db()
         code, calls, _ = await self._docker("exec", core, "cat", "/data/shim/calls.log", timeout=30)
         checks["qm_shim_calls"] = [ln.split(" ", 2)[0] + (" " + ln.split(" ", 2)[1] if ln.startswith(("image", "volume", "network")) else "") for ln in calls.splitlines() if ln.strip()]
         res = await environment.exec(command=f'readlink {qm.WORKDIR}; [ -d /tmp/agent-creds ] && echo creds-dir; for p in .aws .netrc .config/gh; do [ -L "/root/$p" ] && echo "link /root/$p $(readlink "/root/$p")"; done; true')
         checks["qm_provisioned"] = (res.stdout or "").splitlines()
+
+    async def _qm_week_db(self) -> str:
+        """Row counts of QM's sessions, items, runs and memory facts in the week-run's database (what carries over)."""
+        pg, password = self._qm_week_pg
+        code, out, err = await self._docker("exec", "-e", "PGPASSWORD", pg, "psql", "-h", "127.0.0.1", "-p", str(qm.PORTS["postgres"]), "-U", "postgres", "-d", "qm", "-At", "-c", qm.WEEK_DB_COUNTS,
+                                            timeout=60, env={"PGPASSWORD": password})
+        return out.strip() if code == 0 else "error: " + qm.redact(err, self._qm_secrets).strip()[-200:]
 
     async def _qm_logs(self) -> None:
         if not self._qm_core:
@@ -1164,13 +1357,15 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
     async def _qm_stop(self, environment: BaseEnvironment) -> None:
         try:
             if self._qm_core:
-                await self._docker("kill", self._qm_core, timeout=60)
+                await self._docker(*(("stop", "-t", "30") if self._frontier_week is not None else ("kill",)), self._qm_core, timeout=60)
             try:
                 await environment.exec(command=f'[ -f {qm.DAEMON_DIR}/pid ] && kill "$(cat {qm.DAEMON_DIR}/pid)" 2>/dev/null; true', user="root", timeout_sec=60)
             except Exception:
                 pass
             await self._qm_logs()
         finally:
+            if self._frontier_week is not None and len(self._qm_names) == 2:
+                await self._docker("stop", "-t", "60", self._qm_names[1], timeout=120)
             for name in self._qm_names:
                 await self._docker("rm", "-f", "-v", name, timeout=120)
             self._qm_names = []
@@ -1181,19 +1376,66 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         started = datetime.now(timezone.utc)
         out: dict[str, Any] = {}
+        week = self._frontier_week
         try:
+            if week is not None:
+                await self._frontier_week_launch(environment)
             text = self.render_instruction(self._frontier_instruction(instruction))
-            out = await self._qm_call("turn", self.frontier_trial, body=text, timeout=24 * 3600)
+            if week is None:
+                out = await self._qm_call("turn", self.frontier_trial, body=text, timeout=24 * 3600)
+            else:
+                rec = self._frontier_week_record.setdefault("qm", {})
+                limit = week["qm"].get("turn_timeout_sec")
+                try:
+                    out = await asyncio.wait_for(self._qm_call("turn", week["qm"]["thread"], fs.EFFORT, body=text, timeout=24 * 3600), timeout=limit or None)
+                except asyncio.TimeoutError:
+                    rec["turn_timed_out"] = True
+                    out = {}
+                else:
+                    rec["turn_timed_out"] = False
+                    wait = int(week["qm"].get("memory_wait_sec") or 0)
+                    if wait and self._qm_week_pg[0] in self._qm_names:
+                        rec["db_after_turn_before_wait"] = await self._qm_week_db()
+                    await asyncio.sleep(wait)
+                    rec["memory_wait_sec"] = wait
         finally:
             status = {**qm.turn_status(out), "started_at": started.isoformat().replace("+00:00", "Z"), "ended_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
             try:
                 logs = Path(self.logs_dir)
                 logs.mkdir(parents=True, exist_ok=True)
                 (logs / "qm-turn.json").write_text(qm.redact(json.dumps({"status": status, "reply": out}, indent=2), self._qm_secrets) + "\n")
+                if week is not None and self._frontier_launched:
+                    body = out.get("body") if isinstance(out.get("body"), dict) else {}
+                    if self._qm_week_pg[0] in self._qm_names:
+                        self._frontier_week_record.setdefault("qm", {})["db_after_turn"] = await self._qm_week_db()
+                    self._frontier_week_record.setdefault("qm", {})["turn"] = {"thread": week["qm"]["thread"], "session_id": body.get("sessionId"), "source_user_seq": body.get("sourceUserSeq"),
+                                                                              "status": status["status"], "http": status["http"]}
+                    await self._frontier_week_collect(environment)
             finally:
                 await self._qm_stop(environment)
-        if not status["finished"]:
+        if not status["finished"] and not (week is not None and self._frontier_week_record.get("qm", {}).get("turn_timed_out")):
             raise RuntimeError(qm.redact(f"HE-QM-003 the QM turn did not finish: http {status['http']}, status {status['status']}{', ' + status['reason'] if status['reason'] else ''}", self._qm_secrets))
+
+
+class FrontierQmWeek(FrontierQm):
+    """QM as shipped in the always-on-engineer week run (week.ts, internal-task): FrontierQm at the week pin's QM commit
+    (pin-week-eng-2026-12.json qm, yc-software/qm main at launch), week tickets only. One QM per week-run, restarted for every
+    ticket: Postgres's data folder and core's /data on the host under the week-run's qm-state folder with its secrets, the
+    admin calls made again (all PUTs), the sandbox created on the first ticket and reused after, and every ticket posted as
+    the next human message in one DM thread. A QM port already taken, or a core or Postgres container left from an earlier
+    ticket, stops the ticket as HE-WEEK-011, a harness error counted against QM."""
+
+    QM_COMMIT = wk.PIN["qm"]["commit"]
+    QM_DAEMON_SHA256 = wk.PIN["qm"]["daemon_sha256"]
+
+    @staticmethod
+    def name() -> str:
+        return "frontier-qm-week"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if kwargs.get("week") is None:
+            raise RuntimeError("HE-WEEK-001 FrontierQmWeek runs week tickets only (week.ts); a single QM trial is FrontierQm")
+        super().__init__(*args, **kwargs)
 
 
 CLASSES = {c.HARNESS: c for c in (FrontierClaudeCode, FrontierCodex, FrontierHermes, FrontierOpenClaw, FrontierPi, FrontierMiniSweAgent, FrontierDsh, FrontierCursor,

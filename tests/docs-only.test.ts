@@ -36,6 +36,8 @@ const DOCS_CHECKS = [...DOC_TESTS, 'scripts/scoreboard/', 'scripts/check-links.p
 const inDocsChecks = (f: string) => DOCS_CHECKS.some((d) => (d.endsWith('/') ? f.startsWith(d) : f === d));
 // Files that name every Markdown page by a '*.md' glob but run outside the suite a docs-only change skips, each with why.
 const GLOB_OUTSIDE_SUITE: Record<string, string> = {
+  'scripts/week-eng/build-tasks.py': "its '*.md' globs are upstream repositories' formatter and changelog paths inside a task container, never pages of this repository",
+  'scripts/week-eng/history-folder.py': 'the glob lists the background-folder pages it wrote in the private cache, never pages of this repository',
   'scripts/public-safety/classes.json': 'path classes for the public-safety workflow, which runs on every pull request whatever docs-only says',
   'scripts/public-safety/rules.json': 'rules for the same public-safety workflow',
   'scripts/publish-audit.ts': 'run by scripts/bundle.ts and scripts/replicate.ts at publish time, never by the suite on this tree',

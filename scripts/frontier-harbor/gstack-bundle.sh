@@ -8,7 +8,10 @@
 # so ./setup --host hermes|openclaw --no-browser runs in a task container with no network and no git. Ported from internal-task's
 # gstack-bundle.sh (harn63/prereg-docs).
 #
-#   bash scripts/frontier-harbor/gstack-bundle.sh <out dir>
+#   bash scripts/frontier-harbor/gstack-bundle.sh <out dir> [<pin file>]
+#
+# The pin file's bundle section names the gstack to build: delivery-pin.json by default, or another file in the same
+# shape (pin-week-eng-2026-12.json for the always-on-engineer week run).
 #
 # The build itself needs the network (the git fetch, the Bun download and the npm registry for gstack's bun.lock). It
 # builds in the fixed directory /tmp/gstack-bundle-build (refused while it exists), because gstack's build writes its
@@ -21,9 +24,10 @@
 set -euo pipefail
 umask 022
 here=$(cd "$(dirname "$0")" && pwd)
-[ $# -eq 1 ] || { echo "usage: gstack-bundle.sh <out dir>" >&2; exit 2; }
+[ $# -eq 1 ] || [ $# -eq 2 ] || { echo "usage: gstack-bundle.sh <out dir> [<pin file>]" >&2; exit 2; }
 out=$1
-read -r commit src version bun_version bun_zip_sha flags <<< "$(python3 -c 'import json,sys; g=json.load(open(sys.argv[1]))["bundle"]; b=g["bun"]; print(g["commit"], g["repo"], g["version"], b["version"], b["linux_x64_zip_sha256"], ",".join(g["setup_flags"]))' "$here/delivery-pin.json")"
+pin=${2:-$here/delivery-pin.json}
+read -r commit src version bun_version bun_zip_sha flags <<< "$(python3 -c 'import json,sys; g=json.load(open(sys.argv[1]))["bundle"]; b=g["bun"]; print(g["commit"], g["repo"], g["version"], b["version"], b["linux_x64_zip_sha256"], ",".join(g["setup_flags"]))' "$pin")"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 work=/tmp/gstack-bundle-build
@@ -39,11 +43,11 @@ head=$(git -C "$work/gstack" rev-parse HEAD)
 [ "$head" = "$commit" ] || { echo "gstack-bundle: fetched $head, not $commit" >&2; exit 3; }
 git -C "$work/gstack" remote add origin "$src"
 got_version=$(cat "$work/gstack/VERSION")
-[ "$got_version" = "$version" ] || { echo "gstack-bundle: VERSION is $got_version, not delivery-pin.json's $version" >&2; exit 3; }
+[ "$got_version" = "$version" ] || { echo "gstack-bundle: VERSION is $got_version, not $(basename "$pin")'s $version" >&2; exit 3; }
 say "gstack $version at $commit"
 
 theirs=$(bash -c '. "$1"; gstack_bun_archive_sha256 linux-x64 "$2"' _ "$work/gstack/bin/gstack-bun-version.sh" "$bun_version" || true)
-[ "$theirs" = "$bun_zip_sha" ] || { echo "gstack-bundle: gstack's bin/gstack-bun-version.sh lists ${theirs:-no sha256} for Bun $bun_version linux-x64, not delivery-pin.json's $bun_zip_sha" >&2; exit 3; }
+[ "$theirs" = "$bun_zip_sha" ] || { echo "gstack-bundle: gstack's bin/gstack-bun-version.sh lists ${theirs:-no sha256} for Bun $bun_version linux-x64, not $(basename "$pin")'s $bun_zip_sha" >&2; exit 3; }
 mkdir -p "$work/bun/bin" "$work/unpack"
 curl -fsSL --retry 3 --retry-delay 2 -o "$work/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v$bun_version/bun-linux-x64.zip"
 got=$(sha256sum "$work/bun.zip" | cut -d' ' -f1)

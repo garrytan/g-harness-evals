@@ -156,4 +156,4 @@ A shard stops once one provider has refused 3 of its trials in a row for want of
 - `scripts/ubicloud/fanout.sh` doesn't run the preflight for you. It refuses to launch a counted shard, or a pilot shard under `--pilot`, without a receipt from it, though: see [ubicloud.md](ubicloud.md).
 - Own model use on Capy's meter is only counted when you pass `--own-usd`.
 - Re-projecting between shards means running the same command again with the new `--results` and `--ledger` files. It doesn't happen automatically.
-- Only runner `prereg.json` plans and `frontier-harbor/1` plan files are read.
+- Only runner `prereg.json` plans, `frontier-harbor/1` plan files, and `frontier-harbor-week/1` plans (with `week-ticket-trial/1` records) are read.

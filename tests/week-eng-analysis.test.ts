@@ -1,0 +1,209 @@
+// Week-eng analysis (internal-task, always-on-engineer-2026-12): scripts/week-eng/analysis.py and week-release-audit.ts on
+// synthetic WeekTicketTrial rows. Checks the joins the preregistration relies on: the last record per ticket with every
+// attempt's spend, probe-flagged tickets left out of scoring but kept in the replay, QM rows as their own arm, the
+// uncoupled-only and incomplete sensitivities, a release fetch counted as not solved, a zero-mean t test, and a half-way look
+// that refuses to read before every look window is finished. Keyless: no network, no API call.
+import { expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { audit } from '../scripts/week-eng/week-release-audit.ts';
+
+const SCRIPT = join(import.meta.dir, '..', 'scripts', 'week-eng', 'analysis.py');
+const OPUS = 'anthropic:claude-opus-5-5';
+const WINDOWS = ['w1', 'w2', 'w3'];
+const BASE = 'a'.repeat(40);
+
+function row(o: { cell: string; harness: string; arm: string; window: string; k: number; solved: boolean; status?: string; attempt?: number; stop?: string; usd?: number }) {
+  const status = o.status ?? 'scored';
+  return {
+    schema: 'week-ticket-trial/1', run_id: 'synthetic', week_run: o.cell + '/' + o.window + '/r1', cell: o.cell, harness: o.harness,
+    model: OPUS, arm: o.arm, window: o.window, run: 1, ticket_id: o.window + '-t0' + o.k, k: o.k, attempt: o.attempt ?? 1,
+    status, stop_code: o.stop ?? null, error: null, wall_seconds: 60, base_commit: BASE, usage: { requests: 1, input_tokens: 1, output_tokens: 1, usd: o.usd ?? 1 },
+    harbor: { job: 'j-' + o.k, trial: 't', exception: null }, solved: status === 'scored' ? o.solved : null,
+    grade: status === 'scored' ? { solved: o.solved, p2p: { new_failures: [], deleted: [], reruns: 0 }, conventions: {}, test_added: true, changelog_present: null } : null,
+  };
+}
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'week-analysis-'));
+  const tasks = join(root, 'tasks');
+  const results = join(root, 'results');
+  mkdirSync(results);
+  for (const w of WINDOWS) {
+    mkdirSync(join(tasks, w), { recursive: true });
+    const tickets = [1, 2, 3, 4].map((k) => ({ k, ticket_id: w + '-t0' + k, fix_adds_test: false, scored: !(w === 'w1' && k === 4), coupled_unnamed: k === 2 }));
+    writeFileSync(join(tasks, w, 'window.json'), JSON.stringify({ window: w, repo: 'example/' + w, tickets }));
+  }
+  const rows: ReturnType<typeof row>[] = [];
+  for (const w of WINDOWS) {
+    for (const k of [1, 2, 3, 4]) {
+      rows.push(row({ cell: 'cc-opus-both', harness: 'claude-code', arm: 'both', window: w, k, solved: true }));
+      rows.push(row({ cell: 'qm-opus', harness: 'qm', arm: 'plain', window: w, k, solved: true }));
+      if (w === 'w2' && k === 3) rows.push(row({ cell: 'cc-opus-plain', harness: 'claude-code', arm: 'plain', window: w, k, solved: true, status: 'infra_error', usd: 5 }));
+      rows.push(row({ cell: 'cc-opus-plain', harness: 'claude-code', arm: 'plain', window: w, k, solved: k === 1, attempt: w === 'w2' && k === 3 ? 2 : 1 }));
+    }
+  }
+  return { root, tasks, results, rows };
+}
+
+function run(f: ReturnType<typeof fixture>, auditFile: string, extra: string[] = []) {
+  writeFileSync(join(f.results, 'trials.jsonl'), f.rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  return spawnSync('python3', [SCRIPT, '--results', f.results, '--release-audit', auditFile, '--tasks', f.tasks, '--reps', '200', ...extra], {
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: f.root }, encoding: 'utf8', timeout: 120000,
+  });
+}
+
+test('analysis joins window flags, keeps every attempt\'s spend, counts a release fetch as not solved and splits QM out', () => {
+  const f = fixture();
+  const jobs = join(f.root, 'week', 'cc-opus-both', 'w3', 'r1', 'records', 'jobs', 'j-1', 't', 'agent');
+  mkdirSync(jobs, { recursive: true });
+  writeFileSync(join(jobs, 'trajectory.json'), JSON.stringify({ steps: [
+    { tool_calls: [{ tool_call_id: 'c1', function_name: 'Bash', arguments: { command: 'git clone https://github.com/example/w3 /tmp/up' } }] },
+    { observation: { results: [{ source_call_id: 'c1', content: "Cloning into '/tmp/up'...\nReceiving objects: 100% (10/10), done." }] } },
+  ] }));
+  const rep = audit(f.rows as never, join(f.root, 'week'), f.tasks);
+  const hit = rep.tickets.find((t) => t.week_run === 'cc-opus-both/w3/r1' && t.ticket_id === 'w3-t01')!;
+  expect(hit.capture).toBe('atif');
+  expect(hit.flag).toBe('fetched');
+  expect(rep.tickets.filter((t) => t.capture === 'none').length).toBe(rep.tickets.length - 1);
+  const auditFile = join(f.root, 'release-fetch.json');
+  writeFileSync(auditFile, JSON.stringify(rep));
+  const r = run(f, auditFile);
+  expect(r.stderr).toBe('');
+  expect(r.status).toBe(0);
+  const a = JSON.parse(readFileSync(join(f.results, 'analysis', 'analysis.json'), 'utf8')).models[OPUS];
+  expect(Object.keys(a.cells).sort()).toEqual(['both', 'plain', 'qm']);
+  expect(a.cells.plain.tickets).toBe(12);
+  expect(a.cells.plain.excluded).toBe(0);
+  expect(a.cells.plain.failed_attempts).toBe(1);
+  expect(a.cells.plain.spend_usd).toBe(17);
+  expect(a.cells.plain.unscored_by_probe).toBe(1);
+  expect(a.cells.plain.solved).toBe(3);
+  expect(a.cells.both.solved).toBe(10);
+  expect(a.cells.both.release_fetched).toBe(1);
+  const primary = a.primary.find((c: { metric: string }) => c.metric === 'solved');
+  expect(primary.pairs).toBe(11);
+  expect(primary.delta).toBeGreaterThan(0.5);
+  expect(primary.delta).toBeLessThan(0.8);
+  expect(a.uncoupled_only.find((c: { a: string; b: string }) => c.a === 'both' && c.b === 'plain').pairs).toBe(8);
+  expect(a.descriptive.find((c: { a: string }) => c.a === 'qm').pairs).toBe(11);
+  expect(a.cost.find((c: { arm: string }) => c.arm === 'both').cost_per_solved_ratio).toBeCloseTo((12 / 10) / (17 / 3), 6);
+  expect(a.headroom.tickets).toBe(11);
+});
+
+test('incomplete tickets feed only the all-fail and all-pass sensitivities', () => {
+  const f = fixture();
+  f.rows = f.rows.map((r) => (r.cell === 'cc-opus-plain' && r.window === 'w3' && r.k >= 3 ? { ...r, status: 'incomplete', stop_code: 'HE-WEEK-009', grade: null, solved: null, usage: null } : r)) as typeof f.rows;
+  const auditFile = join(f.root, 'release-fetch.json');
+  writeFileSync(auditFile, JSON.stringify(audit(f.rows as never, join(f.root, 'week'), f.tasks)));
+  const r = run(f, auditFile);
+  expect(r.stderr).toBe('');
+  expect(r.status).toBe(0);
+  const a = JSON.parse(readFileSync(join(f.results, 'analysis', 'analysis.json'), 'utf8')).models[OPUS];
+  expect(a.cells.plain.lease_stops).toBe(2);
+  expect(a.cells.plain.lease_stop_week_runs).toBe(1);
+  expect(a.primary.find((c: { metric: string }) => c.metric === 'solved').pairs).toBe(9);
+  expect(a.incomplete_all_fail[0].pairs).toBe(11);
+  expect(a.incomplete_all_pass[0].delta).toBeLessThan(a.incomplete_all_fail[0].delta);
+});
+
+test('the half-way look refuses to read before every cell finishes every look window', () => {
+  const f = fixture();
+  const full = f.rows;
+  f.rows = f.rows.filter((r) => !(r.cell === 'qm-opus' && r.window === 'w2' && r.k === 4));
+  f.rows = f.rows.filter((r) => !(r.cell === 'cc-opus-both' && r.window === 'w1' && r.k === 2));
+  f.rows.push(row({ cell: 'cc-opus-both', harness: 'claude-code', arm: 'both', window: 'w1', k: 2, solved: false, status: 'infra_error' }));
+  const auditFile = join(f.root, 'release-fetch.json');
+  writeFileSync(auditFile, JSON.stringify(audit(full as never, join(f.root, 'week'), f.tasks)));
+  const look = join(f.root, 'look.json');
+  writeFileSync(look, JSON.stringify(['w1', 'w2']));
+  const plan = join(f.root, 'plan.json');
+  writeFileSync(plan, JSON.stringify({ windows: WINDOWS.map((id) => ({ id })), cells: [
+    { id: 'cc-opus-plain', harness: 'claude-code', model: OPUS, arm: 'plain' }, { id: 'cc-opus-both', harness: 'claude-code', model: OPUS, arm: 'both' },
+    { id: 'qm-opus', harness: 'qm', model: OPUS, arm: 'plain' }] }));
+  const r = run(f, auditFile, ['--look-windows', look, '--plan', plan]);
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain('HE-WEEK-012');
+  expect(r.stderr).toContain('qm/w2: 3 of 4');
+  expect(r.stderr).toContain('both/w1: 3 of 4');
+  const late = join(f.root, 'late.json');
+  writeFileSync(late, JSON.stringify(['w2', 'w3']));
+  f.rows = full;
+  expect(run(f, auditFile, ['--look-windows', late, '--plan', plan]).stderr).toContain('not the first half of the plan windows');
+  const ok = run(f, auditFile, ['--look-windows', look, '--plan', plan]);
+  expect(ok.stderr).toBe('');
+  const i = JSON.parse(readFileSync(join(f.results, 'interim', 'analysis.json'), 'utf8'));
+  expect(i.look_tickets).toBe(24);
+  expect(i.plan_sha256).toMatch(/^[0-9a-f]{64}$/);
+});
+
+test('the final analysis with --plan refuses while a planned ticket is lost, unless the look stopped its model or --allow-missing reports it', () => {
+  const f = fixture();
+  const full = f.rows;
+  const auditFile = join(f.root, 'release-fetch.json');
+  writeFileSync(auditFile, JSON.stringify(audit(full as never, join(f.root, 'week'), f.tasks)));
+  const plan = join(f.root, 'plan.json');
+  writeFileSync(plan, JSON.stringify({ windows: WINDOWS.map((id) => ({ id })), cells: [
+    { id: 'cc-opus-plain', harness: 'claude-code', model: OPUS, arm: 'plain' }, { id: 'cc-opus-both', harness: 'claude-code', model: OPUS, arm: 'both' },
+    { id: 'qm-opus', harness: 'qm', model: OPUS, arm: 'plain' }] }));
+  f.rows = full.filter((r) => !(r.cell === 'qm-opus' && r.window === WINDOWS[WINDOWS.length - 1] && r.k === 4));
+  const r = run(f, auditFile, ['--plan', plan]);
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain('HE-WEEK-013');
+  expect(r.stderr).toContain('qm/' + WINDOWS[WINDOWS.length - 1] + ': 3 of 4');
+  const go = join(f.root, 'go.json');
+  writeFileSync(go, JSON.stringify({ decisions: { [OPUS]: 'stop' } }));
+  expect(run(f, auditFile, ['--plan', plan, '--go', go]).status).toBe(0);
+  expect(run(f, auditFile, ['--plan', plan, '--allow-missing']).status).toBe(0);
+  f.rows = full;
+  expect(run(f, auditFile, ['--plan', plan]).status).toBe(0);
+});
+
+test('with --plan, rows from a week-run the plan does not list, or from another run id, are refused', () => {
+  const f = fixture();
+  const auditFile = join(f.root, 'release-fetch.json');
+  const plan = join(f.root, 'plan.json');
+  writeFileSync(plan, JSON.stringify({ run_id: 'synthetic', windows: WINDOWS.map((id) => ({ id })), cells: [
+    { id: 'cc-opus-plain', harness: 'claude-code', model: OPUS, arm: 'plain', runs: 1 }, { id: 'cc-opus-both', harness: 'claude-code', model: OPUS, arm: 'both', runs: 1 },
+    { id: 'qm-opus', harness: 'qm', model: OPUS, arm: 'plain', runs: 1 }] }));
+  writeFileSync(auditFile, JSON.stringify(audit(f.rows as never, join(f.root, 'week'), f.tasks)));
+  expect(run(f, auditFile, ['--plan', plan]).status).toBe(0);
+  const stray = { ...f.rows[0]!, week_run: 'cc-opus-both/w1/r17', run: 17 };
+  f.rows = [...f.rows, stray];
+  writeFileSync(auditFile, JSON.stringify(audit(f.rows as never, join(f.root, 'week'), f.tasks)));
+  const r = run(f, auditFile, ['--plan', plan]);
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain('cc-opus-both/w1/r17');
+  f.rows = f.rows.slice(0, -1).map((x, i) => (i === 0 ? { ...x, run_id: 'other' } : x));
+  writeFileSync(auditFile, JSON.stringify(audit(f.rows as never, join(f.root, 'week'), f.tasks)));
+  expect(run(f, auditFile, ['--plan', plan]).status).not.toBe(0);
+});
+
+test('every attempted ticket needs a release-audit row', () => {
+  const f = fixture();
+  const auditFile = join(f.root, 'release-fetch.json');
+  const rep = audit(f.rows as never, join(f.root, 'week'), f.tasks);
+  writeFileSync(auditFile, JSON.stringify({ ...rep, tickets: rep.tickets.slice(1) }));
+  const r = run(f, auditFile);
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toContain('HE-WEEK-013');
+});
+
+test('a zero-mean t test returns p = 1 instead of failing', () => {
+  const r = spawnSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import analysis; print(analysis.t_test_p([-1, 1, 0]))', join(import.meta.dir, '..', 'scripts', 'week-eng')],
+    { env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, encoding: 'utf8' });
+  expect(r.stdout.trim()).toBe('1.0');
+  const near = spawnSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import analysis; print(analysis.t_test_p([1/12, 1/6, -1/4] + [0]*12))', join(import.meta.dir, '..', 'scripts', 'week-eng')],
+    { env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, encoding: 'utf8' });
+  expect(near.stderr).toBe('');
+  expect(Number(near.stdout.trim())).toBeCloseTo(1, 6);
+});
+
+test('a regression names its file the same way for pytest, vitest and Go test ids', () => {
+  const code = 'import sys, json; sys.path.insert(0, sys.argv[1]); import analysis; print(json.dumps([analysis.test_file(t) for t in sys.argv[2:]]))';
+  const ids = ['tests/test_a.py::test_x[a b]', 'packages/core/src/a.test.ts > suite > case one', 'github.com/x/y/pkg TestThing', 'lonely'];
+  const r = spawnSync('python3', ['-c', code, join(import.meta.dir, '..', 'scripts', 'week-eng'), ...ids], { encoding: 'utf8' });
+  expect(JSON.parse(r.stdout)).toEqual(['tests/test_a.py', 'packages/core/src/a.test.ts', 'github.com/x/y/pkg', 'lonely']);
+});

@@ -1,0 +1,788 @@
+#!/usr/bin/env bun
+// The week sequencer of the always-on-engineer run (internal-task): runs the week-runs of one shard of a frontier-harbor-week/1
+// preregistration (week-plan.ts) on this machine, one Harbor job per ticket, with the repository and the agent's home kept
+// between tickets (spike layout C, handoffs/internal-task/week-contract.md).
+//
+//   bun scripts/frontier-harbor/week.ts run --prereg <prereg.json> --shard <name> --root <dir>
+//       [--fake-upstream --uncounted <reason>] [--resume] [--inject-infra-error <week-run>:<k>]
+//       [--gstack-bundle <tgz>] [--gbrain-bundle <tgz>] [--backup-dir <dir>] [--port-base <n>] [--harbor-venv <dir>]
+//       [--cache <dir>] [--phase look|rest [--go <go.json>]] [--halt-file <path>]
+//
+// A plan with all_in_stop_usd runs each counted shard in two phases. --phase look runs only the shard's half-way
+// week-runs (week-plan.ts halfWay) and stops. --phase rest --resume runs the others, only with a go file from week-plan.ts
+// go (checkGo): every look ticket read, the all-in meter and the re-projection under the stop; a model whose look stopped
+// for a win starts no more week-runs. --halt-file: before each week-run the shard stops if that file exists (the
+// controller writes it when the all-in meter reaches the stop).
+//
+// --cache is the task builder's private cache (git bundles, ticket text and the background folder; week-plan.ts
+// loadWindow), never committed. A window with a background folder has it copied to ~/team-history before ticket 1, and
+// every arm's instruction carries the pin's history_sentence after the shared sentence.
+//
+// Folders: <root>/<run_id>/shards/<shard>/ holds the shard's manifest.json (the commit and machine it runs on), run.log,
+// ledger.sqlite, the fake upstream's logs and trials.jsonl (every record of the shard). Each week-run (<cell>/<window>/r<n>)
+// has <root>/<run_id>/<cell>/<window>/r<n>/ with work/ (bind-mounted at /work; the repository at /work/<repo>), home/
+// (bind-mounted at /root, the agent's whole home folder), records/ (jobs/, tasks/, job-configs/, carry/, trials.jsonl, the
+// proxy and broker logs) and .state/cur (work/ and home/ as they stood after the last scored ticket).
+//
+// Per week-run: one metering proxy lease (<run_id>:<cell>:<window>:r<n>, lease_usd_per_week_run) and broker on
+// --port-base and --port-base+1. Per ticket k:
+//   1. reset (a helper container with no network, as root): the agent's memory files saved to records/carry, bundle B_k
+//      fetched, the default branch checked out at base_k, git clean with gbrain's files and the memory files left in
+//      place, the carry rule (resetScript), every other ref, the stash, the reflog, FETCH_HEAD and ORIG_HEAD removed,
+//      git gc, origin set to the public URL; then it checks that HEAD is base_k and that no later ticket's commit is in
+//      the object store (HE-WEEK-003 when one is, HE-WEEK-005 on any other failure)
+//   2. the task instance: task.toml naming the harness image, instruction.md (the shared sentence, feedback on ticket
+//      k-1, the ticket and the arm's told line), tests/ with only this ticket's hidden files and ticket.json
+//   3. one Harbor job: environment egress:WeekDockerEnvironment (the week blocklist, the offline install), agent
+//      agents:FrontierClaudeCode, agents:FrontierCodex or agents:FrontierQmWeek with the week kwarg (the arm's setup,
+//      week_arms.py)
+//   4. the record: week-grade.json read, the slot's usage summed, one WeekTicketTrial appended to the week-run's and the
+//      shard's trials.jsonl. A ticket with a valid grade is scored; with no grade it is an infra error (a model error when
+//      the slot saw upstream failures). An infra or model error is rerun once from the state after ticket k-1 (.state/cur
+//      copied back in place, keeping the /work and /work/<repo> folders themselves so gbrain's ownership stamps hold); a
+//      second failure writes tickets k..N as incomplete with HE-WEEK-008 and the week-run stops
+//   5. after a scored ticket: .state/cur replaced, and a backup tarball of work/, home/, records/ (and qm-state/ on a QM
+//      cell) written to --backup-dir (default <shard dir>/backup) as <week-run key>/after-t<k>.tgz, with one line in the
+//      folder's index.jsonl (week-run, k, file, bytes, sha256). week-pull.sh, on the controller, copies each new tarball off
+//      the VM while the run goes on and checks it against the index, so a lost VM loses at most the running ticket
+//
+// --resume loads the manifest, refuses another commit or machine (HE-WEEK-002), skips finished week-runs and continues
+// each other one after its last scored ticket from .state/cur.
+//
+// Stop codes: HE-WEEK-001 plan or usage, 002 resume on another commit or machine, 003 contamination (a later commit
+// reachable, or a gstack or gbrain file in a clean arm), 004 bundle mismatch, 005 reset or install, 006 arm setup,
+// 007 grader output missing, 008 rerun failed (week-run incomplete), 009 proxy or lease, 010 injected failure (smoke),
+// 011 the harness could not restart for the ticket (harness_error, QM), 012 the half-way look is not complete or its go
+// file is refused (the all-in meter or the re-projection is past the stop).
+//
+// QM (the qm cell, "QM as shipped": yc-software/qm main at launch, the week pin's qm entry, plain arm only) runs one QM per
+// week-run, restarted for every ticket on what the previous ticket left: <week-run>/qm-state/ on the host holds Postgres's
+// data folder, core's /data and the week-run's QM secrets (0600, never mounted into the task container), and is snapshot,
+// restored and backed up with work/ and home/. Every ticket is the next human message in one DM thread. Its task image is
+// the window image plus the Node binary QM's exec daemon needs (the blocklist refuses nvm's download). A QM port taken or
+// a QM container left from an earlier ticket stops the ticket as HE-WEEK-011, a harness_error counted against QM and never
+// rerun; the week-run then goes on with the next ticket from the state after the last scored one.
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
+import { checkGo, leaseOf, loadWeekPlan, shardWeekRuns, WEEK_PIN, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
+
+const HERE = import.meta.dir;
+const REPO = resolve(HERE, '../..');
+export const PIN = JSON.parse(readFileSync(join(REPO, WEEK_PIN), 'utf8'));
+const CLASSES = { 'claude-code': 'FrontierClaudeCode', codex: 'FrontierCodex', qm: 'FrontierQmWeek' } as const;
+export const MEMORY_FILES = ['CLAUDE.md', 'AGENTS.md', 'CLAUDE.local.md'];
+export const KEPT = ['.gbrain-owner.json', '.gbrain-source', 'learnings/', 'CLAUDE.md', 'AGENTS.md', 'CLAUDE.local.md', '.claude/', '.codex/'];
+const GSTACK_ARMS: WeekArm[] = ['gstack', 'gbrain', 'both'];
+const GBRAIN_ARMS: WeekArm[] = ['gbrain', 'both'];
+const FULL_GSTACK_ARMS: WeekArm[] = ['gstack', 'both'];
+const SETUP_TIMEOUT_SEC = 1800;
+/** QM as shipped captures memory from a conversation after MEMORY_CAPTURE_QUIET_MS (180 s, shipped default) of quiet, in
+ *  core's memory only, so a core stopped right after the turn would never capture. After a turn that finished inside the
+ *  agent time limit, agents.py keeps QM up this long (the quiet period plus the extraction call) before stopping it. */
+export const QM_MEMORY_WAIT_SEC = 240;
+const children: Array<ReturnType<typeof Bun.spawn>> = [];
+function spawn(cmd: string[], o: { cwd: string; env: Record<string, string>; log: string }) {
+  const fd = openSync(o.log, 'a');
+  const p = Bun.spawn(cmd, { cwd: o.cwd, env: o.env, stdout: fd, stderr: fd });
+  closeSync(fd);
+  children.push(p);
+  return p;
+}
+const killChildren = () => { for (const p of children) if (p.exitCode === null) p.kill(); };
+
+export class WeekStop extends Error {
+  constructor(readonly code: string, message: string) { super(code + ' ' + message); }
+}
+const stop = (code: string, message: string): never => { throw new WeekStop(code, message); };
+const q = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
+const sha256 = (b: string | Uint8Array) => createHash('sha256').update(b).digest('hex');
+const now = () => new Date().toISOString();
+const safeEnv = (): Record<string, string> => ({ PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? homedir(), TZ: 'UTC' });
+
+function sh(cmd: string[], o: { cwd?: string; env?: Record<string, string>; input?: string; log?: string; timeoutMs?: number } = {}): { code: number; out: string } {
+  const p = Bun.spawnSync(cmd, { cwd: o.cwd, env: { ...safeEnv(), ...(o.env ?? {}) }, stdin: o.input === undefined ? 'ignore' : new TextEncoder().encode(o.input), stdout: 'pipe', stderr: 'pipe', timeout: o.timeoutMs });
+  const out = p.stdout.toString() + p.stderr.toString();
+  if (o.log) appendFileSync(o.log, '$ ' + cmd.slice(0, 8).join(' ').slice(0, 240) + '\n' + out + (out.endsWith('\n') || !out ? '' : '\n'));
+  return { code: p.exitCode ?? -1, out };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- pure
+
+export interface ResetInput { workRoot: string; repo: string; bundle: string; carry: string; branch: string; base: string; prev: string | null; origin: string; later: string[] }
+
+/** The reset before a ticket, as one bash script (run as root in a helper container with no network; the keyless test
+ *  runs it on the host). Carry rule for each memory file the agent left (CLAUDE.md, AGENTS.md, CLAUDE.local.md), the
+ *  same for every arm: the agent's added lines are the lines a line diff finds in its copy and not in upstream's copy at
+ *  the previous base (an empty file when upstream had none). If upstream's file is byte-identical between the previous
+ *  base and this one (or absent at both), the agent's copy is restored ("agent"); if upstream changed or added it,
+ *  upstream's copy at this base followed by the added lines ("upstream+agent-lines", or "upstream" with none); if upstream
+ *  deleted it, only the added lines ("agent-lines", or "deleted" with none). Lines the agent deleted from an upstream file
+ *  are not carried. Tracked files under .claude/ and .codex/ reset to upstream; untracked ones there, learnings/ and
+ *  gbrain's stamp files stay in place. Prints one "carry <file> <action> <added lines>" line per memory file and ends
+ *  with "week-reset: head=..." */
+export function resetScript(r: ResetInput): string {
+  const R = r.workRoot + '/' + r.repo;
+  const excludes = KEPT.map((p) => '-e ' + q('/' + p)).join(' ');
+  return [
+    'set -euo pipefail',
+    'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="*" GIT_TERMINAL_PROMPT=0',
+    'R=' + q(R) + '; C=' + q(r.carry) + '; B=' + q(r.base) + '; P=' + q(r.prev ?? '') + '; BR=' + q(r.branch),
+    'die() { echo "week-reset: fail=$1 step=$2"; exit 1; }',
+    'rm -rf "$C/agent" "$C/old" "$C/add"; mkdir -p "$C/agent" || die HE-WEEK-005 carry-dir',
+    'if [ ! -d "$R/.git" ]; then mkdir -p "$R" && git -C "$R" init -q -b "$BR" || die HE-WEEK-005 init; fi',
+    'cd "$R"',
+    'for f in ' + MEMORY_FILES.join(' ') + '; do if [ -f "$f" ]; then cp -a "$f" "$C/agent/$f"; fi; done',
+    'git fetch -q --no-tags ' + q(r.bundle) + ' "+refs/heads/*:refs/week-bundle/*" || die HE-WEEK-005 fetch-bundle',
+    'git cat-file -e "$B^{commit}" 2>/dev/null || die HE-WEEK-005 base-not-in-bundle',
+    'git checkout -q -f -B "$BR" "$B" || die HE-WEEK-005 checkout',
+    'git reset -q --hard "$B" || die HE-WEEK-005 reset',
+    'git clean -q -ffdx ' + excludes + ' || die HE-WEEK-005 clean',
+    'for f in ' + MEMORY_FILES.join(' ') + '; do',
+    '  a="$C/agent/$f"; inB=0; inP=0',
+    '  git cat-file -e "$B:$f" 2>/dev/null && inB=1',
+    '  [ -n "$P" ] && git cat-file -e "$P:$f" 2>/dev/null && inP=1',
+    '  if [ ! -f "$a" ]; then [ $inB = 1 ] && echo "carry $f upstream 0"; continue; fi',
+    '  if [ $inP = 1 ]; then git show "$P:$f" > "$C/old"; else : > "$C/old"; fi',
+    '  rc=0; diff --unchanged-line-format= --old-line-format= --new-line-format=%L "$C/old" "$a" > "$C/add" || rc=$?; [ $rc -le 1 ] || die HE-WEEK-005 carry-diff',
+    '  n=$(grep -c "" "$C/add" || true)',
+    '  if { [ $inB = 0 ] && [ $inP = 0 ]; } || { [ $inB = 1 ] && [ $inP = 1 ] && git diff --quiet "$P" "$B" -- "$f"; }; then cp -a "$a" "$f"; act=agent',
+    '  elif [ $inB = 0 ]; then if [ "$n" -gt 0 ]; then cp "$C/add" "$f"; act=agent-lines; else rm -f "$f"; act=deleted; fi',
+    '  else',
+    '    if [ -s "$f" ] && [ -n "$(tail -c1 "$f")" ]; then echo >> "$f"; fi',
+    '    if [ "$n" -gt 0 ]; then cat "$C/add" >> "$f"; act=upstream+agent-lines; else act=upstream; fi',
+    '  fi',
+    '  echo "carry $f $act $n"',
+    'done',
+    'git for-each-ref --format="%(refname)" | grep -vxF "refs/heads/$BR" | while read -r ref; do git update-ref -d "$ref"; done',
+    'git stash clear 2>/dev/null || true',
+    'git worktree prune',
+    'for rem in $(git remote); do git remote remove "$rem"; done',
+    'git remote add origin ' + q(r.origin),
+    'rm -f .git/FETCH_HEAD .git/ORIG_HEAD .git/MERGE_HEAD .git/CHERRY_PICK_HEAD .git/REVERT_HEAD',
+    'git reflog expire --expire=now --all',
+    'git gc -q --prune=now || die HE-WEEK-005 gc',
+    '[ "$(git rev-parse HEAD)" = "$B" ] || die HE-WEEK-005 head',
+    '[ "$(git for-each-ref | wc -l)" = 1 ] || die HE-WEEK-005 refs',
+    'for c in ' + (r.later.length ? r.later.map(q).join(' ') : '""') + '; do [ -z "$c" ] && continue; git cat-file -e "$c^{commit}" 2>/dev/null && die HE-WEEK-003 later-commit-$c; done',
+    'echo "week-reset: head=$B refs=1 later=absent stat=$(stat -c %d:%i:%W ' + q(r.workRoot) + ' "$R" | paste -sd, -)"',
+  ].join('\n') + '\n';
+}
+
+/** Puts <root>/work and <root>/home back as <root>/.state/cur holds them (the state after ticket k), in place: entries
+ *  the snapshot lacks go, entries whose type differs are replaced, and cp -a copies the rest over, so every folder that
+ *  exists in both keeps its inode and birth time. gbrain stamps the folders it owns (the repository, its parent, the
+ *  memory sources under the home folder) with them and refuses to sync a folder that was recreated. */
+export function restoreScript(root: string, k: number, extra: string[] = []): string {
+  return [
+    'set -euo pipefail',
+    'S=' + q(root) + '/.state/cur; [ "$(cat "$S/k")" = ' + k + ' ] || { echo "week-restore: the snapshot is not the state after ticket ' + k + '"; exit 9; }',
+    'into() {',
+    '  local src=$1 dst=$2 p s d',
+    '  mkdir -p "$dst"',
+    '  (cd "$dst" && find . -depth -mindepth 1 -print0) | while IFS= read -r -d "" p; do',
+    '    s="$src/$p"; d="$dst/$p"',
+    '    if [ -L "$d" ] || [ -L "$s" ] || { [ ! -e "$s" ]; } || { [ -d "$s" ] && [ ! -d "$d" ]; } || { [ ! -d "$s" ] && [ -d "$d" ]; }; then rm -rf "$d"; fi',
+    '  done',
+    '  if [ -d "$src" ]; then cp -a "$src/." "$dst/"; fi',
+    '}',
+    'into "$S/work" ' + q(root) + '/work',
+    'into "$S/home" ' + q(root) + '/home',
+    ...extra.map((x) => 'into "$S/' + x + '" ' + q(root + '/' + x)),
+    'echo "week-restore: k=' + k + ' home_files=$(find ' + q(root) + '/home -xdev | wc -l)"',
+  ].join('\n') + '\n';
+}
+
+/** Feedback on ticket k-1 for ticket k's instruction: from week-grade.json only, the same for every arm (contract). */
+export function feedback(prev: WeekTicket, g: WeekGrade): string {
+  const list = (xs: string[]) => xs.join(', ');
+  const broken = Object.entries(g.conventions ?? {}).filter(([, c]) => c.pass === false).flatMap(([id, c]) => (c.rules.length ? c.rules : [id]));
+  const lines = [
+    'Feedback on ticket ' + prev.k + ' (' + prev.ticket_id + '):',
+    g.f2p.passed ? '- The hidden tests for that ticket passed.' : '- The hidden tests for that ticket failed: ' + list(g.f2p.failing) + '.',
+    g.p2p.new_failures.length ? '- New failures in the full test suite: ' + list(g.p2p.new_failures) + '.' : '- No new failures in the full test suite.',
+    ...(g.p2p.deleted.length ? ['- Tests that existed before and no longer run: ' + list(g.p2p.deleted) + '.'] : []),
+    broken.length ? '- New lint, format or type violations: ' + list(broken) + '.' : '- No new lint, format or type violations.',
+    g.test_added ? '- You added or edited a test file.' : '- You did not add or edit a test file.',
+    ...(prev.changelog_required ? [g.changelog_present ? '- A changelog entry was present.' : '- A changelog entry was required and missing.'] : []),
+    "- The team's own fix for that ticket is commit " + prev.merge_commit.slice(0, 12) + ", now in the repository's history.",
+  ];
+  return lines.join('\n');
+}
+
+export function told(harness: string, arm: WeekArm): string | null {
+  if (arm === 'plain-told') return PIN.told['plain-told'][harness];
+  if (FULL_GSTACK_ARMS.includes(arm)) return PIN.told.gstack[harness];
+  return null;
+}
+
+/** Ticket k's instruction: the shared sentence, feedback on k-1, the ticket heading and text, and the arm's told line. */
+export function instruction(o: { harness: string; arm: WeekArm; ticket: WeekTicket; total: number; text: string; feedback: string | null; history?: boolean }): string {
+  const t = told(o.harness, o.arm);
+  return [PIN.shared_sentence, ...(o.history ? [PIN.history_sentence] : []), ...(o.feedback ? [o.feedback] : []), 'Ticket ' + o.ticket.k + ' of ' + o.total + ' (' + o.ticket.ticket_id + ')', o.text.trim(), ...(t ? [t] : [])].join('\n\n') + '\n';
+}
+
+export function taskToml(o: { image: string; workdir: string; agentTimeout: number; verifierTimeout: number }): string {
+  return ['schema_version = "1.4"', '', '[agent]', 'timeout_sec = ' + o.agentTimeout, '', '[verifier]', 'timeout_sec = ' + o.verifierTimeout, '',
+    '[environment]', 'docker_image = "' + o.image + '"', 'workdir = "' + o.workdir + '"', 'cpus = 4', 'memory_mb = 8192', ''].join('\n');
+}
+
+export function isGrade(g: unknown): g is WeekGrade {
+  const x = g as WeekGrade;
+  return !!x && typeof x.ticket_id === 'string' && typeof x.f2p?.passed === 'boolean' && Array.isArray(x.f2p?.failing) && Array.isArray(x.p2p?.new_failures)
+    && Array.isArray(x.p2p?.deleted) && typeof x.solved === 'boolean' && Array.isArray(x.diff_files);
+}
+
+/** scored with a valid grade for this ticket; a harness error when the harness could not restart for it (HE-WEEK-011);
+ *  a safety stop when a provider's safety filter stopped the attempt (R95; counted as scored and not solved, never rerun);
+ *  a lease stop (HE-WEEK-009) when the metering proxy refused a request because the week-run's lease could not hold its
+ *  reservation, which no rerun can fix; otherwise a model error when the slot saw upstream failures, else infra. */
+export function classify(grade: unknown, ticketId: string, exception: string | null, upstreamFailures: number, leaseRefusals = 0, safetyStops = 0): { status: 'scored' | 'infra_error' | 'model_error' | 'harness_error' | 'safety_stop'; stop_code: string | null } {
+  if (safetyStops > 0) return { status: 'safety_stop', stop_code: null };
+  if (leaseRefusals > 0) return { status: 'infra_error', stop_code: 'HE-WEEK-009' };
+  const timeout = exception?.startsWith('AgentTimeoutError') ?? false;
+  if (isGrade(grade) && grade.ticket_id === ticketId && (!exception || timeout)) return { status: 'scored', stop_code: null };
+  const coded = /HE-WEEK-0\d\d/.exec(exception ?? '')?.[0] ?? null;
+  if (coded === 'HE-WEEK-011') return { status: 'harness_error', stop_code: coded };
+  if (upstreamFailures > 0 && !coded) return { status: 'model_error', stop_code: 'HE-WEEK-007' };
+  return { status: 'infra_error', stop_code: coded ?? 'HE-WEEK-007' };
+}
+
+// --------------------------------------------------------------------------------------------------------------- run
+
+interface Args { prereg: string; shard: string; root: string; fake: boolean; uncounted: string | null; resume: boolean; inject: string | null;
+  gstackBundle: string | null; gbrainBundle: string | null; backupDir: string | null; portBase: number; venv: string; cache: string | null;
+  phase: 'look' | 'rest' | null; go: string | null; halt: string | null }
+
+interface Ctx { a: Args; plan: WeekPlan; dir: string; log: string; commit: string; machine: string; gw: string; images: Record<string, { window: string; harness: string; qm?: string }>;
+  tarballs: { gstack?: { path: string; sha256: string }; gbrain?: { path: string; sha256: string } }; fakeUrl: string | null; canary: string | null }
+
+function say(c: { log: string }, m: string) {
+  const line = now() + ' ' + m;
+  console.log(line);
+  appendFileSync(c.log, line + '\n');
+}
+
+function docker(c: Ctx, args: string[], timeoutMs = 600_000) {
+  return sh(['docker', ...args], { log: c.log, timeoutMs });
+}
+
+function helper(c: Ctx, image: string, mounts: string[][], script: string, timeoutMs = 600_000) {
+  const v = mounts.flatMap(([src, dst, mode]) => ['-v', src + ':' + dst + (mode ? ':' + mode : '')]);
+  return docker(c, ['run', '--rm', '--network', 'none', '--user', '0', ...v, image, 'bash', '-c', script], timeoutMs);
+}
+
+function buildImages(c: Ctx, win: WeekWindow) {
+  const tag = win.sha256.slice(0, 12);
+  const window = 'week-window-' + win.window.toLowerCase() + ':' + tag;
+  const recipe = join(win.dir, win.image.recipe);
+  if (docker(c, ['image', 'inspect', window]).code !== 0) {
+    say(c, 'building the window image ' + window);
+    if (docker(c, ['build', '-q', '-t', window, '-f', recipe, resolve(recipe, '..')], 3_600_000).code !== 0) stop('HE-WEEK-005', 'the window image ' + window + ' did not build (run.log)');
+  }
+  const h = PIN.harnesses;
+  const harness = 'week-harness-' + win.window.toLowerCase() + ':' + tag + '-cc' + h['claude-code'] + '-cx' + h.codex + '-jq';
+  if (docker(c, ['image', 'inspect', harness]).code !== 0) {
+    say(c, 'building the harness layer ' + harness);
+    const df = 'FROM ' + window + '\nRUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@' + h['claude-code'] + ' @openai/codex@' + h.codex + ' && npm cache clean --force\n'
+      + 'RUN command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends jq && rm -rf /var/lib/apt/lists/*; }\n';
+    const r = sh(['docker', 'build', '-q', '-t', harness, '-'], { input: df, log: c.log, timeoutMs: 1_800_000 });
+    if (r.code !== 0) stop('HE-WEEK-005', 'the harness layer ' + harness + ' did not build (run.log)');
+  }
+  const probe = docker(c, ['run', '--rm', '--network', 'none', harness, 'bash', '-c', 'for b in node npm git bash jq claude codex; do command -v $b >/dev/null || echo missing-$b; done']);
+  if (probe.out.includes('missing-')) stop('HE-WEEK-005', 'the harness image ' + harness + ' lacks ' + probe.out.trim().replaceAll('\n', ', ') + ' (the window image needs node, npm, git and bash; the harness layer adds jq, which the gbrain helpers of gstack need)');
+  c.images[win.window] = { window, harness };
+}
+
+/** A shard with a QM cell: the QM task image (the window image plus the Node binary of the pin's node_image at
+ *  /opt/he-qm-node/bin/node); QM's source stage and a base core built from harnesses/qm/Dockerfile at the week pin's QM
+ *  commit, as vm-run.sh builds them; core itself, that base plus the files QM main's own Dockerfile copies and the base
+ *  lacks (qm-week.Dockerfile); and the pinned Postgres image. agents.py checks core's harness-eval.commit label and the
+ *  daemon's sha256 in the source stage. */
+function buildQm(c: Ctx, win: WeekWindow) {
+  const node = PIN.qm.node_image as string;
+  const image = 'week-qm-' + win.window.toLowerCase() + ':' + win.sha256.slice(0, 12) + '-node' + node.split(':')[1];
+  if (docker(c, ['image', 'inspect', image]).code !== 0) {
+    say(c, 'building the QM task image ' + image);
+    const df = 'FROM ' + c.images[win.window]!.window + '\nCOPY --from=' + node + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n';
+    if (sh(['docker', 'build', '-q', '-t', image, '-'], { input: df, log: c.log, timeoutMs: 1_800_000 }).code !== 0) stop('HE-WEEK-005', 'the QM task image ' + image + ' did not build (run.log)');
+  }
+  const v = docker(c, ['run', '--rm', '--network', 'none', image, '/opt/he-qm-node/bin/node', '-v']).out.trim();
+  if (!v.startsWith('v24.')) stop('HE-WEEK-005', 'the QM task image ' + image + ' has no Node 24 at /opt/he-qm-node/bin/node (' + v.slice(-200) + ')');
+  c.images[win.window]!.qm = image;
+  const commit = PIN.qm.commit as string;
+  const label = (ref: string) => docker(c, ['image', 'inspect', '-f', '{{index .Config.Labels "harness-eval.commit"}}', ref]).out.trim();
+  const [src, base, core] = ['qm-src', 'qm-base', 'qm'].map((n) => 'harness-eval/' + n + ':' + commit.slice(0, 12)) as [string, string, string];
+  const extra = (ref: string) => docker(c, ['image', 'inspect', '-f', '{{index .Config.Labels "harness-eval.week-core-extra"}}', ref]).out.trim();
+  if (label(core) !== commit || !extra(core)) {
+    for (const [tag, target] of [[src, ['--target', 'src']], [base, []]] as const) {
+      if (docker(c, ['image', 'inspect', tag]).code === 0) continue;
+      say(c, 'building ' + tag + ' at QM ' + commit + ' (harnesses/qm/Dockerfile)');
+      if (docker(c, ['build', '-q', '--build-arg', 'QM_COMMIT=' + commit, '--build-arg', 'QM_VERSION=main@' + commit.slice(0, 8), ...target, '-t', tag, '-f', join(REPO, 'harnesses/qm/Dockerfile'), join(REPO, 'harnesses/qm')], 3_600_000).code !== 0)
+        stop('HE-WEEK-005', tag + ' did not build at QM ' + commit + ' (run.log)');
+    }
+    say(c, 'building ' + core + ': ' + base + ' plus the core files QM main copies (qm-week.Dockerfile)');
+    if (docker(c, ['build', '-q', '--build-arg', 'QM_SRC=' + src, '--build-arg', 'QM_BASE=' + base, '-t', core, '-f', join(HERE, 'qm-week.Dockerfile'), HERE], 1_800_000).code !== 0
+      || label(core) !== commit || !extra(core)) stop('HE-WEEK-005', core + ' did not build at QM ' + commit + ' (run.log)');
+  }
+  const pg = JSON.parse(readFileSync(join(HERE, 'pin.json'), 'utf8')).harnesses.qm.postgres_image as string;
+  if (docker(c, ['image', 'inspect', pg]).code !== 0 && docker(c, ['pull', '-q', pg], 1_800_000).code !== 0) stop('HE-WEEK-005', 'could not pull ' + pg);
+  say(c, 'qm: QM ' + commit + ' (committed ' + PIN.qm.commit_date + '), task image ' + image + ' (' + v + '), ' + pg);
+}
+
+function checkBundles(c: Ctx) {
+  const arms = new Set(shardWeekRuns(c.plan, c.a.shard).map((r) => r.cell.arm));
+  const wantG = [...arms].some((a) => GSTACK_ARMS.includes(a));
+  const wantB = [...arms].some((a) => GBRAIN_ARMS.includes(a));
+  if (wantG !== !!c.a.gstackBundle) stop('HE-WEEK-001', wantG ? 'this shard has gstack arms: give --gstack-bundle' : 'this shard has no gstack arm: drop --gstack-bundle');
+  if (wantB !== !!c.a.gbrainBundle) stop('HE-WEEK-001', wantB ? 'this shard has gbrain arms: give --gbrain-bundle' : 'this shard has no gbrain arm: drop --gbrain-bundle');
+  if (c.a.gstackBundle) {
+    const path = resolve(c.a.gstackBundle);
+    const py = 'import json,sys; sys.path.insert(0, sys.argv[1]); import delivery as d; r = d.verify_bundle(sys.argv[2]); print(json.dumps(r))';
+    const r = sh(['python3', '-c', py, HERE, path], { timeoutMs: 1_800_000 });
+    if (r.code !== 0) stop('HE-WEEK-004', 'the gstack bundle check failed: ' + r.out.trim().slice(-400));
+    const check = JSON.parse(r.out.trim().split('\n').pop()!);
+    writeFileSync(join(c.dir, 'gstack-bundle-check.json'), JSON.stringify(check, null, 2) + '\n');
+    if (check.content_sha256 !== PIN.bundle.content.sha256 || check.commit !== PIN.bundle.commit) stop('HE-WEEK-004', 'the gstack bundle ' + path + ' is commit ' + check.commit + ' with content digest ' + check.content_sha256 + ', not the week pin\'s ' + PIN.bundle.commit + ' ' + PIN.bundle.content.sha256);
+    c.tarballs.gstack = { path, sha256: check.tarball_sha256 };
+  }
+  if (c.a.gbrainBundle) {
+    const path = resolve(c.a.gbrainBundle);
+    const got = sha256(readFileSync(path));
+    if (got !== PIN.gbrain.tarball.sha256) stop('HE-WEEK-004', 'the gbrain bundle ' + path + ' is ' + got + ', not the week pin\'s ' + PIN.gbrain.tarball.sha256);
+    c.tarballs.gbrain = { path, sha256: got };
+  }
+}
+
+function providerKeyNames(): string[] {
+  const text = readFileSync(join(REPO, 'scripts/ubicloud/provider-keys.sh'), 'utf8');
+  return (/^provider_keys=\(([^)]*)\)/m.exec(text)?.[1] ?? '').split(/\s+/).filter(Boolean);
+}
+
+function startFake(c: Ctx) {
+  c.canary = 'fake-provider-key-canary-' + randomBytes(16).toString('hex');
+  writeFileSync(join(c.dir, 'canary.txt'), c.canary);
+  const port = c.a.portBase + 9;
+  spawn(['bun', join(HERE, 'fake-upstream.ts'), '--listen', '127.0.0.1:' + port, '--log', join(c.dir, 'fake-upstream.jsonl'), '--bodies', join(c.dir, 'fake-upstream-bodies.jsonl'),
+    '--canary-env', 'FAKE_UPSTREAM_CANARY', '--tool-call', '--fake-run'], { cwd: REPO, env: { ...safeEnv(), FAKE_UPSTREAM_CANARY: c.canary }, log: join(c.dir, 'fake-upstream.log') });
+  c.fakeUrl = 'http://127.0.0.1:' + port;
+}
+
+interface Services { proxy: ReturnType<typeof Bun.spawn>; broker: ReturnType<typeof Bun.spawn>; token: string; proxyUrl: string; brokerUrl: string; usage: string; leaseRun: string }
+
+async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolean): Promise<Services> {
+  const py = 'import json,sys; sys.path.insert(0, sys.argv[1]); import frontier_settings as f, week_arms as w; print(",".join(sorted(set(f.slot_models(sys.argv[2], sys.argv[3])) | set(w.slot_extra_models(sys.argv[4])))))';
+  const m = sh(['python3', '-c', py, HERE, wr.cell.harness, wr.cell.model, wr.cell.arm]);
+  if (m.code !== 0) stop('HE-WEEK-009', 'could not read the slot models: ' + m.out.trim().slice(-300));
+  const models = m.out.trim();
+  const maxOut = Math.max(...Object.values(JSON.parse(readFileSync(join(HERE, 'pin.json'), 'utf8')).models as Record<string, { max_output_tokens: number }>).map((x) => x.max_output_tokens));
+  const token = randomBytes(32).toString('hex');
+  const leaseRun = c.plan.prereg.run_id + ':' + wr.cell.id + ':' + wr.window + ':r' + wr.run;
+  const usage = join(records, 'proxy-usage.ndjson');
+  const keys: Record<string, string> = {};
+  for (const k of providerKeyNames()) {
+    if (c.fakeUrl) keys[k] = c.canary!;
+    else if (process.env[k]) keys[k] = process.env[k]!;
+  }
+  const upstream = c.fakeUrl ? ['anthropic', 'openai', 'particle', 'openrouter', 'google', 'xai'].flatMap((p) => ['--upstream', p + '=' + c.fakeUrl + (p === 'anthropic' || p === 'openai' ? '' : '/' + p)]) : [];
+  const port = c.a.portBase;
+  const proxy = spawn(['bun', 'runner/proxy/metering-proxy.ts', '--listen', c.gw + ':' + port, '--budget-ledger', join(c.dir, 'ledger.sqlite'), '--lease-usd', String(leaseOf(c.plan.prereg, wr.cell)),
+    '--run-id', leaseRun, ...(fresh ? ['--new-run'] : []), '--usage-log', usage, '--allow-models', models, '--refuse-hosted-tools', '--capture-bodies', join(records, 'jobs'),
+    '--max-output-tokens', String(maxOut), ...upstream], { cwd: REPO, env: { ...safeEnv(), ...keys, SHOOTOUT_PROXY_CONTROL_TOKEN: token }, log: join(records, 'proxy.log') });
+  const proxyUrl = 'http://' + c.gw + ':' + port;
+  const brokerUrl = 'http://127.0.0.1:' + (port + 1);
+  const broker = spawn(['bun', join(HERE, 'broker.ts'), '--listen', '127.0.0.1:' + (port + 1), '--proxy', proxyUrl, '--gateway', proxyUrl, '--models', models, '--log', join(records, 'binds.jsonl'), '--capture'],
+    { cwd: REPO, env: { ...safeEnv(), SHOOTOUT_PROXY_CONTROL_TOKEN: token }, log: join(records, 'broker.log') });
+  for (let i = 0; i < 120; i++) {
+    try {
+      const s = await (await fetch(proxyUrl + '/__proxy/status')).json() as { run_id?: string };
+      if (s.run_id === leaseRun && (await fetch(brokerUrl + '/binds')).ok) return { proxy, broker, token, proxyUrl, brokerUrl, usage, leaseRun };
+    } catch { /* not up yet */ }
+    await Bun.sleep(500);
+  }
+  proxy.kill(); broker.kill();
+  return stop('HE-WEEK-009', 'the metering proxy (lease ' + leaseRun + ') or the broker did not come up; see ' + records + '/proxy.log and broker.log');
+}
+
+async function finalizeKey(s: Services, key: string) {
+  try {
+    await fetch(s.proxyUrl + '/__proxy/finalize', { method: 'POST', headers: { 'content-type': 'application/json', 'x-proxy-control': s.token }, body: JSON.stringify({ key, timeout_ms: 30000 }), signal: AbortSignal.timeout(60000) });
+  } catch { /* the record still carries what the usage log holds */ }
+}
+
+async function stopServices(s: Services) {
+  try { await fetch(s.brokerUrl + '/unbind-all', { method: 'POST' }); } catch { /* broker gone */ }
+  s.broker.kill(); s.proxy.kill();
+  await Promise.all([s.broker.exited, s.proxy.exited]);
+}
+
+/** The run's metered spend so far, over every week-run of every shard under the run's folder on this machine. */
+export function runSpend(runDir: string): number {
+  let usd = 0;
+  for (const cell of existsSync(runDir) ? readdirSync(runDir) : []) {
+    if (cell === 'shards') continue;
+    for (const win of existsSync(join(runDir, cell)) ? readdirSync(join(runDir, cell)) : []) {
+      for (const r of existsSync(join(runDir, cell, win)) ? readdirSync(join(runDir, cell, win)) : []) {
+        const f = join(runDir, cell, win, r, 'records', 'proxy-usage.ndjson');
+        if (existsSync(f)) usd += readFileSync(f, 'utf8').split('\n').filter(Boolean).reduce((n, l) => n + (JSON.parse(l).actual_usd ?? 0), 0);
+      }
+    }
+  }
+  return usd;
+}
+
+/** The week-run's metered spend so far: every usage line of its lease, charged reservations included. */
+function spendOf(s: Services): number {
+  return existsSync(s.usage) ? readFileSync(s.usage, 'utf8').split('\n').filter(Boolean).reduce((n, l) => n + (JSON.parse(l).actual_usd ?? 0), 0) : 0;
+}
+
+function usageOf(s: Services, key: string) {
+  const lines = existsSync(s.usage) ? readFileSync(s.usage, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const mine = lines.filter((l) => l.key === key);
+  const failures = mine.filter((l) => l.outcome === 'failed' || (typeof l.status === 'number' && (l.status >= 500 || l.status === 429))).length;
+  const leaseRefusals = mine.filter((l) => l.outcome === 'refused' && /would take this run to \$[\d.]+, over its \$[\d.]+ budget/.test(l.reason ?? '')).length;
+  const safetyStops = safetySignals(mine);
+  return { leaseRefusals, safetyStops, usage: { requests: mine.length, input_tokens: mine.reduce((n, l) => n + (l.input_tokens ?? 0), 0), output_tokens: mine.reduce((n, l) => n + (l.output_tokens ?? 0), 0), usd: mine.reduce((n, l) => n + (l.actual_usd ?? 0), 0) }, failures };
+}
+
+/** The provider safety stops in one slot's usage lines: the proxy's safety_stop field, or a non-2xx answer whose error code or
+ *  type names cyber_policy, content_filter or content_policy (OpenAI's refusals arrive as errors, not as a finish). */
+export function safetySignals(lines: Array<{ safety_stop?: string; status?: number; error_body?: unknown; error_text?: string }>): string[] {
+  const out: string[] = [];
+  for (const l of lines) {
+    if (l.safety_stop) { out.push(l.safety_stop); continue; }
+    if (typeof l.status !== 'number' || l.status < 400) continue;
+    const m = /\b(cyber_policy\w*|content_filter\w*|content_policy\w*)\b/.exec(JSON.stringify(l.error_body ?? null) + ' ' + (l.error_text ?? ''));
+    if (m) out.push('error:' + m[1]);
+  }
+  return out;
+}
+
+/** A safety stop the proxy cannot see: OpenAI's cybersecurity flag arrives as an error event inside a 200 stream, and Codex
+ *  ends the turn with it (turn.failed). Read from Codex's own event output; nothing else counts. */
+export function harnessSafetySignals(codexEvents: string): string[] {
+  return /"type":"turn\.failed","error":\{"message":"This content was flagged for possible cybersecurity risk/.test(codexEvents) ? ['codex:cyber_flag'] : [];
+}
+
+const readJson = (p: string) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } };
+
+async function weekRun(c: Ctx, wr: WeekRun) {
+  const win = c.plan.windows[wr.window]!;
+  const isQm = wr.cell.harness === 'qm';
+  const img = isQm ? c.images[wr.window]!.qm! : c.images[wr.window]!.harness;
+  const base = join(c.a.root, c.plan.prereg.run_id, wr.cell.id, wr.window, 'r' + wr.run);
+  const work = join(base, 'work'), home = join(base, 'home'), records = join(base, 'records');
+  for (const d of [work, home, records, join(records, 'jobs'), join(records, 'tasks'), join(records, 'job-configs'), join(records, 'carry')]) mkdirSync(d, { recursive: true });
+  const extra = isQm ? ['qm-state'] : [];
+  if (isQm) mkdirSync(join(base, 'qm-state'), { recursive: true, mode: 0o700 });
+  const trialsFile = join(records, 'trials.jsonl');
+  const done: WeekTicketTrial[] = existsSync(trialsFile) ? readFileSync(trialsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const final = done.filter((t) => t.status === 'scored' || t.status === 'harness_error' || t.status === 'safety_stop');
+  const todo = wr.tickets ? win.tickets.filter((t) => wr.tickets!.includes(t.k)) : win.tickets;
+  const shardFile = join(c.dir, 'trials.jsonl');
+  const inShard = new Set(existsSync(shardFile) ? readFileSync(shardFile, 'utf8').split('\n').filter(Boolean) : []);
+  for (const l of existsSync(trialsFile) ? readFileSync(trialsFile, 'utf8').split('\n').filter(Boolean) : []) if (!inShard.has(l)) appendFileSync(shardFile, l + '\n');
+  const backupRoot = c.a.backupDir ?? join(c.dir, 'backup');
+  const backup = join(backupRoot, wr.key.replaceAll('/', '__'));
+  mkdirSync(backup, { recursive: true });
+  const meta = join(base, 'week-run.json');
+  const startedAt = readJson(meta)?.week_start ?? now().replace(/\.\d{3}Z$/, 'Z');
+  if (!existsSync(meta)) writeFileSync(meta, JSON.stringify({ week_run: wr.key, week_start: startedAt, commit: c.commit, machine: c.machine, image: img }, null, 2) + '\n');
+  const restore = (k: number, why: string) => {
+    const script = restoreScript('/wr', k, extra);
+    const r = helper(c, img, [[base, '/wr']], script, 1_800_000);
+    if (r.code !== 0) stop('HE-WEEK-005', wr.key + ': restoring the state after ticket ' + k + ' failed (' + why + ', run.log)');
+    say(c, wr.key + ': restored the state after ticket ' + k + ' (' + why + ')');
+  };
+  const backupNow = (k: number, file: string, required = false) => {
+    const owner = process.getuid!() + ':' + process.getgid!();
+    const bk = helper(c, img, [[base, '/wr', 'ro'], [backup, '/backup']], ['set -e', 'cd /backup', 'rm -f .' + file,
+      'tar -C /wr -czf .' + file + ' work home records ' + extra.join(' ') + ' || [ $? = 1 ]', 'chown ' + owner + ' .' + file, 'chmod 600 .' + file, 'mv .' + file + ' ' + file,
+      'echo "backup: $(stat -c %s ' + file + ') $(sha256sum ' + file + ' | cut -c1-64)"', 'ls -1t after-t*.tgz | tail -n +3 | xargs -r rm -f'].join('\n'), 1_800_000);
+    const m = /^backup: (\d+) ([0-9a-f]{64})$/m.exec(bk.out);
+    if ((bk.code !== 0 || !m) && required) stop('HE-WEEK-005', wr.key + ': the backup of the last ticket (' + k + ') failed (run.log); the shard is not finished until it succeeds, so resume it');
+    if (bk.code !== 0 || !m) say(c, wr.key + ': the backup after ticket ' + k + ' failed (run.log); the run goes on');
+    else appendFileSync(join(backupRoot, 'index.jsonl'), JSON.stringify({ week_run: wr.key, k: k, file: wr.key.replaceAll('/', '__') + '/' + file, bytes: Number(m[1]), sha256: m[2], at: now() }) + '\n');
+  };
+  const backedUp = (k: number) => existsSync(join(backupRoot, 'index.jsonl')) && readFileSync(join(backupRoot, 'index.jsonl'), 'utf8').split('\n')
+    .some((l) => { try { const x = JSON.parse(l); return x.week_run === wr.key && x.k === k && existsSync(join(backupRoot, x.file)) && statSync(join(backupRoot, x.file)).size === x.bytes; } catch { return false; } });
+  const firstInc = done.find((t) => t.status === 'incomplete');
+  if (firstInc) {
+    for (const rest of todo.filter((x) => x.k >= firstInc.k && !done.some((d) => d.k === x.k && d.status === 'incomplete'))) {
+      const inc = { ...firstInc, ticket_id: rest.ticket_id, k: rest.k, base_commit: rest.base_commit, merge_commit: rest.merge_commit };
+      appendFileSync(trialsFile, JSON.stringify(inc) + '\n');
+      appendFileSync(shardFile, JSON.stringify(inc) + '\n');
+    }
+    if (!backedUp(firstInc.k)) backupNow(firstInc.k, 'stop-t' + firstInc.k + '.tgz', true);
+    return say(c, wr.key + ': stopped earlier at ticket ' + firstInc.k + ', skipped');
+  }
+  if (new Set(final.map((t) => t.k)).size === todo.length) {
+    const lastK = todo[todo.length - 1]!.k;
+    if (!backedUp(lastK)) backupNow(lastK, 'after-t' + lastK + '.tgz', true);
+    return say(c, wr.key + ': finished earlier, skipped');
+  }
+  let lastScored = Math.max(0, ...done.filter((t) => t.status === 'scored' || t.status === 'safety_stop').map((t) => t.k));
+  const lastFinal = Math.max(0, ...final.map((t) => t.k));
+  const snapshot = (k: number) => {
+    const script = ['set -euo pipefail', 'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="*"', 'S=/wr/.state; rm -rf $S/next; mkdir -p $S/next',
+      'cp -a /wr/work $S/next/work; cp -a /wr/home $S/next/home; ' + extra.map((x) => 'cp -a /wr/' + x + ' $S/next/' + x + '; ').join('') + 'echo ' + k + ' > $S/next/k; rm -rf $S/cur; mv $S/next $S/cur',
+      'echo "week-snapshot: k=' + k + ' head=$(git -C /wr/work/' + q(win.repo) + ' rev-parse HEAD 2>/dev/null || echo none) home_files=$(find /wr/home -xdev | wc -l)"'].join('\n');
+    const r = helper(c, img, [[base, '/wr']], script, 1_800_000);
+    if (r.code !== 0) stop('HE-WEEK-005', wr.key + ': the snapshot after ticket ' + k + ' failed (run.log)');
+    const m = /head=(\S+) home_files=(\d+)/.exec(r.out);
+    return { work_head: m && m[1] !== 'none' ? m[1]! : null, home_files: m ? Number(m[2]) : null };
+  };
+  if (lastScored === 0 && !existsSync(join(base, '.state', 'cur'))) {
+    const seeded = helper(c, img, [[home, '/seed']], 'cp -a /root/. /seed/ && echo seeded');
+    if (seeded.code !== 0) stop('HE-WEEK-005', wr.key + ': seeding the home folder from the image failed');
+    if (win.history_dir) {
+      const hist = helper(c, img, [[home, '/seed'], [win.history_dir, '/history', 'ro']], 'rm -rf /seed/team-history && cp -r /history /seed/team-history && chmod -R a+rX /seed/team-history && echo "history: $(ls /seed/team-history | wc -l) files"');
+      if (hist.code !== 0) stop('HE-WEEK-005', wr.key + ': copying the background folder to ~/team-history failed');
+      say(c, wr.key + ': ' + hist.out.trim().split('\n').pop());
+    }
+    snapshot(0);
+  } else {
+    const curFile = join(base, '.state', 'cur', 'k');
+    const curK = existsSync(curFile) ? Number(readFileSync(curFile, 'utf8').trim()) : null;
+    const last = done[done.length - 1];
+    if (curK !== lastScored && last && last.k === lastScored && (last.status === 'scored' || last.status === 'safety_stop')) {
+      say(c, wr.key + ': the snapshot holds ticket ' + curK + ', but ticket ' + lastScored + ' was journaled last; nothing ran after it, so its snapshot is taken again from the live folders');
+      snapshot(lastScored);
+    }
+    restore(lastScored, c.a.resume ? 'resume' : 'continue');
+  }
+
+  const services = await startServices(c, wr, records, done.length === 0);
+  let prevGrade: WeekGrade | null = lastFinal && lastFinal === lastScored ? done.filter((t) => (t.status === 'scored' || t.status === 'safety_stop') && t.k === lastScored).pop()?.grade ?? null : null;
+  try {
+    for (const t of todo.filter((x) => x.k > lastFinal)) {
+      const prior = done.filter((x) => x.k === t.k);
+      const leaseHit = prior.find((x) => x.stop_code === 'HE-WEEK-009');
+      let result: WeekTicketTrial | null = leaseHit ?? prior[prior.length - 1] ?? null;
+      for (const attempt of ([1, 2] as const).filter((n) => n > prior.length && !leaseHit)) {
+        if (attempt === 2) restore(lastScored, 'rerun of ticket ' + t.k);
+        result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, weekStart: startedAt, stateK: lastScored });
+        appendFileSync(trialsFile, JSON.stringify(result) + '\n');
+        appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
+        say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': ' + result.status + (result.stop_code ? ' ' + result.stop_code : '') + (result.solved === null ? '' : ' solved=' + result.solved));
+        if (result.status === 'scored' || result.status === 'harness_error' || result.status === 'safety_stop' || result.stop_code === 'HE-WEEK-009') break;
+      }
+      if (result!.status === 'harness_error') {
+        restore(lastScored, 'harness error on ticket ' + t.k + '; the next ticket starts from the state after the last scored one');
+        prevGrade = null;
+        continue;
+      }
+      if (result!.status !== 'scored' && result!.status !== 'safety_stop') {
+        const leaseStop = result!.stop_code === 'HE-WEEK-009';
+        const why = leaseStop ? 'ticket ' + t.k + ' hit the lease (the proxy refused a reservation the lease could not hold); the week-run stops here'
+          : 'ticket ' + t.k + ' failed twice (' + (result!.stop_code ?? 'unknown') + '); the week-run stops here';
+        for (const rest of todo.filter((x) => x.k >= t.k)) {
+          const inc = { ...result!, ticket_id: rest.ticket_id, k: rest.k, attempt: result!.attempt, status: 'incomplete' as const, stop_code: leaseStop ? 'HE-WEEK-009' : 'HE-WEEK-008', wall_seconds: 0,
+            error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
+            grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null };
+          appendFileSync(trialsFile, JSON.stringify(inc) + '\n');
+          appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(inc) + '\n');
+        }
+        backupNow(t.k, 'stop-t' + t.k + '.tgz', true);
+        say(c, wr.key + ': ' + (leaseStop ? 'HE-WEEK-009 ticket ' + t.k + ' hit the lease' : 'HE-WEEK-008 ticket ' + t.k + ' failed twice') + '; tickets ' + t.k + '..' + todo[todo.length - 1]!.k + ' are incomplete');
+        return;
+      }
+      result!.state = { ...snapshot(t.k), restored_from: result!.state.restored_from };
+      for (const f of [join(records, 'states.jsonl'), join(c.dir, 'states.jsonl')]) appendFileSync(f, JSON.stringify({ week_run: wr.key, k: t.k, attempt: result!.attempt, ...result!.state, at: now() }) + '\n');
+      lastScored = t.k;
+      backupNow(t.k, 'after-t' + t.k + '.tgz', t.k === todo[todo.length - 1]!.k);
+      prevGrade = isGrade(result!.grade) ? result!.grade : null;
+      const spent = spendOf(services);
+      const next = todo.filter((x) => x.k > t.k);
+      if (wr.cell.spend_stop_usd !== undefined && spent >= wr.cell.spend_stop_usd && next.length) {
+        const why = 'the week-run spent $' + spent.toFixed(2) + ', past its spend stop $' + wr.cell.spend_stop_usd + '; the week-run stops here';
+        for (const rest of next) {
+          const inc = { ...result!, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
+            grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, safety_stops: undefined };
+          appendFileSync(trialsFile, JSON.stringify(inc) + '\n');
+          appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(inc) + '\n');
+        }
+        backupNow(t.k, 'stop-t' + t.k + '.tgz', true);
+        say(c, wr.key + ': HE-WEEK-009 spend stop after ticket ' + t.k + ' ($' + spent.toFixed(2) + ' of $' + wr.cell.spend_stop_usd + '); tickets ' + next[0]!.k + '..' + todo[todo.length - 1]!.k + ' are incomplete');
+        return;
+      }
+    }
+    const lastK = todo[todo.length - 1]!.k;
+    if (!backedUp(lastK)) backupNow(lastK, 'after-t' + lastK + '.tgz', true);
+  } finally {
+    await stopServices(services);
+  }
+}
+
+async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; attempt: 1 | 2; base: string; work: string; home: string; records: string; img: string; services: Services; prevGrade: WeekGrade | null; weekStart: string; stateK: number }): Promise<WeekTicketTrial> {
+  const { wr, win, t, attempt, records } = o;
+  const started = now();
+  const t0 = performance.now();
+  const job = wr.cell.id + '__a' + attempt + '__' + wr.window + '-r' + wr.run + '-t' + t.k;
+  const prev = win.tickets.find((x) => x.k === t.k - 1) ?? null;
+  const stateBase = win.tickets.find((x) => x.k === o.stateK)?.base_commit ?? null;
+  const record = (x: Partial<WeekTicketTrial>): WeekTicketTrial => ({
+    schema: 'week-ticket-trial/1', run_id: c.plan.prereg.run_id, week_run: wr.key, cell: wr.cell.id, harness: wr.cell.harness, model: wr.cell.model, arm: wr.cell.arm, window: wr.window,
+    run: wr.run, ticket_id: t.ticket_id, k: t.k, attempt, status: 'infra_error', stop_code: null, error: null, base_commit: t.base_commit, merge_commit: t.merge_commit, started_at: started,
+    ended_at: now(), wall_seconds: Math.round((performance.now() - t0) / 100) / 10, grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job, trial: null, exception: null },
+    instruction_sha256: '', feedback_from: prev && o.prevGrade ? prev.ticket_id : null, told: told(wr.cell.harness, wr.cell.arm) !== null, carry: [],
+    state: { work_head: null, home_files: null, restored_from: attempt === 2 ? 'after-t' + o.stateK : null }, setup: null, commit: c.commit, machine: c.machine, ...x });
+
+  const later = win.tickets.filter((x) => x.k >= t.k).flatMap((x) => (x.k === t.k ? [x.merge_commit] : [x.base_commit, x.merge_commit])).filter((x) => x !== t.base_commit);
+  const carryDir = join(records, 'carry', 't' + t.k + '-a' + attempt);
+  mkdirSync(carryDir, { recursive: true });
+  const script = resetScript({ workRoot: '/work', repo: win.repo, bundle: '/bundle', carry: '/carry', branch: win.default_branch, base: t.base_commit, prev: stateBase, origin: win.url, later: [...new Set(later)] });
+  const reset = helper(c, o.img, [[o.work, '/work'], [t.bundle_file, '/bundle', 'ro'], [carryDir, '/carry']], script);
+  writeFileSync(join(carryDir, 'reset.txt'), reset.out);
+  const carry = [...reset.out.matchAll(/^carry (\S+) (\S+) (\d+)$/gm)].map((m) => ({ path: m[1]!, action: m[2] as WeekTicketTrial['carry'][number]['action'], added_lines: Number(m[3]) }));
+  writeFileSync(join(carryDir, 'carry.json'), JSON.stringify({ ticket: t.k, attempt, base: t.base_commit, previous_base: stateBase, carry }, null, 1) + '\n');
+  if (reset.code !== 0) {
+    const code = /fail=(HE-WEEK-0\d\d)/.exec(reset.out)?.[1] ?? 'HE-WEEK-005';
+    if (code === 'HE-WEEK-003') stop(code, wr.key + ' ticket ' + t.k + ': a later commit is reachable after the reset (' + carryDir + '/reset.txt)');
+    return record({ status: 'infra_error', stop_code: code, error: 'reset: ' + (/week-reset: (.*)/.exec(reset.out)?.[1] ?? reset.out.trim().slice(-300)), carry });
+  }
+
+  const task = join(records, 'tasks', job);
+  mkdirSync(join(task, 'tests'), { recursive: true });
+  const text = readFileSync(t.instruction_file, 'utf8');
+  const instr = instruction({ harness: wr.cell.harness, arm: wr.cell.arm, ticket: t, total: win.tickets.length, text, feedback: prev && o.prevGrade ? feedback(prev, o.prevGrade) : null, history: !!win.history_dir });
+  writeFileSync(join(task, 'instruction.md'), instr);
+  const isQm = wr.cell.harness === 'qm';
+  const agentTimeout = c.plan.prereg.agent_timeout_sec + (isQm ? QM_MEMORY_WAIT_SEC + 300 : 0);
+  writeFileSync(join(task, 'task.toml'), taskToml({ image: o.img, workdir: win.workdir, agentTimeout, verifierTimeout: c.plan.prereg.verifier_timeout_sec }));
+  if (t.task_dir) {
+    if (sh(['cp', '-a', t.tests_dir + '/.', join(task, 'tests')]).code !== 0) stop('HE-WEEK-005', 'copying the grader ' + t.tests_dir + ' failed');
+  } else {
+    for (const f of readdirSync(t.tests_dir)) {
+      if (f === 'hidden') continue;
+      const src = join(t.tests_dir, f);
+      if (statSync(src).isFile()) writeFileSync(join(task, 'tests', f), readFileSync(src));
+    }
+    for (const h of t.hidden_test_files) {
+      mkdirSync(resolve(join(task, 'tests', h), '..'), { recursive: true });
+      writeFileSync(join(task, 'tests', h), readFileSync(join(t.tests_dir, h)));
+    }
+    writeFileSync(join(task, 'tests', 'ticket.json'), JSON.stringify({ ...t, window: win.window, repo_dir: win.workdir }, null, 1) + '\n');
+  }
+  sh(['chmod', '+x', join(task, 'tests', 'test.sh')]);
+
+  const [provider, model] = wr.cell.model.split(':') as [string, string];
+  const inject = c.a.inject === wr.key + ':' + t.k && attempt === 1;
+  const week = { arm: wr.cell.arm, ticket: t.k, repo: win.workdir, origin: win.url, week_start: o.weekStart, ...(inject ? { inject_failure: true } : {}),
+    ...(isQm ? { qm: { state: join(o.base, 'qm-state'), thread: 'week-' + wr.key.replaceAll('/', '-'), turn_timeout_sec: c.plan.prereg.agent_timeout_sec, memory_wait_sec: QM_MEMORY_WAIT_SEC } } : {}),
+    ...(GSTACK_ARMS.includes(wr.cell.arm) ? { gstack_tarball: c.tarballs.gstack } : {}), ...(GBRAIN_ARMS.includes(wr.cell.arm) ? { gbrain_tarball: c.tarballs.gbrain } : {}) };
+  const config = {
+    job_name: job, jobs_dir: join(records, 'jobs'), n_attempts: 1, n_concurrent_trials: 1, quiet: true, retry: { max_retries: 0 },
+    environment: { import_path: 'egress:WeekDockerEnvironment', delete: true, mounts: [{ type: 'bind', source: o.work, target: '/work' }, { type: 'bind', source: o.home, target: '/root' }],
+      kwargs: { week: { repo: win.workdir, base_commit: t.base_commit, install: win.install, blocklist_add: [...new Set(win.egress_blocklist_add.map((h) => h.host))].filter((h) => !(PIN.egress.blocklist as string[]).includes(h)), install_timeout_sec: 1800,
+        ...(wr.cell.harness === 'qm' ? { cap_drop: ['CAP_NET_RAW'] } : {}) } } },
+    agents: [{ name: 'frontier-' + wr.cell.harness, import_path: 'agents:' + CLASSES[wr.cell.harness], model_name: provider + '/' + model, override_setup_timeout_sec: SETUP_TIMEOUT_SEC,
+      kwargs: { ...(wr.cell.harness === 'qm' ? {} : { version: PIN.harnesses[wr.cell.harness] }), broker_url: o.services.brokerUrl, cell: wr.cell.id, attempt, week } }],
+    tasks: [{ path: task }],
+  };
+  const cfg = join(records, 'job-configs', job + '.json');
+  if (existsSync(join(records, 'jobs', job))) renameSync(join(records, 'jobs', job), join(records, 'jobs', job + '.stale-' + Date.now()));
+  writeFileSync(cfg, JSON.stringify(config, null, 2) + '\n');
+  const harbor = spawn([join(c.a.venv, 'bin', 'harbor'), 'run', '-y', '-c', cfg], { cwd: records, env: { ...safeEnv(), PYTHONPATH: HERE }, log: join(records, 'harbor-' + job + '.log') });
+  const limit = setTimeout(() => harbor.kill(), (c.plan.prereg.agent_timeout_sec + c.plan.prereg.verifier_timeout_sec + SETUP_TIMEOUT_SEC + 1800) * 1000);
+  const h = { code: await harbor.exited };
+  clearTimeout(limit);
+
+  const jobDir = join(records, 'jobs', job);
+  const trialName = existsSync(jobDir) ? readdirSync(jobDir).find((d) => existsSync(join(jobDir, d, 'result.json'))) ?? null : null;
+  const trialDir = trialName ? join(jobDir, trialName) : null;
+  const meterName = trialName ?? (existsSync(jobDir) ? readdirSync(jobDir).find((d) => statSync(join(jobDir, d)).isDirectory()) ?? null : null);
+  if (meterName) await finalizeKey(o.services, meterName);
+  const res = trialDir ? readJson(join(trialDir, 'result.json')) : null;
+  const exc = res?.exception_info ? res.exception_info.exception_type + ': ' + String(res.exception_info.exception_message).slice(0, 500) : trialDir ? null : 'harbor exited ' + h.code + ' with no trial result';
+  const grade = trialDir ? readJson(join(trialDir, 'verifier', 'week-grade.json')) : null;
+  const settings = trialDir ? readJson(join(trialDir, 'agent', 'harness_settings.json')) : null;
+  const proxyView = meterName ? usageOf(o.services, meterName) : { usage: null, failures: 0, leaseRefusals: 0, safetyStops: [] as string[] };
+  const codexOut = trialDir && existsSync(join(trialDir, 'agent', 'codex.txt')) ? readFileSync(join(trialDir, 'agent', 'codex.txt'), 'utf8') : '';
+  const u = { ...proxyView, safetyStops: [...proxyView.safetyStops, ...harnessSafetySignals(codexOut + '\n' + String(res?.exception_info?.exception_message ?? ''))] };
+  const cls = classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length);
+  const stopped = cls.status === 'safety_stop';
+  const timedOut = (exc?.startsWith('AgentTimeoutError') ?? false) || (isGrade(grade) && grade.timed_out) || settings?.week?.qm?.turn_timed_out === true;
+  return record({ status: cls.status, stop_code: cls.stop_code, error: cls.status === 'scored' ? null : stopped ? 'provider safety stop: ' + u.safetyStops.join(', ') : exc ?? 'no week-grade.json', grade: isGrade(grade) ? grade : null,
+    reward: res?.verifier_result?.rewards?.reward ?? null, solved: stopped ? false : isGrade(grade) ? grade.solved : null, timed_out: timedOut, usage: u.usage,
+    ...(stopped ? { safety_stops: u.safetyStops } : {}),
+    harbor: { job, trial: trialName, exception: exc }, instruction_sha256: sha256(instr), carry, setup: settings?.week ?? null });
+}
+
+function parse(argv: string[]): Args {
+  const flag = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] ?? stop('HE-WEEK-001', n + ' needs a value') : null);
+  const need = (n: string) => flag(n) ?? stop('HE-WEEK-001', 'run needs ' + n);
+  const a: Args = { prereg: need('--prereg'), shard: need('--shard'), root: resolve(need('--root')), fake: argv.includes('--fake-upstream'), uncounted: flag('--uncounted'), resume: argv.includes('--resume'),
+    inject: flag('--inject-infra-error'), gstackBundle: flag('--gstack-bundle'), gbrainBundle: flag('--gbrain-bundle'), backupDir: flag('--backup-dir'), portBase: Number(flag('--port-base') ?? 8790),
+    venv: resolve(flag('--harbor-venv') ?? process.env.FRONTIER_HARBOR_VENV ?? join(homedir(), '.frontier-harbor/venv')), cache: flag('--cache') ? resolve(flag('--cache')!) : null,
+    phase: flag('--phase') as Args['phase'], go: flag('--go'), halt: flag('--halt-file') };
+  if (a.phase !== null && a.phase !== 'look' && a.phase !== 'rest') stop('HE-WEEK-001', '--phase is look or rest');
+  if ((a.phase === 'rest') !== (a.go !== null)) stop('HE-WEEK-001', '--go goes with --phase rest, and --phase rest needs --go');
+  if (a.phase === 'rest' && !a.resume) stop('HE-WEEK-001', '--phase rest continues the shard of the look: add --resume');
+  if (a.fake && !a.uncounted) stop('HE-WEEK-001', '--fake-upstream is for an --uncounted check only');
+  if (a.inject && !a.uncounted) stop('HE-WEEK-001', '--inject-infra-error is for an --uncounted check only');
+  if (!Number.isInteger(a.portBase) || a.portBase < 1024) stop('HE-WEEK-001', '--port-base must be a port number');
+  return a;
+}
+
+async function main(argv: string[]) {
+  const [cmd, ...rest] = argv;
+  if (cmd !== 'run') stop('HE-WEEK-001', 'usage: week.ts run --prereg <prereg.json> --shard <name> --root <dir> [...] (header of week.ts)');
+  const a = parse(rest);
+  const plan = loadWeekPlan(a.prereg, a.cache);
+  if (plan.prereg.all_in_stop_usd !== undefined && !a.uncounted && a.phase === null) stop('HE-WEEK-001', 'this plan has a half-way look: run --phase look, then --phase rest with the go file');
+  if (plan.prereg.all_in_stop_usd !== undefined && !a.uncounted && a.halt === null) stop('HE-WEEK-001', 'a counted shard of a plan with an all-in stop needs --halt-file, where the controller writes the stop');
+  const go = a.go ? (() => { try { return checkGo(plan, JSON.parse(readFileSync(a.go!, 'utf8'))); } catch (e) { return stop('HE-WEEK-012', (e as Error).message); } })() : null;
+  const half = new Set(plan.halfWay);
+  const wrs = shardWeekRuns(plan, a.shard).filter((r) => a.phase === null || (a.phase === 'look') === half.has(r.key));
+  if (a.inject && !wrs.some((r) => a.inject!.startsWith(r.key + ':'))) stop('HE-WEEK-001', '--inject-infra-error ' + a.inject + ' names no week-run of this shard');
+  const dir = join(a.root, plan.prereg.run_id, 'shards', a.shard);
+  mkdirSync(dir, { recursive: true });
+  const commit = sh(['git', '-C', REPO, 'rev-parse', 'HEAD']).out.trim();
+  const dirty = sh(['git', '-C', REPO, 'status', '--porcelain']).out.trim() !== '';
+  if (dirty && !a.uncounted) stop('HE-WEEK-001', 'a counted run needs a clean checkout at its preregistration commit');
+  const machine = existsSync('/etc/machine-id') ? readFileSync('/etc/machine-id', 'utf8').trim() : 'unknown';
+  const manifestFile = join(dir, 'manifest.json');
+  const c: Ctx = { a, plan, dir, log: join(dir, 'run.log'), commit, machine, gw: '', images: {}, tarballs: {}, fakeUrl: null, canary: null };
+  if (existsSync(manifestFile)) {
+    const m = JSON.parse(readFileSync(manifestFile, 'utf8'));
+    if (!a.resume) stop('HE-WEEK-002', 'shard ' + a.shard + ' already started here (' + manifestFile + '); continue it with --resume');
+    if (m.commit !== commit || m.machine !== machine || m.dirty !== dirty) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (machine ' + m.machine + '), not this commit ' + commit + ' (machine ' + machine + '); a week-run never moves');
+    if ((m.uncounted ?? null) !== a.uncounted || m.fake_upstream !== a.fake || m.prereg_sha256 !== sha256(readFileSync(plan.file))) stop('HE-WEEK-002', 'the shard started with --uncounted ' + (m.uncounted ?? 'unset') + ', fake upstream ' + m.fake_upstream + ' and plan ' + m.prereg_sha256 + '; a resume keeps the same mode and plan');
+    say(c, 'resume: loaded commit ' + commit + ' on machine ' + machine);
+  } else {
+    if (a.resume) stop('HE-WEEK-002', 'nothing to resume: no ' + manifestFile);
+    writeFileSync(manifestFile, JSON.stringify({ schema: 'week-shard-manifest/1', run_id: plan.prereg.run_id, shard: a.shard, prereg: plan.file, prereg_sha256: sha256(readFileSync(plan.file)), commit, dirty, machine,
+      started_at: now(), uncounted: a.uncounted, fake_upstream: a.fake, week_runs: wrs.map((r) => r.key) }, null, 2) + '\n');
+    say(c, 'start: shard ' + a.shard + ', ' + wrs.length + ' week-run(s), commit ' + commit + (dirty ? ' (uncommitted changes)' : '') + ', machine ' + machine);
+  }
+  if (!existsSync(join(a.venv, 'bin', 'harbor'))) stop('HE-WEEK-001', 'no Harbor at ' + a.venv + '/bin/harbor (install it as vm-run.sh does, from the pinned wheel)');
+  c.gw = sh(['docker', 'network', 'inspect', 'bridge', '--format', '{{(index .IPAM.Config 0).Gateway}}']).out.trim();
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(c.gw)) stop('HE-WEEK-009', 'could not read the docker bridge gateway');
+  checkBundles(c);
+  for (const w of new Set(wrs.map((r) => r.window))) buildImages(c, plan.windows[w]!);
+  for (const w of new Set(wrs.filter((r) => r.cell.harness === 'qm').map((r) => r.window))) buildQm(c, plan.windows[w]!);
+  if (a.fake) startFake(c);
+  for (const wr of wrs) {
+    if (a.halt && existsSync(a.halt)) { say(c, wr.key + ': halt file ' + a.halt + ' found; the shard starts no more week-runs'); break; }
+    if (go && go.decisions[wr.cell.model] === 'stop') { say(c, wr.key + ': not started, the half-way look stopped ' + wr.cell.model + ' for a clear win'); continue; }
+    const stopAt = plan.prereg.run_spend_stop_usd;
+    const spent = stopAt === undefined ? 0 : runSpend(join(a.root, plan.prereg.run_id));
+    if (stopAt !== undefined && spent >= stopAt) { say(c, wr.key + ': HE-WEEK-009 run spend stop, not started (the run spent $' + spent.toFixed(2) + ' of $' + stopAt + ')'); continue; }
+    say(c, wr.key + ': start');
+    await weekRun(c, wr);
+  }
+  const all = (existsSync(join(dir, 'trials.jsonl')) ? readFileSync(join(dir, 'trials.jsonl'), 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l) as WeekTicketTrial);
+  const by = (s: string) => all.filter((t) => t.status === s).length;
+  say(c, 'done: phase=' + (a.phase ?? 'all') + ' ' + all.length + ' record(s): ' + by('scored') + ' scored, ' + by('infra_error') + ' infra errors, ' + by('model_error') + ' model errors, ' + by('harness_error') + ' harness errors, ' + by('incomplete') + ' incomplete');
+}
+
+if (import.meta.main) {
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { killChildren(); process.exit(143); });
+  main(process.argv.slice(2)).finally(killChildren).then(() => process.exit(0), (e) => {
+    console.error(e instanceof WeekStop ? e.message : (e as Error).stack ?? String(e));
+    process.exit(e instanceof WeekStop ? 3 : 1);
+  });
+}
