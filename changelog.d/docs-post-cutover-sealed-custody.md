@@ -1,1 +1,1 @@
-- Update `docs/sealed-custody.md` to reflect `garrytan/g-harness-evals` as the live authoritative `main` repository after the public-first cutover.
+- Update `docs/sealed-custody.md` for the public-first cutover: `garrytan/g-harness-evals` is now the authoritative `main` repository while `refs/heads/custody` stays on private `garrytan/harness-evals`.
