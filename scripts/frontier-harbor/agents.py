@@ -1228,19 +1228,32 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         self._qm_names = [core, pg]
         self._qm_core = core
         main = await self._qm_main(environment)
-        code, caps, err = await self._docker("inspect", "-f", "{{json .HostConfig.CapDrop}}", main, timeout=60)
+        code, caps, err = await self._docker(
+            "inspect", "-f", "[{{json .HostConfig.CapDrop}},{{json .HostConfig.Privileged}},{{json .HostConfig.CapAdd}}]", main, timeout=60
+        )
         parsed_caps: list[str] | None = None
+        privileged = False
+        cap_add: list[str] | None = None
         if code == 0:
             try:
-                parsed_caps = qm.parse_task_cap_drop(caps)
+                parsed_caps, privileged, cap_add = qm.parse_task_cap_state(caps)
             except ValueError:
                 code = -1
         if code != 0:
             raise RuntimeError(f"HE-QM-002 could not read the task container's dropped capabilities: {(err or caps).strip()[-200:]}")
+        bnd_res = await environment.exec(command="grep '^CapBnd:' /proc/self/status")
+        if bnd_res.return_code != 0:
+            raise RuntimeError(f"HE-QM-002 could not read task container CapBnd: {(bnd_res.stderr or bnd_res.stdout or '').strip()[-200:]}")
+        try:
+            cap_bnd = qm.parse_cap_bnd(bnd_res.stdout or "")
+        except ValueError as exc:
+            raise RuntimeError(f"HE-QM-002 could not parse task container CapBnd: {exc}") from exc
         checks["qm_task_cap_drop"] = parsed_caps
-        if not qm.has_dropped_net_raw(parsed_caps):
+        checks["qm_task_cap_bnd"] = f"{cap_bnd:016x}"
+        problem = qm.net_raw_drop_problem(parsed_caps, privileged, cap_add, cap_bnd)
+        if problem is not None:
             raise RuntimeError(
-                f"HE-QM-002 task container {main} does not drop CAP_NET_RAW (HostConfig.CapDrop={parsed_caps!r}); "
+                f"HE-QM-002 task container {main} does not drop CAP_NET_RAW ({problem}); "
                 "configure cap_drop=['CAP_NET_RAW'] on QM cells before starting Postgres or QM core"
             )
         capdrop_text = json.dumps(parsed_caps) + "\n"

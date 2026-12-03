@@ -4,12 +4,13 @@
 //     (fail-closed to null when absent or malformed), legacy space-separated format (77024e79), flag variations,
 //     missing-argument rejection (including trailing flags after the object name), unknown/traversal rejection,
 //     and qm-docker-shim-week.sh fallback.
-//   - scripts/frontier-harbor/qm_harbor.py: QM_CAP_DROP, WEEK_CAP_DROP and parse_task_cap_drop.
+//   - scripts/frontier-harbor/qm_harbor.py: QM_CAP_DROP, WEEK_CAP_DROP, parse_task_cap_drop, parse_task_cap_state,
+//     parse_cap_bnd, has_dropped_net_raw, and net_raw_drop_problem.
 //   - scripts/frontier-harbor/egress.py: optional cap_drop override on CapDropDockerEnvironment,
 //     BlocklistDockerEnvironment, SourceBlocklistDockerEnvironment and WeekDockerEnvironment (non-QM defaults untouched).
-//   - scripts/frontier-harbor/agents.py: FrontierQm._qm_start inspects real HostConfig.CapDrop on non-week trials,
-//     writes 0644 task-capdrop.json into a 0777 shim dir mounted at /data/shim even under umask 077, and fails on
-//     invalid inspect output.
+//   - scripts/frontier-harbor/agents.py: FrontierQm._qm_start verifies HostConfig.CapDrop, Privileged, CapAdd, and
+//     task /proc/self/status CapBnd before starting Postgres or QM core, mounts 0644 task-capdrop.json read-only at
+//     /opt/he-qm/task-capdrop.json under umask 077, and never writes through week /data/shim.
 //   - scripts/mcp-at-scale/listing-map.ts: jobEnvironment / writeJobs drops CAP_NET_RAW on QM cells only.
 //
 // Value: protects=QM frontier trials drop CAP_NET_RAW for real on QM task containers and report real HostConfig.CapDrop
@@ -148,14 +149,35 @@ describe('scripts/frontier-harbor/qm-docker-shim.sh inspect', () => {
     expect(JSON.parse(emptyArr.stdout)).toEqual([true, IMAGE_ID, []]);
     expect(parseQmMainContainerState(emptyArr.stdout).rawSocketsDisabled).toBe(false);
 
-    // Empty, whitespace, truncated, and bracketed invalid JSON -> null
-    for (const bad of ['', '   \n', '["CAP_NET_RAW"\n', 'garbage\n', '[invalid]\n', '[""]\n', '[123]\n', '["CAP_NET_RAW",]\n']) {
+    // Empty, whitespace, truncated, bracketed invalid, newline/NUL-in-string, and non-JSON whitespace -> null
+    for (const bad of [
+      '',
+      '   \n',
+      '["CAP_NET_RAW"\n',
+      'garbage\n',
+      '[invalid]\n',
+      '[""]\n',
+      '[123]\n',
+      '["CAP_NET_RAW",]\n',
+      '["CAP_NET_\nRAW"]\n',
+      '["CAP_NET_\rRAW"]\n',
+      '["CAP_NET_\0RAW"]\n',
+      '[\0"CAP_NET_RAW"]\n',
+      '[\v"CAP_NET_RAW"]\n',
+      'nu\nll\n',
+    ]) {
       writeFileSync(join(state, 'task-capdrop.json'), bad);
       const r = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-truth');
       expect(r.status, `bad=${JSON.stringify(bad)}`).toBe(0);
       expect(JSON.parse(r.stdout)).toEqual([true, IMAGE_ID, null]);
       expect(parseQmMainContainerState(r.stdout).rawSocketsDisabled).toBe(false);
     }
+
+    // Valid multi-line JSON array with spaces/tabs/CRLF outside quotes is accepted
+    writeFileSync(join(state, 'task-capdrop.json'), '[\r\n\t"CAP_NET_RAW",\n  "CAP_MKNOD"\r\n]\n');
+    const multiline = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-truth');
+    expect(multiline.status, multiline.stderr).toBe(0);
+    expect(JSON.parse(multiline.stdout)).toEqual([true, IMAGE_ID, ['CAP_NET_RAW', 'CAP_MKNOD']]);
 
     // Outer whitespace around valid array -> trimmed cleanly
     writeFileSync(join(state, 'task-capdrop.json'), '  ["CAP_NET_RAW"]  \r\n');
@@ -262,10 +284,17 @@ describe('scripts/frontier-harbor/qm-docker-shim.sh inspect', () => {
     expect(absent.status, absent.stderr).toBe(0);
     expect(JSON.parse(absent.stdout)).toEqual([true, IMAGE_ID, null]);
 
-    writeFileSync(join(state, 'task-capdrop.json'), '[invalid]\n');
-    const badWeek = runWeek('inspect', '-f', QM_JSON_FORMAT, 'wk-sbx');
-    expect(badWeek.status, badWeek.stderr).toBe(0);
-    expect(JSON.parse(badWeek.stdout)).toEqual([true, IMAGE_ID, null]);
+    for (const bad of ['[invalid]\n', '["CAP_NET_\nRAW"]\n', '["CAP_NET_\0RAW"]\n']) {
+      writeFileSync(join(state, 'task-capdrop.json'), bad);
+      const badWeek = runWeek('inspect', '-f', QM_JSON_FORMAT, 'wk-sbx');
+      expect(badWeek.status, badWeek.stderr).toBe(0);
+      expect(JSON.parse(badWeek.stdout)).toEqual([true, IMAGE_ID, null]);
+    }
+
+    // Week exact-format path rejects traversal names just like the base shim
+    const travWeek = runWeek('inspect', '-f', QM_JSON_FORMAT, '../known/wk-sbx');
+    expect(travWeek.status).toBe(1);
+    expect(travWeek.stderr).toContain('No such object');
 
     writeFileSync(join(state, 'task-capdrop.json'), '["CAP_NET_RAW"]\n');
     const present = runWeek('inspect', '--format', QM_JSON_FORMAT, 'wk-sbx');
@@ -301,6 +330,12 @@ assert qm.has_dropped_net_raw(["cap_net_raw"]) is True
 assert qm.has_dropped_net_raw(None) is False
 assert qm.has_dropped_net_raw([]) is False
 assert qm.has_dropped_net_raw(["CAP_SYS_PTRACE"]) is False
+assert qm.parse_task_cap_state('[["CAP_NET_RAW"],false,null]') == (["CAP_NET_RAW"], False, None)
+assert qm.parse_cap_bnd("Name:\tsh\nCapBnd:\t000001fffffddfff\n") == 0x000001fffffddfff
+assert qm.net_raw_drop_problem(["CAP_NET_RAW"], False, None, 0x000001fffffddfff) is None
+assert "Privileged" in (qm.net_raw_drop_problem(["CAP_NET_RAW"], True, None, 0x000001fffffddfff) or "")
+assert "CapAdd" in (qm.net_raw_drop_problem(["ALL"], False, ["NET_RAW"], 0x000001fffffddfff) or "")
+assert "CapBnd" in (qm.net_raw_drop_problem(["CAP_NET_RAW"], False, None, 0x000001fffffdffff) or "")
 for bad in ['', 'not-json', '{}', '"CAP_NET_RAW"', '[123]', '[""]']:
     try:
         qm.parse_task_cap_drop(bad)
@@ -436,7 +471,12 @@ class Res:
 
 class FakeEnv:
     session_id = "trial-qm-capdrop-1"
+    def __init__(self, cap_bnd="000001fffffddfff", bnd_rc=0):
+        self.cap_bnd = cap_bnd
+        self.bnd_rc = bnd_rc
     async def exec(self, command="", **kw):
+        if "CapBnd" in command:
+            return Res(f"CapBnd:\t{self.cap_bnd}\n" if self.cap_bnd is not None else "", rc=self.bnd_rc)
         if "agent.mjs" in command or "daemon" in command or "pid" in command:
             return Res('{"ok":true}\n')
         return Res("")
@@ -472,7 +512,7 @@ async def main():
     async def ok_docker(*args, **kw):
         calls.append(args)
         if args[0] == "inspect":
-            return 0, '["CAP_NET_RAW"]\n', ""
+            return 0, '[["CAP_NET_RAW"],false,null]\n', ""
         if args[0] == "exec" and "psql" in args:
             return 2, "", "psql: error: fe_sendauth: no password supplied"
         if args[0] == "cp":
@@ -509,7 +549,7 @@ async def main():
         if args[0] == "ps":
             return 0, "", ""
         if args[0] == "inspect":
-            return 0, '["CAP_NET_RAW"]\n', ""
+            return 0, '[["CAP_NET_RAW"],false,null]\n', ""
         if args[0] == "exec" and "psql" in args:
             return 2, "", "psql: error: fe_sendauth: no password supplied"
         if args[0] == "exec" and "node" in args:
@@ -528,23 +568,32 @@ async def main():
     assert (w._qm_dir / "mounts" / "task-capdrop.json").read_text() == '["CAP_NET_RAW"]\n'
     await w._qm_stop(FakeEnv())
 
-    # 3. Missing CAP_NET_RAW fails fast with HE-QM-002 before starting Postgres or QM core
-    for cap_json in ['null\n', '[]\n', '["CAP_SYS_PTRACE"]\n']:
+    # 3. Missing CAP_NET_RAW, Privileged=true, CapAdd=[NET_RAW], or CapBnd retaining bit 13 fail fast before docker run
+    bad_cases = [
+        ('[null,false,null]\n', "000001fffffddfff", 0, "does not drop CAP_NET_RAW"),
+        ('[[],false,null]\n', "000001fffffddfff", 0, "does not drop CAP_NET_RAW"),
+        ('[["CAP_SYS_PTRACE"],false,null]\n', "000001fffffddfff", 0, "does not drop CAP_NET_RAW"),
+        ('[["CAP_NET_RAW"],true,null]\n', "000001fffffddfff", 0, "Privileged"),
+        ('[["ALL"],false,["NET_RAW"]]\n', "000001fffffddfff", 0, "CapAdd"),
+        ('[["CAP_NET_RAW"],false,null]\n', "000001fffffdffff", 0, "CapBnd"),
+        ('[["CAP_NET_RAW"],false,null]\n', None, 1, "could not read task container CapBnd"),
+    ]
+    for idx, (cap_json, cap_bnd, bnd_rc, expect_msg) in enumerate(bad_cases):
         seen = []
         async def missing_cap_docker(*args, _cj=cap_json, _seen=seen, **kw):
             _seen.append(args)
             if args[0] == "inspect":
                 return 0, _cj, ""
             return 0, "", ""
-        logs_m = Path(sys.argv[3]) / f"missing-{abs(hash(cap_json))}"
+        logs_m = Path(sys.argv[3]) / f"missing-{idx}"
         logs_m.mkdir(parents=True)
         m = make_agent(logs_m, missing_cap_docker)
         try:
-            await m._qm_start(FakeEnv())
-            raise AssertionError(f"expected HE-QM-002 for {cap_json!r}")
+            await m._qm_start(FakeEnv(cap_bnd=cap_bnd, bnd_rc=bnd_rc))
+            raise AssertionError(f"expected HE-QM-002 for case {idx}")
         except RuntimeError as exc:
-            assert "does not drop CAP_NET_RAW" in str(exc)
-        assert not any(c[0] == "run" for c in seen), f"docker run must not execute when NET_RAW is kept: {seen}"
+            assert expect_msg in str(exc), f"case {idx}: expected {expect_msg!r} in {exc!r}"
+        assert not any(c[0] == "run" for c in seen), f"docker run must not execute for case {idx}: {seen}"
 
     # 4. Inspect failure raises HE-QM-002
     async def bad_docker(*args, **kw):

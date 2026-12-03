@@ -22,14 +22,15 @@ printf '%s\n' "$*" >> "$state/calls.log"
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 last() { for a; do :; done; printf '%s' "${a:-}"; }
+tab=$(printf '\t')
 read_capdrop() {
   f=$1
   [ -f "$f" ] || return 1
-  raw=$(tr -d '\r\n' < "$f" 2>/dev/null) || return 1
-  raw=${raw#"${raw%%[![:space:]]*}"}
-  raw=${raw%"${raw##*[![:space:]]}"}
+  raw=$(tr '\000\r\n' '\001  ' < "$f" 2>/dev/null) || return 1
+  raw=${raw#"${raw%%[! $tab]*}"}
+  raw=${raw%"${raw##*[! $tab]}"}
   if [ "$raw" = "null" ]; then printf '%s' "null"; return 0; fi
-  if printf '%s\n' "$raw" | grep -Eq '^\[([[:space:]]*"[A-Za-z0-9_]+"([[:space:]]*,[[:space:]]*"[A-Za-z0-9_]+")*)?[[:space:]]*\]$'; then
+  if printf '%s\n' "$raw" | LC_ALL=C grep -Eq "^\[([ $tab]*\"[A-Za-z0-9_]+\"([ $tab]*,[ $tab]*\"[A-Za-z0-9_]+\")*)?[ $tab]*\]$"; then
     printf '%s' "$raw"
     return 0
   fi
