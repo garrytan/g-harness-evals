@@ -2,7 +2,7 @@
 // scripts/v03/pilot-tables.ts computes from the committed receipts.
 
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -11,7 +11,8 @@ const RESULTS = join(ROOT, 'docs', 'benchmarks', '2026-10-29-v03-pilot', 'result
 const run = (results: string, tasks: string, out: string, ...extra: string[]) => Bun.spawnSync(['bun', join(ROOT, 'scripts/v03/pilot-tables.ts'), '--results', results, '--tasks', tasks, '--out', out, ...extra], { cwd: ROOT, stdout: 'pipe', stderr: 'pipe', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
 
 describe('v03-pilot-2026-10 pilot tables', () => {
-  test('recomputing from the receipts gives the committed tables and the figures the report quotes', () => {
+  // Per-trial logs are archived under results/trials.manifest.json; bun run verify --run 2026-10-29-v03-pilot --fetch-archives rebuilds them.
+  test.skipIf(!existsSync(join(RESULTS, 'trials')))('recomputing from the receipts gives the committed tables and the figures the report quotes', () => {
     const out = mkdtempSync(join(tmpdir(), 'pilot-tables-'));
     try {
       const p = run(RESULTS, join(ROOT, 'tasks/multiuser/v0.3/dev'), out);

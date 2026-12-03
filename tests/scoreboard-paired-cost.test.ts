@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { buildAll, loadEntries, pairedCostPath, passDeltaOf, perTaskCosts, ratioOf, readResults } from '../scripts/scoreboard/build.ts';
 import { entryRecords, pairedCostTable } from '../scripts/scoreboard/paired-cost.ts';
 import { analyzeFrontier, type FrontierSpec } from '../scripts/frontier-harbor/analyze.ts';
@@ -25,7 +25,18 @@ describe('scoreboard paired cost tables', () => {
       'frontier-shootout-2026-11-fresh': 'docs/scoreboard/paired-cost/frontier-shootout-2026-11-fresh.json',
       'frontier-shootout-2026-11-qm': 'docs/scoreboard/paired-cost/frontier-shootout-2026-11-qm.json',
     };
-    for (const e of entries) expect(readFileSync(join(root, committed[e.run_id] ?? pairedCostPath(e.run_id)), 'utf8')).toBe(pairedCostTable(root, e));
+    const checked: string[] = [];
+    for (const e of entries) {
+      const pc = e.paired_cost!;
+      const resDir = join(root, dirname(e.report), dirname([pc.trials].flat()[0]!));
+      if (pc.correction?.regrade && !existsSync(join(resDir, 'trials')) && existsSync(join(resDir, 'trials.manifest.json'))) {
+        expect(() => pairedCostTable(root, e)).toThrow(/trials is archived/);
+        continue;
+      }
+      expect(readFileSync(join(root, committed[e.run_id] ?? pairedCostPath(e.run_id)), 'utf8')).toBe(pairedCostTable(root, e));
+      checked.push(e.run_id);
+    }
+    expect(checked.length).toBeGreaterThan(0);
   });
 
   test("every frontier paired ratio, in both directions, matches the run's own analysis, run on the records after the 2026-11-09 correction with each cell as the home harness", () => {

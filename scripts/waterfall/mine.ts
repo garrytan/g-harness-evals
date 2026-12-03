@@ -212,21 +212,21 @@ export function mine(shards: readonly LoadedShard[], options: MineOptions) {
   return { ok, unmatched, reconciliation: recon, cells, trials: trialsOut };
 }
 
-function readHashed(path: string, sha?: string): string {
-  const text = readFileSync(join(ROOT, path), 'utf8');
+function readHashed(path: string, sha?: string, root = ROOT): string {
+  const text = readFileSync(join(root, path), 'utf8');
   const got = createHash('sha256').update(text).digest('hex');
   if (sha !== undefined && got !== sha) throw new Error(`${path}: sha256 ${got} does not match the manifest`);
   return text;
 }
 const ndjson = (text: string) => text.split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
-export function loadShards(manifest: Shard[]): LoadedShard[] {
+export function loadShards(manifest: Shard[], root = ROOT): LoadedShard[] {
   return manifest.map((shard) => ({
     shard,
-    rows: ndjson(readHashed(shard.usage_log, shard.sha256)),
-    trials: ndjson(readHashed(shard.trials_jsonl, shard.trials_sha256)),
+    rows: ndjson(readHashed(shard.usage_log, shard.sha256, root)),
+    trials: ndjson(readHashed(shard.trials_jsonl, shard.trials_sha256, root)),
     turns: (trialId: string) => {
-      const p = join(ROOT, shard.trials_dir, ...trialId.split('/').slice(1), 'turns.jsonl');
+      const p = join(root, shard.trials_dir, ...trialId.split('/').slice(1), 'turns.jsonl');
       return existsSync(p) ? ndjson(readFileSync(p, 'utf8')).map((t) => ({ turn: t.turn, started_wall: t.started_wall, ended_wall: t.ended_wall })) : [];
     },
   }));
@@ -236,12 +236,13 @@ if (import.meta.main) {
   const argv = process.argv.slice(2);
   const arg = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
   const manifestPath = arg('manifest'), outPath = arg('out');
-  if (!manifestPath || !outPath) { console.error('usage: bun scripts/waterfall/mine.ts --manifest <manifest.json> --out <waterfall.json> [--sections] [--calibration <json>] [--seed 7] [--draws 2000]'); process.exit(64); }
+  if (!manifestPath || !outPath) { console.error('usage: bun scripts/waterfall/mine.ts --manifest <manifest.json> --out <waterfall.json> [--sections] [--calibration <json>] [--seed 7] [--draws 2000] [--root <dir>]'); process.exit(64); }
+  const rootDir = arg('root') ? resolve(arg('root')!) : ROOT;
   const calibrationPath = arg('calibration');
   const options: MineOptions = { sections: argv.includes('--sections'), seed: Number(arg('seed') ?? 7), draws: Number(arg('draws') ?? 2000),
     ...(calibrationPath ? { calibration: calibrationTable(JSON.parse(readFileSync(calibrationPath, 'utf8'))) } : {}) };
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Shard[];
-  const result = mine(loadShards(manifest), options);
+  const result = mine(loadShards(manifest, rootDir), options);
   const out = {
     schema: 'token-waterfall/v1', generated_by: 'scripts/waterfall/mine.ts', manifest: manifestPath, sections: options.sections, calibration: calibrationPath ?? null,
     seed: options.seed, draws: options.draws,

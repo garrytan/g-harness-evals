@@ -2,7 +2,7 @@
 // rerun the lookup-reader and failure-mining checks on the committed receipts and check the dated report lines quote them.
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -28,8 +28,13 @@ describe('lookup readers against audit.ts signals', () => {
   });
 });
 
+const FM_MISSING_TRIALS = [...new Set(
+  readFileSync(join(ROOT, 'docs/benchmarks/2026-11-09-failure-mining/corpus/manifest.jsonl'), 'utf8')
+    .split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { results_dir: string }).results_dir),
+)].filter((d) => !existsSync(join(ROOT, d, 'trials')));
+
 describe('failure-mining unscoped_brain_search against the scope counter', () => {
-  test('kappa 0.904 and the three readings the report quotes', () => {
+  test.skipIf(FM_MISSING_TRIALS.length > 0)('kappa 0.904 and the three readings the report quotes', () => {
     const r = bun('scripts/corrections/check-failure-mining-scope.ts');
     expect(r.status).toBe(0);
     const lines = r.stdout.trim().split('\n').map((l) => JSON.parse(l));

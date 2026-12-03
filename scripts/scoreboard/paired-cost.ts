@@ -33,6 +33,10 @@ function corrected(root: string, results: string, records: TrialRecord[], c: Pai
     };
     let out = records;
     if (c.regrade) {
+      if (!existsSync(join(results, 'trials')) && existsSync(join(results, 'trials.manifest.json'))) {
+        const manifestRel = relative(root, join(results, 'trials.manifest.json'));
+        throw new Error(`${relative(root, results)}/trials is archived (${manifestRel}); fetch it first with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${relative(root, join(results, 'trials'))}`);
+      }
       run('scripts/corrections/regrade-sensitivity.ts', ['--rule', c.regrade, '--out', join(scratch, 'regrade')]);
       out = readLines(join(scratch, 'regrade', 'trials.jsonl'));
     }
