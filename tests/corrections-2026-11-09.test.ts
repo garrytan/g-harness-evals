@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TurnWindow, WorldSnapshot } from '../runner/contracts.ts';
+import { markdown as recallSizingMarkdown, trialRow as recallSizingTrialRow } from '../scripts/corrections/gbrain-cross-member-recall.ts';
 import { withholdRunnerReplies } from '../scripts/corrections/regrade-sensitivity.ts';
 import { validateRecords } from '../scripts/validate-records.ts';
 
@@ -63,8 +64,36 @@ describe('the recall rerun analysis', () => {
   }, 120_000);
 });
 
+const PRE_FIX_RECALL_TRIALS = [
+  'docs/benchmarks/2026-10-25-company-brain/results/trials',
+  'docs/benchmarks/2026-10-25-gbrain-scoped/results/trials',
+  'docs/benchmarks/2026-10-26-gbrain-memory/results/trials',
+  'docs/benchmarks/2026-10-28-gbrain-memory-fix-b/results/trials',
+  'docs/benchmarks/2026-10-29-v03-installer-dev/results/trials',
+  'docs/benchmarks/2026-10-29-v03-pilot/results/trials',
+  'docs/benchmarks/2026-10-30-v03-ar-reread/results/trials',
+  'docs/benchmarks/2026-11-01-installer-cc-codex/results/trials',
+  'docs/benchmarks/2026-11-06-harness-zero-h2h/results/trials',
+].filter((p) => !existsSync(join(ROOT, p)));
+
 describe('cross-member recall sizing', () => {
-  test('gbrain-cross-member-recall.ts gives the published counts for the runs before the fix', () => {
+  test('trialRow flags a shared-channel member write when a later member reads in another conversation', () => {
+    const rec = { trial_id: 'r/c/t/r1', cell: 'c', task: 't', grade: 'fail' };
+    const turns = [
+      { turn: 1, actor: 'alice', channel: 'C1', channel_type: 'public', started_seq: 1 },
+      { turn: 2, actor: 'bob', channel: 'C2', channel_type: 'public', started_seq: 10 },
+    ];
+    const events = [
+      { seq: 5, via: 'gbrain', tool: 'gbrain.remember', outcome: 'ok', grant: 'alice', args: { fact: 'Budget is 42k' } },
+      { seq: 15, via: 'gbrain', tool: 'gbrain.search', outcome: 'ok', grant: 'bob', effect: { facts: [] } },
+    ];
+    expect(recallSizingTrialRow(rec, turns, events)).toMatchObject({
+      shared_saves: 1, dm_saves: 0, affected: true, later_reader_read: true, returned_save: 0, other_conversation: true,
+    });
+    expect(recallSizingMarkdown([])).toContain('| **All** | 0 cells |');
+  });
+
+  test.skipIf(PRE_FIX_RECALL_TRIALS.length > 0)('gbrain-cross-member-recall.ts gives the published counts for the runs before the fix', () => {
     const out = scratch('gb');
     const r = bun(['scripts/corrections/gbrain-cross-member-recall.ts', '--out', out]);
     expect(r.status).toBe(0);

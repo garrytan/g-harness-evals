@@ -71,6 +71,9 @@ describe('the prereg ledger', () => {
     commit(dir, { 'docs/x/results/late.json': '{}' }, 'a result file added after the ledger');
     commit(dir, { [X.preregistration]: 'the rule\n\nAmendment, dated: a later public change' }, 'amend x');
     expect(statuses(dir, [X], ledger)).toEqual([['x', 'attested']]);
+    execFileSync('git', ['rm', '-q', 'docs/x/results/trials.jsonl'], { cwd: dir });
+    execFileSync('git', ['commit', '-q', '-m', 'archive loose trial file after ledger'], { cwd: dir });
+    expect(statuses(dir, [X], ledger)).toEqual([['x', 'attested']]);
   });
 
   test('after the cutover, a preregistration and its results in one commit fail, with or without a ledger entry', async () => {

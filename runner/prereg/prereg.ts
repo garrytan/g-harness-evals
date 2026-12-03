@@ -556,17 +556,29 @@ const commitDate = (cwd: string, commit: string) => new Date(git(cwd, ['show', '
 /** The files the ledger hashed: the tree of the commit that last changed the ledger file, or the worktree while the ledger
  *  is uncommitted or modified (and when writing it). File content comes from the worktree unless the file changed after
  *  that commit; then it comes from the commit. */
-interface Snapshot { rev: string | null; changed: Set<string>; contains: (commit: string) => boolean }
+interface Snapshot { rev: string | null; changed: Set<string>; files: string[] | null; contains: (commit: string) => boolean }
 
-const WORKTREE: Snapshot = { rev: null, changed: new Set(), contains: () => true };
+const WORKTREE: Snapshot = { rev: null, changed: new Set(), files: null, contains: () => true };
 
 function ledgerSnapshot(cwd: string, ledgerPath: string): Snapshot {
   if (git(cwd, ['status', '--porcelain', '--', ledgerPath]) !== '') return WORKTREE;
   const rev = tryGit(cwd, ['log', '-1', '--format=%H', '--', ledgerPath]);
   if (!rev) return WORKTREE;
   const changed = new Set((tryGit(cwd, ['diff', '--name-only', '--no-renames', rev]) ?? '').split('\n').filter(Boolean));
+  const treeOut = execFileSync('git', ['ls-tree', '-r', '--name-only', '-z', rev], { cwd, encoding: 'utf8', maxBuffer: 1 << 30 });
+  const files = treeOut.split('\0').filter(Boolean);
   const isStrictAncestor = ancestry(cwd);
-  return { rev, changed, contains: commit => commit === rev || isStrictAncestor(commit, rev) };
+  return { rev, changed, files, contains: commit => commit === rev || isStrictAncestor(commit, rev) };
+}
+
+function trackedFilesAt(cwd: string, at: Snapshot, glob: string): string[] {
+  if (!at.files) return trackedFiles(cwd, glob);
+  if (!/[*?[]/.test(glob)) {
+    const clean = glob.replace(/\/+$/, '');
+    return at.files.filter(f => f === clean || f.startsWith(`${clean}/`));
+  }
+  const matcher = new Bun.Glob(glob);
+  return at.files.filter(f => matcher.match(f));
 }
 
 /** Commits that wrote the ledger file: every non-merge commit that changed it, and every merge whose copy differs from
@@ -603,7 +615,7 @@ function contentsAt(cwd: string, at: Snapshot, paths: string[]): Buffer[] {
 /** The experiment's result manifest: one `<sha256>  <path>` line (sha256sum's format) per tracked file its results globs
  *  match that the snapshot contains, sorted by path, with the content it had there. */
 function resultManifest(entry: ManifestEntry, cwd: string, adds: Map<string, string>, at: Snapshot): { text: string; files: number } {
-  const files = [...new Set(entry.results.flatMap(glob => trackedFiles(cwd, glob)))].filter(file => adds.has(file) && at.contains(adds.get(file)!)).sort();
+  const files = [...new Set(entry.results.flatMap(glob => trackedFilesAt(cwd, at, glob)))].filter(file => adds.has(file) && at.contains(adds.get(file)!)).sort();
   const content = contentsAt(cwd, at, files);
   return { text: files.map((file, i) => `${sha256(content[i]!)}  ${file}\n`).join(''), files: files.length };
 }

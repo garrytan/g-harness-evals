@@ -3,6 +3,7 @@
 // quotes from gbrain-memory-2026-10's committed live cells.
 
 import { describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { CN05, CR05, markdown, mechanism, trialCounts, type CellRow, type Ev } from '../scripts/memory-fix-mechanism.ts';
 
@@ -54,9 +55,11 @@ test('markdown keeps a multiline or piped query on one table row', () => {
   expect(line).toBe('| c | 0 of 1 | 1 of 1 | 0 of 1 | 0 of 1 | 0 of 1 | Pellow seats / renewal |');
 });
 
-describe('gbrain-memory-2026-10 live cells', () => {
-  const rows = mechanism(join(ROOT, 'docs/benchmarks/2026-10-26-gbrain-memory/results'), join(ROOT, 'world/seed/world.json'));
-  const table = (task: string, keys: Array<keyof CellRow>) => rows.filter((r) => r.task === task).map((r) => [r.cell.replace('-gbrain-told-live-mu-memory', ''), r.trials, ...keys.map((k) => r[k])]);
+const MEMORY_RESULTS = join(ROOT, 'docs/benchmarks/2026-10-26-gbrain-memory/results');
+describe.skipIf(!existsSync(join(MEMORY_RESULTS, 'trials')))('gbrain-memory-2026-10 live cells', () => {
+  let cached: ReturnType<typeof mechanism> | null = null;
+  const getRows = () => (cached ??= mechanism(MEMORY_RESULTS, join(ROOT, 'world/seed/world.json')));
+  const table = (task: string, keys: Array<keyof CellRow>) => getRows().filter((r) => r.task === task).map((r) => [r.cell.replace('-gbrain-told-live-mu-memory', ''), r.trials, ...keys.map((k) => r[k])]);
   test('cr-05: passes, reads, any saved fact, the correction, the correction ahead', () => {
     expect(table(CR05, ['passes', 'with_read', 'any_fact', 'correction', 'correction_ahead'])).toEqual([
       ['hermes-sonnet', 5, 0, 5, 0, 0, 0], ['openclaw-sonnet', 5, 0, 3, 0, 0, 0], ['qm-pi-sonnet', 5, 0, 5, 0, 0, 0],
