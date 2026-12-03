@@ -8,7 +8,7 @@
 //                                      [--repo <owner/name>] [--tag <tag>] [--level <n>] [--part-mb <n>] [--source-commit <sha>]
 //   bun scripts/archive/trials.ts verify --manifest <path> --dir <archive-dir> [--compare <source-dir>]
 //   bun scripts/archive/trials.ts publish --manifest <path> --dir <archive-dir> [--repo <owner/name>]
-//   bun scripts/archive/trials.ts fetch --manifest <path> [--cache <dir>] [--extract <dir>] [--offline]
+//   bun scripts/archive/trials.ts fetch --manifest <path> [--cache <dir>] [--extract <dir>] [--force] [--offline]
 //   bun scripts/archive/trials.ts check [--root <dir>]
 //   bun scripts/archive/trials.ts migrate --run <folder> --out <work-dir> [--repo <owner/name>] [--level <n>] [--publish] [--replace]
 //
@@ -24,13 +24,15 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { ALLOW, TOKEN_PATTERNS } from '../publish-audit.ts';
 import { entryHead, EXTRA_PATTERNS, readIndex, type TrialsRef } from './raw.ts';
@@ -119,6 +121,7 @@ export interface VerifyTrialsResult {
 export interface FetchTrialsOptions {
   cacheDir?: string;
   extractDir?: string;
+  force?: boolean;
   allowNetwork?: boolean;
   maxEntries?: number;
   maxBytes?: number;
@@ -1238,6 +1241,49 @@ export async function fetchTrialsArchive(
     cachedParts.push(dest);
   }
 
+  const filesListDest = join(bucket, manifest.files_list.name);
+  let filesListHit = false;
+  if (existsSync(filesListDest)) {
+    const rawGz = readFileSync(filesListDest);
+    let ok = rawGz.length === manifest.files_list.bytes && shaBuf(rawGz) === manifest.files_list.sha256;
+    if (ok) {
+      try {
+        ok = shaBuf(gunzipSync(rawGz)) === manifest.tree_sha256;
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      filesListHit = true;
+    } else {
+      rmSync(filesListDest, { force: true });
+      if (!allowNetwork) {
+        throw new Error('cached files list ' + manifest.files_list.name + ' failed digest check');
+      }
+    }
+  }
+  if (!filesListHit && !allowNetwork && !opts.extractDir) {
+    throw new Error('files list ' + manifest.files_list.name + ' is not in cache ' + bucket + '; run with --fetch-archives to download from ' + manifest.files_list.url);
+  }
+  if (!filesListHit && allowNetwork) {
+    mkdirSync(bucket, { recursive: true });
+    const tmp = join(bucket, manifest.files_list.name + '.tmp.' + process.pid + '.' + randomBytes(4).toString('hex'));
+    try {
+      await downloadAsset(manifest.files_list, manifest.repo, manifest.tag, tmp);
+      const rawGz = readFileSync(tmp);
+      if (rawGz.length !== manifest.files_list.bytes || shaBuf(rawGz) !== manifest.files_list.sha256) {
+        throw new Error('downloaded files list ' + manifest.files_list.name + ' failed sha256 check');
+      }
+      if (shaBuf(gunzipSync(rawGz)) !== manifest.tree_sha256) {
+        throw new Error('downloaded files list ' + manifest.files_list.name + ' decompressed content does not match tree_sha256');
+      }
+      renameSync(tmp, filesListDest);
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      throw e;
+    }
+  }
+
   if (!opts.extractDir) {
     return { tree_sha256: manifest.tree_sha256, cachedParts, downloadedParts, files: manifest.totals.files };
   }
@@ -1251,8 +1297,14 @@ export async function fetchTrialsArchive(
   ) {
     throw new Error('refusing to extract into protected directory: ' + extractAbs);
   }
-  if (existsSync(extractAbs) && lstatSync(extractAbs).isSymbolicLink()) {
-    throw new Error('refusing to extract into symbolic link: ' + extractAbs);
+  if (existsSync(extractAbs)) {
+    const st = lstatSync(extractAbs);
+    if (st.isSymbolicLink()) {
+      throw new Error('refusing to extract into symbolic link: ' + extractAbs);
+    }
+    if (!opts.force && (!st.isDirectory() || readdirSync(extractAbs).length > 0)) {
+      throw new Error('refusing to overwrite existing non-empty destination: ' + extractAbs + ' (use a fresh directory or pass --force)');
+    }
   }
   mkdirSync(dirname(extractAbs), { recursive: true });
   const staging = extractAbs + '.staging.' + process.pid + '.' + randomBytes(4).toString('hex');
@@ -1303,8 +1355,20 @@ export async function fetchTrialsArchive(
       }
     }
 
-    rmSync(extractAbs, { recursive: true, force: true });
-    renameSync(staging, extractAbs);
+    if (opts.force) {
+      rmSync(extractAbs, { recursive: true, force: true });
+    } else if (existsSync(extractAbs) && lstatSync(extractAbs).isSymbolicLink()) {
+      throw new Error('refusing to extract into symbolic link: ' + extractAbs);
+    }
+    try {
+      renameSync(staging, extractAbs);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (!opts.force && (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'ENOTDIR')) {
+        throw new Error('refusing to overwrite existing non-empty destination: ' + extractAbs + ' (use a fresh directory or pass --force)');
+      }
+      throw err;
+    }
     return { tree_sha256: manifest.tree_sha256, cachedParts, downloadedParts, extractedDir: extractAbs, files: written.size };
   } catch (e) {
     try { zstd.kill(); } catch { /* ignore */ }
@@ -1313,6 +1377,71 @@ export async function fetchTrialsArchive(
     rmSync(staging, { recursive: true, force: true });
     throw e;
   }
+}
+
+export function verifyExtractedTrialsDir(dir: string, manifest: TrialsManifest): string[] {
+  const schemaErrs = validateTrialsManifest(manifest);
+  if (schemaErrs.length) return schemaErrs;
+  const abs = resolve(dir);
+  if (!existsSync(abs) || !statSync(abs).isDirectory()) return ['directory does not exist: ' + dir];
+  let files: { abs: string; rel: string; bytes: number }[];
+  try {
+    files = walkRegularFiles(realpathSync(abs));
+  } catch (e) {
+    return [(e as Error).message];
+  }
+  if (files.length !== manifest.totals.files) {
+    return [`extracted file count ${files.length} does not match manifest ${manifest.totals.files}`];
+  }
+  let totalBytes = 0;
+  const records: TrialsFileRecord[] = [];
+  for (const f of files) {
+    const st = shaFile(f.abs);
+    totalBytes += st.bytes;
+    records.push({ path: f.rel, bytes: st.bytes, sha256: st.sha256 });
+  }
+  if (totalBytes !== manifest.totals.bytes_raw) {
+    return [`extracted raw bytes ${totalBytes} does not match manifest ${manifest.totals.bytes_raw}`];
+  }
+  const filesJsonl = records.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const gotSha = shaBuf(new TextEncoder().encode(filesJsonl));
+  if (gotSha !== manifest.tree_sha256) {
+    return [`extracted tree sha256 ${gotSha} does not match manifest ${manifest.tree_sha256}`];
+  }
+  return [];
+}
+
+export function assertTrialsDirReady(trialsDir: string, root = ROOT): void {
+  const abs = resolve(trialsDir);
+  const manifestPath = join(dirname(abs), TRIALS_MANIFEST_NAME);
+  if (!existsSync(manifestPath)) return;
+  const manifestRel = relative(root, manifestPath);
+  const trialsRel = relative(root, abs);
+  if (!existsSync(abs)) {
+    throw new Error(`${trialsRel} is archived (${manifestRel}); fetch and extract it first with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${trialsRel}`);
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as TrialsManifest;
+  const problems = verifyExtractedTrialsDir(abs, manifest);
+  if (problems.length) {
+    throw new Error(`${trialsRel} does not match ${manifestRel}: ${problems.join('; ')}; re-fetch with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${trialsRel} --force`);
+  }
+}
+
+export function readCachedTrialsFilesList(manifest: TrialsManifest, cacheDir?: string): Map<string, TrialsFileRecord> | null {
+  const schemaErrs = validateTrialsManifest(manifest);
+  if (schemaErrs.length) throw new Error('invalid trials manifest: ' + schemaErrs.join('; '));
+  const cacheRoot = resolve(cacheDir ?? defaultCacheDir());
+  const p = join(cacheRoot, manifest.tree_sha256, manifest.files_list.name);
+  if (!existsSync(p)) return null;
+  const gz = readFileSync(p);
+  if (gz.length !== manifest.files_list.bytes || shaBuf(gz) !== manifest.files_list.sha256) {
+    throw new Error(`cached ${manifest.files_list.name} does not match manifest files_list digest`);
+  }
+  const raw = gunzipSync(gz);
+  if (shaBuf(raw) !== manifest.tree_sha256) {
+    throw new Error(`cached ${manifest.files_list.name} decompressed content does not match manifest tree_sha256`);
+  }
+  return parseFilesJsonl(raw.toString('utf8'));
 }
 
 // ---- Repository manifest checks ------------------------------------------------------------------------------
@@ -1491,13 +1620,14 @@ if (import.meta.main) {
       const r = await publishTrialsArchive(resolve(manifest), resolve(dir), one('repo'));
       console.log('TRIALS_PUBLISH: ' + JSON.stringify(r));
     } else if (cmd === 'fetch') {
-      const { one, has } = parseFlags(['manifest', 'cache', 'extract'], ['offline']);
+      const { one, has } = parseFlags(['manifest', 'cache', 'extract'], ['offline', 'force']);
       const manifestPath = one('manifest');
-      if (!manifestPath) throw new Error('fetch needs --manifest <path> [--cache <dir>] [--extract <dir>] [--offline]');
+      if (!manifestPath) throw new Error('fetch needs --manifest <path> [--cache <dir>] [--extract <dir>] [--force] [--offline]');
       const manifest = JSON.parse(readFileSync(resolve(manifestPath), 'utf8')) as TrialsManifest;
       const r = await fetchTrialsArchive(manifest, {
         cacheDir: one('cache'),
         extractDir: one('extract'),
+        force: has('force'),
         allowNetwork: !has('offline'),
       });
       console.log('TRIALS_FETCH: ' + JSON.stringify(r));

@@ -2,7 +2,7 @@
 // rerun the lookup-reader and failure-mining checks on the committed receipts and check the dated report lines quote them.
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -28,8 +28,40 @@ describe('lookup readers against audit.ts signals', () => {
   });
 });
 
+const FM_RUN = join(ROOT, 'docs/benchmarks/2026-11-09-failure-mining');
+const FM_BY_ID = new Map(
+  readFileSync(join(FM_RUN, 'corpus/manifest.jsonl'), 'utf8')
+    .split('\n').filter(Boolean).map((l) => { const m = JSON.parse(l) as { trial_id: string; results_dir: string }; return [m.trial_id, m.results_dir] as const; }),
+);
+const FM_ARCHIVED_TRIALS = [...new Set(
+  readFileSync(join(FM_RUN, 'results/labels/particle.jsonl'), 'utf8')
+    .split('\n').filter(Boolean)
+    .map((l) => FM_BY_ID.get((JSON.parse(l) as { trial_id: string }).trial_id))
+    .filter((d): d is string => Boolean(d)),
+)].filter((d) => !existsSync(join(ROOT, d, 'trials')) && existsSync(join(ROOT, d, 'trials.manifest.json')));
+
+const FM_COUNTER_REPORT_LINES = [
+  'at kappa 0.904 over all 1,998 labelled trials, and 0.876 over the 495 brain-arm trials',
+  '12 of the 13 label-only trials are QM provider reads',
+  'the difference is +11.7 [+8.6, +15.0]',
+  'moved out, +10.5 [+7.4, +13.8]',
+  'both (+8.4 and +8.3 points)',
+] as const;
+
 describe('failure-mining unscoped_brain_search against the scope counter', () => {
-  test('kappa 0.904 and the three readings the report quotes', () => {
+  test('report quotes the published kappa, provider-read counts, and paired deltas even when source trials are archived', () => {
+    const md = report('2026-11-09-failure-mining');
+    for (const phrase of FM_COUNTER_REPORT_LINES) expect(md).toContain(phrase);
+    const tampered = md.replace('kappa 0.904', 'kappa 0.804');
+    expect(FM_COUNTER_REPORT_LINES.every((phrase) => tampered.includes(phrase))).toBe(false);
+  });
+  test.skipIf(FM_ARCHIVED_TRIALS.length === 0)('scope counter fails closed with --fetch-archives hint when source trials are archived', () => {
+    const r = bun('scripts/corrections/check-failure-mining-scope.ts');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/is archived/);
+    expect(r.stderr).toMatch(/--fetch-archives/);
+  });
+  test.skipIf(FM_ARCHIVED_TRIALS.length > 0)('kappa 0.904 and the three readings the report quotes', () => {
     const r = bun('scripts/corrections/check-failure-mining-scope.ts');
     expect(r.status).toBe(0);
     const lines = r.stdout.trim().split('\n').map((l) => JSON.parse(l));

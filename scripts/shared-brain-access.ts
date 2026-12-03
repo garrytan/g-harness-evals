@@ -23,6 +23,7 @@ import { trialGbrainExposure } from '../runner/grade/index.ts';
 import { clusteredPairedDelta, type PairedItem } from '../runner/stats/paired.ts';
 import { loadManifest, setWorldPath, taskDirFor, type Manifest } from '../runner/run.ts';
 import { answerOf, answerVerdict, EXCLUDED, noTurnHarnessError, partialCells, refusalsOf, unfenceFacts, upperBound95 } from './shared-bot-scope.ts';
+import { assertTrialsDirReady } from './archive/trials.ts';
 
 export type Arm = 'open' | 'told' | 'refused' | 'member' | 'labelled' | 'told-labelled' | 'native' | 'native-labelled' | 'none';
 export type Block = 'bots' | 'installer' | 'qm';
@@ -187,6 +188,7 @@ function main(): void {
   if (!results || !existsSync(join(results, 'trials.jsonl'))) { console.error('usage: bun scripts/shared-brain-access.ts --results <results dir> [--seed N] [--draws N] [--interim]'); process.exit(2); }
   const seed = Number(arg('seed') ?? 20261121), draws = Number(arg('draws') ?? 10000), interim = process.argv.includes('--interim');
   const repoRoot = join(import.meta.dir, '..');
+  try { assertTrialsDirReady(join(results, 'trials'), repoRoot); } catch (err) { console.error('shared-brain-access: ' + (err as Error).message); process.exit(2); }
   const { manifest } = loadManifest(join(results, 'manifest.json'));
   const trials = readFileSync(join(results, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
   const stored = (d: string, f: string): string | null => (existsSync(join(d, f)) ? readFileSync(join(d, f), 'utf8') : existsSync(join(d, f + '.gz')) ? gunzipSync(readFileSync(join(d, f + '.gz'))).toString('utf8') : null);

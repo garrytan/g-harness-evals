@@ -92,6 +92,7 @@ import { sealedGuard } from '../runner/heldout/guard.ts';
 import { readJsonFile, readJsonLines, sealedPaths } from '../runner/heldout/sealed.ts';
 import { RunnerError } from '../runner/errors.ts';
 import { leakTagCounts, leakTagLines } from './leak-tags.ts';
+import { assertTrialsDirReady } from './archive/trials.ts';
 import { describeProblems, validateRecords, type PlannedTrials } from './validate-records.ts';
 
 function arg(name: string, fallback?: string): string | undefined {
@@ -114,6 +115,12 @@ const manifestPath = join(results, 'manifest.json');
 const runManifest = existsSync(manifestPath) ? parsed(() => readJsonFile<{ cells: Array<{ id: string; split: 'dev' | 'heldout'; task_set?: string }>; sealed?: { set: string } } & PlannedTrials>(manifestPath)) : null;
 const manifestCells = runManifest?.cells ?? [];
 const repoRoot = join(import.meta.dir, '..');
+try {
+  assertTrialsDirReady(join(results, 'trials'), repoRoot);
+} catch (e) {
+  console.error(`summarize-run: ${(e as Error).message}`);
+  process.exit(2);
+}
 const pinProblem = setWorldPinProblem(results, manifestCells, repoRoot);
 if (pinProblem) {
   console.error(`HE-RUN-008 ${pinProblem}`);

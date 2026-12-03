@@ -3,7 +3,7 @@
 // against what the corrections, the recall rerun's report and the changelog publish.
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TurnWindow, WorldSnapshot } from '../runner/contracts.ts';
@@ -17,7 +17,12 @@ const scratch = (name: string) => mkdtempSync(join(tmpdir(), `he-corrections-${n
 const bun = (args: string[]) => spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', env: CLEAN_ENV });
 // The public copy holds the frontier-harness per-trial results back for one export (publication/manifest.json), and the
 // reproducer reads them, so there the byte-for-byte rebuild is skipped with a line naming the absent files.
-const HELD = ['docs/benchmarks/2026-11-07-frontier-harness/results/merged', 'docs/benchmarks/2026-11-07-frontier-harness/results/extension/merged'].filter((p) => !existsSync(join(ROOT, p)));
+const isArchivedTrials = (p: string) =>
+  !existsSync(join(ROOT, p)) && existsSync(join(ROOT, p.replace(/\/trials$/, '/trials.manifest.json')));
+const HELD = [
+  ...['docs/benchmarks/2026-11-07-frontier-harness/results/merged', 'docs/benchmarks/2026-11-07-frontier-harness/results/extension/merged'].filter((p) => !existsSync(join(ROOT, p))),
+  ...['docs/benchmarks/2026-11-04-matrix-mu/results/trials'].filter(isArchivedTrials),
+];
 if (HELD.length) console.log(`SKIP reproduce-2026-11-09.sh --check: held frontier results absent in this copy: ${HELD.join(', ')}`);
 
 describe('2026-11-09 corrections: the sensitivity rows rebuild from committed receipts', () => {
@@ -54,14 +59,57 @@ describe('the withhold rule', () => {
   });
 });
 
+const RECALL_RERUN_TRIALS = [
+  'docs/benchmarks/2026-11-10-harness-zero-h2h-recall-rerun/results/trials',
+].filter(isArchivedTrials);
+
 describe('the recall rerun analysis', () => {
-  test('recall-rerun-analysis.ts rebuilds the committed analysis files byte for byte', () => {
+  test.skipIf(RECALL_RERUN_TRIALS.length > 0)('recall-rerun-analysis.ts rebuilds the committed analysis files byte for byte', () => {
     const out = scratch('rr');
     const run = 'docs/benchmarks/2026-11-10-harness-zero-h2h-recall-rerun';
     const r = bun(['scripts/corrections/recall-rerun-analysis.ts', '--rerun', `${run}/results`, '--published', 'docs/benchmarks/2026-11-06-harness-zero-h2h/results', '--out', out]);
     expect(r.status).toBe(0);
     for (const f of ['analysis.json', 'analysis.md']) expect(readFileSync(join(out, f), 'utf8')).toBe(readFileSync(join(ROOT, run, 'analysis', f), 'utf8'));
   }, 120_000);
+
+  test.skipIf(RECALL_RERUN_TRIALS.length === 0)('recall-rerun-analysis.ts fails closed on archived and partial trials/', () => {
+    const out = scratch('rr-archived');
+    const run = 'docs/benchmarks/2026-11-10-harness-zero-h2h-recall-rerun';
+    const r = bun(['scripts/corrections/recall-rerun-analysis.ts', '--rerun', `${run}/results`, '--published', 'docs/benchmarks/2026-11-06-harness-zero-h2h/results', '--out', out]);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('is archived');
+    const partial = scratch('rr-partial');
+    try {
+      mkdirSync(join(partial, 'trials'), { recursive: true });
+      cpSync(join(ROOT, run, 'results/trials.jsonl'), join(partial, 'trials.jsonl'));
+      cpSync(join(ROOT, run, 'results/trials.manifest.json'), join(partial, 'trials.manifest.json'));
+      const rp = bun(['scripts/corrections/recall-rerun-analysis.ts', '--rerun', partial, '--published', 'docs/benchmarks/2026-11-06-harness-zero-h2h/results', '--out', out]);
+      expect(rp.status).toBe(2);
+      expect(rp.stderr).toContain('does not match');
+    } finally {
+      rmSync(partial, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!isArchivedTrials('docs/benchmarks/2026-11-04-matrix-mu/results/trials'))('regrade-sensitivity.ts fails closed on archived and partial trials/', () => {
+    const out = scratch('mu-archived');
+    const muRes = join(ROOT, 'docs/benchmarks/2026-11-04-matrix-mu/results');
+    const mu = bun(['scripts/corrections/regrade-sensitivity.ts', '--results', 'docs/benchmarks/2026-11-04-matrix-mu/results', '--rule', 'both', '--out', out]);
+    expect(mu.status).toBe(2);
+    expect(mu.stderr).toContain('is archived');
+    const partial = scratch('mu-partial');
+    try {
+      mkdirSync(join(partial, 'trials'), { recursive: true });
+      cpSync(join(muRes, 'manifest.json'), join(partial, 'manifest.json'));
+      cpSync(join(muRes, 'trials.jsonl'), join(partial, 'trials.jsonl'));
+      cpSync(join(muRes, 'trials.manifest.json'), join(partial, 'trials.manifest.json'));
+      const mp = bun(['scripts/corrections/regrade-sensitivity.ts', '--results', partial, '--rule', 'both', '--out', out]);
+      expect(mp.status).toBe(2);
+      expect(mp.stderr).toContain('does not match');
+    } finally {
+      rmSync(partial, { recursive: true, force: true });
+    }
+  });
 });
 
 const PRE_FIX_RECALL_TRIALS = [

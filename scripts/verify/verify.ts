@@ -143,6 +143,7 @@ export async function verifyRun(root: string, recipe: Recipe, keepOrOpts: boolea
   try {
     mirror(src, shadow, outputs);
     let hydrateFailed = false;
+    const hydratedTargets: string[] = [];
     if (missingArchives.length && opts.fetchArchives && recipe.uses_trials_archive) {
       const shadowReal = realpathSync(shadow);
       for (const { rel, manifest } of missingArchives) {
@@ -159,6 +160,7 @@ export async function verifyRun(root: string, recipe: Recipe, keepOrOpts: boolea
             extractDir: targetDir,
             allowNetwork: !opts.offline,
           });
+          hydratedTargets.push(manifest.target);
         } catch (e) {
           result.failures.push(rel + ': could not hydrate archived trials into scratch: ' + (e as Error).message);
           hydrateFailed = true;
@@ -166,11 +168,45 @@ export async function verifyRun(root: string, recipe: Recipe, keepOrOpts: boolea
         }
       }
     }
+    // Some scripts and committed manifests read docs/benchmarks/<run>/... relative to cwd; when --fetch-archives
+    // hydrated archived trials into scratch, run steps with a scratch repo root overlay that mirrors the committed
+    // run folder plus symlinks to the hydrated archive targets, while resolving run-local scripts from root so their
+    // relative imports keep pointing into the real repository.
+    let overlayRoot: string | null = null;
+    if (!hydrateFailed && hydratedTargets.length) {
+      overlayRoot = join(tmp, 'overlay-root');
+      mkdirSync(overlayRoot, { recursive: true });
+      for (const e of readdirSync(root, { withFileTypes: true })) {
+        if (e.name === 'docs' || e.name === SCRATCH) continue;
+        symlinkSync(join(root, e.name), join(overlayRoot, e.name));
+      }
+      mkdirSync(join(overlayRoot, 'docs', 'benchmarks'), { recursive: true });
+      for (const e of readdirSync(join(root, 'docs'), { withFileTypes: true })) {
+        if (e.name === 'benchmarks') continue;
+        symlinkSync(join(root, 'docs', e.name), join(overlayRoot, 'docs', e.name));
+      }
+      for (const e of readdirSync(join(root, 'docs', 'benchmarks'), { withFileTypes: true })) {
+        if (e.name === recipe.run) continue;
+        symlinkSync(join(root, 'docs', 'benchmarks', e.name), join(overlayRoot, 'docs', 'benchmarks', e.name));
+      }
+      const overlayRun = join(overlayRoot, 'docs', 'benchmarks', recipe.run);
+      mirror(src, overlayRun, []);
+      for (const target of hydratedTargets) {
+        const dest = join(overlayRun, target);
+        mkdirSync(dirname(dest), { recursive: true });
+        symlinkSync(join(shadow, target), dest);
+      }
+    }
     const env = scrubbedEnv(tmp);
+    const runPrefix = 'docs/benchmarks/' + recipe.run + '/';
     for (const [i, s] of (hydrateFailed ? [] : steps).entries()) {
-      const args = s.cmd.map((a) => a.replaceAll('{run}', shadow).replaceAll('{src}', src).replaceAll('{repo}', root));
+      const useOverlay = overlayRoot !== null;
+      const args = s.cmd.map((a, idx) => {
+        const sub = a.replaceAll('{run}', shadow).replaceAll('{src}', src).replaceAll('{repo}', root);
+        return useOverlay && idx === 1 && sub.startsWith(runPrefix) && existsSync(join(root, sub)) ? join(root, sub) : sub;
+      });
       const cmd = args[0] === 'bun' ? [process.execPath, '--no-env-file', ...args.slice(1)] : args;
-      const r = await run(cmd, root, env, s.timeout_s ?? 900);
+      const r = await run(cmd, useOverlay ? overlayRoot! : root, env, s.timeout_s ?? 900);
       const shown = s.cmd.join(' ');
       if (s.self_check && !r.timedOut && r.code === 1) {
         const said = (r.stdout + r.stderr).trim().split('\n').filter((l) => !l.startsWith('gstack bun shim')).slice(-5).join('\n    ');

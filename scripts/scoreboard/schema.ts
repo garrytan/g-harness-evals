@@ -35,7 +35,7 @@ export interface CantRun { harness: string; model: string; reason: string }
 // and the metered spend no trial record holds, which the analysis counts in the cell's cost, is spread over the cell's
 // tasks in proportion to their recorded spend. An extra_usd field written -name is taken off instead of added.
 export interface PairedCostCorrection { label: string; link: string; regrade?: 'withhold' | 'v031' | 'both'; reservations?: 'harbor' | 'matrix'; cut?: { label: string; link: string } }
-export interface PairedCostSource { trials: string | string[]; lookup_fails?: string; extra_usd?: string[]; correction?: PairedCostCorrection; analysis?: Source; seed: Source; draws: Source }
+export interface PairedCostSource { trials: string | string[]; lookup_fails?: string; extra_usd?: string[]; correction?: PairedCostCorrection; analysis?: Source; seed: Source; draws: Source; archived_table_sha256?: string; archived_trials_tree_sha256?: string; archived_config_sha256?: string }
 
 export const EFFORT_MODES = ['effort-pinned', 'shipped-default'] as const;
 export type EffortMode = (typeof EFFORT_MODES)[number];
@@ -118,6 +118,7 @@ export function validateEntry(e: unknown, where: string): Entry {
     if (pc.extra_usd !== undefined && (!Array.isArray(pc.extra_usd) || !pc.extra_usd.every((f) => typeof f === 'string' && /^-?[a-z_]+(\.[a-z_]+)*$/.test(f)))) errors.push(`${where}: paired_cost.extra_usd must be a list of dotted field names, each optionally after -`);
     if (pc.analysis !== undefined && (!pc.analysis?.file || !pc.analysis?.path || !inRun(pc.analysis.file))) errors.push(`${where}: paired_cost.analysis needs file and path, inside the run folder`);
     for (const k of ['seed', 'draws'] as const) if (!pc[k]?.file || !pc[k]?.path) errors.push(`${where}: paired_cost.${k} needs file and path`);
+    for (const k of ['archived_table_sha256', 'archived_trials_tree_sha256', 'archived_config_sha256'] as const) if (pc[k] !== undefined && (typeof pc[k] !== 'string' || !/^[0-9a-f]{64}$/.test(pc[k]))) errors.push(`${where}: paired_cost.${k} must be 64 lowercase hex characters`);
     const c = pc.correction;
     if (c !== undefined && (typeof c?.label !== 'string' || !c.label || typeof c.link !== 'string' || !c.link.startsWith('docs/corrections/') || c.link.split('/').includes('..')
       || (c.regrade !== undefined && !['withhold', 'v031', 'both'].includes(c.regrade)) || (c.reservations !== undefined && !['harbor', 'matrix'].includes(c.reservations))

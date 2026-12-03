@@ -27,7 +27,7 @@ bun scripts/archive/trials.ts pack --run <run> --target results/trials --out <di
 bun scripts/archive/trials.ts verify --manifest <dir>/results-trials.trials.manifest.json --dir <dir> --compare docs/benchmarks/<run>/results/trials
 bun scripts/archive/trials.ts publish --manifest <dir>/results-trials.trials.manifest.json --dir <dir> --repo garrytan/g-harness-evals
 
-# Fetch and unpack an archived trials/ directory into a local scratch folder
+# Fetch and unpack an archived trials/ directory into a fresh local folder (add --force to replace a non-empty folder)
 bun scripts/archive/trials.ts fetch --manifest docs/benchmarks/<run>/results/trials.manifest.json --extract <dir>
 
 # Validate every committed trials.manifest.json against schema and docs/archive/index.json

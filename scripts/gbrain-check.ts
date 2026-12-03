@@ -1518,7 +1518,7 @@ export function planRecall(path: string, tasks: string[] | null, routes: boolean
       const trialsDir = m ? `${m[1]}trials` : null;
       const hint = manifest && trialsDir && existsSync(resolve(root, manifest))
         ? existsSync(resolve(root, trialsDir))
-          ? `; per-trial logs are archived — fetch into a fresh directory with: bun scripts/archive/trials.ts fetch --manifest ${manifest} --extract <dir> (--extract replaces its target directory)`
+          ? `; per-trial logs are archived — fetch into a fresh directory with: bun scripts/archive/trials.ts fetch --manifest ${manifest} --extract <dir>, then copy missing files into ${trialsDir} without overwriting existing files (--extract requires a fresh directory, or --force to replace an existing one)`
           : `; per-trial logs are archived — fetch them with: bun scripts/archive/trials.ts fetch --manifest ${manifest} --extract ${trialsDir}`
         : '';
       throw new RunnerError('HE-RUN-002', 'missing recall event log ' + events + hint);

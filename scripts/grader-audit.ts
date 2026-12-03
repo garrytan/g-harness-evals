@@ -45,6 +45,7 @@ import { setWorldPath, taskSetDir } from '../runner/run.ts';
 import type { World } from '../world/types.ts';
 import { taxonomyForRun } from './taxonomy.ts';
 import { buildPacket, capPacket, DEFAULT_CAP_TOKENS, findTaskDir, hashPacket, PACKET_VERSION, type HashedPacket, type Packet } from './failure-mining/packet.ts';
+import { assertTrialsDirReady, defaultCacheDir, readAndValidateRunTrialManifests, readCachedTrialsFilesList } from './archive/trials.ts';
 import { createLlm, LlmError, type Llm, type ModelId, type Transport } from './failure-mining/llm.ts';
 
 export const AUDIT_SCHEMA = 'grader-audit/1';
@@ -376,6 +377,15 @@ export async function runAudit(o: AuditOptions): Promise<{ audit: Audit; markdow
   if (!(Number.isInteger(perArm) && perArm >= DEFAULT_PER_ARM)) throw new AuditError(`--per-arm must be a whole number of at least ${DEFAULT_PER_ARM}`);
   if (!(maxShare >= 0 && maxShare <= DEFAULT_MAX_SHARE)) throw new AuditError(`--max-share must be between 0 and ${DEFAULT_MAX_SHARE}`);
   const run = readRun(o.runDir, o.regraded);
+  const trialsDir = join(run.results, 'trials');
+  const trialsManifest = join(run.results, 'trials.manifest.json');
+  if (existsSync(trialsManifest)) {
+    try {
+      assertTrialsDirReady(trialsDir, ROOT);
+    } catch (err) {
+      throw new AuditError(`${run.run}: ${(err as Error).message}`);
+    }
+  }
   const sample = drawSample(run.rows, run.run, perArm, readableIn(run.results));
   const byId = new Map(run.rows.map((r) => [r.trial_id, r]));
   const sampledIds = [...sample.values()].flatMap((s) => s.ids).sort();
@@ -472,18 +482,77 @@ export async function runAudit(o: AuditOptions): Promise<{ audit: Audit; markdow
 
 export const auditPaths = (runDir: string) => ({ json: join(resolve(runDir), 'grader-audit.json'), md: join(resolve(runDir), 'grader-audit.md'), na: join(resolve(runDir), 'grader-audit.na.json') });
 
+export interface CheckAuditOptions {
+  archiveCacheDir?: string;
+  allowUncheckedArchive?: boolean;
+}
+
+export interface CheckAuditResult {
+  problems: string[];
+  eventsUnchecked: boolean;
+  manifestRel?: string;
+}
+
 /** Keyless: the committed audit still matches its run's trials, overrides and markdown, uses the standard settings,
  *  and passed. */
-export function checkAudit(runDir: string): string[] {
+export function checkAuditDetailed(runDir: string, opts: CheckAuditOptions = {}): CheckAuditResult {
   const p = auditPaths(runDir);
-  if (!existsSync(p.json)) return [`no grader-audit.json in ${runDir}. Run bun scripts/grader-audit.ts --run ${runDir} --lease-usd <cap> first.`];
+  if (!existsSync(p.json)) return { problems: [`no grader-audit.json in ${runDir}. Run bun scripts/grader-audit.ts --run ${runDir} --lease-usd <cap> first.`], eventsUnchecked: false };
   const a = JSON.parse(readFileSync(p.json, 'utf8')) as Audit;
-  if (a.schema !== AUDIT_SCHEMA) return [`grader-audit.json has schema ${a.schema}; this script reads ${AUDIT_SCHEMA}`];
+  if (a.schema !== AUDIT_SCHEMA) return { problems: [`grader-audit.json has schema ${a.schema}; this script reads ${AUDIT_SCHEMA}`], eventsUnchecked: false };
   const run = readRun(runDir, a.grading === 'regraded');
   const problems: string[] = [];
+  let eventsUnchecked = false;
+  let manifestRel: string | undefined;
   if (a.seed !== run.run || a.per_arm < DEFAULT_PER_ARM || a.max_share > DEFAULT_MAX_SHARE || a.min_flagged !== MIN_FLAGGED) problems.push(`the audit used non-standard settings (seed ${a.seed}, ${a.per_arm} per arm, share ${a.max_share}); the seed must be the run folder's name, at least ${DEFAULT_PER_ARM} per arm and a share of at most ${DEFAULT_MAX_SHARE}`);
   if (run.trialsSha !== a.trials_sha256 || run.regradedSha !== a.regraded_sha256) problems.push('the trial records changed after the audit. Run the audit again.');
-  const sample = drawSample(run.rows, a.seed, a.per_arm, readableIn(run.results));
+  const trialsDir = join(run.results, 'trials');
+  const trialsManifest = join(run.results, 'trials.manifest.json');
+  let readable = readableIn(run.results);
+  if (existsSync(trialsDir) && existsSync(trialsManifest)) {
+    try {
+      assertTrialsDirReady(trialsDir, ROOT);
+    } catch (err) {
+      problems.push((err as Error).message);
+    }
+  } else if (!existsSync(trialsDir) && existsSync(trialsManifest)) {
+    manifestRel = relative(ROOT, trialsManifest);
+    const validated = readAndValidateRunTrialManifests(run.runDir, run.run);
+    const targetRel = relative(run.runDir, trialsDir);
+    const entry = validated.manifests.find((m) => m.manifest.target === targetRel);
+    if (validated.errors.length || !entry) {
+      problems.push(`invalid trials manifest for archived per-trial files: ${validated.errors.join('; ') || targetRel}`);
+    } else if (entry.manifest.totals.files < a.trials.length) {
+      problems.push(`invalid trials manifest for archived per-trial files: archive lists ${entry.manifest.totals.files} file(s), fewer than the ${a.trials.length} audited trial(s)`);
+    } else {
+      let filesMap: Map<string, unknown> | null = null;
+      let filesListError = false;
+      const cacheDir = opts.archiveCacheDir ?? defaultCacheDir();
+      try {
+        filesMap = readCachedTrialsFilesList(entry.manifest, cacheDir);
+      } catch (err) {
+        filesListError = true;
+        problems.push((err as Error).message);
+      }
+      if (filesMap) {
+        readable = (t: TrialRecord) => {
+          if (failedChecks(t).length === 0) return false;
+          const relEvents = relative(trialsDir, join(trialDir(run.results, t.trial_id), 'events.jsonl')).replace(/\\/g, '/');
+          return filesMap!.has(relEvents);
+        };
+      } else if (filesListError) {
+        readable = (t: TrialRecord) => failedChecks(t).length > 0;
+      } else if (a.unreadable.length > 0) {
+        problems.push(`grader-audit.json excludes ${a.unreadable.length} unreadable trial(s) whose missing events.jsonl cannot be verified while results/trials is archived; fetch the archive to verify`);
+      } else if (!opts.allowUncheckedArchive) {
+        problems.push(`results/trials is archived (${manifestRel}) and its file list is not cached; run bun scripts/archive/trials.ts fetch --manifest ${manifestRel} to verify event-log membership, or pass --allow-archived-events to check metadata only`);
+      } else {
+        eventsUnchecked = true;
+        readable = (t: TrialRecord) => failedChecks(t).length > 0;
+      }
+    }
+  }
+  const sample = drawSample(run.rows, a.seed, a.per_arm, readable);
   const want = [...sample.values()].flatMap((s) => s.ids).sort();
   if (JSON.stringify(want) !== JSON.stringify(a.trials.map((t) => t.trial_id).sort())) problems.push(`the audited trials are not the sample that seed ${a.seed} draws from trials.jsonl`);
   if (JSON.stringify([...sample.values()].flatMap((s) => s.unreadable).sort()) !== JSON.stringify(a.unreadable)) problems.push('the trials counted as not readable differ from the trial files on disk');
@@ -505,18 +574,22 @@ export function checkAudit(runDir: string): string[] {
   if (JSON.stringify(t) !== JSON.stringify({ arms: a.arms, outcome: a.outcome, repeated: a.repeated })) problems.push('the counts in grader-audit.json do not follow from its trials');
   if (!existsSync(p.md) || readFileSync(p.md, 'utf8') !== renderMarkdown(a)) problems.push('grader-audit.md is missing or was edited by hand. Run the audit again to rewrite it.');
   if (a.outcome !== 'passed') problems.push(`the audit failed in ${a.arms.filter((x) => !x.passed).map((x) => x.arm).join(', ')}. See grader-audit.md.`);
-  return problems;
+  return { problems, eventsUnchecked, manifestRel };
+}
+
+export function checkAudit(runDir: string, opts?: string | CheckAuditOptions): string[] {
+  return checkAuditDetailed(runDir, typeof opts === 'string' ? { archiveCacheDir: opts } : opts).problems;
 }
 
 /** Every run folder under benchDir: dated on or after REQUIRED_FROM with results/trials.jsonl and report.md, it needs a
  *  passing audit or a grader-audit.na.json with a reason; any committed audit must pass its check. */
-export function requiredAuditProblems(benchDir: string): Array<{ run: string; problems: string[] }> {
+export function requiredAuditProblems(benchDir: string, opts: CheckAuditOptions = {}): Array<{ run: string; problems: string[] }> {
   const out: Array<{ run: string; problems: string[] }> = [];
   if (!existsSync(benchDir)) return out;
   for (const d of readdirSync(benchDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
     const dir = join(benchDir, d);
     const p = auditPaths(dir);
-    if (existsSync(p.json)) { const problems = checkAudit(dir); if (problems.length) out.push({ run: d, problems }); continue; }
+    if (existsSync(p.json)) { const problems = checkAudit(dir, opts); if (problems.length) out.push({ run: d, problems }); continue; }
     const date = /^(\d{4}-\d{2}-\d{2})-/.exec(d)?.[1];
     if (!date || date < REQUIRED_FROM || !existsSync(join(dir, 'results', 'trials.jsonl')) || !existsSync(join(dir, 'report.md'))) continue;
     if (existsSync(p.na)) {
@@ -535,14 +608,21 @@ if (import.meta.main) {
   const runDir = one('run');
   if (!runDir) {
     console.error('usage: bun scripts/grader-audit.ts --run docs/benchmarks/<run> [--lease-usd <n>] [--regraded] [--per-arm 10] [--max-share 0.2] [--cache-dir <dir>] [--proxy-dir <dir>] [--tasks <dir>] [--world <file>]');
-    console.error('       bun scripts/grader-audit.ts --check --run docs/benchmarks/<run>');
+    console.error('       bun scripts/grader-audit.ts --check --run docs/benchmarks/<run> [--archive-cache <dir>] [--allow-archived-events]');
     process.exit(2);
   }
   try {
     if (argv.includes('--check')) {
-      const problems = checkAudit(runDir);
-      if (problems.length) { for (const p of problems) console.error(`grader-audit: ${p}`); process.exit(1); }
-      console.log(`grader-audit: ${runDir} passed and matches its trials`);
+      const res = checkAuditDetailed(runDir, {
+        archiveCacheDir: one('archive-cache'),
+        allowUncheckedArchive: argv.includes('--allow-archived-events'),
+      });
+      if (res.problems.length) { for (const p of res.problems) console.error(`grader-audit: ${p}`); process.exit(1); }
+      if (res.eventsUnchecked) {
+        console.log(`grader-audit: ${runDir} metadata passed (per-trial events.jsonl archived and unchecked; run bun scripts/archive/trials.ts fetch --manifest ${res.manifestRel} to verify event-log membership)`);
+      } else {
+        console.log(`grader-audit: ${runDir} passed and matches its trials`);
+      }
       process.exit(0);
     }
     const num = (name: string) => (one(name) === undefined ? undefined : Number(one(name)));

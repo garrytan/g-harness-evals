@@ -463,6 +463,41 @@ describe('archived trials/ manifests and --fetch-archives', () => {
     }
   });
 
+  test.skipIf(!hasZstd)('--fetch-archives --offline runs fixed-path self_check steps through a scratch overlay root without mutating the checkout', async () => {
+    const f = fixture({ passes: 3, scored: 4 }, {
+      uses_trials_archive: true,
+      steps: [
+        { cmd: ['bun', 'gen.ts', '{run}'], outputs: ['results/summary.json', 'results/summary.md'] },
+        { cmd: ['bun', 'docs/benchmarks/' + RUN + '/self-check.ts', '--check'], self_check: true },
+      ],
+    });
+    const out = mkdtempSync(join(tmpdir(), 'verify-overlay-out-'));
+    const cache = mkdtempSync(join(tmpdir(), 'verify-overlay-cache-'));
+    try {
+      writeFileSync(join(f.root, 'docs/benchmarks', RUN, 'self-check.ts'), [
+        "import { readFileSync } from 'node:fs';",
+        "const rec = JSON.parse(readFileSync('docs/benchmarks/' + " + JSON.stringify(RUN) + " + '/results/trials/t0/record.json', 'utf8'));",
+        "if (!rec.passed) process.exit(1);",
+      ].join('\n') + '\n');
+      const srcTrials = join(f.root, 'docs/benchmarks', RUN, 'results/trials');
+      const packed = await packTrialsDir({ run: RUN, target: 'results/trials', srcDir: srcTrials, outDir: out, level: 3 });
+      rmSync(srcTrials, { recursive: true, force: true });
+      writeFileSync(join(f.root, 'docs/benchmarks', RUN, 'results/trials.manifest.json'), JSON.stringify(packed.manifest, null, 2) + '\n');
+      const bucket = join(cache, packed.manifest.tree_sha256);
+      mkdirSync(bucket, { recursive: true });
+      for (const p of packed.manifest.parts) cpSync(join(out, p.name), join(bucket, p.name));
+
+      const hydrated = await verifyRun(f.root, f.recipe, { fetchArchives: true, archiveCache: cache, offline: true });
+      expect(hydrated.status).toBe('match');
+      expect(hydrated.failures).toEqual([]);
+      expect(existsSync(srcTrials)).toBe(false);
+    } finally {
+      f.cleanup();
+      rmSync(cache, { recursive: true, force: true });
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
   test.skipIf(!hasZstd)('--fetch-archives --offline skips hydrating archives when recipe does not set uses_trials_archive', async () => {
     const f = fixture({ passes: 3, scored: 4 });
     const out = mkdtempSync(join(tmpdir(), 'verify-unused-out-'));

@@ -30,6 +30,7 @@ import { gradeTrial } from '../../runner/grade/index.ts';
 import type { WorldEvent } from '../../world/services/events.ts';
 import { setWorldPath, taskDirFor, type Trial } from '../../runner/run.ts';
 import { trialDirFor } from '../../runner/trial/run.ts';
+import { assertTrialsDirReady } from '../archive/trials.ts';
 
 type Rule = 'withhold' | 'v031' | 'both';
 
@@ -80,6 +81,12 @@ if (import.meta.main) {
     process.exit(2);
   }
   const repoRoot = resolve(import.meta.dir, '..', '..');
+  try {
+    assertTrialsDirReady(join(results, 'trials'), repoRoot);
+  } catch (err) {
+    console.error('regrade-sensitivity: ' + (err as Error).message);
+    process.exit(2);
+  }
   const tasksRoot = resolve(arg('tasks-root') ?? join(repoRoot, 'tasks'));
   const manifest = JSON.parse(readFileSync(join(results, 'manifest.json'), 'utf8')) as { cells: Array<{ id: string; split: 'dev' | 'heldout'; task_set?: string }> };
   const records = jsonl<TrialRecord>(readFileSync(join(results, 'trials.jsonl'), 'utf8'));
