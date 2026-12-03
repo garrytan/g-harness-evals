@@ -40,11 +40,11 @@
 
 | plan | spend stop | projected total | upper 95% | verdict | receipt |
 |---|---|---|---|---|---|
-| 30 counted windows x 1 run x 10 cells (the counted design) | $7,500, the thread's hard stop | $6,401.42 | $9,350.68 | under the stop by $1,098.58; the upper bound is over it | [projection-30w-receipt.json](evidence/projection-30w-receipt.json) |
-| 10 counted windows x 2 runs x 10 cells (the earlier design, for comparison) | $2,880 | $4,146.16 | $6,112.34 | over the stop | [projection-10w-receipt.json](evidence/projection-10w-receipt.json) |
+| 30 counted windows x 1 run x 10 cells (the counted design) | $7,500, the thread's hard stop | $6,401.42 | $9,350.68 | under the stop by $1,098.58; the upper bound is over it | projection-30w-receipt.json |
+| 10 counted windows x 2 runs x 10 cells (the earlier design, for comparison) | $2,880 | $4,146.16 | $6,112.34 | over the stop | projection-10w-receipt.json |
 
 - Both use the pilot's prices for eight cells and the re-pilot's for cx-sol-gstack and cx-sol-both; the first pilot's records for those two cells are left out of the price.
-- The 30-window total counts the whole thread: $166.14 of paid runs and $265.25 of the thread's own model use and machines so far ([spend.json](evidence/spend.json)). The orchestration still to come is not in it, so the real total will be higher.
+- The 30-window total counts the whole thread: $166.14 of paid runs and $265.25 of the thread's own model use and machines so far (spend.json). The orchestration still to come is not in it, so the real total will be higher.
 - A cell's price per ticket is all of its spend over its scored tickets. Wasted attempts (charged reservations, lease refusals, reruns) count, which is why cx-sol-plain prices at $1.21 a ticket against $0.41 a scored ticket. The pilot also cuts the costliest arms short at their lease, so the per-ticket price of later tickets, where the memory files and the brain have grown, is not measured for them.
 
 ## Re-pilot: Codex with gstack, $30 leases (2026-11-30)
@@ -77,7 +77,7 @@ In the smokes, QM sent Opus at effort high on all 13 Opus calls of the week (thi
 - The paid pilot ran from commit d517e7d1 (shard manifests in [evidence/shards/](evidence/shards/)). Its tasks were the task builder's adbe2b84: caddy window.json ef5d2506, in the older list layout. The builder's final head, c2f7d809 (merged at 8ecd5718), has the same 12 tickets, commits and F2P counts in the gzipped layout, and smoke 3 ran it.
 - Pins in the pilot: gstack v1.105.3.0 (4f96df4d, bundle content d0932d53), gbrain v0.60.789.0 (c7a94f6e), Claude Code 2.1.322, Codex 0.172.0, QM d700336b, Opus 5.5 and GPT-6.2 Sol at effort high. The branch now pins gbrain v0.60.790.0 for the counted run ([plan-changes.md](plan-changes.md)).
 - Shard a1 failed twice at launch (a launcher bug passed the gbrain bundle to a shard with no gbrain arm) before any model call, and was started clean at 10:13Z.
-- [spend.json](evidence/spend.json) has each week-run's lease, spend and reservation-charged requests, and the sha256 of each shard ledger. [pilot.md](evidence/pilot.md) and [pilot.json](evidence/pilot.json) come from `scripts/frontier-harbor/week-pilot-evidence.py`. They hold counts only: no ticket text, prompt or model output.
+- spend.json has each week-run's lease, spend and reservation-charged requests, and the sha256 of each shard ledger. [pilot.md](evidence/pilot.md) and [pilot.json](evidence/pilot.json) come from `scripts/frontier-harbor/week-pilot-evidence.py`. They hold counts only: no ticket text, prompt or model output.
 - The re-pilot ran from commit c6d13b89, which adds the spend stop (`spend_stop_usd`), the ticket limit (`first_tickets`) and the cybersecurity-flag safety stop to week.ts and week-plan.ts.
 
 </details>
