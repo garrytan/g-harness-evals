@@ -2,16 +2,45 @@
 // scripts/v03/pilot-tables.ts computes from the committed receipts.
 
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { packTrialsDir } from '../scripts/archive/trials.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..');
 const RESULTS = join(ROOT, 'docs', 'benchmarks', '2026-10-29-v03-pilot', 'results');
+const RESULTS_ARCHIVED = !existsSync(join(RESULTS, 'trials')) && existsSync(join(RESULTS, 'trials.manifest.json'));
 const run = (results: string, tasks: string, out: string, ...extra: string[]) => Bun.spawnSync(['bun', join(ROOT, 'scripts/v03/pilot-tables.ts'), '--results', results, '--tasks', tasks, '--out', out, ...extra], { cwd: ROOT, stdout: 'pipe', stderr: 'pipe', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
 
 describe('v03-pilot-2026-10 pilot tables', () => {
-  test('recomputing from the receipts gives the committed tables and the figures the report quotes', () => {
+  test('pilot-tables.ts fails closed on archived or partial trials/ instead of silently counting zero gbrain use', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pilot-tables-arch-'));
+    try {
+      const res = join(dir, 'results');
+      mkdirSync(join(res, 'trials', 'c', 't', 'r1'), { recursive: true });
+      writeFileSync(join(res, 'trials', 'c', 't', 'r1', 'events.jsonl'), '\n');
+      writeFileSync(join(res, 'trials.jsonl'), '\n');
+      const packed = await packTrialsDir({ run: '2026-10-29-pt-fx', target: 'results/trials', srcDir: join(res, 'trials'), outDir: join(dir, 'pack'), level: 3 });
+      cpSync(packed.manifestPath, join(res, 'trials.manifest.json'));
+      rmSync(join(res, 'trials'), { recursive: true, force: true });
+      const arch = run(res, join(ROOT, 'tasks/multiuser/v0.3/dev'), join(dir, 'out'));
+      expect(arch.exitCode).toBe(2);
+      expect(arch.stderr.toString()).toMatch(/is archived/);
+      mkdirSync(join(res, 'trials'), { recursive: true });
+      const part = run(res, join(ROOT, 'tasks/multiuser/v0.3/dev'), join(dir, 'out'));
+      expect(part.exitCode).toBe(2);
+      expect(part.stderr.toString()).toMatch(/does not match/);
+      if (RESULTS_ARCHIVED) {
+        const liveArch = run(RESULTS, join(ROOT, 'tasks/multiuser/v0.3/dev'), join(dir, 'out'));
+        expect(liveArch.exitCode).toBe(2);
+        expect(liveArch.stderr.toString()).toMatch(/is archived/);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(RESULTS_ARCHIVED)('recomputing from the receipts gives the committed tables and the figures the report quotes', () => {
     const out = mkdtempSync(join(tmpdir(), 'pilot-tables-'));
     try {
       const p = run(RESULTS, join(ROOT, 'tasks/multiuser/v0.3/dev'), out);

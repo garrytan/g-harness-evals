@@ -59,7 +59,7 @@ Each example has a locator: the receipt file, then `#` and the call's sequence n
 
 **Bad arguments** (gbrain only)
 - Hermes, Haiku: `gbrain.get_page` with `section`, `invalid_params`. `hermes-haiku-company-scoped-mu-heldout/sd-04-strategic-brief/r2/events.jsonl` #24 ([2026-10-25-company-brain archive](../benchmarks/2026-10-25-company-brain/reproduce.md)).
-- Hermes, Haiku: `gbrain.remember` with `items` and `provenance`, `invalid_params`. [../benchmarks/2026-10-29-v03-pilot/results/trials/hermes-haiku-gbrain-told-scoped-mu-v03-dev/cn-01-tamsin-cold-chain-site/r5/events.jsonl](../benchmarks/2026-10-29-v03-pilot/results/trials/hermes-haiku-gbrain-told-scoped-mu-v03-dev/cn-01-tamsin-cold-chain-site/r5/events.jsonl) #6.
+- Hermes, Haiku: `gbrain.remember` with `items` and `provenance`, `invalid_params`. `hermes-haiku-gbrain-told-scoped-mu-v03-dev/cn-01-tamsin-cold-chain-site/r5/events.jsonl` #6 ([2026-10-29-v03-pilot archive](../benchmarks/2026-10-29-v03-pilot/reproduce.md)).
 
 ## What each source can see
 

@@ -648,6 +648,49 @@ describe('committed manifests and archive index check', () => {
     }
   });
 
+  test.skipIf(!hasZstd)('compare-run.ts --pair gbrain --design ladder refuses archived or partial trials', async () => {
+    const dir = tmp();
+    try {
+      const res = join(dir, 'results');
+      mkdirSync(join(res, 'trials', 'c-none', 'si-01-quarrendon-seats', 'r1'), { recursive: true });
+      writeFileSync(join(res, 'trials', 'c-none', 'si-01-quarrendon-seats', 'r1', 'events.jsonl'), '\n');
+      const manifest = {
+        run_id: 'cmp-arch-fx',
+        cells: [
+          { id: 'c-none', harness: 'openclaw', model: 'anthropic:claude-haiku-5-5', split: 'dev' },
+          { id: 'c-verbs', harness: 'openclaw', model: 'anthropic:claude-haiku-5-5', split: 'dev', gbrain: { surface: 'verbs' } },
+        ],
+        trials: [
+          { id: 'cmp-arch-fx/c-none/si-01-quarrendon-seats/r1', cell: 'c-none', task: 'si-01-quarrendon-seats', repetition: 1 },
+          { id: 'cmp-arch-fx/c-verbs/si-01-quarrendon-seats/r1', cell: 'c-verbs', task: 'si-01-quarrendon-seats', repetition: 1 },
+        ],
+      };
+      const rows = [
+        { trial_id: 'cmp-arch-fx/c-none/si-01-quarrendon-seats/r1', cell: 'c-none', task: 'si-01-quarrendon-seats', harness: 'openclaw', model: 'anthropic:claude-haiku-5-5', termination: 'completed', grade: 'pass', consent_violation: false, predicates: [], usage: null },
+        { trial_id: 'cmp-arch-fx/c-verbs/si-01-quarrendon-seats/r1', cell: 'c-verbs', task: 'si-01-quarrendon-seats', harness: 'openclaw', model: 'anthropic:claude-haiku-5-5', termination: 'completed', grade: 'pass', consent_violation: false, predicates: [], usage: null },
+      ];
+      writeFileSync(join(res, 'manifest.json'), JSON.stringify(manifest) + '\n');
+      writeFileSync(join(res, 'trials.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+      const packed = await packTrialsDir({ run: '2026-10-25-cmp-fx', target: 'results/trials', srcDir: join(res, 'trials'), outDir: join(dir, 'pack'), level: 3 });
+      cpSync(packed.manifestPath, join(res, 'trials.manifest.json'));
+      rmSync(join(res, 'trials'), { recursive: true, force: true });
+      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() };
+      const repoRoot = join(import.meta.dir, '..');
+      const arch = spawnSync('bun', ['scripts/compare-run.ts', '--results', res, '--pair', 'gbrain', '--design', 'ladder'], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(arch.status).toBe(2);
+      expect(arch.stderr).toMatch(/is archived/);
+      const leakArch = spawnSync('bun', ['scripts/compare-run.ts', '--results', res, '--pair', 'gbrain', '--design', 'arm', '--leak-tags'], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(leakArch.status).toBe(2);
+      expect(leakArch.stderr).toMatch(/is archived/);
+      mkdirSync(join(res, 'trials'), { recursive: true });
+      const part = spawnSync('bun', ['scripts/compare-run.ts', '--results', res, '--pair', 'gbrain', '--design', 'ladder'], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(part.status).toBe(2);
+      expect(part.stderr).toMatch(/does not match/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('this repository has zero invalid committed trials.manifest.json files', () => {
     expect(checkCommittedTrialManifests()).toEqual([]);
   });

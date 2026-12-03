@@ -28,8 +28,9 @@
 // byte-identical to the script before this change.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { loadTask, type Task } from '../../runner/grade/task.ts';
+import { assertTrialsDirReady } from '../archive/trials.ts';
 import { ingestedFacts, turnStarts } from '../recall-audit.ts';
 
 type Ev = Parameters<typeof ingestedFacts>[0][number];
@@ -145,6 +146,7 @@ export function trialProviderMechanism(task: Task, events: Ev[], channelIds: Map
 }
 
 export function mechanism(resultsDir: string, tasksDir: string, channelIds: Map<string, string>, opts: { providerAware?: boolean } = {}): MechRow[] {
+  assertTrialsDirReady(join(resultsDir, 'trials'), resolve(import.meta.dir, '..', '..'));
   const records = readFileSync(join(resultsDir, 'trials.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as { cell: string; task: string; trial_id: string; grade: string });
   const tasks = new Map<string, Task | null>();
   const rows = new Map<string, MechRow>();
@@ -227,9 +229,15 @@ if (import.meta.main) {
       console.error('mechanism: error MECH-PROVIDER-OP-UNKNOWN (a provider read is neither recall nor query; set upstream.provider.max_chars_arg to the provider\'s maxCharsArg)');
       process.exit(1);
     }
-    if ((e as Error).message !== 'MECH-CHANNEL-UNKNOWN') throw e;
-    console.error('mechanism: error MECH-CHANNEL-UNKNOWN (pass --world with the world the tasks ran against)');
-    process.exit(1);
+    if ((e as Error).message === 'MECH-CHANNEL-UNKNOWN') {
+      console.error('mechanism: error MECH-CHANNEL-UNKNOWN (pass --world with the world the tasks ran against)');
+      process.exit(1);
+    }
+    if (/is archived|does not match/.test((e as Error).message)) {
+      console.error(`mechanism: ${(e as Error).message}`);
+      process.exit(2);
+    }
+    throw e;
   }
   const md = markdown(rows);
   const out = arg('out');

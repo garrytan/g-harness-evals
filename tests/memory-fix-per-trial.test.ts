@@ -3,7 +3,9 @@
 // live cells all 19 cr-05 passes came with it.
 
 import { describe, expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { packTrialsDir } from '../scripts/archive/trials.ts';
 import { join } from 'node:path';
 import { mechanism } from '../scripts/memory-fix-mechanism.ts';
 import { markdown, perTrial } from '../scripts/memory-fix-per-trial.ts';
@@ -22,7 +24,29 @@ const sumsToMechanism = (results: string, rows: ReturnType<typeof perTrial>) => 
 
 const FIX = join(ROOT, 'docs/benchmarks/2026-10-28-gbrain-memory-fix-b/results');
 
-describe.skipIf(!existsSync(join(RESULTS, 'trials')))('perTrial on gbrain-memory-2026-10', () => {
+const isArchived = (dir: string) => !existsSync(join(dir, 'trials')) && existsSync(join(dir, 'trials.manifest.json'));
+
+test('memory-fix-mechanism and memory-fix-per-trial fail closed on archived or partial trials/', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mf-arch-'));
+  try {
+    const res = join(dir, 'results');
+    mkdirSync(join(res, 'trials', 'c', 't', 'r1'), { recursive: true });
+    writeFileSync(join(res, 'trials', 'c', 't', 'r1', 'events.jsonl'), '\n');
+    writeFileSync(join(res, 'trials.jsonl'), '\n');
+    const packed = await packTrialsDir({ run: '2026-10-28-mf-fx', target: 'results/trials', srcDir: join(res, 'trials'), outDir: join(dir, 'pack'), level: 3 });
+    cpSync(packed.manifestPath, join(res, 'trials.manifest.json'));
+    rmSync(join(res, 'trials'), { recursive: true, force: true });
+    expect(() => mechanism(res, WORLD)).toThrow(/is archived/);
+    expect(() => perTrial(res, WORLD)).toThrow(/is archived/);
+    mkdirSync(join(res, 'trials'), { recursive: true });
+    expect(() => mechanism(res, WORLD)).toThrow(/does not match/);
+    expect(() => perTrial(res, WORLD)).toThrow(/does not match/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe.skipIf(isArchived(RESULTS))('perTrial on gbrain-memory-2026-10', () => {
   let cached: ReturnType<typeof perTrial> | null = null;
   const getRows = () => (cached ??= perTrial(RESULTS, WORLD));
   test('one row per live cr-05 and cn-05 trial, summing to the mechanism counts', () => {
@@ -37,7 +61,7 @@ describe.skipIf(!existsSync(join(RESULTS, 'trials')))('perTrial on gbrain-memory
   });
 });
 
-describe.skipIf(!existsSync(join(FIX, 'trials')))('perTrial on gbrain-memory-fix-2026-10b', () => {
+describe.skipIf(isArchived(FIX))('perTrial on gbrain-memory-fix-2026-10b', () => {
   let cached: ReturnType<typeof perTrial> | null = null;
   const getRows = () => (cached ??= perTrial(FIX, WORLD));
   test('one row per live cr-05 and cn-05 trial, summing to the mechanism counts', () => {

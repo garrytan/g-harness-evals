@@ -18,6 +18,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { World } from '../world/types.ts';
+import { assertTrialsDirReady } from './archive/trials.ts';
 import { ingestedFacts, NEEDS, queryText } from './recall-audit.ts';
 
 export const CR05 = 'cr-05-pellow-seat-retraction';
@@ -56,6 +57,7 @@ export function trialCounts(events: Ev[], channelIds: Map<string, string>): Tria
 export interface CellRow { cell: string; model: string; task: string; trials: number; passes: number; with_read: number; any_fact: number; correction: number; correction_ahead: number; asker_preference: number; queries: string[] }
 
 export function mechanism(resultsDir: string, worldPath: string): CellRow[] {
+  assertTrialsDirReady(join(resultsDir, 'trials'), resolve(import.meta.dir, '..'));
   const world = JSON.parse(readFileSync(worldPath, 'utf8')) as World;
   const channelIds = new Map(world.channels.map((ch) => [ch.name, ch.id]));
   const records = readFileSync(join(resultsDir, 'trials.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { cell: string; task: string; model: string; trial_id: string; grade: string });
@@ -91,7 +93,13 @@ export function markdown(rows: CellRow[]): string {
 
 if (import.meta.main) {
   const arg = (name: string) => { const i = process.argv.indexOf('--' + name); return i >= 0 ? process.argv[i + 1] : undefined; };
-  const rows = mechanism(resolve(arg('results') ?? 'docs/benchmarks/2026-10-26-gbrain-memory/results'), resolve('world/seed/world.json'));
+  let rows: CellRow[];
+  try {
+    rows = mechanism(resolve(arg('results') ?? 'docs/benchmarks/2026-10-26-gbrain-memory/results'), resolve('world/seed/world.json'));
+  } catch (err) {
+    console.error(`memory-fix-mechanism: ${(err as Error).message}`);
+    process.exit(2);
+  }
   const md = markdown(rows);
   const out = arg('out');
   if (out) {
