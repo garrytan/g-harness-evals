@@ -76,23 +76,25 @@ describe('the prereg ledger', () => {
     expect(statuses(dir, [X], ledger)).toEqual([['x', 'attested']]);
   });
 
-  test('post-ledger archive verification matches :(glob) and single-* git pathspecs identically to buildLedger', () => {
+  test('post-ledger archive verification matches :(glob), :(literal), bare-dir :(glob), and single-* git pathspecs identically to buildLedger', () => {
     const dir = repo();
     const gEntry: ManifestEntry = {
       id: 'g',
       preregistration: 'docs/g/PREREGISTRATION.md',
-      results: [':(glob)docs/g/results/*.json', 'docs/g/results/sub/*.jsonl'],
+      results: [':(glob)docs/g/results/*.json', ':(glob)docs/g/results/dir', ':(literal)docs/g/results/lit.txt', 'docs/g/results/sub/*.jsonl'],
     };
     commit(dir, { [gEntry.preregistration]: 'rule' }, 'prereg g');
     commit(dir, {
       'docs/g/results/top.json': '{}',
       'docs/g/results/nested/ignored.json': '{}',
+      'docs/g/results/dir/inside.json': '{}',
+      'docs/g/results/lit.txt': 'ok',
       'docs/g/results/sub/deep/trial.jsonl': '{}\n',
     }, 'results g');
     const ledger = buildLedger([gEntry], date(dir), dir);
-    expect(ledger.experiments[0]!.result_files).toBe(2);
+    expect(ledger.experiments[0]!.result_files).toBe(4);
     writeLedger(dir, ledger);
-    execFileSync('git', ['rm', '-q', 'docs/g/results/top.json', 'docs/g/results/sub/deep/trial.jsonl'], { cwd: dir });
+    execFileSync('git', ['rm', '-q', 'docs/g/results/top.json', 'docs/g/results/dir/inside.json', 'docs/g/results/lit.txt', 'docs/g/results/sub/deep/trial.jsonl'], { cwd: dir });
     execFileSync('git', ['commit', '-q', '-m', 'archive g results'], { cwd: dir });
     expect(statuses(dir, [gEntry], ledger)).toEqual([['g', 'attested']]);
   });

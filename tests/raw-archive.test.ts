@@ -180,6 +180,7 @@ describe('report block', () => {
     expect(priv).toContain('Per-trial archive (private, `results/trials`)');
     expect(out).toContain('trials-x');
     expect(out).toContain('1,200 files');
+    expect(out).toContain('bun scripts/archive/trials.ts fetch --manifest docs/benchmarks/x/results/trials.manifest.json');
   });
 });
 

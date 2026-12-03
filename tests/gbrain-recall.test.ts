@@ -119,6 +119,19 @@ describe('the committed case list', () => {
     }
   });
 
+  test('missing recall log hint avoids overwriting an existing partially populated trials directory', () => {
+    const dir = tmp();
+    const resDir = join(dir, 'docs/benchmarks/test-run/results');
+    mkdirSync(resDir, { recursive: true });
+    writeFileSync(join(resDir, 'trials.manifest.json'), '{}');
+    const sample = { ...committedCases[0]!, events: 'docs/benchmarks/test-run/results/trials/cell/task/r1/events.jsonl' };
+    const casesPath = join(dir, 'cases.json');
+    writeFileSync(casesPath, JSON.stringify({ cases: [sample] }));
+    expect(() => planRecall(casesPath, null, false, [], dir)).toThrow(/--extract docs\/benchmarks\/test-run\/results\/trials$/);
+    mkdirSync(join(resDir, 'trials'), { recursive: true });
+    expect(() => planRecall(casesPath, null, false, [], dir)).toThrow(/--extract <dir> \(--extract replaces its target directory\)$/);
+  });
+
   test.skipIf(!HAS_LOOSE_TRIALS)('the three reads that were themselves errors in the counted run are excluded, and only they', () => {
     const excluded = fullPlan().trials.flatMap((t) => [...t.excluded.entries()]).sort();
     expect(excluded).toEqual([
