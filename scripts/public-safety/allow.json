@@ -312,6 +312,363 @@
       "blob": "3054edd7bfcbf26febb428e9b039f97ccb8addb0",
       "reason": "The sha256 digest of the run's gbrain ingest tokens (layout.ingest_tokens_sha256), not a token: the leak-preflight writer records only the digest, and no record holds a raw ingest token. Approved by the coordinating agent on 2026-11-27.",
       "date": "2026-11-27"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "scripts/repo-tasks/return/upstream/celery-aef7f130e3ca.tar.gz",
+      "line": 16,
+      "member": "gunzip|docker/docker-compose.yml",
+      "blob": "4a235ee9f684d78e3dee9209f5b76379b060d5db",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's docker/docker-compose.yml (git blob 05bac847c0c8 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "scripts/repo-tasks/return/upstream/celery-aef7f130e3ca.tar.gz",
+      "line": 1097,
+      "member": "gunzip|t/unit/app/test_app.py",
+      "blob": "4a235ee9f684d78e3dee9209f5b76379b060d5db",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/app/test_app.py (git blob f2e80af58442 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "scripts/repo-tasks/return/upstream/celery-aef7f130e3ca.tar.gz",
+      "line": [
+        9,
+        25,
+        44,
+        60,
+        133
+      ],
+      "member": "gunzip|t/unit/security/__init__.py",
+      "blob": "4a235ee9f684d78e3dee9209f5b76379b060d5db",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/security/__init__.py (git blob 1e8befe9afa3 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "scripts/repo-tasks/return/upstream/celery-aef7f130e3ca.tar.gz",
+      "line": 88,
+      "member": "gunzip|tox.ini",
+      "blob": "4a235ee9f684d78e3dee9209f5b76379b060d5db",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's tox.ini (git blob 2e4800c09c4e at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "scripts/repo-tasks/return/upstream/celery-ece6862996dd.tar.gz",
+      "line": 16,
+      "member": "gunzip|docker/docker-compose.yml",
+      "blob": "5ada734aae5123a517238c328a80cc7a6ea84f19",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's docker/docker-compose.yml (git blob 05bac847c0c8 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "scripts/repo-tasks/return/upstream/celery-ece6862996dd.tar.gz",
+      "line": 1097,
+      "member": "gunzip|t/unit/app/test_app.py",
+      "blob": "5ada734aae5123a517238c328a80cc7a6ea84f19",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/app/test_app.py (git blob f2e80af58442 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "scripts/repo-tasks/return/upstream/celery-ece6862996dd.tar.gz",
+      "line": [
+        9,
+        25,
+        44,
+        60,
+        133
+      ],
+      "member": "gunzip|t/unit/security/__init__.py",
+      "blob": "5ada734aae5123a517238c328a80cc7a6ea84f19",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/security/__init__.py (git blob 1e8befe9afa3 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "scripts/repo-tasks/return/upstream/celery-ece6862996dd.tar.gz",
+      "line": 88,
+      "member": "gunzip|tox.ini",
+      "blob": "5ada734aae5123a517238c328a80cc7a6ea84f19",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's tox.ini (git blob 2e4800c09c4e at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "scripts/repo-tasks/return/upstream/kombu-720a5f8fa7fb.tar.gz",
+      "line": 55,
+      "member": "gunzip|t/unit/transport/test_azurestoragequeues.py",
+      "blob": "d79f141581b6181ccb12f90c90e2625cf2f07671",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to kombu's t/unit/transport/test_azurestoragequeues.py (git blob d0bc7a21ee79 at github.com/celery/kombu commit 720a5f8fa7fb, public), so what gitleaks reads as a credential is kombu's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "scripts/repo-tasks/return/upstream/kombu-a25c99eac453.tar.gz",
+      "line": 55,
+      "member": "gunzip|t/unit/transport/test_azurestoragequeues.py",
+      "blob": "76343b7815ce2db838e77212926d6548518a57f3",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to kombu's t/unit/transport/test_azurestoragequeues.py (git blob 3657e7c50da1 at github.com/celery/kombu commit a25c99eac453, public), so what gitleaks reads as a credential is kombu's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-03/environment/c0.tar",
+      "line": 55,
+      "member": "./repo/.git/objects/36/57e7c50da1ba7d3289a737a8575137ab5105e0|blob",
+      "blob": "167f505f8ed6295bd4544b778930e880de94f934",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to kombu's t/unit/transport/test_azurestoragequeues.py (git blob 3657e7c50da1 at github.com/celery/kombu commit a25c99eac453, public), so what gitleaks reads as a credential is kombu's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-03/environment/c0.tar",
+      "line": 55,
+      "member": "./repo/t/unit/transport/test_azurestoragequeues.py",
+      "blob": "167f505f8ed6295bd4544b778930e880de94f934",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to kombu's t/unit/transport/test_azurestoragequeues.py (git blob 3657e7c50da1 at github.com/celery/kombu commit a25c99eac453, public), so what gitleaks reads as a credential is kombu's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-03/environment/c1.tar",
+      "line": 55,
+      "member": "./repo/.git/objects/36/57e7c50da1ba7d3289a737a8575137ab5105e0|blob",
+      "blob": "2c30ff8311e72db423159fdf4cf528cc27f7b099",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to kombu's t/unit/transport/test_azurestoragequeues.py (git blob 3657e7c50da1 at github.com/celery/kombu commit a25c99eac453, public), so what gitleaks reads as a credential is kombu's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-03/environment/c1.tar",
+      "line": 55,
+      "member": "./repo/.git/objects/d0/bc7a21ee7949065f3644681565f3abedd9157e|blob",
+      "blob": "2c30ff8311e72db423159fdf4cf528cc27f7b099",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to kombu's t/unit/transport/test_azurestoragequeues.py (git blob d0bc7a21ee79 at github.com/celery/kombu commit 720a5f8fa7fb, public), so what gitleaks reads as a credential is kombu's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-03/environment/c1.tar",
+      "line": 55,
+      "member": "./repo/t/unit/transport/test_azurestoragequeues.py",
+      "blob": "2c30ff8311e72db423159fdf4cf528cc27f7b099",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to kombu's t/unit/transport/test_azurestoragequeues.py (git blob d0bc7a21ee79 at github.com/celery/kombu commit 720a5f8fa7fb, public), so what gitleaks reads as a credential is kombu's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-03/verifier/tests.tar",
+      "line": 55,
+      "member": "./protected/t/unit/transport/test_azurestoragequeues.py",
+      "blob": "34552abf09dc95df2edaa9af3dea3da790d93fa5",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to kombu's t/unit/transport/test_azurestoragequeues.py (git blob d0bc7a21ee79 at github.com/celery/kombu commit 720a5f8fa7fb, public), so what gitleaks reads as a credential is kombu's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c0.tar",
+      "line": 16,
+      "member": "./repo/.git/objects/05/bac847c0c829947543b6c7853bb2e35c1bac8e|blob",
+      "blob": "f533254ef8fe8838d4bf22961199b464e027ea5c",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's docker/docker-compose.yml (git blob 05bac847c0c8 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c0.tar",
+      "line": [
+        9,
+        25,
+        44,
+        60,
+        133
+      ],
+      "member": "./repo/.git/objects/1e/8befe9afa350e7b77d25eaf4540fa9762113c4|blob",
+      "blob": "f533254ef8fe8838d4bf22961199b464e027ea5c",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/security/__init__.py (git blob 1e8befe9afa3 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c0.tar",
+      "line": 88,
+      "member": "./repo/.git/objects/2e/4800c09c4e757e36de268f265bfd81eb9676dc|blob",
+      "blob": "f533254ef8fe8838d4bf22961199b464e027ea5c",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's tox.ini (git blob 2e4800c09c4e at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c0.tar",
+      "line": 1097,
+      "member": "./repo/.git/objects/f2/e80af584424dfcaf7f51222a77a22849c1f0c0|blob",
+      "blob": "f533254ef8fe8838d4bf22961199b464e027ea5c",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/app/test_app.py (git blob f2e80af58442 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c0.tar",
+      "line": 16,
+      "member": "./repo/docker/docker-compose.yml",
+      "blob": "f533254ef8fe8838d4bf22961199b464e027ea5c",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's docker/docker-compose.yml (git blob 05bac847c0c8 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c0.tar",
+      "line": 1097,
+      "member": "./repo/t/unit/app/test_app.py",
+      "blob": "f533254ef8fe8838d4bf22961199b464e027ea5c",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/app/test_app.py (git blob f2e80af58442 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c0.tar",
+      "line": [
+        9,
+        25,
+        44,
+        60,
+        133
+      ],
+      "member": "./repo/t/unit/security/__init__.py",
+      "blob": "f533254ef8fe8838d4bf22961199b464e027ea5c",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/security/__init__.py (git blob 1e8befe9afa3 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c0.tar",
+      "line": 88,
+      "member": "./repo/tox.ini",
+      "blob": "f533254ef8fe8838d4bf22961199b464e027ea5c",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's tox.ini (git blob 2e4800c09c4e at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c1.tar",
+      "line": 16,
+      "member": "./repo/.git/objects/05/bac847c0c829947543b6c7853bb2e35c1bac8e|blob",
+      "blob": "a95d4b5ac1d79b7155e1fd770c22be73ce6f0d9a",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's docker/docker-compose.yml (git blob 05bac847c0c8 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c1.tar",
+      "line": [
+        9,
+        25,
+        44,
+        60,
+        133
+      ],
+      "member": "./repo/.git/objects/1e/8befe9afa350e7b77d25eaf4540fa9762113c4|blob",
+      "blob": "a95d4b5ac1d79b7155e1fd770c22be73ce6f0d9a",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/security/__init__.py (git blob 1e8befe9afa3 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c1.tar",
+      "line": 88,
+      "member": "./repo/.git/objects/2e/4800c09c4e757e36de268f265bfd81eb9676dc|blob",
+      "blob": "a95d4b5ac1d79b7155e1fd770c22be73ce6f0d9a",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's tox.ini (git blob 2e4800c09c4e at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c1.tar",
+      "line": 1097,
+      "member": "./repo/.git/objects/f2/e80af584424dfcaf7f51222a77a22849c1f0c0|blob",
+      "blob": "a95d4b5ac1d79b7155e1fd770c22be73ce6f0d9a",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/app/test_app.py (git blob f2e80af58442 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c1.tar",
+      "line": 16,
+      "member": "./repo/docker/docker-compose.yml",
+      "blob": "a95d4b5ac1d79b7155e1fd770c22be73ce6f0d9a",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's docker/docker-compose.yml (git blob 05bac847c0c8 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c1.tar",
+      "line": 1097,
+      "member": "./repo/t/unit/app/test_app.py",
+      "blob": "a95d4b5ac1d79b7155e1fd770c22be73ce6f0d9a",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/app/test_app.py (git blob f2e80af58442 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c1.tar",
+      "line": [
+        9,
+        25,
+        44,
+        60,
+        133
+      ],
+      "member": "./repo/t/unit/security/__init__.py",
+      "blob": "a95d4b5ac1d79b7155e1fd770c22be73ce6f0d9a",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/security/__init__.py (git blob 1e8befe9afa3 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/environment/c1.tar",
+      "line": 88,
+      "member": "./repo/tox.ini",
+      "blob": "a95d4b5ac1d79b7155e1fd770c22be73ce6f0d9a",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's tox.ini (git blob 2e4800c09c4e at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/verifier/tests.tar",
+      "line": 1097,
+      "member": "./protected/t/unit/app/test_app.py",
+      "blob": "423b67a83569181ec5e3f737c80099ba67f54abe",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/app/test_app.py (git blob f2e80af58442 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/verifier/tests.tar",
+      "line": [
+        9,
+        25,
+        44,
+        60,
+        133
+      ],
+      "member": "./protected/t/unit/security/__init__.py",
+      "blob": "423b67a83569181ec5e3f737c80099ba67f54abe",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's t/unit/security/__init__.py (git blob 1e8befe9afa3 at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
+    },
+    {
+      "code": "PS-GITLEAKS",
+      "path": "tasks/repo/return-v1/dev/rt-10/verifier/tests.tar",
+      "line": 88,
+      "member": "./protected/tox.ini",
+      "blob": "423b67a83569181ec5e3f737c80099ba67f54abe",
+      "reason": "Upstream file shipped verbatim in the return-to-project task set: this member is byte-identical to celery's tox.ini (git blob 2e4800c09c4e at github.com/celery/celery commit ece6862996dd and aef7f130e3ca, public), so what gitleaks reads as a credential is celery's own public test or dev-config value, not one of ours. Checked by git blob id against a clone of the upstream repository.",
+      "date": "2026-12-02"
     }
   ]
 }
