@@ -421,7 +421,7 @@ describe('required audits', () => {
       repo: 'garrytan/g-harness-evals',
       tag: 'trials-' + runName,
       created_at: '2026-12-03T00:00:00.000Z',
-      totals: { files: 1, bytes_raw: 10, bytes_compressed: 5 },
+      totals: { files: 10, bytes_raw: 100, bytes_compressed: 5 },
       tree_sha256: 'a'.repeat(64),
       files_list: { name: 'results-trials.aaaaaaaaaaaa.files.jsonl.gz', url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-' + runName + '/results-trials.aaaaaaaaaaaa.files.jsonl.gz', bytes: 20, sha256: 'c'.repeat(64) },
       parts: [{ name: 'results-trials.aaaaaaaaaaaa.tar.zst', sha256: 'b'.repeat(64), bytes: 5, url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-' + runName + '/results-trials.aaaaaaaaaaaa.tar.zst' }],
@@ -440,6 +440,10 @@ describe('required audits', () => {
     writeFileSync(auditPath, JSON.stringify(tampered, null, 2) + '\n');
     expect(checkAudit(dir).join('\n')).toMatch(/excludes 1 unreadable/);
     writeFileSync(auditPath, origAudit);
+    const tooFew = JSON.parse(readFileSync(join(dir, 'results', 'trials.manifest.json'), 'utf8'));
+    tooFew.totals.files = 1;
+    writeFileSync(join(dir, 'results', 'trials.manifest.json'), JSON.stringify(tooFew, null, 2) + '\n');
+    expect(checkAudit(dir).join('\n')).toMatch(/fewer than/);
     writeFileSync(join(dir, 'results', 'trials.manifest.json'), JSON.stringify({ schema: 'bad' }) + '\n');
     expect(checkAudit(dir).join('\n')).toMatch(/invalid trials manifest/);
   });

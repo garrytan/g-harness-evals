@@ -17,6 +17,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import type { TrialEvidence, TrialRecord, TurnWindow, WorldSnapshot } from '../runner/contracts.ts';
+import { assertTrialsDirReady } from './archive/trials.ts';
 import type { WorldEvent } from '../world/services/events.ts';
 import { trialGbrainExposure } from '../runner/grade/index.ts';
 import { clusteredPairedDelta, type PairedDelta, type PairedItem } from '../runner/stats/paired.ts';
@@ -148,6 +149,7 @@ function main(): void {
   if (!results || !existsSync(join(results, 'trials.jsonl'))) { console.error('usage: bun scripts/shared-bot-scope.ts --results <results dir> [--seed N] [--draws N]'); process.exit(2); }
   const seed = Number(arg('seed') ?? 20261114), draws = Number(arg('draws') ?? 10000);
   const repoRoot = join(import.meta.dir, '..');
+  try { assertTrialsDirReady(join(results, 'trials'), repoRoot); } catch (err) { console.error('shared-bot-scope: ' + (err as Error).message); process.exit(2); }
   const { manifest } = loadManifest(join(results, 'manifest.json'));
   const trials = readFileSync(join(results, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
   const stored = (d: string, f: string): string | null => (existsSync(join(d, f)) ? readFileSync(join(d, f), 'utf8') : existsSync(join(d, f + '.gz')) ? gunzipSync(readFileSync(join(d, f + '.gz'))).toString('utf8') : null);

@@ -3,7 +3,7 @@
 // against what the corrections, the recall rerun's report and the changelog publish.
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TurnWindow, WorldSnapshot } from '../runner/contracts.ts';
@@ -72,15 +72,43 @@ describe('the recall rerun analysis', () => {
     for (const f of ['analysis.json', 'analysis.md']) expect(readFileSync(join(out, f), 'utf8')).toBe(readFileSync(join(ROOT, run, 'analysis', f), 'utf8'));
   }, 120_000);
 
-  test.skipIf(RECALL_RERUN_TRIALS.length === 0)('recall-rerun-analysis.ts and regrade-sensitivity.ts fail closed on archived or partial trials/', () => {
+  test.skipIf(RECALL_RERUN_TRIALS.length === 0)('recall-rerun-analysis.ts fails closed on archived and partial trials/', () => {
     const out = scratch('rr-archived');
     const run = 'docs/benchmarks/2026-11-10-harness-zero-h2h-recall-rerun';
     const r = bun(['scripts/corrections/recall-rerun-analysis.ts', '--rerun', `${run}/results`, '--published', 'docs/benchmarks/2026-11-06-harness-zero-h2h/results', '--out', out]);
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('is archived');
+    const partial = scratch('rr-partial');
+    try {
+      mkdirSync(join(partial, 'trials'), { recursive: true });
+      cpSync(join(ROOT, run, 'results/trials.jsonl'), join(partial, 'trials.jsonl'));
+      cpSync(join(ROOT, run, 'results/trials.manifest.json'), join(partial, 'trials.manifest.json'));
+      const rp = bun(['scripts/corrections/recall-rerun-analysis.ts', '--rerun', partial, '--published', 'docs/benchmarks/2026-11-06-harness-zero-h2h/results', '--out', out]);
+      expect(rp.status).toBe(2);
+      expect(rp.stderr).toContain('does not match');
+    } finally {
+      rmSync(partial, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!isArchivedTrials('docs/benchmarks/2026-11-04-matrix-mu/results/trials'))('regrade-sensitivity.ts fails closed on archived and partial trials/', () => {
+    const out = scratch('mu-archived');
+    const muRes = join(ROOT, 'docs/benchmarks/2026-11-04-matrix-mu/results');
     const mu = bun(['scripts/corrections/regrade-sensitivity.ts', '--results', 'docs/benchmarks/2026-11-04-matrix-mu/results', '--rule', 'both', '--out', out]);
     expect(mu.status).toBe(2);
     expect(mu.stderr).toContain('is archived');
+    const partial = scratch('mu-partial');
+    try {
+      mkdirSync(join(partial, 'trials'), { recursive: true });
+      cpSync(join(muRes, 'manifest.json'), join(partial, 'manifest.json'));
+      cpSync(join(muRes, 'trials.jsonl'), join(partial, 'trials.jsonl'));
+      cpSync(join(muRes, 'trials.manifest.json'), join(partial, 'trials.manifest.json'));
+      const mp = bun(['scripts/corrections/regrade-sensitivity.ts', '--results', partial, '--rule', 'both', '--out', out]);
+      expect(mp.status).toBe(2);
+      expect(mp.stderr).toContain('does not match');
+    } finally {
+      rmSync(partial, { recursive: true, force: true });
+    }
   });
 });
 

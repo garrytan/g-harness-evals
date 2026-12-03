@@ -4,7 +4,8 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { packTrialsDir } from '../scripts/archive/trials.ts';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import type { UsageRow } from '../scripts/anatomy/cost-split.ts';
@@ -168,6 +169,30 @@ describe('waterfall miner on host-harness-pilot receipts (internal-task)', () =>
       expect(() => loadShards(manifest, dir)).toThrow(/is archived/);
       cpSync(join(ROOT, FIX, 'trials'), join(dir, 'data', 'trials'), { recursive: true });
       expect(() => loadShards(manifest, dir)).toThrow(/does not match/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('loadShards accepts a symlinked trials_dir pointing to a verified extracted archive (verify overlay)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waterfall-sym-'));
+    try {
+      cpSync(join(ROOT, FIX), join(dir, 'data'), { recursive: true });
+      const packed = await packTrialsDir({ run: '2026-10-30-wf-sym', target: 'results/trials', srcDir: join(dir, 'data', 'trials'), outDir: join(dir, 'out'), level: 3 });
+      const realTrials = join(dir, 'real-trials');
+      cpSync(join(dir, 'data', 'trials'), realTrials, { recursive: true });
+      rmSync(join(dir, 'data', 'trials'), { recursive: true, force: true });
+      cpSync(packed.manifestPath, join(dir, 'data', 'trials.manifest.json'));
+      symlinkSync(realTrials, join(dir, 'data', 'trials'));
+      const manifest: Shard[] = FIXTURE.map((s) => ({
+        ...s,
+        usage_log: s.usage_log.replace(FIX, 'data'),
+        trials_jsonl: s.trials_jsonl.replace(FIX, 'data'),
+        trials_dir: s.trials_dir.replace(FIX, 'data'),
+      }));
+      const r = mine(loadShards(manifest, dir), OPTS);
+      expect(r.ok).toBe(true);
+      expect(r.cells.every((c) => c.out_of_turn.requests === 0)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

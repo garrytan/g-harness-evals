@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { buildAll, loadEntries, pairedCostPath, passDeltaOf, perTaskCosts, ratioOf, readResults } from '../scripts/scoreboard/build.ts';
@@ -55,12 +55,25 @@ describe('scoreboard paired cost tables', () => {
       const fakeRoot = mkdtempSync(join(tmpdir(), 'paired-cost-partial-'));
       try {
         const relRun = dirname(mu.report);
+        symlinkSync(join(root, 'scripts'), join(fakeRoot, 'scripts'));
+        symlinkSync(join(root, 'runner'), join(fakeRoot, 'runner'));
         mkdirSync(join(fakeRoot, relRun, 'results', 'trials'), { recursive: true });
         mkdirSync(join(fakeRoot, dirname(pairedCostPath(mu.run_id))), { recursive: true });
         cpSync(join(muRes, 'trials.jsonl'), join(fakeRoot, relRun, 'results', 'trials.jsonl'));
         cpSync(join(muRes, 'trials.manifest.json'), join(fakeRoot, relRun, 'results', 'trials.manifest.json'));
+        for (const f of ['cc-opus', 'cx-sol', 'he-opus', 'he-sol', 'oc-opus', 'oc-sol', 'qm-opus']) {
+          const log = join(muRes, `${f}.proxy-usage.ndjson`);
+          if (existsSync(log)) cpSync(log, join(fakeRoot, relRun, 'results', `${f}.proxy-usage.ndjson`));
+        }
         writeFileSync(join(fakeRoot, pairedCostPath(mu.run_id)), readFileSync(join(root, pairedCostPath(mu.run_id)), 'utf8').replace('0.2', '0.1'));
         expect(verifyArchivedPairedCostTable(fakeRoot, mu)[0]).toMatch(/does not match pinned archived_table_sha256/);
+        cpSync(join(root, pairedCostPath(mu.run_id)), join(fakeRoot, pairedCostPath(mu.run_id)));
+        const alteredCfg = { ...mu, paired_cost: { ...mu.paired_cost!, correction: { ...mu.paired_cost!.correction!, regrade: 'withhold' as const } } };
+        expect(verifyArchivedPairedCostTable(fakeRoot, alteredCfg).join('\n')).toMatch(/does not match pinned archived_config_sha256/);
+        const rows = readFileSync(join(muRes, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
+        rows[0]!.usage!.usd = (rows[0]!.usage!.usd ?? 0) + 1;
+        writeFileSync(join(fakeRoot, relRun, 'results', 'trials.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+        expect(verifyArchivedPairedCostTable(fakeRoot, mu).join('\n')).toMatch(/differs from retained records/);
         expect(() => pairedCostTable(fakeRoot, mu)).toThrow(/does not match/);
         try {
           pairedCostTable(fakeRoot, mu);

@@ -381,7 +381,7 @@ export async function runAudit(o: AuditOptions): Promise<{ audit: Audit; markdow
   const trialsManifest = join(run.results, 'trials.manifest.json');
   if (existsSync(trialsManifest)) {
     try {
-      assertTrialsDirReady(trialsDir, run.runDir);
+      assertTrialsDirReady(trialsDir, ROOT);
     } catch (err) {
       throw new AuditError(`${run.run}: ${(err as Error).message}`);
     }
@@ -498,7 +498,7 @@ export function checkAudit(runDir: string, archiveCacheDir?: string): string[] {
   let readable = readableIn(run.results);
   if (existsSync(trialsDir) && existsSync(trialsManifest)) {
     try {
-      assertTrialsDirReady(trialsDir, run.runDir);
+      assertTrialsDirReady(trialsDir, ROOT);
     } catch (err) {
       problems.push((err as Error).message);
     }
@@ -508,12 +508,16 @@ export function checkAudit(runDir: string, archiveCacheDir?: string): string[] {
     const entry = validated.manifests.find((m) => m.manifest.target === targetRel);
     if (validated.errors.length || !entry) {
       problems.push(`invalid trials manifest for archived per-trial files: ${validated.errors.join('; ') || targetRel}`);
+    } else if (entry.manifest.totals.files < a.trials.length) {
+      problems.push(`invalid trials manifest for archived per-trial files: archive lists ${entry.manifest.totals.files} file(s), fewer than the ${a.trials.length} audited trial(s)`);
     } else {
       let filesMap: Map<string, unknown> | null = null;
-      try {
-        filesMap = readCachedTrialsFilesList(entry.manifest, archiveCacheDir);
-      } catch (err) {
-        problems.push((err as Error).message);
+      if (archiveCacheDir) {
+        try {
+          filesMap = readCachedTrialsFilesList(entry.manifest, archiveCacheDir);
+        } catch (err) {
+          problems.push((err as Error).message);
+        }
       }
       if (filesMap) {
         readable = (t: TrialRecord) => {

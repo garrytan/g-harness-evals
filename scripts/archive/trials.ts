@@ -24,8 +24,10 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
@@ -1338,10 +1340,10 @@ export function verifyExtractedTrialsDir(dir: string, manifest: TrialsManifest):
   const schemaErrs = validateTrialsManifest(manifest);
   if (schemaErrs.length) return schemaErrs;
   const abs = resolve(dir);
-  if (!existsSync(abs) || !lstatSync(abs).isDirectory()) return ['directory does not exist: ' + dir];
+  if (!existsSync(abs) || !statSync(abs).isDirectory()) return ['directory does not exist: ' + dir];
   let files: { abs: string; rel: string; bytes: number }[];
   try {
-    files = walkRegularFiles(abs);
+    files = walkRegularFiles(realpathSync(abs));
   } catch (e) {
     return [(e as Error).message];
   }

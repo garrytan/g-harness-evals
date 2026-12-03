@@ -92,6 +92,7 @@ import { NO_ROOM, noRoomReason, pairHeadroom, runCanTellApart } from '../runner/
 import { headroomGated } from './headroom.ts';
 import { TERMINATIONS, validateRecords } from './validate-records.ts';
 import { shardsOfCell } from './gbrain-ladder.ts';
+import { assertTrialsDirReady } from './archive/trials.ts';
 
 export interface SpecComparison { id: string; a: string; b: string }
 export interface SpecDrop { id: string; frontier: string; cheap: string }
@@ -564,6 +565,7 @@ function readLog<T>(file: string, counts: { truncated: number }, appended: boole
  *  off) are refused: rows are per-trial and timestamped, so a row in two logs is a copy, and identical rows within one log
  *  are counted as separate requests. */
 export function loadResults(results: string, manifest: MatrixManifest): MatrixInput {
+  assertTrialsDirReady(join(results, 'trials'));
   const truncated = { usage_logs: { truncated: 0 }, event_logs: { truncated: 0 } };
   const records = existsSync(join(results, 'trials.jsonl')) ? readJsonLines<TrialRecord>(join(results, 'trials.jsonl')) : [];
   const logs = readdirSync(results).filter((f) => /(^|[.])proxy-usage[.]ndjson$/.test(f)).sort();

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { INDEX_SCHEMA, entryHead } from '../scripts/archive/raw.ts';
 import {
+  assertTrialsDirReady,
   checkCommittedTrialManifests,
   discoverTrialDirs,
   discoverTrialManifests,
@@ -578,6 +579,14 @@ describe('committed manifests and archive index check', () => {
         cpSync(join(dir, 'out-ext', packed.manifest.files_list.name), join(bucket, packed.manifest.files_list.name));
         const cachedMap = readCachedTrialsFilesList(packed.manifest, cache);
         expect(cachedMap?.has('cell/t1/r1/events.jsonl')).toBe(true);
+
+        const symRoot = join(dir, 'sym-root');
+        mkdirSync(join(symRoot, 'results'), { recursive: true });
+        cpSync(packed.manifestPath, join(symRoot, 'results/trials.manifest.json'));
+        const freshExtracted = join(dir, 'fresh-ext');
+        await fetchTrialsArchive(packed.manifest, { cacheDir: cache, extractDir: freshExtracted, allowNetwork: false });
+        symlinkSync(freshExtracted, join(symRoot, 'results/trials'));
+        expect(() => assertTrialsDirReady(join(symRoot, 'results/trials'), symRoot)).not.toThrow();
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
