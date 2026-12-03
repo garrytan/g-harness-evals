@@ -1511,7 +1511,16 @@ export function planRecall(path: string, tasks: string[] | null, routes: boolean
   const byTrial = new Map<string, RecallCase[]>();
   for (const c of cases) { if (!byTrial.has(c.events)) byTrial.set(c.events, []); byTrial.get(c.events)!.push(c); }
   const trials = [...byTrial.entries()].map(([events, cs]): RecallTrial => {
-    const log = readFileSync(resolve(ROOT, events), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as RecallEvent & { error?: string });
+    const absEvents = resolve(ROOT, events);
+    if (!existsSync(absEvents)) {
+      const m = events.match(/^(docs\/benchmarks\/[^/]+\/(?:results(?:\/[^/]+)?)\/)trials\//);
+      const manifest = m ? `${m[1]}trials.manifest.json` : null;
+      const hint = manifest && existsSync(resolve(ROOT, manifest))
+        ? `; per-trial logs are archived — fetch them with: bun scripts/archive/trials.ts fetch ${manifest}`
+        : '';
+      throw new RunnerError('HE-RUN-002', 'missing recall event log ' + events + hint);
+    }
+    const log = readFileSync(absEvents, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as RecallEvent & { error?: string });
     const facts = replayFacts(log, world);
     const bad = replayMismatches(log, facts);
     if (bad.length) throw new RunnerError('HE-GBRAIN-012', 'the replay of ' + events + ' would not write the facts the run wrote: ' + bad.slice(0, 3).join('; '));

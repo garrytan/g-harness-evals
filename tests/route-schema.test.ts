@@ -97,7 +97,7 @@ describe('TurnWindow and RouteTurnStatus', () => {
   });
   test('committed turns.jsonl lines without the new fields still parse as TurnWindow', () => {
     const files = [
-      'docs/benchmarks/2026-10-23-m2-pilot/results/trials/hermes-sonnet-mu-dev/ho-01-sev1-recap/r1/turns.jsonl',
+      'tests/fixtures/route-schema/legacy-turns.jsonl',
     ];
     const latest = spawnSync('git', ['ls-files', 'docs/benchmarks/2026-10-31-anatomy-instruction-route'], { cwd: ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '' } })
       .stdout.split('\n').find((f) => f.endsWith('/turns.jsonl'));

@@ -1,0 +1,1 @@
+- Archive unpacked per-trial directories for 16 October 2026 benchmark runs (`2026-10-23-m2-pilot` through `2026-10-26-gbrain-memory`, 102,720 files, 513.9 MB raw) into SHA-256-verified `.tar.zst` GitHub Release assets with committed `trials.manifest.json` manifests.

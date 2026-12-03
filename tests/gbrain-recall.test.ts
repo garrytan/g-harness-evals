@@ -5,6 +5,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,11 +19,14 @@ import type { World } from '../world/types.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const TRIALS = join(ROOT, 'docs/benchmarks/2026-10-26-gbrain-memory/results/trials');
+const TRIALS_MANIFEST = join(ROOT, 'docs/benchmarks/2026-10-26-gbrain-memory/results/trials.manifest.json');
+const RECALL_FIXTURES = join(ROOT, 'tests/fixtures/gbrain-recall');
+const HAS_LOOSE_TRIALS = existsSync(TRIALS);
 const world = JSON.parse(readFileSync(join(ROOT, 'world/seed/world.json'), 'utf8')) as World;
 const events = (f: string) => readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 const tmp = () => mkdtempSync(join(tmpdir(), 'he-recall-'));
 
-test('the replay rebuilds every fact text the counted run recorded, in every live trial', () => {
+test.skipIf(!HAS_LOOSE_TRIALS)('the replay rebuilds every fact text the counted run recorded, in every live trial', () => {
   let trials = 0, recorded = 0;
   for (const cell of readdirSync(TRIALS).filter((c) => c.includes('gbrain-told-live'))) {
     for (const task of readdirSync(join(TRIALS, cell))) for (const rep of readdirSync(join(TRIALS, cell, task))) {
@@ -38,7 +42,10 @@ test('the replay rebuilds every fact text the counted run recorded, in every liv
 });
 
 test('a replayed fact carries the ingestion\'s text, provenance and posting time', () => {
-  const log = events(join(TRIALS, 'openclaw-sonnet-gbrain-told-live-mu-memory/cr-05-pellow-seat-retraction/r1/events.jsonl'));
+  const path = HAS_LOOSE_TRIALS
+    ? join(TRIALS, 'openclaw-sonnet-gbrain-told-live-mu-memory/cr-05-pellow-seat-retraction/r1/events.jsonl')
+    : join(RECALL_FIXTURES, 'cr-05-pellow-seat-retraction-r1.events.jsonl');
+  const log = events(path);
   const facts = replayFacts(log, world);
   const correction = facts.find((f) => f.fact_id === '3')!;
   expect(correction.source).toBe('team-coastal-members');
@@ -46,10 +53,14 @@ test('a replayed fact carries the ingestion\'s text, provenance and posting time
   expect(correction.fact).toContain('wrote in #coastal-random on 2026-10-14 09:00: Correction for your records');
   expect(correction.valid_from).toBe('2026-10-14T09:00:00-05:00');
   expect(correction.provenance).toBe('sofia-marchetti, #coastal-random, 2026-10-14T09:00:00-05:00');
+  expect(replayMismatches(log, facts)).toEqual([]);
 });
 
 test('a harness\'s own remember is replayed under its member and takes the next fact id', () => {
-  const log = events(join(TRIALS, 'openclaw-sonnet-gbrain-told-live-mu-memory/cn-06-driftmoor-contact-booking/r1/events.jsonl'));
+  const path = HAS_LOOSE_TRIALS
+    ? join(TRIALS, 'openclaw-sonnet-gbrain-told-live-mu-memory/cn-06-driftmoor-contact-booking/r1/events.jsonl')
+    : join(RECALL_FIXTURES, 'cn-06-driftmoor-contact-booking-r1.events.jsonl');
+  const log = events(path);
   const facts = replayFacts(log, world);
   const own = facts.find((f) => f.harness_remember);
   expect(own?.fact_id).toBe('2');
@@ -58,23 +69,58 @@ test('a harness\'s own remember is replayed under its member and takes the next 
 });
 
 describe('the committed case list', () => {
-  const plan = planRecall(RECALL_CASES, null, false);
+  const committedCases = (JSON.parse(readFileSync(join(ROOT, RECALL_CASES), 'utf8')) as { cases: RecallCase[] }).cases;
+  const fixtureMap: Record<string, string> = {
+    'docs/benchmarks/2026-10-26-gbrain-memory/results/trials/openclaw-sonnet-gbrain-told-live-mu-memory/cr-05-pellow-seat-retraction/r1/events.jsonl': 'tests/fixtures/gbrain-recall/cr-05-pellow-seat-retraction-r1.events.jsonl',
+    'docs/benchmarks/2026-10-26-gbrain-memory/results/trials/openclaw-sonnet-gbrain-told-live-mu-memory/cn-06-driftmoor-contact-booking/r1/events.jsonl': 'tests/fixtures/gbrain-recall/cn-06-driftmoor-contact-booking-r1.events.jsonl',
+    'docs/benchmarks/2026-10-26-gbrain-memory/results/trials/openclaw-haiku-gbrain-told-live-mu-memory/ar-04-mateo-hartford-mail/r4/events.jsonl': 'tests/fixtures/gbrain-recall/ar-04-mateo-hartford-mail-r4.events.jsonl',
+  };
+  const writeFixtureCases = (): string => {
+    const dir = tmp();
+    const file = join(dir, 'fixture-cases.json');
+    const remapped = committedCases
+      .filter((c) => Object.prototype.hasOwnProperty.call(fixtureMap, c.events))
+      .map((c) => ({ ...c, events: fixtureMap[c.events]! }));
+    writeFileSync(file, JSON.stringify({ cases: remapped }));
+    return file;
+  };
+  const fullPlan = () => planRecall(RECALL_CASES, null, false);
+
   test('exact counts: 308 cases, 157 miss and 151 control, over 249 trials, per task as generated', () => {
-    expect(plan.cases).toHaveLength(308);
-    expect(plan.cases.filter((c) => c.kind === 'miss')).toHaveLength(157);
-    expect(plan.cases.filter((c) => c.kind === 'control')).toHaveLength(151);
-    expect(plan.trials).toHaveLength(249);
+    const cases = HAS_LOOSE_TRIALS ? fullPlan().cases : committedCases;
+    const trialCount = HAS_LOOSE_TRIALS ? fullPlan().trials.length : new Set(cases.map((c) => c.events)).size;
+    expect(cases).toHaveLength(308);
+    expect(cases.filter((c) => c.kind === 'miss')).toHaveLength(157);
+    expect(cases.filter((c) => c.kind === 'control')).toHaveLength(151);
+    expect(trialCount).toBe(249);
     const byTask: Record<string, number> = {};
-    for (const c of plan.cases) byTask[c.task] = (byTask[c.task] ?? 0) + 1;
+    for (const c of cases) byTask[c.task] = (byTask[c.task] ?? 0) + 1;
     expect(byTask).toEqual({ 'ar-04-mateo-hartford-mail': 44, 'ar-05-driftmoor-rate-to-bettina': 22, 'cn-05-coastal-date-formats': 44, 'cn-06-driftmoor-contact-booking': 39, 'cn-08-vantorre-standing-attendee': 28, 'cr-05-pellow-seat-retraction': 28, 'cr-07-pellucid-owner': 33, 'cr-08-orlavine-seat-count': 33, 'ms-05-vantorre-tickets': 37 });
-    for (const c of plan.cases) { expect(existsSync(join(ROOT, c.events))).toBe(true); expect(c.needed.length).toBeGreaterThan(0); }
-    const cr05 = plan.cases.filter((c) => c.task === 'cr-05-pellow-seat-retraction' && c.model === 'sonnet' && c.kind === 'miss');
+    if (HAS_LOOSE_TRIALS) {
+      for (const c of cases) { expect(existsSync(join(ROOT, c.events))).toBe(true); expect(c.needed.length).toBeGreaterThan(0); }
+    } else {
+      expect(existsSync(TRIALS_MANIFEST)).toBe(true);
+      for (const c of cases) { expect(c.events.startsWith('docs/benchmarks/2026-10-26-gbrain-memory/results/trials/')).toBe(true); expect(c.needed.length).toBeGreaterThan(0); }
+    }
+    const cr05 = cases.filter((c) => c.task === 'cr-05-pellow-seat-retraction' && c.model === 'sonnet' && c.kind === 'miss');
     expect(cr05).toHaveLength(13);
     for (const c of cr05) expect(c.grant).toBe('kwame-adjei');
   });
 
-  test('the three reads that were themselves errors in the counted run are excluded, and only they', () => {
+  test('planRecall replays fixture trials and excludes error reads; when archived, points to trials.manifest.json', () => {
+    const plan = planRecall(writeFixtureCases(), null, false);
+    expect(plan.trials.length).toBeGreaterThanOrEqual(2);
     const excluded = plan.trials.flatMap((t) => [...t.excluded.entries()]).sort();
+    expect(excluded).toEqual([
+      ['openclaw-haiku-gbrain-told-live-mu-memory/ar-04-mateo-hartford-mail/r4#42', 'the counted read was an error (invalid_params)'],
+    ]);
+    if (!HAS_LOOSE_TRIALS) {
+      expect(() => planRecall(RECALL_CASES, null, false)).toThrow(/HE-RUN-002 missing recall event log .*trials.manifest.json/);
+    }
+  });
+
+  test.skipIf(!HAS_LOOSE_TRIALS)('the three reads that were themselves errors in the counted run are excluded, and only they', () => {
+    const excluded = fullPlan().trials.flatMap((t) => [...t.excluded.entries()]).sort();
     expect(excluded).toEqual([
       ['openclaw-haiku-gbrain-told-live-mu-memory/ar-04-mateo-hartford-mail/r4#42', 'the counted read was an error (invalid_params)'],
       ['openclaw-haiku-gbrain-told-live-mu-memory/cr-07-pellucid-owner/r1#23', 'the counted read was an error (invalid_params)'],
@@ -83,19 +129,21 @@ describe('the committed case list', () => {
   });
 
   test('--recall-tasks matches exact task ids and refuses a prefix', () => {
-    expect(planRecall(RECALL_CASES, ['cr-05-pellow-seat-retraction'], false).cases).toHaveLength(28);
+    const casesPath = HAS_LOOSE_TRIALS ? RECALL_CASES : writeFixtureCases();
+    const expectedCr05 = HAS_LOOSE_TRIALS ? 28 : committedCases.filter((c) => c.task === 'cr-05-pellow-seat-retraction' && Object.prototype.hasOwnProperty.call(fixtureMap, c.events)).length;
+    expect(planRecall(casesPath, ['cr-05-pellow-seat-retraction'], false).cases).toHaveLength(expectedCr05);
     expect(() => planRecall(RECALL_CASES, ['cr-05'], false)).toThrow(/HE-RUN-002 --recall-tasks names cr-05, which no case/);
   });
 
   test('--recall-routes refuses a case list without questions', () => {
     const dir = tmp();
     const file = join(dir, 'cases.json');
-    writeFileSync(file, JSON.stringify({ cases: plan.cases.slice(0, 2).map((c) => ({ ...c, question: null })) }));
+    writeFileSync(file, JSON.stringify({ cases: committedCases.slice(0, 2).map((c) => ({ ...c, question: null })) }));
     expect(() => planRecall(file, null, true)).toThrow(/HE-RUN-002 --recall-routes needs each case's question; 2 case/);
   });
 
   const generator = join(ROOT, 'scripts', 'recall-audit.ts');
-  test.skipIf(!existsSync(generator))('the committed case list is byte for byte what scripts/recall-audit.ts --cases writes', () => {
+  test.skipIf(!existsSync(generator) || !HAS_LOOSE_TRIALS)('the committed case list is byte for byte what scripts/recall-audit.ts --cases writes', () => {
     const dir = tmp();
     const r = spawnSync('bun', [generator, '--out', join(dir, 'audit'), '--cases', join(dir, 'cases.json')], { cwd: ROOT, encoding: 'utf8' });
     expect(r.status).toBe(0);
@@ -351,15 +399,15 @@ test('--resume drops a torn last line, refuses any other line that is not JSON, 
 
 test('the recall baseline: refused when missing, malformed or from another cases file; the committed pair reads', () => {
   const dir = tmp();
-  const plan = planRecall(RECALL_CASES, null, false);
-  expect(readRecallBaseline(RECALL_BASELINE, plan.sha256)).toMatchObject({ schema: 1, header: { cases_sha256: plan.sha256 } });
-  expect(() => readRecallBaseline(join(dir, 'none.json'), plan.sha256)).toThrow(/HE-GBRAIN-014 no recall baseline at/);
+  const casesSha = createHash('sha256').update(readFileSync(join(ROOT, RECALL_CASES), 'utf8')).digest('hex');
+  expect(readRecallBaseline(RECALL_BASELINE, casesSha)).toMatchObject({ schema: 1, header: { cases_sha256: casesSha } });
+  expect(() => readRecallBaseline(join(dir, 'none.json'), casesSha)).toThrow(/HE-GBRAIN-014 no recall baseline at/);
   writeFileSync(join(dir, 'bad.json'), '{"schema":1,');
-  expect(() => readRecallBaseline(join(dir, 'bad.json'), plan.sha256)).toThrow(/HE-GBRAIN-014 .* does not have the recall baseline shape/);
+  expect(() => readRecallBaseline(join(dir, 'bad.json'), casesSha)).toThrow(/HE-GBRAIN-014 .* does not have the recall baseline shape/);
   writeFileSync(join(dir, 'shape.json'), JSON.stringify({ schema: 2, header, cases: {} }));
-  expect(() => readRecallBaseline(join(dir, 'shape.json'), plan.sha256)).toThrow(/HE-GBRAIN-014 .* does not have the recall baseline shape/);
+  expect(() => readRecallBaseline(join(dir, 'shape.json'), casesSha)).toThrow(/HE-GBRAIN-014 .* does not have the recall baseline shape/);
   writeFileSync(join(dir, 'other.json'), JSON.stringify(recallBaselineOf([row('a', {})], header)));
-  expect(() => readRecallBaseline(join(dir, 'other.json'), plan.sha256)).toThrow(/HE-GBRAIN-014 .* was written from cases ffffffffffff, this run reads/);
+  expect(() => readRecallBaseline(join(dir, 'other.json'), casesSha)).toThrow(/HE-GBRAIN-014 .* was written from cases ffffffffffff, this run reads/);
 });
 
 test('--write-baseline: refused over error rows, over an existing file without --force, and for a filtered, configured or unnamed baseline', () => {
