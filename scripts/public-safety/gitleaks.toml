@@ -50,6 +50,12 @@ targetRules = ["generic-api-key"]
 regexTarget = "secret"
 regexes = ['''^2a76b0081d55954e1f7f019b43219c1ea6fc6c7de3499b491beab4084859e405$''']
 
+[[allowlists]]
+description = "The return-to-project-2026-12 sealed export's commitments.access_event_sha256 (docs/sealed-custody.md): the sha256 of the custody access-log line that opened return-v1, a public digest the generic-api-key rule reads as a credential because the key name says access. Only this exact digest is spared."
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^31bc3a871fd02edbd6940ffe73648e995be102b4d350290ac3b787b1ed03c153$''']
+
 # gitleaks' generic-api-key rule drops a candidate that contains one of its stopwords ("vpn", "md5", "yaml", "dead", ...),
 # so a token written into a digest field can pass it by chance. These two rules have no stopwords and no entropy floor:
 # every ingest_tokens_sha256 value is refused, in JSON, in JSON escaped inside a string (a JSONL line or a session log)
