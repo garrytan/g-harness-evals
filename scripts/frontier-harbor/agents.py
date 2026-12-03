@@ -1227,6 +1227,37 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         pg, core = f"he-qm-{tag}-pg", f"he-qm-{tag}-core"
         self._qm_names = [core, pg]
         self._qm_core = core
+        main = await self._qm_main(environment)
+        code, caps, err = await self._docker(
+            "inspect", "-f", "[{{json .HostConfig.CapDrop}},{{json .HostConfig.Privileged}},{{json .HostConfig.CapAdd}}]", main, timeout=60
+        )
+        parsed_caps: list[str] | None = None
+        privileged = False
+        cap_add: list[str] | None = None
+        if code == 0:
+            try:
+                parsed_caps, privileged, cap_add = qm.parse_task_cap_state(caps)
+            except ValueError:
+                code = -1
+        if code != 0:
+            raise RuntimeError(f"HE-QM-002 could not read the task container's dropped capabilities: {(err or caps).strip()[-200:]}")
+        bnd_res = await environment.exec(command="grep '^CapBnd:' /proc/self/status")
+        if bnd_res.return_code != 0:
+            raise RuntimeError(f"HE-QM-002 could not read task container CapBnd: {(bnd_res.stderr or bnd_res.stdout or '').strip()[-200:]}")
+        try:
+            cap_bnd = qm.parse_cap_bnd(bnd_res.stdout or "")
+        except ValueError as exc:
+            raise RuntimeError(f"HE-QM-002 could not parse task container CapBnd: {exc}") from exc
+        checks["qm_task_cap_drop"] = parsed_caps
+        checks["qm_task_cap_bnd"] = f"{cap_bnd:016x}"
+        problem = qm.net_raw_drop_problem(parsed_caps, privileged, cap_add, cap_bnd)
+        if problem is not None:
+            raise RuntimeError(
+                f"HE-QM-002 task container {main} does not drop CAP_NET_RAW ({problem}); "
+                "configure cap_drop=['CAP_NET_RAW'] on QM cells before starting Postgres or QM core"
+            )
+        capdrop_text = json.dumps(parsed_caps) + "\n"
+        self._qm_dir = Path(tempfile.mkdtemp(prefix="frontier-qm-"))
         week_label: list[str] = []
         pg_store = ["--tmpfs", "/var/lib/postgresql/data"]
         core_data: list[str] = []
@@ -1236,13 +1267,6 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             for sub in ("pg", "data"):
                 Path(week["state"], sub).mkdir(exist_ok=True)
             Path(week["state"], "data").chmod(0o777)
-            main = await self._qm_main(environment)
-            code, caps, err = await self._docker("inspect", "-f", "{{json .HostConfig.CapDrop}}", main, timeout=60)
-            if code != 0 or not caps.strip().startswith(("[", "null")):
-                raise RuntimeError(f"HE-QM-002 could not read the task container's dropped capabilities: {err.strip()[-200:]}")
-            Path(week["state"], "data", "shim").mkdir(exist_ok=True)
-            Path(week["state"], "data", "shim", "task-capdrop.json").write_text(caps.strip() + "\n")
-            checks["qm_task_cap_drop"] = json.loads(caps)
             week_label = ["--label", f"{qm.WEEK_LABEL}={week['thread']}"]
             pg_store = ["-v", f"{week['state']}/pg:/var/lib/postgresql/data"]
             core_data = ["-v", f"{week['state']}/data:/data"]
@@ -1269,13 +1293,15 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             raise RuntimeError("HE-QM-002 Postgres accepted a connection from 127.0.0.1 with no password, so the task container could reach QM's database")
         if not qm.pg_auth_refused(err):
             raise RuntimeError(f"HE-QM-002 the passwordless Postgres probe failed for a reason other than an authentication refusal (exit {code}), so it proves nothing: {err.strip()[-200:]}")
-        self._qm_dir = Path(tempfile.mkdtemp(prefix="frontier-qm-"))
         mounts = self._qm_dir / "mounts"
         mounts.mkdir()
         shims = ((qm.SHIM, "docker", 0o755),) if week is None else ((qm.WEEK_SHIM, "docker", 0o755), (qm.SHIM, "docker-base", 0o755))
         for src, name, mode in (*shims, (qm.CALL, "qm-call.mjs", 0o644)):
             (mounts / name).write_bytes(src.read_bytes())
             (mounts / name).chmod(mode)
+        capdrop_file = mounts / "task-capdrop.json"
+        capdrop_file.write_text(capdrop_text)
+        capdrop_file.chmod(0o644)
         mounts.chmod(0o755)
         envf = self._qm_dir / "core.env"
         envf.touch(mode=0o600)

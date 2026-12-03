@@ -8,6 +8,8 @@ whose kernel lacks nftables fib inet support gets no sidecar from Harbor; this e
 trial (HE-FRONTIER-004) instead of running it unblocked.
 
 Job config: {"environment": {"import_path": "egress:BlocklistDockerEnvironment"}}, with this directory on PYTHONPATH.
+Pass kwargs {"cap_drop": ["CAP_NET_RAW"]} to drop capabilities on the task container (service main) without changing
+other harnesses' defaults; CapDropDockerEnvironment applies the same compose override on Harbor's plain DockerEnvironment.
 
 A Cursor cell (harness cursor) runs under CursorBlocklistDockerEnvironment instead (plan.ts names it for those cells
 only): the same sidecar built from egress-sidecar/Dockerfile.cursor, whose blocklist (blocklist-cursor.txt, pin.json
@@ -65,6 +67,40 @@ def pinned_cursor_blocklist() -> list[str]:
     return list(json.loads((HERE / "pin.json").read_text())["egress"]["cursor_cells"]["blocklist"])
 
 
+def _apply_cap_drop(
+    cap_drop: Any, kwargs: dict[str, Any], *, err_prefix: str = "HE-FRONTIER-004 cap_drop"
+) -> tempfile.TemporaryDirectory[str] | None:
+    """Write a compose override dropping capabilities on service main and append it to extra_docker_compose."""
+    if cap_drop is None:
+        return None
+    if not isinstance(cap_drop, list) or not all(isinstance(c, str) and bool(c) and c.isupper() for c in cap_drop):
+        raise RuntimeError(f"{err_prefix} must be a list of capability names")
+    if not cap_drop:
+        return None
+    tmp = tempfile.TemporaryDirectory(prefix="frontier-caps-")
+    try:
+        path = Path(tmp.name) / "docker-compose-caps.json"
+        path.write_text(json.dumps({"services": {"main": {"cap_drop": cap_drop}}}) + "\n")
+    except BaseException:
+        tmp.cleanup()
+        raise
+    kwargs["extra_docker_compose"] = [*(kwargs.get("extra_docker_compose") or []), path]
+    return tmp
+
+
+class CapDropDockerEnvironment(DockerEnvironment):
+    """Harbor's plain DockerEnvironment with an optional cap_drop override on service main (non-egress QM runs)."""
+
+    def __init__(self, *args: Any, cap_drop: list[str] | None = None, **kwargs: Any) -> None:
+        self._cap_drop_compose = _apply_cap_drop(cap_drop, kwargs)
+        try:
+            super().__init__(*args, **kwargs)
+        except BaseException:
+            if self._cap_drop_compose is not None:
+                self._cap_drop_compose.cleanup()
+            raise
+
+
 class BlocklistDockerEnvironment(DockerEnvironment):
     _EGRESS_CONTROL_SIDECAR_CONTEXT_PATH = SIDECAR
     _EGRESS_CONTROL_SIDECAR_DOCKER_NAME = "frontier-harbor:egress-blocklist-sidecar"
@@ -73,16 +109,22 @@ class BlocklistDockerEnvironment(DockerEnvironment):
     def _requires_egress_control(*, startup_network_policy: NetworkPolicy, phase_network_policies: Sequence[NetworkPolicy]) -> bool:
         return True
 
-    def __init__(self, *args: Any, workspace_git: bool = False, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, workspace_git: bool = False, cap_drop: list[str] | None = None, **kwargs: Any) -> None:
         if sidecar_blocklist() != pinned_blocklist():
             raise RuntimeError("HE-FRONTIER-004 egress-sidecar/blocklist.txt differs from pin.json egress.blocklist")
         self._workspace_git = workspace_git is True
-        super().__init__(*args, **kwargs)
-        if not self._enable_egress_control:
-            raise RuntimeError(
-                "HE-FRONTIER-004 the egress blocklist sidecar cannot run here (Windows container, or a kernel without "
-                "nftables fib inet support), so the trial would run unblocked; run on the pinned Ubicloud image"
-            )
+        self._cap_drop_compose = _apply_cap_drop(cap_drop, kwargs)
+        try:
+            super().__init__(*args, **kwargs)
+            if not self._enable_egress_control:
+                raise RuntimeError(
+                    "HE-FRONTIER-004 the egress blocklist sidecar cannot run here (Windows container, or a kernel without "
+                    "nftables fib inet support), so the trial would run unblocked; run on the pinned Ubicloud image"
+                )
+        except BaseException:
+            if self._cap_drop_compose is not None:
+                self._cap_drop_compose.cleanup()
+            raise
 
     async def start(self, force_build: bool) -> None:
         """With the kwarg workspace_git (frontier_settings.WORKSPACE_GIT, internal-task's setup, opt-in per preregistration), once
@@ -156,16 +198,14 @@ class WeekDockerEnvironment(SourceBlocklistDockerEnvironment):
         self._week = week
         self._source_sidecar, digest = render_sidecar(WEEK_SOURCE, extra=list(week.get("blocklist_add") or []))
         self._source_sidecar_name = f"frontier-harbor:egress-blocklist-{WEEK_SOURCE}-{digest[:12]}"
-        cap_drop = week.get("cap_drop")
-        if cap_drop:
-            # QM's week cell: the task container is QM's sandbox, which QM runs without these capabilities.
-            if not isinstance(cap_drop, list) or not all(isinstance(c, str) and c.isupper() for c in cap_drop):
-                raise RuntimeError("HE-WEEK-001 week.cap_drop must be a list of capability names")
-            self._week_compose = tempfile.TemporaryDirectory(prefix="week-compose-")
-            path = Path(self._week_compose.name) / "docker-compose-week-caps.json"
-            path.write_text(json.dumps({"services": {"main": {"cap_drop": cap_drop}}}) + "\n")
-            kwargs["extra_docker_compose"] = [*(kwargs.get("extra_docker_compose") or []), path]
-        BlocklistDockerEnvironment.__init__(self, *args, **kwargs)
+        # QM's week cell: the task container is QM's sandbox, which QM runs without these capabilities.
+        self._week_compose = _apply_cap_drop(week.get("cap_drop"), kwargs, err_prefix="HE-WEEK-001 week.cap_drop")
+        try:
+            BlocklistDockerEnvironment.__init__(self, *args, **kwargs)
+        except BaseException:
+            if self._week_compose is not None:
+                self._week_compose.cleanup()
+            raise
 
     async def start(self, force_build: bool) -> None:
         await super().start(force_build)

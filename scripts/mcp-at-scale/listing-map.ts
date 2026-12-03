@@ -201,6 +201,19 @@ export function gatewayIp(): string {
 
 /** Writes one Harbor job config per cell and rung, on the plain docker environment with the verifier on. */
 export const EGRESS_ENVIRONMENT = 'egress:BlocklistDockerEnvironment';
+export const CAP_DROP_ENVIRONMENT = 'egress:CapDropDockerEnvironment';
+export const QM_CAP_DROP = ['CAP_NET_RAW'] as const;
+
+/** Harbor environment block for one cell: QM task containers drop CAP_NET_RAW; non-QM cells stay unchanged. */
+export function jobEnvironment(o: { egress?: boolean; harness: string }): { import_path: string; delete: true; kwargs?: { cap_drop: string[] } } {
+  if (o.egress) {
+    return { import_path: EGRESS_ENVIRONMENT, delete: true, ...(o.harness === 'qm' ? { kwargs: { cap_drop: [...QM_CAP_DROP] } } : {}) };
+  }
+  if (o.harness === 'qm') {
+    return { import_path: CAP_DROP_ENVIRONMENT, delete: true, kwargs: { cap_drop: [...QM_CAP_DROP] } };
+  }
+  return { import_path: 'harbor.environments.docker.docker:DockerEnvironment', delete: true };
+}
 
 export function writeJobs(o: { out: string; variants: string[]; rungs: string[]; brokerPort: number; requestId: string; versions?: Record<string, string>; gbrainCells?: string[]; egress?: boolean }): Array<{ job: string; variant: string; rung: string; model: string; version: string; gbrain_cell?: string }> {
   const pin = JSON.parse(readFileSync(join(REPO, 'scripts/frontier-harbor/pin.json'), 'utf8'));
@@ -217,7 +230,7 @@ export function writeJobs(o: { out: string; variants: string[]; rungs: string[];
       const job = v + (version === pinned ? '' : '-v' + version) + '__r' + rung + suffix;
       const config = {
         job_name: job, jobs_dir: join(o.out, 'jobs'), n_attempts: 1, n_concurrent_trials: 1, quiet: true, retry: { max_retries: 0 },
-        environment: { import_path: o.egress ? EGRESS_ENVIRONMENT : 'harbor.environments.docker.docker:DockerEnvironment', delete: true },
+        environment: jobEnvironment({ egress: o.egress, harness: c.harness }),
         verifier: { disable: false },
         agents: [{ name: 'mcp-' + v, import_path: c.cls.includes(':') ? c.cls : 'agents:' + c.cls, model_name: c.model,
           kwargs: { version, broker_url: 'http://127.0.0.1:' + o.brokerPort, cell: 'mcp-' + v + '-r' + rung + suffix, attempt: 1 } }],

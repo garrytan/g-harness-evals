@@ -222,9 +222,74 @@ def daemon_command() -> str:
 WEEK_LABEL = "harness-eval.frontier-qm.week"
 WEEK_NODE = "/opt/he-qm-node/bin/node"
 WEEK_SHIM = HERE / "qm-docker-shim-week.sh"
-# QM's local sandbox runs with --cap-drop=CAP_NET_RAW and refuses one that keeps it (src/sandbox/local-sandbox.ts at main),
-# so a week QM cell's task container, QM's sandbox here, drops it too (week.ts, egress.py WeekDockerEnvironment).
-WEEK_CAP_DROP = ["CAP_NET_RAW"]
+# QM's local sandbox runs with --cap-drop=CAP_NET_RAW and refuses one that keeps it (src/sandbox/local-sandbox.ts at pin
+# and main), so QM task containers drop CAP_NET_RAW (egress.py cap_drop) and agents.py records real HostConfig.CapDrop.
+QM_CAP_DROP = ["CAP_NET_RAW"]
+WEEK_CAP_DROP = QM_CAP_DROP
+
+
+CAP_NET_RAW_BIT = 1 << 13
+
+
+def _parse_cap_list(val: Any, field: str) -> list[str] | None:
+    if val is None:
+        return None
+    if isinstance(val, list) and all(isinstance(c, str) and bool(c) for c in val):
+        return val
+    raise ValueError(f"unexpected {field} value: {type(val).__name__}")
+
+
+def parse_task_cap_drop(raw: str) -> list[str] | None:
+    """Parse docker inspect -f '{{json .HostConfig.CapDrop}}' output into None or a list of capability names."""
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid CapDrop JSON: {exc}") from exc
+    return _parse_cap_list(parsed, "CapDrop")
+
+
+def parse_task_cap_state(raw: str) -> tuple[list[str] | None, bool, list[str] | None]:
+    """Parse '[{{json .HostConfig.CapDrop}},{{json .HostConfig.Privileged}},{{json .HostConfig.CapAdd}}]'."""
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid host capability state JSON: {exc}") from exc
+    if not isinstance(parsed, list) or len(parsed) != 3 or not isinstance(parsed[1], bool):
+        raise ValueError("unexpected host capability state shape")
+    return _parse_cap_list(parsed[0], "CapDrop"), parsed[1], _parse_cap_list(parsed[2], "CapAdd")
+
+
+def parse_cap_bnd(status_text: str) -> int:
+    """Parse the CapBnd hex mask from /proc/self/status inside the task container."""
+    m = re.search(r"^CapBnd:\s+([0-9a-fA-F]+)\s*$", status_text, flags=re.M)
+    if not m:
+        raise ValueError("CapBnd line missing from /proc/self/status")
+    return int(m.group(1), 16)
+
+
+def has_dropped_net_raw(cap_drop: list[str] | None) -> bool:
+    """Return True when a capability list names NET_RAW (or ALL), matching yc-software/qm local-sandbox.ts."""
+    if not cap_drop:
+        return False
+    return any(c.strip().upper().removeprefix("CAP_") in ("NET_RAW", "ALL") for c in cap_drop)
+
+
+def net_raw_drop_problem(
+    cap_drop: list[str] | None,
+    privileged: bool,
+    cap_add: list[str] | None,
+    cap_bnd: int,
+) -> str | None:
+    """Return a refusal reason if the task container can still exercise CAP_NET_RAW, else None."""
+    if privileged:
+        return "HostConfig.Privileged is true"
+    if has_dropped_net_raw(cap_add):
+        return f"HostConfig.CapAdd re-adds NET_RAW ({cap_add!r})"
+    if not has_dropped_net_raw(cap_drop):
+        return f"HostConfig.CapDrop does not drop CAP_NET_RAW ({cap_drop!r})"
+    if cap_bnd & CAP_NET_RAW_BIT:
+        return f"task container CapBnd retains CAP_NET_RAW (0x{cap_bnd:016x})"
+    return None
 WEEK_DB_COUNTS = ("select string_agg(t || '=' || (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.' || t, false, true, '')))[1]::text, ' ' order by t) "
                   "from unnest(array['sessions', 'items', 'runs', 'memory_facts']) as t where to_regclass('public.' || t) is not null")
 # The DM scope a turn from actor U1 runs in. QM main keys a person's scope by a user id it derives from the actor
