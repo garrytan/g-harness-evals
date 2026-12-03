@@ -8,7 +8,7 @@ import type { TrialRecord } from '../runner/contracts.ts';
 import { regradeResults } from '../scripts/regrade.ts';
 
 const ROOT = join(import.meta.dir, '..');
-const H1 = join(ROOT, 'tests/fixtures/regrade/results');
+const H1 = join(ROOT, 'tests/fixtures/regrade/sample');
 const PASS_ID = 'm3-heldout-2026-10/openclaw-sonnet-mu-heldout/ho-03-pellucid-prep-call/r1';
 const FAIL_ID = 'm3-heldout-2026-10/hermes-sonnet-mu-heldout/os-04-orlavine-rate/r1';
 const h1Records = readFileSync(join(H1, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
