@@ -13,14 +13,24 @@ import { audit, markdown, NEEDS, recallCases, summarize } from '../scripts/recal
 
 const ROOT = join(import.meta.dir, '..');
 const RUN = join(ROOT, 'docs/benchmarks/2026-10-26-gbrain-memory');
-const result = audit(join(RUN, 'results'), join(ROOT, 'world/seed/world.json'));
-const summary = summarize(result.calls, result.turns);
+const HAS_LOOSE_TRIALS = existsSync(join(RUN, 'results', 'trials'));
 const lines = (f: string) => readFileSync(join(RUN, 'recall-rereading', f), 'utf8').trim().split('\n');
+const committedCalls = () => lines('calls.jsonl').map((l) => JSON.parse(l) as Record<string, unknown>);
+const committedTurns = () => lines('turns.jsonl').map((l) => JSON.parse(l) as Record<string, unknown>);
+const result = HAS_LOOSE_TRIALS
+  ? audit(join(RUN, 'results'), join(ROOT, 'world/seed/world.json'))
+  : { calls: committedCalls(), turns: committedTurns() };
+const summary = summarize(result.calls, result.turns);
 const ran = result.turns.filter((t) => t.outcome !== 'turn not run' && !String(t.outcome).startsWith('excluded'));
 
-test('the committed calls.jsonl, turns.jsonl, summary.json and summary.md match a fresh run of the audit', () => {
+test.skipIf(!HAS_LOOSE_TRIALS)('the committed calls.jsonl, turns.jsonl, summary.json and summary.md match a fresh run of the audit', () => {
   expect(result.calls.map((c) => JSON.stringify(c))).toEqual(lines('calls.jsonl'));
   expect(result.turns.map((t) => JSON.stringify(t))).toEqual(lines('turns.jsonl'));
+  expect(JSON.parse(readFileSync(join(RUN, 'recall-rereading', 'summary.json'), 'utf8'))).toEqual(JSON.parse(JSON.stringify(summary)));
+  expect(markdown(summary, result.turns)).toBe(readFileSync(join(RUN, 'recall-rereading', 'summary.md'), 'utf8'));
+});
+
+test('committed summary.json and summary.md match summarize() and markdown() over committed calls.jsonl and turns.jsonl', () => {
   expect(JSON.parse(readFileSync(join(RUN, 'recall-rereading', 'summary.json'), 'utf8'))).toEqual(JSON.parse(JSON.stringify(summary)));
   expect(markdown(summary, result.turns)).toBe(readFileSync(join(RUN, 'recall-rereading', 'summary.md'), 'utf8'));
 });
@@ -93,7 +103,7 @@ test('every predicate NEEDS names is a graded predicate of its task in the count
   for (const [task, needs] of Object.entries(NEEDS)) for (const n of needs) for (const p of n.predicates) expect(graded.get(task)?.has(p) ? p : task + ':' + p).toBe(p);
 });
 
-test('the recall case list has one case per scored call, miss or control as the call recalled, each with a repo-relative events path', () => {
+test.skipIf(!HAS_LOOSE_TRIALS)('the recall case list has one case per scored call, miss or control as the call recalled, each with a repo-relative events path', () => {
   const scored = result.calls.filter((c) => c.recall !== 'n/a' && ['search', 'query', 'recall'].includes(String(c.tool)));
   const { cases } = recallCases(result.calls, join(RUN, 'results'));
   expect(cases).toHaveLength(scored.length);

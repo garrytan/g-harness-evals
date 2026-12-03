@@ -66,7 +66,8 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export interface Attestation {
@@ -556,17 +557,35 @@ const commitDate = (cwd: string, commit: string) => new Date(git(cwd, ['show', '
 /** The files the ledger hashed: the tree of the commit that last changed the ledger file, or the worktree while the ledger
  *  is uncommitted or modified (and when writing it). File content comes from the worktree unless the file changed after
  *  that commit; then it comes from the commit. */
-interface Snapshot { rev: string | null; changed: Set<string>; contains: (commit: string) => boolean }
+interface Snapshot { rev: string | null; changed: Set<string>; indexDir: string | null; indexFile: string | null; contains: (commit: string) => boolean }
 
-const WORKTREE: Snapshot = { rev: null, changed: new Set(), contains: () => true };
+const WORKTREE: Snapshot = { rev: null, changed: new Set(), indexDir: null, indexFile: null, contains: () => true };
 
 function ledgerSnapshot(cwd: string, ledgerPath: string): Snapshot {
   if (git(cwd, ['status', '--porcelain', '--', ledgerPath]) !== '') return WORKTREE;
   const rev = tryGit(cwd, ['log', '-1', '--format=%H', '--', ledgerPath]);
   if (!rev) return WORKTREE;
   const changed = new Set((tryGit(cwd, ['diff', '--name-only', '--no-renames', rev]) ?? '').split('\n').filter(Boolean));
+  const indexDir = mkdtempSync(join(tmpdir(), 'prereg-index-'));
+  const indexFile = join(indexDir, 'index');
+  try {
+    execFileSync('git', ['read-tree', rev], { cwd, env: { ...process.env, GIT_INDEX_FILE: indexFile }, stdio: 'ignore' });
+  } catch (err) {
+    rmSync(indexDir, { recursive: true, force: true });
+    throw err;
+  }
   const isStrictAncestor = ancestry(cwd);
-  return { rev, changed, contains: commit => commit === rev || isStrictAncestor(commit, rev) };
+  return { rev, changed, indexDir, indexFile, contains: commit => commit === rev || isStrictAncestor(commit, rev) };
+}
+
+function trackedFilesAt(cwd: string, at: Snapshot, glob: string): string[] {
+  if (!at.indexFile) return trackedFiles(cwd, glob);
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--', glob], { cwd, env: { ...process.env, GIT_INDEX_FILE: at.indexFile }, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] });
+    return out ? out.split('\0').filter(Boolean) : [];
+  } catch {
+    return [];
+  }
 }
 
 /** Commits that wrote the ledger file: every non-merge commit that changed it, and every merge whose copy differs from
@@ -603,7 +622,7 @@ function contentsAt(cwd: string, at: Snapshot, paths: string[]): Buffer[] {
 /** The experiment's result manifest: one `<sha256>  <path>` line (sha256sum's format) per tracked file its results globs
  *  match that the snapshot contains, sorted by path, with the content it had there. */
 function resultManifest(entry: ManifestEntry, cwd: string, adds: Map<string, string>, at: Snapshot): { text: string; files: number } {
-  const files = [...new Set(entry.results.flatMap(glob => trackedFiles(cwd, glob)))].filter(file => adds.has(file) && at.contains(adds.get(file)!)).sort();
+  const files = [...new Set(entry.results.flatMap(glob => trackedFilesAt(cwd, at, glob)))].filter(file => adds.has(file) && at.contains(adds.get(file)!)).sort();
   const content = contentsAt(cwd, at, files);
   return { text: files.map((file, i) => `${sha256(content[i]!)}  ${file}\n`).join(''), files: files.length };
 }
@@ -658,6 +677,7 @@ export function checkPublic(entries: ManifestEntry[], ledger: Ledger, cwd = proc
   if (Number.isNaN(Date.parse(ledger.cutover))) return [{ id: '*', status: 'failed', problems: [`ledger cutover ${ledger.cutover} is not an ISO-8601 instant`] }];
   const adds = firstAddCommits(cwd);
   const at = ledgerSnapshot(cwd, ledgerPath);
+  try {
   const writes = at.rev ? ledgerWrites(cwd, ledgerPath) : 0;
   if (writes > 1) return [{ id: '*', status: 'failed', problems: [`${ledgerPath} was changed in ${writes} commits; the ledger is written once and never edited`] }];
   const read = publication ? readExceptions(publication.source) : { exceptions: [], problems: [] };
@@ -715,6 +735,9 @@ export function checkPublic(entries: ManifestEntry[], ledger: Ledger, cwd = proc
     if (carriedUses[i]!.length && result) result.mappedExceptions = [...(result.mappedExceptions ?? []), { exception: e, files: carriedUses[i]! }];
   });
   return out;
+  } finally {
+    if (at.indexDir) rmSync(at.indexDir, { recursive: true, force: true });
+  }
 }
 
 export function readLedger(path: string): Ledger {

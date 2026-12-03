@@ -1496,8 +1496,8 @@ export async function replayTrial(p: RecallTrial, sc: RecallSidecar, o: { routes
 
 /** The plan: cases grouped by trial, each trial's facts rebuilt and checked against the run's tap, and the counted reads that
  *  were themselves errors excluded with their error. Refuses a task filter naming no case and routes without questions. */
-export function planRecall(path: string, tasks: string[] | null, routes: boolean, targets: string[] = []): { cases: RecallCase[]; trials: RecallTrial[]; sha256: string } {
-  const text = readFileSync(resolve(ROOT, path), 'utf8');
+export function planRecall(path: string, tasks: string[] | null, routes: boolean, targets: string[] = [], root = ROOT): { cases: RecallCase[]; trials: RecallTrial[]; sha256: string } {
+  const text = readFileSync(resolve(root, path), 'utf8');
   const all = (JSON.parse(text) as { cases: RecallCase[] }).cases;
   const cases = all.filter((c) => !tasks || tasks.includes(c.task));
   for (const [flag, names, among] of [['--recall-tasks', tasks ?? [], all], ['--recall-target', targets, cases]] as const) {
@@ -1511,7 +1511,19 @@ export function planRecall(path: string, tasks: string[] | null, routes: boolean
   const byTrial = new Map<string, RecallCase[]>();
   for (const c of cases) { if (!byTrial.has(c.events)) byTrial.set(c.events, []); byTrial.get(c.events)!.push(c); }
   const trials = [...byTrial.entries()].map(([events, cs]): RecallTrial => {
-    const log = readFileSync(resolve(ROOT, events), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as RecallEvent & { error?: string });
+    const absEvents = resolve(root, events);
+    if (!existsSync(absEvents)) {
+      const m = events.match(/^(docs\/benchmarks\/[^/]+\/(?:results(?:\/[^/]+)?)\/)trials\//);
+      const manifest = m ? `${m[1]}trials.manifest.json` : null;
+      const trialsDir = m ? `${m[1]}trials` : null;
+      const hint = manifest && trialsDir && existsSync(resolve(root, manifest))
+        ? existsSync(resolve(root, trialsDir))
+          ? `; per-trial logs are archived — fetch into a fresh directory with: bun scripts/archive/trials.ts fetch --manifest ${manifest} --extract <dir> (--extract replaces its target directory)`
+          : `; per-trial logs are archived — fetch them with: bun scripts/archive/trials.ts fetch --manifest ${manifest} --extract ${trialsDir}`
+        : '';
+      throw new RunnerError('HE-RUN-002', 'missing recall event log ' + events + hint);
+    }
+    const log = readFileSync(absEvents, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as RecallEvent & { error?: string });
     const facts = replayFacts(log, world);
     const bad = replayMismatches(log, facts);
     if (bad.length) throw new RunnerError('HE-GBRAIN-012', 'the replay of ' + events + ' would not write the facts the run wrote: ' + bad.slice(0, 3).join('; '));

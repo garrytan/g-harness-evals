@@ -21,9 +21,16 @@ let bundle = '';
 let digest = '';
 const outs: string[] = [];
 
+function receiptsCommitFor(run: string): string | undefined {
+  const m = join(ROOT, run, 'results', 'trials.manifest.json');
+  if (existsSync(join(ROOT, run, 'results', 'trials')) || !existsSync(m)) return undefined;
+  return (JSON.parse(readFileSync(m, 'utf8')) as { source_commit?: string }).source_commit;
+}
+
 beforeAll(() => {
   tmp = mkdtempSync(join(tmpdir(), 'replicate-test-'));
-  const b = build({ root: ROOT, run: 'docs/benchmarks/2026-10-24-m3-heldout', finding: 'h1-test', analyses: ['summarize-run'], out: join(tmp, 'h1.bundle.tar.gz') });
+  const run = 'docs/benchmarks/2026-10-24-m3-heldout';
+  const b = build({ root: ROOT, run, finding: 'h1-test', analyses: ['summarize-run'], receiptsCommit: receiptsCommitFor(run), out: join(tmp, 'h1.bundle.tar.gz') });
   bundle = b.path;
   digest = b.sha256;
 }, 120_000);
@@ -145,7 +152,8 @@ describe('paid rerun refusals before any work', () => {
     expect(calls).toEqual([]);
   });
   test('a cell of a registered run with only dev cells (matrix-mu-2026-11, Opus 5.5) gets past registration to the cap check', async () => {
-    const dev = build({ root: ROOT, run: 'docs/benchmarks/2026-11-04-matrix-mu', finding: 'matrix-mu-test', out: join(tmp, 'matrix-mu.bundle.tar.gz') });
+    const devRun = 'docs/benchmarks/2026-11-04-matrix-mu';
+    const dev = build({ root: ROOT, run: devRun, finding: 'matrix-mu-test', receiptsCommit: receiptsCommitFor(devRun), out: join(tmp, 'matrix-mu.bundle.tar.gz') });
     const out = newOut('dev-only');
     const { d, lines, calls } = deps();
     expect(await main(['--bundle', dev.path, '--sha256', dev.sha256, '--cell', 'openclaw-opus-none-mu-v03-dev', '--max-usd', '1', '--yes', '--out', out], d)).toBe(2);

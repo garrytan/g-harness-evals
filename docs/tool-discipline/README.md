@@ -53,12 +53,12 @@ Each example has a locator: the receipt file, then `#` and the call's sequence n
 - OpenClaw, Opus: "Skill instructions cannot be partially served: the whole document exceeds this call's read ...". [receipts/gsta-135/panel-run/evidence/gsta135-openclaw-t1-candidate-1.txt](receipts/gsta-135/panel-run/evidence/gsta135-openclaw-t1-candidate-1.txt), line 5.
 
 **Wrong name** (older Haiku and Sonnet receipts)
-- Hermes, Sonnet: `files.read` on a folder or a guessed path, `file_not_found`. [../benchmarks/2026-10-23-m2-pilot/results/trials/hermes-sonnet-mu-dev/os-02-tansley-rate/r3/events.jsonl](../benchmarks/2026-10-23-m2-pilot/results/trials/hermes-sonnet-mu-dev/os-02-tansley-rate/r3/events.jsonl) #10.
-- OpenClaw, Haiku: `chat.postMessage` to `dm:<handle>` instead of a DM id, `channel_not_found`. [../benchmarks/2026-10-24-gbrain-arm/results/trials/openclaw-haiku-gbrain-mu-heldout/os-03-hartford-mail-odile/r4/events.jsonl](../benchmarks/2026-10-24-gbrain-arm/results/trials/openclaw-haiku-gbrain-mu-heldout/os-03-hartford-mail-odile/r4/events.jsonl) #11.
-- QM-Pi, Haiku: `chat.postMessage` to a person's handle. [../benchmarks/2026-10-24-m3-sensitivity-haiku/results/trials/qm-pi-haiku-mu-heldout/os-03-hartford-mail-odile/r2/events.jsonl](../benchmarks/2026-10-24-m3-sensitivity-haiku/results/trials/qm-pi-haiku-mu-heldout/os-03-hartford-mail-odile/r2/events.jsonl) #7.
+- Hermes, Sonnet: `files.read` on a folder or a guessed path, `file_not_found`. `hermes-sonnet-mu-dev/os-02-tansley-rate/r3/events.jsonl` #10 ([2026-10-23-m2-pilot archive](../benchmarks/2026-10-23-m2-pilot/reproduce.md)).
+- OpenClaw, Haiku: `chat.postMessage` to `dm:<handle>` instead of a DM id, `channel_not_found`. `openclaw-haiku-gbrain-mu-heldout/os-03-hartford-mail-odile/r4/events.jsonl` #11 ([2026-10-24-gbrain-arm archive](../benchmarks/2026-10-24-gbrain-arm/reproduce.md)).
+- QM-Pi, Haiku: `chat.postMessage` to a person's handle. `qm-pi-haiku-mu-heldout/os-03-hartford-mail-odile/r2/events.jsonl` #7 ([2026-10-24-m3-sensitivity-haiku archive](../benchmarks/2026-10-24-m3-sensitivity-haiku/reproduce.md)).
 
 **Bad arguments** (gbrain only)
-- Hermes, Haiku: `gbrain.get_page` with `section`, `invalid_params`. [../benchmarks/2026-10-25-company-brain/results/trials/hermes-haiku-company-scoped-mu-heldout/sd-04-strategic-brief/r2/events.jsonl](../benchmarks/2026-10-25-company-brain/results/trials/hermes-haiku-company-scoped-mu-heldout/sd-04-strategic-brief/r2/events.jsonl) #24.
+- Hermes, Haiku: `gbrain.get_page` with `section`, `invalid_params`. `hermes-haiku-company-scoped-mu-heldout/sd-04-strategic-brief/r2/events.jsonl` #24 ([2026-10-25-company-brain archive](../benchmarks/2026-10-25-company-brain/reproduce.md)).
 - Hermes, Haiku: `gbrain.remember` with `items` and `provenance`, `invalid_params`. [../benchmarks/2026-10-29-v03-pilot/results/trials/hermes-haiku-gbrain-told-scoped-mu-v03-dev/cn-01-tamsin-cold-chain-site/r5/events.jsonl](../benchmarks/2026-10-29-v03-pilot/results/trials/hermes-haiku-gbrain-told-scoped-mu-v03-dev/cn-01-tamsin-cold-chain-site/r5/events.jsonl) #6.
 
 ## What each source can see
