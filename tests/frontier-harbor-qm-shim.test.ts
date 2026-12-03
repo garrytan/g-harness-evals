@@ -1,203 +1,549 @@
-// Keyless unit tests for scripts/frontier-harbor/qm-docker-shim.sh (no Docker required).
-// Verifies both docker inspect formats used by yc-software/qm src/sandbox/local-sandbox.ts:
-// - Current pin (d700336b) and main (3c8cb9fa+): JSON array [running, image, CapDrop] parsed with JSON.parse,
-//   where ensureRunning requires CAP_NET_RAW in CapDrop.
-// - Legacy pin (77024e79): space-separated "<running> <image_id>".
+// Frontier Harbor QM Docker shim, real CAP_NET_RAW drop and agents.py CapDrop recording, keyless:
+//   - scripts/frontier-harbor/qm-docker-shim.sh: JSON containerState inspect format from yc-software/qm
+//     src/sandbox/local-sandbox.ts at pin d700336b and main (3c8cb9fa+), truthful task-capdrop.json reporting
+//     (fail-closed to null when absent or malformed), legacy space-separated format (77024e79), flag variations,
+//     missing-argument rejection (including trailing flags after the object name), unknown/traversal rejection,
+//     and qm-docker-shim-week.sh fallback.
+//   - scripts/frontier-harbor/qm_harbor.py: QM_CAP_DROP, WEEK_CAP_DROP and parse_task_cap_drop.
+//   - scripts/frontier-harbor/egress.py: optional cap_drop override on CapDropDockerEnvironment,
+//     BlocklistDockerEnvironment, SourceBlocklistDockerEnvironment and WeekDockerEnvironment (non-QM defaults untouched).
+//   - scripts/frontier-harbor/agents.py: FrontierQm._qm_start inspects real HostConfig.CapDrop on non-week trials,
+//     writes 0644 task-capdrop.json into a 0777 shim dir mounted at /data/shim even under umask 077, and fails on
+//     invalid inspect output.
+//   - scripts/mcp-at-scale/listing-map.ts: jobEnvironment / writeJobs drops CAP_NET_RAW on QM cells only.
 //
-// Value: protects=QM at d700336b and main can inspect and adopt the shared Harbor task container through the docker
-// shim while legacy inspect callers keep the space-separated format, and malformed or missing-object calls fail cleanly;
-// fails_when=the JSON inspect format returns non-JSON (QM throws "returned invalid container state"), CapDrop omits
-// CAP_NET_RAW, legacy inspect output drifts, or missing/flag-only invocations falsely succeed;
-// seam=qm-docker-shim.sh invoked under /bin/sh with an allowlisted env and a temporary HE_QM_SHIM_STATE directory;
-// no_claim=a real Docker daemon, QM core container, or dropping NET_RAW on the Harbor task container itself
-// (the container keeps Docker default capabilities for cross-harness parity).
+// Value: protects=QM frontier trials drop CAP_NET_RAW for real on QM task containers and report real HostConfig.CapDrop
+// truthfully through qm-docker-shim.sh without breaking legacy inspect or non-QM container defaults; fails_when=the shim
+// fakes CAP_NET_RAW, crashes QM's JSON.parse, accepts trailing flags with no value, or drops capabilities on non-QM cells;
+// seam=the real shell shims, Python modules on the repo's Harbor stand-in, and writeJobs under env -i; no_claim=a live
+// Docker daemon or paid QM run.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { CAP_DROP_ENVIRONMENT, EGRESS_ENVIRONMENT, jobEnvironment, QM_CAP_DROP, writeJobs } from '../scripts/mcp-at-scale/listing-map.ts';
 
-const SHIM = join(import.meta.dir, '..', 'scripts', 'frontier-harbor', 'qm-docker-shim.sh');
+const REPO = resolve(import.meta.dir, '..');
+const SHIM = join(REPO, 'scripts/frontier-harbor/qm-docker-shim.sh');
+const WEEK_SHIM = join(REPO, 'scripts/frontier-harbor/qm-docker-shim-week.sh');
+const STUB = join(REPO, 'tests/fixtures/frontier-delivery/stub');
+const FH = join(REPO, 'scripts/frontier-harbor');
+
+const QM_JSON_FORMAT = '[{{json .State.Running}},{{json .Image}},{{json .HostConfig.CapDrop}}]';
+const QM_LEGACY_FORMAT = '{{.State.Running}} {{.Image}}';
 const IMAGE_ID = 'sha256:harbor-task-container';
-const LEGACY_FORMAT = '{{.State.Running}} {{.Image}}';
-const JSON_FORMAT = '[{{json .State.Running}},{{json .Image}},{{json .HostConfig.CapDrop}}]';
 
-const tempDirs: string[] = [];
+const dirs: string[] = [];
 afterAll(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
-function createShimHarness() {
-  const stateDir = mkdtempSync(join(tmpdir(), 'he-qm-shim-test-'));
-  tempDirs.push(stateDir);
-  const env = {
-    PATH: '/usr/bin:/bin',
-    HE_QM_SHIM_STATE: stateDir,
-    HE_QM_SANDBOX_PORT: '58081',
-  };
-  const docker = (...args: string[]) =>
-    spawnSync('/bin/sh', [SHIM, ...args], { encoding: 'utf8', env });
-  const callsLog = () => readFileSync(join(stateDir, 'calls.log'), 'utf8');
-  return { stateDir, docker, callsLog };
+function tempDir(prefix: string): string {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(d);
+  return d;
 }
 
-/** Matches containerState + ensureRunning in yc-software/qm src/sandbox/local-sandbox.ts (d700336b and 3c8cb9fa). */
-function parseQmContainerState(stdout: string, name: string) {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch (cause) {
-    throw new Error(`docker inspect ${name} returned invalid container state: ${stdout}`, { cause });
+function makeShimRunner() {
+  const state = tempDir('he-qm-shim-');
+  const run = (...args: string[]) =>
+    spawnSync('/bin/sh', [SHIM, ...args], {
+      encoding: 'utf8',
+      env: {
+        PATH: '/usr/bin:/bin',
+        HE_QM_SHIM_STATE: state,
+        HE_QM_SANDBOX_PORT: '58081',
+      },
+    });
+  return { state, run };
+}
+
+function runPython(script: string, args: string[] = []) {
+  return spawnSync('python3', ['-c', script, ...args], {
+    cwd: REPO,
+    encoding: 'utf8',
+    env: {
+      PATH: '/usr/bin:/bin',
+      HOME: '/tmp',
+      PYTHONDONTWRITEBYTECODE: '1',
+    },
+  });
+}
+
+// Mirrors parseContainerState / hasDroppedCapability in yc-software/qm src/sandbox/local-sandbox.ts
+// at pinned commit d700336b9c5ec351ea1b10bcffe3ff8a1d3d7b6b and main (3c8cb9fa+).
+function parseQmMainContainerState(stdout: string): {
+  running: boolean;
+  imageId: string | null;
+  rawSocketsDisabled: boolean;
+} {
+  const parsed = JSON.parse(stdout.trim()) as unknown;
+  if (!Array.isArray(parsed) || parsed.length < 3 || typeof parsed[0] !== 'boolean') {
+    throw new Error(`unexpected containerState JSON: ${stdout}`);
   }
-  const [running, imageId, droppedCapabilities] = parsed as [boolean, string, string[] | null];
-  const rawSocketsDisabled = droppedCapabilities?.includes('CAP_NET_RAW') ?? false;
-  return { running, imageId, droppedCapabilities, rawSocketsDisabled };
+  const [running, image, capDrop] = parsed;
+  const imageId = typeof image === 'string' && image.trim().length > 0 ? image.trim() : null;
+  const dropped = Array.isArray(capDrop) ? capDrop.filter((c): c is string => typeof c === 'string') : [];
+  const rawSocketsDisabled = dropped.some((c) => {
+    const n = c.trim().toUpperCase().replace(/^CAP_/, '');
+    return n === 'NET_RAW' || n === 'ALL';
+  });
+  return { running, imageId, rawSocketsDisabled };
 }
 
-function assertQmEnsureRunning(stdout: string, name: string) {
-  const state = parseQmContainerState(stdout, name);
-  if (!state.rawSocketsDisabled) {
-    throw new Error(`local sandbox container ${name} retains NET_RAW and must be provisioned again before use`);
-  }
-  return state;
-}
+describe('scripts/frontier-harbor/qm-docker-shim.sh inspect', () => {
+  test('answers QM JSON inspect truthfully when task-capdrop.json records CAP_NET_RAW', () => {
+    const { state, run } = makeShimRunner();
+    expect(run('run', '-d', '--name', 'qm-sbx-1', IMAGE_ID).status).toBe(0);
+    writeFileSync(join(state, 'task-capdrop.json'), '["CAP_NET_RAW"]\n');
 
-describe('qm-docker-shim.sh inspect', () => {
-  test('JSON CapDrop format returns valid JSON array accepted by QM containerState and ensureRunning', () => {
-    const { docker } = createShimHarness();
-    expect(docker('run', '-d', '--name', 'qm-sbx-1', '--cap-drop=CAP_NET_RAW', 'harbor-task').status).toBe(0);
-
-    const img = docker('image', 'inspect', '-f', '{{.Id}}', 'harbor-task');
-    expect(img.status).toBe(0);
-    const up = docker('inspect', '-f', JSON_FORMAT, 'qm-sbx-1');
-    expect(up.status).toBe(0);
-    expect(up.stderr).toBe('');
-    expect(up.stdout).toBe(JSON.stringify([true, IMAGE_ID, ['CAP_NET_RAW']]) + '\n');
-    const state = assertQmEnsureRunning(up.stdout, 'qm-sbx-1');
-    expect(state).toEqual({
+    const res = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-1');
+    expect(res.status, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout)).toEqual([true, IMAGE_ID, ['CAP_NET_RAW']]);
+    expect(parseQmMainContainerState(res.stdout)).toEqual({
       running: true,
       imageId: IMAGE_ID,
-      droppedCapabilities: ['CAP_NET_RAW'],
       rawSocketsDisabled: true,
     });
-    expect(state.imageId).toBe(img.stdout.trim());
-  });
 
-  test('JSON CapDrop format tracks stopped, restarted, and removed container states', () => {
-    const { docker } = createShimHarness();
-    expect(docker('run', '-d', '--name', 'qm-sbx-lifecycle', 'harbor-task').status).toBe(0);
-
-    expect(docker('stop', '-t', '2', 'qm-sbx-lifecycle').status).toBe(0);
-    const stopped = docker('inspect', '-f', JSON_FORMAT, 'qm-sbx-lifecycle');
-    expect(stopped.status).toBe(0);
-    expect(stopped.stdout).toBe(JSON.stringify([false, IMAGE_ID, ['CAP_NET_RAW']]) + '\n');
-    expect(assertQmEnsureRunning(stopped.stdout, 'qm-sbx-lifecycle')).toEqual({
+    expect(run('stop', 'qm-sbx-1').status).toBe(0);
+    const stopped = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-1');
+    expect(stopped.status, stopped.stderr).toBe(0);
+    expect(JSON.parse(stopped.stdout)).toEqual([false, IMAGE_ID, ['CAP_NET_RAW']]);
+    expect(parseQmMainContainerState(stopped.stdout)).toEqual({
       running: false,
       imageId: IMAGE_ID,
-      droppedCapabilities: ['CAP_NET_RAW'],
       rawSocketsDisabled: true,
     });
 
-    expect(docker('start', 'qm-sbx-lifecycle').status).toBe(0);
-    const restarted = docker('inspect', '-f', JSON_FORMAT, 'qm-sbx-lifecycle');
-    expect(restarted.status).toBe(0);
-    expect(parseQmContainerState(restarted.stdout, 'qm-sbx-lifecycle').running).toBe(true);
-
-    expect(docker('rm', '-f', 'qm-sbx-lifecycle').status).toBe(0);
-    const gone = docker('inspect', '-f', JSON_FORMAT, 'qm-sbx-lifecycle');
-    expect(gone.status).toBe(1);
-    expect(gone.stdout).toBe('');
-    expect(gone.stderr).toContain('Error: No such object: qm-sbx-lifecycle');
+    expect(run('start', 'qm-sbx-1').status).toBe(0);
+    const restarted = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-1');
+    expect(restarted.status, restarted.stderr).toBe(0);
+    expect(JSON.parse(restarted.stdout)).toEqual([true, IMAGE_ID, ['CAP_NET_RAW']]);
   });
 
-  test('JSON CapDrop format works across --format, --format=, -f=, attached -f, --type, and -- flag forms', () => {
-    const { docker } = createShimHarness();
-    expect(docker('run', '-d', '--name', 'qm-sbx-flags', 'harbor-task').status).toBe(0);
+  test('fails closed (rawSocketsDisabled=false) when task-capdrop.json is absent, null, empty, or malformed', () => {
+    const { state, run } = makeShimRunner();
+    expect(run('run', '-d', '--name', 'qm-sbx-truth', IMAGE_ID).status).toBe(0);
 
-    const invocations: string[][] = [
-      ['inspect', '--format', JSON_FORMAT, 'qm-sbx-flags'],
-      ['inspect', `--format=${JSON_FORMAT}`, 'qm-sbx-flags'],
-      ['inspect', `-f=${JSON_FORMAT}`, 'qm-sbx-flags'],
-      ['inspect', `-f${JSON_FORMAT}`, 'qm-sbx-flags'],
-      ['inspect', '--type', 'container', '-f', JSON_FORMAT, 'qm-sbx-flags'],
-      ['inspect', '--type=container', '-s', '--format', JSON_FORMAT, 'qm-sbx-flags'],
-      ['inspect', '-f', JSON_FORMAT, '--', 'qm-sbx-flags'],
-      ['inspect', '-f', LEGACY_FORMAT, '-f', JSON_FORMAT, 'qm-sbx-flags'],
+    // Absent task-capdrop.json -> null (never fakes CAP_NET_RAW)
+    const absent = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-truth');
+    expect(absent.status, absent.stderr).toBe(0);
+    expect(JSON.parse(absent.stdout)).toEqual([true, IMAGE_ID, null]);
+    expect(parseQmMainContainerState(absent.stdout).rawSocketsDisabled).toBe(false);
+
+    // Explicit null -> null
+    writeFileSync(join(state, 'task-capdrop.json'), 'null\n');
+    const explicitNull = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-truth');
+    expect(explicitNull.status, explicitNull.stderr).toBe(0);
+    expect(JSON.parse(explicitNull.stdout)).toEqual([true, IMAGE_ID, null]);
+    expect(parseQmMainContainerState(explicitNull.stdout).rawSocketsDisabled).toBe(false);
+
+    // Empty array -> []
+    writeFileSync(join(state, 'task-capdrop.json'), '[]\n');
+    const emptyArr = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-truth');
+    expect(emptyArr.status, emptyArr.stderr).toBe(0);
+    expect(JSON.parse(emptyArr.stdout)).toEqual([true, IMAGE_ID, []]);
+    expect(parseQmMainContainerState(emptyArr.stdout).rawSocketsDisabled).toBe(false);
+
+    // Empty file, whitespace-only file, and truncated JSON -> null
+    for (const bad of ['', '   \n', '["CAP_NET_RAW"\n', 'garbage\n']) {
+      writeFileSync(join(state, 'task-capdrop.json'), bad);
+      const r = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-truth');
+      expect(r.status, `bad=${JSON.stringify(bad)}`).toBe(0);
+      expect(JSON.parse(r.stdout)).toEqual([true, IMAGE_ID, null]);
+      expect(parseQmMainContainerState(r.stdout).rawSocketsDisabled).toBe(false);
+    }
+
+    // Outer whitespace around valid array -> trimmed cleanly
+    writeFileSync(join(state, 'task-capdrop.json'), '  ["CAP_NET_RAW"]  \r\n');
+    const padded = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-truth');
+    expect(padded.status, padded.stderr).toBe(0);
+    expect(JSON.parse(padded.stdout)).toEqual([true, IMAGE_ID, ['CAP_NET_RAW']]);
+  });
+
+  test('supports --format, --format=, -f=, -f<fmt>, --type, and -- end-of-options', () => {
+    const { state, run } = makeShimRunner();
+    expect(run('run', '-d', '--name', 'qm-sbx-flags', IMAGE_ID).status).toBe(0);
+    writeFileSync(join(state, 'task-capdrop.json'), '["CAP_NET_RAW"]\n');
+
+    const cases: string[][] = [
+      ['inspect', '--format', QM_JSON_FORMAT, 'qm-sbx-flags'],
+      ['inspect', `--format=${QM_JSON_FORMAT}`, 'qm-sbx-flags'],
+      ['inspect', `-f=${QM_JSON_FORMAT}`, 'qm-sbx-flags'],
+      ['inspect', `-f${QM_JSON_FORMAT}`, 'qm-sbx-flags'],
+      ['inspect', '--type', 'container', '-f', QM_JSON_FORMAT, 'qm-sbx-flags'],
+      ['inspect', '--type=container', '--format', QM_JSON_FORMAT, '--', 'qm-sbx-flags'],
     ];
 
-    for (const args of invocations) {
-      const res = docker(...args);
-      expect(res.status, args.join(' ')).toBe(0);
-      expect(res.stdout, args.join(' ')).toBe(`[true,"${IMAGE_ID}",["CAP_NET_RAW"]]\n`);
+    for (const argv of cases) {
+      const res = run(...argv);
+      expect(res.status, `argv=${argv.join(' ')} stderr=${res.stderr}`).toBe(0);
       expect(JSON.parse(res.stdout)).toEqual([true, IMAGE_ID, ['CAP_NET_RAW']]);
     }
   });
 
-  test('legacy inspect format preserves space-separated true|false <image_id> output', () => {
-    const { docker } = createShimHarness();
-    expect(docker('run', '-d', '--name', 'qm-sbx-legacy', 'harbor-task').status).toBe(0);
+  test('preserves legacy space-separated output for older format strings and bare inspect', () => {
+    const { state, run } = makeShimRunner();
+    expect(run('run', '-d', '--name', 'qm-sbx-legacy', IMAGE_ID).status).toBe(0);
+    writeFileSync(join(state, 'task-capdrop.json'), '["CAP_NET_RAW"]\n');
 
-    expect(docker('inspect', '-f', LEGACY_FORMAT, 'qm-sbx-legacy').stdout).toBe(`true ${IMAGE_ID}\n`);
-    expect(docker('inspect', '--format', LEGACY_FORMAT, 'qm-sbx-legacy').stdout).toBe(`true ${IMAGE_ID}\n`);
-    expect(docker('inspect', 'qm-sbx-legacy').stdout).toBe(`true ${IMAGE_ID}\n`);
-    expect(docker('inspect', '-f', '{{.State.Running}}', 'qm-sbx-legacy').stdout).toBe(`true ${IMAGE_ID}\n`);
-    expect(docker('inspect', '-s', 'qm-sbx-legacy').stdout).toBe(`true ${IMAGE_ID}\n`);
-    expect(docker('inspect', '-f', JSON_FORMAT, '-f', LEGACY_FORMAT, 'qm-sbx-legacy').stdout).toBe(`true ${IMAGE_ID}\n`);
+    const running = run('inspect', '-f', QM_LEGACY_FORMAT, 'qm-sbx-legacy');
+    expect(running.status, running.stderr).toBe(0);
+    expect(running.stdout.trim()).toBe(`true ${IMAGE_ID}`);
 
-    expect(docker('stop', 'qm-sbx-legacy').status).toBe(0);
-    expect(docker('inspect', '-f', LEGACY_FORMAT, 'qm-sbx-legacy').stdout).toBe(`false ${IMAGE_ID}\n`);
+    const bare = run('inspect', 'qm-sbx-legacy');
+    expect(bare.status, bare.stderr).toBe(0);
+    expect(bare.stdout.trim()).toBe(`true ${IMAGE_ID}`);
+
+    expect(run('stop', 'qm-sbx-legacy').status).toBe(0);
+    const stopped = run('inspect', '--format', QM_LEGACY_FORMAT, 'qm-sbx-legacy');
+    expect(stopped.status, stopped.stderr).toBe(0);
+    expect(stopped.stdout.trim()).toBe(`false ${IMAGE_ID}`);
   });
 
-  test('matching only inspects the format string, not the container name, and rejects missing or invalid targets', () => {
-    const { docker } = createShimHarness();
-    const trickyName = 'qm-sbx.HostConfig.CapDrop';
-    expect(docker('run', '-d', '--name', trickyName, 'harbor-task').status).toBe(0);
+  test('rejects unknown objects, path traversal names, and missing flag arguments (before or after name)', () => {
+    const { run } = makeShimRunner();
+    expect(run('run', '-d', '--name', 'qm-sbx-known', IMAGE_ID).status).toBe(0);
 
-    const legacyOnTricky = docker('inspect', '-f', LEGACY_FORMAT, trickyName);
-    expect(legacyOnTricky.status).toBe(0);
-    expect(legacyOnTricky.stdout).toBe(`true ${IMAGE_ID}\n`);
-
-    const jsonOnTricky = docker('inspect', '-f', JSON_FORMAT, trickyName);
-    expect(jsonOnTricky.status).toBe(0);
-    expect(JSON.parse(jsonOnTricky.stdout)).toEqual([true, IMAGE_ID, ['CAP_NET_RAW']]);
-
-    const badInvocations: string[][] = [
-      ['inspect'],
-      ['inspect', '-f'],
-      ['inspect', '-f', JSON_FORMAT],
-      ['inspect', '--format=' + JSON_FORMAT],
-      ['inspect', '--type', 'container'],
-      ['inspect', '-f', JSON_FORMAT, '../running/' + trickyName],
-      ['inspect', '-f', JSON_FORMAT, '.'],
-      ['inspect', '-f', JSON_FORMAT, '..'],
-      ['inspect', '-f', JSON_FORMAT, 'qm-sbx-missing'],
-      ['inspect', '-f', LEGACY_FORMAT, 'qm-sbx-missing'],
-    ];
-
-    for (const args of badInvocations) {
-      const res = docker(...args);
-      expect(res.status, args.join(' ')).toBe(1);
-      expect(res.stdout, args.join(' ')).toBe('');
-      expect(res.stderr, args.join(' ')).toContain('Error: No such object:');
+    for (const badArgs of [
+      ['inspect', '-f', QM_JSON_FORMAT, 'does-not-exist'],
+      ['inspect', '-f', QM_JSON_FORMAT, ''],
+      ['inspect', '-f', QM_JSON_FORMAT, '.'],
+      ['inspect', '-f', QM_JSON_FORMAT, '..'],
+      ['inspect', '-f', QM_JSON_FORMAT, '../known'],
+      ['inspect', '-f', QM_JSON_FORMAT, 'a/b'],
+    ]) {
+      const res = run(...badArgs);
+      expect(res.status, `args=${JSON.stringify(badArgs)}`).toBe(1);
+      expect(res.stderr).toContain('Error: No such object:');
     }
+
+    for (const missingValArgs of [
+      ['inspect', '-f'],
+      ['inspect', '--format'],
+      ['inspect', '--type'],
+      ['inspect', 'qm-sbx-known', '-f'],
+      ['inspect', 'qm-sbx-known', '--format'],
+      ['inspect', 'qm-sbx-known', '--type'],
+    ]) {
+      const res = run(...missingValArgs);
+      expect(res.status, `args=${JSON.stringify(missingValArgs)}`).toBe(1);
+      expect(res.stderr).toContain('flag needs an argument:');
+    }
+
+    const emptyFmt = run('inspect', '-f', '');
+    expect(emptyFmt.status).toBe(1);
+    expect(emptyFmt.stderr).toContain('Error: No such object:');
   });
 
-  test('logs every inspect invocation and keeps JSON output strictly valid with special characters in format args', () => {
-    const { docker, callsLog } = createShimHarness();
-    expect(docker('run', '-d', '--name', 'qm-sbx-esc', 'harbor-task').status).toBe(0);
+  test('week shim fallback to qm-docker-shim.sh on --format still reports task-capdrop.json truthfully', () => {
+    const d = tempDir('he-qm-week-fallback-');
+    const bin = join(d, 'bin');
+    const state = join(d, 'state');
+    mkdirSync(bin, { recursive: true });
+    copyFileSync(WEEK_SHIM, join(bin, 'docker'));
+    copyFileSync(SHIM, join(bin, 'docker-base'));
+    chmodSync(join(bin, 'docker'), 0o755);
+    chmodSync(join(bin, 'docker-base'), 0o755);
 
-    const noisyFmt = '[{{json .State.Running}},{{json .Image}},{{json .HostConfig.CapDrop}}] /* \"quoted\" \\n */';
-    const res = docker('inspect', '-f', noisyFmt, 'qm-sbx-esc');
-    expect(res.status).toBe(0);
-    expect(res.stdout).toBe(`[true,"${IMAGE_ID}",["CAP_NET_RAW"]]\n`);
-    expect(() => JSON.parse(res.stdout)).not.toThrow();
+    const runWeek = (...args: string[]) =>
+      spawnSync('/bin/sh', [join(bin, 'docker'), ...args], {
+        encoding: 'utf8',
+        env: { PATH: '/usr/bin:/bin', HE_QM_SHIM_STATE: state, HE_QM_SANDBOX_PORT: '58081' },
+      });
 
-    const missing = docker('inspect', '-f', JSON_FORMAT, 'qm-sbx-absent');
-    expect(missing.status).toBe(1);
+    expect(runWeek('run', '-d', '--name', 'wk-sbx', IMAGE_ID).status).toBe(0);
 
-    const logLines = callsLog().trim().split('\n');
-    expect(logLines).toContain(`inspect -f ${noisyFmt} qm-sbx-esc`);
-    expect(logLines).toContain(`inspect -f ${JSON_FORMAT} qm-sbx-absent`);
+    // --format falls through week shim's exact-string pattern to docker-base (qm-docker-shim.sh)
+    const absent = runWeek('inspect', '--format', QM_JSON_FORMAT, 'wk-sbx');
+    expect(absent.status, absent.stderr).toBe(0);
+    expect(JSON.parse(absent.stdout)).toEqual([true, IMAGE_ID, null]);
+
+    writeFileSync(join(state, 'task-capdrop.json'), '["CAP_NET_RAW"]\n');
+    const present = runWeek('inspect', '--format', QM_JSON_FORMAT, 'wk-sbx');
+    expect(present.status, present.stderr).toBe(0);
+    expect(JSON.parse(present.stdout)).toEqual([true, IMAGE_ID, ['CAP_NET_RAW']]);
+  });
+});
+
+describe('qm_harbor.py and egress.py real CAP_NET_RAW drop', () => {
+  test('qm_harbor.py defines QM_CAP_DROP and validates HostConfig.CapDrop JSON', () => {
+    const res = runPython(
+      String.raw`import json, sys
+sys.path.insert(0, sys.argv[1])
+import qm_harbor as qm
+assert qm.QM_CAP_DROP == ["CAP_NET_RAW"]
+assert qm.WEEK_CAP_DROP == qm.QM_CAP_DROP
+assert qm.parse_task_cap_drop('["CAP_NET_RAW"]\n') == ["CAP_NET_RAW"]
+assert qm.parse_task_cap_drop('[]') == []
+assert qm.parse_task_cap_drop('null\n') is None
+for bad in ['', 'not-json', '{}', '"CAP_NET_RAW"', '[123]', '[""]']:
+    try:
+        qm.parse_task_cap_drop(bad)
+    except ValueError:
+        continue
+    raise AssertionError(f"expected ValueError for {bad!r}")
+print("OK")
+`,
+      [FH],
+    );
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout.trim()).toBe('OK');
+  });
+
+  test('egress.py applies cap_drop compose overrides only when requested and cleans up on init error', () => {
+    const res = runPython(
+      String.raw`import json, sys, types
+from pathlib import Path
+
+# Lightweight harbor.environments.docker stub so egress.py can be tested without Harbor venv.
+harbor = types.ModuleType("harbor")
+h_env = types.ModuleType("harbor.environments")
+h_env_d = types.ModuleType("harbor.environments.docker")
+h_env_dd = types.ModuleType("harbor.environments.docker.docker")
+h_env_du = types.ModuleType("harbor.environments.docker.utils")
+h_mod = types.ModuleType("harbor.models")
+h_mod_t = types.ModuleType("harbor.models.task")
+h_mod_tc = types.ModuleType("harbor.models.task.config")
+
+class FakeDockerEnvironment:
+    def __init__(self, *args, fail_init=False, enable_egress=True, **kwargs):
+        self.init_kwargs = kwargs
+        self._enable_egress_control = enable_egress
+        if fail_init:
+            raise RuntimeError("boom")
+
+h_env_dd.DockerEnvironment = FakeDockerEnvironment
+h_env_du.default_docker_platform = lambda: None
+h_env_du.ensure_docker_image_built = lambda **kw: None
+h_mod_tc.NetworkPolicy = object
+
+for name, mod in [
+    ("harbor", harbor),
+    ("harbor.environments", h_env),
+    ("harbor.environments.docker", h_env_d),
+    ("harbor.environments.docker.docker", h_env_dd),
+    ("harbor.environments.docker.utils", h_env_du),
+    ("harbor.models", h_mod),
+    ("harbor.models.task", h_mod_t),
+    ("harbor.models.task.config", h_mod_tc),
+]:
+    sys.modules[name] = mod
+
+sys.path.insert(0, sys.argv[1])
+import egress
+
+# Non-QM default: no cap_drop override added
+plain_bl = egress.BlocklistDockerEnvironment()
+assert "extra_docker_compose" not in plain_bl.init_kwargs
+assert plain_bl._cap_drop_compose is None
+
+# QM egress cell: CAP_NET_RAW compose override added
+qm_bl = egress.BlocklistDockerEnvironment(cap_drop=["CAP_NET_RAW"])
+files = qm_bl.init_kwargs["extra_docker_compose"]
+assert len(files) == 1
+assert json.loads(Path(files[0]).read_text()) == {"services": {"main": {"cap_drop": ["CAP_NET_RAW"]}}}
+qm_bl._cap_drop_compose.cleanup()
+
+# QM plain Docker cell (non-egress): CapDropDockerEnvironment adds compose override
+qm_plain = egress.CapDropDockerEnvironment(cap_drop=["CAP_NET_RAW"])
+pfiles = qm_plain.init_kwargs["extra_docker_compose"]
+assert len(pfiles) == 1
+assert json.loads(Path(pfiles[0]).read_text()) == {"services": {"main": {"cap_drop": ["CAP_NET_RAW"]}}}
+qm_plain._cap_drop_compose.cleanup()
+
+# Cleanup on super().__init__ failure leaves no temp dir behind
+seen_path = []
+orig_apply = egress._apply_cap_drop
+def spy_apply(*a, **k):
+    tmp = orig_apply(*a, **k)
+    if tmp is not None:
+        seen_path.append(Path(tmp.name))
+    return tmp
+egress._apply_cap_drop = spy_apply
+try:
+    try:
+        egress.CapDropDockerEnvironment(cap_drop=["CAP_NET_RAW"], fail_init=True)
+        raise AssertionError("expected boom")
+    except RuntimeError as exc:
+        assert "boom" in str(exc)
+    assert len(seen_path) == 1 and not seen_path[0].exists()
+finally:
+    egress._apply_cap_drop = orig_apply
+
+# Invalid cap_drop values rejected loudly
+for bad in ["CAP_NET_RAW", ["cap_net_raw"], [""], [1]]:
+    try:
+        egress.BlocklistDockerEnvironment(cap_drop=bad)
+        raise AssertionError(f"expected error for {bad!r}")
+    except RuntimeError as exc:
+        assert "HE-FRONTIER-004 cap_drop must be a list of capability names" in str(exc)
+
+# WeekDockerEnvironment keeps HE-WEEK-001 error message
+try:
+    egress.WeekDockerEnvironment(week={"repo": "/w", "base_commit": "abc", "install": "true", "cap_drop": ["bad"]})
+    raise AssertionError("expected HE-WEEK-001")
+except RuntimeError as exc:
+    assert "HE-WEEK-001 week.cap_drop must be a list of capability names" in str(exc)
+
+print("OK")
+`,
+      [FH],
+    );
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout.trim()).toBe('OK');
+  });
+});
+
+describe('agents.py FrontierQm._qm_start non-week CapDrop recording', () => {
+  test('inspects real HostConfig.CapDrop, writes 0644 task-capdrop.json in 0777 shim dir under umask 077, and fails on bad inspect', () => {
+    const scratch = tempDir('he-qm-agents-');
+    const res = runPython(
+      String.raw`import asyncio, json, os, stat, sys
+from pathlib import Path
+
+os.umask(0o077)
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+import agents
+
+class Res:
+    def __init__(self, stdout="", rc=0):
+        self.stdout, self.stderr, self.return_code = stdout, "", rc
+
+class FakeEnv:
+    session_id = "trial-qm-capdrop-1"
+    async def exec(self, command="", **kw):
+        if "agent.mjs" in command or "daemon" in command or "pid" in command:
+            return Res('{"ok":true}\n')
+        return Res("")
+
+def make_agent(logs_dir: Path, docker_fn):
+    a = agents.FrontierQm.__new__(agents.FrontierQm)
+    a.logs_dir = logs_dir
+    a._frontier_model = "anthropic:claude-opus-5-5"
+    a._frontier_checks = {}
+    a._frontier_week = None
+    a._frontier_week_record = {}
+    a._qm_slot = {"token": "tok-test", "base_url": "http://127.0.0.1:9999/t/anthropic"}
+    a._qm_secrets = []
+    a._qm_names = []
+    a._qm_core = ""
+    a._qm_dir = None
+    a._qm_main = lambda env: asyncio.sleep(0, result="main-cid-123")
+    a._qm_target = lambda env: asyncio.sleep(0, result="target-cid-456")
+    a.exec_as_root = lambda env, command="": asyncio.sleep(0, result=Res(""))
+    a._docker = docker_fn
+    async def fake_qm_call(kind, *args, **kw):
+        if kind == "health":
+            return {"http": 200}
+        if kind == "admin" and args[0] == "POST":
+            return {"http": 201, "body": {"id": "sbx-1"}}
+        return {"http": 200, "body": {}}
+    a._qm_call = fake_qm_call
+    return a
+
+async def main():
+    calls = []
+    async def ok_docker(*args, **kw):
+        calls.append(args)
+        if args[0] == "inspect":
+            return 0, '["CAP_NET_RAW"]\n', ""
+        if args[0] == "exec" and "psql" in args:
+            return 2, "", "psql: error: fe_sendauth: no password supplied"
+        if args[0] == "cp":
+            Path(args[2]).write_text("inspect -f ...\n")
+        return 0, "", ""
+
+    logs = Path(sys.argv[3]) / "ok"
+    logs.mkdir(parents=True)
+    a = make_agent(logs, ok_docker)
+    await a._qm_start(FakeEnv())
+
+    assert a._frontier_checks["qm_task_cap_drop"] == ["CAP_NET_RAW"]
+    shim_dir = a._qm_dir / "shim"
+    cap_file = shim_dir / "task-capdrop.json"
+    assert cap_file.read_text() == '["CAP_NET_RAW"]\n'
+    assert stat.S_IMODE(shim_dir.stat().st_mode) == 0o777
+    assert stat.S_IMODE(cap_file.stat().st_mode) == 0o644
+    core_runs = [c for c in calls if c[0] == "run" and f"{shim_dir}:/data/shim" in c]
+    assert len(core_runs) == 1, f"expected -v {shim_dir}:/data/shim on core docker run, got {calls}"
+    await a._qm_stop(FakeEnv())
+    assert not a._qm_dir.exists()
+
+    # Inspect failure raises HE-QM-002
+    async def bad_docker(*args, **kw):
+        if args[0] == "inspect":
+            return 0, "not-json", ""
+        return 0, "", ""
+    logs_bad = Path(sys.argv[3]) / "bad"
+    logs_bad.mkdir(parents=True)
+    b = make_agent(logs_bad, bad_docker)
+    try:
+        await b._qm_start(FakeEnv())
+        raise AssertionError("expected HE-QM-002")
+    except RuntimeError as exc:
+        assert "HE-QM-002 could not read the task container's dropped capabilities" in str(exc)
+
+asyncio.run(main())
+print("OK")
+`,
+      [STUB, FH, scratch],
+    );
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout.trim()).toBe('OK');
+  });
+});
+
+describe('mcp-at-scale jobEnvironment drops CAP_NET_RAW on QM cells only', () => {
+  test('qm gets cap_drop under both plain and egress modes; non-QM cells stay unchanged', () => {
+    expect(jobEnvironment({ egress: true, harness: 'qm' })).toEqual({
+      import_path: EGRESS_ENVIRONMENT,
+      delete: true,
+      kwargs: { cap_drop: [...QM_CAP_DROP] },
+    });
+    expect(jobEnvironment({ egress: false, harness: 'qm' })).toEqual({
+      import_path: CAP_DROP_ENVIRONMENT,
+      delete: true,
+      kwargs: { cap_drop: [...QM_CAP_DROP] },
+    });
+    expect(jobEnvironment({ egress: true, harness: 'codex' })).toEqual({
+      import_path: EGRESS_ENVIRONMENT,
+      delete: true,
+    });
+    expect(jobEnvironment({ egress: false, harness: 'codex' })).toEqual({
+      import_path: 'harbor.environments.docker.docker:DockerEnvironment',
+      delete: true,
+    });
+
+    const outPlain = tempDir('he-qm-mcp-plain-');
+    writeJobs({ out: outPlain, variants: ['qm', 'codex'], rungs: ['30'], brokerPort: 8791, requestId: 'listing' });
+    const qmPlainCfg = JSON.parse(readFileSync(join(outPlain, 'configs', 'qm__r30.json'), 'utf8'));
+    const codexPlainCfg = JSON.parse(readFileSync(join(outPlain, 'configs', 'codex__r30.json'), 'utf8'));
+    expect(qmPlainCfg.environment).toEqual({
+      import_path: CAP_DROP_ENVIRONMENT,
+      delete: true,
+      kwargs: { cap_drop: ['CAP_NET_RAW'] },
+    });
+    expect(codexPlainCfg.environment).toEqual({
+      import_path: 'harbor.environments.docker.docker:DockerEnvironment',
+      delete: true,
+    });
+
+    const outEgress = tempDir('he-qm-mcp-egress-');
+    writeJobs({ out: outEgress, variants: ['qm', 'codex'], rungs: ['30'], brokerPort: 8791, requestId: 'listing', egress: true });
+    const qmEgressCfg = JSON.parse(readFileSync(join(outEgress, 'configs', 'qm__r30.json'), 'utf8'));
+    const codexEgressCfg = JSON.parse(readFileSync(join(outEgress, 'configs', 'codex__r30.json'), 'utf8'));
+    expect(qmEgressCfg.environment).toEqual({
+      import_path: EGRESS_ENVIRONMENT,
+      delete: true,
+      kwargs: { cap_drop: ['CAP_NET_RAW'] },
+    });
+    expect(codexEgressCfg.environment).toEqual({
+      import_path: EGRESS_ENVIRONMENT,
+      delete: true,
+    });
   });
 });

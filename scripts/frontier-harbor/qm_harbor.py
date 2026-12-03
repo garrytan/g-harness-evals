@@ -222,9 +222,23 @@ def daemon_command() -> str:
 WEEK_LABEL = "harness-eval.frontier-qm.week"
 WEEK_NODE = "/opt/he-qm-node/bin/node"
 WEEK_SHIM = HERE / "qm-docker-shim-week.sh"
-# QM's local sandbox runs with --cap-drop=CAP_NET_RAW and refuses one that keeps it (src/sandbox/local-sandbox.ts at main),
-# so a week QM cell's task container, QM's sandbox here, drops it too (week.ts, egress.py WeekDockerEnvironment).
-WEEK_CAP_DROP = ["CAP_NET_RAW"]
+# QM's local sandbox runs with --cap-drop=CAP_NET_RAW and refuses one that keeps it (src/sandbox/local-sandbox.ts at pin
+# and main), so QM task containers drop CAP_NET_RAW (egress.py cap_drop) and agents.py records real HostConfig.CapDrop.
+QM_CAP_DROP = ["CAP_NET_RAW"]
+WEEK_CAP_DROP = QM_CAP_DROP
+
+
+def parse_task_cap_drop(raw: str) -> list[str] | None:
+    """Parse docker inspect -f '{{json .HostConfig.CapDrop}}' output into None or a list of capability names."""
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid CapDrop JSON: {exc}") from exc
+    if parsed is None:
+        return None
+    if isinstance(parsed, list) and all(isinstance(c, str) and bool(c) for c in parsed):
+        return parsed
+    raise ValueError(f"unexpected CapDrop value: {type(parsed).__name__}")
 WEEK_DB_COUNTS = ("select string_agg(t || '=' || (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.' || t, false, true, '')))[1]::text, ' ' order by t) "
                   "from unnest(array['sessions', 'items', 'runs', 'memory_facts']) as t where to_regclass('public.' || t) is not null")
 # The DM scope a turn from actor U1 runs in. QM main keys a person's scope by a user id it derives from the actor
