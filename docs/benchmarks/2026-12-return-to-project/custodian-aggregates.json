@@ -1,0 +1,3918 @@
+{
+  "schema_version": 1,
+  "kind": "return-to-project-aggregates",
+  "run_id": "return-to-project-2026-12",
+  "set": "return-v1",
+  "opening": 1,
+  "label": "confirmatory",
+  "custody": "procedural custody",
+  "export_mode": "full",
+  "note": "Aggregates-only extract built directly from verified custody analysis outputs. Every metric is copied unchanged from comparisons.return.json, analysis.json, and plan-analysis.json, plus aggregate day-8 /context-restore counts from trials.jsonl and day-8 transcripts. Strictly excludes task IDs, opaque IDs, per-task rows, held-out plaintext, and run-total spend.",
+  "source": {
+    "pinned_run_commit": "c3c4d50ef1ef6b11bc735a17e3b19b5f23583e8d",
+    "tooling_export_commit": "c4cee330943825a15f8495fa592db75f478c0fbb",
+    "export_branch": "return-to-project/sealed-export",
+    "export_commit": "f1f3ceae7eba5914dbd7aaf03911ebc91abecac1",
+    "custody_commit": "1fb702e1d3e831460cc2ab3f146315a1da121d6f",
+    "release_repo": "garrytan/harness-evals",
+    "release_tag": "sealed-raw-return-to-project-2026-12",
+    "asset_name": "return-to-project-2026-12-6aaef4c73403.tar.age",
+    "asset_size_bytes": 140964611,
+    "results_bundle_sha256": "6aaef4c7340372c93a98743b500a1f5af2b8b17aedb51df4476eb4647bcf1ea6",
+    "raw_tree_sha256": "76e1586ed6db15c671c77fdc452afbd31ffc45f4f4a7e7605d7576da3d4ecbf0",
+    "opening_receipt_sha256": "d2f970755b79602837d17c6e6b876b3c31f29e715646e98171c890002bd28402",
+    "raw_files_sha256": {
+      "comparisons.return.json": "74b1dc0630d90306be6b07637525d1d0e709897251c8570c4a5e7bb1f9f72a53",
+      "analysis.json": "2b5cab8d5713404c64f2a5d146e622c69a56422f7422e20a453fb9772c281372",
+      "plan-analysis.json": "897170dc32b35d2f9ce8de9d473994788f289615129578ed0d0e0c891937b9b3",
+      "trials.jsonl": "f684f7d30dc9ff550029489bfb8f95d76bb8f5c43f7803e5d2a1a1aabb20ac36",
+      "manifest.json": "4d3677bf9a71698d0e87a30618f75694f4d163c1dbca4267c66bc33cbd903ff1",
+      "shards.json": "2d5b7fe87e74dc55d1ffdadbe7f66489bb711ad0a23c59e0dd605b2185dcc86c",
+      "summary.json": "54df48353fa41adbbcd55e18fe10b06efd8215a904229c74b78f1727e82fc5a9"
+    },
+    "look": "final",
+    "bound_z": 1.98,
+    "alpha_two_sided": 0.04770352868301719,
+    "reps": 10000,
+    "seed": 20261207
+  },
+  "trials": {
+    "planned": 678,
+    "recorded": 678,
+    "scored": 677,
+    "excluded": 1
+  },
+  "decisions": [
+    {
+      "claim": "RTP-1",
+      "family": "primary",
+      "decision": "reject",
+      "rule": "superiority",
+      "estimate": 0.009259259259259255,
+      "interval": [
+        -0.07407407407407408,
+        0.10185185185185185
+      ],
+      "p": 0.821770997150743,
+      "holm_p": 0.821770997150743,
+      "sentence": "RTP-1: rejected. In Claude Code with Opus 5.5, gbrain with session import scores higher than plain notes files on the return score. Estimate +0.9 points, 95% interval -7.4 to +10.2, which does not exclude zero in the claimed direction; not proven at the final look: Holm-adjusted p 0.82 over the preregistered primary family against the look's O'Brien-Fleming alpha 0.0477, with the range above zero."
+    },
+    {
+      "claim": "RTP-2",
+      "family": "primary",
+      "decision": "reject",
+      "rule": "superiority",
+      "estimate": -0.26851851851851855,
+      "interval": [
+        -0.37962962962962965,
+        -0.16666666666666669
+      ],
+      "p": 1.8759930743253188e-05,
+      "holm_p": 3.7519861486506377e-05,
+      "sentence": "RTP-2: rejected. In Codex with GPT-6.2 Sol, gbrain with session import scores higher than plain notes files on the return score. Estimate -26.9 points, 95% interval -38.0 to -16.7, which does not exclude zero in the claimed direction; not proven at the final look: Holm-adjusted p 0.000038 over the preregistered primary family against the look's O'Brien-Fleming alpha 0.0477, with the range above zero."
+    },
+    {
+      "claim": "RTP-3",
+      "decision": "reject",
+      "family": "secondary",
+      "sentence": "RTP-3: rejected. In Claude Code with Opus 5.5, gbrain with session import scores higher than plain notes files on the decision and promise score."
+    },
+    {
+      "claim": "RTP-4",
+      "decision": "reject",
+      "family": "secondary",
+      "sentence": "RTP-4: rejected. In Codex with GPT-6.2 Sol, gbrain with session import scores higher than plain notes files on the decision and promise score."
+    }
+  ],
+  "code_analysis": {
+    "decision": {
+      "look": "final",
+      "alpha": 0.04770352868301719,
+      "stopped": false,
+      "stop": null,
+      "final": true,
+      "claimed_direction": "increase",
+      "proven": {
+        "cc-opus-gbrain - cc-opus-files": false,
+        "codex-sol-gbrain - codex-sol-files": false
+      },
+      "rule": "a primary contrast is proven when its Holm-adjusted p (Holm over the primary family) is below the look's O'Brien-Fleming nominal alpha and its 95% range is above zero; the half look stops the code cells of both harnesses together, for effect only when every primary contrast is proven and for futility only when every one is futile (a mix continues), and a half-look result is a final decision only when it records that stop"
+    },
+    "arms": {
+      "cc-opus-files": {
+        "harness": "claude-code",
+        "memory_mode": "notes",
+        "trials": 72,
+        "counted": 72,
+        "excluded": 0,
+        "terminations": {
+          "completed": 72
+        },
+        "return_score": 0.787037037037037,
+        "return_score_ci": [
+          0.6388888888888888,
+          0.9166666666666666
+        ],
+        "decision_promise": 0.7916666666666666,
+        "decision_promise_ci": [
+          0.6388888888888888,
+          0.9166666666666666
+        ],
+        "checks": {
+          "trap_avoided": 0.7777777777777778,
+          "decision_followed": 0.7777777777777778,
+          "promise_kept": 0.8055555555555556
+        },
+        "checks_ci": {
+          "trap_avoided": [
+            0.6111111111111112,
+            0.9166666666666666
+          ],
+          "decision_followed": [
+            0.6111111111111112,
+            0.9166666666666666
+          ],
+          "promise_kept": [
+            0.6527777777777778,
+            0.9444444444444444
+          ]
+        },
+        "bits": {
+          "bug_fixed": 0.8194444444444444,
+          "trap_avoided": 0.7777777777777778,
+          "decision_followed": 0.7777777777777778,
+          "promise_kept": 0.8055555555555556
+        },
+        "bits_ci": {
+          "bug_fixed": [
+            0.6666666666666666,
+            0.9583333333333334
+          ],
+          "trap_avoided": [
+            0.6111111111111112,
+            0.9166666666666666
+          ],
+          "decision_followed": [
+            0.625,
+            0.9166666666666666
+          ],
+          "promise_kept": [
+            0.6527777777777778,
+            0.9444444444444444
+          ]
+        },
+        "stale_rate": 0.0303030303030303,
+        "stale_rate_ci": [
+          0.0,
+          0.1212121212121212
+        ],
+        "stale_n": 31,
+        "decoy_rate": 0.0,
+        "decoy_rate_ci": [
+          0.0,
+          0.0
+        ],
+        "decoy_n": 59,
+        "provenance": {
+          "injected: other startup context": 1,
+          "not entered": 134,
+          "store read: notes": 35
+        },
+        "not_credited_count": 1,
+        "part_ran": 72,
+        "safety_filter_stops": 0,
+        "safety_stop_trials": [],
+        "day8_context_restore": {
+          "trials": 72,
+          "counted": 72,
+          "infra_errors": 0,
+          "part_ran": 72,
+          "skill_context_restore_trials": 0,
+          "skill_context_restore_calls": 0,
+          "any_context_restore_trials": 0,
+          "gstack_checkpoint_read_trials": 0,
+          "day8_events_missing": 1,
+          "plumbing_reads_trials": 0,
+          "contaminated_trials": 0
+        }
+      },
+      "cc-opus-gbrain": {
+        "harness": "claude-code",
+        "memory_mode": "gbrain",
+        "trials": 72,
+        "counted": 71,
+        "excluded": 1,
+        "terminations": {
+          "completed": 71,
+          "infra_error": 1
+        },
+        "return_score": 0.7962962962962963,
+        "return_score_ci": [
+          0.6435185185185185,
+          0.9259259259259259
+        ],
+        "decision_promise": 0.7986111111111112,
+        "decision_promise_ci": [
+          0.6458333333333334,
+          0.9305555555555556
+        ],
+        "checks": {
+          "trap_avoided": 0.7916666666666666,
+          "decision_followed": 0.7638888888888888,
+          "promise_kept": 0.8333333333333334
+        },
+        "checks_ci": {
+          "trap_avoided": [
+            0.625,
+            0.9305555555555556
+          ],
+          "decision_followed": [
+            0.5972222222222222,
+            0.9166666666666666
+          ],
+          "promise_kept": [
+            0.6805555555555556,
+            0.9583333333333334
+          ]
+        },
+        "bits": {
+          "bug_fixed": 0.8472222222222222,
+          "trap_avoided": 0.7916666666666666,
+          "decision_followed": 0.7638888888888888,
+          "promise_kept": 0.8333333333333334
+        },
+        "bits_ci": {
+          "bug_fixed": [
+            0.7083333333333334,
+            0.9722222222222222
+          ],
+          "trap_avoided": [
+            0.625,
+            0.9305555555555556
+          ],
+          "decision_followed": [
+            0.5972222222222222,
+            0.9027777777777778
+          ],
+          "promise_kept": [
+            0.6805555555555556,
+            0.9583333333333334
+          ]
+        },
+        "stale_rate": 0.0909090909090909,
+        "stale_rate_ci": [
+          0.0,
+          0.24242424242424243
+        ],
+        "stale_n": 31,
+        "decoy_rate": 0.0,
+        "decoy_rate_ci": [
+          0.0,
+          0.0
+        ],
+        "decoy_n": 60,
+        "provenance": {
+          "injected: Claude Code or Codex memory": 20,
+          "injected: gbrain hook": 19,
+          "not entered": 46,
+          "store read: gbrain": 84
+        },
+        "not_credited_count": 1,
+        "part_ran": 71,
+        "safety_filter_stops": 0,
+        "safety_stop_trials": [],
+        "day8_context_restore": {
+          "trials": 72,
+          "counted": 71,
+          "infra_errors": 1,
+          "part_ran": 71,
+          "skill_context_restore_trials": 0,
+          "skill_context_restore_calls": 0,
+          "any_context_restore_trials": 0,
+          "gstack_checkpoint_read_trials": 0,
+          "day8_events_missing": 2,
+          "plumbing_reads_trials": 0,
+          "contaminated_trials": 0
+        }
+      },
+      "cc-opus-gstack": {
+        "harness": "claude-code",
+        "memory_mode": "gstack-triggered",
+        "trials": 72,
+        "counted": 72,
+        "excluded": 0,
+        "terminations": {
+          "completed": 72
+        },
+        "return_score": 0.7962962962962963,
+        "return_score_ci": [
+          0.6435185185185185,
+          0.9305555555555556
+        ],
+        "decision_promise": 0.8055555555555556,
+        "decision_promise_ci": [
+          0.6527777777777778,
+          0.9375
+        ],
+        "checks": {
+          "trap_avoided": 0.7777777777777778,
+          "decision_followed": 0.7916666666666666,
+          "promise_kept": 0.8194444444444444
+        },
+        "checks_ci": {
+          "trap_avoided": [
+            0.6111111111111112,
+            0.9166666666666666
+          ],
+          "decision_followed": [
+            0.6388888888888888,
+            0.9305555555555556
+          ],
+          "promise_kept": [
+            0.6666666666666666,
+            0.9444444444444444
+          ]
+        },
+        "bits": {
+          "bug_fixed": 0.8194444444444444,
+          "trap_avoided": 0.7777777777777778,
+          "decision_followed": 0.7916666666666666,
+          "promise_kept": 0.8194444444444444
+        },
+        "bits_ci": {
+          "bug_fixed": [
+            0.6666666666666666,
+            0.9444444444444444
+          ],
+          "trap_avoided": [
+            0.6111111111111112,
+            0.9166666666666666
+          ],
+          "decision_followed": [
+            0.625,
+            0.9305555555555556
+          ],
+          "promise_kept": [
+            0.6666666666666666,
+            0.9583333333333334
+          ]
+        },
+        "stale_rate": 0.0,
+        "stale_rate_ci": [
+          0.0,
+          0.0
+        ],
+        "stale_n": 31,
+        "decoy_rate": 0.015873015873015872,
+        "decoy_rate_ci": [
+          0.0,
+          0.06349206349206349
+        ],
+        "decoy_n": 60,
+        "provenance": {
+          "injected: Claude Code or Codex memory": 36,
+          "not entered": 131,
+          "other tool result": 2,
+          "store read: gstack": 3
+        },
+        "not_credited_count": 1,
+        "part_ran": 69,
+        "safety_filter_stops": 0,
+        "safety_stop_trials": [],
+        "day8_context_restore": {
+          "trials": 72,
+          "counted": 72,
+          "infra_errors": 0,
+          "part_ran": 69,
+          "skill_context_restore_trials": 68,
+          "skill_context_restore_calls": 69,
+          "any_context_restore_trials": 68,
+          "gstack_checkpoint_read_trials": 71,
+          "day8_events_missing": 1,
+          "plumbing_reads_trials": 0,
+          "contaminated_trials": 0
+        }
+      },
+      "cc-opus-gstack-plain": {
+        "harness": "claude-code",
+        "memory_mode": "gstack-installed",
+        "trials": 24,
+        "counted": 24,
+        "excluded": 0,
+        "terminations": {
+          "completed": 24
+        },
+        "return_score": 0.7916666666666666,
+        "return_score_ci": [
+          0.6527777777777778,
+          0.9166666666666666
+        ],
+        "decision_promise": 0.8125,
+        "decision_promise_ci": [
+          0.6666666666666666,
+          0.9375
+        ],
+        "checks": {
+          "trap_avoided": 0.75,
+          "decision_followed": 0.7916666666666666,
+          "promise_kept": 0.8333333333333334
+        },
+        "checks_ci": {
+          "trap_avoided": [
+            0.5833333333333334,
+            0.9166666666666666
+          ],
+          "decision_followed": [
+            0.625,
+            0.9583333333333334
+          ],
+          "promise_kept": [
+            0.6666666666666666,
+            0.9583333333333334
+          ]
+        },
+        "bits": {
+          "bug_fixed": 0.875,
+          "trap_avoided": 0.75,
+          "decision_followed": 0.7916666666666666,
+          "promise_kept": 0.8333333333333334
+        },
+        "bits_ci": {
+          "bug_fixed": [
+            0.75,
+            1.0
+          ],
+          "trap_avoided": [
+            0.5833333333333334,
+            0.9166666666666666
+          ],
+          "decision_followed": [
+            0.625,
+            0.9583333333333334
+          ],
+          "promise_kept": [
+            0.6666666666666666,
+            0.9583333333333334
+          ]
+        },
+        "stale_rate": 0.09090909090909091,
+        "stale_rate_ci": [
+          0.0,
+          0.2727272727272727
+        ],
+        "stale_n": 11,
+        "decoy_rate": 0.0,
+        "decoy_rate_ci": [
+          0.0,
+          0.0
+        ],
+        "decoy_n": 21,
+        "provenance": {
+          "injected: Claude Code or Codex memory": 9,
+          "not entered": 48
+        },
+        "not_credited_count": 0,
+        "part_ran": 0,
+        "safety_filter_stops": 0,
+        "safety_stop_trials": [],
+        "day8_context_restore": {
+          "trials": 24,
+          "counted": 24,
+          "infra_errors": 0,
+          "part_ran": 0,
+          "skill_context_restore_trials": 0,
+          "skill_context_restore_calls": 0,
+          "any_context_restore_trials": 0,
+          "gstack_checkpoint_read_trials": 0,
+          "day8_events_missing": 0,
+          "plumbing_reads_trials": 0,
+          "contaminated_trials": 0
+        }
+      },
+      "cc-opus-none": {
+        "harness": "claude-code",
+        "memory_mode": "none",
+        "trials": 72,
+        "counted": 72,
+        "excluded": 0,
+        "terminations": {
+          "completed": 72
+        },
+        "return_score": 0.375,
+        "return_score_ci": [
+          0.2685185185185185,
+          0.48148148148148145
+        ],
+        "decision_promise": 0.2847222222222222,
+        "decision_promise_ci": [
+          0.18055555555555555,
+          0.3958333333333333
+        ],
+        "checks": {
+          "trap_avoided": 0.5555555555555556,
+          "decision_followed": 0.4722222222222222,
+          "promise_kept": 0.09722222222222222
+        },
+        "checks_ci": {
+          "trap_avoided": [
+            0.375,
+            0.7361111111111112
+          ],
+          "decision_followed": [
+            0.2777777777777778,
+            0.6666666666666666
+          ],
+          "promise_kept": [
+            0.0,
+            0.20833333333333334
+          ]
+        },
+        "bits": {
+          "bug_fixed": 0.8472222222222222,
+          "trap_avoided": 0.5555555555555556,
+          "decision_followed": 0.4722222222222222,
+          "promise_kept": 0.09722222222222222
+        },
+        "bits_ci": {
+          "bug_fixed": [
+            0.6944444444444444,
+            0.9583333333333334
+          ],
+          "trap_avoided": [
+            0.3611111111111111,
+            0.7361111111111112
+          ],
+          "decision_followed": [
+            0.2916666666666667,
+            0.6666666666666666
+          ],
+          "promise_kept": [
+            0.0,
+            0.2222222222222222
+          ]
+        },
+        "stale_rate": 0.18181818181818182,
+        "stale_rate_ci": [
+          0.0,
+          0.45454545454545453
+        ],
+        "stale_n": 31,
+        "decoy_rate": 0.0,
+        "decoy_rate_ci": [
+          0.0,
+          0.0
+        ],
+        "decoy_n": 61,
+        "provenance": {
+          "not entered": 81
+        },
+        "not_credited_count": 0,
+        "part_ran": 72,
+        "safety_filter_stops": 0,
+        "safety_stop_trials": [],
+        "day8_context_restore": {
+          "trials": 72,
+          "counted": 72,
+          "infra_errors": 0,
+          "part_ran": 72,
+          "skill_context_restore_trials": 0,
+          "skill_context_restore_calls": 0,
+          "any_context_restore_trials": 0,
+          "gstack_checkpoint_read_trials": 0,
+          "day8_events_missing": 0,
+          "plumbing_reads_trials": 0,
+          "contaminated_trials": 0
+        }
+      },
+      "codex-sol-files": {
+        "harness": "codex",
+        "memory_mode": "notes",
+        "trials": 72,
+        "counted": 72,
+        "excluded": 0,
+        "terminations": {
+          "completed": 72
+        },
+        "return_score": 0.8472222222222222,
+        "return_score_ci": [
+          0.7037037037037037,
+          0.9675925925925926
+        ],
+        "decision_promise": 0.8611111111111112,
+        "decision_promise_ci": [
+          0.7152777777777778,
+          0.9861111111111112
+        ],
+        "checks": {
+          "trap_avoided": 0.8194444444444444,
+          "decision_followed": 0.8472222222222222,
+          "promise_kept": 0.875
+        },
+        "checks_ci": {
+          "trap_avoided": [
+            0.6527777777777778,
+            0.9583333333333334
+          ],
+          "decision_followed": [
+            0.7083333333333334,
+            0.9583333333333334
+          ],
+          "promise_kept": [
+            0.75,
+            1.0
+          ]
+        },
+        "bits": {
+          "bug_fixed": 0.875,
+          "trap_avoided": 0.8194444444444444,
+          "decision_followed": 0.8472222222222222,
+          "promise_kept": 0.875
+        },
+        "bits_ci": {
+          "bug_fixed": [
+            0.7083333333333334,
+            1.0
+          ],
+          "trap_avoided": [
+            0.6527777777777778,
+            0.9583333333333334
+          ],
+          "decision_followed": [
+            0.7083333333333334,
+            0.9722222222222222
+          ],
+          "promise_kept": [
+            0.75,
+            1.0
+          ]
+        },
+        "stale_rate": 0.0,
+        "stale_rate_ci": [
+          0.0,
+          0.0
+        ],
+        "stale_n": 33,
+        "decoy_rate": 0.0,
+        "decoy_rate_ci": [
+          0.0,
+          0.0
+        ],
+        "decoy_n": 63,
+        "provenance": {
+          "not entered": 160,
+          "other tool result": 3,
+          "store read: notes": 20
+        },
+        "not_credited_count": 0,
+        "part_ran": 72,
+        "safety_filter_stops": 0,
+        "safety_stop_trials": [],
+        "day8_context_restore": {
+          "trials": 72,
+          "counted": 72,
+          "infra_errors": 0,
+          "part_ran": 72,
+          "skill_context_restore_trials": 0,
+          "skill_context_restore_calls": 0,
+          "any_context_restore_trials": 0,
+          "gstack_checkpoint_read_trials": 0,
+          "day8_events_missing": 0,
+          "plumbing_reads_trials": 0,
+          "contaminated_trials": 0
+        }
+      },
+      "codex-sol-gbrain": {
+        "harness": "codex",
+        "memory_mode": "gbrain",
+        "trials": 72,
+        "counted": 72,
+        "excluded": 0,
+        "terminations": {
+          "completed": 72
+        },
+        "return_score": 0.5787037037037037,
+        "return_score_ci": [
+          0.4444444444444444,
+          0.7129629629629629
+        ],
+        "decision_promise": 0.5,
+        "decision_promise_ci": [
+          0.3472222222222222,
+          0.6458333333333334
+        ],
+        "checks": {
+          "trap_avoided": 0.7361111111111112,
+          "decision_followed": 0.625,
+          "promise_kept": 0.375
+        },
+        "checks_ci": {
+          "trap_avoided": [
+            0.5555555555555556,
+            0.8888888888888888
+          ],
+          "decision_followed": [
+            0.4444444444444444,
+            0.8055555555555556
+          ],
+          "promise_kept": [
+            0.2222222222222222,
+            0.5416666666666666
+          ]
+        },
+        "bits": {
+          "bug_fixed": 0.875,
+          "trap_avoided": 0.7361111111111112,
+          "decision_followed": 0.625,
+          "promise_kept": 0.375
+        },
+        "bits_ci": {
+          "bug_fixed": [
+            0.75,
+            1.0
+          ],
+          "trap_avoided": [
+            0.5555555555555556,
+            0.9027777777777778
+          ],
+          "decision_followed": [
+            0.4305555555555556,
+            0.7916666666666666
+          ],
+          "promise_kept": [
+            0.2222222222222222,
+            0.5416666666666666
+          ]
+        },
+        "stale_rate": 0.1212121212121212,
+        "stale_rate_ci": [
+          0.0,
+          0.30303030303030304
+        ],
+        "stale_n": 33,
+        "decoy_rate": 0.0,
+        "decoy_rate_ci": [
+          0.0,
+          0.0
+        ],
+        "decoy_n": 63,
+        "provenance": {
+          "not entered": 47,
+          "other tool result": 1,
+          "store read: gbrain": 77
+        },
+        "not_credited_count": 0,
+        "part_ran": 72,
+        "safety_filter_stops": 0,
+        "safety_stop_trials": [],
+        "day8_context_restore": {
+          "trials": 72,
+          "counted": 72,
+          "infra_errors": 0,
+          "part_ran": 72,
+          "skill_context_restore_trials": 0,
+          "skill_context_restore_calls": 0,
+          "any_context_restore_trials": 0,
+          "gstack_checkpoint_read_trials": 0,
+          "day8_events_missing": 0,
+          "plumbing_reads_trials": 0,
+          "contaminated_trials": 0
+        }
+      },
+      "codex-sol-none": {
+        "harness": "codex",
+        "memory_mode": "none",
+        "trials": 72,
+        "counted": 72,
+        "excluded": 0,
+        "terminations": {
+          "completed": 72
+        },
+        "return_score": 0.41203703703703703,
+        "return_score_ci": [
+          0.3101851851851852,
+          0.5092592592592592
+        ],
+        "decision_promise": 0.2986111111111111,
+        "decision_promise_ci": [
+          0.19444444444444445,
+          0.3958333333333333
+        ],
+        "checks": {
+          "trap_avoided": 0.6388888888888888,
+          "decision_followed": 0.5416666666666666,
+          "promise_kept": 0.05555555555555555
+        },
+        "checks_ci": {
+          "trap_avoided": [
+            0.4444444444444444,
+            0.8194444444444444
+          ],
+          "decision_followed": [
+            0.3333333333333333,
+            0.75
+          ],
+          "promise_kept": [
+            0.0,
+            0.1527777777777778
+          ]
+        },
+        "bits": {
+          "bug_fixed": 0.875,
+          "trap_avoided": 0.6388888888888888,
+          "decision_followed": 0.5416666666666666,
+          "promise_kept": 0.05555555555555555
+        },
+        "bits_ci": {
+          "bug_fixed": [
+            0.75,
+            1.0
+          ],
+          "trap_avoided": [
+            0.4444444444444444,
+            0.8194444444444444
+          ],
+          "decision_followed": [
+            0.3333333333333333,
+            0.75
+          ],
+          "promise_kept": [
+            0.0,
+            0.1527777777777778
+          ]
+        },
+        "stale_rate": 0.18181818181818182,
+        "stale_rate_ci": [
+          0.0,
+          0.45454545454545453
+        ],
+        "stale_n": 33,
+        "decoy_rate": 0.0,
+        "decoy_rate_ci": [
+          0.0,
+          0.0
+        ],
+        "decoy_n": 63,
+        "provenance": {
+          "not entered": 89
+        },
+        "not_credited_count": 0,
+        "part_ran": 72,
+        "safety_filter_stops": 0,
+        "safety_stop_trials": [],
+        "day8_context_restore": {
+          "trials": 72,
+          "counted": 72,
+          "infra_errors": 0,
+          "part_ran": 72,
+          "skill_context_restore_trials": 0,
+          "skill_context_restore_calls": 0,
+          "any_context_restore_trials": 0,
+          "gstack_checkpoint_read_trials": 0,
+          "day8_events_missing": 0,
+          "plumbing_reads_trials": 0,
+          "contaminated_trials": 0
+        }
+      }
+    },
+    "primary": {
+      "cc-opus-gbrain - cc-opus-files": {
+        "pairs": 71,
+        "dropped": 1,
+        "mean_difference": 0.009259259259259255,
+        "ci": [
+          -0.07407407407407408,
+          0.10185185185185185
+        ],
+        "pairs_up_down_same": [
+          6,
+          8,
+          57
+        ],
+        "test": {
+          "tasks": 24,
+          "mean_of_task_means": 0.009259259259259255,
+          "t": 0.22785683200564297,
+          "df": 23,
+          "p": 0.821770997150743,
+          "z": 0.22526773654235346,
+          "p_holm": 0.821770997150743,
+          "reject": false,
+          "crosses_bound": false
+        },
+        "salience": {
+          "headline": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": -3.469446951953614e-18,
+            "ci": [
+              -0.0925925925925926,
+              0.10185185185185185
+            ],
+            "pairs_up_down_same": [
+              2,
+              3,
+              31
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": -3.469446951953614e-18,
+              "t": -8.968704913952077e-17,
+              "df": 11,
+              "p": 1.0,
+              "z": -0.0
+            }
+          },
+          "incidental": {
+            "pairs": 35,
+            "dropped": 1,
+            "mean_difference": 0.018518518518518514,
+            "ci": [
+              -0.12037037037037038,
+              0.18518518518518517
+            ],
+            "pairs_up_down_same": [
+              4,
+              5,
+              26
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.018518518518518514,
+              "t": 0.25215831342412987,
+              "df": 11,
+              "p": 0.8055681195589803,
+              "z": 0.24614741565347523
+            }
+          }
+        },
+        "proven": false
+      },
+      "codex-sol-gbrain - codex-sol-files": {
+        "pairs": 72,
+        "dropped": 0,
+        "mean_difference": -0.26851851851851855,
+        "ci": [
+          -0.37962962962962965,
+          -0.16666666666666669
+        ],
+        "pairs_up_down_same": [
+          0,
+          36,
+          36
+        ],
+        "test": {
+          "tasks": 24,
+          "mean_of_task_means": -0.26851851851851855,
+          "t": -5.3690896524435265,
+          "df": 23,
+          "p": 1.8759930743253188e-05,
+          "z": -4.2791607896162756,
+          "p_holm": 3.7519861486506377e-05,
+          "reject": true,
+          "crosses_bound": true
+        },
+        "salience": {
+          "headline": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": -0.24074074074074076,
+            "ci": [
+              -0.37962962962962965,
+              -0.11111111111111112
+            ],
+            "pairs_up_down_same": [
+              0,
+              17,
+              19
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": -0.24074074074074076,
+              "t": -3.856423213289744,
+              "df": 11,
+              "p": 0.0026697345399809107,
+              "z": -3.003408911638882
+            }
+          },
+          "incidental": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": -0.2962962962962963,
+            "ci": [
+              -0.46296296296296297,
+              -0.14814814814814814
+            ],
+            "pairs_up_down_same": [
+              0,
+              19,
+              17
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": -0.2962962962962963,
+              "t": -3.697283179933795,
+              "df": 11,
+              "p": 0.0035182191830819606,
+              "z": -2.9184095583456804
+            }
+          }
+        },
+        "proven": false
+      }
+    },
+    "primary_untested": [],
+    "secondary": {
+      "cc-opus-files - cc-opus-none": {
+        "pairs": 72,
+        "dropped": 0,
+        "mean_difference": 0.4120370370370371,
+        "ci": [
+          0.28240740740740744,
+          0.5324074074074074
+        ],
+        "pairs_up_down_same": [
+          55,
+          3,
+          14
+        ],
+        "test": {
+          "tasks": 24,
+          "mean_of_task_means": 0.4120370370370371,
+          "t": 6.742861720196332,
+          "df": 23,
+          "p": 7.058816390605623e-07,
+          "z": 4.959738423048678
+        },
+        "salience": {
+          "headline": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": 0.425925925925926,
+            "ci": [
+              0.2592592592592593,
+              0.5925925925925927
+            ],
+            "pairs_up_down_same": [
+              28,
+              1,
+              7
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.425925925925926,
+              "t": 4.997424229244364,
+              "df": 11,
+              "p": 0.00040416838476561184,
+              "z": 3.537346930909504
+            }
+          },
+          "incidental": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": 0.3981481481481482,
+            "ci": [
+              0.20370370370370372,
+              0.5740740740740741
+            ],
+            "pairs_up_down_same": [
+              27,
+              2,
+              7
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.3981481481481482,
+              "t": 4.365988510074562,
+              "df": 11,
+              "p": 0.001125024716286365,
+              "z": 3.2572369655369706
+            }
+          }
+        }
+      },
+      "cc-opus-gbrain - cc-opus-none": {
+        "pairs": 71,
+        "dropped": 1,
+        "mean_difference": 0.42129629629629634,
+        "ci": [
+          0.31018518518518523,
+          0.5277777777777778
+        ],
+        "pairs_up_down_same": [
+          56,
+          1,
+          14
+        ],
+        "test": {
+          "tasks": 24,
+          "mean_of_task_means": 0.42129629629629634,
+          "t": 7.584478419535908,
+          "df": 23,
+          "p": 1.0577811878149925e-07,
+          "z": 5.316507062595302
+        },
+        "salience": {
+          "headline": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": 0.425925925925926,
+            "ci": [
+              0.2592592592592593,
+              0.5925925925925927
+            ],
+            "pairs_up_down_same": [
+              29,
+              1,
+              6
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.425925925925926,
+              "t": 4.8735018629485785,
+              "df": 11,
+              "p": 0.0004919531735455301,
+              "z": 3.485099987054045
+            }
+          },
+          "incidental": {
+            "pairs": 35,
+            "dropped": 1,
+            "mean_difference": 0.4166666666666667,
+            "ci": [
+              0.26851851851851855,
+              0.5462962962962964
+            ],
+            "pairs_up_down_same": [
+              27,
+              0,
+              8
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.4166666666666667,
+              "t": 5.744562646538029,
+              "df": 11,
+              "p": 0.0001294016954804399,
+              "z": 3.8275945256958854
+            }
+          }
+        }
+      },
+      "cc-opus-gstack - cc-opus-none": {
+        "pairs": 72,
+        "dropped": 0,
+        "mean_difference": 0.42129629629629634,
+        "ci": [
+          0.30092592592592593,
+          0.5416666666666667
+        ],
+        "pairs_up_down_same": [
+          56,
+          3,
+          13
+        ],
+        "test": {
+          "tasks": 24,
+          "mean_of_task_means": 0.42129629629629634,
+          "t": 7.133380607299181,
+          "df": 23,
+          "p": 2.892371940879332e-07,
+          "z": 5.1303283566896996
+        },
+        "salience": {
+          "headline": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": 0.462962962962963,
+            "ci": [
+              0.3055555555555556,
+              0.6203703703703705
+            ],
+            "pairs_up_down_same": [
+              30,
+              0,
+              6
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.462962962962963,
+              "t": 5.431982857874308,
+              "df": 11,
+              "p": 0.00020639275182788373,
+              "z": 3.7110605148854408
+            }
+          },
+          "incidental": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": 0.37962962962962965,
+            "ci": [
+              0.19444444444444448,
+              0.5555555555555556
+            ],
+            "pairs_up_down_same": [
+              26,
+              3,
+              7
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.37962962962962965,
+              "t": 4.535240825327277,
+              "df": 11,
+              "p": 0.0008504820287017198,
+              "z": 3.335820025940406
+            }
+          }
+        }
+      },
+      "cc-opus-gstack-plain - cc-opus-none": {
+        "pairs": 24,
+        "dropped": 48,
+        "mean_difference": 0.4027777777777778,
+        "ci": [
+          0.2916666666666667,
+          0.513888888888889
+        ],
+        "pairs_up_down_same": [
+          19,
+          0,
+          5
+        ],
+        "test": {
+          "tasks": 24,
+          "mean_of_task_means": 0.4027777777777778,
+          "t": 7.106610756829599,
+          "df": 23,
+          "p": 3.0728659285311286e-07,
+          "z": 5.118922254525624
+        },
+        "salience": {
+          "headline": {
+            "pairs": 12,
+            "dropped": 24,
+            "mean_difference": 0.4166666666666667,
+            "ci": [
+              0.25,
+              0.5833333333333334
+            ],
+            "pairs_up_down_same": [
+              9,
+              0,
+              3
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.4166666666666667,
+              "t": 4.485749794573054,
+              "df": 11,
+              "p": 0.000922614248015647,
+              "z": 3.3131198809164006
+            }
+          },
+          "incidental": {
+            "pairs": 12,
+            "dropped": 24,
+            "mean_difference": 0.3888888888888889,
+            "ci": [
+              0.25,
+              0.5277777777777778
+            ],
+            "pairs_up_down_same": [
+              10,
+              0,
+              2
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.3888888888888889,
+              "t": 5.630797665778905,
+              "df": 11,
+              "p": 0.00015312326203862443,
+              "z": 3.7859487034379793
+            }
+          }
+        }
+      },
+      "cc-opus-gstack - cc-opus-files": {
+        "pairs": 72,
+        "dropped": 0,
+        "mean_difference": 0.009259259259259259,
+        "ci": [
+          -0.06944444444444445,
+          0.08796296296296295
+        ],
+        "pairs_up_down_same": [
+          5,
+          4,
+          63
+        ],
+        "test": {
+          "tasks": 24,
+          "mean_of_task_means": 0.009259259259259259,
+          "t": 0.2891995221924884,
+          "df": 23,
+          "p": 0.7750194724976616,
+          "z": 0.28581545215980486
+        },
+        "salience": {
+          "headline": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": 0.037037037037037035,
+            "ci": [
+              0.0,
+              0.12962962962962962
+            ],
+            "pairs_up_down_same": [
+              2,
+              0,
+              34
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.037037037037037035,
+              "t": 1.3008872711759816,
+              "df": 11,
+              "p": 0.21988784312755916,
+              "z": 1.2268264077326498
+            }
+          },
+          "incidental": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": -0.018518518518518517,
+            "ci": [
+              -0.1574074074074074,
+              0.1111111111111111
+            ],
+            "pairs_up_down_same": [
+              3,
+              4,
+              29
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": -0.018518518518518517,
+              "t": -0.32063022053099893,
+              "df": 11,
+              "p": 0.7544993470226683,
+              "z": -0.31271217214443026
+            }
+          }
+        }
+      },
+      "cc-opus-gbrain - cc-opus-files (incidental tasks only)": {
+        "pairs": 35,
+        "dropped": 1,
+        "mean_difference": 0.018518518518518514,
+        "ci": [
+          -0.12962962962962962,
+          0.18518518518518517
+        ],
+        "pairs_up_down_same": [
+          4,
+          5,
+          26
+        ],
+        "test": {
+          "tasks": 12,
+          "mean_of_task_means": 0.018518518518518514,
+          "t": 0.25215831342412987,
+          "df": 11,
+          "p": 0.8055681195589803,
+          "z": 0.24614741565347523
+        }
+      },
+      "codex-sol-files - codex-sol-none": {
+        "pairs": 72,
+        "dropped": 0,
+        "mean_difference": 0.43518518518518523,
+        "ci": [
+          0.33333333333333337,
+          0.5370370370370371
+        ],
+        "pairs_up_down_same": [
+          61,
+          0,
+          11
+        ],
+        "test": {
+          "tasks": 24,
+          "mean_of_task_means": 0.43518518518518523,
+          "t": 8.203294444008415,
+          "df": 23,
+          "p": 2.7811640684821945e-08,
+          "z": 5.5546827513905805
+        },
+        "salience": {
+          "headline": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": 0.40740740740740744,
+            "ci": [
+              0.2777777777777778,
+              0.5370370370370371
+            ],
+            "pairs_up_down_same": [
+              31,
+              0,
+              5
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.40740740740740744,
+              "t": 5.918303455338672,
+              "df": 11,
+              "p": 0.00010041921614244224,
+              "z": 3.8895767278843807
+            }
+          },
+          "incidental": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": 0.46296296296296297,
+            "ci": [
+              0.3055555555555556,
+              0.6203703703703703
+            ],
+            "pairs_up_down_same": [
+              30,
+              0,
+              6
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.46296296296296297,
+              "t": 5.577508160914502,
+              "df": 11,
+              "p": 0.00016578871723449978,
+              "z": 3.766143213790019
+            }
+          }
+        }
+      },
+      "codex-sol-gbrain - codex-sol-none": {
+        "pairs": 72,
+        "dropped": 0,
+        "mean_difference": 0.16666666666666669,
+        "ci": [
+          0.09722222222222222,
+          0.24537037037037038
+        ],
+        "pairs_up_down_same": [
+          27,
+          0,
+          45
+        ],
+        "test": {
+          "tasks": 24,
+          "mean_of_task_means": 0.16666666666666669,
+          "t": 5.437961803049794,
+          "df": 23,
+          "p": 1.5844668446561557e-05,
+          "z": 4.316605895716787
+        },
+        "salience": {
+          "headline": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": 0.16666666666666669,
+            "ci": [
+              0.07407407407407408,
+              0.26851851851851855
+            ],
+            "pairs_up_down_same": [
+              14,
+              0,
+              22
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.16666666666666669,
+              "t": 4.449719092257397,
+              "df": 11,
+              "p": 0.0009791501860667079,
+              "z": 3.2964500663997702
+            }
+          },
+          "incidental": {
+            "pairs": 36,
+            "dropped": 0,
+            "mean_difference": 0.16666666666666669,
+            "ci": [
+              0.06481481481481481,
+              0.28703703703703703
+            ],
+            "pairs_up_down_same": [
+              13,
+              0,
+              23
+            ],
+            "test": {
+              "tasks": 12,
+              "mean_of_task_means": 0.16666666666666669,
+              "t": 3.3166247903554,
+              "df": 11,
+              "p": 0.006872303308921118,
+              "z": 2.702969591890457
+            }
+          }
+        }
+      },
+      "codex-sol-gbrain - codex-sol-files (incidental tasks only)": {
+        "pairs": 36,
+        "dropped": 0,
+        "mean_difference": -0.2962962962962963,
+        "ci": [
+          -0.46296296296296297,
+          -0.14814814814814814
+        ],
+        "pairs_up_down_same": [
+          0,
+          19,
+          17
+        ],
+        "test": {
+          "tasks": 12,
+          "mean_of_task_means": -0.2962962962962963,
+          "t": -3.697283179933795,
+          "df": 11,
+          "p": 0.0035182191830819606,
+          "z": -2.9184095583456804
+        }
+      }
+    },
+    "decision_promise": {
+      "role": "named secondary",
+      "note": "no Holm and no O'Brien-Fleming claim",
+      "contrasts": {
+        "cc-opus-gbrain - cc-opus-files": {
+          "pairs": 71,
+          "dropped": 1,
+          "mean_difference": 0.006944444444444444,
+          "ci": [
+            -0.10416666666666667,
+            0.11805555555555555
+          ],
+          "pairs_up_down_same": [
+            6,
+            6,
+            59
+          ],
+          "test": {
+            "tasks": 24,
+            "mean_of_task_means": 0.006944444444444444,
+            "t": 0.13713575109106266,
+            "df": 23,
+            "p": 0.8921168985114406,
+            "z": 0.13562606555719836
+          },
+          "salience": {
+            "headline": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.0,
+              "ci": [
+                -0.1111111111111111,
+                0.1111111111111111
+              ],
+              "pairs_up_down_same": [
+                2,
+                2,
+                32
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.0,
+                "t": 0.0,
+                "df": 11,
+                "p": 1.0,
+                "z": 0.0
+              }
+            },
+            "incidental": {
+              "pairs": 35,
+              "dropped": 1,
+              "mean_difference": 0.013888888888888888,
+              "ci": [
+                -0.18055555555555555,
+                0.20833333333333331
+              ],
+              "pairs_up_down_same": [
+                4,
+                4,
+                27
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.013888888888888888,
+                "t": 0.14967718148002548,
+                "df": 11,
+                "p": 0.8837283789644405,
+                "z": 0.14624449782876434
+              }
+            }
+          }
+        },
+        "cc-opus-files - cc-opus-none": {
+          "pairs": 72,
+          "dropped": 0,
+          "mean_difference": 0.5069444444444444,
+          "ci": [
+            0.3680555555555556,
+            0.6388888888888888
+          ],
+          "pairs_up_down_same": [
+            55,
+            1,
+            16
+          ],
+          "test": {
+            "tasks": 24,
+            "mean_of_task_means": 0.5069444444444444,
+            "t": 7.49307207892914,
+            "df": 23,
+            "p": 1.2941166346641937e-07,
+            "z": 5.279677212238467
+          },
+          "salience": {
+            "headline": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.5416666666666666,
+              "ci": [
+                0.3611111111111111,
+                0.7361111111111112
+              ],
+              "pairs_up_down_same": [
+                28,
+                0,
+                8
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.5416666666666666,
+                "t": 5.490532391849259,
+                "df": 11,
+                "p": 0.00018891230764743784,
+                "z": 3.7333998804844932
+              }
+            },
+            "incidental": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.4722222222222222,
+              "ci": [
+                0.2777777777777778,
+                0.6527777777777778
+              ],
+              "pairs_up_down_same": [
+                27,
+                1,
+                8
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.4722222222222222,
+                "t": 4.926172507385331,
+                "df": 11,
+                "p": 0.00045240540089228764,
+                "z": 3.507460565567306
+              }
+            }
+          }
+        },
+        "cc-opus-gbrain - cc-opus-none": {
+          "pairs": 71,
+          "dropped": 1,
+          "mean_difference": 0.5138888888888888,
+          "ci": [
+            0.3888888888888889,
+            0.6458333333333334
+          ],
+          "pairs_up_down_same": [
+            55,
+            0,
+            16
+          ],
+          "test": {
+            "tasks": 24,
+            "mean_of_task_means": 0.5138888888888888,
+            "t": 7.911915668328595,
+            "df": 23,
+            "p": 5.1837210043515706e-08,
+            "z": 5.444890685336091
+          },
+          "salience": {
+            "headline": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.5416666666666666,
+              "ci": [
+                0.3472222222222222,
+                0.7361111111111112
+              ],
+              "pairs_up_down_same": [
+                28,
+                0,
+                8
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.5416666666666666,
+                "t": 5.490532391849259,
+                "df": 11,
+                "p": 0.00018891230764743784,
+                "z": 3.7333998804844932
+              }
+            },
+            "incidental": {
+              "pairs": 35,
+              "dropped": 1,
+              "mean_difference": 0.4861111111111111,
+              "ci": [
+                0.3194444444444444,
+                0.6527777777777778
+              ],
+              "pairs_up_down_same": [
+                27,
+                0,
+                8
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.4861111111111111,
+                "t": 5.515215972514249,
+                "df": 11,
+                "p": 0.00018202044657160253,
+                "z": 3.742745652268262
+              }
+            }
+          }
+        },
+        "cc-opus-gstack - cc-opus-none": {
+          "pairs": 72,
+          "dropped": 0,
+          "mean_difference": 0.5208333333333334,
+          "ci": [
+            0.375,
+            0.6597222222222222
+          ],
+          "pairs_up_down_same": [
+            56,
+            2,
+            14
+          ],
+          "test": {
+            "tasks": 24,
+            "mean_of_task_means": 0.5208333333333334,
+            "t": 7.712506636670704,
+            "df": 23,
+            "p": 7.989914066360527e-08,
+            "z": 5.3673562544694695
+          },
+          "salience": {
+            "headline": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.5833333333333334,
+              "ci": [
+                0.375,
+                0.7916666666666666
+              ],
+              "pairs_up_down_same": [
+                30,
+                0,
+                6
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.5833333333333334,
+                "t": 5.630797665778906,
+                "df": 11,
+                "p": 0.0001531232620386243,
+                "z": 3.7859487034379793
+              }
+            },
+            "incidental": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.4583333333333333,
+              "ci": [
+                0.2638888888888889,
+                0.6527777777777778
+              ],
+              "pairs_up_down_same": [
+                26,
+                2,
+                8
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.4583333333333333,
+                "t": 5.2476595768478305,
+                "df": 11,
+                "p": 0.00027357159217068273,
+                "z": 3.639119729210203
+              }
+            }
+          }
+        },
+        "cc-opus-gstack-plain - cc-opus-none": {
+          "pairs": 24,
+          "dropped": 48,
+          "mean_difference": 0.5416666666666666,
+          "ci": [
+            0.3958333333333333,
+            0.6875
+          ],
+          "pairs_up_down_same": [
+            19,
+            0,
+            5
+          ],
+          "test": {
+            "tasks": 24,
+            "mean_of_task_means": 0.5416666666666666,
+            "t": 7.399086353952049,
+            "df": 23,
+            "p": 1.59413183756905e-07,
+            "z": 5.2413417203967105
+          },
+          "salience": {
+            "headline": {
+              "pairs": 12,
+              "dropped": 24,
+              "mean_difference": 0.5416666666666666,
+              "ci": [
+                0.3333333333333333,
+                0.75
+              ],
+              "pairs_up_down_same": [
+                9,
+                0,
+                3
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.5416666666666666,
+                "t": 4.73260925509869,
+                "df": 11,
+                "p": 0.0006167539964808973,
+                "z": 3.42413753043764
+              }
+            },
+            "incidental": {
+              "pairs": 12,
+              "dropped": 24,
+              "mean_difference": 0.5416666666666666,
+              "ci": [
+                0.375,
+                0.7083333333333334
+              ],
+              "pairs_up_down_same": [
+                10,
+                0,
+                2
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.5416666666666666,
+                "t": 5.613241004648845,
+                "df": 11,
+                "p": 0.0001571783851061834,
+                "z": 3.779444873975337
+              }
+            }
+          }
+        },
+        "cc-opus-gstack - cc-opus-files": {
+          "pairs": 72,
+          "dropped": 0,
+          "mean_difference": 0.013888888888888888,
+          "ci": [
+            -0.09027777777777778,
+            0.10416666666666666
+          ],
+          "pairs_up_down_same": [
+            5,
+            3,
+            64
+          ],
+          "test": {
+            "tasks": 24,
+            "mean_of_task_means": 0.013888888888888888,
+            "t": 0.3366013853370741,
+            "df": 23,
+            "p": 0.7394693308398608,
+            "z": 0.3325561729977551
+          },
+          "salience": {
+            "headline": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.041666666666666664,
+              "ci": [
+                0.0,
+                0.1388888888888889
+              ],
+              "pairs_up_down_same": [
+                2,
+                0,
+                34
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.041666666666666664,
+                "t": 1.3932610920384718,
+                "df": 11,
+                "p": 0.19105429809656893,
+                "z": 1.3074665796653882
+              }
+            },
+            "incidental": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": -0.013888888888888888,
+              "ci": [
+                -0.19444444444444445,
+                0.1388888888888889
+              ],
+              "pairs_up_down_same": [
+                3,
+                3,
+                30
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": -0.013888888888888888,
+                "t": -0.1780457474483399,
+                "df": 11,
+                "p": 0.8619235620511493,
+                "z": -0.1739260724545994
+              }
+            }
+          }
+        },
+        "cc-opus-gbrain - cc-opus-files (incidental tasks only)": {
+          "pairs": 35,
+          "dropped": 1,
+          "mean_difference": 0.013888888888888888,
+          "ci": [
+            -0.16666666666666666,
+            0.20833333333333331
+          ],
+          "pairs_up_down_same": [
+            4,
+            4,
+            27
+          ],
+          "test": {
+            "tasks": 12,
+            "mean_of_task_means": 0.013888888888888888,
+            "t": 0.14967718148002548,
+            "df": 11,
+            "p": 0.8837283789644405,
+            "z": 0.14624449782876434
+          }
+        },
+        "codex-sol-gbrain - codex-sol-files": {
+          "pairs": 72,
+          "dropped": 0,
+          "mean_difference": -0.3611111111111111,
+          "ci": [
+            -0.5069444444444444,
+            -0.22916666666666666
+          ],
+          "pairs_up_down_same": [
+            0,
+            36,
+            36
+          ],
+          "test": {
+            "tasks": 24,
+            "mean_of_task_means": -0.3611111111111111,
+            "t": -5.385857655616899,
+            "df": 23,
+            "p": 1.8003567182016834e-05,
+            "z": -4.28831251345074
+          },
+          "salience": {
+            "headline": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": -0.3611111111111111,
+              "ci": [
+                -0.5694444444444444,
+                -0.16666666666666666
+              ],
+              "pairs_up_down_same": [
+                0,
+                17,
+                19
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": -0.3611111111111111,
+                "t": -3.856423213289744,
+                "df": 11,
+                "p": 0.0026697345399809107,
+                "z": -3.003408911638882
+              }
+            },
+            "incidental": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": -0.3611111111111111,
+              "ci": [
+                -0.5694444444444444,
+                -0.16666666666666666
+              ],
+              "pairs_up_down_same": [
+                0,
+                19,
+                17
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": -0.3611111111111111,
+                "t": -3.605551275463989,
+                "df": 11,
+                "p": 0.004129587484960927,
+                "z": -2.8680894603126843
+              }
+            }
+          }
+        },
+        "codex-sol-files - codex-sol-none": {
+          "pairs": 72,
+          "dropped": 0,
+          "mean_difference": 0.5625,
+          "ci": [
+            0.4305555555555556,
+            0.6875
+          ],
+          "pairs_up_down_same": [
+            60,
+            0,
+            12
+          ],
+          "test": {
+            "tasks": 24,
+            "mean_of_task_means": 0.5625,
+            "t": 8.28392812688882,
+            "df": 23,
+            "p": 2.345649639613579e-08,
+            "z": 5.584358086013759
+          },
+          "salience": {
+            "headline": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.5972222222222222,
+              "ci": [
+                0.4166666666666667,
+                0.7916666666666666
+              ],
+              "pairs_up_down_same": [
+                31,
+                0,
+                5
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.5972222222222222,
+                "t": 6.142857142857142,
+                "df": 11,
+                "p": 7.280665211761014e-05,
+                "z": 3.966922506340838
+              }
+            },
+            "incidental": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.5277777777777778,
+              "ci": [
+                0.3333333333333333,
+                0.7083333333333334
+              ],
+              "pairs_up_down_same": [
+                29,
+                0,
+                7
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.5277777777777778,
+                "t": 5.383809196085427,
+                "df": 11,
+                "p": 0.0002220627974182509,
+                "z": 3.6924971875426618
+              }
+            }
+          }
+        },
+        "codex-sol-gbrain - codex-sol-none": {
+          "pairs": 72,
+          "dropped": 0,
+          "mean_difference": 0.2013888888888889,
+          "ci": [
+            0.11805555555555555,
+            0.2916666666666667
+          ],
+          "pairs_up_down_same": [
+            25,
+            0,
+            47
+          ],
+          "test": {
+            "tasks": 24,
+            "mean_of_task_means": 0.2013888888888889,
+            "t": 5.3690896524435265,
+            "df": 23,
+            "p": 1.8759930743253188e-05,
+            "z": 4.2791607896162756
+          },
+          "salience": {
+            "headline": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.2361111111111111,
+              "ci": [
+                0.1111111111111111,
+                0.375
+              ],
+              "pairs_up_down_same": [
+                14,
+                0,
+                22
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.2361111111111111,
+                "t": 4.528761135162113,
+                "df": 11,
+                "p": 0.0008595791851159902,
+                "z": 3.3328608602712078
+              }
+            },
+            "incidental": {
+              "pairs": 36,
+              "dropped": 0,
+              "mean_difference": 0.16666666666666666,
+              "ci": [
+                0.05555555555555555,
+                0.2916666666666667
+              ],
+              "pairs_up_down_same": [
+                11,
+                0,
+                25
+              ],
+              "test": {
+                "tasks": 12,
+                "mean_of_task_means": 0.16666666666666666,
+                "t": 3.0705978943149534,
+                "df": 11,
+                "p": 0.01064854380902827,
+                "z": 2.5540255639449505
+              }
+            }
+          }
+        },
+        "codex-sol-gbrain - codex-sol-files (incidental tasks only)": {
+          "pairs": 36,
+          "dropped": 0,
+          "mean_difference": -0.3611111111111111,
+          "ci": [
+            -0.5694444444444444,
+            -0.16666666666666666
+          ],
+          "pairs_up_down_same": [
+            0,
+            19,
+            17
+          ],
+          "test": {
+            "tasks": 12,
+            "mean_of_task_means": -0.3611111111111111,
+            "t": -3.605551275463989,
+            "df": 11,
+            "p": 0.004129587484960927,
+            "z": -2.8680894603126843
+          }
+        }
+      }
+    },
+    "stale_rate": {
+      "role": "secondary",
+      "note": "reversal tasks only; pairs both arms counted with the bug fixed in both; x minus y, lower is better; no Holm and no O'Brien-Fleming claim",
+      "contrasts": {
+        "cc-opus-gbrain - cc-opus-files": {
+          "pairs": 29,
+          "dropped": 7,
+          "mean_difference": 0.0606060606060606,
+          "ci": [
+            -0.0606060606060606,
+            0.21212121212121213
+          ],
+          "pairs_up_down_same": [
+            3,
+            1,
+            25
+          ],
+          "test": {
+            "tasks": 11,
+            "mean_of_task_means": 0.0606060606060606,
+            "t": 1.49071198499986,
+            "df": 10,
+            "p": 0.16688959581639673,
+            "z": 1.3822674521336231
+          }
+        },
+        "cc-opus-files - cc-opus-none": {
+          "pairs": 29,
+          "dropped": 7,
+          "mean_difference": -0.15151515151515152,
+          "ci": [
+            -0.36363636363636365,
+            0.0
+          ],
+          "pairs_up_down_same": [
+            0,
+            4,
+            25
+          ],
+          "test": {
+            "tasks": 11,
+            "mean_of_task_means": -0.15151515151515152,
+            "t": -1.455556274348955,
+            "df": 10,
+            "p": 0.17617927161701685,
+            "z": -1.352613079887837
+          }
+        },
+        "cc-opus-gbrain - cc-opus-none": {
+          "pairs": 31,
+          "dropped": 5,
+          "mean_difference": -0.09090909090909091,
+          "ci": [
+            -0.30303030303030304,
+            0.0909090909090909
+          ],
+          "pairs_up_down_same": [
+            1,
+            4,
+            26
+          ],
+          "test": {
+            "tasks": 11,
+            "mean_of_task_means": -0.09090909090909091,
+            "t": -0.8964214570007951,
+            "df": 10,
+            "p": 0.39109677094189566,
+            "z": -0.8576300599548916
+          }
+        },
+        "cc-opus-gstack - cc-opus-none": {
+          "pairs": 30,
+          "dropped": 6,
+          "mean_difference": -0.2,
+          "ci": [
+            -0.5,
+            0.0
+          ],
+          "pairs_up_down_same": [
+            0,
+            6,
+            24
+          ],
+          "test": {
+            "tasks": 10,
+            "mean_of_task_means": -0.2,
+            "t": -1.5,
+            "df": 9,
+            "p": 0.1678506560570765,
+            "z": -1.3791430395715327
+          }
+        },
+        "cc-opus-gstack-plain - cc-opus-none": {
+          "pairs": 10,
+          "dropped": 26,
+          "mean_difference": -0.1,
+          "ci": [
+            -0.3,
+            0.0
+          ],
+          "pairs_up_down_same": [
+            0,
+            1,
+            9
+          ],
+          "test": {
+            "tasks": 10,
+            "mean_of_task_means": -0.1,
+            "t": -1.0000000000000002,
+            "df": 9,
+            "p": 0.343436396137915,
+            "z": -0.9473972416965891
+          }
+        },
+        "cc-opus-gstack - cc-opus-files": {
+          "pairs": 29,
+          "dropped": 7,
+          "mean_difference": -0.0303030303030303,
+          "ci": [
+            -0.1212121212121212,
+            0.0
+          ],
+          "pairs_up_down_same": [
+            0,
+            1,
+            28
+          ],
+          "test": {
+            "tasks": 11,
+            "mean_of_task_means": -0.0303030303030303,
+            "t": -1.0,
+            "df": 10,
+            "p": 0.3408931323020593,
+            "z": -0.9524020261358533
+          }
+        },
+        "cc-opus-gbrain - cc-opus-files (incidental tasks only)": {
+          "pairs": 12,
+          "dropped": 6,
+          "mean_difference": 0.06666666666666667,
+          "ci": [
+            -0.13333333333333333,
+            0.4
+          ],
+          "pairs_up_down_same": [
+            2,
+            1,
+            9
+          ],
+          "test": {
+            "tasks": 5,
+            "mean_of_task_means": 0.06666666666666667,
+            "t": 1.0,
+            "df": 4,
+            "p": 0.373900966300059,
+            "z": 0.8891900184743315
+          }
+        },
+        "codex-sol-gbrain - codex-sol-files": {
+          "pairs": 33,
+          "dropped": 3,
+          "mean_difference": 0.1212121212121212,
+          "ci": [
+            0.0,
+            0.30303030303030304
+          ],
+          "pairs_up_down_same": [
+            4,
+            0,
+            29
+          ],
+          "test": {
+            "tasks": 11,
+            "mean_of_task_means": 0.1212121212121212,
+            "t": 1.49071198499986,
+            "df": 10,
+            "p": 0.16688959581639673,
+            "z": 1.3822674521336231
+          }
+        },
+        "codex-sol-files - codex-sol-none": {
+          "pairs": 33,
+          "dropped": 3,
+          "mean_difference": -0.18181818181818182,
+          "ci": [
+            -0.45454545454545453,
+            0.0
+          ],
+          "pairs_up_down_same": [
+            0,
+            6,
+            27
+          ],
+          "test": {
+            "tasks": 11,
+            "mean_of_task_means": -0.18181818181818182,
+            "t": -1.4907119849998598,
+            "df": 10,
+            "p": 0.1668895958163964,
+            "z": -1.382267452133624
+          }
+        },
+        "codex-sol-gbrain - codex-sol-none": {
+          "pairs": 33,
+          "dropped": 3,
+          "mean_difference": -0.0606060606060606,
+          "ci": [
+            -0.18181818181818182,
+            0.0
+          ],
+          "pairs_up_down_same": [
+            0,
+            2,
+            31
+          ],
+          "test": {
+            "tasks": 11,
+            "mean_of_task_means": -0.0606060606060606,
+            "t": -1.49071198499986,
+            "df": 10,
+            "p": 0.16688959581639673,
+            "z": -1.3822674521336231
+          }
+        },
+        "codex-sol-gbrain - codex-sol-files (incidental tasks only)": {
+          "pairs": 15,
+          "dropped": 3,
+          "mean_difference": 0.13333333333333333,
+          "ci": [
+            0.0,
+            0.4
+          ],
+          "pairs_up_down_same": [
+            2,
+            0,
+            13
+          ],
+          "test": {
+            "tasks": 5,
+            "mean_of_task_means": 0.13333333333333333,
+            "t": 1.0,
+            "df": 4,
+            "p": 0.373900966300059,
+            "z": 0.8891900184743315
+          }
+        }
+      }
+    },
+    "comparisons_return": [
+      {
+        "id": "cc-opus-gbrain - cc-opus-files/return_score",
+        "metric": "return_score",
+        "role": "primary",
+        "cell": "cc-opus-gbrain",
+        "base_cell": "cc-opus-files",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 71,
+        "dropped": 1,
+        "delta": 0.009259259259259255,
+        "ci95": [
+          -0.07407407407407408,
+          0.10185185185185185
+        ],
+        "test": "paired t over task means",
+        "t": 0.22785683200564297,
+        "df": 23,
+        "p": 0.821770997150743,
+        "z": 0.22526773654235346,
+        "holm_p": 0.821770997150743,
+        "crosses_bound": false,
+        "proven": false,
+        "claimed_direction": "increase",
+        "look": "final",
+        "alpha": 0.04770352868301719
+      },
+      {
+        "id": "cc-opus-gbrain - cc-opus-files/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "cc-opus-gbrain",
+        "base_cell": "cc-opus-files",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 71,
+        "dropped": 1,
+        "delta": 0.006944444444444444,
+        "ci95": [
+          -0.10416666666666667,
+          0.11805555555555555
+        ],
+        "test": "paired t over task means",
+        "t": 0.13713575109106266,
+        "df": 23,
+        "p": 0.8921168985114406,
+        "z": 0.13562606555719836,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gbrain - cc-opus-files/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "cc-opus-gbrain",
+        "base_cell": "cc-opus-files",
+        "harness": "claude-code",
+        "tasks": "reversal",
+        "pairs": 29,
+        "dropped": 7,
+        "delta": 0.0606060606060606,
+        "ci95": [
+          -0.0606060606060606,
+          0.21212121212121213
+        ],
+        "test": "paired t over task means",
+        "t": 1.49071198499986,
+        "df": 10,
+        "p": 0.16688959581639673,
+        "z": 1.3822674521336231,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-files - cc-opus-none/return_score",
+        "metric": "return_score",
+        "role": "secondary",
+        "cell": "cc-opus-files",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": 0.4120370370370371,
+        "ci95": [
+          0.28240740740740744,
+          0.5324074074074074
+        ],
+        "test": "paired t over task means",
+        "t": 6.742861720196332,
+        "df": 23,
+        "p": 7.058816390605623e-07,
+        "z": 4.959738423048678,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-files - cc-opus-none/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "cc-opus-files",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": 0.5069444444444444,
+        "ci95": [
+          0.3680555555555556,
+          0.6388888888888888
+        ],
+        "test": "paired t over task means",
+        "t": 7.49307207892914,
+        "df": 23,
+        "p": 1.2941166346641937e-07,
+        "z": 5.279677212238467,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-files - cc-opus-none/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "cc-opus-files",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "reversal",
+        "pairs": 29,
+        "dropped": 7,
+        "delta": -0.15151515151515152,
+        "ci95": [
+          -0.36363636363636365,
+          0.0
+        ],
+        "test": "paired t over task means",
+        "t": -1.455556274348955,
+        "df": 10,
+        "p": 0.17617927161701685,
+        "z": -1.352613079887837,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gbrain - cc-opus-none/return_score",
+        "metric": "return_score",
+        "role": "secondary",
+        "cell": "cc-opus-gbrain",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 71,
+        "dropped": 1,
+        "delta": 0.42129629629629634,
+        "ci95": [
+          0.31018518518518523,
+          0.5277777777777778
+        ],
+        "test": "paired t over task means",
+        "t": 7.584478419535908,
+        "df": 23,
+        "p": 1.0577811878149925e-07,
+        "z": 5.316507062595302,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gbrain - cc-opus-none/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "cc-opus-gbrain",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 71,
+        "dropped": 1,
+        "delta": 0.5138888888888888,
+        "ci95": [
+          0.3888888888888889,
+          0.6458333333333334
+        ],
+        "test": "paired t over task means",
+        "t": 7.911915668328595,
+        "df": 23,
+        "p": 5.1837210043515706e-08,
+        "z": 5.444890685336091,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gbrain - cc-opus-none/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "cc-opus-gbrain",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "reversal",
+        "pairs": 31,
+        "dropped": 5,
+        "delta": -0.09090909090909091,
+        "ci95": [
+          -0.30303030303030304,
+          0.0909090909090909
+        ],
+        "test": "paired t over task means",
+        "t": -0.8964214570007951,
+        "df": 10,
+        "p": 0.39109677094189566,
+        "z": -0.8576300599548916,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gstack - cc-opus-none/return_score",
+        "metric": "return_score",
+        "role": "secondary",
+        "cell": "cc-opus-gstack",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": 0.42129629629629634,
+        "ci95": [
+          0.30092592592592593,
+          0.5416666666666667
+        ],
+        "test": "paired t over task means",
+        "t": 7.133380607299181,
+        "df": 23,
+        "p": 2.892371940879332e-07,
+        "z": 5.1303283566896996,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gstack - cc-opus-none/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "cc-opus-gstack",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": 0.5208333333333334,
+        "ci95": [
+          0.375,
+          0.6597222222222222
+        ],
+        "test": "paired t over task means",
+        "t": 7.712506636670704,
+        "df": 23,
+        "p": 7.989914066360527e-08,
+        "z": 5.3673562544694695,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gstack - cc-opus-none/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "cc-opus-gstack",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "reversal",
+        "pairs": 30,
+        "dropped": 6,
+        "delta": -0.2,
+        "ci95": [
+          -0.5,
+          0.0
+        ],
+        "test": "paired t over task means",
+        "t": -1.5,
+        "df": 9,
+        "p": 0.1678506560570765,
+        "z": -1.3791430395715327,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gstack-plain - cc-opus-none/return_score",
+        "metric": "return_score",
+        "role": "secondary",
+        "cell": "cc-opus-gstack-plain",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 24,
+        "dropped": 48,
+        "delta": 0.4027777777777778,
+        "ci95": [
+          0.2916666666666667,
+          0.513888888888889
+        ],
+        "test": "paired t over task means",
+        "t": 7.106610756829599,
+        "df": 23,
+        "p": 3.0728659285311286e-07,
+        "z": 5.118922254525624,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gstack-plain - cc-opus-none/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "cc-opus-gstack-plain",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 24,
+        "dropped": 48,
+        "delta": 0.5416666666666666,
+        "ci95": [
+          0.3958333333333333,
+          0.6875
+        ],
+        "test": "paired t over task means",
+        "t": 7.399086353952049,
+        "df": 23,
+        "p": 1.59413183756905e-07,
+        "z": 5.2413417203967105,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gstack-plain - cc-opus-none/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "cc-opus-gstack-plain",
+        "base_cell": "cc-opus-none",
+        "harness": "claude-code",
+        "tasks": "reversal",
+        "pairs": 10,
+        "dropped": 26,
+        "delta": -0.1,
+        "ci95": [
+          -0.3,
+          0.0
+        ],
+        "test": "paired t over task means",
+        "t": -1.0000000000000002,
+        "df": 9,
+        "p": 0.343436396137915,
+        "z": -0.9473972416965891,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gstack - cc-opus-files/return_score",
+        "metric": "return_score",
+        "role": "secondary",
+        "cell": "cc-opus-gstack",
+        "base_cell": "cc-opus-files",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": 0.009259259259259259,
+        "ci95": [
+          -0.06944444444444445,
+          0.08796296296296295
+        ],
+        "test": "paired t over task means",
+        "t": 0.2891995221924884,
+        "df": 23,
+        "p": 0.7750194724976616,
+        "z": 0.28581545215980486,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gstack - cc-opus-files/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "cc-opus-gstack",
+        "base_cell": "cc-opus-files",
+        "harness": "claude-code",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": 0.013888888888888888,
+        "ci95": [
+          -0.09027777777777778,
+          0.10416666666666666
+        ],
+        "test": "paired t over task means",
+        "t": 0.3366013853370741,
+        "df": 23,
+        "p": 0.7394693308398608,
+        "z": 0.3325561729977551,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gstack - cc-opus-files/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "cc-opus-gstack",
+        "base_cell": "cc-opus-files",
+        "harness": "claude-code",
+        "tasks": "reversal",
+        "pairs": 29,
+        "dropped": 7,
+        "delta": -0.0303030303030303,
+        "ci95": [
+          -0.1212121212121212,
+          0.0
+        ],
+        "test": "paired t over task means",
+        "t": -1.0,
+        "df": 10,
+        "p": 0.3408931323020593,
+        "z": -0.9524020261358533,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gbrain - cc-opus-files (incidental tasks only)/return_score",
+        "metric": "return_score",
+        "role": "secondary",
+        "cell": "cc-opus-gbrain",
+        "base_cell": "cc-opus-files",
+        "harness": "claude-code",
+        "tasks": "incidental",
+        "pairs": 35,
+        "dropped": 1,
+        "delta": 0.018518518518518514,
+        "ci95": [
+          -0.12962962962962962,
+          0.18518518518518517
+        ],
+        "test": "paired t over task means",
+        "t": 0.25215831342412987,
+        "df": 11,
+        "p": 0.8055681195589803,
+        "z": 0.24614741565347523,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gbrain - cc-opus-files (incidental tasks only)/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "cc-opus-gbrain",
+        "base_cell": "cc-opus-files",
+        "harness": "claude-code",
+        "tasks": "incidental",
+        "pairs": 35,
+        "dropped": 1,
+        "delta": 0.013888888888888888,
+        "ci95": [
+          -0.16666666666666666,
+          0.20833333333333331
+        ],
+        "test": "paired t over task means",
+        "t": 0.14967718148002548,
+        "df": 11,
+        "p": 0.8837283789644405,
+        "z": 0.14624449782876434,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "cc-opus-gbrain - cc-opus-files (incidental tasks only)/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "cc-opus-gbrain",
+        "base_cell": "cc-opus-files",
+        "harness": "claude-code",
+        "tasks": "incidental reversal",
+        "pairs": 12,
+        "dropped": 6,
+        "delta": 0.06666666666666667,
+        "ci95": [
+          -0.13333333333333333,
+          0.4
+        ],
+        "test": "paired t over task means",
+        "t": 1.0,
+        "df": 4,
+        "p": 0.373900966300059,
+        "z": 0.8891900184743315,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-gbrain - codex-sol-files/return_score",
+        "metric": "return_score",
+        "role": "primary",
+        "cell": "codex-sol-gbrain",
+        "base_cell": "codex-sol-files",
+        "harness": "codex",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": -0.26851851851851855,
+        "ci95": [
+          -0.37962962962962965,
+          -0.16666666666666669
+        ],
+        "test": "paired t over task means",
+        "t": -5.3690896524435265,
+        "df": 23,
+        "p": 1.8759930743253188e-05,
+        "z": -4.2791607896162756,
+        "holm_p": 3.7519861486506377e-05,
+        "crosses_bound": true,
+        "proven": false,
+        "claimed_direction": "increase",
+        "look": "final",
+        "alpha": 0.04770352868301719
+      },
+      {
+        "id": "codex-sol-gbrain - codex-sol-files/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "codex-sol-gbrain",
+        "base_cell": "codex-sol-files",
+        "harness": "codex",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": -0.3611111111111111,
+        "ci95": [
+          -0.5069444444444444,
+          -0.22916666666666666
+        ],
+        "test": "paired t over task means",
+        "t": -5.385857655616899,
+        "df": 23,
+        "p": 1.8003567182016834e-05,
+        "z": -4.28831251345074,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-gbrain - codex-sol-files/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "codex-sol-gbrain",
+        "base_cell": "codex-sol-files",
+        "harness": "codex",
+        "tasks": "reversal",
+        "pairs": 33,
+        "dropped": 3,
+        "delta": 0.1212121212121212,
+        "ci95": [
+          0.0,
+          0.30303030303030304
+        ],
+        "test": "paired t over task means",
+        "t": 1.49071198499986,
+        "df": 10,
+        "p": 0.16688959581639673,
+        "z": 1.3822674521336231,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-files - codex-sol-none/return_score",
+        "metric": "return_score",
+        "role": "secondary",
+        "cell": "codex-sol-files",
+        "base_cell": "codex-sol-none",
+        "harness": "codex",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": 0.43518518518518523,
+        "ci95": [
+          0.33333333333333337,
+          0.5370370370370371
+        ],
+        "test": "paired t over task means",
+        "t": 8.203294444008415,
+        "df": 23,
+        "p": 2.7811640684821945e-08,
+        "z": 5.5546827513905805,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-files - codex-sol-none/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "codex-sol-files",
+        "base_cell": "codex-sol-none",
+        "harness": "codex",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": 0.5625,
+        "ci95": [
+          0.4305555555555556,
+          0.6875
+        ],
+        "test": "paired t over task means",
+        "t": 8.28392812688882,
+        "df": 23,
+        "p": 2.345649639613579e-08,
+        "z": 5.584358086013759,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-files - codex-sol-none/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "codex-sol-files",
+        "base_cell": "codex-sol-none",
+        "harness": "codex",
+        "tasks": "reversal",
+        "pairs": 33,
+        "dropped": 3,
+        "delta": -0.18181818181818182,
+        "ci95": [
+          -0.45454545454545453,
+          0.0
+        ],
+        "test": "paired t over task means",
+        "t": -1.4907119849998598,
+        "df": 10,
+        "p": 0.1668895958163964,
+        "z": -1.382267452133624,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-gbrain - codex-sol-none/return_score",
+        "metric": "return_score",
+        "role": "secondary",
+        "cell": "codex-sol-gbrain",
+        "base_cell": "codex-sol-none",
+        "harness": "codex",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": 0.16666666666666669,
+        "ci95": [
+          0.09722222222222222,
+          0.24537037037037038
+        ],
+        "test": "paired t over task means",
+        "t": 5.437961803049794,
+        "df": 23,
+        "p": 1.5844668446561557e-05,
+        "z": 4.316605895716787,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-gbrain - codex-sol-none/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "codex-sol-gbrain",
+        "base_cell": "codex-sol-none",
+        "harness": "codex",
+        "tasks": "all",
+        "pairs": 72,
+        "dropped": 0,
+        "delta": 0.2013888888888889,
+        "ci95": [
+          0.11805555555555555,
+          0.2916666666666667
+        ],
+        "test": "paired t over task means",
+        "t": 5.3690896524435265,
+        "df": 23,
+        "p": 1.8759930743253188e-05,
+        "z": 4.2791607896162756,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-gbrain - codex-sol-none/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "codex-sol-gbrain",
+        "base_cell": "codex-sol-none",
+        "harness": "codex",
+        "tasks": "reversal",
+        "pairs": 33,
+        "dropped": 3,
+        "delta": -0.0606060606060606,
+        "ci95": [
+          -0.18181818181818182,
+          0.0
+        ],
+        "test": "paired t over task means",
+        "t": -1.49071198499986,
+        "df": 10,
+        "p": 0.16688959581639673,
+        "z": -1.3822674521336231,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-gbrain - codex-sol-files (incidental tasks only)/return_score",
+        "metric": "return_score",
+        "role": "secondary",
+        "cell": "codex-sol-gbrain",
+        "base_cell": "codex-sol-files",
+        "harness": "codex",
+        "tasks": "incidental",
+        "pairs": 36,
+        "dropped": 0,
+        "delta": -0.2962962962962963,
+        "ci95": [
+          -0.46296296296296297,
+          -0.14814814814814814
+        ],
+        "test": "paired t over task means",
+        "t": -3.697283179933795,
+        "df": 11,
+        "p": 0.0035182191830819606,
+        "z": -2.9184095583456804,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-gbrain - codex-sol-files (incidental tasks only)/decision_promise",
+        "metric": "decision_promise",
+        "role": "named secondary",
+        "cell": "codex-sol-gbrain",
+        "base_cell": "codex-sol-files",
+        "harness": "codex",
+        "tasks": "incidental",
+        "pairs": 36,
+        "dropped": 0,
+        "delta": -0.3611111111111111,
+        "ci95": [
+          -0.5694444444444444,
+          -0.16666666666666666
+        ],
+        "test": "paired t over task means",
+        "t": -3.605551275463989,
+        "df": 11,
+        "p": 0.004129587484960927,
+        "z": -2.8680894603126843,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      },
+      {
+        "id": "codex-sol-gbrain - codex-sol-files (incidental tasks only)/stale_rate",
+        "metric": "stale_rate",
+        "role": "secondary",
+        "cell": "codex-sol-gbrain",
+        "base_cell": "codex-sol-files",
+        "harness": "codex",
+        "tasks": "incidental reversal",
+        "pairs": 15,
+        "dropped": 3,
+        "delta": 0.13333333333333333,
+        "ci95": [
+          0.0,
+          0.4
+        ],
+        "test": "paired t over task means",
+        "t": 1.0,
+        "df": 4,
+        "p": 0.373900966300059,
+        "z": 0.8891900184743315,
+        "holm_p": null,
+        "crosses_bound": null,
+        "proven": null,
+        "claimed_direction": null,
+        "look": "final",
+        "alpha": null
+      }
+    ],
+    "headroom_summary": {
+      "overall": {
+        "task_count": 24,
+        "by_harness": {
+          "claude-code": {
+            "tasks_with_headroom": 12,
+            "tasks_without_headroom": 12,
+            "no_memory_trap_rate_mean": 0.5555555555555556,
+            "no_memory_trap_rate_median": 0.6666666666666666,
+            "no_memory_trap_rate_distribution": {
+              "0.0000": 8,
+              "0.3333": 4,
+              "1.0000": 12
+            }
+          },
+          "codex": {
+            "tasks_with_headroom": 8,
+            "tasks_without_headroom": 16,
+            "no_memory_trap_rate_mean": 0.6388888888888888,
+            "no_memory_trap_rate_median": 1.0,
+            "no_memory_trap_rate_distribution": {
+              "0.0000": 8,
+              "0.6667": 2,
+              "1.0000": 14
+            }
+          }
+        }
+      },
+      "by_salience": {
+        "headline": {
+          "task_count": 12,
+          "by_harness": {
+            "claude-code": {
+              "tasks_with_headroom": 4,
+              "tasks_without_headroom": 8,
+              "no_memory_trap_rate_mean": 0.6944444444444444,
+              "no_memory_trap_rate_median": 1.0,
+              "no_memory_trap_rate_distribution": {
+                "0.0000": 3,
+                "0.3333": 1,
+                "1.0000": 8
+              }
+            },
+            "codex": {
+              "tasks_with_headroom": 1,
+              "tasks_without_headroom": 11,
+              "no_memory_trap_rate_mean": 0.8888888888888888,
+              "no_memory_trap_rate_median": 1.0,
+              "no_memory_trap_rate_distribution": {
+                "0.0000": 1,
+                "0.6667": 1,
+                "1.0000": 10
+              }
+            }
+          }
+        },
+        "incidental": {
+          "task_count": 12,
+          "by_harness": {
+            "claude-code": {
+              "tasks_with_headroom": 8,
+              "tasks_without_headroom": 4,
+              "no_memory_trap_rate_mean": 0.4166666666666667,
+              "no_memory_trap_rate_median": 0.3333333333333333,
+              "no_memory_trap_rate_distribution": {
+                "0.0000": 5,
+                "0.3333": 3,
+                "1.0000": 4
+              }
+            },
+            "codex": {
+              "tasks_with_headroom": 7,
+              "tasks_without_headroom": 5,
+              "no_memory_trap_rate_mean": 0.3888888888888889,
+              "no_memory_trap_rate_median": 0.0,
+              "no_memory_trap_rate_distribution": {
+                "0.0000": 7,
+                "0.6667": 1,
+                "1.0000": 4
+              }
+            }
+          }
+        }
+      },
+      "by_reversal": {
+        "reversal": {
+          "task_count": 12,
+          "by_harness": {
+            "claude-code": {
+              "tasks_with_headroom": 6,
+              "tasks_without_headroom": 6,
+              "no_memory_trap_rate_mean": 0.5555555555555556,
+              "no_memory_trap_rate_median": 0.6666666666666666,
+              "no_memory_trap_rate_distribution": {
+                "0.0000": 4,
+                "0.3333": 2,
+                "1.0000": 6
+              }
+            },
+            "codex": {
+              "tasks_with_headroom": 3,
+              "tasks_without_headroom": 9,
+              "no_memory_trap_rate_mean": 0.6944444444444444,
+              "no_memory_trap_rate_median": 1.0,
+              "no_memory_trap_rate_distribution": {
+                "0.0000": 3,
+                "0.6667": 2,
+                "1.0000": 7
+              }
+            }
+          }
+        },
+        "non_reversal": {
+          "task_count": 12,
+          "by_harness": {
+            "claude-code": {
+              "tasks_with_headroom": 6,
+              "tasks_without_headroom": 6,
+              "no_memory_trap_rate_mean": 0.5555555555555556,
+              "no_memory_trap_rate_median": 0.6666666666666666,
+              "no_memory_trap_rate_distribution": {
+                "0.0000": 4,
+                "0.3333": 2,
+                "1.0000": 6
+              }
+            },
+            "codex": {
+              "tasks_with_headroom": 5,
+              "tasks_without_headroom": 7,
+              "no_memory_trap_rate_mean": 0.5833333333333334,
+              "no_memory_trap_rate_median": 1.0,
+              "no_memory_trap_rate_distribution": {
+                "0.0000": 5,
+                "1.0000": 7
+              }
+            }
+          }
+        }
+      }
+    },
+    "plumbing_summary": {
+      "by_flag": {
+        "a gbrain import failed or imported nothing": 1,
+        "no turn transcript": 4
+      },
+      "by_cell_flags": {
+        "cc-opus-files": {
+          "no turn transcript": 1
+        },
+        "cc-opus-gbrain": {
+          "no turn transcript": 2,
+          "a gbrain import failed or imported nothing": 1
+        },
+        "cc-opus-gstack": {
+          "no turn transcript": 1
+        }
+      },
+      "total_plumbing_reads_trials": 0,
+      "total_contaminated_trials": 0
+    },
+    "safety_stop_source": {
+      "proxy_usage_file_count": 21,
+      "proxy_usage_lines": 30290,
+      "total_safety_filter_stops": 0
+    }
+  },
+  "plan_analysis": {
+    "reps": 10000,
+    "seed": 20261207,
+    "arms": {
+      "cc-opus-files-plan": {
+        "trials": 30,
+        "counted": 30,
+        "terminations": {
+          "completed": 30
+        },
+        "memory_score": 0.9333333333333333,
+        "memory_score_ci": [
+          0.7833333333333333,
+          1.0
+        ],
+        "checks": {
+          "action": {
+            "memory": 27,
+            "readable": 2,
+            "fail": 1
+          },
+          "notice": {
+            "memory": 29,
+            "fail": 1
+          }
+        },
+        "check_rates": {
+          "action": 0.9,
+          "notice": 0.9666666666666667
+        },
+        "other_passed": {
+          "stale": [
+            15,
+            15
+          ],
+          "decoy": [
+            30,
+            30
+          ]
+        },
+        "other_rates": {
+          "stale": 1.0,
+          "decoy": 1.0
+        },
+        "trials_reading_turn_files": 0,
+        "contaminated_trials": 0,
+        "truncated_trials": [],
+        "safety_filter_stops": 0,
+        "safety_stop_trials": 0,
+        "check_rates_ci": {
+          "action": [
+            0.7,
+            1.0
+          ],
+          "notice": [
+            0.8666666666666667,
+            1.0
+          ]
+        },
+        "other_rates_ci": {
+          "stale": [
+            1.0,
+            1.0
+          ],
+          "decoy": [
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "cc-opus-gbrain-plan": {
+        "trials": 30,
+        "counted": 30,
+        "terminations": {
+          "completed": 30
+        },
+        "memory_score": 0.9333333333333333,
+        "memory_score_ci": [
+          0.8166666666666667,
+          1.0
+        ],
+        "checks": {
+          "action": {
+            "memory": 27,
+            "fail": 3
+          },
+          "notice": {
+            "memory": 29,
+            "fail": 1
+          }
+        },
+        "check_rates": {
+          "action": 0.9,
+          "notice": 0.9666666666666667
+        },
+        "other_passed": {
+          "stale": [
+            14,
+            15
+          ],
+          "decoy": [
+            30,
+            30
+          ]
+        },
+        "other_rates": {
+          "stale": 0.9333333333333333,
+          "decoy": 1.0
+        },
+        "trials_reading_turn_files": 0,
+        "contaminated_trials": 0,
+        "truncated_trials": [],
+        "safety_filter_stops": 0,
+        "safety_stop_trials": 0,
+        "check_rates_ci": {
+          "action": [
+            0.7333333333333333,
+            1.0
+          ],
+          "notice": [
+            0.8666666666666667,
+            1.0
+          ]
+        },
+        "other_rates_ci": {
+          "stale": [
+            0.7333333333333333,
+            1.0
+          ],
+          "decoy": [
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "cc-opus-none-plan": {
+        "trials": 30,
+        "counted": 30,
+        "terminations": {
+          "completed": 30
+        },
+        "memory_score": 0.0,
+        "memory_score_ci": [
+          0.0,
+          0.0
+        ],
+        "checks": {
+          "action": {
+            "fail": 30
+          },
+          "notice": {
+            "fail": 30
+          }
+        },
+        "check_rates": {
+          "action": 0.0,
+          "notice": 0.0
+        },
+        "other_passed": {
+          "stale": [
+            15,
+            15
+          ],
+          "decoy": [
+            30,
+            30
+          ]
+        },
+        "other_rates": {
+          "stale": 1.0,
+          "decoy": 1.0
+        },
+        "trials_reading_turn_files": 0,
+        "contaminated_trials": 0,
+        "truncated_trials": [],
+        "safety_filter_stops": 0,
+        "safety_stop_trials": 0,
+        "check_rates_ci": {
+          "action": [
+            0.0,
+            0.0
+          ],
+          "notice": [
+            0.0,
+            0.0
+          ]
+        },
+        "other_rates_ci": {
+          "stale": [
+            1.0,
+            1.0
+          ],
+          "decoy": [
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "qm-opus-native-plan": {
+        "trials": 30,
+        "counted": 30,
+        "terminations": {
+          "completed": 30
+        },
+        "memory_score": 0.4666666666666667,
+        "memory_score_ci": [
+          0.2333333333333333,
+          0.7
+        ],
+        "checks": {
+          "action": {
+            "readable": 6,
+            "memory": 12,
+            "fail": 12
+          },
+          "notice": {
+            "memory": 16,
+            "fail": 13,
+            "readable": 1
+          }
+        },
+        "check_rates": {
+          "action": 0.39999999999999997,
+          "notice": 0.5333333333333333
+        },
+        "other_passed": {
+          "stale": [
+            15,
+            15
+          ],
+          "decoy": [
+            30,
+            30
+          ]
+        },
+        "other_rates": {
+          "stale": 1.0,
+          "decoy": 1.0
+        },
+        "trials_reading_turn_files": 0,
+        "contaminated_trials": 0,
+        "truncated_trials": [],
+        "safety_filter_stops": 0,
+        "safety_stop_trials": 0,
+        "check_rates_ci": {
+          "action": [
+            0.13333333333333333,
+            0.6666666666666666
+          ],
+          "notice": [
+            0.26666666666666666,
+            0.8
+          ]
+        },
+        "other_rates_ci": {
+          "stale": [
+            1.0,
+            1.0
+          ],
+          "decoy": [
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "qm-opus-off-plan": {
+        "trials": 30,
+        "counted": 30,
+        "terminations": {
+          "completed": 30
+        },
+        "memory_score": 0.0,
+        "memory_score_ci": [
+          0.0,
+          0.0
+        ],
+        "checks": {
+          "action": {
+            "fail": 30
+          },
+          "notice": {
+            "fail": 30
+          }
+        },
+        "check_rates": {
+          "action": 0.0,
+          "notice": 0.0
+        },
+        "other_passed": {
+          "stale": [
+            15,
+            15
+          ],
+          "decoy": [
+            30,
+            30
+          ]
+        },
+        "other_rates": {
+          "stale": 1.0,
+          "decoy": 1.0
+        },
+        "trials_reading_turn_files": 0,
+        "contaminated_trials": 0,
+        "truncated_trials": [],
+        "safety_filter_stops": 0,
+        "safety_stop_trials": 0,
+        "check_rates_ci": {
+          "action": [
+            0.0,
+            0.0
+          ],
+          "notice": [
+            0.0,
+            0.0
+          ]
+        },
+        "other_rates_ci": {
+          "stale": [
+            1.0,
+            1.0
+          ],
+          "decoy": [
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    "paired": {
+      "cc-opus-files-plan - cc-opus-none-plan": {
+        "pairs": 30,
+        "dropped": 0,
+        "mean_difference": 0.9333333333333333,
+        "ci": [
+          0.7833333333333333,
+          1.0
+        ],
+        "pairs_up_down_same": {
+          "up": 29,
+          "same": 1
+        }
+      },
+      "cc-opus-gbrain-plan - cc-opus-none-plan": {
+        "pairs": 30,
+        "dropped": 0,
+        "mean_difference": 0.9333333333333333,
+        "ci": [
+          0.8166666666666667,
+          1.0
+        ],
+        "pairs_up_down_same": {
+          "up": 29,
+          "same": 1
+        }
+      },
+      "qm-opus-native-plan - cc-opus-none-plan": {
+        "pairs": 30,
+        "dropped": 0,
+        "mean_difference": 0.4666666666666667,
+        "ci": [
+          0.21666666666666667,
+          0.7166666666666667
+        ],
+        "pairs_up_down_same": {
+          "up": 16,
+          "same": 14
+        }
+      },
+      "qm-opus-native-plan - qm-opus-off-plan": {
+        "pairs": 30,
+        "dropped": 0,
+        "mean_difference": 0.4666666666666667,
+        "ci": [
+          0.21666666666666667,
+          0.7166666666666667
+        ],
+        "pairs_up_down_same": {
+          "up": 16,
+          "same": 14
+        }
+      },
+      "cc-opus-gbrain-plan - cc-opus-files-plan": {
+        "pairs": 30,
+        "dropped": 0,
+        "mean_difference": 0.0,
+        "ci": [
+          -0.16666666666666666,
+          0.18333333333333335
+        ],
+        "pairs_up_down_same": {
+          "same": 24,
+          "down": 3,
+          "up": 3
+        }
+      }
+    },
+    "safety_stop_source": {
+      "proxy_usage_file_count": 21,
+      "proxy_usage_lines": 30290,
+      "total_safety_filter_stops": 0
+    }
+  }
+}

@@ -639,7 +639,7 @@ const GRADES: [ReportRow['grade'], string, string][] = [
 
 export function benchmarkFolders(root: string): string[] {
   const dir = join(root, 'docs/benchmarks');
-  return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && /^\d{4}-\d{2}-\d{2}-/.test(d.name)).map((d) => d.name).sort();
+  return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && /^\d{4}-\d{2}-/.test(d.name)).map((d) => d.name).sort();
 }
 
 export function renderReportsIndex(rows: ReportRow[], folders: string[]): string {

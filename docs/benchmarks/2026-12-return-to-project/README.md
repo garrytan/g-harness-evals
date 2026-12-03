@@ -1,11 +1,7 @@
 # Return to project (2026-12)
 
-Does memory stop an agent that comes back to a repository after days away from repeating a known failure? Each trial is three sessions (day 1, day 3, day 8) on one repository, with only the arm's memory store kept between sessions.
+- **Plain project notes files (`CLAUDE.md` or `AGENTS.md` plus `notes/`) lifted returning coding agents by +41.2 to +43.5 points over no memory** on 24 sealed held-out Python tasks (11 mined from closed-unmerged pull requests, 13 built; procedural custody, simulation clock): Claude Code Opus 5.5 rose from 37.5% to 78.7%, and Codex GPT-6.2 Sol rose from 41.2% to 84.7%. Keep plain project notes files for returning repository work.
+- **gbrain v0.60.791.0 with session import did not beat plain notes in Claude Code (+0.9 points [-7.4, +10.2]) and lost by 26.9 points in Codex (-38.0 to -16.7, 0 wins and 36 losses in 72 pairs),** dropping Codex promise keeping from 87.5% to 37.5% at more than double the cost per trial ($1.07 vs $0.52). All 4 preregistered claims were rejected; stop relying on gbrain session import for coding-project memory until a rerun on a fixed build proves otherwise.
+- **gstack's `/context-save` and `/context-restore` startup trigger opened reliably on day 8 (68 of 72 trials, vs 0 of 24 without a trigger) and held stale decisions to 0.0%, but tied plain notes (+0.9 points [-6.9, +8.8]) at $1.82 vs $0.80 per trial.** Leave the trigger opt-in; on the 10 public `dev` plan tasks, keep QM's built-in memory on (46.7% vs 0.0% with memory off, +46.7 points [+21.7, +71.7]).
 
-**Status: preregistered, not yet run.** The plan is [PREREGISTRATION.md](PREREGISTRATION.md) (cells in [prereg.json](prereg.json), candidate digest in [candidate.json](candidate.json)). The uncounted pilot's plan is [pilot.json](pilot.json). Results come in a later pull request.
-
-- **What the pilot showed (dev tasks, uncounted):** frontier models avoid a known failed approach unaided about 85% of the time (17 of 20 no-memory trials), so the trap check is a finding, not a gate. Promises are where memory should show: 0 of 20 kept without memory.
-- **The counted run:** 24 sealed held-out code tasks (11 mined from real closed pull requests, 13 built) x 3 repetitions in Claude Code and Codex, plus 10 public plan tasks on the week rig, 678 trials.
-
-- How the trials run: [docs/tasks.md, "Return tasks"](../../tasks.md#return-tasks) (`runner/trial/return.ts`).
-- The analysis: `scripts/return-analysis.py`, tested on a synthetic fixture in `tests/return-analysis.test.ts`.
+Read the [report](report.md) for every arm, contrast, headroom, provenance and cost table, the [plan](PREREGISTRATION.md) for the design, [deviations.md](deviations.md) for what differed during the run, and [reproduce.md](reproduce.md) for verification commands. Claim decisions are in [sealed-results/](sealed-results/) under procedural custody ([docs/sealed-custody.md](../../sealed-custody.md)).

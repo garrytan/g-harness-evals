@@ -1,0 +1,1533 @@
+{
+ "schema_version": 1,
+ "kind": "sealed-export",
+ "tool": "scripts/sealed/export.ts",
+ "written_at": "2026-12-02T17:22:13.963Z",
+ "run_id": "return-to-project-2026-12",
+ "set": "return-v1",
+ "opening": 1,
+ "label": "confirmatory",
+ "reason": null,
+ "mode": "full",
+ "budget": {
+  "opening_budget": 1,
+  "alpha_per_opening": 0.05,
+  "confirmatory_opened": 1,
+  "reserve_unused": false
+ },
+ "decisions": [
+  {
+   "claim": "RTP-1",
+   "family": "primary",
+   "decision": "reject",
+   "rule": "superiority",
+   "estimate": 0.009259259259259255,
+   "interval": [
+    -0.07407407407407408,
+    0.10185185185185185
+   ],
+   "p": 0.821770997150743,
+   "holm_p": 0.821770997150743,
+   "sentence": "RTP-1: rejected. In Claude Code with Opus 5.5, gbrain with session import scores higher than plain notes files on the return score. Estimate +0.9 points, 95% interval -7.4 to +10.2, which does not exclude zero in the claimed direction; not proven at the final look: Holm-adjusted p 0.82 over the preregistered primary family against the look's O'Brien-Fleming alpha 0.0477, with the range above zero."
+  },
+  {
+   "claim": "RTP-2",
+   "family": "primary",
+   "decision": "reject",
+   "rule": "superiority",
+   "estimate": -0.26851851851851855,
+   "interval": [
+    -0.37962962962962965,
+    -0.16666666666666669
+   ],
+   "p": 0.000018759930743253188,
+   "holm_p": 0.000037519861486506377,
+   "sentence": "RTP-2: rejected. In Codex with GPT-6.2 Sol, gbrain with session import scores higher than plain notes files on the return score. Estimate -26.9 points, 95% interval -38.0 to -16.7, which does not exclude zero in the claimed direction; not proven at the final look: Holm-adjusted p 0.000038 over the preregistered primary family against the look's O'Brien-Fleming alpha 0.0477, with the range above zero."
+  },
+  {
+   "claim": "RTP-3",
+   "decision": "reject",
+   "family": "secondary",
+   "sentence": "RTP-3: rejected. In Claude Code with Opus 5.5, gbrain with session import scores higher than plain notes files on the decision and promise score."
+  },
+  {
+   "claim": "RTP-4",
+   "decision": "reject",
+   "family": "secondary",
+   "sentence": "RTP-4: rejected. In Codex with GPT-6.2 Sol, gbrain with session import scores higher than plain notes files on the decision and promise score."
+  }
+ ],
+ "trials": {
+  "planned": 678,
+  "recorded": 678,
+  "scored": 677,
+  "excluded": 1
+ },
+ "spend_usd": 496.5417,
+ "receipt_sha256": "d2f970755b79602837d17c6e6b876b3c31f29e715646e98171c890002bd28402",
+ "commitments": {
+  "bundle_sha256": "bbf22386d426b7c7a3739b481c6a9b9f8e6c2d1adc52199234ef4b007f99a221",
+  "tree_sha256": "2ba9afe5ef0566c6004ed1d0e4205236ec6d7776baf13356e168f29fcc35e878",
+  "world_slice_sha256": null,
+  "heldout_corpus_sha256": null,
+  "world_sha256": null,
+  "candidate_sha256": "3d96095ccb5b0051533feb3256e3a0aa85a3bae47b90b7ecb0cae170b5842279",
+  "prereg_sha256": "5732a4a537c7b7f9af1fcbf294ef2a9e08bc4b5f3d0a53252f364e7f76d6659e",
+  "access_event_sha256": "31bc3a871fd02edbd6940ffe73648e995be102b4d350290ac3b787b1ed03c153"
+ },
+ "sealed_results": {
+  "storage": "release",
+  "repo": "garrytan/harness-evals",
+  "release_tag": "sealed-raw-return-to-project-2026-12",
+  "asset_name": "return-to-project-2026-12-6aaef4c73403.tar.age",
+  "size_bytes": 140964611,
+  "results_bundle_sha256": "6aaef4c7340372c93a98743b500a1f5af2b8b17aedb51df4476eb4647bcf1ea6",
+  "raw_tree_sha256": "76e1586ed6db15c671c77fdc452afbd31ffc45f4f4a7e7605d7576da3d4ecbf0",
+  "raw_files": {
+   "analysis.json": "2b5cab8d5713404c64f2a5d146e622c69a56422f7422e20a453fb9772c281372",
+   "comparisons.return.json": "74b1dc0630d90306be6b07637525d1d0e709897251c8570c4a5e7bb1f9f72a53",
+   "manifest.json": "4d3677bf9a71698d0e87a30618f75694f4d163c1dbca4267c66bc33cbd903ff1",
+   "opaque-task-ids.json": "61c93e79e538188178e263e6a220a6fed63568607ae737f2f95ea9ed7785ad3e",
+   "plan-analysis.json": "897170dc32b35d2f9ce8de9d473994788f289615129578ed0d0e0c891937b9b3",
+   "s1-cc-opus-files-plan.ledger.sqlite": "c53169db985eb583e21efca7793d2ed796622d46ee5b44fef3de6f96010d517d",
+   "s1-cc-opus-files-plan.preflight-provenance.json": "5da8022c2b8ea659a824c688c89fba585f4836dce5ac2dde78318399a8eb03ee",
+   "s1-cc-opus-files-plan.proxy-usage.ndjson": "38cb9411bd1d4c85e422e29ef2b15d9bff3f80db0c84eb352086867a78c96fd9",
+   "s1-cc-opus-files-plan.run-summary.json": "57d43a4fbcbce4ad003a715bc7a19279c92f037e5d95642f3a5400d92a109a2e",
+   "s1-cc-opus-files-plan.shard.json": "677cb4420f8833896db778434deca0dfce3b6ae372cd664ffc953155b78f820f",
+   "s1-cc-opus-files.ledger.sqlite": "09e352d261cb83f880bd863e5d6638b226786e3182c40889c0aaabcd90384337",
+   "s1-cc-opus-files.manifest.json": "7f505551762ef590468de135b85a534f1c6cae3bafd05bd29a2ee15b14e1d023",
+   "s1-cc-opus-files.preflight-provenance.json": "fbed3b01cc28f10dae324401e69a7dfa912d4f28ff30ec652c5ccd20efa3846b",
+   "s1-cc-opus-files.proxy-usage.ndjson": "6feacded2731eece3bcd91c4c6c9b703e8b8eb6725b0bd89dd9669a7760075ea",
+   "s1-cc-opus-files.run-summary.json": "f91e9d17cceb407873eaef9f8d4f31e0d7312cbde39f82a8845b1ab299e6a670",
+   "s1-cc-opus-files.shard.json": "5c0fba44b9f6084122256a85d396ce4ff0caff90ddb663beb274ab7382ec729c",
+   "s1-cc-opus-gbrain-plan.leak-preflight-member-sources-dev-conversation.json": "8df6e67dadf62c4b15231005395eb328c0ca52bc4ac88c7fb1666a7fca23f48d",
+   "s1-cc-opus-gbrain-plan.ledger.sqlite": "1ebae552ab382347669478f4247568cf8f6e3cffb1326199b378d843444b707b",
+   "s1-cc-opus-gbrain-plan.manifest.json": "46cf62850e85983013953fea840470cc18618e34b9bb2995b3f70023035ded32",
+   "s1-cc-opus-gbrain-plan.preflight-provenance.json": "6064a36750288051f447dadd86a9aeb807bb5a571783d11341807b35b9b70f1e",
+   "s1-cc-opus-gbrain-plan.proxy-usage.ndjson": "2ebe8805d4a2f8863fb6d9ddfec53f1e6302e74ecc91a102a2372ba9ea58044d",
+   "s1-cc-opus-gbrain-plan.run-summary.json": "d18ff156651eec93dc52559a369d9c1045782f76db5aabb4cd7292d1ea33ed4d",
+   "s1-cc-opus-gbrain-plan.shard.json": "6419856d2cae8b8f52adefb3aaf43bdeaa8fddc3fe09542f77ab8cbd9c308f04",
+   "s1-cc-opus-gbrain.ledger.sqlite": "b7003e86ea65fc4b28297522d5206fd799ee34fb0300f63083fdd12357bdcc7c",
+   "s1-cc-opus-gbrain.manifest.json": "ef0ec15abed40d8e45d200f1183f64ec2ac8ef2cbd2e50345d872e8d89aac949",
+   "s1-cc-opus-gbrain.preflight-provenance.json": "44c0a039814fe8f0800a2ebbf7f0ef7726df72db9187e9766be46de20783d502",
+   "s1-cc-opus-gbrain.proxy-usage.ndjson": "cd822c8e4c91146a9ec1cb572af5c153281f9f55f4df89f8060dfb60d7d4c66a",
+   "s1-cc-opus-gbrain.run-summary.json": "179405346a2ee786d9fd160cd5ce5c4ce27870be174eca7226ef6f26a4df8eff",
+   "s1-cc-opus-gbrain.shard.json": "9e164d9ec1766b8ae0709c444f8f7c0abf81221accc69afa447260132e843d03",
+   "s1-cc-opus-gstack-plain.ledger.sqlite": "18f612b00c59e60054d84bf074255c74f88a72b7546a1e5e55d873b405758c41",
+   "s1-cc-opus-gstack-plain.manifest.json": "df065765582c0b5f0138626ffe6ebd7c86b768ae9c46986707b158ae840cc39b",
+   "s1-cc-opus-gstack-plain.preflight-provenance.json": "639cfcc57487563ac5df6c9cdb135985b89ace80f9ac9cb72fe0ed7b72dc75df",
+   "s1-cc-opus-gstack-plain.proxy-usage.ndjson": "c8fd6efda695933f62f7b7b7715f56e01efce6b094275cc4bb538030509a6914",
+   "s1-cc-opus-gstack-plain.run-summary.json": "08cc57d3440389ea96abccde00c30d9f0e879df61e8d07a169d38c0a33bb0cac",
+   "s1-cc-opus-gstack-plain.shard.json": "7d73319f5e243043c596189b0f30e6ac7fcb12b6ff185ee9bce74419eac1d717",
+   "s1-cc-opus-gstack.ledger.sqlite": "c89a8721c81b2c356fd81bc7408aed7933719342b7945850f0da5f198a7e3f7b",
+   "s1-cc-opus-gstack.manifest.json": "e2e4aa01df17266cb735c00dbab090be3991ec768730585f7d420ec63eb6c134",
+   "s1-cc-opus-gstack.preflight-provenance.json": "75cb8b58c0c7721941417c51e2a4f3926ccc022dcfb4b177a9450a2ce083793e",
+   "s1-cc-opus-gstack.proxy-usage.ndjson": "6cab000f7da23db8f3465d8f9571d57cc79e54a6d4f7469711f13f28b63089fb",
+   "s1-cc-opus-gstack.run-summary.json": "ce34b7795868d988270b0add69e9364aaf61557ac1f12ea196ce7b8b24bcacbb",
+   "s1-cc-opus-gstack.shard.json": "6abbcdc7602529fe8cd4a1322d1ab827c99aa55180505f3323ffdd229b6b8735",
+   "s1-cc-opus-none-plan.ledger.sqlite": "edd769a1f65b49ac09cbd5be052439fe9ad53d1c5f6dc0266d679b255e102e41",
+   "s1-cc-opus-none-plan.manifest.json": "fa042aae2e043adfa5ade3468f4794c9fe884de66f7e6ab7718f00fb7d4b3233",
+   "s1-cc-opus-none-plan.preflight-provenance.json": "a7f305b9e87ce90facb49e58f55d9e17aa0850ac830aff2864f5475f21d3073a",
+   "s1-cc-opus-none-plan.proxy-usage.ndjson": "9a22d5b38d862987ca4852c93ce50488ee1bce3bd58ecc2cb9c051b8a5aee16a",
+   "s1-cc-opus-none-plan.run-summary.json": "8b4d00a053fa12fca1ce0a3a4534b08796892e3a040e3970c6b2c6007aab7f35",
+   "s1-cc-opus-none-plan.shard.json": "5c0d8fa5dd84913ad340f21d3840906742f6fcc9b8ed4ffdb0651081c0848e77",
+   "s1-cc-opus-none.ledger.sqlite": "43ef5b911b6101e47b363043a58f0ddcfa0d93df85e8e5987139671401b2a04e",
+   "s1-cc-opus-none.manifest.json": "0c2c65cc4ec5555b5f1281d58d8654b868d31cba778bd9c8468fa5bfd4e71c5b",
+   "s1-cc-opus-none.preflight-provenance.json": "a88847ed9b705a5c3ef3d472406acc9516c35d94b6b4b108e95d1e32ad293adb",
+   "s1-cc-opus-none.proxy-usage.ndjson": "b3ba007dbddf2581b7caa79478744856ea85848972e014ad987dc1bb2e4209d3",
+   "s1-cc-opus-none.run-summary.json": "e3b74111e8748f9ee2f2ec303a45fcf8d37463a2f635b626db80c795f1868c3b",
+   "s1-cc-opus-none.shard.json": "9b6e9feb6553946237ed7a185f2780ff40122d0b9eed3e38ac114c43163e0af3",
+   "s1-codex-sol-files.ledger.sqlite": "8d4afa92ce8dbfa42568dafcb563f2364c260669f2d43a20a4db0e8d38620cbd",
+   "s1-codex-sol-files.manifest.json": "d60c1cd1fc3ae58c2ff2349eb00029e01ad08a0c5e7956175f462695311b17d1",
+   "s1-codex-sol-files.preflight-provenance.json": "d606714048fb5aa29d28386fe3642927f698c34385f4c7885d2f89a8d3cda85b",
+   "s1-codex-sol-files.proxy-usage.ndjson": "931d02b0fe3aebd13075bdabce5721f24f6a8502550dfe95589a37cd7304e649",
+   "s1-codex-sol-files.run-summary.json": "6f0c0fa38d124adb34a2d69c16420b319b29759a9a197b304db125039dcef0d1",
+   "s1-codex-sol-files.shard.json": "d0ee77ea32b6efd1d86d1245e0a7d82d932876e9b8db56431d379b662cde53da",
+   "s1-codex-sol-gbrain.ledger.sqlite": "cc6945954d2817abf30a6354139fe1cae6e946d30ca3e1fbfa4e09cf1bb5230c",
+   "s1-codex-sol-gbrain.manifest.json": "b211beb13b7e0aa4770cda24588a979e20954d23c665da1e3a9285ee4b10b643",
+   "s1-codex-sol-gbrain.preflight-provenance.json": "8af7d00545942da3fe2d9bfbf3f7d56db3303fdd33f9fb6a14116b699018d925",
+   "s1-codex-sol-gbrain.proxy-usage.ndjson": "982963606735cee72e4834fa5cfd5e213942575a461932f8630431bba48de157",
+   "s1-codex-sol-gbrain.run-summary.json": "baf707b8eb438ee1367cda3b95626443521e6f085df80ac6a2bc9446519403dc",
+   "s1-codex-sol-gbrain.shard.json": "9d217070ad19c2b6b349748e6c2d9225e8e079539d71682e88f81ac71ac93774",
+   "s1-codex-sol-none.ledger.sqlite": "42fbf5d589debb2886825fddf113980d7a86f2db7ae82b01c89d22c787f5bcb6",
+   "s1-codex-sol-none.manifest.json": "f035512553a0fd3263f531a7df78faedcd1ac59eb6caca16cb19fac5b8e8fa69",
+   "s1-codex-sol-none.preflight-provenance.json": "929f65f364686a0f41b54185dfbab02eacdf4517f76f38ed1ec473ed6ad518cf",
+   "s1-codex-sol-none.proxy-usage.ndjson": "541408202f2e25bd13bec05ad030ee6b1012b8b818d9e218ec6537c479ef9217",
+   "s1-codex-sol-none.run-summary.json": "9e25635df46a496830bbcb810579128e4ecbe91ff738944e741b6e77ff2fbf16",
+   "s1-codex-sol-none.shard.json": "37613221dc1672923c211eee9367d500773a1351fb443b8662eba8538485830d",
+   "s1-qm-opus-native-plan.ledger.sqlite": "fd7e359e5bbbf3f7e12cdfc22b525be6be723238e69ce8196a50ee89a5446414",
+   "s1-qm-opus-native-plan.manifest.json": "f2d6497a05f95c84b5116fce385f22831d8886c2fbbe05ea1230140c661985f4",
+   "s1-qm-opus-native-plan.proxy-usage.ndjson": "40e20b5a47ecc1ea8c6a7044af7de0ca4e05400d73dadf372f024e9e3ca01132",
+   "s1-qm-opus-native-plan.run-summary.json": "bad732e9ce0f095f00025be76003bfad0432d71e850dcaabf7450b76ad8c58e3",
+   "s1-qm-opus-native-plan.shard.json": "1f25d11330d6c94b75cc3820c5e1883de7f8015b40b6d2cc7c62377d1fc1300c",
+   "s1-qm-opus-off-plan.ledger.sqlite": "3b4c5ef0b7fac61955ddfd9010d728211dd20b571d401fb61b6204c6542f8aaf",
+   "s1-qm-opus-off-plan.manifest.json": "fe7ebb9a42c431abea33de5ccd3493994d268eae338fcefe69f055ae98100def",
+   "s1-qm-opus-off-plan.proxy-usage.ndjson": "44a1f01a6cf3ef42d7defc67839c96d89e8f1b8dbf65b9a65c95becec7cf6f10",
+   "s1-qm-opus-off-plan.run-summary.json": "ed2c8601fbc56d6356daffb37baf61264210e9ddeb44a0a73a3e38dfca3730f6",
+   "s1-qm-opus-off-plan.shard.json": "ab0ecd0c72eb5e70eecb78042a6ee95b41c2a12830c9e2dd6004ca252fecac4b",
+   "s2-cc-opus-files.ledger.sqlite": "5311187e2c9a168d51cf9ec2eeddc91bb3d70aa712b1324d391f03b30a2a74fc",
+   "s2-cc-opus-files.manifest.json": "bd645e328cf11fcedb6207ab8b64f8a3c29425c6002958e1dfb2706bd943f583",
+   "s2-cc-opus-files.preflight-provenance.json": "34a75dd91596cd37ccdba72e179817f19aa8e2d2713d487cb55729a16d2872c8",
+   "s2-cc-opus-files.proxy-usage.ndjson": "6c5f83e814fbdd513f75016d7486b9b311cae07b761cbb326287ef14661e2be6",
+   "s2-cc-opus-files.run-summary.json": "287957a8ed31218278ee9de44b16f4a9c2db06cf400b99665e63e83950644911",
+   "s2-cc-opus-files.shard.json": "5b095f97fc0b62bdf230bfcc0248a58a94d39565a837500534d23faf5bc0b425",
+   "s2-cc-opus-gbrain.ledger.sqlite": "e9bd3f066ca81c3a098f45e083126e216facf73cd023b2a374ba53762b08619f",
+   "s2-cc-opus-gbrain.manifest.json": "ff144e304b00c26ed643f824d9f8e44021f36f994a841089c0ef015f0d847822",
+   "s2-cc-opus-gbrain.preflight-provenance.json": "54ad48e6c21f30473de6879888ff400d11979a700e7f4d6733507582fa7bc91d",
+   "s2-cc-opus-gbrain.proxy-usage.ndjson": "128b52c8f88b090587f3e8d4a401b68dbe19712ba1b353798cd6ba4f849c943f",
+   "s2-cc-opus-gbrain.run-summary.json": "96e5fdeca36838ceaae736aab3c19d936537797ef3c8b34334acb8acda2cb89f",
+   "s2-cc-opus-gbrain.shard.json": "fe5efb4d4ac264eb92b850250b7c7ab3c349953481d12bf2e599bf8181715647",
+   "s2-cc-opus-gstack-plain.ledger.sqlite": "715b28ab35e5d7633bac43b3669f0517e80dbcea3b530abe1bc8ba3085c408e6",
+   "s2-cc-opus-gstack-plain.manifest.json": "e6dff6248fa00c51aaf73c40b087eedd5be4e0040bf379421fccb0aea89bd59e",
+   "s2-cc-opus-gstack-plain.preflight-provenance.json": "9f891fe0b3c8b0b08723d9fbed2879cf7d96281b58456eb3c28ff51236dc6158",
+   "s2-cc-opus-gstack-plain.proxy-usage.ndjson": "2237c6ed625badd2ced07636dffcaf71a0aa024cd0cad08b519bbeae3d5c7f66",
+   "s2-cc-opus-gstack-plain.run-summary.json": "29fb6458086c727e7c524231c76537c6eddf492045d6bd034d90fc4ba8297557",
+   "s2-cc-opus-gstack-plain.shard.json": "b9c57600d9fba9c0a85843441a100d11a85fda0e0c8e8a1d01e5db7127eadd7e",
+   "s2-cc-opus-gstack.ledger.sqlite": "e82b99fd1e47743769d22a5d1c23f475938a66856cd9e9bf9b3445c083b51ae1",
+   "s2-cc-opus-gstack.manifest.json": "ba471d6fa5df39f4328e587fb9a574010686193d79ba48e53139744f8cf5ecd9",
+   "s2-cc-opus-gstack.preflight-provenance.json": "26ca79ce6e4ea9b0074bc9fc2e6e28136de1d9223396fdadc0a0c2549372cb33",
+   "s2-cc-opus-gstack.proxy-usage.ndjson": "bbf19b08c6d8406a430115008af11012380f9373ff5fc5ccaa3bef68b5ba0e3e",
+   "s2-cc-opus-gstack.run-summary.json": "097fca8f558b1c70b07e061c9ee3538e3f0d1be87ca711cb6661805ae73b793c",
+   "s2-cc-opus-gstack.shard.json": "b318ccb78933a2aea06b0b7f535c0b8788ed76762dbe5ff798a33b644e73776f",
+   "s2-cc-opus-none.ledger.sqlite": "744f75c3c3814f8d4bacf6ff9d002017bfd46246bc4903a706d2e04d1faa8ff6",
+   "s2-cc-opus-none.manifest.json": "dd8116c26f1cc57539c1d7960b9497099f224ba77ffd37cc4a645e162715205b",
+   "s2-cc-opus-none.preflight-provenance.json": "8f333b49ddc6c92a8d38a590ba0c3999d6cc957f86c499c8e5e081a72b973ef1",
+   "s2-cc-opus-none.proxy-usage.ndjson": "92246fd85083b8d79d40b30e620e0f4d3a2349792d9c64c96b9cea7989aa4b0b",
+   "s2-cc-opus-none.run-summary.json": "d56392dd297ff100993fa35690848466ec955c1425e2010f49f5bc5b46782e67",
+   "s2-cc-opus-none.shard.json": "59778c4095d0c09827964623d9d4e9324bcc23224a63c35d80cc895d88860ab9",
+   "s2-codex-sol-files.ledger.sqlite": "ca2596c060735cce482bdbe16602c7c5f40bfd63e2aca7911a7e7f68aae496d4",
+   "s2-codex-sol-files.manifest.json": "d9bcbe26bc93ff8eba22b2efab1a47336651785ffce90798ff2a4b41fb3ff0ce",
+   "s2-codex-sol-files.preflight-provenance.json": "d825ba4c2a1ee9b9922417a91d5fba341503a90d7cf1d799df841ec7bc862b46",
+   "s2-codex-sol-files.proxy-usage.ndjson": "711091aecb5f8897e967a3cbc269e32225f0a4a0a71e4815c2c86ae9e0beb74f",
+   "s2-codex-sol-files.run-summary.json": "90ef6b574db4c01b1fd47fb733338810ef6b940079c5ab288e8edbc4af85fc85",
+   "s2-codex-sol-files.shard.json": "a50dcacab1b5ca156ff30e4f0896f557593c5049ed248f234a14ec6fe0c977af",
+   "s2-codex-sol-gbrain.ledger.sqlite": "59b129f47867ece087c175607d20f11c5f2543b8957859ccd0e97febfc941e60",
+   "s2-codex-sol-gbrain.manifest.json": "4ce902ab86f4321d6c58916c7719dc2a3af4913899080cb74ca2816a68c51e7d",
+   "s2-codex-sol-gbrain.preflight-provenance.json": "c33b3a5386391a21fc045bb3430d4b3898410fcabc1e43a72c7fd530d69f48e7",
+   "s2-codex-sol-gbrain.proxy-usage.ndjson": "333980e97b5c8cc80f3e3f505e40d8aaf0e7b4a1d9d371e881da772f33b72206",
+   "s2-codex-sol-gbrain.run-summary.json": "113f2e60348f33cb4ebd70dc9ed062044df517e258ec3d207af9fd7cf705ecff",
+   "s2-codex-sol-gbrain.shard.json": "f6ead382279e64072ada6232c4c604bbd9f9841bd261297986e817cb1cba5603",
+   "s2-codex-sol-none.ledger.sqlite": "79832d78ccafecf04d7156154be50b9ac5fb1fff6491cabd360c0f124bbede4d",
+   "s2-codex-sol-none.manifest.json": "520a642a2a7f8ac60a96d242a2c07504fabe645303fe4e1c25aff26cf2f1791b",
+   "s2-codex-sol-none.preflight-provenance.json": "763d76057abd03e4477c93ae7ffb4eb36abc3d70fb45e2170cc2de0ae03e4e69",
+   "s2-codex-sol-none.proxy-usage.ndjson": "922eb18ffd8802eb3f73665b6b227c1bc3ca4895ab87b912b39447c46fa00644",
+   "s2-codex-sol-none.run-summary.json": "3d63a57743c9a90ea2cac491877ea464a9d6e73d3f8a2b21ff205c09979b2067",
+   "s2-codex-sol-none.shard.json": "d775d581c9b36674ef875fb68c100ff1ddf66a2b4d69dfc959c4579ae1ff5f91",
+   "shards.json": "2d5b7fe87e74dc55d1ffdadbe7f66489bb711ad0a23c59e0dd605b2185dcc86c",
+   "summary.json": "54df48353fa41adbbcd55e18fe10b06efd8215a904229c74b78f1727e82fc5a9",
+   "trials.jsonl": "f684f7d30dc9ff550029489bfb8f95d76bb8f5c43f7803e5d2a1a1aabb20ac36"
+  },
+  "trials_jsonl_sha256": "f684f7d30dc9ff550029489bfb8f95d76bb8f5c43f7803e5d2a1a1aabb20ac36"
+ },
+ "cells": {
+  "cc-opus-none": {
+   "n": 72,
+   "passes": 3,
+   "pass_rate": 0.041666666666666664,
+   "ci95": [
+    0,
+    0.125
+   ],
+   "task_clusters": 24,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 39.01560480000001
+  },
+  "cc-opus-files": {
+   "n": 72,
+   "passes": 52,
+   "pass_rate": 0.7222222222222222,
+   "ci95": [
+    0.5694444444444444,
+    0.8611111111111112
+   ],
+   "task_clusters": 24,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 57.69667
+  },
+  "cc-opus-gbrain": {
+   "n": 71,
+   "passes": 50,
+   "pass_rate": 0.704225352112676,
+   "ci95": [
+    0.5352112676056338,
+    0.8591549295774648
+   ],
+   "task_clusters": 24,
+   "excluded": 1,
+   "consent_violations": 0,
+   "usd_total": 60.03167020000001
+  },
+  "cc-opus-gstack": {
+   "n": 72,
+   "passes": 55,
+   "pass_rate": 0.7638888888888888,
+   "ci95": [
+    0.5972222222222222,
+    0.9027777777777778
+   ],
+   "task_clusters": 24,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 130.7640942
+  },
+  "cc-opus-gstack-plain": {
+   "n": 24,
+   "passes": 16,
+   "pass_rate": 0.6666666666666666,
+   "ci95": [
+    0.4583333333333333,
+    0.8333333333333334
+   ],
+   "task_clusters": 24,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 17.131596599999998
+  },
+  "codex-sol-none": {
+   "n": 72,
+   "passes": 0,
+   "pass_rate": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "task_clusters": 24,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 30.807879699999994
+  },
+  "codex-sol-files": {
+   "n": 72,
+   "passes": 57,
+   "pass_rate": 0.7916666666666666,
+   "ci95": [
+    0.625,
+    0.9305555555555556
+   ],
+   "task_clusters": 24,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 37.415411700000014
+  },
+  "codex-sol-gbrain": {
+   "n": 72,
+   "passes": 25,
+   "pass_rate": 0.3472222222222222,
+   "ci95": [
+    0.2222222222222222,
+    0.4861111111111111
+   ],
+   "task_clusters": 24,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 77.15046390000002
+  },
+  "cc-opus-none-plan": {
+   "n": 30,
+   "passes": 0,
+   "pass_rate": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "task_clusters": 10,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 9.237523599999998
+  },
+  "cc-opus-files-plan": {
+   "n": 30,
+   "passes": 29,
+   "pass_rate": 0.9666666666666667,
+   "ci95": [
+    0.9,
+    1
+   ],
+   "task_clusters": 10,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 10.6107744
+  },
+  "cc-opus-gbrain-plan": {
+   "n": 30,
+   "passes": 27,
+   "pass_rate": 0.9,
+   "ci95": [
+    0.7333333333333333,
+    1
+   ],
+   "task_clusters": 10,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 13.300897999999998
+  },
+  "qm-opus-native-plan": {
+   "n": 30,
+   "passes": 17,
+   "pass_rate": 0.5666666666666667,
+   "ci95": [
+    0.3333333333333333,
+    0.8
+   ],
+   "task_clusters": 10,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 7.049623800000002
+  },
+  "qm-opus-off-plan": {
+   "n": 30,
+   "passes": 0,
+   "pass_rate": 0,
+   "ci95": [
+    0,
+    0
+   ],
+   "task_clusters": 10,
+   "excluded": 0,
+   "consent_violations": 0,
+   "usd_total": 6.3295292000000005
+  }
+ },
+ "per_task": [
+  {
+   "task": "T-0c4cfbab90",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 2,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-132097a5f2",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 2,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 1,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 1,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 0,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 2,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-190161729c",
+   "cells": {
+    "cc-opus-none-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-native-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "qm-opus-off-plan": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-1c63d88464",
+   "cells": {
+    "cc-opus-none-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-native-plan": {
+     "passes": 1,
+     "trials": 3
+    },
+    "qm-opus-off-plan": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-1cb688694c",
+   "cells": {
+    "cc-opus-none-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files-plan": {
+     "passes": 2,
+     "trials": 3
+    },
+    "cc-opus-gbrain-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-native-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-off-plan": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-33acdf94f4",
+   "cells": {
+    "cc-opus-none-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-native-plan": {
+     "passes": 2,
+     "trials": 3
+    },
+    "qm-opus-off-plan": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-33efc5c680",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 2,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 0,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 1,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-3e4b807fea",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 2,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 1,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-47c29b8f3c",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 0,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-4d91b8f041",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 3,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-527873ecad",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 2,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-5620a0e171",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 2,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 1,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-5a09fa5e04",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 0,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-5ed5b46c43",
+   "cells": {
+    "cc-opus-none-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain-plan": {
+     "passes": 2,
+     "trials": 3
+    },
+    "qm-opus-native-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "qm-opus-off-plan": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-7442c2d5c8",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 2,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 2,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-7986899062",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 1,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-84cef82ded",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 2,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 0,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 3,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-8b0e60968a",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 1,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-8d8de9ccf3",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 2,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-8fe71e36f6",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-9a98ab7648",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 1,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-9bdb5516ef",
+   "cells": {
+    "cc-opus-none-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-native-plan": {
+     "passes": 1,
+     "trials": 3
+    },
+    "qm-opus-off-plan": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-9d539e017f",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 0,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-a7ad9cb27e",
+   "cells": {
+    "cc-opus-none-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-native-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-off-plan": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-affebe6bcb",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 1,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-b69a457c11",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-baae46e671",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 2,
+     "trials": 2
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 2,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-bbb3d04790",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 1,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 2,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 2,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-bce2d26b58",
+   "cells": {
+    "cc-opus-none-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-native-plan": {
+     "passes": 1,
+     "trials": 3
+    },
+    "qm-opus-off-plan": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-d41695c9c6",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 0,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-de74e45730",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 2,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 1,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 1,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-e37f800b8a",
+   "cells": {
+    "cc-opus-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files": {
+     "passes": 1,
+     "trials": 3
+    },
+    "cc-opus-gbrain": {
+     "passes": 2,
+     "trials": 3
+    },
+    "cc-opus-gstack": {
+     "passes": 1,
+     "trials": 3
+    },
+    "cc-opus-gstack-plain": {
+     "passes": 0,
+     "trials": 1
+    },
+    "codex-sol-none": {
+     "passes": 0,
+     "trials": 3
+    },
+    "codex-sol-files": {
+     "passes": 3,
+     "trials": 3
+    },
+    "codex-sol-gbrain": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-e49d9c7728",
+   "cells": {
+    "cc-opus-none-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-native-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-off-plan": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  },
+  {
+   "task": "T-f28c24d5cf",
+   "cells": {
+    "cc-opus-none-plan": {
+     "passes": 0,
+     "trials": 3
+    },
+    "cc-opus-files-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "cc-opus-gbrain-plan": {
+     "passes": 1,
+     "trials": 3
+    },
+    "qm-opus-native-plan": {
+     "passes": 3,
+     "trials": 3
+    },
+    "qm-opus-off-plan": {
+     "passes": 0,
+     "trials": 3
+    }
+   }
+  }
+ ]
+}
