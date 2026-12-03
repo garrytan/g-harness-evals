@@ -3,7 +3,7 @@
 // (reconcile-provider, publish-audit, merge-shards, receipts-manifest, host-pilot-tables). Keyless: every proxy process
 // gets PATH and HOME only.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildManifest, loadPrereg, renderPlan, RunnerError, type Cell, type Manifest, type Prereg } from '../runner/run.ts';
@@ -185,8 +185,7 @@ describe('usage-log readers ignore the new fields', () => {
     expect(merged(rich)).toEqual(merged(plain));
   });
 
-  // Per-trial logs are archived under results/trials.manifest.json; bun run verify --run 2026-10-30-host-harness-pilot --fetch-archives rebuilds them.
-  test.skipIf(!existsSync(join(ROOT, 'docs', 'benchmarks', '2026-10-30-host-harness-pilot', 'results', 'trials')))('host-pilot-tables: the committed tables come out unchanged when every usage line carries the new fields', () => {
+  test('host-pilot-tables: the committed tables come out unchanged when every usage line carries the new fields', () => {
     const results = join(ROOT, 'docs', 'benchmarks', '2026-10-30-host-harness-pilot', 'results');
     const copy = dir();
     for (const entry of readdirSync(results)) {

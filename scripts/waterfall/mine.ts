@@ -31,7 +31,7 @@
 // by more than $0.000001, or a charged line names no trial of its shard.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { meterIndex, splitRow, trialOf, type UsageRow } from '../anatomy/cost-split.ts';
 import { seededRandom } from '../../runner/stats/paired.ts';
 import { avoidable, type Avoidable, type SectionRequest } from './avoidable.ts';
@@ -221,15 +221,25 @@ function readHashed(path: string, sha?: string, root = ROOT): string {
 const ndjson = (text: string) => text.split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 export function loadShards(manifest: Shard[], root = ROOT): LoadedShard[] {
-  return manifest.map((shard) => ({
-    shard,
-    rows: ndjson(readHashed(shard.usage_log, shard.sha256, root)),
-    trials: ndjson(readHashed(shard.trials_jsonl, shard.trials_sha256, root)),
-    turns: (trialId: string) => {
-      const p = join(root, shard.trials_dir, ...trialId.split('/').slice(1), 'turns.jsonl');
-      return existsSync(p) ? ndjson(readFileSync(p, 'utf8')).map((t) => ({ turn: t.turn, started_wall: t.started_wall, ended_wall: t.ended_wall })) : [];
-    },
-  }));
+  return manifest.map((shard) => {
+    const trialsAbs = join(root, shard.trials_dir);
+    if (!existsSync(trialsAbs)) {
+      const manifestAbs = join(dirname(trialsAbs), 'trials.manifest.json');
+      if (existsSync(manifestAbs)) {
+        const manifestRel = relative(root, manifestAbs);
+        throw new Error(`${shard.trials_dir} is archived (${manifestRel}); fetch and extract it first with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${shard.trials_dir}`);
+      }
+    }
+    return {
+      shard,
+      rows: ndjson(readHashed(shard.usage_log, shard.sha256, root)),
+      trials: ndjson(readHashed(shard.trials_jsonl, shard.trials_sha256, root)),
+      turns: (trialId: string) => {
+        const p = join(root, shard.trials_dir, ...trialId.split('/').slice(1), 'turns.jsonl');
+        return existsSync(p) ? ndjson(readFileSync(p, 'utf8')).map((t) => ({ turn: t.turn, started_wall: t.started_wall, ended_wall: t.ended_wall })) : [];
+      },
+    };
+  });
 }
 
 if (import.meta.main) {

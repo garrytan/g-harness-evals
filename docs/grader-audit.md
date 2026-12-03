@@ -12,7 +12,7 @@ bun scripts/grader-audit.ts --run docs/benchmarks/<run> --lease-usd 30
 
 - It writes `grader-audit.md` (for people) and `grader-audit.json` (for the check) beside the run's `report.md`. Commit both in the results PR.
 - Reader calls go through the metering proxy under the lease you pass. It makes about one call per sampled trial. The first two runs it read cost $4.27 (7 arms, 70 calls) and $9.89 (15 arms, 150 calls), with 69.5% and 62.0% of input tokens served from the provider's cache. Answers are cached, and a rerun on the same trials keeps every answer the committed `grader-audit.json` already has, so no trial can be asked again for a different answer while that file is kept. Deleting it, or running with another cache, asks the reader again, and only the git history shows that.
-- `bun scripts/grader-audit.ts --check --run docs/benchmarks/<run>` needs no key. It redraws the sample, confirms the files match it and the trials, and fails if the audit failed. `bun test tests/` runs the same check on every committed audit.
+- `bun scripts/grader-audit.ts --check --run docs/benchmarks/<run>` needs no key. It redraws the sample, confirms the files match it and the trials, and fails if the audit failed. When a run's `results/trials/` directory has been archived behind `results/trials.manifest.json`, `--check` validates the manifest and redraws from `results/trials.jsonl` without needing extracted per-trial logs (running a new audit still requires extracted trials). `bun test tests/` runs the same check on every committed audit.
 
 ## How it decides
 

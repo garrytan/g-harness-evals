@@ -9,7 +9,7 @@
 
 import { afterAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventLog, type WorldEvent } from '../world/services/events.ts';
@@ -19,12 +19,11 @@ import type { Member } from '../world/types.ts';
 const ROOT = join(import.meta.dir, '..');
 const BASE = '7da83ed94';
 const PILOT = join(ROOT, 'docs', 'benchmarks', '2026-10-29-v03-pilot', 'results');
-const HAS_PILOT_TRIALS = existsSync(join(PILOT, 'trials'));
 const tmp = mkdtempSync(join(tmpdir(), 'he-provider-off-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 const env = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? tmp };
 
-test.skipIf(!HAS_PILOT_TRIALS)('mechanism.ts without --provider-aware writes the committed v0.3 pilot tables byte for byte; with it, the pilot stops on MECH-CALLER-MISSING', () => {
+test('mechanism.ts without --provider-aware writes the committed v0.3 pilot tables byte for byte; with it, the pilot stops on MECH-CALLER-MISSING', () => {
   const out = join(tmp, 'mechanism');
   const args = ['scripts/v03/mechanism.ts', '--results', PILOT, '--tasks', 'tasks/multiuser/v0.3/dev'];
   const off = spawnSync('bun', [...args, '--out', out], { cwd: ROOT, env, encoding: 'utf8' });
@@ -133,7 +132,7 @@ test('scope "sources" denials, all denied and mixed in a batch, are recorded and
   expect(await run(current)).toEqual(before);
 });
 
-test.skipIf(!HAS_PILOT_TRIALS)('the tap without upstream.provider records every v0.3 pilot gbrain call exactly as the tap at BASE; with it, only caller and effect.returned_by_gbrain are added', async () => {
+test('the tap without upstream.provider records every v0.3 pilot gbrain call exactly as the tap at BASE; with it, only caller and effect.returned_by_gbrain are added', async () => {
   const base = await loadBase();
   const events = pilotGbrainEvents();
   expect(events.length).toBe(7674);

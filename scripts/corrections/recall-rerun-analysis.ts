@@ -64,6 +64,15 @@ function paired(A: Map<string, T>, B: Map<string, T>) {
 const merge = (x: Map<string, T>, y: Map<string, T>) => new Map([...x, ...y]);
 
 // 1. Exposure
+const rerunTrials = join(rerunDir, 'trials');
+const rerunManifest = join(rerunDir, 'trials.manifest.json');
+if (!existsSync(rerunTrials)) {
+  const hint = existsSync(rerunManifest)
+    ? ` is archived (${rerunManifest}); fetch and extract it first with: bun scripts/archive/trials.ts fetch --manifest ${rerunManifest} --extract ${rerunTrials}`
+    : ' does not exist';
+  console.error(`recall-rerun-analysis: ${rerunTrials}${hint}`);
+  process.exit(2);
+}
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
 type Ev = { seq: number; via: string; tool: string; grant?: string; outcome: string; args?: any; write_source?: string; effect?: { facts?: Array<{ fact: string; source_id?: string }> } };
 const exposure: Record<string, any> = {};

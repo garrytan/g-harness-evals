@@ -153,6 +153,24 @@ describe('waterfall miner on host-harness-pilot receipts (internal-task)', () =>
     }
   });
 
+  test('loadShards throws when trials_dir is archived behind trials.manifest.json', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waterfall-arch-'));
+    try {
+      cpSync(join(ROOT, FIX), join(dir, 'data'), { recursive: true });
+      rmSync(join(dir, 'data', 'trials'), { recursive: true, force: true });
+      writeFileSync(join(dir, 'data', 'trials.manifest.json'), '{"schema":"harness-evals/trials-archive/1"}\n');
+      const manifest: Shard[] = FIXTURE.map((s) => ({
+        ...s,
+        usage_log: s.usage_log.replace(FIX, 'data'),
+        trials_jsonl: s.trials_jsonl.replace(FIX, 'data'),
+        trials_dir: s.trials_dir.replace(FIX, 'data'),
+      }));
+      expect(() => loadShards(manifest, dir)).toThrow(/is archived/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('the appendix manifest names the nine host-pilot shards and every hash matches its file', () => {
     const manifest = JSON.parse(readFileSync(join(ROOT, 'docs/token-waterfall/data/appendix-manifest.json'), 'utf8')) as Shard[];
     expect(manifest).toHaveLength(9);

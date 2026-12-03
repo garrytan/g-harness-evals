@@ -4,7 +4,7 @@
 // the median turn duration from turns.jsonl.
 
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,8 +20,7 @@ const CELLS: Record<string, string> = {
 };
 
 describe('host-harness-pilot-2026-10 tables', () => {
-  // Per-trial logs are archived under results/trials.manifest.json; bun run verify --run 2026-10-30-host-harness-pilot --fetch-archives rebuilds them.
-  test.skipIf(!existsSync(join(RESULTS, 'trials')))('recomputing from the committed receipts gives the committed tables and the six figures the report quotes', () => {
+  test('recomputing from the committed receipts gives the committed tables and the six figures the report quotes', () => {
     const out = mkdtempSync(join(tmpdir(), 'host-pilot-tables-'));
     try {
       const p = run(RESULTS, out);

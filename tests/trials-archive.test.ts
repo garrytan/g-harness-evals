@@ -23,6 +23,7 @@ import {
   toTrialsRef,
   TRIALS_ARCHIVE_SCHEMA,
   validateSafeRelativePath,
+  verifyExtractedTrialsDir,
   validateTrialsManifest,
   verifyTrialsArchive,
   type TrialsManifest,
@@ -555,6 +556,22 @@ describe('committed manifests and archive index check', () => {
         const linkExtract = join(dir, 'link-extract');
         symlinkSync(join(dir, 'out-ext'), linkExtract);
         await expect(fetchTrialsArchive(packed.manifest, { cacheDir: cache, extractDir: linkExtract, allowNetwork: false })).rejects.toThrow(/symbolic link/);
+
+        const nonEmpty = join(dir, 'non-empty');
+        mkdirSync(nonEmpty, { recursive: true });
+        writeFileSync(join(nonEmpty, 'keep.txt'), 'precious');
+        await expect(fetchTrialsArchive(packed.manifest, { cacheDir: cache, extractDir: nonEmpty, allowNetwork: false })).rejects.toThrow(/non-empty destination/);
+        expect(readFileSync(join(nonEmpty, 'keep.txt'), 'utf8')).toBe('precious');
+        await fetchTrialsArchive(packed.manifest, { cacheDir: cache, extractDir: nonEmpty, force: true, allowNetwork: false });
+        expect(verifyExtractedTrialsDir(nonEmpty, packed.manifest)).toEqual([]);
+
+        const emptyDir = join(dir, 'empty-check');
+        mkdirSync(emptyDir, { recursive: true });
+        expect(verifyExtractedTrialsDir(emptyDir, packed.manifest)[0]).toMatch(/file count/);
+        writeFileSync(join(nonEmpty, 'cell/t1/r1/events.jsonl'), '[]\n');
+        expect(verifyExtractedTrialsDir(nonEmpty, packed.manifest)[0]).toMatch(/tree sha256/);
+        writeFileSync(join(nonEmpty, 'cell/t1/r1/events.jsonl'), '{"tampered":true}\n');
+        expect(verifyExtractedTrialsDir(nonEmpty, packed.manifest)[0]).toMatch(/raw bytes/);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

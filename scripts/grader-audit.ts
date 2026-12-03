@@ -377,6 +377,11 @@ export async function runAudit(o: AuditOptions): Promise<{ audit: Audit; markdow
   if (!(Number.isInteger(perArm) && perArm >= DEFAULT_PER_ARM)) throw new AuditError(`--per-arm must be a whole number of at least ${DEFAULT_PER_ARM}`);
   if (!(maxShare >= 0 && maxShare <= DEFAULT_MAX_SHARE)) throw new AuditError(`--max-share must be between 0 and ${DEFAULT_MAX_SHARE}`);
   const run = readRun(o.runDir, o.regraded);
+  const trialsDir = join(run.results, 'trials');
+  const trialsManifest = join(run.results, 'trials.manifest.json');
+  if (!existsSync(trialsDir) && existsSync(trialsManifest)) {
+    throw new AuditError(`${run.run}: per-trial files are archived (${relative(run.runDir, trialsManifest)}); fetch and extract them before running grader-audit`);
+  }
   const sample = drawSample(run.rows, run.run, perArm, readableIn(run.results));
   const byId = new Map(run.rows.map((r) => [r.trial_id, r]));
   const sampledIds = [...sample.values()].flatMap((s) => s.ids).sort();
@@ -493,8 +498,7 @@ export function checkAudit(runDir: string): string[] {
     if (validated.errors.length || !validated.manifests.some((m) => m.manifest.target === targetRel)) {
       problems.push(`invalid trials manifest for archived per-trial files: ${validated.errors.join('; ') || targetRel}`);
     } else {
-      const archivedUnreadable = new Set(a.unreadable);
-      readable = (t: TrialRecord) => failedChecks(t).length > 0 && !archivedUnreadable.has(t.trial_id);
+      readable = (t: TrialRecord) => failedChecks(t).length > 0;
     }
   }
   const sample = drawSample(run.rows, a.seed, a.per_arm, readable);

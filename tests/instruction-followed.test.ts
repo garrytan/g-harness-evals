@@ -5,7 +5,7 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TurnWindow } from '../runner/contracts.ts';
@@ -229,8 +229,7 @@ describe('anatomy-instruction-route-2026-11: the preregistration matches its rec
     expect(text).toContain('$0.00804');
   });
 
-  // Per-trial logs for v03-pilot are archived under results/trials.manifest.json.
-  test.skipIf(!existsSync(join(PILOT, 'results', 'trials')))('the told-arm reference share the preregistration quotes', () => {
+  test('the told-arm reference share the preregistration quotes', () => {
     const cells = TOLD.map((id) => ({ id, harness: id.split('-')[0]! }));
     const r = analyse(join(PILOT, 'results'), cells, 'route-tool', prereg.cells[0]!.tasks);
     expect(r.cells.map((c) => c.followed.k + '/' + c.followed.n)).toEqual(['58/160', '64/160']);

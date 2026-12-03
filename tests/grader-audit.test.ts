@@ -427,6 +427,15 @@ describe('required audits', () => {
       parts: [{ name: 'results-trials.aaaaaaaaaaaa.tar.zst', sha256: 'b'.repeat(64), bytes: 5, url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-' + runName + '/results-trials.aaaaaaaaaaaa.tar.zst' }],
     }, null, 2) + '\n');
     expect(checkAudit(dir)).toEqual([]);
+    await expect(runAudit({ repoRoot: tmp, runDir: dir, transport: fake((p) => record(p)), cacheDir: join(dir, 'cache') })).rejects.toThrow(/per-trial files are archived/);
+    const auditPath = join(dir, 'grader-audit.json');
+    const origAudit = readFileSync(auditPath, 'utf8');
+    const tampered = JSON.parse(origAudit) as { trials: Array<{ trial_id: string }>; unreadable: string[] };
+    const dropped = tampered.trials.pop()!;
+    tampered.unreadable = [dropped.trial_id];
+    writeFileSync(auditPath, JSON.stringify(tampered, null, 2) + '\n');
+    expect(checkAudit(dir).join('\n')).toMatch(/sample/);
+    writeFileSync(auditPath, origAudit);
     writeFileSync(join(dir, 'results', 'trials.manifest.json'), JSON.stringify({ schema: 'bad' }) + '\n');
     expect(checkAudit(dir).join('\n')).toMatch(/invalid trials manifest/);
   });

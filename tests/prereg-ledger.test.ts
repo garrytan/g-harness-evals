@@ -99,6 +99,7 @@ describe('the prereg ledger', () => {
     expect(statuses(dir, [gEntry], ledger)).toEqual([['g', 'attested']]);
     const badEntry: ManifestEntry = { ...gEntry, results: [':(glbo)docs/g/results/*.json'] };
     expect(() => checkPublic([badEntry], ledger, dir)).toThrow();
+    expect(() => buildLedger([badEntry], date(dir), dir)).toThrow();
   });
 
   test('after the cutover, a preregistration and its results in one commit fail, with or without a ledger entry', async () => {

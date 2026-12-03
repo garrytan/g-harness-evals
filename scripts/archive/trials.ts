@@ -8,7 +8,7 @@
 //                                      [--repo <owner/name>] [--tag <tag>] [--level <n>] [--part-mb <n>] [--source-commit <sha>]
 //   bun scripts/archive/trials.ts verify --manifest <path> --dir <archive-dir> [--compare <source-dir>]
 //   bun scripts/archive/trials.ts publish --manifest <path> --dir <archive-dir> [--repo <owner/name>]
-//   bun scripts/archive/trials.ts fetch --manifest <path> [--cache <dir>] [--extract <dir>] [--offline]
+//   bun scripts/archive/trials.ts fetch --manifest <path> [--cache <dir>] [--extract <dir>] [--force] [--offline]
 //   bun scripts/archive/trials.ts check [--root <dir>]
 //   bun scripts/archive/trials.ts migrate --run <folder> --out <work-dir> [--repo <owner/name>] [--level <n>] [--publish] [--replace]
 //
@@ -119,6 +119,7 @@ export interface VerifyTrialsResult {
 export interface FetchTrialsOptions {
   cacheDir?: string;
   extractDir?: string;
+  force?: boolean;
   allowNetwork?: boolean;
   maxEntries?: number;
   maxBytes?: number;
@@ -1251,8 +1252,14 @@ export async function fetchTrialsArchive(
   ) {
     throw new Error('refusing to extract into protected directory: ' + extractAbs);
   }
-  if (existsSync(extractAbs) && lstatSync(extractAbs).isSymbolicLink()) {
-    throw new Error('refusing to extract into symbolic link: ' + extractAbs);
+  if (existsSync(extractAbs)) {
+    const st = lstatSync(extractAbs);
+    if (st.isSymbolicLink()) {
+      throw new Error('refusing to extract into symbolic link: ' + extractAbs);
+    }
+    if (!opts.force && (!st.isDirectory() || readdirSync(extractAbs).length > 0)) {
+      throw new Error('refusing to overwrite existing non-empty destination: ' + extractAbs + ' (use a fresh directory or pass --force)');
+    }
   }
   mkdirSync(dirname(extractAbs), { recursive: true });
   const staging = extractAbs + '.staging.' + process.pid + '.' + randomBytes(4).toString('hex');
@@ -1313,6 +1320,38 @@ export async function fetchTrialsArchive(
     rmSync(staging, { recursive: true, force: true });
     throw e;
   }
+}
+
+export function verifyExtractedTrialsDir(dir: string, manifest: TrialsManifest): string[] {
+  const schemaErrs = validateTrialsManifest(manifest);
+  if (schemaErrs.length) return schemaErrs;
+  const abs = resolve(dir);
+  if (!existsSync(abs) || !lstatSync(abs).isDirectory()) return ['directory does not exist: ' + dir];
+  let files: { abs: string; rel: string; bytes: number }[];
+  try {
+    files = walkRegularFiles(abs);
+  } catch (e) {
+    return [(e as Error).message];
+  }
+  if (files.length !== manifest.totals.files) {
+    return [`extracted file count ${files.length} does not match manifest ${manifest.totals.files}`];
+  }
+  let totalBytes = 0;
+  const records: TrialsFileRecord[] = [];
+  for (const f of files) {
+    const st = shaFile(f.abs);
+    totalBytes += st.bytes;
+    records.push({ path: f.rel, bytes: st.bytes, sha256: st.sha256 });
+  }
+  if (totalBytes !== manifest.totals.bytes_raw) {
+    return [`extracted raw bytes ${totalBytes} does not match manifest ${manifest.totals.bytes_raw}`];
+  }
+  const filesJsonl = records.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const gotSha = shaBuf(new TextEncoder().encode(filesJsonl));
+  if (gotSha !== manifest.tree_sha256) {
+    return [`extracted tree sha256 ${gotSha} does not match manifest ${manifest.tree_sha256}`];
+  }
+  return [];
 }
 
 // ---- Repository manifest checks ------------------------------------------------------------------------------
@@ -1491,13 +1530,14 @@ if (import.meta.main) {
       const r = await publishTrialsArchive(resolve(manifest), resolve(dir), one('repo'));
       console.log('TRIALS_PUBLISH: ' + JSON.stringify(r));
     } else if (cmd === 'fetch') {
-      const { one, has } = parseFlags(['manifest', 'cache', 'extract'], ['offline']);
+      const { one, has } = parseFlags(['manifest', 'cache', 'extract'], ['offline', 'force']);
       const manifestPath = one('manifest');
-      if (!manifestPath) throw new Error('fetch needs --manifest <path> [--cache <dir>] [--extract <dir>] [--offline]');
+      if (!manifestPath) throw new Error('fetch needs --manifest <path> [--cache <dir>] [--extract <dir>] [--force] [--offline]');
       const manifest = JSON.parse(readFileSync(resolve(manifestPath), 'utf8')) as TrialsManifest;
       const r = await fetchTrialsArchive(manifest, {
         cacheDir: one('cache'),
         extractDir: one('extract'),
+        force: has('force'),
         allowNetwork: !has('offline'),
       });
       console.log('TRIALS_FETCH: ' + JSON.stringify(r));

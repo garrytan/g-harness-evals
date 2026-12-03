@@ -187,8 +187,8 @@ function ancestry(cwd: string): (older: string, newer: string) => boolean {
 }
 
 function trackedFiles(cwd: string, glob: string): string[] {
-  const out = tryGit(cwd, ['ls-files', '--', glob]);
-  return out ? out.split('\n').filter(Boolean) : [];
+  const out = execFileSync('git', ['ls-files', '-z', '--', glob], { cwd, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'pipe'] });
+  return out ? out.split('\0').filter(Boolean) : [];
 }
 
 function attestationIn(cwd: string, file: string): Attestation | null {

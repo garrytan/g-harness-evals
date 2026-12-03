@@ -15,8 +15,20 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
+import { verifyExtractedTrialsDir, type TrialsManifest } from '../archive/trials.ts';
 import { loadEntries, PAIRED_COST_SCHEMA, pairedCostPath, perTaskCosts, readResults } from './build.ts';
 import type { Entry, PairedCostCorrection } from './schema.ts';
+
+export class ArchivedTrialsError extends Error {
+  readonly manifest: string;
+  readonly trialsDir: string;
+  constructor(manifest: string, trialsDir: string) {
+    super(`${trialsDir} is archived (${manifest}); fetch it first with: bun scripts/archive/trials.ts fetch --manifest ${manifest} --extract ${trialsDir}`);
+    this.name = 'ArchivedTrialsError';
+    this.manifest = manifest;
+    this.trialsDir = trialsDir;
+  }
+}
 
 const readLines = (p: string) => readFileSync(p, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as TrialRecord);
 
@@ -33,9 +45,17 @@ function corrected(root: string, results: string, records: TrialRecord[], c: Pai
     };
     let out = records;
     if (c.regrade) {
-      if (!existsSync(join(results, 'trials')) && existsSync(join(results, 'trials.manifest.json'))) {
-        const manifestRel = relative(root, join(results, 'trials.manifest.json'));
-        throw new Error(`${relative(root, results)}/trials is archived (${manifestRel}); fetch it first with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${relative(root, join(results, 'trials'))}`);
+      const trialsDir = join(results, 'trials');
+      const manifestPath = join(results, 'trials.manifest.json');
+      if (existsSync(manifestPath)) {
+        const manifestRel = relative(root, manifestPath);
+        const trialsRel = relative(root, trialsDir);
+        if (!existsSync(trialsDir)) throw new ArchivedTrialsError(manifestRel, trialsRel);
+        const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as TrialsManifest;
+        const problems = verifyExtractedTrialsDir(trialsDir, manifest);
+        if (problems.length) {
+          throw new Error(`${trialsRel} does not match ${manifestRel}: ${problems.join('; ')}; re-fetch with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${trialsRel} --force`);
+        }
       }
       run('scripts/corrections/regrade-sensitivity.ts', ['--rule', c.regrade, '--out', join(scratch, 'regrade')]);
       out = readLines(join(scratch, 'regrade', 'trials.jsonl'));
@@ -102,12 +122,27 @@ if (import.meta.main) {
   const root = join(import.meta.dir, '..', '..');
   const check = process.argv.includes('--check');
   const stale: string[] = [];
+  const archived: string[] = [];
   for (const e of loadEntries(root).filter((x) => x.paired_cost)) {
     const p = join(root, pairedCostPath(e.run_id));
-    const want = pairedCostTable(root, e);
+    let want: string;
+    try {
+      want = pairedCostTable(root, e);
+    } catch (err) {
+      if (err instanceof ArchivedTrialsError) {
+        if (!existsSync(p)) {
+          console.error(`paired-cost: missing committed table ${relative(root, p)} for archived run ${e.run_id}`);
+          process.exit(1);
+        }
+        archived.push(e.run_id);
+        continue;
+      }
+      throw err;
+    }
     if (!check) { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, want); continue; }
     if (!existsSync(p) || readFileSync(p, 'utf8') !== want) stale.push(relative(root, p));
   }
   if (stale.length) { console.error(`paired-cost: out of date: ${stale.join(', ')}; run bun scripts/scoreboard/paired-cost.ts, then bun scripts/scoreboard/build.ts`); process.exit(1); }
-  console.log(check ? 'paired-cost: up to date' : 'paired-cost: wrote docs/scoreboard/paired-cost/');
+  const note = archived.length ? ` (skipped archived: ${archived.join(', ')})` : '';
+  console.log((check ? 'paired-cost: up to date' : 'paired-cost: wrote docs/scoreboard/paired-cost/') + note);
 }
