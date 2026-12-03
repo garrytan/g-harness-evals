@@ -571,14 +571,51 @@ function ledgerSnapshot(cwd: string, ledgerPath: string): Snapshot {
   return { rev, changed, files, contains: commit => commit === rev || isStrictAncestor(commit, rev) };
 }
 
+function gitWildcardRegex(pattern: string): RegExp {
+  let re = '^';
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+    if (ch === '\\' && i + 1 < pattern.length) {
+      re += pattern[++i]!.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+    } else if (ch === '*') {
+      while (pattern[i + 1] === '*') i++;
+      re += '.*';
+    } else if (ch === '?') {
+      re += '.';
+    } else if (ch === '[') {
+      const end = pattern.indexOf(']', i + 1);
+      if (end > i + 1) {
+        const body = pattern.slice(i + 1, end);
+        re += '[' + (body.startsWith('!') ? '^' + body.slice(1) : body) + ']';
+        i = end;
+      } else {
+        re += '\\[';
+      }
+    } else {
+      re += ch.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(re + '(?:/.*)?$');
+}
+
 function trackedFilesAt(cwd: string, at: Snapshot, glob: string): string[] {
   if (!at.files) return trackedFiles(cwd, glob);
+  const magic = /^:\(([^)]*)\)(.*)$/.exec(glob);
+  if (magic) {
+    const attrs = magic[1]!.split(',').filter(Boolean);
+    const body = magic[2]!;
+    if (attrs.includes('glob') && !attrs.includes('exclude') && !attrs.includes('icase')) {
+      const matcher = new Bun.Glob(body);
+      return at.files.filter(f => matcher.match(f));
+    }
+    throw new Error(`unsupported pathspec magic in ledger snapshot: ${glob}`);
+  }
   if (!/[*?[]/.test(glob)) {
     const clean = glob.replace(/\/+$/, '');
     return at.files.filter(f => f === clean || f.startsWith(`${clean}/`));
   }
-  const matcher = new Bun.Glob(glob);
-  return at.files.filter(f => matcher.match(f));
+  const re = gitWildcardRegex(glob);
+  return at.files.filter(f => re.test(f));
 }
 
 /** Commits that wrote the ledger file: every non-merge commit that changed it, and every merge whose copy differs from

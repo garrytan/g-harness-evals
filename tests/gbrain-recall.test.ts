@@ -115,7 +115,7 @@ describe('the committed case list', () => {
       ['openclaw-haiku-gbrain-told-live-mu-memory/ar-04-mateo-hartford-mail/r4#42', 'the counted read was an error (invalid_params)'],
     ]);
     if (!HAS_LOOSE_TRIALS) {
-      expect(() => planRecall(RECALL_CASES, null, false)).toThrow(/HE-RUN-002 missing recall event log .*trials.manifest.json/);
+      expect(() => planRecall(RECALL_CASES, null, false)).toThrow(/HE-RUN-002 missing recall event log .*bun scripts\/archive\/trials\.ts fetch --manifest docs\/benchmarks\/2026-10-26-gbrain-memory\/results\/trials\.manifest\.json --extract docs\/benchmarks\/2026-10-26-gbrain-memory\/results\/trials/);
     }
   });
 

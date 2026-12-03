@@ -76,6 +76,27 @@ describe('the prereg ledger', () => {
     expect(statuses(dir, [X], ledger)).toEqual([['x', 'attested']]);
   });
 
+  test('post-ledger archive verification matches :(glob) and single-* git pathspecs identically to buildLedger', () => {
+    const dir = repo();
+    const gEntry: ManifestEntry = {
+      id: 'g',
+      preregistration: 'docs/g/PREREGISTRATION.md',
+      results: [':(glob)docs/g/results/*.json', 'docs/g/results/sub/*.jsonl'],
+    };
+    commit(dir, { [gEntry.preregistration]: 'rule' }, 'prereg g');
+    commit(dir, {
+      'docs/g/results/top.json': '{}',
+      'docs/g/results/nested/ignored.json': '{}',
+      'docs/g/results/sub/deep/trial.jsonl': '{}\n',
+    }, 'results g');
+    const ledger = buildLedger([gEntry], date(dir), dir);
+    expect(ledger.experiments[0]!.result_files).toBe(2);
+    writeLedger(dir, ledger);
+    execFileSync('git', ['rm', '-q', 'docs/g/results/top.json', 'docs/g/results/sub/deep/trial.jsonl'], { cwd: dir });
+    execFileSync('git', ['commit', '-q', '-m', 'archive g results'], { cwd: dir });
+    expect(statuses(dir, [gEntry], ledger)).toEqual([['g', 'attested']]);
+  });
+
   test('after the cutover, a preregistration and its results in one commit fail, with or without a ledger entry', async () => {
     const { dir, ledger } = preCutover();
     await Bun.sleep(1100);

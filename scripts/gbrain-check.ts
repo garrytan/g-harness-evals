@@ -1516,7 +1516,7 @@ export function planRecall(path: string, tasks: string[] | null, routes: boolean
       const m = events.match(/^(docs\/benchmarks\/[^/]+\/(?:results(?:\/[^/]+)?)\/)trials\//);
       const manifest = m ? `${m[1]}trials.manifest.json` : null;
       const hint = manifest && existsSync(resolve(ROOT, manifest))
-        ? `; per-trial logs are archived — fetch them with: bun scripts/archive/trials.ts fetch ${manifest}`
+        ? `; per-trial logs are archived — fetch them with: bun scripts/archive/trials.ts fetch --manifest ${manifest} --extract ${m![1]}trials`
         : '';
       throw new RunnerError('HE-RUN-002', 'missing recall event log ' + events + hint);
     }
