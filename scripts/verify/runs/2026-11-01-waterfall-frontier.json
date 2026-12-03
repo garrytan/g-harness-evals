@@ -1,5 +1,6 @@
 {
   "run": "2026-11-01-waterfall-frontier",
+  "uses_trials_archive": true,
   "about": "waterfall-frontier-2026-11: where each harness's dollars go, request by request, on Opus and Sol (cost contrasts, section breakdowns and charts in the report).",
   "steps": [
     {
@@ -24,7 +25,9 @@
         "{run}/results/waterfall-manifest.json",
         "--out",
         "{run}/results/waterfall.json",
-        "--sections"
+        "--sections",
+        "--root",
+        "."
       ],
       "outputs": [
         "results/waterfall.json"

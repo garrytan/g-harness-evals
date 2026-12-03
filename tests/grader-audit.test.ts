@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
 import type { Transport, WireRequest } from '../scripts/failure-mining/llm.ts';
+import { TRIALS_ARCHIVE_SCHEMA } from '../scripts/archive/trials.ts';
 import {
   assertPublic, auditPaths, AuditError, checkAudit, drawSample, LeaseSpent, readerFor, ReaderFailed, renderMarkdown, requiredAuditProblems,
   runAudit, tally, workspaceText, type Audit, type AuditTrial,
@@ -405,6 +406,29 @@ describe('required audits', () => {
     const ok = await (async () => { const dir = fixtureRun(); write(dir, await runAudit({ repoRoot: tmp, runDir: dir, transport: fake((p) => record(p)), cacheDir: join(dir, 'cache') })); return dir; })();
     cpSync(ok, join(bench, '2026-11-12-audited'), { recursive: true });
     expect(requiredAuditProblems(bench).map((x) => x.run)).toEqual(['2026-11-12-audited', '2026-11-12-blank-reason', '2026-11-12-missing']);
+  });
+  test('checkAudit passes when results/trials is archived behind a valid trials.manifest.json, and fails on an invalid manifest', async () => {
+    const dir = fixtureRun();
+    write(dir, await runAudit({ repoRoot: tmp, runDir: dir, transport: fake((p) => record(p)), cacheDir: join(dir, 'cache') }));
+    expect(checkAudit(dir)).toEqual([]);
+    const runName = dir.split('/').at(-1)!;
+    rmSync(join(dir, 'results', 'trials'), { recursive: true, force: true });
+    writeFileSync(join(dir, 'results', 'trials.manifest.json'), JSON.stringify({
+      schema: TRIALS_ARCHIVE_SCHEMA,
+      run: runName,
+      target: 'results/trials',
+      archive_id: runName + '--results-trials',
+      repo: 'garrytan/g-harness-evals',
+      tag: 'trials-' + runName,
+      created_at: '2026-12-03T00:00:00.000Z',
+      totals: { files: 1, bytes_raw: 10, bytes_compressed: 5 },
+      tree_sha256: 'a'.repeat(64),
+      files_list: { name: 'results-trials.aaaaaaaaaaaa.files.jsonl.gz', url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-' + runName + '/results-trials.aaaaaaaaaaaa.files.jsonl.gz', bytes: 20, sha256: 'c'.repeat(64) },
+      parts: [{ name: 'results-trials.aaaaaaaaaaaa.tar.zst', sha256: 'b'.repeat(64), bytes: 5, url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-' + runName + '/results-trials.aaaaaaaaaaaa.tar.zst' }],
+    }, null, 2) + '\n');
+    expect(checkAudit(dir)).toEqual([]);
+    writeFileSync(join(dir, 'results', 'trials.manifest.json'), JSON.stringify({ schema: 'bad' }) + '\n');
+    expect(checkAudit(dir).join('\n')).toMatch(/invalid trials manifest/);
   });
   test('every committed grader audit in docs/benchmarks passes, and every new run with a report has one', () => {
     expect(requiredAuditProblems(join(ROOT, 'docs/benchmarks'))).toEqual([]);

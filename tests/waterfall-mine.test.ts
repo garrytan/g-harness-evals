@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import type { UsageRow } from '../scripts/anatomy/cost-split.ts';
@@ -129,6 +129,28 @@ describe('waterfall miner on host-harness-pilot receipts (internal-task)', () =>
     const bad = run(FIXTURE.map((s) => ({ ...s, trials_jsonl: relative(ROOT, join(dir, 'trials.jsonl')) })));
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain('WATERFALL_MINE: FAIL');
+  });
+
+  test('the CLI --root flag resolves manifest shard paths against the given root', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waterfall-root-'));
+    try {
+      const altRoot = join(dir, 'alt');
+      cpSync(join(ROOT, FIX), join(altRoot, 'data'), { recursive: true });
+      const manifest: Shard[] = FIXTURE.map((s) => ({
+        ...s,
+        usage_log: s.usage_log.replace(FIX, 'data'),
+        trials_jsonl: s.trials_jsonl.replace(FIX, 'data'),
+        trials_dir: s.trials_dir.replace(FIX, 'data'),
+      }));
+      writeFileSync(join(dir, 'm.json'), JSON.stringify(manifest));
+      const r = spawnSync(process.execPath, ['scripts/waterfall/mine.ts', '--manifest', join(dir, 'm.json'), '--out', join(dir, 'out.json'), '--root', altRoot], { cwd: ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: ROOT } });
+      expect(r.status).toBe(0);
+      const out = JSON.parse(readFileSync(join(dir, 'out.json'), 'utf8'));
+      expect(out.trials).toHaveLength(2);
+      expect(out.cells.every((c: { out_of_turn: { requests: number } }) => c.out_of_turn.requests === 0)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('the appendix manifest names the nine host-pilot shards and every hash matches its file', () => {

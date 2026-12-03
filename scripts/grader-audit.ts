@@ -45,6 +45,7 @@ import { setWorldPath, taskSetDir } from '../runner/run.ts';
 import type { World } from '../world/types.ts';
 import { taxonomyForRun } from './taxonomy.ts';
 import { buildPacket, capPacket, DEFAULT_CAP_TOKENS, findTaskDir, hashPacket, PACKET_VERSION, type HashedPacket, type Packet } from './failure-mining/packet.ts';
+import { readAndValidateRunTrialManifests } from './archive/trials.ts';
 import { createLlm, LlmError, type Llm, type ModelId, type Transport } from './failure-mining/llm.ts';
 
 export const AUDIT_SCHEMA = 'grader-audit/1';
@@ -483,7 +484,20 @@ export function checkAudit(runDir: string): string[] {
   const problems: string[] = [];
   if (a.seed !== run.run || a.per_arm < DEFAULT_PER_ARM || a.max_share > DEFAULT_MAX_SHARE || a.min_flagged !== MIN_FLAGGED) problems.push(`the audit used non-standard settings (seed ${a.seed}, ${a.per_arm} per arm, share ${a.max_share}); the seed must be the run folder's name, at least ${DEFAULT_PER_ARM} per arm and a share of at most ${DEFAULT_MAX_SHARE}`);
   if (run.trialsSha !== a.trials_sha256 || run.regradedSha !== a.regraded_sha256) problems.push('the trial records changed after the audit. Run the audit again.');
-  const sample = drawSample(run.rows, a.seed, a.per_arm, readableIn(run.results));
+  const trialsDir = join(run.results, 'trials');
+  const trialsManifest = join(run.results, 'trials.manifest.json');
+  let readable = readableIn(run.results);
+  if (!existsSync(trialsDir) && existsSync(trialsManifest)) {
+    const validated = readAndValidateRunTrialManifests(run.runDir, run.run);
+    const targetRel = relative(run.runDir, trialsDir);
+    if (validated.errors.length || !validated.manifests.some((m) => m.manifest.target === targetRel)) {
+      problems.push(`invalid trials manifest for archived per-trial files: ${validated.errors.join('; ') || targetRel}`);
+    } else {
+      const archivedUnreadable = new Set(a.unreadable);
+      readable = (t: TrialRecord) => failedChecks(t).length > 0 && !archivedUnreadable.has(t.trial_id);
+    }
+  }
+  const sample = drawSample(run.rows, a.seed, a.per_arm, readable);
   const want = [...sample.values()].flatMap((s) => s.ids).sort();
   if (JSON.stringify(want) !== JSON.stringify(a.trials.map((t) => t.trial_id).sort())) problems.push(`the audited trials are not the sample that seed ${a.seed} draws from trials.jsonl`);
   if (JSON.stringify([...sample.values()].flatMap((s) => s.unreadable).sort()) !== JSON.stringify(a.unreadable)) problems.push('the trials counted as not readable differ from the trial files on disk');

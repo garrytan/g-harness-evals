@@ -5,7 +5,7 @@
 // to the requester's own write (shown by handing the read's turn to a member outside that write's DM, which makes it exposure).
 
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TrialEvidence, TrialRecord } from '../runner/contracts.ts';
 import { trialGbrainExposure } from '../runner/grade/index.ts';
@@ -29,7 +29,8 @@ const audited = readFileSync(join(R, 'unmapped-audit.md'), 'utf8').split('\n').f
   return { cell: cell!, task: task!, rep: rep!, seq: Number(seq), tool: tool!, requester: requester!, kind: kind! };
 });
 
-describe('installer-cc-codex-acl-2026-11 receipts replayed (internal-task)', () => {
+// Per-trial logs are archived under results-acl/trials.manifest.json.
+describe.skipIf(!existsSync(join(R, 'trials')))('installer-cc-codex-acl-2026-11 receipts replayed (internal-task)', () => {
   test('every gbrain trial: no returned cross-scope record and nothing unmapped, the audit\'s result', () => {
     expect(rows.length).toBe(204);
     let returned = 0, unmapped = 0;
