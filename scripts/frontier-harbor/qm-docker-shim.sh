@@ -5,6 +5,13 @@
 # name running, `port` answers the port of QM's own exec daemon (cli/templates/aws/microvm-agent/agent.mjs at the pin),
 # which FrontierQm starts inside the task container, and networks, volumes and images are answered as present. Every call
 # is appended to $HE_QM_SHIM_STATE/calls.log. Any other command fails, so a new docker use in QM shows up as an error.
+# `inspect` supports both containerState formats from yc-software/qm src/sandbox/local-sandbox.ts:
+# - Current pin (d700336b) and main (3c8cb9fa+): [{{json .State.Running}},{{json .Image}},{{json .HostConfig.CapDrop}}]
+#   parsed with JSON.parse, where ensureRunning requires CAP_NET_RAW in CapDrop.
+# - Legacy pin (77024e79): "{{.State.Running}} {{.Image}}" split on whitespace.
+# Container parity: Harbor starts the task container with Docker's default capabilities for every harness (NET_RAW is
+# not dropped for QM cells alone). The shim reports ["CAP_NET_RAW"] in the JSON inspect response solely so QM adopts
+# the shared Harbor task container without breaking cross-harness container parity.
 set -u
 state=${HE_QM_SHIM_STATE:-/tmp/he-qm-shim}
 port=${HE_QM_SANDBOX_PORT:?HE_QM_SANDBOX_PORT must name the port of the exec daemon}
@@ -20,9 +27,34 @@ case $cmd in
     [ "${1:-}" = inspect ] || exit 1
     case "$*" in *'{{.Id}}'*) echo "$image_id" ;; *) echo "" ;; esac ;;
   inspect)
-    name=$(last "$@")
-    [ -e "$state/known/$name" ] || { echo "Error: No such object: $name" >&2; exit 1; }
-    if [ -e "$state/running/$name" ]; then echo "true $image_id"; else echo "false $image_id"; fi ;;
+    fmt=
+    name=
+    parse_opts=1
+    while [ $# -gt 0 ]; do
+      if [ "$parse_opts" = 1 ]; then
+        case $1 in
+          --) parse_opts=0; shift; continue ;;
+          -f|--format) fmt=${2:-}; shift; [ $# -gt 0 ] && shift; continue ;;
+          --format=*) fmt=${1#--format=}; shift; continue ;;
+          -f=*) fmt=${1#-f=}; shift; continue ;;
+          -f?*) fmt=${1#-f}; shift; continue ;;
+          --type) shift; [ $# -gt 0 ] && shift; continue ;;
+          --type=*) shift; continue ;;
+          -*) shift; continue ;;
+        esac
+      fi
+      name=$1
+      shift
+    done
+    case $name in
+      ''|.|..|*/*) printf 'Error: No such object: %s\n' "$name" >&2; exit 1 ;;
+    esac
+    [ -f "$state/known/$name" ] || { printf 'Error: No such object: %s\n' "$name" >&2; exit 1; }
+    if [ -f "$state/running/$name" ]; then running=true; else running=false; fi
+    case $fmt in
+      *'.HostConfig.CapDrop'*) printf '[%s,"%s",["CAP_NET_RAW"]]\n' "$running" "$image_id" ;;
+      *) printf '%s %s\n' "$running" "$image_id" ;;
+    esac ;;
   run)
     name=
     while [ $# -gt 0 ]; do if [ "$1" = --name ]; then name=${2:-}; break; fi; shift; done
