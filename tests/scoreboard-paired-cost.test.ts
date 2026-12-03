@@ -71,6 +71,18 @@ describe('scoreboard paired cost tables', () => {
         const alteredCfg = { ...mu, paired_cost: { ...mu.paired_cost!, correction: { ...mu.paired_cost!.correction!, regrade: 'withhold' as const } } };
         expect(verifyArchivedPairedCostTable(fakeRoot, alteredCfg).join('\n')).toMatch(/does not match pinned archived_config_sha256/);
         const rows = readFileSync(join(muRes, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
+        const committedTbl = JSON.parse(readFileSync(join(root, pairedCostPath(mu.run_id)), 'utf8')) as {
+          cells: Record<string, Record<string, { usd: number; solves: number; scored: number; outcomes: string }>>;
+        };
+        const passIdx = rows.findIndex((r) => {
+          const m = /\/r(\d+)$/.exec(r.trial_id);
+          return m && r.termination === 'completed' && committedTbl.cells[r.cell]?.[r.task]?.outcomes?.[Number(m[1]) - 1] === '1';
+        });
+        expect(passIdx).toBeGreaterThanOrEqual(0);
+        const harnessErrRows = rows.map((r, i) => (i === passIdx ? { ...r, termination: 'harness_error' as const } : r));
+        writeFileSync(join(fakeRoot, relRun, 'results', 'trials.jsonl'), harnessErrRows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+        expect(verifyArchivedPairedCostTable(fakeRoot, mu).join('\n')).toMatch(/is harness_error in retained records, but committed outcomes has '1'/);
+
         rows[0]!.usage!.usd = (rows[0]!.usage!.usd ?? 0) + 1;
         writeFileSync(join(fakeRoot, relRun, 'results', 'trials.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
         expect(verifyArchivedPairedCostTable(fakeRoot, mu).join('\n')).toMatch(/differs from retained records/);

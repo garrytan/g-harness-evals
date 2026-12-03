@@ -125,6 +125,7 @@ export interface FetchTrialsOptions {
   allowNetwork?: boolean;
   maxEntries?: number;
   maxBytes?: number;
+  maxFilesListBytes?: number;
 }
 
 export interface HydrateResult {
@@ -446,7 +447,10 @@ export function validateTrialsManifest(
     return x;
   };
 
-  checkAsset('files_list', m.files_list);
+  const fl = checkAsset('files_list', m.files_list);
+  if (fl && typeof fl.bytes === 'number' && fl.bytes > SCAN_GZ_MAX) {
+    errs.push('files_list.bytes exceeds maximum ' + SCAN_GZ_MAX);
+  }
 
   if (!Array.isArray(m.parts) || m.parts.length === 0) {
     errs.push('parts must be a non-empty array');
@@ -1241,17 +1245,21 @@ export async function fetchTrialsArchive(
     cachedParts.push(dest);
   }
 
+  const maxFilesListBytes = Math.min(opts.maxFilesListBytes ?? SCAN_GZ_MAX, SCAN_GZ_MAX);
   const filesListDest = join(bucket, manifest.files_list.name);
   let filesListHit = false;
   if (existsSync(filesListDest)) {
-    const rawGz = readFileSync(filesListDest);
-    let ok = rawGz.length === manifest.files_list.bytes && shaBuf(rawGz) === manifest.files_list.sha256;
-    if (ok) {
-      try {
-        ok = shaBuf(gunzipSync(rawGz)) === manifest.tree_sha256;
-      } catch {
-        ok = false;
+    let ok = false;
+    try {
+      const st = lstatSync(filesListDest);
+      if (st.isFile() && st.size <= SCAN_GZ_MAX && st.size === manifest.files_list.bytes) {
+        const rawGz = readFileSync(filesListDest);
+        if (rawGz.length === manifest.files_list.bytes && shaBuf(rawGz) === manifest.files_list.sha256) {
+          ok = shaBuf(gunzipSync(rawGz, { maxOutputLength: maxFilesListBytes })) === manifest.tree_sha256;
+        }
       }
+    } catch {
+      ok = false;
     }
     if (ok) {
       filesListHit = true;
@@ -1270,11 +1278,15 @@ export async function fetchTrialsArchive(
     const tmp = join(bucket, manifest.files_list.name + '.tmp.' + process.pid + '.' + randomBytes(4).toString('hex'));
     try {
       await downloadAsset(manifest.files_list, manifest.repo, manifest.tag, tmp);
+      const st = lstatSync(tmp);
+      if (!st.isFile() || st.size > SCAN_GZ_MAX || st.size !== manifest.files_list.bytes) {
+        throw new Error('downloaded files list ' + manifest.files_list.name + ' failed size check');
+      }
       const rawGz = readFileSync(tmp);
       if (rawGz.length !== manifest.files_list.bytes || shaBuf(rawGz) !== manifest.files_list.sha256) {
         throw new Error('downloaded files list ' + manifest.files_list.name + ' failed sha256 check');
       }
-      if (shaBuf(gunzipSync(rawGz)) !== manifest.tree_sha256) {
+      if (shaBuf(gunzipSync(rawGz, { maxOutputLength: maxFilesListBytes })) !== manifest.tree_sha256) {
         throw new Error('downloaded files list ' + manifest.files_list.name + ' decompressed content does not match tree_sha256');
       }
       renameSync(tmp, filesListDest);
@@ -1427,17 +1439,25 @@ export function assertTrialsDirReady(trialsDir: string, root = ROOT): void {
   }
 }
 
-export function readCachedTrialsFilesList(manifest: TrialsManifest, cacheDir?: string): Map<string, TrialsFileRecord> | null {
+export function readCachedTrialsFilesList(
+  manifest: TrialsManifest,
+  cacheDir?: string,
+  maxOutputLength?: number,
+): Map<string, TrialsFileRecord> | null {
   const schemaErrs = validateTrialsManifest(manifest);
   if (schemaErrs.length) throw new Error('invalid trials manifest: ' + schemaErrs.join('; '));
   const cacheRoot = resolve(cacheDir ?? defaultCacheDir());
   const p = join(cacheRoot, manifest.tree_sha256, manifest.files_list.name);
   if (!existsSync(p)) return null;
+  const st = lstatSync(p);
+  if (!st.isFile() || st.size > SCAN_GZ_MAX || st.size !== manifest.files_list.bytes) {
+    throw new Error(`cached ${manifest.files_list.name} does not match manifest files_list size`);
+  }
   const gz = readFileSync(p);
   if (gz.length !== manifest.files_list.bytes || shaBuf(gz) !== manifest.files_list.sha256) {
     throw new Error(`cached ${manifest.files_list.name} does not match manifest files_list digest`);
   }
-  const raw = gunzipSync(gz);
+  const raw = gunzipSync(gz, { maxOutputLength: Math.min(maxOutputLength ?? SCAN_GZ_MAX, SCAN_GZ_MAX) });
   if (shaBuf(raw) !== manifest.tree_sha256) {
     throw new Error(`cached ${manifest.files_list.name} decompressed content does not match manifest tree_sha256`);
   }

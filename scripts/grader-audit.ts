@@ -510,10 +510,12 @@ export function checkAuditDetailed(runDir: string, opts: CheckAuditOptions = {})
   const trialsManifest = join(run.results, 'trials.manifest.json');
   let readable = readableIn(run.results);
   if (existsSync(trialsDir) && existsSync(trialsManifest)) {
+    manifestRel = relative(ROOT, trialsManifest);
     try {
       assertTrialsDirReady(trialsDir, ROOT);
     } catch (err) {
       problems.push((err as Error).message);
+      return { problems, eventsUnchecked: false, manifestRel };
     }
   } else if (!existsSync(trialsDir) && existsSync(trialsManifest)) {
     manifestRel = relative(ROOT, trialsManifest);
@@ -522,34 +524,35 @@ export function checkAuditDetailed(runDir: string, opts: CheckAuditOptions = {})
     const entry = validated.manifests.find((m) => m.manifest.target === targetRel);
     if (validated.errors.length || !entry) {
       problems.push(`invalid trials manifest for archived per-trial files: ${validated.errors.join('; ') || targetRel}`);
-    } else if (entry.manifest.totals.files < a.trials.length) {
+      return { problems, eventsUnchecked: false, manifestRel };
+    }
+    if (entry.manifest.totals.files < a.trials.length) {
       problems.push(`invalid trials manifest for archived per-trial files: archive lists ${entry.manifest.totals.files} file(s), fewer than the ${a.trials.length} audited trial(s)`);
+      return { problems, eventsUnchecked: false, manifestRel };
+    }
+    let filesMap: Map<string, unknown> | null = null;
+    const cacheDir = opts.archiveCacheDir ?? defaultCacheDir();
+    try {
+      filesMap = readCachedTrialsFilesList(entry.manifest, cacheDir);
+    } catch (err) {
+      problems.push((err as Error).message);
+      return { problems, eventsUnchecked: false, manifestRel };
+    }
+    if (filesMap) {
+      readable = (t: TrialRecord) => {
+        if (failedChecks(t).length === 0) return false;
+        const relEvents = relative(trialsDir, join(trialDir(run.results, t.trial_id), 'events.jsonl')).replace(/\\/g, '/');
+        return filesMap!.has(relEvents);
+      };
+    } else if (a.unreadable.length > 0) {
+      problems.push(`grader-audit.json excludes ${a.unreadable.length} unreadable trial(s) whose missing events.jsonl cannot be verified while results/trials is archived; fetch the archive to verify`);
+      return { problems, eventsUnchecked: false, manifestRel };
+    } else if (!opts.allowUncheckedArchive) {
+      problems.push(`results/trials is archived (${manifestRel}) and its file list is not cached; run bun scripts/archive/trials.ts fetch --manifest ${manifestRel} to verify event-log membership, or pass --allow-archived-events to check metadata only`);
+      return { problems, eventsUnchecked: false, manifestRel };
     } else {
-      let filesMap: Map<string, unknown> | null = null;
-      let filesListError = false;
-      const cacheDir = opts.archiveCacheDir ?? defaultCacheDir();
-      try {
-        filesMap = readCachedTrialsFilesList(entry.manifest, cacheDir);
-      } catch (err) {
-        filesListError = true;
-        problems.push((err as Error).message);
-      }
-      if (filesMap) {
-        readable = (t: TrialRecord) => {
-          if (failedChecks(t).length === 0) return false;
-          const relEvents = relative(trialsDir, join(trialDir(run.results, t.trial_id), 'events.jsonl')).replace(/\\/g, '/');
-          return filesMap!.has(relEvents);
-        };
-      } else if (filesListError) {
-        readable = (t: TrialRecord) => failedChecks(t).length > 0;
-      } else if (a.unreadable.length > 0) {
-        problems.push(`grader-audit.json excludes ${a.unreadable.length} unreadable trial(s) whose missing events.jsonl cannot be verified while results/trials is archived; fetch the archive to verify`);
-      } else if (!opts.allowUncheckedArchive) {
-        problems.push(`results/trials is archived (${manifestRel}) and its file list is not cached; run bun scripts/archive/trials.ts fetch --manifest ${manifestRel} to verify event-log membership, or pass --allow-archived-events to check metadata only`);
-      } else {
-        eventsUnchecked = true;
-        readable = (t: TrialRecord) => failedChecks(t).length > 0;
-      }
+      eventsUnchecked = true;
+      readable = (t: TrialRecord) => failedChecks(t).length > 0;
     }
   }
   const sample = drawSample(run.rows, a.seed, a.per_arm, readable);

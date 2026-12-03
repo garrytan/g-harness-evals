@@ -588,6 +588,25 @@ describe('committed manifests and archive index check', () => {
         await expect(fetchTrialsArchive(packed.manifest, { cacheDir: badCache, allowNetwork: false })).rejects.toThrow(/failed digest check/);
         expect(existsSync(join(badBucket, packed.manifest.files_list.name))).toBe(false);
 
+        const oversizedManifest = structuredClone(packed.manifest);
+        oversizedManifest.files_list.bytes = 512 * 1024 * 1024 + 1;
+        expect(validateTrialsManifest(oversizedManifest).join('\n')).toMatch(/files_list\.bytes exceeds maximum/);
+
+        const sizeMismatchCache = join(dir, 'size-mismatch-cache');
+        const sizeBucket = join(sizeMismatchCache, packed.manifest.tree_sha256);
+        mkdirSync(sizeBucket, { recursive: true });
+        writeFileSync(join(sizeBucket, packed.manifest.files_list.name), 'x'.repeat(packed.manifest.files_list.bytes + 5));
+        expect(() => readCachedTrialsFilesList(packed.manifest, sizeMismatchCache)).toThrow(/does not match manifest files_list size/);
+
+        expect(() => readCachedTrialsFilesList(packed.manifest, cache, 8)).toThrow();
+        const boundCache = join(dir, 'bound-fl-cache');
+        const boundBucket = join(boundCache, packed.manifest.tree_sha256);
+        mkdirSync(boundBucket, { recursive: true });
+        for (const part of packed.manifest.parts) cpSync(join(dir, 'out-ext', part.name), join(boundBucket, part.name));
+        cpSync(join(dir, 'out-ext', packed.manifest.files_list.name), join(boundBucket, packed.manifest.files_list.name));
+        await expect(fetchTrialsArchive(packed.manifest, { cacheDir: boundCache, allowNetwork: false, maxFilesListBytes: 8 })).rejects.toThrow(/failed digest check/);
+        expect(existsSync(join(boundBucket, packed.manifest.files_list.name))).toBe(false);
+
         const symRoot = join(dir, 'sym-root');
         mkdirSync(join(symRoot, 'results'), { recursive: true });
         cpSync(packed.manifestPath, join(symRoot, 'results/trials.manifest.json'));
