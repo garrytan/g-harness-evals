@@ -17,8 +17,9 @@
 // Writes <out>/analysis.json and <out>/analysis.md.
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { clusteredPairedDelta } from '../../runner/stats/paired.ts';
+import { assertTrialsDirReady } from '../archive/trials.ts';
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); if (i < 0 || !process.argv[i + 1]) { console.error('recall-rerun-analysis: ' + k + ' is required'); process.exit(2); } return process.argv[i + 1]!; };
 const rerunDir = arg('--rerun'), publishedDir = arg('--published'), outDir = arg('--out');
@@ -66,11 +67,15 @@ const merge = (x: Map<string, T>, y: Map<string, T>) => new Map([...x, ...y]);
 // 1. Exposure
 const rerunTrials = join(rerunDir, 'trials');
 const rerunManifest = join(rerunDir, 'trials.manifest.json');
-if (!existsSync(rerunTrials)) {
-  const hint = existsSync(rerunManifest)
-    ? ` is archived (${rerunManifest}); fetch and extract it first with: bun scripts/archive/trials.ts fetch --manifest ${rerunManifest} --extract ${rerunTrials}`
-    : ' does not exist';
-  console.error(`recall-rerun-analysis: ${rerunTrials}${hint}`);
+if (existsSync(rerunManifest)) {
+  try {
+    assertTrialsDirReady(rerunTrials, resolve(import.meta.dir, '..', '..'));
+  } catch (err) {
+    console.error('recall-rerun-analysis: ' + (err as Error).message);
+    process.exit(2);
+  }
+} else if (!existsSync(rerunTrials)) {
+  console.error(`recall-rerun-analysis: ${rerunTrials} does not exist`);
   process.exit(2);
 }
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();

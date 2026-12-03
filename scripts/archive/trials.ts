@@ -30,7 +30,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { ALLOW, TOKEN_PATTERNS } from '../publish-audit.ts';
 import { entryHead, EXTRA_PATTERNS, readIndex, type TrialsRef } from './raw.ts';
@@ -1310,8 +1310,20 @@ export async function fetchTrialsArchive(
       }
     }
 
-    rmSync(extractAbs, { recursive: true, force: true });
-    renameSync(staging, extractAbs);
+    if (opts.force) {
+      rmSync(extractAbs, { recursive: true, force: true });
+    } else if (existsSync(extractAbs) && lstatSync(extractAbs).isSymbolicLink()) {
+      throw new Error('refusing to extract into symbolic link: ' + extractAbs);
+    }
+    try {
+      renameSync(staging, extractAbs);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (!opts.force && (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'ENOTDIR')) {
+        throw new Error('refusing to overwrite existing non-empty destination: ' + extractAbs + ' (use a fresh directory or pass --force)');
+      }
+      throw err;
+    }
     return { tree_sha256: manifest.tree_sha256, cachedParts, downloadedParts, extractedDir: extractAbs, files: written.size };
   } catch (e) {
     try { zstd.kill(); } catch { /* ignore */ }
@@ -1352,6 +1364,39 @@ export function verifyExtractedTrialsDir(dir: string, manifest: TrialsManifest):
     return [`extracted tree sha256 ${gotSha} does not match manifest ${manifest.tree_sha256}`];
   }
   return [];
+}
+
+export function assertTrialsDirReady(trialsDir: string, root = ROOT): void {
+  const abs = resolve(trialsDir);
+  const manifestPath = join(dirname(abs), TRIALS_MANIFEST_NAME);
+  if (!existsSync(manifestPath)) return;
+  const manifestRel = relative(root, manifestPath);
+  const trialsRel = relative(root, abs);
+  if (!existsSync(abs)) {
+    throw new Error(`${trialsRel} is archived (${manifestRel}); fetch and extract it first with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${trialsRel}`);
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as TrialsManifest;
+  const problems = verifyExtractedTrialsDir(abs, manifest);
+  if (problems.length) {
+    throw new Error(`${trialsRel} does not match ${manifestRel}: ${problems.join('; ')}; re-fetch with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${trialsRel} --force`);
+  }
+}
+
+export function readCachedTrialsFilesList(manifest: TrialsManifest, cacheDir?: string): Map<string, TrialsFileRecord> | null {
+  const schemaErrs = validateTrialsManifest(manifest);
+  if (schemaErrs.length) throw new Error('invalid trials manifest: ' + schemaErrs.join('; '));
+  const cacheRoot = resolve(cacheDir ?? defaultCacheDir());
+  const p = join(cacheRoot, manifest.tree_sha256, manifest.files_list.name);
+  if (!existsSync(p)) return null;
+  const gz = readFileSync(p);
+  if (gz.length !== manifest.files_list.bytes || shaBuf(gz) !== manifest.files_list.sha256) {
+    throw new Error(`cached ${manifest.files_list.name} does not match manifest files_list digest`);
+  }
+  const raw = gunzipSync(gz);
+  if (shaBuf(raw) !== manifest.tree_sha256) {
+    throw new Error(`cached ${manifest.files_list.name} decompressed content does not match manifest tree_sha256`);
+  }
+  return parseFilesJsonl(raw.toString('utf8'));
 }
 
 // ---- Repository manifest checks ------------------------------------------------------------------------------

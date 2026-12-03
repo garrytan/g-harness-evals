@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
 import type { Transport, WireRequest } from '../scripts/failure-mining/llm.ts';
-import { TRIALS_ARCHIVE_SCHEMA } from '../scripts/archive/trials.ts';
+import { packTrialsDir, TRIALS_ARCHIVE_SCHEMA } from '../scripts/archive/trials.ts';
 import {
   assertPublic, auditPaths, AuditError, checkAudit, drawSample, LeaseSpent, readerFor, ReaderFailed, renderMarkdown, requiredAuditProblems,
   runAudit, tally, workspaceText, type Audit, type AuditTrial,
@@ -427,17 +427,48 @@ describe('required audits', () => {
       parts: [{ name: 'results-trials.aaaaaaaaaaaa.tar.zst', sha256: 'b'.repeat(64), bytes: 5, url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-' + runName + '/results-trials.aaaaaaaaaaaa.tar.zst' }],
     }, null, 2) + '\n');
     expect(checkAudit(dir)).toEqual([]);
-    await expect(runAudit({ repoRoot: tmp, runDir: dir, transport: fake((p) => record(p)), cacheDir: join(dir, 'cache') })).rejects.toThrow(/per-trial files are archived/);
+    await expect(runAudit({ repoRoot: tmp, runDir: dir, transport: fake((p) => record(p)), cacheDir: join(dir, 'cache') })).rejects.toThrow(/is archived/);
+    mkdirSync(join(dir, 'results', 'trials'), { recursive: true });
+    await expect(runAudit({ repoRoot: tmp, runDir: dir, transport: fake((p) => record(p)), cacheDir: join(dir, 'cache') })).rejects.toThrow(/does not match/);
+    expect(checkAudit(dir).join('\n')).toMatch(/does not match/);
+    rmSync(join(dir, 'results', 'trials'), { recursive: true, force: true });
     const auditPath = join(dir, 'grader-audit.json');
     const origAudit = readFileSync(auditPath, 'utf8');
     const tampered = JSON.parse(origAudit) as { trials: Array<{ trial_id: string }>; unreadable: string[] };
     const dropped = tampered.trials.pop()!;
     tampered.unreadable = [dropped.trial_id];
     writeFileSync(auditPath, JSON.stringify(tampered, null, 2) + '\n');
-    expect(checkAudit(dir).join('\n')).toMatch(/sample/);
+    expect(checkAudit(dir).join('\n')).toMatch(/excludes 1 unreadable/);
     writeFileSync(auditPath, origAudit);
     writeFileSync(join(dir, 'results', 'trials.manifest.json'), JSON.stringify({ schema: 'bad' }) + '\n');
     expect(checkAudit(dir).join('\n')).toMatch(/invalid trials manifest/);
+  });
+  test('checkAudit on archived trials with unreadable rows fails without cached files_list and passes with authenticated cache', async () => {
+    const dir = fixtureRun();
+    const firstRow = JSON.parse(readFileSync(join(dir, 'results/trials.jsonl'), 'utf8').split('\n')[0]!) as TrialRecord;
+    const firstEvents = join(dir, 'results', 'trials', ...firstRow.trial_id.split('/').slice(1), 'events.jsonl');
+    rmSync(firstEvents);
+    write(dir, await runAudit({ repoRoot: tmp, runDir: dir, transport: fake((p) => record(p)), cacheDir: join(dir, 'cache') }));
+    expect(checkAudit(dir)).toEqual([]);
+    const runName = '2026-11-12-unreadable-arch';
+    const packedDir = join(tmp, 'pack-unreadable');
+    const runCopy = join(tmp, runName);
+    cpSync(dir, runCopy, { recursive: true });
+    const auditJson = JSON.parse(readFileSync(join(runCopy, 'grader-audit.json'), 'utf8')) as Audit;
+    auditJson.run = runName;
+    auditJson.seed = runName;
+    writeFileSync(join(runCopy, 'grader-audit.json'), JSON.stringify(auditJson, null, 2) + '\n');
+    writeFileSync(join(runCopy, 'grader-audit.md'), renderMarkdown(auditJson));
+    const packed = await packTrialsDir({ run: runName, target: 'results/trials', srcDir: join(runCopy, 'results/trials'), outDir: packedDir, level: 3 });
+    rmSync(join(runCopy, 'results/trials'), { recursive: true, force: true });
+    cpSync(packed.manifestPath, join(runCopy, 'results/trials.manifest.json'));
+    const emptyCache = join(tmp, 'empty-cache-unreadable');
+    expect(checkAudit(runCopy, emptyCache).join('\n')).toMatch(/excludes 1 unreadable/);
+    const archCache = join(tmp, 'arch-cache-unreadable');
+    const bucket = join(archCache, packed.manifest.tree_sha256);
+    mkdirSync(bucket, { recursive: true });
+    cpSync(join(packedDir, packed.manifest.files_list.name), join(bucket, packed.manifest.files_list.name));
+    expect(checkAudit(runCopy, archCache)).toEqual([]);
   });
   test('every committed grader audit in docs/benchmarks passes, and every new run with a report has one', () => {
     expect(requiredAuditProblems(join(ROOT, 'docs/benchmarks'))).toEqual([]);

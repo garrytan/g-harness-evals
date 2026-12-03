@@ -14,6 +14,7 @@ import {
   manifestPathForTarget,
   packTrialsDir,
   publishTrialsArchive,
+  readCachedTrialsFilesList,
   readSafeTar,
   runAsyncCommand,
   scanTrialFile,
@@ -572,6 +573,11 @@ describe('committed manifests and archive index check', () => {
         expect(verifyExtractedTrialsDir(nonEmpty, packed.manifest)[0]).toMatch(/tree sha256/);
         writeFileSync(join(nonEmpty, 'cell/t1/r1/events.jsonl'), '{"tampered":true}\n');
         expect(verifyExtractedTrialsDir(nonEmpty, packed.manifest)[0]).toMatch(/raw bytes/);
+
+        expect(readCachedTrialsFilesList(packed.manifest, cache)).toBeNull();
+        cpSync(join(dir, 'out-ext', packed.manifest.files_list.name), join(bucket, packed.manifest.files_list.name));
+        const cachedMap = readCachedTrialsFilesList(packed.manifest, cache);
+        expect(cachedMap?.has('cell/t1/r1/events.jsonl')).toBe(true);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

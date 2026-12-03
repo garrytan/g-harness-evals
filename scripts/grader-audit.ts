@@ -45,7 +45,7 @@ import { setWorldPath, taskSetDir } from '../runner/run.ts';
 import type { World } from '../world/types.ts';
 import { taxonomyForRun } from './taxonomy.ts';
 import { buildPacket, capPacket, DEFAULT_CAP_TOKENS, findTaskDir, hashPacket, PACKET_VERSION, type HashedPacket, type Packet } from './failure-mining/packet.ts';
-import { readAndValidateRunTrialManifests } from './archive/trials.ts';
+import { assertTrialsDirReady, readAndValidateRunTrialManifests, readCachedTrialsFilesList } from './archive/trials.ts';
 import { createLlm, LlmError, type Llm, type ModelId, type Transport } from './failure-mining/llm.ts';
 
 export const AUDIT_SCHEMA = 'grader-audit/1';
@@ -379,8 +379,12 @@ export async function runAudit(o: AuditOptions): Promise<{ audit: Audit; markdow
   const run = readRun(o.runDir, o.regraded);
   const trialsDir = join(run.results, 'trials');
   const trialsManifest = join(run.results, 'trials.manifest.json');
-  if (!existsSync(trialsDir) && existsSync(trialsManifest)) {
-    throw new AuditError(`${run.run}: per-trial files are archived (${relative(run.runDir, trialsManifest)}); fetch and extract them before running grader-audit`);
+  if (existsSync(trialsManifest)) {
+    try {
+      assertTrialsDirReady(trialsDir, run.runDir);
+    } catch (err) {
+      throw new AuditError(`${run.run}: ${(err as Error).message}`);
+    }
   }
   const sample = drawSample(run.rows, run.run, perArm, readableIn(run.results));
   const byId = new Map(run.rows.map((r) => [r.trial_id, r]));
@@ -480,7 +484,7 @@ export const auditPaths = (runDir: string) => ({ json: join(resolve(runDir), 'gr
 
 /** Keyless: the committed audit still matches its run's trials, overrides and markdown, uses the standard settings,
  *  and passed. */
-export function checkAudit(runDir: string): string[] {
+export function checkAudit(runDir: string, archiveCacheDir?: string): string[] {
   const p = auditPaths(runDir);
   if (!existsSync(p.json)) return [`no grader-audit.json in ${runDir}. Run bun scripts/grader-audit.ts --run ${runDir} --lease-usd <cap> first.`];
   const a = JSON.parse(readFileSync(p.json, 'utf8')) as Audit;
@@ -492,13 +496,36 @@ export function checkAudit(runDir: string): string[] {
   const trialsDir = join(run.results, 'trials');
   const trialsManifest = join(run.results, 'trials.manifest.json');
   let readable = readableIn(run.results);
-  if (!existsSync(trialsDir) && existsSync(trialsManifest)) {
+  if (existsSync(trialsDir) && existsSync(trialsManifest)) {
+    try {
+      assertTrialsDirReady(trialsDir, run.runDir);
+    } catch (err) {
+      problems.push((err as Error).message);
+    }
+  } else if (!existsSync(trialsDir) && existsSync(trialsManifest)) {
     const validated = readAndValidateRunTrialManifests(run.runDir, run.run);
     const targetRel = relative(run.runDir, trialsDir);
-    if (validated.errors.length || !validated.manifests.some((m) => m.manifest.target === targetRel)) {
+    const entry = validated.manifests.find((m) => m.manifest.target === targetRel);
+    if (validated.errors.length || !entry) {
       problems.push(`invalid trials manifest for archived per-trial files: ${validated.errors.join('; ') || targetRel}`);
     } else {
-      readable = (t: TrialRecord) => failedChecks(t).length > 0;
+      let filesMap: Map<string, unknown> | null = null;
+      try {
+        filesMap = readCachedTrialsFilesList(entry.manifest, archiveCacheDir);
+      } catch (err) {
+        problems.push((err as Error).message);
+      }
+      if (filesMap) {
+        readable = (t: TrialRecord) => {
+          if (failedChecks(t).length === 0) return false;
+          const relEvents = relative(trialsDir, join(trialDir(run.results, t.trial_id), 'events.jsonl')).replace(/\\/g, '/');
+          return filesMap!.has(relEvents);
+        };
+      } else if (a.unreadable.length > 0) {
+        problems.push(`grader-audit.json excludes ${a.unreadable.length} unreadable trial(s) whose missing events.jsonl cannot be verified while results/trials is archived; fetch the archive to verify`);
+      } else {
+        readable = (t: TrialRecord) => failedChecks(t).length > 0;
+      }
     }
   }
   const sample = drawSample(run.rows, a.seed, a.per_arm, readable);

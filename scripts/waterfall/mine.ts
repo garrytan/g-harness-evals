@@ -31,8 +31,9 @@
 // by more than $0.000001, or a charged line names no trial of its shard.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { meterIndex, splitRow, trialOf, type UsageRow } from '../anatomy/cost-split.ts';
+import { assertTrialsDirReady } from '../archive/trials.ts';
 import { seededRandom } from '../../runner/stats/paired.ts';
 import { avoidable, type Avoidable, type SectionRequest } from './avoidable.ts';
 import { addBill, billOf, emptyBill, isHeadline, SECTION_NAMES, type Bill, type SectionName, type SectionsV1 } from './types.ts';
@@ -221,14 +222,12 @@ function readHashed(path: string, sha?: string, root = ROOT): string {
 const ndjson = (text: string) => text.split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 export function loadShards(manifest: Shard[], root = ROOT): LoadedShard[] {
+  const checkedDirs = new Set<string>();
   return manifest.map((shard) => {
     const trialsAbs = join(root, shard.trials_dir);
-    if (!existsSync(trialsAbs)) {
-      const manifestAbs = join(dirname(trialsAbs), 'trials.manifest.json');
-      if (existsSync(manifestAbs)) {
-        const manifestRel = relative(root, manifestAbs);
-        throw new Error(`${shard.trials_dir} is archived (${manifestRel}); fetch and extract it first with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${shard.trials_dir}`);
-      }
+    if (!checkedDirs.has(trialsAbs)) {
+      checkedDirs.add(trialsAbs);
+      assertTrialsDirReady(trialsAbs, root);
     }
     return {
       shard,

@@ -28,9 +28,16 @@ describe('lookup readers against audit.ts signals', () => {
   });
 });
 
+const FM_RUN = join(ROOT, 'docs/benchmarks/2026-11-09-failure-mining');
+const FM_BY_ID = new Map(
+  readFileSync(join(FM_RUN, 'corpus/manifest.jsonl'), 'utf8')
+    .split('\n').filter(Boolean).map((l) => { const m = JSON.parse(l) as { trial_id: string; results_dir: string }; return [m.trial_id, m.results_dir] as const; }),
+);
 const FM_ARCHIVED_TRIALS = [...new Set(
-  readFileSync(join(ROOT, 'docs/benchmarks/2026-11-09-failure-mining/corpus/manifest.jsonl'), 'utf8')
-    .split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { results_dir: string }).results_dir),
+  readFileSync(join(FM_RUN, 'results/labels/particle.jsonl'), 'utf8')
+    .split('\n').filter(Boolean)
+    .map((l) => FM_BY_ID.get((JSON.parse(l) as { trial_id: string }).trial_id))
+    .filter((d): d is string => Boolean(d)),
 )].filter((d) => !existsSync(join(ROOT, d, 'trials')) && existsSync(join(ROOT, d, 'trials.manifest.json')));
 
 describe('failure-mining unscoped_brain_search against the scope counter', () => {

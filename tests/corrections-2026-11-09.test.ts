@@ -72,12 +72,15 @@ describe('the recall rerun analysis', () => {
     for (const f of ['analysis.json', 'analysis.md']) expect(readFileSync(join(out, f), 'utf8')).toBe(readFileSync(join(ROOT, run, 'analysis', f), 'utf8'));
   }, 120_000);
 
-  test.skipIf(RECALL_RERUN_TRIALS.length === 0)('recall-rerun-analysis.ts fails closed when rerun trials/ is archived', () => {
+  test.skipIf(RECALL_RERUN_TRIALS.length === 0)('recall-rerun-analysis.ts and regrade-sensitivity.ts fail closed on archived or partial trials/', () => {
     const out = scratch('rr-archived');
     const run = 'docs/benchmarks/2026-11-10-harness-zero-h2h-recall-rerun';
     const r = bun(['scripts/corrections/recall-rerun-analysis.ts', '--rerun', `${run}/results`, '--published', 'docs/benchmarks/2026-11-06-harness-zero-h2h/results', '--out', out]);
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('is archived');
+    const mu = bun(['scripts/corrections/regrade-sensitivity.ts', '--results', 'docs/benchmarks/2026-11-04-matrix-mu/results', '--rule', 'both', '--out', out]);
+    expect(mu.status).toBe(2);
+    expect(mu.stderr).toContain('is archived');
   });
 });
 

@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { buildAll, loadEntries, pairedCostPath, passDeltaOf, perTaskCosts, ratioOf, readResults } from '../scripts/scoreboard/build.ts';
-import { ArchivedTrialsError, entryRecords, pairedCostTable } from '../scripts/scoreboard/paired-cost.ts';
+import { ArchivedTrialsError, entryRecords, pairedCostTable, verifyArchivedPairedCostTable } from '../scripts/scoreboard/paired-cost.ts';
 import { analyzeFrontier, type FrontierSpec } from '../scripts/frontier-harbor/analyze.ts';
 import type { TrialRecord } from '../runner/contracts.ts';
 
@@ -33,7 +33,7 @@ describe('scoreboard paired cost tables', () => {
       const resDir = join(root, dirname(e.report), dirname([pc.trials].flat()[0]!));
       const tablePath = join(root, committed[e.run_id] ?? pairedCostPath(e.run_id));
       if (pc.correction?.regrade && !existsSync(join(resDir, 'trials')) && existsSync(join(resDir, 'trials.manifest.json'))) {
-        expect(existsSync(tablePath)).toBe(true);
+        expect(verifyArchivedPairedCostTable(root, e)).toEqual([]);
         continue;
       }
       expect(readFileSync(tablePath, 'utf8')).toBe(pairedCostTable(root, e));
@@ -49,14 +49,18 @@ describe('scoreboard paired cost tables', () => {
       expect(() => pairedCostTable(root, mu)).toThrow(ArchivedTrialsError);
       const cli = spawnSync(process.execPath, ['scripts/scoreboard/paired-cost.ts', '--check'], { cwd: root, encoding: 'utf8' });
       expect(cli.status).toBe(0);
-      expect(cli.stdout).toContain('skipped archived: matrix-mu-2026-11');
+      expect(cli.stdout).toContain('verified pinned archived: matrix-mu-2026-11');
+      expect(verifyArchivedPairedCostTable(root, mu)).toEqual([]);
 
       const fakeRoot = mkdtempSync(join(tmpdir(), 'paired-cost-partial-'));
       try {
         const relRun = dirname(mu.report);
         mkdirSync(join(fakeRoot, relRun, 'results', 'trials'), { recursive: true });
+        mkdirSync(join(fakeRoot, dirname(pairedCostPath(mu.run_id))), { recursive: true });
         cpSync(join(muRes, 'trials.jsonl'), join(fakeRoot, relRun, 'results', 'trials.jsonl'));
         cpSync(join(muRes, 'trials.manifest.json'), join(fakeRoot, relRun, 'results', 'trials.manifest.json'));
+        writeFileSync(join(fakeRoot, pairedCostPath(mu.run_id)), readFileSync(join(root, pairedCostPath(mu.run_id)), 'utf8').replace('0.2', '0.1'));
+        expect(verifyArchivedPairedCostTable(fakeRoot, mu)[0]).toMatch(/does not match pinned archived_table_sha256/);
         expect(() => pairedCostTable(fakeRoot, mu)).toThrow(/does not match/);
         try {
           pairedCostTable(fakeRoot, mu);

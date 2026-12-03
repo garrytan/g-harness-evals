@@ -166,6 +166,8 @@ describe('waterfall miner on host-harness-pilot receipts (internal-task)', () =>
         trials_dir: s.trials_dir.replace(FIX, 'data'),
       }));
       expect(() => loadShards(manifest, dir)).toThrow(/is archived/);
+      cpSync(join(ROOT, FIX, 'trials'), join(dir, 'data', 'trials'), { recursive: true });
+      expect(() => loadShards(manifest, dir)).toThrow(/does not match/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
