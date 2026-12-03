@@ -239,6 +239,13 @@ def parse_task_cap_drop(raw: str) -> list[str] | None:
     if isinstance(parsed, list) and all(isinstance(c, str) and bool(c) for c in parsed):
         return parsed
     raise ValueError(f"unexpected CapDrop value: {type(parsed).__name__}")
+
+
+def has_dropped_net_raw(cap_drop: list[str] | None) -> bool:
+    """Return True when HostConfig.CapDrop drops NET_RAW (or ALL), matching yc-software/qm local-sandbox.ts."""
+    if not cap_drop:
+        return False
+    return any(c.strip().upper().removeprefix("CAP_") in ("NET_RAW", "ALL") for c in cap_drop)
 WEEK_DB_COUNTS = ("select string_agg(t || '=' || (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.' || t, false, true, '')))[1]::text, ' ' order by t) "
                   "from unnest(array['sessions', 'items', 'runs', 'memory_facts']) as t where to_regclass('public.' || t) is not null")
 # The DM scope a turn from actor U1 runs in. QM main keys a person's scope by a user id it derives from the actor

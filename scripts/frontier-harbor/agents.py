@@ -1238,6 +1238,11 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         if code != 0:
             raise RuntimeError(f"HE-QM-002 could not read the task container's dropped capabilities: {(err or caps).strip()[-200:]}")
         checks["qm_task_cap_drop"] = parsed_caps
+        if not qm.has_dropped_net_raw(parsed_caps):
+            raise RuntimeError(
+                f"HE-QM-002 task container {main} does not drop CAP_NET_RAW (HostConfig.CapDrop={parsed_caps!r}); "
+                "configure cap_drop=['CAP_NET_RAW'] on QM cells before starting Postgres or QM core"
+            )
         capdrop_text = json.dumps(parsed_caps) + "\n"
         self._qm_dir = Path(tempfile.mkdtemp(prefix="frontier-qm-"))
         week_label: list[str] = []
@@ -1249,12 +1254,6 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             for sub in ("pg", "data"):
                 Path(week["state"], sub).mkdir(exist_ok=True)
             Path(week["state"], "data").chmod(0o777)
-            shim_dir = Path(week["state"], "data", "shim")
-            shim_dir.mkdir(exist_ok=True)
-            shim_dir.chmod(0o777)
-            capdrop_file = shim_dir / "task-capdrop.json"
-            capdrop_file.write_text(capdrop_text)
-            capdrop_file.chmod(0o644)
             week_label = ["--label", f"{qm.WEEK_LABEL}={week['thread']}"]
             pg_store = ["-v", f"{week['state']}/pg:/var/lib/postgresql/data"]
             core_data = ["-v", f"{week['state']}/data:/data"]
@@ -1262,13 +1261,6 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             self._qm_week_pg = (pg, pg_password)
         else:
             pg_password, secret, connector = secrets.token_hex(16), secrets.token_hex(32), secrets.token_hex(32)
-            shim_dir = self._qm_dir / "shim"
-            shim_dir.mkdir(exist_ok=True)
-            shim_dir.chmod(0o777)
-            capdrop_file = shim_dir / "task-capdrop.json"
-            capdrop_file.write_text(capdrop_text)
-            capdrop_file.chmod(0o644)
-            core_data = ["-v", f"{shim_dir}:/data/shim"]
         self._qm_secrets += [pg_password, secret, connector]
         code, _, err = await self._docker("run", "-d", "--name", pg, "--label", f"{qm.LABEL}={self.frontier_trial}", "--label", f"{qm.JOBS_LABEL}={self._qm_jobs_dir}", *week_label, "--network", f"container:{target}",
                                           *pg_store, "-e", "POSTGRES_DB=qm", "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD",
@@ -1294,6 +1286,9 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         for src, name, mode in (*shims, (qm.CALL, "qm-call.mjs", 0o644)):
             (mounts / name).write_bytes(src.read_bytes())
             (mounts / name).chmod(mode)
+        capdrop_file = mounts / "task-capdrop.json"
+        capdrop_file.write_text(capdrop_text)
+        capdrop_file.chmod(0o644)
         mounts.chmod(0o755)
         envf = self._qm_dir / "core.env"
         envf.touch(mode=0o600)

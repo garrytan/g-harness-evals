@@ -148,8 +148,8 @@ describe('scripts/frontier-harbor/qm-docker-shim.sh inspect', () => {
     expect(JSON.parse(emptyArr.stdout)).toEqual([true, IMAGE_ID, []]);
     expect(parseQmMainContainerState(emptyArr.stdout).rawSocketsDisabled).toBe(false);
 
-    // Empty file, whitespace-only file, and truncated JSON -> null
-    for (const bad of ['', '   \n', '["CAP_NET_RAW"\n', 'garbage\n']) {
+    // Empty, whitespace, truncated, and bracketed invalid JSON -> null
+    for (const bad of ['', '   \n', '["CAP_NET_RAW"\n', 'garbage\n', '[invalid]\n', '[""]\n', '[123]\n', '["CAP_NET_RAW",]\n']) {
       writeFileSync(join(state, 'task-capdrop.json'), bad);
       const r = run('inspect', '-f', QM_JSON_FORMAT, 'qm-sbx-truth');
       expect(r.status, `bad=${JSON.stringify(bad)}`).toBe(0);
@@ -262,10 +262,24 @@ describe('scripts/frontier-harbor/qm-docker-shim.sh inspect', () => {
     expect(absent.status, absent.stderr).toBe(0);
     expect(JSON.parse(absent.stdout)).toEqual([true, IMAGE_ID, null]);
 
+    writeFileSync(join(state, 'task-capdrop.json'), '[invalid]\n');
+    const badWeek = runWeek('inspect', '-f', QM_JSON_FORMAT, 'wk-sbx');
+    expect(badWeek.status, badWeek.stderr).toBe(0);
+    expect(JSON.parse(badWeek.stdout)).toEqual([true, IMAGE_ID, null]);
+
     writeFileSync(join(state, 'task-capdrop.json'), '["CAP_NET_RAW"]\n');
     const present = runWeek('inspect', '--format', QM_JSON_FORMAT, 'wk-sbx');
     expect(present.status, present.stderr).toBe(0);
     expect(JSON.parse(present.stdout)).toEqual([true, IMAGE_ID, ['CAP_NET_RAW']]);
+
+    // Read-only task-capdrop.json beside the shim takes precedence over writable state/task-capdrop.json
+    writeFileSync(join(bin, 'task-capdrop.json'), 'null\n');
+    const roWeek = runWeek('inspect', '-f', QM_JSON_FORMAT, 'wk-sbx');
+    expect(roWeek.status, roWeek.stderr).toBe(0);
+    expect(JSON.parse(roWeek.stdout)).toEqual([true, IMAGE_ID, null]);
+    const roBase = runWeek('inspect', '--format', QM_JSON_FORMAT, 'wk-sbx');
+    expect(roBase.status, roBase.stderr).toBe(0);
+    expect(JSON.parse(roBase.stdout)).toEqual([true, IMAGE_ID, null]);
   });
 });
 
@@ -280,6 +294,13 @@ assert qm.WEEK_CAP_DROP == qm.QM_CAP_DROP
 assert qm.parse_task_cap_drop('["CAP_NET_RAW"]\n') == ["CAP_NET_RAW"]
 assert qm.parse_task_cap_drop('[]') == []
 assert qm.parse_task_cap_drop('null\n') is None
+assert qm.has_dropped_net_raw(["CAP_NET_RAW"]) is True
+assert qm.has_dropped_net_raw(["NET_RAW"]) is True
+assert qm.has_dropped_net_raw(["ALL"]) is True
+assert qm.has_dropped_net_raw(["cap_net_raw"]) is True
+assert qm.has_dropped_net_raw(None) is False
+assert qm.has_dropped_net_raw([]) is False
+assert qm.has_dropped_net_raw(["CAP_SYS_PTRACE"]) is False
 for bad in ['', 'not-json', '{}', '"CAP_NET_RAW"', '[123]', '[""]']:
     try:
         qm.parse_task_cap_drop(bad)
@@ -398,8 +419,8 @@ print("OK")
   });
 });
 
-describe('agents.py FrontierQm._qm_start non-week CapDrop recording', () => {
-  test('inspects real HostConfig.CapDrop, writes 0644 task-capdrop.json in 0777 shim dir under umask 077, and fails on bad inspect', () => {
+describe('agents.py FrontierQm._qm_start CapDrop enforcement and read-only mount', () => {
+  test('enforces CAP_NET_RAW before starting Postgres/core, mounts task-capdrop.json read-only under umask 077, and never touches week /data/shim', () => {
     const scratch = tempDir('he-qm-agents-');
     const res = runPython(
       String.raw`import asyncio, json, os, stat, sys
@@ -420,14 +441,14 @@ class FakeEnv:
             return Res('{"ok":true}\n')
         return Res("")
 
-def make_agent(logs_dir: Path, docker_fn):
+def make_agent(logs_dir: Path, docker_fn, week=None):
     a = agents.FrontierQm.__new__(agents.FrontierQm)
     a.logs_dir = logs_dir
     a._frontier_model = "anthropic:claude-opus-5-5"
     a._frontier_checks = {}
-    a._frontier_week = None
+    a._frontier_week = week
     a._frontier_week_record = {}
-    a._qm_slot = {"token": "tok-test", "base_url": "http://127.0.0.1:9999/t/anthropic"}
+    a._qm_slot = {"token": "tok-test", "base_url": "http://proxy.invalid/t/anthropic"}
     a._qm_secrets = []
     a._qm_names = []
     a._qm_core = ""
@@ -446,6 +467,7 @@ def make_agent(logs_dir: Path, docker_fn):
     return a
 
 async def main():
+    # 1. Non-week FrontierQm mounts task-capdrop.json read-only in /opt/he-qm and adds no host /data/shim bind
     calls = []
     async def ok_docker(*args, **kw):
         calls.append(args)
@@ -463,17 +485,68 @@ async def main():
     await a._qm_start(FakeEnv())
 
     assert a._frontier_checks["qm_task_cap_drop"] == ["CAP_NET_RAW"]
-    shim_dir = a._qm_dir / "shim"
-    cap_file = shim_dir / "task-capdrop.json"
+    mounts_dir = a._qm_dir / "mounts"
+    cap_file = mounts_dir / "task-capdrop.json"
     assert cap_file.read_text() == '["CAP_NET_RAW"]\n'
-    assert stat.S_IMODE(shim_dir.stat().st_mode) == 0o777
+    assert stat.S_IMODE(mounts_dir.stat().st_mode) == 0o755
     assert stat.S_IMODE(cap_file.stat().st_mode) == 0o644
-    core_runs = [c for c in calls if c[0] == "run" and f"{shim_dir}:/data/shim" in c]
-    assert len(core_runs) == 1, f"expected -v {shim_dir}:/data/shim on core docker run, got {calls}"
+    core_runs = [c for c in calls if c[0] == "run" and f"{mounts_dir}:/opt/he-qm:ro" in c]
+    assert len(core_runs) == 1, f"expected read-only mount on core docker run, got {calls}"
+    assert not any("/data/shim" in arg for arg in core_runs[0]), f"unexpected host /data/shim mount: {core_runs[0]}"
     await a._qm_stop(FakeEnv())
     assert not a._qm_dir.exists()
 
-    # Inspect failure raises HE-QM-002
+    # 2. Week restart: host never touches or chmods week/data/shim even if a symlink points to a sentinel dir
+    week_state = Path(sys.argv[3]) / "week-state"
+    (week_state / "data").mkdir(parents=True)
+    sentinel = Path(sys.argv[3]) / "sentinel-dir"
+    sentinel.mkdir(mode=0o700)
+    sentinel.chmod(0o700)
+    (week_state / "data" / "shim").symlink_to(sentinel)
+    week_calls = []
+    async def week_docker(*args, **kw):
+        week_calls.append(args)
+        if args[0] == "ps":
+            return 0, "", ""
+        if args[0] == "inspect":
+            return 0, '["CAP_NET_RAW"]\n', ""
+        if args[0] == "exec" and "psql" in args:
+            return 2, "", "psql: error: fe_sendauth: no password supplied"
+        if args[0] == "exec" and "node" in args:
+            return 3, "", ""
+        if args[0] == "cp":
+            Path(args[2]).write_text("inspect -f ...\n")
+        return 0, "", ""
+
+    logs_w = Path(sys.argv[3]) / "week-ok"
+    logs_w.mkdir(parents=True)
+    w = make_agent(logs_w, week_docker, week={"ticket": 2, "qm": {"state": str(week_state), "thread": "wk-1"}})
+    w._qm_week_db = lambda: asyncio.sleep(0, result="sessions=1")
+    await w._qm_start(FakeEnv())
+    assert stat.S_IMODE(sentinel.stat().st_mode) == 0o700, "symlink target mode must remain untouched"
+    assert list(sentinel.iterdir()) == [], "host must never write through week/data/shim symlink"
+    assert (w._qm_dir / "mounts" / "task-capdrop.json").read_text() == '["CAP_NET_RAW"]\n'
+    await w._qm_stop(FakeEnv())
+
+    # 3. Missing CAP_NET_RAW fails fast with HE-QM-002 before starting Postgres or QM core
+    for cap_json in ['null\n', '[]\n', '["CAP_SYS_PTRACE"]\n']:
+        seen = []
+        async def missing_cap_docker(*args, _cj=cap_json, _seen=seen, **kw):
+            _seen.append(args)
+            if args[0] == "inspect":
+                return 0, _cj, ""
+            return 0, "", ""
+        logs_m = Path(sys.argv[3]) / f"missing-{abs(hash(cap_json))}"
+        logs_m.mkdir(parents=True)
+        m = make_agent(logs_m, missing_cap_docker)
+        try:
+            await m._qm_start(FakeEnv())
+            raise AssertionError(f"expected HE-QM-002 for {cap_json!r}")
+        except RuntimeError as exc:
+            assert "does not drop CAP_NET_RAW" in str(exc)
+        assert not any(c[0] == "run" for c in seen), f"docker run must not execute when NET_RAW is kept: {seen}"
+
+    # 4. Inspect failure raises HE-QM-002
     async def bad_docker(*args, **kw):
         if args[0] == "inspect":
             return 0, "not-json", ""

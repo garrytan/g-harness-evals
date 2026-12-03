@@ -9,18 +9,32 @@
 # - Current pin (d700336b) and main (3c8cb9fa+): [{{json .State.Running}},{{json .Image}},{{json .HostConfig.CapDrop}}]
 #   parsed with JSON.parse, where ensureRunning requires CAP_NET_RAW in CapDrop.
 # - Legacy pin (77024e79): "{{.State.Running}} {{.Image}}" split on whitespace.
-# Truthful CapDrop reporting: for the JSON format, CapDrop is read from $HE_QM_SHIM_STATE/task-capdrop.json, written by
-# agents.py from the task container's real Docker HostConfig.CapDrop before core starts (defaulting to null when absent
-# so QM refuses any task container that retains NET_RAW in core's shared network namespace).
+# Truthful CapDrop reporting: for the JSON format, CapDrop is read from $(dirname "$0")/task-capdrop.json (mounted
+# read-only beside the shim by agents.py from real Docker HostConfig.CapDrop), falling back to
+# $HE_QM_SHIM_STATE/task-capdrop.json for standalone runs, and defaulting to null on missing or invalid JSON.
 set -u
 state=${HE_QM_SHIM_STATE:-/tmp/he-qm-shim}
 port=${HE_QM_SANDBOX_PORT:?HE_QM_SANDBOX_PORT must name the port of the exec daemon}
 image_id=sha256:harbor-task-container
+shim_dir=$(dirname "$0")
 mkdir -p "$state/known" "$state/running" "$state/volumes"
 printf '%s\n' "$*" >> "$state/calls.log"
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 last() { for a; do :; done; printf '%s' "${a:-}"; }
+read_capdrop() {
+  f=$1
+  [ -f "$f" ] || return 1
+  raw=$(tr -d '\r\n' < "$f" 2>/dev/null) || return 1
+  raw=${raw#"${raw%%[![:space:]]*}"}
+  raw=${raw%"${raw##*[![:space:]]}"}
+  if [ "$raw" = "null" ]; then printf '%s' "null"; return 0; fi
+  if printf '%s\n' "$raw" | grep -Eq '^\[([[:space:]]*"[A-Za-z0-9_]+"([[:space:]]*,[[:space:]]*"[A-Za-z0-9_]+")*)?[[:space:]]*\]$'; then
+    printf '%s' "$raw"
+    return 0
+  fi
+  return 1
+}
 case $cmd in
   version) echo "he-qm docker shim (sandbox = the Harbor task container)" ;;
   image)
@@ -56,15 +70,11 @@ case $cmd in
     [ -f "$state/known/$name" ] || { printf 'Error: No such object: %s\n' "$name" >&2; exit 1; }
     if [ -f "$state/running/$name" ]; then running=true; else running=false; fi
     case $fmt in
-      *'.HostConfig.CapDrop'*)
-        caps=null
-        if [ -f "$state/task-capdrop.json" ]; then
-          raw_caps=$(tr -d '\r\n' < "$state/task-capdrop.json" 2>/dev/null)
-          raw_caps=${raw_caps#"${raw_caps%%[![:space:]]*}"}
-          raw_caps=${raw_caps%"${raw_caps##*[![:space:]]}"}
-          case $raw_caps in
-            \[*\]|null) caps=$raw_caps ;;
-          esac
+      *'.State.Running'*'.HostConfig.CapDrop'*)
+        if [ -f "$shim_dir/task-capdrop.json" ]; then
+          caps=$(read_capdrop "$shim_dir/task-capdrop.json") || caps=null
+        else
+          caps=$(read_capdrop "$state/task-capdrop.json") || caps=null
         fi
         printf '[%s,"%s",%s]\n' "$running" "$image_id" "$caps" ;;
       *) printf '%s %s\n' "$running" "$image_id" ;;
