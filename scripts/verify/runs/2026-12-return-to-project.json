@@ -1,6 +1,6 @@
 {
   "run": "2026-12-return-to-project",
-  "about": "The return-to-project run: the analysis (scripts/return-analysis.py) over the merged results directory with every trial folder. A stub until the run reports: today it checks the analysis script's own statistics.",
+  "about": "Return to project on sealed bank return-v1 (24 held-out code tasks) plus 10 public dev plan tasks: the 4 preregistered claim decisions and per-cell aggregates from the custodian's sealed export, plus the analysis script's statistics self-test. The raw trial tree stays encrypted under procedural custody until the bank is released, so the analysis outputs are not rebuilt from the public tree yet.",
   "steps": [
     {
       "cmd": [
@@ -13,8 +13,14 @@
   ],
   "not_rebuilt": [
     {
-      "what": "The merged trial list, the analysis (results/analysis/analysis.json, analysis.md) and every number in a report",
-      "reason": "The run has not started, so none of these exist yet. When it reports, the analysis reads each trial's folder (day-8 transcripts and the crossing copies), which will stay in a private raw archive; this recipe then names that archive and what can be rebuilt from the repository alone."
+      "what": "the 4 preregistered claim decisions",
+      "file": "sealed-results/export.json",
+      "reason": "scripts/sealed/export.ts decides them inside custody from comparisons.return.json, which scripts/return-analysis.py writes from the sealed trials.jsonl, day-8 transcripts, crossing snapshots and opened bank. Those inputs sit in the encrypted raw archive (private release sealed-raw-return-to-project-2026-12, sha256 6aaef4c7340372c93a98743b500a1f5af2b8b17aedb51df4476eb4647bcf1ea6 pinned in export.json) until scripts/sealed/release.ts retires the bank and writes them under results/; the release pull request then adds the rebuild steps matching export.json's raw_files digests."
+    },
+    {
+      "what": "the per-arm return-score, decision+promise, stale-rate, decoy-rate, headroom, provenance, day-8 /context-restore and dev plan-task tables behind report.md",
+      "file": "custodian-aggregates.json",
+      "reason": "copied unchanged from the verified custody analysis outputs (comparisons.return.json, analysis.json, plan-analysis.json) and day-8 transcripts into custodian-aggregates.json by the custodian (deviations.md), following the same sealed-custody not_rebuilt convention as scripts/verify/runs/2026-11-21-owner-identity.json until scripts/sealed/export.ts emits aggregate digests directly; rebuilt with the decisions once the bank is released."
     }
   ]
 }

@@ -653,6 +653,13 @@ describe('reports index', () => {
     for (const r of doc.reports) expect(existsSync(join(root, 'docs/benchmarks', r.folder))).toBe(true);
   });
 
+  test('benchmarkFolders includes both YYYY-MM-DD-* and YYYY-MM-* run folders', () => {
+    const folders = benchmarkFolders(root);
+    expect(folders).toContain('2026-10-24-m3-heldout');
+    expect(folders).toContain('2026-12-return-to-project');
+    expect(folders.every((f) => /^\d{4}-\d{2}-/.test(f))).toBe(true);
+  });
+
   test('a run folder with no row is listed as not yet indexed, and the check ignores that list', () => {
     const rows = doc.reports.filter((r) => r.folder !== '2026-11-04-matrix-mu');
     const folders = benchmarkFolders(root);
