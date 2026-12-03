@@ -129,7 +129,7 @@ describe('the committed case list', () => {
     writeFileSync(casesPath, JSON.stringify({ cases: [sample] }));
     expect(() => planRecall(casesPath, null, false, [], dir)).toThrow(/--extract docs\/benchmarks\/test-run\/results\/trials$/);
     mkdirSync(join(resDir, 'trials'), { recursive: true });
-    expect(() => planRecall(casesPath, null, false, [], dir)).toThrow(/--extract <dir> \(--extract replaces its target directory\)$/);
+    expect(() => planRecall(casesPath, null, false, [], dir)).toThrow(/--extract <dir>, then copy missing files into docs\/benchmarks\/test-run\/results\/trials without overwriting existing files \(--extract replaces its target directory\)$/);
   });
 
   test.skipIf(!HAS_LOOSE_TRIALS)('the three reads that were themselves errors in the counted run are excluded, and only they', () => {

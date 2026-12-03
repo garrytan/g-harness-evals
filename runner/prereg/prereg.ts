@@ -580,12 +580,8 @@ function ledgerSnapshot(cwd: string, ledgerPath: string): Snapshot {
 
 function trackedFilesAt(cwd: string, at: Snapshot, glob: string): string[] {
   if (!at.indexFile) return trackedFiles(cwd, glob);
-  try {
-    const out = execFileSync('git', ['ls-files', '-z', '--', glob], { cwd, env: { ...process.env, GIT_INDEX_FILE: at.indexFile }, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] });
-    return out ? out.split('\0').filter(Boolean) : [];
-  } catch {
-    return [];
-  }
+  const out = execFileSync('git', ['ls-files', '-z', '--', glob], { cwd, env: { ...process.env, GIT_INDEX_FILE: at.indexFile }, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'pipe'] });
+  return out ? out.split('\0').filter(Boolean) : [];
 }
 
 /** Commits that wrote the ledger file: every non-merge commit that changed it, and every merge whose copy differs from
