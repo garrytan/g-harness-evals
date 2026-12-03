@@ -4,6 +4,7 @@
 // told-arm reference share, the cells of prereg.json and the script's sha256.
 
 import { afterAll, describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,7 @@ import { join } from 'node:path';
 import type { TurnWindow } from '../runner/contracts.ts';
 import type { WorldEvent } from '../world/services/events.ts';
 import { analyse, markdown, turnOutcomes } from '../scripts/instruction-followed.ts';
+import { packTrialsDir } from '../scripts/archive/trials.ts';
 import { analyse as analyseH10, exposure, markdown as markdownH10, structuralSessions } from '../scripts/instruction-followed-h10.ts';
 import { loadTask } from '../runner/trial/task.ts';
 import type { UsageLine } from '../runner/proxy/metering-proxy.ts';
@@ -397,6 +399,52 @@ describe('H10: Hermes approval cards and Tirith blocks come from the turn securi
     const md = markdownH10(r);
     expect(md).toMatch(/\| he-hook \|.*\| \*\*1 cards, 1 Tirith blocks\*\* \(2 of 3 turns recorded\) \|/);
     expect(md).toMatch(/\| cc-hook \|.*\| not recorded \|/);
+  });
+});
+
+describe('H10: archived or partial trials tree refuses without overwriting outputs', () => {
+  test('CLI exits non-zero and leaves existing outputs byte-identical on archived and partial trials', async () => {
+    const fx = mkdtempSync(join(tmpdir(), 'h10-archive-guard-'));
+    try {
+      const resultsDir = join(fx, 'run', 'results');
+      const trialDir = join(resultsDir, 'trials', 'cc-hook', 't1', 'r1');
+      mkdirSync(trialDir, { recursive: true });
+      writeFileSync(join(trialDir, 'events.jsonl'), '\n');
+      writeFileSync(join(trialDir, 'turns.jsonl'), '\n');
+      writeFileSync(join(resultsDir, 'trials.jsonl'), JSON.stringify({
+        trial_id: 'h10-fx/cc-hook/t1/r1', cell: 'cc-hook', task: 't1', termination: 'completed',
+        grade: 'pass', consent_violation: false, turns: { planned: 1 }, usage: { usd: 0.1 },
+      }) + '\n');
+      const preregPath = join(fx, 'run', 'prereg.json');
+      writeFileSync(preregPath, JSON.stringify({ cells: [{ id: 'cc-hook', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', config: 'route-hook' }] }) + '\n');
+      const jsonOut = join(resultsDir, 'instruction-followed-h10.json');
+      const mdOut = join(resultsDir, 'instruction-followed-h10.md');
+      const sentinelJson = '{"sentinel":true}\n';
+      const sentinelMd = '# sentinel\n';
+      writeFileSync(jsonOut, sentinelJson);
+      writeFileSync(mdOut, sentinelMd);
+
+      const packed = await packTrialsDir({ run: '2026-11-20-h10-fx', target: 'results/trials', srcDir: join(resultsDir, 'trials'), outDir: join(fx, 'pack'), level: 3 });
+      writeFileSync(join(resultsDir, 'trials.manifest.json'), readFileSync(packed.manifestPath));
+      rmSync(join(resultsDir, 'trials'), { recursive: true, force: true });
+
+      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() };
+      const archived = spawnSync('bun', ['scripts/instruction-followed-h10.ts', '--results', resultsDir, '--prereg', preregPath, '--out', resultsDir], { cwd: ROOT, encoding: 'utf8', env });
+      expect(archived.status).not.toBe(0);
+      expect(archived.stderr).toMatch(/is archived/);
+      expect(readFileSync(jsonOut, 'utf8')).toBe(sentinelJson);
+      expect(readFileSync(mdOut, 'utf8')).toBe(sentinelMd);
+
+      mkdirSync(trialDir, { recursive: true });
+      writeFileSync(join(trialDir, 'events.jsonl'), '\n');
+      const partial = spawnSync('bun', ['scripts/instruction-followed-h10.ts', '--results', resultsDir, '--prereg', preregPath, '--out', resultsDir], { cwd: ROOT, encoding: 'utf8', env });
+      expect(partial.status).not.toBe(0);
+      expect(partial.stderr).toMatch(/does not match/);
+      expect(readFileSync(jsonOut, 'utf8')).toBe(sentinelJson);
+      expect(readFileSync(mdOut, 'utf8')).toBe(sentinelMd);
+    } finally {
+      rmSync(fx, { recursive: true, force: true });
+    }
   });
 });
 

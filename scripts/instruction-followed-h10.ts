@@ -41,6 +41,7 @@ import type { UsageLine } from '../runner/proxy/metering-proxy.ts';
 import { clusteredPairedDelta, holmAdjusted, type PairedItem } from '../runner/stats/paired.ts';
 import { loadTask, type TaskTurn } from '../runner/trial/task.ts';
 import type { WorldEvent } from '../world/services/events.ts';
+import { assertTrialsDirReady } from './archive/trials.ts';
 import { EXCLUDED_TERMINATIONS, turnOutcomes, type TurnOutcome } from './instruction-followed.ts';
 
 const DRAWS = 10_000;
@@ -123,6 +124,7 @@ const ratio = (num: number, den: number) => (den > 0 ? num / den : null);
 export interface AnalyseOptions { taskTurns?: (task: string, trialId: string) => TaskTurn[] }
 
 export function analyse(resultsDir: string, cells: CellSpec[], analysis: Analysis = {}, opts: AnalyseOptions = {}) {
+  assertTrialsDirReady(join(resultsDir, 'trials'));
   const rows = readJsonl<TrialRow>(join(resultsDir, 'trials.jsonl'));
   const manifest = existsSync(join(resultsDir, 'manifest.json')) ? JSON.parse(readFileSync(join(resultsDir, 'manifest.json'), 'utf8')) as { trials: Array<{ id: string; task_dir?: string }> } : { trials: [] };
   const taskDirs = new Map(manifest.trials.map((t) => [t.id, t.task_dir] as const));
@@ -324,7 +326,13 @@ if (import.meta.main) {
   const results = arg('results'), prereg = arg('prereg'), out = arg('out');
   if (!results || !prereg) { console.error('usage: bun scripts/instruction-followed-h10.ts --results <dir> --prereg <prereg.json> [--out <dir>]'); process.exit(2); }
   const p = JSON.parse(readFileSync(prereg, 'utf8')) as { cells: CellSpec[]; analysis?: Analysis };
-  const r = analyse(results, p.cells, p.analysis ?? {});
+  let r: ReturnType<typeof analyse>;
+  try {
+    r = analyse(results, p.cells, p.analysis ?? {});
+  } catch (e) {
+    console.error(`instruction-followed-h10: ${(e as Error).message}`);
+    process.exit(2);
+  }
   const md = markdown(r);
   if (!out) { process.stdout.write(md); process.exit(0); }
   mkdirSync(out, { recursive: true });

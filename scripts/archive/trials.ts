@@ -1241,6 +1241,49 @@ export async function fetchTrialsArchive(
     cachedParts.push(dest);
   }
 
+  const filesListDest = join(bucket, manifest.files_list.name);
+  let filesListHit = false;
+  if (existsSync(filesListDest)) {
+    const rawGz = readFileSync(filesListDest);
+    let ok = rawGz.length === manifest.files_list.bytes && shaBuf(rawGz) === manifest.files_list.sha256;
+    if (ok) {
+      try {
+        ok = shaBuf(gunzipSync(rawGz)) === manifest.tree_sha256;
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      filesListHit = true;
+    } else {
+      rmSync(filesListDest, { force: true });
+      if (!allowNetwork) {
+        throw new Error('cached files list ' + manifest.files_list.name + ' failed digest check');
+      }
+    }
+  }
+  if (!filesListHit && !allowNetwork && !opts.extractDir) {
+    throw new Error('files list ' + manifest.files_list.name + ' is not in cache ' + bucket + '; run with --fetch-archives to download from ' + manifest.files_list.url);
+  }
+  if (!filesListHit && allowNetwork) {
+    mkdirSync(bucket, { recursive: true });
+    const tmp = join(bucket, manifest.files_list.name + '.tmp.' + process.pid + '.' + randomBytes(4).toString('hex'));
+    try {
+      await downloadAsset(manifest.files_list, manifest.repo, manifest.tag, tmp);
+      const rawGz = readFileSync(tmp);
+      if (rawGz.length !== manifest.files_list.bytes || shaBuf(rawGz) !== manifest.files_list.sha256) {
+        throw new Error('downloaded files list ' + manifest.files_list.name + ' failed sha256 check');
+      }
+      if (shaBuf(gunzipSync(rawGz)) !== manifest.tree_sha256) {
+        throw new Error('downloaded files list ' + manifest.files_list.name + ' decompressed content does not match tree_sha256');
+      }
+      renameSync(tmp, filesListDest);
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      throw e;
+    }
+  }
+
   if (!opts.extractDir) {
     return { tree_sha256: manifest.tree_sha256, cachedParts, downloadedParts, files: manifest.totals.files };
   }

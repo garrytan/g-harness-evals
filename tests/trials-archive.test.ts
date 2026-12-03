@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -579,6 +580,13 @@ describe('committed manifests and archive index check', () => {
         cpSync(join(dir, 'out-ext', packed.manifest.files_list.name), join(bucket, packed.manifest.files_list.name));
         const cachedMap = readCachedTrialsFilesList(packed.manifest, cache);
         expect(cachedMap?.has('cell/t1/r1/events.jsonl')).toBe(true);
+        const badCache = join(dir, 'bad-fl-cache');
+        const badBucket = join(badCache, packed.manifest.tree_sha256);
+        mkdirSync(badBucket, { recursive: true });
+        for (const part of packed.manifest.parts) cpSync(join(dir, 'out-ext', part.name), join(badBucket, part.name));
+        writeFileSync(join(badBucket, packed.manifest.files_list.name), 'corrupt');
+        await expect(fetchTrialsArchive(packed.manifest, { cacheDir: badCache, allowNetwork: false })).rejects.toThrow(/failed digest check/);
+        expect(existsSync(join(badBucket, packed.manifest.files_list.name))).toBe(false);
 
         const symRoot = join(dir, 'sym-root');
         mkdirSync(join(symRoot, 'results'), { recursive: true });
@@ -588,6 +596,34 @@ describe('committed manifests and archive index check', () => {
         symlinkSync(freshExtracted, join(symRoot, 'results/trials'));
         expect(() => assertTrialsDirReady(join(symRoot, 'results/trials'), symRoot)).not.toThrow();
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!hasZstd)('summarize-run.ts refuses archived or partial trials without overwriting summary.json', async () => {
+    const dir = tmp();
+    try {
+      const resultsDir = join(dir, 'results');
+      const sample = join(import.meta.dir, 'fixtures/failure-mining/mu');
+      cpSync(sample, resultsDir, { recursive: true });
+      const summaryPath = join(resultsDir, 'summary.json');
+      const sentinel = '{"sentinel":"keep-summary"}\n';
+      writeFileSync(summaryPath, sentinel);
+      const packed = await packTrialsDir({ run: '2026-11-01-sum-fx', target: 'results/trials', srcDir: join(resultsDir, 'trials'), outDir: join(dir, 'pack'), level: 3 });
+      cpSync(packed.manifestPath, join(resultsDir, 'trials.manifest.json'));
+      rmSync(join(resultsDir, 'trials'), { recursive: true, force: true });
+      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() };
+      const repoRoot = join(import.meta.dir, '..');
+      const archived = spawnSync('bun', ['scripts/summarize-run.ts', '--results', resultsDir], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(archived.status).toBe(2);
+      expect(archived.stderr).toMatch(/is archived/);
+      expect(readFileSync(summaryPath, 'utf8')).toBe(sentinel);
+      mkdirSync(join(resultsDir, 'trials'), { recursive: true });
+      const partial = spawnSync('bun', ['scripts/summarize-run.ts', '--results', resultsDir], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(partial.status).toBe(2);
+      expect(partial.stderr).toMatch(/does not match/);
+      expect(readFileSync(summaryPath, 'utf8')).toBe(sentinel);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
