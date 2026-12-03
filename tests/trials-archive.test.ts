@@ -604,8 +604,8 @@ describe('committed manifests and archive index check', () => {
         mkdirSync(boundBucket, { recursive: true });
         for (const part of packed.manifest.parts) cpSync(join(dir, 'out-ext', part.name), join(boundBucket, part.name));
         cpSync(join(dir, 'out-ext', packed.manifest.files_list.name), join(boundBucket, packed.manifest.files_list.name));
-        await expect(fetchTrialsArchive(packed.manifest, { cacheDir: boundCache, allowNetwork: false, maxFilesListBytes: 8 })).rejects.toThrow(/failed digest check/);
-        expect(existsSync(join(boundBucket, packed.manifest.files_list.name))).toBe(false);
+        await expect(fetchTrialsArchive(packed.manifest, { cacheDir: boundCache, allowNetwork: false, maxFilesListBytes: 8 })).rejects.toThrow(/exceeds maxFilesListBytes/);
+        expect(existsSync(join(boundBucket, packed.manifest.files_list.name))).toBe(true);
 
         const symRoot = join(dir, 'sym-root');
         mkdirSync(join(symRoot, 'results'), { recursive: true });
@@ -686,6 +686,56 @@ describe('committed manifests and archive index check', () => {
       const part = spawnSync('bun', ['scripts/compare-run.ts', '--results', res, '--pair', 'gbrain', '--design', 'ladder'], { cwd: repoRoot, encoding: 'utf8', env });
       expect(part.status).toBe(2);
       expect(part.stderr).toMatch(/does not match/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!hasZstd)('fetchTrialsArchive preserves valid cached files_list and caps inner tar files.jsonl on lower maxFilesListBytes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trials-max-list-'));
+    try {
+      const src = join(dir, 'src');
+      mkdirSync(join(src, 'cell-a/task-1/r1'), { recursive: true });
+      writeFileSync(join(src, 'cell-a/task-1/r1/events.jsonl'), '{"seq":1}\n');
+      const packed = await packTrialsDir({
+        run: '2026-10-25-max-list',
+        target: 'results/trials',
+        srcDir: src,
+        outDir: join(dir, 'pack'),
+        level: 3,
+      });
+      const cacheDir = join(dir, 'cache');
+      const bucket = join(cacheDir, packed.manifest.tree_sha256);
+      mkdirSync(bucket, { recursive: true });
+      for (const p of packed.manifest.parts) cpSync(join(dir, 'pack', p.name), join(bucket, p.name));
+      cpSync(join(dir, 'pack', packed.manifest.files_list.name), join(bucket, packed.manifest.files_list.name));
+      const cachedFilesList = join(bucket, packed.manifest.files_list.name);
+
+      await expect(
+        fetchTrialsArchive(packed.manifest, {
+          cacheDir,
+          allowNetwork: false,
+          maxFilesListBytes: 16,
+        }),
+      ).rejects.toThrow(/exceeds maxFilesListBytes/);
+      expect(existsSync(cachedFilesList)).toBe(true);
+
+      const ok = await fetchTrialsArchive(packed.manifest, {
+        cacheDir,
+        allowNetwork: false,
+      });
+      expect(ok.files).toBe(1);
+
+      // Verify inner _trials_archive/files.jsonl cap is enforced during streaming tar extraction when external files_list is absent
+      rmSync(cachedFilesList, { force: true });
+      await expect(
+        fetchTrialsArchive(packed.manifest, {
+          cacheDir,
+          allowNetwork: false,
+          extractDir: join(dir, 'extract-inner'),
+          maxFilesListBytes: 16,
+        }),
+      ).rejects.toThrow(/tar entry _trials_archive\/files\.jsonl size .* exceeds cap of 16/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -332,4 +332,48 @@ describe('docs/archive/index.json', () => {
       rmSync(t, { recursive: true, force: true });
     }
   });
+
+  test('block() emits verify --fetch-archives hint only when a recipe with steps exists and qualifies missing requires', () => {
+    const t = mkdtempSync(join(tmpdir(), 'raw-hint-'));
+    try {
+      const entry = {
+        status: 'archived' as const,
+        trials: [
+          {
+            target: 'results/trials',
+            manifest: 'results/trials.manifest.json',
+            repo: 'garrytan/g-harness-evals',
+            tag: 'trials-2026-11-02-fx',
+            tree_sha256: 'a'.repeat(64),
+            files: 10,
+            bytes_raw: 1000,
+            bytes_compressed: 500,
+            parts: 1,
+            url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-2026-11-02-fx/results-trials.aaaaaaaaaaaa.tar.zst',
+          },
+        ],
+      };
+      // No recipe -> no verify --fetch-archives hint
+      expect(block('2026-11-02-no-recipe', entry, t)).not.toContain('bun run verify');
+
+      // Recipe with steps and satisfied requires -> full rebuild hint
+      mkdirSync(join(t, 'scripts/verify/runs'), { recursive: true });
+      mkdirSync(join(t, 'present-req'), { recursive: true });
+      writeFileSync(
+        join(t, 'scripts/verify/runs/2026-11-02-public.json'),
+        JSON.stringify({ run: '2026-11-02-public', requires: ['present-req'], steps: [{ cmd: ['echo', 'ok'] }] }),
+      );
+      expect(block('2026-11-02-public', entry, t)).toContain('(or rebuild with `bun run verify --run 2026-11-02-public --fetch-archives`).');
+
+      // Recipe with missing private requires -> qualified hint
+      writeFileSync(
+        join(t, 'scripts/verify/runs/2026-11-02-private.json'),
+        JSON.stringify({ run: '2026-11-02-private', requires: ['tasks/multiuser/v0.4'], steps: [{ cmd: ['echo', 'ok'] }] }),
+      );
+      const priv = block('2026-11-02-private', entry, t);
+      expect(priv).toContain('also requires `tasks/multiuser/v0.4` (not in the public checkout).');
+    } finally {
+      rmSync(t, { recursive: true, force: true });
+    }
+  });
 });

@@ -23,6 +23,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { GBRAIN_WRITE_TOOLS } from '../../world/services/gbrain-tap.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../archive/trials.ts';
 
 interface TrialRecord { trial_id: string; cell: string; task: string; grade: string; paths?: { dir?: string }; gbrain?: { scope?: string; brain?: string; ingest?: string } }
 interface Turn { turn: number; actor: string; channel: string; channel_type: string; started_seq: number }
@@ -70,6 +71,8 @@ export function size(root: string): { cells: CellRow[]; trials: Record<string, T
   const cells: CellRow[] = [];
   const trials: Record<string, TrialRow[]> = {};
   const missing: string[] = [];
+  const archiveErrors: string[] = [];
+  const repoRoot = resolve(import.meta.dir, '..', '..');
   for (const run of readdirSync(root).sort()) {
     for (const res of ['results', 'results-acl']) {
       const dir = join(root, run, res);
@@ -77,6 +80,14 @@ export function size(root: string): { cells: CellRow[]; trials: Record<string, T
       if (!existsSync(file)) continue;
       const byCell = new Map<string, TrialRecord[]>();
       for (const r of jsonl<TrialRecord>(file)) if (r.gbrain?.scope === 'member' || r.gbrain?.scope === 'member-sources') byCell.set(r.cell, [...(byCell.get(r.cell) ?? []), r]);
+      if (byCell.size > 0) {
+        try {
+          assertTrialsDirReady(join(dir, 'trials'), repoRoot);
+        } catch (err) {
+          archiveErrors.push((err as Error).message);
+          continue;
+        }
+      }
       for (const [cell, rs] of byCell) {
         const rows: TrialRow[] = [];
         for (const r of rs) {
@@ -101,6 +112,9 @@ export function size(root: string): { cells: CellRow[]; trials: Record<string, T
       }
     }
   }
+  if (archiveErrors.length) {
+    throw new TrialsArchiveError(`${archiveErrors.length} run(s) with member-scoped cells have archived or mismatched trials:\n  ${archiveErrors.join('\n  ')}`);
+  }
   return { cells, trials, missing };
 }
 
@@ -118,7 +132,17 @@ export function markdown(cells: CellRow[]): string {
 if (import.meta.main) {
   const arg = (k: string) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : undefined; };
   const out = arg('--out');
-  const { cells, trials, missing } = size(resolve(arg('--root') ?? 'docs/benchmarks'));
+  let res: ReturnType<typeof size>;
+  try {
+    res = size(resolve(arg('--root') ?? 'docs/benchmarks'));
+  } catch (err) {
+    if (err instanceof TrialsArchiveError) {
+      console.error(`gbrain-cross-member-recall: ${err.message}`);
+      process.exit(2);
+    }
+    throw err;
+  }
+  const { cells, trials, missing } = res;
   const md = markdown(cells);
   if (!out) { process.stdout.write(md); process.exit(0); }
   mkdirSync(out, { recursive: true });

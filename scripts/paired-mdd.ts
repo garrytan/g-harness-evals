@@ -417,6 +417,11 @@ if (import.meta.main && process.argv.includes('--project')) {
       const r = relative(base, abs);
       if (!r.startsWith('..') && !r.startsWith('.verify-scratch/') && !isAbsolute(r)) return r;
     }
+    const relRepo = relative(repoRoot, abs);
+    const scratchOverlay = /^\.verify-scratch\/[^/]+\/overlay-root\/(.+)$/.exec(relRepo);
+    if (scratchOverlay) return scratchOverlay[1]!;
+    const scratchShadow = /^\.verify-scratch\/([^/]+)-[^/-]+\/\1\/(.+)$/.exec(relRepo);
+    if (scratchShadow) return join('docs/benchmarks', scratchShadow[1]!, scratchShadow[2]!);
     return join(dir, 'trials.jsonl');
   };
   const readRun = (dir: string) => {

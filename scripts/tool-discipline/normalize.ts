@@ -27,6 +27,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
+import { assertTrialsDirReady, TRIALS_MANIFEST_NAME, TrialsArchiveError } from '../archive/trials.ts';
 import type { WorldEvent } from '../../world/services/events.ts';
 import { isGbrainCall } from '../gbrain-usage.ts';
 
@@ -115,14 +116,33 @@ export interface RunCount { source: string; run: string; included: boolean; reas
 
 export function normalizeBenchmarks(dir: string, counts: RunCount[]): CallRow[] {
   const out: CallRow[] = [];
+  const archiveErrors: string[] = [];
   for (const run of readdirSync(dir).sort()) {
     const runDir = join(dir, run);
+    if (!statSync(runDir).isDirectory()) continue;
     const trialsDir = join(runDir, 'results', 'trials');
-    if (!statSync(runDir).isDirectory() || !existsSync(trialsDir)) continue;
+    const manifestPath = join(runDir, 'results', TRIALS_MANIFEST_NAME);
+    const hasTrials = existsSync(trialsDir);
+    const hasManifest = existsSync(manifestPath);
+    if (!hasTrials && !hasManifest) continue;
     const reason = sealedReason(runDir);
-    const count: RunCount = { source: 'events', run, included: !reason, reason: reason ?? (run.includes('heldout') ? 'held-out name, published results, no sealed material' : 'published results'), files: 0, trials: 0, rows: 0, model: 0, protocol: 0, channel: 0 };
+    if (reason) {
+      if (hasTrials) {
+        counts.push({ source: 'events', run, included: false, reason, files: 0, trials: 0, rows: 0, model: 0, protocol: 0, channel: 0 });
+      }
+      continue;
+    }
+    if (hasManifest) {
+      try {
+        assertTrialsDirReady(trialsDir, ROOT);
+      } catch (err) {
+        archiveErrors.push((err as Error).message);
+        continue;
+      }
+    }
+    if (!hasTrials) continue;
+    const count: RunCount = { source: 'events', run, included: true, reason: run.includes('heldout') ? 'held-out name, published results, no sealed material' : 'published results', files: 0, trials: 0, rows: 0, model: 0, protocol: 0, channel: 0 };
     counts.push(count);
-    if (reason) continue;
     const meta = new Map<string, { harness: string; model: string; termination: string | null }>();
     const tj = join(runDir, 'results', 'trials.jsonl');
     if (existsSync(tj)) for (const line of readFileSync(tj, 'utf8').split('\n')) {
@@ -143,6 +163,9 @@ export function normalizeBenchmarks(dir: string, counts: RunCount[]): CallRow[] 
         out.push(...rows);
       }
     }
+  }
+  if (archiveErrors.length) {
+    throw new TrialsArchiveError(`${archiveErrors.length} eligible run(s) have archived or mismatched results/trials:\n  ${archiveErrors.join('\n  ')}`);
   }
   return out;
 }
@@ -272,7 +295,16 @@ export const INCLUSION_RULE = [
 if (import.meta.main) {
   const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
   const counts: RunCount[] = [];
-  const rows = [...normalizeBenchmarks(arg('--benchmarks') ?? join(ROOT, 'docs', 'benchmarks'), counts)];
+  let rows: CallRow[];
+  try {
+    rows = [...normalizeBenchmarks(arg('--benchmarks') ?? join(ROOT, 'docs', 'benchmarks'), counts)];
+  } catch (err) {
+    if (err instanceof TrialsArchiveError) {
+      console.error(`tool-discipline/normalize: ${err.message}`);
+      process.exit(2);
+    }
+    throw err;
+  }
   const gsta = arg('--gsta');
   if (gsta) rows.push(...normalizeGsta(gsta, counts));
   process.stderr.write(INCLUSION_RULE + '\n' + (gsta ? '' : '  (b) skipped: no --gsta directory given\n') + 'per run:\n' +

@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
 import { validateTrialsManifest, verifyExtractedTrialsDir, type TrialsManifest } from '../archive/trials.ts';
-import { loadEntries, PAIRED_COST_SCHEMA, pairedCostPath, perTaskCosts, readResults } from './build.ts';
+import { ATTEMPT_SUFFIX, loadEntries, PAIRED_COST_SCHEMA, pairedCostPath, perTaskCosts, readResults } from './build.ts';
 import type { Entry, PairedCostCorrection } from './schema.ts';
 
 export class ArchivedTrialsError extends Error {
@@ -197,7 +197,6 @@ export function verifyArchivedPairedCostTable(root: string, entry: Entry): strin
       for (const t of tasks) t.usd += u * (total > 0 ? t.usd / total : 1 / tasks.length);
     }
     const byLex = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-    const attemptSuffix = /\/r(\d+)$/;
     const grouped = new Map<string, Map<string, TrialRecord[]>>();
     for (const t of records) {
       if (!liveCells[t.cell]) continue;
@@ -251,11 +250,11 @@ export function verifyArchivedPairedCostTable(root: string, entry: Entry): strin
             problems.push(`${tableRel}: ${cid}/${tid} outcomes (${commOut}) differ from retained records (${liveOut})`);
           }
           const ts = grouped.get(cid)?.get(tid) ?? [];
-          const suffixed = ts.every((t) => attemptSuffix.test(t.trial_id));
+          const suffixed = ts.every((t) => ATTEMPT_SUFFIX.test(t.trial_id));
           const ordered = suffixed ? ts : [...ts].sort((a, b) => byLex(a.started_at ?? '', b.started_at ?? '') || byLex(a.trial_id, b.trial_id));
           ordered.forEach((t, idx) => {
             if (t.termination !== 'harness_error' && !lookups.has(t.trial_id)) return;
-            const n = suffixed ? Number(attemptSuffix.exec(t.trial_id)![1]) : idx + 1;
+            const n = suffixed ? Number(ATTEMPT_SUFFIX.exec(t.trial_id)![1]) : idx + 1;
             if (commOut[n - 1] !== '0') {
               const why = t.termination === 'harness_error' ? 'harness_error' : 'lookup fail';
               problems.push(`${tableRel}: ${cid}/${tid} attempt ${n} is ${why} in retained records, but committed outcomes has '${commOut[n - 1] ?? ''}'`);

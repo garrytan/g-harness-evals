@@ -472,14 +472,22 @@ export function validateTrialsManifest(
   return errs;
 }
 
+export class TrialsArchiveError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TrialsArchiveError';
+  }
+}
+
 // ---- Safe streaming PAX + ustar tar reader -------------------------------------------------------------------
 export async function readSafeTar(
   stream: ReadableStream<Uint8Array>,
   onEntry: (path: string, data: Uint8Array) => void | Promise<void>,
-  limits: { maxEntries?: number; maxBytes?: number } = {},
+  limits: { maxEntries?: number; maxBytes?: number; maxEntryBytes?: Record<string, number> } = {},
 ): Promise<{ entries: number; bytes: number }> {
   const maxEntries = limits.maxEntries ?? DEFAULT_MAX_ENTRIES;
   const maxBytes = limits.maxBytes ?? DEFAULT_MAX_BYTES;
+  const maxEntryBytes = limits.maxEntryBytes ?? {};
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let have = 0;
@@ -606,6 +614,10 @@ export async function readSafeTar(
 
       entries++;
       if (entries > maxEntries) throw new Error('tar entry count exceeds cap of ' + maxEntries);
+      const entryCap = Object.prototype.hasOwnProperty.call(maxEntryBytes, rawName) ? maxEntryBytes[rawName] : undefined;
+      if (entryCap !== undefined && size > entryCap) {
+        throw new Error('tar entry ' + rawName + ' size ' + size + ' exceeds cap of ' + entryCap);
+      }
       totalBytes += size;
       if (totalBytes > maxBytes) throw new Error('tar uncompressed bytes exceed cap of ' + maxBytes);
 
@@ -1250,16 +1262,29 @@ export async function fetchTrialsArchive(
   let filesListHit = false;
   if (existsSync(filesListDest)) {
     let ok = false;
+    let compressedDigestOk = false;
+    let limitExceeded = false;
     try {
       const st = lstatSync(filesListDest);
       if (st.isFile() && st.size <= SCAN_GZ_MAX && st.size === manifest.files_list.bytes) {
         const rawGz = readFileSync(filesListDest);
         if (rawGz.length === manifest.files_list.bytes && shaBuf(rawGz) === manifest.files_list.sha256) {
-          ok = shaBuf(gunzipSync(rawGz, { maxOutputLength: maxFilesListBytes })) === manifest.tree_sha256;
+          compressedDigestOk = true;
+          try {
+            ok = shaBuf(gunzipSync(rawGz, { maxOutputLength: maxFilesListBytes })) === manifest.tree_sha256;
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException).code;
+            if (maxFilesListBytes < SCAN_GZ_MAX && (code === 'ERR_BUFFER_TOO_LARGE' || err instanceof RangeError)) {
+              limitExceeded = true;
+            }
+          }
         }
       }
     } catch {
       ok = false;
+    }
+    if (compressedDigestOk && limitExceeded) {
+      throw new Error('cached files list ' + manifest.files_list.name + ' exceeds maxFilesListBytes limit of ' + maxFilesListBytes);
     }
     if (ok) {
       filesListHit = true;
@@ -1341,7 +1366,11 @@ export async function fetchTrialsArchive(
         written.set(path, { path, bytes: data.length, sha256: shaBuf(data) });
         totalRaw += data.length;
       },
-      { maxEntries: opts.maxEntries ?? DEFAULT_MAX_ENTRIES, maxBytes: opts.maxBytes ?? DEFAULT_MAX_BYTES },
+      {
+        maxEntries: opts.maxEntries ?? DEFAULT_MAX_ENTRIES,
+        maxBytes: opts.maxBytes ?? DEFAULT_MAX_BYTES,
+        maxEntryBytes: { [FILES_LIST_ENTRY]: maxFilesListBytes },
+      },
     );
 
     await feedDone;
@@ -1430,12 +1459,12 @@ export function assertTrialsDirReady(trialsDir: string, root = ROOT): void {
   const manifestRel = relative(root, manifestPath);
   const trialsRel = relative(root, abs);
   if (!existsSync(abs)) {
-    throw new Error(`${trialsRel} is archived (${manifestRel}); fetch and extract it first with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${trialsRel}`);
+    throw new TrialsArchiveError(`${trialsRel} is archived (${manifestRel}); fetch and extract it first with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${trialsRel}`);
   }
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as TrialsManifest;
   const problems = verifyExtractedTrialsDir(abs, manifest);
   if (problems.length) {
-    throw new Error(`${trialsRel} does not match ${manifestRel}: ${problems.join('; ')}; re-fetch with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${trialsRel} --force`);
+    throw new TrialsArchiveError(`${trialsRel} does not match ${manifestRel}: ${problems.join('; ')}; re-fetch with: bun scripts/archive/trials.ts fetch --manifest ${manifestRel} --extract ${trialsRel} --force`);
   }
 }
 

@@ -30,7 +30,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { loadTask, type Task } from '../../runner/grade/task.ts';
-import { assertTrialsDirReady } from '../archive/trials.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../archive/trials.ts';
 import { ingestedFacts, turnStarts } from '../recall-audit.ts';
 
 type Ev = Parameters<typeof ingestedFacts>[0][number];
@@ -233,8 +233,8 @@ if (import.meta.main) {
       console.error('mechanism: error MECH-CHANNEL-UNKNOWN (pass --world with the world the tasks ran against)');
       process.exit(1);
     }
-    if (/is archived|does not match/.test((e as Error).message)) {
-      console.error(`mechanism: ${(e as Error).message}`);
+    if (e instanceof TrialsArchiveError) {
+      console.error(`mechanism: ${e.message}`);
       process.exit(2);
     }
     throw e;

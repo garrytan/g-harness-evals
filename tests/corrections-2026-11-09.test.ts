@@ -3,7 +3,7 @@
 // against what the corrections, the recall rerun's report and the changelog publish.
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TurnWindow, WorldSnapshot } from '../runner/contracts.ts';
@@ -139,6 +139,23 @@ describe('cross-member recall sizing', () => {
       shared_saves: 1, dm_saves: 0, affected: true, later_reader_read: true, returned_save: 0, other_conversation: true,
     });
     expect(recallSizingMarkdown([])).toContain('| **All** | 0 cells |');
+  });
+
+  test('gbrain-cross-member-recall.ts fails closed (exit 2) when a member-scoped run has archived trials', () => {
+    const dir = scratch('gb-arch');
+    try {
+      mkdirSync(join(dir, '2026-10-29-member-fx/results'), { recursive: true });
+      writeFileSync(
+        join(dir, '2026-10-29-member-fx/results/trials.jsonl'),
+        JSON.stringify({ trial_id: 'r/c/t/r1', cell: 'c', task: 't', grade: 'fail', gbrain: { scope: 'member' } }) + '\n',
+      );
+      writeFileSync(join(dir, '2026-10-29-member-fx/results/trials.manifest.json'), '{}\n');
+      const r = bun(['scripts/corrections/gbrain-cross-member-recall.ts', '--root', dir]);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/is archived/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test.skipIf(PRE_FIX_RECALL_TRIALS.length > 0)('gbrain-cross-member-recall.ts gives the published counts for the runs before the fix', () => {
