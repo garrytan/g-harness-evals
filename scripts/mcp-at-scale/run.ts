@@ -63,7 +63,7 @@ import { ALLOW, TOKEN_PATTERNS } from '../publish-audit.ts';
 import { checkCatalog, loadCatalog, rungServers, type Catalog } from './catalog-load.ts';
 import { DESIGN_FILE, interimUnits, PHASE1_INDEX, PHASE1_INDEX_SCHEMA, type Design } from './analysis/interim.ts';
 import { buildGbrain, GBRAIN_CELLS } from './gbrain.ts';
-import { EGRESS_ENVIRONMENT, gatewayIp, SKIPPED, VARIANTS } from './listing-map.ts';
+import { gatewayIp, jobEnvironment, SKIPPED, VARIANTS } from './listing-map.ts';
 import { acceptableAtRung, materialize, treeSha256, type McpRequest, type PlannedTask } from './materialize.ts';
 import { clusterOf } from './requests/seal.ts';
 import { schemaProblems, type Item } from './requests/sets.ts';
@@ -820,7 +820,7 @@ export async function runShard(l: LoadedSpec, plan: Plan, name: string, o: Shard
       }
       const config = {
         job_name: job, jobs_dir: join(out, 'jobs'), n_attempts: 1, n_concurrent_trials: 1, quiet: true, retry: { max_retries: 0 },
-        environment: { import_path: o.egress ? EGRESS_ENVIRONMENT : 'harbor.environments.docker.docker:DockerEnvironment', delete: true },
+        environment: jobEnvironment({ egress: o.egress, harness: c.harness }),
         verifier: { disable: false },
         agents: [{ name: 'mcp-' + c.cell.variant, import_path: c.cls.includes(':') ? c.cls : 'agents:' + c.cls, model_name: c.cell.model, kwargs: { version: c.version, broker_url: 'http://127.0.0.1:' + o.brokerPort, cell: c.cell.id, attempt: 1 } }],
         tasks: [{ path: taskDir(c, t) }],
