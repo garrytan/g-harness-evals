@@ -97,6 +97,8 @@ describe('the prereg ledger', () => {
     execFileSync('git', ['rm', '-q', 'docs/g/results/top.json', 'docs/g/results/dir/inside.json', 'docs/g/results/lit.txt', 'docs/g/results/sub/deep/trial.jsonl'], { cwd: dir });
     execFileSync('git', ['commit', '-q', '-m', 'archive g results'], { cwd: dir });
     expect(statuses(dir, [gEntry], ledger)).toEqual([['g', 'attested']]);
+    const badEntry: ManifestEntry = { ...gEntry, results: [':(glbo)docs/g/results/*.json'] };
+    expect(() => checkPublic([badEntry], ledger, dir)).toThrow();
   });
 
   test('after the cutover, a preregistration and its results in one commit fail, with or without a ledger entry', async () => {
