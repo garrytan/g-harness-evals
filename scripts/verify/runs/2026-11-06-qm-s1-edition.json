@@ -1,5 +1,6 @@
 {
   "run": "2026-11-06-qm-s1-edition",
+  "uses_trials_archive": true,
   "about": "QM with the gstack edition against plain QM on review tasks, on Opus 5.5 and GPT-6.1 Sol: the frozen analysis (success difference, interval and verdict), the forced-exposure arm, the exposure rate and the report-only counts; and the 2026-11-29 correction: the re-graded main and forced trials under Rules A, B and both, their analyses, the re-graded headroom stage and the Rule A panel check.",
   "requires": [
     "harnesses/qm/gstack/edition-analysis.ts",
@@ -121,7 +122,7 @@
     },
     {
       "what": "The pilot counts (pilot/)",
-      "reason": "pilot-analysis.py reads the pilot's trial folders, which were not committed."
+      "reason": "pilot-analysis.py reads pilot/trials/ (archived in pilot/trials.manifest.json) and is outside the counted-run verify recipe."
     },
     {
       "what": "The Rule A panel labels and the Rule B checkers' replies (correction/rule-a-panel/labels-*.jsonl, raw/ and real-bug-checks/)",

@@ -4,8 +4,11 @@
 # for a person to read. Also lists the tasks that carry the L5 "wrong window" filler line.
 #   python3 docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/negation-flags.py <merged results> <out.json>
 import glob, gzip, json, os, re, sys, tomllib
+root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../..'))
+sys.path.insert(0, os.path.join(root, 'scripts', 'archive'))
+from check_trials import assert_trials_dir_ready
 res, out = sys.argv[1], sys.argv[2]
-root = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../..'))
+assert_trials_dir_ready(os.path.join(res, 'trials'), root, caller='negation-flags')
 tasks = {}
 for d in glob.glob(os.path.join(root, 'tasks/multiuser/*/dev/*/task.toml')):
     name = os.path.basename(os.path.dirname(d))

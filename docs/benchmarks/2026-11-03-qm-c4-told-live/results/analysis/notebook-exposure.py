@@ -15,8 +15,13 @@ import json
 import os
 import sys
 
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../.."))
+sys.path.insert(0, os.path.join(REPO_ROOT, "scripts", "archive"))
+from check_trials import assert_trials_dir_ready
+
 results, tasks = sys.argv[1], sys.argv[2]
 trials_dir = os.path.join(results, "trials")
+assert_trials_dir_ready(trials_dir, REPO_ROOT, caller="notebook-exposure")
 out = {}
 for cell in sorted(os.listdir(trials_dir)):
     rows = {}

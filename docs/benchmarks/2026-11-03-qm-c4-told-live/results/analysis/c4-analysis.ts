@@ -15,11 +15,21 @@ import { clusteredPairedDelta, holmAdjusted, pairObservations, powerNote, seeded
 import { loadTask, type Task } from '../../../../../runner/grade/task.ts';
 import { trialMechanism, trialProviderMechanism } from '../../../../../scripts/v03/mechanism.ts';
 import { turnStarts } from '../../../../../scripts/recall-audit.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../../../scripts/archive/trials.ts';
 
 const argv = process.argv.slice(2);
 const arg = (k: string) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : undefined; };
 const results = arg('results'), tasksDir = arg('tasks');
 if (!results || !tasksDir) { console.error('usage: c4-analysis.ts --results <dir> --tasks <dir>'); process.exit(1); }
+try {
+  assertTrialsDirReady(join(results, 'trials'));
+} catch (err) {
+  if (err instanceof TrialsArchiveError) {
+    console.error('c4-analysis: ' + err.message);
+    process.exit(2);
+  }
+  throw err;
+}
 const SEED = 7, DRAWS = 10000;
 const EXCLUDED = new Set(['model_error', 'infra_error', 'exam_fault']);
 const MODELS = ['opus', 'sol'] as const;

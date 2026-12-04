@@ -741,6 +741,154 @@ describe('committed manifests and archive index check', () => {
     }
   });
 
+  test.skipIf(!hasZstd)('verifyTrialsArchive rejects an oversized inner _trials_archive/files.jsonl before buffering', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trials-verify-cap-'));
+    try {
+      const src = join(dir, 'src');
+      mkdirSync(join(src, 'cell-a/task-1/r1'), { recursive: true });
+      writeFileSync(join(src, 'cell-a/task-1/r1/events.jsonl'), '{"seq":1}\n');
+      const packed = await packTrialsDir({
+        run: '2026-10-25-verify-cap',
+        target: 'results/trials',
+        srcDir: src,
+        outDir: join(dir, 'pack'),
+        level: 3,
+      });
+      // Build a tar whose embedded _trials_archive/files.jsonl is strictly larger than the standalone files_list.gz content
+      const bigInner = new TextEncoder().encode('x'.repeat(4096));
+      const fileBytes = readFileSync(join(src, 'cell-a/task-1/r1/events.jsonl'));
+      const pad = (n: number) => new Uint8Array((512 - (n % 512)) % 512);
+      const chunks: Uint8Array[] = [
+        ...entryHead('_trials_archive/files.jsonl', bigInner.length, 0),
+        bigInner,
+        pad(bigInner.length),
+        ...entryHead('cell-a/task-1/r1/events.jsonl', fileBytes.length, 0),
+        fileBytes,
+        pad(fileBytes.length),
+        new Uint8Array(1024),
+      ];
+      const tarBuf = Buffer.concat(chunks);
+      const z = spawnSync('zstd', ['-3', '-q'], { input: tarBuf });
+      expect(z.status).toBe(0);
+      const partName = packed.manifest.parts[0]!.name;
+      const partPath = join(dir, 'pack', partName);
+      writeFileSync(partPath, z.stdout);
+      const m = structuredClone(packed.manifest);
+      m.parts[0]!.bytes = z.stdout.length;
+      m.parts[0]!.sha256 = createHash('sha256').update(z.stdout).digest('hex');
+      m.totals.bytes_compressed = z.stdout.length;
+      const badManifestPath = join(dir, 'pack', 'bad.manifest.json');
+      writeFileSync(badManifestPath, JSON.stringify(m, null, 2) + '\n');
+      const v = await verifyTrialsArchive(badManifestPath, join(dir, 'pack'));
+      expect(v.ok).toBe(false);
+      expect(v.problems.join('\n')).toMatch(/tar entry _trials_archive\/files\.jsonl size 4096 exceeds cap of/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!hasZstd)('Wave 2c analysis scripts fail closed (exit 2) on archived or partial trials/', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trials-w2c-guards-'));
+    try {
+      const repoRoot = join(import.meta.dir, '..');
+      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() };
+      const res = join(dir, 'results');
+      mkdirSync(join(res, 'trials/cell-a/cn-01/r1'), { recursive: true });
+      writeFileSync(join(res, 'trials/cell-a/cn-01/r1/events.jsonl'), '\n');
+      writeFileSync(join(res, 'manifest.json'), JSON.stringify({ cells: [] }) + '\n');
+      writeFileSync(join(res, 'trials.jsonl'), '\n');
+      const packed = await packTrialsDir({ run: '2026-11-08-w2c-fx', target: 'results/trials', srcDir: join(res, 'trials'), outDir: join(dir, 'pack'), level: 3 });
+      cpSync(packed.manifestPath, join(res, 'trials.manifest.json'));
+      rmSync(join(res, 'trials'), { recursive: true, force: true });
+
+      // skill-resolver/analyze.ts loadTrials fails closed on archived trials
+      const { loadTrials } = await import('../scripts/skill-resolver/analyze.ts');
+      expect(() => loadTrials(res)).toThrow(/is archived/);
+
+      // c4-analysis.ts fails closed (exit 2) instead of silently reading empty events
+      const c4 = spawnSync('bun', ['docs/benchmarks/2026-11-03-qm-c4-told-live/results/analysis/c4-analysis.ts', '--results', res, '--tasks', join(repoRoot, 'tasks/multiuser/v0.3/dev')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(c4.status).toBe(2);
+      expect(c4.stderr).toMatch(/is archived/);
+
+      // Python check_trials.py matches TypeScript tree_sha256 on a valid tree and rejects missing/partial/tampered/symlink trees
+      const pyCheck = (code: string, args: string[] = []) =>
+        spawnSync('python3', ['-c', code, ...args], { cwd: repoRoot, encoding: 'utf8', env });
+      const pyValid = pyCheck(
+        'import json, sys; sys.path.insert(0, "scripts/archive"); import check_trials; ' +
+        'm = json.load(open(sys.argv[1])); print(json.dumps(check_trials.verify_extracted_trials_dir(sys.argv[2], m)))',
+        [join(res, 'trials.manifest.json'), join(dir, 'recheck')],
+      );
+      // Verify on an exact matching copy before removing trials/
+      mkdirSync(join(dir, 'recheck/cell-a/cn-01/r1'), { recursive: true });
+      writeFileSync(join(dir, 'recheck/cell-a/cn-01/r1/events.jsonl'), '\n');
+      const pyValidOk = pyCheck(
+        'import json, sys; sys.path.insert(0, "scripts/archive"); import check_trials; ' +
+        'm = json.load(open(sys.argv[1])); print(json.dumps(check_trials.verify_extracted_trials_dir(sys.argv[2], m)))',
+        [join(res, 'trials.manifest.json'), join(dir, 'recheck')],
+      );
+      expect(pyValid.status).toBe(0);
+      expect(JSON.parse(pyValid.stdout)[0]).toMatch(/directory does not exist/);
+      expect(pyValidOk.status).toBe(0);
+      expect(JSON.parse(pyValidOk.stdout)).toEqual([]);
+
+      // Tampered file bytes fail Python tree_sha256 verification
+      writeFileSync(join(dir, 'recheck/cell-a/cn-01/r1/events.jsonl'), 'x');
+      const pyTamper = pyCheck(
+        'import json, sys; sys.path.insert(0, "scripts/archive"); import check_trials; ' +
+        'm = json.load(open(sys.argv[1])); print(json.dumps(check_trials.verify_extracted_trials_dir(sys.argv[2], m)))',
+        [join(res, 'trials.manifest.json'), join(dir, 'recheck')],
+      );
+      expect(pyTamper.status).toBe(0);
+      expect(JSON.parse(pyTamper.stdout)[0]).toMatch(/tree sha256/);
+
+      // gbrain-access-leaks unmapped.ts, map-unmapped.ts, and content-check.ts fail closed (exit 2)
+      for (const sc of [
+        'docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/unmapped.ts',
+        'docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/map-unmapped.ts',
+        'docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/content-check.ts',
+      ]) {
+        const u = spawnSync('bun', [sc, '--results', res, '--out', join(dir, 'out.json')], { cwd: repoRoot, encoding: 'utf8', env });
+        expect(u.status).toBe(2);
+        expect(u.stderr).toMatch(/is archived/);
+      }
+
+      // Python Wave 2c scripts fail closed (exit 2) when archived
+      const nbMissing = spawnSync('python3', ['docs/benchmarks/2026-11-03-qm-c4-told-live/results/analysis/notebook-exposure.py', res, join(repoRoot, 'tasks/multiuser/v0.3/dev')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(nbMissing.status).toBe(2);
+      expect(nbMissing.stderr).toMatch(/is archived/);
+      const nfMissing = spawnSync('python3', ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/negation-flags.py', res, join(dir, 'nf.json')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(nfMissing.status).toBe(2);
+      expect(nfMissing.stderr).toMatch(/is archived/);
+      for (const sc of ['docs/benchmarks/2026-11-06-qm-s1-edition/analysis/report-extras.py', 'docs/benchmarks/2026-11-06-qm-s1-edition/pilot/pilot-analysis.py']) {
+        const r = spawnSync('python3', [sc], { cwd: repoRoot, encoding: 'utf8', env });
+        expect(r.status).toBe(2);
+        expect(r.stderr).toMatch(/is archived/);
+      }
+
+      // Partial/mismatched trials dir also fails closed for TS and Python scripts, leaving existing outputs untouched
+      mkdirSync(join(res, 'trials'), { recursive: true });
+      mkdirSync(join(res, 'analysis'), { recursive: true });
+      const sentinelPath = join(res, 'analysis', 'notebook-exposure.json');
+      writeFileSync(sentinelPath, '{"sentinel":true}\n');
+      expect(() => loadTrials(res)).toThrow(/does not match/);
+      const c4Part = spawnSync('bun', ['docs/benchmarks/2026-11-03-qm-c4-told-live/results/analysis/c4-analysis.ts', '--results', res, '--tasks', join(repoRoot, 'tasks/multiuser/v0.3/dev')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(c4Part.status).toBe(2);
+      expect(c4Part.stderr).toMatch(/does not match/);
+      const ccPart = spawnSync('bun', ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/content-check.ts', '--results', res, '--out', join(dir, 'cc.json')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(ccPart.status).toBe(2);
+      expect(ccPart.stderr).toMatch(/does not match/);
+      const nbPart = spawnSync('python3', ['docs/benchmarks/2026-11-03-qm-c4-told-live/results/analysis/notebook-exposure.py', res, join(repoRoot, 'tasks/multiuser/v0.3/dev')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(nbPart.status).toBe(2);
+      expect(nbPart.stderr).toMatch(/does not match/);
+      expect(readFileSync(sentinelPath, 'utf8')).toBe('{"sentinel":true}\n');
+      const nfPart = spawnSync('python3', ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/negation-flags.py', res, join(dir, 'nf.json')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(nfPart.status).toBe(2);
+      expect(nfPart.stderr).toMatch(/does not match/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('this repository has zero invalid committed trials.manifest.json files', () => {
     expect(checkCommittedTrialManifests()).toEqual([]);
   });

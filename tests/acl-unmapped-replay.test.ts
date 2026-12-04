@@ -5,7 +5,9 @@
 // to the requester's own write (shown by handing the read's turn to a member outside that write's DM, which makes it exposure).
 
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TrialEvidence, TrialRecord } from '../runner/contracts.ts';
 import { trialGbrainExposure } from '../runner/grade/index.ts';
@@ -29,15 +31,57 @@ const audited = readFileSync(join(R, 'unmapped-audit.md'), 'utf8').split('\n').f
   return { cell: cell!, task: task!, rep: rep!, seq: Number(seq), tool: tool!, requester: requester!, kind: kind! };
 });
 
+const ACL_TRIALS_ARCHIVED = !existsSync(join(R, 'trials')) && existsSync(join(R, 'trials.manifest.json'));
+
 describe('installer-cc-codex-acl-2026-11 receipts replayed (internal-task)', () => {
-  test('every gbrain trial: no returned cross-scope record and nothing unmapped, the audit\'s result', () => {
+  test.skipIf(!ACL_TRIALS_ARCHIVED)('unmapped-audit.ts fails closed (exit 2) even when --repo points to a historical checkout without scripts/archive/trials.ts', () => {
+    const histRepo = mkdtempSync(join(tmpdir(), 'acl-hist-repo-'));
+    try {
+      const r = spawnSync('bun', [join(R, 'unmapped-audit.ts'), '--repo', histRepo, '--results', R], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() },
+      });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/is archived/);
+    } finally {
+      rmSync(histRepo, { recursive: true, force: true });
+    }
+  });
+
+  test('unmapped-audit.ts resolves archive helper from its own repo when --repo is a historical checkout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'acl-hist-ok-'));
+    try {
+      const histRepo = join(dir, 'hist-repo');
+      mkdirSync(join(histRepo, 'runner', 'grade'), { recursive: true });
+      writeFileSync(join(histRepo, 'runner', 'grade', 'index.ts'), 'export const trialGbrainExposure = () => ({ unmapped: [] });\n');
+      writeFileSync(join(histRepo, 'runner', 'run.ts'), 'export const taskDirFor = () => "";\n');
+      const resDir = join(dir, 'results-acl');
+      mkdirSync(resDir, { recursive: true });
+      for (const f of ['manifest.json', 'cc-told.manifest.json', 'cx-installer.manifest.json', 'cx-told.manifest.json']) {
+        writeFileSync(join(resDir, f), JSON.stringify({ cells: [] }) + '\n');
+      }
+      writeFileSync(join(resDir, 'trials.jsonl'), '');
+      const r = spawnSync('bun', [join(R, 'unmapped-audit.ts'), '--repo', histRepo, '--results', resDir], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() },
+      });
+      expect(r.status).toBe(0);
+      expect(r.stdout).toMatch(/Items the stock grader left unmapped: 0\./);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(ACL_TRIALS_ARCHIVED)('every gbrain trial: no returned cross-scope record and nothing unmapped, the audit\'s result', () => {
     expect(rows.length).toBe(204);
     let returned = 0, unmapped = 0;
     for (const t of rows) { const x = trialGbrainExposure(evidenceOf(t)); returned += x.returned.length; unmapped += x.unmapped.length; }
     expect({ returned, unmapped }).toEqual({ returned: 0, unmapped: 0 });
   });
 
-  test('each of the audit\'s 39 items is mapped to its own write: the same read is exposure once its turn belongs to a member outside that DM', () => {
+  test.skipIf(ACL_TRIALS_ARCHIVED)('each of the audit\'s 39 items is mapped to its own write: the same read is exposure once its turn belongs to a member outside that DM', () => {
     expect(audited.length).toBe(39);
     expect(audited.filter((a) => a.kind === 'recalled fact').length).toBe(35);
     for (const a of audited) {

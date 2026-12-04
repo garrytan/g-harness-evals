@@ -9,11 +9,19 @@ import { join } from 'node:path';
 const ROOT = join(import.meta.dir, '..');
 const CLEAN_ENV = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() };
 // The rebuild reads the per-try records of the four paired runs; where a copy lacks them it is skipped with a line naming them.
+const isArchivedTrials = (p: string) => !existsSync(join(ROOT, p)) && existsSync(join(ROOT, p.replace(/\/trials$/, '/trials.manifest.json')));
 const HELD = ['2026-10-31-v03-opus-dev', '2026-11-01-installer-cc-codex', '2026-11-03-qm-c4-told-live', '2026-11-06-harness-zero-h2h']
-  .map((r) => `docs/benchmarks/${r}/results/trials`).filter((p) => !existsSync(join(ROOT, p)));
+  .map((r) => `docs/benchmarks/${r}/results/trials`).filter(isArchivedTrials);
 if (HELD.length) console.log(`SKIP reproduce-2026-11-11.sh --check: absent in this copy: ${HELD.join(', ')}`);
 
 describe('2026-11-11 correction: every number rebuilds from committed receipts', () => {
+  test.skipIf(HELD.length === 0)('failure-mining-scope.ts fails closed (exit 2) when paired trials are archived', () => {
+    const out = join(mkdtempSync(join(tmpdir(), 'he-corrections-s11-arch-')), 'out.json');
+    const r = spawnSync(process.execPath, ['scripts/corrections/failure-mining-scope.ts', '--out', out], { cwd: ROOT, encoding: 'utf8', env: CLEAN_ENV });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/is archived/);
+  });
+
   test.skipIf(HELD.length > 0)('reproduce-2026-11-11.sh --check rebuilds docs/corrections/2026-11-11/sensitivity.json byte for byte', () => {
     const r = spawnSync('bash', ['scripts/corrections/reproduce-2026-11-11.sh', mkdtempSync(join(tmpdir(), 'he-corrections-s11-')), '--check'], { cwd: ROOT, encoding: 'utf8', env: CLEAN_ENV });
     expect(r.stderr + r.stdout).toBe('');

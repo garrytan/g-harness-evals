@@ -967,19 +967,23 @@ export async function verifyTrialsArchive(
   let totalRaw = 0;
 
   try {
-    await readSafeTar(zstd.stdout, (path, data) => {
-      if (path === FILES_LIST_ENTRY) {
-        innerFilesRaw = new Uint8Array(data);
-        return;
-      }
-      const hits = scanTrialFile(path, data);
-      if (hits.length) {
-        const shown = hits.some((h) => h.startsWith('secret-in-path:')) ? '[path withheld]' : path;
-        problems.push('safety hit in ' + shown + ': ' + hits.join(', '));
-      }
-      seen.set(path, { path, bytes: data.length, sha256: shaBuf(data) });
-      totalRaw += data.length;
-    });
+    await readSafeTar(
+      zstd.stdout,
+      (path, data) => {
+        if (path === FILES_LIST_ENTRY) {
+          innerFilesRaw = new Uint8Array(data);
+          return;
+        }
+        const hits = scanTrialFile(path, data);
+        if (hits.length) {
+          const shown = hits.some((h) => h.startsWith('secret-in-path:')) ? '[path withheld]' : path;
+          problems.push('safety hit in ' + shown + ': ' + hits.join(', '));
+        }
+        seen.set(path, { path, bytes: data.length, sha256: shaBuf(data) });
+        totalRaw += data.length;
+      },
+      { maxEntryBytes: { [FILES_LIST_ENTRY]: filesListRaw!.length } },
+    );
   } catch (e) {
     problems.push('tar read failed: ' + (e as Error).message);
     try { zstd.kill(); } catch { /* ignore */ }

@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Summarise the QM exposure pilot (uncounted, edition arm). Grades nothing."""
-import json, pathlib
+import json, os, pathlib, sys
 
 here = pathlib.Path(__file__).resolve().parent
+repo_root = os.path.abspath(os.path.join(str(here), "../../../.."))
+sys.path.insert(0, os.path.join(repo_root, "scripts", "archive"))
+from check_trials import assert_trials_dir_ready
+
+assert_trials_dir_ready(str(here / "trials"), repo_root, caller="pilot-analysis")
 turns = [json.loads(l) for l in (here / "turns.jsonl").read_text().splitlines() if l.strip()]
 plain = {}
 for l in (here.parent / "headroom" / "turns.jsonl").read_text().splitlines():

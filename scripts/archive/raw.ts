@@ -15,6 +15,8 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { recipeRequirements, type Recipe } from '../verify/recipes.ts';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { ALLOW, TOKEN_PATTERNS } from '../publish-audit.ts';
 
@@ -430,13 +432,22 @@ export const START = '<!-- data-archive:start (generated from docs/archive/index
 export const END = '<!-- data-archive:end -->';
 const gb = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(1) + ' MB');
 
+function isTrackedInRepo(root: string, rel: string): boolean {
+  const clean = rel.replace(/^\/+|\/+$/g, '');
+  if (!clean) return false;
+  const r = spawnSync('git', ['ls-files', '--', clean], { cwd: root, encoding: 'utf8' });
+  if (r.status !== 0) return existsSync(join(root, clean));
+  return r.stdout.trim().length > 0;
+}
+
 function trialsRebuildHint(root: string, run: string): string {
   const recipePath = join(root, 'scripts/verify/runs', run + '.json');
   if (!existsSync(recipePath)) return '';
   try {
-    const recipe = JSON.parse(readFileSync(recipePath, 'utf8')) as { requires?: string[]; steps?: unknown[] };
+    const recipe = JSON.parse(readFileSync(recipePath, 'utf8')) as Recipe;
     if (!recipe.steps?.length) return '';
-    const missing = (recipe.requires ?? []).filter((req) => !existsSync(join(root, req)));
+    const hasGit = existsSync(join(root, '.git'));
+    const missing = recipeRequirements(recipe).filter((req) => (hasGit ? !isTrackedInRepo(root, req) : !existsSync(join(root, req))));
     if (missing.length) {
       return '; full rebuild with `bun run verify --run ' + run + ' --fetch-archives` also requires ' + missing.map((r) => '`' + r + '`').join(', ') + ' (not in the public checkout)';
     }

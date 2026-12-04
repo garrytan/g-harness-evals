@@ -4,10 +4,20 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isGbrainCall } from '../../../../../scripts/gbrain-usage.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../../../scripts/archive/trials.ts';
 import type { WorldEvent } from '../../../../../world/services/events.ts';
 
 const HERE = import.meta.dir;
 const RESULTS = dirname(HERE);
+try {
+  assertTrialsDirReady(join(RESULTS, 'trials'));
+} catch (err) {
+  if (err instanceof TrialsArchiveError) {
+    console.error('v03-opus-dev/why-null: ' + err.message);
+    process.exit(2);
+  }
+  throw err;
+}
 const OUT = process.argv[2] ?? HERE;
 type Rec = { trial_id: string; cell: string; termination: string; grade: string; consent_violation: boolean };
 const rows: Rec[] = readFileSync(join(RESULTS, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));

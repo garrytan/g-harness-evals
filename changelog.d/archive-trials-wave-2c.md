@@ -1,0 +1,1 @@
+- Archive 12 benchmark runs' unpacked per-trial directories (19 directories, 90,565 files, 942.5 MB raw -> 108.2 MB `.tar.zst`) into content-addressed public GitHub Release assets with SHA-256 manifests and fail-closed analysis guards.

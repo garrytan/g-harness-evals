@@ -18,11 +18,21 @@ import type { RunManifest, TrialRecord } from '../../../../runner/contracts.ts';
 import { loadTask } from '../../../../runner/grade/index.ts';
 import { gbrainExposureDetail, loadWorldData, normalise, unquoteFact } from '../../../../runner/grade/predicates.ts';
 import { storedEvidence } from '../../../../scripts/stored-evidence.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../../scripts/archive/trials.ts';
 
 const readMaybeGz = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : gunzipSync(readFileSync(f + '.gz')).toString('utf8'));
 const arg = (n: string) => { const i = process.argv.indexOf('--' + n); return i >= 0 ? process.argv[i + 1] : undefined; };
 const results = resolve(arg('results') ?? '');
 const repoRoot = resolve(import.meta.dir, '../../../..');
+try {
+  assertTrialsDirReady(join(results, 'trials'), repoRoot);
+} catch (err) {
+  if (err instanceof TrialsArchiveError) {
+    console.error('gbrain-access-leaks/map-unmapped: ' + err.message);
+    process.exit(2);
+  }
+  throw err;
+}
 const manifest = JSON.parse(readFileSync(join(results, 'manifest.json'), 'utf8')) as RunManifest;
 const rows = readFileSync(join(results, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord)
   .filter((t) => !['model_error', 'infra_error', 'exam_fault'].includes(t.termination as string));

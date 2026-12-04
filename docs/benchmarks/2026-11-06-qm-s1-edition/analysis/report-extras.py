@@ -13,9 +13,13 @@ import collections
 import json
 import os
 import statistics
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.abspath(os.path.join(HERE, '../../../..'))
+sys.path.insert(0, os.path.join(REPO_ROOT, 'scripts', 'archive'))
+from check_trials import assert_trials_dir_ready
 LISTING = 'gstack-review \u2014 Use before merging'
 
 
@@ -30,6 +34,7 @@ def short(model):
 
 out = {'failure_modes': {}, 'skill_list_in_first_request': {}, 'median_wall_s': {}}
 for stage in ['main', 'forced']:
+    assert_trials_dir_ready(os.path.join(ROOT, stage, 'trials'), REPO_ROOT, caller='report-extras')
     turns = {t['trial_id']: t for t in rows(os.path.join(ROOT, stage, 'turns.jsonl'))}
     grades = rows(os.path.join(ROOT, stage, 'grades.jsonl'))
     modes = collections.defaultdict(collections.Counter)

@@ -365,13 +365,25 @@ describe('docs/archive/index.json', () => {
       );
       expect(block('2026-11-02-public', entry, t)).toContain('(or rebuild with `bun run verify --run 2026-11-02-public --fetch-archives`).');
 
-      // Recipe with missing private requires -> qualified hint
+      // Recipe with missing private requires and missing step script -> lists both
       writeFileSync(
         join(t, 'scripts/verify/runs/2026-11-02-private.json'),
-        JSON.stringify({ run: '2026-11-02-private', requires: ['tasks/multiuser/v0.4'], steps: [{ cmd: ['echo', 'ok'] }] }),
+        JSON.stringify({
+          run: '2026-11-02-private',
+          requires: ['tasks/multiuser/v0.4'],
+          steps: [{ cmd: ['bun', 'scripts/v04/cal-report.ts'] }],
+        }),
       );
       const priv = block('2026-11-02-private', entry, t);
-      expect(priv).toContain('also requires `tasks/multiuser/v0.4` (not in the public checkout).');
+      expect(priv).toContain('also requires `tasks/multiuser/v0.4`, `scripts/v04/cal-report.ts` (not in the public checkout).');
+
+      // In a git repo, untracked local files do not alter block() output
+      const init = Bun.spawnSync(['git', 'init', '-q'], { cwd: t });
+      expect(init.exitCode).toBe(0);
+      mkdirSync(join(t, 'tasks/multiuser/v0.4'), { recursive: true });
+      writeFileSync(join(t, 'tasks/multiuser/v0.4/local.json'), '{}\n');
+      const privWithUntracked = block('2026-11-02-private', entry, t);
+      expect(privWithUntracked).toBe(priv);
     } finally {
       rmSync(t, { recursive: true, force: true });
     }
