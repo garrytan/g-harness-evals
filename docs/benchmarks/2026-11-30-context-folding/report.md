@@ -61,6 +61,8 @@ After every counted trial had finished, we added [Amendment 2](PREREGISTRATION.m
 
 Verdict on folding at a 64K budget: KEEP. Folding holds the pass rate and cuts spend, so it should replace OpenClaw's own summary when the context fills up. The context tool should be on for Sol.
 
+- **Settled:** folding with `unfold(id)` ships in gbrain's OpenClaw context engine in place of OpenClaw's own summary; the context tool is turned on for GPT-6.2 Sol only; OpenClaw's compaction failures at a 64K budget go upstream as a bug report.
+
 Next time:
 
 - **Test the context tool on Opus** once OpenClaw gives the context engine the current turn and a token budget on Opus's path.
