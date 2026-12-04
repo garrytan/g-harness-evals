@@ -113,9 +113,13 @@ export function validateRecipe(root: string, r: Recipe): string[] {
 
 // Paths a recipe needs that this copy of the repository may not have (the public export leaves some private folders
 // out): its own requires list plus the script each step runs.
-export function missingRequirements(root: string, r: Recipe): string[] {
+export function recipeRequirements(r: Recipe): string[] {
   const scripts = (r.steps ?? []).map((s) => (s.cmd ?? []).find((a, i) => i > 0 && !a.startsWith('-') && /\.(ts|py)$/.test(a) && !a.includes('{')) ?? '').filter(Boolean);
-  return [...new Set([...(r.requires ?? []), ...scripts])].filter((p) => !existsSync(join(root, p)));
+  return [...new Set([...(r.requires ?? []), ...scripts])];
+}
+
+export function missingRequirements(root: string, r: Recipe): string[] {
+  return recipeRequirements(r).filter((p) => !existsSync(join(root, p)));
 }
 
 export function volatileHoldsNumber(committed: unknown): boolean {

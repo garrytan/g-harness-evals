@@ -741,6 +741,52 @@ describe('committed manifests and archive index check', () => {
     }
   });
 
+  test.skipIf(!hasZstd)('verifyTrialsArchive rejects an oversized inner _trials_archive/files.jsonl before buffering', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trials-verify-cap-'));
+    try {
+      const src = join(dir, 'src');
+      mkdirSync(join(src, 'cell-a/task-1/r1'), { recursive: true });
+      writeFileSync(join(src, 'cell-a/task-1/r1/events.jsonl'), '{"seq":1}\n');
+      const packed = await packTrialsDir({
+        run: '2026-10-25-verify-cap',
+        target: 'results/trials',
+        srcDir: src,
+        outDir: join(dir, 'pack'),
+        level: 3,
+      });
+      // Build a tar whose embedded _trials_archive/files.jsonl is strictly larger than the standalone files_list.gz content
+      const bigInner = new TextEncoder().encode('x'.repeat(4096));
+      const fileBytes = readFileSync(join(src, 'cell-a/task-1/r1/events.jsonl'));
+      const pad = (n: number) => new Uint8Array((512 - (n % 512)) % 512);
+      const chunks: Uint8Array[] = [
+        ...entryHead('_trials_archive/files.jsonl', bigInner.length, 0),
+        bigInner,
+        pad(bigInner.length),
+        ...entryHead('cell-a/task-1/r1/events.jsonl', fileBytes.length, 0),
+        fileBytes,
+        pad(fileBytes.length),
+        new Uint8Array(1024),
+      ];
+      const tarBuf = Buffer.concat(chunks);
+      const z = spawnSync('zstd', ['-3', '-q'], { input: tarBuf });
+      expect(z.status).toBe(0);
+      const partName = packed.manifest.parts[0]!.name;
+      const partPath = join(dir, 'pack', partName);
+      writeFileSync(partPath, z.stdout);
+      const m = structuredClone(packed.manifest);
+      m.parts[0]!.bytes = z.stdout.length;
+      m.parts[0]!.sha256 = createHash('sha256').update(z.stdout).digest('hex');
+      m.totals.bytes_compressed = z.stdout.length;
+      const badManifestPath = join(dir, 'pack', 'bad.manifest.json');
+      writeFileSync(badManifestPath, JSON.stringify(m, null, 2) + '\n');
+      const v = await verifyTrialsArchive(badManifestPath, join(dir, 'pack'));
+      expect(v.ok).toBe(false);
+      expect(v.problems.join('\n')).toMatch(/tar entry _trials_archive\/files\.jsonl size 4096 exceeds cap of/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('this repository has zero invalid committed trials.manifest.json files', () => {
     expect(checkCommittedTrialManifests()).toEqual([]);
   });
