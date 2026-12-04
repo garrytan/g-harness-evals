@@ -293,8 +293,9 @@ function scanStateMode(sources: string[], records: Rec[], cScanOut: string, proo
   const wanted = records.filter(r => r.harness === 'openclaw' || r.harness === 'claude-code');
   for (const src of sources) {
     if (statSync(src).isDirectory()) {
-      if (existsSync(join(src, 'trials.manifest.json'))) assertTrialsDirReady(join(src, 'trials'));
-      scanTrials(existsSync(join(src, 'trials')) ? join(src, 'trials') : src, wanted);
+      const trialsDir = existsSync(join(src, 'trials')) || existsSync(join(src, 'trials.manifest.json')) ? join(src, 'trials') : src;
+      assertTrialsDirReady(trialsDir);
+      scanTrials(trialsDir, wanted);
       continue;
     }
     for (const cell of [...new Set(wanted.map(r => r.cell))].sort()) {
@@ -308,6 +309,13 @@ function scanStateMode(sources: string[], records: Rec[], cScanOut: string, proo
         if (existsSync(join(x, 'trials', cell))) { scanTrials(join(x, 'trials'), wanted.filter(r => r.cell === cell)); console.log(`scanned ${cell} from ${basename(src)}`); }
       } finally { rmSync(x, { recursive: true, force: true }); }
     }
+  }
+  const wantOc = wanted.some(r => r.harness === 'openclaw');
+  const wantCc = wanted.some(r => r.harness === 'claude-code');
+  if ((wantOc && Object.keys(cScan).length === 0) || (wantCc && Object.keys(proofs).length === 0)) {
+    throw new TrialsArchiveError(
+      'scan-state found no state/ directories for requested openclaw/claude-code trials; the public per-trial archive excludes harness state/ and workspace/. Fetch the state-bearing raw archive (raw-2026-11-17-gbrain-install--run) instead.',
+    );
   }
   writeFileSync(cScanOut, JSON.stringify({ about: C_SCAN_ABOUT, trials: sortedKeys(cScan) }, null, 1) + '\n');
   writeFileSync(proofOut, JSON.stringify({ about: PROOF_ABOUT, trials: sortedKeys(proofs) }, null, 1) + '\n');

@@ -873,6 +873,25 @@ describe('committed manifests and archive index check', () => {
       expect(schemaErrs.join('; ')).toMatch(/files_list/);
       expect(schemaErrs.join('; ')).toMatch(/parts/);
 
+      // Shared negative cases: both TS validateTrialsManifest and Python validate_trials_manifest reject oversized files_list, null source_commit, and trailing-newline sha256
+      const badCases = [
+        { ...structuredClone(fullM), files_list: { ...fullM.files_list, bytes: 512 * 1024 * 1024 + 1 } },
+        { ...structuredClone(fullM), source_commit: null },
+        { ...structuredClone(fullM), parts: [{ ...fullM.parts[0], sha256: fullM.parts[0].sha256 + '\n' }] },
+      ];
+      for (let i = 0; i < badCases.length; i++) {
+        expect(validateTrialsManifest(badCases[i]).length).toBeGreaterThan(0);
+        const badPath = join(dir, `bad-case-${i}.manifest.json`);
+        writeFileSync(badPath, JSON.stringify(badCases[i]) + '\n');
+        const pyBad = pyCheck(
+          'import json, sys; sys.path.insert(0, "scripts/archive"); import check_trials; ' +
+          'm = json.load(open(sys.argv[1])); print(json.dumps(check_trials.validate_trials_manifest(m)))',
+          [badPath],
+        );
+        expect(pyBad.status).toBe(0);
+        expect(JSON.parse(pyBad.stdout).length).toBeGreaterThan(0);
+      }
+
       // Test qm-s1 Python scripts in a temporary copy at the same 4-level depth (never depends on checkout state)
       mkdirSync(join(repoRoot, '.verify-scratch'), { recursive: true });
       const qmTmpRoot = mkdtempSync(join(repoRoot, '.verify-scratch', 'qm-s1-guard-'));
@@ -943,6 +962,47 @@ describe('committed manifests and archive index check', () => {
       const nfPart = spawnSync('python3', ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/negation-flags.py', res, join(dir, 'nf.json')], { cwd: repoRoot, encoding: 'utf8', env });
       expect(nfPart.status).toBe(2);
       expect(nfPart.stderr).toMatch(/does not match/);
+
+      // rescore.ts --scan-state rejects both <parent> and <parent>/trials on partial extraction, and refuses state-less public archives without overwriting existing scan/proof outputs
+      const ocRecord = JSON.stringify({
+        trial_id: 'gbrain-install-2026-11/cell-a/cn-01/r1',
+        cell: 'cell-a',
+        harness: 'openclaw',
+        install: { nonce: 'TestNonce', finish: { reply: false, gbrain_call: false, brain: false, outside_brain: [] } },
+      }) + '\n';
+      const ocTrialsFile = join(dir, 'oc-trials.jsonl');
+      const sentinelCScan = join(dir, 'c-scan.sentinel.json');
+      const sentinelProof = join(dir, 'proof.sentinel.json');
+      writeFileSync(ocTrialsFile, ocRecord);
+      writeFileSync(sentinelCScan, '{"sentinel":"c-scan"}\n');
+      writeFileSync(sentinelProof, '{"sentinel":"proof"}\n');
+      for (const scanSrc of [res, join(res, 'trials')]) {
+        const rsPart = spawnSync('bun', [
+          'docs/benchmarks/2026-11-17-gbrain-install/results/rescore/rescore.ts',
+          '--scan-state', scanSrc,
+          '--trials', ocTrialsFile,
+          '--c-scan', sentinelCScan,
+          '--settings-proof', sentinelProof,
+          '--scratch', join(dir, 'rs-scratch'),
+        ], { cwd: repoRoot, encoding: 'utf8', env });
+        expect(rsPart.status).toBe(2);
+        expect(rsPart.stderr).toMatch(/does not match/);
+      }
+      // Restore valid manifest-matching transcript-only tree (no state/) -> must fail closed and preserve outputs
+      mkdirSync(join(res, 'trials/cell-a/cn-01/r1'), { recursive: true });
+      writeFileSync(join(res, 'trials/cell-a/cn-01/r1/events.jsonl'), '\n');
+      const rsNoState = spawnSync('bun', [
+        'docs/benchmarks/2026-11-17-gbrain-install/results/rescore/rescore.ts',
+        '--scan-state', join(res, 'trials'),
+        '--trials', ocTrialsFile,
+        '--c-scan', sentinelCScan,
+        '--settings-proof', sentinelProof,
+        '--scratch', join(dir, 'rs-scratch'),
+      ], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(rsNoState.status).toBe(2);
+      expect(rsNoState.stderr).toMatch(/raw-2026-11-17-gbrain-install--run/);
+      expect(readFileSync(sentinelCScan, 'utf8')).toBe('{"sentinel":"c-scan"}\n');
+      expect(readFileSync(sentinelProof, 'utf8')).toBe('{"sentinel":"proof"}\n');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

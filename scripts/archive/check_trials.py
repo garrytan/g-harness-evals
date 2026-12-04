@@ -17,10 +17,11 @@ import sys
 TRIALS_ARCHIVE_SCHEMA = "harness-evals/trials-archive/1"
 TRIALS_MANIFEST_NAME = "trials.manifest.json"
 ALLOWED_ARCHIVE_REPOS = frozenset({"garrytan/g-harness-evals", "garrytan/harness-evals"})
-HEX64 = re.compile(r"^[0-9a-f]{64}$")
-HEX40 = re.compile(r"^[0-9a-f]{40}$")
-SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-SAFE_TAG = re.compile(r"^trials-[A-Za-z0-9][A-Za-z0-9._-]*$")
+SCAN_GZ_MAX = 512 * 1024 * 1024
+HEX64 = re.compile(r"^[0-9a-f]{64}\Z")
+HEX40 = re.compile(r"^[0-9a-f]{40}\Z")
+SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+SAFE_TAG = re.compile(r"^trials-[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 
 
 def _validate_safe_rel_path(rel: str) -> str | None:
@@ -108,7 +109,7 @@ def validate_trials_manifest(manifest: object) -> list[str]:
         errs.append("tag must match trials-<name>")
     if not _is_iso_timestamp(manifest.get("created_at")):
         errs.append("created_at must be an ISO-8601 timestamp")
-    if "source_commit" in manifest and manifest["source_commit"] is not None:
+    if "source_commit" in manifest:
         sc = manifest["source_commit"]
         if not isinstance(sc, str) or not HEX40.match(sc):
             errs.append("source_commit must be a 40-character lowercase hex commit id")
@@ -133,7 +134,9 @@ def validate_trials_manifest(manifest: object) -> list[str]:
 
     repo_str = repo if isinstance(repo, str) else ""
     tag_str = tag if isinstance(tag, str) else ""
-    _validate_asset(manifest.get("files_list"), "files_list", repo_str, tag_str, errs)
+    fl_bytes = _validate_asset(manifest.get("files_list"), "files_list", repo_str, tag_str, errs)
+    if fl_bytes > SCAN_GZ_MAX:
+        errs.append(f"files_list.bytes exceeds maximum {SCAN_GZ_MAX}")
     parts = manifest.get("parts")
     if not isinstance(parts, list) or len(parts) == 0:
         errs.append("parts must be a non-empty array")

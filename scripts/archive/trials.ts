@@ -336,7 +336,7 @@ function isTarBuffer(buf: Uint8Array): boolean {
 }
 
 const APPROVED_PUBLIC_PERSONAL_HITS: Readonly<Record<string, string>> = {
-  // Already-public gbrain-install-2026-11 transcripts whose only EXTRA_PATTERNS hit is a public gbrain README reference.
+  // Already-public gbrain-install-2026-11 transcripts whose only EXTRA_PATTERNS hit is public gbrain repo text (CLAUDE.md, llms-full.txt, and git ls-remote branch names).
   'codex-sol-paste-gbrain-install/gbrain-install/r6/logs/turns/turn-0001.codex.jsonl':
     '01ecf005c3af02114828ba9918f9f53adeee596055c3add4fd2a9ff6ff2d9b42',
   'hermes-particle-bare-gbrain-install/gbrain-install/r5/logs/turns/turn-0001.hermes-session.jsonl':
