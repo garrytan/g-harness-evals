@@ -1,0 +1,58 @@
+{
+  "run": "2026-11-30-context-folding",
+  "about": "context-folding-2026-12: fold, OpenClaw's own compaction and a model-driven context tool at a 64,000-token request budget in OpenClaw 2026.11.12, on 80 SWE-rebench issues with Opus 5.5 and GPT-6.2 Sol. The preregistered analysis (scripts/frontier-harbor/d1-analyze.ts with analysis-spec.json) behind report.md, read with the post-data top-up (results/merged/) and as preregistered (results/as-preregistered/).",
+  "steps": [
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-harbor/d1-analyze.ts",
+        "--audit",
+        "{run}/results/merged/context-audit.jsonl",
+        "--trials",
+        "{run}/results/merged/trials.jsonl",
+        "--spec",
+        "{run}/analysis-spec.json",
+        "--out",
+        "{run}/results/analysis"
+      ],
+      "outputs": [
+        "results/analysis/analysis.json",
+        "results/analysis/analysis.md"
+      ],
+      "timeout_s": 600
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-harbor/d1-analyze.ts",
+        "--audit",
+        "{run}/results/as-preregistered/context-audit.jsonl",
+        "--trials",
+        "{run}/results/as-preregistered/trials.jsonl",
+        "--spec",
+        "{run}/analysis-spec.json",
+        "--out",
+        "{run}/results/analysis-as-preregistered"
+      ],
+      "outputs": [
+        "results/analysis-as-preregistered/analysis.json",
+        "results/analysis-as-preregistered/analysis.md"
+      ],
+      "timeout_s": 600
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "The trial records (results/merged/trials.jsonl and results/as-preregistered/trials.jsonl)",
+      "reason": "scripts/frontier-harbor/to-trials.ts wrote them on the run controller from each shard's Harbor job folders, and merge-stages.ts put the 16 rerun1 records in place of the refused ones (results/merged/merge.json); verify uses them as this run's receipts. The shard folders are in the private raw archive listed in reproduce.md."
+    },
+    {
+      "what": "The per-trial budget audit (results/merged/context-audit.jsonl and results/as-preregistered/context-audit.jsonl)",
+      "reason": "scripts/frontier-harbor/context-audit.ts reads each shard's proxy capture and agent files, which stay in the private raw archive listed in reproduce.md because captured requests carry OpenClaw's own system prompt and the providers' full responses."
+    },
+    {
+      "what": "The worst-case bounds (results/analysis-bound-missing-as-fail/ and results/analysis-bound-missing-as-pass/)",
+      "reason": "The same d1-analyze.ts run on copies of the as-preregistered records with the 16 missing trials scored as all fails and all passes; those two copies are in the private raw archive under final/, listed in reproduce.md."
+    }
+  ]
+}

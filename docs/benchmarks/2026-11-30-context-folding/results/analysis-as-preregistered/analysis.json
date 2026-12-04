@@ -1,0 +1,865 @@
+{
+  "schema": "d1-analysis/2",
+  "run_id": "context-folding-2026-12",
+  "seed": 20261130,
+  "draws": 2000,
+  "bar": {
+    "pass_gain": 0.05,
+    "spend_ratio": 0.8,
+    "pass_floor": -0.05,
+    "call_rate": 0.2,
+    "harm": -0.05
+  },
+  "scoring": {
+    "fail": [
+      "budget breach (a paired agent-loop request over the budget, any termination)",
+      "harness_error",
+      "graded fail"
+    ],
+    "unknown_breach": "scored as no breach, counted on every line; decisions withheld while over 10.0% of a primary cell's trials have one",
+    "excluded_pairwise": [
+      "model_error",
+      "infra_error",
+      "exam_fault"
+    ],
+    "spend": "usage.usd less usage.usd_reserved",
+    "api_call_rate_denominator": "api trials that crossed 85% of the budget or showed a cue, any outcome, less trials whose task container was not supplied"
+  },
+  "complete": {
+    "missing": 16,
+    "first_missing": [
+      "oc-opus-fold-64k/cloudflare__vinext-1837/a4",
+      "oc-opus-fold-64k/mvanhorn__cli-printing-press-2086/a4",
+      "oc-opus-fold-64k/microsoft__waza-247/a4",
+      "oc-opus-fold-64k/kestra-io__kestra-16450/a4",
+      "oc-opus-fold-64k/astral-sh__ruff-25567/a4",
+      "oc-opus-fold-64k/fallow-rs__fallow-821/a4",
+      "oc-opus-fold-64k/matrixorigin__matrixone-24632/a4",
+      "oc-opus-fold-64k/floci-io__floci-1325/a4",
+      "oc-opus-fold-64k/ArcadeData__arcadedb-4411/a4",
+      "oc-opus-fold-64k/fallow-rs__fallow-913/a4"
+    ]
+  },
+  "cells": [
+    {
+      "cell": "oc-opus-plain-64k",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "plain",
+      "budget": 64000,
+      "descriptive": false,
+      "trials": 320,
+      "scored": 302,
+      "passes": 148,
+      "breaches": 19,
+      "breach_unknown": 17,
+      "harness_errors": 16,
+      "excluded": {
+        "no_model_response": 17,
+        "setup_failed": 1
+      },
+      "usd": 665.833712,
+      "usd_reserved": 0,
+      "max_non_loop_input_tokens": 31644,
+      "max_summary_input_tokens": 20403
+    },
+    {
+      "cell": "oc-opus-fold-64k",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "fold",
+      "budget": 64000,
+      "descriptive": false,
+      "trials": 320,
+      "scored": 288,
+      "passes": 145,
+      "breaches": 4,
+      "breach_unknown": 24,
+      "harness_errors": 7,
+      "excluded": {
+        "effort_mismatch": 1,
+        "no_model_response": 17,
+        "setup_failed": 2,
+        "lease_refused": 12
+      },
+      "usd": 509.597918,
+      "usd_reserved": 0,
+      "max_non_loop_input_tokens": 61591,
+      "max_summary_input_tokens": 61591
+    },
+    {
+      "cell": "oc-sol-plain-64k",
+      "model": "openai:gpt-6.2-sol",
+      "arm": "plain",
+      "budget": 64000,
+      "descriptive": false,
+      "trials": 320,
+      "scored": 304,
+      "passes": 118,
+      "breaches": 6,
+      "breach_unknown": 18,
+      "harness_errors": 13,
+      "excluded": {
+        "no_model_response": 16
+      },
+      "usd": 254.650469,
+      "usd_reserved": 1.458177,
+      "max_non_loop_input_tokens": 25100,
+      "max_summary_input_tokens": null
+    },
+    {
+      "cell": "oc-sol-fold-64k",
+      "model": "openai:gpt-6.2-sol",
+      "arm": "fold",
+      "budget": 64000,
+      "descriptive": false,
+      "trials": 320,
+      "scored": 304,
+      "passes": 119,
+      "breaches": 0,
+      "breach_unknown": 19,
+      "harness_errors": 14,
+      "excluded": {
+        "no_model_response": 16
+      },
+      "usd": 171.297339,
+      "usd_reserved": 3.256385,
+      "max_non_loop_input_tokens": 44753,
+      "max_summary_input_tokens": null
+    },
+    {
+      "cell": "oc-sol-api-64k",
+      "model": "openai:gpt-6.2-sol",
+      "arm": "api",
+      "budget": 64000,
+      "descriptive": false,
+      "trials": 160,
+      "scored": 147,
+      "passes": 67,
+      "breaches": 0,
+      "breach_unknown": 8,
+      "harness_errors": 7,
+      "excluded": {
+        "no_model_response": 8,
+        "infra_error": 1,
+        "lease_refused": 4
+      },
+      "usd": 75.672354,
+      "usd_reserved": 0,
+      "max_non_loop_input_tokens": 35200,
+      "max_summary_input_tokens": null
+    }
+  ],
+  "fold_vs_plain": {
+    "pooled": {
+      "pass": {
+        "trial_pairs": 590,
+        "tasks": 76,
+        "plain_rate": 0.43914473684210525,
+        "arm_rate": 0.4457236842105263,
+        "delta": 0.00657894736842105,
+        "ci95": [
+          -0.03179824561403509,
+          0.04605263157894737
+        ],
+        "p_two_sided": 0.7616191904047976,
+        "discordant": 122,
+        "mdd_observed_discordance": 0.052448339258607854,
+        "power": {
+          "alpha": 0.05,
+          "power": 0.8,
+          "mde": 0.05374122429926333,
+          "min_one_sided_discordant": 6,
+          "note": "with 76 pairs in 76 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0537; the observed delta is below that size, so a null result here is not evidence of no effect; an exact McNemar test needs at least 6 wins with zero losses to reach 0.05"
+        },
+        "stats": {
+          "n_pairs": 76,
+          "n_clusters": 76,
+          "mean_a": 0.43914473684210525,
+          "mean_b": 0.4457236842105263,
+          "delta": 0.00657894736842105,
+          "se_cluster": 0.019182434265335054,
+          "se_iid": 0.01918243426533506,
+          "design_effect": 0.9999999999999993,
+          "effective_n": 76.00000000000006,
+          "ci95": [
+            -0.03179824561403509,
+            0.046052631578947366
+          ],
+          "p_two_sided": 0.7616191904047976,
+          "p_greater": 0.36531734132933535,
+          "p_less": 0.6506746626686657,
+          "p_method": "monte-carlo-sign-flip"
+        }
+      },
+      "spend": {
+        "strata": 2,
+        "tasks": 76,
+        "ratio": 0.7273921357193337,
+        "ci95": [
+          0.6609089135943721,
+          0.7956176131139788
+        ],
+        "undefined_draws": 0,
+        "note": null
+      },
+      "cost_per_solve": {
+        "strata": 2,
+        "tasks": 76,
+        "ratio": 0.7166912848752267,
+        "ci95": [
+          0.6210001883453631,
+          0.8200780420625831
+        ],
+        "undefined_draws": 0,
+        "note": null
+      },
+      "breach_unknown": 5
+    },
+    "by_model": {
+      "anthropic:claude-opus-5-5": {
+        "pass": {
+          "trial_pairs": 286,
+          "tasks": 76,
+          "plain_rate": 0.4901315789473684,
+          "arm_rate": 0.5,
+          "delta": 0.009868421052631578,
+          "ci95": [
+            -0.04714912280701755,
+            0.06688596491228072
+          ],
+          "p_two_sided": 0.7596201899050474,
+          "discordant": 57,
+          "mdd_observed_discordance": 0.07395630964543781,
+          "power": {
+            "alpha": 0.05,
+            "power": 0.8,
+            "mde": 0.0826255303439119,
+            "min_one_sided_discordant": 6,
+            "note": "with 76 pairs in 76 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0826; the observed delta is below that size, so a null result here is not evidence of no effect; an exact McNemar test needs at least 6 wins with zero losses to reach 0.05"
+          },
+          "stats": {
+            "n_pairs": 76,
+            "n_clusters": 76,
+            "mean_a": 0.4901315789473684,
+            "mean_b": 0.5,
+            "delta": 0.009868421052631578,
+            "se_cluster": 0.029492420858046275,
+            "se_iid": 0.029492420858046264,
+            "design_effect": 1.0000000000000009,
+            "effective_n": 75.99999999999993,
+            "ci95": [
+              -0.04714912280701755,
+              0.06688596491228072
+            ],
+            "p_two_sided": 0.7596201899050474,
+            "p_greater": 0.3638180909545227,
+            "p_less": 0.6656671664167916,
+            "p_method": "monte-carlo-sign-flip"
+          }
+        },
+        "spend": {
+          "strata": 1,
+          "tasks": 76,
+          "ratio": 0.786558567935634,
+          "ci95": [
+            0.6820239033008284,
+            0.8948325751977925
+          ],
+          "undefined_draws": 0,
+          "note": null
+        },
+        "cost_per_solve": {
+          "strata": 1,
+          "tasks": 76,
+          "ratio": 0.7700573392376837,
+          "ci95": [
+            0.6357987245096489,
+            0.9215390203266307
+          ],
+          "undefined_draws": 0,
+          "note": null
+        },
+        "breach_unknown": 0
+      },
+      "openai:gpt-6.2-sol": {
+        "pass": {
+          "trial_pairs": 304,
+          "tasks": 76,
+          "plain_rate": 0.3881578947368421,
+          "arm_rate": 0.39144736842105265,
+          "delta": 0.003289473684210526,
+          "ci95": [
+            -0.046052631578947366,
+            0.05592105263157895
+          ],
+          "p_two_sided": 1,
+          "discordant": 65,
+          "mdd_observed_discordance": 0.07429967808607373,
+          "power": {
+            "alpha": 0.05,
+            "power": 0.8,
+            "mde": 0.07362602192940726,
+            "min_one_sided_discordant": 6,
+            "note": "with 76 pairs in 76 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0736; the observed delta is below that size, so a null result here is not evidence of no effect; an exact McNemar test needs at least 6 wins with zero losses to reach 0.05"
+          },
+          "stats": {
+            "n_pairs": 76,
+            "n_clusters": 76,
+            "mean_a": 0.3881578947368421,
+            "mean_b": 0.39144736842105265,
+            "delta": 0.003289473684210526,
+            "se_cluster": 0.02628012934752459,
+            "se_iid": 0.02628012934752458,
+            "design_effect": 1.0000000000000009,
+            "effective_n": 75.99999999999993,
+            "ci95": [
+              -0.046052631578947366,
+              0.05592105263157895
+            ],
+            "p_two_sided": 1,
+            "p_greater": 0.512743628185907,
+            "p_less": 0.5912043978010995,
+            "p_method": "monte-carlo-sign-flip"
+          }
+        },
+        "spend": {
+          "strata": 1,
+          "tasks": 76,
+          "ratio": 0.6726763151216872,
+          "ci95": [
+            0.5904715734535131,
+            0.7598986448116425
+          ],
+          "undefined_draws": 0,
+          "note": null
+        },
+        "cost_per_solve": {
+          "strata": 1,
+          "tasks": 76,
+          "ratio": 0.6670235729778075,
+          "ci95": [
+            0.5268145240334472,
+            0.8170729330286816
+          ],
+          "undefined_draws": 0,
+          "note": null
+        },
+        "breach_unknown": 5
+      }
+    },
+    "by_stratum": {
+      "anthropic:claude-opus-5-5/64000": {
+        "pass": {
+          "trial_pairs": 286,
+          "tasks": 76,
+          "plain_rate": 0.4901315789473684,
+          "arm_rate": 0.5,
+          "delta": 0.009868421052631578,
+          "ci95": [
+            -0.04714912280701755,
+            0.06688596491228072
+          ],
+          "p_two_sided": 0.7596201899050474,
+          "discordant": 57,
+          "mdd_observed_discordance": 0.07395630964543781,
+          "power": {
+            "alpha": 0.05,
+            "power": 0.8,
+            "mde": 0.0826255303439119,
+            "min_one_sided_discordant": 6,
+            "note": "with 76 pairs in 76 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0826; the observed delta is below that size, so a null result here is not evidence of no effect; an exact McNemar test needs at least 6 wins with zero losses to reach 0.05"
+          },
+          "stats": {
+            "n_pairs": 76,
+            "n_clusters": 76,
+            "mean_a": 0.4901315789473684,
+            "mean_b": 0.5,
+            "delta": 0.009868421052631578,
+            "se_cluster": 0.029492420858046275,
+            "se_iid": 0.029492420858046264,
+            "design_effect": 1.0000000000000009,
+            "effective_n": 75.99999999999993,
+            "ci95": [
+              -0.04714912280701755,
+              0.06688596491228072
+            ],
+            "p_two_sided": 0.7596201899050474,
+            "p_greater": 0.3638180909545227,
+            "p_less": 0.6656671664167916,
+            "p_method": "monte-carlo-sign-flip"
+          }
+        },
+        "spend": {
+          "strata": 1,
+          "tasks": 76,
+          "ratio": 0.786558567935634,
+          "ci95": [
+            0.6820239033008284,
+            0.8948325751977925
+          ],
+          "undefined_draws": 0,
+          "note": null
+        },
+        "cost_per_solve": {
+          "strata": 1,
+          "tasks": 76,
+          "ratio": 0.7700573392376837,
+          "ci95": [
+            0.6357987245096489,
+            0.9215390203266307
+          ],
+          "undefined_draws": 0,
+          "note": null
+        },
+        "breach_unknown": 0
+      },
+      "openai:gpt-6.2-sol/64000": {
+        "pass": {
+          "trial_pairs": 304,
+          "tasks": 76,
+          "plain_rate": 0.3881578947368421,
+          "arm_rate": 0.39144736842105265,
+          "delta": 0.003289473684210526,
+          "ci95": [
+            -0.046052631578947366,
+            0.05592105263157895
+          ],
+          "p_two_sided": 1,
+          "discordant": 65,
+          "mdd_observed_discordance": 0.07429967808607373,
+          "power": {
+            "alpha": 0.05,
+            "power": 0.8,
+            "mde": 0.07362602192940726,
+            "min_one_sided_discordant": 6,
+            "note": "with 76 pairs in 76 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0736; the observed delta is below that size, so a null result here is not evidence of no effect; an exact McNemar test needs at least 6 wins with zero losses to reach 0.05"
+          },
+          "stats": {
+            "n_pairs": 76,
+            "n_clusters": 76,
+            "mean_a": 0.3881578947368421,
+            "mean_b": 0.39144736842105265,
+            "delta": 0.003289473684210526,
+            "se_cluster": 0.02628012934752459,
+            "se_iid": 0.02628012934752458,
+            "design_effect": 1.0000000000000009,
+            "effective_n": 75.99999999999993,
+            "ci95": [
+              -0.046052631578947366,
+              0.05592105263157895
+            ],
+            "p_two_sided": 1,
+            "p_greater": 0.512743628185907,
+            "p_less": 0.5912043978010995,
+            "p_method": "monte-carlo-sign-flip"
+          }
+        },
+        "spend": {
+          "strata": 1,
+          "tasks": 76,
+          "ratio": 0.6726763151216872,
+          "ci95": [
+            0.5904715734535131,
+            0.7598986448116425
+          ],
+          "undefined_draws": 0,
+          "note": null
+        },
+        "cost_per_solve": {
+          "strata": 1,
+          "tasks": 76,
+          "ratio": 0.6670235729778075,
+          "ci95": [
+            0.5268145240334472,
+            0.8170729330286816
+          ],
+          "undefined_draws": 0,
+          "note": null
+        },
+        "breach_unknown": 5
+      }
+    }
+  },
+  "api_vs_plain": {
+    "anthropic:claude-opus-5-5": {
+      "pass": null,
+      "spend": null,
+      "cost_per_solve": null,
+      "breach_unknown": 0,
+      "by_budget": {
+        "64000": {
+          "pass": null,
+          "spend": null,
+          "cost_per_solve": null,
+          "breach_unknown": 0
+        }
+      },
+      "call_rate": {
+        "cued": {
+          "called": 0,
+          "n": 0,
+          "rate": null,
+          "ci95": null
+        },
+        "all": {
+          "called": 0,
+          "n": 0,
+          "rate": null,
+          "ci95": null
+        }
+      }
+    },
+    "openai:gpt-6.2-sol": {
+      "pass": {
+        "trial_pairs": 147,
+        "tasks": 76,
+        "plain_rate": 0.3881578947368421,
+        "arm_rate": 0.4605263157894737,
+        "delta": 0.07236842105263158,
+        "ci95": [
+          0,
+          0.1513157894736842
+        ],
+        "p_two_sided": 0.09545227386306847,
+        "discordant": 29,
+        "mdd_observed_discordance": 0.10263264030423183,
+        "power": {
+          "alpha": 0.05,
+          "power": 0.8,
+          "mde": 0.11040442154839983,
+          "min_one_sided_discordant": 6,
+          "note": "with 76 pairs in 76 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1104; the observed delta is below that size, so a null result here is not evidence of no effect; an exact McNemar test needs at least 6 wins with zero losses to reach 0.05"
+        },
+        "stats": {
+          "n_pairs": 76,
+          "n_clusters": 76,
+          "mean_a": 0.3881578947368421,
+          "mean_b": 0.4605263157894737,
+          "delta": 0.07236842105263158,
+          "se_cluster": 0.03940783982071565,
+          "se_iid": 0.039407839820715634,
+          "design_effect": 1.0000000000000009,
+          "effective_n": 75.99999999999993,
+          "ci95": [
+            0,
+            0.1513157894736842
+          ],
+          "p_two_sided": 0.09545227386306847,
+          "p_greater": 0.047476261869065464,
+          "p_less": 0.9785107446276862,
+          "p_method": "monte-carlo-sign-flip"
+        }
+      },
+      "spend": {
+        "strata": 1,
+        "tasks": 76,
+        "ratio": 0.5745238474028965,
+        "ci95": [
+          0.47759135122295054,
+          0.6991214332942542
+        ],
+        "undefined_draws": 0,
+        "note": null
+      },
+      "cost_per_solve": {
+        "strata": 1,
+        "tasks": 76,
+        "ratio": 0.4801990366352568,
+        "ci95": [
+          0.36118167592216494,
+          0.6248026575314941
+        ],
+        "undefined_draws": 0,
+        "note": null
+      },
+      "breach_unknown": 2,
+      "by_budget": {
+        "64000": {
+          "pass": {
+            "trial_pairs": 147,
+            "tasks": 76,
+            "plain_rate": 0.3881578947368421,
+            "arm_rate": 0.4605263157894737,
+            "delta": 0.07236842105263158,
+            "ci95": [
+              0,
+              0.1513157894736842
+            ],
+            "p_two_sided": 0.09545227386306847,
+            "discordant": 29,
+            "mdd_observed_discordance": 0.10263264030423183,
+            "power": {
+              "alpha": 0.05,
+              "power": 0.8,
+              "mde": 0.11040442154839983,
+              "min_one_sided_discordant": 6,
+              "note": "with 76 pairs in 76 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1104; the observed delta is below that size, so a null result here is not evidence of no effect; an exact McNemar test needs at least 6 wins with zero losses to reach 0.05"
+            },
+            "stats": {
+              "n_pairs": 76,
+              "n_clusters": 76,
+              "mean_a": 0.3881578947368421,
+              "mean_b": 0.4605263157894737,
+              "delta": 0.07236842105263158,
+              "se_cluster": 0.03940783982071565,
+              "se_iid": 0.039407839820715634,
+              "design_effect": 1.0000000000000009,
+              "effective_n": 75.99999999999993,
+              "ci95": [
+                0,
+                0.1513157894736842
+              ],
+              "p_two_sided": 0.09545227386306847,
+              "p_greater": 0.047476261869065464,
+              "p_less": 0.9785107446276862,
+              "p_method": "monte-carlo-sign-flip"
+            }
+          },
+          "spend": {
+            "strata": 1,
+            "tasks": 76,
+            "ratio": 0.5745238474028965,
+            "ci95": [
+              0.47759135122295054,
+              0.6991214332942542
+            ],
+            "undefined_draws": 0,
+            "note": null
+          },
+          "cost_per_solve": {
+            "strata": 1,
+            "tasks": 76,
+            "ratio": 0.4801990366352568,
+            "ci95": [
+              0.36118167592216494,
+              0.6248026575314941
+            ],
+            "undefined_draws": 0,
+            "note": null
+          },
+          "breach_unknown": 2
+        }
+      },
+      "call_rate": {
+        "cued": {
+          "called": 136,
+          "n": 142,
+          "rate": 0.9577464788732394,
+          "ci95": [
+            0.9108856917207719,
+            0.9804932141519964
+          ]
+        },
+        "all": {
+          "called": 136,
+          "n": 160,
+          "rate": 0.85,
+          "ci95": [
+            0.7865061197726998,
+            0.8970815435814034
+          ]
+        }
+      }
+    }
+  },
+  "non_loop_max_by_arm": {
+    "plain": 31644,
+    "fold": 61591,
+    "api": 35200
+  },
+  "summary_max_by_arm": {
+    "plain": 20403,
+    "fold": 61591,
+    "api": null
+  },
+  "decisions": {
+    "fold": "No decision: the matrix is partial, 16 planned trial(s) have no record (first: oc-opus-fold-64k/cloudflare__vinext-1837/a4, oc-opus-fold-64k/mvanhorn__cli-printing-press-2086/a4, oc-opus-fold-64k/microsoft__waza-247/a4).",
+    "api": {
+      "anthropic:claude-opus-5-5": "Not tested for Opus 5.5: OpenClaw 2026.11.12 gives the context engine neither the current turn nor a token budget on this path, so the 85% cue never reached the model in 18 pilot trials (pilot/README.md)",
+      "openai:gpt-6.2-sol": "No decision: the matrix is partial, 16 planned trial(s) have no record (first: oc-opus-fold-64k/cloudflare__vinext-1837/a4, oc-opus-fold-64k/mvanhorn__cli-printing-press-2086/a4, oc-opus-fold-64k/microsoft__waza-247/a4)."
+    },
+    "a0_tight_budget": "No decision: the matrix is partial, 16 planned trial(s) have no record (first: oc-opus-fold-64k/cloudflare__vinext-1837/a4, oc-opus-fold-64k/mvanhorn__cli-printing-press-2086/a4, oc-opus-fold-64k/microsoft__waza-247/a4).",
+    "a0_tight_budget_counts": {
+      "harness_errors": 29,
+      "breaches": 25,
+      "compaction_failed_trials": 2
+    }
+  },
+  "breaches": [
+    "context-folding-2026-12/oc-opus-fold-64k/microsoft__waza-247/a3",
+    "context-folding-2026-12/oc-opus-fold-64k/ubugeeei-prod__vize-1508/a2",
+    "context-folding-2026-12/oc-opus-fold-64k/ubugeeei-prod__vize-1508/a3",
+    "context-folding-2026-12/oc-opus-fold-64k/ubugeeei-prod__vize-1508/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/ArcadeData__arcadedb-4455/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/Martian-Engineering__lossless-claw-814/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/cloudflare__vinext-1837/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/ivov__lisette-627/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/kubernetes-sigs__kueue-11559/a3",
+    "context-folding-2026-12/oc-opus-plain-64k/kubernetes-sigs__kueue-11559/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/microsoft__apm-1553/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/microsoft__typescript-go-4062/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/mvanhorn__cli-printing-press-2086/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/mvanhorn__cli-printing-press-2086/a3",
+    "context-folding-2026-12/oc-opus-plain-64k/mvanhorn__cli-printing-press-2086/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/nearai__ironclaw-3694/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/nearai__ironclaw-3694/a3",
+    "context-folding-2026-12/oc-opus-plain-64k/nearai__ironclaw-3735/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/pydantic__pydantic-ai-5842/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/ubugeeei-prod__vize-1508/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/ubugeeei-prod__vize-1508/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/ubugeeei-prod__vize-769/a3",
+    "context-folding-2026-12/oc-opus-plain-64k/ubugeeei-prod__vize-774/a4",
+    "context-folding-2026-12/oc-sol-plain-64k/cloudflare__vinext-1371/a1",
+    "context-folding-2026-12/oc-sol-plain-64k/cloudflare__vinext-1574/a1",
+    "context-folding-2026-12/oc-sol-plain-64k/floci-io__floci-1032/a3",
+    "context-folding-2026-12/oc-sol-plain-64k/mui__base-ui-4849/a4",
+    "context-folding-2026-12/oc-sol-plain-64k/mvanhorn__cli-printing-press-2002/a4",
+    "context-folding-2026-12/oc-sol-plain-64k/mvanhorn__cli-printing-press-2086/a1"
+  ],
+  "breach_unknown": [
+    "context-folding-2026-12/oc-opus-fold-64k/ArcadeData__arcadedb-4411/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/astral-sh__ruff-25567/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/better-auth__better-auth-10070/a1",
+    "context-folding-2026-12/oc-opus-fold-64k/better-auth__better-auth-10070/a2",
+    "context-folding-2026-12/oc-opus-fold-64k/better-auth__better-auth-10070/a3",
+    "context-folding-2026-12/oc-opus-fold-64k/better-auth__better-auth-10070/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/better-auth__better-auth-9756/a1",
+    "context-folding-2026-12/oc-opus-fold-64k/better-auth__better-auth-9756/a2",
+    "context-folding-2026-12/oc-opus-fold-64k/better-auth__better-auth-9756/a3",
+    "context-folding-2026-12/oc-opus-fold-64k/better-auth__better-auth-9756/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/facebook__lexical-8676/a1",
+    "context-folding-2026-12/oc-opus-fold-64k/facebook__lexical-8676/a2",
+    "context-folding-2026-12/oc-opus-fold-64k/facebook__lexical-8676/a3",
+    "context-folding-2026-12/oc-opus-fold-64k/facebook__lexical-8676/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/fallow-rs__fallow-821/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/kenn-io__agentsview-602/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/kestra-io__kestra-16450/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/mvanhorn__cli-printing-press-2002/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/mvanhorn__cli-printing-press-2086/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/promptfoo__promptfoo-9313/a1",
+    "context-folding-2026-12/oc-opus-fold-64k/promptfoo__promptfoo-9313/a2",
+    "context-folding-2026-12/oc-opus-fold-64k/promptfoo__promptfoo-9313/a3",
+    "context-folding-2026-12/oc-opus-fold-64k/promptfoo__promptfoo-9313/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/pydantic__pydantic-ai-5842/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/better-auth__better-auth-10070/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/better-auth__better-auth-10070/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/better-auth__better-auth-10070/a3",
+    "context-folding-2026-12/oc-opus-plain-64k/better-auth__better-auth-10070/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/better-auth__better-auth-9756/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/better-auth__better-auth-9756/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/better-auth__better-auth-9756/a3",
+    "context-folding-2026-12/oc-opus-plain-64k/better-auth__better-auth-9756/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/facebook__lexical-8676/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/facebook__lexical-8676/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/facebook__lexical-8676/a3",
+    "context-folding-2026-12/oc-opus-plain-64k/facebook__lexical-8676/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/promptfoo__promptfoo-9313/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/promptfoo__promptfoo-9313/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/promptfoo__promptfoo-9313/a3",
+    "context-folding-2026-12/oc-opus-plain-64k/promptfoo__promptfoo-9313/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/pydantic__pydantic-ai-5580/a1",
+    "context-folding-2026-12/oc-sol-api-64k/better-auth__better-auth-10070/a1",
+    "context-folding-2026-12/oc-sol-api-64k/better-auth__better-auth-10070/a2",
+    "context-folding-2026-12/oc-sol-api-64k/better-auth__better-auth-9756/a1",
+    "context-folding-2026-12/oc-sol-api-64k/better-auth__better-auth-9756/a2",
+    "context-folding-2026-12/oc-sol-api-64k/facebook__lexical-8676/a1",
+    "context-folding-2026-12/oc-sol-api-64k/facebook__lexical-8676/a2",
+    "context-folding-2026-12/oc-sol-api-64k/promptfoo__promptfoo-9313/a1",
+    "context-folding-2026-12/oc-sol-api-64k/promptfoo__promptfoo-9313/a2",
+    "context-folding-2026-12/oc-sol-fold-64k/ArcadeData__arcadedb-4455/a1",
+    "context-folding-2026-12/oc-sol-fold-64k/ArcadeData__arcadedb-4455/a2",
+    "context-folding-2026-12/oc-sol-fold-64k/better-auth__better-auth-10070/a1",
+    "context-folding-2026-12/oc-sol-fold-64k/better-auth__better-auth-10070/a2",
+    "context-folding-2026-12/oc-sol-fold-64k/better-auth__better-auth-10070/a3",
+    "context-folding-2026-12/oc-sol-fold-64k/better-auth__better-auth-10070/a4",
+    "context-folding-2026-12/oc-sol-fold-64k/better-auth__better-auth-9756/a1",
+    "context-folding-2026-12/oc-sol-fold-64k/better-auth__better-auth-9756/a2",
+    "context-folding-2026-12/oc-sol-fold-64k/better-auth__better-auth-9756/a3",
+    "context-folding-2026-12/oc-sol-fold-64k/better-auth__better-auth-9756/a4",
+    "context-folding-2026-12/oc-sol-fold-64k/facebook__lexical-8676/a1",
+    "context-folding-2026-12/oc-sol-fold-64k/facebook__lexical-8676/a2",
+    "context-folding-2026-12/oc-sol-fold-64k/facebook__lexical-8676/a3",
+    "context-folding-2026-12/oc-sol-fold-64k/facebook__lexical-8676/a4",
+    "context-folding-2026-12/oc-sol-fold-64k/microsoft__typescript-go-4194/a4",
+    "context-folding-2026-12/oc-sol-fold-64k/promptfoo__promptfoo-9313/a1",
+    "context-folding-2026-12/oc-sol-fold-64k/promptfoo__promptfoo-9313/a2",
+    "context-folding-2026-12/oc-sol-fold-64k/promptfoo__promptfoo-9313/a3",
+    "context-folding-2026-12/oc-sol-fold-64k/promptfoo__promptfoo-9313/a4",
+    "context-folding-2026-12/oc-sol-plain-64k/ArcadeData__arcadedb-4455/a1",
+    "context-folding-2026-12/oc-sol-plain-64k/better-auth__better-auth-10070/a1",
+    "context-folding-2026-12/oc-sol-plain-64k/better-auth__better-auth-10070/a2",
+    "context-folding-2026-12/oc-sol-plain-64k/better-auth__better-auth-10070/a3",
+    "context-folding-2026-12/oc-sol-plain-64k/better-auth__better-auth-10070/a4",
+    "context-folding-2026-12/oc-sol-plain-64k/better-auth__better-auth-9756/a1",
+    "context-folding-2026-12/oc-sol-plain-64k/better-auth__better-auth-9756/a2",
+    "context-folding-2026-12/oc-sol-plain-64k/better-auth__better-auth-9756/a3",
+    "context-folding-2026-12/oc-sol-plain-64k/better-auth__better-auth-9756/a4",
+    "context-folding-2026-12/oc-sol-plain-64k/facebook__lexical-8676/a1",
+    "context-folding-2026-12/oc-sol-plain-64k/facebook__lexical-8676/a2",
+    "context-folding-2026-12/oc-sol-plain-64k/facebook__lexical-8676/a3",
+    "context-folding-2026-12/oc-sol-plain-64k/facebook__lexical-8676/a4",
+    "context-folding-2026-12/oc-sol-plain-64k/microsoft__typescript-go-4194/a2",
+    "context-folding-2026-12/oc-sol-plain-64k/promptfoo__promptfoo-9313/a1",
+    "context-folding-2026-12/oc-sol-plain-64k/promptfoo__promptfoo-9313/a2",
+    "context-folding-2026-12/oc-sol-plain-64k/promptfoo__promptfoo-9313/a3",
+    "context-folding-2026-12/oc-sol-plain-64k/promptfoo__promptfoo-9313/a4"
+  ],
+  "harness_errors": [
+    "context-folding-2026-12/oc-opus-fold-64k/kubernetes-sigs__kueue-11559/a1",
+    "context-folding-2026-12/oc-opus-fold-64k/mikro-orm__mikro-orm-7799/a1",
+    "context-folding-2026-12/oc-opus-fold-64k/mvanhorn__cli-printing-press-2086/a1",
+    "context-folding-2026-12/oc-opus-fold-64k/nearai__ironclaw-3694/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/pydantic__pydantic-ai-5580/a3",
+    "context-folding-2026-12/oc-opus-fold-64k/ubugeeei-prod__vize-1508/a4",
+    "context-folding-2026-12/oc-opus-fold-64k/withcoral__coral-1143/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/apache__dubbo-go-3357/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/cloudflare__vinext-1371/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/cloudflare__vinext-1574/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/docker__docker-agent-2992/a3",
+    "context-folding-2026-12/oc-opus-plain-64k/kubernetes-sigs__kueue-11559/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/mui__base-ui-4849/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/mvanhorn__cli-printing-press-2086/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/nearai__ironclaw-3694/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/nearai__ironclaw-3735/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/nesquena__hermes-webui-3069/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/oxc-project__oxc-22623/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/pydantic__pydantic-ai-5580/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/pydantic__pydantic-ai-5842/a2",
+    "context-folding-2026-12/oc-opus-plain-64k/ubugeeei-prod__vize-1508/a1",
+    "context-folding-2026-12/oc-opus-plain-64k/ubugeeei-prod__vize-1508/a4",
+    "context-folding-2026-12/oc-opus-plain-64k/withcoral__coral-1143/a1",
+    "context-folding-2026-12/oc-sol-api-64k/PerryTS__perry-3982/a2",
+    "context-folding-2026-12/oc-sol-api-64k/fallow-rs__fallow-762/a1",
+    "context-folding-2026-12/oc-sol-api-64k/fallow-rs__fallow-913/a1",
+    "context-folding-2026-12/oc-sol-api-64k/ivov__lisette-491/a1",
+    "context-folding-2026-12/oc-sol-api-64k/microsoft__waza-247/a1",
+    "context-folding-2026-12/oc-sol-api-64k/nearai__ironclaw-3735/a1",
+    "context-folding-2026-12/oc-sol-api-64k/ubugeeei-prod__vize-1281/a1",
+    "context-folding-2026-12/oc-sol-fold-64k/ArcadeData__arcadedb-4455/a1",
+    "context-folding-2026-12/oc-sol-fold-64k/ArcadeData__arcadedb-4455/a2",
+    "context-folding-2026-12/oc-sol-fold-64k/PerryTS__perry-3982/a2",
+    "context-folding-2026-12/oc-sol-fold-64k/fallow-rs__fallow-762/a4",
+    "context-folding-2026-12/oc-sol-fold-64k/fallow-rs__fallow-824/a2",
+    "context-folding-2026-12/oc-sol-fold-64k/fallow-rs__fallow-824/a3",
+    "context-folding-2026-12/oc-sol-fold-64k/fallow-rs__fallow-824/a4",
+    "context-folding-2026-12/oc-sol-fold-64k/fallow-rs__fallow-913/a1",
+    "context-folding-2026-12/oc-sol-fold-64k/fallow-rs__fallow-913/a3",
+    "context-folding-2026-12/oc-sol-fold-64k/ivov__lisette-491/a1",
+    "context-folding-2026-12/oc-sol-fold-64k/microsoft__typescript-go-4194/a1",
+    "context-folding-2026-12/oc-sol-fold-64k/microsoft__typescript-go-4194/a4",
+    "context-folding-2026-12/oc-sol-fold-64k/oxc-project__oxc-22623/a4",
+    "context-folding-2026-12/oc-sol-fold-64k/ubugeeei-prod__vize-774/a1",
+    "context-folding-2026-12/oc-sol-plain-64k/ArcadeData__arcadedb-4455/a1",
+    "context-folding-2026-12/oc-sol-plain-64k/cloudflare__vinext-1371/a3",
+    "context-folding-2026-12/oc-sol-plain-64k/cloudflare__vinext-1574/a3",
+    "context-folding-2026-12/oc-sol-plain-64k/fallow-rs__fallow-913/a4",
+    "context-folding-2026-12/oc-sol-plain-64k/floci-io__floci-1325/a3",
+    "context-folding-2026-12/oc-sol-plain-64k/ivov__lisette-627/a2",
+    "context-folding-2026-12/oc-sol-plain-64k/matrixorigin__matrixone-24632/a2",
+    "context-folding-2026-12/oc-sol-plain-64k/microsoft__typescript-go-4194/a2",
+    "context-folding-2026-12/oc-sol-plain-64k/microsoft__typescript-go-4194/a4",
+    "context-folding-2026-12/oc-sol-plain-64k/mvanhorn__cli-printing-press-2086/a3",
+    "context-folding-2026-12/oc-sol-plain-64k/nearai__ironclaw-3735/a4",
+    "context-folding-2026-12/oc-sol-plain-64k/oxc-project__oxc-22623/a2",
+    "context-folding-2026-12/oc-sol-plain-64k/tursodatabase__turso-7117/a3"
+  ]
+}
