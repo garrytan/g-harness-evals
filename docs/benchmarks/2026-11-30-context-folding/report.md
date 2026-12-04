@@ -6,7 +6,7 @@
 
 OpenClaw's own compaction struggled at this budget: harness errors, requests over the 64,000-token limit and failed compactions all showed up in the plain runs.
 
-These numbers come with one disclosed change made after the data was in. The run as preregistered gives no decision, because 16 of its 1,440 trials never ran. We reran exactly those 16, and we show the result both ways below. The decisions are the same either way.
+These numbers come with one disclosed change made after the data was in. The run as preregistered gives no decision, because 16 of its 1,440 trials never ran. We reran exactly those 16, and we show the result both ways below. Worst-case bounds for the 16 give the same decisions as the top-up.
 
 ## What we tested
 
@@ -33,7 +33,7 @@ Differences are fold (or the context tool) minus plain, paired on the same issue
 - **Folding.** The pass rate did not move: the interval sits inside the preregistered 5-point margin. Spend per trial fell by about 27%, with the whole interval below 0.8x. That meets the preregistered rule for shipping folding.
 - **Folding ran on its own.** It fired in 229 of 300 scored Opus trials and 204 of 304 Sol trials. The agent reopened a folded note in 115 Opus and 102 Sol trials.
 - **Context tool on Sol.** Sol called `context_compact` in 136 of the 142 trials that crossed 85% of the budget or saw the warning (95.8%, interval 91.1 to 98.0). The bar was 20%. It passed 7.9 points more often, and each solve cost about half as much. One condition before it ships: OpenClaw 2026.11.12 has no host call that rebuilds the current turn on demand, so the test plugin applied each compaction by failing the next budget check on purpose. Production needs that host call first.
-- **Context tool on Opus: not tested.** OpenClaw 2026.11.12 gives the context engine neither the current turn nor a token budget on Opus's path, so the warning never reached the model in 18 pilot trials.
+- **Context tool on Opus: not tested.** OpenClaw 2026.11.12 gives the context engine neither the current turn nor a token budget on Opus's path, so the warning never reached the model in any of 24 pilot trials (18 of them at the 64K budget).
 - **OpenClaw's own compaction at 64K.** Across the two plain runs: 29 harness errors, 25 trials with at least one request over the budget, and 2 trials logging a failed compaction. This needs an upstream bug report.
 
 What this does not show: every number describes a deliberately squeezed 64K window. It does not show gains at full context windows.
@@ -77,7 +77,7 @@ Verdict on folding at a 64K budget: KEEP. Folding holds the pass rate and cuts s
 
 ## Details
 
-- **Counted trials:** 1,440 records: 320 for each of the four fold and plain runs, 160 for the context tool. Excluded pairwise as infrastructure or model errors: 18 Opus plain, 20 Opus fold, 16 Sol plain, 16 Sol fold, 9 Sol context tool.
+- **Counted trials:** 1,440 records: 320 for each of the four fold and plain runs, 160 for the context tool. Excluded pairwise as infrastructure or model errors: 18 Opus plain, 20 Opus fold, 16 Sol plain, 16 Sol fold, 9 Sol context tool. Four issues got no model answer in any trial, so every comparison covers 76 of the 80 issues: `facebook__lexical-8676`, `better-auth__better-auth-10070`, `better-auth__better-auth-9756`, `promptfoo__promptfoo-9313`.
 - **Unknown request size:** some trials have requests whose input size the metering proxy could not pair with a captured body. They count as no breach and are listed per run in the analysis; none of the primary runs went past the 10% limit that withholds a decision.
 - **What went wrong along the way:** [deviations.md](deviations.md).
 - **How to check the numbers:** [reproduce.md](reproduce.md).
