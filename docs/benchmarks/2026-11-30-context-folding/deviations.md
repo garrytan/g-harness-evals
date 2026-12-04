@@ -27,5 +27,5 @@ Each item says what differed from [PREREGISTRATION.md](PREREGISTRATION.md), when
 
 ## Analysis
 
-- **Worst-case bounds** are not in the preregistration. They rescore the 16 missing trials as all fails and all passes in a copy of the records and run the same analysis script. The counted `trials.jsonl` was never edited.
+- **Worst-case bounds** are not in the preregistration. They add the 16 top-up records to a copy of the as-preregistered records with their grades set to all fails and to all passes, keeping each run's actual spend, and run the same analysis script. The counted `trials.jsonl` was never edited.
 - **The canary's two error trials** (`facebook__lexical-8676`, an infrastructure error where no model request got an answer, and `ivov__lisette-491`, an OpenClaw crash) are scored by the preregistered rules: excluded and harness error respectively.

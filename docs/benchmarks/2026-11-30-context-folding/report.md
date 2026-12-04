@@ -2,7 +2,7 @@
 
 **We learned that folding old tool output into short notes the agent can reopen keeps the pass rate level and cuts spend per task by about a quarter. You should use folding instead of OpenClaw's own summary when the context fills up.**
 
-**We also learned that GPT-6.2 Sol, handed a tool to compact its own context with a warning near the limit, uses it almost every time and solves more issues for less money. On Sol, you should turn that tool on.**
+**We also learned that GPT-6.2 Sol, handed a tool to compact its own context with a warning near the limit, uses it almost every time and solves more issues for less money. On Sol, you should turn that tool on once OpenClaw can apply a compaction to the turn in progress (see below).**
 
 OpenClaw's own compaction struggled at this budget: harness errors, requests over the 64,000-token limit and failed compactions all showed up in the plain runs.
 
@@ -32,9 +32,9 @@ Differences are fold (or the context tool) minus plain, paired on the same issue
 
 - **Folding.** The pass rate did not move: the interval sits inside the preregistered 5-point margin. Spend per trial fell by about 27%, with the whole interval below 0.8x. That meets the preregistered rule for shipping folding.
 - **Folding ran on its own.** It fired in 229 of 300 scored Opus trials and 204 of 304 Sol trials. The agent reopened a folded note in 115 Opus and 102 Sol trials.
-- **Context tool on Sol.** Sol called `context_compact` in 136 of the 142 trials that crossed 85% of the budget or saw the warning (95.8%, interval 91.1 to 98.0). The bar was 20%. It passed 7.9 points more often, and each solve cost about half as much.
+- **Context tool on Sol.** Sol called `context_compact` in 136 of the 142 trials that crossed 85% of the budget or saw the warning (95.8%, interval 91.1 to 98.0). The bar was 20%. It passed 7.9 points more often, and each solve cost about half as much. One condition before it ships: OpenClaw 2026.11.12 has no host call that rebuilds the current turn on demand, so the test plugin applied each compaction by failing the next budget check on purpose. Production needs that host call first.
 - **Context tool on Opus: not tested.** OpenClaw 2026.11.12 gives the context engine neither the current turn nor a token budget on Opus's path, so the warning never reached the model in 18 pilot trials.
-- **OpenClaw's own compaction at 64K.** Across the two plain runs: 29 harness errors, 25 requests over the budget and 2 trials logging a failed compaction. This needs an upstream bug report.
+- **OpenClaw's own compaction at 64K.** Across the two plain runs: 29 harness errors, 25 trials with at least one request over the budget, and 2 trials logging a failed compaction. This needs an upstream bug report.
 
 What this does not show: every number describes a deliberately squeezed 64K window. It does not show gains at full context windows.
 
@@ -44,14 +44,14 @@ The preregistration says a trial stopped by its shard's spending limit counts as
 
 So the run, read strictly as preregistered, gives no decision: [results/analysis-as-preregistered/analysis.md](results/analysis-as-preregistered/analysis.md).
 
-To show the 16 missing trials could not change the calls, we scored them all as fails, then all as passes (worst-case bounds):
+To show the 16 missing trials could not change the pass-rate calls, we scored them all as fails, then all as passes (worst-case bounds). These bounds move only the grades: each of the 16 keeps the spend its top-up run actually had, so they say nothing new about spend.
 
 | Comparison | Missing scored as fails | Missing scored as passes |
 |---|---|---|
 | Fold vs plain, both models | -0.2 [-3.9, +3.6]; spend 0.72x [0.65, 0.78] | +1.8 [-1.7, +5.5]; spend 0.72x [0.65, 0.78] |
 | Context tool vs plain, Sol | +6.6 [-1.3, +14.5]; spend 0.58x [0.48, 0.70] | +9.2 [+2.0, +17.8]; spend 0.58x [0.48, 0.70] |
 
-Both bounds give the same three calls: ship folding on spend, turn the context tool on for Sol, and report OpenClaw's compaction. The only thing that moves is whether the Sol context tool also clears its pass-rate bar on its own (it does at the upper bound and with the top-up, and not at the lower bound). Its spend and call-rate bars hold in every reading. Files: [missing as fails](results/analysis-bound-missing-as-fail/analysis.md), [missing as passes](results/analysis-bound-missing-as-pass/analysis.md).
+Both bounds give the same three calls: ship folding on spend, turn the context tool on for Sol, and report OpenClaw's compaction. The spend calls also hold without the 16 trials at all: as preregistered, fold's spend is 0.73x [0.66, 0.80] and the Sol context tool's is 0.58x [0.48, 0.70]. The only thing that moves is whether the Sol context tool also clears its pass-rate bar on its own (it does at the upper bound and with the top-up, and not at the lower bound). Its spend and call-rate bars hold in every reading. Files: [missing as fails](results/analysis-bound-missing-as-fail/analysis.md), [missing as passes](results/analysis-bound-missing-as-pass/analysis.md).
 
 ## The top-up (a post-data change)
 
@@ -59,9 +59,9 @@ After every counted trial had finished, we added [Amendment 2](PREREGISTRATION.m
 
 ## Verdict
 
-Verdict on folding at a 64K budget: KEEP. Folding holds the pass rate and cuts spend, so it should replace OpenClaw's own summary when the context fills up. The context tool should be on for Sol.
+Verdict on folding at a 64K budget: KEEP. Folding holds the pass rate and cuts spend, so it should replace OpenClaw's own summary when the context fills up. The context tool should be on for Sol once OpenClaw can rebuild the current turn on demand.
 
-- **Settled:** folding with `unfold(id)` ships in gbrain's OpenClaw context engine in place of OpenClaw's own summary; the context tool is turned on for GPT-6.2 Sol only; OpenClaw's compaction failures at a 64K budget go upstream as a bug report.
+- **Settled:** folding with `unfold(id)` ships in gbrain's OpenClaw context engine in place of OpenClaw's own summary; the context tool is turned on for GPT-6.2 Sol only, once OpenClaw has a host call to rebuild the current turn; OpenClaw's compaction failures at a 64K budget go upstream as a bug report.
 
 ## Next time
 
