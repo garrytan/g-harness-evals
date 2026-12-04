@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PredicateResult, TrialRecord, TurnWindow } from '../runner/contracts.ts';
@@ -8,6 +8,7 @@ import type { WorldEvent } from '../world/services/events.ts';
 import { loadTask } from '../runner/grade/task.ts';
 import { loadWorldData } from '../runner/grade/predicates.ts';
 import { classify, LABELS, renderMarkdown, taxonomyForRun, type Ctx } from '../scripts/taxonomy.ts';
+import { packTrialsDir } from '../scripts/archive/trials.ts';
 
 const root = resolve(import.meta.dir, '..');
 const tasksRoot = join(root, 'tasks', 'multiuser');
@@ -210,5 +211,33 @@ describe('taxonomy: a results tree', () => {
     expect(run().status).toBe(0);
     const beside = JSON.parse(readFileSync(join(results, 'taxonomy.json'), 'utf8'));
     expect({ ...beside, generated_at: '' }).toEqual({ ...r, generated_at: '' });
+  });
+
+  test('taxonomyForRun and CLI fail closed on archived or partially restored trials without classifying them as no_receipts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'taxonomy-arch-')); dirs.push(dir);
+    const results = join(dir, 'results');
+    mkdirSync(join(results, 'trials', 'cell', 'si-01-quarrendon-seats', 'r1'), { recursive: true });
+    writeFileSync(join(results, 'trials', 'cell', 'si-01-quarrendon-seats', 'r1', 'events.jsonl'), JSON.stringify(ev('conversations.history', 'read', { channel: '#general' }, { channel: 'C_GENERAL' })) + '\n');
+    writeFileSync(join(results, 'trials', 'cell', 'si-01-quarrendon-seats', 'r1', 'turns.jsonl'), JSON.stringify(turn(1, 'dana-okafor', 'north-team', 0, 1, 'Not found.')) + '\n');
+    writeFileSync(join(results, 'trials.jsonl'), JSON.stringify(trial({ trial_id: 'run/cell/si-01-quarrendon-seats/r1', predicates: [failed('answer_seats')] })) + '\n');
+    const sentinel = '{"sentinel":"keep-taxonomy"}\n';
+    writeFileSync(join(results, 'taxonomy.json'), sentinel);
+    const packed = await packTrialsDir({ run: '2026-11-01-tax-fx', target: 'results/trials', srcDir: join(results, 'trials'), outDir: join(dir, 'pack'), level: 3 });
+    cpSync(packed.manifestPath, join(results, 'trials.manifest.json'));
+    rmSync(join(results, 'trials'), { recursive: true, force: true });
+
+    expect(() => taxonomyForRun(results, { tasksRoot, worldPath })).toThrow(/is archived/);
+    const run = () => spawnSync(process.execPath, ['scripts/taxonomy.ts', '--results', results], { cwd: root, env: { PATH: process.env.PATH, HOME: process.env.HOME }, encoding: 'utf8' });
+    const archivedCli = run();
+    expect(archivedCli.status).toBe(2);
+    expect(archivedCli.stderr).toMatch(/is archived/);
+    expect(readFileSync(join(results, 'taxonomy.json'), 'utf8')).toBe(sentinel);
+
+    mkdirSync(join(results, 'trials'), { recursive: true });
+    expect(() => taxonomyForRun(results, { tasksRoot, worldPath })).toThrow(/does not match/);
+    const partialCli = run();
+    expect(partialCli.status).toBe(2);
+    expect(partialCli.stderr).toMatch(/does not match/);
+    expect(readFileSync(join(results, 'taxonomy.json'), 'utf8')).toBe(sentinel);
   });
 });

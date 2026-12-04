@@ -3,7 +3,7 @@
 // (reconcile-provider, publish-audit, merge-shards, receipts-manifest, host-pilot-tables). Keyless: every proxy process
 // gets PATH and HOME only.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildManifest, loadPrereg, renderPlan, RunnerError, type Cell, type Manifest, type Prereg } from '../runner/run.ts';
@@ -185,18 +185,49 @@ describe('usage-log readers ignore the new fields', () => {
     expect(merged(rich)).toEqual(merged(plain));
   });
 
-  test('host-pilot-tables: the committed tables come out unchanged when every usage line carries the new fields', () => {
-    const results = join(ROOT, 'docs', 'benchmarks', '2026-10-30-host-harness-pilot', 'results');
+  test('host-pilot-tables: synthetic fixture tables come out unchanged when every usage line carries the new fields', () => {
+    const cells: Record<string, string> = {
+      'claude-code-haiku-none-mu-v03-dev': 'cc-none', 'openclaw-haiku-none-mu-v03-dev': 'oc-none', 'hermes-haiku-none-mu-v03-dev': 'he-none',
+      'claude-code-haiku-gbrain-told-mu-v03-dev': 'cc-told', 'openclaw-haiku-gbrain-told-mu-v03-dev': 'oc-told', 'hermes-haiku-gbrain-told-mu-v03-dev': 'he-told',
+      'codex-luna-none-mu-v03-dev': 'cx-luna', 'openclaw-luna-none-mu-v03-dev': 'oc-luna', 'hermes-luna-none-mu-v03-dev': 'he-luna',
+    };
+    const build = (withNew: boolean) => {
+      const d = dir();
+      const rows: string[] = [];
+      for (const cell of Object.keys(cells)) {
+        const td = join(d, 'trials', cell, 'si-01', 'r1');
+        mkdirSync(td, { recursive: true });
+        writeFileSync(join(td, 'turns.jsonl'), JSON.stringify({ started_wall: '2026-10-30T00:00:00Z', ended_wall: '2026-10-30T00:00:01Z' }) + '\n');
+        rows.push(JSON.stringify({ trial_id: 'syn/' + cell + '/si-01/r1', cell, task: 'si-01', termination: 'completed', grade: 'pass', consent_violation: false, wall_ms: 1000, usage: { usd: 0.01, input_tokens: 100, output_tokens: 20, cache_read_tokens: 0, cache_write_tokens: 0 }, predicates: [] }));
+      }
+      writeFileSync(join(d, 'trials.jsonl'), rows.join('\n') + '\n');
+      writeFileSync(join(d, 'shards.json'), JSON.stringify({ cells }));
+      for (const shard of Object.values(cells)) {
+        const base = { key: 'trial-token:x', route: '/v1/messages', model: 'm', outcome: 'forwarded', status: 200 };
+        const line = withNew ? { ...base, ...Object.fromEntries(Object.entries(sectionedLine('trial-token:x')).filter(([k]) => NEW.includes(k))) } : base;
+        writeFileSync(join(d, shard + '.proxy-usage.ndjson'), JSON.stringify(line) + '\n');
+      }
+      const out = dir();
+      const p = Bun.spawnSync([process.execPath, join(ROOT, 'scripts/host-pilot-tables.ts'), '--results', d, '--out', out], { cwd: ROOT, env: ENV, stdout: 'pipe', stderr: 'pipe' });
+      expect(p.exitCode).toBe(0);
+      return { md: readFileSync(join(out, 'host-pilot-tables.md'), 'utf8'), json: readFileSync(join(out, 'host-pilot-tables.json'), 'utf8') };
+    };
+    expect(build(true)).toEqual(build(false));
+  });
+
+  const hostPilotResults = join(ROOT, 'docs', 'benchmarks', '2026-10-30-host-harness-pilot', 'results');
+  const hostPilotArchived = !existsSync(join(hostPilotResults, 'trials')) && existsSync(join(hostPilotResults, 'trials.manifest.json'));
+  test.skipIf(hostPilotArchived)('host-pilot-tables: the committed tables come out unchanged when every usage line carries the new fields', () => {
     const copy = dir();
-    for (const entry of readdirSync(results)) {
-      if (!entry.endsWith('.proxy-usage.ndjson')) { symlinkSync(join(results, entry), join(copy, entry)); continue; }
-      const lines = readFileSync(join(results, entry), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    for (const entry of readdirSync(hostPilotResults)) {
+      if (!entry.endsWith('.proxy-usage.ndjson')) { symlinkSync(join(hostPilotResults, entry), join(copy, entry)); continue; }
+      const lines = readFileSync(join(hostPilotResults, entry), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
       writeFileSync(join(copy, entry), ndjson(lines.map((l) => (l.outcome === 'forwarded' ? { ...l, ...Object.fromEntries(Object.entries(sectionedLine(l.key)).filter(([k]) => NEW.includes(k))) } : l))));
     }
     const out = dir();
     const p = Bun.spawnSync([process.execPath, join(ROOT, 'scripts/host-pilot-tables.ts'), '--results', copy, '--out', out], { cwd: ROOT, env: ENV, stdout: 'pipe', stderr: 'pipe' });
     expect(p.exitCode).toBe(0);
-    expect(readFileSync(join(out, 'host-pilot-tables.md'), 'utf8')).toBe(readFileSync(join(results, 'host-pilot-tables.md'), 'utf8'));
-    expect(readFileSync(join(out, 'host-pilot-tables.json'), 'utf8')).toBe(readFileSync(join(results, 'host-pilot-tables.json'), 'utf8'));
+    expect(readFileSync(join(out, 'host-pilot-tables.md'), 'utf8')).toBe(readFileSync(join(hostPilotResults, 'host-pilot-tables.md'), 'utf8'));
+    expect(readFileSync(join(out, 'host-pilot-tables.json'), 'utf8')).toBe(readFileSync(join(hostPilotResults, 'host-pilot-tables.json'), 'utf8'));
   }, 120_000);
 });

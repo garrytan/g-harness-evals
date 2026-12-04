@@ -9,7 +9,8 @@
 
 import { afterAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { packTrialsDir } from '../scripts/archive/trials.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventLog, type WorldEvent } from '../world/services/events.ts';
@@ -19,11 +20,40 @@ import type { Member } from '../world/types.ts';
 const ROOT = join(import.meta.dir, '..');
 const BASE = '7da83ed94';
 const PILOT = join(ROOT, 'docs', 'benchmarks', '2026-10-29-v03-pilot', 'results');
+const PILOT_ARCHIVED = !existsSync(join(PILOT, 'trials')) && existsSync(join(PILOT, 'trials.manifest.json'));
 const tmp = mkdtempSync(join(tmpdir(), 'he-provider-off-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 const env = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? tmp };
 
-test('mechanism.ts without --provider-aware writes the committed v0.3 pilot tables byte for byte; with it, the pilot stops on MECH-CALLER-MISSING', () => {
+test('mechanism.ts fails closed on archived or partial trials/ instead of silently writing zero counts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'he-mech-arch-'));
+  try {
+    const res = join(dir, 'results');
+    mkdirSync(join(res, 'trials', 'c', 't', 'r1'), { recursive: true });
+    writeFileSync(join(res, 'trials', 'c', 't', 'r1', 'events.jsonl'), '\n');
+    writeFileSync(join(res, 'trials.jsonl'), '\n');
+    const packed = await packTrialsDir({ run: '2026-10-29-mech-fx', target: 'results/trials', srcDir: join(res, 'trials'), outDir: join(dir, 'pack'), level: 3 });
+    cpSync(packed.manifestPath, join(res, 'trials.manifest.json'));
+    rmSync(join(res, 'trials'), { recursive: true, force: true });
+    const args = ['scripts/v03/mechanism.ts', '--results', res, '--tasks', 'tasks/multiuser/v0.3/dev'];
+    const archived = spawnSync('bun', args, { cwd: ROOT, env, encoding: 'utf8' });
+    expect(archived.status).toBe(2);
+    expect(archived.stderr).toMatch(/is archived/);
+    mkdirSync(join(res, 'trials'), { recursive: true });
+    const partial = spawnSync('bun', args, { cwd: ROOT, env, encoding: 'utf8' });
+    expect(partial.status).toBe(2);
+    expect(partial.stderr).toMatch(/does not match/);
+    if (PILOT_ARCHIVED) {
+      const liveArch = spawnSync('bun', ['scripts/v03/mechanism.ts', '--results', PILOT, '--tasks', 'tasks/multiuser/v0.3/dev'], { cwd: ROOT, env, encoding: 'utf8' });
+      expect(liveArch.status).toBe(2);
+      expect(liveArch.stderr).toMatch(/is archived/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(PILOT_ARCHIVED)('mechanism.ts without --provider-aware writes the committed v0.3 pilot tables byte for byte; with it, the pilot stops on MECH-CALLER-MISSING', () => {
   const out = join(tmp, 'mechanism');
   const args = ['scripts/v03/mechanism.ts', '--results', PILOT, '--tasks', 'tasks/multiuser/v0.3/dev'];
   const off = spawnSync('bun', [...args, '--out', out], { cwd: ROOT, env, encoding: 'utf8' });
@@ -132,7 +162,7 @@ test('scope "sources" denials, all denied and mixed in a batch, are recorded and
   expect(await run(current)).toEqual(before);
 });
 
-test('the tap without upstream.provider records every v0.3 pilot gbrain call exactly as the tap at BASE; with it, only caller and effect.returned_by_gbrain are added', async () => {
+test.skipIf(PILOT_ARCHIVED)('the tap without upstream.provider records every v0.3 pilot gbrain call exactly as the tap at BASE; with it, only caller and effect.returned_by_gbrain are added', async () => {
   const base = await loadBase();
   const events = pilotGbrainEvents();
   expect(events.length).toBe(7674);

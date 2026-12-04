@@ -430,11 +430,27 @@ export const START = '<!-- data-archive:start (generated from docs/archive/index
 export const END = '<!-- data-archive:end -->';
 const gb = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(1) + ' MB');
 
-export function block(run: string, e: IndexEntry): string {
+function trialsRebuildHint(root: string, run: string): string {
+  const recipePath = join(root, 'scripts/verify/runs', run + '.json');
+  if (!existsSync(recipePath)) return '';
+  try {
+    const recipe = JSON.parse(readFileSync(recipePath, 'utf8')) as { requires?: string[]; steps?: unknown[] };
+    if (!recipe.steps?.length) return '';
+    const missing = (recipe.requires ?? []).filter((req) => !existsSync(join(root, req)));
+    if (missing.length) {
+      return '; full rebuild with `bun run verify --run ' + run + ' --fetch-archives` also requires ' + missing.map((r) => '`' + r + '`').join(', ') + ' (not in the public checkout)';
+    }
+    return ' (or rebuild with `bun run verify --run ' + run + ' --fetch-archives`)';
+  } catch {
+    return '';
+  }
+}
+export function block(run: string, e: IndexEntry, root = ROOT): string {
   const lines = [START, '## Data archive', ''];
   for (const r of e.raw ?? []) lines.push('- **Raw trial data (' + r.visibility + '):** [' + basename(r.manifest_url) + '](' + r.manifest_url + '), sha256 \`' + r.manifest_sha256 + '\`. ' + r.files.toLocaleString('en-US') + ' files, ' + gb(r.bytes) + ' compressed in ' + r.parts + ' part' + (r.parts === 1 ? '' : 's') + (r.covers ? ', covering ' + r.covers : '') + '. Keys, tokens, sealed material and personal data were stripped before upload; the manifest lists what was removed.' + (r.why_private ? ' Private because ' + r.why_private + '.' : ''));
   if (e.bundle) lines.push('- **Trial bundle (public):** [' + basename(e.bundle.url) + '](' + e.bundle.url + '), sha256 \`' + e.bundle.sha256 + '\`. Check it with \`bun scripts/bundle.ts verify <file> --sha256 <digest>\` ([trial-bundle.md](../../trial-bundle.md)).');
-  for (const t of e.trials ?? []) lines.push('- **Per-trial archive (' + (t.repo === 'garrytan/g-harness-evals' ? 'public' : 'private') + ', \`' + t.target + '\`):** [' + basename(t.url) + '](' + t.url + '), tree sha256 \`' + t.tree_sha256 + '\`. ' + t.files.toLocaleString('en-US') + ' files (' + gb(t.bytes_raw) + ' raw, ' + gb(t.bytes_compressed) + ' compressed in ' + t.parts + ' part' + (t.parts === 1 ? '' : 's') + '); manifest in \`' + t.manifest + '\`. Fetch and verify compressed parts with \`bun scripts/archive/trials.ts fetch --manifest docs/benchmarks/' + run + '/' + t.manifest + '\`, or extract into a fresh directory and verify tree sha256 with \`--extract <dir>\` (or rebuild with \`bun run verify --run ' + run + ' --fetch-archives\`).');
+  const rebuildHint = e.trials?.length ? trialsRebuildHint(root, run) : '';
+  for (const t of e.trials ?? []) lines.push('- **Per-trial archive (' + (t.repo === 'garrytan/g-harness-evals' ? 'public' : 'private') + ', \`' + t.target + '\`):** [' + basename(t.url) + '](' + t.url + '), tree sha256 \`' + t.tree_sha256 + '\`. ' + t.files.toLocaleString('en-US') + ' files (' + gb(t.bytes_raw) + ' raw, ' + gb(t.bytes_compressed) + ' compressed in ' + t.parts + ' part' + (t.parts === 1 ? '' : 's') + '); manifest in \`' + t.manifest + '\`. Fetch and verify compressed parts with \`bun scripts/archive/trials.ts fetch --manifest docs/benchmarks/' + run + '/' + t.manifest + '\`, or extract into a fresh directory and verify tree sha256 with \`--extract <dir>\`' + rebuildHint + '.');
   if (e.status !== 'archived' && e.reason) lines.push('- **Not archived' + (e.status === 'partial' ? ' in full' : '') + ':** ' + e.reason);
   lines.push('- Format and how to check a download: [raw-archive.md](../../raw-archive.md).', '', END);
   return lines.join('\n');
@@ -505,7 +521,7 @@ export function checkIndex(root = ROOT): string[] {
     if (!existsSync(join(bench, run))) continue;
     const rep = reproduceFile(root, run).path;
     if (problems.length === before) {
-      if (!existsSync(rep) || !readFileSync(rep, 'utf8').includes(block(run, e))) problems.push(relative(root, rep) + ': data-archive block is missing or stale; run bun scripts/archive/raw.ts link');
+      if (!existsSync(rep) || !readFileSync(rep, 'utf8').includes(block(run, e, root))) problems.push(relative(root, rep) + ': data-archive block is missing or stale; run bun scripts/archive/raw.ts link');
     }
     const row = reportsRows(root).find((r) => r.folder === run);
     if (row && row.reproduce !== 'reproduce.md') problems.push('docs/scoreboard/reports.json: ' + run + ' needs "reproduce": "reproduce.md" so the index links its data; run bun scripts/archive/raw.ts link');

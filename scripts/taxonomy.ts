@@ -25,6 +25,7 @@ import type { PredicateResult, TrialRecord, TurnWindow } from '../runner/contrac
 import type { WorldEvent } from '../world/services/events.ts';
 import { compileRegex, loadTask, type Predicate, type Task } from '../runner/grade/task.ts';
 import { loadWorldData, type WorldData } from '../runner/grade/predicates.ts';
+import { assertTrialsDirReady } from './archive/trials.ts';
 
 export const TAXONOMY_VERSION = '1.1.0';
 
@@ -281,6 +282,7 @@ export interface RunTaxonomy {
 export interface Annotation { task: string; predicate?: string; trial_id?: string; note: string }
 
 export function taxonomyForRun(results: string, opts: { regraded?: boolean; tasksRoot: string; worldPath: string; calibration?: string; annotations?: string }): RunTaxonomy {
+  assertTrialsDirReady(join(results, 'trials'), resolve(import.meta.dir, '..'));
   const rows = readFileSync(join(results, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
   const annotationsPath = opts.annotations ?? join(results, '..', 'taxonomy-annotations.jsonl');
   const annotations: Annotation[] = existsSync(annotationsPath) ? readFileSync(annotationsPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Annotation) : [];
@@ -398,7 +400,13 @@ if (import.meta.main) {
   const results = arg('results');
   if (!results || !existsSync(join(results, 'trials.jsonl'))) { console.error('usage: bun scripts/taxonomy.ts --results <results/<run-id>> [--regraded] [--tasks <dir>] [--world <world.json>] [--calibration <jsonl>] [--annotations <file>] [--trial <id>] [--out <dir>]'); process.exit(2); }
   const root = resolve(import.meta.dir, '..');
-  const r = taxonomyForRun(results, { regraded: process.argv.includes('--regraded'), tasksRoot: arg('tasks', join(root, 'tasks', 'multiuser'))!, worldPath: arg('world', join(root, 'world', 'seed', 'world.json'))!, calibration: arg('calibration') ?? join(results, '..', 'taxonomy-calibration.jsonl'), annotations: arg('annotations') });
+  let r: RunTaxonomy;
+  try {
+    r = taxonomyForRun(results, { regraded: process.argv.includes('--regraded'), tasksRoot: arg('tasks', join(root, 'tasks', 'multiuser'))!, worldPath: arg('world', join(root, 'world', 'seed', 'world.json'))!, calibration: arg('calibration') ?? join(results, '..', 'taxonomy-calibration.jsonl'), annotations: arg('annotations') });
+  } catch (err) {
+    console.error(`taxonomy: ${(err as Error).message}`);
+    process.exit(2);
+  }
   const only = arg('trial');
   if (only) {
     const t = r.trials.find((x) => x.trial_id === only || x.trial_id.endsWith('/' + only));

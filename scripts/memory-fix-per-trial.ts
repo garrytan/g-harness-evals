@@ -10,11 +10,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { World } from '../world/types.ts';
+import { assertTrialsDirReady } from './archive/trials.ts';
 import { CN05, CR05, trialCounts, type Ev } from './memory-fix-mechanism.ts';
 
 export interface TrialRow { trial_id: string; cell: string; task: string; grade: string; read: boolean; correction: boolean; correction_ahead: boolean; asker_preference: boolean }
 
 export function perTrial(resultsDir: string, worldPath: string): TrialRow[] {
+  assertTrialsDirReady(join(resultsDir, 'trials'), resolve(import.meta.dir, '..'));
   const world = JSON.parse(readFileSync(worldPath, 'utf8')) as World;
   const channelIds = new Map(world.channels.map((ch) => [ch.name, ch.id]));
   const records = readFileSync(join(resultsDir, 'trials.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { cell: string; task: string; trial_id: string; grade: string });
@@ -44,7 +46,13 @@ export function markdown(rows: TrialRow[]): string {
 
 if (import.meta.main) {
   const arg = (name: string) => { const i = process.argv.indexOf('--' + name); return i >= 0 ? process.argv[i + 1] : undefined; };
-  const rows = perTrial(resolve(arg('results') ?? 'docs/benchmarks/2026-10-28-gbrain-memory-fix-b/results'), resolve('world/seed/world.json'));
+  let rows: TrialRow[];
+  try {
+    rows = perTrial(resolve(arg('results') ?? 'docs/benchmarks/2026-10-28-gbrain-memory-fix-b/results'), resolve('world/seed/world.json'));
+  } catch (err) {
+    console.error(`memory-fix-per-trial: ${(err as Error).message}`);
+    process.exit(2);
+  }
   const md = markdown(rows);
   const out = arg('out');
   if (out) {

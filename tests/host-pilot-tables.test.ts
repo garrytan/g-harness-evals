@@ -4,12 +4,14 @@
 // the median turn duration from turns.jsonl.
 
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { packTrialsDir } from '../scripts/archive/trials.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..');
 const RESULTS = join(ROOT, 'docs', 'benchmarks', '2026-10-30-host-harness-pilot', 'results');
+const RESULTS_ARCHIVED = !existsSync(join(RESULTS, 'trials')) && existsSync(join(RESULTS, 'trials.manifest.json'));
 const run = (results: string, out: string) => Bun.spawnSync(['bun', join(ROOT, 'scripts/host-pilot-tables.ts'), '--results', results, '--out', out], { cwd: ROOT, stdout: 'pipe', stderr: 'pipe', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
 type Json = { comparisons: Array<{ n: number; p: number; holm_p: number; as_compare_run_p: number; n_pairs: number; excluded: unknown[]; ci95: [number, number]; verdict: string }> };
 
@@ -20,7 +22,36 @@ const CELLS: Record<string, string> = {
 };
 
 describe('host-harness-pilot-2026-10 tables', () => {
-  test('recomputing from the committed receipts gives the committed tables and the six figures the report quotes', () => {
+  test('host-pilot-tables.ts fails closed on archived or partial trials/ without overwriting tables', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'host-pilot-arch-'));
+    try {
+      const res = join(dir, 'results');
+      mkdirSync(join(res, 'trials', 'c', 't', 'r1'), { recursive: true });
+      writeFileSync(join(res, 'trials', 'c', 't', 'r1', 'turns.jsonl'), '\n');
+      writeFileSync(join(res, 'trials.jsonl'), '\n');
+      writeFileSync(join(res, 'host-pilot-tables.json'), '{"sentinel":true}\n');
+      const packed = await packTrialsDir({ run: '2026-10-30-hpt-fx', target: 'results/trials', srcDir: join(res, 'trials'), outDir: join(dir, 'pack'), level: 3 });
+      cpSync(packed.manifestPath, join(res, 'trials.manifest.json'));
+      rmSync(join(res, 'trials'), { recursive: true, force: true });
+      const arch = run(res, res);
+      expect(arch.exitCode).toBe(2);
+      expect(arch.stderr.toString()).toMatch(/is archived/);
+      expect(readFileSync(join(res, 'host-pilot-tables.json'), 'utf8')).toBe('{"sentinel":true}\n');
+      mkdirSync(join(res, 'trials'), { recursive: true });
+      const part = run(res, res);
+      expect(part.exitCode).toBe(2);
+      expect(part.stderr.toString()).toMatch(/does not match/);
+      if (RESULTS_ARCHIVED) {
+        const liveArch = run(RESULTS, dir);
+        expect(liveArch.exitCode).toBe(2);
+        expect(liveArch.stderr.toString()).toMatch(/is archived/);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(RESULTS_ARCHIVED)('recomputing from the committed receipts gives the committed tables and the six figures the report quotes', () => {
     const out = mkdtempSync(join(tmpdir(), 'host-pilot-tables-'));
     try {
       const p = run(RESULTS, out);

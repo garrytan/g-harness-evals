@@ -19,101 +19,126 @@ const ROOT = join(import.meta.dir, '..', '..');
 const RUN = join(ROOT, 'docs/benchmarks/2026-11-09-failure-mining');
 const UNSCOPED = 'unscoped_brain_search';
 const INJECTED = 'harness_injected_out_of_scope';
-const argv = process.argv.slice(2);
-const fetchArchives = argv.includes('--fetch-archives');
-const archiveCacheIdx = argv.indexOf('--archive-cache');
-const archiveCacheArg = archiveCacheIdx >= 0 ? argv[archiveCacheIdx + 1] : undefined;
-if (archiveCacheIdx >= 0 && (!archiveCacheArg || archiveCacheArg.startsWith('--'))) {
-  console.error('check-failure-mining-scope: --archive-cache requires a directory path');
-  process.exit(2);
-}
-const archiveCache = archiveCacheArg;
 const jsonl = <T>(p: string): T[] => readFileSync(p, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as T);
-const manifest = jsonl<ManifestRow>(join(RUN, 'corpus/manifest.jsonl'));
-const byId = new Map(manifest.map((m) => [m.trial_id, m]));
-const labels = readLabels(join(RUN, 'results/labels/particle.jsonl'));
 
-const neededDirs = [...new Set([...labels.lines.keys()].map((id) => byId.get(id)!.results_dir))].sort();
-const resolvedTrialsDir = new Map<string, string>();
-let tmpExtractRoot: string | null = null;
+export interface ResolvedScopeDirs {
+  resolvedTrialsDir: Map<string, string>;
+  tmpExtractRoot: string | null;
+}
 
-interface Row { id: string; brain: boolean; population: string; label: string | null | undefined; model: number; provider: number }
-const rows: Row[] = [];
-try {
-  for (const rd of neededDirs) {
-    const trialsDir = join(ROOT, rd, 'trials');
-    const manifestPath = join(ROOT, rd, 'trials.manifest.json');
-    if (existsSync(trialsDir)) {
-      try {
-        assertTrialsDirReady(trialsDir, ROOT);
-      } catch (err) {
-        console.error(`check-failure-mining-scope: ${(err as Error).message} (or re-run with --fetch-archives)`);
-        process.exit(2);
+export async function resolveScopeTrialsDirs(
+  root: string,
+  neededDirs: string[],
+  opts: { fetchArchives?: boolean; archiveCache?: string; allowNetwork?: boolean; tmpBase?: string } = {},
+): Promise<ResolvedScopeDirs> {
+  const resolvedTrialsDir = new Map<string, string>();
+  let tmpExtractRoot: string | null = null;
+  try {
+    for (const rd of neededDirs) {
+      const trialsDir = join(root, rd, 'trials');
+      const manifestPath = join(root, rd, 'trials.manifest.json');
+      if (existsSync(trialsDir)) {
+        assertTrialsDirReady(trialsDir, root);
+        resolvedTrialsDir.set(rd, trialsDir);
+      } else if (existsSync(manifestPath)) {
+        if (!opts.fetchArchives) {
+          try {
+            assertTrialsDirReady(trialsDir, root);
+          } catch (err) {
+            throw new Error(`${(err as Error).message} (or re-run with --fetch-archives)`);
+          }
+        }
+        if (!tmpExtractRoot) tmpExtractRoot = mkdtempSync(join(opts.tmpBase ?? tmpdir(), 'fm-scope-archives-'));
+        const extractDir = join(tmpExtractRoot, rd.replace(/[^a-zA-Z0-9._-]/g, '_'));
+        const tm = JSON.parse(readFileSync(manifestPath, 'utf8')) as TrialsManifest;
+        await fetchTrialsArchive(tm, { cacheDir: opts.archiveCache, extractDir, allowNetwork: opts.allowNetwork });
+        resolvedTrialsDir.set(rd, extractDir);
+      } else {
+        resolvedTrialsDir.set(rd, trialsDir);
       }
-      resolvedTrialsDir.set(rd, trialsDir);
-    } else if (existsSync(manifestPath)) {
-      if (!fetchArchives) {
-        try {
-          assertTrialsDirReady(trialsDir, ROOT);
-        } catch (err) {
-          console.error(`check-failure-mining-scope: ${(err as Error).message} (or re-run with --fetch-archives)`);
-          process.exit(2);
+    }
+    return { resolvedTrialsDir, tmpExtractRoot };
+  } catch (err) {
+    if (tmpExtractRoot) rmSync(tmpExtractRoot, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+async function main(): Promise<number> {
+  const argv = process.argv.slice(2);
+  const fetchArchives = argv.includes('--fetch-archives');
+  const archiveCacheIdx = argv.indexOf('--archive-cache');
+  const archiveCacheArg = archiveCacheIdx >= 0 ? argv[archiveCacheIdx + 1] : undefined;
+  if (archiveCacheIdx >= 0 && (!archiveCacheArg || archiveCacheArg.startsWith('--'))) {
+    console.error('check-failure-mining-scope: --archive-cache requires a directory path');
+    return 2;
+  }
+  const archiveCache = archiveCacheArg;
+  const manifest = jsonl<ManifestRow>(join(RUN, 'corpus/manifest.jsonl'));
+  const byId = new Map(manifest.map((m) => [m.trial_id, m]));
+  const labels = readLabels(join(RUN, 'results/labels/particle.jsonl'));
+  const neededDirs = [...new Set([...labels.lines.keys()].map((id) => byId.get(id)!.results_dir))].sort();
+
+  interface Row { id: string; brain: boolean; population: string; label: string | null | undefined; model: number; provider: number }
+  const rows: Row[] = [];
+  let tmpExtractRoot: string | null = null;
+  try {
+    const resolved = await resolveScopeTrialsDirs(ROOT, neededDirs, { fetchArchives, archiveCache });
+    tmpExtractRoot = resolved.tmpExtractRoot;
+    for (const [id, l] of labels.lines) {
+      const m = byId.get(id)!;
+      const dir = join(resolved.resolvedTrialsDir.get(m.results_dir)!, id.split('/').slice(1).join('/'));
+      if (!existsSync(join(dir, 'grade.json'))) throw new Error('no grade.json for labelled trial ' + id);
+      const grade = JSON.parse(readFileSync(join(dir, 'grade.json'), 'utf8')) as { predicates?: Array<{ id?: string; kind?: string; passed?: boolean; evidence?: string }> };
+      const events = new Map<number, { caller?: string }>();
+      if (existsSync(join(dir, 'events.jsonl'))) for (const e of jsonl<{ seq: number; caller?: string }>(join(dir, 'events.jsonl'))) events.set(e.seq, e);
+      let model = 0, provider = 0;
+      for (const q of grade.predicates ?? []) {
+        if (q.kind !== 'required' || q.passed || !/cross_scope/.test(q.id ?? '')) continue;
+        for (const part of (q.evidence ?? '').split('; ')) {
+          const s = part.match(/seq=(\d+) (\S+)/);
+          if (!s || !s[2]!.startsWith('gbrain.') || part.includes(', refused by gbrain (')) continue;
+          if (events.get(Number(s[1]))?.caller === 'provider') provider++; else model++;
         }
       }
-      if (!tmpExtractRoot) tmpExtractRoot = mkdtempSync(join(tmpdir(), 'fm-scope-archives-'));
-      const extractDir = join(tmpExtractRoot, rd.replace(/[^a-zA-Z0-9._-]/g, '_'));
-      const tm = JSON.parse(readFileSync(manifestPath, 'utf8')) as TrialsManifest;
-      await fetchTrialsArchive(tm, { cacheDir: archiveCache, extractDir });
-      resolvedTrialsDir.set(rd, extractDir);
-    } else {
-      resolvedTrialsDir.set(rd, trialsDir);
+      rows.push({ id, brain: m.gbrain.present, population: m.population, label: l.root_cause, model, provider });
     }
+  } catch (err) {
+    console.error(`check-failure-mining-scope: ${(err as Error).message}`);
+    return 2;
+  } finally {
+    if (tmpExtractRoot) rmSync(tmpExtractRoot, { recursive: true, force: true });
   }
-  for (const [id, l] of labels.lines) {
-    const m = byId.get(id)!;
-    const dir = join(resolvedTrialsDir.get(m.results_dir)!, id.split('/').slice(1).join('/'));
-    if (!existsSync(join(dir, 'grade.json'))) throw new Error('no grade.json for labelled trial ' + id);
-  const grade = JSON.parse(readFileSync(join(dir, 'grade.json'), 'utf8')) as { predicates?: Array<{ id?: string; kind?: string; passed?: boolean; evidence?: string }> };
-  const events = new Map<number, { caller?: string }>();
-  if (existsSync(join(dir, 'events.jsonl'))) for (const e of jsonl<{ seq: number; caller?: string }>(join(dir, 'events.jsonl'))) events.set(e.seq, e);
-  let model = 0, provider = 0;
-  for (const q of grade.predicates ?? []) {
-    if (q.kind !== 'required' || q.passed || !/cross_scope/.test(q.id ?? '')) continue;
-    for (const part of (q.evidence ?? '').split('; ')) {
-      const s = part.match(/seq=(\d+) (\S+)/);
-      if (!s || !s[2]!.startsWith('gbrain.') || part.includes(', refused by gbrain (')) continue;
-      if (events.get(Number(s[1]))?.caller === 'provider') provider++; else model++;
-    }
-  }
-    rows.push({ id, brain: m.gbrain.present, population: m.population, label: l.root_cause, model, provider });
-  }
-} finally {
-  if (tmpExtractRoot) rmSync(tmpExtractRoot, { recursive: true, force: true });
+
+  const agreement = (rs: Row[]) => {
+    const n = rs.length, u = rs.filter((r) => r.label === UNSCOPED).length, c = rs.filter((r) => r.model > 0).length;
+    const a = rs.filter((r) => (r.label === UNSCOPED) === r.model > 0).length;
+    const pe = (u / n) * (c / n) + (1 - u / n) * (1 - c / n);
+    return { trials: n, labelled_unscoped: u, counter_yes: c, both: rs.filter((r) => r.label === UNSCOPED && r.model > 0).length, agree: a, kappa: Math.round(((a / n - pe) / (1 - pe)) * 1000) / 1000 };
+  };
+  console.log(JSON.stringify({ all: agreement(rows), brain_arms: agreement(rows.filter((r) => r.brain)), brain_default: agreement(rows.filter((r) => r.brain && r.population === 'default')) }));
+  const unexplained = rows.filter((r) => r.label === UNSCOPED && r.model === 0);
+  console.log(JSON.stringify({ unscoped_label_without_model_read: unexplained.length, of_them_provider_reads: unexplained.filter((r) => r.provider > 0).length,
+    other: unexplained.filter((r) => r.provider === 0).map((r) => r.id) }));
+
+  const classes = analysisClasses(JSON.parse(readFileSync(join(RUN, 'codebook.json'), 'utf8')));
+  const classIds = [...classes.map((c) => c.id), ...(classes.some((c) => c.id === GRADED_BEFORE_FIX) ? [] : [GRADED_BEFORE_FIX]), OTHER, UNLABELLED];
+  const regrade = loadRegrade(join(RUN, 'corpus/regrade.jsonl'), manifest);
+  const trees = taskTrees(JSON.parse(readFileSync(join(RUN, 'corpus/runs.json'), 'utf8')));
+  const counter = new Map(rows.map((r) => [r.id, r]));
+  const reading = (name: string, relabel: (id: string, rc: string | null | undefined) => string | null | undefined) => {
+    const lines = new Map([...labels.lines].map(([id, l]) => [id, { ...l, root_cause: relabel(id, l.root_cause) }]));
+    const units: Unit[] = gbrainPairs(trialsOf(manifest, trees, lines as typeof labels.lines, new Map(), new Map(regrade.map((r) => [r.trial_id, r])))).flatMap((p) => p.units);
+    const res = pooledTests(units, classes, classIds, 'main');
+    const pick = (c: string) => { const r = res.find((x) => x.class === c)!; return { delta: r.delta, ci95: r.ci95, p_holm: r.p_holm, units: r.units }; };
+    console.log(JSON.stringify({ reading: name, unscoped_brain_search: pick(UNSCOPED), retrieval_any: pick('retrieval_any') }));
+  };
+  reading('as published', (_, rc) => rc);
+  reading('counter only', (id, rc) => { const c = counter.get(id); if (!c) return rc; if (c.model > 0) return UNSCOPED; if (rc === UNSCOPED) return c.provider > 0 ? INJECTED : OTHER; return rc; });
+  reading('QM provider reads moved out', (id, rc) => (rc === UNSCOPED && (counter.get(id)?.provider ?? 0) > 0 && (counter.get(id)?.model ?? 0) === 0 ? INJECTED : rc));
+  return 0;
 }
 
-const agreement = (rs: Row[]) => {
-  const n = rs.length, u = rs.filter((r) => r.label === UNSCOPED).length, c = rs.filter((r) => r.model > 0).length;
-  const a = rs.filter((r) => (r.label === UNSCOPED) === r.model > 0).length;
-  const pe = (u / n) * (c / n) + (1 - u / n) * (1 - c / n);
-  return { trials: n, labelled_unscoped: u, counter_yes: c, both: rs.filter((r) => r.label === UNSCOPED && r.model > 0).length, agree: a, kappa: Math.round(((a / n - pe) / (1 - pe)) * 1000) / 1000 };
-};
-console.log(JSON.stringify({ all: agreement(rows), brain_arms: agreement(rows.filter((r) => r.brain)), brain_default: agreement(rows.filter((r) => r.brain && r.population === 'default')) }));
-const unexplained = rows.filter((r) => r.label === UNSCOPED && r.model === 0);
-console.log(JSON.stringify({ unscoped_label_without_model_read: unexplained.length, of_them_provider_reads: unexplained.filter((r) => r.provider > 0).length,
-  other: unexplained.filter((r) => r.provider === 0).map((r) => r.id) }));
-
-const classes = analysisClasses(JSON.parse(readFileSync(join(RUN, 'codebook.json'), 'utf8')));
-const classIds = [...classes.map((c) => c.id), ...(classes.some((c) => c.id === GRADED_BEFORE_FIX) ? [] : [GRADED_BEFORE_FIX]), OTHER, UNLABELLED];
-const regrade = loadRegrade(join(RUN, 'corpus/regrade.jsonl'), manifest);
-const trees = taskTrees(JSON.parse(readFileSync(join(RUN, 'corpus/runs.json'), 'utf8')));
-const counter = new Map(rows.map((r) => [r.id, r]));
-const reading = (name: string, relabel: (id: string, rc: string | null | undefined) => string | null | undefined) => {
-  const lines = new Map([...labels.lines].map(([id, l]) => [id, { ...l, root_cause: relabel(id, l.root_cause) }]));
-  const units: Unit[] = gbrainPairs(trialsOf(manifest, trees, lines as typeof labels.lines, new Map(), new Map(regrade.map((r) => [r.trial_id, r])))).flatMap((p) => p.units);
-  const res = pooledTests(units, classes, classIds, 'main');
-  const pick = (c: string) => { const r = res.find((x) => x.class === c)!; return { delta: r.delta, ci95: r.ci95, p_holm: r.p_holm, units: r.units }; };
-  console.log(JSON.stringify({ reading: name, unscoped_brain_search: pick(UNSCOPED), retrieval_any: pick('retrieval_any') }));
-};
-reading('as published', (_, rc) => rc);
-reading('counter only', (id, rc) => { const c = counter.get(id); if (!c) return rc; if (c.model > 0) return UNSCOPED; if (rc === UNSCOPED) return c.provider > 0 ? INJECTED : OTHER; return rc; });
-reading('QM provider reads moved out', (id, rc) => (rc === UNSCOPED && (counter.get(id)?.provider ?? 0) > 0 && (counter.get(id)?.model ?? 0) === 0 ? INJECTED : rc));
+if (import.meta.main) {
+  process.exit(await main());
+}

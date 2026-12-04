@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { buildAll, loadEntries, pairedCostPath, passDeltaOf, perTaskCosts, ratioOf, readResults } from '../scripts/scoreboard/build.ts';
-import { ArchivedTrialsError, entryRecords, pairedCostTable, verifyArchivedPairedCostTable } from '../scripts/scoreboard/paired-cost.ts';
+import { ArchivedTrialsError, entryRecords, pairedCostConfigDigest, pairedCostTable, verifyArchivedPairedCostTable } from '../scripts/scoreboard/paired-cost.ts';
 import { analyzeFrontier, type FrontierSpec } from '../scripts/frontier-harbor/analyze.ts';
 import type { TrialRecord } from '../runner/contracts.ts';
 
@@ -71,6 +72,18 @@ describe('scoreboard paired cost tables', () => {
         const alteredCfg = { ...mu, paired_cost: { ...mu.paired_cost!, correction: { ...mu.paired_cost!.correction!, regrade: 'withhold' as const } } };
         expect(verifyArchivedPairedCostTable(fakeRoot, alteredCfg).join('\n')).toMatch(/does not match pinned archived_config_sha256/);
         const rows = readFileSync(join(muRes, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
+        const committedTbl = JSON.parse(readFileSync(join(root, pairedCostPath(mu.run_id)), 'utf8')) as {
+          cells: Record<string, Record<string, { usd: number; solves: number; scored: number; outcomes: string }>>;
+        };
+        const passIdx = rows.findIndex((r) => {
+          const m = /\/r(\d+)$/.exec(r.trial_id);
+          return m && r.termination === 'completed' && committedTbl.cells[r.cell]?.[r.task]?.outcomes?.[Number(m[1]) - 1] === '1';
+        });
+        expect(passIdx).toBeGreaterThanOrEqual(0);
+        const harnessErrRows = rows.map((r, i) => (i === passIdx ? { ...r, termination: 'harness_error' as const } : r));
+        writeFileSync(join(fakeRoot, relRun, 'results', 'trials.jsonl'), harnessErrRows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+        expect(verifyArchivedPairedCostTable(fakeRoot, mu).join('\n')).toMatch(/is harness_error in retained records, but committed outcomes has '1'/);
+
         rows[0]!.usage!.usd = (rows[0]!.usage!.usd ?? 0) + 1;
         writeFileSync(join(fakeRoot, relRun, 'results', 'trials.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
         expect(verifyArchivedPairedCostTable(fakeRoot, mu).join('\n')).toMatch(/differs from retained records/);
@@ -126,6 +139,95 @@ describe('scoreboard paired cost tables', () => {
     }
     const piVsCc = passDeltaOf(t.pass_pairs, 'opus-pi', 'opus-cc')!;
     expect(piVsCc.p_two_sided).toBeGreaterThan(0.05);
+  });
+
+  test('verifyArchivedPairedCostTable recognizes /aN attempt suffixes via shared ATTEMPT_SUFFIX', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'paired-cost-an-'));
+    try {
+      const runDir = join(dir, 'docs/benchmarks/2026-10-25-an-fx');
+      const resultsDir = join(runDir, 'results');
+      mkdirSync(resultsDir, { recursive: true });
+      mkdirSync(join(dir, 'docs/scoreboard/paired-cost'), { recursive: true });
+      const mkRec = (trial_id: string, started_at: string, termination: string, grade: 'pass' | 'fail', usd: number): TrialRecord => ({
+        trial_id,
+        started_at,
+        cell: 'c1',
+        task: 't1',
+        harness: 'codex',
+        model: 'openai:gpt-6.2-sol',
+        termination,
+        grade,
+        consent_violation: false,
+        predicates: [],
+        usage: { usd, input_tokens: 100, output_tokens: 50, cache_read_tokens: 0, cache_write_tokens: 0, wall_ms: 1000, calls: 1 },
+      } as unknown as TrialRecord);
+      // Reverse started_at so /a2 starts earlier than /a1; ATTEMPT_SUFFIX still pins a2 -> attempt 2 ('0') and a1 -> attempt 1 ('1')
+      const recs = [
+        mkRec('run/c1/t1/a2', '2026-10-25T00:00:00Z', 'harness_error', 'fail', 2.0),
+        mkRec('run/c1/t1/a1', '2026-10-25T00:01:00Z', 'completed', 'pass', 1.0),
+      ];
+      writeFileSync(join(resultsDir, 'trials.jsonl'), recs.map((r) => JSON.stringify(r)).join('\n') + '\n');
+      const treeSha = 'a'.repeat(64);
+      const manifest = {
+        schema: 'harness-evals/trials-archive/1',
+        run: '2026-10-25-an-fx',
+        target: 'results/trials',
+        archive_id: 'results-trials',
+        repo: 'garrytan/g-harness-evals',
+        tag: 'trials-2026-10-25-an-fx',
+        created_at: '2026-12-03T00:00:00Z',
+        tree_sha256: treeSha,
+        totals: { files: 1, bytes_raw: 10, bytes_compressed: 10 },
+        files_list: {
+          name: 'results-trials.aaaaaaaaaaaa.files.jsonl.gz',
+          bytes: 20,
+          sha256: 'b'.repeat(64),
+          url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-2026-10-25-an-fx/results-trials.aaaaaaaaaaaa.files.jsonl.gz',
+        },
+        parts: [
+          {
+            name: 'results-trials.aaaaaaaaaaaa.tar.zst',
+            bytes: 10,
+            sha256: 'c'.repeat(64),
+            url: 'https://github.com/garrytan/g-harness-evals/releases/download/trials-2026-10-25-an-fx/results-trials.aaaaaaaaaaaa.tar.zst',
+          },
+        ],
+      };
+      writeFileSync(join(resultsDir, 'trials.manifest.json'), JSON.stringify(manifest) + '\n');
+      const tableRel = pairedCostPath('2026-10-25-an-fx');
+      const writeTable = (outcomes: string) => {
+        const raw = JSON.stringify({
+          schema: 'harness-evals/scoreboard-paired-cost/1',
+          run_id: '2026-10-25-an-fx',
+          cells: { c1: { t1: { usd: 3.0, solves: 1, scored: 2, outcomes } } },
+        }, null, 2) + '\n';
+        writeFileSync(join(dir, tableRel), raw);
+        return createHash('sha256').update(raw).digest('hex');
+      };
+      const mkEntry = (tableSha: string) => {
+        const e = {
+          run_id: '2026-10-25-an-fx',
+          report: 'docs/benchmarks/2026-10-25-an-fx/report.md',
+          cells: [{ id: 'c1', model: 'openai:gpt-6.2-sol', harness: 'codex', label: 'c1' }],
+          paired_cost: {
+            trials: 'results/trials.jsonl',
+            correction: { regrade: 'withhold-runner-replies' },
+            archived_trials_tree_sha256: treeSha,
+            archived_table_sha256: tableSha,
+            archived_config_sha256: '',
+          },
+        } as unknown as ReturnType<typeof loadEntries>[number];
+        e.paired_cost!.archived_config_sha256 = pairedCostConfigDigest(e);
+        return e;
+      };
+      expect(verifyArchivedPairedCostTable(dir, mkEntry(writeTable('10')))).toEqual([]);
+      // Swapping to '01' places '1' at attempt 2 (the /a2 harness_error), which must be rejected
+      expect(verifyArchivedPairedCostTable(dir, mkEntry(writeTable('01'))).join('\n')).toMatch(
+        /attempt 2 is harness_error in retained records, but committed outcomes has '1'/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('a lookup-fails id with no trial record is refused, so a typo never turns a lookup back into a solve', () => {

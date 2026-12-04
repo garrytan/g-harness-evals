@@ -427,7 +427,9 @@ describe('required audits', () => {
     cpSync(realPacked.manifestPath, join(runCopy, 'results/trials.manifest.json'));
 
     const emptyCache = join(tmp, 'empty-cache-strict');
-    expect(checkAudit(runCopy, emptyCache).join('\n')).toMatch(/file list is not cached/);
+    const uncachedProblems = checkAudit(runCopy, emptyCache);
+    expect(uncachedProblems).toHaveLength(1);
+    expect(uncachedProblems[0]).toMatch(/file list is not cached/);
     const metaOnly = checkAuditDetailed(runCopy, { archiveCacheDir: emptyCache, allowUncheckedArchive: true });
     expect(metaOnly.problems).toEqual([]);
     expect(metaOnly.eventsUnchecked).toBe(true);
@@ -469,7 +471,9 @@ describe('required audits', () => {
     await expect(runAudit({ repoRoot: tmp, runDir: runCopy, transport: fake((p) => record(p)), cacheDir: join(runCopy, 'cache') })).rejects.toThrow(/is archived/);
     mkdirSync(join(runCopy, 'results', 'trials'), { recursive: true });
     await expect(runAudit({ repoRoot: tmp, runDir: runCopy, transport: fake((p) => record(p)), cacheDir: join(runCopy, 'cache') })).rejects.toThrow(/does not match/);
-    expect(checkAudit(runCopy, realCache).join('\n')).toMatch(/does not match/);
+    const partialProblems = checkAudit(runCopy, realCache);
+    expect(partialProblems).toHaveLength(1);
+    expect(partialProblems[0]).toMatch(/does not match/);
     rmSync(join(runCopy, 'results', 'trials'), { recursive: true, force: true });
     const auditPath = join(runCopy, 'grader-audit.json');
     const origAudit = readFileSync(auditPath, 'utf8');
@@ -477,14 +481,20 @@ describe('required audits', () => {
     const dropped = tampered.trials.pop()!;
     tampered.unreadable = [dropped.trial_id];
     writeFileSync(auditPath, JSON.stringify(tampered, null, 2) + '\n');
-    expect(checkAudit(runCopy, { archiveCacheDir: emptyCache, allowUncheckedArchive: true }).join('\n')).toMatch(/excludes 1 unreadable/);
+    const unreadableProblems = checkAudit(runCopy, { archiveCacheDir: emptyCache, allowUncheckedArchive: true });
+    expect(unreadableProblems).toHaveLength(1);
+    expect(unreadableProblems[0]).toMatch(/excludes 1 unreadable/);
     writeFileSync(auditPath, origAudit);
     const tooFew = JSON.parse(readFileSync(join(runCopy, 'results', 'trials.manifest.json'), 'utf8'));
     tooFew.totals.files = 1;
     writeFileSync(join(runCopy, 'results', 'trials.manifest.json'), JSON.stringify(tooFew, null, 2) + '\n');
-    expect(checkAudit(runCopy, emptyCache).join('\n')).toMatch(/fewer than/);
+    const tooFewProblems = checkAudit(runCopy, emptyCache);
+    expect(tooFewProblems).toHaveLength(1);
+    expect(tooFewProblems[0]).toMatch(/fewer than/);
     writeFileSync(join(runCopy, 'results', 'trials.manifest.json'), JSON.stringify({ schema: 'bad' }) + '\n');
-    expect(checkAudit(runCopy, emptyCache).join('\n')).toMatch(/invalid trials manifest/);
+    const invalidProblems = checkAudit(runCopy, emptyCache);
+    expect(invalidProblems).toHaveLength(1);
+    expect(invalidProblems[0]).toMatch(/invalid trials manifest/);
   });
   test('checkAudit on archived trials with unreadable rows fails without cached files_list and passes with authenticated cache', async () => {
     const dir = fixtureRun();

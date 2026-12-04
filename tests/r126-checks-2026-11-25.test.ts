@@ -2,7 +2,9 @@
 // rerun the lookup-reader and failure-mining checks on the committed receipts and check the dated report lines quote them.
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { packTrialsDir } from '../scripts/archive/trials.ts';
+import { resolveScopeTrialsDirs } from '../scripts/corrections/check-failure-mining-scope.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -60,6 +62,47 @@ describe('failure-mining unscoped_brain_search against the scope counter', () =>
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/is archived/);
     expect(r.stderr).toMatch(/--fetch-archives/);
+  });
+  test('resolveScopeTrialsDirs cleans up earlier temp extracts and prints --force hint when a later local trials dir is mismatched', async () => {
+    const work = mkdtempSync(join(tmpdir(), 'fm-scope-cleanup-'));
+    const tmpBase = join(work, 'tmp');
+    mkdirSync(tmpBase, { recursive: true });
+    try {
+      const fakeRoot = join(work, 'repo');
+      const cacheDir = join(work, 'cache');
+      const rdA = 'docs/benchmarks/2026-11-01-a/results';
+      const rdB = 'docs/benchmarks/2026-11-01-b/results';
+      const srcA = join(work, 'src-a');
+      const srcB = join(work, 'src-b');
+      mkdirSync(join(srcA, 'c/t1/r1'), { recursive: true });
+      mkdirSync(join(srcB, 'c/t1/r1'), { recursive: true });
+      writeFileSync(join(srcA, 'c/t1/r1/grade.json'), '{}\n');
+      writeFileSync(join(srcB, 'c/t1/r1/grade.json'), '{}\n');
+      const packA = await packTrialsDir({ run: '2026-11-01-a', target: 'results/trials', srcDir: srcA, outDir: join(work, 'pack-a'), level: 3 });
+      const packB = await packTrialsDir({ run: '2026-11-01-b', target: 'results/trials', srcDir: srcB, outDir: join(work, 'pack-b'), level: 3 });
+      const bucketA = join(cacheDir, packA.manifest.tree_sha256);
+      mkdirSync(bucketA, { recursive: true });
+      for (const p of packA.manifest.parts) cpSync(join(work, 'pack-a', p.name), join(bucketA, p.name));
+      cpSync(join(work, 'pack-a', packA.manifest.files_list.name), join(bucketA, packA.manifest.files_list.name));
+
+      mkdirSync(join(fakeRoot, rdA), { recursive: true });
+      cpSync(packA.manifestPath, join(fakeRoot, rdA, 'trials.manifest.json'));
+      mkdirSync(join(fakeRoot, rdB, 'trials'), { recursive: true });
+      cpSync(packB.manifestPath, join(fakeRoot, rdB, 'trials.manifest.json'));
+
+      let errMsg = '';
+      try {
+        await resolveScopeTrialsDirs(fakeRoot, [rdA, rdB], { fetchArchives: true, archiveCache: cacheDir, allowNetwork: false, tmpBase });
+      } catch (err) {
+        errMsg = (err as Error).message;
+      }
+      expect(errMsg).toMatch(/does not match/);
+      expect(errMsg).toMatch(/--force/);
+      expect(errMsg).not.toMatch(/--fetch-archives/);
+      expect(readdirSync(tmpBase)).toEqual([]);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
   });
   test.skipIf(FM_ARCHIVED_TRIALS.length > 0)('kappa 0.904 and the three readings the report quotes', () => {
     const r = bun('scripts/corrections/check-failure-mining-scope.ts');

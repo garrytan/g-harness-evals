@@ -302,4 +302,29 @@ describe('command line', () => {
     expect(out.stderr).toContain('gsta135-panel-run-3610  included');
     expect(out.stdout.trim().split('\n').length).toBe(rows.length);
   });
+
+  test('normalize fails closed (exit 2) when an eligible run has archived results/trials, while skipping sealed runs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'td-arch-'));
+    try {
+      mkdirSync(join(dir, '2026-10-25-sealed/results'), { recursive: true });
+      writeFileSync(join(dir, '2026-10-25-sealed/prereg.json'), JSON.stringify({ custody: 'sealed' }) + '\n');
+      writeFileSync(join(dir, '2026-10-25-sealed/results/trials.manifest.json'), '{}\n');
+      const sealedOnly: RunCount[] = [];
+      expect(normalizeBenchmarks(dir, sealedOnly)).toEqual([]);
+
+      mkdirSync(join(dir, '2026-10-25-open/results'), { recursive: true });
+      writeFileSync(join(dir, '2026-10-25-open/results/trials.manifest.json'), '{}\n');
+      expect(() => normalizeBenchmarks(dir, [])).toThrow(/is archived/);
+
+      const out = spawnSync('bun', ['scripts/tool-discipline/normalize.ts', '--benchmarks', dir, '--gsta', join(FIX, 'gsta-135')], {
+        cwd: ROOT,
+        env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
+        encoding: 'utf8',
+      });
+      expect(out.status).toBe(2);
+      expect(out.stderr).toMatch(/is archived/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

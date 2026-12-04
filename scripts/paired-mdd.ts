@@ -53,7 +53,7 @@
 // HARN-61: the gstack delivery eval's minimum detectable difference from its headroom check; see deliveryMdd below.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, isAbsolute, relative, resolve } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
 import { minimumDiscordantForSignificance, normalQuantile, seededRandom } from '../runner/stats/paired.ts';
 import { loadTask } from '../runner/grade/task.ts';
@@ -411,7 +411,19 @@ if (import.meta.main && process.argv.includes('--project')) {
   const options = { alpha: Number(arg('alpha', '0.05')), power: Number(arg('power', '0.8')), designReps: arg('reps') ? Number(arg('reps')) : undefined };
   const repoRoot = join(import.meta.dir, '..');
   const arm = arg('results') ?? join(repoRoot, GBRAIN_ARM_RESULTS);
-  const receipt = (dir: string) => { const r = relative(repoRoot, join(dir, 'trials.jsonl')); return r.startsWith('..') ? join(dir, 'trials.jsonl') : r; };
+  const receipt = (dir: string) => {
+    const abs = resolve(dir, 'trials.jsonl');
+    for (const base of [repoRoot, process.cwd()]) {
+      const r = relative(base, abs);
+      if (!r.startsWith('..') && !r.startsWith('.verify-scratch/') && !isAbsolute(r)) return r;
+    }
+    const relRepo = relative(repoRoot, abs);
+    const scratchOverlay = /^\.verify-scratch\/[^/]+\/overlay-root\/(.+)$/.exec(relRepo);
+    if (scratchOverlay) return scratchOverlay[1]!;
+    const scratchShadow = /^\.verify-scratch\/([^/]+)-[^/-]+\/\1\/(.+)$/.exec(relRepo);
+    if (scratchShadow) return join('docs/benchmarks', scratchShadow[1]!, scratchShadow[2]!);
+    return join(dir, 'trials.jsonl');
+  };
   const readRun = (dir: string) => {
     const rows = readFileSync(join(dir, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
     const cells = (JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as { cells: Array<{ id: string; harness: string; model: string }> }).cells.filter((c) => /haiku/.test(c.model));

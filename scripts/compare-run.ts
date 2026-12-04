@@ -114,6 +114,7 @@ import { RunnerError } from '../runner/errors.ts';
 import { describeProblems, validateRecords, type PlannedTrials } from './validate-records.ts';
 import { taskFamily } from '../runner/grade/task.ts';
 import { trialGbrainExposure } from '../runner/grade/index.ts';
+import { assertTrialsDirReady } from './archive/trials.ts';
 import { storedEvidence } from './stored-evidence.ts';
 import { leakTagLines, leakTags as gradeLeakTags } from './leak-tags.ts';
 import { isSealedCell, resolveGbrain, setWorldPinProblem, taskDirFor } from '../runner/run.ts';
@@ -211,6 +212,14 @@ if (pairMode === 'gbrain') {
   const isGbrainCell = (c: (typeof manifest.cells)[number]) => Boolean(c.gbrain) || /(^|-)gbrain(-|$)/.test(c.id);
   const present = manifest.cells.filter((c) => rows.some((t) => t.cell === c.id));
   // internal-task: --leak-tags adds the leak tags per cell (scripts/leak-tags.ts) over the trials outside EXCLUDED, in either design.
+  if (process.argv.includes('--leak-tags')) {
+    try {
+      assertTrialsDirReady(join(results, 'trials'), repoRoot);
+    } catch (err) {
+      console.error(`compare-run: ${(err as Error).message}`);
+      process.exit(2);
+    }
+  }
   const leakGraded = process.argv.includes('--leak-tags') ? gradeLeakTags(rows.filter((t) => !EXCLUDED.has(t.termination)), { results, manifest, repoRoot, sealedRoot }) : null;
   const leakTags = leakGraded?.cells ?? null;
   const med = (xs: number[]) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2; };
@@ -239,6 +248,12 @@ if (pairMode === 'gbrain') {
   const installerPresent = present.filter((c) => c.gbrain && resolveGbrain(c.gbrain).install === 'gbrain-installer').map((c) => c.id);
   if (design === 'arm' && installerPresent.length) { console.error(`--pair gbrain (arm): installer cells ${installerPresent.join(', ')} need the ladder design, whose pairing leaves a trial whose installer did not take out of the pairs; drop --design arm`); process.exit(2); }
   if (design === 'ladder') {
+    try {
+      assertTrialsDirReady(join(results, 'trials'), repoRoot);
+    } catch (err) {
+      console.error(`compare-run: ${(err as Error).message}`);
+      process.exit(2);
+    }
     const shards = readShards(results);
     const ladder = ladderPairs(present);
     if (ladder.problems.length || !ladder.pairs.length) {

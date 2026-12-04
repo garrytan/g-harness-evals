@@ -23,9 +23,10 @@
 //    forwarded request named.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
 import { clusteredPairedDelta, holmAdjusted, seededRandom } from '../runner/stats/paired.ts';
+import { assertTrialsDirReady } from './archive/trials.ts';
 
 const argv = process.argv.slice(2);
 const arg = (k: string) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : undefined; };
@@ -34,6 +35,12 @@ const out = arg('out') ?? results;
 const seed = Number(arg('seed') ?? 7);
 const draws = Number(arg('draws') ?? 10000);
 if (!results || !out || !existsSync(join(results, 'trials.jsonl'))) { console.error('usage: bun scripts/host-pilot-tables.ts --results <dir with trials.jsonl> [--out <dir>] [--seed 7] [--draws 10000]'); process.exit(2); }
+try {
+  assertTrialsDirReady(join(results, 'trials'), resolve(import.meta.dir, '..'));
+} catch (err) {
+  console.error(`host-pilot-tables: ${(err as Error).message}`);
+  process.exit(2);
+}
 
 const SIX = [
   { n: 1, model: 'claude-haiku-5-5', arm: 'none', a: 'openclaw-haiku-none-mu-v03-dev', b: 'claude-code-haiku-none-mu-v03-dev' },

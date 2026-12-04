@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
 import { validateTrialsManifest, verifyExtractedTrialsDir, type TrialsManifest } from '../archive/trials.ts';
-import { loadEntries, PAIRED_COST_SCHEMA, pairedCostPath, perTaskCosts, readResults } from './build.ts';
+import { ATTEMPT_SUFFIX, loadEntries, PAIRED_COST_SCHEMA, pairedCostPath, perTaskCosts, readResults } from './build.ts';
 import type { Entry, PairedCostCorrection } from './schema.ts';
 
 export class ArchivedTrialsError extends Error {
@@ -196,7 +196,17 @@ export function verifyArchivedPairedCostTable(root: string, entry: Entry): strin
       const total = tasks.reduce((s, t) => s + t.usd, 0);
       for (const t of tasks) t.usd += u * (total > 0 ? t.usd / total : 1 / tasks.length);
     }
-    const committed = JSON.parse(rawTable) as { cells: Record<string, Record<string, { usd: number; scored: number }>> };
+    const byLex = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    const grouped = new Map<string, Map<string, TrialRecord[]>>();
+    for (const t of records) {
+      if (!liveCells[t.cell]) continue;
+      let cellTasks = grouped.get(t.cell);
+      if (!cellTasks) grouped.set(t.cell, cellTasks = new Map());
+      let ts = cellTasks.get(t.task);
+      if (!ts) cellTasks.set(t.task, ts = []);
+      ts.push(t);
+    }
+    const committed = JSON.parse(rawTable) as { cells: Record<string, Record<string, { usd: number; solves: number; scored: number; outcomes?: string }>> };
     const liveIds = Object.keys(liveCells).sort();
     const committedIds = Object.keys(committed.cells ?? {}).sort();
     if (JSON.stringify(liveIds) !== JSON.stringify(committedIds)) {
@@ -210,9 +220,46 @@ export function verifyArchivedPairedCostTable(root: string, entry: Entry): strin
           continue;
         }
         for (const tid of ltKeys) {
-          if (lt[tid]!.usd !== ct[tid]!.usd || lt[tid]!.scored !== ct[tid]!.scored) {
-            problems.push(`${tableRel}: ${cid}/${tid} cost/scored (usd=${ct[tid]!.usd}, scored=${ct[tid]!.scored}) differs from retained records (usd=${lt[tid]!.usd}, scored=${lt[tid]!.scored})`);
+          const liveCell = lt[tid]!;
+          const commCell = ct[tid]!;
+          if (liveCell.usd !== commCell.usd || liveCell.scored !== commCell.scored) {
+            problems.push(`${tableRel}: ${cid}/${tid} cost/scored (usd=${commCell.usd}, scored=${commCell.scored}) differs from retained records (usd=${liveCell.usd}, scored=${liveCell.scored})`);
           }
+          const liveOut = liveCell.outcomes ?? '';
+          const commOut = commCell.outcomes;
+          if (typeof commOut !== 'string' || commOut.length !== liveOut.length || !/^[01.]*$/.test(commOut)) {
+            problems.push(`${tableRel}: ${cid}/${tid} outcomes (${String(commOut)}) do not match retained attempt structure (${liveOut})`);
+            continue;
+          }
+          let ones = 0, scoredCount = 0;
+          let excludedMismatch = false;
+          for (let i = 0; i < commOut.length; i++) {
+            const c = commOut[i]!;
+            const l = liveOut[i]!;
+            if ((c === '.') !== (l === '.')) excludedMismatch = true;
+            if (c === '1') { ones++; scoredCount++; }
+            else if (c === '0') scoredCount++;
+          }
+          if (excludedMismatch) {
+            problems.push(`${tableRel}: ${cid}/${tid} excluded attempt slots in outcomes (${commOut}) differ from retained records (${liveOut})`);
+          }
+          if (scoredCount !== commCell.scored || ones !== commCell.solves) {
+            problems.push(`${tableRel}: ${cid}/${tid} outcomes (${commOut}) disagree with solves=${commCell.solves}/scored=${commCell.scored}`);
+          }
+          if (!pc.correction?.regrade && (commCell.solves !== liveCell.solves || commOut !== liveOut)) {
+            problems.push(`${tableRel}: ${cid}/${tid} outcomes (${commOut}) differ from retained records (${liveOut})`);
+          }
+          const ts = grouped.get(cid)?.get(tid) ?? [];
+          const suffixed = ts.every((t) => ATTEMPT_SUFFIX.test(t.trial_id));
+          const ordered = suffixed ? ts : [...ts].sort((a, b) => byLex(a.started_at ?? '', b.started_at ?? '') || byLex(a.trial_id, b.trial_id));
+          ordered.forEach((t, idx) => {
+            if (t.termination !== 'harness_error' && !lookups.has(t.trial_id)) return;
+            const n = suffixed ? Number(ATTEMPT_SUFFIX.exec(t.trial_id)![1]) : idx + 1;
+            if (commOut[n - 1] !== '0') {
+              const why = t.termination === 'harness_error' ? 'harness_error' : 'lookup fail';
+              problems.push(`${tableRel}: ${cid}/${tid} attempt ${n} is ${why} in retained records, but committed outcomes has '${commOut[n - 1] ?? ''}'`);
+            }
+          });
         }
       }
     }

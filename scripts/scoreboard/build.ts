@@ -234,7 +234,7 @@ export const pairedCostPath = (runId: string) => `docs/scoreboard/paired-cost/${
  *  ('1' pass, '0' fail, '.' unscored) for attempt-level pairwise pass-rate exclusion. */
 export type TaskCosts = Record<string, Record<string, { usd: number; solves: number; scored: number; outcomes?: string }>>;
 
-const ATTEMPT_SUFFIX = /\/[ar](\d+)$/;
+export const ATTEMPT_SUFFIX = /\/[ar](\d+)$/;
 const byLex = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Each task's recorded spend (usage.usd less usage.usd_reserved, plus the extra fields), scored passes and per-attempt

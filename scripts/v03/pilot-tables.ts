@@ -18,8 +18,9 @@
 
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { seededRandom } from '../../runner/stats/paired.ts';
+import { assertTrialsDirReady } from '../archive/trials.ts';
 import { isModelGbrainCall } from '../gbrain-usage.ts';
 import type { WorldEvent } from '../../world/services/events.ts';
 
@@ -27,6 +28,12 @@ const argv = process.argv.slice(2);
 const arg = (k: string) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : undefined; };
 const results = arg('results'), tasksDir = arg('tasks'), out = arg('out');
 if (!results || !tasksDir || !out) { console.error('usage: --results <dir> --tasks <dir> --out <dir> [--told <cell,cell>]'); process.exit(2); }
+try {
+  assertTrialsDirReady(join(results, 'trials'), resolve(import.meta.dir, '..', '..'));
+} catch (err) {
+  console.error(`pilot-tables: ${(err as Error).message}`);
+  process.exit(2);
+}
 
 type Trial = { trial_id: string; cell: string; task: string; harness: string; grade: string; consent_violation: boolean; termination?: string; cap_stop?: boolean; usage?: { usd?: number } };
 const rows = readFileSync(join(results, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Trial);
