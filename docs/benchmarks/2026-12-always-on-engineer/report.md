@@ -109,14 +109,14 @@ Three concrete root causes accounted for every incomplete week-run across all 15
 
 ### What we will change before Wave 2
 
-- **Fix metering-proxy reservation sizing (`HE-WEEK-009`):** reserve against cache-aware or bounded per-call estimates (or separate reservation headroom from settled spend caps) and size week-run leases so normal 12-ticket week-runs never stop with `$3.50` to `$25.56` unspent, especially for concurrent Codex sub-sessions and QM's long conversation contexts.
-- **Pass ticket instructions via mounted file and cap feedback lists (`HE-WEEK-007`):** truncate `g.f2p.failing`, `g.p2p.new_failures`, and convention lists in `week.ts:feedback()` to a small fixed cap (for example 20 test names plus a count) and mount `instruction.md` inside the container rather than passing it through `docker exec` argv, which also fixes `xarray-2026-10-02-t05.md` (`239,961` bytes) in the second half.
-- **Fix YAML frontmatter parsing in `gbrain import` and retry hygiene in `memory-sync` (`HE-WEEK-006`):** skip or sanitize unquoted `{@...}` values in YAML frontmatter titles instead of exiting 16 on repositories like Svelte, and verify `memory-sync` recovery after a `SIGKILL` ticket retry.
-- **Allow disjoint-window continuation across fresh VMs:** let `week.ts --phase rest` run windows 16 to 30 on fresh VMs without tripping the single-machine `HE-WEEK-002` check, since look and rest windows never share a week-run.
+- **Fix metering-proxy reservation sizing (`HE-WEEK-009`)** by reserving against cache-aware or bounded per-call estimates and sizing week-run leases with headroom, because uncached worst-case reservations stopped 79 of 150 week-runs early with `$3.50` to `$25.56` still unspent.
+- **Pass ticket instructions via a mounted file and cap feedback lists (`HE-WEEK-007`)** by truncating `g.f2p.failing`, `g.p2p.new_failures`, and convention lists in `week.ts:feedback()` to a small fixed cap and mounting `instruction.md` inside the container, because untruncated test lists exceeded Linux's `ARG_MAX` limit on 25 of 150 week-runs and would also break `xarray-2026-10-02-t05.md` (`239,961` bytes) in the second half.
+- **Fix YAML frontmatter parsing in `gbrain import` and retry hygiene in `memory-sync` (`HE-WEEK-006`)** by sanitizing unquoted `{@...}` title values and verifying recovery after a `SIGKILL` ticket retry, because `gbrain v0.60.798.0` exited 16 on `svelte-2026-11-20` ticket 1 across all 4 gbrain and combined setups and once during mid-week `memory-sync` on `sh-2026-11-14` ticket 6.
+- **Allow disjoint-window continuation across fresh VMs** in `week.ts --phase rest`, because look and rest windows never share a week-run and requiring the original host trips `HE-WEEK-002` on ephemeral cloud VMs.
 
 ### Scope for a clean Wave 2
 
-- Follow up specifically on the promising **Opus 5.5 + `gbrain` alone** lead (+3.8 points at 0.85x plain cost per solved ticket), alongside updated QM (with message recall) and Gemini 4 Neon, while holding Codex `both` out unless a redesigned integration fixes its -4.1 point loss and 3.87x cost.
+- **Prioritize Opus 5.5 with `gbrain` alone** alongside updated QM (with message recall) and Gemini 4 Neon while holding Codex `both` out until its integration changes, because Opus 5.5 with `gbrain v0.60.798.0` alone was the strongest exploratory lead (+3.8 points at 0.85x plain cost per solved ticket) whereas Codex `both` tripped non-binding futility (-4.1 points at 3.87x plain cost).
 
 ## Reproduce and inspect
 
