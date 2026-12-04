@@ -17,6 +17,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.abspath(os.path.join(HERE, '../../../..'))
+sys.path.insert(0, os.path.join(REPO_ROOT, 'scripts', 'archive'))
+from check_trials import assert_trials_dir_ready
 LISTING = 'gstack-review \u2014 Use before merging'
 
 
@@ -31,11 +34,7 @@ def short(model):
 
 out = {'failure_modes': {}, 'skill_list_in_first_request': {}, 'median_wall_s': {}}
 for stage in ['main', 'forced']:
-    trials_dir = os.path.join(ROOT, stage, 'trials')
-    manifest_path = os.path.join(ROOT, stage, 'trials.manifest.json')
-    if os.path.exists(manifest_path) and not os.path.isdir(trials_dir):
-        print(f"report-extras: {trials_dir} is archived ({manifest_path}); fetch and extract first with: bun scripts/archive/trials.ts fetch --manifest {manifest_path} --extract {trials_dir}", file=sys.stderr)
-        sys.exit(2)
+    assert_trials_dir_ready(os.path.join(ROOT, stage, 'trials'), REPO_ROOT, caller='report-extras')
     turns = {t['trial_id']: t for t in rows(os.path.join(ROOT, stage, 'turns.jsonl'))}
     grades = rows(os.path.join(ROOT, stage, 'grades.jsonl'))
     modes = collections.defaultdict(collections.Counter)

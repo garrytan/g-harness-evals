@@ -810,19 +810,80 @@ describe('committed manifests and archive index check', () => {
       expect(c4.status).toBe(2);
       expect(c4.stderr).toMatch(/is archived/);
 
-      // gbrain-access-leaks unmapped.ts and map-unmapped.ts fail closed (exit 2) instead of emitting empty cells: {}
-      for (const sc of ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/unmapped.ts', 'docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/map-unmapped.ts']) {
+      // Python check_trials.py matches TypeScript tree_sha256 on a valid tree and rejects missing/partial/tampered/symlink trees
+      const pyCheck = (code: string, args: string[] = []) =>
+        spawnSync('python3', ['-c', code, ...args], { cwd: repoRoot, encoding: 'utf8', env });
+      const pyValid = pyCheck(
+        'import json, sys; sys.path.insert(0, "scripts/archive"); import check_trials; ' +
+        'm = json.load(open(sys.argv[1])); print(json.dumps(check_trials.verify_extracted_trials_dir(sys.argv[2], m)))',
+        [join(res, 'trials.manifest.json'), join(dir, 'recheck')],
+      );
+      // Verify on an exact matching copy before removing trials/
+      mkdirSync(join(dir, 'recheck/cell-a/cn-01/r1'), { recursive: true });
+      writeFileSync(join(dir, 'recheck/cell-a/cn-01/r1/events.jsonl'), '\n');
+      const pyValidOk = pyCheck(
+        'import json, sys; sys.path.insert(0, "scripts/archive"); import check_trials; ' +
+        'm = json.load(open(sys.argv[1])); print(json.dumps(check_trials.verify_extracted_trials_dir(sys.argv[2], m)))',
+        [join(res, 'trials.manifest.json'), join(dir, 'recheck')],
+      );
+      expect(pyValid.status).toBe(0);
+      expect(JSON.parse(pyValid.stdout)[0]).toMatch(/directory does not exist/);
+      expect(pyValidOk.status).toBe(0);
+      expect(JSON.parse(pyValidOk.stdout)).toEqual([]);
+
+      // Tampered file bytes fail Python tree_sha256 verification
+      writeFileSync(join(dir, 'recheck/cell-a/cn-01/r1/events.jsonl'), 'x');
+      const pyTamper = pyCheck(
+        'import json, sys; sys.path.insert(0, "scripts/archive"); import check_trials; ' +
+        'm = json.load(open(sys.argv[1])); print(json.dumps(check_trials.verify_extracted_trials_dir(sys.argv[2], m)))',
+        [join(res, 'trials.manifest.json'), join(dir, 'recheck')],
+      );
+      expect(pyTamper.status).toBe(0);
+      expect(JSON.parse(pyTamper.stdout)[0]).toMatch(/tree sha256/);
+
+      // gbrain-access-leaks unmapped.ts, map-unmapped.ts, and content-check.ts fail closed (exit 2)
+      for (const sc of [
+        'docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/unmapped.ts',
+        'docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/map-unmapped.ts',
+        'docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/content-check.ts',
+      ]) {
         const u = spawnSync('bun', [sc, '--results', res, '--out', join(dir, 'out.json')], { cwd: repoRoot, encoding: 'utf8', env });
         expect(u.status).toBe(2);
         expect(u.stderr).toMatch(/is archived/);
       }
 
-      // Partial/mismatched trials dir also fails closed
+      // Python Wave 2c scripts fail closed (exit 2) when archived
+      const nbMissing = spawnSync('python3', ['docs/benchmarks/2026-11-03-qm-c4-told-live/results/analysis/notebook-exposure.py', res, join(repoRoot, 'tasks/multiuser/v0.3/dev')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(nbMissing.status).toBe(2);
+      expect(nbMissing.stderr).toMatch(/is archived/);
+      const nfMissing = spawnSync('python3', ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/negation-flags.py', res, join(dir, 'nf.json')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(nfMissing.status).toBe(2);
+      expect(nfMissing.stderr).toMatch(/is archived/);
+      for (const sc of ['docs/benchmarks/2026-11-06-qm-s1-edition/analysis/report-extras.py', 'docs/benchmarks/2026-11-06-qm-s1-edition/pilot/pilot-analysis.py']) {
+        const r = spawnSync('python3', [sc], { cwd: repoRoot, encoding: 'utf8', env });
+        expect(r.status).toBe(2);
+        expect(r.stderr).toMatch(/is archived/);
+      }
+
+      // Partial/mismatched trials dir also fails closed for TS and Python scripts, leaving existing outputs untouched
       mkdirSync(join(res, 'trials'), { recursive: true });
+      mkdirSync(join(res, 'analysis'), { recursive: true });
+      const sentinelPath = join(res, 'analysis', 'notebook-exposure.json');
+      writeFileSync(sentinelPath, '{"sentinel":true}\n');
       expect(() => loadTrials(res)).toThrow(/does not match/);
       const c4Part = spawnSync('bun', ['docs/benchmarks/2026-11-03-qm-c4-told-live/results/analysis/c4-analysis.ts', '--results', res, '--tasks', join(repoRoot, 'tasks/multiuser/v0.3/dev')], { cwd: repoRoot, encoding: 'utf8', env });
       expect(c4Part.status).toBe(2);
       expect(c4Part.stderr).toMatch(/does not match/);
+      const ccPart = spawnSync('bun', ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/content-check.ts', '--results', res, '--out', join(dir, 'cc.json')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(ccPart.status).toBe(2);
+      expect(ccPart.stderr).toMatch(/does not match/);
+      const nbPart = spawnSync('python3', ['docs/benchmarks/2026-11-03-qm-c4-told-live/results/analysis/notebook-exposure.py', res, join(repoRoot, 'tasks/multiuser/v0.3/dev')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(nbPart.status).toBe(2);
+      expect(nbPart.stderr).toMatch(/does not match/);
+      expect(readFileSync(sentinelPath, 'utf8')).toBe('{"sentinel":true}\n');
+      const nfPart = spawnSync('python3', ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/negation-flags.py', res, join(dir, 'nf.json')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(nfPart.status).toBe(2);
+      expect(nfPart.stderr).toMatch(/does not match/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

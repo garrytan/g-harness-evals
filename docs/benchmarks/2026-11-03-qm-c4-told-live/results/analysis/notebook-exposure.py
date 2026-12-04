@@ -15,12 +15,13 @@ import json
 import os
 import sys
 
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../.."))
+sys.path.insert(0, os.path.join(REPO_ROOT, "scripts", "archive"))
+from check_trials import assert_trials_dir_ready
+
 results, tasks = sys.argv[1], sys.argv[2]
 trials_dir = os.path.join(results, "trials")
-manifest_path = os.path.join(results, "trials.manifest.json")
-if os.path.exists(manifest_path) and not os.path.isdir(trials_dir):
-    print(f"notebook-exposure: {trials_dir} is archived ({manifest_path}); fetch and extract first with: bun scripts/archive/trials.ts fetch --manifest {manifest_path} --extract {trials_dir}", file=sys.stderr)
-    sys.exit(2)
+assert_trials_dir_ready(trials_dir, REPO_ROOT, caller="notebook-exposure")
 out = {}
 for cell in sorted(os.listdir(trials_dir)):
     rows = {}

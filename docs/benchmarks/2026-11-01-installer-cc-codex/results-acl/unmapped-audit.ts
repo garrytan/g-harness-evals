@@ -16,13 +16,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../../scripts/archive/trials.ts';
 const arg = (k: string) => { const i = process.argv.indexOf(k); if (i < 0 || !process.argv[i + 1]) { console.error('usage: bun unmapped-audit.ts --repo <checkout> --results <dir>'); process.exit(2); } return resolve(process.argv[i + 1]); };
 const repo = arg('--repo'), R = arg('--results');
-const { trialGbrainExposure } = await import(join(repo, 'runner/grade/index.ts'));
-const { taskDirFor } = await import(join(repo, 'runner/run.ts'));
-const { assertTrialsDirReady, TrialsArchiveError } = await import(join(repo, 'scripts/archive/trials.ts'));
+const scriptRepoRoot = resolve(import.meta.dir, '../../../..');
 try {
-  assertTrialsDirReady(join(R, 'trials'), repo);
+  assertTrialsDirReady(join(R, 'trials'), scriptRepoRoot);
 } catch (err) {
   if (err instanceof TrialsArchiveError) {
     console.error('unmapped-audit: ' + err.message);
@@ -30,6 +29,8 @@ try {
   }
   throw err;
 }
+const { trialGbrainExposure } = await import(join(repo, 'runner/grade/index.ts'));
+const { taskDirFor } = await import(join(repo, 'runner/run.ts'));
 const stored = (d: string, f: string) => existsSync(join(d, f)) ? readFileSync(join(d, f), 'utf8') : gunzipSync(readFileSync(join(d, f + '.gz'))).toString('utf8');
 const jsonl = (t: string) => t.split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const cells = ['manifest.json', 'cc-told.manifest.json', 'cx-installer.manifest.json', 'cx-told.manifest.json'].flatMap((f) => JSON.parse(readFileSync(join(R, f), 'utf8')).cells).filter((c: { gbrain?: unknown }) => c.gbrain);
