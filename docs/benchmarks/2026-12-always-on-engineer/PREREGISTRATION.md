@@ -157,3 +157,18 @@ Per model and harness. "Above 0" means the 95% range lies above 0; for repeats a
 - **Week pin:** `scripts/frontier-harbor/pin-week-eng-2026-12.json` (egress blocklist, instruction sentences, prompt lines, /setup-gbrain answers, embeddings).
 - **Tasks:** every counted window's `window.json` by sha256 in `week-run.json`; the run order `tasks/week-eng/run-order.json` and the look windows `look-windows.json`.
 - **Analysis:** `scripts/week-eng/analysis.py`, as committed in the same commit as this file. The final analysis runs with `--plan` and the go file, and refuses while a planned ticket has no terminal record that the look did not stop.
+
+## Amendments
+
+Both pre-data amendments below were committed on the private evaluation repository's working branch (`garrytan/harness-evals`, commits `19fc5118ffa7` and `9853b95bbb75`) before the 2026-12-03 public repository cutover. The public repository intentionally retains the original `073da27c8cbc` preregistration copy of `scripts/frontier-harbor/{pin-week-eng-2026-12.json,week_arms.py,qm-week.Dockerfile}` so Wave 2 can land the runner fixes (`HE-WEEK-009`, `HE-WEEK-007`, `HE-WEEK-006`) and updated pins together; see [deviations.md](deviations.md) for post-data execution details and the half-way look stop decision.
+
+### Amendment 1 (2026-12-02, before the first counted ticket)
+
+- Re-pinned the QM setup in `scripts/frontier-harbor/pin-week-eng-2026-12.json` on private working commit `19fc5118ffa7` from pilot commit `d700336b9c5ec351ea1b10bcffe3ff8a1d3d7b6b` (2026-11-30T04:22:37Z) to current `yc-software/qm` `main` commit `9d29fb46cdbcc690c0d39ec58fe7c882315256c6` (2026-12-02T12:31:35Z), checked via `git ls-remote` on 2026-12-02T14:26Z. The exec daemon (`cli/templates/aws/microvm-agent/agent.mjs`) sha256 was unchanged (`e3c27de02390c170cdb9d9dce357fd25cbb7164366593321f477d43aed8f8ba3`).
+- Updated `scripts/frontier-harbor/qm-week.Dockerfile` on `19fc5118ffa7` to match `yc-software/qm`'s `deploy/core/Dockerfile` at `9d29fb46cdbc`, which added `COPY scripts/audit-prod.ts ./scripts/audit-prod.ts`. No other file or setting changed before the first counted ticket.
+
+### Amendment 2 (2026-12-03, before counted gbrain and both configurations restarted)
+
+- Re-pinned `gbrain` in `scripts/frontier-harbor/pin-week-eng-2026-12.json` on private working commit `9853b95bbb75` from `v0.60.790.0` (`7c82e3bf3b28`) to `v0.60.798.0` (`a0b1e219384a4427576de9eebb85573c892f4f51`, published `2026-12-03T00:44:32Z`, binary sha256 `6037e1c10d96cbe13a76758a5c1c4225fcc6b1190f738bbf53d389777cbb2c18`, tarball sha256 `ca7ce5a06e10baeecb867b01faca6b207f1990fa565bb86ea2fd6836e757d1ac`), fixing three systematic `HE-WEEK-006` setup failures discovered during the initial half-way look launch on real open-source repositories: tracked git symlinks rejected by `gbrain sources add`, non-hidden `SKILL.md` files causing `gbrain import` to exit non-zero, and `gbrain embed --stale --yes` stopping on its internal `cost_cap` on `pandera-2026-10-23`.
+- Added `--max-usd 5` to `gbrain embed --stale --yes` in `scripts/frontier-harbor/week_arms.py` on `9853b95bbb75` alongside `v0.60.798.0`'s embed cap fix.
+- The initial partial `v0.60.790.0` gbrain and both look runs were discarded and excluded from counted analysis. The 12 non-gbrain shards (plain, plain-told, gstack, QM), which never touch gbrain, continued undisturbed on Amendment 1 (`19fc5118ffa7`). All 8 gbrain and both shards restarted cleanly from ticket 1 on Amendment 2 (`9853b95bbb75`) after passing a 3-window setup verification check (`nitro-2026-11-01`, `xstate-2026-11-10`, `pandera-2026-10-23`).

@@ -1,0 +1,11 @@
+{
+  "run": "2026-12-always-on-engineer",
+  "about": "Always-on engineer 15-window half-way look (stopped at look, verdict FIX-METHOD): official interim analysis (scripts/week-eng/analysis.py --look-windows), exploratory 15-window secondary/sensitivity analysis, and look-diagnostics.json over 150 week-runs across 10 setups.",
+  "steps": [],
+  "not_rebuilt": [
+    {
+      "what": "The official half-way look analysis (results/interim/analysis.json, results/interim/analysis.md), the exploratory 15-window analysis (results/exploratory/analysis.json, results/exploratory/analysis.md), and the stop/reconciliation/activation summary (results/look-diagnostics.json)",
+      "reason": "Rebuilding requires the 27 MB merged trials.jsonl (sha256 8f0a34db628d7c220ad769734d8630fb8e8f4a81999f1676cd667eba77891e52), release-fetch-look.json (sha256 ca6faedbff8a837ad69934f2a0e416f63941cb212c82856043e9e0918710e043), the 150 extracted week-run record trees (trajectories, proxy captures, 20 shard ledger.sqlite databases), and tasks/week-eng/ metadata, all archived in private release raw-always-on-engineer-2026-12 (manifest sha256 75fb5f506e9724ef2227754e53494ae21a8fdb17b4cc25f3e6c2aed204301cf7). reproduce.md gives the exact commands."
+    }
+  ]
+}
