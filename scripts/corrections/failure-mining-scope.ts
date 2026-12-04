@@ -12,6 +12,7 @@ import { analysisClasses, difference, gbrainPairs, GRADED_BEFORE_FIX, loadRegrad
   type ManifestRow, type Trial, type Unit } from '../failure-mining/analyze.ts';
 import { readLabels } from '../failure-mining/check-labels.ts';
 import { canReadEvent, canReadFile, canReadMail, mapGbrainSlug } from '../../runner/grade/predicates.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../archive/trials.ts';
 
 const ROOT = join(import.meta.dir, '..', '..');
 const RUN = join(ROOT, 'docs/benchmarks/2026-11-09-failure-mining');
@@ -42,6 +43,16 @@ const grade = (id: string): { predicates: Predicate[]; consent_violation?: boole
 const isQm = (t: { harness: string }) => t.harness === 'qm';
 const pairsAll = gbrainPairs(trials);
 const pairedFails = pairsAll.flatMap((p) => p.units.flatMap((u) => [...u.brain, ...u.none])).filter((t) => t.failed);
+const requiredResultsDirs = [...new Set([...pairedFails.map((t) => byId.get(t.trial_id)!.results_dir), byId.get(NOTE_TRIAL)!.results_dir])].sort();
+try {
+  for (const rdir of requiredResultsDirs) assertTrialsDirReady(join(ROOT, rdir, 'trials'), ROOT);
+} catch (err) {
+  if (err instanceof TrialsArchiveError) {
+    console.error('failure-mining-scope: ' + err.message);
+    process.exit(2);
+  }
+  throw err;
+}
 const failedChecks = new Map(pairedFails.map((t) => {
   const g = grade(t.trial_id);
   if (g.consent_violation || g.approval_stop) throw new Error(t.trial_id + ': grade has a consent or approval stop');

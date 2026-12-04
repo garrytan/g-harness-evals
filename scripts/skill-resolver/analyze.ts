@@ -40,6 +40,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { assertTrialsDirReady, TrialsArchiveError } from '../archive/trials.ts';
 import type { TrialRecord, TrialSetT } from '../../runner/contracts.ts';
 import { clopperPearson } from '../../runner/stats/exact.ts';
 import { clusteredPairedDelta, exactMcNemar, holmAdjusted, nonInferiorityP, type PairedDelta, type PairedItem } from '../../runner/stats/paired.ts';
@@ -120,6 +121,7 @@ export function armOf(cell: { skill_arm?: string; config?: string } | undefined)
 }
 
 export function loadTrials(results: string): Trial[] {
+  assertTrialsDirReady(join(results, 'trials'));
   const manifest = JSON.parse(readFileSync(join(results, 'manifest.json'), 'utf8')) as { cells: Array<{ id: string; slice?: string; skill_arm?: string; config?: string }> };
   const cells = new Map(manifest.cells.map((c) => [c.id, c]));
   return (readJsonl(join(results, 'trials.jsonl')) as TrialRecord[]).map((r) => {
@@ -505,7 +507,17 @@ if (import.meta.main) {
   const groupsFile = all('duplicate-groups')[0];
   const groups = groupsFile ? (JSON.parse(readFileSync(groupsFile, 'utf8')).request_duplicate_groups ?? []) as string[][] : [];
   const judgeFile = all('judge-check')[0];
-  const a = analyze({ trials: loadTrials(results), labels: loadLabels(pairsOf('labels'), pairsOf('requests'), groups, pairsOf('cross-family')), reachable, setT,
+  let trials: Trial[];
+  try {
+    trials = loadTrials(results);
+  } catch (err) {
+    if (err instanceof TrialsArchiveError) {
+      console.error('skill-resolver/analyze: ' + err.message);
+      process.exit(2);
+    }
+    throw err;
+  }
+  const a = analyze({ trials, labels: loadLabels(pairsOf('labels'), pairsOf('requests'), groups, pairsOf('cross-family')), reachable, setT,
     judgeCheck: judgeFile ? JSON.parse(readFileSync(judgeFile, 'utf8')) as JudgeCheck : null });
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'analysis.json'), JSON.stringify(a, null, 1) + '\n');

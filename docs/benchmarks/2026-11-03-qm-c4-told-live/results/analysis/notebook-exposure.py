@@ -17,6 +17,10 @@ import sys
 
 results, tasks = sys.argv[1], sys.argv[2]
 trials_dir = os.path.join(results, "trials")
+manifest_path = os.path.join(results, "trials.manifest.json")
+if os.path.exists(manifest_path) and not os.path.isdir(trials_dir):
+    print(f"notebook-exposure: {trials_dir} is archived ({manifest_path}); fetch and extract first with: bun scripts/archive/trials.ts fetch --manifest {manifest_path} --extract {trials_dir}", file=sys.stderr)
+    sys.exit(2)
 out = {}
 for cell in sorted(os.listdir(trials_dir)):
     rows = {}

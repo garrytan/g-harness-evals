@@ -787,6 +787,47 @@ describe('committed manifests and archive index check', () => {
     }
   });
 
+  test.skipIf(!hasZstd)('Wave 2c analysis scripts fail closed (exit 2) on archived or partial trials/', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trials-w2c-guards-'));
+    try {
+      const repoRoot = join(import.meta.dir, '..');
+      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() };
+      const res = join(dir, 'results');
+      mkdirSync(join(res, 'trials/cell-a/cn-01/r1'), { recursive: true });
+      writeFileSync(join(res, 'trials/cell-a/cn-01/r1/events.jsonl'), '\n');
+      writeFileSync(join(res, 'manifest.json'), JSON.stringify({ cells: [] }) + '\n');
+      writeFileSync(join(res, 'trials.jsonl'), '\n');
+      const packed = await packTrialsDir({ run: '2026-11-08-w2c-fx', target: 'results/trials', srcDir: join(res, 'trials'), outDir: join(dir, 'pack'), level: 3 });
+      cpSync(packed.manifestPath, join(res, 'trials.manifest.json'));
+      rmSync(join(res, 'trials'), { recursive: true, force: true });
+
+      // skill-resolver/analyze.ts loadTrials fails closed on archived trials
+      const { loadTrials } = await import('../scripts/skill-resolver/analyze.ts');
+      expect(() => loadTrials(res)).toThrow(/is archived/);
+
+      // c4-analysis.ts fails closed (exit 2) instead of silently reading empty events
+      const c4 = spawnSync('bun', ['docs/benchmarks/2026-11-03-qm-c4-told-live/results/analysis/c4-analysis.ts', '--results', res, '--tasks', join(repoRoot, 'tasks/multiuser/v0.3/dev')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(c4.status).toBe(2);
+      expect(c4.stderr).toMatch(/is archived/);
+
+      // gbrain-access-leaks unmapped.ts and map-unmapped.ts fail closed (exit 2) instead of emitting empty cells: {}
+      for (const sc of ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/unmapped.ts', 'docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/map-unmapped.ts']) {
+        const u = spawnSync('bun', [sc, '--results', res, '--out', join(dir, 'out.json')], { cwd: repoRoot, encoding: 'utf8', env });
+        expect(u.status).toBe(2);
+        expect(u.stderr).toMatch(/is archived/);
+      }
+
+      // Partial/mismatched trials dir also fails closed
+      mkdirSync(join(res, 'trials'), { recursive: true });
+      expect(() => loadTrials(res)).toThrow(/does not match/);
+      const c4Part = spawnSync('bun', ['docs/benchmarks/2026-11-03-qm-c4-told-live/results/analysis/c4-analysis.ts', '--results', res, '--tasks', join(repoRoot, 'tasks/multiuser/v0.3/dev')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(c4Part.status).toBe(2);
+      expect(c4Part.stderr).toMatch(/does not match/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('this repository has zero invalid committed trials.manifest.json files', () => {
     expect(checkCommittedTrialManifests()).toEqual([]);
   });

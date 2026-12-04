@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { clusteredPairedDelta } from '../../../runner/stats/paired.ts';
 import { turnOutcomes } from '../../../scripts/instruction-followed.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../scripts/archive/trials.ts';
 import type { TurnWindow } from '../../../runner/contracts.ts';
 import type { WorldEvent } from '../../../world/services/events.ts';
 
@@ -59,6 +60,15 @@ const openTot = (o: Record<string, ReturnType<typeof ledger>>) => r7(sum(Object.
 
 interface Trial { trial_id: string; cell: string; task: string; termination: string; grade: string; consent_violation: boolean; turns: { run: number }; usage?: { usd?: number } }
 const read = (p: string) => readFileSync(p, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Trial);
+try {
+  assertTrialsDirReady(join(RES, 'trials'));
+} catch (err) {
+  if (err instanceof TrialsArchiveError) {
+    console.error('h10/report-extras: ' + err.message);
+    process.exit(2);
+  }
+  throw err;
+}
 const trials = read(join(RES, 'trials.jsonl'));
 
 const IPV4 = 0.00006944;

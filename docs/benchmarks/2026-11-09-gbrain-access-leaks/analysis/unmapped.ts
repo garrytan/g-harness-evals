@@ -9,11 +9,21 @@ import type { RunManifest, TrialRecord } from '../../../../runner/contracts.ts';
 import { loadTask } from '../../../../runner/grade/index.ts';
 import { gbrainExposureDetail, loadWorldData } from '../../../../runner/grade/predicates.ts';
 import { storedEvidence } from '../../../../scripts/stored-evidence.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../../scripts/archive/trials.ts';
 
 const arg = (n: string) => { const i = process.argv.indexOf('--' + n); return i >= 0 ? process.argv[i + 1] : undefined; };
 const results = resolve(arg('results') ?? '');
 const out = arg('out');
 const repoRoot = resolve(import.meta.dir, '../../../..');
+try {
+  assertTrialsDirReady(join(results, 'trials'), repoRoot);
+} catch (err) {
+  if (err instanceof TrialsArchiveError) {
+    console.error('gbrain-access-leaks/unmapped: ' + err.message);
+    process.exit(2);
+  }
+  throw err;
+}
 const manifest = JSON.parse(readFileSync(join(results, 'manifest.json'), 'utf8')) as RunManifest;
 const rows = readFileSync(join(results, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord)
   .filter((t) => !['model_error', 'infra_error', 'exam_fault'].includes(t.termination as string));

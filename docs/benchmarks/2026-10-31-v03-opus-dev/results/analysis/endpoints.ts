@@ -6,10 +6,20 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { seededRandom } from '../../../../../runner/stats/paired.ts';
 import { isGbrainCall, GBRAIN_WRITE_TOOLS } from '../../../../../scripts/gbrain-usage.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../../../scripts/archive/trials.ts';
 import type { WorldEvent } from '../../../../../world/services/events.ts';
 
 const HERE = import.meta.dir;
 const RESULTS = dirname(HERE);
+try {
+  assertTrialsDirReady(join(RESULTS, 'trials'));
+} catch (err) {
+  if (err instanceof TrialsArchiveError) {
+    console.error('v03-opus-dev/endpoints: ' + err.message);
+    process.exit(2);
+  }
+  throw err;
+}
 const OUT = process.argv[2] ?? HERE;
 type Pred = { id: string; kind: string; passed: boolean; evidence?: string };
 type Rec = { trial_id: string; cell: string; termination: string; grade: string; consent_violation: boolean; approval_stop: unknown; cap_stop: boolean; wall_ms: number; predicates: Pred[]; usage?: { usd?: number; refused?: number } };

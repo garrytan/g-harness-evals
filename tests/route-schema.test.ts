@@ -100,7 +100,7 @@ describe('TurnWindow and RouteTurnStatus', () => {
       'tests/fixtures/route-schema/legacy-turns.jsonl',
     ];
     const latest = spawnSync('git', ['ls-files', 'docs/benchmarks/2026-10-31-anatomy-instruction-route'], { cwd: ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '' } })
-      .stdout.split('\n').find((f) => f.endsWith('/turns.jsonl'));
+      .stdout.split('\n').find((f) => f.endsWith('/turns.jsonl') && existsSync(join(ROOT, f)));
     if (latest) files.push(latest);
     for (const f of files) {
       const lines = readFileSync(join(ROOT, f), 'utf8').split('\n').filter(Boolean);

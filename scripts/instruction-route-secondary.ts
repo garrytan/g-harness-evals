@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path';
 import { clusteredPairedDelta, seededRandom, type PairedItem } from '../runner/stats/paired.ts';
 import { EXCLUDED_TERMINATIONS } from './instruction-followed.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from './archive/trials.ts';
 
 const SEED = 7, DRAWS = 10_000;
 const INSTRUCTION_SHA256 = '4a81cb9b35d6ad6f205723618f15e6c3dc66586cbb41f0ebc72141b74669230f';
@@ -61,6 +62,7 @@ function forwardedTimes(resultsDir: string): Map<string, number[]> {
 }
 
 export function analyse(resultsDir: string, cells: Cell[]) {
+  assertTrialsDirReady(join(resultsDir, 'trials'));
   const rows = readFileSync(join(resultsDir, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Row);
   const forwarded = forwardedTimes(resultsDir);
   const values = new Map<string, Map<string, Record<Metric, number>>>();
@@ -182,7 +184,16 @@ if (import.meta.main) {
   const arg = (k: string) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : undefined; };
   const results = arg('results'), prereg = arg('prereg'), out = arg('out');
   if (!results || !prereg) { console.error('usage: bun scripts/instruction-route-secondary.ts --results <dir> --prereg <prereg.json> [--out <dir>]'); process.exit(2); }
-  const r = analyse(results, (JSON.parse(readFileSync(prereg, 'utf8')) as { cells: Cell[] }).cells);
+  let r: ReturnType<typeof analyse>;
+  try {
+    r = analyse(results, (JSON.parse(readFileSync(prereg, 'utf8')) as { cells: Cell[] }).cells);
+  } catch (err) {
+    if (err instanceof TrialsArchiveError) {
+      console.error('instruction-route-secondary: ' + err.message);
+      process.exit(2);
+    }
+    throw err;
+  }
   const md = markdown(r);
   if (!out) { process.stdout.write(md); process.exit(0); }
   mkdirSync(out, { recursive: true });

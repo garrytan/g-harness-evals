@@ -30,6 +30,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { assertTrialsDirReady, TrialsArchiveError } from './archive/trials.ts';
 import { companyGrants, conversationSources, memberPageList, memberSources } from '../gbrain/build-brain.ts';
 import type { World } from '../world/types.ts';
 
@@ -111,6 +112,7 @@ const pct = (iv: [number, number] | null) => (iv ? '[' + Math.round(100 * iv[0])
 const rate = (hit: number, n: number) => (n ? hit + '/' + n + ' (' + Math.round((100 * hit) / n) + '%)' : '0/0');
 
 export function audit(resultsDir: string, worldPath: string) {
+  assertTrialsDirReady(join(resultsDir, 'trials'));
   const world = JSON.parse(readFileSync(worldPath, 'utf8')) as World;
   const sources = memberSources(world, 'heldout', memberPageList(world, 'heldout'));
   const grants = Object.fromEntries(companyGrants(world, 'heldout', sources).map((g) => [g.member, new Set(g.sources)]));
