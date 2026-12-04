@@ -8,33 +8,12 @@
   "cap_usd": 300,
   "reserve_usd": 30,
   "concurrency": 4,
+  "harness_versions": {
+    "openclaw": "2026.11.12"
+  },
   "cells": [
     {
-      "id": "cc-opus",
-      "model": "anthropic:claude-opus-5-5",
-      "harness": "claude-code",
-      "attempts": 1,
-      "tasks": {
-        "from": 4,
-        "to": 5
-      },
-      "stage": "core",
-      "priority": 1
-    },
-    {
-      "id": "codex-sol",
-      "model": "openai:gpt-6.1-sol",
-      "harness": "codex",
-      "attempts": 1,
-      "tasks": {
-        "from": 4,
-        "to": 5
-      },
-      "stage": "core",
-      "priority": 3
-    },
-    {
-      "id": "openclaw-opus",
+      "id": "oc-opus-plain",
       "model": "anthropic:claude-opus-5-5",
       "harness": "openclaw",
       "attempts": 1,
@@ -43,11 +22,15 @@
         "to": 5
       },
       "stage": "core",
-      "priority": 7
+      "priority": 7,
+      "context": {
+        "arm": "plain",
+        "budget": 64000
+      }
     },
     {
-      "id": "openclaw-sol",
-      "model": "openai:gpt-6.1-sol",
+      "id": "oc-opus-fold",
+      "model": "anthropic:claude-opus-5-5",
       "harness": "openclaw",
       "attempts": 1,
       "tasks": {
@@ -55,17 +38,70 @@
         "to": 5
       },
       "stage": "core",
-      "priority": 8
+      "priority": 7,
+      "context": {
+        "arm": "fold",
+        "budget": 64000
+      }
+    },
+    {
+      "id": "oc-sol-plain",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 4,
+        "to": 5
+      },
+      "stage": "core",
+      "priority": 8,
+      "context": {
+        "arm": "plain",
+        "budget": 64000
+      }
+    },
+    {
+      "id": "oc-sol-fold",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 4,
+        "to": 5
+      },
+      "stage": "core",
+      "priority": 8,
+      "context": {
+        "arm": "fold",
+        "budget": 64000
+      }
+    },
+    {
+      "id": "oc-sol-api",
+      "model": "openai:gpt-6.2-sol",
+      "harness": "openclaw",
+      "attempts": 1,
+      "tasks": {
+        "from": 4,
+        "to": 5
+      },
+      "stage": "core",
+      "priority": 8,
+      "context": {
+        "arm": "api",
+        "budget": 64000
+      }
     }
   ],
   "shards": [
     {
       "name": "install-check",
       "cells": [
-        "cc-opus",
-        "codex-sol",
-        "openclaw-opus",
-        "openclaw-sol"
+        "oc-opus-plain",
+        "oc-opus-fold",
+        "oc-sol-plain",
+        "oc-sol-fold",
+        "oc-sol-api"
       ],
       "lease_usd": 200
     }

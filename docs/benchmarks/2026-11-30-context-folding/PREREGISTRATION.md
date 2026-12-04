@@ -144,3 +144,15 @@ Read from uncounted 64K trials already run, so it cost nothing new. Receipt: sta
 ## Held-out exposure
 
 None. The tasks are public SWE-rebench tasks, and no sealed set is opened.
+
+## Amendment 1 (2026-12-02): pre-data fixes
+
+Committed on the results branch before any counted trial. No counted data existed. Each item closes a review note recorded on the preregistration's pull request.
+
+- **Analysis.** d1-analyze.ts refuses a record outside the planned tasks and attempts. The pooled interval redraws each model's tasks inside every draw. The half-way look refuses, instead of saying continue, when the pooled line has no interval. The tight-budget compaction line is withheld with the other decisions while the matrix is partial.
+- **Audit.** context-audit.ts reads agent files only when they are regular files, never through a link. It counts OpenClaw compaction only from openclaw.txt's own log lines and its JSON result. The proxy stamps each usage line with the seq of the captured body (capture_seq), and the audit pairs on it. A Stage-0 line that is reported, not gated, never fails. Re-auditing the three pilots changed one count: 3 trials now log 1 failed compaction instead of 2, because a line outside openclaw.txt no longer counts. No breach or pairing changed.
+- **Plugins.** he-fold keeps its folded outputs in a folder per process. he-ctxapi logs noop when a context_compact call clears nothing.
+- **Receipts.** harness_settings.json records the OpenClaw release the job ran (2026.11.12), the plugin that owns compaction on fold and api cells, and on Codex the output cap the proxy enforces.
+- **Limit moves after the look.** The second half launches with vm-run.sh --move-limits and every shard's first-half trials.jsonl. plan.ts then projects each shard from its spend per recorded trial. It moves limit from shards projected under their lease to shards projected over, in proportion, up to the smaller total, rounded down to the cent. The limits still sum to no more than $1,700.
+- **Exact keyless check.** install-check-prereg.json now runs the counted configuration: OpenClaw 2026.11.12 with each arm's context block, on Opus 5.5 and GPT-6.2 Sol. The zero-data-retention gate takes, for a cell with a context block, only an install check trial of the same model, release and arm.
+- **Known, not changed.** pin.json's npm integrity hash is informational; the run checks the installed version string. The agent can read the fold folder directly, so unfold counts are a floor. A trial refused by the plugin launch check is excluded from pairs and listed in its cell's excluded counts.
