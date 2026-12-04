@@ -333,7 +333,17 @@ export function markdown(s: ReturnType<typeof summarize>, turns: Record<string, 
 if (import.meta.main) {
   const results = resolve(arg('results', 'docs/benchmarks/2026-10-26-gbrain-memory/results')!);
   const out = resolve(arg('out', join(results, '..', 'recall-rereading'))!);
-  const { calls, turns } = audit(results, resolve('world/seed/world.json'));
+  let calls: Record<string, unknown>[];
+  let turns: Record<string, unknown>[];
+  try {
+    ({ calls, turns } = audit(results, resolve('world/seed/world.json')));
+  } catch (err) {
+    if (err instanceof TrialsArchiveError) {
+      console.error('recall-audit: ' + err.message);
+      process.exit(2);
+    }
+    throw err;
+  }
   const summary = summarize(calls, turns);
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'calls.jsonl'), calls.map((c) => JSON.stringify(c)).join('\n') + '\n');

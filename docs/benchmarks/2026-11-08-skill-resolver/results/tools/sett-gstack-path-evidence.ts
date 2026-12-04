@@ -86,7 +86,20 @@ function qmCalls(trial: string): Call[] {
 }
 
 
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../../../scripts/archive/trials.ts';
+
 const [out, ...dests] = process.argv.slice(2);
+for (const dest of dests) {
+  try {
+    assertTrialsDirReady(join(dest, 'trials'));
+  } catch (err) {
+    if (err instanceof TrialsArchiveError) {
+      console.error('sett-gstack-path-evidence: ' + err.message);
+      process.exit(2);
+    }
+    throw err;
+  }
+}
 const hits: Array<Record<string, unknown>> = [];
 for (const dest of dests) {
   for (const l of readFileSync(join(dest, 'trials.jsonl'), 'utf8').split('\n')) {

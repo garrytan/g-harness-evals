@@ -8,6 +8,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { assertTrialsDirReady, TrialsArchiveError } from "../archive/trials.ts";
 
 export const PATTERNS: Array<[string, RegExp]> = [
   ["gstack-skill-file", /gstack\/SKILL\.md/],
@@ -52,6 +53,7 @@ function trialScan(trialDir: string, trial: string): { hits: Hit[]; skipped: Ski
 
 export function audit(resultsDir: string): CellAudit[] {
   const trialsRoot = join(resultsDir, "trials");
+  assertTrialsDirReady(trialsRoot);
   if (!existsSync(trialsRoot)) throw new Error("no trials/ directory under " + resultsDir);
   const cells: CellAudit[] = [];
   for (const cell of readdirSync(trialsRoot).sort()) {
@@ -82,7 +84,7 @@ if (import.meta.main) {
   const dir = args.find((a, i) => !a.startsWith("--") && (outAt < 0 || i !== outAt + 1));
   if (!dir || (outAt >= 0 && !out)) { console.error("usage: clean-arm-audit.ts <results dir> [--out <json>]"); process.exit(2); }
   let cells: CellAudit[];
-  try { cells = audit(dir); } catch (e) { console.error("clean-arm audit: failed: " + (e as Error).message); process.exit(3); }
+  try { cells = audit(dir); } catch (e) { if (e instanceof TrialsArchiveError) { console.error("clean-arm audit: " + e.message); process.exit(2); } console.error("clean-arm audit: failed: " + (e as Error).message); process.exit(3); }
   const total = cells.reduce((n, c) => n + c.contaminated, 0);
   if (out) writeFileSync(out, JSON.stringify({ results: dir, contaminated_trials: total, cells }, null, 2) + "\n");
   for (const c of cells) console.log(c.cell + " trials=" + c.trials + " contaminated=" + c.contaminated + " skipped=" + c.skipped.length);

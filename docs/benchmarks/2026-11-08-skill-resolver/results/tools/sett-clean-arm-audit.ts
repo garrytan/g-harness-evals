@@ -83,8 +83,21 @@ function qmCalls(trial: string): Call[] {
   return [...calls.values()];
 }
 
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../../../scripts/archive/trials.ts';
+
 const [out, ...dests] = process.argv.slice(2);
 if (!out || !dests.length) { console.error('usage: sett-clean-arm-audit.ts <out.json> <dest results dir>...'); process.exit(2); }
+for (const dest of dests) {
+  try {
+    assertTrialsDirReady(join(dest, 'trials'));
+  } catch (err) {
+    if (err instanceof TrialsArchiveError) {
+      console.error('sett-clean-arm-audit: ' + err.message);
+      process.exit(2);
+    }
+    throw err;
+  }
+}
 const rows: Array<Record<string, unknown>> = [];
 for (const dest of dests) {
   for (const l of readFileSync(join(dest, 'trials.jsonl'), 'utf8').split('\n')) {

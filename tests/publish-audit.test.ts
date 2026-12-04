@@ -25,6 +25,9 @@ describe('publish-audit: the scanner', () => {
     expect(counts['allowlisted:openai_or_generic_sk']).toBe(2);
     expect(counts['allowlisted:bearer']).toBe(3);
     expect(ALLOW.some((a) => a.test('sk-' + 'ant-' + 'x'.repeat(30)))).toBe(false);
+    expect(ALLOW.some((a) => a.test('sk-' + 'x'.repeat(20)))).toBe(true);
+    expect(ALLOW.some((a) => a.test('Bearer sk-' + 'x'.repeat(20)))).toBe(true);
+    expect(ALLOW.some((a) => a.test('sk-' + 'x'.repeat(19) + 'a'))).toBe(false);
   });
 });
 

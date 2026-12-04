@@ -76,7 +76,19 @@ function qmCalls(trial: string): Call[] {
 
 
 import { gotSkill } from '../../../../../scripts/skill-resolver/got-skill.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../../../scripts/archive/trials.ts';
 
+for (const dest of process.argv.slice(2)) {
+  try {
+    assertTrialsDirReady(join(dest, 'trials'));
+  } catch (err) {
+    if (err instanceof TrialsArchiveError) {
+      console.error('openclaw-tool-call-opens: ' + err.message);
+      process.exit(2);
+    }
+    throw err;
+  }
+}
 const catalog = readdirSync(process.env.CATALOG_SKILLS ?? '.skill-resolver/catalog/skills');
 const out: Record<string, Record<string, number>> = {};
 for (const dest of process.argv.slice(2)) for (const l of readFileSync(join(dest, 'trials.jsonl'), 'utf8').split('\n')) {
