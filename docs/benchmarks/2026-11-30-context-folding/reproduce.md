@@ -21,7 +21,7 @@ bun scripts/frontier-harbor/d1-analyze.ts --audit $R/results/as-preregistered/co
 ```
 
 - **What the inputs are.** `results/merged/trials.jsonl` is the 1,440 records after `merge-stages.ts` put the 16 top-up records in place of the refused ones (`results/merged/merge.json`). `results/as-preregistered/trials.jsonl` is the five counted shards before the top-up. Each `context-audit.jsonl` is `context-audit.ts`'s per-trial reading of the proxy capture: largest request, breaches, unknown sizes, folds, unfolds, compactions and context-tool calls.
-- **Worst-case bounds.** `results/analysis-bound-missing-as-fail/` and `results/analysis-bound-missing-as-pass/` come from the same script, run on a copy of the as-preregistered records with the 16 top-up records added, their grades set to all fails and to all passes. Each keeps the spend its top-up run had, so the bounds move grades only. Those two copies are in the raw archive below, under `analysis-work/`.
+- **Worst-case bounds.** `results/analysis-bound-missing-as-fail/` and `results/analysis-bound-missing-as-pass/` come from the same script, run on a copy of the as-preregistered records in which the 16 refused attempts' records are graded all fails and all passes. Each keeps the partial spend its refused attempt had, so the bounds move grades only. Those two copies are in the raw archive below, under `analysis-work/`.
 - **Per-shard receipts.** `results/merged/shards/<shard>/{counted,rerun1}/` holds each shard's accounting, attestation and clean-run preflight. The shard run summaries, ledgers, proxy usage logs and machine records stay in the private raw archive.
 
 <!-- data-archive:start (generated from docs/archive/index.json by scripts/archive/raw.ts link) -->

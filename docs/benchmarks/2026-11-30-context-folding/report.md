@@ -44,7 +44,7 @@ The preregistration says a trial stopped by its shard's spending limit counts as
 
 So the run, read strictly as preregistered, gives no decision: [results/analysis-as-preregistered/analysis.md](results/analysis-as-preregistered/analysis.md).
 
-To show the 16 missing trials could not change the pass-rate calls, we scored them all as fails, then all as passes (worst-case bounds). These bounds move only the grades: each of the 16 keeps the spend its top-up run actually had, so they say nothing new about spend.
+To show the 16 missing trials could not change the pass-rate calls, we scored them all as fails, then all as passes (worst-case bounds). These bounds move only the grades: each of the 16 keeps the record of its refused attempt, which stopped part-way when the shard's limit refused a request, with the spend it had by then. So they are not a worst case for spend.
 
 | Comparison | Missing scored as fails | Missing scored as passes |
 |---|---|---|
