@@ -6,12 +6,10 @@ The [report](report.md) stays as published; the data behind it is linked here.
   - Official 15-window half-way look: [results/interim/analysis.json](results/interim/analysis.json) and [results/interim/analysis.md](results/interim/analysis.md) (`week-run.json` sha256 `c36ce7f695f45480ffe2874c343abda07b8eb36fab91494da995091918f5a424`).
   - Exploratory 15-window secondary, descriptive, and sensitivity tables: [results/exploratory/analysis.json](results/exploratory/analysis.json) and [results/exploratory/analysis.md](results/exploratory/analysis.md).
   - Stop causes, 20-shard ledger reconciliation, clean-baseline checks, and tool activation: [results/look-diagnostics.json](results/look-diagnostics.json).
-- **Rebuilding from the private raw archive:** unpack `raw-always-on-engineer-2026-12` beside a checkout holding `tasks/week-eng/` (from the private evaluation repository's history at `9853b95bbb75`) and run:
-  - `bun scripts/week-eng/week-release-audit.ts --results look-gate/merged-look --root week-runs --tasks tasks/week-eng --out look-gate/release-fetch-look.json`
-  - `python3 scripts/week-eng/analysis.py --results look-gate/merged-look --release-audit look-gate/release-fetch-look.json --tasks tasks/week-eng --look-windows docs/benchmarks/2026-12-always-on-engineer/look-windows.json --plan docs/benchmarks/2026-12-always-on-engineer/week-run.json`
-
-<!-- data-archive:start -->
-<!-- data-archive:end -->
+- **Rebuilding from the private raw archive:** unpack `raw-always-on-engineer-2026-12` beside a checkout holding `tasks/week-eng/` (from the private evaluation repository's history at `9853b95bbb75`; the public repository intentionally keeps `scripts/frontier-harbor/{pin-week-eng-2026-12.json,week_arms.py,qm-week.Dockerfile}` at the initial `073da27c8cbc` preregistration snapshot until the Wave 2 runner-fix PR) and run:
+  - Release-fetch audit: `bun scripts/week-eng/week-release-audit.ts --results look-gate/merged-look --root week-runs --tasks tasks/week-eng --out look-gate/release-fetch-look.json`
+  - Official 15-window half-way look (`results/interim/`): `python3 scripts/week-eng/analysis.py --results look-gate/merged-look --release-audit look-gate/release-fetch-look.json --tasks tasks/week-eng --look-windows docs/benchmarks/2026-12-always-on-engineer/look-windows.json --plan docs/benchmarks/2026-12-always-on-engineer/week-run.json`
+  - Exploratory 15-window secondary, descriptive, and sensitivity tables (`results/exploratory/`): `python3 scripts/week-eng/analysis.py --results look-gate/merged-look --release-audit look-gate/release-fetch-look.json --tasks tasks/week-eng --plan docs/benchmarks/2026-12-always-on-engineer/week-run.json --allow-missing` (omitting `--look-windows` computes the secondary and sensitivity families and stamps `analysis.py`'s default `(final)` Markdown title while recording all 150 unrun second-half cell-windows in `missing`).
 
 <!-- data-archive:start (generated from docs/archive/index.json by scripts/archive/raw.ts link) -->
 ## Data archive

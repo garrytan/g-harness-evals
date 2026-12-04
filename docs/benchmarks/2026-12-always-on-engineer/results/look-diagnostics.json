@@ -22,6 +22,22 @@
       "scored_trajectories_checked": 152
     }
   },
+  "graded_vs_scored_reconciliation": {
+    "analysis_incomplete_eligible": 581,
+    "analysis_memorisation_probe_excluded": 40,
+    "analysis_scored_eligible": 1179,
+    "analysis_scored_eligible_claude_code_and_codex": 1062,
+    "analysis_scored_eligible_qm": 117,
+    "memorisation_probe_graded": 20,
+    "memorisation_probe_incomplete": 20,
+    "note": "part_under_test_activation, clean_arm_contamination_audit, and release_fetch_audit_summary cover all 1,197 graded rows in trials.jsonl (status == 'scored'), which include 20 memorisation-probe tickets later excluded from scoring by analysis.py. In interim/analysis.json, the 2 Codex safety_stop tickets (1 cx-sol-both, 1 cx-sol-gstack) count as scored-and-not-solved, yielding 1,179 scored-eligible tickets (1,062 Claude Code/Codex + 117 QM), 581 scored-eligible incomplete tickets, and 40 memorisation-probe exclusions (20 graded + 20 incomplete) = 1,800 planned.",
+    "planned_tickets": 1800,
+    "trials_status_incomplete_all": 601,
+    "trials_status_safety_stop": 2,
+    "trials_status_scored_all_graded": 1197,
+    "trials_status_scored_claude_code_and_codex": 1079,
+    "trials_status_scored_qm": 118
+  },
   "ledger_reconciliation": {
     "max_abs_diff_usd": 0.0,
     "per_shard": [
