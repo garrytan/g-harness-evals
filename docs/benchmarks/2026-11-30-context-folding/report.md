@@ -57,17 +57,23 @@ Both bounds give the same three calls: ship folding on spend, turn the context t
 
 After every counted trial had finished, we added [Amendment 2](PREREGISTRATION.md#amendment-2-2026-12-04-post-data-top-up-of-the-trials-the-shard-limits-stopped): rerun exactly those 16 trials once, with the same issues, attempts, OpenClaw release, plugins, model settings and machine size, and put each rerun in place of its refused record. All 16 ran to completion. No other trial ran again. Because this was decided after seeing data, the table above is labelled as a post-data result, and the as-preregistered reading stands beside it.
 
-## Verdict and next time
+## Verdict
 
 Verdict on folding at a 64K budget: KEEP. Folding holds the pass rate and cuts spend, so it should replace OpenClaw's own summary when the context fills up. The context tool should be on for Sol.
 
 - **Settled:** folding with `unfold(id)` ships in gbrain's OpenClaw context engine in place of OpenClaw's own summary; the context tool is turned on for GPT-6.2 Sol only; OpenClaw's compaction failures at a 64K budget go upstream as a bug report.
 
-Next time:
+## Next time
 
-- **Test the context tool on Opus** once OpenClaw gives the context engine the current turn and a token budget on Opus's path.
-- **Test folding at full context windows,** where it may matter less.
-- **Leave a 10 to 15% buffer** when moving shard spending limits at a half-way look, so a shard that costs a little more in its second half still finishes.
+### What we'd change if we ran this again
+
+- Leave a 10 to 15% buffer on each shard's spending limit when moving limits at a half-way look, because a shard whose second half costs a little more than its first otherwise runs out just before the end, as two did here.
+- Make `vm-run.sh --resume` clear a part-finished Harbor job itself, because every resume here needed a manual workaround (deviations.md).
+
+### Ideas to improve the eval
+
+- Test the context tool on Opus 5.5 once OpenClaw gives the context engine the current turn and a token budget on Opus's path, because this run could only test it on Sol.
+- Test folding at full context windows, because every number here describes a deliberately squeezed 64K window.
 
 ## Details
 
