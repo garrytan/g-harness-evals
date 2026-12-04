@@ -21,5 +21,13 @@ bun scripts/frontier-harbor/d1-analyze.ts --audit $R/results/as-preregistered/co
 ```
 
 - **What the inputs are.** `results/merged/trials.jsonl` is the 1,440 records after `merge-stages.ts` put the 16 top-up records in place of the refused ones (`results/merged/merge.json`). `results/as-preregistered/trials.jsonl` is the five counted shards before the top-up. Each `context-audit.jsonl` is `context-audit.ts`'s per-trial reading of the proxy capture: largest request, breaches, unknown sizes, folds, unfolds, compactions and context-tool calls.
-- **Worst-case bounds.** `results/analysis-bound-missing-as-fail/` and `results/analysis-bound-missing-as-pass/` come from the same script, run on a copy of the as-preregistered records with the 16 missing trials added as all fails and as all passes. Those two copies are in the raw archive below, under `final/`.
+- **Worst-case bounds.** `results/analysis-bound-missing-as-fail/` and `results/analysis-bound-missing-as-pass/` come from the same script, run on a copy of the as-preregistered records with the 16 missing trials added as all fails and as all passes. Those two copies are in the raw archive below, under `analysis-work/`.
 - **Per-shard receipts.** `results/merged/shards/<shard>/{counted,rerun1}/` holds each shard's accounting, attestation and clean-run preflight. The shard run summaries, ledgers, proxy usage logs and machine records stay in the private raw archive.
+
+<!-- data-archive:start (generated from docs/archive/index.json by scripts/archive/raw.ts link) -->
+## Data archive
+
+- **Raw trial data (private):** [2026-11-30-context-folding.manifest.json](https://github.com/garrytan/harness-evals/releases/download/raw-2026-11-30-context-folding/2026-11-30-context-folding.manifest.json), sha256 `b1c136c80257c0bb7ec1fcc46303365374d3b43760bf8f69d1bd24db3fce0f0b`. 42,744 files, 436.0 MB compressed in 1 part, covering the five counted shards (Opus 5.5 and GPT-6.2 Sol, plain, fold and the Sol context tool, both halves) with trials, proxy captures and usage logs, ledgers, run summaries and machine records; the rerun1 top-up of the 16 trials the shard limits stopped; slimmed install-check reports; and the analysis working folder with the worst-case bound inputs. Keys, tokens, sealed material and personal data were stripped before upload; the manifest lists what was removed. Private because raw transcripts and proxy captures carry OpenClaw's own system prompt, task text and the providers' full responses, which are not ours to publish.
+- Format and how to check a download: [raw-archive.md](../../raw-archive.md).
+
+<!-- data-archive:end -->
