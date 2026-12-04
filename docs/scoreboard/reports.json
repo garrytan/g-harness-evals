@@ -740,6 +740,20 @@
       "next_time": "report.md#next-time",
       "note": "Public SWE-rebench issues at a 64,000-token request budget in OpenClaw 2026.11.12. As preregistered the run gives no decision (16 trials stopped by shard spending limits); the headline reading reruns those 16 after the data was in (Amendment 2), with worst-case bounds beside it. Not on the scoreboard: it compares ways of handling a full context within one harness, not harnesses.",
       "reproduce": "reproduce.md"
+    },
+    {
+      "folder": "2026-12-always-on-engineer",
+      "report": "report.md",
+      "question": "When a coding agent works through 12 consecutive real open-source tickets in order with memory kept between tickets, do gstack, gbrain, or both solve more tickets and repeat fewer mistakes than a plain agent?",
+      "grade": "frontier",
+      "status": "reported",
+      "claim_check": "#21",
+      "superseded_by": null,
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "Verdict: FIX-METHOD (stopped at the 15-window half-way look).",
+      "next_time": "report.md#next-time",
+      "note": "Stopped at the preregistered 15-window half-way look (150 week-runs, 1,800 planned tickets across 10 setups on Claude Opus 5.5 in Claude Code and QM and GPT-6.2 Sol in Codex). Two runner bugs cut off 104 of 150 week-runs before ticket 12 (79 lease stops from uncached worst-case proxy reservations and 25 prompt-size crashes from untruncated failing-test lists). Neither model cleared plain with gstack plus gbrain (Sol tripped non-binding futility at 3.87x plain cost per solved ticket); Opus 5.5 with gbrain v0.60.798.0 alone was the strongest exploratory lead at 0.85x plain cost. Not on the scoreboard: compares memory and workflow add-ons within each harness and stopped at the half-way look as FIX-METHOD.",
+      "reproduce": "reproduce.md"
     }
   ]
 }

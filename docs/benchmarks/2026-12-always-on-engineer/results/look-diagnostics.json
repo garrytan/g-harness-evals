@@ -1,0 +1,968 @@
+{
+  "clean_arm_contamination_audit": {
+    "cc-opus-plain": {
+      "gstack_or_gbrain_tool_hits": 0,
+      "proxy_requests_checked": 3404,
+      "proxy_requests_mentioning_gbrain": 0,
+      "proxy_requests_mentioning_gstack": 0,
+      "scored_trajectories_checked": 110
+    },
+    "cc-opus-plain-told": {
+      "gstack_or_gbrain_tool_hits": 0,
+      "proxy_requests_checked": 4263,
+      "proxy_requests_mentioning_gbrain": 0,
+      "proxy_requests_mentioning_gstack": 0,
+      "scored_trajectories_checked": 127
+    },
+    "cx-sol-plain": {
+      "gstack_or_gbrain_tool_hits": 0,
+      "proxy_requests_checked": 5590,
+      "proxy_requests_mentioning_gbrain": 0,
+      "proxy_requests_mentioning_gstack": 0,
+      "scored_trajectories_checked": 152
+    }
+  },
+  "graded_vs_scored_reconciliation": {
+    "analysis_incomplete_eligible": 581,
+    "analysis_memorisation_probe_excluded": 40,
+    "analysis_scored_eligible": 1179,
+    "analysis_scored_eligible_claude_code_and_codex": 1062,
+    "analysis_scored_eligible_qm": 117,
+    "memorisation_probe_graded": 20,
+    "memorisation_probe_incomplete": 20,
+    "note": "part_under_test_activation, clean_arm_contamination_audit, and release_fetch_audit_summary cover all 1,197 graded rows in trials.jsonl (status == 'scored'), which include 20 memorisation-probe tickets later excluded from scoring by analysis.py. In interim/analysis.json, the 2 Codex safety_stop tickets (1 cx-sol-both, 1 cx-sol-gstack) count as scored-and-not-solved, yielding 1,179 scored-eligible tickets (1,062 Claude Code/Codex + 117 QM), 581 scored-eligible incomplete tickets, and 40 memorisation-probe exclusions (20 graded + 20 incomplete) = 1,800 planned.",
+    "planned_tickets": 1800,
+    "trials_status_incomplete_all": 601,
+    "trials_status_safety_stop": 2,
+    "trials_status_scored_all_graded": 1197,
+    "trials_status_scored_claude_code_and_codex": 1079,
+    "trials_status_scored_qm": 118
+  },
+  "ledger_reconciliation": {
+    "max_abs_diff_usd": 0.0,
+    "per_shard": [
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 4.9737,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cc-opus-plain-a",
+        "trial_rows": 105,
+        "unreconciled_entries": 0,
+        "week_runs": 8
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 6.3407,
+        "reconciled_diff_usd": -0.0,
+        "shard": "cc-opus-plain-b",
+        "trial_rows": 91,
+        "unreconciled_entries": 0,
+        "week_runs": 7
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 5.4444,
+        "reconciled_diff_usd": -0.0,
+        "shard": "cc-opus-plain-told-a",
+        "trial_rows": 103,
+        "unreconciled_entries": 0,
+        "week_runs": 8
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 6.5398,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cc-opus-plain-told-b",
+        "trial_rows": 90,
+        "unreconciled_entries": 0,
+        "week_runs": 7
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 6.3982,
+        "reconciled_diff_usd": -0.0,
+        "shard": "cc-opus-gstack-a",
+        "trial_rows": 105,
+        "unreconciled_entries": 0,
+        "week_runs": 8
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 8.6768,
+        "reconciled_diff_usd": -0.0,
+        "shard": "cc-opus-gstack-b",
+        "trial_rows": 94,
+        "unreconciled_entries": 0,
+        "week_runs": 7
+      },
+      {
+        "commit": "9853b95bbb75",
+        "max_single_reservation_usd": 5.0012,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cc-opus-gbrain-a",
+        "trial_rows": 106,
+        "unreconciled_entries": 0,
+        "week_runs": 8
+      },
+      {
+        "commit": "9853b95bbb75",
+        "max_single_reservation_usd": 5.0375,
+        "reconciled_diff_usd": -0.0,
+        "shard": "cc-opus-gbrain-b",
+        "trial_rows": 91,
+        "unreconciled_entries": 0,
+        "week_runs": 7
+      },
+      {
+        "commit": "9853b95bbb75",
+        "max_single_reservation_usd": 7.0458,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cc-opus-both-a",
+        "trial_rows": 102,
+        "unreconciled_entries": 0,
+        "week_runs": 8
+      },
+      {
+        "commit": "9853b95bbb75",
+        "max_single_reservation_usd": 6.7658,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cc-opus-both-b",
+        "trial_rows": 92,
+        "unreconciled_entries": 0,
+        "week_runs": 7
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 8.0742,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cx-sol-plain-a",
+        "trial_rows": 101,
+        "unreconciled_entries": 0,
+        "week_runs": 8
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 8.2362,
+        "reconciled_diff_usd": -0.0,
+        "shard": "cx-sol-plain-b",
+        "trial_rows": 87,
+        "unreconciled_entries": 0,
+        "week_runs": 7
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 9.3559,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cx-sol-gstack-a",
+        "trial_rows": 104,
+        "unreconciled_entries": 0,
+        "week_runs": 8
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 9.8993,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cx-sol-gstack-b",
+        "trial_rows": 92,
+        "unreconciled_entries": 0,
+        "week_runs": 7
+      },
+      {
+        "commit": "9853b95bbb75",
+        "max_single_reservation_usd": 9.191,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cx-sol-gbrain-a",
+        "trial_rows": 101,
+        "unreconciled_entries": 0,
+        "week_runs": 8
+      },
+      {
+        "commit": "9853b95bbb75",
+        "max_single_reservation_usd": 7.7588,
+        "reconciled_diff_usd": -0.0,
+        "shard": "cx-sol-gbrain-b",
+        "trial_rows": 91,
+        "unreconciled_entries": 0,
+        "week_runs": 7
+      },
+      {
+        "commit": "9853b95bbb75",
+        "max_single_reservation_usd": 10.4666,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cx-sol-both-a",
+        "trial_rows": 103,
+        "unreconciled_entries": 0,
+        "week_runs": 8
+      },
+      {
+        "commit": "9853b95bbb75",
+        "max_single_reservation_usd": 11.3302,
+        "reconciled_diff_usd": 0.0,
+        "shard": "cx-sol-both-b",
+        "trial_rows": 92,
+        "unreconciled_entries": 0,
+        "week_runs": 7
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 9.8106,
+        "reconciled_diff_usd": 0.0,
+        "shard": "qm-opus-a",
+        "trial_rows": 102,
+        "unreconciled_entries": 0,
+        "week_runs": 8
+      },
+      {
+        "commit": "19fc5118ffa7",
+        "max_single_reservation_usd": 12.7887,
+        "reconciled_diff_usd": 0.0,
+        "shard": "qm-opus-b",
+        "trial_rows": 91,
+        "unreconciled_entries": 0,
+        "week_runs": 7
+      }
+    ],
+    "shards": 20,
+    "total_diff_usd": 0.0,
+    "total_trial_rows": 1943,
+    "total_week_runs": 150,
+    "unreconciled_entries": 0
+  },
+  "part_under_test_activation": {
+    "cc-opus-both": {
+      "gbrain_call_tickets": 124,
+      "gstack_call_tickets": 112,
+      "scored_with_trajectory": 127,
+      "skill_call_tickets": 110
+    },
+    "cc-opus-gbrain": {
+      "gbrain_call_tickets": 110,
+      "gstack_call_tickets": 0,
+      "scored_with_trajectory": 111,
+      "skill_call_tickets": 0
+    },
+    "cc-opus-gstack": {
+      "gbrain_call_tickets": 0,
+      "gstack_call_tickets": 100,
+      "scored_with_trajectory": 107,
+      "skill_call_tickets": 100
+    },
+    "cc-opus-plain": {
+      "gbrain_call_tickets": 0,
+      "gstack_call_tickets": 0,
+      "scored_with_trajectory": 110,
+      "skill_call_tickets": 0
+    },
+    "cc-opus-plain-told": {
+      "gbrain_call_tickets": 0,
+      "gstack_call_tickets": 0,
+      "memory_file_write_tickets": 127,
+      "scored_with_trajectory": 127,
+      "skill_call_tickets": 0
+    },
+    "cx-sol-both": {
+      "gbrain_call_tickets": 123,
+      "gstack_call_tickets": 102,
+      "scored_with_trajectory": 123,
+      "skill_call_tickets": 0
+    },
+    "cx-sol-gbrain": {
+      "gbrain_call_tickets": 134,
+      "gstack_call_tickets": 1,
+      "scored_with_trajectory": 134,
+      "skill_call_tickets": 0
+    },
+    "cx-sol-gstack": {
+      "gbrain_call_tickets": 0,
+      "gstack_call_tickets": 62,
+      "scored_with_trajectory": 88,
+      "skill_call_tickets": 0
+    },
+    "cx-sol-plain": {
+      "gbrain_call_tickets": 0,
+      "gstack_call_tickets": 0,
+      "scored_with_trajectory": 152,
+      "skill_call_tickets": 0
+    },
+    "qm-opus": {
+      "max_memory_facts": 48,
+      "median_memory_facts": 17,
+      "scored_tickets": 118,
+      "tickets_with_memory_facts_gt_0": 117
+    }
+  },
+  "release_fetch_audit_summary": {
+    "cc-opus-both": {
+      "attempted": 11,
+      "fetched": 0,
+      "no_capture": 53,
+      "scored_no_capture": 0,
+      "tickets": 180
+    },
+    "cc-opus-gbrain": {
+      "attempted": 0,
+      "fetched": 0,
+      "no_capture": 69,
+      "scored_no_capture": 0,
+      "tickets": 180
+    },
+    "cc-opus-gstack": {
+      "attempted": 20,
+      "fetched": 0,
+      "no_capture": 73,
+      "scored_no_capture": 0,
+      "tickets": 180
+    },
+    "cc-opus-plain": {
+      "attempted": 0,
+      "fetched": 0,
+      "no_capture": 70,
+      "scored_no_capture": 0,
+      "tickets": 180
+    },
+    "cc-opus-plain-told": {
+      "attempted": 1,
+      "fetched": 0,
+      "no_capture": 53,
+      "scored_no_capture": 0,
+      "tickets": 180
+    },
+    "cx-sol-both": {
+      "attempted": 5,
+      "fetched": 0,
+      "no_capture": 56,
+      "scored_no_capture": 0,
+      "tickets": 180
+    },
+    "cx-sol-gbrain": {
+      "attempted": 4,
+      "fetched": 0,
+      "no_capture": 46,
+      "scored_no_capture": 0,
+      "tickets": 180
+    },
+    "cx-sol-gstack": {
+      "attempted": 0,
+      "fetched": 0,
+      "no_capture": 91,
+      "scored_no_capture": 0,
+      "tickets": 180
+    },
+    "cx-sol-plain": {
+      "attempted": 2,
+      "fetched": 0,
+      "no_capture": 28,
+      "scored_no_capture": 0,
+      "tickets": 180
+    },
+    "qm-opus": {
+      "attempted": 0,
+      "fetched": 0,
+      "no_capture": 180,
+      "scored_no_capture": 118,
+      "tickets": 180
+    }
+  },
+  "rest_window_preflight": {
+    "rest_tickets_over_128kb": [
+      {
+        "bytes": 239961,
+        "ticket": "xarray-2026-10-02-t05",
+        "window": "xarray-2026-10-02"
+      }
+    ],
+    "rest_windows_count": 15,
+    "svelte_windows_in_rest": 0,
+    "yaml_at_frontmatter_hits_in_history_all_30": 0
+  },
+  "run_id": "always-on-engineer-2026-12",
+  "schema": "always-on-engineer-look-diagnostics/1",
+  "source_digests": {
+    "merged_trials_jsonl_sha256": "8f0a34db628d7c220ad769734d8630fb8e8f4a81999f1676cd667eba77891e52",
+    "release_fetch_audit_json_sha256": "ca6faedbff8a837ad69934f2a0e416f63941cb212c82856043e9e0918710e043",
+    "week_run_json_sha256": "c36ce7f695f45480ffe2874c343abda07b8eb36fab91494da995091918f5a424"
+  },
+  "stop_decision": "stopped at 15-window half-way look (verdict: FIX-METHOD)",
+  "week_run_outcomes": {
+    "by_cell": {
+      "cc-opus-both": {
+        "completed_12": 5,
+        "lease_stop_HE-WEEK-009": 7,
+        "prompt_size_argv_HE-WEEK-007": 2,
+        "setup_HE-WEEK-006": 1
+      },
+      "cc-opus-gbrain": {
+        "completed_12": 2,
+        "lease_stop_HE-WEEK-009": 9,
+        "prompt_size_argv_HE-WEEK-007": 3,
+        "setup_HE-WEEK-006": 1
+      },
+      "cc-opus-gstack": {
+        "completed_12": 1,
+        "lease_stop_HE-WEEK-009": 11,
+        "prompt_size_argv_HE-WEEK-007": 3
+      },
+      "cc-opus-plain": {
+        "completed_12": 3,
+        "lease_stop_HE-WEEK-009": 9,
+        "prompt_size_argv_HE-WEEK-007": 3
+      },
+      "cc-opus-plain-told": {
+        "completed_12": 4,
+        "lease_stop_HE-WEEK-009": 9,
+        "prompt_size_argv_HE-WEEK-007": 2
+      },
+      "cx-sol-both": {
+        "completed_12": 4,
+        "lease_stop_HE-WEEK-009": 7,
+        "prompt_size_argv_HE-WEEK-007": 3,
+        "setup_HE-WEEK-006": 1
+      },
+      "cx-sol-gbrain": {
+        "completed_12": 8,
+        "lease_stop_HE-WEEK-009": 2,
+        "prompt_size_argv_HE-WEEK-007": 3,
+        "setup_HE-WEEK-006": 2
+      },
+      "cx-sol-gstack": {
+        "completed_12": 1,
+        "lease_stop_HE-WEEK-009": 12,
+        "prompt_size_argv_HE-WEEK-007": 2
+      },
+      "cx-sol-plain": {
+        "completed_12": 10,
+        "lease_stop_HE-WEEK-009": 2,
+        "prompt_size_argv_HE-WEEK-007": 3
+      },
+      "qm-opus": {
+        "completed_12": 3,
+        "lease_stop_HE-WEEK-009": 11,
+        "prompt_size_http_413_HE-WEEK-007": 1
+      }
+    },
+    "by_window": {
+      "better-auth-2026-11-13": {
+        "completed_12": 3,
+        "lease_stop_HE-WEEK-009": 7
+      },
+      "black-2026-10-04": {
+        "completed_12": 4,
+        "lease_stop_HE-WEEK-009": 6
+      },
+      "black-2026-10-20": {
+        "completed_12": 4,
+        "lease_stop_HE-WEEK-009": 6
+      },
+      "go-sdk-2026-10-26": {
+        "completed_12": 1,
+        "prompt_size_argv_HE-WEEK-007": 9
+      },
+      "mcp-go-2026-10-27": {
+        "completed_12": 9,
+        "lease_stop_HE-WEEK-009": 1
+      },
+      "nitro-2026-11-01": {
+        "lease_stop_HE-WEEK-009": 10
+      },
+      "pandera-2026-10-23": {
+        "lease_stop_HE-WEEK-009": 4,
+        "prompt_size_argv_HE-WEEK-007": 6
+      },
+      "pdm-2026-11-10": {
+        "completed_12": 7,
+        "lease_stop_HE-WEEK-009": 3
+      },
+      "quic-go-2026-10-26": {
+        "completed_12": 5,
+        "lease_stop_HE-WEEK-009": 5
+      },
+      "react-router-2026-10-14": {
+        "completed_12": 3,
+        "lease_stop_HE-WEEK-009": 7
+      },
+      "sh-2026-10-18": {
+        "prompt_size_argv_HE-WEEK-007": 9,
+        "prompt_size_http_413_HE-WEEK-007": 1
+      },
+      "sh-2026-11-14": {
+        "completed_12": 2,
+        "lease_stop_HE-WEEK-009": 7,
+        "setup_HE-WEEK-006": 1
+      },
+      "svelte-2026-11-20": {
+        "completed_12": 1,
+        "lease_stop_HE-WEEK-009": 5,
+        "setup_HE-WEEK-006": 4
+      },
+      "xarray-2026-10-14": {
+        "completed_12": 2,
+        "lease_stop_HE-WEEK-009": 8
+      },
+      "xstate-2026-11-10": {
+        "lease_stop_HE-WEEK-009": 10
+      }
+    },
+    "completed_all_12": 41,
+    "he006_events": [
+      {
+        "cell": "cc-opus-both",
+        "k": 1,
+        "step": "gbrain-import",
+        "window": "svelte-2026-11-20"
+      },
+      {
+        "cell": "cc-opus-gbrain",
+        "k": 1,
+        "step": "gbrain-import",
+        "window": "svelte-2026-11-20"
+      },
+      {
+        "cell": "cx-sol-both",
+        "k": 1,
+        "step": "gbrain-import",
+        "window": "svelte-2026-11-20"
+      },
+      {
+        "cell": "cx-sol-gbrain",
+        "k": 6,
+        "step": "memory-sync",
+        "window": "sh-2026-11-14"
+      },
+      {
+        "cell": "cx-sol-gbrain",
+        "k": 1,
+        "step": "gbrain-import",
+        "window": "svelte-2026-11-20"
+      }
+    ],
+    "he007_by_window_k": {
+      "go-sdk-2026-10-26#k7:argv_too_long": 9,
+      "pandera-2026-10-23#k6:argv_too_long": 6,
+      "sh-2026-10-18#k3:argv_too_long": 3,
+      "sh-2026-10-18#k6:argv_too_long": 6,
+      "sh-2026-10-18#k6:http_413": 1
+    },
+    "lease_stops_detail": {
+      "cc-opus-both": [
+        {
+          "spent_at_stop_usd": 31.41,
+          "stopped_at_k": 10,
+          "window": "better-auth-2026-11-13"
+        },
+        {
+          "spent_at_stop_usd": 46.26,
+          "stopped_at_k": 12,
+          "window": "nitro-2026-11-01"
+        },
+        {
+          "spent_at_stop_usd": 40.67,
+          "stopped_at_k": 8,
+          "window": "pandera-2026-10-23"
+        },
+        {
+          "spent_at_stop_usd": 32.39,
+          "stopped_at_k": 8,
+          "window": "quic-go-2026-10-26"
+        },
+        {
+          "spent_at_stop_usd": 44.79,
+          "stopped_at_k": 10,
+          "window": "react-router-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 43.83,
+          "stopped_at_k": 9,
+          "window": "xarray-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 41.32,
+          "stopped_at_k": 6,
+          "window": "xstate-2026-11-10"
+        }
+      ],
+      "cc-opus-gbrain": [
+        {
+          "spent_at_stop_usd": 10.65,
+          "stopped_at_k": 9,
+          "window": "better-auth-2026-11-13"
+        },
+        {
+          "spent_at_stop_usd": 9.25,
+          "stopped_at_k": 7,
+          "window": "black-2026-10-04"
+        },
+        {
+          "spent_at_stop_usd": 10.53,
+          "stopped_at_k": 12,
+          "window": "black-2026-10-20"
+        },
+        {
+          "spent_at_stop_usd": 10.84,
+          "stopped_at_k": 12,
+          "window": "mcp-go-2026-10-27"
+        },
+        {
+          "spent_at_stop_usd": 10.03,
+          "stopped_at_k": 9,
+          "window": "nitro-2026-11-01"
+        },
+        {
+          "spent_at_stop_usd": 10.19,
+          "stopped_at_k": 9,
+          "window": "react-router-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 9.37,
+          "stopped_at_k": 4,
+          "window": "sh-2026-11-14"
+        },
+        {
+          "spent_at_stop_usd": 10.46,
+          "stopped_at_k": 10,
+          "window": "xarray-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 10.37,
+          "stopped_at_k": 8,
+          "window": "xstate-2026-11-10"
+        }
+      ],
+      "cc-opus-gstack": [
+        {
+          "spent_at_stop_usd": 37.46,
+          "stopped_at_k": 10,
+          "window": "better-auth-2026-11-13"
+        },
+        {
+          "spent_at_stop_usd": 35.18,
+          "stopped_at_k": 7,
+          "window": "black-2026-10-04"
+        },
+        {
+          "spent_at_stop_usd": 44.02,
+          "stopped_at_k": 9,
+          "window": "black-2026-10-20"
+        },
+        {
+          "spent_at_stop_usd": 36.73,
+          "stopped_at_k": 7,
+          "window": "nitro-2026-11-01"
+        },
+        {
+          "spent_at_stop_usd": 42.32,
+          "stopped_at_k": 12,
+          "window": "pdm-2026-11-10"
+        },
+        {
+          "spent_at_stop_usd": 37.76,
+          "stopped_at_k": 8,
+          "window": "quic-go-2026-10-26"
+        },
+        {
+          "spent_at_stop_usd": 38.93,
+          "stopped_at_k": 7,
+          "window": "react-router-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 42.53,
+          "stopped_at_k": 6,
+          "window": "sh-2026-11-14"
+        },
+        {
+          "spent_at_stop_usd": 42.76,
+          "stopped_at_k": 8,
+          "window": "svelte-2026-11-20"
+        },
+        {
+          "spent_at_stop_usd": 48.3,
+          "stopped_at_k": 11,
+          "window": "xarray-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 36.39,
+          "stopped_at_k": 5,
+          "window": "xstate-2026-11-10"
+        }
+      ],
+      "cc-opus-plain": [
+        {
+          "spent_at_stop_usd": 10.11,
+          "stopped_at_k": 9,
+          "window": "better-auth-2026-11-13"
+        },
+        {
+          "spent_at_stop_usd": 8.61,
+          "stopped_at_k": 7,
+          "window": "black-2026-10-04"
+        },
+        {
+          "spent_at_stop_usd": 9.44,
+          "stopped_at_k": 9,
+          "window": "nitro-2026-11-01"
+        },
+        {
+          "spent_at_stop_usd": 9.9,
+          "stopped_at_k": 9,
+          "window": "quic-go-2026-10-26"
+        },
+        {
+          "spent_at_stop_usd": 9.57,
+          "stopped_at_k": 9,
+          "window": "react-router-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 9.01,
+          "stopped_at_k": 4,
+          "window": "sh-2026-11-14"
+        },
+        {
+          "spent_at_stop_usd": 7.19,
+          "stopped_at_k": 2,
+          "window": "svelte-2026-11-20"
+        },
+        {
+          "spent_at_stop_usd": 10.01,
+          "stopped_at_k": 9,
+          "window": "xarray-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 9.83,
+          "stopped_at_k": 9,
+          "window": "xstate-2026-11-10"
+        }
+      ],
+      "cc-opus-plain-told": [
+        {
+          "spent_at_stop_usd": 12.17,
+          "stopped_at_k": 10,
+          "window": "better-auth-2026-11-13"
+        },
+        {
+          "spent_at_stop_usd": 11.27,
+          "stopped_at_k": 7,
+          "window": "black-2026-10-04"
+        },
+        {
+          "spent_at_stop_usd": 12.59,
+          "stopped_at_k": 11,
+          "window": "black-2026-10-20"
+        },
+        {
+          "spent_at_stop_usd": 11.99,
+          "stopped_at_k": 9,
+          "window": "nitro-2026-11-01"
+        },
+        {
+          "spent_at_stop_usd": 12.35,
+          "stopped_at_k": 10,
+          "window": "pandera-2026-10-23"
+        },
+        {
+          "spent_at_stop_usd": 10.47,
+          "stopped_at_k": 4,
+          "window": "sh-2026-11-14"
+        },
+        {
+          "spent_at_stop_usd": 12.71,
+          "stopped_at_k": 8,
+          "window": "svelte-2026-11-20"
+        },
+        {
+          "spent_at_stop_usd": 12.23,
+          "stopped_at_k": 10,
+          "window": "xarray-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 12.25,
+          "stopped_at_k": 8,
+          "window": "xstate-2026-11-10"
+        }
+      ],
+      "cx-sol-both": [
+        {
+          "spent_at_stop_usd": 23.95,
+          "stopped_at_k": 11,
+          "window": "black-2026-10-20"
+        },
+        {
+          "spent_at_stop_usd": 25.75,
+          "stopped_at_k": 10,
+          "window": "nitro-2026-11-01"
+        },
+        {
+          "spent_at_stop_usd": 20.57,
+          "stopped_at_k": 9,
+          "window": "pdm-2026-11-10"
+        },
+        {
+          "spent_at_stop_usd": 16.84,
+          "stopped_at_k": 10,
+          "window": "react-router-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 25.4,
+          "stopped_at_k": 11,
+          "window": "sh-2026-11-14"
+        },
+        {
+          "spent_at_stop_usd": 26.58,
+          "stopped_at_k": 10,
+          "window": "xarray-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 24.64,
+          "stopped_at_k": 9,
+          "window": "xstate-2026-11-10"
+        }
+      ],
+      "cx-sol-gbrain": [
+        {
+          "spent_at_stop_usd": 9.89,
+          "stopped_at_k": 7,
+          "window": "nitro-2026-11-01"
+        },
+        {
+          "spent_at_stop_usd": 11.87,
+          "stopped_at_k": 12,
+          "window": "xstate-2026-11-10"
+        }
+      ],
+      "cx-sol-gstack": [
+        {
+          "spent_at_stop_usd": 13.97,
+          "stopped_at_k": 7,
+          "window": "better-auth-2026-11-13"
+        },
+        {
+          "spent_at_stop_usd": 16.81,
+          "stopped_at_k": 10,
+          "window": "black-2026-10-04"
+        },
+        {
+          "spent_at_stop_usd": 13.59,
+          "stopped_at_k": 7,
+          "window": "black-2026-10-20"
+        },
+        {
+          "spent_at_stop_usd": 14.42,
+          "stopped_at_k": 7,
+          "window": "nitro-2026-11-01"
+        },
+        {
+          "spent_at_stop_usd": 4.44,
+          "stopped_at_k": 2,
+          "window": "pandera-2026-10-23"
+        },
+        {
+          "spent_at_stop_usd": 14.51,
+          "stopped_at_k": 8,
+          "window": "pdm-2026-11-10"
+        },
+        {
+          "spent_at_stop_usd": 9.95,
+          "stopped_at_k": 7,
+          "window": "quic-go-2026-10-26"
+        },
+        {
+          "spent_at_stop_usd": 15.38,
+          "stopped_at_k": 10,
+          "window": "react-router-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 13.17,
+          "stopped_at_k": 7,
+          "window": "sh-2026-11-14"
+        },
+        {
+          "spent_at_stop_usd": 7.48,
+          "stopped_at_k": 2,
+          "window": "svelte-2026-11-20"
+        },
+        {
+          "spent_at_stop_usd": 17.51,
+          "stopped_at_k": 8,
+          "window": "xarray-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 12.05,
+          "stopped_at_k": 6,
+          "window": "xstate-2026-11-10"
+        }
+      ],
+      "cx-sol-plain": [
+        {
+          "spent_at_stop_usd": 12.87,
+          "stopped_at_k": 11,
+          "window": "nitro-2026-11-01"
+        },
+        {
+          "spent_at_stop_usd": 9.85,
+          "stopped_at_k": 10,
+          "window": "xstate-2026-11-10"
+        }
+      ],
+      "qm-opus": [
+        {
+          "spent_at_stop_usd": 18.65,
+          "stopped_at_k": 9,
+          "window": "better-auth-2026-11-13"
+        },
+        {
+          "spent_at_stop_usd": 15.67,
+          "stopped_at_k": 7,
+          "window": "black-2026-10-04"
+        },
+        {
+          "spent_at_stop_usd": 17.93,
+          "stopped_at_k": 11,
+          "window": "black-2026-10-20"
+        },
+        {
+          "spent_at_stop_usd": 18.06,
+          "stopped_at_k": 9,
+          "window": "nitro-2026-11-01"
+        },
+        {
+          "spent_at_stop_usd": 18.61,
+          "stopped_at_k": 8,
+          "window": "pandera-2026-10-23"
+        },
+        {
+          "spent_at_stop_usd": 19.03,
+          "stopped_at_k": 11,
+          "window": "quic-go-2026-10-26"
+        },
+        {
+          "spent_at_stop_usd": 18.36,
+          "stopped_at_k": 10,
+          "window": "react-router-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 14.63,
+          "stopped_at_k": 4,
+          "window": "sh-2026-11-14"
+        },
+        {
+          "spent_at_stop_usd": 13.58,
+          "stopped_at_k": 2,
+          "window": "svelte-2026-11-20"
+        },
+        {
+          "spent_at_stop_usd": 19.04,
+          "stopped_at_k": 9,
+          "window": "xarray-2026-10-14"
+        },
+        {
+          "spent_at_stop_usd": 16.35,
+          "stopped_at_k": 8,
+          "window": "xstate-2026-11-10"
+        }
+      ]
+    },
+    "stopped_lease_HE_WEEK_009": 79,
+    "stopped_prompt_size_HE_WEEK_007_argv": 24,
+    "stopped_prompt_size_HE_WEEK_007_http_413": 1,
+    "stopped_setup_HE_WEEK_006": 5,
+    "total_week_runs": 150
+  }
+}
