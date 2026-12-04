@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-03T07:20:40.381Z",
+  "generated_at": "2026-12-04T10:55:54.497Z",
   "generator": "scripts/receipts-manifest.ts",
   "runs": [
     {
@@ -12709,6 +12709,53 @@
       "trials_window": {
         "first_started_at": "2026-11-28T01:21:49.462417Z",
         "last_ended_at": "2026-11-29T11:43:35.948233Z"
+      },
+      "heldout": null
+    },
+    {
+      "directory": "docs/benchmarks/2026-11-30-context-folding",
+      "run_id": "context-folding-2026-12",
+      "report": "docs/benchmarks/2026-11-30-context-folding/report.md",
+      "uncounted": null,
+      "preregistration": {
+        "path": "docs/benchmarks/2026-11-30-context-folding/PREREGISTRATION.md",
+        "first_commit": "6cad657b53b983b186b491abb9745bb61845ad43",
+        "amendments": [
+          {
+            "commit": "50886cb962695fb1642b7f6c9772c62abaed0686",
+            "date": "2026-12-04",
+            "subject": "Context folding eval: post-data amendment 2, rerun the 16 trials the shard limits stopped"
+          },
+          {
+            "commit": "84fa263a01f5309b91636de066b9717c04dbfb0e",
+            "date": "2026-12-04",
+            "subject": "Context folding eval: pre-data amendment 1, as committed before the counted run"
+          }
+        ]
+      },
+      "trials": 1440,
+      "cells": {
+        "oc-opus-fold-64k": 320,
+        "oc-opus-plain-64k": 320,
+        "oc-sol-api-64k": 160,
+        "oc-sol-fold-64k": 320,
+        "oc-sol-plain-64k": 320
+      },
+      "trials_jsonl_sha256": "3ef0ec3f7c681c8ed5327e67b60b4f66c6b8586d586041816dcf43bdd4d846fd",
+      "trials_jsonl": "docs/benchmarks/2026-11-30-context-folding/results/merged/trials.jsonl",
+      "other_trials_jsonl": [
+        {
+          "path": "docs/benchmarks/2026-11-30-context-folding/results/as-preregistered/trials.jsonl",
+          "sha256": "fda78108729363e7e155f79f74e7818d3b9da7ebc983cb38508bb770190b46ac"
+        }
+      ],
+      "ledgers": [],
+      "proxy_usage_logs": [],
+      "summary_json": false,
+      "taxonomy": false,
+      "trials_window": {
+        "first_started_at": "2026-12-02T06:34:23.786371Z",
+        "last_ended_at": "2026-12-04T10:36:06.269964Z"
       },
       "heldout": null
     },
