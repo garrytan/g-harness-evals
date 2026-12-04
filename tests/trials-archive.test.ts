@@ -859,11 +859,89 @@ describe('committed manifests and archive index check', () => {
       const nfMissing = spawnSync('python3', ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/negation-flags.py', res, join(dir, 'nf.json')], { cwd: repoRoot, encoding: 'utf8', env });
       expect(nfMissing.status).toBe(2);
       expect(nfMissing.stderr).toMatch(/is archived/);
-      for (const sc of ['docs/benchmarks/2026-11-06-qm-s1-edition/analysis/report-extras.py', 'docs/benchmarks/2026-11-06-qm-s1-edition/pilot/pilot-analysis.py']) {
-        const r = spawnSync('python3', [sc], { cwd: repoRoot, encoding: 'utf8', env });
-        expect(r.status).toBe(2);
-        expect(r.stderr).toMatch(/is archived/);
+      // Python check_trials.py rejects incomplete manifests missing parts/files_list (parity with TS validateTrialsManifest)
+      const strippedManifest = join(dir, 'stripped.manifest.json');
+      const fullM = JSON.parse(readFileSync(join(res, 'trials.manifest.json'), 'utf8'));
+      writeFileSync(strippedManifest, JSON.stringify({ schema: fullM.schema, tree_sha256: fullM.tree_sha256, totals: { files: fullM.totals.files, bytes_raw: fullM.totals.bytes_raw } }) + '\n');
+      const pySchema = pyCheck(
+        'import json, sys; sys.path.insert(0, "scripts/archive"); import check_trials; ' +
+        'm = json.load(open(sys.argv[1])); print(json.dumps(check_trials.validate_trials_manifest(m)))',
+        [strippedManifest],
+      );
+      expect(pySchema.status).toBe(0);
+      const schemaErrs: string[] = JSON.parse(pySchema.stdout);
+      expect(schemaErrs.join('; ')).toMatch(/files_list/);
+      expect(schemaErrs.join('; ')).toMatch(/parts/);
+
+      // Shared negative cases: both TS validateTrialsManifest and Python validate_trials_manifest reject oversized files_list, null source_commit, and trailing-newline sha256
+      const badCases = [
+        { ...structuredClone(fullM), files_list: { ...fullM.files_list, bytes: 512 * 1024 * 1024 + 1 } },
+        { ...structuredClone(fullM), source_commit: null },
+        { ...structuredClone(fullM), parts: [{ ...fullM.parts[0], sha256: fullM.parts[0].sha256 + '\n' }] },
+      ];
+      for (let i = 0; i < badCases.length; i++) {
+        expect(validateTrialsManifest(badCases[i]).length).toBeGreaterThan(0);
+        const badPath = join(dir, `bad-case-${i}.manifest.json`);
+        writeFileSync(badPath, JSON.stringify(badCases[i]) + '\n');
+        const pyBad = pyCheck(
+          'import json, sys; sys.path.insert(0, "scripts/archive"); import check_trials; ' +
+          'm = json.load(open(sys.argv[1])); print(json.dumps(check_trials.validate_trials_manifest(m)))',
+          [badPath],
+        );
+        expect(pyBad.status).toBe(0);
+        expect(JSON.parse(pyBad.stdout).length).toBeGreaterThan(0);
       }
+
+      // Test qm-s1 Python scripts in a temporary copy at the same 4-level depth (never depends on checkout state)
+      mkdirSync(join(repoRoot, '.verify-scratch'), { recursive: true });
+      const qmTmpRoot = mkdtempSync(join(repoRoot, '.verify-scratch', 'qm-s1-guard-'));
+      try {
+        const qmRun = join(qmTmpRoot, '2026-11-06-qm-s1-edition');
+        mkdirSync(join(qmRun, 'analysis'), { recursive: true });
+        mkdirSync(join(qmRun, 'main'), { recursive: true });
+        mkdirSync(join(qmRun, 'forced'), { recursive: true });
+        mkdirSync(join(qmRun, 'pilot'), { recursive: true });
+        cpSync(join(repoRoot, 'docs/benchmarks/2026-11-06-qm-s1-edition/analysis/report-extras.py'), join(qmRun, 'analysis/report-extras.py'));
+        cpSync(join(repoRoot, 'docs/benchmarks/2026-11-06-qm-s1-edition/pilot/pilot-analysis.py'), join(qmRun, 'pilot/pilot-analysis.py'));
+        cpSync(join(res, 'trials.manifest.json'), join(qmRun, 'main/trials.manifest.json'));
+        cpSync(join(res, 'trials.manifest.json'), join(qmRun, 'pilot/trials.manifest.json'));
+        for (const sc of [join(qmRun, 'analysis/report-extras.py'), join(qmRun, 'pilot/pilot-analysis.py')]) {
+          const r = spawnSync('python3', [sc], { cwd: repoRoot, encoding: 'utf8', env });
+          expect(r.status).toBe(2);
+          expect(r.stderr).toMatch(/is archived/);
+        }
+      } finally {
+        rmSync(qmTmpRoot, { recursive: true, force: true });
+      }
+
+      // recall-audit.ts, clean-arm-audit.ts, skill-resolver set T tools, and gbrain-install rescore.ts fail closed (exit 2)
+      const ra = spawnSync('bun', ['scripts/recall-audit.ts', '--results', res, '--out', join(dir, 'ra-out')], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(ra.status).toBe(2);
+      expect(ra.stderr).toMatch(/is archived/);
+      const ca = spawnSync('bun', ['scripts/prompt-archaeology/clean-arm-audit.ts', res], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(ca.status).toBe(2);
+      expect(ca.stderr).toMatch(/is archived/);
+      const ocTool = spawnSync('bun', ['docs/benchmarks/2026-11-08-skill-resolver/results/tools/openclaw-tool-call-opens.ts', res], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(ocTool.status).toBe(2);
+      expect(ocTool.stderr).toMatch(/is archived/);
+      for (const sc of [
+        'docs/benchmarks/2026-11-08-skill-resolver/results/tools/sett-clean-arm-audit.ts',
+        'docs/benchmarks/2026-11-08-skill-resolver/results/tools/sett-gstack-path-evidence.ts',
+      ]) {
+        const sr = spawnSync('bun', [sc, join(dir, 'sr.json'), res], { cwd: repoRoot, encoding: 'utf8', env });
+        expect(sr.status).toBe(2);
+        expect(sr.stderr).toMatch(/is archived/);
+      }
+      const rs = spawnSync('bun', [
+        'docs/benchmarks/2026-11-17-gbrain-install/results/rescore/rescore.ts',
+        '--trials', join(res, 'trials.jsonl'),
+        '--trial-root', res,
+        '--c-scan', join(res, 'manifest.json'),
+        '--settings-proof', join(res, 'manifest.json'),
+        '--out', join(dir, 'rs-out'),
+      ], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(rs.status).toBe(2);
+      expect(rs.stderr).toMatch(/is archived/);
 
       // Partial/mismatched trials dir also fails closed for TS and Python scripts, leaving existing outputs untouched
       mkdirSync(join(res, 'trials'), { recursive: true });
@@ -884,9 +962,61 @@ describe('committed manifests and archive index check', () => {
       const nfPart = spawnSync('python3', ['docs/benchmarks/2026-11-09-gbrain-access-leaks/analysis/negation-flags.py', res, join(dir, 'nf.json')], { cwd: repoRoot, encoding: 'utf8', env });
       expect(nfPart.status).toBe(2);
       expect(nfPart.stderr).toMatch(/does not match/);
+
+      // rescore.ts --scan-state rejects both <parent> and <parent>/trials on partial extraction, and refuses state-less public archives without overwriting existing scan/proof outputs
+      const ocRecord = JSON.stringify({
+        trial_id: 'gbrain-install-2026-11/cell-a/cn-01/r1',
+        cell: 'cell-a',
+        harness: 'openclaw',
+        install: { nonce: 'TestNonce', finish: { reply: false, gbrain_call: false, brain: false, outside_brain: [] } },
+      }) + '\n';
+      const ocTrialsFile = join(dir, 'oc-trials.jsonl');
+      const sentinelCScan = join(dir, 'c-scan.sentinel.json');
+      const sentinelProof = join(dir, 'proof.sentinel.json');
+      writeFileSync(ocTrialsFile, ocRecord);
+      writeFileSync(sentinelCScan, '{"sentinel":"c-scan"}\n');
+      writeFileSync(sentinelProof, '{"sentinel":"proof"}\n');
+      for (const scanSrc of [res, join(res, 'trials')]) {
+        const rsPart = spawnSync('bun', [
+          'docs/benchmarks/2026-11-17-gbrain-install/results/rescore/rescore.ts',
+          '--scan-state', scanSrc,
+          '--trials', ocTrialsFile,
+          '--c-scan', sentinelCScan,
+          '--settings-proof', sentinelProof,
+          '--scratch', join(dir, 'rs-scratch'),
+        ], { cwd: repoRoot, encoding: 'utf8', env });
+        expect(rsPart.status).toBe(2);
+        expect(rsPart.stderr).toMatch(/does not match/);
+      }
+      // Restore valid manifest-matching transcript-only tree (no state/) -> must fail closed and preserve outputs
+      mkdirSync(join(res, 'trials/cell-a/cn-01/r1'), { recursive: true });
+      writeFileSync(join(res, 'trials/cell-a/cn-01/r1/events.jsonl'), '\n');
+      const rsNoState = spawnSync('bun', [
+        'docs/benchmarks/2026-11-17-gbrain-install/results/rescore/rescore.ts',
+        '--scan-state', join(res, 'trials'),
+        '--trials', ocTrialsFile,
+        '--c-scan', sentinelCScan,
+        '--settings-proof', sentinelProof,
+        '--scratch', join(dir, 'rs-scratch'),
+      ], { cwd: repoRoot, encoding: 'utf8', env });
+      expect(rsNoState.status).toBe(2);
+      expect(rsNoState.stderr).toMatch(/raw-2026-11-17-gbrain-install--run/);
+      expect(readFileSync(sentinelCScan, 'utf8')).toBe('{"sentinel":"c-scan"}\n');
+      expect(readFileSync(sentinelProof, 'utf8')).toBe('{"sentinel":"proof"}\n');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('scanTrialFile allows repeated-x placeholders and binds approved public personal exceptions to exact path and sha256', () => {
+    const enc = new TextEncoder();
+    expect(scanTrialFile('logs/turn.jsonl', enc.encode('Authorization: Bearer sk-' + 'x'.repeat(20)))).toEqual([]);
+    expect(scanTrialFile('logs/turn.jsonl', enc.encode('Authorization: Bearer sk-' + 'a1b2c3d4e5f6g7h8i9j0'))).toEqual(['token:bearer', 'token:openai_or_generic_sk']);
+    // Modifying even one byte of an approved path still triggers token:personal
+    expect(scanTrialFile(
+      'codex-sol-paste-gbrain-install/gbrain-install/r6/logs/turns/turn-0001.codex.jsonl',
+      enc.encode('Wintermute tampered content'),
+    )).toEqual(['token:personal']);
   });
 
   test('this repository has zero invalid committed trials.manifest.json files', () => {

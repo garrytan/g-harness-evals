@@ -21,6 +21,7 @@ import { hasToken, isGbrainServed, parseTurn, type NEvent } from '../../../../..
 import { classifyInstall, type EgressLine, type InstallClassification, type InstallTurn, type Probe } from '../../../../../scripts/gbrain-install/classify.ts';
 import { excludedReason, verdict, wilson, type CellVerdict, type InstallTrialRecord } from '../../../../../scripts/gbrain-install/verdict.ts';
 import { failureMarkdown, failureTable, type FailureRow } from '../../../../../scripts/gbrain-install/failure-table.ts';
+import { assertTrialsDirReady, TrialsArchiveError } from '../../../../../scripts/archive/trials.ts';
 
 const MIN_FREE_BYTES = 10 * 1024 ** 3;
 
@@ -291,7 +292,12 @@ function scanStateMode(sources: string[], records: Rec[], cScanOut: string, proo
   };
   const wanted = records.filter(r => r.harness === 'openclaw' || r.harness === 'claude-code');
   for (const src of sources) {
-    if (statSync(src).isDirectory()) { scanTrials(existsSync(join(src, 'trials')) ? join(src, 'trials') : src, wanted); continue; }
+    if (statSync(src).isDirectory()) {
+      const trialsDir = existsSync(join(src, 'trials')) || existsSync(join(src, 'trials.manifest.json')) ? join(src, 'trials') : src;
+      assertTrialsDirReady(trialsDir);
+      scanTrials(trialsDir, wanted);
+      continue;
+    }
     for (const cell of [...new Set(wanted.map(r => r.cell))].sort()) {
       if (freeBytes(tmp) < MIN_FREE_BYTES) throw new Error(`less than 10 GB free under ${tmp}; not extracting ${cell}`);
       const x = mkdtempSync(join(tmp, `x-${cell}-`));
@@ -303,6 +309,13 @@ function scanStateMode(sources: string[], records: Rec[], cScanOut: string, proo
         if (existsSync(join(x, 'trials', cell))) { scanTrials(join(x, 'trials'), wanted.filter(r => r.cell === cell)); console.log(`scanned ${cell} from ${basename(src)}`); }
       } finally { rmSync(x, { recursive: true, force: true }); }
     }
+  }
+  const wantOc = wanted.some(r => r.harness === 'openclaw');
+  const wantCc = wanted.some(r => r.harness === 'claude-code');
+  if ((wantOc && Object.keys(cScan).length === 0) || (wantCc && Object.keys(proofs).length === 0)) {
+    throw new TrialsArchiveError(
+      'scan-state found no state/ directories for requested openclaw/claude-code trials; the public per-trial archive excludes harness state/ and workspace/. Fetch the state-bearing raw archive (raw-2026-11-17-gbrain-install--run) instead.',
+    );
   }
   writeFileSync(cScanOut, JSON.stringify({ about: C_SCAN_ABOUT, trials: sortedKeys(cScan) }, null, 1) + '\n');
   writeFileSync(proofOut, JSON.stringify({ about: PROOF_ABOUT, trials: sortedKeys(proofs) }, null, 1) + '\n');
@@ -331,6 +344,7 @@ const md = (s: string) => s.replace(/\|/g, '\\|');
 const short = (id: string) => id.split('/').slice(1).filter(x => x !== 'gbrain-install').join('/');
 
 export function rebuild(o: { trials: string; trialRoot: string; cScan: string; proof: string; reads: string[]; out: string; lenientB: boolean }): { problems: string[] } {
+  assertTrialsDirReady(join(o.trialRoot, 'trials'));
   const records = readRecords(o.trials);
   const cScan = (JSON.parse(readFileSync(o.cScan, 'utf8')) as { trials: Record<string, ScanHit[]> }).trials;
   const proofs = (JSON.parse(readFileSync(o.proof, 'utf8')) as { trials: Record<string, SettingsProof> }).trials;
@@ -595,11 +609,19 @@ function parseArgs(argv: string[]): Record<string, string[]> {
 if (import.meta.main) {
   const a = parseArgs(process.argv.slice(2));
   const one = (k: string) => { const v = a[k]; if (!v || v.length !== 1) { console.error(`--${k} is required once; see the header of rescore.ts`); process.exit(2); } return v[0]!; };
-  if (a['scan-state']) scanStateMode(a['scan-state'], readRecords(one('trials')), one('c-scan'), one('settings-proof'), one('scratch'));
-  else {
-    const { problems } = rebuild({ trials: one('trials'), trialRoot: one('trial-root'), cScan: one('c-scan'), proof: one('settings-proof'), reads: a.reads ?? [], out: one('out'), lenientB: !!a['lenient-b'] });
-    console.log(`rescored; ${problems.length} validation problem(s)`);
-    for (const p of problems) console.log('PROBLEM ' + p);
-    if (problems.length) process.exit(1);
+  try {
+    if (a['scan-state']) scanStateMode(a['scan-state'], readRecords(one('trials')), one('c-scan'), one('settings-proof'), one('scratch'));
+    else {
+      const { problems } = rebuild({ trials: one('trials'), trialRoot: one('trial-root'), cScan: one('c-scan'), proof: one('settings-proof'), reads: a.reads ?? [], out: one('out'), lenientB: !!a['lenient-b'] });
+      console.log(`rescored; ${problems.length} validation problem(s)`);
+      for (const p of problems) console.log('PROBLEM ' + p);
+      if (problems.length) process.exit(1);
+    }
+  } catch (err) {
+    if (err instanceof TrialsArchiveError) {
+      console.error('rescore: ' + err.message);
+      process.exit(2);
+    }
+    throw err;
   }
 }

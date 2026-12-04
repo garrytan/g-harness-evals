@@ -42,7 +42,7 @@ export const TOKEN_PATTERNS: Record<string, RegExp> = {
 };
 /** Trial tokens are per-trial dummies minted by the runner; the harness containers see nothing else. */
 /** Reviewed non-secrets: the test suite's placeholder bearer values (tests/metering-proxy.test.ts) and templated headers. */
-export const ALLOW = [/^sk-trial-/, /^Bearer\s+sk-trial-/, /^Bearer\s+(dummy|placeholder|container)[A-Za-z-]*$/, /^Bearer\s+\$\{?[A-Z_]+/, /^Bearer\s+<[^>]+>/, /^Bearer\s+\{[^}]+\}/];
+export const ALLOW = [/^sk-trial-/, /^Bearer\s+sk-trial-/, /^sk-[xX]{20,}$/, /^Bearer\s+sk-[xX]{20,}$/, /^Bearer\s+(dummy|placeholder|container)[A-Za-z-]*$/, /^Bearer\s+\$\{?[A-Z_]+/, /^Bearer\s+<[^>]+>/, /^Bearer\s+\{[^}]+\}/];
 const allowed = (hit: string) => ALLOW.some((a) => a.test(hit));
 
 export interface Hit { pattern: string; where: string; sample: string; commit?: string }

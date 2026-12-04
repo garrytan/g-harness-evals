@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..');
 const RES = join(ROOT, 'docs/benchmarks/2026-11-17-gbrain-install/results');
+const FIXTURE_TRIALS = join(ROOT, 'tests/fixtures/gbrain-install-audits/trials');
 const SCRIPTS = join(RES, 'audits/scripts');
 const RUN_ID = 'gbrain-install-2026-11';
 const TRIALS = [`${RUN_ID}/codex-sol-bare-gbrain-install/gbrain-install/r1`, `${RUN_ID}/hermes-opus-bare-gbrain-install/gbrain-install/r1`];
@@ -27,7 +28,7 @@ function fixtureRun(): string {
   writeFileSync(join(dir, 'run/readers/cell-shard.txt'), records.map(r => `${r.cell} s01`).join('\n') + '\n');
   for (const t of TRIALS) {
     const rel = t.slice(RUN_ID.length + 1);
-    cpSync(join(RES, 'trials', rel), join(dir, 'run/lite/s01/results/trials', rel), { recursive: true });
+    cpSync(join(FIXTURE_TRIALS, rel), join(dir, 'run/lite/s01/results/trials', rel), { recursive: true });
   }
   mkdirSync(join(dir, 'audits/scratch'), { recursive: true });
   return dir;

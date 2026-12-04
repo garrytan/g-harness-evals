@@ -335,6 +335,16 @@ function isTarBuffer(buf: Uint8Array): boolean {
   return buf.length >= 262 && buf[257] === 0x75 && buf[258] === 0x73 && buf[259] === 0x74 && buf[260] === 0x61 && buf[261] === 0x72;
 }
 
+const APPROVED_PUBLIC_PERSONAL_HITS: Readonly<Record<string, string>> = {
+  // Already-public gbrain-install-2026-11 transcripts whose only EXTRA_PATTERNS hit is public gbrain repo text (CLAUDE.md, llms-full.txt, and git ls-remote branch names).
+  'codex-sol-paste-gbrain-install/gbrain-install/r6/logs/turns/turn-0001.codex.jsonl':
+    '01ecf005c3af02114828ba9918f9f53adeee596055c3add4fd2a9ff6ff2d9b42',
+  'hermes-particle-bare-gbrain-install/gbrain-install/r5/logs/turns/turn-0001.hermes-session.jsonl':
+    '81c8565f9dbf8d44ee9cf9d5a7498b8840a4e0e3e5c213c3a004378f05505b6c',
+  'openclaw-particle-bare-gbrain-install/gbrain-install/r3/logs/turns/turn-0001.openclaw-session.jsonl':
+    'cf09f8bb1c31eca835f6fcc2868ce6e3ba5f3d4b8a3003c6deaedf2075a20f73',
+};
+
 export function scanTrialFile(rel: string, data: Uint8Array): string[] {
   const hits: string[] = [];
   for (const r of FORBIDDEN_PATHS) if (r.re.test(rel)) hits.push('forbidden-path:' + r.name);
@@ -376,6 +386,9 @@ export function scanTrialFile(rel: string, data: Uint8Array): string[] {
       return hits;
     }
     for (const name of scanBytesForSecrets(payload)) found.add(name);
+  }
+  if (found.has('personal') && APPROVED_PUBLIC_PERSONAL_HITS[rel] === shaBuf(data)) {
+    found.delete('personal');
   }
   for (const name of [...found].sort()) hits.push('token:' + name);
   return hits;
