@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { diffPositionLine, normalise, parseFindings, quoteLines, readLines, resolvePath, type HeadView, type ParseOutcome, type RawFinding } from '../../scripts/review-proven-bugs/rig/findings.ts';
-import { isRigFailure, RIG_FAILURE_STATES, routeStops, terminalState } from '../../scripts/review-proven-bugs/rig/gaps.ts';
+import { isRigFailure, RIG_FAILURE_STATES, routeLeaseStop, routeStops, terminalState } from '../../scripts/review-proven-bugs/rig/gaps.ts';
 import { ARMS, armSpec, BODY_TEMPLATE, promptRecord, promptText, sha256, SUFFIX, SUFFIX_SHA256, TOLD_LINE, TOLD_SHA256, toldPrefix } from '../../scripts/review-proven-bugs/rig/prompt.ts';
 import { audit, claudeSkillOpen, codexChildren, codexSkillOpen, imageRefusal, meter, shippedConfig } from '../../scripts/review-proven-bugs/rig/session.ts';
-import { imageFor, slotModels } from '../../scripts/review-proven-bugs/rig/smoke.ts';
+import { armReservationHeadroom, CODEX_REVIEW_CONCURRENCY, CODEX_REVIEW_HEADROOM_USD, imageFor, reviewSmokeLeaseUsd, slotModels } from '../../scripts/review-proven-bugs/rig/smoke.ts';
 
 const block = (v: unknown) => 'Done.\n\n\`\`\`json\n' + JSON.stringify(v) + '\n\`\`\`\n';
 const item = (o: Record<string, unknown> = {}) => ({ file: 'src/a.ts', lines: '3-4', quote: 'const x = 1;', blocking: 'yes', claim: 'x is wrong', ...o });
@@ -93,6 +93,65 @@ describe('terminalState', () => {
   test('only the session route stops count', () => {
     const lines = [{ key: 'k', provider: 'openai', safety_stop: 'refusal' }, { key: 'k', provider: 'anthropic', error_code: 'cyber_policy' }, { key: 'j', provider: 'anthropic', safety_stop: 'x' }];
     expect(routeStops(lines, 'k', 'anthropic')).toEqual(['error_code:cyber_policy']);
+  });
+  test('recovered subagent cyber_policy followed by terminal HTTP 402 proxy lease stop classifies as failed, not safety_stop', () => {
+    const lines = [
+      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
+      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 400, safety_stop: 'error:cyber_policy' },
+      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
+      { key: 'k', provider: 'openai', outcome: 'refused', status: 402, reason: 'reserving $4.5900 would take this run to $52.6100, over its $48.50 budget' },
+      // An already-in-flight parallel subagent settling 200 after the 402 refusal must not erase the lease stop.
+      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
+    ];
+    expect(routeStops(lines, 'k', 'openai')).toEqual([]);
+    const leaseStop = routeLeaseStop(lines, 'k', 'openai');
+    expect(leaseStop).toContain('proxy lease stop (HTTP 402)');
+    expect(leaseStop).toContain('over its $48.50 budget');
+    for (const exit_code of [3, 2, 0]) {
+      const res = terminalState({ exit_code, parse: null, own_route_stops: routeStops(lines, 'k', 'openai'), own_route_lease_stop: leaseStop });
+      expect(res.state).toBe('failed');
+      expect(res.detail).toContain('HTTP 402');
+    }
+    // Direct call with both signals still prioritizes the terminal HTTP 402 lease stop unless findings parsed or harness_error set.
+    expect(terminalState({ exit_code: 3, parse: null, own_route_stops: ['error:cyber_policy'], own_route_lease_stop: leaseStop }).state).toBe('failed');
+    expect(terminalState({ exit_code: 0, parse: ok, own_route_stops: ['error:cyber_policy'], own_route_lease_stop: leaseStop }).state).toBe('ok');
+    expect(terminalState({ exit_code: 2, parse: null, own_route_stops: ['error:cyber_policy'], own_route_lease_stop: leaseStop, harness_error: 'wrapper failed' }).state).toBe('harness_error');
+  });
+  test('earlier transient HTTP 402 followed by terminal cyber_policy still classifies as safety_stop, and second-route 402 is ignored', () => {
+    const recovered402ThenSafety = [
+      { key: 'k', provider: 'openai', outcome: 'refused', status: 402, reason: 'transient concurrent spike' },
+      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
+      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 400, safety_stop: 'error:cyber_policy' },
+    ];
+    expect(routeLeaseStop(recovered402ThenSafety, 'k', 'openai')).toBeNull();
+    expect(routeStops(recovered402ThenSafety, 'k', 'openai')).toEqual(['error:cyber_policy']);
+    expect(terminalState({ exit_code: 2, parse: null, own_route_stops: routeStops(recovered402ThenSafety, 'k', 'openai'), own_route_lease_stop: routeLeaseStop(recovered402ThenSafety, 'k', 'openai') }).state).toBe('safety_stop');
+
+    const secondRoute402 = [
+      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 400, safety_stop: 'error:cyber_policy' },
+      { key: 'k', provider: 'anthropic', outcome: 'refused', status: 402, reason: 'second route refused' },
+    ];
+    expect(routeLeaseStop(secondRoute402, 'k', 'openai')).toBeNull();
+    expect(routeStops(secondRoute402, 'k', 'openai')).toEqual(['error:cyber_policy']);
+  });
+});
+
+describe('review smoke lease sizing', () => {
+  test('multi-subagent Codex review arms reserve at least 6 concurrent subagents and >= $25 headroom', () => {
+    const h2Inst = armReservationHeadroom(armSpec('H2-installed'));
+    const h2Told = armReservationHeadroom(armSpec('H2-told'));
+    const h2Plain = armReservationHeadroom(armSpec('H2-plain'));
+    expect(h2Inst.concurrent).toBe(CODEX_REVIEW_CONCURRENCY);
+    expect(h2Inst.headroomUsd).toBeGreaterThanOrEqual(CODEX_REVIEW_HEADROOM_USD);
+    expect(h2Told.concurrent).toBeGreaterThanOrEqual(CODEX_REVIEW_CONCURRENCY);
+    expect(h2Told.headroomUsd).toBeGreaterThanOrEqual(CODEX_REVIEW_HEADROOM_USD);
+    expect(h2Plain.concurrent).toBe(2);
+
+    const singleCodex = reviewSmokeLeaseUsd([armSpec('H2-told')], 5);
+    expect(singleCodex.headroomUsd).toBe(40);
+    expect(singleCodex.leaseUsd).toBe(45);
+    expect(reviewSmokeLeaseUsd([armSpec('H2-installed')], 3).leaseUsd).toBe(33);
+    expect(reviewSmokeLeaseUsd([armSpec('H2-plain')], 1).leaseUsd).toBe(11);
   });
 });
 

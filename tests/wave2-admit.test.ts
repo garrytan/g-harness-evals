@@ -21,50 +21,62 @@ function ledger(name: string, settled: number[]): string {
 }
 
 /** A block prereg: cells on two v0.3 dev tasks (cn-01 has 2 member turns, cr-01 has 3) at $1 a turn (250,000 input tokens of Opus 5.5 at $4). */
-function block(id: string, cells: number, precondition = true): BlockSpec {
+function block(id: string, cells: number, precondition = true, harness = 'hermes', model = 'anthropic:claude-opus-5-5'): BlockSpec {
   const dir = join(tmp, 'waves', id);
   mkdirSync(dir, { recursive: true });
   const prereg = { schema_version: 1, run_id: `h10-fixture-${id}`, question: 'fixture', tasks: { multiuser: ['cn-01-tamsin-cold-chain-site', 'cr-01-marrow-agrisupply-site-retraction'] }, wall_clock_s: { multiuser: 600 }, spend_cap_usd: 50, drop_order: [], minimum_v01: [],
-    cells: Array.from({ length: cells }, (_, i) => ({ id: `${id}-c${i + 1}`, harness: 'openclaw', model: 'anthropic:claude-opus-5-5', slice: 'multiuser', split: 'dev', task_set: 'v0.3', config: 'route-hook', repetitions: 1, ceiling: { input_tokens: 250_000, output_tokens: 0 } })) };
+    cells: Array.from({ length: cells }, (_, i) => ({ id: `${id}-c${i + 1}`, harness, model, ...(harness === 'codex' ? { network: 'internal' } : {}), slice: 'multiuser', split: 'dev', task_set: 'v0.3', config: 'route-hook', repetitions: 1, ceiling: { input_tokens: 250_000, output_tokens: 0 } })) };
   writeFileSync(join(dir, 'prereg.json'), JSON.stringify(prereg, null, 2));
   return { id, prereg: join(dir, 'prereg.json'), precondition: { holds: precondition, note: precondition ? 'landed' : 'did not land' } };
 }
 
-const F = block('f-openclaw', 2);
-const G = block('g-slot', 1);
+const F = block('f-openclaw', 2, true, 'openclaw');
+const G = block('g-slot', 1, true, 'hermes');
 const withCeilings = (bs: BlockSpec[]) => bs.map((b) => ({ ...blockCeilings(b), precondition: b.precondition }));
 
 describe('ceilings come from each block\'s preregistration', () => {
-  test('counted is the plan ceiling and smoke one member turn per cell, each plus one proxy call reservation ($2.96 for Opus 5.5, input at the 1-hour cache-write rate), rounded up to the cent', () => {
-    expect(blockCeilings(F)).toEqual({ id: 'f-openclaw', run_id: 'h10-fixture-f-openclaw', cells: ['f-openclaw-c1', 'f-openclaw-c2'], counted_usd: 12.96, smoke_usd: 4.96 });
+  test('counted is the plan ceiling and smoke one member turn per cell, each plus k * R by harness concurrency (OpenClaw/Codex 2, others 1), rounded up to the cent', () => {
+    // OpenClaw (k=2) on Opus 5.5 (R=$2.96): +2*2.96 = +$5.92
+    expect(blockCeilings(F)).toEqual({ id: 'f-openclaw', run_id: 'h10-fixture-f-openclaw', cells: ['f-openclaw-c1', 'f-openclaw-c2'], counted_usd: 15.92, smoke_usd: 7.92 });
+    // Hermes (k=1) on Opus 5.5 (R=$2.96): +1*2.96 = +$2.96
     expect(blockCeilings(G)).toMatchObject({ counted_usd: 7.96, smoke_usd: 3.96 });
+    // Codex (k=2) on GPT-6.2 Sol (R=$1.405): +2*1.405 = +$2.81
+    const sol = chatPrice('openai:gpt-6.2-sol')!;
+    const turnUsd = (250_000 * sol.input) / 1e6;
+    const cx = block('cx-sol', 1, true, 'codex', 'openai:gpt-6.2-sol');
+    const cxCeil = blockCeilings(cx);
+    expect(cxCeil.counted_usd).toBeCloseTo(5 * turnUsd + 2.81, 2);
+    expect(cxCeil.smoke_usd).toBeCloseTo(turnUsd + 2.81, 2);
   });
-  test('a one-cell Opus block\'s smoke lease holds the proxy\'s reservation for one call, so its first call is not refused', () => {
+  test('a one-cell Opus block\'s smoke lease holds k proxy reservations, so concurrent requests are not refused', () => {
     const opus = chatPrice('anthropic:claude-opus-5-5')!;
     const call = reservationUsd({ provider: 'anthropic', model: 'claude-opus-5-5', kind: 'chat', input: opus.input, output: opus.output, cache_write: opus.cache_write, cacheWritePremium: true, cacheWrite1h: true, inputTokens: 50_000, maxOutputTokens: 128_000 });
     expect(call).toBeCloseTo(2.96, 9);
-    const one = blockCeilings(block('o-opus', 1));
-    expect(one.smoke_usd).toBeGreaterThanOrEqual(call);
-    expect(one).toMatchObject({ smoke_usd: 3.96, counted_usd: 7.96 });
-    const capped = blockCeilings({ ...block('o-opus-64k', 1), options: ['--', '--max-output-tokens', '64000'] });
+    const oneHermes = blockCeilings(block('o-opus', 1, true, 'hermes'));
+    expect(oneHermes.smoke_usd).toBeGreaterThanOrEqual(call);
+    expect(oneHermes).toMatchObject({ smoke_usd: 3.96, counted_usd: 7.96 });
+    const oneOpenClaw = blockCeilings(block('o-opus-oc', 1, true, 'openclaw'));
+    expect(oneOpenClaw.smoke_usd).toBeGreaterThanOrEqual(2 * call);
+    expect(oneOpenClaw).toMatchObject({ smoke_usd: 6.92, counted_usd: 10.92 });
+    const capped = blockCeilings({ ...block('o-opus-64k', 1, true, 'hermes'), options: ['--', '--max-output-tokens', '64000'] });
     expect(capped).toMatchObject({ smoke_usd: 2.68, counted_usd: 6.68 });
-    const repeated = blockCeilings({ ...block('o-opus-repeat', 1), options: ['--', '--max-output-tokens', '1024', '--max-output-tokens', '64000'] });
+    const repeated = blockCeilings({ ...block('o-opus-repeat', 1, true, 'hermes'), options: ['--', '--max-output-tokens', '1024', '--max-output-tokens', '64000'] });
     expect(repeated).toMatchObject({ smoke_usd: 2.68, counted_usd: 6.68 });
   });
 });
 
 describe('admission against the wave-1 headroom', () => {
   test('both preconditions hold and both blocks fit: both are admitted, in order', () => {
-    const spent = settledSpend([ledger('a-counted', [100, 10]), ledger('a-smoke', [10])]);
-    expect(spent.total).toBeCloseTo(120, 9);
+    const spent = settledSpend([ledger('a-counted', [95, 10]), ledger('a-smoke', [5])]);
+    expect(spent.total).toBeCloseTo(110, 9);
     const r = admit(150, spent.total, withCeilings([F, G]));
     expect(r.decisions.map((d) => d.verdict)).toEqual(['admit', 'admit']);
-    expect(r.decisions[1]!.headroom_before).toBeCloseTo(12.08, 9);
+    expect(r.decisions[1]!.headroom_before).toBeCloseTo(16.16, 9);
   });
   test('headroom for only the first block: the second is dropped whole, never split', () => {
     const r = admit(150, settledSpend([ledger('b-counted', [115]), ledger('b-smoke', [10])]).total, withCeilings([F, G]));
     expect(r.decisions.map((d) => [d.id, d.verdict])).toEqual([['f-openclaw', 'admit'], ['g-slot', 'drop']]);
-    expect(r.decisions[1]!.why).toContain('above the 7.08 left');
+    expect(r.decisions[1]!.why).toContain('above the 1.16 left');
   });
   test('a block that does not fit is dropped and a later one that fits is still admitted', () => {
     const r = admit(150, 135, withCeilings([F, G]));
@@ -76,7 +88,7 @@ describe('admission against the wave-1 headroom', () => {
     expect(r.decisions[0]!.why).toBe('precondition does not hold (did not land)');
   });
   test('smoke ledgers count toward the cap: leaving one out would have admitted a block that does not fit', () => {
-    const counted = ledger('d-counted', [118]);
+    const counted = ledger('d-counted', [112]);
     const smoke = ledger('d-smoke', [5]);
     expect(admit(150, settledSpend([counted]).total, withCeilings([F, G])).decisions.map((d) => d.verdict)).toEqual(['admit', 'admit']);
     expect(admit(150, settledSpend([counted, smoke]).total, withCeilings([F, G])).decisions.map((d) => d.verdict)).toEqual(['admit', 'drop']);
@@ -92,11 +104,11 @@ describe('the command', () => {
     const waves = join(tmp, 'waves.json');
     writeFileSync(waves, JSON.stringify({ cap_usd: 150, blocks: [F, block('f-hermes-x', 2, false), G] }));
     const out = join(tmp, 'admitted');
-    const p = spawnSync('bun', [join(ROOT, 'scripts', 'ubicloud', 'wave2-admit.ts'), '--blocks', waves, '--ledger', ledger('e-counted', [110]), '--ledger', ledger('e-smoke', [10]), '--out', out, '--commit', 'abc123', '--dest', '/results/h10-wave2'],
+    const p = spawnSync('bun', [join(ROOT, 'scripts', 'ubicloud', 'wave2-admit.ts'), '--blocks', waves, '--ledger', ledger('e-counted', [100]), '--ledger', ledger('e-smoke', [10]), '--out', out, '--commit', 'abc123', '--dest', '/results/h10-wave2'],
       { cwd: ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
     expect(p.status, p.stderr).toBe(0);
-    expect(p.stdout).toContain('HEADROOM: cap 150.00 minus wave-1 settled 120.0000 over 2 ledger(s) = 30.0000');
-    expect(p.stdout).toMatch(/ADMIT: f-openclaw run=h10-fixture-f-openclaw counted_lease=12.96 smoke_lease=4.96/);
+    expect(p.stdout).toContain('HEADROOM: cap 150.00 minus wave-1 settled 110.0000 over 2 ledger(s) = 40.0000');
+    expect(p.stdout).toMatch(/ADMIT: f-openclaw run=h10-fixture-f-openclaw counted_lease=15.92 smoke_lease=7.92/);
     expect(p.stdout).toMatch(/SKIP: f-hermes-x /);
     expect(p.stdout).toMatch(/ADMIT: g-slot run=h10-fixture-g-slot counted_lease=7.96 smoke_lease=3.96/);
     const m = JSON.parse(readFileSync(join(out, 'g-slot.fanout.json'), 'utf8'));

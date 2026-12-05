@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { analyze, defaultOptions } from '../../scripts/review-proven-bugs/score/analyze.ts';
-import { decide, INTERIM_GUARD_RULE, interimLook, interimUnits, renderInterimText, scoreInterim, withInterimStops } from '../../scripts/review-proven-bugs/score/interim.ts';
+import { decide, INTERIM_GUARD_RULE, interimGuardRule, interimLook, interimUnits, renderInterimText, scoreInterim, withInterimStops } from '../../scripts/review-proven-bugs/score/interim.ts';
 import { score, ScoreError } from '../../scripts/review-proven-bugs/score/score.ts';
 import { synth, type Spec } from './fixture.ts';
 
@@ -47,8 +47,15 @@ test('units an amendment excluded keep their draw positions: the look drops them
   const look = interimLook(suite, scoreInterim(suite, s.sessions.filter((x) => !ids.has(x.unit)), judge), s.cells, o);
   expect(look.units).toEqual({ bugs: 73, clean: 24 });
   expect(look.excluded).toEqual({ bugs: 2, clean: 1 });
-  expect(renderInterimText(look)).toContain('2 bug and 1 clean draw positions excluded by amendment');
-  expect(interimLook(s.suite, scoreInterim(s.suite, s.sessions, s.judge.filter((r) => interimUnits(s.suite).has(r.unit))), s.cells, o).excluded).toEqual({ bugs: 0, clean: 0 });
+  expect(look.guard_rule).toBe(interimGuardRule(24, 1));
+  expect(look.guard_rule).toContain('24 clean PRs (25 less 1 excluded)');
+  expect(look.guard_rule).not.toContain('on the 25 clean PRs');
+  const excludedText = renderInterimText(look);
+  expect(excludedText).toContain('2 bug and 1 clean draw positions excluded by amendment');
+  expect(excludedText).toContain('24 clean PRs (25 less 1 excluded)');
+  const unamended = interimLook(s.suite, scoreInterim(s.suite, s.sessions, s.judge.filter((r) => interimUnits(s.suite).has(r.unit))), s.cells, o);
+  expect(unamended.excluded).toEqual({ bugs: 0, clean: 0 });
+  expect(unamended.guard_rule).toBe(INTERIM_GUARD_RULE);
 });
 
 test('the look gives the final scorer numbers on the same units, judged any-severity primary and before execution checks', () => {

@@ -26,7 +26,13 @@ import type { CellConfig, JudgeRow, SessionRecord, Suite } from './types.ts';
 
 export { INTERIM_BUGS, INTERIM_CLEAN, interimExcluded, interimUnits };
 export const EFFICACY_P = 0.003;
-export const INTERIM_GUARD_RULE = 'At the interim, both guards are read on the 25 clean PRs with no floor, and every blocking flag on a clean PR counts as a false alarm (no adjudication).';
+export function interimGuardRule(cleanUnits: number, excludedClean = 0): string {
+  const scope = excludedClean > 0
+    ? cleanUnits + ' clean PRs (' + INTERIM_CLEAN + ' less ' + excludedClean + ' excluded)'
+    : cleanUnits + ' clean PRs';
+  return 'At the interim, both guards are read on the ' + scope + ' with no floor, and every blocking flag on a clean PR counts as a false alarm (no adjudication).';
+}
+export const INTERIM_GUARD_RULE = interimGuardRule(INTERIM_CLEAN);
 
 /** Scores only the first 100 interim units with required judge rulings; refuses if judge rulings are missing on those units. No adjudication is applied. */
 export function scoreInterim(
@@ -86,7 +92,8 @@ export function interimLook(
   if (unjudged) fail('interim look requires judge rulings for the first 100 units; ' + unjudged.session + ' has no judge result');
   const analysis = analyze(suite, t, cells, { ...defaultOptions(o.seed), ...o, measure: 'judged', guard: 'deterministic', min_clean: 0 }, only);
   const decisions = analysis.cells.filter((c) => c.primary && c.told).map((c) => ({ cell: c.cell, ...decide(c.told!.any, c.told!.any_guard, c.told!.guard) }));
-  return { record: 'review-proven-bugs-interim', units: { bugs: analysis.scope.bug_units, clean: analysis.scope.clean_units }, excluded: interimExcluded(suite), guard_rule: INTERIM_GUARD_RULE, analysis, decisions };
+  const excluded = interimExcluded(suite);
+  return { record: 'review-proven-bugs-interim', units: { bugs: analysis.scope.bug_units, clean: analysis.scope.clean_units }, excluded, guard_rule: interimGuardRule(analysis.scope.clean_units, excluded.clean), analysis, decisions };
 }
 
 /** Records interim stop decisions onto cells.json so the final analysis evaluates stopped cells on their interim units only. */

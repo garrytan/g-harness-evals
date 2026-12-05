@@ -16,8 +16,15 @@ import { join } from 'node:path';
 const ROOT = join(import.meta.dir, '..');
 const SCRIPT = join(ROOT, 'scripts', 'ubicloud', 'smoke-lease.ts');
 
+import * as ledger from '../runner/ledger/budget-ledger.ts';
+import { CODEX_REVIEW_CONCURRENCY, CODEX_REVIEW_HEADROOM_USD, HARNESS_CONCURRENCY, harnessConcurrency, smokeLeaseUsd } from '../scripts/ubicloud/smoke-lease.ts';
+
 const CELLS = [
   { id: 'sonnet', harness: 'hermes', model: 'anthropic:claude-sonnet-5-5' },
+  { id: 'oc-sonnet', harness: 'openclaw', model: 'anthropic:claude-sonnet-5-5' },
+  { id: 'oc-opus', harness: 'openclaw', model: 'anthropic:claude-opus-5-5' },
+  { id: 'cx-sol', harness: 'codex', model: 'openai:gpt-6.2-sol' },
+  { id: 'cx-review', harness: 'codex', model: 'openai:gpt-6.2-sol', concurrency: CODEX_REVIEW_CONCURRENCY },
   { id: 'haiku', harness: 'openclaw', model: 'anthropic:claude-haiku-5-5' },
   { id: 'opus', harness: 'hermes', model: 'anthropic:claude-opus-5-5' },
   { id: 'scripted', harness: 'scripted', model: 'anthropic:claude-opus-5-5' },
@@ -80,11 +87,53 @@ describe('smoke-lease.ts', () => {
     expect(bare.err).toContain('no list price for no model (cell nomodel)');
   });
 
-  test('missing arguments are exit 2', () => {
+  test('OpenClaw and Codex size for 2 concurrent reservations by default, while Hermes stays at 1 (GST-1715)', () => {
+    expect(HARNESS_CONCURRENCY).toEqual({ openclaw: 2, codex: 2 });
+    expect(harnessConcurrency('openclaw')).toBe(2);
+    expect(harnessConcurrency('Codex')).toBe(2);
+    expect(harnessConcurrency('hermes')).toBe(1);
+    expect(harnessConcurrency(undefined)).toBe(1);
+    // Sonnet 5.5 R = $1.48: Hermes (1+1)*1.48 = $3.00, OpenClaw (1+2)*1.48 = $4.44 -> $4.50
+    expect(run('oc-sonnet').out).toBe('4.50');
+    // Opus 5.5 R = $2.96: Hermes (1+1)*2.96 = $6.00, OpenClaw (1+2)*2.96 = $8.88 -> $9.00
+    expect(run('oc-opus').out).toBe('9.00');
+    // GPT-6.2 Sol R = $1.405: Codex (1+2)*1.405 = $4.215 -> $4.50
+    expect(run('cx-sol').out).toBe('4.50');
+    // Mixed cell list: the largest concurrency-adjusted requirement wins
+    expect(run('sonnet,oc-sonnet').out).toBe('4.50');
+  });
+
+  test('Codex $review multi-subagent fan-out supports per-cell concurrency, --concurrency override, and explicit +$25 --headroom-usd', () => {
+    // Per-cell concurrency 6: (1+6)*1.405 = $9.835 -> $10.00
+    expect(run('cx-review').out).toBe('10.00');
+    // CLI --concurrency 6 override on standard codex cell
+    const fanout = run('cx-sol', ['--concurrency', String(CODEX_REVIEW_CONCURRENCY)]);
+    expect(fanout.code).toBe(0);
+    expect(fanout.out).toBe('10.00');
+    expect(fanout.err).toContain('concurrency 6');
+    // Explicit +$25 reservation headroom for multi-subagent Codex review
+    const withHeadroom = run('cx-sol', ['--headroom-usd', String(CODEX_REVIEW_HEADROOM_USD)]);
+    expect(withHeadroom.code).toBe(0);
+    expect(withHeadroom.out).toBe('29.50');
+    expect(withHeadroom.err).toContain('+$25.00');
+    const combined = run('cx-sol', ['--concurrency', '6', '--headroom-usd', '25']);
+    expect(combined.code).toBe(0);
+    expect(combined.out).toBe('35.00');
+    // Direct helper agrees with CLI
+    const direct = smokeLeaseUsd(ledger, [{ id: 'cx', harness: 'codex', model: 'openai:gpt-6.2-sol' }], { concurrency: 6, headroomUsd: 25 });
+    expect(direct.leaseUsd).toBe(35);
+    expect(direct.details[0]!.concurrency).toBe(6);
+  });
+
+  test('missing or invalid arguments are exit 2', () => {
     const r = spawnSync('bun', [SCRIPT, '--cells', 'sonnet'], { cwd: ROOT, encoding: 'utf8' });
     expect(r.status).toBe(2);
     expect(run('sonnet', ['--max-output-tokens', 'lots']).code).toBe(2);
     expect(run('sonnet', ['--max-output-tokens', '-1']).code).toBe(2);
+    expect(run('sonnet', ['--concurrency', '0']).code).toBe(2);
+    expect(run('sonnet', ['--concurrency', '2.5']).code).toBe(2);
+    expect(run('sonnet', ['--headroom-usd', '-5']).code).toBe(2);
+    expect(run('sonnet', ['--headroom-usd', 'nope']).code).toBe(2);
   });
 });
 

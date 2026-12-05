@@ -66,7 +66,7 @@ import { RunProxy, reconcile, summarizeUsage, trialKey, trialSlug, trialToken } 
 import type { UsageLine } from '../../../runner/proxy/metering-proxy.ts';
 import { stream } from '../../gsta-135/fake-anthropic.ts';
 import { gitHeadView, normalise, parseFindings, type HeadView, type ParseOutcome } from './findings.ts';
-import { routeStops, terminalState } from './gaps.ts';
+import { routeLeaseStop, routeStops, terminalState } from './gaps.ts';
 import { armSpec, BODY_TEMPLATE, promptRecord, promptText, sha256, type Arm, type ArmSpec, type Route } from './prompt.ts';
 import { SESSION_SCHEMA, type RouteMeter, type SessionRecord } from './record.ts';
 import { audit, exposure, sessionCalls, GSTACK_WORD, REVIEW_SKILL, type Evidence, type InstalledEdition } from './qm-exposure.ts';
@@ -219,18 +219,20 @@ export function exitOf(o: { stackError: string | null; capStop: boolean; turn: {
   return { exit_code: 2, harness_error: null, note: 'turn status ' + String(b.status) + (typeof b.reason === 'string' ? ': ' + b.reason.slice(0, 200) : '') };
 }
 
-/** QM's internal network: internal (no route off the host), with inter-container traffic on, because Postgres and core
- *  share it and must reach each other. runner/trial/docker.ts's ensureInternalNetwork turns that traffic off, which suits a
- *  one-container trial and leaves QM's core unable to reach Postgres. A network of that name with the traffic off is refused. */
+/** QM's internal network: internal (no route off the host), with inter-container traffic explicitly enabled via
+ *  com.docker.network.bridge.enable_icc=true rather than relying on the Docker daemon default, because Postgres and
+ *  core share it and must reach each other. runner/trial/docker.ts's ensureInternalNetwork turns that traffic off,
+ *  which suits a one-container trial and leaves QM's core unable to reach Postgres. Any existing network without
+ *  enable_icc explicitly set to true is refused. */
 export function qmNetwork(name: string, run: (...args: string[]) => { status: number | null; stdout: string }): InternalNetwork {
   const inspect = () => run('network', 'inspect', name, '--format', '{{.Internal}}|{{index .Options "com.docker.network.bridge.enable_icc"}}|{{(index .IPAM.Config 0).Gateway}}');
   let found = inspect();
   if (found.status !== 0) {
-    if (run('network', 'create', '--driver', 'bridge', '--internal', name).status !== 0) throw new Error('docker network create --internal ' + name + ' failed');
+    if (run('network', 'create', '--driver', 'bridge', '--internal', '-o', 'com.docker.network.bridge.enable_icc=true', name).status !== 0) throw new Error('docker network create --internal ' + name + ' failed');
     found = inspect();
   }
   const [internal, icc, gateway = ''] = found.stdout.trim().split('|');
-  if (found.status !== 0 || internal !== 'true' || icc === 'false' || !gateway) throw new Error('docker network ' + name + ' is not internal with inter-container traffic on (' + found.stdout.trim() + '); fix: docker network rm ' + name);
+  if (found.status !== 0 || internal !== 'true' || icc !== 'true' || !gateway) throw new Error('docker network ' + name + ' is not internal with inter-container traffic explicitly on (' + found.stdout.trim() + '); fix: docker network rm ' + name);
   return { name, gateway };
 }
 
@@ -271,7 +273,7 @@ export function recordOf(o: {
   marker?: string | null;
 }): SessionRecord {
   const f = findingsOf(o.reply, o.view);
-  const reached = terminalState({ exit_code: o.exit.exit_code, parse: f.outcome, own_route_stops: routeStops(o.lines, o.key, o.spec.route), harness_error: o.exit.harness_error });
+  const reached = terminalState({ exit_code: o.exit.exit_code, parse: f.outcome, own_route_stops: routeStops(o.lines, o.key, o.spec.route), own_route_lease_stop: routeLeaseStop(o.lines, o.key, o.spec.route), harness_error: o.exit.harness_error });
   const t = !o.layerAfter || o.layerAfter.ok === true ? reached : { state: 'failed' as const, detail: 'refused: ' + o.layerAfter.detail + ' (the session reached ' + reached.state + ')' };
   return {
     schema: SESSION_SCHEMA,

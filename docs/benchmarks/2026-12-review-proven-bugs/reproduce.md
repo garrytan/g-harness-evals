@@ -9,7 +9,7 @@ From the repository root, `bun run verify --run 2026-12-review-proven-bugs` rebu
 ```sh
 R=docs/benchmarks/2026-12-review-proven-bugs/results
 bun scripts/review-proven-bugs/score/judge-check.ts score --sample $R/judge-check/sample.json --judge $R/judge/verdicts.jsonl --labels $R/judge-check/panel-labels.jsonl --cells $R/scored/cells.json --write-cells /tmp/cells.checked.json
-bun scripts/review-proven-bugs/score/analyze.ts --suite $R/scored/suite.json --sessions $R/scored/sessions.jsonl --judge $R/judge/verdicts.jsonl --adjudication $R/execution-check/adjudication.jsonl --cells $R/scored/cells.checked.json --seed 20261201
+bun scripts/review-proven-bugs/score/analyze.ts --suite $R/scored/suite.json --sessions $R/scored/sessions.jsonl --judge $R/judge/verdicts.jsonl --adjudication $R/execution-check/adjudication.jsonl --cells /tmp/cells.checked.json --seed 20261201
 ```
 
 The second prints [results/analysis/analysis.md](results/analysis/analysis.md); add `--json --out <file>` for [analysis.json](results/analysis/analysis.json).

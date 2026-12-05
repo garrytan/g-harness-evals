@@ -45,7 +45,7 @@ import { meter } from './session.ts';
 import { armSpec, type ArmSpec } from './prompt.ts';
 import { resolveQmMain, type QmPin } from './qm-session.ts';
 import { SESSION_SCHEMA, type SessionRecord } from './record.ts';
-import { CLAUDE_SECURITY_OPTS, imageFor, slotModels } from './smoke.ts';
+import { armReservationHeadroom, CLAUDE_SECURITY_OPTS, imageFor, slotModels } from './smoke.ts';
 import { evaluateToldStop, sweepArmContainers } from './told-stop.ts';
 
 const ROOT = resolve(import.meta.dir, '../../..');
@@ -103,9 +103,9 @@ export function perSessionUsd(arm: string): { usd: number; basis: string } {
  *  large body; a Codex request is cut to 16,384 output tokens ($2.7 on sol, $3.2 on astra); particle-1 states 32,000 at
  *  $0.50/M ($0.1). */
 export function armRisk(a: ArmSpec): { worstUsd: number; concurrent: number; nextUsd: number } {
-  const told = a.arm === 'told', reader = a.arm !== 'plain';
-  const worst = reader && a.second_routes.includes('openai') ? 29 : a.route === 'openrouter' ? 0.1 : 5;
-  return { worstUsd: worst, concurrent: told ? 8 : reader ? 4 : 2, nextUsd: a.route === 'openrouter' ? (told ? 3.2 : 0.1) : a.harness === 'codex' && !told ? 2.7 : 4.7 };
+  const told = a.arm === 'told';
+  const { worstUsd, concurrent } = armReservationHeadroom(a);
+  return { worstUsd, concurrent, nextUsd: a.route === 'openrouter' ? (told ? 3.2 : 0.1) : a.harness === 'codex' && !told ? 2.7 : 4.7 };
 }
 
 /** An arm's budget is its estimate x 1.5, and at least the estimate plus two of its next-request reservations, so the
@@ -723,7 +723,23 @@ export function shardPreflight(plan: Plan, arms: string[], results: string, resu
   if (plan.mode === 'counted' && plan.half !== 1 && plan.half !== 2) throw new Error('a counted plan runs one half at a time; make it with --half 1 or --half 2');
   if (half2) {
     if (!resume) throw new Error('counted half 2 runs only with --resume, on the leases half 1 opened');
-    if (interim?.record !== 'review-proven-bugs-interim' || interim.units.bugs + (interim.excluded?.bugs ?? 0) !== HALF1_BUGS || interim.units.clean + (interim.excluded?.clean ?? 0) !== HALF1_CLEAN) throw new Error('counted half 2 needs --interim <the interim look written on half 1: ' + HALF1_BUGS + ' bugs and ' + HALF1_CLEAN + ' clean PRs>');
+    const isPlainObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const isIntIn = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+    const unitsObj = isPlainObj(interim?.units) ? interim.units : null;
+    const excludedRaw = interim?.excluded;
+    const excludedValid = excludedRaw === undefined || (isPlainObj(excludedRaw) && isIntIn(excludedRaw.bugs, 0, HALF1_BUGS - 1) && isIntIn(excludedRaw.clean, 0, HALF1_CLEAN - 1));
+    const exBugs = excludedRaw === undefined ? 0 : (isPlainObj(excludedRaw) ? Number(excludedRaw.bugs) : -1);
+    const exClean = excludedRaw === undefined ? 0 : (isPlainObj(excludedRaw) ? Number(excludedRaw.clean) : -1);
+    const interimValid = isPlainObj(interim)
+      && interim.record === 'review-proven-bugs-interim'
+      && unitsObj !== null
+      && isIntIn(unitsObj.bugs, 1, HALF1_BUGS)
+      && isIntIn(unitsObj.clean, 1, HALF1_CLEAN)
+      && excludedValid
+      && unitsObj.bugs + exBugs === HALF1_BUGS
+      && unitsObj.clean + exClean === HALF1_CLEAN
+      && Array.isArray(interim.decisions);
+    if (!interimValid) throw new Error('counted half 2 needs --interim <the interim look written on half 1: ' + HALF1_BUGS + ' bugs and ' + HALF1_CLEAN + ' clean PRs>');
     const cellOf = (armId: string) => armId.slice(0, armId.indexOf('-'));
     for (const cell of primaryCells) {
       const ds = interim.decisions.filter((x) => x.cell === cell);

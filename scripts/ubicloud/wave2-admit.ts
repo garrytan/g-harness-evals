@@ -16,15 +16,16 @@
 //   3. Walk the blocks in order. A block whose precondition does not hold is skipped (it was dropped in the prereg). A block
 //      is admitted only when its counted ceiling plus its smoke ceiling fits what is left; one that does not fit is dropped,
 //      never split, and the walk goes on to the next block.
-//   Ceilings come from each block's own prereg.json, never typed in, and each leaves room for one more proxy call after the
-//   planned spend. The metering proxy reserves a call's worst case against its lease before forwarding it (input plus the
-//   whole output cap at list price), so a lease that cannot hold one reservation on top of what is spent refuses the call
-//   while the VM keeps billing. R is the largest such reservation among the block's harness cells (smoke-lease.ts
-//   callReservationUsd: 50,000 input tokens at the dearest cache-write rate the proxy applies, and the last
-//   --max-output-tokens cap in the block's options as run-shard.sh reads it, 128,000 when not given; about $2.96 for
-//   Opus 5.5 and $1.41 for GPT-6.1 Sol). counted = plan's cost_ceiling_usd (runner/run.ts
-//   buildManifest) plus R; smoke = one member turn per harness cell at its per-turn ceiling (the one-trial smoke on a
-//   one-turn task) plus R. Each is rounded up to the cent.
+//   Ceilings come from each block's own prereg.json, never typed in, and each leaves room for the harness's concurrent
+//   in-flight proxy reservations after the planned spend. The metering proxy reserves a call's worst case against its
+//   lease before forwarding it (input plus the whole output cap at list price), so a lease that cannot hold k concurrent
+//   reservations on top of what is spent refuses the call while the VM keeps billing. k·R is the largest per-cell
+//   concurrent reservation among the block's harness cells (smoke-lease.ts callReservationUsd * harnessConcurrency:
+//   OpenClaw 2, Codex 2, others 1; 50,000 input tokens at the dearest cache-write rate the proxy applies, and the last
+//   --max-output-tokens cap in the block's options as run-shard.sh reads it, 128,000 when not given; about $2.96 per
+//   call for Opus 5.5 and $1.41 for GPT-6.2 Sol). counted = plan's cost_ceiling_usd (runner/run.ts buildManifest) plus
+//   k·R; smoke = one member turn per harness cell at its per-turn ceiling (the one-trial smoke on a one-turn task) plus
+//   k·R. Each is rounded up to the cent.
 //   4. Print one line per block (ADMIT, SKIP or DROP) with its run id and both leases, and with --out first remove every
 //      *.fanout.json an earlier run left there (CLEARED lines), then write each admitted block's fan-out manifest
 //      (scripts/ubicloud/fanout.sh: one shard named after the block holding all its cells, lease_usd the counted ceiling,
@@ -36,7 +37,7 @@ import { join } from 'node:path';
 import { chatPrice, ledgerStatus, reservationUsd } from '../../runner/ledger/budget-ledger.ts';
 import { RunnerError } from '../../runner/errors.ts';
 import { buildManifest, ceilingUsd, loadPrereg } from '../../runner/run.ts';
-import { callReservationUsd, SHARD_MAX_OUTPUT_TOKENS } from './smoke-lease.ts';
+import { callReservationUsd, harnessConcurrency, SHARD_MAX_OUTPUT_TOKENS } from './smoke-lease.ts';
 
 export interface BlockSpec { id: string; prereg: string; precondition: { holds: boolean; note?: string }; size?: string; options?: string[] }
 export interface WavesFile { cap_usd: number; blocks: BlockSpec[] }
@@ -69,7 +70,7 @@ export function blockCeilings(block: BlockSpec, tasksRoot?: string): BlockCeilin
   const call = Math.max(0, ...harnessCells.map((c) => {
     const usd = callReservationUsd({ chatPrice, reservationUsd }, c.model, maxOutputTokens);
     if (usd === null) throw new RunnerError('HE-BUDGET-004', `block ${block.id}: the metering proxy has no price for ${c.model} (cell ${c.id})`);
-    return usd;
+    return usd * harnessConcurrency(c.harness);
   }));
   return { id: block.id, run_id: prereg.run_id, cells: prereg.cells.map((c) => c.id), counted_usd: upToCent(manifest.cost_ceiling_usd + call), smoke_usd: upToCent(harnessCells.reduce((a, c) => a + ceilingUsd(c), 0) + call) };
 }
