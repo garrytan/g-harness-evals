@@ -37,7 +37,7 @@ import { join, resolve } from 'node:path';
 import { checkUnitRepo, imageLabels, readUsage, type ImageLabels } from '../../review-bugs/harness-review.ts';
 import { loadReaderMap, readClaudeCode, readCodex, readersOf, ADVERSARIAL, ExposureGap, type ReaderMap, type SessionRead } from '../../review-bugs/exposure.ts';
 import { gitHeadView, normalise, parseFindings, type ParseOutcome } from './findings.ts';
-import { routeStops, terminalState, type TerminalState } from './gaps.ts';
+import { routeLeaseStop, routeStops, terminalState, type TerminalState } from './gaps.ts';
 import { armSpec, promptRecord, promptText, sha256, toldPrefix, type ArmSpec, type Route } from './prompt.ts';
 import { SESSION_SCHEMA, type RouteMeter, type SessionRecord } from './record.ts';
 import { skillFileKind } from './skill-files.ts';
@@ -410,7 +410,7 @@ export function runSession(o: SessionOptions): SessionRecord {
   const regLog = existsSync(join(logs, 'gstack-register.log')) ? readFileSync(join(logs, 'gstack-register.log'), 'utf8') : '';
   const wrapperFail = /FAIL: (.*)/.exec(regLog)?.[1] ?? null;
   const pin = gstackPinCheck(o.arm, o.arm.arm === 'plain' ? null : labels.commit, logs);
-  const reached = terminalState({ exit_code: exitCode, parse, own_route_stops: routeStops(usage, key, o.arm.route), harness_error: wrapperFail ? 'overlay wrapper: ' + wrapperFail : null });
+  const reached = terminalState({ exit_code: exitCode, parse, own_route_stops: routeStops(usage, key, o.arm.route), own_route_lease_stop: routeLeaseStop(usage, key, o.arm.route), harness_error: wrapperFail ? 'overlay wrapper: ' + wrapperFail : null });
   const terminal = pinTerminal(reached, pin);
   const record: SessionRecord = {
     schema: SESSION_SCHEMA, arm_id: o.arm.id, cell: o.arm.cell, harness: o.arm.harness, arm: o.arm.arm, model: o.arm.model, route: o.arm.route,

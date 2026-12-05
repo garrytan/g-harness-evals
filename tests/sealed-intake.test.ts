@@ -397,7 +397,7 @@ describe('seal.ts --from-backup', () => {
     printed.push(swept.stdout + swept.stderr);
     // canary: nothing decrypted reached a terminal
     const all = printed.join('\n');
-    for (const s of [...Object.values(CANARY), SECRETS.corpusLine, SECRETS.ledgerCode, 'ix-01-synthetic', 'syn-vault-notes', 'exclusions.json"']) expect(all).not.toContain(s);
+    for (const s of [...Object.values(CANARY), SECRETS.corpusLine, SECRETS.ledgerCode, TASKS[0]!, 'syn-vault-notes', 'exclusions.json"']) expect(all).not.toContain(s);
   }, 240_000);
 
   test('a backup that main records for another set is refused before anything is decrypted, even when the checkout does not record it', async () => {

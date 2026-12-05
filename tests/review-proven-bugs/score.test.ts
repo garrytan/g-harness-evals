@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { anchorGap, checkSessions, cleanAnyFlags, cleanDistinctPlaces, cleanFlags, guardItems, isCompletedAdjudication, judgeItems, loadSuite, locate, mergeDistinctPlaces, neutralAnyFindings, neutralFindings, reclassify, resolveFile, score, ScoreError, SLACK } from '../../scripts/review-proven-bugs/score/score.ts';
@@ -99,6 +99,36 @@ test('a break zone must lie on lines the PR changed', () => {
   expect(loadSuite(write([{ file: 'src/fmt.ts', ranges: [[10, 12]] }])).units.length).toBe(2);
   expect(() => loadSuite(write([{ file: 'src/fmt.ts', ranges: [[30, 30]] }]))).toThrow('break zones must lie on lines the PR changed');
   expect(() => loadSuite(write([{ file: './src/fmt.ts', ranges: [[12, 12]] }]))).toThrow('not a clean path');
+});
+
+test('loadSuite checks excluded units: disjoint ids, valid kind, free positive integer draw positions, and non-empty reason', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rpb-excl-'));
+  try {
+    const write = (excluded: unknown) => {
+      const p = join(dir, 'suite.json');
+      writeFileSync(p, JSON.stringify({ id: 'x', units: [bug, clean], excluded }));
+      return p;
+    };
+    const valid = [{ id: 'example-org__widget#3:deadbeef', kind: 'bug' as const, draw: 3, reason: 'ships agent config' }];
+    expect(loadSuite(write(valid)).excluded).toEqual(valid);
+    expect(() => loadSuite(write([{ id: bug.id, kind: 'bug', draw: 3, reason: 'dup active' }]))).toThrow('is both a unit and excluded');
+    expect(() => loadSuite(write([
+      { id: 'example-org__widget#3:deadbeef', kind: 'bug', draw: 3, reason: 'first' },
+      { id: 'example-org__widget#3:deadbeef', kind: 'bug', draw: 4, reason: 'dup excluded' },
+    ]))).toThrow('is both a unit and excluded');
+    expect(() => loadSuite(write([{ id: 'example-org__widget#3:deadbeef', kind: 'decoy', draw: 3, reason: 'bad kind' }]))).toThrow('has kind');
+    expect(() => loadSuite(write([{ id: 'example-org__widget#3:deadbeef', kind: 'bug', draw: 0, reason: 'zero draw' }]))).toThrow('no free draw position');
+    expect(() => loadSuite(write([{ id: 'example-org__widget#3:deadbeef', kind: 'bug', draw: 1.5, reason: 'float draw' }]))).toThrow('no free draw position');
+    expect(() => loadSuite(write([{ id: 'example-org__widget#3:deadbeef', kind: 'bug', draw: bug.draw, reason: 'collides with active' }]))).toThrow('no free draw position');
+    expect(() => loadSuite(write([
+      { id: 'example-org__widget#3:deadbeef', kind: 'bug', draw: 3, reason: 'first' },
+      { id: 'example-org__widget#4:cafebabe', kind: 'clean', draw: 3, reason: 'collides with excluded' },
+    ]))).toThrow('no free draw position');
+    expect(() => loadSuite(write([{ id: 'example-org__widget#3:deadbeef', kind: 'bug', draw: 3, reason: '   ' }]))).toThrow('has no reason');
+    expect(() => loadSuite(write([{ id: 'example-org__widget#3:deadbeef', kind: 'bug', draw: 3 }]))).toThrow('has no reason');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('reclassification needs the adjudicator to reproduce and the second family to confirm', () => {

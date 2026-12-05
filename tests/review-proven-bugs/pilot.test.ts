@@ -106,6 +106,13 @@ describe('plan', () => {
       expect(a.lease_usd - a.budget_usd).toBeGreaterThanOrEqual(29 * 4);
     }
   });
+  test('multi-subagent Codex review arms reserve at least +$25 concurrent headroom (6+ parallel subagents)', () => {
+    for (const id of ['H2-installed', 'H2-told']) {
+      const a = p.arms.find((x) => x.arm === id)!;
+      expect(a.lease_usd - a.budget_usd).toBeGreaterThanOrEqual(25);
+    }
+    expect(p.arms.find((x) => x.arm === 'H2-installed')!.lease_usd - p.arms.find((x) => x.arm === 'H2-installed')!.budget_usd).toBeGreaterThanOrEqual(5 * 6);
+  });
 });
 
 describe('score inputs', () => {
@@ -562,6 +569,15 @@ describe('--resume after a crash: the lease cap, the one rerun and half 2', () =
     expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, null, P2)).toThrow('needs --interim');
     expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: { bugs: 150, clean: 50 } }, P2)).toThrow('needs --interim');
     expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: { bugs: 70, clean: 23 } }, P2)).toThrow('needs --interim');
+    // Individual kept/excluded/field invariants must hold, not just sums adding to 75 and 25
+    expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: { bugs: 80, clean: 27 }, excluded: { bugs: -5, clean: -2 } }, P2)).toThrow('needs --interim');
+    expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: { bugs: 0, clean: 25 }, excluded: { bugs: 75, clean: 0 } }, P2)).toThrow('needs --interim');
+    expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: { bugs: 75, clean: 0 }, excluded: { bugs: 0, clean: 25 } }, P2)).toThrow('needs --interim');
+    expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: { bugs: 74.5, clean: 24.5 }, excluded: { bugs: 0.5, clean: 0.5 } }, P2)).toThrow('needs --interim');
+    expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: null as any }, P2)).toThrow('needs --interim');
+    expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), excluded: null as any }, P2)).toThrow('needs --interim');
+    expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), excluded: { bugs: 0 } as any }, P2)).toThrow('needs --interim');
+    expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), decisions: null as any }, P2)).toThrow('needs --interim');
     expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: { bugs: 70, clean: 23 }, excluded: { bugs: 5, clean: 2 } }, P2)).toThrow('no open lease');
     expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, look('stop-efficacy'), P2)).toThrow('no open lease review-proven-bugs-2026-12-h2-told');
     BudgetRun.openLease({ runId: 'review-proven-bugs-2026-12-h2-told', leaseUsd: 10, ledgerPath: join(dir, 'ledger-H2-told.sqlite'), maxOutputTokens: 128_000, newRun: true });

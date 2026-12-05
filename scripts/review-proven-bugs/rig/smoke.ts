@@ -5,7 +5,7 @@
  * run through qm-session.ts.
  *
  *   bun scripts/review-proven-bugs/rig/smoke.ts --unit-dir <units>/<unit dir> --out <dir> --run-id review-proven-bugs-rig-smoke \
- *     --ledger <ledger.sqlite> --lease-usd <cap> [--arms H1-plain,H1-installed,...] [--new-run] [--time-budget 3600] [--fake]
+ *     --ledger <ledger.sqlite> --lease-usd <cap|auto> [--arms H1-plain,H1-installed,...] [--new-run] [--time-budget 3600] [--fake]
  *
  * --fake runs keyless: the proxy forwards to scripts/frontier-harbor/fake-upstream.ts (capture mode, dummy provider keys),
  * which answers every call with one short text, so a session ends unparseable but every step around it (images, wrapper,
@@ -21,6 +21,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { chatPrice, reservationUsd } from '../../../runner/ledger/budget-ledger.ts';
 import { RunProxy, trialKey, trialSlug, trialToken } from '../../../runner/trial/proxy.ts';
 import { ensureInternalNetwork } from '../../../runner/trial/docker.ts';
 import { ARMS, armSpec, type ArmSpec, type Route } from './prompt.ts';
@@ -46,8 +47,84 @@ export const HARNESS_MODELS: Readonly<Record<'claude-code' | 'codex', string[]>>
 };
 export const CLAUDE_SECURITY_OPTS = ['seccomp=unconfined', 'apparmor=unconfined', 'systempaths=unconfined'];
 
+/** Multi-subagent Codex $review fans out 5-6 parallel subagents each reserving against the proxy's 128k output cap. */
+export const CODEX_REVIEW_CONCURRENCY = 6;
+/** Explicit reservation headroom floor ($25) for multi-subagent Codex review runs (H2-installed / H2-told). */
+export const CODEX_REVIEW_HEADROOM_USD = 25;
+/** Proxy output cap and per-request prompt allowance used when sizing permitted slot-model reservations. */
+export const SMOKE_MAX_OUTPUT_TOKENS = 128_000;
+export const SMOKE_INPUT_ALLOWANCE_TOKENS = 100_000;
+
 export const imageFor = (a: ArmSpec, pin = GSTACK_PIN) => 'harness-eval/' + a.harness + ':rpb-' + (a.arm === 'plain' ? 'none' : pin.slice(0, 8));
 export const slotModels = (a: ArmSpec) => [...new Set([a.route + ':' + a.model, ...(a.harness === 'qm' ? [] : HARNESS_MODELS[a.harness]), ...a.second_routes.flatMap((r) => SECOND_MODELS[r])])];
+
+/** Largest single-call proxy reservation among the models `a` may invoke at `maxOutputTokens` and `inputTokens`. */
+export function slotWorstReservationUsd(a: ArmSpec, maxOutputTokens = SMOKE_MAX_OUTPUT_TOKENS, inputTokens = SMOKE_INPUT_ALLOWANCE_TOKENS, at = new Date()): number {
+  const models = a.arm === 'plain'
+    ? [...new Set([a.route + ':' + a.model, ...(a.harness === 'qm' ? [] : HARNESS_MODELS[a.harness])])]
+    : slotModels(a);
+  let maxUsd = 0;
+  for (const m of models) {
+    const p = chatPrice(m, at);
+    if (!p) continue;
+    const [provider, ...rest] = m.split(':');
+    const usd = reservationUsd({
+      provider: provider!,
+      model: rest.join(':'),
+      kind: 'chat',
+      input: p.input,
+      output: p.output,
+      cache_read: p.cache_read,
+      cache_write: p.cache_write,
+      cacheWritePremium: p.cache_write !== undefined && p.cache_write > p.input,
+      ...(provider === 'anthropic' ? { cacheWrite1h: true } : {}),
+      inputTokens,
+      maxOutputTokens,
+      ...(p.long ? { long: p.long } : {}),
+    });
+    if (usd > maxUsd) maxUsd = usd;
+  }
+  return Math.ceil(maxUsd * 100) / 100;
+}
+
+/** Worst-case single reservation, max concurrent in-flight requests, and required concurrent reservation headroom for an arm. */
+export function armReservationHeadroom(a: ArmSpec): { worstUsd: number; concurrent: number; headroomUsd: number } {
+  const told = a.arm === 'told', reader = a.arm !== 'plain';
+  const floorWorst = reader && a.second_routes.includes('openai') ? 29 : a.route === 'openrouter' ? 0.1 : 5;
+  const worstUsd = Math.max(slotWorstReservationUsd(a), floorWorst);
+  const concurrent = told ? 8 : reader ? (a.harness === 'codex' ? CODEX_REVIEW_CONCURRENCY : 4) : 2;
+  const raw = Math.ceil(worstUsd * concurrent * 100) / 100;
+  const headroomUsd = a.harness === 'codex' && reader ? Math.max(raw, CODEX_REVIEW_HEADROOM_USD) : raw;
+  return { worstUsd, concurrent, headroomUsd };
+}
+
+/** Recommended smoke lease for `arms`: expected single-PR spend plus the largest arm's concurrent reservation headroom
+ *  (sizing from all permitted slot models at the proxy's 128k cap and ensuring at least +$25 headroom for Codex review arms). */
+export function reviewSmokeLeaseUsd(arms: readonly ArmSpec[], expectedSpendUsd?: number): { leaseUsd: number; expectedSpendUsd: number; headroomUsd: number } {
+  const expected = expectedSpendUsd ?? arms.reduce((sum, a) => sum + (a.arm === 'told' ? 5 : a.arm === 'installed' ? 2 : 1), 0);
+  if (!Number.isFinite(expected) || expected < 0) throw new Error('expectedSpendUsd must be a non-negative finite number');
+  const headroomUsd = arms.reduce((max, a) => Math.max(max, armReservationHeadroom(a).headroomUsd), 0);
+  return { leaseUsd: Math.max(1, Math.ceil(expected + headroomUsd)), expectedSpendUsd: expected, headroomUsd };
+}
+
+/** Parse and validate `--lease-usd <cap|auto>` before any network or upstream resource starts. */
+export function parseSmokeLeaseUsd(argv: readonly string[], arms: readonly ArmSpec[], fake: boolean): { leaseUsd: number; warning: string | null } {
+  const sized = reviewSmokeLeaseUsd(arms);
+  const leaseIdx = argv.lastIndexOf('--lease-usd');
+  if (leaseIdx < 0) {
+    throw new Error('missing --lease-usd (recommended $' + sized.leaseUsd.toFixed(2) + ' for ' + arms.map((a) => a.id).join(',') + '; pass an explicit dollar cap or --lease-usd auto)');
+  }
+  const raw = argv[leaseIdx + 1];
+  if (raw === undefined || raw.startsWith('--')) {
+    throw new Error('missing value for --lease-usd (pass a positive dollar cap or --lease-usd auto; recommended $' + sized.leaseUsd.toFixed(2) + ')');
+  }
+  const leaseUsd = raw === 'auto' ? sized.leaseUsd : Number(raw);
+  if (!Number.isFinite(leaseUsd) || leaseUsd <= 0) throw new Error('invalid --lease-usd');
+  const warning = !fake && leaseUsd < sized.headroomUsd
+    ? 'smoke: warning: --lease-usd $' + leaseUsd.toFixed(2) + ' is below concurrent reservation headroom $' + sized.headroomUsd.toFixed(2) + ' for ' + arms.map((a) => a.id).join(',') + ' (recommended $' + sized.leaseUsd.toFixed(2) + ')'
+    : null;
+  return { leaseUsd, warning };
+}
 
 /** One line per session for the report. */
 export function summaryRow(s: SessionRecord) {
@@ -65,12 +142,26 @@ if (import.meta.main) {
   const arms = flag('--arms', ARMS.filter((a) => a.harness !== 'qm').map((a) => a.id).join(',')).split(',').map(armSpec);
   if (arms.some((a) => a.harness === 'qm')) { console.error('QM arms run through qm-session.ts'); process.exit(64); }
   const out = resolve(flag('--out'));
+  const runId = flag('--run-id');
+  const ledgerPath = resolve(flag('--ledger'));
+  const unitDir = resolve(flag('--unit-dir'));
+  const timeBudget = Number(flag('--time-budget', '3600'));
+  if (!Number.isFinite(timeBudget) || timeBudget <= 0) { console.error('invalid --time-budget'); process.exit(64); }
+  let leaseUsd: number;
+  try {
+    const parsed = parseSmokeLeaseUsd(argv, arms, fake);
+    leaseUsd = parsed.leaseUsd;
+    if (parsed.warning) console.error(parsed.warning);
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exit(64);
+  }
   mkdirSync(out, { recursive: true });
   const net = await ensureInternalNetwork('rpb-smoke');
   let fakeProc: ReturnType<typeof spawn> | null = null;
   const upstream = fake ? 'http://' + net.gateway + ':18799' : null;
   if (fake) fakeProc = spawn(process.execPath, ['scripts/frontier-harbor/fake-upstream.ts', '--listen', net.gateway + ':18799', '--log', join(out, 'fake-requests.jsonl')], { stdio: 'ignore', cwd: resolve(import.meta.dir, '../../..') });
-  const proxy = await RunProxy.start({ runId: flag('--run-id'), runDir: join(out, 'proxy'), ledgerPath: resolve(flag('--ledger')), leaseUsd: Number(flag('--lease-usd')),
+  const proxy = await RunProxy.start({ runId, runDir: join(out, 'proxy'), ledgerPath, leaseUsd,
     allowModels: [...new Set(arms.flatMap(slotModels))], maxOutputTokens: 128000, reachableFromContainers: true, gatewayAddress: net.gateway, newRun: argv.includes('--new-run'),
     ...(fake ? { capture: { upstream: { anthropic: upstream!, openai: upstream! }, dns: null }, upstream: { openrouter: upstream + '/openrouter' } } : {}) });
   const rows: unknown[] = [];
@@ -80,8 +171,8 @@ if (import.meta.main) {
       const slot = trialSlug(trialId), key = trialKey(trialId), token = trialToken(trialId);
       await proxy.bind(slot, key, token, slotModels(a));
       try {
-        const rec = runSession({ arm: a, unitDir: resolve(flag('--unit-dir')), pass: 1, image: imageFor(a), baseUrl: proxy.baseUrlFor(slot, a.route), apiKey: token, out: join(out, a.id), trialId,
-          timeBudget: Number(flag('--time-budget', '3600')), network: net.name, hostGateway: net.gateway, securityOpts: a.harness === 'claude-code' ? CLAUDE_SECURITY_OPTS : [], usageLogs: [proxy.usageLog] });
+        const rec = runSession({ arm: a, unitDir, pass: 1, image: imageFor(a), baseUrl: proxy.baseUrlFor(slot, a.route), apiKey: token, out: join(out, a.id), trialId,
+          timeBudget, network: net.name, hostGateway: net.gateway, securityOpts: a.harness === 'claude-code' ? CLAUDE_SECURITY_OPTS : [], usageLogs: [proxy.usageLog] });
         rows.push(summaryRow(rec));
       } catch (e) {
         rows.push({ arm: a.id, refused: e instanceof SessionError ? e.message : String(e) });

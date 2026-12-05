@@ -6,7 +6,7 @@
 # scripts/run-shard.sh for the shard under its lease with --skip-build, and writes ~/shard/exit with the exit code.
 #
 #   vm-shard.sh --commit <sha> --prereg <path on the VM> --name <shard> --cells a,b --lease-usd <n>
-#               [--smoke-lease-usd <n>] [--smoke-task <task id>] [--smoke-first-cell] [--no-smoke] [--resume] [--amendment <sha>]
+#               [--smoke-lease-usd <n>] [--smoke-concurrency <k>] [--smoke-headroom-usd <n>] [--smoke-task <task id>] [--smoke-first-cell] [--no-smoke] [--resume] [--amendment <sha>]
 #               [--embedded] [--gbrain-image <tag>] [--sealed-root <path on the VM> --opening-receipt <path on the VM>]
 #               [--workload harness|gstack-laneb|qm-driver|frontier-harbor] [--install-check] [-- <extra run-shard.sh arguments>]
 #
@@ -77,7 +77,7 @@ if [ -z "${HE_SHARD_IN_DOCKER_GROUP:-}" ] && getent group docker >/dev/null && !
   exec sg docker -c "bash $(printf %q "$0") $(printf '%q ' "$@")"
 fi
 
-commit="" prereg="" name="" cells="" lease="" smoke_lease="" smoke_task="" smoke=1 smoke_first=0 resume=0 amendment="" workload=harness install_check=0
+commit="" prereg="" name="" cells="" lease="" smoke_lease="" smoke_concurrency="" smoke_headroom="" smoke_task="" smoke=1 smoke_first=0 resume=0 amendment="" workload=harness install_check=0
 extra=() image=() sealed=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -87,6 +87,8 @@ while [ $# -gt 0 ]; do
     --cells) cells="$2"; shift 2 ;;
     --lease-usd) lease="$2"; shift 2 ;;
     --smoke-lease-usd) smoke_lease="$2"; shift 2 ;;
+    --smoke-concurrency) smoke_concurrency="$2"; shift 2 ;;
+    --smoke-headroom-usd) smoke_headroom="$2"; shift 2 ;;
     --smoke-task) smoke_task="$2"; shift 2 ;;
     --smoke-first-cell) smoke_first=1; shift ;;
     --no-smoke) smoke=0; shift ;;
@@ -409,9 +411,27 @@ if [ "$smoke" -eq 1 ]; then
   if [ -z "$smoke_lease" ]; then
     max_out=128000
     for ((i = 0; i < ${#extra[@]}; i++)); do [ "${extra[$i]}" = "--max-output-tokens" ] && max_out=${extra[$((i + 1))]:-$max_out}; done
+    lease_cells="$cells"
+    if [ "$smoke_first" -eq 1 ]; then
+      first_cell=$(python3 - "$prereg" "$cells" <<'PY'
+import json, sys
+p = json.load(open(sys.argv[1]))
+by_id = {c['id']: c for c in p['cells']}
+for cid in sys.argv[2].split(','):
+    c = by_id.get(cid)
+    if c and c.get('harness') != 'scripted' and c.get('harness_mode') != 'scripted':
+        print(cid)
+        break
+PY
+      )
+      [ -n "$first_cell" ] && lease_cells="$first_cell"
+    fi
+    lease_opts=()
+    [ -z "$smoke_concurrency" ] || lease_opts+=(--concurrency "$smoke_concurrency")
+    [ -z "$smoke_headroom" ] || lease_opts+=(--headroom-usd "$smoke_headroom")
     # smoke-lease.ts prints the figure on stdout and its per-cell lines on stderr; the stderr goes through a file so the
     # relay's log lines cannot land in the captured figure (a process substitution inside $(...) writes into it).
-    smoke_lease=$(bun "$(dirname "$0")/smoke-lease.ts" --prereg "$prereg" --cells "$cells" --max-output-tokens "$max_out" 2> "$shard/smoke/smoke-lease.log"); lease_rc=$?
+    smoke_lease=$(bun "$(dirname "$0")/smoke-lease.ts" --prereg "$prereg" --cells "$lease_cells" --max-output-tokens "$max_out" ${lease_opts[@]+"${lease_opts[@]}"} 2> "$shard/smoke/smoke-lease.log"); lease_rc=$?
     while IFS= read -r l; do log "$l"; done < "$shard/smoke/smoke-lease.log"
     [ "$lease_rc" -eq 0 ] && [ -n "$smoke_lease" ] || { log "smoke lease: could not be derived; pass --smoke-lease-usd"; finish 2; }
     log "smoke lease: \$$smoke_lease (derived from the proxy's reservation at $max_out output tokens; --smoke-lease-usd overrides)"
