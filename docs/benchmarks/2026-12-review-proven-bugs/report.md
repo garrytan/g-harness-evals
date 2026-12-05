@@ -7,6 +7,7 @@
 - **Codex with GPT-6.2 Sol did not move:** +3.5 points [-1.4, +8.7], Holm p 0.274. The "Why null?" section below explains it.
 - **The planned verdict is INCONCLUSIVE for all three,** because 25 of our 48 "clean" control PRs turned out to hold real, test-proven bugs, leaving 23 and not the 40 the false-alarm checks need.
 - **Merged open-source PRs carry more bugs than tests show.** Reviewers' blocking comments led to a failing, twice-repeated, independently confirmed test on 25 of 48 PRs that had passed CI and been merged.
+- **Settled:** none by the plan's verdict rule, since every primary verdict is INCONCLUSIVE. Recommended, not settled: tell Claude Code to run gstack `/review` on PRs that matter; keep gstack review on Codex (the Why-null verdict is KEEP) while the security reader's OpenAI safety stops are fixed; the next run needs a clean-PR set checked by execution before launch, so the false-alarm checks can be read.
 
 ## What we tested
 
