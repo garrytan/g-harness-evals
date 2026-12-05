@@ -466,8 +466,10 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   // A claim whose gate failed is dropped before any comparison is read, so it never enters a Holm family.
   const dropped = failedGates(claims, raw);
   const live = claims.filter((c) => !dropped.has(c.id));
+  const builtSources = new Set<string>();
   for (const source of [...new Set(live.map((c) => c.source))]) {
     compare(source, []);
+    builtSources.add(source);
     // Noninferiority claims need their one-sided p against the margin: the comparison is made again with one --margin per claim.
     const ni = live.filter((c) => c.source === source && c.rule === 'noninferiority');
     if (!ni.length) continue;
@@ -487,8 +489,9 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   const confirmatoryOpened = [...opened.values()].filter((x) => x.event.label === 'confirmatory').length;
   const reserveUnused = confirmatoryOpened < ledger.opening_budget && ledger.status !== 'retired';
   const mode: 'embargo' | 'full' = reserveUnused || o.mode === 'embargo' ? 'embargo' : 'full';
-  // Full-mode export shape follows preregistered claim sources, not post-gate survival: build owner-identity aggregates even if every OI claim was dropped.
-  if (mode === 'full' && oiDeclared && !existsSync(join(raw, 'comparisons.owner-identity.json'))) compare('comparisons.owner-identity.json', []);
+  // Full-mode export shape follows preregistered claim sources, not post-gate survival: always regenerate owner-identity
+  // aggregates from this invocation's trials even if every OI claim was dropped (never read a pre-existing stale file).
+  if (mode === 'full' && oiDeclared && !builtSources.has('comparisons.owner-identity.json')) compare('comparisons.owner-identity.json', []);
   const claimSentence = new Map(claims.map((c) => [c.id, c.sentence.trim().replace(/\.$/, '')]));
   // Under the embargo, and for a secondary claim in every mode (bits only), a decision publishes its bit and the
   // preregistered wording only: no estimate, interval or p.

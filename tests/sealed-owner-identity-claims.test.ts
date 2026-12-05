@@ -312,7 +312,11 @@ test('full sealed export shape follows preregistered claim sources when all OI c
         v.arm = r.cell === 'carded' ? 'G' : 'N';
         writeFileSync(verdictsOf(r), JSON.stringify(v, null, 1) + '\n');
       }
-      if (kind === 'all-dropped') writeFileSync(join(results, 'gates.json'), JSON.stringify({ pilot: { pass: false } }) + '\n');
+      if (kind === 'all-dropped') {
+        writeFileSync(join(results, 'gates.json'), JSON.stringify({ pilot: { pass: false } }) + '\n');
+        // Pre-write a stale analysis file to prove full export overwrites it rather than copying stale rates.
+        writeFileSync(join(results, 'comparisons.owner-identity.json'), JSON.stringify({ schema_version: 1, kind: 'owner-identity-analysis', cells: [{ cell: 'stale-cell' }], arms: [], hard_cases: [], family_c: [], row_p: [] }) + '\n');
+      }
       const { export: exp } = await exportRun({ repo: f3.repo, results, sealedRoot: root, receipt: receiptPath, custody: cloneCustody(f3, `custody-${kind}`), gh: f3.gh, log: () => undefined });
       return exp;
     } finally {
@@ -323,7 +327,9 @@ test('full sealed export shape follows preregistered claim sources when all OI c
   const droppedExp = await runCase('all-dropped');
   expect(droppedExp.mode).toBe('full');
   expect((droppedExp.decisions as Array<{ decision: string }>)[0]!.decision).toBe('dropped');
-  expect(droppedExp.owner_identity).toBeDefined();
+  const droppedOi = droppedExp.owner_identity as { cells: Array<{ cell: string }> };
+  expect(droppedOi).toBeDefined();
+  expect(droppedOi.cells.map((c) => c.cell).sort()).toEqual(['carded', 'plain']);
   expect(droppedExp.per_task).toBeUndefined();
   for (const c of Object.values(droppedExp.cells as Record<string, Record<string, unknown>>)) {
     expect(Object.keys(c).sort()).toEqual(['excluded', 'n', 'task_clusters', 'usd_total']);
