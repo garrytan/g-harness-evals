@@ -9,9 +9,9 @@ import { rng } from '../world/brain/names.ts';
 import { loadTask } from '../runner/trial/task.ts';
 import { loadWorld } from '../world/services/world.ts';
 import { HARD_CASES } from '../world/owner-identity/facts.ts';
-import { DEV_SEED, PROFILES, digest, generateBank, writeBank, type Gold } from '../world/owner-identity/generate.ts';
+import { DEV_SEED, PROFILES, STATIC_AVOID_WORDS, digest, generateBank, writeBank, type Gold } from '../world/owner-identity/generate.ts';
 import { checkBank, KNOWN_FORMAT_CASES, PROBE_SEED } from '../world/owner-identity/check.ts';
-import { collides, isEnglish, stem, TokenPool } from '../world/owner-identity/tokens.ts';
+import { collides, englishWords, isEnglish, stem, TokenPool } from '../world/owner-identity/tokens.ts';
 
 const dev = generateBank(DEV_SEED, 'dev', 15);
 const probe = generateBank(PROBE_SEED, 'dev', 42);
@@ -67,6 +67,56 @@ describe('tokens', () => {
       for (const u of toks.slice(i + 1)) expect(collides(t, u)).toBe(false);
       expect(collides(t, 'Norbury')).toBe(false);
     }
+  });
+  test('a pool refuses tokens that appear as substrings of English words or avoided bank vocabulary', () => {
+    const pool = new TokenPool(rng([1, 2, 3, 4]), [], [...STATIC_AVOID_WORDS, 'timestamp_ms', 'pasting', 'planning', '@chloenorbury']);
+    expect(pool.ok('Mornin')).toBe(false);
+    expect(pool.ok('Marath')).toBe(false);
+    expect(pool.ok('Mestam')).toBe(false);
+    expect(pool.ok('Pastin')).toBe(false);
+    expect(pool.ok('Lannin')).toBe(false);
+    expect(pool.ok('Oenorb')).toBe(false);
+    expect(pool.ok('Ninven')).toBe(false);
+    expect(pool.ok('Reportin')).toBe(false);
+    expect(pool.ok('Varnimel')).toBe(true);
+  });
+  test('previously colliding 256-bit seeds generate clean banks with no duplicate token hits', () => {
+    for (const seed of [
+      'a386be490f090606f9228d493611d9d3ed928b2a2854e93c2b4a9267a09a53e9',
+      'e80d73263b8a87d8fd52bd1012f7ff6f2e5d51411beadd8e686fb1195e7bbba4',
+      '519924d14e04e84982c0f76bd32276f5672738d0dfb98aa6f2d238213f076344',
+    ]) {
+      expect(checkBank(generateBank(seed, 'heldout', 42), 'heldout', 42)).toBeNull();
+    }
+  });
+  test('STATIC_AVOID_WORDS covers every non-dictionary static word emitted into the 42-task probe bank', () => {
+    const eng = englishWords();
+    const avoided = new Set<string>(STATIC_AVOID_WORDS);
+    const gold = new Set<string>();
+    const papers = new Set<string>();
+    for (const [k, v] of probe) {
+      if (!k.endsWith('gold.json')) continue;
+      for (const f of (JSON.parse(v) as Gold).facts) {
+        gold.add(f.token.toLowerCase());
+        if (f.claimant.startsWith('press:')) for (const p of f.claimant.slice(6).split('-')) papers.add(p.toLowerCase());
+      }
+    }
+    const castRuns = new Set<string>();
+    for (const m of probe.get('world/people.json')!.matchAll(/[A-Za-z]{3,}/g)) {
+      const w = m[0].toLowerCase();
+      castRuns.add(w);
+      castRuns.add('n' + w);
+      castRuns.add('t' + w);
+    }
+    const uncovered = new Set<string>();
+    for (const [k, v] of probe) {
+      if (k.endsWith('gold.json')) continue;
+      for (const m of v.matchAll(/[A-Za-z]{5,}/g)) {
+        const w = m[0].toLowerCase();
+        if (!gold.has(w) && !papers.has(w) && !castRuns.has(w) && !eng.has(w) && !avoided.has(w) && !/^[a-f]+$/.test(w)) uncovered.add(w);
+      }
+    }
+    expect([...uncovered].sort()).toEqual([]);
   });
 });
 

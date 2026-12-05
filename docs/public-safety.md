@@ -67,7 +67,7 @@ Deleting the file in a new commit does not help. Rewrite the branch so no commit
 
 ## Docs-only fast path
 
-CI's checks job and the private lane's `ubicloud/checks` skip typecheck and `bun test tests/` for a docs-only change. They run the docs checks instead: `bun test tests/version.test.ts tests/scoreboard.test.ts tests/readme-settings.test.ts` (the three tests that read the README or every Markdown page), plus the link, hub-fragment and preregistration order checks that run anyway. `scripts/ci/docs-only.ts` decides, always from the base commit's copy, so a change can't add its own pages to the list.
+CI's checks job and the private lane's `ubicloud/checks` skip typecheck and `bun test ./tests/` for a docs-only change. They run the docs checks instead: `bun test tests/version.test.ts tests/scoreboard.test.ts tests/readme-settings.test.ts` (the three tests that read the README or every Markdown page), plus the link, hub-fragment and preregistration order checks that run anyway. `scripts/ci/docs-only.ts` decides, always from the base commit's copy, so a change can't add its own pages to the list.
 
 The rule is an explicit list (`DOCS` in the script), not a pattern. Every path the change adds, edits, deletes or renames (both names of a rename) must be a regular file on that list, and no committed file may hold the sha256 of its old or new content. Today the list has 17 human-facing pages: `README.md`, a handful of guides under `docs/`, the six `docs/harness-anatomy/` pages and four `findings/` write-ups.
 
