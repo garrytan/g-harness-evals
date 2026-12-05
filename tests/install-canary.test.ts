@@ -318,6 +318,43 @@ describe('route extraction', () => {
     expect(markerBlockAfter(quotedBeforeReal, '<!-- install-canary:step1-default -->')).toEqual([
       'curl -fsSL https://bun.sh/install | bash',
     ]);
+
+    // Empty inline-marker bullet stops at the next sibling bullet (never steals another harness's command).
+    const emptyMarkerBullet = [
+      '<!-- install-canary:release-binary -->',
+      '```bash',
+      'curl -fsSL https://github.com/garrytan/gbrain/releases/latest/download/gbrain-linux-x64 -o ~/.local/bin/gbrain',
+      '```',
+      '- **Hermes:** <!-- install-canary:if-hermes -->',
+      '- **OpenClaw:** run `openclaw plugins install @garrytan/gbrain-openclaw`.',
+    ].join('\n');
+    const hermesEmpty = resolveRoute('hermes', emptyMarkerBullet, tagCh('v0.60.806.0')).route;
+    expect(hermesEmpty.missing).toEqual(['register']);
+    expect(hermesEmpty.lines.some((l) => l.command.includes('openclaw'))).toBe(false);
+
+    // 4-backtick outer fence, tilde fence, blockquote fence, and multi-line HTML comment all close accurately and never hide a later real marker.
+    const multiFenceDoc = [
+      '````markdown',
+      '```bash',
+      '<!-- install-canary:if-hermes -->',
+      '```',
+      '````',
+      '~~~markdown',
+      '<!-- install-canary:if-hermes -->',
+      '~~~',
+      '> ```bash',
+      '> <!-- install-canary:if-hermes -->',
+      '> ```',
+      '<!-- example comment:',
+      '<!-- install-canary:if-hermes -->',
+      '-->',
+      '',
+      '<!-- install-canary:if-hermes -->',
+      '- **Hermes:** `~/.local/bin/gbrain setup hermes`',
+    ].join('\n');
+    expect(markerBlockAfter(multiFenceDoc, '<!-- install-canary:if-hermes -->')).toEqual([
+      '~/.local/bin/gbrain setup hermes',
+    ]);
   });
 });
 

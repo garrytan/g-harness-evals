@@ -79,36 +79,73 @@ export const EXPECTED: Record<string, string> = {
 
 const HEADING_RE = /^[ ]{0,3}#{1,6}(?:\s|$)/;
 const CANARY_MARKER_RE = /<!--\s*install-canary:[^>]+-->/;
-const FENCE_OPEN_RE = /^(\s*)```(?:bash|sh|shell)?\s*$/i;
-const ANY_FENCE_RE = /^\s*```/;
-const FENCE_CLOSE_RE = /^\s*```\s*$/;
+const FENCE_OPEN_RE = /^([ \t]*)(`{3,})(?:bash|sh|shell)?[ \t]*$/i;
 const ANCHOR_ONLY_RE = /^\s*<a\s+[^>]*>\s*<\/a>\s*$/i;
 const HTML_COMMENT_ONLY_RE = /^\s*<!--.*-->\s*$/;
 const LIST_ITEM_INDENT_RE = /^([ ]*)(?:[-*+]|\d+\.)\s/;
 const BLOCK_INTRO_RE = /:(?:\*{1,2}|_{1,2})?\s*$/;
 
-/** Finds an HTML comment marker outside fenced code blocks and inline backtick code spans (allowing flexible spaces inside `<!-- ... -->`). */
+interface FenceState { bq: number; char: '`' | '~'; len: number }
+
+function parseFenceOpen(line: string): FenceState | null {
+  const m = /^([ \t]*(?:>[ \t]*)*)[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!m) return null;
+  const char = m[2]![0] as '`' | '~';
+  if (char === '`' && m[3]!.includes('`')) return null;
+  const bq = (m[1]!.match(/>/g) ?? []).length;
+  return { bq, char, len: m[2]!.length };
+}
+
+function isFenceClose(line: string, open: FenceState): boolean {
+  const m = /^([ \t]*(?:>[ \t]*)*)[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+  if (!m) return false;
+  const bq = (m[1]!.match(/>/g) ?? []).length;
+  return bq >= open.bq && m[2]![0] === open.char && m[2]!.length >= open.len;
+}
+
+/** Finds an HTML comment marker outside fenced code blocks (backticks/tildes of any length >= 3, including blockquoted fences),
+ *  multi-line HTML comments, and inline backtick code spans (allowing optional spaces inside `<!-- ... -->`). */
 export function findHtmlMarker(doc: string, marker: string): { index: number; length: number } | null {
   const m = /^<!--\s*install-canary:([^\s>]+)\s*-->$/.exec(marker);
   const re = m ? new RegExp('<!--\\s*install-canary:' + m[1]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*-->') : null;
   let offset = 0;
-  let inFence = false;
+  let fence: FenceState | null = null;
+  let inComment = false;
   for (const rawLine of doc.split('\n')) {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    if (inFence) {
-      if (FENCE_CLOSE_RE.test(line)) inFence = false;
-    } else if (ANY_FENCE_RE.test(line)) {
-      inFence = true;
-    } else {
-      const unquoted = line.replace(/`+[^`\r\n]*`+/g, (s) => ' '.repeat(s.length));
-      if (re) {
-        const hit = re.exec(unquoted);
-        if (hit) return { index: offset + hit.index, length: hit[0].length };
+    if (fence) {
+      const lineBq = (/^[ \t]*(?:>[ \t]*)*/.exec(line)![0].match(/>/g) ?? []).length;
+      if (fence.bq > 0 && lineBq < fence.bq) {
+        fence = null;
       } else {
-        const idx = unquoted.indexOf(marker);
-        if (idx >= 0) return { index: offset + idx, length: marker.length };
+        if (isFenceClose(line, fence)) fence = null;
+        offset += rawLine.length + 1;
+        continue;
       }
     }
+    let workLine = line;
+    if (inComment) {
+      const closeAt = workLine.indexOf('-->');
+      if (closeAt < 0) { offset += rawLine.length + 1; continue; }
+      inComment = false;
+      workLine = ' '.repeat(closeAt + 3) + workLine.slice(closeAt + 3);
+    }
+    const opened = parseFenceOpen(workLine);
+    if (opened) {
+      fence = opened;
+      offset += rawLine.length + 1;
+      continue;
+    }
+    const unquoted = workLine.replace(/`+[^`\r\n]*`+/g, (s) => ' '.repeat(s.length));
+    if (re) {
+      const hit = re.exec(unquoted);
+      if (hit) return { index: offset + hit.index, length: hit[0].length };
+    } else {
+      const idx = unquoted.indexOf(marker);
+      if (idx >= 0) return { index: offset + idx, length: marker.length };
+    }
+    const openAt = unquoted.lastIndexOf('<!--');
+    if (openAt >= 0 && unquoted.indexOf('-->', openAt + 4) < 0) inComment = true;
     offset += rawLine.length + 1;
   }
   return null;
@@ -130,7 +167,8 @@ function readFence(lines: string[], openIdx: number): { end: number; body: strin
   const open = FENCE_OPEN_RE.exec(lines[openIdx]!);
   if (!open) return null;
   const indent = open[1]!;
-  const end = lines.findIndex((l, j) => j > openIdx && FENCE_CLOSE_RE.test(l));
+  const closeRe = new RegExp('^[ \\t]*`{' + open[2]!.length + ',}[ \\t]*$');
+  const end = lines.findIndex((l, j) => j > openIdx && closeRe.test(l));
   if (end < 0) return null;
   const body = lines.slice(openIdx + 1, end).map((l) => {
     const trimmedRight = l.replace(/\s+$/, '');
@@ -159,19 +197,21 @@ export function inlineBacktickAfter(doc: string, marker: string): string[] | nul
 }
 
 /** Looks immediately after a lead-in paragraph/list-item at leadIdx for an attached fenced shell block, stopping at headings,
- *  another canary marker, a new list item, an anchor, or a blank line unless the lead-in ends with a colon introducing a block.
- *  Returns undefined when no fence belongs to the lead-in, or a string[] (possibly empty) when a fence matched. */
-function scanAttachedFence(lines: string[], leadIdx: number): string[] | undefined {
+ *  another canary marker, a new list item, an anchor, an unindented fence when inside a list item, or a blank line unless the
+ *  lead-in ends with a colon introducing a block. Returns undefined when no fence belongs to the lead-in, or a string[] when matched. */
+function scanAttachedFence(lines: string[], leadIdx: number, listIndent: number): string[] | undefined {
   for (let j = leadIdx + 1; j < lines.length; j++) {
     const l = lines[j]!;
     if (HEADING_RE.test(l) || CANARY_MARKER_RE.test(l) || LIST_ITEM_INDENT_RE.test(l) || ANCHOR_ONLY_RE.test(l)) return undefined;
+    if (listIndent >= 0 && parseFenceOpen(l) && /^([ ]*)/.exec(l)![1]!.length <= listIndent) return undefined;
     const fence = readFence(lines, j);
     if (fence) return fence.body;
-    if (ANY_FENCE_RE.test(l)) return undefined;
+    if (parseFenceOpen(l)) return undefined;
     if (l.trim() === '') {
       let k = j + 1;
       while (k < lines.length && (lines[k]!.trim() === '' || (!CANARY_MARKER_RE.test(lines[k]!) && HTML_COMMENT_ONLY_RE.test(lines[k]!)))) k++;
       if (k < lines.length && BLOCK_INTRO_RE.test(lines[j - 1]!)) {
+        if (listIndent >= 0 && /^([ ]*)/.exec(lines[k]!)![1]!.length <= listIndent) return undefined;
         const afterBlank = readFence(lines, k);
         if (afterBlank) return afterBlank.body;
       }
@@ -182,28 +222,41 @@ function scanAttachedFence(lines: string[], leadIdx: number): string[] | undefin
 }
 
 /** Extracts route lines right after an HTML comment marker (<!-- install-canary:<id> -->) outside code spans and fences:
- *  either the fenced shell/plain block attached to that marker (before the next heading, marker, or new list item)
+ *  either the fenced shell/plain block attached to that marker (before the next heading, marker, or sibling list item)
  *  or, when no fenced block precedes the next blank line/heading/marker, an inline backtick command on the immediately
  *  following non-empty line (or remainder of the same line after the marker). */
 export function markerBlockAfter(doc: string, marker: string): string[] | null {
   const found = findHtmlMarker(doc, marker);
   if (!found) return null;
+  const lineStart = doc.lastIndexOf('\n', found.index) + 1;
+  const beforeMarker = doc.slice(lineStart, found.index);
+  const markerListMatch = LIST_ITEM_INDENT_RE.exec(beforeMarker);
+  const markerListIndent = markerListMatch ? markerListMatch[1]!.length : -1;
   const lines = doc.slice(found.index + found.length).split(/\r?\n/);
   const sameLine = lines[0]!.trim();
 
   if (sameLine) {
     if (HEADING_RE.test(sameLine) || CANARY_MARKER_RE.test(sameLine)) return null;
     const inlineCmd = inlineBacktick(sameLine);
-    const attached = scanAttachedFence(lines, 0);
+    const attached = scanAttachedFence(lines, 0, markerListIndent);
     if (attached !== undefined) return attached.length ? attached : null;
     return inlineCmd ? [inlineCmd] : null;
   }
 
   let firstIdx = -1;
+  let sawBlank = false;
   for (let i = 1; i < lines.length; i++) {
     const l = lines[i]!;
     if (HEADING_RE.test(l) || CANARY_MARKER_RE.test(l)) return null;
-    if (l.trim() === '' || ANCHOR_ONLY_RE.test(l) || HTML_COMMENT_ONLY_RE.test(l)) continue;
+    if (l.trim() === '') { sawBlank = true; continue; }
+    if (ANCHOR_ONLY_RE.test(l) || HTML_COMMENT_ONLY_RE.test(l)) continue;
+    if (markerListIndent >= 0) {
+      const nextItem = LIST_ITEM_INDENT_RE.exec(l);
+      if (nextItem && nextItem[1]!.length <= markerListIndent) return null;
+      const lineIndent = /^([ ]*)/.exec(l)![1]!.length;
+      if (sawBlank && lineIndent <= markerListIndent) return null;
+      if (parseFenceOpen(l) && lineIndent <= markerListIndent) return null;
+    }
     firstIdx = i;
     break;
   }
@@ -211,10 +264,12 @@ export function markerBlockAfter(doc: string, marker: string): string[] | null {
 
   const direct = readFence(lines, firstIdx);
   if (direct) return direct.body.length ? direct.body : null;
-  if (ANY_FENCE_RE.test(lines[firstIdx]!)) return null;
+  if (parseFenceOpen(lines[firstIdx]!)) return null;
 
   const firstInline = inlineBacktick(lines[firstIdx]!);
-  const attached = scanAttachedFence(lines, firstIdx);
+  const leadListMatch = markerListIndent >= 0 ? null : LIST_ITEM_INDENT_RE.exec(lines[firstIdx]!);
+  const leadListIndent = markerListIndent >= 0 ? markerListIndent : (leadListMatch ? leadListMatch[1]!.length : -1);
+  const attached = scanAttachedFence(lines, firstIdx, leadListIndent);
   if (attached !== undefined) return attached.length ? attached : null;
   return firstInline ? [firstInline] : null;
 }
@@ -240,7 +295,7 @@ export function blockAfter(doc: string, marker: string, nth = 0): string[] | nul
       if (nextItem && nextItem[1]!.length <= listIndent) return null;
       const lineIndent = /^([ ]*)/.exec(line)![1]!.length;
       if (sawBlank && lineIndent <= listIndent) return null;
-      if (ANY_FENCE_RE.test(line) && lineIndent <= listIndent) return null;
+      if (parseFenceOpen(line) && lineIndent <= listIndent) return null;
     }
     const fence = readFence(lines, i);
     if (fence) {
@@ -248,8 +303,9 @@ export function blockAfter(doc: string, marker: string, nth = 0): string[] | nul
       if (seen < nth) { i = fence.end; sawBlank = false; continue; }
       return fence.body;
     }
-    if (ANY_FENCE_RE.test(line)) {
-      const end = lines.findIndex((l, j) => j > i && FENCE_CLOSE_RE.test(l));
+    const nonShell = parseFenceOpen(line);
+    if (nonShell) {
+      const end = lines.findIndex((l, j) => j > i && isFenceClose(l, nonShell));
       if (end < 0) return null;
       i = end;
       sawBlank = false;

@@ -104,10 +104,10 @@ Every failure prints one code and a fix line. Codes are stable.
 ## Running it by hand
 
 ```bash
-CANARY_DEFAULT_DEST=<results folder> bash scripts/install-canary/run.sh   # what the automation runs
-bash scripts/install-canary/run.sh --tag v0.60.757.0     # one release again
-bash scripts/install-canary/run.sh --dest /tmp/canary    # publish somewhere else
-bash scripts/install-canary/run.sh --tag v0.60.757.0 --harness claude-code,codex   # some harnesses only (not promotable)
+CANARY_DEFAULT_DEST=<results folder> bash scripts/install-canary/run.sh                      # what the automation runs (posts commit status)
+CANARY_DEFAULT_DEST=<results folder> bash scripts/install-canary/run.sh --tag v0.60.757.0    # one release again (posts commit status)
+bash scripts/install-canary/run.sh --dest /tmp/canary                                        # publish somewhere else (no commit status)
+bash scripts/install-canary/run.sh --dest /tmp/canary --tag v0.60.757.0 --harness claude-code,codex   # some harnesses only (not promotable)
 ```
 
 The same arguments (`--candidate`, `--tag`, `--max`, `--harness`, `--dest`) can be left in `request.args` in the results folder, one request per line. The next run claims the file by renaming it and runs the first line. Once it has published it puts the other lines back; if it stops before then, it puts every line back ahead of any request written in the meantime. That is how the next stable candidate gets tested first.
