@@ -316,26 +316,35 @@ test('full sealed export shape follows preregistered claim sources when all OI c
         writeFileSync(join(results, 'gates.json'), JSON.stringify({ pilot: { pass: false } }) + '\n');
         // Pre-write a stale analysis file to prove full export overwrites it rather than copying stale rates.
         writeFileSync(join(results, 'comparisons.owner-identity.json'), JSON.stringify({ schema_version: 1, kind: 'owner-identity-analysis', cells: [{ cell: 'stale-cell' }], arms: [], hard_cases: [], family_c: [], row_p: [] }) + '\n');
+        // Remove verdicts.json for one completed carded trial to prove oiOnly aligns exp.trials, exp.cells, and README with no_verdicts exclusion.
+        const dropOne = records.find((r) => r.cell === 'carded')!;
+        rmSync(verdictsOf(dropOne));
       }
-      const { export: exp } = await exportRun({ repo: f3.repo, results, sealedRoot: root, receipt: receiptPath, custody: cloneCustody(f3, `custody-${kind}`), gh: f3.gh, log: () => undefined });
-      return exp;
+      const { out: expOut, export: exp } = await exportRun({ repo: f3.repo, results, sealedRoot: root, receipt: receiptPath, custody: cloneCustody(f3, `custody-${kind}`), gh: f3.gh, log: () => undefined });
+      return { exp, readme: readFileSync(join(expOut, 'README.md'), 'utf8') };
     } finally {
       rmSync(f3.tmp, { recursive: true, force: true });
     }
   };
 
-  const droppedExp = await runCase('all-dropped');
+  const { exp: droppedExp, readme: droppedReadme } = await runCase('all-dropped');
   expect(droppedExp.mode).toBe('full');
   expect((droppedExp.decisions as Array<{ decision: string }>)[0]!.decision).toBe('dropped');
-  const droppedOi = droppedExp.owner_identity as { cells: Array<{ cell: string }> };
+  const droppedOi = droppedExp.owner_identity as { cells: Array<{ cell: string; scored: number; excluded: Record<string, number> }> };
   expect(droppedOi).toBeDefined();
   expect(droppedOi.cells.map((c) => c.cell).sort()).toEqual(['carded', 'plain']);
   expect(droppedExp.per_task).toBeUndefined();
-  for (const c of Object.values(droppedExp.cells as Record<string, Record<string, unknown>>)) {
+  expect(droppedExp.trials).toEqual({ planned: 6, recorded: 6, scored: 5, excluded: 1 });
+  expect(droppedReadme).toContain('6 of 6 planned trials recorded, 1 excluded.');
+  const droppedCells = droppedExp.cells as Record<string, { n: number; task_clusters: number; excluded: number; usd_total: number | null }>;
+  expect(droppedCells.carded).toMatchObject({ n: 2, task_clusters: 2, excluded: 1 });
+  expect(droppedCells.plain).toMatchObject({ n: 3, task_clusters: 3, excluded: 0 });
+  expect(droppedOi.cells.find((c) => c.cell === 'carded')).toMatchObject({ scored: 2, excluded: { no_verdicts: 1 } });
+  for (const c of Object.values(droppedCells)) {
     expect(Object.keys(c).sort()).toEqual(['excluded', 'n', 'task_clusters', 'usd_total']);
   }
 
-  const mixedExp = await runCase('mixed');
+  const { exp: mixedExp } = await runCase('mixed');
   expect(mixedExp.mode).toBe('full');
   expect(mixedExp.owner_identity).toBeDefined();
   expect(Array.isArray(mixedExp.per_task)).toBe(true);

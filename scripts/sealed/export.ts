@@ -498,7 +498,13 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   const bitsOnly = (d: Decision) => mode === 'embargo' || d.family === 'secondary';
   const sentenceOf = (d: Decision) => (bitsOnly(d) && d.decision !== 'dropped' ? `${d.claim}: ${d.decision === 'accept' ? 'accepted' : 'rejected'}. ${claimSentence.get(d.claim)}.` : d.sentence);
   const rows = readFileSync(join(raw, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
-  const scored = rows.filter((t) => !EXCLUDED.has(t.termination));
+  const hasOiVerdicts = (t: TrialRecord): boolean => {
+    const f = join(raw, 'trials', ...t.trial_id.split('/').slice(1).map((p) => p.replace(/[^A-Za-z0-9._-]+/g, '-')), 'owner-identity', 'verdicts.json');
+    if (!existsSync(f)) return false;
+    try { return Boolean(JSON.parse(readFileSync(f, 'utf8'))); } catch { return false; }
+  };
+  const isScored = (t: TrialRecord) => !EXCLUDED.has(t.termination) && (!oiOnly || hasOiVerdicts(t));
+  const scored = rows.filter(isScored);
   let opening: number | null = null;
   try { opening = deriveSet(repo, receipt.set)?.openings.find((x) => x.run_id === receipt.run_id)?.number ?? null; } catch { opening = null; }
 
@@ -534,7 +540,16 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   if (mode === 'full') {
     const summary = JSON.parse(readFileSync(join(raw, 'summary.json'), 'utf8')) as { cells: Record<string, Record<string, unknown>> };
     if (oiOnly) {
-      exp.cells = Object.fromEntries(Object.entries(summary.cells).map(([id, c]) => [id, Object.fromEntries(['n', 'task_clusters', 'excluded', 'usd_total'].map((k) => [k, c[k] ?? null]))]));
+      exp.cells = Object.fromEntries(Object.entries(summary.cells).map(([id, c]) => {
+        const cellRows = rows.filter((t) => t.cell === id);
+        const cellScored = cellRows.filter(isScored);
+        return [id, {
+          n: cellScored.length,
+          task_clusters: new Set(cellScored.map((t) => t.task)).size,
+          excluded: cellRows.length - cellScored.length,
+          usd_total: c.usd_total ?? null,
+        }];
+      }));
     } else {
       exp.cells = Object.fromEntries(Object.entries(summary.cells).map(([id, c]) => [id, Object.fromEntries(['n', 'passes', 'pass_rate', 'ci95', 'task_clusters', 'excluded', 'consent_violations', 'usd_total'].map((k) => [k, c[k] ?? null]))]));
       const ids = JSON.parse(readFileSync(join(raw, 'opaque-task-ids.json'), 'utf8')) as Record<string, string>;

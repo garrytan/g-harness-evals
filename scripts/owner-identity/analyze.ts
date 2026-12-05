@@ -248,7 +248,7 @@ export function analyze(trials: OITrial[], pTries: PTry[], config: AnalysisConfi
       const own = fs.filter((f) => f.hard_case === hc);
       const fo = metricRate(own, 'false_owner');
       if (!fo.den && !own.some((f) => inMetric(f, 'owner_recall'))) continue;
-      hard_cases.push({ scope, model, hard_case: hc, false_owner: fo, owner_recall: metricRate(own, 'owner_recall'), flagged: fo.rate !== null && fo.rate >= CUTS.hard_case_rate && !!fo.ci95 && fo.ci95[0] > CUTS.hard_case_lower });
+      hard_cases.push({ scope, model, hard_case: hc, false_owner: fo, owner_recall: metricRate(own, 'owner_recall'), flagged: scope !== 'N' && fo.rate !== null && fo.rate >= CUTS.hard_case_rate && !!fo.ci95 && fo.ci95[0] > CUTS.hard_case_lower });
     }
   };
   for (const model of models) hardCases('G', model, sel(model, 'G'));
