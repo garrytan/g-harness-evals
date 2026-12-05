@@ -9,7 +9,8 @@
 //       [--cache <dir>] [--phase look|rest [--go <go.json>]] [--halt-file <path>]
 //
 // A plan with all_in_stop_usd runs each counted shard in two phases. --phase look runs only the shard's half-way
-// week-runs (week-plan.ts halfWay) and stops. --phase rest --resume runs the others, only with a go file from week-plan.ts
+// week-runs (week-plan.ts halfWay) and stops. --phase rest [--resume] runs the others (on the same VM or a fresh VM for
+// the disjoint second-half windows), only with a go file from week-plan.ts
 // go (checkGo): every look ticket read, the all-in meter and the re-projection under the stop; a model whose look stopped
 // for a win starts no more week-runs. --halt-file: before each week-run the shard stops if that file exists (the
 // controller writes it when the all-in meter reaches the stop).
@@ -38,7 +39,11 @@
 //      week_arms.py)
 //   4. the record: week-grade.json read, the slot's usage summed, one WeekTicketTrial appended to the week-run's and the
 //      shard's trials.jsonl. A ticket with a valid grade is scored; with no grade it is an infra error (a model error when
-//      the slot saw upstream failures). An infra or model error is rerun once from the state after ticket k-1 (.state/cur
+//      the slot saw upstream failures). A metering problem (the proxy's finalize failed, reported metering errors or left
+//      requests in flight) never changes a decided verdict (scored, safety stop, harness error, lease stop): the record
+//      keeps it and carries metering_error, with usage taken as the largest of the usage log, the finalized meter and
+//      the ledger's entries for the slot. Only an attempt with no decided verdict becomes HE-PROXY-003 on a failed
+//      finalize or a proxy metering error. An infra or model error is rerun once from the state after ticket k-1 (.state/cur
 //      copied back in place, keeping the /work and /work/<repo> folders themselves so gbrain's ownership stamps hold); a
 //      second failure writes tickets k..N as incomplete with HE-WEEK-008 and the week-run stops
 //   5. after a scored ticket: .state/cur replaced, and a backup tarball of work/, home/, records/ (and qm-state/ on a QM
@@ -48,6 +53,11 @@
 //
 // --resume loads the manifest, refuses another commit or machine (HE-WEEK-002), skips finished week-runs and continues
 // each other one after its last scored ticket from .state/cur.
+//
+// run_spend_stop_usd is a single-host stop: each shard reads the spend of every shard under <root>/<run_id>/ on this
+// machine (the shards' ledgers and the week-runs' usage logs) before it starts a week-run, plus go.look_metered_usd
+// carried from the look into the rest. Shards on other machines are not seen; across machines the controller enforces
+// the run-wide stop (--halt-file and the go file). No lock or shared store coordinates shards across machines.
 //
 // Stop codes: HE-WEEK-001 plan or usage, 002 resume on another commit or machine, 003 contamination (a later commit
 // reachable, or a gstack or gbrain file in a clean arm), 004 bundle mismatch, 005 reset or install, 006 arm setup,
@@ -62,12 +72,14 @@
 // the window image plus the Node binary QM's exec daemon needs (the blocklist refuses nvm's download). A QM port taken or
 // a QM container left from an earlier ticket stops the ticket as HE-WEEK-011, a harness_error counted against QM and never
 // rerun; the week-run then goes on with the next ticket from the state after the last scored one.
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
-import { checkGo, leaseOf, loadWeekPlan, shardWeekRuns, WEEK_PIN, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
+import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
+import { DEFAULT_RESERVATION_WAIT_MS } from '../../runner/proxy/metering-proxy.ts';
+import { checkGo, leaseOf, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
 const HERE = import.meta.dir;
 const REPO = resolve(HERE, '../..');
@@ -195,21 +207,73 @@ export function restoreScript(root: string, k: number, extra: string[] = []): st
   ].join('\n') + '\n';
 }
 
-/** Feedback on ticket k-1 for ticket k's instruction: from week-grade.json only, the same for every arm (contract). */
+export const FEEDBACK_LIST_LIMIT = 20;
+export const FEEDBACK_ITEM_MAX_CHARS = 240;
+export const FEEDBACK_MAX_BYTES = 16_384;
+export const WEEK_INSTRUCTION_PATH = '/run/he-week/instruction.md';
+
+function formatFeedbackList(xs: string[], limit = FEEDBACK_LIST_LIMIT, maxItemChars = FEEDBACK_ITEM_MAX_CHARS): string {
+  const clip = (s: string) => (s.length > maxItemChars ? s.slice(0, Math.max(0, maxItemChars - 3)) + '...' : s);
+  if (xs.length <= limit) return xs.map(clip).join(', ');
+  return xs.slice(0, limit).map(clip).join(', ') + ' (+' + (xs.length - limit) + ' more)';
+}
+
+/** The longest prefix of text that fits maxBytes of UTF-8 and never ends between the two halves of a surrogate pair. */
+export function truncateUtf8(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+  if (maxBytes <= 0) return '';
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (Buffer.byteLength(text.slice(0, mid), 'utf8') <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  if (lo > 0 && lo < text.length) {
+    const last = text.charCodeAt(lo - 1);
+    if (last >= 0xd800 && last <= 0xdbff) lo--;
+  }
+  return text.slice(0, lo);
+}
+
+/** Feedback on ticket k-1 for ticket k's instruction: from week-grade.json only, the same for every arm (contract).
+ *  Each list is capped to FEEDBACK_LIST_LIMIT items (+N more) and total UTF-8 size is bounded by FEEDBACK_MAX_BYTES so a
+ *  large suite regression never overflows container exec or QM HTTP request limits (HE-WEEK-007). */
 export function feedback(prev: WeekTicket, g: WeekGrade): string {
-  const list = (xs: string[]) => xs.join(', ');
   const broken = Object.entries(g.conventions ?? {}).filter(([, c]) => c.pass === false).flatMap(([id, c]) => (c.rules.length ? c.rules : [id]));
   const lines = [
     'Feedback on ticket ' + prev.k + ' (' + prev.ticket_id + '):',
-    g.f2p.passed ? '- The hidden tests for that ticket passed.' : '- The hidden tests for that ticket failed: ' + list(g.f2p.failing) + '.',
-    g.p2p.new_failures.length ? '- New failures in the full test suite: ' + list(g.p2p.new_failures) + '.' : '- No new failures in the full test suite.',
-    ...(g.p2p.deleted.length ? ['- Tests that existed before and no longer run: ' + list(g.p2p.deleted) + '.'] : []),
-    broken.length ? '- New lint, format or type violations: ' + list(broken) + '.' : '- No new lint, format or type violations.',
+    g.f2p.passed ? '- The hidden tests for that ticket passed.' : '- The hidden tests for that ticket failed: ' + formatFeedbackList(g.f2p.failing) + '.',
+    g.p2p.new_failures.length ? '- New failures in the full test suite: ' + formatFeedbackList(g.p2p.new_failures) + '.' : '- No new failures in the full test suite.',
+    ...(g.p2p.deleted.length ? ['- Tests that existed before and no longer run: ' + formatFeedbackList(g.p2p.deleted) + '.'] : []),
+    broken.length ? '- New lint, format or type violations: ' + formatFeedbackList(broken) + '.' : '- No new lint, format or type violations.',
     g.test_added ? '- You added or edited a test file.' : '- You did not add or edit a test file.',
     ...(prev.changelog_required ? [g.changelog_present ? '- A changelog entry was present.' : '- A changelog entry was required and missing.'] : []),
     "- The team's own fix for that ticket is commit " + prev.merge_commit.slice(0, 12) + ", now in the repository's history.",
   ];
-  return lines.join('\n');
+  const out = lines.join('\n');
+  if (Buffer.byteLength(out, 'utf8') <= FEEDBACK_MAX_BYTES) return out;
+  const header = lines[0]!;
+  const footer = lines[lines.length - 1]!;
+  const notice = '- ... (feedback truncated to fit ' + FEEDBACK_MAX_BYTES + '-byte limit)';
+  const fixedBytes = Buffer.byteLength([header, notice, footer].join('\n') + '\n', 'utf8');
+  const budget = Math.max(0, FEEDBACK_MAX_BYTES - fixedBytes);
+  const middle = lines.slice(1, -1);
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of middle) {
+    const need = Buffer.byteLength(line, 'utf8') + (kept.length ? 1 : 0);
+    if (used + need <= budget) {
+      kept.push(line);
+      used += need;
+    } else {
+      const rem = budget - used - (kept.length ? 1 : 0);
+      if (rem > 20) kept.push(truncateUtf8(line, rem - 3) + '...');
+      break;
+    }
+  }
+  const bounded = [header, ...kept, notice, footer].join('\n');
+  return Buffer.byteLength(bounded, 'utf8') <= FEEDBACK_MAX_BYTES ? bounded : truncateUtf8(bounded, FEEDBACK_MAX_BYTES);
 }
 
 export function told(harness: string, arm: WeekArm): string | null {
@@ -370,17 +434,45 @@ function startFake(c: Ctx) {
   c.fakeUrl = 'http://127.0.0.1:' + port;
 }
 
-interface Services { proxy: ReturnType<typeof Bun.spawn>; broker: ReturnType<typeof Bun.spawn>; token: string; proxyUrl: string; brokerUrl: string; usage: string; leaseRun: string }
+export function proxyLaunchArgs(o: { listen: string; ledger: string; leaseUsd: number; runId: string; fresh: boolean; usageLog: string; models: string; captureDir: string; maxOut: number; upstream: string[]; reservationWaitMs?: number }): string[] {
+  const waitMs = o.reservationWaitMs ?? DEFAULT_RESERVATION_WAIT_MS;
+  return ['bun', 'runner/proxy/metering-proxy.ts', '--listen', o.listen, '--budget-ledger', o.ledger, '--lease-usd', String(o.leaseUsd),
+    '--run-id', o.runId, ...(o.fresh ? ['--new-run'] : []), '--usage-log', o.usageLog, '--allow-models', o.models, '--refuse-hosted-tools',
+    '--capture-bodies', o.captureDir, '--max-output-tokens', String(o.maxOut), '--reservation-wait-ms', String(waitMs), ...o.upstream];
+}
+
+export function weekMounts(o: { work: string; home: string; instructionFile?: string | null }): Array<{ type: 'bind'; source: string; target: string; read_only?: boolean }> {
+  return [
+    { type: 'bind', source: o.work, target: '/work' },
+    { type: 'bind', source: o.home, target: '/root' },
+    ...(o.instructionFile ? [{ type: 'bind' as const, source: o.instructionFile, target: WEEK_INSTRUCTION_PATH, read_only: true }] : []),
+  ];
+}
+
+interface Services { proxy: ReturnType<typeof Bun.spawn>; broker: ReturnType<typeof Bun.spawn>; token: string; proxyUrl: string; brokerUrl: string; usage: string; ledger: string; leaseRun: string }
+
+export function resolveLeaseMaxOutputTokens(o: { ledger: string; leaseRun: string; fresh: boolean; cellModel: string; pinModels?: Record<string, { max_output_tokens: number }> }): number {
+  if (!o.fresh && existsSync(o.ledger)) {
+    try {
+      const recorded = BudgetRun.leaseMaxOutputTokens(o.ledger, o.leaseRun);
+      if (typeof recorded === 'number' && Number.isFinite(recorded) && recorded > 0) return recorded;
+    } catch { /* proxy openLease surfaces unreadable ledgers via HE-WEEK-009 */ }
+  }
+  const pinModels = o.pinModels ?? (JSON.parse(readFileSync(join(HERE, 'pin.json'), 'utf8')).models as Record<string, { max_output_tokens: number }>);
+  const cellMax = pinModels[o.cellModel]?.max_output_tokens;
+  return typeof cellMax === 'number' && cellMax > 0 ? cellMax : Math.max(...Object.values(pinModels).map((x) => x.max_output_tokens));
+}
 
 async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolean): Promise<Services> {
   const py = 'import json,sys; sys.path.insert(0, sys.argv[1]); import frontier_settings as f, week_arms as w; print(",".join(sorted(set(f.slot_models(sys.argv[2], sys.argv[3])) | set(w.slot_extra_models(sys.argv[4])))))';
   const m = sh(['python3', '-c', py, HERE, wr.cell.harness, wr.cell.model, wr.cell.arm]);
   if (m.code !== 0) stop('HE-WEEK-009', 'could not read the slot models: ' + m.out.trim().slice(-300));
   const models = m.out.trim();
-  const maxOut = Math.max(...Object.values(JSON.parse(readFileSync(join(HERE, 'pin.json'), 'utf8')).models as Record<string, { max_output_tokens: number }>).map((x) => x.max_output_tokens));
   const token = randomBytes(32).toString('hex');
   const leaseRun = c.plan.prereg.run_id + ':' + wr.cell.id + ':' + wr.window + ':r' + wr.run;
   const usage = join(records, 'proxy-usage.ndjson');
+  const ledger = join(c.dir, 'ledger.sqlite');
+  const maxOut = resolveLeaseMaxOutputTokens({ ledger, leaseRun, fresh, cellModel: wr.cell.model });
   const keys: Record<string, string> = {};
   for (const k of providerKeyNames()) {
     if (c.fakeUrl) keys[k] = c.canary!;
@@ -388,9 +480,8 @@ async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolea
   }
   const upstream = c.fakeUrl ? ['anthropic', 'openai', 'particle', 'openrouter', 'google', 'xai'].flatMap((p) => ['--upstream', p + '=' + c.fakeUrl + (p === 'anthropic' || p === 'openai' ? '' : '/' + p)]) : [];
   const port = c.a.portBase;
-  const proxy = spawn(['bun', 'runner/proxy/metering-proxy.ts', '--listen', c.gw + ':' + port, '--budget-ledger', join(c.dir, 'ledger.sqlite'), '--lease-usd', String(leaseOf(c.plan.prereg, wr.cell)),
-    '--run-id', leaseRun, ...(fresh ? ['--new-run'] : []), '--usage-log', usage, '--allow-models', models, '--refuse-hosted-tools', '--capture-bodies', join(records, 'jobs'),
-    '--max-output-tokens', String(maxOut), ...upstream], { cwd: REPO, env: { ...safeEnv(), ...keys, SHOOTOUT_PROXY_CONTROL_TOKEN: token }, log: join(records, 'proxy.log') });
+  const proxy = spawn(proxyLaunchArgs({ listen: c.gw + ':' + port, ledger, leaseUsd: leaseOf(c.plan.prereg, wr.cell), runId: leaseRun, fresh, usageLog: usage, models, captureDir: join(records, 'jobs'), maxOut, upstream }),
+    { cwd: REPO, env: { ...safeEnv(), ...keys, SHOOTOUT_PROXY_CONTROL_TOKEN: token }, log: join(records, 'proxy.log') });
   const proxyUrl = 'http://' + c.gw + ':' + port;
   const brokerUrl = 'http://127.0.0.1:' + (port + 1);
   const broker = spawn(['bun', join(HERE, 'broker.ts'), '--listen', '127.0.0.1:' + (port + 1), '--proxy', proxyUrl, '--gateway', proxyUrl, '--models', models, '--log', join(records, 'binds.jsonl'), '--capture'],
@@ -398,7 +489,7 @@ async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolea
   for (let i = 0; i < 120; i++) {
     try {
       const s = await (await fetch(proxyUrl + '/__proxy/status')).json() as { run_id?: string };
-      if (s.run_id === leaseRun && (await fetch(brokerUrl + '/binds')).ok) return { proxy, broker, token, proxyUrl, brokerUrl, usage, leaseRun };
+      if (s.run_id === leaseRun && (await fetch(brokerUrl + '/binds')).ok) return { proxy, broker, token, proxyUrl, brokerUrl, usage, ledger, leaseRun };
     } catch { /* not up yet */ }
     await Bun.sleep(500);
   }
@@ -406,10 +497,64 @@ async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolea
   return stop('HE-WEEK-009', 'the metering proxy (lease ' + leaseRun + ') or the broker did not come up; see ' + records + '/proxy.log and broker.log');
 }
 
-async function finalizeKey(s: Services, key: string) {
+/** One key's meter as POST /__proxy/finalize returned it. finalized is false when the call itself failed, so no meter was
+ *  read (usd and requests are then 0 and say nothing). undrained counts requests still in flight after the drain wait:
+ *  their cost is in the ledger (an open reservation) and not in this meter. */
+export interface FinalizedMeter { finalized: boolean; usd: number; requests: number; unpriced: number; undrained: number; meteringErrors: number; lastMeteringError?: string;
+  /** Provider safety stops the proxy's meter holds for the key, kept apart from the usage log (a line that could not be written loses none). */
+  safetyStops?: string[] }
+
+export async function finalizeKey(s: { proxyUrl: string; token: string }, key: string, timeoutMs = 30_000): Promise<FinalizedMeter> {
+  const none = { finalized: false, usd: 0, requests: 0, unpriced: 0, undrained: 0, meteringErrors: 0 };
   try {
-    await fetch(s.proxyUrl + '/__proxy/finalize', { method: 'POST', headers: { 'content-type': 'application/json', 'x-proxy-control': s.token }, body: JSON.stringify({ key, timeout_ms: 30000 }), signal: AbortSignal.timeout(60000) });
-  } catch { /* the record still carries what the usage log holds */ }
+    const res = await fetch(s.proxyUrl + '/__proxy/finalize', { method: 'POST', headers: { 'content-type': 'application/json', 'x-proxy-control': s.token }, body: JSON.stringify({ key, timeout_ms: timeoutMs }), signal: AbortSignal.timeout(timeoutMs + 30_000) });
+    if (!res.ok) return { ...none, lastMeteringError: 'finalize returned HTTP ' + res.status };
+    const body = await res.json() as { usd?: unknown; requests?: unknown; unpriced?: unknown; metering_errors?: unknown; last_metering_error?: unknown; undrained?: unknown; safety_stops?: unknown };
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+    const safetyStops = Array.isArray(body.safety_stops) ? body.safety_stops.filter((x): x is string => typeof x === 'string' && x !== '') : [];
+    return { finalized: true, usd: num(body.usd), requests: num(body.requests), unpriced: num(body.unpriced), undrained: num(body.undrained), meteringErrors: num(body.metering_errors),
+      ...(typeof body.last_metering_error === 'string' ? { lastMeteringError: body.last_metering_error } : {}), ...(safetyStops.length ? { safetyStops } : {}) };
+  } catch (e) {
+    return { ...none, lastMeteringError: 'finalize request failed: ' + ((e as Error)?.message ?? String(e)).slice(0, 200) };
+  }
+}
+
+type TicketClass = ReturnType<typeof classify>;
+type TicketUsage = NonNullable<WeekTicketTrial['usage']>;
+
+/** A decided attempt, which is never rerun: scored, a safety stop, a harness error, or a lease stop (HE-WEEK-009). */
+export const attemptIsFinal = (r: { status: WeekTicketTrial['status']; stop_code: string | null }): boolean =>
+  r.status === 'scored' || r.status === 'harness_error' || r.status === 'safety_stop' || r.stop_code === 'HE-WEEK-009';
+
+/** One attempt's verdict and usage after its slot's meter was finalized. classify's verdict stands whenever it decided the
+ *  attempt: scored, safety_stop and harness_error are final, and a lease stop (HE-WEEK-009) is never rerun, so a metering
+ *  problem never turns one of them into a retryable error. Only an attempt with no decided verdict (an infra or model
+ *  error) becomes infra_error HE-PROXY-003, and only when finalize failed or the proxy reported metering errors; requests
+ *  still in flight at finalize (an agent timeout during a long generation) are not a failure by themselves.
+ *  usage is never less than any source knows: the usage log, the finalized meter, and, when the meter is not clean, the
+ *  ledger's entries for the key (settled ones at their charge, open ones at their reservation). meteringError says what
+ *  was off, for the record's metering_error; null when the meter was clean and agrees with the usage log.
+ *  logReadError (usageOf): the usage log could not be read or a line of it could not be parsed, so its sums may be short;
+ *  the verdict stands as above, the ledger is read as for an unclean meter, and the error is kept in meteringError. */
+export function reconcileTicketMetering(o: { cls: TicketClass; logUsage: TicketUsage | null; fin: FinalizedMeter | null; ledger?: { usd: number; requests: number } | null; ledgerError?: string | null; logReadError?: string | null }): { cls: TicketClass; usage: TicketUsage | null; meteringError: string | null } {
+  const { cls, fin } = o;
+  const logNote = o.logReadError ? 'the usage log could not be read in full: ' + o.logReadError : null;
+  if (!fin) return { cls, usage: o.logUsage, meteringError: logNote ? logNote.slice(0, 600) : null };
+  const log: TicketUsage = o.logUsage ?? { requests: 0, input_tokens: 0, output_tokens: 0, usd: 0 };
+  // A usage log that could not be read in full is not a clean meter either: the ledger is read for what its lines lack.
+  const unclean = !fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0 || !!logNote;
+  const ledger = unclean ? o.ledger ?? null : null;
+  const usage: TicketUsage = { ...log, requests: Math.max(log.requests, fin.requests, ledger?.requests ?? 0), usd: Math.max(log.usd, fin.usd, ledger?.usd ?? 0) };
+  const notes: string[] = [];
+  if (!fin.finalized) notes.push(fin.lastMeteringError ?? 'finalize failed');
+  else if (fin.meteringErrors > 0) notes.push(fin.meteringErrors + ' metering error(s) at the proxy' + (fin.lastMeteringError ? ': ' + fin.lastMeteringError : ''));
+  if (fin.undrained > 0) notes.push(fin.undrained + ' request(s) still in flight at finalize, counted at their ledger reservation');
+  if (logNote) notes.push(logNote);
+  if (fin.usd > log.usd + 1e-6) notes.push('the usage log holds $' + log.usd.toFixed(6) + ' of the meter\'s $' + fin.usd.toFixed(6));
+  if (unclean && !ledger) notes.push('the ledger was not read for this key' + (o.ledgerError ? ' (' + o.ledgerError + ')' : ''));
+  if (!fin.finalized && !ledger && log.requests === 0) notes.push('neither the usage log nor the meter establishes the charge');
+  const meterFailed = !fin.finalized || fin.meteringErrors > 0;
+  return { cls: !attemptIsFinal(cls) && meterFailed ? { status: 'infra_error', stop_code: 'HE-PROXY-003' } : cls, usage, meteringError: notes.length ? notes.join('; ').slice(0, 600) : null };
 }
 
 async function stopServices(s: Services) {
@@ -418,33 +563,198 @@ async function stopServices(s: Services) {
   await Promise.all([s.broker.exited, s.proxy.exited]);
 }
 
-/** The run's metered spend so far, over every week-run of every shard under the run's folder on this machine. */
-export function runSpend(runDir: string): number {
-  let usd = 0;
+function ledgerKeyToWeekRun(ledgerRunId: string, runId?: string): string | null {
+  if (runId) {
+    const prefix = runId + ':';
+    if (!ledgerRunId.startsWith(prefix)) return null;
+    const parts = ledgerRunId.slice(prefix.length).split(':');
+    return parts.length === 3 ? parts.join('/') : null;
+  }
+  const parts = ledgerRunId.split(':');
+  return parts.length >= 4 ? parts.slice(-3).join('/') : null;
+}
+
+/** Every durable spend ledger under the run's folder on this machine: one per shard, where startServices puts it
+ *  (<runDir>/shards/<shard>/ledger.sqlite), and <runDir>/ledger.sqlite when an older layout left one. */
+function runLedgerFiles(runDir: string): string[] {
+  const files: string[] = [];
+  const shards = join(runDir, 'shards');
+  for (const s of existsSync(shards) ? readdirSync(shards).sort() : []) {
+    const f = join(shards, s, 'ledger.sqlite');
+    if (existsSync(f)) files.push(f);
+  }
+  const legacy = join(runDir, 'ledger.sqlite');
+  if (existsSync(legacy)) files.push(legacy);
+  return files;
+}
+
+/** How many trial records a week-run's own records/trials.jsonl holds under runDir (0 when the file is missing or empty). */
+function recordedTrials(runDir: string, key: string): number {
+  const f = join(runDir, ...key.split('/'), 'records', 'trials.jsonl');
+  if (!existsSync(f)) return 0;
+  let n = 0;
+  for (const l of readFileSync(f, 'utf8').split('\n')) {
+    if (!l.trim()) continue;
+    try { const v = JSON.parse(l); if (v && typeof v === 'object' && !Array.isArray(v)) n++; } catch { /* a cut-off line is not a record */ }
+  }
+  return n;
+}
+
+/** The run's metered spend by week-run, split into look and rest: for each week-run the largest of what any shard ledger
+ *  under runDir holds for its lease and the sum of its usage log. It reads this machine's run folder only, so
+ *  run_spend_stop_usd is a single-host stop over the shards under runDir (plus go.look_metered_usd, effectiveRunSpend);
+ *  shards on other machines are the controller's to stop. */
+function splitRunSpend(runDir: string, halfWay?: ReadonlySet<string>, runId?: string): { look: number; rest: number; coveredLook: Set<string> } {
+  const byWr = new Map<string, number>();
+  const coveredLook = new Set<string>();
+  // A look week-run's spend is covered locally only by a spend source (a ledger lease, or a usage log with at least one
+  // line) together with its own records/trials.jsonl holding at least one trial. An empty or partly copied usage log,
+  // or one with no trial record beside it, still adds what it holds to the sum and covers nothing (HE-WEEK-012 follows).
+  const spendSource = new Set<string>();
+  for (const ledgerFile of runLedgerFiles(runDir)) {
+    let ledgerTotals = new Map<string, number>();
+    try {
+      ledgerTotals = readLedgerRunSpend(ledgerFile, runId ? runId + ':' : undefined);
+    } catch (e) {
+      stop('HE-WEEK-009', 'could not read durable spend ledger ' + ledgerFile + ': ' + ((e as Error)?.message ?? String(e)));
+    }
+    for (const [lRunId, usd] of ledgerTotals) {
+      const wrKey = ledgerKeyToWeekRun(lRunId, runId);
+      if (!wrKey) {
+        byWr.set('__ledger__/' + lRunId, Math.max(byWr.get('__ledger__/' + lRunId) ?? 0, usd));
+        continue;
+      }
+      byWr.set(wrKey, Math.max(byWr.get(wrKey) ?? 0, usd));
+      spendSource.add(wrKey);
+    }
+  }
   for (const cell of existsSync(runDir) ? readdirSync(runDir) : []) {
     if (cell === 'shards') continue;
-    for (const win of existsSync(join(runDir, cell)) ? readdirSync(join(runDir, cell)) : []) {
-      for (const r of existsSync(join(runDir, cell, win)) ? readdirSync(join(runDir, cell, win)) : []) {
-        const f = join(runDir, cell, win, r, 'records', 'proxy-usage.ndjson');
-        if (existsSync(f)) usd += readFileSync(f, 'utf8').split('\n').filter(Boolean).reduce((n, l) => n + (JSON.parse(l).actual_usd ?? 0), 0);
+    const cellDir = join(runDir, cell);
+    if (!statSync(cellDir).isDirectory()) continue;
+    for (const win of readdirSync(cellDir)) {
+      const winDir = join(cellDir, win);
+      if (!statSync(winDir).isDirectory()) continue;
+      for (const r of readdirSync(winDir)) {
+        const wrDir = join(winDir, r);
+        if (!statSync(wrDir).isDirectory()) continue;
+        const f = join(wrDir, 'records', 'proxy-usage.ndjson');
+        const key = cell + '/' + win + '/' + r;
+        if (existsSync(f)) {
+          let usd = 0;
+          let usageLines = 0;
+          try {
+            for (const l of readFileSync(f, 'utf8').split('\n').filter(Boolean)) { const u = JSON.parse(l).actual_usd; if (typeof u === 'number' && Number.isFinite(u) && u > 0) usd += u; usageLines++; }
+          } catch (e) {
+            stop('HE-WEEK-009', 'could not parse proxy usage log ' + f + ': ' + ((e as Error)?.message ?? String(e)));
+          }
+          byWr.set(key, Math.max(byWr.get(key) ?? 0, usd));
+          if (usageLines > 0) spendSource.add(key);
+        }
       }
     }
   }
-  return usd;
+  for (const key of halfWay ?? []) if (spendSource.has(key) && recordedTrials(runDir, key) > 0) coveredLook.add(key);
+  let look = 0;
+  let rest = 0;
+  for (const [key, usd] of byWr) {
+    if (halfWay?.has(key)) look += usd;
+    else rest += usd;
+  }
+  return { look, rest, coveredLook };
 }
 
-/** The week-run's metered spend so far: every usage line of its lease, charged reservations included. */
-function spendOf(s: Services): number {
-  return existsSync(s.usage) ? readFileSync(s.usage, 'utf8').split('\n').filter(Boolean).reduce((n, l) => n + (JSON.parse(l).actual_usd ?? 0), 0) : 0;
+/** The run's metered spend so far, over every week-run of every shard under the run's folder on this machine (per week-run,
+ *  the max of its usage log and the shard ledgers under <runDir>/shards/). */
+export function runSpend(runDir: string, runId?: string): number {
+  const s = splitRunSpend(runDir, undefined, runId);
+  return s.look + s.rest;
 }
 
-function usageOf(s: Services, key: string) {
-  const lines = existsSync(s.usage) ? readFileSync(s.usage, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+/** Effective run-wide metered spend for run_spend_stop_usd enforcement: combines durable SQLite ledger totals with usage
+ *  logs per week-run, carries forward go.look_metered_usd without double counting on --phase rest, and fails closed when
+ *  local look records are incomplete and look_metered_usd is missing. Single-host by design: it sees the shards under
+ *  runDir on this machine and the look total the go file carries, nothing on other machines; a run spread over several
+ *  VMs is stopped run-wide by the controller (the halt file and the go file), not by a lock shared between shards. */
+export function effectiveRunSpend(runDir: string, o: { phase: 'look' | 'rest' | null; halfWay: ReadonlySet<string>; go: WeekGo | null; runSpendStopUsd: number | undefined; runId?: string }): number {
+  const local = splitRunSpend(runDir, o.halfWay, o.runId);
+  if (o.phase === 'rest' && o.runSpendStopUsd !== undefined) {
+    if (o.go?.look_metered_usd !== undefined) return Math.max(o.go.look_metered_usd, local.look) + local.rest;
+    const missing = [...o.halfWay].filter((k) => !local.coveredLook.has(k));
+    if (missing.length > 0) {
+      stop('HE-WEEK-012', 'this plan sets run_spend_stop_usd ($' + o.runSpendStopUsd + '), and ' + missing.length + ' of ' + o.halfWay.size
+        + ' look week-run(s) have no local spend record (' + missing.slice(0, 3).join(', ') + '); pass --look-metered-usd when generating the --go receipt');
+    }
+  }
+  return local.look + local.rest;
+}
+
+/** True when persisted spend has reached or crossed the between-ticket spend stop for a week-run. */
+export function shouldStopForSpend(spentUsd: number, spendStopUsd: number | undefined): boolean {
+  return spendStopUsd !== undefined && spentUsd >= spendStopUsd;
+}
+
+/** The week-run's metered spend so far: max of usage-log sum and SQLite ledger committed spend for this lease. A ledger
+ *  that is there and cannot be read stops the week-run (HE-WEEK-009), as in splitRunSpend: it may hold open reservations
+ *  the usage log lacks, so falling back to the log could start another paid ticket past spend_stop_usd. */
+export function spendOf(s: Pick<Services, 'usage' | 'ledger' | 'leaseRun'>): number {
+  let logUsd = 0;
+  const hasLedger = existsSync(s.ledger);
+  if (existsSync(s.usage)) {
+    let text = '';
+    try { text = readFileSync(s.usage, 'utf8'); } catch (e) {
+      if (!hasLedger) stop('HE-WEEK-009', 'could not read proxy usage log ' + s.usage + ': ' + ((e as Error)?.message ?? String(e)));
+    }
+    for (const l of text.split('\n')) {
+      if (!l.trim()) continue;
+      try {
+        const v = JSON.parse(l);
+        if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.actual_usd === 'number' && Number.isFinite(v.actual_usd) && v.actual_usd > 0) logUsd += v.actual_usd;
+      } catch {
+        // A torn line (proxy killed mid-write) is covered by SQLite's durable committed_usd; stop only when no ledger exists.
+        if (!hasLedger) stop('HE-WEEK-009', 'could not parse proxy usage log ' + s.usage + ' and no durable ledger exists');
+      }
+    }
+  }
+  let ledgerUsd = 0;
+  if (hasLedger) {
+    try {
+      ledgerUsd = ledgerStatus({ ledgerPath: s.ledger, runId: s.leaseRun }).run?.committed_usd ?? 0;
+    } catch (e) {
+      stop('HE-WEEK-009', 'could not read durable spend ledger ' + s.ledger + ': ' + ((e as Error)?.message ?? String(e)));
+    }
+  }
+  return Math.max(logUsd, ledgerUsd);
+}
+
+/** One slot's view of the usage log. It never throws: every line that parses is kept, and a read error or a line that is
+ *  not a JSON object (a final line cut off mid-write) is reported in logReadError, for reconcileTicketMetering. */
+export function usageOf(s: Pick<Services, 'usage'>, key: string) {
+  const lines: any[] = [];
+  let logReadError: string | null = null;
+  if (existsSync(s.usage)) {
+    let text = '';
+    try { text = readFileSync(s.usage, 'utf8'); }
+    catch (e) { logReadError = 'could not read ' + s.usage + ': ' + ((e as Error)?.message ?? String(e)).slice(0, 200); }
+    let bad = 0;
+    for (const [i, l] of text.split('\n').entries()) {
+      if (!l.trim()) continue;
+      try {
+        const v = JSON.parse(l);
+        if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not a JSON object');
+        lines.push(v);
+      } catch (e) {
+        if (bad++ === 0) logReadError = 'line ' + (i + 1) + ' of ' + s.usage + ' is not a usage line (' + ((e as Error)?.message ?? String(e)).slice(0, 120) + ')';
+      }
+    }
+    if (bad > 1) logReadError += ', and ' + (bad - 1) + ' more line(s)';
+  }
   const mine = lines.filter((l) => l.key === key);
   const failures = mine.filter((l) => l.outcome === 'failed' || (typeof l.status === 'number' && (l.status >= 500 || l.status === 429))).length;
   const leaseRefusals = mine.filter((l) => l.outcome === 'refused' && /would take this run to \$[\d.]+, over its \$[\d.]+ budget/.test(l.reason ?? '')).length;
   const safetyStops = safetySignals(mine);
-  return { leaseRefusals, safetyStops, usage: { requests: mine.length, input_tokens: mine.reduce((n, l) => n + (l.input_tokens ?? 0), 0), output_tokens: mine.reduce((n, l) => n + (l.output_tokens ?? 0), 0), usd: mine.reduce((n, l) => n + (l.actual_usd ?? 0), 0) }, failures };
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  return { leaseRefusals, safetyStops, logReadError, usage: { requests: mine.filter((l) => l.outcome !== 'refused').length, input_tokens: mine.reduce((n, l) => n + num(l.input_tokens), 0), output_tokens: mine.reduce((n, l) => n + num(l.output_tokens), 0), usd: mine.reduce((n, l) => n + num(l.actual_usd), 0) }, failures };
 }
 
 /** The provider safety stops in one slot's usage lines: the proxy's safety_stop field, or a non-2xx answer whose error code or
@@ -456,6 +766,19 @@ export function safetySignals(lines: Array<{ safety_stop?: string; status?: numb
     if (typeof l.status !== 'number' || l.status < 400) continue;
     const m = /\b(cyber_policy\w*|content_filter\w*|content_policy\w*)\b/.exec(JSON.stringify(l.error_body ?? null) + ' ' + (l.error_text ?? ''));
     if (m) out.push('error:' + m[1]);
+  }
+  return out;
+}
+
+/** The safety stops of one attempt from its usage lines and from the proxy's meter for the key. The two views name the same
+ *  stops when every line was written, so a stop is added from the meter only when the log holds fewer of it. */
+export function mergeSafetyStops(fromLog: string[], fromMeter: string[]): string[] {
+  const out = [...fromLog];
+  const unmatched = [...fromLog];
+  for (const s of fromMeter) {
+    const i = unmatched.indexOf(s);
+    if (i >= 0) unmatched.splice(i, 1);
+    else out.push(s);
   }
   return out;
 }
@@ -488,7 +811,11 @@ async function weekRun(c: Ctx, wr: WeekRun) {
   const backup = join(backupRoot, wr.key.replaceAll('/', '__'));
   mkdirSync(backup, { recursive: true });
   const meta = join(base, 'week-run.json');
-  const startedAt = readJson(meta)?.week_start ?? now().replace(/\.\d{3}Z$/, 'Z');
+  const priorMeta = readJson(meta);
+  if (priorMeta?.machine && priorMeta.machine !== c.machine) stop('HE-WEEK-002', wr.key + ': started on machine ' + priorMeta.machine + ', not ' + c.machine + '; a week-run never moves');
+  const otherMachine = done.find((r) => r.machine && r.machine !== c.machine)?.machine;
+  if (otherMachine) stop('HE-WEEK-002', wr.key + ': has recorded trials from machine ' + otherMachine + ', not ' + c.machine + '; a week-run never moves');
+  const startedAt = priorMeta?.week_start ?? now().replace(/\.\d{3}Z$/, 'Z');
   if (!existsSync(meta)) writeFileSync(meta, JSON.stringify({ week_run: wr.key, week_start: startedAt, commit: c.commit, machine: c.machine, image: img }, null, 2) + '\n');
   const restore = (k: number, why: string) => {
     const script = restoreScript('/wr', k, extra);
@@ -555,9 +882,34 @@ async function weekRun(c: Ctx, wr: WeekRun) {
   }
 
   const services = await startServices(c, wr, records, done.length === 0);
+  const spendStop = spendStopOf(c.plan.prereg, wr.cell);
+  const stopForSpend = (remaining: WeekTicket[], afterK: number, spent: number, template?: WeekTicketTrial) => {
+    const why = 'the week-run spent $' + spent.toFixed(2) + ', past its spend stop $' + spendStop + '; the week-run stops here';
+    const ts = now();
+    for (const rest of remaining) {
+      const baseRec: WeekTicketTrial = template
+        ? { ...template, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', wall_seconds: 0, error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
+          grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, safety_stops: undefined, metering_error: undefined }
+        : { schema: 'week-ticket-trial/1', run_id: c.plan.prereg.run_id, week_run: wr.key, cell: wr.cell.id, harness: wr.cell.harness, model: wr.cell.model, arm: wr.cell.arm, window: wr.window,
+          run: wr.run, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
+          started_at: ts, ended_at: ts, wall_seconds: 0, grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null },
+          instruction_sha256: '', feedback_from: null, told: told(wr.cell.harness, wr.cell.arm) !== null, carry: [], state: { work_head: null, home_files: null, restored_from: null }, setup: null, commit: c.commit, machine: c.machine };
+      appendFileSync(trialsFile, JSON.stringify(baseRec) + '\n');
+      appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(baseRec) + '\n');
+    }
+    backupNow(afterK, 'stop-t' + afterK + '.tgz', true);
+    say(c, wr.key + ': HE-WEEK-009 spend stop after ticket ' + afterK + ' ($' + spent.toFixed(2) + ' of $' + spendStop + '); tickets ' + remaining[0]!.k + '..' + todo[todo.length - 1]!.k + ' are incomplete');
+  };
   let prevGrade: WeekGrade | null = lastFinal && lastFinal === lastScored ? done.filter((t) => (t.status === 'scored' || t.status === 'safety_stop') && t.k === lastScored).pop()?.grade ?? null : null;
   try {
     for (const t of todo.filter((x) => x.k > lastFinal)) {
+      if (spendStop !== undefined) {
+        const preSpent = spendOf(services);
+        if (shouldStopForSpend(preSpent, spendStop)) {
+          stopForSpend(todo.filter((x) => x.k >= t.k), Math.max(lastScored, lastFinal), preSpent);
+          return;
+        }
+      }
       const prior = done.filter((x) => x.k === t.k);
       const leaseHit = prior.find((x) => x.stop_code === 'HE-WEEK-009');
       let result: WeekTicketTrial | null = leaseHit ?? prior[prior.length - 1] ?? null;
@@ -567,7 +919,8 @@ async function weekRun(c: Ctx, wr: WeekRun) {
         appendFileSync(trialsFile, JSON.stringify(result) + '\n');
         appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
         say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': ' + result.status + (result.stop_code ? ' ' + result.stop_code : '') + (result.solved === null ? '' : ' solved=' + result.solved));
-        if (result.status === 'scored' || result.status === 'harness_error' || result.status === 'safety_stop' || result.stop_code === 'HE-WEEK-009') break;
+        if (result.metering_error) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': metering error (the verdict stands, usage is the largest known): ' + result.metering_error);
+        if (attemptIsFinal(result)) break;
       }
       if (result!.status === 'harness_error') {
         restore(lastScored, 'harness error on ticket ' + t.k + '; the next ticket starts from the state after the last scored one');
@@ -581,7 +934,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
         for (const rest of todo.filter((x) => x.k >= t.k)) {
           const inc = { ...result!, ticket_id: rest.ticket_id, k: rest.k, attempt: result!.attempt, status: 'incomplete' as const, stop_code: leaseStop ? 'HE-WEEK-009' : 'HE-WEEK-008', wall_seconds: 0,
             error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
-            grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null };
+            grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, metering_error: undefined };
           appendFileSync(trialsFile, JSON.stringify(inc) + '\n');
           appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(inc) + '\n');
         }
@@ -594,19 +947,13 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       lastScored = t.k;
       backupNow(t.k, 'after-t' + t.k + '.tgz', t.k === todo[todo.length - 1]!.k);
       prevGrade = isGrade(result!.grade) ? result!.grade : null;
-      const spent = spendOf(services);
       const next = todo.filter((x) => x.k > t.k);
-      if (wr.cell.spend_stop_usd !== undefined && spent >= wr.cell.spend_stop_usd && next.length) {
-        const why = 'the week-run spent $' + spent.toFixed(2) + ', past its spend stop $' + wr.cell.spend_stop_usd + '; the week-run stops here';
-        for (const rest of next) {
-          const inc = { ...result!, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
-            grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, safety_stops: undefined };
-          appendFileSync(trialsFile, JSON.stringify(inc) + '\n');
-          appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(inc) + '\n');
+      if (spendStop !== undefined && next.length) {
+        const spent = spendOf(services);
+        if (shouldStopForSpend(spent, spendStop)) {
+          stopForSpend(next, t.k, spent, result!);
+          return;
         }
-        backupNow(t.k, 'stop-t' + t.k + '.tgz', true);
-        say(c, wr.key + ': HE-WEEK-009 spend stop after ticket ' + t.k + ' ($' + spent.toFixed(2) + ' of $' + wr.cell.spend_stop_usd + '); tickets ' + next[0]!.k + '..' + todo[todo.length - 1]!.k + ' are incomplete');
-        return;
       }
     }
     const lastK = todo[todo.length - 1]!.k;
@@ -648,7 +995,9 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   mkdirSync(join(task, 'tests'), { recursive: true });
   const text = readFileSync(t.instruction_file, 'utf8');
   const instr = instruction({ harness: wr.cell.harness, arm: wr.cell.arm, ticket: t, total: win.tickets.length, text, feedback: prev && o.prevGrade ? feedback(prev, o.prevGrade) : null, history: !!win.history_dir });
-  writeFileSync(join(task, 'instruction.md'), instr);
+  const instrFile = join(task, 'instruction.md');
+  writeFileSync(instrFile, instr);
+  chmodSync(instrFile, 0o644);
   const isQm = wr.cell.harness === 'qm';
   const agentTimeout = c.plan.prereg.agent_timeout_sec + (isQm ? QM_MEMORY_WAIT_SEC + 300 : 0);
   writeFileSync(join(task, 'task.toml'), taskToml({ image: o.img, workdir: win.workdir, agentTimeout, verifierTimeout: c.plan.prereg.verifier_timeout_sec }));
@@ -671,11 +1020,12 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const [provider, model] = wr.cell.model.split(':') as [string, string];
   const inject = c.a.inject === wr.key + ':' + t.k && attempt === 1;
   const week = { arm: wr.cell.arm, ticket: t.k, repo: win.workdir, origin: win.url, week_start: o.weekStart, ...(inject ? { inject_failure: true } : {}),
+    ...(!isQm ? { instruction_path: WEEK_INSTRUCTION_PATH } : {}),
     ...(isQm ? { qm: { state: join(o.base, 'qm-state'), thread: 'week-' + wr.key.replaceAll('/', '-'), turn_timeout_sec: c.plan.prereg.agent_timeout_sec, memory_wait_sec: QM_MEMORY_WAIT_SEC } } : {}),
     ...(GSTACK_ARMS.includes(wr.cell.arm) ? { gstack_tarball: c.tarballs.gstack } : {}), ...(GBRAIN_ARMS.includes(wr.cell.arm) ? { gbrain_tarball: c.tarballs.gbrain } : {}) };
   const config = {
     job_name: job, jobs_dir: join(records, 'jobs'), n_attempts: 1, n_concurrent_trials: 1, quiet: true, retry: { max_retries: 0 },
-    environment: { import_path: 'egress:WeekDockerEnvironment', delete: true, mounts: [{ type: 'bind', source: o.work, target: '/work' }, { type: 'bind', source: o.home, target: '/root' }],
+    environment: { import_path: 'egress:WeekDockerEnvironment', delete: true, mounts: weekMounts({ work: o.work, home: o.home, instructionFile: isQm ? null : instrFile }),
       kwargs: { week: { repo: win.workdir, base_commit: t.base_commit, install: win.install, blocklist_add: [...new Set(win.egress_blocklist_add.map((h) => h.host))].filter((h) => !(PIN.egress.blocklist as string[]).includes(h)), install_timeout_sec: 1800,
         ...(wr.cell.harness === 'qm' ? { cap_drop: ['CAP_NET_RAW'] } : {}) } } },
     agents: [{ name: 'frontier-' + wr.cell.harness, import_path: 'agents:' + CLASSES[wr.cell.harness], model_name: provider + '/' + model, override_setup_timeout_sec: SETUP_TIMEOUT_SEC,
@@ -694,21 +1044,141 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const trialName = existsSync(jobDir) ? readdirSync(jobDir).find((d) => existsSync(join(jobDir, d, 'result.json'))) ?? null : null;
   const trialDir = trialName ? join(jobDir, trialName) : null;
   const meterName = trialName ?? (existsSync(jobDir) ? readdirSync(jobDir).find((d) => statSync(join(jobDir, d)).isDirectory()) ?? null : null);
-  if (meterName) await finalizeKey(o.services, meterName);
+  const fin = meterName ? await finalizeKey(o.services, meterName) : null;
   const res = trialDir ? readJson(join(trialDir, 'result.json')) : null;
   const exc = res?.exception_info ? res.exception_info.exception_type + ': ' + String(res.exception_info.exception_message).slice(0, 500) : trialDir ? null : 'harbor exited ' + h.code + ' with no trial result';
   const grade = trialDir ? readJson(join(trialDir, 'verifier', 'week-grade.json')) : null;
   const settings = trialDir ? readJson(join(trialDir, 'agent', 'harness_settings.json')) : null;
-  const proxyView = meterName ? usageOf(o.services, meterName) : { usage: null, failures: 0, leaseRefusals: 0, safetyStops: [] as string[] };
+  const proxyView = meterName ? usageOf(o.services, meterName) : { usage: null, failures: 0, leaseRefusals: 0, safetyStops: [] as string[], logReadError: null as string | null };
   const codexOut = trialDir && existsSync(join(trialDir, 'agent', 'codex.txt')) ? readFileSync(join(trialDir, 'agent', 'codex.txt'), 'utf8') : '';
-  const u = { ...proxyView, safetyStops: [...proxyView.safetyStops, ...harnessSafetySignals(codexOut + '\n' + String(res?.exception_info?.exception_message ?? ''))] };
-  const cls = classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length);
+  // The proxy's meter keeps the key's safety stops apart from the usage log, so one whose usage line was not written still counts.
+  const u = { ...proxyView, safetyStops: [...mergeSafetyStops(proxyView.safetyStops, fin?.safetyStops ?? []), ...harnessSafetySignals(codexOut + '\n' + String(res?.exception_info?.exception_message ?? ''))] };
+  // The ledger is read for the key only when the meter is not clean or the usage log could not be read in full: it then
+  // holds what the meter or the usage log may lack.
+  let ledgerKey: { usd: number; requests: number } | null = null;
+  let ledgerError: string | null = null;
+  if (meterName && fin && (!fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0 || u.logReadError)) {
+    try { ledgerKey = readLedgerKeySpend(o.services.ledger, o.services.leaseRun, meterName); }
+    catch (e) { ledgerError = ((e as Error)?.message ?? String(e)).slice(0, 200); }
+  }
+  const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError });
+  const cls = metered.cls;
   const stopped = cls.status === 'safety_stop';
   const timedOut = (exc?.startsWith('AgentTimeoutError') ?? false) || (isGrade(grade) && grade.timed_out) || settings?.week?.qm?.turn_timed_out === true;
-  return record({ status: cls.status, stop_code: cls.stop_code, error: cls.status === 'scored' ? null : stopped ? 'provider safety stop: ' + u.safetyStops.join(', ') : exc ?? 'no week-grade.json', grade: isGrade(grade) ? grade : null,
-    reward: res?.verifier_result?.rewards?.reward ?? null, solved: stopped ? false : isGrade(grade) ? grade.solved : null, timed_out: timedOut, usage: u.usage,
+  const errText = cls.stop_code === 'HE-PROXY-003' ? 'metering reconciliation failed: ' + (metered.meteringError ?? 'unknown') + '; ' + (exc ?? 'no week-grade.json')
+    : cls.status === 'scored' ? null : stopped ? 'provider safety stop: ' + u.safetyStops.join(', ') : exc ?? 'no week-grade.json';
+  return record({ status: cls.status, stop_code: cls.stop_code, error: errText, grade: isGrade(grade) ? grade : null,
+    reward: res?.verifier_result?.rewards?.reward ?? null, solved: stopped ? false : isGrade(grade) ? grade.solved : null, timed_out: timedOut, usage: metered.usage,
+    ...(metered.meteringError ? { metering_error: metered.meteringError } : {}),
     ...(stopped ? { safety_stops: u.safetyStops } : {}),
     harbor: { job, trial: trialName, exception: exc }, instruction_sha256: sha256(instr), carry, setup: settings?.week ?? null });
+}
+
+export interface ShardManifest {
+  schema: 'week-shard-manifest/1';
+  run_id: string;
+  shard: string;
+  prereg: string;
+  prereg_sha256: string;
+  commit: string;
+  dirty: boolean;
+  machine: string;
+  started_at: string;
+  uncounted: string | null;
+  fake_upstream: boolean;
+  phase?: 'look' | 'rest' | 'all';
+  rest_machine?: string;
+  rest_started_at?: string;
+  week_runs: string[];
+  week_run_machines?: Record<string, string>;
+}
+
+function recordedWeekRunMachine(runRoot: string, key: string): string | null {
+  const base = join(runRoot, ...key.split('/'));
+  const meta = readJson(join(base, 'week-run.json'));
+  if (typeof meta?.machine === 'string' && meta.machine) return meta.machine;
+  const tf = join(base, 'records', 'trials.jsonl');
+  if (existsSync(tf)) {
+    for (const line of readFileSync(tf, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const m = (JSON.parse(line) as { machine?: unknown }).machine;
+        if (typeof m === 'string' && m) return m;
+      } catch { /* ignore partial trailing line */ }
+    }
+  }
+  return null;
+}
+
+/** Validate and update a shard's manifest.json. Supports launching --phase rest on a fresh VM for disjoint second-half
+ *  windows (with or without a synced look manifest.json) while still refusing any commit/mode/plan drift or mid-week-run
+ *  host move (HE-WEEK-002). */
+export function reconcileShardManifest(o: {
+  manifestFile: string; runRoot: string; runId: string; shard: string; preregFile: string; preregSha: string;
+  commit: string; dirty: boolean; machine: string; uncounted: string | null; fake: boolean;
+  phase: 'look' | 'rest' | null; resume: boolean; weekRuns: string[]; go?: WeekGo | null;
+}): { action: 'start' | 'resume' | 'phase_rest'; message: string; manifest: ShardManifest } {
+  for (const key of o.weekRuns) {
+    const host = recordedWeekRunMachine(o.runRoot, key);
+    if (host && host !== o.machine) stop('HE-WEEK-002', key + ': started on machine ' + host + ', not ' + o.machine + '; a week-run never moves');
+  }
+  const checkGoProvenance = (requireAll: boolean) => {
+    const g = o.go;
+    if (requireAll && (!g || g.commit === undefined || g.dirty === undefined || g.uncounted === undefined || g.fake_upstream === undefined)) {
+      stop('HE-WEEK-002', 'a fresh --phase rest start without a copied look manifest.json requires the --go receipt to bind commit, dirty, uncounted, and fake_upstream (or copy the look shard manifest.json first)');
+    }
+    if (!g) return;
+    if (g.commit !== undefined && g.commit !== o.commit) stop('HE-WEEK-002', 'the go receipt binds look commit ' + g.commit + ', not this commit ' + o.commit + '; a second-half rest shard must run the same runner commit');
+    if (g.dirty !== undefined && g.dirty !== o.dirty) stop('HE-WEEK-002', 'the go receipt binds look dirty=' + g.dirty + ', not dirty=' + o.dirty);
+    if (g.uncounted !== undefined && (g.uncounted ?? null) !== o.uncounted) stop('HE-WEEK-002', 'the go receipt binds look --uncounted ' + (g.uncounted ?? 'unset') + ', not ' + (o.uncounted ?? 'unset'));
+    if (g.fake_upstream !== undefined && g.fake_upstream !== o.fake) stop('HE-WEEK-002', 'the go receipt binds look fake_upstream=' + g.fake_upstream + ', not ' + o.fake);
+  };
+  if (!existsSync(o.manifestFile)) {
+    if (o.resume) stop('HE-WEEK-002', 'nothing to resume: no ' + o.manifestFile);
+    if (o.phase === 'rest') checkGoProvenance(true);
+    const manifest: ShardManifest = {
+      schema: 'week-shard-manifest/1', run_id: o.runId, shard: o.shard, prereg: o.preregFile, prereg_sha256: o.preregSha,
+      commit: o.commit, dirty: o.dirty, machine: o.machine, started_at: now(), uncounted: o.uncounted, fake_upstream: o.fake,
+      phase: o.phase ?? 'all', week_runs: [...o.weekRuns],
+      week_run_machines: Object.fromEntries(o.weekRuns.map((k) => [k, o.machine])),
+    };
+    writeFileSync(o.manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+    const label = o.phase === 'rest' ? 'start (phase rest)' : 'start';
+    return { action: o.phase === 'rest' ? 'phase_rest' : 'start', manifest, message: label + ': shard ' + o.shard + ', ' + o.weekRuns.length + ' week-run(s), commit ' + o.commit + (o.dirty ? ' (uncommitted changes)' : '') + ', machine ' + o.machine };
+  }
+  const m = JSON.parse(readFileSync(o.manifestFile, 'utf8')) as ShardManifest;
+  // The file must be this shard's own manifest of this run: one copied from another shard or run is never adopted or rewritten.
+  if (!m || typeof m !== 'object' || Array.isArray(m) || m.schema !== 'week-shard-manifest/1') stop('HE-WEEK-002', o.manifestFile + ' is not a week-shard-manifest/1 file (schema ' + String((m as ShardManifest | null)?.schema) + ')');
+  if (m.run_id !== o.runId) stop('HE-WEEK-002', o.manifestFile + ' is the manifest of run ' + String(m.run_id) + ', not ' + o.runId);
+  if (m.shard !== o.shard) stop('HE-WEEK-002', o.manifestFile + ' is the manifest of shard ' + String(m.shard) + ', not ' + o.shard);
+  if (m.commit !== o.commit || m.dirty !== o.dirty) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (dirty=' + m.dirty + '), not this commit ' + o.commit + ' (dirty=' + o.dirty + '); a week-run never moves');
+  if ((m.uncounted ?? null) !== o.uncounted || m.fake_upstream !== o.fake || m.prereg_sha256 !== o.preregSha) stop('HE-WEEK-002', 'the shard started with --uncounted ' + (m.uncounted ?? 'unset') + ', fake upstream ' + m.fake_upstream + ' and plan ' + m.prereg_sha256 + '; a resume keeps the same mode and plan');
+  if (o.phase === 'rest') checkGoProvenance(false);
+  const priorMachines: Record<string, string> = m.week_run_machines
+    ? { ...m.week_run_machines }
+    : Object.fromEntries((m.week_runs ?? []).map((k) => [k, m.machine]));
+  const disjointRest = o.phase === 'rest' && o.weekRuns.length > 0 && o.weekRuns.every((k) => !(k in priorMachines));
+  if (disjointRest) {
+    // Disjoint second-half week-runs join a look manifest only. One written by a rest start (phase rest) or by a start with
+    // no phase (all) is another start's manifest, with other week-runs: it is not relabelled as this one's.
+    if (m.phase !== 'look' && m.phase !== undefined) stop('HE-WEEK-002', o.manifestFile + ' was written by a --phase ' + String(m.phase) + ' start; disjoint --phase rest week-runs join only a look manifest');
+    const mergedRuns = [...new Set([...(m.week_runs ?? []), ...o.weekRuns])];
+    const mergedMachines = { ...priorMachines, ...Object.fromEntries(o.weekRuns.map((k) => [k, o.machine])) };
+    const manifest: ShardManifest = { ...m, rest_machine: o.machine, rest_started_at: now(), week_runs: mergedRuns, week_run_machines: mergedMachines };
+    writeFileSync(o.manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+    const moved = m.machine !== o.machine ? ' (look ran on machine ' + m.machine + ')' : '';
+    return { action: 'phase_rest', manifest, message: 'phase rest: shard ' + o.shard + ', ' + o.weekRuns.length + ' disjoint week-run(s), commit ' + o.commit + ', machine ' + o.machine + moved };
+  }
+  if (!o.resume) stop('HE-WEEK-002', 'shard ' + o.shard + ' already started here (' + o.manifestFile + '); continue it with --resume');
+  for (const key of o.weekRuns) {
+    if ((m.week_run_machines !== undefined || (m.week_runs?.length ?? 0) > 0) && !(key in priorMachines)) {
+      stop('HE-WEEK-002', key + ' is not in shard ' + o.shard + ' manifest ' + o.manifestFile + '; a resume only continues week-runs recorded in this shard manifest');
+    }
+    const owner = priorMachines[key] ?? m.machine;
+    if (owner !== o.machine) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (machine ' + owner + '), not this commit ' + o.commit + ' (machine ' + o.machine + '); a week-run never moves');
+  }
+  if (o.weekRuns.length === 0 && m.machine !== o.machine) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (machine ' + m.machine + '), not this commit ' + o.commit + ' (machine ' + o.machine + '); a week-run never moves');
+  return { action: 'resume', manifest: m, message: 'resume: loaded commit ' + o.commit + ' on machine ' + o.machine };
 }
 
 function parse(argv: string[]): Args {
@@ -720,7 +1190,6 @@ function parse(argv: string[]): Args {
     phase: flag('--phase') as Args['phase'], go: flag('--go'), halt: flag('--halt-file') };
   if (a.phase !== null && a.phase !== 'look' && a.phase !== 'rest') stop('HE-WEEK-001', '--phase is look or rest');
   if ((a.phase === 'rest') !== (a.go !== null)) stop('HE-WEEK-001', '--go goes with --phase rest, and --phase rest needs --go');
-  if (a.phase === 'rest' && !a.resume) stop('HE-WEEK-001', '--phase rest continues the shard of the look: add --resume');
   if (a.fake && !a.uncounted) stop('HE-WEEK-001', '--fake-upstream is for an --uncounted check only');
   if (a.inject && !a.uncounted) stop('HE-WEEK-001', '--inject-infra-error is for an --uncounted check only');
   if (!Number.isInteger(a.portBase) || a.portBase < 1024) stop('HE-WEEK-001', '--port-base must be a port number');
@@ -746,18 +1215,14 @@ async function main(argv: string[]) {
   const machine = existsSync('/etc/machine-id') ? readFileSync('/etc/machine-id', 'utf8').trim() : 'unknown';
   const manifestFile = join(dir, 'manifest.json');
   const c: Ctx = { a, plan, dir, log: join(dir, 'run.log'), commit, machine, gw: '', images: {}, tarballs: {}, fakeUrl: null, canary: null };
-  if (existsSync(manifestFile)) {
-    const m = JSON.parse(readFileSync(manifestFile, 'utf8'));
-    if (!a.resume) stop('HE-WEEK-002', 'shard ' + a.shard + ' already started here (' + manifestFile + '); continue it with --resume');
-    if (m.commit !== commit || m.machine !== machine || m.dirty !== dirty) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (machine ' + m.machine + '), not this commit ' + commit + ' (machine ' + machine + '); a week-run never moves');
-    if ((m.uncounted ?? null) !== a.uncounted || m.fake_upstream !== a.fake || m.prereg_sha256 !== sha256(readFileSync(plan.file))) stop('HE-WEEK-002', 'the shard started with --uncounted ' + (m.uncounted ?? 'unset') + ', fake upstream ' + m.fake_upstream + ' and plan ' + m.prereg_sha256 + '; a resume keeps the same mode and plan');
-    say(c, 'resume: loaded commit ' + commit + ' on machine ' + machine);
-  } else {
-    if (a.resume) stop('HE-WEEK-002', 'nothing to resume: no ' + manifestFile);
-    writeFileSync(manifestFile, JSON.stringify({ schema: 'week-shard-manifest/1', run_id: plan.prereg.run_id, shard: a.shard, prereg: plan.file, prereg_sha256: sha256(readFileSync(plan.file)), commit, dirty, machine,
-      started_at: now(), uncounted: a.uncounted, fake_upstream: a.fake, week_runs: wrs.map((r) => r.key) }, null, 2) + '\n');
-    say(c, 'start: shard ' + a.shard + ', ' + wrs.length + ' week-run(s), commit ' + commit + (dirty ? ' (uncommitted changes)' : '') + ', machine ' + machine);
-  }
+  const runRoot = join(a.root, plan.prereg.run_id);
+  const rec = reconcileShardManifest({
+    manifestFile, runRoot, runId: plan.prereg.run_id, shard: a.shard, preregFile: plan.file,
+    preregSha: sha256(readFileSync(plan.file)), commit, dirty, machine, uncounted: a.uncounted, fake: a.fake,
+    phase: a.phase, resume: a.resume, weekRuns: wrs.map((r) => r.key), go,
+  });
+  say(c, rec.message);
+  if (plan.prereg.run_spend_stop_usd !== undefined) effectiveRunSpend(runRoot, { phase: a.phase, halfWay: half, go, runSpendStopUsd: plan.prereg.run_spend_stop_usd, runId: plan.prereg.run_id });
   if (!existsSync(join(a.venv, 'bin', 'harbor'))) stop('HE-WEEK-001', 'no Harbor at ' + a.venv + '/bin/harbor (install it as vm-run.sh does, from the pinned wheel)');
   c.gw = sh(['docker', 'network', 'inspect', 'bridge', '--format', '{{(index .IPAM.Config 0).Gateway}}']).out.trim();
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(c.gw)) stop('HE-WEEK-009', 'could not read the docker bridge gateway');
@@ -769,7 +1234,7 @@ async function main(argv: string[]) {
     if (a.halt && existsSync(a.halt)) { say(c, wr.key + ': halt file ' + a.halt + ' found; the shard starts no more week-runs'); break; }
     if (go && go.decisions[wr.cell.model] === 'stop') { say(c, wr.key + ': not started, the half-way look stopped ' + wr.cell.model + ' for a clear win'); continue; }
     const stopAt = plan.prereg.run_spend_stop_usd;
-    const spent = stopAt === undefined ? 0 : runSpend(join(a.root, plan.prereg.run_id));
+    const spent = stopAt === undefined ? 0 : effectiveRunSpend(runRoot, { phase: a.phase, halfWay: half, go, runSpendStopUsd: stopAt, runId: plan.prereg.run_id });
     if (stopAt !== undefined && spent >= stopAt) { say(c, wr.key + ': HE-WEEK-009 run spend stop, not started (the run spent $' + spent.toFixed(2) + ' of $' + stopAt + ')'); continue; }
     say(c, wr.key + ': start');
     await weekRun(c, wr);

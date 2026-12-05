@@ -663,6 +663,54 @@ const RUNBOOK_HINTS = [
   'cap mismatch: unset --program-cap-usd / BRAINBENCH_PROGRAM_CAP_USD to use the recorded cap; run `set-cap` only with the user\'s authorization',
 ];
 
+/** Read-only durable per-run spend totals from a SQLite ledger (SUM(COALESCE(actual_usd, reserved_usd)) per run).
+ *  Throws if the ledger exists and cannot be opened or queried so callers fail closed rather than undercounting. */
+export function readLedgerRunSpend(ledgerPath: string, runIdPrefix?: string): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!existsSync(ledgerPath)) return out;
+  const db = new Database(ledgerPath, { readonly: true });
+  try {
+    const rows = db.query<{ run_id: string; total_usd: number }, []>(
+      `SELECT r.run_id, COALESCE(SUM(COALESCE(e.actual_usd, e.reserved_usd)), 0) AS total_usd
+       FROM runs r LEFT JOIN entries e ON e.run_id = r.run_id GROUP BY r.run_id`,
+    ).all();
+    for (const r of rows) {
+      if (runIdPrefix && !r.run_id.startsWith(runIdPrefix)) continue;
+      out.set(r.run_id, Number(r.total_usd) || 0);
+    }
+    const orphanRows = db.query<{ run_id: string; total_usd: number }, []>(
+      `SELECT run_id, COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS total_usd
+       FROM entries WHERE run_id NOT IN (SELECT run_id FROM runs) GROUP BY run_id`,
+    ).all();
+    for (const r of orphanRows) {
+      if (runIdPrefix && !r.run_id.startsWith(runIdPrefix)) continue;
+      out.set(r.run_id, (out.get(r.run_id) ?? 0) + (Number(r.total_usd) || 0));
+    }
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
+/** Read-only durable spend of one metering-proxy key inside a run: the entries the proxy reserved for it (their
+ *  description ends in " [<key>]"), settled ones at their charge and open ones at their reservation. `open` counts the
+ *  entries still unsettled. Throws if the ledger exists and cannot be read, so callers never take a failed read for $0. */
+export function readLedgerKeySpend(ledgerPath: string, runId: string, key: string): { usd: number; requests: number; open: number } {
+  if (!existsSync(ledgerPath)) return { usd: 0, requests: 0, open: 0 };
+  const db = new Database(ledgerPath, { readonly: true });
+  try {
+    const suffix = ` [${key}]`;
+    const row = db.query<{ usd: number; requests: number; open: number }, [string, string, string]>(
+      `SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS usd, COUNT(*) AS requests,
+         COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN 1 ELSE 0 END), 0) AS open
+       FROM entries WHERE run_id = ? AND substr(description, -length(?)) = ?`,
+    ).get(runId, suffix, suffix);
+    return { usd: Number(row?.usd) || 0, requests: Number(row?.requests) || 0, open: Number(row?.open) || 0 };
+  } finally {
+    db.close();
+  }
+}
+
 /** Read-only status of the ledger at `ledgerPath`, plus one run when `runId` names it. Never creates or migrates. */
 export function ledgerStatus(options: { ledgerPath?: string; runId?: string | null } = {}): LedgerStatus {
   const t0 = performance.now();
@@ -1034,6 +1082,30 @@ export class BudgetRun {
       db.query('UPDATE runs SET committed_usd = committed_usd + ?, overshoot_usd = overshoot_usd + ? WHERE run_id = ?').run(delta, over, this.runId);
       db.query('UPDATE program SET committed_usd = committed_usd + ?, overshoot_usd = overshoot_usd + ? WHERE id = 1').run(delta, over);
     });
+  }
+
+  /** Snapshot of this lease's current settled and in-flight totals for concurrent reservation waiting. */
+  leaseState(): { budget_usd: number; committed_usd: number; settled_usd: number; inflight_reserved_usd: number; inflight_count: number; program_cap_usd: number; program_committed_usd: number; program_inflight_reserved_usd: number; program_inflight_count: number } {
+    const { db } = connect(this.ledgerPath);
+    const run = db.query('SELECT budget_usd, committed_usd FROM runs WHERE run_id = ?').get(this.runId) as { budget_usd: number; committed_usd: number } | null;
+    const entries = db.query(`SELECT COALESCE(SUM(actual_usd), 0) AS settled_usd,
+      COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS inflight_reserved_usd,
+      COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN 1 ELSE 0 END), 0) AS inflight_count
+      FROM entries WHERE run_id = ?`).get(this.runId) as { settled_usd: number; inflight_reserved_usd: number; inflight_count: number };
+    const programInflight = db.query(`SELECT COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS inflight_reserved_usd,
+      COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN 1 ELSE 0 END), 0) AS inflight_count
+      FROM entries`).get() as { inflight_reserved_usd: number; inflight_count: number };
+    return {
+      budget_usd: run?.budget_usd ?? this.budgetUsd,
+      committed_usd: run?.committed_usd ?? 0,
+      settled_usd: entries.settled_usd,
+      inflight_reserved_usd: entries.inflight_reserved_usd,
+      inflight_count: entries.inflight_count,
+      program_cap_usd: currentCap(db),
+      program_committed_usd: programRow(db).committed_usd,
+      program_inflight_reserved_usd: programInflight.inflight_reserved_usd,
+      program_inflight_count: programInflight.inflight_count,
+    };
   }
 
   /** Reserve an allowance for many small requests at once; see BudgetAllowance. */
