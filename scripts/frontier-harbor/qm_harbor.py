@@ -372,8 +372,35 @@ def sessions_list_path(scope: str) -> str:
     return f"/v1/admin/sessions?scope={quote(scope, safe='')}"
 
 
-def pick_session_id(list_response: dict[str, Any] | None, thread: str | None = None) -> str | None:
-    """Extract the session id for a thread (or newest session) from GET /v1/admin/sessions."""
+def _session_matches_thread(session_obj: dict[str, Any], thread: str) -> bool:
+    return (
+        session_obj.get("threadRef") == thread
+        or session_obj.get("thread_ref") == thread
+        or session_obj.get("conversationKey") == f"dm:{thread}"
+    )
+
+
+def _session_declared_thread(body: dict[str, Any]) -> tuple[str | None, str | None]:
+    meta = body.get("session") if isinstance(body.get("session"), dict) else body
+    ref = meta.get("threadRef") or meta.get("thread_ref")
+    conv = meta.get("conversationKey")
+    return (str(ref) if isinstance(ref, str) and ref else None, str(conv) if isinstance(conv, str) and conv else None)
+
+
+def _is_user_boundary_item(item: dict[str, Any]) -> bool:
+    kind = str(item.get("kind") or item.get("type") or "").lower()
+    role = str(item.get("role") or "").lower()
+    return kind in ("usermessage", "user_message", "humanmessage", "human_message", "user") or role == "user"
+
+
+def pick_session_id(
+    list_response: dict[str, Any] | None,
+    thread: str | None = None,
+    *,
+    preferred_session_id: str | None = None,
+) -> str | None:
+    """Extract the session id matching thread from GET /v1/admin/sessions.
+    Never falls back to an unrelated session when thread is given."""
     if not isinstance(list_response, dict) or list_response.get("http") != 200:
         return None
     body = list_response.get("body")
@@ -384,10 +411,21 @@ def pick_session_id(list_response: dict[str, Any] | None, thread: str | None = N
     if not candidates:
         return None
     if thread:
+        matched = [s for s in candidates if _session_matches_thread(s, thread)]
+        if not matched:
+            return None
+        if preferred_session_id:
+            for s in matched:
+                if str(s.get("id") or s.get("sessionId")) == preferred_session_id:
+                    return preferred_session_id
+        return str(matched[0].get("id") or matched[0].get("sessionId"))
+    if preferred_session_id:
         for s in candidates:
-            if s.get("threadRef") == thread or s.get("thread_ref") == thread or s.get("conversationKey") == f"dm:{thread}":
-                return str(s.get("id") or s.get("sessionId"))
-    return str(candidates[0].get("id") or candidates[0].get("sessionId"))
+            if str(s.get("id") or s.get("sessionId")) == preferred_session_id:
+                return preferred_session_id
+    if len(candidates) == 1:
+        return str(candidates[0].get("id") or candidates[0].get("sessionId"))
+    return None
 
 
 def _item_seq(item: Any) -> int | None:
@@ -471,10 +509,11 @@ def build_session_audit(
     thread: str | None,
     source_user_seq: int | None = None,
     min_seq: int | None = None,
+    session_thread_verified: bool | None = None,
 ) -> dict[str, Any]:
     """Build the structured per-turn QM audit record saved as /logs/agent/qm-session.json.
-    In multi-ticket week sessions, slices items starting at source_user_seq (or pre-turn min_seq) so each ticket's
-    release-fetch audit inspects only that ticket's own tool and network calls."""
+    In multi-ticket week sessions, slices items starting at source_user_seq (or pre-turn min_seq) and verifies both
+    thread identity and a current-ticket user/turn boundary so stale or unrelated slices fail closed."""
     http = session_response.get("http") if isinstance(session_response, dict) else None
     body = session_response.get("body") if isinstance(session_response, dict) else None
     body = body if isinstance(body, dict) else {}
@@ -489,6 +528,28 @@ def build_session_audit(
     else:
         sliced = [it for it in raw_items if isinstance(it, dict) and ((s := _item_seq(it)) is None or s >= cutoff)]
         calls = _extract_qm_tool_calls(sliced)
+    verification_error: str | None = None
+    if http != 200:
+        verification_error = f"non-200 admin session read ({http})"
+    elif has_more:
+        verification_error = "session read truncated (hasMore=true)"
+    elif sliced is None:
+        verification_error = "missing session items"
+    else:
+        meta_ref, meta_conv = _session_declared_thread(body)
+        if thread:
+            if (meta_ref is not None and meta_ref != thread) or (meta_conv is not None and meta_conv != f"dm:{thread}"):
+                verification_error = f"session thread mismatch (expected {thread}, got ref={meta_ref!r} conv={meta_conv!r})"
+            elif session_thread_verified is False and meta_ref != thread and meta_conv != f"dm:{thread}":
+                verification_error = "session thread identity not verified"
+        if verification_error is None:
+            if isinstance(source_user_seq, int):
+                if not any(_item_seq(it) == source_user_seq for it in sliced):
+                    verification_error = f"source_user_seq {source_user_seq} absent from session slice"
+            else:
+                if not sliced or not any(_is_user_boundary_item(it) for it in sliced):
+                    verification_error = "no current-ticket user boundary item found in session slice"
+    verified = verification_error is None
     return {
         "schema": "qm-turn-audit/1",
         "session_id": session_id,
@@ -499,6 +560,8 @@ def build_session_audit(
         "cutoff_seq": cutoff,
         "http": http,
         "has_more": has_more,
+        "verified": verified,
+        **({"verification_error": verification_error} if verification_error else {}),
         "total_items": len(raw_items) if raw_items is not None else 0,
         "last_seq": last_seq,
         "items": sliced,

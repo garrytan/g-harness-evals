@@ -1417,22 +1417,34 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         logs: Path,
         *,
         session_id: str | None,
+        prev_session_id: str | None,
         thread: str | None,
         source_user_seq: int | None,
         min_seq: int | None,
     ) -> dict[str, Any] | None:
         """Fetch the turn's stored QM session items from core while core is still running and write redacted
-        /logs/agent/qm-session.json so release-fetch audits cover every QM ticket."""
+        /logs/agent/qm-session.json so release-fetch audits cover every QM ticket. When the turn returned no
+        sessionId (e.g. timeout), verifies thread identity via GET /v1/admin/sessions instead of trusting stale state."""
         if not self._qm_core:
             return None
         sid = session_id
+        thread_verified = bool(session_id)
         if not sid:
             listed = await self._qm_call("admin", "GET", qm.sessions_list_path(self._qm_scope), timeout=60)
-            sid = qm.pick_session_id(listed, thread=thread)
+            sid = qm.pick_session_id(listed, thread=thread, preferred_session_id=prev_session_id)
+            thread_verified = bool(sid)
         if not sid:
             return None
         sess = await self._qm_call("admin", "GET", qm.session_read_path(sid, self._qm_scope), timeout=120)
-        audit = qm.build_session_audit(sess, session_id=sid, scope=self._qm_scope, thread=thread, source_user_seq=source_user_seq, min_seq=min_seq)
+        audit = qm.build_session_audit(
+            sess,
+            session_id=sid,
+            scope=self._qm_scope,
+            thread=thread,
+            source_user_seq=source_user_seq,
+            min_seq=min_seq,
+            session_thread_verified=thread_verified,
+        )
         (logs / qm.QM_SESSION_FILE).write_text(qm.redact(json.dumps(audit, indent=2), self._qm_secrets) + "\n")
         return audit
 
@@ -1486,7 +1498,8 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                     try:
                         audit = await self._qm_capture_session(
                             logs,
-                            session_id=body.get("sessionId") or prev_session_id,
+                            session_id=body.get("sessionId") if isinstance(body.get("sessionId"), str) else None,
+                            prev_session_id=prev_session_id,
                             thread=week["qm"]["thread"] if week is not None else self.frontier_trial,
                             source_user_seq=body.get("sourceUserSeq") if isinstance(body.get("sourceUserSeq"), int) else None,
                             min_seq=pre_turn_min_seq,
@@ -1504,20 +1517,23 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                         qm_rec["audit_capture"] = {
                             "file": qm.QM_SESSION_FILE,
                             "http": audit.get("http"),
+                            "verified": bool(audit.get("verified")),
+                            **({"verification_error": audit["verification_error"]} if audit.get("verification_error") else {}),
                             "items": len(audit["items"]) if isinstance(audit.get("items"), list) else 0,
                             "tool_calls": len(audit.get("tool_calls") or []),
                             "has_more": bool(audit.get("has_more")),
                         }
-                        meta_path = Path(week["qm"]["state"], "week.json")
-                        try:
-                            meta_data = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-                            if audit.get("session_id"):
-                                meta_data["session_id"] = audit["session_id"]
-                            if isinstance(audit.get("last_seq"), int):
-                                meta_data["last_seq"] = audit["last_seq"]
-                            meta_path.write_text(json.dumps(meta_data) + "\n")
-                        except (OSError, json.JSONDecodeError):
-                            pass
+                        if audit.get("verified") is True:
+                            meta_path = Path(week["qm"]["state"], "week.json")
+                            try:
+                                meta_data = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+                                if audit.get("session_id"):
+                                    meta_data["session_id"] = audit["session_id"]
+                                if isinstance(audit.get("last_seq"), int):
+                                    meta_data["last_seq"] = audit["last_seq"]
+                                meta_path.write_text(json.dumps(meta_data) + "\n")
+                            except (OSError, json.JSONDecodeError):
+                                pass
                     await self._frontier_week_collect(environment)
             finally:
                 await self._qm_stop(environment)

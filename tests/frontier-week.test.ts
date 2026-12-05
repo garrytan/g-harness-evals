@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { classify, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, harnessSafetySignals, instruction, isGrade, PIN, proxyLaunchArgs, reconcileShardManifest, resetScript, restoreScript, runSpend, safetySignals, taskToml, WEEK_INSTRUCTION_PATH, weekMounts } from '../scripts/frontier-harbor/week.ts';
+import { classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, harnessSafetySignals, instruction, isGrade, PIN, proxyLaunchArgs, reconcileShardManifest, resetScript, restoreScript, runSpend, safetySignals, shouldStopForSpend, taskToml, WEEK_INSTRUCTION_PATH, weekMounts } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
 import { checkGo, leaseOf, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WEEK_PIN, type WeekGo } from '../scripts/frontier-harbor/week-plan.ts';
 import type { WeekGrade } from '../runner/contracts.ts';
@@ -551,14 +551,14 @@ describe('QM week restart', () => {
 });
 
 describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation fixes', () => {
-  test('HE-WEEK-009: proxyLaunchArgs enables cache-aware reservations and week-plan supports lease_headroom_usd', () => {
+  test('HE-WEEK-009: proxyLaunchArgs enables near-cap reservation wait, week-plan supports lease_headroom_usd, and pre-ticket spend stop triggers at threshold', () => {
     const args = proxyLaunchArgs({
       listen: '172.17.0.1:8790', ledger: '/tmp/l.sqlite', leaseUsd: 35, runId: 'r:c:w:r1', fresh: true,
       usageLog: '/tmp/u.ndjson', models: 'anthropic:claude-opus-5-5', captureDir: '/tmp/jobs', maxOut: 128000, upstream: [],
     });
-    const idx = args.indexOf('--reservation-mode');
+    const idx = args.indexOf('--reservation-wait-ms');
     expect(idx).toBeGreaterThan(-1);
-    expect(args[idx + 1]).toBe('cache-aware');
+    expect(args[idx + 1]).toBe('15000');
 
     const prereg = { lease_usd_per_week_run: 20, lease_headroom_usd: 5 } as Parameters<typeof leaseOf>[0];
     const baseCell = { id: 'c1', harness: 'claude-code' as const, model: 'anthropic:claude-opus-5-5', arm: 'plain' as const };
@@ -572,6 +572,10 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     expect(leaseOf(prereg, overrideCell)).toBe(38);
     expect(spendStopOf(prereg, overrideCell)).toBe(30);
     expect(spendStopOf(prereg, explicitStopCell)).toBe(28);
+    expect(shouldStopForSpend(19.99, spendStopOf(prereg, baseCell))).toBe(false);
+    expect(shouldStopForSpend(20.0, spendStopOf(prereg, baseCell))).toBe(true);
+    expect(shouldStopForSpend(22.5, spendStopOf(prereg, baseCell))).toBe(true);
+    expect(shouldStopForSpend(100, spendStopOf(plainPrereg, baseCell))).toBe(false);
   });
 
   test('HE-WEEK-007: feedback caps large failure/convention lists to top 20 (+N more) and bounds total UTF-8 bytes', () => {
@@ -660,28 +664,55 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
       commit: 'a'.repeat(40), dirty: false, uncounted: null, fake: false,
     };
 
+    const goBound: WeekGo = {
+      schema: 'week-look-go/1', run_id: 'run1', prereg_sha256: 'sha1', look_tickets: 10,
+      decisions: { 'anthropic:claude-opus-5-5': 'continue' }, meter_usd: 100, projection_usd: 200, all_in_stop_usd: 500,
+      written_at: '2026-12-05T00:00:00Z', commit: 'a'.repeat(40), dirty: false, uncounted: null, fake_upstream: false, look_metered_usd: 95,
+    };
+
     const freshManifest = join(shardDir, 'manifest-fresh.json');
-    const rFresh = reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-rest-1', phase: 'rest', resume: false, weekRuns: ['c/w16/r1', 'c/w17/r1'] });
+    // Fresh rest VM without copied look manifest MUST bind look commit/mode via --go receipt.
+    expect(() => reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-rest-1', phase: 'rest', resume: false, weekRuns: ['c/w16/r1'] })).toThrow('HE-WEEK-002');
+    expect(() => reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-rest-1', phase: 'rest', resume: false, weekRuns: ['c/w16/r1'], go: { ...goBound, commit: 'b'.repeat(40) } })).toThrow('HE-WEEK-002');
+    expect(() => reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-rest-1', phase: 'rest', resume: false, weekRuns: ['c/w16/r1'], go: { ...goBound, uncounted: 'smoke' } })).toThrow('HE-WEEK-002');
+
+    const rFresh = reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-rest-1', phase: 'rest', resume: false, weekRuns: ['c/w16/r1', 'c/w17/r1'], go: goBound });
     expect(rFresh.action).toBe('phase_rest');
     expect(rFresh.manifest.machine).toBe('vm-rest-1');
     expect(rFresh.manifest.week_run_machines).toEqual({ 'c/w16/r1': 'vm-rest-1', 'c/w17/r1': 'vm-rest-1' });
-    expect(reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-rest-1', phase: 'rest', resume: true, weekRuns: ['c/w16/r1', 'c/w17/r1'] }).action).toBe('resume');
-    expect(() => reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-other', phase: 'rest', resume: true, weekRuns: ['c/w16/r1', 'c/w17/r1'] })).toThrow('HE-WEEK-002');
+    expect(reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-rest-1', phase: 'rest', resume: true, weekRuns: ['c/w16/r1', 'c/w17/r1'], go: goBound }).action).toBe('resume');
+    expect(() => reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-other', phase: 'rest', resume: true, weekRuns: ['c/w16/r1', 'c/w17/r1'], go: goBound })).toThrow('HE-WEEK-002');
 
     reconcileShardManifest({ ...base, machine: 'vm-look', phase: 'look', resume: false, weekRuns: ['c/w01/r1', 'c/w02/r1'] });
-    const rDisjoint = reconcileShardManifest({ ...base, machine: 'vm-rest-2', phase: 'rest', resume: true, weekRuns: ['c/w16/r1', 'c/w17/r1'] });
+    const rDisjoint = reconcileShardManifest({ ...base, machine: 'vm-rest-2', phase: 'rest', resume: true, weekRuns: ['c/w16/r1', 'c/w17/r1'], go: goBound });
     expect(rDisjoint.action).toBe('phase_rest');
     expect(rDisjoint.manifest.machine).toBe('vm-look');
     expect(rDisjoint.manifest.rest_machine).toBe('vm-rest-2');
     expect(rDisjoint.manifest.week_run_machines).toEqual({ 'c/w01/r1': 'vm-look', 'c/w02/r1': 'vm-look', 'c/w16/r1': 'vm-rest-2', 'c/w17/r1': 'vm-rest-2' });
 
     expect(() => reconcileShardManifest({ ...base, machine: 'vm-rest-2', phase: 'look', resume: true, weekRuns: ['c/w01/r1'] })).toThrow('HE-WEEK-002');
-    expect(() => reconcileShardManifest({ ...base, machine: 'vm-rest-2', commit: 'b'.repeat(40), phase: 'rest', resume: true, weekRuns: ['c/w16/r1'] })).toThrow('HE-WEEK-002');
+    expect(() => reconcileShardManifest({ ...base, machine: 'vm-rest-2', commit: 'b'.repeat(40), phase: 'rest', resume: true, weekRuns: ['c/w16/r1'], go: goBound })).toThrow('HE-WEEK-002');
 
     const wrDir = join(runRoot, 'c', 'w18', 'r1');
     mkdirSync(wrDir, { recursive: true });
     writeFileSync(join(wrDir, 'week-run.json'), JSON.stringify({ week_run: 'c/w18/r1', machine: 'vm-prior' }));
-    expect(() => reconcileShardManifest({ ...base, manifestFile: join(shardDir, 'manifest-3.json'), machine: 'vm-new', phase: 'rest', resume: false, weekRuns: ['c/w18/r1'] })).toThrow('HE-WEEK-002');
+    expect(() => reconcileShardManifest({ ...base, manifestFile: join(shardDir, 'manifest-3.json'), machine: 'vm-new', phase: 'rest', resume: false, weekRuns: ['c/w18/r1'], go: goBound })).toThrow('HE-WEEK-002');
+
+    // Run-wide metered spend stop carry-forward on fresh rest VM without double counting local look files.
+    const halfWay = new Set(['c/w01/r1', 'c/w02/r1']);
+    const goNoMetered: WeekGo = { ...goBound };
+    delete goNoMetered.look_metered_usd;
+    expect(() => effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: goNoMetered, runSpendStopUsd: 100 })).toThrow('HE-WEEK-012');
+    expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: goBound, runSpendStopUsd: 100 })).toBe(95);
+    const restUsage = join(runRoot, 'c', 'w16', 'r1', 'records');
+    mkdirSync(restUsage, { recursive: true });
+    writeFileSync(join(restUsage, 'proxy-usage.ndjson'), JSON.stringify({ actual_usd: 12 }) + '\n');
+    expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: goBound, runSpendStopUsd: 100 })).toBe(107);
+    const lookUsage = join(runRoot, 'c', 'w01', 'r1', 'records');
+    mkdirSync(lookUsage, { recursive: true });
+    writeFileSync(join(lookUsage, 'proxy-usage.ndjson'), JSON.stringify({ actual_usd: 95 }) + '\n');
+    // Same-machine look files present: must NOT double-count (95 + 12 = 107, not 202).
+    expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: goBound, runSpendStopUsd: 100 })).toBe(107);
   });
 
   test('week-pilot-evidence.py tightens Codex & Claude gstack activation without false-matching incidental path mentions', () => {
@@ -698,6 +729,8 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
       '  ("Bash", {"command": "bun run /opt/gstack-bundle/gstack/bin/gstack-gbrain-sync.ts --full"}),' ,
       '  ("exec_command", {"cmd": "gbrain sources list --json # gstack-code-repo-123"}),' ,
       '  ("Skill", {"skill": "setup-gbrain"}),' ,
+      '  ("Skill", {"skill": "local-project-skill"}),' ,
+      '  ("Read", {"file_path": "/root/.claude/skills/local-project-skill/SKILL.md"}),' ,
       '  ("Read", {"file_path": "/root/.codex/skills/.system/helper/SKILL.md"}),' ,
       '  ("Read", {"file_path": "/root/.agents/skills/gstack-setup-gbrain/SKILL.md"}),' ,
       ']',
@@ -706,6 +739,7 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
       '  ("exec_command", {"cmd": "cat ~/.codex/skills/gstack-build-check/SKILL.md"}),' ,
       '  ("exec_command", {"cmd": "cat .agents/skills/gstack/learn/SKILL.md"}),' ,
       '  ("exec", {"input": "await tools.exec_command({ cmd: \'cat /root/.agents/skills/gstack-review/SKILL.md\' })"}),' ,
+      '  ("exec", "await tools.exec_command({ cmd: \'cat /root/.agents/skills/gstack-review/SKILL.md\' })"),' ,
       '  ("exec_command", {"cmd": "/root/.agents/skills/gstack/bin/gstack-learnings-search --query pytest"}),' ,
       '  ("Bash", {"command": "gstack-review-log --json"}),' ,
       '  ("Skill", {"skill": "review"}),' ,

@@ -24,10 +24,23 @@ GSTACK = re.compile(r"gstack", re.I)
 GBRAIN = re.compile(r"gbrain", re.I)
 # A gbrain call: an MCP tool named mcp__gbrain__* (Claude Code's tool name, or inside Codex's code-mode exec input) or the CLI.
 GBRAIN_CALL = re.compile(r"mcp__gbrain__|\bgbrain\s")
-# gstack activation rules: actual skill invocations, reads of gstack SKILL.md / sections/*.md, or execution of a
-# gstack-* helper binary in command position. Explicitly excludes gbrain-arm setup/sync helpers (setup-gbrain,
-# sync-gbrain, gstack-gbrain-*, gstack-code-*) and incidental path mentions (e.g. rg --files /opt/gstack-bundle, ls, find).
+# gstack activation rules: actual invocations of installed gstack skills, reads of gstack SKILL.md / sections/*.md,
+# or execution of a gstack-* helper binary in command position. Matches against the installed gstack skill inventory
+# so local non-gstack skills (e.g. local-project-skill), gbrain-arm setup/sync helpers (setup-gbrain, sync-gbrain,
+# gstack-gbrain-*, gstack-code-*), and incidental path mentions (rg --files /opt/gstack-bundle, ls, find) never count.
 _GBRAIN_ONLY_SKILLS = frozenset({"setup-gbrain", "sync-gbrain", "gstack-setup-gbrain", "gstack-sync-gbrain"})
+_GSTACK_SKILLS = frozenset({
+    "gstack", "autoplan", "benchmark", "benchmark-models", "browse", "build-check", "canary", "captain", "careful",
+    "checkpoint", "ci-audit", "codex", "connect-chrome", "context-restore", "context-save", "cso",
+    "design-consultation", "design-html", "design-motion", "design-review", "design-shotgun", "deslop-shared-libs",
+    "devex-review", "diagram", "digital-twin", "document-generate", "document-release", "eval-plan", "freeze",
+    "gstack-upgrade", "guard", "health", "investigate", "ios-clean", "ios-design-review", "ios-fix", "ios-qa",
+    "ios-sync", "land-and-deploy", "landing-report", "learn", "make-pdf", "modernize", "office-hours",
+    "open-gstack-browser", "pair-agent", "plan-ceo-review", "plan-design-review", "plan-devex-review",
+    "plan-eng-review", "plan-tune", "qa", "qa-only", "retro", "review", "runaway-stopper", "scrape",
+    "setup-browser-cookies", "setup-deploy", "ship", "skillify", "spec", "test-audit", "ubicloud", "unfreeze",
+    "write-skill",
+})
 _SKILL_TOOLS = frozenset({"Skill", "skill", "skill_view"})
 _READ_TOOLS = frozenset({"Read", "read_file", "view_file", "open_file", "files"})
 _SHELL_TOOLS = frozenset({"Bash", "bash", "exec", "exec_command", "shell", "shell_command", "local_shell", "run_command", "terminal", "execute"})
@@ -43,17 +56,46 @@ _EXEC_CMD_LIT_RE = re.compile(r"\bcmd\s*:\s*(\"(?:[^\"\\]|\\.)*\"|\'(?:[^\'\\]|\
 _CODE_READ_RE = re.compile(r"\b(?:readFileSync|readFile|open|Path)\s*\(")
 
 
+def _is_known_gstack_skill(name: str) -> bool:
+    s = name.strip().lstrip("/").lower()
+    if not s or s in _GBRAIN_ONLY_SKILLS:
+        return False
+    if s.startswith("gstack:"):
+        s = s.split(":", 1)[1]
+    if s in _GBRAIN_ONLY_SKILLS:
+        return False
+    if s in _GSTACK_SKILLS:
+        return True
+    if s.startswith("gstack-"):
+        tail = s[len("gstack-"):]
+        return tail not in _GBRAIN_ONLY_SKILLS and tail in _GSTACK_SKILLS
+    return False
+
+
 def _skill_doc_activated(text: str) -> bool:
     for m in _GSTACK_SKILL_DOC_RE.finditer(text):
-        skill = next((g for g in m.groups() if g), "")
-        if skill.lower() not in _GBRAIN_ONLY_SKILLS:
-            return True
+        g1, g2, g3, g4, g5 = m.groups()
+        if g4 is not None:
+            if _is_known_gstack_skill(g4):
+                return True
+        elif g2 is not None:
+            if _is_known_gstack_skill(g2):
+                return True
+        else:
+            sub = g1 or g3 or g5
+            if sub is None or _is_known_gstack_skill(sub):
+                return True
     return False
 
 
 def _extract_shell_commands(fn_name: str, args: Any) -> list[str]:
     if isinstance(args, str):
-        return [args]
+        if not args:
+            return []
+        if fn_name == "exec":
+            args = {"input": args}
+        else:
+            return [args]
     if not isinstance(args, dict):
         return []
     out: list[str] = []
@@ -126,8 +168,8 @@ def is_gstack_activation(fn_name: str, args: Any) -> bool:
         except json.JSONDecodeError:
             parsed = args
     if fn_name in _SKILL_TOOLS and isinstance(parsed, dict):
-        skill = str(parsed.get("skill") or parsed.get("name") or "").strip().lstrip("/").lower()
-        return bool(skill) and skill not in _GBRAIN_ONLY_SKILLS
+        skill = str(parsed.get("skill") or parsed.get("name") or "")
+        return _is_known_gstack_skill(skill)
     if fn_name in _READ_TOOLS and isinstance(parsed, dict):
         if fn_name == "files" and parsed.get("action") not in (None, "read"):
             return False
@@ -171,23 +213,41 @@ def latest(records: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     return out
 
 
-def tool_calls(trial: Path) -> list[tuple[str, Any]]:
+def read_tool_calls(trial: Path) -> tuple[list[tuple[str, Any]], bool]:
+    """Return (calls, captured). captured is False when no valid, complete, verified transcript exists."""
     f = trial / "agent" / "trajectory.json"
     if f.exists():
         try:
-            steps = json.loads(f.read_text()).get("steps") or []
+            doc = json.loads(f.read_text())
         except (json.JSONDecodeError, OSError):
-            return []
-        return [(str(c.get("function_name") or ""), c.get("arguments")) for s in steps for c in s.get("tool_calls") or []]
+            return [], False
+        steps = doc.get("steps") if isinstance(doc, dict) else None
+        if not isinstance(steps, list):
+            return [], False
+        return [(str(c.get("function_name") or ""), c.get("arguments")) for s in steps if isinstance(s, dict) for c in (s.get("tool_calls") or []) if isinstance(c, dict)], True
     q = trial / "agent" / "qm-session.json"
     if q.exists():
         try:
             doc = json.loads(q.read_text())
         except (json.JSONDecodeError, OSError):
-            return []
-        if isinstance(doc, dict) and doc.get("http") == 200 and not doc.get("has_more") and isinstance(doc.get("tool_calls"), list):
-            return [(str(c.get("tool") or ""), c.get("args")) for c in doc["tool_calls"] if isinstance(c, dict)]
-    return []
+            return [], False
+        if not isinstance(doc, dict) or doc.get("http") != 200 or doc.get("has_more"):
+            return [], False
+        is_audit = doc.get("schema") == "qm-turn-audit/1"
+        if is_audit and doc.get("verified") is not True:
+            return [], False
+        if not is_audit and doc.get("verified") is False:
+            return [], False
+        items = doc.get("items")
+        if is_audit and (not isinstance(items, list) or len(items) == 0):
+            return [], False
+        if isinstance(doc.get("tool_calls"), list):
+            return [(str(c.get("tool") or ""), c.get("args")) for c in doc["tool_calls"] if isinstance(c, dict)], True
+    return [], False
+
+
+def tool_calls(trial: Path) -> list[tuple[str, Any]]:
+    return read_tool_calls(trial)[0]
 
 
 def request_mentions(trial: Path) -> dict[str, int]:
@@ -230,8 +290,10 @@ def ticket_evidence(week_run: Path, rec: dict[str, Any], harness: str) -> dict[s
         t["qm"] = {"memory_facts": int(facts.group(1)) if facts else None, "turn_status": (q.get("turn") or {}).get("status"),
                    "turn_timed_out": q.get("turn_timed_out")}
     if d is None:
+        t["transcript_captured"] = False
         return t
-    calls = tool_calls(d)
+    calls, captured = read_tool_calls(d)
+    t["transcript_captured"] = captured
     t["tool_calls"] = len(calls)
     t["gstack_calls"] = sum(1 for f, a in calls if is_gstack_activation(f, a))
     t["skill_calls"] = sum(1 for f, _ in calls if f == "Skill")
@@ -323,8 +385,16 @@ def cell_evidence(c: dict[str, Any], plan: dict[str, Any], root: Path) -> dict[s
     # The verdict counts tool calls into the part an arm lacks. Request text counts too in an arm with neither part; an arm
     # that has one part sees the other's name by design (gstack's skills mention gbrain, and the gbrain arm's gstack install
     # and code source carry gstack's name), so there it is reported beside the verdict but not counted in it.
-    counted = [k for k in clean if k.endswith("_tool_calls") or (not wants_gstack and not wants_gbrain)]
-    clean["clean"] = all(clean[k] == 0 for k in counted)
+    missing_captures = sum(1 for t in ran if not t.get("transcript_captured"))
+    ev["missing_captures"] = missing_captures
+    clean["missing_captures"] = missing_captures
+    counted = [k for k in clean if k.endswith("_tool_calls") or (k.startswith("requests_mentioning_") and not wants_gstack and not wants_gbrain)]
+    if any(clean[k] > 0 for k in counted):
+        clean["clean"] = False
+    elif missing_captures > 0:
+        clean["clean"] = None
+    else:
+        clean["clean"] = True
     ev["clean_audit"] = clean
     if len(runs) == 2 and all(r["tickets"] for r in runs):
         s1, s2 = ({t["k"]: bool(t["solved"]) for t in r["tickets"] if t["status"] in ("scored", "harness_error", "safety_stop")} for r in runs)
@@ -341,7 +411,8 @@ def markdown(run_id: str, cells: list[dict[str, Any]]) -> str:
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for e in cells:
         ag = e.get("run_agreement")
-        clean = "yes" if e["clean_audit"]["clean"] else "NO " + ", ".join(f"{k}={v}" for k, v in e["clean_audit"].items() if k != "clean")
+        clean_val = e["clean_audit"]["clean"]
+        clean = "yes" if clean_val is True else ("UNKNOWN " if clean_val is None else "NO ") + ", ".join(f"{k}={v}" for k, v in e["clean_audit"].items() if k != "clean")
         lines.append(f"| {e['cell']} | {e['week_runs_present']}/{e['week_runs']} | {e['graded']}/{e['tickets']} | {e['solved']} | "
                      + ", ".join(f"{k} {v}" for k, v in e["statuses"].items()) + " | "
                      + ", ".join(f"{k}={v}" for k, v in e["part_ran"].items()) + f" | {clean} | "

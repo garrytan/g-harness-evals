@@ -177,7 +177,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { BudgetExceededError, BudgetRun, cacheAwareReservationUsd, DEFAULT_CACHE_AWARE_OUTPUT_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, readBody, reservationUsd, sseIncomplete, sseUsage, stopReached, streamUsageCost, unbilledAnswer, usageCost, type BudgetAllowance } from '../ledger/budget-ledger.ts';
+import { BudgetExceededError, BudgetRun, DEFAULT_MAX_OUTPUT_TOKENS, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, readBody, reservationUsd, sseIncomplete, sseUsage, stopReached, streamUsageCost, unbilledAnswer, usageCost, type BudgetAllowance } from '../ledger/budget-ledger.ts';
 
 export { sseIncomplete, sseUsage };
 import { findLeaks } from './sanitize.ts';
@@ -310,6 +310,9 @@ export interface Meter {
   unpriced: number;
   /** Requests still in flight when the meter was finalized after its timeout (their cost is missing here, not in the ledger). */
   undrained?: number;
+  /** Ledger settlement or usage-log persistence failures observed for this key; a non-zero count means cost records need reconciliation. */
+  metering_errors?: number;
+  last_metering_error?: string;
   byModel: Record<string, { usd: number; requests: number }>;
   /** Lease mode: what the provider answered (HTTP status counts, connection failures, 200 bodies that were not JSON), so a report can tell provider outages from product bugs. */
   upstream?: { statuses: Record<string, number>; failed: number; unparseable: number };
@@ -319,7 +322,6 @@ export const newMeter = (): Meter => ({ usd: 0, requests: 0, unpriced: 0, byMode
 /** True when the provider itself misbehaved during a meter's requests: a 5xx, a lost connection, or a 200 that was not JSON. */
 export const upstreamTrouble = (m: Meter | null | undefined) => !!m?.upstream && (m.upstream.failed > 0 || m.upstream.unparseable > 0 || Object.keys(m.upstream.statuses).some(s => Number(s) >= 500));
 
-export type ReservationMode = 'worst-case' | 'cache-aware';
 export const DEFAULT_RESERVATION_WAIT_MS = 15_000;
 
 export interface LeasePolicy {
@@ -331,14 +333,8 @@ export interface LeasePolicy {
   allowModels?: string[] | null;
   /** Output-token cap injected when a request names none; a request naming more is refused. */
   maxOutputTokens?: number;
-  /** Reservation sizing: `worst-case` (default) reserves 1-byte/token uncached input + full max_output_tokens;
-   *  `cache-aware` uses realistic token bounds, warm cache-read rates observed on prior responses within TTL, and
-   *  bounded per-call output reservations while keeping the upstream output cap unchanged. */
-  reservationMode?: ReservationMode;
-  /** Per-call output-token reservation bound in `cache-aware` mode (default DEFAULT_CACHE_AWARE_OUTPUT_TOKENS). */
-  reservationMaxOutputTokens?: number;
-  /** Max ms to wait for an in-flight reservation on the same lease to settle when settled spend still fits the request
-   *  (defaults to DEFAULT_RESERVATION_WAIT_MS in `cache-aware` mode, 0 in `worst-case`). */
+  /** Max ms to wait for an in-flight reservation on the same lease or program cap to settle when settled spend still
+   *  covers the request's worst-case liability (0 = fail immediately with 402). */
   reservationWaitMs?: number;
   /** Strings that must never leave the cell (raw dataset ids, labels); a body containing one is refused. */
   forbiddenMarkers?: string[];
@@ -516,23 +512,6 @@ function cachedTokens(usage: unknown): number | undefined {
   const n = (v: unknown) => (typeof v === 'number' ? v : 0);
   return n(u.cache_read_input_tokens) + n(u.prompt_tokens_details?.cached_tokens) + n(u.input_tokens_details?.cached_tokens) + n(u.cachedContentTokenCount);
 }
-
-/** Provider-reported prompt-cache activity used to warm subsequent cache-aware reservations within the cache TTL. */
-function cacheObservation(usage: unknown): { cacheRead: number; cacheWrite: number; cacheWrite1h: number } {
-  if (!usage || typeof usage !== 'object') return { cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
-  const u = usage as Record<string, any>;
-  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
-  const cacheRead = n(u.cache_read_input_tokens) + n(u.prompt_tokens_details?.cached_tokens) + n(u.input_tokens_details?.cached_tokens) + n(u.cachedContentTokenCount);
-  const cacheWrite = n(u.cache_creation_input_tokens) + n(u.prompt_tokens_details?.cache_write_tokens) + n(u.input_tokens_details?.cache_write_tokens);
-  const cacheWrite1h = Math.min(cacheWrite, n(u.cache_creation?.ephemeral_1h_input_tokens));
-  return { cacheRead, cacheWrite, cacheWrite1h };
-}
-
-type WarmCacheEntry = { cachedPrefix: number; inputTokens: number; expiresAt: number };
-const WARM_CACHE_FACTOR = 0.85;
-const WARM_CACHE_TTL_5M_MS = 4.5 * 60_000;
-const WARM_CACHE_TTL_1H_MS = 55 * 60_000;
-const WARM_CACHE_MAX_ENTRIES = 8;
 
 /** The last usageMetadata of a Gemini SSE body (each chunk carries one; the last is final). */
 const lastUsageMetadata = (text: string): unknown => text.split('\n').filter(l => l.startsWith('data:'))
@@ -739,7 +718,7 @@ export class MeteringProxy {
   readonly meters = new Map<string, Meter>();
   /** Slots whose provider requests are charged to a ledger allowance (slot builds), not one ledger entry each. */
   readonly allowances = new Map<string, BudgetAllowance>();
-  readonly counts = { forwarded: 0, refused: 0, failed: 0, estimated: 0, tripwires: 0 };
+  readonly counts = { forwarded: 0, refused: 0, failed: 0, estimated: 0, tripwires: 0, metering_errors: 0 };
   private bindings = new Map<string, SlotBinding>();
   /** internal-task Phase B: forwarded request bodies per key, for slots bound with collect_requests. Memory only, never logged;
    *  `takeRequests` hands them to the runner once and drops them. */
@@ -750,7 +729,6 @@ export class MeteringProxy {
   private captures: BodyCapture | null = null;
   private inflight = new Map<string, number>();
   private waiters = new Map<string, Array<() => void>>();
-  private warmCaches = new Map<string, WarmCacheEntry[]>();
   private leaseWaiters = new Set<() => void>();
   private stopped = false;
   /** `transform` (in-process mode) rewrites a response body after it is metered: a mutant that drops a model's output, for example. */
@@ -786,37 +764,13 @@ export class MeteringProxy {
     for (const w of this.waiters.get(key) ?? []) w();
     this.waiters.delete(key);
   }
-  private estimateWarmCachedTokens(bucketKey: string, fallbackKey: string, inputTokens: number, nowMs: number): number {
-    const pick = (k: string): number => {
-      const list = this.warmCaches.get(k);
-      if (!list?.length) return 0;
-      const fresh = list.filter((e) => e.expiresAt > nowMs);
-      if (fresh.length !== list.length) {
-        if (fresh.length) this.warmCaches.set(k, fresh);
-        else this.warmCaches.delete(k);
-      }
-      let best = 0;
-      for (const e of fresh) {
-        if (e.cachedPrefix > 0 && e.inputTokens <= inputTokens * 1.25 && e.cachedPrefix > best) best = e.cachedPrefix;
-      }
-      return best;
-    };
-    const best = pick(bucketKey) || (bucketKey !== fallbackKey ? pick(fallbackKey) : 0);
-    return best > 0 ? Math.floor(Math.min(inputTokens, best) * WARM_CACHE_FACTOR) : 0;
-  }
-
-  private recordWarmCache(bucketKey: string, fallbackKey: string, inputTokens: number, usage: unknown, nowMs: number): void {
-    const obs = cacheObservation(usage);
-    const cachedPrefix = obs.cacheRead + obs.cacheWrite;
-    if (cachedPrefix <= 0 || inputTokens <= 0) return;
-    const ttlMs = obs.cacheWrite1h > 0 ? WARM_CACHE_TTL_1H_MS : WARM_CACHE_TTL_5M_MS;
-    const entry: WarmCacheEntry = { cachedPrefix, inputTokens, expiresAt: nowMs + ttlMs };
-    for (const k of bucketKey === fallbackKey ? [bucketKey] : [bucketKey, fallbackKey]) {
-      const list = (this.warmCaches.get(k) ?? []).filter((e) => e.expiresAt > nowMs);
-      list.push(entry);
-      if (list.length > WARM_CACHE_MAX_ENTRIES) list.splice(0, list.length - WARM_CACHE_MAX_ENTRIES);
-      this.warmCaches.set(k, list);
-    }
+  private recordMeteringError(key: string, detail: string): void {
+    const msg = detail.slice(0, 300);
+    this.counts.metering_errors++;
+    const m = this.meter(key);
+    m.metering_errors = (m.metering_errors ?? 0) + 1;
+    m.last_metering_error = msg;
+    try { process.stderr.write(`[metering-proxy] metering error [${key}]: ${msg}\n`); } catch { /* stderr closed */ }
   }
 
   private notifyLeaseWaiters(): void {
@@ -850,7 +804,6 @@ export class MeteringProxy {
     const m = this.meters.get(key) ?? newMeter();
     this.meters.delete(key);
     this.captures?.close(key);
-    for (const k of [...this.warmCaches.keys()]) if (k.startsWith(`${key}\0`)) this.warmCaches.delete(k);
     if (this.inflight.get(key)) m.undrained = this.inflight.get(key);
     return m;
   }
@@ -953,7 +906,7 @@ export class MeteringProxy {
       settled_usd: run?.settled_usd ?? null, inflight_reserved_usd: run?.inflight_reserved_usd ?? null, max_inflight_reserved_usd: run?.max_inflight_reserved_usd ?? null,
       cap_basis_usd: run?.committed_usd ?? null,
       stop_reached: run ? stopReached(run, run.budget_usd) : null,
-      max_output_tokens: p ? p.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS : null, reservation_mode: p ? p.reservationMode ?? 'worst-case' : null, log_sections: p?.logSections === true, refuse_hosted_tools: p?.refuseHostedTools === true, capture_bodies: !!p?.captureRoot, ...this.counts };
+      max_output_tokens: p ? p.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS : null, reservation_wait_ms: p ? p.reservationWaitMs ?? 0 : null, log_sections: p?.logSections === true, refuse_hosted_tools: p?.refuseHostedTools === true, capture_bodies: !!p?.captureRoot, ...this.counts };
   }
 
   private async control(path: string, req: Request): Promise<Response> {
@@ -1205,21 +1158,12 @@ export class MeteringProxy {
       binding.sent!++;
     }
     if (binding?.collect && body) { const list = this.collected.get(key) ?? []; list.push(structuredClone(body)); this.collected.set(key, list); }
-    const reservationMode: ReservationMode = p.reservationMode ?? 'worst-case';
-    const bounded = price ? {
-      ...price,
-      inputTokens: Math.max(price.inputTokens, reservationMode === 'cache-aware' ? Math.ceil(Buffer.byteLength(outBody ?? '') / 4) + 64 : Buffer.byteLength(outBody ?? '') + 64),
-    } : null;
-    const promptCacheKey = typeof body?.prompt_cache_key === 'string' && body.prompt_cache_key ? body.prompt_cache_key : '';
-    const cacheBucket = bounded ? `${key}\0${upProv}\0${bounded.model}\0${promptCacheKey}` : '';
-    const cacheFallback = bounded ? `${key}\0${upProv}\0${bounded.model}\0` : '';
+    // Reserve the full worst-case liability before forwarding so neither a normal high-output response nor an unknown
+    // or truncated stream can ever exceed the run lease or program cap, or undercount spend.
+    const bounded = price ? { ...price, inputTokens: Math.max(price.inputTokens, Buffer.byteLength(outBody ?? '') + 64) } : null;
     // internal-task: an install slot also reserves the most its declared hosted web tools can bill (hosted-tools.ts webToolAllowance).
-    const reserved = bounded
-      ? (reservationMode === 'cache-aware'
-          ? cacheAwareReservationUsd(bounded, { cachedTokens: this.estimateWarmCachedTokens(cacheBucket, cacheFallback, bounded.inputTokens, Date.now()), maxOutputTokens: p.reservationMaxOutputTokens })
-          : reservationUsd(bounded)) + (install ? webToolAllowance(prov, body) : 0)
-      : 0;
-    const waitMs = p.reservationWaitMs ?? (reservationMode === 'cache-aware' ? DEFAULT_RESERVATION_WAIT_MS : 0);
+    const reserved = bounded ? reservationUsd(bounded) + (install ? webToolAllowance(prov, body) : 0) : 0;
+    const waitMs = p.reservationWaitMs ?? 0;
     let entry: string | null = null;
     if (bounded) {
       const desc = `${upProv}:${bounded.model} ${bounded.kind} [${key}]`;
@@ -1231,19 +1175,38 @@ export class MeteringProxy {
           const rem = deadline - Date.now();
           if (rem <= 0) return refuse(402, 'budget', (e as Error).message, model);
           const st = p.lease.leaseState();
-          const runRoom = st.settled_usd + reserved <= st.budget_usd + 1e-9;
-          const progRoom = (st.program_committed_usd - st.inflight_reserved_usd) + reserved <= st.program_cap_usd + 1e-9;
-          if (st.inflight_count <= 0 || !runRoom || !progRoom) return refuse(402, 'budget', (e as Error).message, model);
+          const runOver = st.committed_usd + reserved > st.budget_usd + 1e-9;
+          const runCanWait = !runOver || (st.inflight_count > 0 && st.settled_usd + reserved <= st.budget_usd + 1e-9);
+          const progOver = st.program_committed_usd + reserved > st.program_cap_usd + 1e-9;
+          const progCanWait = !progOver || (st.program_inflight_count > 0 && (st.program_committed_usd - st.program_inflight_reserved_usd) + reserved <= st.program_cap_usd + 1e-9);
+          if (!runCanWait || !progCanWait || (!runOver && !progOver && st.inflight_count <= 0 && st.program_inflight_count <= 0)) return refuse(402, 'budget', (e as Error).message, model);
           await this.waitForLeaseSettlement(rem);
         }
       }
     }
     let entrySettled = false;
-    const settleLedger = (actual: Parameters<BudgetRun['settle']>[1]) => {
-      if (!entry || entrySettled) return;
-      entrySettled = true;
-      try { p.lease.settle(entry, actual); }
-      finally { this.notifyLeaseWaiters(); }
+    let meterCharged = false;
+    let usageLogged = false;
+    const settleLedger = (actual: Parameters<BudgetRun['settle']>[1]): boolean => {
+      if (!entry || entrySettled) return true;
+      try {
+        p.lease.settle(entry, actual);
+        entrySettled = true;
+        return true;
+      } catch (e) {
+        this.recordMeteringError(key, `ledger settle failed: ${((e as Error)?.message ?? String(e))}`);
+        return false;
+      } finally {
+        this.notifyLeaseWaiters();
+      }
+    };
+    const logUsage = (line: UsageLine) => {
+      try {
+        log(line, install);
+        usageLogged = true;
+      } catch (e) {
+        this.recordMeteringError(key, `usage log write failed: ${((e as Error)?.message ?? String(e))}`);
+      }
     };
     const named = via ? model : bounded?.model ?? model;
     let headers: Headers;
@@ -1267,7 +1230,7 @@ export class MeteringProxy {
     }
     /** `unfinished`: `cost` is the partial usage of a stream that ended before its final usage, charged at no less than the reservation.
      *  `response`: the parsed body, or a stream's text, which the usage-line schema v1 fields are read from once the request is charged. */
-    const settle = (cost: ReturnType<typeof usageCost>, status: number, isStream: boolean, response: unknown, cached?: number, reason?: string, unfinished = false, facts: Partial<UsageLine> = {}, rawUsage?: unknown) => {
+    const settle = (cost: ReturnType<typeof usageCost>, status: number, isStream: boolean, response: unknown, cached?: number, reason?: string, unfinished = false, facts: Partial<UsageLine> = {}) => {
       // internal-task: an install slot charges the hosted web tool fees the response reports on top of its tokens.
       const web = install && bounded ? webToolUse(prov, route, response, isStream) : null;
       const webUsd = web ? web.web_search_usd + web.web_fetch_usd : 0;
@@ -1275,27 +1238,27 @@ export class MeteringProxy {
       // With no usage the reservation is charged, and an install slot adds the web tool fees the response still reports.
       const unknownUsd = reserved + (cost ? 0 : webUsd);
       const charged = !!bounded && (!cost || unfinished);
-      settleLedger(cost && unfinished ? { ...cost, unfinished } : cost ?? (webUsd > 0 ? { usd: unknownUsd, unfinished: true } : null));
-      if (reservationMode === 'cache-aware' && bounded && cost && !unfinished && cost !== NOTHING_USED && rawUsage) {
-        this.recordWarmCache(cacheBucket, cacheFallback, cost.input_tokens, rawUsage, Date.now());
-      }
+      const ledgerOk = settleLedger(cost && unfinished ? { ...cost, unfinished } : cost ?? (webUsd > 0 ? { usd: unknownUsd, unfinished: true } : null));
+      if (!ledgerOk && !entrySettled) settleLedger(null);
       const usd = !cost ? unknownUsd : unfinished ? Math.max(reserved, cost.usd) : cost.usd;
-      this.charge(key, prov, named ?? null, usd, charged);
+      if (!meterCharged) { this.charge(key, prov, named ?? null, usd, charged); meterCharged = true; }
       const elsewhere = facts.served_elsewhere ? `HE-PROXY-009 OpenRouter answered from ${facts.served_provider ?? 'an unnamed provider'}${facts.served_tier ? ' at its ' + facts.served_tier + ' tier' : ''}, not the pinned ${OPENROUTER_PINS[upModel ?? '']?.served ?? 'endpoint'}${OPENROUTER_PINS[upModel ?? '']?.service_tier ? ' at its standard tier' : ''}; the trial is infra_error (docs/errors.md)` : undefined;
       const limited = facts.openrouter_limit_source ? `HE-PROXY-014 OpenRouter refused the request for its spend limit (${facts.openrouter_limit_source}); no model ran, and new trials wait for the limit to reset (docs/errors.md)` : undefined;
       const why = [elsewhere, limited, reason].filter(Boolean).join('; ');
-      log({ at, key, provider: prov, route, model: named, outcome: 'forwarded', ...(why ? { reason: why } : {}), status, reserved_usd: reserved, actual_usd: usd,
+      logUsage({ at, key, provider: prov, route, model: named, outcome: 'forwarded', ...(why ? { reason: why } : {}), status, reserved_usd: reserved, actual_usd: usd,
         input_tokens: cost?.input_tokens, output_tokens: cost?.output_tokens, ...(cost && cached !== undefined ? { cached_tokens: cached } : {}), charged_reservation: charged,
         ...(charged ? { usage_unknown: true as const, reported_usd: cost?.usd ?? 0 } : {}), streamed: isStream, ...knobs,
-        ...facts, ...(cost?.reported_usd !== undefined ? { openrouter_cost_usd: cost.reported_usd } : {}), ...safetyStop(response), ...finishReason(response), ...lineExtrasFor(upProv, upRoute, response, request), ...web }, install);
+        ...facts, ...(cost?.reported_usd !== undefined ? { openrouter_cost_usd: cost.reported_usd } : {}), ...safetyStop(response), ...finishReason(response), ...lineExtrasFor(upProv, upRoute, response, request), ...web });
     };
     // The upstream never answered, or its non-streamed body broke off: usage is unknown, so the reservation is charged.
     const failed = (message: string) => {
       settleLedger(null);
-      this.charge(key, prov, named ?? null, reserved, !!bounded);
+      if (!meterCharged) { this.charge(key, prov, named ?? null, reserved, !!bounded); meterCharged = true; }
       this.observe(key, 'failed');
-      log({ at, key, provider: prov, route, model, outcome: 'failed', reason: message.slice(0, 300), reserved_usd: reserved, actual_usd: reserved, charged_reservation: !!bounded,
-        ...(bounded ? { usage_unknown: true as const, reported_usd: 0 } : {}), ...knobs }, install);
+      if (!usageLogged) {
+        logUsage({ at, key, provider: prov, route, model, outcome: 'failed', reason: message.slice(0, 300), reserved_usd: reserved, actual_usd: reserved, charged_reservation: !!bounded,
+          ...(bounded ? { usage_unknown: true as const, reported_usd: 0 } : {}), ...knobs });
+      }
       return json(502, 'product_error', `upstream failed: ${message}`);
     };
     if (capture) {
@@ -1324,6 +1287,15 @@ export class MeteringProxy {
         return failed(`stream setup failed: ${(e as Error).message}`);
       }
       const done = beginStream();
+      const recoverStreamError = (prefix: string, e: unknown) => {
+        const msg = `${prefix}: ${((e as Error)?.message ?? String(e)).slice(0, 250)}`;
+        this.recordMeteringError(key, msg);
+        if (!entrySettled) settleLedger(null);
+        if (!meterCharged) { this.charge(key, prov, named ?? null, reserved, !!bounded); meterCharged = true; }
+        if (!usageLogged) {
+          logUsage({ at, key, provider: prov, route, model: named, outcome: 'failed', reason: msg, status: res.status, reserved_usd: reserved, actual_usd: reserved, charged_reservation: !!bounded, ...(bounded ? { usage_unknown: true as const, reported_usd: 0 } : {}), streamed: true, ...knobs });
+        }
+      };
       void readBody(meterBranch).then(
         ({ text, error }) => {
           try {
@@ -1341,25 +1313,13 @@ export class MeteringProxy {
             const over = !!unfinished && !!cost && cost.usd > reserved;
             const reason = !bounded || (cost && !unfinished) ? undefined
               : `${unfinished ?? 'the stream carried no usage'}${over ? '; charged its partial usage, which cost more than the reservation' : ''}`;
-            settle(cost, res.status, true, text, cachedTokens(rawUsage), reason, !!unfinished, answerFacts(text), rawUsage);
+            settle(cost, res.status, true, text, cachedTokens(rawUsage), reason, !!unfinished, answerFacts(text));
           } catch (e) {
-            if (!entrySettled) {
-              settleLedger(null);
-              this.charge(key, prov, named ?? null, reserved, !!bounded);
-              try {
-                log({ at, key, provider: prov, route, model: named, outcome: 'failed', reason: `stream metering failed: ${(e as Error).message.slice(0, 250)}`, status: res.status, reserved_usd: reserved, actual_usd: reserved, charged_reservation: !!bounded, ...(bounded ? { usage_unknown: true as const, reported_usd: 0 } : {}), streamed: true, ...knobs }, install);
-              } catch { /* ledger already settled */ }
-            }
+            recoverStreamError('stream metering failed', e);
           }
         },
       ).catch((e) => {
-        if (!entrySettled) {
-          settleLedger(null);
-          this.charge(key, prov, named ?? null, reserved, !!bounded);
-          try {
-            log({ at, key, provider: prov, route, model: named, outcome: 'failed', reason: `stream read failed: ${((e as Error)?.message ?? String(e)).slice(0, 250)}`, status: res.status, reserved_usd: reserved, actual_usd: reserved, charged_reservation: !!bounded, ...(bounded ? { usage_unknown: true as const, reported_usd: 0 } : {}), streamed: true, ...knobs }, install);
-          } catch { /* ledger already settled */ }
-        }
+        recoverStreamError('stream read failed', e);
       }).finally(done);
       return new Response(client, { status: res.status, headers: out });
     }
@@ -1379,13 +1339,13 @@ export class MeteringProxy {
         reason = unbilledReason(res.status, unbilled.type, unbilled.code);
       } else if (!cost && bounded) reason = 'the response carried no usage';
       const rawUsage = prov === 'google' && !via ? parsedBody?.usageMetadata : parsedBody?.usage;
-      settle(cost, res.status, false, parsedBody, cachedTokens(rawUsage), reason, false, answerFacts(text), rawUsage);
+      settle(cost, res.status, false, parsedBody, cachedTokens(rawUsage), reason, false, answerFacts(text));
       if (!translated) return new Response(text, { status: res.status, headers: out });
       out.set('content-type', 'application/json');
       const answer = res.ok && parsedBody ? fromChat(parsedBody as Record<string, any>, model ?? '', translated.includeThoughts, this.signatures) : geminiError(res.ok ? 502 : res.status, text);
       return new Response(JSON.stringify(answer), { status: res.ok && !parsedBody ? 502 : res.status, headers: out });
     } catch (e) {
-      if (!entrySettled) return failed(`response handling failed: ${(e as Error).message}`);
+      if (!entrySettled || !usageLogged) return failed(`response handling failed: ${(e as Error).message}`);
       throw e;
     }
   }
@@ -1449,11 +1409,7 @@ export interface ProxyCliArgs {
   routeTexts: RouteTexts | null;
   /** internal-task: --google-via openrouter, null without it. */
   googleVia: typeof VIA_OPENROUTER | null;
-  /** --reservation-mode worst-case|cache-aware (default worst-case). */
-  reservationMode: ReservationMode;
-  /** --reservation-max-output-tokens <n>: per-call output reservation bound in cache-aware mode, null for default. */
-  reservationMaxOutputTokens: number | null;
-  /** --reservation-wait-ms <n>: max ms to wait for in-flight reservations on the same lease to settle, null for mode default. */
+  /** --reservation-wait-ms <n>: max ms to wait for in-flight reservations on the same lease or program cap to settle, null for 0. */
   reservationWaitMs: number | null;
 }
 
@@ -1490,10 +1446,6 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
   if (captureMax !== undefined && !(Number.isSafeInteger(Number(captureMax)) && Number(captureMax) > 0)) throw new Error('--capture-max-bytes must be a positive whole number of bytes');
   if (captureMax !== undefined && !one('--capture-bodies')) throw new Error('--capture-max-bytes needs --capture-bodies <dir>');
   if (maxOutput !== undefined && !(Number.isSafeInteger(Number(maxOutput)) && Number(maxOutput) > 0)) throw new Error('--max-output-tokens must be a positive whole number of tokens (the harness\'s own max output)');
-  const reservationMode = (one('--reservation-mode') ?? 'worst-case') as ReservationMode;
-  if (reservationMode !== 'worst-case' && reservationMode !== 'cache-aware') throw new Error('--reservation-mode must be worst-case or cache-aware');
-  const reservationMaxOutput = one('--reservation-max-output-tokens');
-  if (reservationMaxOutput !== undefined && !(Number.isSafeInteger(Number(reservationMaxOutput)) && Number(reservationMaxOutput) > 0)) throw new Error('--reservation-max-output-tokens must be a positive whole number of tokens');
   const reservationWait = one('--reservation-wait-ms');
   if (reservationWait !== undefined && !(Number.isSafeInteger(Number(reservationWait)) && Number(reservationWait) >= 0)) throw new Error('--reservation-wait-ms must be a non-negative whole number of milliseconds');
   return {
@@ -1506,8 +1458,6 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
     ablationLog: one('--ablation-log') ?? null,
     googleVia: googleVia as typeof VIA_OPENROUTER | null,
     portFile: one('--port-file') ?? null,
-    reservationMode,
-    reservationMaxOutputTokens: reservationMaxOutput !== undefined ? Number(reservationMaxOutput) : null,
     reservationWaitMs: reservationWait !== undefined ? Number(reservationWait) : null,
   };
 }
@@ -1515,7 +1465,7 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
 export function startLeaseProxy(a: ProxyCliArgs, env: Record<string, string | undefined> = process.env): MeteringProxy {
   const lease = BudgetRun.openLease({ runId: a.runId, leaseUsd: a.leaseUsd, ledgerPath: a.ledger, runner: 'metering-proxy', maxOutputTokens: a.maxOutputTokens, newRun: a.newRun });
   const proxy = new MeteringProxy({ hostname: a.host, port: a.port, upstream: a.upstream, controlToken: a.controlToken,
-    policy: { lease, env, allowModels: a.allowModels, maxOutputTokens: a.maxOutputTokens ?? undefined, reservationMode: a.reservationMode, ...(a.reservationMaxOutputTokens !== null ? { reservationMaxOutputTokens: a.reservationMaxOutputTokens } : {}), ...(a.reservationWaitMs !== null ? { reservationWaitMs: a.reservationWaitMs } : {}), forbiddenMarkers: a.forbiddenMarkers, streaming: a.streaming, usageLog: a.usageLog ?? `${lease.ledgerPath}.usage.ndjson`, freeCountTokens: a.freeCountTokens, ...(a.googleVia ? { googleVia: a.googleVia } : {}), logSections: a.logSections, ...(a.refuseHostedTools ? { refuseHostedTools: true } : {}), ...(a.captureBodies ? { captureRoot: resolve(a.captureBodies), ...(a.captureMaxBytes ? { captureMaxBytes: a.captureMaxBytes } : {}) } : {}), ...(a.ablationLog ? { ablationLog: a.ablationLog } : {}), ...(a.routeTexts ? { routeTexts: a.routeTexts } : {}) } });
+    policy: { lease, env, allowModels: a.allowModels, maxOutputTokens: a.maxOutputTokens ?? undefined, ...(a.reservationWaitMs !== null ? { reservationWaitMs: a.reservationWaitMs } : {}), forbiddenMarkers: a.forbiddenMarkers, streaming: a.streaming, usageLog: a.usageLog ?? `${lease.ledgerPath}.usage.ndjson`, freeCountTokens: a.freeCountTokens, ...(a.googleVia ? { googleVia: a.googleVia } : {}), logSections: a.logSections, ...(a.refuseHostedTools ? { refuseHostedTools: true } : {}), ...(a.captureBodies ? { captureRoot: resolve(a.captureBodies), ...(a.captureMaxBytes ? { captureMaxBytes: a.captureMaxBytes } : {}) } : {}), ...(a.ablationLog ? { ablationLog: a.ablationLog } : {}), ...(a.routeTexts ? { routeTexts: a.routeTexts } : {}) } });
   proxy.start();
   return proxy;
 }

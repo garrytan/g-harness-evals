@@ -228,17 +228,27 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
     't2 = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=4, min_seq=4)',
     't2_timeout = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=None, min_seq=4)',
     'trunc = qm.build_session_audit({"http": 200, "body": {"items": items, "hasMore": True}}, session_id="sess-qm-1", scope="personal:u1", thread="t", source_user_seq=0)',
+    'stale_empty = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=None, min_seq=99)',
+    'wrong_thread = qm.build_session_audit({"http": 200, "body": {"session": {"id": "other", "threadRef": "unrelated"}, "items": items, "hasMore": False}}, session_id="other", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=0)',
     'picked = qm.pick_session_id({"http": 200, "body": {"sessions": [{"id": "other", "threadRef": "x"}, {"id": "sess-qm-1", "threadRef": "week-qm-w3-r1"}]}}, thread="week-qm-w3-r1")',
-    'print(json.dumps({"t1": t1, "t2": t2, "t2_timeout": t2_timeout, "trunc": trunc, "picked": picked}))',
+    'picked_none = qm.pick_session_id({"http": 200, "body": {"sessions": [{"id": "other", "threadRef": "x"}]}}, thread="week-qm-w3-r1")',
+    'print(json.dumps({"t1": t1, "t2": t2, "t2_timeout": t2_timeout, "trunc": trunc, "stale_empty": stale_empty, "wrong_thread": wrong_thread, "picked": picked, "picked_none": picked_none}))',
   ].join('\n');
   const built = spawnSync('python3', ['-c', py, join(import.meta.dir, '..', 'scripts', 'frontier-harbor')], { encoding: 'utf8' });
   expect(built.status).toBe(0);
-  const { t1, t2, t2_timeout, trunc, picked } = JSON.parse(built.stdout);
+  const { t1, t2, t2_timeout, trunc, stale_empty, wrong_thread, picked, picked_none } = JSON.parse(built.stdout);
   expect(picked).toBe('sess-qm-1');
+  expect(picked_none).toBeNull();
+  expect(t1.verified).toBe(true);
+  expect(t2_timeout.verified).toBe(true);
+  expect(stale_empty.verified).toBe(false);
+  expect(wrong_thread.verified).toBe(false);
   expect(t2_timeout.tool_calls.length).toBe(1);
   expect(t2_timeout.tool_calls[0].command).toBe('pytest -q');
   expect(readQmCalls(trunc)).toBeNull();
-  expect(readQmCalls({ schema: 'qm-turn-audit/1', http: 500, has_more: false, items: [] })).toBeNull();
+  expect(readQmCalls(stale_empty)).toBeNull();
+  expect(readQmCalls(wrong_thread)).toBeNull();
+  expect(readQmCalls({ schema: 'qm-turn-audit/1', http: 500, has_more: false, verified: false, items: [] })).toBeNull();
 
   for (const r of f.rows) {
     if (r.cell !== 'qm-opus') continue;
@@ -267,4 +277,32 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
   expect(qmCell.release_fetched).toBe(1);
   expect(qmCell.release_no_capture).toBe(1);
   expect(qmCell.solved).toBe(10);
+
+  // Pilot evidence must propagate missing/truncated/unverified QM captures as unknown cleanliness (clean=None), never clean=True.
+  const pePy = [
+    'import importlib.util, json, sys',
+    'from pathlib import Path',
+    'spec = importlib.util.spec_from_file_location("wpe", sys.argv[1])',
+    'wpe = importlib.util.module_from_spec(spec); spec.loader.exec_module(wpe)',
+    'root = Path(sys.argv[2])',
+    'plan = {"runs_per_window": 1, "windows": [{"id": "w1"}, {"id": "w3"}]}',
+    'cell = {"id": "qm-opus", "harness": "qm", "arm": "plain", "lease_usd": 20}',
+    'ev = wpe.cell_evidence(cell, plan, root)',
+    'md = wpe.markdown("r1", [ev])',
+    'print(json.dumps({"missing": ev["missing_captures"], "clean": ev["clean_audit"], "md_has_unknown": "UNKNOWN" in md}))',
+  ].join('\n');
+  // Create trials.jsonl under week/qm-opus/{w1,w3}/r1/records/ so cell_evidence reads the exact same QM fixtures (including trunc on w1 t1).
+  for (const win of ['w1', 'w3']) {
+    const recDir = join(f.root, 'week', 'qm-opus', win, 'r1', 'records');
+    mkdirSync(recDir, { recursive: true });
+    const rows = f.rows.filter((r) => r.cell === 'qm-opus' && r.window === win);
+    writeFileSync(join(recDir, 'trials.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  }
+  const peRes = spawnSync('python3', ['-c', pePy, join(import.meta.dir, '..', 'scripts', 'frontier-harbor', 'week-pilot-evidence.py'), join(f.root, 'week')], { encoding: 'utf8' });
+  expect(peRes.status).toBe(0);
+  const peOut = JSON.parse(peRes.stdout);
+  expect(peOut.missing).toBe(1);
+  expect(peOut.clean.missing_captures).toBe(1);
+  expect(peOut.clean.clean).toBeNull();
+  expect(peOut.md_has_unknown).toBe(true);
 });
