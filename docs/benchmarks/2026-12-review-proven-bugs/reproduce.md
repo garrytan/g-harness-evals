@@ -16,7 +16,7 @@ The second prints [results/analysis/analysis.md](results/analysis/analysis.md); 
 
 ## Rerun the review sessions
 
-The sessions ran on throwaway Ubicloud VMs, one per group of arms, with `scripts/review-proven-bugs/rig/pilot.ts run` at the commits named in [deviations.md](deviations.md). They need API keys and cost real money (about $2,900 for the counted run). The raw archive below holds every session's transcript, proxy capture and run log, so the scored table can be rebuilt from it with `pilot.ts score-inputs` without rerunning any model.
+The sessions ran on throwaway Ubicloud VMs, one per group of arms, with `scripts/review-proven-bugs/rig/pilot.ts run` at the commits named in [deviations.md](deviations.md). They need API keys and cost real money; the report's cost table gives the price per review. The raw archive below holds every session's transcript, proxy capture and run log, so the scored table can be rebuilt from it with `pilot.ts score-inputs` without rerunning any model. `score-inputs` writes every unit in the plans. The 11 units left out (Amendment 2 and deviation 4) are listed with their draw positions under `excluded` in [results/scored/suite.json](results/scored/suite.json); drop them and their sessions, QM's included, to get the committed table.
 
 <!-- data-archive:start (generated from docs/archive/index.json by scripts/archive/raw.ts link) -->
 ## Data archive

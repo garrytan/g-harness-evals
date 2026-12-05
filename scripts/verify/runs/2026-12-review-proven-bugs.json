@@ -20,7 +20,10 @@
       ],
       "outputs": [
         "results/scored/cells.checked.json"
-      ]
+      ],
+      "stdout": {
+        "file": "results/judge-check/score.json"
+      }
     },
     {
       "cmd": [
@@ -45,12 +48,33 @@
       "outputs": [
         "results/analysis/analysis.json"
       ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/review-proven-bugs/score/analyze.ts",
+        "--suite",
+        "{run}/results/scored/suite.json",
+        "--sessions",
+        "{run}/results/scored/sessions.jsonl",
+        "--judge",
+        "{run}/results/judge/verdicts.jsonl",
+        "--adjudication",
+        "{run}/results/execution-check/adjudication.jsonl",
+        "--cells",
+        "{run}/results/scored/cells.checked.json",
+        "--seed",
+        "20261201"
+      ],
+      "stdout": {
+        "file": "results/analysis/analysis.md"
+      }
     }
   ],
   "not_rebuilt": [
     {
-      "what": "results/analysis/analysis.md, results/judge-check/score.json and results/analysis/interim-half1.*",
-      "reason": "analysis.md and score.json are what the two commands above print (same inputs); the half-way look was read from the first half's scored sessions, which are in the private raw archive named in reproduce.md."
+      "what": "results/analysis/interim-half1.*",
+      "reason": "the half-way look was read from the first half's scored sessions, which are in the private raw archive named in reproduce.md."
     },
     {
       "what": "results/scored/*, results/judge/verdicts.jsonl, results/judge-check/panel-labels.jsonl and results/execution-check/*",

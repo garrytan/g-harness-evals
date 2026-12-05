@@ -1,6 +1,6 @@
 # Deviations
 
-Everything that differs from [PREREGISTRATION.md](PREREGISTRATION.md) as frozen, in the order it happened. Amendments 1 and 2 are in the plan itself and were written before the data they touch. Items 4 to 9 came after.
+Everything that differs from [PREREGISTRATION.md](PREREGISTRATION.md) as frozen, in the order it happened. Amendments 1 and 2 are in the plan itself. Amendment 1 was written before the sessions it changed. Amendment 2 was written after the first-half sessions ran and before the half-way look was read. Items 4 to 9 came after.
 
 ## Where the run code came from
 
@@ -21,11 +21,11 @@ QM's core could not reach its database and the cost meter on the private network
 
 ## 2. Amendment 2 (before the interim look)
 
-Nine units (7 bug PRs, 2 clean PRs) ship their own agent config, which the rig refuses at no cost for every harness. They leave the counted set for every harness, QM included. QM's extra sessions on them are kept out of scoring. The counted set became 143 bug PRs and 48 clean PRs.
+Nine units (7 bug PRs, 2 clean PRs) ship their own agent config, which the Claude Code and Codex rigs refuse before any model call. They leave the counted set for every harness, QM included. QM's extra sessions on them are kept out of scoring. The counted set became 143 bug PRs and 48 clean PRs.
 
 ## 3. Interim look (as planned)
 
-Read on the first 70 bug PRs and 23 clean PRs in draw order (5 bug and 2 clean positions left out by Amendment 2). Every primary harness continued: H1 +11.4 [+4.5, +19.1], H2 +1.4 [-4.5, +8.1], H4 +12.9 [+4.6, +21.2]. Nothing stopped early. The look is in [results/analysis/interim-half1.md](results/analysis/interim-half1.md).
+Read on the first 70 bug PRs and 23 clean PRs in draw order (5 bug and 2 clean positions left out by Amendment 2). Every primary harness continued: H1 +11.4 [+4.5, +19.1], H2 +1.4 [-4.5, +8.1], H4 +12.9 [+4.6, +21.2]. Nothing stopped early. The look is in [results/analysis/interim-half1.md](results/analysis/interim-half1.md). Its rule line still says the guards are read on 25 clean PRs, a fixed sentence from before Amendment 2. They were read on the 23 its own numbers show.
 
 ## 4. Two more bug PRs left out (after the data)
 
@@ -41,7 +41,7 @@ The plan sends every blocking comment on a clean PR to an execution check: a mod
 - go-github: reusing a page iterator starts the second pass on the last page and skips the first.
 - unpackerr: in `--webhook` mode, Ctrl-C is caught but nothing reads it, so a slow webhook cannot be interrupted.
 
-That leaves **23 clean PRs**, and the plan reads the two false-alarm checks only with at least 40. So the plan's verdict for every primary harness is INCONCLUSIVE or decided by the catch result alone. The false-alarm numbers on the 23 are reported as exploratory only. The 5 confirmer failures stay counted as false alarms, as the plan says. They are on 5 clean PRs, 4 of which were already moved, so they cannot bring the count back to 40.
+That leaves **23 clean PRs**, and the plan reads the two false-alarm checks only with at least 40. So the plan's verdict for every primary harness is INCONCLUSIVE or decided by the catch result alone. The false-alarm numbers on the 23 are reported as exploratory only. The 5 comments whose confirmer step failed have no completed check, so the analysis lists them and they stay in the false-alarm counts. They are on 5 clean PRs: 4 that other confirmed comments had already moved, and 1 that stayed. They cannot bring the count back to 40.
 
 ## 6. Sandbox images for the execution check (environment, not a rule)
 
@@ -58,7 +58,7 @@ Neither saw any gstack text. Both stay counted as the plan says. Dropping those 
 
 ## 8. Provider safety stops (reported apart from failures)
 
-OpenAI stopped 8 Codex sessions with a `cyber_policy` error: 6 told, 1 plain and 1 installed, on 6 bug PRs and 2 clean PRs. The plan scores them as gaps (no catch on a bug PR, no false alarm on a clean PR). They are not model failures.
+OpenAI stopped 8 Codex sessions with a `cyber_policy` error: 6 told, 1 plain and 1 installed, on 6 bug PRs and 1 clean PR (typst, stopped once told and once installed). The plan scores them as gaps (no catch on a bug PR, no false alarm on a clean PR). They are not model failures.
 
 ## 9. Key-shaped files removed before results left the VMs
 
