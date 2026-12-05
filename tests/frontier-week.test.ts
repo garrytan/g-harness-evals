@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, harnessSafetySignals, instruction, isGrade, PIN, proxyLaunchArgs, reconcileShardManifest, resetScript, restoreScript, runSpend, safetySignals, shouldStopForSpend, taskToml, WEEK_INSTRUCTION_PATH, weekMounts } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
-import { checkGo, leaseOf, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WEEK_PIN, type WeekGo } from '../scripts/frontier-harbor/week-plan.ts';
+import { buildGo, checkGo, leaseOf, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WEEK_PIN, type WeekGo } from '../scripts/frontier-harbor/week-plan.ts';
+import { BudgetRun } from '../runner/ledger/budget-ledger.ts';
 import type { WeekGrade } from '../runner/contracts.ts';
 
 const REPO = resolve(import.meta.dir, '..');
@@ -339,6 +340,29 @@ describe('week plan', () => {
     expect(() => checkGo(plan, { ...go, projection_usd: 100.01 })).toThrow('above the $100 stop');
     expect(() => checkGo(plan, { ...go, decisions: { 'anthropic:claude-opus-5-5': 'continue' } })).toThrow('no decision for openai:gpt-6.2-sol');
     expect(() => checkGo(plan, { ...go, prereg_sha256: 'x' })).toThrow('another version');
+
+    const planSha = createHash('sha256').update(readFileSync(plan.file)).digest('hex');
+    const interim = {
+      plan_sha256: planSha,
+      look_windows: ['win'],
+      look_tickets: 4,
+      models: { 'anthropic:claude-opus-5-5': { interim: { stop_for_win: false } }, 'openai:gpt-6.2-sol': { interim: { stop_for_win: true } } },
+    };
+    const validLm = {
+      schema: 'week-shard-manifest/1', run_id: plan.prereg.run_id, prereg_sha256: planSha, phase: 'look',
+      commit: 'a'.repeat(40), dirty: false, uncounted: null, fake_upstream: false,
+    };
+    const built = buildGo(plan, interim, { meterUsd: 40, projectionUsd: 80, lookManifest: validLm, lookMeteredUsd: 38.5 });
+    expect(built.commit).toBe('a'.repeat(40));
+    expect(built.dirty).toBe(false);
+    expect(built.uncounted).toBeNull();
+    expect(built.fake_upstream).toBe(false);
+    expect(built.look_metered_usd).toBe(38.5);
+    expect(() => buildGo(plan, interim, { meterUsd: 40, projectionUsd: 80, lookManifest: { ...validLm, run_id: 'other' } })).toThrow('HE-WEEK-001');
+    expect(() => buildGo(plan, interim, { meterUsd: 40, projectionUsd: 80, lookManifest: { ...validLm, prereg_sha256: 'deadbeef' } })).toThrow('HE-WEEK-001');
+    expect(() => buildGo(plan, interim, { meterUsd: 40, projectionUsd: 80, lookManifest: { ...validLm, phase: 'rest' } })).toThrow('HE-WEEK-001');
+    expect(() => buildGo(plan, interim, { meterUsd: 40, projectionUsd: 80, lookManifest: validLm, commit: 'b'.repeat(40) })).toThrow('HE-WEEK-001');
+    expect(() => buildGo(plan, interim, { meterUsd: 40, projectionUsd: 80, lookManifest: validLm, dirty: true })).toThrow('HE-WEEK-001');
   });
 
   test.if(ok)('refusals: a week-run in two shards or none, QM cells, leases over the cap', () => {
@@ -711,8 +735,21 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     const lookUsage = join(runRoot, 'c', 'w01', 'r1', 'records');
     mkdirSync(lookUsage, { recursive: true });
     writeFileSync(join(lookUsage, 'proxy-usage.ndjson'), JSON.stringify({ actual_usd: 95 }) + '\n');
-    // Same-machine look files present: must NOT double-count (95 + 12 = 107, not 202).
-    expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: goBound, runSpendStopUsd: 100 })).toBe(107);
+    // Partial local look (only 1 of 2 look week-runs present) without look_metered_usd MUST fail closed with HE-WEEK-012.
+    expect(() => effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: goNoMetered, runSpendStopUsd: 100, runId: 'run1' })).toThrow('HE-WEEK-012');
+    // Same-machine look files present with go.look_metered_usd: must NOT double-count (95 + 12 = 107, not 202).
+    expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: goBound, runSpendStopUsd: 100, runId: 'run1' })).toBe(107);
+    // Durable SQLite ledger total overrides missing/understated usage-log lines in run-wide spend stop.
+    const ledgerFile = join(runRoot, 'ledger.sqlite');
+    const leaseRest = BudgetRun.openLease({ runId: 'run1:c:w17:r1', leaseUsd: 50, ledgerPath: ledgerFile, maxOutputTokens: 128_000 });
+    const eid = leaseRest.reserve(30, 'req-without-log-line');
+    leaseRest.settle(eid, { usd: 25 });
+    expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: goBound, runSpendStopUsd: 100, runId: 'run1' })).toBe(132);
+    // Complete local look coverage (both c/w01/r1 and c/w02/r1 present) works even without look_metered_usd.
+    const look2 = join(runRoot, 'c', 'w02', 'r1', 'records');
+    mkdirSync(look2, { recursive: true });
+    writeFileSync(join(look2, 'proxy-usage.ndjson'), JSON.stringify({ actual_usd: 5 }) + '\n');
+    expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: goNoMetered, runSpendStopUsd: 100, runId: 'run1' })).toBe(137);
   });
 
   test('week-pilot-evidence.py tightens Codex & Claude gstack activation without false-matching incidental path mentions', () => {

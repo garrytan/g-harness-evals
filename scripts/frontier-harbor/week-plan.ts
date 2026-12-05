@@ -295,12 +295,77 @@ export function checkGo(plan: WeekPlan, go: WeekGo): WeekGo {
   if (!(typeof go.meter_usd === 'number' && go.meter_usd < stopAt)) fail('the all-in meter reads $' + go.meter_usd + ', at or past the $' + stopAt + ' stop');
   if (!(typeof go.projection_usd === 'number' && go.projection_usd <= stopAt)) fail('the re-projected total is $' + go.projection_usd + ', above the $' + stopAt + ' stop');
   for (const m of new Set(plan.prereg.cells.map((c) => c.model))) if (go.decisions?.[m] !== 'continue' && go.decisions?.[m] !== 'stop') fail('the go file has no decision for ' + m);
-  if (go.commit !== undefined && !(typeof go.commit === 'string' && go.commit.trim().length > 0)) fail('the go file commit must be a non-empty string');
+  if (go.commit !== undefined && !(typeof go.commit === 'string' && /^[0-9a-f]{40}$/i.test(go.commit))) fail('the go file commit must be a 40-character git SHA');
   if (go.dirty !== undefined && typeof go.dirty !== 'boolean') fail('the go file dirty flag must be a boolean');
   if (go.uncounted !== undefined && go.uncounted !== null && typeof go.uncounted !== 'string') fail('the go file uncounted must be a string or null');
   if (go.fake_upstream !== undefined && typeof go.fake_upstream !== 'boolean') fail('the go file fake_upstream flag must be a boolean');
   if (go.look_metered_usd !== undefined && !(typeof go.look_metered_usd === 'number' && Number.isFinite(go.look_metered_usd) && go.look_metered_usd >= 0)) fail('the go file look_metered_usd must be a non-negative finite number');
   return go;
+}
+
+export interface LookManifestProvenance {
+  schema?: string;
+  run_id?: string;
+  prereg_sha256?: string;
+  phase?: string;
+  commit?: string;
+  dirty?: boolean;
+  uncounted?: string | null;
+  fake_upstream?: boolean;
+}
+
+/** Build and validate a week-look-go/1 receipt, binding optional look manifest provenance to the plan and rejecting conflicting overrides. */
+export function buildGo(
+  plan: WeekPlan,
+  interim: { plan_sha256?: string; look_windows?: string[]; look_tickets?: number; models?: Record<string, { interim?: { stop_for_win?: boolean } }> },
+  o: {
+    meterUsd: number;
+    projectionUsd: number;
+    lookManifest?: LookManifestProvenance | null;
+    commit?: string;
+    dirty?: boolean;
+    uncounted?: string | null;
+    fakeUpstream?: boolean;
+    lookMeteredUsd?: number;
+  },
+): WeekGo {
+  const planSha = createHash('sha256').update(readFileSync(plan.file)).digest('hex');
+  if (interim.plan_sha256 !== planSha) fail('the interim analysis read another plan (' + interim.plan_sha256 + '), not ' + plan.file);
+  const ids = plan.prereg.windows.map((w) => w.id);
+  if (JSON.stringify(interim.look_windows) !== JSON.stringify(ids.slice(0, Math.ceil(ids.length / 2)))) fail('the interim analysis read other look windows than the first half of the plan');
+  const decisions: Record<string, 'continue' | 'stop'> = {};
+  for (const m of new Set(plan.prereg.cells.map((c) => c.model))) {
+    const d = interim.models?.[m]?.interim ?? fail('the interim analysis has no look decision for ' + m);
+    decisions[m] = d.stop_for_win ? 'stop' : 'continue';
+  }
+  const lm = o.lookManifest ?? null;
+  if (lm !== null) {
+    if (lm.schema !== 'week-shard-manifest/1') fail('the --look-manifest has wrong schema (' + String(lm.schema) + '); expected week-shard-manifest/1');
+    if (lm.run_id !== plan.prereg.run_id) fail('the --look-manifest is for run ' + String(lm.run_id) + ', not ' + plan.prereg.run_id);
+    if (lm.prereg_sha256 !== planSha) fail('the --look-manifest has prereg_sha256 ' + String(lm.prereg_sha256) + ', not ' + planSha);
+    if (lm.phase !== 'look' && lm.phase !== 'all') fail('the --look-manifest has phase ' + String(lm.phase) + '; expected look or all');
+    if (typeof lm.commit !== 'string' || !/^[0-9a-f]{40}$/i.test(lm.commit)) fail('the --look-manifest commit must be a 40-character git SHA');
+    if (typeof lm.dirty !== 'boolean') fail('the --look-manifest dirty flag must be a boolean');
+    if (lm.uncounted !== null && lm.uncounted !== undefined && typeof lm.uncounted !== 'string') fail('the --look-manifest uncounted must be a string or null');
+    if (typeof lm.fake_upstream !== 'boolean') fail('the --look-manifest fake_upstream flag must be a boolean');
+    const lmUncounted = lm.uncounted ?? null;
+    if (o.commit !== undefined && o.commit !== lm.commit) fail('--commit (' + o.commit + ') conflicts with --look-manifest commit (' + lm.commit + ')');
+    if (o.dirty !== undefined && o.dirty !== lm.dirty) fail('--dirty conflicts with --look-manifest dirty (' + lm.dirty + ')');
+    if (o.uncounted !== undefined && o.uncounted !== lmUncounted) fail('--uncounted (' + String(o.uncounted) + ') conflicts with --look-manifest uncounted (' + String(lmUncounted) + ')');
+    if (o.fakeUpstream !== undefined && o.fakeUpstream !== lm.fake_upstream) fail('--fake-upstream conflicts with --look-manifest fake_upstream (' + lm.fake_upstream + ')');
+  }
+  const goCommit = o.commit ?? lm?.commit;
+  const goDirty = o.dirty ?? lm?.dirty;
+  const goUncounted = o.uncounted !== undefined ? o.uncounted : lm !== null ? (lm.uncounted ?? null) : undefined;
+  const goFake = o.fakeUpstream ?? lm?.fake_upstream;
+  return checkGo(plan, {
+    schema: 'week-look-go/1', run_id: plan.prereg.run_id, prereg_sha256: planSha,
+    look_tickets: interim.look_tickets as number, decisions, meter_usd: o.meterUsd,
+    projection_usd: o.projectionUsd, all_in_stop_usd: plan.prereg.all_in_stop_usd!, written_at: new Date().toISOString(),
+    ...(goCommit !== undefined ? { commit: goCommit } : {}), ...(goDirty !== undefined ? { dirty: goDirty } : {}),
+    ...(goUncounted !== undefined ? { uncounted: goUncounted } : {}), ...(goFake !== undefined ? { fake_upstream: goFake } : {}),
+    ...(o.lookMeteredUsd !== undefined ? { look_metered_usd: o.lookMeteredUsd } : {}),
+  });
 }
 
 if (import.meta.main) {
@@ -310,30 +375,21 @@ if (import.meta.main) {
     const plan = loadWeekPlan(flag('--prereg') ?? fail(cmd + ' needs --prereg'), flag('--cache') ?? null);
     if (cmd === 'go') {
       const interim = JSON.parse(readFileSync(flag('--interim') ?? fail('go needs --interim <results>/interim/analysis.json'), 'utf8'));
-      const planSha = createHash('sha256').update(readFileSync(plan.file)).digest('hex');
-      if (interim.plan_sha256 !== planSha) fail('the interim analysis read another plan (' + interim.plan_sha256 + '), not ' + plan.file);
-      const ids = plan.prereg.windows.map((w) => w.id);
-      if (JSON.stringify(interim.look_windows) !== JSON.stringify(ids.slice(0, Math.ceil(ids.length / 2)))) fail('the interim analysis read other look windows than the first half of the plan');
-      const decisions: Record<string, 'continue' | 'stop'> = {};
-      for (const m of new Set(plan.prereg.cells.map((c) => c.model))) {
-        const d = interim.models?.[m]?.interim ?? fail('the interim analysis has no look decision for ' + m);
-        decisions[m] = d.stop_for_win ? 'stop' : 'continue';
-      }
       const lookManifestPath = flag('--look-manifest');
-      const lookManifest = lookManifestPath ? JSON.parse(readFileSync(lookManifestPath, 'utf8')) as { commit?: string; dirty?: boolean; uncounted?: string | null; fake_upstream?: boolean } : null;
-      const goCommit = flag('--commit') ?? lookManifest?.commit;
-      const goDirty = argv.includes('--dirty') ? true : lookManifest?.dirty;
-      const goUncounted = flag('--uncounted') !== undefined ? flag('--uncounted')! : lookManifest !== null ? (lookManifest.uncounted ?? null) : undefined;
-      const goFake = argv.includes('--fake-upstream') ? true : lookManifest?.fake_upstream;
+      const lookManifest = lookManifestPath ? JSON.parse(readFileSync(lookManifestPath, 'utf8')) as LookManifestProvenance : null;
       const lookMeteredFlag = flag('--look-metered-usd');
-      const go = checkGo(plan, { schema: 'week-look-go/1', run_id: plan.prereg.run_id, prereg_sha256: createHash('sha256').update(readFileSync(plan.file)).digest('hex'),
-        look_tickets: interim.look_tickets, decisions, meter_usd: Number(flag('--meter-usd') ?? fail('go needs --meter-usd')),
-        projection_usd: Number(flag('--projection-usd') ?? fail('go needs --projection-usd')), all_in_stop_usd: plan.prereg.all_in_stop_usd!, written_at: new Date().toISOString(),
-        ...(goCommit !== undefined ? { commit: goCommit } : {}), ...(goDirty !== undefined ? { dirty: goDirty } : {}),
-        ...(goUncounted !== undefined ? { uncounted: goUncounted } : {}), ...(goFake !== undefined ? { fake_upstream: goFake } : {}),
-        ...(lookMeteredFlag !== undefined ? { look_metered_usd: Number(lookMeteredFlag) } : {}) });
+      const go = buildGo(plan, interim, {
+        meterUsd: Number(flag('--meter-usd') ?? fail('go needs --meter-usd')),
+        projectionUsd: Number(flag('--projection-usd') ?? fail('go needs --projection-usd')),
+        lookManifest,
+        commit: flag('--commit'),
+        dirty: argv.includes('--dirty') ? true : undefined,
+        uncounted: flag('--uncounted'),
+        fakeUpstream: argv.includes('--fake-upstream') ? true : undefined,
+        lookMeteredUsd: lookMeteredFlag !== undefined ? Number(lookMeteredFlag) : undefined,
+      });
       writeFileSync(flag('--out') ?? fail('go needs --out'), JSON.stringify(go, null, 2) + '\n');
-      console.log('go: ' + Object.entries(decisions).map(([m, d]) => m + ' ' + d).join(', ') + '; meter $' + go.meter_usd + ', projection $' + go.projection_usd + ' of $' + go.all_in_stop_usd);
+      console.log('go: ' + Object.entries(go.decisions).map(([m, d]) => m + ' ' + d).join(', ') + '; meter $' + go.meter_usd + ', projection $' + go.projection_usd + ' of $' + go.all_in_stop_usd);
     } else if (cmd === 'shard') for (const r of shardWeekRuns(plan, flag('--name') ?? fail('shard needs --name'))) console.log(r.key);
     else if (cmd === 'show' || cmd === 'check') {
       const p = plan.prereg;

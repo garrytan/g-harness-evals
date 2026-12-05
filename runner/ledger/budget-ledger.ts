@@ -664,6 +664,35 @@ const RUNBOOK_HINTS = [
 ];
 
 /** Read-only status of the ledger at `ledgerPath`, plus one run when `runId` names it. Never creates or migrates. */
+/** Read-only durable per-run spend totals from a SQLite ledger (SUM(COALESCE(actual_usd, reserved_usd)) per run).
+ *  Throws if the ledger exists and cannot be opened or queried so callers fail closed rather than undercounting. */
+export function readLedgerRunSpend(ledgerPath: string, runIdPrefix?: string): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!existsSync(ledgerPath)) return out;
+  const db = new Database(ledgerPath, { readonly: true });
+  try {
+    const rows = db.query<{ run_id: string; total_usd: number }, []>(
+      `SELECT r.run_id, COALESCE(SUM(COALESCE(e.actual_usd, e.reserved_usd)), 0) AS total_usd
+       FROM runs r LEFT JOIN entries e ON e.run_id = r.run_id GROUP BY r.run_id`,
+    ).all();
+    for (const r of rows) {
+      if (runIdPrefix && !r.run_id.startsWith(runIdPrefix)) continue;
+      out.set(r.run_id, Number(r.total_usd) || 0);
+    }
+    const orphanRows = db.query<{ run_id: string; total_usd: number }, []>(
+      `SELECT run_id, COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS total_usd
+       FROM entries WHERE run_id NOT IN (SELECT run_id FROM runs) GROUP BY run_id`,
+    ).all();
+    for (const r of orphanRows) {
+      if (runIdPrefix && !r.run_id.startsWith(runIdPrefix)) continue;
+      out.set(r.run_id, (out.get(r.run_id) ?? 0) + (Number(r.total_usd) || 0));
+    }
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
 export function ledgerStatus(options: { ledgerPath?: string; runId?: string | null } = {}): LedgerStatus {
   const t0 = performance.now();
   const paths = ledgerPaths(options.ledgerPath ?? DEFAULT_LEDGER_PATH);

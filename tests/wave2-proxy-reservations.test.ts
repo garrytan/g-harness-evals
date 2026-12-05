@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetRun, priceRequest, reservationUsd } from '../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS, MeteringProxy, parseProxyArgs, startLeaseProxy } from '../runner/proxy/metering-proxy.ts';
+import { reconcile } from '../runner/trial/proxy.ts';
 
 function tmpLedger(name: string) {
   const dir = mkdtempSync(join(tmpdir(), `he-wave2-proxy-${name}-`));
@@ -227,16 +228,59 @@ describe('MeteringProxy hard caps, near-cap wait serialization, and metering-err
       expect(r.status).toBe(200);
       await r.text();
       const meter = await proxyBadSettle.finalize('k1');
-      expect(settleAttempts).toBeGreaterThanOrEqual(2); // initial actual settle + fallback null settle attempted because entrySettled stayed false
+      expect(settleAttempts).toBe(3); // initial measured settle + retry + fallback null settle
       expect(meter.metering_errors).toBeGreaterThanOrEqual(1);
       expect(meter.last_metering_error).toContain('ledger settle failed');
-      const lines = readFileSync(uSettle, 'utf8').trim().split('\n');
+      const lines = readFileSync(uSettle, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
       expect(lines.length).toBe(1);
-      // Clean up open entry in test ledger via original settle so no assertion lingers.
-      expect(origSettle).toBeDefined();
+      expect(lines[0].settle_failed).toBe(true);
+      expect(lines[0].charged_reservation).toBe(true);
+      expect(lines[0].actual_usd).toBeCloseTo(lines[0].reserved_usd, 6);
+      expect(meter.usd).toBeCloseTo(lines[0].reserved_usd, 6);
+      expect(reconcile('k1', meter, lines).proxy_consistent).toBe(false);
     } finally {
       proxyBadSettle.stop();
     }
+
+    // 2b. Measured settle fails twice, then fallback settle(id, null) succeeds: SQLite charges reservation,
+    //     meter & usage log MUST ALSO record the reservation (charged_reservation=true, settlement_fallback=true,
+    //     measured_usd preserved), and reconcile() MUST fail proxy_consistent because metering_errors > 0.
+    const { ledger: lFallback, usage: uFallback } = tmpLedger('fallback-settle');
+    const fbLease = BudgetRun.openLease({ runId: 'fb-settle', leaseUsd: 10, ledgerPath: lFallback, maxOutputTokens: 128_000 });
+    const fbOrigSettle = fbLease.settle.bind(fbLease);
+    fbLease.settle = ((id: string, val: { usd: number; unfinished?: boolean } | null) => {
+      if (val !== null) throw new Error('measured settle rejected');
+      return fbOrigSettle(id, null);
+    }) as typeof fbLease.settle;
+    const proxyFb = new MeteringProxy({
+      upstream: { anthropic: up.url },
+      policy: { lease: fbLease, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, usageLog: uFallback },
+    });
+    proxyFb.start();
+    proxyFb.bind('s1', 'k1', 'tok-1');
+    try {
+      const r = await fetch(`http://127.0.0.1:${proxyFb.port}/s1/anthropic/v1/messages`, {
+        method: 'POST', headers: { 'x-api-key': 'tok-1', 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 1024, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(r.status).toBe(200);
+      await r.text();
+      const meter = await proxyFb.finalize('k1');
+      const lines = readFileSync(uFallback, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      expect(lines.length).toBe(1);
+      expect(fbLease.summary().inflight_reserved_usd).toBe(0);
+      expect(fbLease.summary().actual_usd).toBeCloseTo(lines[0].reserved_usd, 6);
+      expect(lines[0].actual_usd).toBeCloseTo(lines[0].reserved_usd, 6);
+      expect(lines[0].charged_reservation).toBe(true);
+      expect(lines[0].settlement_fallback).toBe(true);
+      expect(lines[0].measured_usd).toBeLessThan(lines[0].reserved_usd);
+      expect(meter.usd).toBeCloseTo(lines[0].reserved_usd, 6);
+      expect(meter.metering_errors).toBe(1);
+      expect(reconcile('k1', meter, lines).proxy_consistent).toBe(false);
+    } finally {
+      proxyFb.stop();
+    }
+    expect(origSettle).toBeDefined();
 
     // 3. Pre-send capture write failure + pre-send ablationLog write failure both settle at $0 with zero leaked reservations.
     const { dir: d2, ledger: l2 } = tmpLedger('presend');
@@ -288,6 +332,50 @@ describe('MeteringProxy hard caps, near-cap wait serialization, and metering-err
     } finally {
       abProxy.stop();
       up.stop();
+    }
+  });
+
+  test('cross-run program-cap contention waits for another lease to settle and refuses when settled spend exceeds cap', async () => {
+    const { ledger, usage: u1 } = tmpLedger('prog-cap');
+    const u2 = u1.replace('usage.ndjson', 'usage2.ndjson');
+    const bodyObj = { model: 'claude-opus-5-5', max_tokens: 64_000, messages: [{ role: 'user', content: 'hi' }] };
+    const rawJson = JSON.stringify(bodyObj);
+    const p = priceRequest('https://api.anthropic.com/v1/messages', bodyObj)!;
+    const oneWorst = reservationUsd({ ...p, inputTokens: Math.max(p.inputTokens, Buffer.byteLength(rawJson) + 64) });
+    const up = fakeServer(async (_req, body) => {
+      await Bun.sleep(80);
+      return Response.json({
+        id: 'm', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ok' }], model: body.model, stop_reason: 'end_turn',
+        usage: { input_tokens: 100, output_tokens: 50 },
+      });
+    });
+    const leaseA = BudgetRun.open({ runner: 'prog-a', budgetUsd: oneWorst * 1.4, programCapUsd: oneWorst * 1.4, ledgerPath: ledger });
+    const leaseB = BudgetRun.open({ runner: 'prog-b', budgetUsd: oneWorst * 1.4, programCapUsd: oneWorst * 1.4, ledgerPath: ledger });
+    const proxyA = new MeteringProxy({ upstream: { anthropic: up.url }, policy: { lease: leaseA, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 5_000, usageLog: u1 } });
+    const proxyB = new MeteringProxy({ upstream: { anthropic: up.url }, policy: { lease: leaseB, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 5_000, usageLog: u2 } });
+    proxyA.start(); proxyA.bind('s1', 'k1', 'tok-a');
+    proxyB.start(); proxyB.bind('s1', 'k1', 'tok-b');
+    try {
+      const [rA, rB] = await Promise.all([
+        fetch(`http://127.0.0.1:${proxyA.port}/s1/anthropic/v1/messages`, { method: 'POST', headers: { 'x-api-key': 'tok-a', 'content-type': 'application/json' }, body: rawJson }),
+        fetch(`http://127.0.0.1:${proxyB.port}/s1/anthropic/v1/messages`, { method: 'POST', headers: { 'x-api-key': 'tok-b', 'content-type': 'application/json' }, body: rawJson }),
+      ]);
+      expect([rA.status, rB.status]).toEqual([200, 200]);
+
+      const leaseC = BudgetRun.open({ runner: 'prog-c', budgetUsd: oneWorst * 1.35, programCapUsd: oneWorst * 1.4, ledgerPath: ledger });
+      const bigBody = JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 128_000, messages: [{ role: 'user', content: 'hi' }] });
+      const proxyC = new MeteringProxy({ upstream: { anthropic: up.url }, policy: { lease: leaseC, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 5_000, usageLog: u2 } });
+      proxyC.start(); proxyC.bind('s1', 'k1', 'tok-c');
+      try {
+        const t0 = performance.now();
+        const rC = await fetch(`http://127.0.0.1:${proxyC.port}/s1/anthropic/v1/messages`, { method: 'POST', headers: { 'x-api-key': 'tok-c', 'content-type': 'application/json' }, body: bigBody });
+        const elapsed = performance.now() - t0;
+        expect(rC.status).toBe(402);
+        // gstack-timing-ok: verifies fast-fail (<1s) when program_inflight_count=0 and request exceeds program cap
+        expect(elapsed).toBeLessThan(1_000);
+      } finally { proxyC.stop(); }
+    } finally {
+      proxyA.stop(); proxyB.stop(); up.stop();
     }
   });
 

@@ -331,11 +331,12 @@ export function reconcile(key: string, meter: Meter, lines: UsageLine[]) {
   const charged = lines.filter((l) => l.outcome === 'forwarded' || l.outcome === 'failed');
   const linesUsd = charged.reduce((a, l) => a + (l.actual_usd ?? 0), 0);
   const diff = Math.abs(linesUsd - meter.usd);
+  const meteringErrors = meter.metering_errors ?? 0;
   return {
     meter_id: key,
-    meter: { requests: meter.requests, usd: meter.usd, unpriced: meter.unpriced, undrained: meter.undrained ?? 0 },
+    meter: { requests: meter.requests, usd: meter.usd, unpriced: meter.unpriced, undrained: meter.undrained ?? 0, metering_errors: meteringErrors },
     usage_lines: { requests: charged.length, usd: linesUsd, refused: lines.length - charged.length },
-    proxy_consistent: charged.length === meter.requests && diff < 1e-9 && !meter.undrained,
+    proxy_consistent: charged.length === meter.requests && diff < 1e-9 && !meter.undrained && meteringErrors === 0,
     provider_reconciliation: 'not performed: per-trial reconciliation against provider usage is the HE-PROXY-002 TODO (TODOS.md); until it lands this file only proves the proxy agrees with its own usage log',
   };
 }

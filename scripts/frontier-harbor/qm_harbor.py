@@ -501,6 +501,21 @@ def _extract_qm_tool_calls(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return calls
 
 
+def session_high_water(session_response: dict[str, Any] | None) -> tuple[int | None, bool]:
+    """Return (next_min_seq, ok) from a live pre-turn GET /v1/admin/sessions/<id> response.
+    Returns (None, False) when the read failed or was truncated (hasMore=true) so callers fail closed."""
+    if not isinstance(session_response, dict) or session_response.get("http") != 200:
+        return None, False
+    body = session_response.get("body")
+    if not isinstance(body, dict):
+        return None, False
+    raw_items = body.get("items") if isinstance(body.get("items"), list) else (body.get("entries") if isinstance(body.get("entries"), list) else None)
+    if raw_items is None or bool(body.get("hasMore")):
+        return None, False
+    seqs = [s for it in raw_items if (s := _item_seq(it)) is not None]
+    return (max(seqs) + 1 if seqs else 0), True
+
+
 def build_session_audit(
     session_response: dict[str, Any] | None,
     *,
@@ -509,6 +524,7 @@ def build_session_audit(
     thread: str | None,
     source_user_seq: int | None = None,
     min_seq: int | None = None,
+    min_seq_live: bool = False,
     session_thread_verified: bool | None = None,
 ) -> dict[str, Any]:
     """Build the structured per-turn QM audit record saved as /logs/agent/qm-session.json.
@@ -547,8 +563,10 @@ def build_session_audit(
                 if not any(_item_seq(it) == source_user_seq for it in sliced):
                     verification_error = f"source_user_seq {source_user_seq} absent from session slice"
             else:
-                if not sliced or not any(_is_user_boundary_item(it) for it in sliced):
-                    verification_error = "no current-ticket user boundary item found in session slice"
+                if not min_seq_live or not isinstance(min_seq, int):
+                    verification_error = "missing source_user_seq without live pre-turn high-water mark"
+                elif not sliced or not any(_is_user_boundary_item(it) and (s := _item_seq(it)) is not None and s >= min_seq for it in sliced):
+                    verification_error = "no current-ticket user boundary item found after live pre-turn high-water mark"
     verified = verification_error is None
     return {
         "schema": "qm-turn-audit/1",
@@ -557,6 +575,7 @@ def build_session_audit(
         "thread": thread,
         "source_user_seq": source_user_seq,
         "min_seq": min_seq,
+        "min_seq_live": bool(min_seq_live),
         "cutoff_seq": cutoff,
         "http": http,
         "has_more": has_more,

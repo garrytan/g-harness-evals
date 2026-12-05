@@ -384,6 +384,8 @@ export interface UsageLine {
    *  so it is neither a model request nor a model response. */
   outcome: 'forwarded' | 'refused' | 'failed' | 'estimated';
   reason?: string; status?: number; reserved_usd?: number; actual_usd?: number; input_tokens?: number; output_tokens?: number; cached_tokens?: number; charged_reservation?: boolean; streamed?: boolean;
+  /** Provider-measured cost when measured ledger settlement failed and the reservation fallback was recorded instead. */
+  measured_usd?: number; settlement_fallback?: true; settle_failed?: true;
   /** internal-task (H10), on a slot bound with `routes` under --route-texts: copies of the rule or placebo in the forwarded request by
    *  location, plus `listing`, copies of a skill description outside tool results (routeCopies). Counts only. */
   route_copies?: RouteCopies & { listing: number };
@@ -791,7 +793,7 @@ export class MeteringProxy {
         this.leaseWaiters.delete(finish);
         resolve();
       };
-      const timer = setTimeout(finish, timeoutMs);
+      const timer = setTimeout(finish, Math.min(timeoutMs, 100));
       this.leaseWaiters.add(finish);
     });
   }
@@ -1187,14 +1189,14 @@ export class MeteringProxy {
     let entrySettled = false;
     let meterCharged = false;
     let usageLogged = false;
-    const settleLedger = (actual: Parameters<BudgetRun['settle']>[1]): boolean => {
+    const settleLedger = (actual: Parameters<BudgetRun['settle']>[1], recordErr = true): boolean => {
       if (!entry || entrySettled) return true;
       try {
         p.lease.settle(entry, actual);
         entrySettled = true;
         return true;
       } catch (e) {
-        this.recordMeteringError(key, `ledger settle failed: ${((e as Error)?.message ?? String(e))}`);
+        if (recordErr) this.recordMeteringError(key, `ledger settle failed: ${((e as Error)?.message ?? String(e))}`);
         return false;
       } finally {
         this.notifyLeaseWaiters();
@@ -1237,17 +1239,31 @@ export class MeteringProxy {
       if (cost && webUsd > 0) cost = { ...cost, usd: cost.usd + webUsd };
       // With no usage the reservation is charged, and an install slot adds the web tool fees the response still reports.
       const unknownUsd = reserved + (cost ? 0 : webUsd);
-      const charged = !!bounded && (!cost || unfinished);
-      const ledgerOk = settleLedger(cost && unfinished ? { ...cost, unfinished } : cost ?? (webUsd > 0 ? { usd: unknownUsd, unfinished: true } : null));
-      if (!ledgerOk && !entrySettled) settleLedger(null);
-      const usd = !cost ? unknownUsd : unfinished ? Math.max(reserved, cost.usd) : cost.usd;
+      const usageMissing = !!bounded && (!cost || unfinished);
+      const targetSettlement = cost && unfinished ? { ...cost, unfinished } : cost ?? (webUsd > 0 ? { usd: unknownUsd, unfinished: true } : null);
+      let ledgerOk = settleLedger(targetSettlement, targetSettlement === null);
+      // Retry measured settlement once on transient failure before recording an error and falling back to full-reservation settlement.
+      if (!ledgerOk && !entrySettled && targetSettlement !== null) ledgerOk = settleLedger(targetSettlement, true);
+      let fallbackSettled = false;
+      let settleFailed = false;
+      if (!ledgerOk && !entrySettled) {
+        if (settleLedger(null, true)) fallbackSettled = true;
+        else settleFailed = true;
+      }
+      const measuredUsd = !cost ? unknownUsd : unfinished ? Math.max(reserved, cost.usd) : cost.usd;
+      // Align meter and usage log with what SQLite actually holds when measured settlement failed.
+      const usd = fallbackSettled ? reserved : settleFailed ? Math.max(reserved, measuredUsd) : measuredUsd;
+      const charged = usageMissing || (!!bounded && (fallbackSettled || settleFailed));
       if (!meterCharged) { this.charge(key, prov, named ?? null, usd, charged); meterCharged = true; }
       const elsewhere = facts.served_elsewhere ? `HE-PROXY-009 OpenRouter answered from ${facts.served_provider ?? 'an unnamed provider'}${facts.served_tier ? ' at its ' + facts.served_tier + ' tier' : ''}, not the pinned ${OPENROUTER_PINS[upModel ?? '']?.served ?? 'endpoint'}${OPENROUTER_PINS[upModel ?? '']?.service_tier ? ' at its standard tier' : ''}; the trial is infra_error (docs/errors.md)` : undefined;
       const limited = facts.openrouter_limit_source ? `HE-PROXY-014 OpenRouter refused the request for its spend limit (${facts.openrouter_limit_source}); no model ran, and new trials wait for the limit to reset (docs/errors.md)` : undefined;
       const why = [elsewhere, limited, reason].filter(Boolean).join('; ');
       logUsage({ at, key, provider: prov, route, model: named, outcome: 'forwarded', ...(why ? { reason: why } : {}), status, reserved_usd: reserved, actual_usd: usd,
         input_tokens: cost?.input_tokens, output_tokens: cost?.output_tokens, ...(cost && cached !== undefined ? { cached_tokens: cached } : {}), charged_reservation: charged,
-        ...(charged ? { usage_unknown: true as const, reported_usd: cost?.usd ?? 0 } : {}), streamed: isStream, ...knobs,
+        ...(usageMissing ? { usage_unknown: true as const, reported_usd: cost?.usd ?? 0 } : {}),
+        ...(fallbackSettled ? { settlement_fallback: true as const, measured_usd: measuredUsd } : {}),
+        ...(settleFailed ? { settle_failed: true as const, measured_usd: measuredUsd } : {}),
+        streamed: isStream, ...knobs,
         ...facts, ...(cost?.reported_usd !== undefined ? { openrouter_cost_usd: cost.reported_usd } : {}), ...safetyStop(response), ...finishReason(response), ...lineExtrasFor(upProv, upRoute, response, request), ...web });
     };
     // The upstream never answered, or its non-streamed body broke off: usage is unknown, so the reservation is charged.

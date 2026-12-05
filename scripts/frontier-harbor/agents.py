@@ -1412,6 +1412,27 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             if self._qm_dir is not None:
                 shutil.rmtree(self._qm_dir, ignore_errors=True)
 
+    async def _qm_pre_turn_high_water(self, *, thread: str | None, preferred_session_id: str | None) -> tuple[str | None, int | None, bool]:
+        """Probe the live QM core immediately before submitting a turn to get the exact next min_seq (high-water + 1).
+        Returns (session_id, min_seq, live_ok); returns (None, None, False) on any probe error or truncated read."""
+        if not self._qm_core:
+            return None, None, False
+        try:
+            listed = await self._qm_call("admin", "GET", qm.sessions_list_path(self._qm_scope), timeout=60)
+            if not isinstance(listed, dict) or listed.get("http") != 200:
+                return None, None, False
+            body = listed.get("body")
+            if not isinstance(body, dict) or not isinstance(body.get("sessions"), list):
+                return None, None, False
+            sid = qm.pick_session_id(listed, thread=thread, preferred_session_id=preferred_session_id)
+            if not sid:
+                return None, 0, True
+            sess = await self._qm_call("admin", "GET", qm.session_read_path(sid, self._qm_scope), timeout=120)
+            next_seq, ok = qm.session_high_water(sess)
+            return sid, next_seq, ok
+        except Exception:
+            return None, None, False
+
     async def _qm_capture_session(
         self,
         logs: Path,
@@ -1421,6 +1442,7 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         thread: str | None,
         source_user_seq: int | None,
         min_seq: int | None,
+        min_seq_live: bool,
     ) -> dict[str, Any] | None:
         """Fetch the turn's stored QM session items from core while core is still running and write redacted
         /logs/agent/qm-session.json so release-fetch audits cover every QM ticket. When the turn returned no
@@ -1443,6 +1465,7 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             thread=thread,
             source_user_seq=source_user_seq,
             min_seq=min_seq,
+            min_seq_live=min_seq_live,
             session_thread_verified=thread_verified,
         )
         (logs / qm.QM_SESSION_FILE).write_text(qm.redact(json.dumps(audit, indent=2), self._qm_secrets) + "\n")
@@ -1454,6 +1477,7 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         week = self._frontier_week
         prev_session_id: str | None = None
         pre_turn_min_seq: int | None = None
+        pre_turn_min_seq_live = False
         if week is not None:
             meta_path = Path(week["qm"]["state"], "week.json")
             if meta_path.exists():
@@ -1461,13 +1485,20 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                     meta_data = json.loads(meta_path.read_text())
                     if isinstance(meta_data.get("session_id"), str):
                         prev_session_id = meta_data["session_id"]
-                    if isinstance(meta_data.get("last_seq"), int):
-                        pre_turn_min_seq = meta_data["last_seq"] + 1
                 except (OSError, json.JSONDecodeError):
                     pass
         try:
             if week is not None:
                 await self._frontier_week_launch(environment)
+            if self._qm_core and (week is None or self._frontier_launched):
+                live_sid, live_min_seq, live_ok = await self._qm_pre_turn_high_water(
+                    thread=week["qm"]["thread"] if week is not None else self.frontier_trial,
+                    preferred_session_id=prev_session_id,
+                )
+                if live_sid:
+                    prev_session_id = live_sid
+                pre_turn_min_seq = live_min_seq
+                pre_turn_min_seq_live = live_ok
             text = self.render_instruction(self._frontier_instruction(instruction))
             if week is None:
                 out = await self._qm_call("turn", self.frontier_trial, body=text, timeout=24 * 3600)
@@ -1503,6 +1534,7 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                             thread=week["qm"]["thread"] if week is not None else self.frontier_trial,
                             source_user_seq=body.get("sourceUserSeq") if isinstance(body.get("sourceUserSeq"), int) else None,
                             min_seq=pre_turn_min_seq,
+                            min_seq_live=pre_turn_min_seq_live,
                         )
                     except Exception as e:
                         if week is not None:

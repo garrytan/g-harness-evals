@@ -68,7 +68,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
-import { ledgerStatus } from '../../runner/ledger/budget-ledger.ts';
+import { ledgerStatus, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS } from '../../runner/proxy/metering-proxy.ts';
 import { checkGo, leaseOf, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
@@ -492,38 +492,90 @@ async function stopServices(s: Services) {
   await Promise.all([s.broker.exited, s.proxy.exited]);
 }
 
-function splitRunSpend(runDir: string, halfWay?: ReadonlySet<string>): { look: number; rest: number } {
-  let look = 0;
-  let rest = 0;
+function ledgerKeyToWeekRun(ledgerRunId: string, runId?: string): string | null {
+  if (runId) {
+    const prefix = runId + ':';
+    if (!ledgerRunId.startsWith(prefix)) return null;
+    const parts = ledgerRunId.slice(prefix.length).split(':');
+    return parts.length === 3 ? parts.join('/') : null;
+  }
+  const parts = ledgerRunId.split(':');
+  return parts.length >= 4 ? parts.slice(-3).join('/') : null;
+}
+
+function splitRunSpend(runDir: string, halfWay?: ReadonlySet<string>, runId?: string): { look: number; rest: number; coveredLook: Set<string> } {
+  const byWr = new Map<string, number>();
+  const coveredLook = new Set<string>();
+  const ledgerFile = join(runDir, 'ledger.sqlite');
+  let ledgerTotals = new Map<string, number>();
+  if (existsSync(ledgerFile)) {
+    try {
+      ledgerTotals = readLedgerRunSpend(ledgerFile, runId ? runId + ':' : undefined);
+    } catch (e) {
+      stop('HE-WEEK-009', 'could not read durable spend ledger ' + ledgerFile + ': ' + ((e as Error)?.message ?? String(e)));
+    }
+  }
+  for (const [lRunId, usd] of ledgerTotals) {
+    const wrKey = ledgerKeyToWeekRun(lRunId, runId);
+    if (!wrKey) {
+      byWr.set('__ledger__/' + lRunId, Math.max(byWr.get('__ledger__/' + lRunId) ?? 0, usd));
+      continue;
+    }
+    byWr.set(wrKey, Math.max(byWr.get(wrKey) ?? 0, usd));
+    if (halfWay?.has(wrKey)) coveredLook.add(wrKey);
+  }
   for (const cell of existsSync(runDir) ? readdirSync(runDir) : []) {
     if (cell === 'shards') continue;
-    for (const win of existsSync(join(runDir, cell)) ? readdirSync(join(runDir, cell)) : []) {
-      for (const r of existsSync(join(runDir, cell, win)) ? readdirSync(join(runDir, cell, win)) : []) {
-        const f = join(runDir, cell, win, r, 'records', 'proxy-usage.ndjson');
-        if (!existsSync(f)) continue;
-        const usd = readFileSync(f, 'utf8').split('\n').filter(Boolean).reduce((n, l) => n + (JSON.parse(l).actual_usd ?? 0), 0);
+    const cellDir = join(runDir, cell);
+    if (!statSync(cellDir).isDirectory()) continue;
+    for (const win of readdirSync(cellDir)) {
+      const winDir = join(cellDir, win);
+      if (!statSync(winDir).isDirectory()) continue;
+      for (const r of readdirSync(winDir)) {
+        const wrDir = join(winDir, r);
+        if (!statSync(wrDir).isDirectory()) continue;
+        const f = join(wrDir, 'records', 'proxy-usage.ndjson');
         const key = cell + '/' + win + '/' + r;
-        if (halfWay?.has(key)) look += usd;
-        else rest += usd;
+        if (existsSync(f)) {
+          let usd = 0;
+          try {
+            usd = readFileSync(f, 'utf8').split('\n').filter(Boolean).reduce((n, l) => n + (JSON.parse(l).actual_usd ?? 0), 0);
+          } catch (e) {
+            stop('HE-WEEK-009', 'could not parse proxy usage log ' + f + ': ' + ((e as Error)?.message ?? String(e)));
+          }
+          byWr.set(key, Math.max(byWr.get(key) ?? 0, usd));
+          if (halfWay?.has(key)) coveredLook.add(key);
+        }
       }
     }
   }
-  return { look, rest };
+  let look = 0;
+  let rest = 0;
+  for (const [key, usd] of byWr) {
+    if (halfWay?.has(key)) look += usd;
+    else rest += usd;
+  }
+  return { look, rest, coveredLook };
 }
 
-/** The run's metered spend so far, over every week-run of every shard under the run's folder on this machine. */
-export function runSpend(runDir: string): number {
-  const s = splitRunSpend(runDir);
+/** The run's metered spend so far, over every week-run of every shard under the run's folder on this machine (max of usage logs and SQLite ledger). */
+export function runSpend(runDir: string, runId?: string): number {
+  const s = splitRunSpend(runDir, undefined, runId);
   return s.look + s.rest;
 }
 
-/** Effective run-wide metered spend for run_spend_stop_usd enforcement: on a fresh --phase rest VM with no local look
- *  usage files, carries forward go.look_metered_usd without double counting local records, or refuses if missing. */
-export function effectiveRunSpend(runDir: string, o: { phase: 'look' | 'rest' | null; halfWay: ReadonlySet<string>; go: WeekGo | null; runSpendStopUsd: number | undefined }): number {
-  const local = splitRunSpend(runDir, o.halfWay);
+/** Effective run-wide metered spend for run_spend_stop_usd enforcement: combines durable SQLite ledger totals with usage
+ *  logs per week-run, carries forward go.look_metered_usd without double counting on --phase rest, and fails closed when
+ *  local look records are incomplete and look_metered_usd is missing. */
+export function effectiveRunSpend(runDir: string, o: { phase: 'look' | 'rest' | null; halfWay: ReadonlySet<string>; go: WeekGo | null; runSpendStopUsd: number | undefined; runId?: string }): number {
+  const local = splitRunSpend(runDir, o.halfWay, o.runId);
   if (o.phase === 'rest' && o.runSpendStopUsd !== undefined) {
     if (o.go?.look_metered_usd !== undefined) return Math.max(o.go.look_metered_usd, local.look) + local.rest;
-    if (local.look <= 0) stop('HE-WEEK-012', 'this plan sets run_spend_stop_usd ($' + o.runSpendStopUsd + '), so a fresh --phase rest start without local look usage files requires look_metered_usd in the --go receipt');
+    const missing = [...o.halfWay].filter((k) => !local.coveredLook.has(k));
+    if (missing.length > 0) {
+      stop('HE-WEEK-012', 'this plan sets run_spend_stop_usd ($' + o.runSpendStopUsd + '), and ' + missing.length + ' of ' + o.halfWay.size
+        + ' look week-run(s) have no local spend record (' + missing.slice(0, 3).join(', ') + '); pass --look-metered-usd when generating the --go receipt');
+    }
   }
   return local.look + local.rest;
 }
@@ -830,7 +882,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const codexOut = trialDir && existsSync(join(trialDir, 'agent', 'codex.txt')) ? readFileSync(join(trialDir, 'agent', 'codex.txt'), 'utf8') : '';
   const u = { ...proxyView, safetyStops: [...proxyView.safetyStops, ...harnessSafetySignals(codexOut + '\n' + String(res?.exception_info?.exception_message ?? ''))] };
   const meterFailed = !fin.ok || fin.meteringErrors > 0;
-  const cls = meterFailed ? { status: 'infra_error' as const, stop_code: 'HE-WEEK-009' } : classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length);
+  const cls = meterFailed ? { status: 'infra_error' as const, stop_code: 'HE-PROXY-003' } : classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length);
   const stopped = cls.status === 'safety_stop';
   const timedOut = (exc?.startsWith('AgentTimeoutError') ?? false) || (isGrade(grade) && grade.timed_out) || settings?.week?.qm?.turn_timed_out === true;
   const errText = meterFailed ? 'metering reconciliation failed: ' + (fin.lastMeteringError ?? fin.meteringErrors + ' metering error(s)')
@@ -979,7 +1031,7 @@ async function main(argv: string[]) {
     phase: a.phase, resume: a.resume, weekRuns: wrs.map((r) => r.key), go,
   });
   say(c, rec.message);
-  if (plan.prereg.run_spend_stop_usd !== undefined) effectiveRunSpend(runRoot, { phase: a.phase, halfWay: half, go, runSpendStopUsd: plan.prereg.run_spend_stop_usd });
+  if (plan.prereg.run_spend_stop_usd !== undefined) effectiveRunSpend(runRoot, { phase: a.phase, halfWay: half, go, runSpendStopUsd: plan.prereg.run_spend_stop_usd, runId: plan.prereg.run_id });
   if (!existsSync(join(a.venv, 'bin', 'harbor'))) stop('HE-WEEK-001', 'no Harbor at ' + a.venv + '/bin/harbor (install it as vm-run.sh does, from the pinned wheel)');
   c.gw = sh(['docker', 'network', 'inspect', 'bridge', '--format', '{{(index .IPAM.Config 0).Gateway}}']).out.trim();
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(c.gw)) stop('HE-WEEK-009', 'could not read the docker bridge gateway');
@@ -991,7 +1043,7 @@ async function main(argv: string[]) {
     if (a.halt && existsSync(a.halt)) { say(c, wr.key + ': halt file ' + a.halt + ' found; the shard starts no more week-runs'); break; }
     if (go && go.decisions[wr.cell.model] === 'stop') { say(c, wr.key + ': not started, the half-way look stopped ' + wr.cell.model + ' for a clear win'); continue; }
     const stopAt = plan.prereg.run_spend_stop_usd;
-    const spent = stopAt === undefined ? 0 : effectiveRunSpend(runRoot, { phase: a.phase, halfWay: half, go, runSpendStopUsd: stopAt });
+    const spent = stopAt === undefined ? 0 : effectiveRunSpend(runRoot, { phase: a.phase, halfWay: half, go, runSpendStopUsd: stopAt, runId: plan.prereg.run_id });
     if (stopAt !== undefined && spent >= stopAt) { say(c, wr.key + ': HE-WEEK-009 run spend stop, not started (the run spent $' + spent.toFixed(2) + ' of $' + stopAt + ')'); continue; }
     say(c, wr.key + ': start');
     await weekRun(c, wr);

@@ -226,26 +226,33 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
     'sess = {"http": 200, "body": {"session": {"id": "sess-qm-1"}, "items": items, "hasMore": False}}',
     't1 = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=0, min_seq=None)',
     't2 = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=4, min_seq=4)',
-    't2_timeout = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=None, min_seq=4)',
+    't2_timeout = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=None, min_seq=4, min_seq_live=True)',
+    'stale_unlive = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=None, min_seq=0, min_seq_live=False)',
+    'hw_ok = qm.session_high_water(sess)',
+    'hw_trunc = qm.session_high_water({"http": 200, "body": {"items": items, "hasMore": True}})',
     'trunc = qm.build_session_audit({"http": 200, "body": {"items": items, "hasMore": True}}, session_id="sess-qm-1", scope="personal:u1", thread="t", source_user_seq=0)',
-    'stale_empty = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=None, min_seq=99)',
+    'stale_empty = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=None, min_seq=99, min_seq_live=True)',
     'wrong_thread = qm.build_session_audit({"http": 200, "body": {"session": {"id": "other", "threadRef": "unrelated"}, "items": items, "hasMore": False}}, session_id="other", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=0)',
     'picked = qm.pick_session_id({"http": 200, "body": {"sessions": [{"id": "other", "threadRef": "x"}, {"id": "sess-qm-1", "threadRef": "week-qm-w3-r1"}]}}, thread="week-qm-w3-r1")',
     'picked_none = qm.pick_session_id({"http": 200, "body": {"sessions": [{"id": "other", "threadRef": "x"}]}}, thread="week-qm-w3-r1")',
-    'print(json.dumps({"t1": t1, "t2": t2, "t2_timeout": t2_timeout, "trunc": trunc, "stale_empty": stale_empty, "wrong_thread": wrong_thread, "picked": picked, "picked_none": picked_none}))',
+    'print(json.dumps({"t1": t1, "t2": t2, "t2_timeout": t2_timeout, "stale_unlive": stale_unlive, "hw_ok": list(hw_ok), "hw_trunc": list(hw_trunc), "trunc": trunc, "stale_empty": stale_empty, "wrong_thread": wrong_thread, "picked": picked, "picked_none": picked_none}))',
   ].join('\n');
   const built = spawnSync('python3', ['-c', py, join(import.meta.dir, '..', 'scripts', 'frontier-harbor')], { encoding: 'utf8' });
   expect(built.status).toBe(0);
-  const { t1, t2, t2_timeout, trunc, stale_empty, wrong_thread, picked, picked_none } = JSON.parse(built.stdout);
+  const { t1, t2, t2_timeout, stale_unlive, hw_ok, hw_trunc, trunc, stale_empty, wrong_thread, picked, picked_none } = JSON.parse(built.stdout);
   expect(picked).toBe('sess-qm-1');
   expect(picked_none).toBeNull();
+  expect(hw_ok).toEqual([7, true]);
+  expect(hw_trunc).toEqual([null, false]);
   expect(t1.verified).toBe(true);
   expect(t2_timeout.verified).toBe(true);
+  expect(stale_unlive.verified).toBe(false);
   expect(stale_empty.verified).toBe(false);
   expect(wrong_thread.verified).toBe(false);
   expect(t2_timeout.tool_calls.length).toBe(1);
   expect(t2_timeout.tool_calls[0].command).toBe('pytest -q');
   expect(readQmCalls(trunc)).toBeNull();
+  expect(readQmCalls(stale_unlive)).toBeNull();
   expect(readQmCalls(stale_empty)).toBeNull();
   expect(readQmCalls(wrong_thread)).toBeNull();
   expect(readQmCalls({ schema: 'qm-turn-audit/1', http: 500, has_more: false, verified: false, items: [] })).toBeNull();
@@ -305,4 +312,46 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
   expect(peOut.clean.missing_captures).toBe(1);
   expect(peOut.clean.clean).toBeNull();
   expect(peOut.md_has_unknown).toBe(true);
+
+  // Pilot evidence clean-arm completeness: zero executed tickets, empty ATIF steps, missing or truncated proxy-requests.ndjson -> clean=None; full clean streams -> clean=True.
+  const peEdgePy = [
+    'import importlib.util, json, sys, tempfile',
+    'from pathlib import Path',
+    'spec = importlib.util.spec_from_file_location("wpe", sys.argv[1])',
+    'wpe = importlib.util.module_from_spec(spec); spec.loader.exec_module(wpe)',
+    'base = Path(tempfile.mkdtemp(prefix="he-pe-edge-"))',
+    'plan = {"runs_per_window": 1, "windows": [{"id": "w1"}]}',
+    'cell = {"id": "cc-plain", "harness": "claude-code", "arm": "plain", "lease_usd": 20}',
+    'zero_ev = wpe.cell_evidence(cell, plan, base)',
+    'def mk(name, steps, req_lines):',
+    '  r = base / name; rec = r / "cc-plain" / "w1" / "r1" / "records"; tdir = rec / "jobs" / "j1" / "t1"',
+    '  (tdir / "agent").mkdir(parents=True, exist_ok=True)',
+    '  (tdir / "agent" / "trajectory.json").write_text(json.dumps({"steps": steps}))',
+    '  if req_lines is not None:',
+    '    (tdir / "proxy-capture").mkdir(parents=True, exist_ok=True)',
+    '    (tdir / "proxy-capture" / "proxy-requests.ndjson").write_text(chr(10).join(req_lines) + chr(10))',
+    '  (rec / "trials.jsonl").write_text(json.dumps({"k": 1, "attempt": 1, "status": "scored", "solved": True, "harbor": {"job": "j1", "trial": "t1"}}) + chr(10))',
+    '  return wpe.cell_evidence(cell, plan, r)',
+    'empty_atif = mk("empty_atif", [], [json.dumps({"seq": 1, "body": {"messages": []}})])',
+    'missing_req = mk("missing_req", [{"tool_calls": []}], None)',
+    'trunc_req = mk("trunc_req", [{"tool_calls": []}], [json.dumps({"truncated": True, "reason": "max_bytes"})])',
+    'good_clean = mk("good_clean", [{"tool_calls": []}], [json.dumps({"seq": 1, "body": {"messages": [{"role": "user", "content": "fix bug"}]}})])',
+    'print(json.dumps({',
+    '  "zero": zero_ev["clean_audit"]["clean"],',
+    '  "empty_atif": empty_atif["clean_audit"]["clean"],',
+    '  "missing_req": missing_req["clean_audit"]["clean"],',
+    '  "trunc_req": trunc_req["clean_audit"]["clean"],',
+    '  "trunc_req_count": trunc_req["truncated_request_captures"],',
+    '  "good": good_clean["clean_audit"]["clean"],',
+    '}))',
+  ].join('\n');
+  const peEdgeRes = spawnSync('python3', ['-c', peEdgePy, join(import.meta.dir, '..', 'scripts', 'frontier-harbor', 'week-pilot-evidence.py')], { encoding: 'utf8' });
+  expect(peEdgeRes.status).toBe(0);
+  const edge = JSON.parse(peEdgeRes.stdout);
+  expect(edge.zero).toBeNull();
+  expect(edge.empty_atif).toBeNull();
+  expect(edge.missing_req).toBeNull();
+  expect(edge.trunc_req).toBeNull();
+  expect(edge.trunc_req_count).toBe(1);
+  expect(edge.good).toBe(true);
 });

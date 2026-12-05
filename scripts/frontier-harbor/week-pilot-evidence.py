@@ -222,7 +222,7 @@ def read_tool_calls(trial: Path) -> tuple[list[tuple[str, Any]], bool]:
         except (json.JSONDecodeError, OSError):
             return [], False
         steps = doc.get("steps") if isinstance(doc, dict) else None
-        if not isinstance(steps, list):
+        if not isinstance(steps, list) or len(steps) == 0:
             return [], False
         return [(str(c.get("function_name") or ""), c.get("arguments")) for s in steps if isinstance(s, dict) for c in (s.get("tool_calls") or []) if isinstance(c, dict)], True
     q = trial / "agent" / "qm-session.json"
@@ -250,17 +250,34 @@ def tool_calls(trial: Path) -> list[tuple[str, Any]]:
     return read_tool_calls(trial)[0]
 
 
-def request_mentions(trial: Path) -> dict[str, int]:
+def request_mentions(trial: Path) -> dict[str, Any]:
     f = trial / "proxy-capture" / "proxy-requests.ndjson"
-    n = {"requests": 0, "gstack": 0, "gbrain": 0}
+    n: dict[str, Any] = {"requests": 0, "gstack": 0, "gbrain": 0, "captured": False, "truncated": False}
     if not f.exists():
         return n
-    for line in f.read_text(errors="replace").splitlines():
+    try:
+        raw = f.read_text(errors="replace")
+    except OSError:
+        return n
+    saw_request = False
+    for line in raw.splitlines():
         if not line.strip():
             continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            n["truncated"] = True
+            n["gstack"] += bool(GSTACK.search(line))
+            n["gbrain"] += bool(GBRAIN.search(line))
+            continue
+        if isinstance(obj, dict) and obj.get("truncated") is True:
+            n["truncated"] = True
+            continue
+        saw_request = True
         n["requests"] += 1
         n["gstack"] += bool(GSTACK.search(line))
         n["gbrain"] += bool(GBRAIN.search(line))
+    n["captured"] = saw_request and not n["truncated"]
     return n
 
 
@@ -386,12 +403,20 @@ def cell_evidence(c: dict[str, Any], plan: dict[str, Any], root: Path) -> dict[s
     # that has one part sees the other's name by design (gstack's skills mention gbrain, and the gbrain arm's gstack install
     # and code source carry gstack's name), so there it is reported beside the verdict but not counted in it.
     missing_captures = sum(1 for t in ran if not t.get("transcript_captured"))
+    missing_request_captures = sum(1 for t in ran if not (t.get("requests_mentioning") or {}).get("captured"))
+    truncated_request_captures = sum(1 for t in ran if bool((t.get("requests_mentioning") or {}).get("truncated")))
     ev["missing_captures"] = missing_captures
+    ev["missing_request_captures"] = missing_request_captures
+    ev["truncated_request_captures"] = truncated_request_captures
     clean["missing_captures"] = missing_captures
-    counted = [k for k in clean if k.endswith("_tool_calls") or (k.startswith("requests_mentioning_") and not wants_gstack and not wants_gbrain)]
+    need_request_audit = not wants_gstack and not wants_gbrain
+    if need_request_audit:
+        clean["missing_request_captures"] = missing_request_captures
+        clean["truncated_request_captures"] = truncated_request_captures
+    counted = [k for k in clean if k.endswith("_tool_calls") or (k.startswith("requests_mentioning_") and need_request_audit)]
     if any(clean[k] > 0 for k in counted):
         clean["clean"] = False
-    elif missing_captures > 0:
+    elif len(ran) == 0 or missing_captures > 0 or (need_request_audit and (missing_request_captures > 0 or truncated_request_captures > 0)):
         clean["clean"] = None
     else:
         clean["clean"] = True
