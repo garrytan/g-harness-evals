@@ -104,7 +104,7 @@ Every failure prints one code and a fix line. Codes are stable.
 ## Running it by hand
 
 ```bash
-bash scripts/install-canary/run.sh                       # what the automation runs
+CANARY_DEFAULT_DEST=<results folder> bash scripts/install-canary/run.sh   # what the automation runs
 bash scripts/install-canary/run.sh --tag v0.60.757.0     # one release again
 bash scripts/install-canary/run.sh --dest /tmp/canary    # publish somewhere else
 bash scripts/install-canary/run.sh --tag v0.60.757.0 --harness claude-code,codex   # some harnesses only (not promotable)

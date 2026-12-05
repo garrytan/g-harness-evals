@@ -77,17 +77,6 @@ export const EXPECTED: Record<string, string> = {
   'inline-setup-openclaw': '95cc1bc489b19577335d40fa3bcac2a6be1fe2799408e7956c15d9414a836de0',
 };
 
-/** Hermes's release-binary route exists in the doc from v0.60.757.0; before that the doc sends Hermes down the Bun route. */
-export const hasReleaseBinary = (doc: string) => HERMES_BINARY.alternatives.some((s) => doc.includes(s.marker));
-
-/** The parts the canary runs for a harness, and (Hermes with a release-binary route only) the probe parts run in their own
- *  trial, whose refusal is recorded and never fails the release. */
-export function routeParts(harness: Harness, doc: string): { route: Part[]; probe: Part[] | null } {
-  if (harness === 'claude-code' || harness === 'codex') return { route: [BUN, SETUP_CC], probe: null };
-  if (harness === 'openclaw') return { route: [BUN, INIT, OPENCLAW_REGISTER], probe: null };
-  return hasReleaseBinary(doc) ? { route: [HERMES_BINARY, HERMES_REGISTER], probe: [BUN] } : { route: [BUN, INIT, HERMES_REGISTER], probe: null };
-}
-
 const HEADING_RE = /^[ ]{0,3}#{1,6}(?:\s|$)/;
 const CANARY_MARKER_RE = /<!--\s*install-canary:[^>]+-->/;
 const FENCE_OPEN_RE = /^(\s*)```(?:bash|sh|shell)?\s*$/i;
@@ -97,6 +86,45 @@ const ANCHOR_ONLY_RE = /^\s*<a\s+[^>]*>\s*<\/a>\s*$/i;
 const HTML_COMMENT_ONLY_RE = /^\s*<!--.*-->\s*$/;
 const LIST_ITEM_INDENT_RE = /^([ ]*)(?:[-*+]|\d+\.)\s/;
 const BLOCK_INTRO_RE = /:(?:\*{1,2}|_{1,2})?\s*$/;
+
+/** Finds an HTML comment marker outside fenced code blocks and inline backtick code spans (allowing flexible spaces inside `<!-- ... -->`). */
+export function findHtmlMarker(doc: string, marker: string): { index: number; length: number } | null {
+  const m = /^<!--\s*install-canary:([^\s>]+)\s*-->$/.exec(marker);
+  const re = m ? new RegExp('<!--\\s*install-canary:' + m[1]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*-->') : null;
+  let offset = 0;
+  let inFence = false;
+  for (const rawLine of doc.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (inFence) {
+      if (FENCE_CLOSE_RE.test(line)) inFence = false;
+    } else if (ANY_FENCE_RE.test(line)) {
+      inFence = true;
+    } else {
+      const unquoted = line.replace(/`+[^`\r\n]*`+/g, (s) => ' '.repeat(s.length));
+      if (re) {
+        const hit = re.exec(unquoted);
+        if (hit) return { index: offset + hit.index, length: hit[0].length };
+      } else {
+        const idx = unquoted.indexOf(marker);
+        if (idx >= 0) return { index: offset + idx, length: marker.length };
+      }
+    }
+    offset += rawLine.length + 1;
+  }
+  return null;
+}
+
+/** Hermes's release-binary route exists in the doc from v0.60.757.0; before that the doc sends Hermes down the Bun route. */
+export const hasReleaseBinary = (doc: string) => HERMES_BINARY.alternatives.some((s) =>
+  s.kind === 'marker' ? findHtmlMarker(doc, s.marker) !== null : doc.includes(s.marker));
+
+/** The parts the canary runs for a harness, and (Hermes with a release-binary route only) the probe parts run in their own
+ *  trial, whose refusal is recorded and never fails the release. */
+export function routeParts(harness: Harness, doc: string): { route: Part[]; probe: Part[] | null } {
+  if (harness === 'claude-code' || harness === 'codex') return { route: [BUN, SETUP_CC], probe: null };
+  if (harness === 'openclaw') return { route: [BUN, INIT, OPENCLAW_REGISTER], probe: null };
+  return hasReleaseBinary(doc) ? { route: [HERMES_BINARY, HERMES_REGISTER], probe: [BUN] } : { route: [BUN, INIT, HERMES_REGISTER], probe: null };
+}
 
 function readFence(lines: string[], openIdx: number): { end: number; body: string[] } | null {
   const open = FENCE_OPEN_RE.exec(lines[openIdx]!);
@@ -153,14 +181,14 @@ function scanAttachedFence(lines: string[], leadIdx: number): string[] | undefin
   return undefined;
 }
 
-/** Extracts route lines right after an HTML comment marker (<!-- install-canary:<id> -->):
+/** Extracts route lines right after an HTML comment marker (<!-- install-canary:<id> -->) outside code spans and fences:
  *  either the fenced shell/plain block attached to that marker (before the next heading, marker, or new list item)
  *  or, when no fenced block precedes the next blank line/heading/marker, an inline backtick command on the immediately
  *  following non-empty line (or remainder of the same line after the marker). */
 export function markerBlockAfter(doc: string, marker: string): string[] | null {
-  const at = doc.indexOf(marker);
-  if (at < 0) return null;
-  const lines = doc.slice(at + marker.length).split(/\r?\n/);
+  const found = findHtmlMarker(doc, marker);
+  if (!found) return null;
+  const lines = doc.slice(found.index + found.length).split(/\r?\n/);
   const sameLine = lines[0]!.trim();
 
   if (sameLine) {
@@ -191,9 +219,9 @@ export function markerBlockAfter(doc: string, marker: string): string[] | null {
   return firstInline ? [firstInline] : null;
 }
 
-/** The lines of the nth fenced block after marker before the next Markdown heading (or sibling list item when the matched line
- *  is a list bullet), or null when missing. Blank lines and whole-line comments are dropped; a comment after a command stays,
- *  as written. Indented blocks inside list items are dedented. */
+/** The lines of the nth fenced block after marker before the next Markdown heading (or the end of the matched list item when
+ *  the matched line is a list bullet), or null when missing. Blank lines and whole-line comments are dropped; a comment after
+ *  a command stays, as written. Indented blocks inside list items are dedented. */
 export function blockAfter(doc: string, marker: string, nth = 0): string[] | null {
   const at = doc.indexOf(marker);
   if (at < 0) return null;
@@ -202,23 +230,29 @@ export function blockAfter(doc: string, marker: string, nth = 0): string[] | nul
   const listMatch = LIST_ITEM_INDENT_RE.exec(lines[0]!);
   const listIndent = listMatch ? listMatch[1]!.length : -1;
   let seen = -1;
+  let sawBlank = false;
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!;
+    if (line.trim() === '') { sawBlank = true; continue; }
     if (HEADING_RE.test(line)) return null;
     if (listIndent >= 0) {
       const nextItem = LIST_ITEM_INDENT_RE.exec(line);
       if (nextItem && nextItem[1]!.length <= listIndent) return null;
+      const lineIndent = /^([ ]*)/.exec(line)![1]!.length;
+      if (sawBlank && lineIndent <= listIndent) return null;
+      if (ANY_FENCE_RE.test(line) && lineIndent <= listIndent) return null;
     }
     const fence = readFence(lines, i);
     if (fence) {
       seen++;
-      if (seen < nth) { i = fence.end; continue; }
+      if (seen < nth) { i = fence.end; sawBlank = false; continue; }
       return fence.body;
     }
     if (ANY_FENCE_RE.test(line)) {
       const end = lines.findIndex((l, j) => j > i && FENCE_CLOSE_RE.test(l));
       if (end < 0) return null;
       i = end;
+      sawBlank = false;
     }
   }
   return null;
@@ -263,7 +297,7 @@ export function resolveParts(parts: Part[], doc: string, harness: Harness, chann
   for (const part of parts) {
     let hit: { sel: Selector; body: string[] } | null = null;
     for (const sel of part.alternatives) {
-      if (sel.kind === 'marker' && doc.includes(sel.marker)) {
+      if (sel.kind === 'marker' && findHtmlMarker(doc, sel.marker) !== null) {
         const body = markerBlockAfter(doc, sel.marker);
         if (body?.length) hit = { sel, body };
         break;

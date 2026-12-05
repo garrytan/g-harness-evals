@@ -28,7 +28,8 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 # CANARY_DEFAULT_DEST names the production results folder gbrain reads (only runs targeting it without --harness post
 # commit statuses); pass --dest DIR for test or scratch runs so they never post statuses.
-default_dest="${CANARY_DEFAULT_DEST:-}"
+norm_dir() { local p=$1; while [ "$p" != "/" ] && [ "${p%/}" != "$p" ]; do p=${p%/}; done; printf %s "$p"; }
+default_dest=$(norm_dir "${CANARY_DEFAULT_DEST:-}")
 dest=$default_dest
 local_run=
 sel=()
@@ -42,6 +43,7 @@ while [ $# -gt 0 ]; do
     *) echo "run.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
+dest=$(norm_dir "$dest")
 if [ -z "$dest" ]; then
   echo "run.sh: set CANARY_DEFAULT_DEST (production results folder) or pass --dest DIR (test run, no commit status)" >&2
   exit 2
@@ -72,7 +74,7 @@ if [ -f "$request" ] && mv "$request" "$request.$run_id" 2>/dev/null; then
       *) echo "run.sh: request.args has $(printf %q "${req[$i]}"), which it does not take; leaving the file in place" >&2; ok=; break ;;
     esac
   done
-  if [ -n "$ok" ]; then sel+=(${rsel[@]+"${rsel[@]}"}); dest=$rdest; harness=$rharness
+  if [ -n "$ok" ]; then sel+=(${rsel[@]+"${rsel[@]}"}); dest=$(norm_dir "$rdest"); harness=$rharness
   else requeue "$claimed"; claimed=; fi
 fi
 post_status=1

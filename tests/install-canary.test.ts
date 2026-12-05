@@ -281,6 +281,43 @@ describe('route extraction', () => {
 
     // Inline backtick extraction skips Markdown link labels like [`HERMES.md`](...).
     expect(inlineBacktick('- **Hermes:** see [`HERMES.md`](docs/mcp/HERMES.md) then run `~/.local/bin/gbrain setup hermes`.')).toBe('~/.local/bin/gbrain setup hermes');
+
+    // Empty OpenClaw bullet stops when the list ends at an unindented paragraph (never steals later commands).
+    const emptyBulletBeforePara = [
+      '## Step 1',
+      '**Default (Bun 1.4.4+):**',
+      '```bash',
+      'curl -fsSL https://bun.sh/install | bash',
+      '```',
+      '## Step 3',
+      '**Other harnesses:** `gbrain init --pglite --no-embedding`.',
+      '## Step 5',
+      '- **OpenClaw:** see OPENCLAW.md.',
+      '',
+      'Check the CLI version:',
+      '```bash',
+      'gbrain --version',
+      '```',
+    ].join('\n');
+    const ocEmptyBullet = resolveRoute('openclaw', emptyBulletBeforePara, tagCh('v0.60.806.0')).route;
+    expect(ocEmptyBullet.missing).toEqual(['register']);
+    expect(ocEmptyBullet.lines.some((l) => l.command === 'gbrain --version')).toBe(false);
+
+    // Mentioning a marker inside inline code or a fenced example does not hide the real HTML comment marker.
+    const quotedBeforeReal = [
+      'Note: tag blocks with `<!-- install-canary:step1-default -->`.',
+      '```markdown',
+      '<!-- install-canary:step1-default -->',
+      '```',
+      '',
+      '<!--install-canary:step1-default-->',
+      '```bash',
+      'curl -fsSL https://bun.sh/install | bash',
+      '```',
+    ].join('\n');
+    expect(markerBlockAfter(quotedBeforeReal, '<!-- install-canary:step1-default -->')).toEqual([
+      'curl -fsSL https://bun.sh/install | bash',
+    ]);
   });
 });
 
@@ -604,7 +641,8 @@ describe('shell scripts', () => {
     expect(r.stdout).toContain('commit status: none posted (results go to ' + dest);
     const h = spawnSync('bash', [join(ROOT, 'scripts/install-canary/run.sh'), '--dest', dest, '--harness', 'codex'], { env: { PATH: bin + ':/usr/bin:/bin', HOME: dest }, encoding: 'utf8' });
     expect(h.stdout).toContain('commit status: none posted (a --harness check');
-    const def = spawnSync('bash', [join(ROOT, 'scripts/install-canary/run.sh')], { env: { PATH: bin + ':/usr/bin:/bin', HOME: dest, CANARY_DEFAULT_DEST: dest }, encoding: 'utf8' });
+    const def = spawnSync('bash', [join(ROOT, 'scripts/install-canary/run.sh')], { env: { PATH: bin + ':/usr/bin:/bin', HOME: dest, CANARY_DEFAULT_DEST: dest + '/' }, encoding: 'utf8' });
+    expect(def.status).toBe(4);
     expect(def.stdout).not.toContain('commit status: none posted');
   });
   test('scripts/install-canary/run.sh puts request.args back when it stops before publishing, and leaves a bad one alone', () => {
