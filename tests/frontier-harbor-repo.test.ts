@@ -135,6 +135,14 @@ describe('materializeRepo (decoupled native repo materialization)', () => {
     expect(() => readNativeTask(badJson, 'copy-json')).toThrow(/copies into \/work/);
     const badWorkdir = makeNativeTask(r, 'copy-workdir', { verifierDockerfile: 'FROM scratch\nWORKDIR /work\nADD evil .\n' });
     expect(() => readNativeTask(badWorkdir, 'copy-workdir')).toThrow(/copies into \/work/);
+    const badContComment = makeNativeTask(r, 'copy-cont-comment', { verifierDockerfile: 'FROM scratch\nCOPY evil \\\n# note\n /work/evil\n' });
+    expect(() => readNativeTask(badContComment, 'copy-cont-comment')).toThrow(/copies into \/work/);
+    const badContBlank = makeNativeTask(r, 'copy-cont-blank', { verifierDockerfile: 'FROM scratch\nCOPY evil \\\n\n /work/evil\n' });
+    expect(() => readNativeTask(badContBlank, 'copy-cont-blank')).toThrow(/copies into \/work/);
+    const badBracketGlob = makeNativeTask(r, 'copy-bracket-glob', { verifierDockerfile: 'FROM scratch\nWORKDIR /work\nCOPY [a-z]*.py .\n' });
+    expect(() => readNativeTask(badBracketGlob, 'copy-bracket-glob')).toThrow(/copies into \/work/);
+    const okMultiStage = makeNativeTask(r, 'copy-multistage-ok', { verifierDockerfile: 'FROM scratch AS build\nWORKDIR /work\nFROM scratch\nCOPY verify.sh /verifier/verify.sh\n' });
+    expect(readNativeTask(okMultiStage, 'copy-multistage-ok').id).toBe('copy-multistage-ok');
 
     const badArt = makeNativeTask(r, 'bad-art', { toml: 'id = "bad-art"\nkind = "review"\nskill = "review"\nagent_timeout_s = 60\nverifier_timeout_s = 60\ncpus = 1\nmemory_mb = 512\nstorage_mb = 1024\nworkdir = "/work/repo"\nrepo_dir = ""\nartifacts = ["/work", "/etc"]\n' });
     expect(() => readNativeTask(badArt, 'bad-art')).toThrow(/artifacts must be exactly/);

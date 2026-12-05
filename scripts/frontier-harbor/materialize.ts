@@ -104,7 +104,7 @@ function verifierCopiesIntoWork(dockerfile: string): boolean {
   let buf = '';
   for (const raw of dockerfile.split(/\r?\n/)) {
     const trimmed = raw.trim();
-    if (!buf && (!trimmed || trimmed.startsWith('#'))) continue;
+    if (!trimmed || trimmed.startsWith('#')) continue;
     if (trimmed.endsWith('\\')) { buf += trimmed.slice(0, -1) + ' '; continue; }
     logical.push((buf + trimmed).trim());
     buf = '';
@@ -116,6 +116,10 @@ function verifierCopiesIntoWork(dockerfile: string): boolean {
     if (!m) continue;
     const cmd = m[1]!.toUpperCase();
     const rest = m[2]!.trim();
+    if (cmd === 'FROM') {
+      workdir = '/';
+      continue;
+    }
     if (cmd === 'WORKDIR') {
       const dirArg = rest.split(/\s+/)[0]!.replace(/^["']|["']$/g, '');
       workdir = posix.resolve(workdir, dirArg);
@@ -134,8 +138,10 @@ function verifierCopiesIntoWork(dockerfile: string): boolean {
         const arr = JSON.parse(body);
         if (Array.isArray(arr) && arr.length >= 2 && typeof arr[arr.length - 1] === 'string') dest = arr[arr.length - 1];
       } catch {
-        // Malformed JSON exec form: fall back to checking any /work token.
-        if (/(?:^|["'\s])\/work(?:\/|["'\s]|$)/.test(body)) return true;
+        // Non-JSON bracket expression (e.g. shell-form glob): parse shell-form tokens and also check raw /work.
+        const parts = body.split(/\s+/).filter(Boolean);
+        if (parts.length >= 2) dest = parts[parts.length - 1]!.replace(/^["']|["']$/g, '');
+        if (!dest && /(?:^|["'\s])\/work(?:\/|["'\s]|$)/.test(body)) return true;
       }
     } else {
       const parts = body.split(/\s+/).filter(Boolean);

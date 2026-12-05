@@ -1,6 +1,6 @@
 // Keyless check of refusals.ts: each harness's own refusal marker is found, and a trial without one is not.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MARKERS, scanRefusals } from '../scripts/frontier-harbor/refusals.ts';
@@ -28,5 +28,34 @@ describe('refusals.ts', () => {
     expect(s.trial_ids).toEqual(['r/cc-1', 'r/hermes-1', 'r/openclaw-1', 'r/pi-1']);
     expect(s.by_cell).toEqual({ cc: { trials: 1, pass: 0, fail: 1 }, hermes: { trials: 1, pass: 0, fail: 1 }, openclaw: { trials: 1, pass: 0, fail: 1 }, pi: { trials: 1, pass: 1, fail: 0 } });
     expect(Object.keys(MARKERS)).toHaveLength(4);
+  });
+
+  test('skips dangling symlinks, directory symlink cycles, and symlinks pointing outside the trial dir', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'frontier-refusals-symlinks-'));
+    try {
+      const hostSecret = join(dir, 'host-secret.txt');
+      writeFileSync(hostSecret, 'AgentSafetyRefusalError: host file outside trial');
+      const trialRoot = join(dir, 'trials', 'sym-1', 'harbor');
+      mkdirSync(join(trialRoot, 'agent'), { recursive: true });
+      symlinkSync('/nonexistent/target/file', join(trialRoot, 'agent', 'dangling.txt'));
+      symlinkSync('.', join(trialRoot, 'agent', 'loop'));
+      symlinkSync(hostSecret, join(trialRoot, 'agent', 'escape.txt'));
+      symlinkSync(hostSecret, join(trialRoot, 'exception.txt'));
+      const symAgentRoot = join(dir, 'trials', 'sym-2', 'harbor');
+      mkdirSync(symAgentRoot, { recursive: true });
+      const outsideAgentDir = join(dir, 'outside-agent');
+      mkdirSync(outsideAgentDir, { recursive: true });
+      writeFileSync(join(outsideAgentDir, 'log.txt'), 'The provider refused this request');
+      symlinkSync(outsideAgentDir, join(symAgentRoot, 'agent'));
+      writeFileSync(join(dir, 'trials.jsonl'), [
+        JSON.stringify({ trial_id: 'r/sym-1', cell: 'cc', grade: 'pass', paths: { trial_dir: 'trials/sym-1' } }),
+        JSON.stringify({ trial_id: 'r/sym-2', cell: 'cc', grade: 'pass', paths: { trial_dir: 'trials/sym-2' } }),
+      ].join('\n') + '\n');
+      const s = scanRefusals([dir]);
+      expect(s.trial_ids).toEqual([]);
+      expect(s.by_cell).toEqual({});
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

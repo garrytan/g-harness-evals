@@ -410,22 +410,40 @@ describe('attestCanary and canary/gstack/spec.ts', () => {
     expect(() => attestCanary(specPath, fresh('canary-bad'))).toThrow(/differs from what scripts\/canary\/gstack\/spec\.ts renders/);
   });
 
-  test('readTrials treats empty verifier rewards ({}) as ungraded (null -> infra_error) rather than NaN fail', () => {
+  test('readTrials treats empty, null, blank, boolean, and non-numeric rewards as ungraded null while keeping numeric strings', () => {
     const jobsRoot = fresh('empty-rewards');
-    const trialPath = join(jobsRoot, 'opus-claude-code__a1', 'cobol-modernization__empty1');
-    mkdirSync(trialPath, { recursive: true });
-    writeFileSync(join(trialPath, 'config.json'), JSON.stringify({
-      task: { path: '/tasks/cobol-modernization' },
-      agent: { model_name: 'anthropic/claude-opus-5-5', kwargs: { cell: 'opus-claude-code', attempt: 1 } },
-    }));
-    writeFileSync(join(trialPath, 'result.json'), JSON.stringify({
-      started_at: '2026-11-01T00:00:00Z',
-      finished_at: '2026-11-01T00:01:00Z',
-      verifier_result: { rewards: {} },
-      exception_info: null,
-    }));
-    const parsed = readTrials(jobsRoot);
-    expect(parsed).toHaveLength(1);
-    expect(parsed[0]!.reward).toBeNull();
+    const writeCase = (id: string, rewards: Record<string, unknown>) => {
+      const trialPath = join(jobsRoot, 'opus-claude-code__a1', 'cobol-modernization__' + id);
+      mkdirSync(trialPath, { recursive: true });
+      writeFileSync(join(trialPath, 'config.json'), JSON.stringify({
+        task: { path: '/tasks/cobol-modernization' },
+        agent: { model_name: 'anthropic/claude-opus-5-5', kwargs: { cell: 'opus-claude-code', attempt: 1 } },
+      }));
+      writeFileSync(join(trialPath, 'result.json'), JSON.stringify({
+        started_at: '2026-11-01T00:00:00Z',
+        finished_at: '2026-11-01T00:01:00Z',
+        verifier_result: { rewards },
+        exception_info: null,
+      }));
+    };
+    writeCase('empty1', {});
+    writeCase('null1', { reward: null });
+    writeCase('blank1', { reward: '' });
+    writeCase('ws1', { reward: '   ' });
+    writeCase('false1', { reward: false });
+    writeCase('true1', { reward: true });
+    writeCase('nan1', { reward: 'oops' });
+    writeCase('zero1', { reward: 0 });
+    writeCase('numstr1', { reward: '0.5' });
+    const byName = new Map(readTrials(jobsRoot).map((t) => [t.name.split('__')[1]!, t.reward]));
+    expect(byName.get('empty1')).toBeNull();
+    expect(byName.get('null1')).toBeNull();
+    expect(byName.get('blank1')).toBeNull();
+    expect(byName.get('ws1')).toBeNull();
+    expect(byName.get('false1')).toBeNull();
+    expect(byName.get('true1')).toBeNull();
+    expect(byName.get('nan1')).toBeNull();
+    expect(byName.get('zero1')).toBe(0);
+    expect(byName.get('numstr1')).toBe(0.5);
   });
 });

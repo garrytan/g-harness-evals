@@ -564,13 +564,17 @@ export function checkShard(plan: Plan, name: string, leaseUsd: number, pin: Fron
 export function movedLeases(plan: Plan, files: string[], pin: FrontierPin = loadPin()): Map<string, number> {
   const first = plan.stages[0] ?? fail('--move-limits needs a preregistration with a first stage to project from');
   const rows = shardRows(plan, pin);
-  const done = doneTrials(files);
-  const missing = stageTrials(plan, first.name).filter((t) => !done.has(t.id));
+  const firstTrials = stageTrials(plan, first.name);
+  const firstIds = new Set(firstTrials.map((t) => t.id));
+  const firstRecords = doneRecords(files).filter((rec) => firstIds.has(rec.trial_id) && (rec.stage === undefined || rec.stage === first.name));
+  const firstDone = new Set(firstRecords.map((rec) => rec.trial_id));
+  const missing = firstTrials.filter((t) => !firstDone.has(t.id));
   if (missing.length) fail('--move-limits needs every shard\'s ' + first.name + ' trials in the --done or --own files; ' + missing.length + ' are in none (first: ' + missing[0]!.id + ')');
-  const trials = planTrials(plan);
   const p = rows.map((r) => {
-    const spent = doneSpendUsd(files, r.cells);
-    const recorded = trials.filter((t) => r.cells.includes(t.cell) && done.has(t.id)).length;
+    const seen = new Map<string, number>();
+    for (const rec of firstRecords) if (r.cells.includes(rec.cell)) seen.set(rec.trial_id, rec.usd);
+    const spent = Math.round([...seen.values()].reduce((s, x) => s + x, 0) * 1e6) / 1e6;
+    const recorded = firstTrials.filter((t) => r.cells.includes(t.cell)).length;
     const projected = recorded ? spent * r.trials / recorded : r.lease_usd;
     return { r, need: Math.max(0, projected - r.lease_usd), spare: Math.max(0, r.lease_usd - projected) };
   });

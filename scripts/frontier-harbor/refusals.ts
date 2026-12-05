@@ -11,7 +11,7 @@
 // trials.jsonl (its trial_dir/harbor copy, or Harbor's run/jobs/ directory for a record recover rebuilt, trial-dir.ts),
 // and prints counts only. A listed trial may still have passed: the harness
 // carried on after the refused request.
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { FrontierTrialRecord } from './to-trials.ts';
 import { trialDir } from './trial-dir.ts';
@@ -23,11 +23,29 @@ export const MARKERS: Record<string, string> = {
   'pi': '"rawStopReason":"refusal"',
 };
 
-const files = (dir: string): string[] => !existsSync(dir) ? [] : readdirSync(dir).flatMap((n) => { const p = join(dir, n); return statSync(p).isDirectory() ? files(p) : [p]; });
+const MAX_LOG_BYTES = 32 * 1024 * 1024;
+
+function files(dir: string): string[] {
+  const st = lstatSync(dir, { throwIfNoEntry: false });
+  if (!st?.isDirectory()) return [];
+  const out: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.isSymbolicLink()) continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...files(p));
+    else if (e.isFile()) out.push(p);
+  }
+  return out;
+}
 
 export function refused(trialDir: string): boolean {
-  const texts = [join(trialDir, 'exception.txt'), ...files(join(trialDir, 'agent'))].filter(existsSync);
-  return texts.some((f) => { const t = readFileSync(f, 'utf8'); return Object.values(MARKERS).some((m) => t.includes(m)); });
+  const candidates = [join(trialDir, 'exception.txt'), ...files(join(trialDir, 'agent'))];
+  return candidates.some((f) => {
+    const st = lstatSync(f, { throwIfNoEntry: false });
+    if (!st?.isFile() || st.size > MAX_LOG_BYTES) return false;
+    const t = readFileSync(f, 'utf8');
+    return Object.values(MARKERS).some((m) => t.includes(m));
+  });
 }
 
 export function scanRefusals(dirs: string[]) {

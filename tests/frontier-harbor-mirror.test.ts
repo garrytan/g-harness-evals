@@ -149,19 +149,26 @@ describe('a frontier-harbor shard killed mid-run', () => {
 
 describe('to-trials.ts journal and recover', () => {
   const row = (id: string, at = '2026-11-09T01:00:00Z') => JSON.stringify({ journaled_at: at, meter_total_usd: 1, record: { trial_id: id, cell: 'opus-cc', started_at: '2026-11-09T00:30:00Z', grade: 'pass', usage: { usd: 0.5 }, paths: { trial_dir: 'trials/x' }, frontier: { stage: null } } });
-  const mirror = (journal: string, o: { trials?: string; attestation?: object | null } = {}) => {
+  const mirror = (journal: string, o: { trials?: string; usage?: string; attestation?: object | null } = {}) => {
     const m = tmp('he-frontier-recover-');
     mkdirSync(join(m, 'results'));
     writeFileSync(join(m, 'results', JOURNAL), journal);
     if (o.attestation !== null) writeFileSync(join(m, 'results', 'attestation.json'), JSON.stringify(o.attestation ?? { uncounted: true, reason: 'test', preregistration: FIXTURE, attested_at: '2026-11-09T00:00:00Z' }));
     if (o.trials) writeFileSync(join(m, 'results', 'trials.jsonl'), o.trials);
+    if (o.usage !== undefined) writeFileSync(join(m, 'results', 'proxy-usage.ndjson'), o.usage);
     return m;
   };
   test('a partial last line (a copy taken mid-append) is left out and counted; a bad line before the end is refused', () => {
     const r = recover(mirror(row('a') + '\n' + row('b').slice(0, 40)));
     expect(r.records.map((t) => t.trial_id)).toEqual(['a']);
-    expect(r.summary).toMatchObject({ journal_rows: 1, journal_partial_lines: 1 });
+    expect(r.summary).toMatchObject({ journal_rows: 1, journal_partial_lines: 1, usage_partial_lines: 0 });
     expect(() => recover(mirror(row('a').slice(0, 40) + '\n' + row('b') + '\n'))).toThrow(/HE-FRONTIER-006.*line 1 is not JSON/);
+
+    const usageLine = JSON.stringify({ at: '2026-11-09T00:31:00Z', key: 't1', provider: 'anthropic', route: '/v1/messages', model: 'claude-opus-5-5', outcome: 'forwarded', actual_usd: 0.75 });
+    const rTornUsage = recover(mirror(row('a') + '\n', { usage: usageLine + '\n' + usageLine.slice(0, 25) }));
+    expect(rTornUsage.records.map((t) => t.trial_id)).toEqual(['a']);
+    expect(rTornUsage.summary).toMatchObject({ journal_rows: 1, usage_partial_lines: 1, spend: { usage_log_usd: 0.75, recovered_trials_usd: 0.5, not_in_a_recovered_record_usd: 0.25 } });
+    expect(() => recover(mirror(row('a') + '\n', { usage: usageLine.slice(0, 25) + '\n' + usageLine + '\n' }))).toThrow(/HE-FRONTIER-006.*line 1 is not JSON/);
   });
   test('a trial the mirror\'s trials.jsonl records is not recovered again, and one id gives one record', () => {
     const r = recover(mirror([row('a'), row('b'), row('b', '2026-11-09T02:00:00Z')].join('\n') + '\n', { trials: JSON.stringify({ trial_id: 'a' }) + '\n' }));

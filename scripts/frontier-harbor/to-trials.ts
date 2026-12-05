@@ -177,10 +177,14 @@ export function readTrials(jobsDir: string): HarborTrial[] {
       if (!statSync(dir).isDirectory()) continue;
       const config = readJson<{ task?: { path?: string }; agent?: { model_name?: string; kwargs?: { cell?: string; attempt?: number } } }>(join(dir, 'config.json'));
       if (!config?.task) continue;
-      const result = readJson<{ started_at?: string; finished_at?: string; verifier_result?: { rewards?: Record<string, number> } | null; exception_info?: { exception_type?: string; exception_message?: string; exception_traceback?: string } | null }>(join(dir, 'result.json'));
+      const result = readJson<{ started_at?: string; finished_at?: string; verifier_result?: { rewards?: Record<string, unknown> } | null; exception_info?: { exception_type?: string; exception_message?: string; exception_traceback?: string } | null }>(join(dir, 'result.json'));
       const rewards = result?.verifier_result?.rewards ?? null;
       const rawReward = rewards ? (rewards.reward ?? Object.values(rewards)[0]) : undefined;
-      const parsedReward = rawReward !== undefined && Number.isFinite(Number(rawReward)) ? Number(rawReward) : null;
+      const parsedReward = typeof rawReward === 'number'
+        ? (Number.isFinite(rawReward) ? rawReward : null)
+        : typeof rawReward === 'string' && rawReward.trim() !== '' && Number.isFinite(Number(rawReward))
+          ? Number(rawReward)
+          : null;
       out.push({
         name, dir, task: String(config.task.path ?? '').split('/').filter(Boolean).at(-1) ?? '',
         cell: config.agent?.kwargs?.cell ?? null, attempt: config.agent?.kwargs?.attempt ?? null, model: String(config.agent?.model_name ?? ''),
@@ -724,16 +728,20 @@ export function writeConverted(out: string, r: ConvertResult) {
 export const JOURNAL = 'trials.journal.jsonl';
 export interface JournalRow { journaled_at: string; meter_total_usd: number; record: FrontierTrialRecord }
 
+function readTolerantJsonl<T>(file: string): { rows: T[]; torn: number } {
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()) : [];
+  const rows: T[] = [];
+  let torn = 0;
+  lines.forEach((l, i) => {
+    try { rows.push(JSON.parse(l) as T); } catch { if (i < lines.length - 1) fail(file + ' line ' + (i + 1) + ' is not JSON'); torn++; }
+  });
+  return { rows, torn };
+}
+
 /** The journal's rows. A mirror copied while a row was being appended can end in a partial line, which is left out and
  *  counted; a bad line anywhere else is refused. */
 export function readJournal(file: string): { rows: JournalRow[]; torn: number } {
-  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()) : [];
-  const rows: JournalRow[] = [];
-  let torn = 0;
-  lines.forEach((l, i) => {
-    try { rows.push(JSON.parse(l) as JournalRow); } catch { if (i < lines.length - 1) fail(file + ' line ' + (i + 1) + ' is not JSON'); torn++; }
-  });
-  return { rows, torn };
+  return readTolerantJsonl<JournalRow>(file);
 }
 
 /** Appends one row to <out>/trials.journal.jsonl for each finished Harbor trial of the shard that has no row yet and no
@@ -785,11 +793,12 @@ function recoverFrom(dir: string, mirror: string): { records: FrontierTrialRecor
   const records = [...byId.values()].map(({ record, journaled_at }) => ({ ...record, paths: {}, frontier: { ...record.frontier, recovered: { from: 'mirror' as const, journaled_at } } }));
   const late = records.find((r) => r.started_at && Date.parse(r.started_at) < Date.parse(att.attested_at));
   if (!att.uncounted && late) fail('the attestation (' + att.attested_at + ') is dated after a recovered trial started (' + late.started_at + ')');
-  const usageUsd = jsonl<UsageLine>(join(res, 'proxy-usage.ndjson')).reduce((a, l) => a + (l.actual_usd ?? 0), 0);
+  const { rows: usageRows, torn: usageTorn } = readTolerantJsonl<UsageLine>(join(res, 'proxy-usage.ndjson'));
+  const usageUsd = usageRows.reduce((a, l) => a + (l.actual_usd ?? 0), 0);
   const recoveredUsd = records.reduce((a, r) => a + (r.usage?.usd ?? 0), 0);
   return { records, summary: {
     mirror: resolve(mirror), recovered_at: new Date().toISOString(), preregistration_attestation: att,
-    journal_rows: rows.length, journal_partial_lines: torn, already_in_trials_jsonl: rows.filter((r) => recorded.has(r.record.trial_id)).length,
+    journal_rows: rows.length, journal_partial_lines: torn, usage_partial_lines: usageTorn, already_in_trials_jsonl: rows.filter((r) => recorded.has(r.record.trial_id)).length,
     recovered: records.length, pass: records.filter((r) => r.grade === 'pass').length,
     spend: { usage_log_usd: +usageUsd.toFixed(6), recovered_trials_usd: +recoveredUsd.toFixed(6), not_in_a_recovered_record_usd: +(usageUsd - recoveredUsd).toFixed(6),
       last_journal_meter_total_usd: rows.at(-1)?.meter_total_usd ?? null },

@@ -236,6 +236,29 @@ describe('audit: build-check cells', () => {
     expect(a.markdown).not.toContain('gstack file read');
     expect(a.markdown).toContain('flagged: 0.');
   });
+  test('captureParts parses native Gemini generateContent captures and links id-less functionResponse to functionCall', () => {
+    const parts = captureParts([
+      {
+        route: '/v1beta/models/gemini-4-carbon:streamGenerateContent',
+        body: {
+          systemInstruction: { parts: [{ text: 'system prompt' }] },
+          contents: [
+            { role: 'user', parts: [{ text: 'user prompt' }, { inlineData: { mimeType: 'image/png', data: 'AAAA' } }] },
+            { role: 'model', parts: [{ functionCall: { name: 'terminal', args: { command: '/opt/gstack-bundle/gstack/bin/gstack-checks' } } }] },
+            { role: 'user', parts: [{ functionResponse: { name: 'terminal', response: { output: 'READY_FOR_SHIP' } } }] },
+          ],
+        },
+      },
+    ]);
+    expect(parts.context.map((c) => c.text)).toEqual(['system prompt', 'user prompt']);
+    expect(parts.calls).toHaveLength(1);
+    expect(parts.calls[0]).toMatchObject({
+      name: 'terminal',
+      input: { command: '/opt/gstack-bundle/gstack/bin/gstack-checks' },
+      result: { text: 'READY_FOR_SHIP', error: false },
+    });
+  });
+
   test('--gstack-build-check measures trials with no delivery block; a trial that installed another gstack commit is refused', () => {
     const d = auditDir([{ id: 'f1', cell: 'oc', harness: 'openclaw', lines: openclawCapture(OPENCLAW_INDEX, []) }]);
     expect((audit(d, { gstackBuildCheck: true }) as any).trials[0].gstack_build_check).toMatchObject({ delivery_arm: null, listing_reached: true });

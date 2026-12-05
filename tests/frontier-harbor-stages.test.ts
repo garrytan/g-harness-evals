@@ -397,4 +397,20 @@ describe('limit moves after the first stage (context-folding-2026-12 amendment 1
     const drop = stageTrials(plan, 'half').find((t) => t.cell === 'oc-opus-fold-64k')!.id;
     expect(() => movedLeases(plan, [half(drop)], pin)).toThrow('1 are in none (first: ' + drop + ')');
   });
+  test('movedLeases ignores post-stage-0 trials in --own/--done so a resuming donor shard cannot reclaim moved budget', () => {
+    const stage0File = half();
+    const baseline = movedLeases(plan, [stage0File], pin);
+    const firstIds = new Set(stageTrials(plan, 'half').map((t) => t.id));
+    const donorMain = planTrials(plan).filter((t) => t.cell === 'oc-opus-plain-64k' && !firstIds.has(t.id)).slice(0, 10);
+    const donorFirst = stageTrials(plan, 'half').find((t) => t.cell === 'oc-opus-plain-64k')!;
+    const ownFile = join(fresh('donor-own'), 'trials.jsonl');
+    writeFileSync(ownFile, [
+      ...donorMain.map((t) => JSON.stringify({ trial_id: t.id, cell: t.cell, usage: { usd: 25 }, frontier: { stage: null } })),
+      JSON.stringify({ trial_id: donorFirst.id, cell: donorFirst.cell, usage: { usd: 50 }, frontier: { stage: 'rerun1' } }),
+    ].join('\n') + '\n');
+    const afterResume = movedLeases(plan, [stage0File, ownFile], pin);
+    expect([...afterResume.entries()]).toEqual([...baseline.entries()]);
+    expect(afterResume.get('c-opus-plain')).toBe(486.9);
+    expect(afterResume.get('c-sol-api')).toBe(96);
+  });
 });

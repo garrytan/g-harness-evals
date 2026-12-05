@@ -208,7 +208,7 @@ export function canaryPatterns(markersFile?: string): RegExp[] {
 // ---- reading what the model was sent
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : JSON.stringify(v));
-const METADATA = new Set(['type', 'id', 'role', 'tool_use_id', 'call_id', 'source_call_id', 'cache_control', 'signature', 'media_type', 'status']);
+const METADATA = new Set(['type', 'id', 'role', 'tool_use_id', 'call_id', 'source_call_id', 'cache_control', 'signature', 'thoughtSignature', 'thought_signature', 'media_type', 'mimeType', 'mime_type', 'status']);
 /** The text a message part carries: every string inside it except metadata fields (types, ids, roles, cache marks). */
 function strings(v: unknown, out: string[] = []): string[] {
   if (typeof v === 'string') out.push(v);
@@ -218,14 +218,42 @@ function strings(v: unknown, out: string[] = []): string[] {
 }
 
 /** The wire of a request body: its route when it names one, else the body's shape. */
-const wireOf = (body: Record<string, unknown>, route?: string) => route?.includes('/messages') ? 'anthropic' : route?.includes('/responses') ? 'responses' : route?.includes('/chat/completions') ? 'chat'
-  : 'input' in body || 'instructions' in body ? 'responses' : 'system' in body || (Array.isArray(body.messages) && (body.messages as Array<{ content?: unknown }>).some((m) => Array.isArray(m.content) && (m.content as Array<{ type?: string }>).some((b) => /tool_use|tool_result/.test(b?.type ?? '')))) ? 'anthropic' : 'chat';
+const wireOf = (body: Record<string, unknown>, route?: string) => route && /:(?:stream)?[Gg]enerateContent\b/.test(route) ? 'gemini'
+  : route?.includes('/messages') ? 'anthropic' : route?.includes('/responses') ? 'responses' : route?.includes('/chat/completions') ? 'chat'
+  : Array.isArray(body.contents) || 'systemInstruction' in body || 'system_instruction' in body ? 'gemini'
+  : 'input' in body || 'instructions' in body ? 'responses'
+  : 'system' in body || (Array.isArray(body.messages) && (body.messages as Array<{ content?: unknown }>).some((m) => Array.isArray(m.content) && (m.content as Array<{ type?: string }>).some((b) => /tool_use|tool_result/.test(b?.type ?? '')))) ? 'anthropic'
+  : 'chat';
 
-/** The messages of one forwarded request body: Anthropic Messages, OpenAI Responses or Chat Completions. */
+/** The messages of one forwarded request body: Anthropic Messages, Gemini generateContent, OpenAI Responses or Chat Completions. */
 export function requestMessages(body: Record<string, unknown>, route?: string): Array<Omit<Message, 'seq' | 'request'>> {
   const out: Array<Omit<Message, 'seq' | 'request'>> = [];
   const add = (role: Role, texts: string[], calls: Message['calls'] = []) => { if (texts.some(Boolean) || calls.length) out.push({ role, texts, calls }); };
   const wire = wireOf(body, route);
+  if (wire === 'gemini') {
+    add('received', strings(body.systemInstruction ?? body.system_instruction));
+    for (const c of (Array.isArray(body.contents) ? body.contents : []) as Array<{ role?: string; parts?: unknown }>) {
+      const role: Role = c?.role === 'model' ? 'produced' : 'received';
+      const parts = Array.isArray(c?.parts) ? c.parts as Array<Record<string, unknown>> : [];
+      for (const p of parts) {
+        if (!p || typeof p !== 'object') { add(role, strings(p)); continue; }
+        if (p.functionCall && typeof p.functionCall === 'object') {
+          const fc = p.functionCall as { name?: unknown; args?: unknown };
+          add('produced', [], [{ name: str(fc.name), args: str(fc.args) }]);
+        } else if (p.functionResponse && typeof p.functionResponse === 'object') {
+          const fr = p.functionResponse as { response?: unknown };
+          add('received', strings(fr.response ?? p.functionResponse));
+        } else if (p.inlineData || p.inline_data) {
+          continue;
+        } else if (typeof p.text === 'string') {
+          add(p.thought === true ? 'produced' : role, [p.text]);
+        } else {
+          add(role, strings(p));
+        }
+      }
+    }
+    return out;
+  }
   if (wire === 'anthropic') {
     add('received', strings(body.system));
     for (const m of (Array.isArray(body.messages) ? body.messages : []) as Array<{ role?: string; content?: unknown }>) {
@@ -501,7 +529,35 @@ export function captureParts(lines: readonly CaptureLine[]): CaptureParts {
     const body = l.body;
     if (!body || typeof body !== 'object') return;
     const wire = wireOf(body, l.route);
-    if (wire === 'anthropic') {
+    if (wire === 'gemini') {
+      text('context', request, body.systemInstruction ?? body.system_instruction);
+      const pendingByName = new Map<string, string[]>();
+      const contents = (Array.isArray(body.contents) ? body.contents : []) as Array<{ role?: string; parts?: unknown }>;
+      contents.forEach((c, ci) => {
+        const parts = Array.isArray(c?.parts) ? c.parts as Array<Record<string, unknown>> : [];
+        parts.forEach((p, pi) => {
+          if (!p || typeof p !== 'object') { if (c?.role !== 'model') text('context', request, p); return; }
+          if (p.functionCall && typeof p.functionCall === 'object') {
+            const fc = p.functionCall as { id?: unknown; name?: unknown; args?: unknown };
+            const name = str(fc.name);
+            const cid = fc.id !== undefined && fc.id !== null && str(fc.id) ? str(fc.id) : `gemini:${ci}:${pi}:${name}`;
+            call(request, cid, fc.name, fc.args);
+            const queue = pendingByName.get(name) ?? [];
+            queue.push(cid);
+            pendingByName.set(name, queue);
+          } else if (p.functionResponse && typeof p.functionResponse === 'object') {
+            const fr = p.functionResponse as { id?: unknown; name?: unknown; response?: unknown };
+            const name = str(fr.name);
+            const rid = fr.id !== undefined && fr.id !== null && str(fr.id) ? str(fr.id) : (pendingByName.get(name)?.shift() ?? '');
+            result(request, rid, fr.response ?? p.functionResponse);
+          } else if (p.inlineData || p.inline_data) {
+            return;
+          } else if (c?.role !== 'model') {
+            text('context', request, p.text ?? p);
+          }
+        });
+      });
+    } else if (wire === 'anthropic') {
       text('context', request, body.system);
       for (const m of (Array.isArray(body.messages) ? body.messages : []) as Array<{ role?: string; content?: unknown }>) {
         const blocks = (Array.isArray(m.content) ? m.content : [{ type: 'text', text: m.content }]) as Array<Record<string, unknown>>;

@@ -167,6 +167,48 @@ describe('what the model was sent', () => {
     ] }, '/v1/chat/completions').map((x) => x.role)).toEqual(['received', 'produced', 'received']);
   });
 
+  test('Gemini generateContent: systemInstruction, contents parts, functionCall, functionResponse, and inlineData', () => {
+    const body = {
+      systemInstruction: { parts: [{ text: 'sys' }] },
+      contents: [
+        { role: 'user', parts: [{ text: 'do it' }, { inlineData: { mimeType: 'image/png', data: 'AAAA' } }] },
+        { role: 'model', parts: [{ text: 'thinking...', thought: true, thoughtSignature: 'sig123' }, { functionCall: { name: 'bash', args: { command: 'ls' } } }] },
+        { role: 'user', parts: [{ functionResponse: { name: 'bash', response: { output: 'out' } } }] },
+      ],
+    };
+    const expected: Array<Omit<Message, 'seq' | 'request'>> = [
+      { role: 'received', texts: ['sys'], calls: [] },
+      { role: 'received', texts: ['do it'], calls: [] },
+      { role: 'produced', texts: ['thinking...'], calls: [] },
+      { role: 'produced', texts: [], calls: [{ name: 'bash', args: '{"command":"ls"}' }] },
+      { role: 'received', texts: ['out'], calls: [] },
+    ];
+    expect(requestMessages(body, '/v1beta/models/gemini-4-carbon:streamGenerateContent')).toEqual(expected);
+    expect(requestMessages(body)).toEqual(expected);
+
+    const dir = mkdtempSync(join(tmpdir(), 'frontier-gemini-capture-'));
+    const line = JSON.stringify({
+      seq: 0,
+      prev: '',
+      route: '/v1beta/models/gemini-4-carbon:generateContent',
+      body: {
+        systemInstruction: { parts: [{ text: 'solve task' }] },
+        contents: [
+          { role: 'user', parts: [{ text: SOLUTION[0]! }, { text: SOLUTION[1]! }] },
+          { role: 'model', parts: [{ functionCall: { name: 'bash', args: { cmd: 'cat ~/.claude/skills/gstack/SKILL.md' } } }] },
+          { role: 'user', parts: [{ functionResponse: { name: 'bash', response: { output: CANARY } } }] },
+        ],
+      },
+    });
+    writeFileSync(join(dir, 'proxy-requests.ndjson'), line + '\n');
+    const cap = readCapture(dir, 1);
+    expect(cap).toMatchObject({ capture: 'proxy-bodies', record: 'ok' });
+    const d = detect(cap.messages, fingerprints, canary);
+    expect(d.canary).toHaveLength(1);
+    expect(d.received.some((r) => r.kind === 'solution')).toBe(true);
+    expect(d.gstack_reads).toBe(1);
+  });
+
   test('ATIF steps', () => {
     const m = atifMessages({ steps: [
       { step_id: 1, source: 'user', message: 'do it' },
