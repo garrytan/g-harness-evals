@@ -53,7 +53,7 @@ records them in unit.json's `mcp_stripped`, so the refusal is a backstop. QM ses
 
 ```
 bun scripts/review-proven-bugs/rig/smoke.ts --unit-dir <units>/<unit> --out <dir> --run-id <run id> \
-  --ledger <ledger.sqlite> --lease-usd <cap> [--arms H1-plain,...] [--new-run] [--time-budget 3600] [--fake]
+  --ledger <ledger.sqlite> --lease-usd <cap|auto> [--arms H1-plain,...] [--new-run] [--time-budget 3600] [--fake]
 ```
 
 `--fake` is keyless: the proxy forwards to `scripts/frontier-harbor/fake-upstream.ts`, so every step around the model

@@ -108,6 +108,11 @@ test('export puts a large bundle on a private release; cleanup and release verif
   const asset = resultsAsset(run.runId, sr.results_bundle_sha256, sr.size_bytes as number);
   expect(sr).toMatchObject(asset);
   expect(sr.repository_path).toBeUndefined();
+  expect(exp.spend_usd).toBeUndefined();
+  const readme = readFileSync(join(out, 'README.md'), 'utf8');
+  expect(readme).not.toMatch(/spend \$/i);
+  expect(readme).toContain(`storage: ${asset.storage}`);
+  expect(readme).toContain(asset.asset_name);
   expect([...new Set(readFileSync(join(state, 'hosts'), 'utf8').trim().split('\n'))]).toEqual(['git.capy.ai']);
   expect(readFileSync(join(state, 'calls'), 'utf8').split('\n').filter((l) => l.startsWith('release create'))).toEqual([`release create sealed-raw-${run.runId} -R garrytan/harness-evals --target main --latest=false --title sealed raw results ${run.runId} --notes Encrypted (age) raw results of a sealed run, custody only (docs/sealed-custody.md); the exported line on refs/heads/custody pins each asset by sha256. Never make this repository or release public.`]);
   const lines = exportedLines();
@@ -131,7 +136,22 @@ test('export puts a large bundle on a private release; cleanup and release verif
   expect(readFileSync(staged, 'utf8')).not.toBe(stagedText);
   rmSync(join(out, 'export.json'));
   await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported and its public export cannot be finished: .*export\.json is missing/);
+  // crash recovery refuses legacy staged files that still hold run-total spend (export.json spend_usd or README spend clause)
+  const legacyExp = JSON.stringify({ ...JSON.parse(stagedText), spend_usd: 1.25 }, null, 1) + '\n';
+  writeFileSync(staged, legacyExp);
+  await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported .* fail current public-format checks \(run-total spend/);
+  expect(existsSync(join(out, 'export.json'))).toBe(false);
   writeFileSync(staged, stagedText);
+  const stagedReadmePath = join(results, 'export-pending', sr.results_bundle_sha256, 'README.md');
+  const stagedReadmeText = readFileSync(stagedReadmePath, 'utf8');
+  writeFileSync(stagedReadmePath, stagedReadmeText.replace('excluded.', 'excluded; spend $1.25.'));
+  await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported .* fail current public-format checks \(run-total spend/);
+  expect(existsSync(join(out, 'export.json'))).toBe(false);
+  // legacy README naming custody branch when the verified bundle is a private release asset is also refused
+  writeFileSync(stagedReadmePath, stagedReadmeText.replace(/as a private release asset \([^)]+\)/, 'on the repository\'s custody branch'));
+  await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported .*README\.md does not match the verified storage location/);
+  expect(existsSync(join(out, 'export.json'))).toBe(false);
+  writeFileSync(stagedReadmePath, stagedReadmeText);
   expect((await exporting()).export.sealed_results).toEqual(sr);
   await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported and its public export is complete: .* names garrytan\/harness-evals release sealed-raw-syn-big asset syn-big-[0-9a-f]{12}\.tar\.age \([0-9a-f]{12}\), which its exported line on refs\/heads\/custody pins/);
   // with the asset gone, it cannot be finished

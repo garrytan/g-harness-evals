@@ -6,7 +6,7 @@
 #
 #   scripts/ubicloud/run-shard.sh --commit <sha> --prereg <path in the repo at that commit, or a scratch file> --name <shard>
 #       --cells a,b --lease-usd <n> --dest <local directory> [--size standard-16] [--location eu-central-h1] [--storage GiB]
-#       [--smoke-lease-usd <n>] [--smoke-task <task id>] [--smoke-first-cell] [--no-smoke] [--embedded] [--gbrain-image <tag>]
+#       [--smoke-lease-usd <n>] [--smoke-concurrency <k>] [--smoke-headroom-usd <n>] [--smoke-task <task id>] [--smoke-first-cell] [--no-smoke] [--embedded] [--gbrain-image <tag>]
 #       [--amendment <sha>]
 #       [--resume] [--attach] [--poll-seconds 30] [--timeout-hours 12] [--sealed-root <local dir> --opening-receipt <local file>]
 #       [--workload harness|gstack-laneb|qm-driver|frontier-harbor] [--install-check] [--laneb-root <dir from scripts/gstack-laneb/fetch.ts>]
@@ -195,7 +195,7 @@ cursor_check() {
   [ "$workload" = harness ] && [[ " ${extra[*]-} " == *" --cursor-offline "* ]] || { echo "run-shard (ubicloud): cells $cells run harness cursor with a key, which is refused: Cursor's calls go to Cursor's servers, not through the metering proxy, so no lease can cap their spend. Nothing was created. fix: pass -- --cursor-offline for the keyless rehearsal" >&2; exit 2; }
 }
 shard_harnesses=""
-commit="" prereg="" name="" cells="" lease="" dest="" size=standard-16 location="" storage="" smoke_lease="" smoke_task="" smoke=1
+commit="" prereg="" name="" cells="" lease="" dest="" size=standard-16 location="" storage="" smoke_lease="" smoke_concurrency="" smoke_headroom="" smoke_task="" smoke=1
 smoke_first=0 embedded=0 gbrain_image="" amendment="" resume=0 attach=0 poll=30 timeout_h=12 sealed_root="" opening_receipt="" sealed=0
 workload=harness laneb_root="$HOME/.capy/work/gstack-laneb" pre_smoke="" install_check=0 skill_root="" zdr_gate="" gstack_bundle=""
 t_start=$(date +%s)
@@ -213,6 +213,8 @@ while [ $# -gt 0 ]; do
     --location) location=$2; shift 2 ;;
     --storage) storage=$2; shift 2 ;;
     --smoke-lease-usd) smoke_lease=$2; shift 2 ;;
+    --smoke-concurrency) smoke_concurrency=$2; shift 2 ;;
+    --smoke-headroom-usd) smoke_headroom=$2; shift 2 ;;
     --smoke-task) smoke_task=$2; shift 2 ;;
     --smoke-first-cell) smoke_first=1; shift ;;
     --no-smoke) smoke=0; shift ;;
@@ -1118,6 +1120,8 @@ PY
   # 6. launch vm-shard.sh detached
   vm_args=(--commit "$commit" --prereg "$remote_prereg" --name "$name" --cells "$cells" --lease-usd "$lease")
   [ -z "$smoke_lease" ] || vm_args+=(--smoke-lease-usd "$smoke_lease")
+  [ -z "$smoke_concurrency" ] || vm_args+=(--smoke-concurrency "$smoke_concurrency")
+  [ -z "$smoke_headroom" ] || vm_args+=(--smoke-headroom-usd "$smoke_headroom")
   [ -z "$smoke_task" ] || vm_args+=(--smoke-task "$smoke_task")
   [ "$smoke_first" -eq 0 ] || vm_args+=(--smoke-first-cell)
   [ "$smoke" -eq 1 ] || vm_args+=(--no-smoke)

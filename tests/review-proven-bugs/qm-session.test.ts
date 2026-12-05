@@ -172,6 +172,18 @@ describe('record parts', () => {
     expect(rec.gstack).toMatchObject({ commit: '72eb8c3bb551ef44829173d2a48682c998e66b4e', version: '1.105.4.0', install: expect.stringContaining('gstack#4922') });
     const stopped = recordOf({ ...base, reply: null, exit: { exit_code: 3, harness_error: null, note: null }, lines: [{ ...line, safety_stop: 'refusal' } as UsageLine] });
     expect(stopped.terminal.state).toBe('safety_stop');
+    const leaseAfterSafety = recordOf({
+      ...base,
+      reply: null,
+      exit: { exit_code: 3, harness_error: null, note: 'the lease cap refused a request' },
+      lines: [
+        { ...line, safety_stop: 'error:cyber_policy' } as UsageLine,
+        line,
+        { ...line, outcome: 'refused', status: 402, reason: 'over its $48.50 budget' } as UsageLine,
+      ],
+    });
+    expect(leaseAfterSafety.terminal.state).toBe('failed');
+    expect(leaseAfterSafety.terminal.detail).toContain('HTTP 402');
     const unpriced = recordOf({ ...base, unpriced: 1 });
     expect(unpriced.cost.usd).toBeNull();
   });
@@ -352,8 +364,9 @@ describe('Item 4: QM main resolution with commit date and review-proven-bugs int
     expect(run('network', 'inspect', 'qm-net-abc').stdout.trim()).toBe('network inspect qm-net-abc');
   });
 
-  test('INTERNAL_COMPOSE_OVERRIDE drops network_mode: host and wires ip_forward=0, QM_CORE_CONTAINER and wrapper', () => {
+  test('INTERNAL_COMPOSE_OVERRIDE drops network_mode: host, replaces extra_hosts with !override, and wires ip_forward=0, QM_CORE_CONTAINER and wrapper', () => {
     expect(INTERNAL_COMPOSE_OVERRIDE).toContain('network_mode: !reset null');
+    expect(INTERNAL_COMPOSE_OVERRIDE).toContain('extra_hosts: !override');
     expect(INTERNAL_COMPOSE_OVERRIDE).toContain('net.ipv4.ip_forward=0');
     expect(INTERNAL_COMPOSE_OVERRIDE).toContain('QM_CORE_CONTAINER');
     expect(INTERNAL_COMPOSE_OVERRIDE).toContain('LOCAL_SANDBOX_DOCKER_BIN: /opt/rpb/docker-internal.sh');
@@ -379,19 +392,36 @@ describe('Item 4: QM main resolution with commit date and review-proven-bugs int
     expect(cfg.stdout).toContain('QM_CORE_CONTAINER: rpb-qm-core-1');
     expect(cfg.stdout).toContain('rpb_internal:');
     expect(cfg.stdout).toMatch(/host\.docker\.internal[=:]172\.19\.0\.1/);
+    // extra_hosts: !override must replace compose.yaml's host-gateway entry on core (not append beside it).
+    const coreJson = spawnSync('docker', ['compose', '-f', join(ROOT, 'harnesses/qm/compose.yaml'), '-f', ov, 'config', '--format', 'json'], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+        HE_STATE: dir, HE_LOGS: dir, HE_TURNS: dir, HE_WORKSPACE: dir,
+        HE_MODEL_API_KEY: ['trial-token', 't'].join(':'), HE_MODEL_BASE_URL: 'http://host.docker.internal:9999/s/anthropic',
+        QM_SIGNING_SECRET: 's', QM_CONNECTOR_SECRET_KEY: 'c',
+        QM_CORE_CONTAINER: 'rpb-qm-core-1', RPB_DOCKER_WRAPPER: join(dir, 'w.sh'),
+        RPB_INTERNAL_NETWORK: 'rpb-qm', RPB_HOST_GATEWAY: '172.19.0.1',
+      },
+    });
+    expect(coreJson.status).toBe(0);
+    const parsed = JSON.parse(coreJson.stdout) as { services: { core: { extra_hosts?: unknown } } };
+    expect(JSON.stringify(parsed.services.core.extra_hosts)).toContain('172.19.0.1');
+    expect(JSON.stringify(parsed.services.core.extra_hosts)).not.toContain('host-gateway');
   });
 
-  test('qmNetwork makes an internal network with traffic between its containers on, and refuses one with it off', () => {
+  test('qmNetwork explicitly enables com.docker.network.bridge.enable_icc=true and refuses false or unset ICC', () => {
     const calls: string[] = [];
     let made = false;
     const run = (...args: string[]) => {
       calls.push(args.join(' '));
       if (args[1] === 'create') { made = true; return { status: 0, stdout: '' }; }
-      return made ? { status: 0, stdout: 'true||172.20.0.1\n' } : { status: 1, stdout: '' };
+      return made ? { status: 0, stdout: 'true|true|172.20.0.1\n' } : { status: 1, stdout: '' };
     };
     expect(qmNetwork('rpb-qm', run)).toEqual({ name: 'rpb-qm', gateway: '172.20.0.1' });
-    expect(calls[1]).toBe('network create --driver bridge --internal rpb-qm');
-    expect(() => qmNetwork('rpb-qm', () => ({ status: 0, stdout: 'true|false|172.20.0.1' }))).toThrow(/traffic on/);
-    expect(() => qmNetwork('rpb-qm', () => ({ status: 0, stdout: 'false||172.20.0.1' }))).toThrow(/not internal/);
+    expect(calls[1]).toBe('network create --driver bridge --internal -o com.docker.network.bridge.enable_icc=true rpb-qm');
+    expect(() => qmNetwork('rpb-qm', () => ({ status: 0, stdout: 'true|false|172.20.0.1' }))).toThrow(/explicitly on/);
+    expect(() => qmNetwork('rpb-qm', () => ({ status: 0, stdout: 'true||172.20.0.1' }))).toThrow(/explicitly on/);
+    expect(() => qmNetwork('rpb-qm', () => ({ status: 0, stdout: 'false|true|172.20.0.1' }))).toThrow(/not internal/);
   });
 });
