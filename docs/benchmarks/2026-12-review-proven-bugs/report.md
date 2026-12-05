@@ -54,6 +54,8 @@ Other cuts of the same data:
 | told vs 3 plain passes pooled | $6.02 vs $1.04 | +9.9 [+5.5, +14.6] |
 | told vs 4 plain passes pooled | $6.02 vs $1.39 | +6.4 [+2.2, +10.7] |
 
+Cost per PR here is the mean over bug PRs only. The cost table further down averages every review, clean PRs included, so its told figure is lower.
+
 ## False alarms (exploratory)
 
 The plan reads two false-alarm checks on clean PRs, and only with at least 40 clean PRs. 25 of 48 moved to "buggy" (see below), so these numbers are on the 23 left and decide nothing.
@@ -64,7 +66,7 @@ The plan reads two false-alarm checks on clean PRs, and only with at least 40 cl
 | H2 | +1.09 [0.70, 1.52] | +0.13 [-0.17, 0.39] |
 | H4 | +1.65 [0.96, 2.35] | +0.17 [0.04, 0.35] |
 
-The planned limits were +2.0 places and +0.3 blocking false alarms, read on the upper end of the range. On these 23 PRs, H1 and H4 would fail the places limit and pass the blocking one. Told reviews also write more comments on bug PRs: H1 7.81 against 2.43 per PR.
+The planned limits were +2.0 places and +0.3 blocking false alarms, read on the upper end of the range. On these 23 PRs, H1 would fail the places limit and pass the blocking one, H2 would pass the places limit and fail the blocking one, and H4 would fail both. Told reviews also write more comments on bug PRs: H1 7.81 against 2.43 per PR.
 
 ## Real bugs in "clean" PRs
 
