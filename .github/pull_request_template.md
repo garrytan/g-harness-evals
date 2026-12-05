@@ -23,7 +23,7 @@
 ## Keyless checks run
 
 - [ ] `bun install --frozen-lockfile`
-- [ ] `bun test tests/`
+- [ ] `bun test ./tests/`
 - [ ] `bunx tsc --noEmit`
 - [ ] `python3 scripts/check-links.py`
 - [ ] `bun runner/prereg/prereg.ts` (`bun runner/prereg/prereg.ts --public` in the public copy)

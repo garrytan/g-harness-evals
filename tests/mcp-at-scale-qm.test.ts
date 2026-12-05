@@ -3,6 +3,7 @@
 // (~/.frontier-harbor/venv, or HE_HARBOR_VENV); without it they are skipped, and say so.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { SKIPPED, VARIANTS, writeJobs } from '../scripts/mcp-at-scale/listing-map.ts';
@@ -26,19 +27,58 @@ describe('listing-map.ts QM variant', () => {
   });
 });
 
+async function freePort(): Promise<number> {
+  return await new Promise<number>((res, rej) => {
+    const srv = createServer();
+    srv.once('error', rej);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === 'string') { srv.close(); rej(new Error('no port')); return; }
+      const { port } = addr;
+      srv.close(() => res(port));
+    });
+  });
+}
+
+async function waitForReady(url: string, proc: ReturnType<typeof Bun.spawn>, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null) throw new Error(`bridge exited early with code ${proc.exitCode}`);
+    if (await fetch(url + '/healthz').then((r) => r.ok, () => false)) return;
+    await Bun.sleep(50);
+  }
+  throw new Error(`bridge not ready at ${url}/healthz within ${timeoutMs}ms`);
+}
+
+async function waitForRelayLines(logPath: string, pred: (lines: any[]) => boolean, timeoutMs = 5_000): Promise<any[]> {
+  const deadline = Date.now() + timeoutMs;
+  let last: any[] = [];
+  while (Date.now() < deadline) {
+    if (existsSync(logPath)) {
+      const raw = readFileSync(logPath, 'utf8').trim();
+      if (raw) {
+        try { last = raw.split('\n').map((l) => JSON.parse(l)); } catch { last = []; }
+        if (pred(last)) return last;
+      }
+    }
+    await Bun.sleep(25);
+  }
+  return last;
+}
+
 describe('stdio-http-bridge.ts in front of the gbrain relay', () => {
   test('QM-style HTTP calls reach a stdio server through the real relay, which logs them', async () => {
     const cat = join(dir, 'cat');
     writeCatalog(cat, syntheticCatalog());
     const relayLog = join(dir, 'relay', 'calls.jsonl');
-    const port = 20000 + Math.floor(Math.random() * 20000);
+    const port = await freePort();
     const here = join(ROOT, 'scripts/mcp-at-scale');
     const bridge = Bun.spawn(['bun', join(here, 'stdio-http-bridge.ts'), '--port', String(port), '--host', '127.0.0.1', '--',
       'bun', join(here, 'gbrain-relay.ts'), '--log', relayLog, '--server', 'gbrain', '--trial', 't1', '--',
-      'bun', join(here, 'catalog-host.ts'), '--stdio', 'ash-tracker', '--catalog', cat, '--rung', '30', '--log', join(dir, 'host.jsonl')], { stdout: 'ignore', stderr: 'pipe' });
+      'bun', join(here, 'catalog-host.ts'), '--stdio', 'ash-tracker', '--catalog', cat, '--rung', '30', '--log', join(dir, 'host.jsonl')], { stdout: 'ignore', stderr: 'ignore' });
     try {
       const url = 'http://127.0.0.1:' + port;
-      for (let i = 0; i < 50; i++) { if (await fetch(url + '/healthz').then((r) => r.ok, () => false)) break; await Bun.sleep(100); }
+      await waitForReady(url, bridge);
       const post = (body: object, sid?: string) => fetch(url + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(sid ? { 'mcp-session-id': sid } : {}) }, body: JSON.stringify(body) });
       const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'qm-test', version: '0' } } });
       const sid = init.headers.get('mcp-session-id')!;
@@ -50,11 +90,12 @@ describe('stdio-http-bridge.ts in front of the gbrain relay', () => {
       expect(call.id).toBe(3);
       expect((await post({ jsonrpc: '2.0', id: 4, method: 'tools/list' })).status).toBe(400);
       expect((await post({ jsonrpc: '2.0', id: 4, method: 'tools/list' }, 'nope')).status).toBe(404);
-      const lines = readFileSync(relayLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      const lines = await waitForRelayLines(relayLog, (ls) => ls.some((l) => l.method === 'tools/call'));
       expect(lines.filter((l) => !l.method.endsWith(':received')).map((l) => l.method)).toEqual(['relay/start', 'initialize', 'tools/list', 'tools/call']);
       expect(lines.find((l) => l.method === 'tools/call')).toMatchObject({ server: 'gbrain', trial: 't1', tool: 'create_issue', ok: true });
     } finally {
       bridge.kill();
+      await bridge.exited;
     }
   });
 
@@ -62,12 +103,12 @@ describe('stdio-http-bridge.ts in front of the gbrain relay', () => {
     const fixtures = join(ROOT, 'tests/fixtures/mcp-at-scale');
     const run = async (bridgePath: string, tag: string) => {
       const log = join(dir, tag + '-starts.jsonl');
-      const port = 20000 + Math.floor(Math.random() * 20000);
+      const port = await freePort();
       const bridge = Bun.spawn(['bun', bridgePath, '--port', String(port), '--host', '127.0.0.1', '--',
         'bun', join(fixtures, 'one-store-server.ts'), join(dir, tag + '.lock'), log], { stdout: 'ignore', stderr: 'ignore' });
       try {
         const url = 'http://127.0.0.1:' + port;
-        for (let i = 0; i < 50; i++) { if (await fetch(url + '/healthz').then((r) => r.ok, () => false)) break; await Bun.sleep(100); }
+        await waitForReady(url, bridge);
         const post = (body: object, sid?: string) => fetch(url + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(sid ? { 'mcp-session-id': sid } : {}) }, body: JSON.stringify(body) });
         const session = async (slug: string) => {
           const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'qm-test', version: '0' } } });
