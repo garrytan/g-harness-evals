@@ -1,1 +1,0 @@
-Lets the secrets check accept the review-proven-bugs judge-check sample file by its exact bytes: its "key" fields are public finding ids (group/setup/pass/owner/repo#PR:commit/finding), not credentials, so the results pull request can pass /ship.
