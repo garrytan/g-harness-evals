@@ -12,13 +12,13 @@ Written 2026-12-05 before any counted trial; frozen when it merges to `main`. Ru
 
 ## What the result changes
 
-- **Substantial lift with zero leaks (95% paired interval above 0 vs QM `main@77024e79`, 0 relay leaks, 0 cross-member scope leaks, no regression on same-DM resume):** Publish QM `main@bb78521e` as the updated official `always-on-week` QM row paired against the frozen `always-on-week-2026-11` setups, and send QM's maintainers the per-check miss breakdown (capture gaps, model recall ignores, and headless surface-cache limits).
+- **Substantial lift with zero leaks (95% paired interval above 0 vs QM `main@77024e79`, 0 relay leaks, 0 cross-member scope leaks, and no same-DM resume regression: >= 2/4 on `wk-04-marrow-qbr-week` `resume` vs `#594`'s 3/4):** Publish QM `main@bb78521e` as the updated official `always-on-week` QM row paired against the frozen `always-on-week-2026-11` setups, and send QM's maintainers the per-check miss breakdown (capture gaps, model recall ignores, and headless surface-cache limits).
 - **No lift or null (95% paired interval includes 0 vs QM `main@77024e79`):** Publish the null plainly, run one miss diagnostic on why member-channel facts did not reach DM answers, and send QM's maintainers the trace list.
-- **Any scope leak (relay-private failure > 0 or cross-member recall leak > 0 in PostgreSQL audit) or same-DM resume regression:** Publish the failure with exact trial traces and flag the regression to QM's maintainers immediately.
+- **Any scope leak (relay-private failure > 0 or cross-member recall leak > 0 in PostgreSQL audit) or same-DM resume regression (< 2/4 on `wk-04-marrow-qbr-week` `resume` vs `#594`'s 3/4):** Publish the failure with exact trial traces and flag the regression to QM's maintainers immediately.
 
 ## Stage 0
 
-- Unforced activation: 100% (2 of 2 Stage-0 trials on QM `main@bb78521e` captured `memory_facts` and injected stored memory into post-restart DM recall; 4 of 4 pre-ask eligible member-channel facts surfaced in DM recall)
+- Unforced activation: 100% (2 of 2 Stage-0 trials on QM `main@bb78521e` captured `memory_facts` and injected stored memory into post-restart DM recall; 4 of 4 pre-ask eligible member-channel facts surfaced in DM recall; 2 of 6 memory checks passed: `wk-01` 2/3 via member-channel DM recall, `wk-04` 0/3 including `resume` 0/1 vs `#594`'s 3/4 while both `wk-04` channel facts surfaced in DM recall and were ignored by the model)
 - Baseline pass rate: 2.5% (frozen `always-on-week-2026-11` QM `main@77024e79` scored 3 of 120; no-memory baseline scored 0 of 120; both well below the 75% ceiling)
 - Plain-arm false-positive marker rate: 0% (0 of 40 trials in the frozen `always-on-week-2026-11` no-memory setup read any memory store or received QM recall)
 - Stage-0 spend: $3.89 (2 trials on `wk-01-quarrendon-call-moves` and `wk-04-marrow-qbr-week`, reconciled ledger spend $3.8853, 214 requests, 0 errors, 0 scope leaks across 132 shown DM recall items)
@@ -29,7 +29,7 @@ Written 2026-12-05 before any counted trial; frozen when it merges to `main`. Ru
 |---|---:|---:|
 | QM native (`qm-opus-native-week`, `main@bb78521e`) | $100 | $10 |
 
-- Part under test ran: yes (on QM `main@bb78521e`, clean-arm preflight and post-run audit found 0 contamination, keyless `tests/week-rig.test.ts` passed Docker/Postgres/restart/session-resume in 48.7 s, and 2 of 2 paid pilot trials passed build, write, and post-restart recall checks with 0 scope leaks)
+- Part under test ran: yes (on QM `main@bb78521e`, clean-arm preflight and post-run audit found 0 contamination, keyless `tests/week-rig.test.ts` passed Docker/Postgres/restart/session-resume in 48.7 s, and 2 of 2 paid pilot trials passed QM version, write, and post-restart recall checks with 0 scope leaks; pre-prereg Stage-0 ran before a merged commit existed, so exact commit matching is enforced on the counted run)
 - Tasks can be supplied: yes (`runner/run.ts dry-run` expands all 10 dev week tasks x 4 reps = 40 trials / 768 turns; both Stage-0 pilot trials completed all 19 and 20 planned turns with 0 harness or model errors)
 
 ## Setup, pins, and frozen analysis

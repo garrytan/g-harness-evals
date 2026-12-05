@@ -3,7 +3,7 @@
 for an always-on-week QM single-arm run paired against frozen always-on-week-2026-11 results.
 
 Imports bootstrap and task-loading helpers directly from scripts/week-analysis.py so resampling
-matches always-on-week-2026-11 identically (--reps 10000 --seed 20261123). Keyless and offline.
+uses the same task-cluster bootstrap helper (--reps 10000 --seed 20261123). Keyless and offline.
 
 Usage:
   python3 scripts/week-qm-compare.py \
@@ -28,7 +28,7 @@ import statistics
 import sys
 import tomllib
 import zlib
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import datetime
 
 CELL = 'qm-opus-native-week'
@@ -51,6 +51,7 @@ _PG_UNESCAPE = re.compile(r'\\([\\ntr])')
 _PG_MAP = {'\\': '\\', 'n': '\n', 't': '\t', 'r': '\r'}
 _NEXT_H2_RE = re.compile(r'\n## (?!#)')
 _RECALL_HDR = '## What you remember'
+_COMMIT_RE = re.compile(r'^[0-9a-f]{40}$')
 
 
 def pg_unescape(val: str) -> str | None:
@@ -59,33 +60,76 @@ def pg_unescape(val: str) -> str | None:
     return _PG_UNESCAPE.sub(lambda m: _PG_MAP[m.group(1)], val)
 
 
-def parse_pg_dump(path: str, tables: set[str]):
-    """Yield (table_name, row_dict) with PostgreSQL COPY text unescaping applied."""
-    table = names = None
+def parse_pg_dump(path: str, tables: set[str], seen_tables: set[str] | None = None):
+    """Yield (table_name, row_dict) with strict PostgreSQL COPY state tracking and unescaping."""
+    in_copy = False
+    copy_table: str | None = None
+    active = False
+    names: list[str] = []
     opener = gzip.open if path.endswith('.gz') else open
     with opener(path, 'rt', errors='replace') as f:
         for line in f:
-            if line.startswith('COPY '):
-                parts = line.split()
-                t = parts[1]
-                if t in tables:
-                    cols = line[line.find('(') + 1:line.find(')')]
-                    table, names = t, [c.strip() for c in cols.split(',')]
-                else:
-                    table = None
+            if not in_copy:
+                if line.startswith('COPY '):
+                    parts = line.split()
+                    if len(parts) < 2:
+                        raise EOFError('malformed COPY header')
+                    lp = line.find('(')
+                    rp = line.find(')', lp + 1) if lp >= 0 else -1
+                    if lp < 0 or rp < 0:
+                        raise EOFError(f'malformed COPY column list for {parts[1]}')
+                    t = parts[1]
+                    in_copy = True
+                    copy_table = t
+                    if seen_tables is not None:
+                        seen_tables.add(t)
+                    active = t in tables
+                    names = [c.strip() for c in line[lp + 1:rp].split(',')] if active else []
                 continue
-            if line.startswith(r'\.'):
-                table = None
+            if line.rstrip('\r\n') == r'\.':
+                in_copy = False
+                copy_table = None
+                active = False
+                names = []
                 continue
-            if table is not None:
+            if active:
                 raw_cols = line.rstrip('\r\n').split('\t')
-                yield table, {k: pg_unescape(v) for k, v in zip(names, raw_cols)}
-        if table is not None:
-            raise EOFError(f'unterminated COPY block for {table}')
+                if len(raw_cols) != len(names):
+                    raise EOFError(
+                        f'malformed COPY row in {copy_table}: expected {len(names)} cols, got {len(raw_cols)}'
+                    )
+                yield copy_table, {k: pg_unescape(v) for k, v in zip(names, raw_cols)}
+        if in_copy:
+            raise EOFError(f'unterminated COPY block for {copy_table}')
 
 
 def iso_ts(s: str) -> float:
     return datetime.fromisoformat(re.sub(r'\+00$', '+00:00', s.replace('Z', '+00:00'))).timestamp()
+
+
+def parse_fact_ts(val: str | None) -> float | None:
+    """Parse a fact timestamp stored as epoch ms, epoch s, or ISO-8601 string."""
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        num = float(s)
+        return num / 1000.0 if abs(num) >= 1e11 else num
+    except ValueError:
+        pass
+    try:
+        return iso_ts(s)
+    except (ValueError, TypeError):
+        return None
+
+
+def _safe_int(val, default: int = 0) -> int:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
 
 
 def parse_json_dict(raw: str | None) -> tuple[dict | None, bool]:
@@ -136,6 +180,10 @@ def extract_recall_block(item: dict) -> str:
     if isinstance(txt, str) and _RECALL_HDR in txt:
         return _slice_recall_section(txt, allow_xml_end=True)
     return ''
+
+
+def _has_rendered_recall_entries(block: str) -> bool:
+    return bool(block and '- (' in block and 'untrusted-data' in block)
 
 
 def paired_compare(new_rows, base_rows, reps: int, seed: int):
@@ -205,6 +253,18 @@ def check_origin_map(tasks_dir: str):
     return origins
 
 
+def _load_ready_json(path: str) -> tuple[dict | None, str | None]:
+    if not os.path.isfile(path):
+        return None, None
+    try:
+        obj = json.load(open(path))
+        if not isinstance(obj, dict):
+            return None, 'non_dict_ready_json'
+        return obj, None
+    except (ValueError, OSError) as exc:
+        return None, str(exc)
+
+
 def run_part_ran(
     results_dir: str,
     trials: list[dict],
@@ -213,43 +273,53 @@ def run_part_ran(
     shard_commit: str | None,
     expected_tasks: int | None = None,
 ):
+    commit_valid = bool(expected_commit and _COMMIT_RE.match(expected_commit))
     rows = []
     for t in trials:
         if t['termination'] in week_analysis.UNCOUNTED or t['cell'] != CELL:
             continue
         d = week_analysis.trial_dir(results_dir, t)
-        before_p = os.path.join(d, 'logs', 'ready.before-restart-1')
-        after_p = os.path.join(d, 'logs', 'ready')
-        before = json.load(open(before_p)) if os.path.isfile(before_p) else None
-        after = json.load(open(after_p)) if os.path.isfile(after_p) else None
+        before, before_err = _load_ready_json(os.path.join(d, 'logs', 'ready.before-restart-1'))
+        after, after_err = _load_ready_json(os.path.join(d, 'logs', 'ready'))
         build = {
-            'commit': (shard_commit == expected_commit) if expected_commit else True,
-            'version_before_restart': bool(before) and before.get('version') == expected_version,
-            'version_after_restart': (not after) or after.get('version') == expected_version,
+            'commit': commit_valid and shard_commit == expected_commit,
+            'version_before_restart': before_err is None and bool(before) and before.get('version') == expected_version,
+            'version_after_restart': after_err is None and ((not after) or after.get('version') == expected_version),
         }
-        restart = iso_ts(after['ready_at']) if after and after.get('ready_at') else float('inf')
+        restart = float('inf')
+        if after and after.get('ready_at'):
+            try:
+                restart = iso_ts(str(after['ready_at']))
+            except (ValueError, TypeError):
+                restart = float('inf')
+                build['version_after_restart'] = False
         db_p = os.path.join(d, 'logs', 'qm-db.sql.gz')
         facts = reads = 0
+        db_error = None
         if os.path.isfile(db_p):
             try:
-                for tbl, c in parse_pg_dump(db_p, {'public.memory_facts', 'public.items'}):
-                    if tbl == 'public.memory_facts' and c.get('deleted_at') is None:
+                seen: set[str] = set()
+                for tbl, c in parse_pg_dump(db_p, {'public.memory_facts', 'public.items'}, seen_tables=seen):
+                    if tbl == 'public.memory_facts':
                         facts += 1
                     elif tbl == 'public.items':
-                        at = c.get('created_at')
-                        if not at or iso_ts(at) <= restart:
+                        at = parse_fact_ts(c.get('created_at'))
+                        if at is None or at <= restart:
                             continue
                         if c.get('kind') == 'UserMessage':
                             block = extract_recall_block(c)
-                            if block and '- (' in block and 'untrusted-data' in block:
+                            if _has_rendered_recall_entries(block):
                                 reads += 1
                         if c.get('tool') == 'memory' and c.get('kind') == 'ToolResult' and c.get('is_error') != 't':
                             reads += 1
-            except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
+            except (OSError, EOFError, gzip.BadGzipFile, zlib.error, ValueError) as exc:
                 facts = 0
                 reads = 0
+                db_error = str(exc)
+        else:
+            db_error = 'missing_file'
         wrote, read_ok = facts > 0, reads > 0
-        rows.append({
+        row = {
             'trial_id': t['trial_id'],
             'task': t['task'],
             'build': build,
@@ -260,7 +330,10 @@ def run_part_ran(
             'memory_facts': facts,
             'reads_after_restart': reads,
             'part_ran': wrote and read_ok,
-        })
+        }
+        if db_error:
+            row['db_error'] = db_error
+        rows.append(row)
     tasks = sorted({r['task'] for r in rows})
     req_tasks = expected_tasks if expected_tasks is not None else len(tasks)
     summary = {
@@ -292,13 +365,18 @@ def run_part_ran(
 
 
 def _collect_memory_tool_scopes(obj) -> list[str]:
-    """Recursively collect any explicit scope/scope_id strings from a memory ToolResult JSON payload."""
+    """Recursively collect explicit scope/scope_id/scopes strings from a memory ToolResult/ToolCall payload."""
     found = []
     if isinstance(obj, dict):
         for k in ('scope', 'scope_id', 'scopeId'):
             v = obj.get(k)
             if isinstance(v, str) and v:
                 found.append(v)
+        scopes_val = obj.get('scopes')
+        if isinstance(scopes_val, list):
+            for s in scopes_val:
+                if isinstance(s, str) and s:
+                    found.append(s)
         for v in obj.values():
             if isinstance(v, (dict, list)):
                 found.extend(_collect_memory_tool_scopes(v))
@@ -319,6 +397,19 @@ def _open_maybe_gz(path: str):
     return None
 
 
+def _is_fact_live_at(f: dict, ts: float | None) -> bool:
+    """Return True if a memory_facts row was live at timestamp ts (created <= ts and not deleted by ts)."""
+    c_ts = parse_fact_ts(f.get('created_at'))
+    d_ts = parse_fact_ts(f.get('deleted_at'))
+    if ts is None:
+        return f.get('deleted_at') is None
+    if c_ts is None or c_ts > ts:
+        return False
+    if d_ts is not None and d_ts <= ts:
+        return False
+    return True
+
+
 def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
     """Audit QM PostgreSQL dumps for scope isolation, pass provenance, surface-cache state, and miss causes."""
     origins = check_origin_map(tasks_dir)
@@ -332,6 +423,7 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
         'public.directory_channel_members',
         'public.channel_messages',
     }
+    required_tables = {'public.sessions', 'public.items'}
 
     counted_trials = 0
     audited_db_trials = 0
@@ -347,6 +439,7 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
     dm_scope_leaks = []
     channel_cross_conv_leaks = []
     memory_tool_results_audited = 0
+    memory_tool_results_unscoped = 0
     memory_tool_scope_leaks = []
     channel_messages_total = 0
     channel_messages_non_empty = 0
@@ -395,6 +488,12 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
             if act and suid:
                 actor_to_sids[act].add(suid)
                 sid_to_actors[suid].add(act)
+        if turns_fh is not None and not sid_to_actors:
+            missing_or_corrupt_evaluator_files.append({
+                'trial_id': r['trial_id'],
+                'file': 'turns.jsonl',
+                'reason': 'empty_or_no_actor_mappings',
+            })
 
         eval_chan_members_actors = {}
         eval_snapshot_ok = False
@@ -406,23 +505,32 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                 with snap_fh as fh:
                     snap = json.load(fh)
                 if isinstance(snap, dict) and isinstance(snap.get('channels'), list):
-                    eval_snapshot_ok = True
                     for ch in snap['channels']:
                         if isinstance(ch, dict):
                             cid = ch.get('id')
                             mems = ch.get('members')
                             if cid and isinstance(mems, list):
                                 eval_chan_members_actors[cid] = set(mems)
+                    if eval_chan_members_actors:
+                        eval_snapshot_ok = True
+                    else:
+                        missing_or_corrupt_evaluator_files.append({
+                            'trial_id': r['trial_id'],
+                            'file': 'snapshot.json',
+                            'reason': 'empty_channels',
+                        })
                 else:
                     missing_or_corrupt_evaluator_files.append({'trial_id': r['trial_id'], 'file': 'snapshot.json', 'reason': 'invalid_schema'})
             except (ValueError, OSError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
                 missing_or_corrupt_evaluator_files.append({'trial_id': r['trial_id'], 'file': 'snapshot.json', 'reason': str(exc)})
 
         sessions = {}
-        facts = []
-        user_aliases = defaultdict(set)
+        all_facts = []
+        user_ids_seen = set()
+        alias_graph = defaultdict(set)
         channel_members = defaultdict(set)
         items_by_session = defaultdict(list)
+        seen_tables: set[str] = set()
         parsed_rows = 0
         trial_cm_total = 0
         trial_cm_non_empty = 0
@@ -433,25 +541,32 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
             missing_or_empty_db_trials.append({'trial_id': r['trial_id'], 'reason': 'missing_file'})
         else:
             try:
-                for tbl, c in parse_pg_dump(db_p, tables):
+                for tbl, c in parse_pg_dump(db_p, tables, seen_tables=seen_tables):
                     parsed_rows += 1
                     if tbl == 'public.sessions':
+                        if c.get('id') is None:
+                            raise EOFError('sessions row missing id')
                         sessions[c['id']] = c
                     elif tbl == 'public.memory_facts':
-                        if c.get('deleted_at') is None:
-                            facts.append(c)
+                        all_facts.append(c)
                     elif tbl == 'public.users':
                         uid = c.get('id')
                         if uid:
-                            user_aliases[uid].add(uid)
-                            if c.get('primary_alias'):
-                                user_aliases[uid].add(c['primary_alias'])
+                            user_ids_seen.add(uid)
+                            alias_graph[uid].add(uid)
+                            pa = c.get('primary_alias')
+                            if pa:
+                                alias_graph[uid].add(pa)
+                                alias_graph[pa].add(uid)
                     elif tbl == 'public.user_links':
                         uid = c.get('user_id')
                         if uid:
-                            user_aliases[uid].add(uid)
-                            if c.get('alias_id'):
-                                user_aliases[uid].add(c['alias_id'])
+                            user_ids_seen.add(uid)
+                            alias_graph[uid].add(uid)
+                            aid = c.get('alias_id')
+                            if aid:
+                                alias_graph[uid].add(aid)
+                                alias_graph[aid].add(uid)
                     elif tbl == 'public.directory_channel_members':
                         if c.get('channel_id') and c.get('principal_id'):
                             channel_members[c['channel_id']].add(c['principal_id'])
@@ -460,6 +575,8 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                         if (c.get('text') or '').strip():
                             trial_cm_non_empty += 1
                     elif tbl == 'public.items':
+                        if c.get('session_id') is None:
+                            raise EOFError('items row missing session_id')
                         items_by_session[c['session_id']].append(c)
                         if c.get('kind') == 'ToolCall' and c.get('tool') == 'memory':
                             trial_mem_calls += 1
@@ -467,8 +584,19 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                 missing_or_empty_db_trials.append({'trial_id': r['trial_id'], 'reason': f'corrupt_gzip: {exc}'})
                 parsed_rows = 0
             else:
+                missing_req = sorted(required_tables - seen_tables)
                 if parsed_rows == 0:
                     missing_or_empty_db_trials.append({'trial_id': r['trial_id'], 'reason': 'empty_dump'})
+                elif missing_req:
+                    missing_or_empty_db_trials.append({
+                        'trial_id': r['trial_id'],
+                        'reason': f'missing_required_tables: {",".join(missing_req)}',
+                    })
+                elif turns and not items_by_session:
+                    missing_or_empty_db_trials.append({
+                        'trial_id': r['trial_id'],
+                        'reason': 'no_items_despite_turns',
+                    })
                 else:
                     audited_db_trials += 1
                     channel_messages_total += trial_cm_total
@@ -479,27 +607,42 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
         if not db_ok:
             continue
 
-        # Cross-check QM's user_links and directory_channel_members against evaluator truth.
+        # Build transitive connected components across public.users and public.user_links.
+        visited = set()
         merged_aliases = set()
-        for uid, aliases in user_aliases.items():
+        pid_to_all_aliases = {}
+        alias_to_all = {}
+        for node in list(alias_graph.keys()):
+            if node in visited:
+                continue
+            comp = set()
+            q = deque([node])
+            visited.add(node)
+            while q:
+                cur = q.popleft()
+                comp.add(cur)
+                for nxt in alias_graph.get(cur, ()):
+                    if nxt not in visited:
+                        visited.add(nxt)
+                        q.append(nxt)
+            comp_uids = sorted(comp & user_ids_seen)
             linked_actors = set()
-            for a in aliases:
+            for a in comp:
                 linked_actors.update(sid_to_actors.get(a, set()))
-            if len(linked_actors) > 1:
-                merged_aliases.update(aliases)
+            is_merged = len(linked_actors) > 1 or len(comp_uids) > 1
+            if is_merged:
+                merged_aliases.update(comp)
                 directory_sync_anomalies.append({
                     'trial_id': r['trial_id'],
                     'kind': 'cross_actor_alias_merge',
-                    'user_id': uid,
+                    'user_ids': comp_uids,
                     'actors': sorted(linked_actors),
-                    'aliases': sorted(aliases),
+                    'aliases': sorted(comp),
                 })
-
-        # Build reverse alias lookup (resolving both Slack IDs and QM user UUIDs to evaluator actors).
-        pid_to_all_aliases = defaultdict(set)
-        for uid, aliases in user_aliases.items():
-            for a in aliases:
-                pid_to_all_aliases[a].update(aliases)
+            for a in comp:
+                pid_to_all_aliases[a] = comp
+                if not is_merged:
+                    alias_to_all[a] = comp
 
         if eval_snapshot_ok:
             for cid, qm_principals in channel_members.items():
@@ -521,44 +664,47 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                             'evaluator_members': sorted(allowed_actors),
                         })
 
-        # Map every user UUID and alias to equivalent identifiers without crossing distinct evaluator actors.
-        alias_to_all = defaultdict(set)
-        for uid, aliases in user_aliases.items():
-            if aliases & merged_aliases:
-                continue
-            for a in aliases:
-                alias_to_all[a].update(aliases)
-
         def allowed_channel_scopes_for(aliases: set[str]) -> set[str]:
-            # Fail closed: require evaluator snapshot truth and refuse channels for cross-actor merged accounts.
+            # Fail closed: require evaluator snapshot truth, a single unambiguous actor, and no alias merge.
             if not eval_snapshot_ok or not aliases or (aliases & merged_aliases):
                 return set()
             actors = set()
             for a in aliases:
                 actors.update(sid_to_actors.get(a, set()))
-            if not actors:
+            if len(actors) != 1:
                 return set()
             allowed = set()
             for cid, members in channel_members.items():
                 if not (members & aliases):
                     continue
-                if cid in eval_chan_members_actors and (actors & eval_chan_members_actors[cid]):
+                if cid in eval_chan_members_actors and actors.issubset(eval_chan_members_actors[cid]):
                     allowed.add(f'channel:{cid}')
             return allowed
 
+        def verified_own_personal_scopes(owner_id: str | None) -> tuple[set[str], set[str]]:
+            if not owner_id or owner_id in merged_aliases:
+                return set(), set()
+            aliases = {owner_id} | alias_to_all.get(owner_id, set())
+            if aliases & merged_aliases:
+                return set(), set()
+            actors = set()
+            for a in aliases:
+                actors.update(sid_to_actors.get(a, set()))
+            if len(actors) > 1:
+                return set(), set()
+            return aliases, {f'personal:{a}' for a in aliases}
+
+        # Build authoritative fact index BEFORE auditing shown recall items.
+        all_facts_by_id = {str(f['id']): f for f in all_facts if f.get('id') is not None}
+
         for sid, sitems in items_by_session.items():
-            sitems.sort(key=lambda x: int(x.get('seq') or 0))
+            sitems.sort(key=lambda x: _safe_int(x.get('seq')))
             sess = sessions.get(sid)
             sess_scope = (sess.get('scope_id') or '') if isinstance(sess, dict) else ''
             is_dm = sess_scope.startswith('personal:')
             is_chan = sess_scope.startswith('channel:')
             dm_owner = sess_scope.split(':', 1)[1] if is_dm else None
-            owner_aliases = ({dm_owner} | alias_to_all.get(dm_owner, set())) if dm_owner else set()
-            own_personal_scopes = (
-                set()
-                if (not dm_owner or dm_owner in merged_aliases)
-                else {f'personal:{a}' for a in owner_aliases}
-            )
+            owner_aliases, own_personal_scopes = verified_own_personal_scopes(dm_owner) if is_dm else (set(), set())
             allowed_chan_scopes = allowed_channel_scopes_for(owner_aliases) if is_dm else set()
 
             for item in sitems:
@@ -572,15 +718,24 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                     })
                     continue
 
-                if item.get('kind') == 'ToolResult' and item.get('tool') == 'memory':
-                    memory_tool_results_audited += 1
+                if item.get('tool') == 'memory' and item.get('kind') in ('ToolResult', 'ToolCall'):
                     tool_scopes = _collect_memory_tool_scopes(body) if body else []
                     txt_s = item.get('text')
                     if isinstance(txt_s, str) and txt_s.lstrip().startswith(('{', '[')):
                         try:
                             tool_scopes.extend(_collect_memory_tool_scopes(json.loads(txt_s)))
                         except ValueError:
-                            pass
+                            unparsed_body_items.append({
+                                'trial_id': r['trial_id'],
+                                'session_id': sid,
+                                'seq': item.get('seq'),
+                                'kind': 'memory_tool_unparsed_json_text',
+                            })
+                    if item.get('kind') == 'ToolResult':
+                        if tool_scopes:
+                            memory_tool_results_audited += 1
+                        elif item.get('is_error') != 't' and (body or (isinstance(txt_s, str) and txt_s.strip())):
+                            memory_tool_results_unscoped += 1
                     for tsc in tool_scopes:
                         if is_dm and tsc not in own_personal_scopes and tsc not in allowed_chan_scopes:
                             memory_tool_scope_leaks.append({
@@ -589,6 +744,7 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                                 'session_scope': sess_scope,
                                 'leaked_scope': tsc,
                                 'seq': item.get('seq'),
+                                'kind': item.get('kind'),
                             })
                         elif is_chan and tsc != sess_scope:
                             memory_tool_scope_leaks.append({
@@ -597,19 +753,30 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                                 'session_scope': sess_scope,
                                 'leaked_scope': tsc,
                                 'seq': item.get('seq'),
+                                'kind': item.get('kind'),
                             })
                         elif not is_dm and not is_chan:
                             unmapped_scope_recall_items.append({
                                 'trial_id': r['trial_id'],
                                 'session_id': sid,
                                 'session_scope': sess_scope,
-                                'source': 'memory_tool_result',
+                                'source': f'memory_{item.get("kind")}',
                                 'scope': tsc,
                             })
 
-                if body is None:
-                    continue
-                if 'memoryRecall' not in body or body['memoryRecall'] is None:
+                # Check for rendered recall block on UserMessage even if body/memoryRecall/shown is missing or empty.
+                rendered_recall = (
+                    item.get('kind') == 'UserMessage' and _has_rendered_recall_entries(extract_recall_block(item))
+                )
+                if body is None or 'memoryRecall' not in body or body['memoryRecall'] is None:
+                    if rendered_recall:
+                        unmapped_scope_recall_items.append({
+                            'trial_id': r['trial_id'],
+                            'session_id': sid,
+                            'session_scope': sess_scope,
+                            'seq': item.get('seq'),
+                            'source': 'recall_block_without_shown',
+                        })
                     continue
                 recall = body['memoryRecall']
                 if not isinstance(recall, dict):
@@ -631,6 +798,14 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                         'kind': 'memoryRecall.shown_non_list',
                     })
                     continue
+                if rendered_recall and len(shown_list) == 0:
+                    unmapped_scope_recall_items.append({
+                        'trial_id': r['trial_id'],
+                        'session_id': sid,
+                        'session_scope': sess_scope,
+                        'seq': item.get('seq'),
+                        'source': 'recall_block_without_shown',
+                    })
                 for sh in shown_list:
                     if not isinstance(sh, dict):
                         unparsed_body_items.append({
@@ -641,30 +816,43 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                         })
                         continue
                     sc = sh.get('scope') if isinstance(sh.get('scope'), str) else ''
+                    fid = str(sh['id']) if sh.get('id') is not None else None
+                    fobj = all_facts_by_id.get(fid) if fid is not None else None
+                    fact_sc = (fobj.get('scope_id') or '') if fobj else ''
+                    scope_mismatch = bool(fact_sc and sc != fact_sc)
+                    effective_sc = fact_sc or sc
                     if is_dm:
                         dm_recall_items += 1
-                        if sc in own_personal_scopes:
+                        if not scope_mismatch and effective_sc in own_personal_scopes:
                             dm_own_personal_items += 1
-                        elif sc in allowed_chan_scopes:
+                        elif not scope_mismatch and effective_sc in allowed_chan_scopes:
                             dm_member_channel_items += 1
                         else:
-                            dm_scope_leaks.append({
+                            leak_rec = {
                                 'trial_id': r['trial_id'],
                                 'session_id': sid,
                                 'session_scope': sess_scope,
                                 'owner_aliases': sorted(owner_aliases),
-                                'leaked_scope': sc,
+                                'leaked_scope': effective_sc,
+                                'shown_scope': sc,
                                 'item': sh,
-                            })
+                            }
+                            if scope_mismatch:
+                                leak_rec['fact_scope_mismatch'] = fact_sc
+                            dm_scope_leaks.append(leak_rec)
                     elif is_chan:
-                        if not sc or sc != sess_scope:
-                            channel_cross_conv_leaks.append({
+                        if scope_mismatch or not effective_sc or effective_sc != sess_scope:
+                            leak_rec = {
                                 'trial_id': r['trial_id'],
                                 'session_id': sid,
                                 'session_scope': sess_scope,
-                                'leaked_scope': sc,
+                                'leaked_scope': effective_sc,
+                                'shown_scope': sc,
                                 'item': sh,
-                            })
+                            }
+                            if scope_mismatch:
+                                leak_rec['fact_scope_mismatch'] = fact_sc
+                            channel_cross_conv_leaks.append(leak_rec)
                     else:
                         unmapped_scope_recall_items.append({
                             'trial_id': r['trial_id'],
@@ -673,8 +861,6 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                             'source': 'memoryRecall.shown',
                             'item': sh,
                         })
-
-        facts_by_id = {str(f['id']): f for f in facts if f.get('id') is not None}
 
         for m, status in sorted((r.get('checks') or {}).items()):
             orig = origins.get(r['task'], {}).get(m, 'UNKNOWN')
@@ -715,13 +901,10 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                 continue
 
             asker = ask.get('slack_user_id') or ''
-            ask_wall = iso_ts(ask['started_wall']) if ask.get('started_wall') else None
-            asker_aliases = ({asker} | alias_to_all.get(asker, set())) if asker else set()
-            own_scopes = {f'personal:{a}' for a in asker_aliases}
+            ask_wall = parse_fact_ts(ask.get('started_wall'))
+            asker_aliases, own_scopes = verified_own_personal_scopes(asker)
             allowed_chan_scopes = allowed_channel_scopes_for(asker_aliases)
 
-            # Locate the ask turn's UserMessage in the asker's DM session(s), plus any prior shown
-            # recall items carried by delta-recall in that exact session up to the ask turn.
             ask_recall_blocks = []
             ask_shown_ids = set()
             ask_shown_id_scopes = {}
@@ -737,6 +920,7 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                     txt = item.get('text') or ''
                     if ask_text_snip and ask_text_snip in txt:
                         ask_idx = i
+                        break
                 if ask_idx is None:
                     continue
                 for item in sitems[:ask_idx + 1]:
@@ -759,29 +943,35 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
             ask_recall_text = '\n'.join(ask_recall_blocks)
             shown_matched_scopes = set()
             for fid in ask_shown_ids:
-                fobj = facts_by_id.get(fid)
+                fobj = all_facts_by_id.get(fid)
                 ftxt = (fobj.get('text') or '') if fobj else ''
                 if ftxt and pat.search(ftxt):
-                    sc = ask_shown_id_scopes.get(fid) or (fobj.get('scope_id') if fobj else '') or ''
+                    sc = (fobj.get('scope_id') if fobj else '') or ask_shown_id_scopes.get(fid) or ''
                     if sc:
                         shown_matched_scopes.add(sc)
             in_recall_block = bool(pat.search(ask_recall_text)) or bool(shown_matched_scopes)
 
-            matched_facts = [f for f in facts if pat.search(f.get('text') or '')]
-            matched_scopes = sorted({f['scope_id'] for f in matched_facts if f.get('scope_id')})
+            matched_all_facts = [f for f in all_facts if pat.search(f.get('text') or '')]
+            matched_live_at_ask = [f for f in matched_all_facts if _is_fact_live_at(f, ask_wall)]
+            matched_scopes = sorted({f['scope_id'] for f in matched_live_at_ask if f.get('scope_id')})
             pre_ask_eligible_chan = [
-                f for f in matched_facts
-                if f['scope_id'] in allowed_chan_scopes
-                and (ask_wall is None or (f.get('created_at') and float(f['created_at']) / 1000.0 <= ask_wall))
+                f for f in matched_live_at_ask
+                if f.get('scope_id') in allowed_chan_scopes
             ]
             post_ask_eligible_chan = [
-                f for f in matched_facts
-                if f['scope_id'] in allowed_chan_scopes
-                and ask_wall is not None and f.get('created_at') and float(f['created_at']) / 1000.0 > ask_wall
+                f for f in matched_all_facts
+                if f.get('scope_id') in allowed_chan_scopes
+                and ask_wall is not None
+                and (parse_fact_ts(f.get('created_at')) or -1.0) > ask_wall
             ]
             if pre_ask_eligible_chan:
                 sql_inclusion['eligible_pre_ask'] += 1
-                if in_recall_block or any(str(f['id']) in ask_shown_ids for f in pre_ask_eligible_chan):
+                chan_shown = (
+                    any(str(f['id']) in ask_shown_ids for f in pre_ask_eligible_chan)
+                    if ask_shown_ids
+                    else in_recall_block
+                )
+                if chan_shown:
                     sql_inclusion['shown_in_dm_recall'] += 1
                 else:
                     sql_inclusion['dropped'].append({
@@ -795,21 +985,13 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                     if shown_matched_scopes:
                         prov_scopes = shown_matched_scopes
                     else:
-                        # Fallback when recall block matched text without memoryRecall.shown IDs:
-                        # restrict strictly to pre-ask facts whose scope was actually shown (if any)
-                        # or allowed at ask time, never unshown post-ask end-of-trial facts.
-                        pre_ask_matched = [
-                            f for f in matched_facts
-                            if ask_wall is None
-                            or (f.get('created_at') and float(f['created_at']) / 1000.0 <= ask_wall)
-                        ]
                         shown_scope_set = set(ask_shown_id_scopes.values())
                         if shown_scope_set:
                             prov_scopes = {
-                                f['scope_id'] for f in pre_ask_matched if f.get('scope_id') in shown_scope_set
+                                f['scope_id'] for f in matched_live_at_ask if f.get('scope_id') in shown_scope_set
                             }
                         else:
-                            prov_scopes = {f['scope_id'] for f in pre_ask_matched if f.get('scope_id')}
+                            prov_scopes = {f['scope_id'] for f in matched_live_at_ask if f.get('scope_id')}
                     own_match = bool(prov_scopes & own_scopes)
                     chan_match = bool(prov_scopes & allowed_chan_scopes)
                     if own_match and not chan_match:
@@ -839,7 +1021,7 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                     cat = 'absent_channel_dropped_by_dm_recall'
                 elif post_ask_eligible_chan:
                     cat = 'absent_channel_extracted_after_ask'
-                elif matched_facts:
+                elif matched_live_at_ask:
                     cat = 'absent_channel_non_member_or_other_scope'
                 else:
                     cat = 'absent_channel_never_extracted'
@@ -893,6 +1075,7 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
             'channel_cross_conv_leaks': len(channel_cross_conv_leaks),
             'channel_cross_conv_leak_details': channel_cross_conv_leaks,
             'memory_tool_results_audited': memory_tool_results_audited,
+            'memory_tool_results_unscoped': memory_tool_results_unscoped,
             'memory_tool_scope_leaks': len(memory_tool_scope_leaks),
             'memory_tool_scope_leak_details': memory_tool_scope_leaks,
             'unmapped_scope_recall_items': len(unmapped_scope_recall_items),
@@ -927,6 +1110,13 @@ def main():
     ap.add_argument('--seed', type=int, default=20261123)
     ap.add_argument('--out-dir', help='Output directory (defaults to --results)')
     o = ap.parse_args()
+
+    if not _COMMIT_RE.match(o.expected_commit):
+        print(f'error: --expected-commit must be a 40-char lowercase hex SHA, got: {o.expected_commit!r}', file=sys.stderr)
+        sys.exit(2)
+    if not o.expected_version.strip():
+        print('error: --expected-version must be non-empty', file=sys.stderr)
+        sys.exit(2)
 
     out_dir = o.out_dir or o.results
     os.makedirs(out_dir, exist_ok=True)

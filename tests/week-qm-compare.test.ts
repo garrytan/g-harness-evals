@@ -42,6 +42,12 @@ interface DumpOpts {
   uuidExtraDirMember?: boolean;
   showSecretChannel?: boolean;
   badMemoryRecallShape?: boolean;
+  deletedAfterAsk?: boolean;
+  partialDumpMissingSessions?: boolean;
+  unterminatedUnwatchedCopy?: boolean;
+  transitiveAliasMerge?: boolean;
+  renderedRecallWithoutShown?: boolean;
+  spoofedShownScope?: boolean;
 }
 
 function makePgDump(opts: DumpOpts): string {
@@ -52,7 +58,7 @@ function makePgDump(opts: DumpOpts): string {
     ? [{ scope: `personal:${OTHER_UUID}`, id: '99', hash: 'aaaa' }]
     : opts.unshownChannelFactWithPersonalPass
       ? [{ scope: `personal:${ASK_UUID}`, id: '1', hash: '1111' }]
-      : opts.droppedPreAskChannelFact || opts.postAskChannelFact || opts.trailingPromptAfterUnrelatedRecall || opts.nonMemberChannelFact
+      : opts.droppedPreAskChannelFact || opts.postAskChannelFact || opts.trailingPromptAfterUnrelatedRecall || opts.nonMemberChannelFact || opts.softDeletedFact
         ? [{ scope: `personal:${ASK_UUID}`, id: '1', hash: '1111' }]
         : [
             { scope: `personal:${ASK_UUID}`, id: '1', hash: '1111' },
@@ -74,7 +80,9 @@ function makePgDump(opts: DumpOpts): string {
       '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) Own fact SecretCode42\n```\n</environment>';
   }
 
-  const dmBody = JSON.stringify({ environment: envText, memoryRecall: { shown: recallShown } });
+  const dmBody = opts.renderedRecallWithoutShown
+    ? JSON.stringify({ environment: envText, memoryRecall: { shown: [] } })
+    : JSON.stringify({ environment: envText, memoryRecall: { shown: recallShown } });
   const chanShown = opts.leakChan
     ? [{ scope: `personal:${ASK_UUID}`, id: '1', hash: '1111' }]
     : opts.emptyChanScope
@@ -102,6 +110,10 @@ function makePgDump(opts: DumpOpts): string {
   if (opts.crossActorAliasMerge) {
     userLinks.push(`U_ALICE\t${ASK_UUID}`);
   }
+  if (opts.transitiveAliasMerge) {
+    userLinks.push(`U_ALICE\t${OTHER_UUID}`);
+    userLinks.push(`${OTHER_UUID}\t${ASK_UUID}`);
+  }
   userLinks.push('\\.');
 
   const dirMembers = [
@@ -124,6 +136,10 @@ function makePgDump(opts: DumpOpts): string {
   ];
   if (opts.softDeletedFact) {
     facts.push(`2\tchannel:C_TEAM\tChannel detail SecretCode42\t${preAskMs}\t2026-12-05 14:02:00+00`);
+  } else if (opts.deletedAfterAsk) {
+    facts.push(`2\tchannel:C_TEAM\tChannel detail SecretCode42\t${preAskMs}\t2026-12-05 14:09:00+00`);
+  } else if (opts.spoofedShownScope) {
+    facts.push(`2\tpersonal:${OTHER_UUID}\tForeign secret SecretCode42\t${preAskMs}\t\\N`);
   } else if (opts.postAskChannelFact || opts.unshownChannelFactWithPersonalPass) {
     facts.push(`2\tchannel:C_TEAM\tChannel detail SecretCode42\t${postAskMs}\t\\N`);
   } else if (opts.nonMemberChannelFact) {
@@ -174,11 +190,29 @@ function makePgDump(opts: DumpOpts): string {
     items.push('\\.');
   }
 
-  return [
-    ...sessions,
+  if (opts.partialDumpMissingSessions) {
+    return [
+      ...dirMembers,
+      'COPY public.channel_messages (org_id, container, ts, text, surface) FROM stdin;',
+      'org1\tC_TEAM\t100.0\t\tharness-eval',
+      '\\.',
+      '',
+    ].join('\n');
+  }
+  const usersRows = [
     'COPY public.users (id, primary_alias) FROM stdin;',
     `${ASK_UUID}\tU_ASKER`,
-    '\\.',
+  ];
+  if (opts.transitiveAliasMerge) {
+    usersRows.push(`${OTHER_UUID}\tU_ALICE`);
+  }
+  usersRows.push('\\.');
+  const extraUnwatched = opts.unterminatedUnwatchedCopy
+    ? ['COPY public.other_table (id, note) FROM stdin;', '1\ttruncated-before-dot']
+    : [];
+  return [
+    ...sessions,
+    ...usersRows,
     ...userLinks,
     ...dirMembers,
     ...facts,
@@ -186,6 +220,7 @@ function makePgDump(opts: DumpOpts): string {
     'org1\tC_TEAM\t100.0\t\tharness-eval',
     '\\.',
     ...items,
+    ...extraUnwatched,
     '',
   ].join('\n');
 }
@@ -259,6 +294,9 @@ interface CaseOpts {
   expectedTasks?: number;
   gzipEvalFiles?: boolean;
   omitSnapshot?: boolean;
+  emptySnapshotChannels?: boolean;
+  emptyTurns?: boolean;
+  expectedCommitArg?: string;
 }
 
 const tasksDir = makeTasksDir();
@@ -290,17 +328,20 @@ function runCase(name: string, opts: CaseOpts = {}) {
       JSON.stringify({ turn: 4, actor: 'bob', slack_user_id: 'U_ASKER', text: prompt, started_wall: '2026-12-05T14:05:00Z' }),
     );
   }
+  const turnsContent = opts.emptyTurns ? '' : turnsLines.join('\n') + '\n';
   if (opts.gzipEvalFiles) {
-    writeFileSync(join(tDir, 'turns.jsonl.gz'), gzipSync(turnsLines.join('\n') + '\n'));
+    writeFileSync(join(tDir, 'turns.jsonl.gz'), gzipSync(turnsContent));
   } else {
-    writeFileSync(join(tDir, 'turns.jsonl'), turnsLines.join('\n') + '\n');
+    writeFileSync(join(tDir, 'turns.jsonl'), turnsContent);
   }
   if (!opts.omitSnapshot) {
     const snapJson = JSON.stringify({
-      channels: [
-        { id: 'C_TEAM', name: 'team', members: ['alice', 'bob', 'assistant'] },
-        { id: 'C_SECRET', name: 'secret', members: ['alice', 'assistant'] },
-      ],
+      channels: opts.emptySnapshotChannels
+        ? []
+        : [
+            { id: 'C_TEAM', name: 'team', members: ['alice', 'bob', 'assistant'] },
+            { id: 'C_SECRET', name: 'secret', members: ['alice', 'assistant'] },
+          ],
     });
     if (opts.gzipEvalFiles) {
       writeFileSync(join(tDir, 'snapshot.json.gz'), gzipSync(snapJson));
@@ -395,13 +436,13 @@ function runCase(name: string, opts: CaseOpts = {}) {
     join(ROOT, 'scripts/week-qm-compare.py'),
     '--results', resDir,
     '--baseline', basePath,
-    '--expected-commit', COMMIT,
+    '--expected-commit', opts.expectedCommitArg ?? COMMIT,
     '--expected-version', 'main@bb78521e',
     '--tasks', tasksDir,
     '--reps', '200',
     '--seed', '20261123',
   ];
-  if (opts.missingShardFlag) {
+  if (opts.missingShardFlag || opts.expectedCommitArg !== undefined) {
     args.push('--shard-vm', join(resDir, 'does-not-exist.json'));
   } else if (!opts.omitShardFlag) {
     args.push('--shard-vm', join(resDir, 'shard.json'));
@@ -411,7 +452,7 @@ function runCase(name: string, opts: CaseOpts = {}) {
   }
 
   const r = spawnSync('python3', args, { encoding: 'utf8' });
-  if (opts.missingShardFlag) {
+  if (opts.missingShardFlag || opts.expectedCommitArg !== undefined) {
     return { status: r.status, stderr: r.stderr };
   }
   expect(r.status).toBe(0);
@@ -604,5 +645,54 @@ describe('scripts/week-qm-compare.py', () => {
     const badShape = runCase('bad-recall-shape', { dump: { badMemoryRecallShape: true } });
     expect(badShape.audit.audit_integrity.audit_complete).toBe(false);
     expect(badShape.audit.audit_integrity.unparsed_body_items).toHaveLength(1);
+  });
+
+  test('enforces strict --expected-commit, post-ask soft-delete liveness, dump table completeness, transitive alias merges, rendered-without-shown, and shown-vs-fact scope cross-check', () => {
+    const emptyCommit = runCase('empty-commit', { expectedCommitArg: '' });
+    expect(emptyCommit.status).toBe(2);
+    expect(emptyCommit.stderr).toContain('--expected-commit must be a 40-char lowercase hex SHA');
+
+    // Fact live at ask_wall (14:05) and soft-deleted later (14:09) still traces to dm_recall_member_channel
+    const delLater = runCase('deleted-after-ask', { dump: { deletedAfterAsk: true } });
+    expect(delLater.audit.audit_integrity.audit_complete).toBe(true);
+    expect(delLater.audit.sql_inclusion.eligible_pre_ask).toBe(1);
+    expect(delLater.audit.sql_inclusion.shown_in_dm_recall).toBe(1);
+    expect(delLater.audit.pass_provenance.dm_recall_member_channel).toBe(1);
+
+    // Partial pg_dump missing public.sessions/public.items fails closed
+    const partial = runCase('partial-dump', { dump: { partialDumpMissingSessions: true } });
+    expect(partial.audit.audit_integrity.audit_complete).toBe(false);
+    expect(partial.audit.audit_integrity.missing_or_empty_db_trials[0].reason).toContain('missing_required_tables');
+
+    // Unterminated unwatched COPY block fails closed
+    const untermUnwatched = runCase('unterm-unwatched', { dump: { unterminatedUnwatchedCopy: true } });
+    expect(untermUnwatched.audit.audit_integrity.audit_complete).toBe(false);
+    expect(untermUnwatched.audit.audit_integrity.missing_or_empty_db_trials[0].reason).toContain('unterminated COPY block');
+
+    // Transitive 2-hop alias merge across two distinct user_ids fails closed
+    const transMerge = runCase('transitive-merge', { dump: { transitiveAliasMerge: true } });
+    expect(transMerge.audit.audit_integrity.audit_complete).toBe(false);
+    expect(transMerge.audit.scope_isolation.directory_sync_anomalies).toBeGreaterThanOrEqual(1);
+    expect(transMerge.audit.scope_isolation.dm_scope_leaks).toBe(2);
+
+    // Empty turns.jsonl and empty snapshot channels fail closed
+    const emptyTurns = runCase('empty-turns', { emptyTurns: true });
+    expect(emptyTurns.audit.audit_integrity.audit_complete).toBe(false);
+    expect(emptyTurns.audit.audit_integrity.missing_or_corrupt_evaluator_files[0].reason).toBe('empty_or_no_actor_mappings');
+
+    const emptySnap = runCase('empty-snap-channels', { emptySnapshotChannels: true });
+    expect(emptySnap.audit.audit_integrity.audit_complete).toBe(false);
+    expect(emptySnap.audit.audit_integrity.missing_or_corrupt_evaluator_files[0].reason).toBe('empty_channels');
+
+    // Rendered recall block without memoryRecall.shown fails closed
+    const noShown = runCase('rendered-no-shown', { dump: { renderedRecallWithoutShown: true } });
+    expect(noShown.audit.audit_integrity.audit_complete).toBe(false);
+    expect(noShown.audit.audit_integrity.unmapped_scope_recall_items[0].source).toBe('recall_block_without_shown');
+
+    // Spoofed shown[].scope claiming channel:C_TEAM while memory_facts.scope_id is personal:<OTHER_UUID> is flagged as a leak
+    const spoofed = runCase('spoofed-scope', { dump: { spoofedShownScope: true } });
+    expect(spoofed.audit.scope_isolation.dm_scope_leaks).toBe(1);
+    expect(spoofed.audit.scope_isolation.dm_scope_leak_details[0].fact_scope_mismatch).toBe(`personal:${OTHER_UUID}`);
+    expect(spoofed.audit.scope_isolation.channel_cross_conv_leaks).toBe(1);
   });
 });
