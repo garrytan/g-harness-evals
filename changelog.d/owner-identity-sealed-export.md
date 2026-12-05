@@ -1,0 +1,1 @@
+- Publishes allowlisted owner-identity aggregates (per-configuration, per-arm, hard-case rates including plain-notes baseline, session capture, and importer-only rows) directly in full sealed exports, and omits run-total spend from public sealed export files while stating the encrypted raw archive's storage location in `sealed-results/README.md`.
