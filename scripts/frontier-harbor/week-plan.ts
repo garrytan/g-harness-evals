@@ -309,6 +309,8 @@ export function checkGo(plan: WeekPlan, go: WeekGo): WeekGo {
   if (go.uncounted !== undefined && go.uncounted !== null && typeof go.uncounted !== 'string') fail('the go file uncounted must be a string or null');
   if (go.fake_upstream !== undefined && typeof go.fake_upstream !== 'boolean') fail('the go file fake_upstream flag must be a boolean');
   if (go.look_metered_usd !== undefined && !(typeof go.look_metered_usd === 'number' && Number.isFinite(go.look_metered_usd) && go.look_metered_usd >= 0)) fail('the go file look_metered_usd must be a non-negative finite number');
+  // The all-in meter counts the look's metered spend among its parts, so it can never read less than that part alone.
+  if (go.look_metered_usd !== undefined && go.look_metered_usd > go.meter_usd + 1e-6) fail('the go file look_metered_usd ($' + go.look_metered_usd + ') is above its all-in meter_usd ($' + go.meter_usd + '); the all-in meter includes the look\'s metered spend and cannot be less than it');
   return go;
 }
 
@@ -325,8 +327,19 @@ export interface LookManifestProvenance {
 
 type InterimCells = Record<string, { spend_usd?: unknown } | null> | Array<{ spend_usd?: unknown } | null>;
 
-/** The look's metered spend as the interim analysis reports it: the sum of every finite spend_usd over models[*].cells[*]. */
-export function interimMeteredUsd(interim: { models?: Record<string, { cells?: InterimCells } | null> }): number {
+/** The look's metered spend as the interim analysis reports it: the sum of every finite spend_usd over models[*].cells[*].
+ *  With `plan`, every cell of the plan must be there with a finite, non-negative spend_usd, at models[<model>].cells[<arm>]
+ *  (scripts/week-eng/analysis.py keys a QM cell as "qm", any other by its arm): a report that lacks a planned cell, or
+ *  holds no number for it, is partial and cannot stand as the floor under --look-metered-usd (HE-WEEK-001). */
+export function interimMeteredUsd(interim: { models?: Record<string, { cells?: InterimCells } | null> }, plan?: WeekPlan): number {
+  if (plan) {
+    for (const cell of plan.prereg.cells) {
+      const key = cell.harness === 'qm' ? 'qm' : cell.arm;
+      const cells = interim.models?.[cell.model]?.cells;
+      const v = cells && !Array.isArray(cells) ? cells[key]?.spend_usd : undefined;
+      if (!(typeof v === 'number' && Number.isFinite(v) && v >= 0)) fail('the interim analysis reports no spend_usd for planned cell ' + cell.id + ' (models["' + cell.model + '"].cells["' + key + '"]); a partial report cannot bound --look-metered-usd');
+    }
+  }
   let sum = 0;
   for (const m of Object.values(interim.models ?? {})) {
     const cells = m?.cells;
@@ -404,7 +417,7 @@ export function buildGo(
   const goUncounted = o.uncounted !== undefined ? o.uncounted : lm !== null ? (lm.uncounted ?? null) : undefined;
   const goFake = o.fakeUpstream ?? lm?.fake_upstream;
   if (o.lookMeteredUsd !== undefined) {
-    const floor = interimMeteredUsd(interim);
+    const floor = interimMeteredUsd(interim, plan);
     if (!(o.lookMeteredUsd >= floor - 1e-6)) fail('--look-metered-usd ($' + o.lookMeteredUsd + ') is under the look spend the interim analysis reports ($' + floor.toFixed(6) + ', the sum of spend_usd over its cells); give the look\'s metered spend, which is at least that');
   }
   return checkGo(plan, {

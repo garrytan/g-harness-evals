@@ -313,6 +313,9 @@ export interface Meter {
   /** Ledger settlement or usage-log persistence failures observed for this key; a non-zero count means cost records need reconciliation. */
   metering_errors?: number;
   last_metering_error?: string;
+  /** Provider safety stops seen for this key (a response's safety_stop, or a non-2xx refusal error as `error:<code>`), kept
+   *  here as well as on usage lines so a usage line that could not be written does not lose one. */
+  safety_stops?: string[];
   byModel: Record<string, { usd: number; requests: number }>;
   /** Lease mode: what the provider answered (HTTP status counts, connection failures, 200 bodies that were not JSON), so a report can tell provider outages from product bugs. */
   upstream?: { statuses: Record<string, number>; failed: number; unparseable: number };
@@ -321,6 +324,14 @@ export const newMeter = (): Meter => ({ usd: 0, requests: 0, unpriced: 0, byMode
 
 /** True when the provider itself misbehaved during a meter's requests: a 5xx, a lost connection, or a 200 that was not JSON. */
 export const upstreamTrouble = (m: Meter | null | undefined) => !!m?.upstream && (m.upstream.failed > 0 || m.upstream.unparseable > 0 || Object.keys(m.upstream.statuses).some(s => Number(s) >= 500));
+
+/** A non-2xx answer whose error code or type names a provider refusal (OpenAI's arrive as errors, not as a finish):
+ *  `error:<code>`, the form week.ts safetySignals reads from the same usage-line fields. */
+export function refusalErrorStop(status: number, facts: Pick<UsageLine, 'error_body' | 'error_text'>): string | undefined {
+  if (!(status >= 400)) return undefined;
+  const m = /\b(cyber_policy\w*|content_filter\w*|content_policy\w*)\b/.exec(JSON.stringify(facts.error_body ?? null) + ' ' + (facts.error_text ?? ''));
+  return m ? 'error:' + m[1] : undefined;
+}
 
 export const DEFAULT_RESERVATION_WAIT_MS = 15_000;
 
@@ -759,6 +770,9 @@ export class MeteringProxy {
   /** With `key`, only drops the binding if it is still that key: a released slot may already be bound to the next cell. */
   unbind(slot: string, key?: string) { if (key === undefined || this.bindings.get(slot)?.key === key) this.bindings.delete(slot); }
   private meter(key: string): Meter { let m = this.meters.get(key); if (!m) this.meters.set(key, m = newMeter()); return m; }
+  /** Measured spend above its reservation that no settlement could write (a locked or failing ledger): SQLite holds only the
+   *  open reservation, so this process counts the excess against both caps before every later reservation. */
+  private unpersistedOvershootUsd = 0;
   private settled(key: string) {
     const n = (this.inflight.get(key) ?? 1) - 1;
     if (n > 0) { this.inflight.set(key, n); return; }
@@ -1173,9 +1187,32 @@ export class MeteringProxy {
     if (bounded) {
       const desc = `${upProv}:${bounded.model} ${bounded.kind} [${key}]`;
       const deadline = waitMs > 0 ? Date.now() + waitMs : 0;
+      let raceRetries = 0;
       while (true) {
         // A client that went away while it waited near the cap reserves nothing and is never forwarded.
         if (req.signal.aborted) return refuse(499, 'canceled', 'the client disconnected while the request waited for lease budget; nothing was reserved or forwarded', model);
+        // SQLite does not hold measured spend above a reservation whose settlement failed, so reserve() alone would
+        // authorize that excess a second time once the ledger is writable again: it is counted against both caps here.
+        const excess = this.unpersistedOvershootUsd;
+        if (excess > 0) {
+          let st: ReturnType<BudgetRun['leaseState']>;
+          try { st = p.lease.leaseState(); }
+          catch (e) { return refuse(402, 'budget', `${desc}: the budget ledger could not be read while $${excess.toFixed(4)} of measured spend above its reservation is not recorded in it: ${((e as Error)?.message ?? String(e)).slice(0, 200)}`, model); }
+          const runOver = st.committed_usd + excess + reserved > st.budget_usd + 1e-9;
+          const progOver = st.program_committed_usd + excess + reserved > st.program_cap_usd + 1e-9;
+          if (runOver || progOver) {
+            const unrecorded = `counting $${excess.toFixed(4)} of measured spend above its reservation that the ledger could not record (a settlement failed)`;
+            const why = runOver
+              ? `${desc}: reserving $${reserved.toFixed(4)} would take this run to $${(st.committed_usd + excess + reserved).toFixed(4)}, over its $${st.budget_usd.toFixed(2)} budget, ${unrecorded}`
+              : `${desc}: reserving $${reserved.toFixed(4)} would take the program to $${(st.program_committed_usd + excess + reserved).toFixed(4)}, over its $${st.program_cap_usd.toFixed(2)} cap, ${unrecorded}`;
+            const rem = deadline - Date.now();
+            const runCanWait = !runOver || (st.inflight_count > 0 && st.settled_usd + excess + reserved <= st.budget_usd + 1e-9);
+            const progCanWait = !progOver || (st.program_inflight_count > 0 && (st.program_committed_usd - st.program_inflight_reserved_usd) + excess + reserved <= st.program_cap_usd + 1e-9);
+            if (this.stopped || waitMs <= 0 || rem <= 0 || !runCanWait || !progCanWait) return refuse(402, 'budget', why, model);
+            await this.waitForLeaseSettlement(rem, req.signal);
+            continue;
+          }
+        }
         try { entry = p.lease.reserve(reserved, desc); break; }
         catch (e) {
           if (this.stopped || waitMs <= 0) return refuse(402, 'budget', (e as Error).message, model);
@@ -1186,7 +1223,14 @@ export class MeteringProxy {
           const runCanWait = !runOver || (st.inflight_count > 0 && st.settled_usd + reserved <= st.budget_usd + 1e-9);
           const progOver = st.program_committed_usd + reserved > st.program_cap_usd + 1e-9;
           const progCanWait = !progOver || (st.program_inflight_count > 0 && (st.program_committed_usd - st.program_inflight_reserved_usd) + reserved <= st.program_cap_usd + 1e-9);
-          if (!runCanWait || !progCanWait || (!runOver && !progOver && st.inflight_count <= 0 && st.program_inflight_count <= 0)) return refuse(402, 'budget', (e as Error).message, model);
+          if (!runCanWait || !progCanWait) return refuse(402, 'budget', (e as Error).message, model);
+          if (!runOver && !progOver && st.inflight_count <= 0 && st.program_inflight_count <= 0) {
+            // Nothing is over a cap and nothing is in flight: the reservation that made reserve() refuse settled (in this or
+            // another process) before the state was read. Only such a cap refusal is tried again, at once and at most
+            // twice; a locked or failed ledger is not, since it already blocked this process or refuses every write.
+            if (raceRetries < 2 && /over its \$[\d.]+ (?:budget|cap)/.test((e as Error)?.message ?? '')) { raceRetries++; continue; }
+            return refuse(402, 'budget', (e as Error).message, model);
+          }
           await this.waitForLeaseSettlement(rem, req.signal);
         }
       }
@@ -1273,6 +1317,8 @@ export class MeteringProxy {
         if (lastSettleBusy) settleFailed = true;
         else if (settleLedger(measuredUsd > reserved ? { usd: measuredUsd, unfinished: true } : null, true)) fallbackSettled = true;
         else settleFailed = true;
+        // No settlement landed: SQLite keeps the open reservation only, and the measured cost above it is carried here.
+        if (settleFailed && measuredUsd > reserved) this.unpersistedOvershootUsd += measuredUsd - reserved;
       }
       // Meter and usage log hold what SQLite holds after a fallback, and never less than the known cost when no settlement landed.
       const usd = fallbackSettled || settleFailed ? Math.max(reserved, measuredUsd) : measuredUsd;
@@ -1281,6 +1327,9 @@ export class MeteringProxy {
       const elsewhere = facts.served_elsewhere ? `HE-PROXY-009 OpenRouter answered from ${facts.served_provider ?? 'an unnamed provider'}${facts.served_tier ? ' at its ' + facts.served_tier + ' tier' : ''}, not the pinned ${OPENROUTER_PINS[upModel ?? '']?.served ?? 'endpoint'}${OPENROUTER_PINS[upModel ?? '']?.service_tier ? ' at its standard tier' : ''}; the trial is infra_error (docs/errors.md)` : undefined;
       const limited = facts.openrouter_limit_source ? `HE-PROXY-014 OpenRouter refused the request for its spend limit (${facts.openrouter_limit_source}); no model ran, and new trials wait for the limit to reset (docs/errors.md)` : undefined;
       const why = [elsewhere, limited, reason].filter(Boolean).join('; ');
+      // The key's meter holds a provider safety stop whether or not the usage line below can be written.
+      const stopSeen = safetyStop(response).safety_stop ?? refusalErrorStop(status, facts);
+      if (stopSeen) (this.meter(key).safety_stops ??= []).push(stopSeen);
       logUsage({ at, key, provider: prov, route, model: named, outcome: 'forwarded', ...(why ? { reason: why } : {}), status, reserved_usd: reserved, actual_usd: usd,
         input_tokens: cost?.input_tokens, output_tokens: cost?.output_tokens, ...(cost && cached !== undefined ? { cached_tokens: cached } : {}), charged_reservation: charged,
         ...(usageMissing ? { usage_unknown: true as const, reported_usd: cost?.usd ?? 0 } : {}),

@@ -1444,13 +1444,18 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         min_seq: int | None,
         min_seq_live: bool,
         turn_timed_out: bool = False,
+        turn_finished: bool = True,
     ) -> dict[str, Any] | None:
-        """Fetch the turn's stored QM session items from core while core is still running and write redacted
-        /logs/agent/qm-session.json so release-fetch audits cover every QM ticket. When the turn returned no
-        sessionId (e.g. timeout), verifies thread identity via GET /v1/admin/sessions instead of trusting stale state.
+        """Fetch the turn's stored QM session items from core while core is still running and write the redacted
+        capture to <trial>/qm-audit/qm-session.json (qm.QM_AUDIT_REL) so release-fetch audits cover every QM ticket.
+        That folder sits beside the agent log folder on the host: the task container can write /logs/agent (and
+        _frontier_week_collect still runs in it after this capture), so the authoritative capture is never kept there.
+        When the turn returned no sessionId (e.g. timeout), verifies thread identity via GET /v1/admin/sessions instead
+        of trusting stale state.
         turn_timed_out: the wait for the turn ran out while core was still working, so this read is a mid-flight
-        snapshot; the record is kept, marked partial and unverified (qm_harbor.build_session_audit). The file is
-        written with qm.write_new: the task container can write /logs/agent, so a symlink left there is never followed."""
+        snapshot; the record is kept, marked partial and unverified (qm_harbor.build_session_audit).
+        turn_finished: False when the turn's reply was not a finished turn (queued, refused, failed, no reply); the
+        record is likewise partial and unverified."""
         if not self._qm_core:
             return None
         sid = session_id
@@ -1472,8 +1477,9 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             min_seq_live=min_seq_live,
             session_thread_verified=thread_verified,
             turn_timed_out=turn_timed_out,
+            turn_finished=turn_finished,
         )
-        qm.write_new(logs / qm.QM_SESSION_FILE, qm.redact(json.dumps(audit, indent=2), self._qm_secrets) + "\n")
+        qm.write_session_audit(logs.parent, qm.redact(json.dumps(audit, indent=2), self._qm_secrets) + "\n")
         return audit
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
@@ -1542,6 +1548,8 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                             min_seq_live=pre_turn_min_seq_live,
                             # Not quiescent: the wait for the turn ran out, or the turn call was cut off before any reply.
                             turn_timed_out=bool(week is not None and self._frontier_week_record.get("qm", {}).get("turn_timed_out")) or not isinstance(out.get("http"), int),
+                            # Not terminal: HTTP 200 with status queued (or pending_approval, refused, failed) is not a finished turn.
+                            turn_finished=bool(status["finished"]),
                         )
                     except Exception as e:
                         if week is not None:
@@ -1554,7 +1562,7 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                                       "status": status["status"], "http": status["http"]}
                     if audit is not None:
                         qm_rec["audit_capture"] = {
-                            "file": qm.QM_SESSION_FILE,
+                            "file": qm.QM_AUDIT_REL,
                             "http": audit.get("http"),
                             "verified": bool(audit.get("verified")),
                             **({"verification_error": audit["verification_error"]} if audit.get("verification_error") else {}),
@@ -1563,8 +1571,8 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                             "tool_calls": len(audit.get("tool_calls") or []),
                             "has_more": bool(audit.get("has_more")),
                         }
-                        # Only a verified capture of a finished turn moves the thread's high-water mark: a timed-out
-                        # (partial) or otherwise unverified one leaves week.json's session_id and last_seq as they were.
+                        # Only a verified capture of a finished turn moves the thread's high-water mark: a timed-out or
+                        # unfinished (partial) or otherwise unverified one leaves week.json's session_id and last_seq as they were.
                         if audit.get("verified") is True and not audit.get("partial"):
                             meta_path = Path(week["qm"]["state"], "week.json")
                             try:

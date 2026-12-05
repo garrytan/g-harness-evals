@@ -6,10 +6,13 @@
 //
 //   bun scripts/week-eng/week-release-audit.ts --results <merged dir> --root <week root> [--tasks tasks/week-eng] --out <file>
 //
-// <results>/trials.jsonl holds the WeekTicketTrial records; a ticket's transcript is the Harbor ATIF trajectory of its last
-// attempt (<trial>/agent/trajectory.json) or, for QM tickets, the structured turn-server session audit capture
-// (<trial>/agent/qm-session.json, schema qm-turn-audit/1). A ticket with neither (or a truncated/errored QM capture) is
-// "none" with capture "none", never read as clean: the report and the analysis count those apart.
+// <results>/trials.jsonl holds the WeekTicketTrial records; a ticket's transcript is chosen by its harness, never by which
+// file is there: for Claude Code and Codex the Harbor ATIF trajectory of its last attempt (<trial>/agent/trajectory.json),
+// for QM only the structured turn-server session audit capture agents.py keeps on the host outside the agent log folder
+// (<trial>/qm-audit/qm-session.json, schema qm-turn-audit/1). <trial>/agent is writable from the task container, so a
+// trajectory.json or qm-session.json there is never read for a QM ticket. A ticket without its transcript (or with a
+// truncated/errored QM capture) is "none" with capture "none", never read as clean: the report and the analysis count
+// those apart.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { addTranscriptIdentities, auditTrial, baseIdentities, flagOf, LIMITS, readCalls, type Call, type Identities } from '../frontier-harbor/release-fetch-audit.ts';
@@ -17,15 +20,17 @@ import { entryFromItem, toolCalls, type Entry } from '../../harnesses/qm/gstack/
 import type { WeekTicketTrial } from '../../runner/contracts.ts';
 
 const QM_WEB_TOOL = /(web|fetch_url|^fetch$|url_fetch|read_url|brows|http)/i;
+const QM_READ_TOOLS = new Set(['read_file', 'view_file', 'open_file']);
 
 export function trajectoryOf(root: string, t: WeekTicketTrial): string | null {
   if (!t.harbor?.job || !t.harbor?.trial) return null;
   return join(root, t.week_run, 'records', 'jobs', t.harbor.job, t.harbor.trial, 'agent', 'trajectory.json');
 }
 
+/** The QM audit capture agents.py writes on the host beside agent/ (qm_harbor.QM_AUDIT_REL), where the task container cannot write. */
 export function qmSessionOf(root: string, t: WeekTicketTrial): string | null {
   if (!t.harbor?.job || !t.harbor?.trial) return null;
-  return join(root, t.week_run, 'records', 'jobs', t.harbor.job, t.harbor.trial, 'agent', 'qm-session.json');
+  return join(root, t.week_run, 'records', 'jobs', t.harbor.job, t.harbor.trial, 'qm-audit', 'qm-session.json');
 }
 
 /** Convert a verified structured QM turn-server audit capture (schema qm-turn-audit/1) into release-fetch-audit Calls.
@@ -67,7 +72,9 @@ export function readQmCalls(doc: unknown): Call[] | null {
       : '';
     const file = typeof a.path === 'string' ? a.path : typeof a.file_path === 'string' ? a.file_path : undefined;
     const result = c.result === null ? null : typeof c.result.result === 'string' ? c.result.result : JSON.stringify(c.result);
-    return { id: c.callId ?? String(c.seq), tool: c.tool, text, file, result };
+    // A QM file read is reported as release-fetch-audit's Read, so addTranscriptIdentities reads the manifest it opened.
+    const fileRead = file !== undefined && ((c.tool === 'files' && (a.action === undefined || a.action === 'read')) || QM_READ_TOOLS.has(c.tool));
+    return { id: c.callId ?? String(c.seq), tool: fileRead ? 'Read' : c.tool, text, file, result };
   });
 }
 
@@ -77,15 +84,17 @@ export function audit(records: WeekTicketTrial[], root: string, tasks: string) {
   const ids = new Map<string, Identities>();
   const captured = new Map<string, { capture: 'atif' | 'qm_session' | 'none'; calls: Call[] | null }>();
   for (const t of last.values()) {
-    const p = trajectoryOf(root, t);
-    const q = qmSessionOf(root, t);
     let entry: { capture: 'atif' | 'qm_session' | 'none'; calls: Call[] | null } = { capture: 'none', calls: null };
-    if (p && existsSync(p)) {
-      entry = { capture: 'atif', calls: readCalls(JSON.parse(readFileSync(p, 'utf8'))) };
-    } else if (q && existsSync(q)) {
-      let c: Call[] | null = null;
-      try { c = readQmCalls(JSON.parse(readFileSync(q, 'utf8'))); } catch { c = null; }
-      if (c !== null) entry = { capture: 'qm_session', calls: c };
+    if (t.harness === 'qm') {
+      const q = qmSessionOf(root, t);
+      if (q && existsSync(q)) {
+        let c: Call[] | null = null;
+        try { c = readQmCalls(JSON.parse(readFileSync(q, 'utf8'))); } catch { c = null; }
+        if (c !== null) entry = { capture: 'qm_session', calls: c };
+      }
+    } else {
+      const p = trajectoryOf(root, t);
+      if (p && existsSync(p)) entry = { capture: 'atif', calls: readCalls(JSON.parse(readFileSync(p, 'utf8'))) };
     }
     captured.set(t.week_run + '#' + t.k, entry);
     if (!ids.has(t.window)) {

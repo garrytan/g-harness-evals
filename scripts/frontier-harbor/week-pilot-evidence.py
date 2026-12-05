@@ -173,6 +173,33 @@ def _skip_env_and_wrappers(tokens: list[str]) -> int:
     return i
 
 
+_LOOKUP_VERBS = frozenset({"which", "type", "hash"})
+_COMMAND_LOOKUP_FLAG_RE = re.compile(r"-[A-Za-z]*[vV][A-Za-z]*")
+
+
+def _is_lookup_probe(tokens: list[str]) -> bool:
+    """True when a segment only asks where a command is: `command -v x` / `command -V x` (any short-flag group holding
+    v or V, e.g. -pv), `which x`, `type x` or `hash x`, behind env assignments and wrappers. It names x and never runs it."""
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i].strip("'\"")
+        if not tok or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tok):
+            i += 1
+            continue
+        base = tok.rsplit("/", 1)[-1]
+        if base in _LOOKUP_VERBS:
+            return True
+        if _SHELL_WRAPPER_RE.match(base):
+            i += 1
+            while i < len(tokens) and (tokens[i].startswith("-") or re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", tokens[i])):
+                if base == "command" and _COMMAND_LOOKUP_FLAG_RE.fullmatch(tokens[i]):
+                    return True
+                i += 1
+            continue
+        return False
+    return False
+
+
 def _extract_shell_c_script(tokens: list[str]) -> str | None:
     """When tokens invoke sh/bash/zsh/dash with -c / -lc / -ec, return the raw script argument."""
     i = _skip_env_and_wrappers(tokens)
@@ -245,6 +272,8 @@ def _split_tokens(seg: str) -> list[str]:
 
 
 def _segment_runs_gstack_helper(tokens: list[str]) -> bool:
+    if _is_lookup_probe(tokens):
+        return False
     i = _skip_env_and_wrappers(tokens)
     if i >= len(tokens):
         return False
@@ -270,6 +299,8 @@ def _shell_command_activates(cmd: str, *, depth: int = 0) -> bool:
             continue
         tokens = _split_tokens(s)
         if not tokens:
+            continue
+        if _is_lookup_probe(tokens):
             continue
         inner = _extract_shell_c_script(tokens)
         if inner is not None:
@@ -349,44 +380,68 @@ def latest(records: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     return out
 
 
-def read_tool_calls(trial: Path) -> tuple[list[tuple[str, Any]], bool]:
-    """Return (calls, captured). captured is False when no valid, complete, verified transcript exists."""
-    f = trial / "agent" / "trajectory.json"
-    if f.exists():
-        try:
-            doc = json.loads(f.read_text())
-        except (json.JSONDecodeError, OSError):
+QM_AUDIT_REL = ("qm-audit", "qm-session.json")
+
+
+def _read_atif_calls(f: Path) -> tuple[list[tuple[str, Any]], bool]:
+    """A Harbor ATIF trajectory: captured only when steps is a non-empty list of objects whose tool_calls, where given,
+    are lists of objects. Anything else ({"steps": [null]}, a tool_calls string) is not a transcript and is not captured."""
+    if not f.exists():
+        return [], False
+    try:
+        doc = json.loads(f.read_text())
+    except (json.JSONDecodeError, OSError):
+        return [], False
+    steps = doc.get("steps") if isinstance(doc, dict) else None
+    if not isinstance(steps, list) or len(steps) == 0 or not all(isinstance(s, dict) for s in steps):
+        return [], False
+    for s in steps:
+        tc = s.get("tool_calls")
+        if tc is not None and not (isinstance(tc, list) and all(isinstance(c, dict) for c in tc)):
             return [], False
-        steps = doc.get("steps") if isinstance(doc, dict) else None
-        if not isinstance(steps, list) or len(steps) == 0:
-            return [], False
-        return [(str(c.get("function_name") or ""), c.get("arguments")) for s in steps if isinstance(s, dict) for c in (s.get("tool_calls") or []) if isinstance(c, dict)], True
-    q = trial / "agent" / "qm-session.json"
-    if q.exists():
-        try:
-            doc = json.loads(q.read_text())
-        except (json.JSONDecodeError, OSError):
-            return [], False
-        if (
-            not isinstance(doc, dict)
-            or doc.get("schema") != "qm-turn-audit/1"
-            or doc.get("http") != 200
-            or doc.get("verified") is not True
-            or doc.get("partial") is True
-            or doc.get("has_more") is True
-            or doc.get("hasMore") is True
-        ):
-            return [], False
-        items = doc.get("items")
-        if not isinstance(items, list) or len(items) == 0:
-            return [], False
-        if isinstance(doc.get("tool_calls"), list):
-            return [(str(c.get("tool") or ""), c.get("args")) for c in doc["tool_calls"] if isinstance(c, dict)], True
+    return [(str(c.get("function_name") or ""), c.get("arguments")) for s in steps for c in (s.get("tool_calls") or [])], True
+
+
+def _read_qm_audit_calls(q: Path) -> tuple[list[tuple[str, Any]], bool]:
+    if not q.exists():
+        return [], False
+    try:
+        doc = json.loads(q.read_text())
+    except (json.JSONDecodeError, OSError):
+        return [], False
+    if (
+        not isinstance(doc, dict)
+        or doc.get("schema") != "qm-turn-audit/1"
+        or doc.get("http") != 200
+        or doc.get("verified") is not True
+        or doc.get("partial") is True
+        or doc.get("has_more") is True
+        or doc.get("hasMore") is True
+    ):
+        return [], False
+    items = doc.get("items")
+    if not isinstance(items, list) or len(items) == 0:
+        return [], False
+    if isinstance(doc.get("tool_calls"), list):
+        return [(str(c.get("tool") or ""), c.get("args")) for c in doc["tool_calls"] if isinstance(c, dict)], True
     return [], False
 
 
-def tool_calls(trial: Path) -> list[tuple[str, Any]]:
-    return read_tool_calls(trial)[0]
+def read_tool_calls(trial: Path, harness: str | None = None) -> tuple[list[tuple[str, Any]], bool]:
+    """Return (calls, captured). captured is False when no valid, complete, verified transcript exists.
+    The source follows the harness, never which file happens to be there. A QM ticket is read only from the
+    evaluator-owned capture <trial>/qm-audit/qm-session.json (agents.py writes it on the host, outside the agent log
+    folder): agent/ is writable from the task container, so neither agent/trajectory.json nor agent/qm-session.json is
+    ever read for QM. Any other harness is read from agent/trajectory.json. With no harness given (a direct caller),
+    the QM capture is used when it is there, else the trajectory."""
+    q = trial.joinpath(*QM_AUDIT_REL)
+    if harness == "qm" or (harness is None and q.exists()):
+        return _read_qm_audit_calls(q)
+    return _read_atif_calls(trial / "agent" / "trajectory.json")
+
+
+def tool_calls(trial: Path, harness: str | None = None) -> list[tuple[str, Any]]:
+    return read_tool_calls(trial, harness)[0]
 
 
 def _capture_chain_key(line: str) -> str:
@@ -395,28 +450,35 @@ def _capture_chain_key(line: str) -> str:
 
 def _expected_forwarded_requests(week_run: Path, rec: dict[str, Any], trial_name: str) -> int | None:
     """Count forwarded/failed requests recorded for this trial in proxy-usage.ndjson (the exact lines BodyCapture writes),
-    falling back to rec['usage']['requests'] when no usage log is present. Returns -1 on an unreadable/corrupt usage log."""
-    uf = week_run / "records" / "proxy-usage.ndjson"
-    if uf.exists():
-        try:
-            count = 0
-            for raw_line in uf.read_text(errors="replace").splitlines():
-                if not raw_line.strip():
-                    continue
-                obj = json.loads(raw_line)
-                if not isinstance(obj, dict):
-                    return -1
-                if obj.get("key") == trial_name and obj.get("outcome") in ("forwarded", "failed"):
-                    count += 1
-            return count
-        except (OSError, json.JSONDecodeError):
-            return -1
+    falling back to rec['usage']['requests'] when no usage log is present. Returns -1 (capture cannot be certified
+    complete) on an unreadable/corrupt usage log, and when the log holds fewer lines for the trial than the record's
+    usage.requests: week.ts reconciles that count from the proxy's meter and the ledger (noting it in metering_error),
+    so a log that lost a line is short and its forwarded count would let a missing request body pass as complete."""
     usage = rec.get("usage")
-    if isinstance(usage, dict):
-        reqs = usage.get("requests")
-        if type(reqs) is int and reqs >= 0:
-            return reqs
-    return None
+    reqs = usage.get("requests") if isinstance(usage, dict) else None
+    rec_requests = reqs if type(reqs) is int and reqs >= 0 else None
+    uf = week_run / "records" / "proxy-usage.ndjson"
+    if not uf.exists():
+        return rec_requests
+    try:
+        forwarded = 0
+        total = 0
+        for raw_line in uf.read_text(errors="replace").splitlines():
+            if not raw_line.strip():
+                continue
+            obj = json.loads(raw_line)
+            if not isinstance(obj, dict):
+                return -1
+            if obj.get("key") != trial_name:
+                continue
+            total += 1
+            if obj.get("outcome") in ("forwarded", "failed"):
+                forwarded += 1
+    except (OSError, json.JSONDecodeError):
+        return -1
+    if rec_requests is not None and total < rec_requests:
+        return -1
+    return forwarded
 
 
 def request_mentions(trial: Path, expected_requests: int | None = None) -> dict[str, Any]:
@@ -505,7 +567,7 @@ def ticket_evidence(week_run: Path, rec: dict[str, Any], harness: str) -> dict[s
     if d is None:
         t["transcript_captured"] = False
         return t
-    calls, captured = read_tool_calls(d)
+    calls, captured = read_tool_calls(d, harness=harness)
     t["transcript_captured"] = captured
     t["tool_calls"] = len(calls)
     t["gstack_calls"] = sum(1 for f, a in calls if is_gstack_activation(f, a))

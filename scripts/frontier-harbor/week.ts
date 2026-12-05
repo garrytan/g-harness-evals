@@ -490,17 +490,20 @@ async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolea
 /** One key's meter as POST /__proxy/finalize returned it. finalized is false when the call itself failed, so no meter was
  *  read (usd and requests are then 0 and say nothing). undrained counts requests still in flight after the drain wait:
  *  their cost is in the ledger (an open reservation) and not in this meter. */
-export interface FinalizedMeter { finalized: boolean; usd: number; requests: number; unpriced: number; undrained: number; meteringErrors: number; lastMeteringError?: string }
+export interface FinalizedMeter { finalized: boolean; usd: number; requests: number; unpriced: number; undrained: number; meteringErrors: number; lastMeteringError?: string;
+  /** Provider safety stops the proxy's meter holds for the key, kept apart from the usage log (a line that could not be written loses none). */
+  safetyStops?: string[] }
 
 export async function finalizeKey(s: { proxyUrl: string; token: string }, key: string, timeoutMs = 30_000): Promise<FinalizedMeter> {
   const none = { finalized: false, usd: 0, requests: 0, unpriced: 0, undrained: 0, meteringErrors: 0 };
   try {
     const res = await fetch(s.proxyUrl + '/__proxy/finalize', { method: 'POST', headers: { 'content-type': 'application/json', 'x-proxy-control': s.token }, body: JSON.stringify({ key, timeout_ms: timeoutMs }), signal: AbortSignal.timeout(timeoutMs + 30_000) });
     if (!res.ok) return { ...none, lastMeteringError: 'finalize returned HTTP ' + res.status };
-    const body = await res.json() as { usd?: unknown; requests?: unknown; unpriced?: unknown; metering_errors?: unknown; last_metering_error?: unknown; undrained?: unknown };
+    const body = await res.json() as { usd?: unknown; requests?: unknown; unpriced?: unknown; metering_errors?: unknown; last_metering_error?: unknown; undrained?: unknown; safety_stops?: unknown };
     const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+    const safetyStops = Array.isArray(body.safety_stops) ? body.safety_stops.filter((x): x is string => typeof x === 'string' && x !== '') : [];
     return { finalized: true, usd: num(body.usd), requests: num(body.requests), unpriced: num(body.unpriced), undrained: num(body.undrained), meteringErrors: num(body.metering_errors),
-      ...(typeof body.last_metering_error === 'string' ? { lastMeteringError: body.last_metering_error } : {}) };
+      ...(typeof body.last_metering_error === 'string' ? { lastMeteringError: body.last_metering_error } : {}), ...(safetyStops.length ? { safetyStops } : {}) };
   } catch (e) {
     return { ...none, lastMeteringError: 'finalize request failed: ' + ((e as Error)?.message ?? String(e)).slice(0, 200) };
   }
@@ -520,18 +523,23 @@ export const attemptIsFinal = (r: { status: WeekTicketTrial['status']; stop_code
  *  still in flight at finalize (an agent timeout during a long generation) are not a failure by themselves.
  *  usage is never less than any source knows: the usage log, the finalized meter, and, when the meter is not clean, the
  *  ledger's entries for the key (settled ones at their charge, open ones at their reservation). meteringError says what
- *  was off, for the record's metering_error; null when the meter was clean and agrees with the usage log. */
-export function reconcileTicketMetering(o: { cls: TicketClass; logUsage: TicketUsage | null; fin: FinalizedMeter | null; ledger?: { usd: number; requests: number } | null; ledgerError?: string | null }): { cls: TicketClass; usage: TicketUsage | null; meteringError: string | null } {
+ *  was off, for the record's metering_error; null when the meter was clean and agrees with the usage log.
+ *  logReadError (usageOf): the usage log could not be read or a line of it could not be parsed, so its sums may be short;
+ *  the verdict stands as above, the ledger is read as for an unclean meter, and the error is kept in meteringError. */
+export function reconcileTicketMetering(o: { cls: TicketClass; logUsage: TicketUsage | null; fin: FinalizedMeter | null; ledger?: { usd: number; requests: number } | null; ledgerError?: string | null; logReadError?: string | null }): { cls: TicketClass; usage: TicketUsage | null; meteringError: string | null } {
   const { cls, fin } = o;
-  if (!fin) return { cls, usage: o.logUsage, meteringError: null };
+  const logNote = o.logReadError ? 'the usage log could not be read in full: ' + o.logReadError : null;
+  if (!fin) return { cls, usage: o.logUsage, meteringError: logNote ? logNote.slice(0, 600) : null };
   const log: TicketUsage = o.logUsage ?? { requests: 0, input_tokens: 0, output_tokens: 0, usd: 0 };
-  const unclean = !fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0;
+  // A usage log that could not be read in full is not a clean meter either: the ledger is read for what its lines lack.
+  const unclean = !fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0 || !!logNote;
   const ledger = unclean ? o.ledger ?? null : null;
   const usage: TicketUsage = { ...log, requests: Math.max(log.requests, fin.requests, ledger?.requests ?? 0), usd: Math.max(log.usd, fin.usd, ledger?.usd ?? 0) };
   const notes: string[] = [];
   if (!fin.finalized) notes.push(fin.lastMeteringError ?? 'finalize failed');
   else if (fin.meteringErrors > 0) notes.push(fin.meteringErrors + ' metering error(s) at the proxy' + (fin.lastMeteringError ? ': ' + fin.lastMeteringError : ''));
   if (fin.undrained > 0) notes.push(fin.undrained + ' request(s) still in flight at finalize, counted at their ledger reservation');
+  if (logNote) notes.push(logNote);
   if (fin.usd > log.usd + 1e-6) notes.push('the usage log holds $' + log.usd.toFixed(6) + ' of the meter\'s $' + fin.usd.toFixed(6));
   if (unclean && !ledger) notes.push('the ledger was not read for this key' + (o.ledgerError ? ' (' + o.ledgerError + ')' : ''));
   if (!fin.finalized && !ledger && log.requests === 0) notes.push('neither the usage log nor the meter establishes the charge');
@@ -570,6 +578,18 @@ function runLedgerFiles(runDir: string): string[] {
   return files;
 }
 
+/** How many trial records a week-run's own records/trials.jsonl holds under runDir (0 when the file is missing or empty). */
+function recordedTrials(runDir: string, key: string): number {
+  const f = join(runDir, ...key.split('/'), 'records', 'trials.jsonl');
+  if (!existsSync(f)) return 0;
+  let n = 0;
+  for (const l of readFileSync(f, 'utf8').split('\n')) {
+    if (!l.trim()) continue;
+    try { const v = JSON.parse(l); if (v && typeof v === 'object' && !Array.isArray(v)) n++; } catch { /* a cut-off line is not a record */ }
+  }
+  return n;
+}
+
 /** The run's metered spend by week-run, split into look and rest: for each week-run the largest of what any shard ledger
  *  under runDir holds for its lease and the sum of its usage log. It reads this machine's run folder only, so
  *  run_spend_stop_usd is a single-host stop over the shards under runDir (plus go.look_metered_usd, effectiveRunSpend);
@@ -577,6 +597,10 @@ function runLedgerFiles(runDir: string): string[] {
 function splitRunSpend(runDir: string, halfWay?: ReadonlySet<string>, runId?: string): { look: number; rest: number; coveredLook: Set<string> } {
   const byWr = new Map<string, number>();
   const coveredLook = new Set<string>();
+  // A look week-run's spend is covered locally only by a spend source (a ledger lease, or a usage log with at least one
+  // line) together with its own records/trials.jsonl holding at least one trial. An empty or partly copied usage log,
+  // or one with no trial record beside it, still adds what it holds to the sum and covers nothing (HE-WEEK-012 follows).
+  const spendSource = new Set<string>();
   for (const ledgerFile of runLedgerFiles(runDir)) {
     let ledgerTotals = new Map<string, number>();
     try {
@@ -591,7 +615,7 @@ function splitRunSpend(runDir: string, halfWay?: ReadonlySet<string>, runId?: st
         continue;
       }
       byWr.set(wrKey, Math.max(byWr.get(wrKey) ?? 0, usd));
-      if (halfWay?.has(wrKey)) coveredLook.add(wrKey);
+      spendSource.add(wrKey);
     }
   }
   for (const cell of existsSync(runDir) ? readdirSync(runDir) : []) {
@@ -608,17 +632,19 @@ function splitRunSpend(runDir: string, halfWay?: ReadonlySet<string>, runId?: st
         const key = cell + '/' + win + '/' + r;
         if (existsSync(f)) {
           let usd = 0;
+          let usageLines = 0;
           try {
-            usd = readFileSync(f, 'utf8').split('\n').filter(Boolean).reduce((n, l) => n + (JSON.parse(l).actual_usd ?? 0), 0);
+            for (const l of readFileSync(f, 'utf8').split('\n').filter(Boolean)) { usd += JSON.parse(l).actual_usd ?? 0; usageLines++; }
           } catch (e) {
             stop('HE-WEEK-009', 'could not parse proxy usage log ' + f + ': ' + ((e as Error)?.message ?? String(e)));
           }
           byWr.set(key, Math.max(byWr.get(key) ?? 0, usd));
-          if (halfWay?.has(key)) coveredLook.add(key);
+          if (usageLines > 0) spendSource.add(key);
         }
       }
     }
   }
+  for (const key of halfWay ?? []) if (spendSource.has(key) && recordedTrials(runDir, key) > 0) coveredLook.add(key);
   let look = 0;
   let rest = 0;
   for (const [key, usd] of byWr) {
@@ -658,23 +684,49 @@ export function shouldStopForSpend(spentUsd: number, spendStopUsd: number | unde
   return spendStopUsd !== undefined && spentUsd >= spendStopUsd;
 }
 
-/** The week-run's metered spend so far: max of usage-log sum and SQLite ledger committed spend for this lease. */
-function spendOf(s: Services): number {
+/** The week-run's metered spend so far: max of usage-log sum and SQLite ledger committed spend for this lease. A ledger
+ *  that is there and cannot be read stops the week-run (HE-WEEK-009), as in splitRunSpend: it may hold open reservations
+ *  the usage log lacks, so falling back to the log could start another paid ticket past spend_stop_usd. */
+export function spendOf(s: Pick<Services, 'usage' | 'ledger' | 'leaseRun'>): number {
   const logUsd = existsSync(s.usage) ? readFileSync(s.usage, 'utf8').split('\n').filter(Boolean).reduce((n, l) => n + (JSON.parse(l).actual_usd ?? 0), 0) : 0;
   let ledgerUsd = 0;
-  try {
-    if (existsSync(s.ledger)) ledgerUsd = ledgerStatus({ ledgerPath: s.ledger, runId: s.leaseRun }).run?.committed_usd ?? 0;
-  } catch { /* fall back to logUsd when ledger unreadable */ }
+  if (existsSync(s.ledger)) {
+    try {
+      ledgerUsd = ledgerStatus({ ledgerPath: s.ledger, runId: s.leaseRun }).run?.committed_usd ?? 0;
+    } catch (e) {
+      stop('HE-WEEK-009', 'could not read durable spend ledger ' + s.ledger + ': ' + ((e as Error)?.message ?? String(e)));
+    }
+  }
   return Math.max(logUsd, ledgerUsd);
 }
 
-function usageOf(s: Services, key: string) {
-  const lines = existsSync(s.usage) ? readFileSync(s.usage, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+/** One slot's view of the usage log. It never throws: every line that parses is kept, and a read error or a line that is
+ *  not a JSON object (a final line cut off mid-write) is reported in logReadError, for reconcileTicketMetering. */
+export function usageOf(s: Pick<Services, 'usage'>, key: string) {
+  const lines: any[] = [];
+  let logReadError: string | null = null;
+  if (existsSync(s.usage)) {
+    let text = '';
+    try { text = readFileSync(s.usage, 'utf8'); }
+    catch (e) { logReadError = 'could not read ' + s.usage + ': ' + ((e as Error)?.message ?? String(e)).slice(0, 200); }
+    let bad = 0;
+    for (const [i, l] of text.split('\n').entries()) {
+      if (!l.trim()) continue;
+      try {
+        const v = JSON.parse(l);
+        if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not a JSON object');
+        lines.push(v);
+      } catch (e) {
+        if (bad++ === 0) logReadError = 'line ' + (i + 1) + ' of ' + s.usage + ' is not a usage line (' + ((e as Error)?.message ?? String(e)).slice(0, 120) + ')';
+      }
+    }
+    if (bad > 1) logReadError += ', and ' + (bad - 1) + ' more line(s)';
+  }
   const mine = lines.filter((l) => l.key === key);
   const failures = mine.filter((l) => l.outcome === 'failed' || (typeof l.status === 'number' && (l.status >= 500 || l.status === 429))).length;
   const leaseRefusals = mine.filter((l) => l.outcome === 'refused' && /would take this run to \$[\d.]+, over its \$[\d.]+ budget/.test(l.reason ?? '')).length;
   const safetyStops = safetySignals(mine);
-  return { leaseRefusals, safetyStops, usage: { requests: mine.length, input_tokens: mine.reduce((n, l) => n + (l.input_tokens ?? 0), 0), output_tokens: mine.reduce((n, l) => n + (l.output_tokens ?? 0), 0), usd: mine.reduce((n, l) => n + (l.actual_usd ?? 0), 0) }, failures };
+  return { leaseRefusals, safetyStops, logReadError, usage: { requests: mine.length, input_tokens: mine.reduce((n, l) => n + (l.input_tokens ?? 0), 0), output_tokens: mine.reduce((n, l) => n + (l.output_tokens ?? 0), 0), usd: mine.reduce((n, l) => n + (l.actual_usd ?? 0), 0) }, failures };
 }
 
 /** The provider safety stops in one slot's usage lines: the proxy's safety_stop field, or a non-2xx answer whose error code or
@@ -686,6 +738,19 @@ export function safetySignals(lines: Array<{ safety_stop?: string; status?: numb
     if (typeof l.status !== 'number' || l.status < 400) continue;
     const m = /\b(cyber_policy\w*|content_filter\w*|content_policy\w*)\b/.exec(JSON.stringify(l.error_body ?? null) + ' ' + (l.error_text ?? ''));
     if (m) out.push('error:' + m[1]);
+  }
+  return out;
+}
+
+/** The safety stops of one attempt from its usage lines and from the proxy's meter for the key. The two views name the same
+ *  stops when every line was written, so a stop is added from the meter only when the log holds fewer of it. */
+export function mergeSafetyStops(fromLog: string[], fromMeter: string[]): string[] {
+  const out = [...fromLog];
+  const unmatched = [...fromLog];
+  for (const s of fromMeter) {
+    const i = unmatched.indexOf(s);
+    if (i >= 0) unmatched.splice(i, 1);
+    else out.push(s);
   }
   return out;
 }
@@ -952,17 +1017,19 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const exc = res?.exception_info ? res.exception_info.exception_type + ': ' + String(res.exception_info.exception_message).slice(0, 500) : trialDir ? null : 'harbor exited ' + h.code + ' with no trial result';
   const grade = trialDir ? readJson(join(trialDir, 'verifier', 'week-grade.json')) : null;
   const settings = trialDir ? readJson(join(trialDir, 'agent', 'harness_settings.json')) : null;
-  const proxyView = meterName ? usageOf(o.services, meterName) : { usage: null, failures: 0, leaseRefusals: 0, safetyStops: [] as string[] };
+  const proxyView = meterName ? usageOf(o.services, meterName) : { usage: null, failures: 0, leaseRefusals: 0, safetyStops: [] as string[], logReadError: null as string | null };
   const codexOut = trialDir && existsSync(join(trialDir, 'agent', 'codex.txt')) ? readFileSync(join(trialDir, 'agent', 'codex.txt'), 'utf8') : '';
-  const u = { ...proxyView, safetyStops: [...proxyView.safetyStops, ...harnessSafetySignals(codexOut + '\n' + String(res?.exception_info?.exception_message ?? ''))] };
-  // The ledger is read for the key only when the meter is not clean: it then holds what the meter or the usage log may lack.
+  // The proxy's meter keeps the key's safety stops apart from the usage log, so one whose usage line was not written still counts.
+  const u = { ...proxyView, safetyStops: [...mergeSafetyStops(proxyView.safetyStops, fin?.safetyStops ?? []), ...harnessSafetySignals(codexOut + '\n' + String(res?.exception_info?.exception_message ?? ''))] };
+  // The ledger is read for the key only when the meter is not clean or the usage log could not be read in full: it then
+  // holds what the meter or the usage log may lack.
   let ledgerKey: { usd: number; requests: number } | null = null;
   let ledgerError: string | null = null;
-  if (meterName && fin && (!fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0)) {
+  if (meterName && fin && (!fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0 || u.logReadError)) {
     try { ledgerKey = readLedgerKeySpend(o.services.ledger, o.services.leaseRun, meterName); }
     catch (e) { ledgerError = ((e as Error)?.message ?? String(e)).slice(0, 200); }
   }
-  const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError });
+  const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError });
   const cls = metered.cls;
   const stopped = cls.status === 'safety_stop';
   const timedOut = (exc?.startsWith('AgentTimeoutError') ?? false) || (isGrade(grade) && grade.timed_out) || settings?.week?.qm?.turn_timed_out === true;
@@ -1048,6 +1115,10 @@ export function reconcileShardManifest(o: {
     return { action: o.phase === 'rest' ? 'phase_rest' : 'start', manifest, message: label + ': shard ' + o.shard + ', ' + o.weekRuns.length + ' week-run(s), commit ' + o.commit + (o.dirty ? ' (uncommitted changes)' : '') + ', machine ' + o.machine };
   }
   const m = JSON.parse(readFileSync(o.manifestFile, 'utf8')) as ShardManifest;
+  // The file must be this shard's own manifest of this run: one copied from another shard or run is never adopted or rewritten.
+  if (!m || typeof m !== 'object' || Array.isArray(m) || m.schema !== 'week-shard-manifest/1') stop('HE-WEEK-002', o.manifestFile + ' is not a week-shard-manifest/1 file (schema ' + String((m as ShardManifest | null)?.schema) + ')');
+  if (m.run_id !== o.runId) stop('HE-WEEK-002', o.manifestFile + ' is the manifest of run ' + String(m.run_id) + ', not ' + o.runId);
+  if (m.shard !== o.shard) stop('HE-WEEK-002', o.manifestFile + ' is the manifest of shard ' + String(m.shard) + ', not ' + o.shard);
   if (m.commit !== o.commit || m.dirty !== o.dirty) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (dirty=' + m.dirty + '), not this commit ' + o.commit + ' (dirty=' + o.dirty + '); a week-run never moves');
   if ((m.uncounted ?? null) !== o.uncounted || m.fake_upstream !== o.fake || m.prereg_sha256 !== o.preregSha) stop('HE-WEEK-002', 'the shard started with --uncounted ' + (m.uncounted ?? 'unset') + ', fake upstream ' + m.fake_upstream + ' and plan ' + m.prereg_sha256 + '; a resume keeps the same mode and plan');
   if (o.phase === 'rest') checkGoProvenance(false);
@@ -1056,6 +1127,9 @@ export function reconcileShardManifest(o: {
     : Object.fromEntries((m.week_runs ?? []).map((k) => [k, m.machine]));
   const disjointRest = o.phase === 'rest' && o.weekRuns.length > 0 && o.weekRuns.every((k) => !(k in priorMachines));
   if (disjointRest) {
+    // Disjoint second-half week-runs join a look manifest only. One written by a rest start (phase rest) or by a start with
+    // no phase (all) is another start's manifest, with other week-runs: it is not relabelled as this one's.
+    if (m.phase !== 'look' && m.phase !== undefined) stop('HE-WEEK-002', o.manifestFile + ' was written by a --phase ' + String(m.phase) + ' start; disjoint --phase rest week-runs join only a look manifest');
     const mergedRuns = [...new Set([...(m.week_runs ?? []), ...o.weekRuns])];
     const mergedMachines = { ...priorMachines, ...Object.fromEntries(o.weekRuns.map((k) => [k, o.machine])) };
     const manifest: ShardManifest = { ...m, rest_machine: o.machine, rest_started_at: now(), week_runs: mergedRuns, week_run_machines: mergedMachines };

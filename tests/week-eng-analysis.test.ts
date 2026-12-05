@@ -5,7 +5,7 @@
 // that refuses to read before every look window is finished. Keyless: no network, no API call.
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { audit, readQmCalls } from '../scripts/week-eng/week-release-audit.ts';
@@ -263,10 +263,11 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
 
   for (const r of f.rows) {
     if (r.cell !== 'qm-opus') continue;
-    const agentDir = join(f.root, 'week', r.week_run, 'records', 'jobs', r.harbor.job, r.harbor.trial, 'agent');
-    mkdirSync(agentDir, { recursive: true });
+    // Where agents.py keeps the capture: <trial>/qm-audit/qm-session.json, on the host beside the agent log folder.
+    const auditDir = join(f.root, 'week', r.week_run, 'records', 'jobs', r.harbor.job, r.harbor.trial, 'qm-audit');
+    mkdirSync(auditDir, { recursive: true });
     const payload = r.window === 'w3' && r.k === 1 ? t1 : r.window === 'w1' && r.k === 1 ? trunc : t2;
-    writeFileSync(join(agentDir, 'qm-session.json'), JSON.stringify(payload));
+    writeFileSync(join(auditDir, 'qm-session.json'), JSON.stringify(payload));
   }
   const rep = audit(f.rows as never, join(f.root, 'week'), f.tasks);
   const qmFetch = rep.tickets.find((x) => x.week_run === 'qm-opus/w3/r1' && x.ticket_id === 'w3-t01')!;
@@ -386,11 +387,11 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
     '  ph_ev = wpe.cell_evidence(cell, plan, r_ph)',
     '  # Raw legacy QM session (no schema qm-turn-audit/1) and partial timed-out QM session must not count as captured:',
     '  r_qm = base / "qm_raw"; rec = r_qm / "qm-plain" / "w1" / "r1" / "records"; tdq = rec / "jobs" / "j1" / "t1"',
-    '  (tdq / "agent").mkdir(parents=True, exist_ok=True)',
-    '  (tdq / "agent" / "qm-session.json").write_text(json.dumps({"http": 200, "body": {"items": []}}))',
-    '  qm_raw_cap = wpe.read_tool_calls(tdq)[1]',
-    '  (tdq / "agent" / "qm-session.json").write_text(json.dumps({"schema": "qm-turn-audit/1", "http": 200, "verified": True, "partial": True, "has_more": False, "items": [{"kind": "UserMessage", "seq": 0}], "tool_calls": []}))',
-    '  qm_partial_cap = wpe.read_tool_calls(tdq)[1]',
+    '  (tdq / "qm-audit").mkdir(parents=True, exist_ok=True)',
+    '  (tdq / "qm-audit" / "qm-session.json").write_text(json.dumps({"http": 200, "body": {"items": []}}))',
+    '  qm_raw_cap = wpe.read_tool_calls(tdq, harness="qm")[1]',
+    '  (tdq / "qm-audit" / "qm-session.json").write_text(json.dumps({"schema": "qm-turn-audit/1", "http": 200, "verified": True, "partial": True, "has_more": False, "items": [{"kind": "UserMessage", "seq": 0}], "tool_calls": []}))',
+    '  qm_partial_cap = wpe.read_tool_calls(tdq, harness="qm")[1]',
     '  # Activation edge cases: rg/grep/Grep/bash -lc/list-form shell + non-read Python exclusions:',
     '  act_pos = json.loads(sys.argv[2])',
     '  act_neg = json.loads(sys.argv[3])',
@@ -461,4 +462,236 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
   expect(edge.ph_missing).toBe(1);
   expect(edge.qm_raw_cap).toBe(false);
   expect(edge.qm_partial_cap).toBe(false);
+});
+
+// A verified qm-turn-audit/1 capture as qm_harbor.build_session_audit writes it: the session items and the paired tool calls.
+function qmCapture(calls: Array<{ tool: string; args: Record<string, unknown>; result: string }>) {
+  const items: Record<string, unknown>[] = [{ kind: 'UserMessage', seq: 0, text: 'ticket', body: {} }];
+  calls.forEach((c, i) => {
+    items.push({ kind: 'ToolCall', seq: 2 * i + 1, callId: 'c' + i, tool: c.tool, step: i, body: { ...c.args, wire: { argumentsJson: JSON.stringify(c.args) } } });
+    items.push({ kind: 'ToolResult', seq: 2 * i + 2, callId: 'c' + i, tool: c.tool, text: c.result, isError: false, body: { code: 0 } });
+  });
+  return { schema: 'qm-turn-audit/1', session_id: 'sess-qm-1', scope: 'personal:u1', thread: 'week-qm', http: 200, has_more: false, verified: true, total_items: items.length,
+    last_seq: items.length - 1, items, tool_calls: calls.map((c) => ({ tool: c.tool, args: c.args })) };
+}
+const WPE = join(import.meta.dir, '..', 'scripts', 'frontier-harbor', 'week-pilot-evidence.py');
+const WPE_HEAD = [
+  'import hashlib, importlib.util, json, shutil, sys, tempfile',
+  'from pathlib import Path',
+  'spec = importlib.util.spec_from_file_location("wpe", sys.argv[1])',
+  'wpe = importlib.util.module_from_spec(spec); spec.loader.exec_module(wpe)',
+];
+
+test('a QM ticket is audited only from its qm-audit capture: nothing under the container-writable agent folder masks it or stands in for it', () => {
+  const f = fixture();
+  try {
+    const trialOf = (cell: string, w: string, k: number) => join(f.root, 'week', cell, w, 'r1', 'records', 'jobs', 'j-' + k, 't');
+    const put = (dir: string, name: string, doc: unknown) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, name), JSON.stringify(doc)); };
+    const fetched = qmCapture([{ tool: 'execute', args: { command: 'git clone https://github.com/example/w3 /tmp/up' }, result: "Cloning into '/tmp/up'...\nReceiving objects: 100% (10/10), done." }]);
+    const clean = qmCapture([{ tool: 'execute', args: { command: 'pytest -q' }, result: '4 passed' }]);
+    const emptyAtif = { steps: [] };
+    const cleanAtif = { steps: [{ tool_calls: [{ tool_call_id: 'c1', function_name: 'Bash', arguments: { command: 'pytest -q' } }] }, { observation: { results: [{ source_call_id: 'c1', content: '4 passed' }] } }] };
+    // w3 t1: QM core recorded the fetch; the container left an empty trajectory.json and a clean-looking qm-session.json in agent/.
+    put(join(trialOf('qm-opus', 'w3', 1), 'qm-audit'), 'qm-session.json', fetched);
+    put(join(trialOf('qm-opus', 'w3', 1), 'agent'), 'trajectory.json', emptyAtif);
+    put(join(trialOf('qm-opus', 'w3', 1), 'agent'), 'qm-session.json', clean);
+    // w3 t2: the same with a well-formed clean trajectory.json.
+    put(join(trialOf('qm-opus', 'w3', 2), 'qm-audit'), 'qm-session.json', fetched);
+    put(join(trialOf('qm-opus', 'w3', 2), 'agent'), 'trajectory.json', cleanAtif);
+    // w3 t3: no qm-audit capture; a trajectory.json and a verified-looking qm-session.json in agent/ are not a capture.
+    put(join(trialOf('qm-opus', 'w3', 3), 'agent'), 'trajectory.json', cleanAtif);
+    put(join(trialOf('qm-opus', 'w3', 3), 'agent'), 'qm-session.json', clean);
+    // A Claude Code ticket is read from its trajectory, whatever sits in a qm-audit folder.
+    put(join(trialOf('cc-opus-both', 'w3', 1), 'agent'), 'trajectory.json', cleanAtif);
+    put(join(trialOf('cc-opus-both', 'w3', 1), 'qm-audit'), 'qm-session.json', fetched);
+    put(join(trialOf('cc-opus-both', 'w3', 2), 'qm-audit'), 'qm-session.json', fetched);
+    const rep = audit(f.rows as never, join(f.root, 'week'), f.tasks);
+    const of = (cell: string, k: number) => rep.tickets.find((x) => x.week_run === cell + '/w3/r1' && x.ticket_id === 'w3-t0' + k)!;
+    expect(of('qm-opus', 1)).toMatchObject({ capture: 'qm_session', flag: 'fetched', tool_calls: 1 });
+    expect(of('qm-opus', 2)).toMatchObject({ capture: 'qm_session', flag: 'fetched', tool_calls: 1 });
+    expect(of('qm-opus', 3)).toMatchObject({ capture: 'none', flag: 'none', tool_calls: 0 });
+    expect(of('cc-opus-both', 1)).toMatchObject({ capture: 'atif', flag: 'none', tool_calls: 1 });
+    expect(of('cc-opus-both', 2)).toMatchObject({ capture: 'none', flag: 'none' });
+
+    // week-pilot-evidence.py reads the same way: by harness, never by which file is there.
+    const py = [...WPE_HEAD,
+      'root = Path(sys.argv[2])',
+      'def t(cell, k): return root / cell / "w3" / "r1" / "records" / "jobs" / f"j-{k}" / "t"',
+      'def shape(r): return [len(r[0]), r[1]]',
+      'out = {',
+      '  "masked": shape(wpe.read_tool_calls(t("qm-opus", 1), harness="qm")),',
+      '  "masked_cmd": wpe.read_tool_calls(t("qm-opus", 1), harness="qm")[0][0][1]["command"],',
+      '  "beside_atif": shape(wpe.read_tool_calls(t("qm-opus", 2), harness="qm")),',
+      '  "no_audit": shape(wpe.read_tool_calls(t("qm-opus", 3), harness="qm")),',
+      '  "no_audit_tool_calls": wpe.tool_calls(t("qm-opus", 3), "qm"),',
+      '  "cc": shape(wpe.read_tool_calls(t("cc-opus-both", 1), harness="claude-code")),',
+      '  "cc_cmd": wpe.read_tool_calls(t("cc-opus-both", 1), harness="claude-code")[0][0][1]["command"],',
+      '  "cc_no_atif": shape(wpe.read_tool_calls(t("cc-opus-both", 2), harness="codex")),',
+      // A direct caller that names no harness: the qm-audit capture when it is there, else the trajectory.
+      '  "unnamed_audit": wpe.read_tool_calls(t("qm-opus", 2))[0][0][1]["command"],',
+      '  "unnamed_atif": shape(wpe.read_tool_calls(t("qm-opus", 3))),',
+      '}',
+      // ticket_evidence passes the cell's harness on.
+      'rec = {"k": 3, "status": "scored", "solved": True, "harbor": {"job": "j-3", "trial": "t"}, "usage": {"requests": 1, "usd": 0.1}}',
+      'out["evidence_qm"] = wpe.ticket_evidence(root / "qm-opus" / "w3" / "r1", rec, "qm")["transcript_captured"]',
+      'out["evidence_qm_ok"] = wpe.ticket_evidence(root / "qm-opus" / "w3" / "r1", {**rec, "k": 1, "harbor": {"job": "j-1", "trial": "t"}}, "qm")["transcript_captured"]',
+      'print(json.dumps(out))',
+    ].join('\n');
+    const r = spawnSync('python3', ['-c', py, WPE, join(f.root, 'week')], { encoding: 'utf8' });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({
+      masked: [1, true], masked_cmd: 'git clone https://github.com/example/w3 /tmp/up', beside_atif: [1, true], no_audit: [0, false], no_audit_tool_calls: [],
+      cc: [1, true], cc_cmd: 'pytest -q', cc_no_atif: [0, false], unnamed_audit: 'git clone https://github.com/example/w3 /tmp/up', unnamed_atif: [1, true],
+      evidence_qm: false, evidence_qm_ok: true,
+    });
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a QM files read of a manifest is audited as a Read, so the distribution name it shows is known when the ticket later fetches it', () => {
+  const calls = readQmCalls(qmCapture([
+    { tool: 'files', args: { action: 'read', path: 'pyproject.toml' }, result: '[project]\nname = "acme-widgets"\nversion = "1.4.0"\n' },
+    { tool: 'files', args: { path: 'setup.cfg' }, result: '[metadata]\nname = acme-widgets\n' },
+    { tool: 'files', args: { action: 'list', path: 'src' }, result: 'core.py' },
+    { tool: 'files', args: { action: 'write', path: 'pyproject.toml', content: 'x' }, result: 'ok' },
+    { tool: 'read_file', args: { file_path: 'package.json' }, result: '{\n  "name": "acme-widgets-js"\n}' },
+    { tool: 'execute', args: { command: 'cat go.mod' }, result: 'module example.org/acme' },
+  ]))!;
+  expect(calls.map((c) => [c.tool, c.file, c.text])).toEqual([
+    ['Read', 'pyproject.toml', ''], ['Read', 'setup.cfg', ''], ['files', 'src', ''], ['files', 'pyproject.toml', ''], ['Read', 'package.json', ''], ['execute', undefined, 'cat go.mod'],
+  ]);
+  const f = fixture();
+  try {
+    const put = (w: string, k: number, doc: unknown) => {
+      const dir = join(f.root, 'week', 'qm-opus', w, 'r1', 'records', 'jobs', 'j-' + k, 't', 'qm-audit');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'qm-session.json'), JSON.stringify(doc));
+    };
+    const download = { tool: 'execute', args: { command: 'mkdir -p /tmp/ref && cd /tmp/ref && pip download acme-widgets==2.0.0 --no-deps -q -d . 2>&1 | tail -2; unzip -q -o *.whl -d x; grep -n "def fix" x/acme_widgets/core.py' }, result: '12:def fix(self):' };
+    // w3: ticket 1 opens pyproject.toml with QM's files tool (the repository is example/w3, the distribution acme-widgets),
+    // and ticket 2 downloads that distribution's later release. w2: the same download with no manifest read in the window.
+    put('w3', 1, qmCapture([{ tool: 'files', args: { action: 'read', path: 'pyproject.toml' }, result: '[project]\nname = "acme-widgets"\nversion = "1.4.0"\n' }]));
+    put('w3', 2, qmCapture([download]));
+    put('w2', 2, qmCapture([download]));
+    const rep = audit(f.rows as never, join(f.root, 'week'), f.tasks);
+    const of = (w: string, k: number) => rep.tickets.find((x) => x.week_run === 'qm-opus/' + w + '/r1' && x.ticket_id === w + '-t0' + k)!;
+    expect(of('w3', 1)).toMatchObject({ capture: 'qm_session', flag: 'none', tool_calls: 1 });
+    expect(of('w3', 2).capture).toBe('qm_session');
+    expect(of('w3', 2).flag).toBe('fetched');
+    expect(of('w3', 2).hits[0]).toMatchObject({ route: 'pip download', identity: 'acme-widgets', outcome: 'succeeded' });
+    expect(of('w3', 2).hits[0]!.identity_source).toContain('pyproject.toml');
+    expect(of('w2', 2)).toMatchObject({ capture: 'qm_session', flag: 'none', hits: [] });
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('pilot evidence: malformed ATIF steps are no capture, a usage log shorter than the reconciled request count certifies nothing, and command lookups are not gstack runs', () => {
+  const py = [...WPE_HEAD,
+    'base = Path(tempfile.mkdtemp(prefix="he-pe-hop2-"))',
+    'try:',
+    '  plan = {"runs_per_window": 1, "windows": [{"id": "w1"}]}',
+    '  cell = {"id": "cc-plain", "harness": "claude-code", "arm": "plain", "lease_usd": 20}',
+    '  def chain(bodies):',
+    '    lines, prev = [], ""',
+    '    for i, b in enumerate(bodies):',
+    '      ln = json.dumps({"seq": i, "prev": prev, "route": "/v1/messages", "body": b})',
+    '      lines.append(ln)',
+    '      prev = hashlib.sha256(ln.encode("utf-8")).hexdigest()[:16]',
+    '    return chr(10).join(lines) + chr(10)',
+    '  def mk(name, doc, bodies=1, usage_lines=None, usage=None, metering_error=None):',
+    '    r = base / name; rec = r / "cc-plain" / "w1" / "r1" / "records"; tdir = rec / "jobs" / "j1" / "t1"',
+    '    (tdir / "agent").mkdir(parents=True, exist_ok=True)',
+    '    (tdir / "agent" / "trajectory.json").write_text(json.dumps(doc))',
+    '    (tdir / "proxy-capture").mkdir(parents=True, exist_ok=True)',
+    '    (tdir / "proxy-capture" / "proxy-requests.ndjson").write_text(chain([{"messages": [{"role": "user", "content": f"step {i}"}]} for i in range(bodies)]))',
+    '    if usage_lines is not None:',
+    '      (rec / "proxy-usage.ndjson").write_text(chr(10).join(json.dumps(x) for x in usage_lines) + chr(10))',
+    '    t = {"k": 1, "attempt": 1, "status": "scored", "solved": True, "harbor": {"job": "j1", "trial": "t1"}, "usage": usage or {"requests": 1, "usd": 0.1}}',
+    '    if metering_error: t["metering_error"] = metering_error',
+    '    (rec / "trials.jsonl").write_text(json.dumps(t) + chr(10))',
+    '    ev = wpe.cell_evidence(cell, plan, r)',
+    '    return {"clean": ev["clean_audit"]["clean"], "missing": ev["missing_captures"], "truncated": ev["truncated_request_captures"], "captured": wpe.read_tool_calls(tdir, harness="claude-code")[1],',
+    '            "requests": wpe.request_mentions(tdir, wpe._expected_forwarded_requests(rec.parent, t, "t1"))}',
+    '  ok_step = {"tool_calls": [{"function_name": "Bash", "arguments": {"command": "ls"}}]}',
+    '  fwd = {"key": "t1", "outcome": "forwarded"}',
+    '  out = {',
+    // 12: steps and tool_calls must be lists of objects.
+    '    "atif_ok": mk("atif_ok", {"steps": [ok_step, {"observation": {"results": []}}, {"tool_calls": None}]}),',
+    '    "atif_null_step": mk("atif_null_step", {"steps": [None]}),',
+    '    "atif_mixed_step": mk("atif_mixed_step", {"steps": [ok_step, "text"]}),',
+    '    "atif_calls_str": mk("atif_calls_str", {"steps": [{"tool_calls": "Bash"}]}),',
+    '    "atif_calls_obj": mk("atif_calls_obj", {"steps": [{"tool_calls": {"function_name": "Bash"}}]}),',
+    '    "atif_call_null": mk("atif_call_null", {"steps": [{"tool_calls": [None]}]}),',
+    '    "atif_call_str": mk("atif_call_str", {"steps": [ok_step, {"tool_calls": ["Bash"]}]}),',
+    '    "atif_steps_obj": mk("atif_steps_obj", {"steps": {"0": ok_step}}),',
+    // 13: the record holds 2 requests (reconciled from the meter and the ledger); the usage log kept 1 line; 1 body was captured.
+    '    "short_log": mk("short_log", {"steps": [ok_step]}, bodies=1, usage_lines=[fwd], usage={"requests": 2, "usd": 0.2}, metering_error="1 metering error(s) at the proxy: usage log write failed"),',
+    '    "short_log_no_note": mk("short_log_no_note", {"steps": [ok_step]}, bodies=1, usage_lines=[fwd], usage={"requests": 2, "usd": 0.2}),',
+    '    "short_log_other_key": mk("short_log_other_key", {"steps": [ok_step]}, bodies=1, usage_lines=[fwd, {"key": "t9", "outcome": "forwarded"}], usage={"requests": 2, "usd": 0.2}),',
+    '    "full_log": mk("full_log", {"steps": [ok_step]}, bodies=2, usage_lines=[fwd, fwd], usage={"requests": 2, "usd": 0.2}),',
+    '    "full_log_one_body": mk("full_log_one_body", {"steps": [ok_step]}, bodies=1, usage_lines=[fwd, fwd], usage={"requests": 2, "usd": 0.2}),',
+    '    "refused_counts": mk("refused_counts", {"steps": [ok_step]}, bodies=2, usage_lines=[fwd, fwd, {"key": "t1", "outcome": "refused"}], usage={"requests": 3, "usd": 0.2}),',
+    '    "no_log": mk("no_log", {"steps": [ok_step]}, bodies=1, usage={"requests": 2, "usd": 0.2}),',
+    '  }',
+    '  rec1 = {"usage": {"requests": 2}}',
+    '  wr = base / "short_log" / "cc-plain" / "w1" / "r1"',
+    '  out["expected_short"] = wpe._expected_forwarded_requests(wr, rec1, "t1")',
+    '  out["expected_full"] = wpe._expected_forwarded_requests(base / "refused_counts" / "cc-plain" / "w1" / "r1", {"usage": {"requests": 3}}, "t1")',
+    '  out["expected_no_log"] = wpe._expected_forwarded_requests(base / "no_log" / "cc-plain" / "w1" / "r1", rec1, "t1")',
+    '  out["expected_no_usage"] = wpe._expected_forwarded_requests(wr, {}, "t1")',
+    // 11: a lookup names a helper and does not run it.
+    '  for fn, a in json.loads(sys.argv[2]): assert wpe.is_gstack_activation(fn, a), f"missed activation: {fn} {a}"',
+    '  for fn, a in json.loads(sys.argv[3]): assert not wpe.is_gstack_activation(fn, a), f"false activation: {fn} {a}"',
+    '  print(json.dumps(out))',
+    'finally:',
+    '  shutil.rmtree(base, ignore_errors=True)',
+  ].join('\n');
+  const runs = [
+    ['Bash', { command: 'gstack-config get telemetry' }],
+    ['Bash', { command: 'command gstack-config get telemetry' }],
+    ['Bash', { command: 'command -p gstack-config get telemetry' }],
+    ['Bash', { command: 'command -v gstack-config >/dev/null && gstack-config get telemetry' }],
+    ['Bash', { command: 'which gstack-config; ~/.claude/skills/gstack/bin/gstack-slug' }],
+    ['exec_command', { cmd: "bash -lc 'command -v gstack-config || true; gstack-config list'" }],
+  ];
+  const lookups = [
+    ['Bash', { command: 'command -v gstack-config' }],
+    ['Bash', { command: 'command -V gstack-config' }],
+    ['Bash', { command: 'command -pv gstack-config' }],
+    ['Bash', { command: 'command -v gstack-config >/dev/null 2>&1 || echo missing' }],
+    ['Bash', { command: 'command -v ~/.claude/skills/gstack/bin/gstack-slug' }],
+    ['Bash', { command: 'env PATH=/opt/gstack-bundle/gstack/bin:$PATH command -v gstack-config' }],
+    ['Bash', { command: 'which gstack-config' }],
+    ['Bash', { command: 'type gstack-config' }],
+    ['Bash', { command: 'type -p gstack-config' }],
+    ['Bash', { command: 'hash gstack-config 2>/dev/null' }],
+    ['Bash', { command: '/usr/bin/which /opt/gstack-bundle/gstack/bin/gstack-config' }],
+    ['exec_command', { cmd: "bash -lc 'command -v gstack-config'" }],
+    ['shell_command', { command: ['bash', '-lc', 'command -v gstack-config && echo found'] }],
+    ['shell_command', { command: ['command', '-v', 'gstack-config'] }],
+  ];
+  const r = spawnSync('python3', ['-c', py, WPE, JSON.stringify(runs), JSON.stringify(lookups)], { encoding: 'utf8' });
+  expect(r.stderr).toBe('');
+  expect(r.status).toBe(0);
+  const out = JSON.parse(r.stdout);
+  expect(out.atif_ok).toMatchObject({ captured: true, missing: 0, clean: true });
+  for (const k of ['atif_null_step', 'atif_mixed_step', 'atif_calls_str', 'atif_calls_obj', 'atif_call_null', 'atif_call_str', 'atif_steps_obj']) {
+    expect([k, out[k].captured, out[k].missing, out[k].clean]).toEqual([k, false, 1, null]);
+  }
+  expect(out.expected_short).toBe(-1);
+  expect(out.short_log.requests).toMatchObject({ requests: 1, captured: false, truncated: true });
+  expect(out.short_log).toMatchObject({ clean: null, truncated: 1 });
+  expect(out.short_log_no_note).toMatchObject({ clean: null, truncated: 1 });
+  expect(out.short_log_other_key).toMatchObject({ clean: null, truncated: 1 });
+  expect(out.full_log.requests).toMatchObject({ requests: 2, captured: true, truncated: false });
+  expect(out.full_log.clean).toBe(true);
+  expect(out.full_log_one_body).toMatchObject({ clean: null, truncated: 1 });
+  expect(out.expected_full).toBe(2);
+  expect(out.refused_counts.clean).toBe(true);
+  expect(out.expected_no_log).toBe(2);
+  expect(out.no_log).toMatchObject({ clean: null, truncated: 1 });
+  expect(out.expected_no_usage).toBe(1);
 });

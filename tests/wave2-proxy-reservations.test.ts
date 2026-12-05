@@ -577,6 +577,169 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
     }
   });
 
+  test('measured spend above a reservation whose settlement hit a locked ledger is still counted against the lease after the lock clears', async () => {
+    // Request 1 asks for 16 output tokens and the upstream bills 50,000: its measured cost is far above its reservation.
+    let forwarded = 0;
+    const up = fakeServer((_req, body) => { forwarded++; return anthropicJson(body.model, forwarded === 1 ? 50_000 : 5); });
+    const body = { model: 'claude-opus-5-5', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] };
+    const priced = priceRequest('https://api.anthropic.com/v1/messages', body)!;
+    const oneReserved = reservationUsd({ ...priced, inputTokens: Math.max(priced.inputTokens, Buffer.byteLength(JSON.stringify(body)) + 64) });
+    const t = tmpLedger('unpersisted-overshoot');
+    // The lease holds three such reservations, so SQLite alone (one open reservation) would admit request 2.
+    const budget = oneReserved * 3;
+    const lease = BudgetRun.openLease({ runId: 'unpersisted-overshoot', leaseUsd: budget, ledgerPath: t.ledger, maxOutputTokens: 128_000 });
+    const realSettle = lease.settle.bind(lease);
+    let locked = true;
+    lease.settle = ((id: string, val: Parameters<typeof realSettle>[1]) => {
+      if (locked) throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+      return realSettle(id, val);
+    }) as typeof lease.settle;
+    const proxy = new MeteringProxy({ upstream: { anthropic: up.url }, policy: { lease, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, usageLog: t.usage } });
+    proxy.start();
+    proxy.bind('s1', 'k1', 'tok-1');
+    const savedWrite = process.stderr.write;
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    try {
+      expect((await post(proxy.port, body)).status).toBe(200);
+      const [first] = linesOf(t.usage);
+      expect(first.settle_failed).toBe(true);
+      expect(first.reserved_usd).toBeCloseTo(oneReserved, 9);
+      const excess = first.measured_usd - first.reserved_usd;
+      expect(excess).toBeGreaterThan(budget);
+      // The lock clears. SQLite holds the open reservation and nothing of the excess.
+      locked = false;
+      const st = lease.leaseState();
+      expect(st.committed_usd).toBeCloseTo(oneReserved, 9);
+      expect(st.committed_usd + oneReserved).toBeLessThanOrEqual(st.budget_usd);
+      expect(st.committed_usd + excess + oneReserved).toBeGreaterThan(st.budget_usd);
+      // Request 2 fits what SQLite shows and not what was spent: refused, never forwarded, nothing reserved.
+      const second = await post(proxy.port, body);
+      expect(second.status).toBe(402);
+      const refusal = await second.text();
+      expect(refusal).toContain('would take this run to $');
+      expect(refusal).toContain('of measured spend above its reservation that the ledger could not record');
+      expect(forwarded).toBe(1);
+      const lines = linesOf(t.usage);
+      expect(lines).toHaveLength(2);
+      expect(lines[1].outcome).toBe('refused');
+      // week.ts reads this reason as a lease stop (HE-WEEK-009), like the ledger's own refusal.
+      expect(lines[1].reason).toMatch(/would take this run to \$[\d.]+, over its \$[\d.]+ budget/);
+      expect(lease.leaseState().committed_usd).toBeCloseTo(oneReserved, 9);
+      expect(readLedgerKeySpend(t.ledger, 'unpersisted-overshoot', 'k1')).toEqual({ usd: first.reserved_usd, requests: 1, open: 1 });
+      const meter = await proxy.finalize('k1');
+      expect(meter.requests).toBe(1);
+      expect(meter.usd).toBeCloseTo(first.measured_usd, 9);
+    } finally {
+      process.stderr.write = savedWrite;
+      proxy.stop();
+      up.stop();
+    }
+
+    // The same lock without an overshoot (the measured cost is under the reservation) leaves no excess: later requests are served.
+    const up2 = fakeServer((_req, b) => anthropicJson(b.model, 5));
+    const t2 = tmpLedger('locked-no-overshoot');
+    const lease2 = BudgetRun.openLease({ runId: 'locked-no-overshoot', leaseUsd: budget, ledgerPath: t2.ledger, maxOutputTokens: 128_000 });
+    const realSettle2 = lease2.settle.bind(lease2);
+    let locked2 = true;
+    lease2.settle = ((id: string, val: Parameters<typeof realSettle2>[1]) => {
+      if (locked2) throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+      return realSettle2(id, val);
+    }) as typeof lease2.settle;
+    const proxy2 = new MeteringProxy({ upstream: { anthropic: up2.url }, policy: { lease: lease2, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, usageLog: t2.usage } });
+    proxy2.start();
+    proxy2.bind('s1', 'k1', 'tok-1');
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    try {
+      expect((await post(proxy2.port, body)).status).toBe(200);
+      expect(linesOf(t2.usage)[0].settle_failed).toBe(true);
+      locked2 = false;
+      expect((await post(proxy2.port, body)).status).toBe(200);
+      expect(linesOf(t2.usage)[1].outcome).toBe('forwarded');
+    } finally {
+      process.stderr.write = savedWrite;
+      proxy2.stop();
+      up2.stop();
+    }
+  });
+
+  test('a cap refusal whose blocking reservation settled before the lease state was read is retried at once, not answered 402', async () => {
+    let forwarded = 0;
+    const up = fakeServer((_req, body) => { forwarded++; return anthropicJson(body.model, 5); });
+    const body = { model: 'claude-opus-5-5', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] };
+    const priced = priceRequest('https://api.anthropic.com/v1/messages', body)!;
+    const oneReserved = reservationUsd({ ...priced, inputTokens: Math.max(priced.inputTokens, Buffer.byteLength(JSON.stringify(body)) + 64) });
+    try {
+      // 1. Another request holds a reservation that leaves no room. reserve() refuses; that reservation then settles at a
+      //    fraction of its hold before the proxy reads the lease state, which shows room and nothing in flight.
+      const a = tmpLedger('settle-race');
+      const leaseA = BudgetRun.openLease({ runId: 'settle-race', leaseUsd: oneReserved * 1.5, ledgerPath: a.ledger, maxOutputTokens: 128_000 });
+      const other = leaseA.reserve(oneReserved, 'anthropic:claude-opus-5-5 chat [k-other]');
+      const realReserve = leaseA.reserve.bind(leaseA);
+      let attempts = 0;
+      leaseA.reserve = ((usd: number, desc: string) => {
+        attempts++;
+        try { return realReserve(usd, desc); }
+        catch (e) {
+          if (attempts === 1) leaseA.settle(other, { usd: oneReserved / 100 });
+          throw e;
+        }
+      }) as typeof leaseA.reserve;
+      const proxyA = new MeteringProxy({ upstream: { anthropic: up.url }, policy: { lease: leaseA, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 5_000, usageLog: a.usage } });
+      proxyA.start();
+      proxyA.bind('s1', 'k1', 'tok-1');
+      try {
+        expect((await post(proxyA.port, body)).status).toBe(200);
+        expect(attempts).toBe(2);
+        expect(forwarded).toBe(1);
+        const lines = linesOf(a.usage);
+        expect(lines).toHaveLength(1);
+        expect(lines[0].outcome).toBe('forwarded');
+        expect(leaseA.leaseState().inflight_count).toBe(0);
+      } finally {
+        proxyA.stop();
+      }
+
+      // 2. The retry is bounded: a reserve() that keeps refusing while the state shows room and nothing in flight is a 402 after two retries.
+      const b = tmpLedger('settle-race-bounded');
+      const leaseB = BudgetRun.openLease({ runId: 'settle-race-bounded', leaseUsd: 50, ledgerPath: b.ledger, maxOutputTokens: 128_000 });
+      let refusals = 0;
+      leaseB.reserve = ((usd: number, desc: string) => {
+        refusals++;
+        throw new Error(`${desc}: reserving $${usd.toFixed(4)} would take this run to $51.0000, over its $50.00 budget`);
+      }) as typeof leaseB.reserve;
+      const proxyB = new MeteringProxy({ upstream: { anthropic: up.url }, policy: { lease: leaseB, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 5_000, usageLog: b.usage } });
+      proxyB.start();
+      proxyB.bind('s1', 'k1', 'tok-1');
+      try {
+        expect((await post(proxyB.port, body)).status).toBe(402);
+        expect(refusals).toBe(3);
+      } finally {
+        proxyB.stop();
+      }
+
+      // 3. A refusal that is not a cap refusal (a locked ledger) is never retried: each try would block for the busy timeout.
+      const c = tmpLedger('settle-race-locked');
+      const leaseC = BudgetRun.openLease({ runId: 'settle-race-locked', leaseUsd: 50, ledgerPath: c.ledger, maxOutputTokens: 128_000 });
+      let lockedTries = 0;
+      leaseC.reserve = (() => {
+        lockedTries++;
+        throw new Error('reserve: the budget ledger /l.sqlite stayed locked by another process for 20 s; nothing was reserved.');
+      }) as typeof leaseC.reserve;
+      const proxyC = new MeteringProxy({ upstream: { anthropic: up.url }, policy: { lease: leaseC, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 5_000, usageLog: c.usage } });
+      proxyC.start();
+      proxyC.bind('s1', 'k1', 'tok-1');
+      try {
+        expect((await post(proxyC.port, body)).status).toBe(402);
+        expect(lockedTries).toBe(1);
+        expect(forwarded).toBe(1);
+      } finally {
+        proxyC.stop();
+      }
+    } finally {
+      up.stop();
+    }
+  });
+
   test('an error after a non-streamed answer was settled is a 502 with one charge: no failed line, no upstream failure count', async () => {
     // An upstream answer whose status cannot be passed on (999) makes building the client response throw after settle().
     const answered = (json: unknown) => (async () => ({

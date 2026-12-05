@@ -359,6 +359,10 @@ def turn_status(out: dict[str, Any] | None) -> dict[str, Any]:
 
 
 QM_SESSION_FILE = "qm-session.json"
+# The authoritative per-turn audit capture is kept beside the trial's agent/ folder, never inside it: <trial>/agent is
+# bind-mounted writable into the task container (/logs/agent), <trial>/qm-audit is evaluator-owned host storage.
+QM_AUDIT_DIR = "qm-audit"
+QM_AUDIT_REL = QM_AUDIT_DIR + "/" + QM_SESSION_FILE
 QM_SESSION_LIMIT = 50000
 
 
@@ -517,6 +521,7 @@ def session_high_water(session_response: dict[str, Any] | None) -> tuple[int | N
 
 
 TIMED_OUT_NOT_QUIESCENT = "timed_out_not_quiescent"
+TURN_NOT_FINISHED = "turn_not_finished"
 
 
 def write_new(path: str | Path, text: str) -> None:
@@ -527,6 +532,20 @@ def write_new(path: str | Path, text: str) -> None:
     path.unlink(missing_ok=True)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644), "w") as f:
         f.write(text)
+
+
+def write_session_audit(trial_dir: str | Path, text: str) -> Path:
+    """Writes the turn's audit capture to <trial>/qm-audit/qm-session.json (QM_AUDIT_REL) and returns its path. The
+    folder is created 0700 on the host beside agent/, where the task container cannot write, and a symlink standing in
+    for it is refused instead of followed."""
+    audit_dir = Path(trial_dir) / QM_AUDIT_DIR
+    if audit_dir.is_symlink():
+        raise RuntimeError(f"HE-QM-003 {audit_dir} is a symlink; the QM audit capture is not written through it")
+    audit_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(audit_dir, 0o700)
+    path = audit_dir / QM_SESSION_FILE
+    write_new(path, text)
+    return path
 
 
 def build_session_audit(
@@ -540,14 +559,18 @@ def build_session_audit(
     min_seq_live: bool = False,
     session_thread_verified: bool | None = None,
     turn_timed_out: bool = False,
+    turn_finished: bool = True,
 ) -> dict[str, Any]:
-    """Build the structured per-turn QM audit record saved as /logs/agent/qm-session.json.
+    """Build the structured per-turn QM audit record saved as <trial>/qm-audit/qm-session.json (QM_AUDIT_REL).
     In multi-ticket week sessions, slices items starting at source_user_seq (or pre-turn min_seq) and verifies both
     thread identity and a current-ticket user/turn boundary so stale or unrelated slices fail closed.
     turn_timed_out: the harness gave up waiting for the turn while QM core was still running it, so the read is a
     mid-flight snapshot (tool calls may follow it before core stops). The record keeps the items for diagnosis and is
     marked partial and unverified (verification_error timed_out_not_quiescent, before any other error), so no audit
-    takes it for the turn's complete capture."""
+    takes it for the turn's complete capture.
+    turn_finished: False when the turn's reply was not a finished turn (turn_status: anything but HTTP 200 with status
+    ok or silent, so queued, pending_approval, refused, failed or no reply). Core may still be working on it or may
+    never have run it, so the record is likewise partial and unverified (verification_error turn_not_finished)."""
     http = session_response.get("http") if isinstance(session_response, dict) else None
     body = session_response.get("body") if isinstance(session_response, dict) else None
     body = body if isinstance(body, dict) else {}
@@ -587,6 +610,8 @@ def build_session_audit(
                     verification_error = "no current-ticket user boundary item found after live pre-turn high-water mark"
     if turn_timed_out:
         verification_error = TIMED_OUT_NOT_QUIESCENT + (f"; {verification_error}" if verification_error else "")
+    elif not turn_finished:
+        verification_error = TURN_NOT_FINISHED + (f"; {verification_error}" if verification_error else "")
     verified = verification_error is None
     return {
         "schema": "qm-turn-audit/1",
@@ -601,7 +626,7 @@ def build_session_audit(
         "has_more": has_more,
         "verified": verified,
         **({"verification_error": verification_error} if verification_error else {}),
-        **({"partial": True, "turn_timed_out": True} if turn_timed_out else {}),
+        **({"partial": True, "turn_timed_out": True} if turn_timed_out else {"partial": True, "turn_finished": False} if not turn_finished else {}),
         "total_items": len(raw_items) if raw_items is not None else 0,
         "last_seq": last_seq,
         "items": sliced,
