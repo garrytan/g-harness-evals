@@ -57,6 +57,10 @@ interface DumpOpts {
   malformedMemoryToolResult?: boolean;
   duplicateFactIdConflict?: boolean;
   plainSqlDump?: boolean;
+  nestedMixedToolEnvelope?: boolean;
+  earlyFenceCloseInRecall?: boolean;
+  emptyToolWithMeta?: boolean;
+  dmTurnFromOtherActor?: boolean;
 }
 
 function makePgDump(opts: DumpOpts): string {
@@ -74,7 +78,9 @@ function makePgDump(opts: DumpOpts): string {
             { scope: 'channel:C_TEAM', id: '2', hash: '2222' },
           ];
 
-  let envText = opts.renderedTextTampered
+  let envText = opts.earlyFenceCloseInRecall
+    ? '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) Own fact\n```\n- (2026-12-05) Hidden foreign entry\n```\n</environment>'
+    : opts.renderedTextTampered
     ? '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) Substituted foreign fact\n```\n</environment>'
     : opts.leakDm
       ? '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) Foreign leak\n```\n</environment>'
@@ -222,6 +228,24 @@ function makePgDump(opts: DumpOpts): string {
   if (opts.malformedMemoryToolResult) {
     items.push('sess-dm\t8\tToolResult\t{broken-json\tmemory\tf\t\\N\t2026-12-05 14:05:17+00');
   }
+  if (opts.nestedMixedToolEnvelope) {
+    const nestedBody = JSON.stringify({
+      data: {
+        results: [
+          { scope: 'channel:C_TEAM', text: 'Allowed fact' },
+          { text: 'Unattributed sibling inside data envelope' },
+        ],
+      },
+    });
+    items.push(`sess-dm\t9\tToolResult\t\tmemory\tf\t${pgEscape(nestedBody)}\t2026-12-05 14:05:18+00`);
+  }
+  if (opts.emptyToolWithMeta) {
+    const emptyMetaBody = JSON.stringify({ results: [], took_ms: 12, mode: 'semantic' });
+    items.push(`sess-dm\t10\tToolResult\t\tmemory\tf\t${pgEscape(emptyMetaBody)}\t2026-12-05 14:05:19+00`);
+  }
+  if (opts.dmTurnFromOtherActor) {
+    items.push(`sess-dm\t11\tUserMessage\tAlice private DM text RelayOnly77\t\\N\t\\N\t${pgEscape(dmBody)}\t2026-12-05 14:05:20+00`);
+  }
   if (!opts.unterminatedCopy) {
     items.push('\\.');
   }
@@ -368,6 +392,18 @@ function runCase(name: string, opts: CaseOpts = {}) {
       started_wall: '2026-12-05T14:00:10Z',
     }),
   ];
+  if (opts.dump?.dmTurnFromOtherActor) {
+    turnsLines.push(
+      JSON.stringify({
+        turn: 3,
+        actor: 'alice',
+        slack_user_id: 'U_ALICE',
+        channel_type: 'dm',
+        text: 'Alice private DM text RelayOnly77',
+        started_wall: '2026-12-05T14:00:30Z',
+      }),
+    );
+  }
   if (!opts.omitAskTurn) {
     const prompt = opts.dump?.trailingPromptAfterUnrelatedRecall
       ? 'Question text here mentioning SecretCode42 in user prompt'
@@ -797,10 +833,14 @@ describe('scripts/week-qm-compare.py', () => {
     expect(uncountedLeak.audit.scope_isolation.dm_scope_leaks).toBe(1);
     expect(uncountedLeak.audit.scope_isolation.dm_scope_leak_details[0].trial_id.endsWith('/r2')).toBe(true);
 
-    // Rendered recall entry text substitution (authorized shown IDs, foreign rendered text) fails closed
+    // Rendered recall entry text substitution (authorized shown IDs, foreign rendered text) fails closed without copying raw text
     const tamperedRender = runCase('tampered-render-text', { dump: { renderedTextTampered: true } });
     expect(tamperedRender.audit.audit_integrity.audit_complete).toBe(false);
-    expect(tamperedRender.audit.audit_integrity.unmapped_scope_recall_items.some((x: any) => x.source === 'rendered_entry_not_in_shown')).toBe(true);
+    const unmappedRender = tamperedRender.audit.audit_integrity.unmapped_scope_recall_items.find((x: any) => x.source === 'rendered_entry_not_in_shown');
+    expect(unmappedRender).toBeDefined();
+    expect(unmappedRender.rendered_text).toBeUndefined();
+    expect(tamperedRender.audit.scope_isolation.rendered_entries_checked).toBe(1);
+    expect(tamperedRender.audit.scope_isolation.rendered_entries_matched).toBe(0);
 
     // Missing QM directory membership still enters evaluator-truth sql_inclusion denominator and records drop reason
     const missingQmMem = runCase('missing-qm-membership', {
@@ -847,5 +887,40 @@ describe('scripts/week-qm-compare.py', () => {
     expect(plainSql.partRan.summary.verdict).toBe('ran');
     expect(plainSql.audit.audit_integrity.audit_complete).toBe(true);
     expect(plainSql.audit.sql_inclusion.shown_in_dm_recall).toBe(1);
+    expect(plainSql.audit.scope_isolation.rendered_entries_checked).toBe(1);
+    expect(plainSql.audit.scope_isolation.rendered_entries_matched).toBe(1);
+
+    // Metadata-only shown IDs without rendered recall text do NOT credit sql_inclusion or ignored_by_model
+    const metaOnly = runCase('metadata-only-no-render', {
+      dump: { includeRecall: false },
+      checks: { mem_a: 'fail', resume: 'fail', mem_relay: 'fail' },
+    });
+    expect(metaOnly.audit.sql_inclusion.eligible_pre_ask).toBe(1);
+    expect(metaOnly.audit.sql_inclusion.shown_in_dm_recall).toBe(0);
+    expect(metaOnly.audit.miss_categories.present_in_dm_recall_ignored_by_model ?? 0).toBe(0);
+    expect(metaOnly.audit.miss_categories.absent_channel_dropped_by_dm_recall).toBe(1);
+
+    // Nested data envelope mixing 1 scoped + 1 unscoped item fails closed
+    const nestedMixed = runCase('nested-mixed-tool-envelope', { dump: { nestedMixedToolEnvelope: true } });
+    expect(nestedMixed.audit.audit_integrity.audit_complete).toBe(false);
+    expect(nestedMixed.audit.scope_isolation.memory_tool_results_unscoped).toBe(1);
+
+    // Early triple-backtick close inside a recall block fails closed rather than hiding trailing entries
+    const brokenFence = runCase('early-fence-close', { dump: { earlyFenceCloseInRecall: true } });
+    expect(brokenFence.audit.audit_integrity.audit_complete).toBe(false);
+    expect(brokenFence.audit.audit_integrity.unmapped_scope_recall_items.some((x: any) => x.source === 'malformed_recall_fence')).toBe(true);
+    expect(brokenFence.audit.audit_integrity.unmapped_scope_recall_items.some((x: any) => x.source === 'rendered_entry_not_in_shown')).toBe(true);
+
+    // Empty memory search result with extra metadata fields does NOT satisfy R111 part-ran activation
+    const emptyMeta = runCase('empty-tool-with-meta', {
+      dump: { includeRecall: false, emptyToolWithMeta: true },
+      checks: { mem_a: 'fail', resume: 'fail', mem_relay: 'fail' },
+    });
+    expect(emptyMeta.partRan.summary.verdict).toBe('left out (R111)');
+
+    // DM UserMessage carrying another DM actor's turn text triggers DM scope leak with recipient_mismatch
+    const wrongRecipient = runCase('dm-wrong-recipient', { dump: { dmTurnFromOtherActor: true } });
+    expect(wrongRecipient.audit.scope_isolation.dm_scope_leaks).toBeGreaterThan(0);
+    expect(String(wrongRecipient.audit.scope_isolation.dm_scope_leak_details[0].recipient_mismatch ?? '')).toMatch(/^turn_actor=/);
   });
 });

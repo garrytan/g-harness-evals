@@ -15,10 +15,12 @@ The [report](report.md) stays as published; the data behind it and the commands 
 After downloading and unpacking the private raw archive into `<raw>` (see [raw-archive.md](../../raw-archive.md)):
 
 ```bash
-# 1. Merge the single counted shard
+# 1. Merge the single counted shard and restore .sql.gz copies
+# (raw.ts unpacks qm-db.sql.gz to qm-db.sql; frozen week-analysis.py and week-qm-misses.py read qm-db.sql.gz)
 bun scripts/merge-shards.ts \
   --out /tmp/aow-qm-merged \
   --shard qm-native=<raw>/qm-native/results
+find /tmp/aow-qm-merged/trials -name qm-db.sql -exec gzip -kf {} +
 
 # 2. Run the frozen primary analysis (writes analysis.json and analysis.md)
 python3 scripts/week-analysis.py \
@@ -27,7 +29,7 @@ python3 scripts/week-analysis.py \
   --seed 20261123
 
 # 3. Run the paired comparison, R111 part-ran check, and PostgreSQL scope audit
-# (reads both logs/qm-db.sql.gz and unpacked logs/qm-db.sql from the raw archive)
+# (reads both logs/qm-db.sql.gz and unpacked logs/qm-db.sql)
 python3 scripts/week-qm-compare.py \
   --results /tmp/aow-qm-merged \
   --baseline docs/benchmarks/2026-11-22-always-on-week/results/analysis/analysis.json \
@@ -39,8 +41,6 @@ python3 scripts/week-qm-compare.py \
   --out /tmp/aow-qm-analysis
 
 # 4. Run the legacy end-of-trial scope summary and clean-arm contamination audit
-# (raw.ts unpacks qm-db.sql.gz to qm-db.sql; restore .gz copies for frozen week-qm-misses.py)
-find /tmp/aow-qm-merged/trials -name qm-db.sql -exec gzip -kf {} +
 python3 scripts/week-qm-misses.py \
   --results /tmp/aow-qm-merged \
   --out /tmp/aow-qm-analysis/qm-misses.json

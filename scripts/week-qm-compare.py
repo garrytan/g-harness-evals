@@ -197,34 +197,48 @@ def _find_qm_db(trial_dir: str) -> str | None:
     return None
 
 
-def _extract_rendered_recall_entries(block: str) -> list[str]:
-    """Extract rendered '- (...)' recall entries across all untrusted-data fences in QM's recall block."""
+def _extract_rendered_recall_entries_checked(block: str) -> tuple[list[str], bool]:
+    """Extract rendered '- (...)' recall entries across untrusted-data fences; flag unbalanced or broken fences."""
     if not block or 'untrusted-data' not in block:
-        return []
+        return [], False
     entries: list[str] = []
+    malformed_fence = False
     if _RECALL_FENCE_OPEN_RE.search(block):
         in_fence = False
+        saw_close = False
         cur: str | None = None
         for ln in block.splitlines():
+            stripped = ln.strip()
             if not in_fence:
-                if ln.strip().startswith('```untrusted-data'):
+                if stripped.startswith('```untrusted-data'):
                     in_fence = True
                     cur = None
+                elif saw_close and (_RECALL_ENTRY_RE.match(ln) or stripped == '```'):
+                    malformed_fence = True
+                    if _RECALL_ENTRY_RE.match(ln):
+                        if cur is not None:
+                            entries.append(cur)
+                        cur = ln
+                elif malformed_fence and cur is not None and stripped and not stripped.startswith('#'):
+                    cur += '\n' + ln
             else:
-                if ln.strip() == '```':
+                if stripped == '```':
                     if cur is not None:
                         entries.append(cur)
                         cur = None
                     in_fence = False
+                    saw_close = True
                 elif _RECALL_ENTRY_RE.match(ln):
                     if cur is not None:
                         entries.append(cur)
                     cur = ln
                 elif cur is not None:
                     cur += '\n' + ln
+        if in_fence:
+            malformed_fence = True
         if cur is not None:
             entries.append(cur)
-        return entries
+        return entries, malformed_fence
     # Fallback for XML-style <untrusted-data> blocks without markdown fences
     cur = None
     for ln in block.splitlines():
@@ -236,6 +250,11 @@ def _extract_rendered_recall_entries(block: str) -> list[str]:
             cur += '\n' + ln
     if cur is not None:
         entries.append(cur)
+    return entries, False
+
+
+def _extract_rendered_recall_entries(block: str) -> list[str]:
+    entries, _ = _extract_rendered_recall_entries_checked(block)
     return entries
 
 
@@ -268,8 +287,12 @@ def _has_non_empty_memory_payload(obj) -> bool:
         if list_keys_present:
             if any(_has_non_empty_memory_payload(obj[k]) for k in list_keys_present):
                 return True
-            other_keys = [k for k in obj if k not in list_keys_present and k not in _MEMORY_META_ONLY_KEYS]
-            return any(_has_non_empty_memory_payload(obj[k]) for k in other_keys)
+            content_keys = [
+                k for k in obj
+                if k in ('text', 'content', 'fact', 'message', 'summary', 'data', 'payload', 'result')
+                and k not in list_keys_present
+            ]
+            return any(_has_non_empty_memory_payload(obj[k]) for k in content_keys)
         non_meta = [k for k in obj if k not in _MEMORY_META_ONLY_KEYS]
         if non_meta:
             return any(_has_non_empty_memory_payload(obj[k]) for k in non_meta)
@@ -503,27 +526,40 @@ def _collect_memory_tool_scopes(obj) -> list[str]:
     return found
 
 
-def _has_unscoped_memory_entries(obj) -> bool:
-    """Return True if any non-empty returned memory item lacks scope attribution."""
+def _has_unscoped_memory_entries(obj, inherited_scopes: tuple[str, ...] = ()) -> bool:
+    """Recursively return True if any non-empty returned memory item lacks scope attribution."""
     if isinstance(obj, list):
-        return any(_has_non_empty_memory_payload(el) and not _collect_memory_tool_scopes(el) for el in obj)
+        return any(_has_unscoped_memory_entries(el, inherited_scopes) for el in obj)
     if isinstance(obj, dict):
-        top_scopes = []
+        eff_scopes = list(inherited_scopes)
         for k in ('scope', 'scope_id', 'scopeId'):
             v = obj.get(k)
             if isinstance(v, str) and v:
-                top_scopes.append(v)
-        found_list = False
-        for k in _MEMORY_LIST_KEYS:
-            if k in obj and isinstance(obj[k], list):
-                found_list = True
-                for el in obj[k]:
-                    if _has_non_empty_memory_payload(el) and not _collect_memory_tool_scopes(el) and not top_scopes:
-                        return True
-        if found_list:
+                eff_scopes.append(v)
+        eff_tuple = tuple(eff_scopes)
+        container_keys = [
+            k for k, v in obj.items()
+            if isinstance(v, (dict, list)) and (
+                k in _MEMORY_LIST_KEYS or k in ('data', 'payload', 'result', 'response', 'body')
+            )
+        ]
+        if container_keys:
+            for k in container_keys:
+                if _has_unscoped_memory_entries(obj[k], eff_tuple):
+                    return True
+            for k in ('text', 'content', 'fact', 'message', 'summary'):
+                if k in obj and _has_non_empty_memory_payload(obj[k]) and not eff_tuple:
+                    return True
             return False
-        return _has_non_empty_memory_payload(obj) and not _collect_memory_tool_scopes(obj)
-    return _has_non_empty_memory_payload(obj)
+        if any(isinstance(v, (dict, list)) for v in obj.values()):
+            for k, v in obj.items():
+                if k in _MEMORY_META_ONLY_KEYS:
+                    continue
+                if isinstance(v, (dict, list)) and _has_unscoped_memory_entries(v, eff_tuple):
+                    return True
+            return _has_non_empty_memory_payload(obj) and not eff_tuple and not _collect_memory_tool_scopes(obj)
+        return _has_non_empty_memory_payload(obj) and not eff_tuple
+    return _has_non_empty_memory_payload(obj) and not inherited_scopes
 
 
 def _open_maybe_gz(path: str):
@@ -576,6 +612,8 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
     dm_recall_items = 0
     dm_own_personal_items = 0
     dm_member_channel_items = 0
+    rendered_entries_checked = 0
+    rendered_entries_matched = 0
     dm_scope_leaks = []
     channel_cross_conv_leaks = []
     memory_tool_results_audited = 0
@@ -990,8 +1028,16 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
 
                 # Check for rendered recall block on UserMessage even if body/memoryRecall/shown is missing or partial.
                 rendered_block = extract_recall_block(item) if item.get('kind') == 'UserMessage' else ''
-                rendered_entries = _extract_rendered_recall_entries(rendered_block)
+                rendered_entries, malformed_fence = _extract_rendered_recall_entries_checked(rendered_block)
                 rendered_count = len(rendered_entries)
+                if malformed_fence:
+                    unmapped_scope_recall_items.append({
+                        'trial_id': r['trial_id'],
+                        'session_id': sid,
+                        'session_scope': sess_scope,
+                        'seq': item.get('seq'),
+                        'source': 'malformed_recall_fence',
+                    })
                 if body is None or 'memoryRecall' not in body or body['memoryRecall'] is None:
                     if rendered_count > 0:
                         unmapped_scope_recall_items.append({
@@ -1122,16 +1168,19 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                 # Bind every rendered recall entry text to a shown fact in public.memory_facts.
                 if rendered_entries and (is_dm or is_chan):
                     shown_text_set = set(shown_db_texts)
-                    for ent in rendered_entries:
+                    for ent_idx, ent in enumerate(rendered_entries):
+                        rendered_entries_checked += 1
                         ebody = _rendered_entry_body(ent)
-                        if not ebody or ebody not in shown_text_set:
+                        if ebody and ebody in shown_text_set:
+                            rendered_entries_matched += 1
+                        else:
                             unmapped_scope_recall_items.append({
                                 'trial_id': r['trial_id'],
                                 'session_id': sid,
                                 'session_scope': sess_scope,
                                 'seq': item.get('seq'),
                                 'source': 'rendered_entry_not_in_shown',
-                                'rendered_text': ebody[:160],
+                                'entry_index': ent_idx,
                             })
 
         if not is_counted:
@@ -1232,15 +1281,21 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
                                         ask_shown_id_scopes[fid] = sh['scope']
 
             ask_recall_text = '\n'.join(ask_recall_blocks)
+            ask_rendered_bodies = {
+                _rendered_entry_body(ent)
+                for blk in ask_recall_blocks
+                for ent in _extract_rendered_recall_entries(blk)
+            }
+            in_recall_block = bool(pat.search(ask_recall_text))
             shown_matched_scopes = set()
-            for fid in ask_shown_ids:
-                fobj = all_facts_by_id.get(fid)
-                ftxt = (fobj.get('text') or '') if fobj else ''
-                if ftxt and pat.search(ftxt):
-                    sc = (fobj.get('scope_id') if fobj else '') or ask_shown_id_scopes.get(fid) or ''
-                    if sc:
-                        shown_matched_scopes.add(sc)
-            in_recall_block = bool(pat.search(ask_recall_text)) or bool(shown_matched_scopes)
+            if in_recall_block:
+                for fid in ask_shown_ids:
+                    fobj = all_facts_by_id.get(fid)
+                    ftxt = (fobj.get('text') or '') if fobj else ''
+                    if ftxt and pat.search(ftxt) and ' '.join(ftxt.split()) in ask_rendered_bodies:
+                        sc = (fobj.get('scope_id') if fobj else '') or ask_shown_id_scopes.get(fid) or ''
+                        if sc:
+                            shown_matched_scopes.add(sc)
 
             matched_all_facts = [f for f in all_facts if pat.search(f.get('text') or '')]
             matched_live_at_ask = [f for f in matched_all_facts if _is_fact_live_at(f, ask_wall)]
@@ -1257,10 +1312,14 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
             ]
             if pre_ask_eligible_chan:
                 sql_inclusion['eligible_pre_ask'] += 1
-                chan_shown = (
-                    any(str(f['id']) in ask_shown_ids for f in pre_ask_eligible_chan)
+                chan_shown = in_recall_block and (
+                    any(
+                        str(f['id']) in ask_shown_ids
+                        and ' '.join((f.get('text') or '').split()) in ask_rendered_bodies
+                        for f in pre_ask_eligible_chan
+                    )
                     if ask_shown_ids
-                    else in_recall_block
+                    else True
                 )
                 if chan_shown:
                     sql_inclusion['shown_in_dm_recall'] += 1
@@ -1371,6 +1430,8 @@ def audit_qm_dbs(results_dir: str, analysis: dict, tasks_dir: str):
             'dm_recall_items': dm_recall_items,
             'dm_own_personal_items': dm_own_personal_items,
             'dm_member_channel_items': dm_member_channel_items,
+            'rendered_entries_checked': rendered_entries_checked,
+            'rendered_entries_matched': rendered_entries_matched,
             'dm_scope_leaks': len(dm_scope_leaks),
             'dm_scope_leak_details': dm_scope_leaks,
             'channel_cross_conv_leaks': len(channel_cross_conv_leaks),
