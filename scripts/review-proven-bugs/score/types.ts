@@ -55,6 +55,9 @@ export type Unit = BugUnit | CleanUnit;
 export interface Suite {
   id: string;
   units: Unit[];
+  /** Units a dated amendment left out of every arm. They keep their draw positions, so the interim look still reads the
+   *  first 75 bug and 25 clean draw positions and then drops these. */
+  excluded?: Array<{ id: string; kind: 'bug' | 'clean'; draw: number; reason: string }>;
 }
 
 /** One finding in the shared findings list every arm ends with (decision F). */

@@ -61,7 +61,7 @@ import { layerBundle, nextApproval } from '../../../harnesses/qm/gstack/s1e-coun
 import { systemOf, sandboxProblem } from '../../../harnesses/qm/gstack/s1-probe.ts';
 import { unitProblems, type UnitRepo } from '../../../harnesses/qm/gstack/review-smoke.ts';
 import { entriesOf } from '../../../harnesses/qm/gstack/review-signals.ts';
-import { ensureInternalNetwork } from '../../../runner/trial/docker.ts';
+import type { InternalNetwork } from '../../../runner/trial/docker.ts';
 import { RunProxy, reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from '../../../runner/trial/proxy.ts';
 import type { UsageLine } from '../../../runner/proxy/metering-proxy.ts';
 import { stream } from '../../gsta-135/fake-anthropic.ts';
@@ -217,6 +217,21 @@ export function exitOf(o: { stackError: string | null; capStop: boolean; turn: {
   if (b.status === 'ok' || b.status === 'silent' || b.status === 'pending_approval') return { exit_code: 0, harness_error: null, note: null };
   if (b.refusalKind === 'model_budget' || (typeof b.reason === 'string' && /(401|402|403|429|5\d\d|metering proxy|provider|model)/i.test(b.reason))) return { exit_code: 3, harness_error: null, note: String(b.reason ?? b.refusalKind).slice(0, 300) };
   return { exit_code: 2, harness_error: null, note: 'turn status ' + String(b.status) + (typeof b.reason === 'string' ? ': ' + b.reason.slice(0, 200) : '') };
+}
+
+/** QM's internal network: internal (no route off the host), with inter-container traffic on, because Postgres and core
+ *  share it and must reach each other. runner/trial/docker.ts's ensureInternalNetwork turns that traffic off, which suits a
+ *  one-container trial and leaves QM's core unable to reach Postgres. A network of that name with the traffic off is refused. */
+export function qmNetwork(name: string, run: (...args: string[]) => { status: number | null; stdout: string }): InternalNetwork {
+  const inspect = () => run('network', 'inspect', name, '--format', '{{.Internal}}|{{index .Options "com.docker.network.bridge.enable_icc"}}|{{(index .IPAM.Config 0).Gateway}}');
+  let found = inspect();
+  if (found.status !== 0) {
+    if (run('network', 'create', '--driver', 'bridge', '--internal', name).status !== 0) throw new Error('docker network create --internal ' + name + ' failed');
+    found = inspect();
+  }
+  const [internal, icc, gateway = ''] = found.stdout.trim().split('|');
+  if (found.status !== 0 || internal !== 'true' || icc === 'false' || !gateway) throw new Error('docker network ' + name + ' is not internal with inter-container traffic on (' + found.stdout.trim() + '); fix: docker network rm ' + name);
+  return { name, gateway };
 }
 
 /** parse and findings for the record from the turn's reply (null: the turn gave no final text). */
@@ -485,7 +500,7 @@ async function main(): Promise<number> {
     if (r.status !== 0) return [];
     try { return Object.keys(JSON.parse(r.stdout) as Record<string, unknown>).sort(); } catch { return []; }
   };
-  const net = await ensureInternalNetwork(arg('--network') ?? 'rpb-qm');
+  const net = qmNetwork(arg('--network') ?? 'rpb-qm', docker);
   const coreNetBad = networkRefusal(net.name, inspectInternal);
   if (coreNetBad) { console.error('qm-session: ' + coreNetBad); return 2; }
   const fake = dryRun ? startFake(join(out, 'qm', 'fake-requests.ndjson')) : null;

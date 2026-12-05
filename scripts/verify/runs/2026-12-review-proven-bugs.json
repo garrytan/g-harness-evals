@@ -1,0 +1,84 @@
+{
+  "run": "2026-12-review-proven-bugs",
+  "about": "Review-proven-bugs final analysis (all primary verdicts INCONCLUSIVE as preregistered): the judge check's checked settings and the final analysis, rebuilt keylessly from the committed scored sessions, judge rulings, panel labels and execution-check rows.",
+  "steps": [
+    {
+      "cmd": [
+        "bun",
+        "scripts/review-proven-bugs/score/judge-check.ts",
+        "score",
+        "--sample",
+        "{run}/results/judge-check/sample.json",
+        "--judge",
+        "{run}/results/judge/verdicts.jsonl",
+        "--labels",
+        "{run}/results/judge-check/panel-labels.jsonl",
+        "--cells",
+        "{run}/results/scored/cells.json",
+        "--write-cells",
+        "{run}/results/scored/cells.checked.json"
+      ],
+      "outputs": [
+        "results/scored/cells.checked.json"
+      ],
+      "stdout": {
+        "file": "results/judge-check/score.json"
+      }
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/review-proven-bugs/score/analyze.ts",
+        "--suite",
+        "{run}/results/scored/suite.json",
+        "--sessions",
+        "{run}/results/scored/sessions.jsonl",
+        "--judge",
+        "{run}/results/judge/verdicts.jsonl",
+        "--adjudication",
+        "{run}/results/execution-check/adjudication.jsonl",
+        "--cells",
+        "{run}/results/scored/cells.checked.json",
+        "--seed",
+        "20261201",
+        "--json",
+        "--out",
+        "{run}/results/analysis/analysis.json"
+      ],
+      "outputs": [
+        "results/analysis/analysis.json"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/review-proven-bugs/score/analyze.ts",
+        "--suite",
+        "{run}/results/scored/suite.json",
+        "--sessions",
+        "{run}/results/scored/sessions.jsonl",
+        "--judge",
+        "{run}/results/judge/verdicts.jsonl",
+        "--adjudication",
+        "{run}/results/execution-check/adjudication.jsonl",
+        "--cells",
+        "{run}/results/scored/cells.checked.json",
+        "--seed",
+        "20261201"
+      ],
+      "stdout": {
+        "file": "results/analysis/analysis.md"
+      }
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "results/analysis/interim-half1.*",
+      "reason": "the half-way look was read from the first half's scored sessions, which are in the private raw archive named in reproduce.md."
+    },
+    {
+      "what": "results/scored/*, results/judge/verdicts.jsonl, results/judge-check/panel-labels.jsonl and results/execution-check/*",
+      "reason": "They come from paid model calls (the review sessions, the matching judge, the judge-check panel and the execution check) and the sessions' raw outputs, archived in the private raw release named in reproduce.md."
+    }
+  ]
+}

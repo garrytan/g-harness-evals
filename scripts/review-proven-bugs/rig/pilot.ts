@@ -717,13 +717,13 @@ if (import.meta.main) {
  *  every arm of a cell that look stopped. A resumed arm needs its open lease in the results dir's ledger (openShardLeases
  *  opens every arm's lease before a shard spends anything), so a fresh results dir never grants an arm its budget a second
  *  time. Throws when the shard must not run at all. */
-export function shardPreflight(plan: Plan, arms: string[], results: string, resume: boolean, interim: Pick<InterimLook, 'record' | 'units' | 'decisions'> | null, primaryCells: readonly string[]): Map<string, string> {
+export function shardPreflight(plan: Plan, arms: string[], results: string, resume: boolean, interim: Pick<InterimLook, 'record' | 'units' | 'excluded' | 'decisions'> | null, primaryCells: readonly string[]): Map<string, string> {
   const skip = new Map<string, string>();
   const half2 = plan.mode === 'counted' && plan.half === 2;
   if (plan.mode === 'counted' && plan.half !== 1 && plan.half !== 2) throw new Error('a counted plan runs one half at a time; make it with --half 1 or --half 2');
   if (half2) {
     if (!resume) throw new Error('counted half 2 runs only with --resume, on the leases half 1 opened');
-    if (interim?.record !== 'review-proven-bugs-interim' || interim.units.bugs !== HALF1_BUGS || interim.units.clean !== HALF1_CLEAN) throw new Error('counted half 2 needs --interim <the interim look written on half 1: ' + HALF1_BUGS + ' bugs and ' + HALF1_CLEAN + ' clean PRs>');
+    if (interim?.record !== 'review-proven-bugs-interim' || interim.units.bugs + (interim.excluded?.bugs ?? 0) !== HALF1_BUGS || interim.units.clean + (interim.excluded?.clean ?? 0) !== HALF1_CLEAN) throw new Error('counted half 2 needs --interim <the interim look written on half 1: ' + HALF1_BUGS + ' bugs and ' + HALF1_CLEAN + ' clean PRs>');
     const cellOf = (armId: string) => armId.slice(0, armId.indexOf('-'));
     for (const cell of primaryCells) {
       const ds = interim.decisions.filter((x) => x.cell === cell);

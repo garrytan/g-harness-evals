@@ -1,0 +1,3827 @@
+{
+  "record": "review-proven-bugs-interim",
+  "units": {
+    "bugs": 70,
+    "clean": 23
+  },
+  "excluded": {
+    "bugs": 5,
+    "clean": 2
+  },
+  "guard_rule": "At the interim, both guards are read on the 25 clean PRs with no floor, and every blocking flag on a clean PR counts as a false alarm (no adjudication).",
+  "analysis": {
+    "record": "review-proven-bugs-analysis",
+    "version": 1,
+    "suite": "review-proven-bugs-2026-12",
+    "scope": {
+      "bug_units": 70,
+      "clean_units": 23,
+      "strict_clean_units": 3,
+      "break_zones": "on",
+      "reclassified": [],
+      "unadjudicated_flags": 110,
+      "rig_budget_stops": 0,
+      "rig_pin_mismatches": 0
+    },
+    "options": {
+      "seed": 20261201,
+      "draws": 10000,
+      "mc_seed": 20261201,
+      "mc_draws": 10000,
+      "alpha": 0.049,
+      "guard_limit": 0.3,
+      "any_guard_limit": 2,
+      "min_clean": 0,
+      "measure": "judged",
+      "guard": "deterministic"
+    },
+    "holm": {
+      "family": [
+        "H1",
+        "H2",
+        "H4"
+      ],
+      "on": "two-sided Monte Carlo sign-flip p of told minus plain any-severity catch over repo clusters (single primary)"
+    },
+    "cells": [
+      {
+        "cell": "H1",
+        "harness": "claude-code",
+        "model": "anthropic:claude-opus-5-5",
+        "primary": true,
+        "stopped_at_interim": null,
+        "units": {
+          "bugs": 70,
+          "clean": 23
+        },
+        "arms": [
+          {
+            "arm": "plain",
+            "pass": 1,
+            "sessions": 93,
+            "gaps": {},
+            "gap_share": 0,
+            "gap_flag": false,
+            "skill_opened": 0,
+            "skill_opened_recorded": 0,
+            "activation_rate": null,
+            "contaminated": 0,
+            "findings_per_session": 2.0753,
+            "bug_findings_per_pr": 2.2714,
+            "clean_findings_per_pr": 1.4783,
+            "clean_any_places_per_pr": 0.9565,
+            "clean_any_finding_rate": 0.4783,
+            "blocking_share_of_findings": 0.0933,
+            "caught_given_blocking": 0.4667,
+            "unmatched_blocking_per_bug_session": 0.1143,
+            "neutral_blocking": 0,
+            "neutral_share_of_clean_blocking": 0,
+            "neutral_any": 8,
+            "neutral_share_of_clean_any": 0.2353,
+            "usd_per_session": 0.3133,
+            "unpriced_sessions": 0,
+            "usd_per_caught_bug": 1.3504,
+            "median_wall_seconds": 53
+          },
+          {
+            "arm": "installed",
+            "pass": 1,
+            "sessions": 93,
+            "gaps": {
+              "unparseable": 1
+            },
+            "gap_share": 0.0108,
+            "gap_flag": false,
+            "skill_opened": 30,
+            "skill_opened_recorded": 93,
+            "activation_rate": 0.3226,
+            "contaminated": 0,
+            "findings_per_session": 2.828,
+            "bug_findings_per_pr": 2.9571,
+            "clean_findings_per_pr": 2.4348,
+            "clean_any_places_per_pr": 1.5652,
+            "clean_any_finding_rate": 0.6087,
+            "blocking_share_of_findings": 0.0951,
+            "caught_given_blocking": 0.3158,
+            "unmatched_blocking_per_bug_session": 0.2,
+            "neutral_blocking": 1,
+            "neutral_share_of_clean_blocking": 0.2,
+            "neutral_any": 10,
+            "neutral_share_of_clean_any": 0.1786,
+            "usd_per_session": 0.8646,
+            "unpriced_sessions": 0,
+            "usd_per_caught_bug": 2.7563,
+            "median_wall_seconds": 94
+          },
+          {
+            "arm": "told",
+            "pass": 1,
+            "sessions": 93,
+            "gaps": {},
+            "gap_share": 0,
+            "gap_flag": false,
+            "skill_opened": 93,
+            "skill_opened_recorded": 93,
+            "activation_rate": 1,
+            "contaminated": 0,
+            "findings_per_session": 7.172,
+            "bug_findings_per_pr": 7.9571,
+            "clean_findings_per_pr": 4.7826,
+            "clean_any_places_per_pr": 2.8696,
+            "clean_any_finding_rate": 0.9565,
+            "blocking_share_of_findings": 0.09,
+            "caught_given_blocking": 0.3077,
+            "unmatched_blocking_per_bug_session": 0.6,
+            "neutral_blocking": 1,
+            "neutral_share_of_clean_blocking": 0.3333,
+            "neutral_any": 19,
+            "neutral_share_of_clean_any": 0.1727,
+            "usd_per_session": 5.847,
+            "unpriced_sessions": 0,
+            "usd_per_caught_bug": 17.4881,
+            "median_wall_seconds": 618
+          }
+        ],
+        "told": {
+          "variant": "told",
+          "reference": "plain",
+          "reference_cell": "H1",
+          "any": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.3714,
+              "reference": 0.2571
+            },
+            "delta": 0.1143,
+            "ci95": [
+              0.0448,
+              0.1912
+            ],
+            "p": 0.0081991800819918,
+            "p_reason": null,
+            "p_holm": 0.0245975402459754
+          },
+          "blocking": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.1714,
+              "reference": 0.1
+            },
+            "delta": 0.0714,
+            "ci95": [
+              0.0147,
+              0.1364
+            ],
+            "p": 0.06409359064093591,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "gaps_dropped": {
+            "any": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.3714,
+                "reference": 0.2571
+              },
+              "delta": 0.1143,
+              "ci95": [
+                0.0448,
+                0.1912
+              ],
+              "p": 0.0081991800819918,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.1714,
+                "reference": 0.1
+              },
+              "delta": 0.0714,
+              "ci95": [
+                0.0147,
+                0.1364
+              ],
+              "p": 0.06409359064093591,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "location_only": {
+            "any": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.7,
+                "reference": 0.4286
+              },
+              "delta": 0.2714,
+              "ci95": [
+                0.1667,
+                0.3803
+              ],
+              "p": 0.00009999000099990002,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.2143,
+                "reference": 0.1143
+              },
+              "delta": 0.1,
+              "ci95": [
+                0.0395,
+                0.1739
+              ],
+              "p": 0.0150984901509849,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "any_guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 2.8696,
+              "reference": 0.9565
+            },
+            "limit": 2,
+            "delta": 1.913,
+            "ci95": [
+              1.3478,
+              2.5217
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "any_guard_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 2.8696,
+              "reference": 0.9565
+            },
+            "limit": 2,
+            "delta": 1.913,
+            "ci95": [
+              1.3478,
+              2.5217
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "any_guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 2,
+              "reference": 1
+            },
+            "limit": 2,
+            "delta": 1,
+            "ci95": [
+              1,
+              1
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "clean_findings": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 4.7826,
+              "reference": 1.4783
+            },
+            "delta": 3.3043,
+            "ci95": [
+              2.5217,
+              4.1304
+            ],
+            "reasons": []
+          },
+          "clean_findings_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 4.7826,
+              "reference": 1.4783
+            },
+            "delta": 3.3043,
+            "ci95": [
+              2.5217,
+              4.1304
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate": {
+            "clean_prs": 23,
+            "rate": {
+              "variant": 0.9565,
+              "reference": 0.4783
+            },
+            "delta": 0.4783,
+            "ci95": [
+              0.2609,
+              0.6957
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate_gaps_dropped": {
+            "clean_prs": 23,
+            "rate": {
+              "variant": 0.9565,
+              "reference": 0.4783
+            },
+            "delta": 0.4783,
+            "ci95": [
+              0.2609,
+              0.6957
+            ],
+            "reasons": []
+          },
+          "bug_findings": {
+            "bug_prs": 70,
+            "per_pr": {
+              "variant": 7.9571,
+              "reference": 2.2714
+            },
+            "delta": 5.6857,
+            "ci95": [
+              4.9104,
+              6.4795
+            ],
+            "reasons": []
+          },
+          "bug_findings_gaps_dropped": {
+            "bug_prs": 70,
+            "per_pr": {
+              "variant": 7.9571,
+              "reference": 2.2714
+            },
+            "delta": 5.6857,
+            "ci95": [
+              4.9104,
+              6.4795
+            ],
+            "reasons": []
+          },
+          "guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 0.087,
+              "reference": 0.087
+            },
+            "limit": 0.3,
+            "delta": 0,
+            "ci95": [
+              -0.1304,
+              0.1304
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "guard_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 0.087,
+              "reference": 0.087
+            },
+            "limit": 0.3,
+            "delta": 0,
+            "ci95": [
+              -0.1304,
+              0.1304
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 0,
+              "reference": 0
+            },
+            "limit": 0.3,
+            "delta": 0,
+            "ci95": [
+              0,
+              0
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "per_protocol": null,
+          "strata": [
+            {
+              "stratum": "go",
+              "any": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.4545,
+                  "reference": 0.2727
+                },
+                "delta": 0.1818,
+                "ci95": [
+                  0.0435,
+                  0.35
+                ],
+                "p": 0.1327867213278672,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.2273,
+                  "reference": 0.0455
+                },
+                "delta": 0.1818,
+                "ci95": [
+                  0.0435,
+                  0.35
+                ],
+                "p": 0.12238776122387761,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "insertion",
+              "any": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0.1429,
+                  "reference": 0
+                },
+                "delta": 0.1429,
+                "ci95": [
+                  0,
+                  0.4286
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "modification",
+              "any": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.3968,
+                  "reference": 0.2857
+                },
+                "delta": 0.1111,
+                "ci95": [
+                  0.0429,
+                  0.1918
+                ],
+                "p": 0.0150984901509849,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.1905,
+                  "reference": 0.1111
+                },
+                "delta": 0.0794,
+                "ci95": [
+                  0.0164,
+                  0.1525
+                ],
+                "p": 0.06409359064093591,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "python",
+              "any": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.3043,
+                  "reference": 0.2174
+                },
+                "delta": 0.087,
+                "ci95": [
+                  0,
+                  0.2273
+                ],
+                "p": 0.49745025497450257,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.1304,
+                  "reference": 0.087
+                },
+                "delta": 0.0435,
+                "ci95": [
+                  0,
+                  0.1429
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "rust",
+              "any": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0.1429,
+                  "reference": 0
+                },
+                "delta": 0.1429,
+                "ci95": [
+                  0,
+                  0.3333
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "typescript",
+              "any": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.4444,
+                  "reference": 0.3889
+                },
+                "delta": 0.0556,
+                "ci95": [
+                  0,
+                  0.1875
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.2222,
+                  "reference": 0.2222
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            }
+          ]
+        },
+        "installed": {
+          "variant": "installed",
+          "reference": "plain",
+          "reference_cell": "H1",
+          "any": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.3,
+              "reference": 0.2571
+            },
+            "delta": 0.0429,
+            "ci95": [
+              -0.0435,
+              0.1406
+            ],
+            "p": 0.557944205579442,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.0857,
+              "reference": 0.1
+            },
+            "delta": -0.0143,
+            "ci95": [
+              -0.0641,
+              0.0303
+            ],
+            "p": 1,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "gaps_dropped": {
+            "any": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.3,
+                "reference": 0.2571
+              },
+              "delta": 0.0429,
+              "ci95": [
+                -0.0435,
+                0.1406
+              ],
+              "p": 0.557944205579442,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.0857,
+                "reference": 0.1
+              },
+              "delta": -0.0143,
+              "ci95": [
+                -0.0641,
+                0.0303
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "location_only": {
+            "any": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.5429,
+                "reference": 0.4286
+              },
+              "delta": 0.1143,
+              "ci95": [
+                0.0149,
+                0.2174
+              ],
+              "p": 0.05649435056494351,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.1429,
+                "reference": 0.1143
+              },
+              "delta": 0.0286,
+              "ci95": [
+                -0.04,
+                0.1
+              ],
+              "p": 0.6926307369263074,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "any_guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 1.5652,
+              "reference": 0.9565
+            },
+            "limit": 2,
+            "delta": 0.6087,
+            "ci95": [
+              0.2609,
+              0.9565
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "any_guard_gaps_dropped": {
+            "clean_prs": 22,
+            "per_pr": {
+              "variant": 1.6364,
+              "reference": 1
+            },
+            "limit": 2,
+            "delta": 0.6364,
+            "ci95": [
+              0.2727,
+              1
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "any_guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 1.3333,
+              "reference": 1
+            },
+            "limit": 2,
+            "delta": 0.3333,
+            "ci95": [
+              0,
+              1
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "clean_findings": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 2.4348,
+              "reference": 1.4783
+            },
+            "delta": 0.9565,
+            "ci95": [
+              0.3043,
+              1.6957
+            ],
+            "reasons": []
+          },
+          "clean_findings_gaps_dropped": {
+            "clean_prs": 22,
+            "per_pr": {
+              "variant": 2.5455,
+              "reference": 1.5455
+            },
+            "delta": 1,
+            "ci95": [
+              0.3182,
+              1.7727
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate": {
+            "clean_prs": 23,
+            "rate": {
+              "variant": 0.6087,
+              "reference": 0.4783
+            },
+            "delta": 0.1304,
+            "ci95": [
+              -0.0435,
+              0.3043
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate_gaps_dropped": {
+            "clean_prs": 22,
+            "rate": {
+              "variant": 0.6364,
+              "reference": 0.5
+            },
+            "delta": 0.1364,
+            "ci95": [
+              -0.0455,
+              0.3182
+            ],
+            "reasons": []
+          },
+          "bug_findings": {
+            "bug_prs": 70,
+            "per_pr": {
+              "variant": 2.9571,
+              "reference": 2.2714
+            },
+            "delta": 0.6857,
+            "ci95": [
+              0.3134,
+              1.0714
+            ],
+            "reasons": []
+          },
+          "bug_findings_gaps_dropped": {
+            "bug_prs": 70,
+            "per_pr": {
+              "variant": 2.9571,
+              "reference": 2.2714
+            },
+            "delta": 0.6857,
+            "ci95": [
+              0.3134,
+              1.0714
+            ],
+            "reasons": []
+          },
+          "guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 0.087,
+              "reference": 0.087
+            },
+            "limit": 0.3,
+            "delta": 0,
+            "ci95": [
+              -0.1304,
+              0.1304
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "guard_gaps_dropped": {
+            "clean_prs": 22,
+            "per_pr": {
+              "variant": 0.0909,
+              "reference": 0.0909
+            },
+            "limit": 0.3,
+            "delta": 0,
+            "ci95": [
+              -0.1364,
+              0.1364
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 0,
+              "reference": 0
+            },
+            "limit": 0.3,
+            "delta": 0,
+            "ci95": [
+              0,
+              0
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "per_protocol": {
+            "recorded": 70,
+            "opened": 21,
+            "total_bugs": 70,
+            "activation_rate": 0.3,
+            "any": {
+              "bugs": 21,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.381,
+                "reference": 0.1905
+              },
+              "delta": 0.1905,
+              "ci95": [
+                -0.05,
+                0.4286
+              ],
+              "p": 0.3117688231176882,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 21,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.0476,
+                "reference": 0
+              },
+              "delta": 0.0476,
+              "ci95": [
+                0,
+                0.15
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "gaps_dropped": {
+              "any": {
+                "bugs": 21,
+                "clusters": 19,
+                "rate": {
+                  "variant": 0.381,
+                  "reference": 0.1905
+                },
+                "delta": 0.1905,
+                "ci95": [
+                  -0.05,
+                  0.4286
+                ],
+                "p": 0.3117688231176882,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 21,
+                "clusters": 19,
+                "rate": {
+                  "variant": 0.0476,
+                  "reference": 0
+                },
+                "delta": 0.0476,
+                "ci95": [
+                  0,
+                  0.15
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            }
+          },
+          "strata": [
+            {
+              "stratum": "go",
+              "any": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.2727,
+                  "reference": 0.2727
+                },
+                "delta": 0,
+                "ci95": [
+                  -0.1818,
+                  0.1818
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.0455,
+                  "reference": 0.0455
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "insertion",
+              "any": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "modification",
+              "any": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.3333,
+                  "reference": 0.2857
+                },
+                "delta": 0.0476,
+                "ci95": [
+                  -0.05,
+                  0.1552
+                ],
+                "p": 0.5596440355964404,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.0952,
+                  "reference": 0.1111
+                },
+                "delta": -0.0159,
+                "ci95": [
+                  -0.0714,
+                  0.0339
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "python",
+              "any": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.3043,
+                  "reference": 0.2174
+                },
+                "delta": 0.087,
+                "ci95": [
+                  0,
+                  0.2273
+                ],
+                "p": 0.49745025497450257,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.1304,
+                  "reference": 0.087
+                },
+                "delta": 0.0435,
+                "ci95": [
+                  0,
+                  0.1429
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "rust",
+              "any": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0.2857,
+                  "reference": 0
+                },
+                "delta": 0.2857,
+                "ci95": [
+                  0,
+                  0.6667
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "typescript",
+              "any": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.3333,
+                  "reference": 0.3889
+                },
+                "delta": -0.0556,
+                "ci95": [
+                  -0.1667,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.1111,
+                  "reference": 0.2222
+                },
+                "delta": -0.1111,
+                "ci95": [
+                  -0.2667,
+                  0
+                ],
+                "p": 0.49365063493650635,
+                "p_reason": null,
+                "p_holm": null
+              }
+            }
+          ]
+        },
+        "versus": null,
+        "equal_spend": {
+          "points": [
+            {
+              "k": 1,
+              "usd_per_unit": {
+                "plain_k": 0.3472,
+                "told": 6.4956
+              },
+              "any": {
+                "bugs": 70,
+                "clusters": 55,
+                "rate": {
+                  "variant": 0.3714,
+                  "reference": 0.2571
+                },
+                "delta": 0.1143,
+                "ci95": [
+                  0.0448,
+                  0.1912
+                ],
+                "p": 0.0081991800819918,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 70,
+                "clusters": 55,
+                "rate": {
+                  "variant": 0.1714,
+                  "reference": 0.1
+                },
+                "delta": 0.0714,
+                "ci95": [
+                  0.0147,
+                  0.1364
+                ],
+                "p": 0.06409359064093591,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "any_false_alarms": {
+                "clean_prs": 23,
+                "per_pr": {
+                  "variant": 2.8696,
+                  "reference": 0.9565
+                },
+                "limit": 2,
+                "delta": 1.913,
+                "ci95": [
+                  1.3478,
+                  2.5217
+                ],
+                "holds": false,
+                "reasons": []
+              },
+              "false_alarms": {
+                "clean_prs": 23,
+                "per_pr": {
+                  "variant": 0.087,
+                  "reference": 0.087
+                },
+                "limit": 0.3,
+                "delta": 0,
+                "ci95": [
+                  -0.1304,
+                  0.1304
+                ],
+                "holds": true,
+                "reasons": []
+              }
+            },
+            {
+              "k": 2,
+              "usd_per_unit": {
+                "plain_k": 0.7037,
+                "told": 6.4956
+              },
+              "any": {
+                "bugs": 70,
+                "clusters": 55,
+                "rate": {
+                  "variant": 0.3714,
+                  "reference": 0.2714
+                },
+                "delta": 0.1,
+                "ci95": [
+                  0.04,
+                  0.1739
+                ],
+                "p": 0.0163983601639836,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 70,
+                "clusters": 55,
+                "rate": {
+                  "variant": 0.1714,
+                  "reference": 0.1
+                },
+                "delta": 0.0714,
+                "ci95": [
+                  0.0147,
+                  0.1364
+                ],
+                "p": 0.06409359064093591,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "any_false_alarms": {
+                "clean_prs": 23,
+                "per_pr": {
+                  "variant": 2.8696,
+                  "reference": 1.1739
+                },
+                "limit": 2,
+                "delta": 1.6957,
+                "ci95": [
+                  1.1739,
+                  2.2609
+                ],
+                "holds": false,
+                "reasons": []
+              },
+              "false_alarms": {
+                "clean_prs": 23,
+                "per_pr": {
+                  "variant": 0.087,
+                  "reference": 0.1304
+                },
+                "limit": 0.3,
+                "delta": -0.0435,
+                "ci95": [
+                  -0.1304,
+                  0
+                ],
+                "holds": true,
+                "reasons": []
+              }
+            },
+            {
+              "k": 3,
+              "usd_per_unit": {
+                "plain_k": 1.0522,
+                "told": 6.4956
+              },
+              "any": {
+                "bugs": 70,
+                "clusters": 55,
+                "rate": {
+                  "variant": 0.3714,
+                  "reference": 0.2857
+                },
+                "delta": 0.0857,
+                "ci95": [
+                  0.0282,
+                  0.1549
+                ],
+                "p": 0.030296970302969704,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 70,
+                "clusters": 55,
+                "rate": {
+                  "variant": 0.1714,
+                  "reference": 0.1
+                },
+                "delta": 0.0714,
+                "ci95": [
+                  0.0147,
+                  0.1364
+                ],
+                "p": 0.06409359064093591,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "any_false_alarms": {
+                "clean_prs": 23,
+                "per_pr": {
+                  "variant": 2.8696,
+                  "reference": 1.6087
+                },
+                "limit": 2,
+                "delta": 1.2609,
+                "ci95": [
+                  0.7391,
+                  1.8261
+                ],
+                "holds": true,
+                "reasons": []
+              },
+              "false_alarms": {
+                "clean_prs": 23,
+                "per_pr": {
+                  "variant": 0.087,
+                  "reference": 0.1739
+                },
+                "limit": 0.3,
+                "delta": -0.087,
+                "ci95": [
+                  -0.2174,
+                  0
+                ],
+                "holds": true,
+                "reasons": []
+              }
+            },
+            {
+              "k": 4,
+              "usd_per_unit": {
+                "plain_k": 1.4052,
+                "told": 6.4956
+              },
+              "any": {
+                "bugs": 70,
+                "clusters": 55,
+                "rate": {
+                  "variant": 0.3714,
+                  "reference": 0.3143
+                },
+                "delta": 0.0571,
+                "ci95": [
+                  0,
+                  0.1282
+                ],
+                "p": 0.21507849215078492,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 70,
+                "clusters": 55,
+                "rate": {
+                  "variant": 0.1714,
+                  "reference": 0.1143
+                },
+                "delta": 0.0571,
+                "ci95": [
+                  -0.0127,
+                  0.1286
+                ],
+                "p": 0.22397760223977603,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "any_false_alarms": {
+                "clean_prs": 23,
+                "per_pr": {
+                  "variant": 2.8696,
+                  "reference": 1.913
+                },
+                "limit": 2,
+                "delta": 0.9565,
+                "ci95": [
+                  0.3913,
+                  1.4783
+                ],
+                "holds": true,
+                "reasons": []
+              },
+              "false_alarms": {
+                "clean_prs": 23,
+                "per_pr": {
+                  "variant": 0.087,
+                  "reference": 0.1739
+                },
+                "limit": 0.3,
+                "delta": -0.087,
+                "ci95": [
+                  -0.2174,
+                  0
+                ],
+                "holds": true,
+                "reasons": []
+              }
+            }
+          ],
+          "matched_k": null
+        },
+        "headroom": [
+          {
+            "severity": "any",
+            "bugs": 70,
+            "every_arm_caught": 15,
+            "no_arm_caught": 43,
+            "can_tell_apart": 12,
+            "room_above_plain": 0.1286
+          },
+          {
+            "severity": "blocking",
+            "bugs": 70,
+            "every_arm_caught": 5,
+            "no_arm_caught": 58,
+            "can_tell_apart": 7,
+            "room_above_plain": 0.0714
+          }
+        ],
+        "verdict": {
+          "label": "NO VERDICT",
+          "rule": "the judge check on plain and the judge check on told has not been read"
+        },
+        "exposure": "pass",
+        "gap_flags": []
+      },
+      {
+        "cell": "H2",
+        "harness": "codex",
+        "model": "openai:gpt-6.2-sol",
+        "primary": true,
+        "stopped_at_interim": null,
+        "units": {
+          "bugs": 70,
+          "clean": 23
+        },
+        "arms": [
+          {
+            "arm": "plain",
+            "pass": 1,
+            "sessions": 93,
+            "gaps": {},
+            "gap_share": 0,
+            "gap_flag": false,
+            "skill_opened": 0,
+            "skill_opened_recorded": 0,
+            "activation_rate": null,
+            "contaminated": 0,
+            "findings_per_session": 3.9032,
+            "bug_findings_per_pr": 4.2714,
+            "clean_findings_per_pr": 2.7826,
+            "clean_any_places_per_pr": 1.9565,
+            "clean_any_finding_rate": 0.8696,
+            "blocking_share_of_findings": 0.7355,
+            "caught_given_blocking": 0.3433,
+            "unmatched_blocking_per_bug_session": 2.8286,
+            "neutral_blocking": 11,
+            "neutral_share_of_clean_blocking": 0.2973,
+            "neutral_any": 14,
+            "neutral_share_of_clean_any": 0.2188,
+            "usd_per_session": 0.2333,
+            "unpriced_sessions": 0,
+            "usd_per_caught_bug": 0.6672,
+            "median_wall_seconds": 71
+          },
+          {
+            "arm": "installed",
+            "pass": 1,
+            "sessions": 93,
+            "gaps": {},
+            "gap_share": 0,
+            "gap_flag": false,
+            "skill_opened": 93,
+            "skill_opened_recorded": 93,
+            "activation_rate": 1,
+            "contaminated": 0,
+            "findings_per_session": 4.172,
+            "bug_findings_per_pr": 4.6429,
+            "clean_findings_per_pr": 2.7391,
+            "clean_any_places_per_pr": 2,
+            "clean_any_finding_rate": 0.8696,
+            "blocking_share_of_findings": 0.7216,
+            "caught_given_blocking": 0.3636,
+            "unmatched_blocking_per_bug_session": 3.0286,
+            "neutral_blocking": 13,
+            "neutral_share_of_clean_blocking": 0.3714,
+            "neutral_any": 14,
+            "neutral_share_of_clean_any": 0.2222,
+            "usd_per_session": 0.632,
+            "unpriced_sessions": 0,
+            "usd_per_caught_bug": 1.9038,
+            "median_wall_seconds": 100
+          },
+          {
+            "arm": "told",
+            "pass": 1,
+            "sessions": 93,
+            "gaps": {
+              "safety_stop": 3
+            },
+            "gap_share": 0.0323,
+            "gap_flag": false,
+            "skill_opened": 93,
+            "skill_opened_recorded": 93,
+            "activation_rate": 1,
+            "contaminated": 0,
+            "findings_per_session": 7.3656,
+            "bug_findings_per_pr": 8.1,
+            "clean_findings_per_pr": 5.1304,
+            "clean_any_places_per_pr": 3.4783,
+            "clean_any_finding_rate": 1,
+            "blocking_share_of_findings": 0.5328,
+            "caught_given_blocking": 0.3881,
+            "unmatched_blocking_per_bug_session": 3.9571,
+            "neutral_blocking": 13,
+            "neutral_share_of_clean_blocking": 0.2407,
+            "neutral_any": 21,
+            "neutral_share_of_clean_any": 0.178,
+            "usd_per_session": 3.3367,
+            "unpriced_sessions": 0,
+            "usd_per_caught_bug": 9.5476,
+            "median_wall_seconds": 294
+          }
+        ],
+        "told": {
+          "variant": "told",
+          "reference": "plain",
+          "reference_cell": "H2",
+          "any": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.3857,
+              "reference": 0.3714
+            },
+            "delta": 0.0143,
+            "ci95": [
+              -0.0448,
+              0.0811
+            ],
+            "p": 1,
+            "p_reason": null,
+            "p_holm": 1
+          },
+          "blocking": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.3714,
+              "reference": 0.3286
+            },
+            "delta": 0.0429,
+            "ci95": [
+              -0.0435,
+              0.1408
+            ],
+            "p": 0.5635436456354365,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "gaps_dropped": {
+            "any": {
+              "bugs": 67,
+              "clusters": 54,
+              "rate": {
+                "variant": 0.403,
+                "reference": 0.3731
+              },
+              "delta": 0.0299,
+              "ci95": [
+                -0.0286,
+                0.0923
+              ],
+              "p": 0.6197380261973803,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 67,
+              "clusters": 54,
+              "rate": {
+                "variant": 0.3881,
+                "reference": 0.3284
+              },
+              "delta": 0.0597,
+              "ci95": [
+                -0.0294,
+                0.1571
+              ],
+              "p": 0.36576342365763426,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "location_only": {
+            "any": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.6571,
+                "reference": 0.5857
+              },
+              "delta": 0.0714,
+              "ci95": [
+                -0.0147,
+                0.1692
+              ],
+              "p": 0.2201779822017798,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.6,
+                "reference": 0.5143
+              },
+              "delta": 0.0857,
+              "ci95": [
+                -0.0156,
+                0.2029
+              ],
+              "p": 0.20537946205379462,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "any_guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 3.4783,
+              "reference": 1.9565
+            },
+            "limit": 2,
+            "delta": 1.5217,
+            "ci95": [
+              1,
+              2.087
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "any_guard_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 3.4783,
+              "reference": 1.9565
+            },
+            "limit": 2,
+            "delta": 1.5217,
+            "ci95": [
+              1,
+              2.087
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "any_guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 2.6667,
+              "reference": 2
+            },
+            "limit": 2,
+            "delta": 0.6667,
+            "ci95": [
+              0,
+              2
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "clean_findings": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 5.1304,
+              "reference": 2.7826
+            },
+            "delta": 2.3478,
+            "ci95": [
+              1.4783,
+              3.3043
+            ],
+            "reasons": []
+          },
+          "clean_findings_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 5.1304,
+              "reference": 2.7826
+            },
+            "delta": 2.3478,
+            "ci95": [
+              1.4783,
+              3.3043
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate": {
+            "clean_prs": 23,
+            "rate": {
+              "variant": 1,
+              "reference": 0.8696
+            },
+            "delta": 0.1304,
+            "ci95": [
+              0,
+              0.2609
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate_gaps_dropped": {
+            "clean_prs": 23,
+            "rate": {
+              "variant": 1,
+              "reference": 0.8696
+            },
+            "delta": 0.1304,
+            "ci95": [
+              0,
+              0.2609
+            ],
+            "reasons": []
+          },
+          "bug_findings": {
+            "bug_prs": 70,
+            "per_pr": {
+              "variant": 8.1,
+              "reference": 4.2714
+            },
+            "delta": 3.8286,
+            "ci95": [
+              3.0704,
+              4.6026
+            ],
+            "reasons": []
+          },
+          "bug_findings_gaps_dropped": {
+            "bug_prs": 67,
+            "per_pr": {
+              "variant": 8.4627,
+              "reference": 4.3284
+            },
+            "delta": 4.1343,
+            "ci95": [
+              3.4355,
+              4.8197
+            ],
+            "reasons": []
+          },
+          "guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 1.6957,
+              "reference": 1.0435
+            },
+            "limit": 0.3,
+            "delta": 0.6522,
+            "ci95": [
+              0.2174,
+              1.1304
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "guard_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 1.6957,
+              "reference": 1.0435
+            },
+            "limit": 0.3,
+            "delta": 0.6522,
+            "ci95": [
+              0.2174,
+              1.1304
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 1,
+              "reference": 0.3333
+            },
+            "limit": 0.3,
+            "delta": 0.6667,
+            "ci95": [
+              0,
+              1
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "per_protocol": null,
+          "strata": [
+            {
+              "stratum": "go",
+              "any": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.3636,
+                  "reference": 0.4545
+                },
+                "delta": -0.0909,
+                "ci95": [
+                  -0.2083,
+                  0
+                ],
+                "p": 0.5061493850614939,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.3636,
+                  "reference": 0.4091
+                },
+                "delta": -0.0455,
+                "ci95": [
+                  -0.1905,
+                  0.1053
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "insertion",
+              "any": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0.1429,
+                  "reference": 0
+                },
+                "delta": 0.1429,
+                "ci95": [
+                  0,
+                  0.4286
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0.1429,
+                  "reference": 0
+                },
+                "delta": 0.1429,
+                "ci95": [
+                  0,
+                  0.4286
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "modification",
+              "any": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.4127,
+                  "reference": 0.4127
+                },
+                "delta": 0,
+                "ci95": [
+                  -0.0615,
+                  0.0645
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.3968,
+                  "reference": 0.3651
+                },
+                "delta": 0.0317,
+                "ci95": [
+                  -0.0615,
+                  0.1364
+                ],
+                "p": 0.7611238876112388,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "python",
+              "any": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.3478,
+                  "reference": 0.3043
+                },
+                "delta": 0.0435,
+                "ci95": [
+                  0,
+                  0.15
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.3478,
+                  "reference": 0.2609
+                },
+                "delta": 0.087,
+                "ci95": [
+                  0,
+                  0.2273
+                ],
+                "p": 0.5073492650734927,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "rust",
+              "any": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0.1429,
+                  "reference": 0.1429
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0.1429,
+                  "reference": 0.1429
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "typescript",
+              "any": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.5556,
+                  "reference": 0.4444
+                },
+                "delta": 0.1111,
+                "ci95": [
+                  0,
+                  0.2667
+                ],
+                "p": 0.5029497050294971,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.5,
+                  "reference": 0.3889
+                },
+                "delta": 0.1111,
+                "ci95": [
+                  -0.125,
+                  0.3684
+                ],
+                "p": 0.7529247075292471,
+                "p_reason": null,
+                "p_holm": null
+              }
+            }
+          ]
+        },
+        "installed": {
+          "variant": "installed",
+          "reference": "plain",
+          "reference_cell": "H2",
+          "any": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.3571,
+              "reference": 0.3714
+            },
+            "delta": -0.0143,
+            "ci95": [
+              -0.0448,
+              0
+            ],
+            "p": 1,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.3429,
+              "reference": 0.3286
+            },
+            "delta": 0.0143,
+            "ci95": [
+              -0.0294,
+              0.0704
+            ],
+            "p": 1,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "gaps_dropped": {
+            "any": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.3571,
+                "reference": 0.3714
+              },
+              "delta": -0.0143,
+              "ci95": [
+                -0.0448,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.3429,
+                "reference": 0.3286
+              },
+              "delta": 0.0143,
+              "ci95": [
+                -0.0294,
+                0.0704
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "location_only": {
+            "any": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.5714,
+                "reference": 0.5857
+              },
+              "delta": -0.0143,
+              "ci95": [
+                -0.0641,
+                0.0303
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.5571,
+                "reference": 0.5143
+              },
+              "delta": 0.0429,
+              "ci95": [
+                -0.0143,
+                0.1096
+              ],
+              "p": 0.37106289371062895,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "any_guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 2,
+              "reference": 1.9565
+            },
+            "limit": 2,
+            "delta": 0.0435,
+            "ci95": [
+              -0.3043,
+              0.4348
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "any_guard_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 2,
+              "reference": 1.9565
+            },
+            "limit": 2,
+            "delta": 0.0435,
+            "ci95": [
+              -0.3043,
+              0.4348
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "any_guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 2,
+              "reference": 2
+            },
+            "limit": 2,
+            "delta": 0,
+            "ci95": [
+              0,
+              0
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "clean_findings": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 2.7391,
+              "reference": 2.7826
+            },
+            "delta": -0.0435,
+            "ci95": [
+              -0.4783,
+              0.3913
+            ],
+            "reasons": []
+          },
+          "clean_findings_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 2.7391,
+              "reference": 2.7826
+            },
+            "delta": -0.0435,
+            "ci95": [
+              -0.4783,
+              0.3913
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate": {
+            "clean_prs": 23,
+            "rate": {
+              "variant": 0.8696,
+              "reference": 0.8696
+            },
+            "delta": 0,
+            "ci95": [
+              -0.1304,
+              0.1304
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate_gaps_dropped": {
+            "clean_prs": 23,
+            "rate": {
+              "variant": 0.8696,
+              "reference": 0.8696
+            },
+            "delta": 0,
+            "ci95": [
+              -0.1304,
+              0.1304
+            ],
+            "reasons": []
+          },
+          "bug_findings": {
+            "bug_prs": 70,
+            "per_pr": {
+              "variant": 4.6429,
+              "reference": 4.2714
+            },
+            "delta": 0.3714,
+            "ci95": [
+              0.1184,
+              0.6286
+            ],
+            "reasons": []
+          },
+          "bug_findings_gaps_dropped": {
+            "bug_prs": 70,
+            "per_pr": {
+              "variant": 4.6429,
+              "reference": 4.2714
+            },
+            "delta": 0.3714,
+            "ci95": [
+              0.1184,
+              0.6286
+            ],
+            "reasons": []
+          },
+          "guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 0.913,
+              "reference": 1.0435
+            },
+            "limit": 0.3,
+            "delta": -0.1304,
+            "ci95": [
+              -0.3913,
+              0.1739
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "guard_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 0.913,
+              "reference": 1.0435
+            },
+            "limit": 0.3,
+            "delta": -0.1304,
+            "ci95": [
+              -0.3913,
+              0.1739
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 0.6667,
+              "reference": 0.3333
+            },
+            "limit": 0.3,
+            "delta": 0.3333,
+            "ci95": [
+              0,
+              1
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "per_protocol": {
+            "recorded": 70,
+            "opened": 70,
+            "total_bugs": 70,
+            "activation_rate": 1,
+            "any": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.3571,
+                "reference": 0.3714
+              },
+              "delta": -0.0143,
+              "ci95": [
+                -0.0448,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.3429,
+                "reference": 0.3286
+              },
+              "delta": 0.0143,
+              "ci95": [
+                -0.0294,
+                0.0704
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "gaps_dropped": {
+              "any": {
+                "bugs": 70,
+                "clusters": 55,
+                "rate": {
+                  "variant": 0.3571,
+                  "reference": 0.3714
+                },
+                "delta": -0.0143,
+                "ci95": [
+                  -0.0448,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 70,
+                "clusters": 55,
+                "rate": {
+                  "variant": 0.3429,
+                  "reference": 0.3286
+                },
+                "delta": 0.0143,
+                "ci95": [
+                  -0.0294,
+                  0.0704
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            }
+          },
+          "strata": [
+            {
+              "stratum": "go",
+              "any": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.4091,
+                  "reference": 0.4545
+                },
+                "delta": -0.0455,
+                "ci95": [
+                  -0.1364,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.4091,
+                  "reference": 0.4091
+                },
+                "delta": 0,
+                "ci95": [
+                  -0.125,
+                  0.1429
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "insertion",
+              "any": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "modification",
+              "any": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.3968,
+                  "reference": 0.4127
+                },
+                "delta": -0.0159,
+                "ci95": [
+                  -0.0492,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.381,
+                  "reference": 0.3651
+                },
+                "delta": 0.0159,
+                "ci95": [
+                  -0.0328,
+                  0.0735
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "python",
+              "any": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.3043,
+                  "reference": 0.3043
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.3043,
+                  "reference": 0.2609
+                },
+                "delta": 0.0435,
+                "ci95": [
+                  0,
+                  0.1481
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "rust",
+              "any": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0.1429,
+                  "reference": 0.1429
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0.1429,
+                  "reference": 0.1429
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "typescript",
+              "any": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.4444,
+                  "reference": 0.4444
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.3889,
+                  "reference": 0.3889
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            }
+          ]
+        },
+        "versus": null,
+        "equal_spend": null,
+        "headroom": [
+          {
+            "severity": "any",
+            "bugs": 70,
+            "every_arm_caught": 23,
+            "no_arm_caught": 41,
+            "can_tell_apart": 6,
+            "room_above_plain": 0.0429
+          },
+          {
+            "severity": "blocking",
+            "bugs": 70,
+            "every_arm_caught": 19,
+            "no_arm_caught": 41,
+            "can_tell_apart": 10,
+            "room_above_plain": 0.0857
+          }
+        ],
+        "verdict": {
+          "label": "NO VERDICT",
+          "rule": "the judge check on plain and the judge check on told has not been read"
+        },
+        "exposure": "pass",
+        "gap_flags": []
+      },
+      {
+        "cell": "H3",
+        "harness": "qm",
+        "model": "anthropic:claude-opus-5-5",
+        "primary": false,
+        "stopped_at_interim": null,
+        "units": {
+          "bugs": 70,
+          "clean": 23
+        },
+        "arms": [
+          {
+            "arm": "plain",
+            "pass": 1,
+            "sessions": 93,
+            "gaps": {
+              "unparseable": 2
+            },
+            "gap_share": 0.0215,
+            "gap_flag": false,
+            "skill_opened": 0,
+            "skill_opened_recorded": 0,
+            "activation_rate": null,
+            "contaminated": 0,
+            "findings_per_session": 1.6882,
+            "bug_findings_per_pr": 1.7714,
+            "clean_findings_per_pr": 1.4348,
+            "clean_any_places_per_pr": 0.9565,
+            "clean_any_finding_rate": 0.5217,
+            "blocking_share_of_findings": 0.1401,
+            "caught_given_blocking": 0.2667,
+            "unmatched_blocking_per_bug_session": 0.2,
+            "neutral_blocking": 0,
+            "neutral_share_of_clean_blocking": 0,
+            "neutral_any": 8,
+            "neutral_share_of_clean_any": 0.2424,
+            "usd_per_session": 0.1301,
+            "unpriced_sessions": 0,
+            "usd_per_caught_bug": 0.7598,
+            "median_wall_seconds": 24
+          }
+        ],
+        "told": null,
+        "installed": null,
+        "versus": {
+          "variant": "plain",
+          "reference": "plain",
+          "reference_cell": "H1",
+          "any": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.1857,
+              "reference": 0.2571
+            },
+            "delta": -0.0714,
+            "ci95": [
+              -0.1711,
+              0.0286
+            ],
+            "p": 0.2790720927907209,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.0571,
+              "reference": 0.1
+            },
+            "delta": -0.0429,
+            "ci95": [
+              -0.1184,
+              0.0299
+            ],
+            "p": 0.45435456454354567,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "gaps_dropped": {
+            "any": {
+              "bugs": 68,
+              "clusters": 54,
+              "rate": {
+                "variant": 0.1912,
+                "reference": 0.25
+              },
+              "delta": -0.0588,
+              "ci95": [
+                -0.1594,
+                0.0429
+              ],
+              "p": 0.39986001399860016,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 68,
+              "clusters": 54,
+              "rate": {
+                "variant": 0.0588,
+                "reference": 0.1029
+              },
+              "delta": -0.0441,
+              "ci95": [
+                -0.1212,
+                0.0299
+              ],
+              "p": 0.46015398460153983,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "location_only": {
+            "any": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.3857,
+                "reference": 0.4286
+              },
+              "delta": -0.0429,
+              "ci95": [
+                -0.1667,
+                0.0857
+              ],
+              "p": 0.6677332266773323,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.0714,
+                "reference": 0.1143
+              },
+              "delta": -0.0429,
+              "ci95": [
+                -0.125,
+                0.0429
+              ],
+              "p": 0.508049195080492,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "any_guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 0.9565,
+              "reference": 0.9565
+            },
+            "limit": 2,
+            "delta": 0,
+            "ci95": [
+              -0.3913,
+              0.3913
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "any_guard_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 0.9565,
+              "reference": 0.9565
+            },
+            "limit": 2,
+            "delta": 0,
+            "ci95": [
+              -0.3913,
+              0.3913
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "any_guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 1.3333,
+              "reference": 1
+            },
+            "limit": 2,
+            "delta": 0.3333,
+            "ci95": [
+              0,
+              1
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "clean_findings": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 1.4348,
+              "reference": 1.4783
+            },
+            "delta": -0.0435,
+            "ci95": [
+              -0.5217,
+              0.3913
+            ],
+            "reasons": []
+          },
+          "clean_findings_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 1.4348,
+              "reference": 1.4783
+            },
+            "delta": -0.0435,
+            "ci95": [
+              -0.5217,
+              0.3913
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate": {
+            "clean_prs": 23,
+            "rate": {
+              "variant": 0.5217,
+              "reference": 0.4783
+            },
+            "delta": 0.0435,
+            "ci95": [
+              -0.1739,
+              0.2609
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate_gaps_dropped": {
+            "clean_prs": 23,
+            "rate": {
+              "variant": 0.5217,
+              "reference": 0.4783
+            },
+            "delta": 0.0435,
+            "ci95": [
+              -0.1739,
+              0.2609
+            ],
+            "reasons": []
+          },
+          "bug_findings": {
+            "bug_prs": 70,
+            "per_pr": {
+              "variant": 1.7714,
+              "reference": 2.2714
+            },
+            "delta": -0.5,
+            "ci95": [
+              -0.8143,
+              -0.197
+            ],
+            "reasons": []
+          },
+          "bug_findings_gaps_dropped": {
+            "bug_prs": 68,
+            "per_pr": {
+              "variant": 1.8235,
+              "reference": 2.2941
+            },
+            "delta": -0.4706,
+            "ci95": [
+              -0.7879,
+              -0.1571
+            ],
+            "reasons": []
+          },
+          "guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 0.1739,
+              "reference": 0.087
+            },
+            "limit": 0.3,
+            "delta": 0.087,
+            "ci95": [
+              -0.087,
+              0.2609
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "guard_gaps_dropped": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 0.1739,
+              "reference": 0.087
+            },
+            "limit": 0.3,
+            "delta": 0.087,
+            "ci95": [
+              -0.087,
+              0.2609
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 0.3333,
+              "reference": 0
+            },
+            "limit": 0.3,
+            "delta": 0.3333,
+            "ci95": [
+              0,
+              1
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "per_protocol": null,
+          "strata": [
+            {
+              "stratum": "go",
+              "any": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.1364,
+                  "reference": 0.2727
+                },
+                "delta": -0.1364,
+                "ci95": [
+                  -0.28,
+                  0
+                ],
+                "p": 0.253974602539746,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.1364,
+                  "reference": 0.0455
+                },
+                "delta": 0.0909,
+                "ci95": [
+                  0,
+                  0.2273
+                ],
+                "p": 0.4981501849815019,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "insertion",
+              "any": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "modification",
+              "any": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.2063,
+                  "reference": 0.2857
+                },
+                "delta": -0.0794,
+                "ci95": [
+                  -0.1935,
+                  0.0308
+                ],
+                "p": 0.28777122287771223,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.0635,
+                  "reference": 0.1111
+                },
+                "delta": -0.0476,
+                "ci95": [
+                  -0.1311,
+                  0.0323
+                ],
+                "p": 0.45985401459854014,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "python",
+              "any": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.1304,
+                  "reference": 0.2174
+                },
+                "delta": -0.087,
+                "ci95": [
+                  -0.2273,
+                  0
+                ],
+                "p": 0.49575042495750427,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0.087
+                },
+                "delta": -0.087,
+                "ci95": [
+                  -0.2083,
+                  0
+                ],
+                "p": 0.49775022497750226,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "rust",
+              "any": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0.2857,
+                  "reference": 0
+                },
+                "delta": 0.2857,
+                "ci95": [
+                  0,
+                  0.6667
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "typescript",
+              "any": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.2778,
+                  "reference": 0.3889
+                },
+                "delta": -0.1111,
+                "ci95": [
+                  -0.3333,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.0556,
+                  "reference": 0.2222
+                },
+                "delta": -0.1667,
+                "ci95": [
+                  -0.3182,
+                  0
+                ],
+                "p": 0.2465753424657534,
+                "p_reason": null,
+                "p_holm": null
+              }
+            }
+          ]
+        },
+        "equal_spend": null,
+        "headroom": [
+          {
+            "severity": "any",
+            "bugs": 70,
+            "every_arm_caught": 13,
+            "no_arm_caught": 57,
+            "can_tell_apart": 0,
+            "room_above_plain": null
+          },
+          {
+            "severity": "blocking",
+            "bugs": 70,
+            "every_arm_caught": 4,
+            "no_arm_caught": 66,
+            "can_tell_apart": 0,
+            "room_above_plain": null
+          }
+        ],
+        "verdict": {
+          "label": "NO VERDICT",
+          "rule": "H3 has no gstack verdict, because its edition never activated unasked (R139)"
+        },
+        "exposure": null,
+        "gap_flags": []
+      },
+      {
+        "cell": "H4",
+        "harness": "claude-code",
+        "model": "particle:particle-1",
+        "primary": true,
+        "stopped_at_interim": null,
+        "units": {
+          "bugs": 70,
+          "clean": 23
+        },
+        "arms": [
+          {
+            "arm": "plain",
+            "pass": 1,
+            "sessions": 93,
+            "gaps": {
+              "unparseable": 2,
+              "failed": 3
+            },
+            "gap_share": 0.0538,
+            "gap_flag": false,
+            "skill_opened": 0,
+            "skill_opened_recorded": 0,
+            "activation_rate": null,
+            "contaminated": 1,
+            "findings_per_session": 2.1613,
+            "bug_findings_per_pr": 2.3143,
+            "clean_findings_per_pr": 1.6957,
+            "clean_any_places_per_pr": 1.3478,
+            "clean_any_finding_rate": 0.7391,
+            "blocking_share_of_findings": 0.1244,
+            "caught_given_blocking": 0.3158,
+            "unmatched_blocking_per_bug_session": 0.2286,
+            "neutral_blocking": 0,
+            "neutral_share_of_clean_blocking": 0,
+            "neutral_any": 6,
+            "neutral_share_of_clean_any": 0.1538,
+            "usd_per_session": 0.2457,
+            "unpriced_sessions": 0,
+            "usd_per_caught_bug": 0.9273,
+            "median_wall_seconds": 243
+          },
+          {
+            "arm": "told",
+            "pass": 1,
+            "sessions": 93,
+            "gaps": {
+              "failed": 2,
+              "timeout": 2,
+              "unparseable": 3
+            },
+            "gap_share": 0.0753,
+            "gap_flag": false,
+            "skill_opened": 93,
+            "skill_opened_recorded": 93,
+            "activation_rate": 1,
+            "contaminated": 0,
+            "findings_per_session": 6.6989,
+            "bug_findings_per_pr": 7.2571,
+            "clean_findings_per_pr": 5,
+            "clean_any_places_per_pr": 2.9565,
+            "clean_any_finding_rate": 0.8261,
+            "blocking_share_of_findings": 0.1316,
+            "caught_given_blocking": 0.3864,
+            "unmatched_blocking_per_bug_session": 0.6714,
+            "neutral_blocking": 5,
+            "neutral_share_of_clean_blocking": 0.3571,
+            "neutral_any": 20,
+            "neutral_share_of_clean_any": 0.1739,
+            "usd_per_session": 3.0918,
+            "unpriced_sessions": 0,
+            "usd_per_caught_bug": 8.1466,
+            "median_wall_seconds": 793
+          }
+        ],
+        "told": {
+          "variant": "told",
+          "reference": "plain",
+          "reference_cell": "H4",
+          "any": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.4286,
+              "reference": 0.3
+            },
+            "delta": 0.1286,
+            "ci95": [
+              0.0455,
+              0.2121
+            ],
+            "p": 0.012198780121987801,
+            "p_reason": null,
+            "p_holm": 0.0245975402459754
+          },
+          "blocking": {
+            "bugs": 70,
+            "clusters": 55,
+            "rate": {
+              "variant": 0.2429,
+              "reference": 0.0857
+            },
+            "delta": 0.1571,
+            "ci95": [
+              0.0822,
+              0.2394
+            ],
+            "p": 0.0007999200079992001,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "gaps_dropped": {
+            "any": {
+              "bugs": 60,
+              "clusters": 49,
+              "rate": {
+                "variant": 0.5,
+                "reference": 0.35
+              },
+              "delta": 0.15,
+              "ci95": [
+                0.0517,
+                0.2462
+              ],
+              "p": 0.012698730126987301,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 60,
+              "clusters": 49,
+              "rate": {
+                "variant": 0.2833,
+                "reference": 0.1
+              },
+              "delta": 0.1833,
+              "ci95": [
+                0.0984,
+                0.2759
+              ],
+              "p": 0.0007999200079992001,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "location_only": {
+            "any": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.6571,
+                "reference": 0.4429
+              },
+              "delta": 0.2143,
+              "ci95": [
+                0.1169,
+                0.3182
+              ],
+              "p": 0.00029997000299970003,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 70,
+              "clusters": 55,
+              "rate": {
+                "variant": 0.3143,
+                "reference": 0.1
+              },
+              "delta": 0.2143,
+              "ci95": [
+                0.1216,
+                0.3143
+              ],
+              "p": 0.00009999000099990002,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          "any_guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 2.9565,
+              "reference": 1.3478
+            },
+            "limit": 2,
+            "delta": 1.6087,
+            "ci95": [
+              0.9565,
+              2.2609
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "any_guard_gaps_dropped": {
+            "clean_prs": 22,
+            "per_pr": {
+              "variant": 3.0909,
+              "reference": 1.3636
+            },
+            "limit": 2,
+            "delta": 1.7273,
+            "ci95": [
+              1.0909,
+              2.3636
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "any_guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 2,
+              "reference": 1.3333
+            },
+            "limit": 2,
+            "delta": 0.6667,
+            "ci95": [
+              0,
+              2
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "clean_findings": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 5,
+              "reference": 1.6957
+            },
+            "delta": 3.3043,
+            "ci95": [
+              2.1739,
+              4.5217
+            ],
+            "reasons": []
+          },
+          "clean_findings_gaps_dropped": {
+            "clean_prs": 22,
+            "per_pr": {
+              "variant": 5.2273,
+              "reference": 1.6818
+            },
+            "delta": 3.5455,
+            "ci95": [
+              2.4545,
+              4.6818
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate": {
+            "clean_prs": 23,
+            "rate": {
+              "variant": 0.8261,
+              "reference": 0.7391
+            },
+            "delta": 0.087,
+            "ci95": [
+              -0.1304,
+              0.3043
+            ],
+            "reasons": []
+          },
+          "clean_any_finding_rate_gaps_dropped": {
+            "clean_prs": 22,
+            "rate": {
+              "variant": 0.8636,
+              "reference": 0.7273
+            },
+            "delta": 0.1364,
+            "ci95": [
+              -0.0455,
+              0.3182
+            ],
+            "reasons": []
+          },
+          "bug_findings": {
+            "bug_prs": 70,
+            "per_pr": {
+              "variant": 7.2571,
+              "reference": 2.3143
+            },
+            "delta": 4.9429,
+            "ci95": [
+              4.0667,
+              5.8472
+            ],
+            "reasons": []
+          },
+          "bug_findings_gaps_dropped": {
+            "bug_prs": 60,
+            "per_pr": {
+              "variant": 7.9667,
+              "reference": 2.5333
+            },
+            "delta": 5.4333,
+            "ci95": [
+              4.5606,
+              6.3729
+            ],
+            "reasons": []
+          },
+          "guard": {
+            "clean_prs": 23,
+            "per_pr": {
+              "variant": 0.3913,
+              "reference": 0.087
+            },
+            "limit": 0.3,
+            "delta": 0.3043,
+            "ci95": [
+              0.087,
+              0.5652
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "guard_gaps_dropped": {
+            "clean_prs": 22,
+            "per_pr": {
+              "variant": 0.4091,
+              "reference": 0.0909
+            },
+            "limit": 0.3,
+            "delta": 0.3182,
+            "ci95": [
+              0.0909,
+              0.5909
+            ],
+            "holds": false,
+            "reasons": []
+          },
+          "guard_strict": {
+            "clean_prs": 3,
+            "per_pr": {
+              "variant": 0,
+              "reference": 0
+            },
+            "limit": 0.3,
+            "delta": 0,
+            "ci95": [
+              0,
+              0
+            ],
+            "holds": true,
+            "reasons": []
+          },
+          "per_protocol": null,
+          "strata": [
+            {
+              "stratum": "go",
+              "any": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.4545,
+                  "reference": 0.2727
+                },
+                "delta": 0.1818,
+                "ci95": [
+                  0.0455,
+                  0.3333
+                ],
+                "p": 0.1311868813118688,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 22,
+                "clusters": 15,
+                "rate": {
+                  "variant": 0.2727,
+                  "reference": 0.0909
+                },
+                "delta": 0.1818,
+                "ci95": [
+                  0.0435,
+                  0.35
+                ],
+                "p": 0.11858814118588142,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "insertion",
+              "any": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0.1429,
+                  "reference": 0.1429
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 7,
+                "rate": {
+                  "variant": 0.1429,
+                  "reference": 0.1429
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "modification",
+              "any": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.4603,
+                  "reference": 0.3175
+                },
+                "delta": 0.1429,
+                "ci95": [
+                  0.05,
+                  0.2414
+                ],
+                "p": 0.010798920107989201,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 63,
+                "clusters": 50,
+                "rate": {
+                  "variant": 0.254,
+                  "reference": 0.0794
+                },
+                "delta": 0.1746,
+                "ci95": [
+                  0.0882,
+                  0.2667
+                ],
+                "p": 0.0007999200079992001,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "python",
+              "any": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.3478,
+                  "reference": 0.3043
+                },
+                "delta": 0.0435,
+                "ci95": [
+                  0,
+                  0.1429
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 23,
+                "clusters": 20,
+                "rate": {
+                  "variant": 0.2174,
+                  "reference": 0.1304
+                },
+                "delta": 0.087,
+                "ci95": [
+                  0,
+                  0.2083
+                ],
+                "p": 0.49105089491050896,
+                "p_reason": null,
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "rust",
+              "any": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0.2857,
+                  "reference": 0.4286
+                },
+                "delta": -0.1429,
+                "ci95": [
+                  -0.5,
+                  0
+                ],
+                "p": 1,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 7,
+                "clusters": 6,
+                "rate": {
+                  "variant": 0,
+                  "reference": 0
+                },
+                "delta": 0,
+                "ci95": [
+                  0,
+                  0
+                ],
+                "p": null,
+                "p_reason": "floor: neither arm found any bug",
+                "p_holm": null
+              }
+            },
+            {
+              "stratum": "typescript",
+              "any": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.5556,
+                  "reference": 0.2778
+                },
+                "delta": 0.2778,
+                "ci95": [
+                  0.1111,
+                  0.45
+                ],
+                "p": 0.06229377062293771,
+                "p_reason": null,
+                "p_holm": null
+              },
+              "blocking": {
+                "bugs": 18,
+                "clusters": 14,
+                "rate": {
+                  "variant": 0.3333,
+                  "reference": 0.0556
+                },
+                "delta": 0.2778,
+                "ci95": [
+                  0.1111,
+                  0.4444
+                ],
+                "p": 0.06109389061093891,
+                "p_reason": null,
+                "p_holm": null
+              }
+            }
+          ]
+        },
+        "installed": null,
+        "versus": null,
+        "equal_spend": null,
+        "headroom": [
+          {
+            "severity": "any",
+            "bugs": 70,
+            "every_arm_caught": 20,
+            "no_arm_caught": 39,
+            "can_tell_apart": 11,
+            "room_above_plain": 0.1429
+          },
+          {
+            "severity": "blocking",
+            "bugs": 70,
+            "every_arm_caught": 6,
+            "no_arm_caught": 53,
+            "can_tell_apart": 11,
+            "room_above_plain": 0.1571
+          }
+        ],
+        "verdict": {
+          "label": "NO VERDICT",
+          "rule": "the judge check on plain and the judge check on told has not been read"
+        },
+        "exposure": "pass",
+        "gap_flags": []
+      }
+    ]
+  },
+  "decisions": [
+    {
+      "cell": "H1",
+      "decision": "continue",
+      "rule": "neither stop bound was crossed"
+    },
+    {
+      "cell": "H2",
+      "decision": "continue",
+      "rule": "neither stop bound was crossed"
+    },
+    {
+      "cell": "H4",
+      "decision": "continue",
+      "rule": "neither stop bound was crossed"
+    }
+  ]
+}
