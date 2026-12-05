@@ -1,0 +1,15 @@
+{
+  "run": "2026-12-05-always-on-week-qm",
+  "about": "The always-on week QM re-evaluation on yc-software/qm main@bb78521e: the frozen analysis (scripts/week-analysis.py), the paired comparison, R111 part-ran check and PostgreSQL scope audit (scripts/week-qm-compare.py), the legacy QM scope summary (scripts/week-qm-misses.py), and the clean-arm contamination audit (scripts/prompt-archaeology/clean-arm-audit.ts), run on the merged results directory with all 40 trial folders.",
+  "steps": [],
+  "not_rebuilt": [
+    {
+      "what": "The merged trial list and shard records (results/merged/, results/shards/qm-native/)",
+      "reason": "They were written by the counted run itself on commit 9553d08469975e269d047b683d24699fa66627bf; verify uses them as this run's receipts."
+    },
+    {
+      "what": "The frozen analysis, paired comparison, R111 part-ran check, PostgreSQL scope audit, legacy miss summary, clean-arm audit (results/analysis/analysis.json, analysis.md, compare.json, compare.md, part-ran.json, qm-audit.json, qm-misses.json, clean-arm-audit.json) and every number in report.md",
+      "reason": "The scripts read each trial's folder (turn transcripts, event logs, QM PostgreSQL database dumps, harness ready records, and metering-proxy usage log), which stay in the private raw archive raw-always-on-week-qm-2026-12 (manifest sha256 7149498a3748cc03982635ab732888f687b33da04c20de2b1d79a2fd6bc0c79c), not in the public repository. reproduce.md gives the exact commands."
+    }
+  ]
+}

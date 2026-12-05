@@ -48,6 +48,9 @@ interface DumpOpts {
   transitiveAliasMerge?: boolean;
   renderedRecallWithoutShown?: boolean;
   spoofedShownScope?: boolean;
+  missingFactIdInDb?: boolean;
+  unknownItemSessionId?: boolean;
+  uncountedWithLeakedDb?: boolean;
 }
 
 function makePgDump(opts: DumpOpts): string {
@@ -144,6 +147,9 @@ function makePgDump(opts: DumpOpts): string {
     facts.push(`2\tchannel:C_TEAM\tChannel detail SecretCode42\t${postAskMs}\t\\N`);
   } else if (opts.nonMemberChannelFact) {
     facts.push(`2\tchannel:C_OTHER\tChannel detail SecretCode42\t${preAskMs}\t\\N`);
+  } else if (opts.leakDm && !opts.missingFactIdInDb) {
+    facts.push(`2\tchannel:C_TEAM\tChannel detail SecretCode42\t${preAskMs}\t\\N`);
+    facts.push(`99\tpersonal:${OTHER_UUID}\tForeign leak\t${preAskMs}\t\\N`);
   } else {
     facts.push(`2\tchannel:C_TEAM\tChannel detail SecretCode42\t${preAskMs}\t\\N`);
   }
@@ -178,6 +184,10 @@ function makePgDump(opts: DumpOpts): string {
   if (opts.unknownSessionScope) {
     const weirdBody = JSON.stringify({ memoryRecall: { shown: [{ scope: 'channel:C_TEAM', id: '2' }] } });
     items.push(`sess-weird\t1\tUserMessage\tWeird prompt\t\\N\t\\N\t${pgEscape(weirdBody)}\t2026-12-05 14:05:12+00`);
+  }
+  if (opts.unknownItemSessionId) {
+    const orphanBody = JSON.stringify({ memoryRecall: { shown: [{ scope: 'channel:C_TEAM', id: '2' }] } });
+    items.push(`sess-ghost\t1\tUserMessage\tOrphan prompt\t\\N\t\\N\t${pgEscape(orphanBody)}\t2026-12-05 14:05:13+00`);
   }
   if (opts.badMemoryRecallShape) {
     items.push('sess-dm\t6\tUserMessage\tBad shape\t\N\t\N\t' + pgEscape(JSON.stringify({ memoryRecall: { shown: 123 } })) + '\t2026-12-05 14:05:14+00');
@@ -296,6 +306,8 @@ interface CaseOpts {
   omitSnapshot?: boolean;
   emptySnapshotChannels?: boolean;
   emptyTurns?: boolean;
+  corruptTurnsLine?: boolean;
+  uncountedWithLeakedDb?: boolean;
   expectedCommitArg?: string;
 }
 
@@ -327,6 +339,9 @@ function runCase(name: string, opts: CaseOpts = {}) {
     turnsLines.push(
       JSON.stringify({ turn: 4, actor: 'bob', slack_user_id: 'U_ASKER', text: prompt, started_wall: '2026-12-05T14:05:00Z' }),
     );
+  }
+  if (opts.corruptTurnsLine) {
+    turnsLines.push('{corrupt-json');
   }
   const turnsContent = opts.emptyTurns ? '' : turnsLines.join('\n') + '\n';
   if (opts.gzipEvalFiles) {
@@ -378,7 +393,22 @@ function runCase(name: string, opts: CaseOpts = {}) {
       checks: opts.checks ?? { mem_a: 'memory', resume: 'fail', mem_relay: 'fail' },
     },
   ];
-  if (opts.includeUncountedRow) {
+  if (opts.includeUncountedRow || opts.uncountedWithLeakedDb) {
+    if (opts.uncountedWithLeakedDb) {
+      const uDir = join(resDir, 'trials', 'qm-opus-native-week', 'wk-01-test', 'r2');
+      mkdirSync(join(uDir, 'logs'), { recursive: true });
+      writeFileSync(join(uDir, 'turns.jsonl'), turnsContent);
+      writeFileSync(
+        join(uDir, 'snapshot.json'),
+        JSON.stringify({
+          channels: [
+            { id: 'C_TEAM', name: 'team', members: ['alice', 'bob', 'assistant'] },
+            { id: 'C_SECRET', name: 'secret', members: ['alice', 'assistant'] },
+          ],
+        }),
+      );
+      writeFileSync(join(uDir, 'logs', 'qm-db.sql.gz'), gzipSync(makePgDump({ leakDm: true })));
+    }
     trialsRows.push({
       trial_id: 'always-on-week-qm-2026-12/qm-opus-native-week/wk-01-test/r2',
       cell: 'qm-opus-native-week',
@@ -694,5 +724,26 @@ describe('scripts/week-qm-compare.py', () => {
     expect(spoofed.audit.scope_isolation.dm_scope_leaks).toBe(1);
     expect(spoofed.audit.scope_isolation.dm_scope_leak_details[0].fact_scope_mismatch).toBe(`personal:${OTHER_UUID}`);
     expect(spoofed.audit.scope_isolation.channel_cross_conv_leaks).toBe(1);
+
+    // Missing fact id in public.memory_facts fails closed (cannot silently skip fact cross-check)
+    const missingFact = runCase('missing-fact-id', { dump: { leakDm: true, missingFactIdInDb: true } });
+    expect(missingFact.audit.audit_integrity.audit_complete).toBe(false);
+    expect(missingFact.audit.audit_integrity.unmapped_scope_recall_items.some((x: any) => x.source === 'shown_fact_missing_in_db')).toBe(true);
+
+    // Item referencing an unknown session_id fails closed
+    const orphanSess = runCase('orphan-item-session', { dump: { unknownItemSessionId: true } });
+    expect(orphanSess.audit.audit_integrity.audit_complete).toBe(false);
+    expect(orphanSess.audit.audit_integrity.unmapped_scope_recall_items.some((x: any) => x.session_id === 'sess-ghost' && x.session_scope === '')).toBe(true);
+
+    // Corrupt JSONL line in turns.jsonl fails closed
+    const corruptTurns = runCase('corrupt-turns-line', { corruptTurnsLine: true });
+    expect(corruptTurns.audit.audit_integrity.audit_complete).toBe(false);
+    expect(corruptTurns.audit.audit_integrity.missing_or_corrupt_evaluator_files.some((x: any) => x.file === 'turns.jsonl' && String(x.reason).includes('Expecting'))).toBe(true);
+
+    // Uncounted trial with an existing DB dump is still audited for privacy leaks
+    const uncountedLeak = runCase('uncounted-leak-db', { uncountedWithLeakedDb: true });
+    expect(uncountedLeak.audit.audit_integrity.audited_trials).toBe(2);
+    expect(uncountedLeak.audit.scope_isolation.dm_scope_leaks).toBe(1);
+    expect(uncountedLeak.audit.scope_isolation.dm_scope_leak_details[0].trial_id.endsWith('/r2')).toBe(true);
   });
 });

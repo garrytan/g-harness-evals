@@ -3590,6 +3590,21 @@
           "covers": "all 10 counted review shards (two halves of five) with session transcripts, proxy captures and run logs, the half-1 and half-2 matching-judge runs, the final judge check, the clean-PR execution check with its per-flag details and sandbox preparation scripts, the scored session table, the final analysis, the half-way look, the final exclusions and run notes"
         }
       ]
+    },
+    "2026-12-05-always-on-week-qm": {
+      "status": "archived",
+      "raw": [
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-always-on-week-qm-2026-12/always-on-week-qm-2026-12.manifest.json",
+          "manifest_sha256": "7149498a3748cc03982635ab732888f687b33da04c20de2b1d79a2fd6bc0c79c",
+          "bytes": 4416820,
+          "files": 9013,
+          "parts": 1,
+          "why_private": "raw transcripts carry the harness vendors' own system prompts, task text and simulated-world credentials, which are not ours to publish",
+          "covers": "the counted run (qm-native shard, 40 trials on yc-software/qm main@bb78521e) plus the 2-trial Stage-0 smoke, with controller logs, results, trial folders, harness state, metering-proxy usage logs, and QM PostgreSQL database dumps"
+        }
+      ]
     }
   },
   "other": {
