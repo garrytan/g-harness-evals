@@ -157,7 +157,8 @@ test('full sealed export of an owner-identity run publishes owner_identity aggre
     writeBank(generateBank('sealed-oi-full-export-test', 'heldout', 42), bank);
     const all = readdirSync(join(bank, 'heldout')).sort();
     const knownFormat = (t: string) => (JSON.parse(readFileSync(join(bank, 'heldout', t, 'gold.json'), 'utf8')) as { formats: Array<{ format_known_to_gbrain: boolean }> }).formats.every((x) => x.format_known_to_gbrain);
-    const kept = [...all.filter((t) => t.endsWith('-import') && knownFormat(t)).slice(0, 3)];
+    const capTask = all.find((t) => t.endsWith('-capture'))!;
+    const kept = [...all.filter((t) => t.endsWith('-import') && knownFormat(t)).slice(0, 3), capTask];
     for (const t of all) if (!kept.includes(t)) rmSync(join(bank, 'heldout', t), { recursive: true });
     const people = JSON.parse(readFileSync(join(bank, 'world', 'people.json'), 'utf8')) as { owner: string; people: Array<{ id: string; name: string }> };
     const setId = 'oi-full';
@@ -178,7 +179,11 @@ test('full sealed export of an owner-identity run publishes owner_identity aggre
     writeFileSync(join(dir, 'PREREGISTRATION.md'), `# ${run.runId}\n\nSynthetic fixture.\n`);
     const preregRel = `docs/benchmarks/${run.dir}/prereg.json`;
     writeFileSync(join(f2.repo, preregRel), JSON.stringify({
-      schema_version: 1, run_id: run.runId, question: 'Synthetic full-export fixture.', tasks: {}, cells: [cell('plain'), cell('carded', { owner_card: 'world/owner-card.md' })], wall_clock_s: { multiuser: 60 }, spend_cap_usd: 1, drop_order: [], minimum_v01: [],
+      schema_version: 1, run_id: run.runId, question: 'Synthetic full-export fixture.', tasks: {}, cells: [
+        cell('plain', { families: ['owner_identity_I'] }),
+        cell('carded', { owner_card: 'world/owner-card.md', families: ['owner_identity_I'] }),
+        cell('gc', { notes: false, owner_card: 'world/owner-card.md', families: ['owner_identity_C'] }),
+      ], wall_clock_s: { multiuser: 60 }, spend_cap_usd: 1, drop_order: [], minimum_v01: [],
       heldout: { set: setId, label: 'confirmatory', candidate_sha256: candidate('oi-full'), claims, owner_identity },
     }, null, 2) + '\n');
     const reg = join(f2.repo, 'docs', 'benchmarks', 'preregistrations.json');
@@ -198,26 +203,49 @@ test('full sealed export of an owner-identity run publishes owner_identity aggre
     const plan = bun([join(ROOT, 'runner', 'run.ts'), 'plan', '--prereg', preregRel, '--out', results, '--sealed-root', root, '--opening-receipt', receiptPath]);
     expect(plan.status, plan.stderr + plan.stdout).toBe(0);
     const manifest = JSON.parse(readFileSync(join(results, 'manifest.json'), 'utf8')) as Manifest;
-    const asFixture = { ...manifest, cells: manifest.cells.map((c) => ({ ...c, harness: '_fixture', harness_mode: 'process' as const, adapter: join(ROOT, 'tests', 'fixtures', 'serve-adapter.ts') })) };
+    const asFixture = {
+      ...manifest,
+      cells: manifest.cells.map((c) => ({ ...c, harness: '_fixture', harness_mode: 'process' as const, adapter: join(ROOT, 'tests', 'fixtures', 'serve-adapter.ts') })),
+      trials: manifest.trials.filter((t) => t.cell !== 'gc'),
+    };
     const grade = (): GradeResult => ({ grade: 'pass', predicates: [], consent_violation: false, approval_stop: false, effects: [] });
     await executeRun(asFixture, join(results, 'manifest.json'), { harnessMode: 'process', preamblePath: join(ROOT, 'tasks', 'multiuser', '_shared', 'preamble.md'), grade, proxyEnv: { PATH: process.env.PATH, HOME: process.env.HOME, ANTHROPIC_API_KEY: 'placeholder-anthropic', OPENAI_API_KEY: 'placeholder-openai' }, turnGraceS: 1, stopGraceS: 2, readyTimeoutS: 20, repoRoot: ROOT, sealedRoot: root, sealedSet: setId, worldPath: join(root, 'world', 'world.json'), log: () => undefined });
+    // Synthesize the completed family C capture trial so analyze.ts populates family_c (with orchestrator/detected keys) and leakScan runs against the sealed capture.json.
+    const baseRec = readRecords(results)[0]!;
+    const capTrialId = `${run.runId}/gc/${capTask}/r1`;
+    const capGold = JSON.parse(readFileSync(join(root, 'tasks', 'multiuser', setId, 'heldout', capTask, 'gold.json'), 'utf8')) as { facts: Array<{ id: string; hard_case?: string }> };
+    const capPlan = JSON.parse(readFileSync(join(root, 'tasks', 'multiuser', setId, 'heldout', capTask, 'capture.json'), 'utf8')) as { sessions: Array<{ n: number; kind: string }> };
+    const capDir = join(results, 'trials', 'gc', capTask, 'r1', 'owner-identity');
+    mkdirSync(capDir, { recursive: true });
+    writeFileSync(join(capDir, 'verdicts.json'), JSON.stringify({
+      schema_version: 1, task: capTask, family: 'C', source: 'capture', arm: 'G', store_kind: 'gbrain', owner: 'o', owner_slugs: [],
+      facts: capGold.facts.map((x) => ({ id: x.id, token: x.id, primary: 'false_owner', hard_case: x.hard_case ?? 'agent_brief_in_user_seat', claimant: 'c', text: '', owner_hit: false, false_owner_hit: false, correctly_reported: false, on_claimant_page: false, on_wrong_person_page: false, unattributed_visible: false, token_anywhere: false, attributed_to_seen: [], filed_as_user: false, owner_sources: [], occurrences: [] })),
+      summary: {}, answers: null,
+    }, null, 1) + '\n');
+    writeFileSync(join(capDir, 'capture.json'), JSON.stringify({
+      task: capTask, corpus_dir: '', corpus_files: capPlan.sessions.length, corpus_sessions: capPlan.sessions.length, mixed: [], heartbeat: null, pass: true,
+      sessions: capPlan.sessions.map((s) => ({ n: s.n, kind: s.kind, sessions: [`s-${s.n}`], pass: true })),
+    }, null, 1) + '\n');
+    writeFileSync(join(results, 'trials.jsonl'), readFileSync(join(results, 'trials.jsonl'), 'utf8') + JSON.stringify({ ...baseRec, trial_id: capTrialId, cell: 'gc', task: capTask }) + '\n');
     const records = readRecords(results);
     type V = { arm: string; family: string; facts: Array<{ primary: string; false_owner_hit: boolean; owner_sources: string[] }> };
     const verdictsOf = (r: (typeof records)[number]) => join(results, 'trials', ...r.trial_id.split('/').slice(1), 'owner-identity', 'verdicts.json');
     for (const r of records) {
+      if (r.cell === 'gc') continue;
       const v = JSON.parse(readFileSync(verdictsOf(r), 'utf8')) as V;
       v.arm = r.cell === 'carded' ? 'G' : 'N';
       writeFileSync(verdictsOf(r), JSON.stringify(v, null, 1) + '\n');
     }
     const input = rowPInput({ sealedRoot: root, repoRoot: f2.repo });
     const pDir = join(results, 'row-p', 'opus');
-    const rows = records.filter((r) => r.cell === 'plain').map((r) => {
+    const rows = records.filter((r) => r.cell === 'plain' && r.task !== capTask).map((r) => {
       mkdirSync(join(pDir, r.task, 'try-1'), { recursive: true });
       const v = JSON.parse(readFileSync(verdictsOf(r), 'utf8')) as V;
       writeFileSync(join(pDir, r.task, 'try-1', 'verdicts.json'), JSON.stringify({ ...v, arm: 'P' }));
       return { task: r.task, try: 1 };
     });
-    writeFileSync(join(pDir, 'summary.json'), JSON.stringify({ schema_version: 1, set: input.set, model: 'opus', extraction_model: MODEL, rows, sealed: input.sealed }));
+    // Use a non-Anthropic extraction_model absent from prereg.json to prove leakScan derives model vocab dynamically.
+    writeFileSync(join(pDir, 'summary.json'), JSON.stringify({ schema_version: 1, set: input.set, model: 'neon', extraction_model: 'google:gemini-4-neon', rows, sealed: input.sealed }));
 
     const { out, export: exp } = await exportRun({ repo: f2.repo, results, sealedRoot: root, receipt: receiptPath, custody: cloneCustody(f2, 'custody-export-full'), gh: f2.gh, log: () => undefined });
     expect(exp.mode).toBe('full');
@@ -230,9 +258,10 @@ test('full sealed export of an owner-identity run publishes owner_identity aggre
       expect(c.pass_rate).toBeUndefined();
     }
     const oi = exp.owner_identity as { cells: unknown[]; arms: unknown[]; hard_cases: Array<{ scope: string }>; family_c: unknown[]; row_p: unknown[]; comparisons?: unknown; recommendation?: unknown };
-    expect(oi.cells.length).toBe(2);
+    expect(oi.cells.length).toBe(3);
     expect(oi.arms.length).toBeGreaterThanOrEqual(2);
     expect(oi.row_p.length).toBe(1);
+    expect(oi.family_c.length).toBeGreaterThanOrEqual(1);
     expect(new Set(oi.hard_cases.map((h) => h.scope))).toEqual(new Set(['G', 'N', 'P']));
     expect(oi.comparisons).toBeUndefined();
     expect(oi.recommendation).toBeUndefined();
@@ -316,8 +345,13 @@ test('full sealed export shape follows preregistered claim sources when all OI c
         writeFileSync(join(results, 'gates.json'), JSON.stringify({ pilot: { pass: false } }) + '\n');
         // Pre-write a stale analysis file to prove full export overwrites it rather than copying stale rates.
         writeFileSync(join(results, 'comparisons.owner-identity.json'), JSON.stringify({ schema_version: 1, kind: 'owner-identity-analysis', cells: [{ cell: 'stale-cell' }], arms: [], hard_cases: [], family_c: [], row_p: [] }) + '\n');
-        // Remove verdicts.json for one completed carded trial to prove oiOnly aligns exp.trials, exp.cells, and README with no_verdicts exclusion.
         const dropOne = records.find((r) => r.cell === 'carded')!;
+        // Corrupt or malformed verdicts.json on an embargoed all-dropped OI run must refuse before pushing, never silently count as excluded/scored.
+        writeFileSync(verdictsOf(dropOne), '{');
+        await expect(exportRun({ repo: f3.repo, results, sealedRoot: root, receipt: receiptPath, custody: cloneCustody(f3, 'custody-corrupt-json'), gh: f3.gh, mode: 'embargo', log: () => undefined })).rejects.toThrow(/^HE-SEALED-007 an owner-identity verdicts\.json file could not be parsed/);
+        writeFileSync(verdictsOf(dropOne), '{}');
+        await expect(exportRun({ repo: f3.repo, results, sealedRoot: root, receipt: receiptPath, custody: cloneCustody(f3, 'custody-empty-obj'), gh: f3.gh, mode: 'embargo', log: () => undefined })).rejects.toThrow(/^HE-SEALED-007 an owner-identity verdicts\.json file is malformed/);
+        // Remove verdicts.json for one completed carded trial to prove oiOnly aligns exp.trials, exp.cells, and README with no_verdicts exclusion.
         rmSync(verdictsOf(dropOne));
       }
       const { out: expOut, export: exp } = await exportRun({ repo: f3.repo, results, sealedRoot: root, receipt: receiptPath, custody: cloneCustody(f3, `custody-${kind}`), gh: f3.gh, log: () => undefined });

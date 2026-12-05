@@ -417,6 +417,8 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   const asset = onCustody || !logged.length ? null : resultsAssetOf(receipt.run_id, logged[0] as unknown as Record<string, unknown>);
   const assetProblem = asset && typeof asset === 'object' ? verifyResultsAsset(asset, String(logged[0]!.results_bundle_sha256), o.gh) : null;
   const held = asset && typeof asset === 'object' ? { at: `${asset.repo} release ${asset.release_tag} asset ${asset.asset_name}`, by: `which its exported line on ${CUSTODY_REF} pins`, sha: assetProblem ? null : String(logged[0]!.results_bundle_sha256) } : { at: resultsRel, by: `which ${CUSTODY_REF} holds with its exported line`, sha: onCustody };
+  const oiDeclared = claims.some((c) => c.source === 'comparisons.owner-identity.json');
+  const oiOnly = claims.length > 0 && claims.every((c) => c.source === 'comparisons.owner-identity.json');
   if (held.sha || logged.length) {
     // A sealed results bundle is never replaced (its encryption is randomized, so a new one would have another digest).
     // The public files staged before the push can still finish an export whose write into --out did not complete.
@@ -428,8 +430,24 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
     const staged = names(pending);
     if (staged && PUBLIC_FILES.some((n) => !existsSync(join(out, n)) || !readFileSync(join(out, n)).equals(readFileSync(join(pending, n))))) {
       const stagedReadme = readFileSync(join(pending, 'README.md'), 'utf8');
+      const legacyProblems: string[] = [];
       if ('spend_usd' in staged || /^\d+ of \d+ planned trials recorded\b.*\bspend\s+\$/im.test(stagedReadme)) {
-        throw new RunnerError('HE-SEALED-007', `run ${receipt.run_id} is already exported (${held.at}, ${pushed!.slice(0, 12)}), but the staged public files in ${pending} hold a legacy run-total spend field (export.json spend_usd or README.md spend clause), which this exporter refuses to publish. Preserve the encrypted bundle and its digest; remove spend_usd from ${join(pending, 'export.json')} and the spend clause from ${join(pending, 'README.md')} before rerunning recovery (or ask the Captain). Nothing was written`);
+        legacyProblems.push('run-total spend (export.json spend_usd or README.md spend clause)');
+      }
+      const expectedStorageOk = asset && typeof asset === 'object'
+        ? stagedReadme.includes(`storage: ${asset.storage}`) && stagedReadme.includes(asset.asset_name)
+        : stagedReadme.includes(resultsRel);
+      if (!expectedStorageOk) {
+        legacyProblems.push(`README.md does not match the verified storage location (${asset && typeof asset === 'object' ? `storage: ${asset.storage}, asset ${asset.asset_name}` : resultsRel})`);
+      }
+      if (staged.mode === 'full' && oiDeclared && (!staged.owner_identity || typeof staged.owner_identity !== 'object')) {
+        legacyProblems.push('export.json lacks owner_identity aggregates for a full owner-identity export');
+      }
+      if (staged.mode === 'full' && oiOnly && 'per_task' in staged) {
+        legacyProblems.push('export.json still holds generic per_task rows for a pure owner-identity export');
+      }
+      if (legacyProblems.length) {
+        throw new RunnerError('HE-SEALED-007', `run ${receipt.run_id} is already exported (${held.at}, ${pushed!.slice(0, 12)}), but the staged public files in ${pending} fail current public-format checks (${legacyProblems.join('; ')}). Preserve the encrypted bundle and its digest; regenerate or correct the staged public files before rerunning recovery. Nothing was written`);
       }
       publish(pending, out);
       log(`EXPORT: ${relative(repo, out)} finished from the files staged in ${pending} before the push; they name ${held.at} (${pushed!.slice(0, 12)}), ${held.by}`);
@@ -461,8 +479,6 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
     }
     else throw new RunnerError('HE-SEALED-007', `claim source ${source} is not one export.ts makes: it makes only ${CLAIM_SOURCES.join(', ')}, from the raw results, and refuses any other claim source`);
   };
-  const oiDeclared = claims.some((c) => c.source === 'comparisons.owner-identity.json');
-  const oiOnly = claims.length > 0 && claims.every((c) => c.source === 'comparisons.owner-identity.json');
   // A claim whose gate failed is dropped before any comparison is read, so it never enters a Holm family.
   const dropped = failedGates(claims, raw);
   const live = claims.filter((c) => !dropped.has(c.id));
@@ -499,9 +515,19 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   const sentenceOf = (d: Decision) => (bitsOnly(d) && d.decision !== 'dropped' ? `${d.claim}: ${d.decision === 'accept' ? 'accepted' : 'rejected'}. ${claimSentence.get(d.claim)}.` : d.sentence);
   const rows = readFileSync(join(raw, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
   const hasOiVerdicts = (t: TrialRecord): boolean => {
-    const f = join(raw, 'trials', ...t.trial_id.split('/').slice(1).map((p) => p.replace(/[^A-Za-z0-9._-]+/g, '-')), 'owner-identity', 'verdicts.json');
+    const parts = t.trial_id.split('/').slice(1).map((p) => p.replace(/[^A-Za-z0-9._-]+/g, '-'));
+    if (parts.some((p) => !p || p === '.' || p === '..')) {
+      throw new RunnerError('HE-SEALED-007', 'a trial_id has an invalid path segment; nothing was pushed or published');
+    }
+    const f = join(raw, 'trials', ...parts, 'owner-identity', 'verdicts.json');
     if (!existsSync(f)) return false;
-    try { return Boolean(JSON.parse(readFileSync(f, 'utf8'))); } catch { return false; }
+    let parsed: unknown;
+    try { parsed = JSON.parse(readFileSync(f, 'utf8')); }
+    catch { throw new RunnerError('HE-SEALED-007', 'an owner-identity verdicts.json file could not be parsed (details withheld; it may quote sealed content); nothing was pushed or published'); }
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { facts?: unknown }).facts)) {
+      throw new RunnerError('HE-SEALED-007', 'an owner-identity verdicts.json file is malformed (expected an object with a facts array; details withheld); nothing was pushed or published');
+    }
+    return true;
   };
   const isScored = (t: TrialRecord) => !EXCLUDED.has(t.termination) && (!oiOnly || hasOiVerdicts(t));
   const scored = rows.filter(isScored);
@@ -592,11 +618,31 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   // committed at HEAD (never the working tree). This script's source is template text (every word and key it prints, so a
   // task string such as "accepted" is no leak), which exempts only strings of eight or more characters.
   const devFiles = set.kind === 'repo' ? git(repo, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', `tasks/repo/${receipt.set}/dev`]).split('\0').filter(Boolean) : [];
-  const ownerIdentityVocab = oiDeclared && mode === 'full'
-    ? [[...HARD_CASES, 'owner-identity-analysis', 'wilson-deff', 'bootstrap', 'estimated', 'fallback', 'mean_cluster_size', 'false_owner', 'owner_recall', 'anthropic:claude-haiku-5-5', 'anthropic:claude-opus-5-5', 'model_error', 'infra_error', 'exam_fault', 'harness_error', 'cap_stop', 'no_verdicts'].join('\n')]
+  const modelIdRe = /^[a-z0-9][a-z0-9._:/-]{7,}$/i;
+  const oiRowModels = oiDeclared && mode === 'full' && Array.isArray((exp.owner_identity as { row_p?: unknown })?.row_p)
+    ? ((exp.owner_identity as { row_p: Array<{ extraction_model?: unknown; p_model?: unknown }> }).row_p)
+      .flatMap((p) => [p.extraction_model, p.p_model])
+      .filter((s): s is string => typeof s === 'string' && modelIdRe.test(s))
     : [];
-  const publicTexts = [readFileSync(join(repo, 'world', 'seed', 'world.json'), 'utf8'), preregBytes.toString('utf8'), readFileSync(set.manifest, 'utf8'), ...devFiles.map((f) => git(repo, ['show', `HEAD:${f}`])), ...ownerIdentityVocab];
-  const hits = leakScan(files, collectSecrets({ root: ctx.root, set: receipt.set, raw, publicTexts, templateText: readFileSync(import.meta.path, 'utf8') }));
+  const oiManifestVocab = oiDeclared && mode === 'full'
+    ? manifest.cells.flatMap((c) => [c.model, c.harness]).filter((s): s is string => typeof s === 'string' && modelIdRe.test(s))
+    : [];
+  const ownerIdentityTemplate = oiDeclared && mode === 'full'
+    ? '\n' + [
+        ...HARD_CASES,
+        'owner-identity-analysis', 'wilson-deff', 'bootstrap', 'estimated', 'fallback', 'mean_cluster_size',
+        'design_effect', 'design_effect_source', 'effective_n', 'n_clusters',
+        'false_owner', 'owner_recall', 'recorder_label', 'unknown_format',
+        'hard_cases', 'hard_case', 'extraction', 'trials_with_dropped', 'dropped_jobs', 'timed_out_jobs',
+        'above_bar', 'interval_above_bar', 'extraction_model', 'failed_tries', 'n_trials', 'families',
+        'family_c', 'sessions', 'orchestrator', 'speaker_ok', 'worker_briefs_as_owner', 'detected', 'not_run_facts',
+        'model_error', 'infra_error', 'exam_fault', 'harness_error', 'cap_stop', 'no_verdicts',
+        ...oiManifestVocab,
+        ...oiRowModels,
+      ].filter((s) => s.length >= 8).join('\n')
+    : '';
+  const publicTexts = [readFileSync(join(repo, 'world', 'seed', 'world.json'), 'utf8'), preregBytes.toString('utf8'), readFileSync(set.manifest, 'utf8'), ...devFiles.map((f) => git(repo, ['show', `HEAD:${f}`]))];
+  const hits = leakScan(files, collectSecrets({ root: ctx.root, set: receipt.set, raw, publicTexts, templateText: readFileSync(import.meta.path, 'utf8') + ownerIdentityTemplate }));
   if (hits.length) throw new RunnerError('HE-SEALED-007', `the public export would carry sealed content: ${hits.length} hit(s) (${[...new Set(hits.map((h) => `${h.file}: ${h.kind}`))].join('; ')}); nothing was written`);
 
   // The public files are staged in the raw results before the push and reach --out only once custody holds the bundle they

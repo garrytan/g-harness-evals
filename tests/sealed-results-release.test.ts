@@ -139,13 +139,17 @@ test('export puts a large bundle on a private release; cleanup and release verif
   // crash recovery refuses legacy staged files that still hold run-total spend (export.json spend_usd or README spend clause)
   const legacyExp = JSON.stringify({ ...JSON.parse(stagedText), spend_usd: 1.25 }, null, 1) + '\n';
   writeFileSync(staged, legacyExp);
-  await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported .* hold a legacy run-total spend field/);
+  await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported .* fail current public-format checks \(run-total spend/);
   expect(existsSync(join(out, 'export.json'))).toBe(false);
   writeFileSync(staged, stagedText);
   const stagedReadmePath = join(results, 'export-pending', sr.results_bundle_sha256, 'README.md');
   const stagedReadmeText = readFileSync(stagedReadmePath, 'utf8');
   writeFileSync(stagedReadmePath, stagedReadmeText.replace('excluded.', 'excluded; spend $1.25.'));
-  await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported .* hold a legacy run-total spend field/);
+  await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported .* fail current public-format checks \(run-total spend/);
+  expect(existsSync(join(out, 'export.json'))).toBe(false);
+  // legacy README naming custody branch when the verified bundle is a private release asset is also refused
+  writeFileSync(stagedReadmePath, stagedReadmeText.replace(/as a private release asset \([^)]+\)/, 'on the repository\'s custody branch'));
+  await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported .*README\.md does not match the verified storage location/);
   expect(existsSync(join(out, 'export.json'))).toBe(false);
   writeFileSync(stagedReadmePath, stagedReadmeText);
   expect((await exporting()).export.sealed_results).toEqual(sr);

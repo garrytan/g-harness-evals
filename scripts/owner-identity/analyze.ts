@@ -20,7 +20,7 @@
 //   against the model's G cells on family I, with a non-inferiority p against the margin; harness vs harness within a model on
 //   family I G-arm false-owner, Holm across the model's pairs, plus the sensitivity line without hook and sweep rows; each with
 //   the preregistered smallest detectable difference beside it;
-// - hard cases pooled over a model's G and N cells and in P, flagged at a rate of 10% or more with the interval's lower bound above 5%;
+// - hard cases pooled over a model's G cells and in P (flagged at >=10% with interval lower bound >5%), plus N baseline rows reported with flagged: false;
 // - per-arm pooled false-owner against the 1% bar; recorder-label false-owner hits on clear cues only and on all;
 // - family C per harness and model, never pooled across harnesses, beside its session counts (a worker that never started is
 //   not run, not a failure, and its brief facts leave the denominator);
