@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekMounts, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
+import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekMounts, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
 import { buildGo, checkGo, goFlags, interimMeteredUsd, leaseOf, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan } from '../scripts/frontier-harbor/week-plan.ts';
 import { BudgetRun, readLedgerKeySpend } from '../runner/ledger/budget-ledger.ts';
@@ -1435,6 +1435,33 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     delete legacy.phase;
     writeFileSync(file('sE'), JSON.stringify(legacy));
     expect(reconcileShardManifest({ ...base, manifestFile: file('sE'), shard: 'sE', machine: 'vm-rest', phase: 'rest', resume: false, weekRuns: ['c/w17/r1'], go }).action).toBe('phase_rest');
+    // A fresh rest VM manifest never lets --resume --phase look rerun look week-runs absent from its manifest.
+    expect(() => reconcileShardManifest({ ...base, manifestFile: file('sA'), shard: 'sA', machine: 'vm-a', phase: 'look', resume: true, weekRuns: ['c/w01/r1'] })).toThrow('HE-WEEK-002');
+    expect(() => reconcileShardManifest({ ...base, manifestFile: file('sA'), shard: 'sA', machine: 'vm-a', phase: 'look', resume: true, weekRuns: ['c/w01/r1'] })).toThrow('is not in shard sA manifest');
+  });
+
+  test('spendOf survives a torn usage line with a durable ledger, ignores non-numeric actual_usd, and resolveLeaseMaxOutputTokens preserves resumed Gemini caps', () => {
+    const d = makeTmp('week-spend-cap-');
+    const ledger = join(d, 'ledger.sqlite');
+    const usage = join(d, 'proxy-usage.ndjson');
+    const runId = 'run-res:gem:w1:r1';
+    const lease = BudgetRun.openLease({ runId, leaseUsd: 20, ledgerPath: ledger, maxOutputTokens: 128_000 });
+    const rid = lease.reserve(5, 'ticket-1');
+    lease.settle(rid, { usd: 3.5 });
+    // Torn trailing line and non-numeric actual_usd never throw SyntaxError or produce NaN when a ledger exists.
+    writeFileSync(usage, [
+      JSON.stringify({ key: 't1', outcome: 'forwarded', actual_usd: 1.5 }),
+      JSON.stringify({ key: 't1', outcome: 'refused', actual_usd: 'not-a-number' }),
+      '{"key":"t1","actual_usd":9.9',
+    ].join('\n'));
+    expect(spendOf({ usage, ledger, leaseRun: runId })).toBeCloseTo(3.5, 9);
+    expect(usageOf({ usage }, 't1').usage).toMatchObject({ requests: 1, usd: 1.5 });
+    // Without a ledger, a torn usage log still fails closed with HE-WEEK-009.
+    expect(() => spendOf({ usage, ledger: join(d, 'missing.sqlite'), leaseRun: runId })).toThrow('HE-WEEK-009');
+    // Resuming a legacy 128000-cap Gemini lease keeps 128000; fresh Gemini leases use the pin's 65536.
+    const pinModels = { 'google:gemini-4-carbon': { max_output_tokens: 65536 }, 'anthropic:claude-opus-5-5': { max_output_tokens: 128000 } };
+    expect(resolveLeaseMaxOutputTokens({ ledger, leaseRun: runId, fresh: false, cellModel: 'google:gemini-4-carbon', pinModels })).toBe(128_000);
+    expect(resolveLeaseMaxOutputTokens({ ledger, leaseRun: runId, fresh: true, cellModel: 'google:gemini-4-carbon', pinModels })).toBe(65_536);
   });
 
   test('week-pilot-evidence.py tightens Codex & Claude gstack activation without false-matching incidental path mentions', () => {
@@ -1455,6 +1482,10 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
       '  ("Read", {"file_path": "/root/.claude/skills/local-project-skill/SKILL.md"}),' ,
       '  ("Read", {"file_path": "/root/.codex/skills/.system/helper/SKILL.md"}),' ,
       '  ("Read", {"file_path": "/root/.agents/skills/gstack-setup-gbrain/SKILL.md"}),' ,
+      '  ("Bash", {"command": "grep -F \'.claude/skills/review/SKILL.md\' build.log"}),' ,
+      '  ("Bash", {"command": "grep -F \'/opt/gstack-bundle/gstack/review/SKILL.md\' README.md"}),' ,
+      '  ("Bash", {"command": "grep -e \'.claude/skills/review/SKILL.md\' build.log"}),' ,
+      '  ("exec_command", {"cmd": "rg -- \'.claude/skills/gstack/review/SKILL.md\' src/"}),' ,
       ']',
       'pos = [',
       '  ("exec_command", {"cmd": "sed -n \'1,200p\' /root/.agents/skills/gstack-review/SKILL.md"}),' ,
@@ -1468,6 +1499,8 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
       '  ("Skill", {"skill": "gstack-build-check"}),' ,
       '  ("Read", {"file_path": "/root/.claude/skills/gstack/review/SKILL.md"}),' ,
       '  ("Read", {"file_path": "/root/.claude/skills/build-check/SKILL.md"}),' ,
+      '  ("Bash", {"command": "grep -n rubric /root/.claude/skills/gstack/review/SKILL.md"}),' ,
+      '  ("exec_command", {"cmd": "rg -e checklist /opt/gstack-bundle/gstack/review"}),' ,
       ']',
       'for fn, a in neg: assert not wpe.is_gstack_activation(fn, a), f"false positive: {fn} {a}"',
       'for fn, a in pos: assert wpe.is_gstack_activation(fn, a), f"false negative: {fn} {a}"',

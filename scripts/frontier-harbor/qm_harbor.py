@@ -600,9 +600,14 @@ def build_session_audit(
             elif session_thread_verified is False and meta_ref != thread and meta_conv != f"dm:{thread}":
                 verification_error = "session thread identity not verified"
         if verification_error is None:
-            if isinstance(source_user_seq, int):
-                if not any(_item_seq(it) == source_user_seq for it in sliced):
+            if isinstance(source_user_seq, int) and not isinstance(source_user_seq, bool):
+                matched = [it for it in sliced if _item_seq(it) == source_user_seq]
+                if not matched:
                     verification_error = f"source_user_seq {source_user_seq} absent from session slice"
+                elif not any(_is_user_boundary_item(it) for it in matched):
+                    verification_error = f"source_user_seq {source_user_seq} is not a user boundary item"
+                elif min_seq_live and isinstance(min_seq, int) and not isinstance(min_seq, bool) and source_user_seq < min_seq:
+                    verification_error = f"source_user_seq {source_user_seq} precedes live pre-turn high-water mark {min_seq}"
             else:
                 if not min_seq_live or not isinstance(min_seq, int):
                     verification_error = "missing source_user_seq without live pre-turn high-water mark"

@@ -290,6 +290,60 @@ def _segment_runs_gstack_helper(tokens: list[str]) -> bool:
     return False
 
 
+_SEARCH_VALUE_FLAGS = frozenset({
+    "-A", "-B", "-C", "-m", "-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not",
+    "--include", "--exclude", "--exclude-dir", "--max-count", "--after-context", "--before-context",
+    "--context", "-d", "--directories", "-D", "--devices", "--color", "--colour", "-M", "--max-columns",
+    "-j", "--threads",
+})
+
+
+def _search_path_operands(args: list[str]) -> str:
+    """Return file/dir operands of grep/rg/ag/ack, skipping the search pattern and option values."""
+    paths: list[str] = []
+    saw_pattern = False
+    after_dd = False
+    j = 0
+    while j < len(args):
+        tok = args[j]
+        if not after_dd:
+            if tok == "--":
+                after_dd = True
+                j += 1
+                continue
+            if tok in ("-e", "--regexp"):
+                saw_pattern = True
+                j += 2
+                continue
+            if tok.startswith("--regexp=") or (tok.startswith("-e") and len(tok) > 2):
+                saw_pattern = True
+                j += 1
+                continue
+            if tok in ("-f", "--file"):
+                saw_pattern = True
+                if j + 1 < len(args):
+                    paths.append(args[j + 1])
+                j += 2
+                continue
+            if tok.startswith("--file="):
+                saw_pattern = True
+                paths.append(tok.split("=", 1)[1])
+                j += 1
+                continue
+            if tok in _SEARCH_VALUE_FLAGS:
+                j += 2
+                continue
+            if tok.startswith("-"):
+                j += 1
+                continue
+        if not saw_pattern:
+            saw_pattern = True
+        else:
+            paths.append(tok)
+        j += 1
+    return " ".join(paths)
+
+
 def _shell_command_activates(cmd: str, *, depth: int = 0) -> bool:
     if depth > 3 or not cmd:
         return False
@@ -319,7 +373,8 @@ def _shell_command_activates(cmd: str, *, depth: int = 0) -> bool:
         if _SHELL_SEARCH_CMD_RE.match(verb):
             if verb == "rg" and _RG_FILE_LIST_RE.search(rest):
                 continue
-            if _skill_doc_activated(rest) or _skill_dir_activated(rest):
+            search_paths = _search_path_operands(tokens[i + 1:])
+            if search_paths and (_skill_doc_activated(search_paths) or _skill_dir_activated(search_paths)):
                 return True
         if _CODE_INTERP_RE.match(verb) and _CODE_READ_RE.search(s) and _skill_doc_activated(s):
             return True
@@ -476,7 +531,7 @@ def _expected_forwarded_requests(week_run: Path, rec: dict[str, Any], trial_name
                 forwarded += 1
     except (OSError, json.JSONDecodeError):
         return -1
-    if rec_requests is not None and total < rec_requests:
+    if rec_requests is not None and forwarded < rec_requests:
         return -1
     return forwarded
 

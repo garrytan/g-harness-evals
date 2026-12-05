@@ -77,7 +77,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
-import { ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
+import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS } from '../../runner/proxy/metering-proxy.ts';
 import { checkGo, leaseOf, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
@@ -451,18 +451,28 @@ export function weekMounts(o: { work: string; home: string; instructionFile?: st
 
 interface Services { proxy: ReturnType<typeof Bun.spawn>; broker: ReturnType<typeof Bun.spawn>; token: string; proxyUrl: string; brokerUrl: string; usage: string; ledger: string; leaseRun: string }
 
+export function resolveLeaseMaxOutputTokens(o: { ledger: string; leaseRun: string; fresh: boolean; cellModel: string; pinModels?: Record<string, { max_output_tokens: number }> }): number {
+  if (!o.fresh && existsSync(o.ledger)) {
+    try {
+      const recorded = BudgetRun.leaseMaxOutputTokens(o.ledger, o.leaseRun);
+      if (typeof recorded === 'number' && Number.isFinite(recorded) && recorded > 0) return recorded;
+    } catch { /* proxy openLease surfaces unreadable ledgers via HE-WEEK-009 */ }
+  }
+  const pinModels = o.pinModels ?? (JSON.parse(readFileSync(join(HERE, 'pin.json'), 'utf8')).models as Record<string, { max_output_tokens: number }>);
+  const cellMax = pinModels[o.cellModel]?.max_output_tokens;
+  return typeof cellMax === 'number' && cellMax > 0 ? cellMax : Math.max(...Object.values(pinModels).map((x) => x.max_output_tokens));
+}
+
 async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolean): Promise<Services> {
   const py = 'import json,sys; sys.path.insert(0, sys.argv[1]); import frontier_settings as f, week_arms as w; print(",".join(sorted(set(f.slot_models(sys.argv[2], sys.argv[3])) | set(w.slot_extra_models(sys.argv[4])))))';
   const m = sh(['python3', '-c', py, HERE, wr.cell.harness, wr.cell.model, wr.cell.arm]);
   if (m.code !== 0) stop('HE-WEEK-009', 'could not read the slot models: ' + m.out.trim().slice(-300));
   const models = m.out.trim();
-  const pinModels = JSON.parse(readFileSync(join(HERE, 'pin.json'), 'utf8')).models as Record<string, { max_output_tokens: number }>;
-  const cellMax = pinModels[wr.cell.model]?.max_output_tokens;
-  const maxOut = typeof cellMax === 'number' && cellMax > 0 ? cellMax : Math.max(...Object.values(pinModels).map((x) => x.max_output_tokens));
   const token = randomBytes(32).toString('hex');
   const leaseRun = c.plan.prereg.run_id + ':' + wr.cell.id + ':' + wr.window + ':r' + wr.run;
   const usage = join(records, 'proxy-usage.ndjson');
   const ledger = join(c.dir, 'ledger.sqlite');
+  const maxOut = resolveLeaseMaxOutputTokens({ ledger, leaseRun, fresh, cellModel: wr.cell.model });
   const keys: Record<string, string> = {};
   for (const k of providerKeyNames()) {
     if (c.fakeUrl) keys[k] = c.canary!;
@@ -634,7 +644,7 @@ function splitRunSpend(runDir: string, halfWay?: ReadonlySet<string>, runId?: st
           let usd = 0;
           let usageLines = 0;
           try {
-            for (const l of readFileSync(f, 'utf8').split('\n').filter(Boolean)) { usd += JSON.parse(l).actual_usd ?? 0; usageLines++; }
+            for (const l of readFileSync(f, 'utf8').split('\n').filter(Boolean)) { const u = JSON.parse(l).actual_usd; if (typeof u === 'number' && Number.isFinite(u) && u > 0) usd += u; usageLines++; }
           } catch (e) {
             stop('HE-WEEK-009', 'could not parse proxy usage log ' + f + ': ' + ((e as Error)?.message ?? String(e)));
           }
@@ -688,9 +698,26 @@ export function shouldStopForSpend(spentUsd: number, spendStopUsd: number | unde
  *  that is there and cannot be read stops the week-run (HE-WEEK-009), as in splitRunSpend: it may hold open reservations
  *  the usage log lacks, so falling back to the log could start another paid ticket past spend_stop_usd. */
 export function spendOf(s: Pick<Services, 'usage' | 'ledger' | 'leaseRun'>): number {
-  const logUsd = existsSync(s.usage) ? readFileSync(s.usage, 'utf8').split('\n').filter(Boolean).reduce((n, l) => n + (JSON.parse(l).actual_usd ?? 0), 0) : 0;
+  let logUsd = 0;
+  const hasLedger = existsSync(s.ledger);
+  if (existsSync(s.usage)) {
+    let text = '';
+    try { text = readFileSync(s.usage, 'utf8'); } catch (e) {
+      if (!hasLedger) stop('HE-WEEK-009', 'could not read proxy usage log ' + s.usage + ': ' + ((e as Error)?.message ?? String(e)));
+    }
+    for (const l of text.split('\n')) {
+      if (!l.trim()) continue;
+      try {
+        const v = JSON.parse(l);
+        if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.actual_usd === 'number' && Number.isFinite(v.actual_usd) && v.actual_usd > 0) logUsd += v.actual_usd;
+      } catch {
+        // A torn line (proxy killed mid-write) is covered by SQLite's durable committed_usd; stop only when no ledger exists.
+        if (!hasLedger) stop('HE-WEEK-009', 'could not parse proxy usage log ' + s.usage + ' and no durable ledger exists');
+      }
+    }
+  }
   let ledgerUsd = 0;
-  if (existsSync(s.ledger)) {
+  if (hasLedger) {
     try {
       ledgerUsd = ledgerStatus({ ledgerPath: s.ledger, runId: s.leaseRun }).run?.committed_usd ?? 0;
     } catch (e) {
@@ -726,7 +753,8 @@ export function usageOf(s: Pick<Services, 'usage'>, key: string) {
   const failures = mine.filter((l) => l.outcome === 'failed' || (typeof l.status === 'number' && (l.status >= 500 || l.status === 429))).length;
   const leaseRefusals = mine.filter((l) => l.outcome === 'refused' && /would take this run to \$[\d.]+, over its \$[\d.]+ budget/.test(l.reason ?? '')).length;
   const safetyStops = safetySignals(mine);
-  return { leaseRefusals, safetyStops, logReadError, usage: { requests: mine.length, input_tokens: mine.reduce((n, l) => n + (l.input_tokens ?? 0), 0), output_tokens: mine.reduce((n, l) => n + (l.output_tokens ?? 0), 0), usd: mine.reduce((n, l) => n + (l.actual_usd ?? 0), 0) }, failures };
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  return { leaseRefusals, safetyStops, logReadError, usage: { requests: mine.filter((l) => l.outcome !== 'refused').length, input_tokens: mine.reduce((n, l) => n + num(l.input_tokens), 0), output_tokens: mine.reduce((n, l) => n + num(l.output_tokens), 0), usd: mine.reduce((n, l) => n + num(l.actual_usd), 0) }, failures };
 }
 
 /** The provider safety stops in one slot's usage lines: the proxy's safety_stop field, or a non-2xx answer whose error code or
@@ -875,10 +903,12 @@ async function weekRun(c: Ctx, wr: WeekRun) {
   let prevGrade: WeekGrade | null = lastFinal && lastFinal === lastScored ? done.filter((t) => (t.status === 'scored' || t.status === 'safety_stop') && t.k === lastScored).pop()?.grade ?? null : null;
   try {
     for (const t of todo.filter((x) => x.k > lastFinal)) {
-      const preSpent = spendOf(services);
-      if (shouldStopForSpend(preSpent, spendStop)) {
-        stopForSpend(todo.filter((x) => x.k >= t.k), Math.max(lastScored, lastFinal), preSpent);
-        return;
+      if (spendStop !== undefined) {
+        const preSpent = spendOf(services);
+        if (shouldStopForSpend(preSpent, spendStop)) {
+          stopForSpend(todo.filter((x) => x.k >= t.k), Math.max(lastScored, lastFinal), preSpent);
+          return;
+        }
       }
       const prior = done.filter((x) => x.k === t.k);
       const leaseHit = prior.find((x) => x.stop_code === 'HE-WEEK-009');
@@ -917,11 +947,13 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       lastScored = t.k;
       backupNow(t.k, 'after-t' + t.k + '.tgz', t.k === todo[todo.length - 1]!.k);
       prevGrade = isGrade(result!.grade) ? result!.grade : null;
-      const spent = spendOf(services);
       const next = todo.filter((x) => x.k > t.k);
-      if (shouldStopForSpend(spent, spendStop) && next.length) {
-        stopForSpend(next, t.k, spent, result!);
-        return;
+      if (spendStop !== undefined && next.length) {
+        const spent = spendOf(services);
+        if (shouldStopForSpend(spent, spendStop)) {
+          stopForSpend(next, t.k, spent, result!);
+          return;
+        }
       }
     }
     const lastK = todo[todo.length - 1]!.k;
@@ -1139,6 +1171,9 @@ export function reconcileShardManifest(o: {
   }
   if (!o.resume) stop('HE-WEEK-002', 'shard ' + o.shard + ' already started here (' + o.manifestFile + '); continue it with --resume');
   for (const key of o.weekRuns) {
+    if ((m.week_run_machines !== undefined || (m.week_runs?.length ?? 0) > 0) && !(key in priorMachines)) {
+      stop('HE-WEEK-002', key + ' is not in shard ' + o.shard + ' manifest ' + o.manifestFile + '; a resume only continues week-runs recorded in this shard manifest');
+    }
     const owner = priorMachines[key] ?? m.machine;
     if (owner !== o.machine) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (machine ' + owner + '), not this commit ' + o.commit + ' (machine ' + o.machine + '); a week-run never moves');
   }

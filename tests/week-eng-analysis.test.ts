@@ -233,13 +233,15 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
     'trunc = qm.build_session_audit({"http": 200, "body": {"items": items, "hasMore": True}}, session_id="sess-qm-1", scope="personal:u1", thread="t", source_user_seq=0)',
     'stale_empty = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=None, min_seq=99, min_seq_live=True)',
     'wrong_thread = qm.build_session_audit({"http": 200, "body": {"session": {"id": "other", "threadRef": "unrelated"}, "items": items, "hasMore": False}}, session_id="other", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=0)',
+    'non_user_seq = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=1, min_seq=4, min_seq_live=True)',
+    'stale_user_seq = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=0, min_seq=4, min_seq_live=True)',
     'picked = qm.pick_session_id({"http": 200, "body": {"sessions": [{"id": "other", "threadRef": "x"}, {"id": "sess-qm-1", "threadRef": "week-qm-w3-r1"}]}}, thread="week-qm-w3-r1")',
     'picked_none = qm.pick_session_id({"http": 200, "body": {"sessions": [{"id": "other", "threadRef": "x"}]}}, thread="week-qm-w3-r1")',
-    'print(json.dumps({"t1": t1, "t2": t2, "t2_timeout": t2_timeout, "stale_unlive": stale_unlive, "hw_ok": list(hw_ok), "hw_trunc": list(hw_trunc), "trunc": trunc, "stale_empty": stale_empty, "wrong_thread": wrong_thread, "picked": picked, "picked_none": picked_none}))',
+    'print(json.dumps({"t1": t1, "t2": t2, "t2_timeout": t2_timeout, "stale_unlive": stale_unlive, "hw_ok": list(hw_ok), "hw_trunc": list(hw_trunc), "trunc": trunc, "stale_empty": stale_empty, "wrong_thread": wrong_thread, "non_user_seq": non_user_seq, "stale_user_seq": stale_user_seq, "picked": picked, "picked_none": picked_none}))',
   ].join('\n');
   const built = spawnSync('python3', ['-c', py, join(import.meta.dir, '..', 'scripts', 'frontier-harbor')], { encoding: 'utf8' });
   expect(built.status).toBe(0);
-  const { t1, t2, t2_timeout, stale_unlive, hw_ok, hw_trunc, trunc, stale_empty, wrong_thread, picked, picked_none } = JSON.parse(built.stdout);
+  const { t1, t2, t2_timeout, stale_unlive, hw_ok, hw_trunc, trunc, stale_empty, wrong_thread, non_user_seq, stale_user_seq, picked, picked_none } = JSON.parse(built.stdout);
   expect(picked).toBe('sess-qm-1');
   expect(picked_none).toBeNull();
   expect(hw_ok).toEqual([7, true]);
@@ -249,6 +251,10 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
   expect(stale_unlive.verified).toBe(false);
   expect(stale_empty.verified).toBe(false);
   expect(wrong_thread.verified).toBe(false);
+  expect(non_user_seq.verified).toBe(false);
+  expect(non_user_seq.verification_error).toContain('not a user boundary item');
+  expect(stale_user_seq.verified).toBe(false);
+  expect(stale_user_seq.verification_error).toContain('precedes live pre-turn high-water mark');
   expect(t2_timeout.tool_calls.length).toBe(1);
   expect(t2_timeout.tool_calls[0].command).toBe('pytest -q');
   expect(readQmCalls(trunc)).toBeNull();
@@ -633,13 +639,15 @@ test('pilot evidence: malformed ATIF steps are no capture, a usage log shorter t
     '    "short_log_other_key": mk("short_log_other_key", {"steps": [ok_step]}, bodies=1, usage_lines=[fwd, {"key": "t9", "outcome": "forwarded"}], usage={"requests": 2, "usd": 0.2}),',
     '    "full_log": mk("full_log", {"steps": [ok_step]}, bodies=2, usage_lines=[fwd, fwd], usage={"requests": 2, "usd": 0.2}),',
     '    "full_log_one_body": mk("full_log_one_body", {"steps": [ok_step]}, bodies=1, usage_lines=[fwd, fwd], usage={"requests": 2, "usd": 0.2}),',
-    '    "refused_counts": mk("refused_counts", {"steps": [ok_step]}, bodies=2, usage_lines=[fwd, fwd, {"key": "t1", "outcome": "refused"}], usage={"requests": 3, "usd": 0.2}),',
+    '    "refused_counts": mk("refused_counts", {"steps": [ok_step]}, bodies=2, usage_lines=[fwd, fwd, {"key": "t1", "outcome": "refused"}], usage={"requests": 2, "usd": 0.2}),',
+    '    "refused_masks_missing": mk("refused_masks_missing", {"steps": [ok_step]}, bodies=1, usage_lines=[fwd, {"key": "t1", "outcome": "refused"}], usage={"requests": 2, "usd": 0.2}, metering_error="1 metering error(s) at the proxy: usage log write failed"),',
     '    "no_log": mk("no_log", {"steps": [ok_step]}, bodies=1, usage={"requests": 2, "usd": 0.2}),',
     '  }',
     '  rec1 = {"usage": {"requests": 2}}',
     '  wr = base / "short_log" / "cc-plain" / "w1" / "r1"',
     '  out["expected_short"] = wpe._expected_forwarded_requests(wr, rec1, "t1")',
-    '  out["expected_full"] = wpe._expected_forwarded_requests(base / "refused_counts" / "cc-plain" / "w1" / "r1", {"usage": {"requests": 3}}, "t1")',
+    '  out["expected_full"] = wpe._expected_forwarded_requests(base / "refused_counts" / "cc-plain" / "w1" / "r1", {"usage": {"requests": 2}}, "t1")',
+    '  out["expected_masked"] = wpe._expected_forwarded_requests(base / "refused_masks_missing" / "cc-plain" / "w1" / "r1", {"usage": {"requests": 2}}, "t1")',
     '  out["expected_no_log"] = wpe._expected_forwarded_requests(base / "no_log" / "cc-plain" / "w1" / "r1", rec1, "t1")',
     '  out["expected_no_usage"] = wpe._expected_forwarded_requests(wr, {}, "t1")',
     // 11: a lookup names a helper and does not run it.
@@ -691,6 +699,8 @@ test('pilot evidence: malformed ATIF steps are no capture, a usage log shorter t
   expect(out.full_log_one_body).toMatchObject({ clean: null, truncated: 1 });
   expect(out.expected_full).toBe(2);
   expect(out.refused_counts.clean).toBe(true);
+  expect(out.expected_masked).toBe(-1);
+  expect(out.refused_masks_missing).toMatchObject({ clean: null, truncated: 1 });
   expect(out.expected_no_log).toBe(2);
   expect(out.no_log).toMatchObject({ clean: null, truncated: 1 });
   expect(out.expected_no_usage).toBe(1);

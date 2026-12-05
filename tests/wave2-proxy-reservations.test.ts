@@ -2,7 +2,7 @@
 // reservation serialization, unknown/truncated usage accounting, leak-free settlement, and metering-error surfacing.
 // Keyless: fake HTTP upstream only, zero paid API calls.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetRun, ledgerStatus, priceRequest, readLedgerKeySpend, reservationUsd } from '../runner/ledger/budget-ledger.ts';
@@ -436,8 +436,9 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
     });
     proxy.start();
     proxy.bind('s1', 'k1', 'tok-1');
+    let first: Promise<Response> | null = null;
     try {
-      const first = post(proxy.port, bodyObj);
+      first = post(proxy.port, bodyObj);
       await firstEntered;
       expect(forwarded).toBe(1);
       expect(lease.leaseState().inflight_count).toBe(1);
@@ -447,7 +448,7 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
       const waitFor499 = async () => {
         const deadline = Date.now() + 2_000;
         while (Date.now() < deadline) {
-          if (linesOf(usage).some((l) => l.status === 499)) return;
+          if (existsSync(usage) && linesOf(usage).some((l) => l.status === 499)) return;
           await Bun.sleep(10);
         }
       };
@@ -475,6 +476,7 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
       releaseFirst();
       proxy.stop();
       up.stop();
+      await first?.catch(() => {});
     }
   });
 
