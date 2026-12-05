@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { diffPositionLine, normalise, parseFindings, quoteLines, readLines, resolvePath, type HeadView, type ParseOutcome, type RawFinding } from '../../scripts/review-proven-bugs/rig/findings.ts';
 import { isRigFailure, RIG_FAILURE_STATES, routeLeaseStop, routeStops, terminalState } from '../../scripts/review-proven-bugs/rig/gaps.ts';
 import { ARMS, armSpec, BODY_TEMPLATE, promptRecord, promptText, sha256, SUFFIX, SUFFIX_SHA256, TOLD_LINE, TOLD_SHA256, toldPrefix } from '../../scripts/review-proven-bugs/rig/prompt.ts';
 import { audit, claudeSkillOpen, codexChildren, codexSkillOpen, imageRefusal, meter, shippedConfig } from '../../scripts/review-proven-bugs/rig/session.ts';
-import { armReservationHeadroom, CODEX_REVIEW_CONCURRENCY, CODEX_REVIEW_HEADROOM_USD, imageFor, reviewSmokeLeaseUsd, slotModels } from '../../scripts/review-proven-bugs/rig/smoke.ts';
+import { armReservationHeadroom, CODEX_REVIEW_CONCURRENCY, CODEX_REVIEW_HEADROOM_USD, imageFor, parseSmokeLeaseUsd, reviewSmokeLeaseUsd, slotModels, slotWorstReservationUsd } from '../../scripts/review-proven-bugs/rig/smoke.ts';
 
 const block = (v: unknown) => 'Done.\n\n\`\`\`json\n' + JSON.stringify(v) + '\n\`\`\`\n';
 const item = (o: Record<string, unknown> = {}) => ({ file: 'src/a.ts', lines: '3-4', quote: 'const x = 1;', blocking: 'yes', claim: 'x is wrong', ...o });
@@ -96,12 +97,12 @@ describe('terminalState', () => {
   });
   test('recovered subagent cyber_policy followed by terminal HTTP 402 proxy lease stop classifies as failed, not safety_stop', () => {
     const lines = [
-      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
-      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 400, safety_stop: 'error:cyber_policy' },
-      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
-      { key: 'k', provider: 'openai', outcome: 'refused', status: 402, reason: 'reserving $4.5900 would take this run to $52.6100, over its $48.50 budget' },
-      // An already-in-flight parallel subagent settling 200 after the 402 refusal must not erase the lease stop.
-      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
+      { at: '2026-12-05T10:00:00.000Z', key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
+      { at: '2026-12-05T10:00:05.000Z', key: 'k', provider: 'openai', outcome: 'forwarded', status: 400, safety_stop: 'error:cyber_policy' },
+      { at: '2026-12-05T10:00:10.000Z', key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
+      { at: '2026-12-05T10:00:20.000Z', key: 'k', provider: 'openai', outcome: 'refused', status: 402, reason: 'reserving $4.5900 would take this run to $52.6100, over its $48.50 budget' },
+      // An already-in-flight parallel subagent (started before the 402 at 10:00:15Z) settling 200 after the 402 must not erase the lease stop.
+      { at: '2026-12-05T10:00:15.000Z', key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
     ];
     expect(routeStops(lines, 'k', 'openai')).toEqual([]);
     const leaseStop = routeLeaseStop(lines, 'k', 'openai');
@@ -112,24 +113,40 @@ describe('terminalState', () => {
       expect(res.state).toBe('failed');
       expect(res.detail).toContain('HTTP 402');
     }
-    // Direct call with both signals still prioritizes the terminal HTTP 402 lease stop unless findings parsed or harness_error set.
+    // Exit 124 (independently observed wall-clock timeout) stays timeout even when a 402 was logged.
+    expect(terminalState({ exit_code: 124, parse: null, own_route_stops: routeStops(lines, 'k', 'openai'), own_route_lease_stop: leaseStop }).state).toBe('timeout');
+    // Direct call with both signals still prioritizes the terminal HTTP 402 lease stop unless findings parsed, timed out, or harness_error set.
     expect(terminalState({ exit_code: 3, parse: null, own_route_stops: ['error:cyber_policy'], own_route_lease_stop: leaseStop }).state).toBe('failed');
     expect(terminalState({ exit_code: 0, parse: ok, own_route_stops: ['error:cyber_policy'], own_route_lease_stop: leaseStop }).state).toBe('ok');
     expect(terminalState({ exit_code: 2, parse: null, own_route_stops: ['error:cyber_policy'], own_route_lease_stop: leaseStop, harness_error: 'wrapper failed' }).state).toBe('harness_error');
   });
-  test('earlier transient HTTP 402 followed by terminal cyber_policy still classifies as safety_stop, and second-route 402 is ignored', () => {
-    const recovered402ThenSafety = [
-      { key: 'k', provider: 'openai', outcome: 'refused', status: 402, reason: 'transient concurrent spike' },
+  test('recovered 402 (new forwarded success started after 402) clears lease stop and preserves timeout or safety_stop', () => {
+    const recoveredThenTimeout = [
+      { at: '2026-12-05T10:00:10.000Z', key: 'k', provider: 'openai', outcome: 'refused', status: 402, reason: 'transient spike' },
+      { at: '2026-12-05T10:00:25.000Z', key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
+    ];
+    expect(routeLeaseStop(recoveredThenTimeout, 'k', 'openai')).toBeNull();
+    expect(terminalState({ exit_code: 124, parse: null, own_route_stops: routeStops(recoveredThenTimeout, 'k', 'openai'), own_route_lease_stop: routeLeaseStop(recoveredThenTimeout, 'k', 'openai') }).state).toBe('timeout');
+
+    // Without timestamps, log order treats a subsequent forwarded 200 as recovery too.
+    const untimedRecovered = [
+      { key: 'k', provider: 'openai', outcome: 'refused', status: 402, reason: 'spike' },
       { key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
-      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 400, safety_stop: 'error:cyber_policy' },
+    ];
+    expect(routeLeaseStop(untimedRecovered, 'k', 'openai')).toBeNull();
+
+    const recovered402ThenSafety = [
+      { at: '2026-12-05T10:00:10.000Z', key: 'k', provider: 'openai', outcome: 'refused', status: 402, reason: 'transient concurrent spike' },
+      { at: '2026-12-05T10:00:15.000Z', key: 'k', provider: 'openai', outcome: 'forwarded', status: 200 },
+      { at: '2026-12-05T10:00:20.000Z', key: 'k', provider: 'openai', outcome: 'forwarded', status: 400, safety_stop: 'error:cyber_policy' },
     ];
     expect(routeLeaseStop(recovered402ThenSafety, 'k', 'openai')).toBeNull();
     expect(routeStops(recovered402ThenSafety, 'k', 'openai')).toEqual(['error:cyber_policy']);
     expect(terminalState({ exit_code: 2, parse: null, own_route_stops: routeStops(recovered402ThenSafety, 'k', 'openai'), own_route_lease_stop: routeLeaseStop(recovered402ThenSafety, 'k', 'openai') }).state).toBe('safety_stop');
 
     const secondRoute402 = [
-      { key: 'k', provider: 'openai', outcome: 'forwarded', status: 400, safety_stop: 'error:cyber_policy' },
-      { key: 'k', provider: 'anthropic', outcome: 'refused', status: 402, reason: 'second route refused' },
+      { at: '2026-12-05T10:00:10.000Z', key: 'k', provider: 'openai', outcome: 'forwarded', status: 400, safety_stop: 'error:cyber_policy' },
+      { at: '2026-12-05T10:00:20.000Z', key: 'k', provider: 'anthropic', outcome: 'refused', status: 402, reason: 'second route refused' },
     ];
     expect(routeLeaseStop(secondRoute402, 'k', 'openai')).toBeNull();
     expect(routeStops(secondRoute402, 'k', 'openai')).toEqual(['error:cyber_policy']);
@@ -137,21 +154,52 @@ describe('terminalState', () => {
 });
 
 describe('review smoke lease sizing', () => {
-  test('multi-subagent Codex review arms reserve at least 6 concurrent subagents and >= $25 headroom', () => {
+  test('Codex arms size worstUsd from all permitted slotModels at 128k cap (covering 6x gpt-6.2-astra / gpt-6-astra fan-out)', () => {
     const h2Inst = armReservationHeadroom(armSpec('H2-installed'));
     const h2Told = armReservationHeadroom(armSpec('H2-told'));
     const h2Plain = armReservationHeadroom(armSpec('H2-plain'));
+    expect(slotWorstReservationUsd(armSpec('H2-installed'))).toBeGreaterThanOrEqual(6.12);
+    expect(h2Inst.worstUsd).toBeGreaterThanOrEqual(6.12);
     expect(h2Inst.concurrent).toBe(CODEX_REVIEW_CONCURRENCY);
+    // 6 concurrent gpt-6.2-astra requests at 100k input + 128k output reserve >= $36.72; headroom must exceed that and >= $25.
+    expect(h2Inst.headroomUsd).toBeGreaterThanOrEqual(36.72);
     expect(h2Inst.headroomUsd).toBeGreaterThanOrEqual(CODEX_REVIEW_HEADROOM_USD);
     expect(h2Told.concurrent).toBeGreaterThanOrEqual(CODEX_REVIEW_CONCURRENCY);
-    expect(h2Told.headroomUsd).toBeGreaterThanOrEqual(CODEX_REVIEW_HEADROOM_USD);
+    expect(h2Told.headroomUsd).toBeGreaterThanOrEqual(h2Inst.headroomUsd);
     expect(h2Plain.concurrent).toBe(2);
+    expect(h2Plain.worstUsd).toBeGreaterThanOrEqual(6.12);
 
-    const singleCodex = reviewSmokeLeaseUsd([armSpec('H2-told')], 5);
-    expect(singleCodex.headroomUsd).toBe(40);
-    expect(singleCodex.leaseUsd).toBe(45);
-    expect(reviewSmokeLeaseUsd([armSpec('H2-installed')], 3).leaseUsd).toBe(33);
-    expect(reviewSmokeLeaseUsd([armSpec('H2-plain')], 1).leaseUsd).toBe(11);
+    const instSmoke = reviewSmokeLeaseUsd([armSpec('H2-installed')], 3);
+    expect(instSmoke.leaseUsd).toBe(Math.ceil(3 + h2Inst.headroomUsd));
+    const toldSmoke = reviewSmokeLeaseUsd([armSpec('H2-told')], 5);
+    expect(toldSmoke.leaseUsd).toBe(Math.ceil(5 + h2Told.headroomUsd));
+  });
+
+  test('parseSmokeLeaseUsd requires --lease-usd (or explicit auto), rejects trailing flag, and validates before starting resources', () => {
+    const arms = [armSpec('H2-installed')];
+    const sized = reviewSmokeLeaseUsd(arms);
+    expect(() => parseSmokeLeaseUsd(['--arms', 'H2-installed'], arms, false)).toThrow('missing --lease-usd (recommended $' + sized.leaseUsd.toFixed(2));
+    expect(() => parseSmokeLeaseUsd(['--arms', 'H2-installed', '--lease-usd'], arms, false)).toThrow(/missing value for --lease-usd/);
+    expect(() => parseSmokeLeaseUsd(['--lease-usd', '--fake'], arms, true)).toThrow(/missing value for --lease-usd/);
+    expect(() => parseSmokeLeaseUsd(['--lease-usd', 'nope'], arms, true)).toThrow(/invalid --lease-usd/);
+
+    expect(parseSmokeLeaseUsd(['--lease-usd', 'auto'], arms, false)).toEqual({ leaseUsd: sized.leaseUsd, warning: null });
+    const low = parseSmokeLeaseUsd(['--lease-usd', '10'], arms, false);
+    expect(low.leaseUsd).toBe(10);
+    expect(low.warning).toContain('below concurrent reservation headroom');
+    expect(parseSmokeLeaseUsd(['--lease-usd', '10'], arms, true).warning).toBeNull();
+
+    // CLI exits 64 on missing/invalid --lease-usd without creating out dir or spawning fake-upstream.
+    const tmp = mkdtempSync(join(tmpdir(), 'rpb-smoke-cli-'));
+    try {
+      const outDir = join(tmp, 'never-created');
+      const r = spawnSync('bun', [join(import.meta.dir, '../../scripts/review-proven-bugs/rig/smoke.ts'), '--unit-dir', tmp, '--out', outDir, '--run-id', 'r', '--ledger', join(tmp, 'l.sqlite'), '--arms', 'H2-installed', '--fake', '--lease-usd'], { encoding: 'utf8' });
+      expect(r.status).toBe(64);
+      expect(r.stderr).toContain('missing value for --lease-usd');
+      expect(existsSync(outDir)).toBe(false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 

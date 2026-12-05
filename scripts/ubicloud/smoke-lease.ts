@@ -6,11 +6,11 @@
 // (gbrain-memory-2026-10's first fan-out: a $0.50 lease against a $1.42 Sonnet reservation, six VMs, exit 4).
 //
 // Usage: bun scripts/ubicloud/smoke-lease.ts --prereg <prereg.json> --cells a,b [--max-output-tokens 128000] [--concurrency <k>] [--headroom-usd <usd>]
-// Prints one figure in dollars: the largest (1 + k) * R among the named harness cells at an input allowance of 50,000
-// tokens (one reservation for what a one-trial smoke has already spent, plus k concurrent in-flight reservations where k
-// comes from HARNESS_CONCURRENCY: OpenClaw 2, Codex 2, others 1, or an explicit --concurrency / per-cell concurrency
-// override), plus any explicit --headroom-usd, rounded up to the next $0.50 and never under $1. Exit 2 when a cell's
-// model has no list price; the proxy would refuse it too.
+// Prints one figure in dollars: the sum of per-cell single-call allowances across the named harness cells (covering
+// prior smoked trials settled on the shared lease) plus the largest concurrent in-flight burst k * R (where k comes
+// from HARNESS_CONCURRENCY: OpenClaw 2, Codex 2, others 1, or an explicit --concurrency override) plus any explicit
+// --headroom-usd, rounded up to the next $0.50 and never under $1. Exit 2 when a cell's model has no list price; the
+// proxy would refuse it too.
 //
 // callReservationUsd and harnessConcurrency are also imported by scripts/ubicloud/wave2-admit.ts, which sizes wave-2
 // leases from the same per-call reservation and harness concurrency table.
@@ -27,17 +27,12 @@ export const HARNESS_CONCURRENCY: Readonly<Record<string, number>> = {
   codex: 2,
 };
 export const DEFAULT_HARNESS_CONCURRENCY = 1;
-/** Observed subagent fan-out for multi-subagent Codex $review runs (5-6 parallel subagents). */
-export const CODEX_REVIEW_CONCURRENCY = 6;
-/** Explicit concurrent reservation headroom for multi-subagent Codex $review runs (5-6 parallel subagents at 128k output). */
-export const CODEX_REVIEW_HEADROOM_USD = 25;
 
 export interface SmokeLeaseCell {
   id: string;
   model?: string;
   harness?: string;
   harness_mode?: string;
-  concurrency?: number;
 }
 
 export interface SmokeLeaseDetail {
@@ -73,8 +68,9 @@ export function callReservationUsd(ledger: Pick<typeof Ledger, 'chatPrice' | 're
   });
 }
 
-/** Derive the smoke lease in dollars across `cells` (excluding scripted cells), covering one reservation of prior spend
- *  plus `k` concurrent in-flight reservations per cell plus optional `headroomUsd`, rounded up to $0.50 (floor $1). */
+/** Derive the smoke lease in dollars across `cells` (excluding scripted cells): the sum of per-cell spend allowances
+ *  (one reservation per smoked trial on the shared lease) plus the peak `k * R` concurrent in-flight reservation burst
+ *  plus optional `headroomUsd`, rounded up to $0.50 (floor $1). */
 export function smokeLeaseUsd(
   ledger: Pick<typeof Ledger, 'chatPrice' | 'reservationUsd'>,
   cells: readonly SmokeLeaseCell[],
@@ -88,23 +84,33 @@ export function smokeLeaseUsd(
 
   const active = cells.filter(c => c.harness !== 'scripted' && c.harness_mode !== 'scripted');
   const details: SmokeLeaseDetail[] = [];
-  let worst = 0;
+  let spendAllowance = 0;
+  let peakConcurrent = 0;
   for (const cell of active) {
     const reservation = callReservationUsd(ledger, cell.model ?? '', maxOutputTokens, opts.at);
     if (reservation === null) throw new Error(`smoke-lease: no list price for ${cell.model ?? 'no model'} (cell ${cell.id}); the proxy would refuse its calls too`);
-    const k = harnessConcurrency(cell.harness, opts.concurrency ?? cell.concurrency);
-    const needed = reservation * (1 + k);
+    const k = harnessConcurrency(cell.harness, opts.concurrency);
+    const concurrentUsd = reservation * k;
+    const needed = reservation + concurrentUsd;
     details.push({ id: cell.id, model: cell.model ?? '', harness: cell.harness ?? '', concurrency: k, reservationUsd: reservation, neededUsd: needed });
-    worst = Math.max(worst, needed);
+    spendAllowance += reservation;
+    peakConcurrent = Math.max(peakConcurrent, concurrentUsd);
   }
-  const total = Math.round((worst + headroomUsd) * 1e6) / 1e6;
+  const total = Math.round((spendAllowance + peakConcurrent + headroomUsd) * 1e6) / 1e6;
   const leaseUsd = Math.max(1, Math.ceil(total / 0.5) * 0.5);
   return { leaseUsd, details };
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  const flag = (name: string): string | undefined => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+  let badFlag = false;
+  const flag = (name: string): string | undefined => {
+    const i = args.lastIndexOf(name);
+    if (i < 0) return undefined;
+    const v = args[i + 1];
+    if (v === undefined || v.startsWith('--')) { badFlag = true; return undefined; }
+    return v;
+  };
   const preregPath = flag('--prereg');
   const cellIds = flag('--cells')?.split(',').filter(Boolean) ?? [];
   const maxOutputTokens = Number(flag('--max-output-tokens') ?? SHARD_MAX_OUTPUT_TOKENS);
@@ -113,7 +119,8 @@ if (import.meta.main) {
   const headroomRaw = flag('--headroom-usd');
   const headroomUsd = headroomRaw === undefined ? 0 : Number(headroomRaw);
   if (
-    !preregPath
+    badFlag
+    || !preregPath
     || cellIds.length === 0
     || !Number.isFinite(maxOutputTokens)
     || maxOutputTokens < 0

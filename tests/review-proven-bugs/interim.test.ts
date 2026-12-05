@@ -50,6 +50,9 @@ test('units an amendment excluded keep their draw positions: the look drops them
   expect(look.guard_rule).toBe(interimGuardRule(24, 1));
   expect(look.guard_rule).toContain('24 clean PRs (25 less 1 excluded)');
   expect(look.guard_rule).not.toContain('on the 25 clean PRs');
+  // Reclassification changing cleanUnits away from 25 - excluded must never print a contradictory "25 less N" sum.
+  expect(interimGuardRule(22, 1)).toContain('22 clean PRs (1 of 25 excluded)');
+  expect(interimGuardRule(22, 1)).not.toContain('25 less 1');
   const excludedText = renderInterimText(look);
   expect(excludedText).toContain('2 bug and 1 clean draw positions excluded by amendment');
   expect(excludedText).toContain('24 clean PRs (25 less 1 excluded)');

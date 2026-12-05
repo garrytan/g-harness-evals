@@ -28,7 +28,9 @@ export { INTERIM_BUGS, INTERIM_CLEAN, interimExcluded, interimUnits };
 export const EFFICACY_P = 0.003;
 export function interimGuardRule(cleanUnits: number, excludedClean = 0): string {
   const scope = excludedClean > 0
-    ? cleanUnits + ' clean PRs (' + INTERIM_CLEAN + ' less ' + excludedClean + ' excluded)'
+    ? cleanUnits === INTERIM_CLEAN - excludedClean
+      ? cleanUnits + ' clean PRs (' + INTERIM_CLEAN + ' less ' + excludedClean + ' excluded)'
+      : cleanUnits + ' clean PRs (' + excludedClean + ' of ' + INTERIM_CLEAN + ' excluded)'
     : cleanUnits + ' clean PRs';
   return 'At the interim, both guards are read on the ' + scope + ' with no floor, and every blocking flag on a clean PR counts as a false alarm (no adjudication).';
 }

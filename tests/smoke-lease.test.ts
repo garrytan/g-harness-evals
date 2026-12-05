@@ -17,14 +17,15 @@ const ROOT = join(import.meta.dir, '..');
 const SCRIPT = join(ROOT, 'scripts', 'ubicloud', 'smoke-lease.ts');
 
 import * as ledger from '../runner/ledger/budget-ledger.ts';
-import { CODEX_REVIEW_CONCURRENCY, CODEX_REVIEW_HEADROOM_USD, HARNESS_CONCURRENCY, harnessConcurrency, smokeLeaseUsd } from '../scripts/ubicloud/smoke-lease.ts';
+import { HARNESS_CONCURRENCY, harnessConcurrency, smokeLeaseUsd } from '../scripts/ubicloud/smoke-lease.ts';
 
 const CELLS = [
   { id: 'sonnet', harness: 'hermes', model: 'anthropic:claude-sonnet-5-5' },
   { id: 'oc-sonnet', harness: 'openclaw', model: 'anthropic:claude-sonnet-5-5' },
   { id: 'oc-opus', harness: 'openclaw', model: 'anthropic:claude-opus-5-5' },
+  { id: 'oc-opus-2', harness: 'openclaw', model: 'anthropic:claude-opus-5-5' },
+  { id: 'oc-opus-3', harness: 'openclaw', model: 'anthropic:claude-opus-5-5' },
   { id: 'cx-sol', harness: 'codex', model: 'openai:gpt-6.2-sol' },
-  { id: 'cx-review', harness: 'codex', model: 'openai:gpt-6.2-sol', concurrency: CODEX_REVIEW_CONCURRENCY },
   { id: 'haiku', harness: 'openclaw', model: 'anthropic:claude-haiku-5-5' },
   { id: 'opus', harness: 'hermes', model: 'anthropic:claude-opus-5-5' },
   { id: 'scripted', harness: 'scripted', model: 'anthropic:claude-opus-5-5' },
@@ -65,9 +66,10 @@ describe('smoke-lease.ts', () => {
     expect(run('dated').out).toBe('3.00');
   });
 
-  test('the largest cell wins and scripted cells and cells outside --cells do not count', () => {
-    expect(run('haiku,sonnet').out).toBe('3.00');
-    expect(run('haiku,sonnet,scripted').out).toBe('3.00');
+  test('multi-cell smokes sum per-cell spend allowances plus peak concurrent burst, and scripted cells do not count', () => {
+    // haiku R=$0.074 (k=2 -> $0.148), sonnet R=$1.48 (k=1 -> $1.48): sum(R)=$1.554 + max(k*R)=$1.48 -> $3.034 -> $3.50
+    expect(run('haiku,sonnet').out).toBe('3.50');
+    expect(run('haiku,sonnet,scripted').out).toBe('3.50');
     expect(run('scripted').out).toBe('1.00');
     expect(run('scripted-mode').out).toBe('1.00');
   });
@@ -99,20 +101,20 @@ describe('smoke-lease.ts', () => {
     expect(run('oc-opus').out).toBe('9.00');
     // GPT-6.2 Sol R = $1.405: Codex (1+2)*1.405 = $4.215 -> $4.50
     expect(run('cx-sol').out).toBe('4.50');
-    // Mixed cell list: the largest concurrency-adjusted requirement wins
-    expect(run('sonnet,oc-sonnet').out).toBe('4.50');
+    // Mixed cell list sums per-cell spend allowances + peak k*R: 1.48+1.48 + max(1.48, 2.96) = 5.92 -> $6.00
+    expect(run('sonnet,oc-sonnet').out).toBe('6.00');
+    // 3 OpenClaw/Opus cells on one shared smoke lease: sum(R)=3*2.96=$8.88 + peak 2*2.96=$5.92 = $14.80 -> $15.00
+    expect(run('oc-opus,oc-opus-2,oc-opus-3').out).toBe('15.00');
   });
 
-  test('Codex $review multi-subagent fan-out supports per-cell concurrency, --concurrency override, and explicit +$25 --headroom-usd', () => {
-    // Per-cell concurrency 6: (1+6)*1.405 = $9.835 -> $10.00
-    expect(run('cx-review').out).toBe('10.00');
-    // CLI --concurrency 6 override on standard codex cell
-    const fanout = run('cx-sol', ['--concurrency', String(CODEX_REVIEW_CONCURRENCY)]);
+  test('Codex $review multi-subagent fan-out supports --concurrency override and explicit +$25 --headroom-usd', () => {
+    // CLI --concurrency 6 override on standard codex cell: (1+6)*1.405 = $9.835 -> $10.00
+    const fanout = run('cx-sol', ['--concurrency', '6']);
     expect(fanout.code).toBe(0);
     expect(fanout.out).toBe('10.00');
     expect(fanout.err).toContain('concurrency 6');
     // Explicit +$25 reservation headroom for multi-subagent Codex review
-    const withHeadroom = run('cx-sol', ['--headroom-usd', String(CODEX_REVIEW_HEADROOM_USD)]);
+    const withHeadroom = run('cx-sol', ['--headroom-usd', '25']);
     expect(withHeadroom.code).toBe(0);
     expect(withHeadroom.out).toBe('29.50');
     expect(withHeadroom.err).toContain('+$25.00');
@@ -132,8 +134,10 @@ describe('smoke-lease.ts', () => {
     expect(run('sonnet', ['--max-output-tokens', '-1']).code).toBe(2);
     expect(run('sonnet', ['--concurrency', '0']).code).toBe(2);
     expect(run('sonnet', ['--concurrency', '2.5']).code).toBe(2);
+    expect(run('sonnet', ['--concurrency']).code).toBe(2);
     expect(run('sonnet', ['--headroom-usd', '-5']).code).toBe(2);
     expect(run('sonnet', ['--headroom-usd', 'nope']).code).toBe(2);
+    expect(run('sonnet', ['--headroom-usd']).code).toBe(2);
   });
 });
 
@@ -208,6 +212,19 @@ describe('vm-shard.sh smoke lease', () => {
     expect(b.calls[0]).toContain('--lease-usd 1.00 ');
     expect(b.calls[0]).toContain('--max-output-tokens 16000');
     expect(b.calls[1]).toContain('--max-output-tokens 16000');
+
+    // --smoke-concurrency and --smoke-headroom-usd flow through vm-shard.sh -> smoke-lease.ts -> smoke run & prereg.
+    const c = vmShard('cx-sol', ['--smoke-concurrency', '6', '--smoke-headroom-usd', '25']);
+    expect(c.code).toBe(0);
+    expect(c.smokeCap).toBe(35);
+    expect(c.calls[0]).toContain('--lease-usd 35.00 ');
+    expect(c.bunLog).toContain('--concurrency 6 --headroom-usd 25');
+
+    // --smoke-first-cell derives only for the first non-scripted cell in --cells order.
+    const d = vmShard('scripted,sonnet,oc-opus', ['--smoke-first-cell']);
+    expect(d.code).toBe(0);
+    expect(d.smokeCap).toBe(3);
+    expect(d.smokeCells).toEqual(['sonnet']);
   }, 30_000);
 
   test('--smoke-lease-usd and --no-smoke never run the derivation, even for a cell it would refuse', () => {
@@ -316,6 +333,12 @@ describe('ubicloud/run-shard.sh smoke lease flag', () => {
     expect(given.code).toBe(0);
     expect(given.launch).toContain('--smoke-lease-usd 2.5');
     expect(unset.launch).not.toContain('--smoke-first-cell');
+    expect(unset.launch).not.toContain('--smoke-concurrency');
+    expect(unset.launch).not.toContain('--smoke-headroom-usd');
     expect(laneRun(['--smoke-first-cell']).launch).toContain('--smoke-first-cell');
+    const sized = laneRun(['--smoke-concurrency', '6', '--smoke-headroom-usd', '25']);
+    expect(sized.code).toBe(0);
+    expect(sized.launch).toContain('--smoke-concurrency 6');
+    expect(sized.launch).toContain('--smoke-headroom-usd 25');
   }, 60_000);
 });
