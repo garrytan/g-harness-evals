@@ -236,3 +236,27 @@ From the approved plan and the house rules, stated plainly:
   - Claude Code's `count_tokens` calls are refused by the proxy allowlist; the sessions carry on.
 - **particle-1** keeps its vendor 32k output cap, with no override.
 - **Spend before freeze** is itemised in spend-internal.md, kept in the private repository. It includes about $60 of spend that was never measured: Stage-0 requests cut mid-flight and the lost smoke ledger above.
+
+## Amendment 1 (2026-12-02)
+
+Made before any session of the H2-plain, H2-installed or H3-plain arms ran. The run rules ask the H3 VM to run one keyless QM dry run first. On the counted VM that dry run failed before QM's core started, at $0. Two bugs in the launch code were the cause. Neither had shown up before freeze, because the pilot ran QM on the host network.
+
+- `scripts/review-proven-bugs/rig/qm-session.ts` built QM's network with the shared runner helper. That helper turns off traffic between the containers on the network. QM's core and its Postgres share that network, so core could not reach Postgres and never answered its health check. QM now gets its own internal network with that traffic on. The network still has no route off the host, and the session refuses a network of that name that has the traffic turned off.
+- `harnesses/qm/gstack/qm-stack.ts`'s internal-network override emptied core's host entries instead of replacing them. Core then could not resolve the address of the metering proxy, and every model call failed to connect. The override now replaces them, so `host.docker.internal` names the internal network's gateway, where the proxy listens.
+
+With both fixes, the dry run on the same VM passed every check. Nothing else changed: no unit, prompt, model, arm budget, shard map or analysis rule. The VM for shard 5 (H2-plain, H2-installed and H3-plain) runs from this amendment's commit. The other shards run from the preregistration's merge commit. The two commits differ only in the two files above and a test, and the changed code runs only in H3 sessions.
+
+## Amendment 2 (2026-12-02)
+
+Made after the first half's sessions ran and before any judge reading, any interim analysis or any second-half session. No session outcome was looked at to make it.
+
+- **The problem.** The rig refuses a unit whose repo ships agent config that would change how a harness behaves (`shippedConfig()` in `scripts/review-proven-bugs/rig/session.ts`). The check runs on the built unit, after project MCP configs are hidden. It refuses `.mcp.json`, a `.codex` folder, `.cursor/mcp.json`, `.claude/settings.local.json`, a `.claude/settings.json` with hooks, MCP servers or an API key helper, and any review skill or command under `.claude/skills`, `.claude/commands` or `.agents/skills`. The draw did not apply this check. So 7 first-half units (5 bug PRs, 2 clean PRs) were refused in every Claude Code and Codex session, at $0. QM has no such check, so its arm ran them.
+- **The rule.** A unit leaves the counted set for every harness, QM included, when this check refuses it. Every arm then compares the same units. A `.codex` folder that holds only an MCP config is hidden by the builder before the check, so a unit like that stays in.
+- **Second half.** The same check, run on every second-half unit before launch, refuses 2 more bug PRs. In all, 9 units leave: 7 bug PRs and 2 clean PRs. The counted set becomes 143 bug PRs in 84 repos (43 with 1 unit, 25 with 2, 14 with 3, 2 with 4; Python 59, Go 44, TypeScript and JavaScript 28, Rust 12) and 48 clean PRs. The guards' 40-PR floor still holds.
+- **Interim look.** It reads the first half without these units: 70 bug PRs and 23 clean PRs.
+- **Scoring.** These units are removed from the score inputs, for every arm, before judging. QM's sessions on them appear only in a descriptive footnote, never in paired totals.
+- **Smallest detectable difference,** rerun on the new clusters (`--clusters 43x1,25x2,14x3,2x4`, other flags unchanged): 13 to 14 points (H1) and 16 points (H2) at alpha 0.05; 16 to 17 points (H1) and 17 to 19 points (H2) at the Holm level.
+- **Scorer change.** Added after the judge ruled on the first half and before any interim number was computed: the look refused to run. The scorer read the look as the first 75 bug and 25 clean units left in the suite, so it refused a suite without these units. The suite now lists them as excluded, at their own draw positions. The look reads its 100 draw positions and drops the excluded ones, so it never reaches into the second half. The second-half launcher accepts a look whose units plus excluded positions make 75 and 25. Both changes have tests (`scripts/review-proven-bugs/score/` and the launcher preflight check in `scripts/review-proven-bugs/rig/pilot.ts`).
+- **Run commit.** The second half runs from this amendment's commit, for every arm. It differs from the first half's commits only in the scorer and preflight changes above and Amendment 1's QM launch fixes, which only H3 sessions use.
+
+Nothing else changes: no prompt, model, arm, budget, shard map or other analysis rule. The run plans are not edited. The rig still refuses these units at $0, QM still runs them, and both kinds of row stay out of scoring.

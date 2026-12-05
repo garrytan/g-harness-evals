@@ -561,6 +561,8 @@ describe('--resume after a crash: the lease cap, the one rerun and half 2', () =
     expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, false, look('continue'), P2)).toThrow('only with --resume');
     expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, null, P2)).toThrow('needs --interim');
     expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: { bugs: 150, clean: 50 } }, P2)).toThrow('needs --interim');
+    expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: { bugs: 70, clean: 23 } }, P2)).toThrow('needs --interim');
+    expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, { ...look('continue'), units: { bugs: 70, clean: 23 }, excluded: { bugs: 5, clean: 2 } }, P2)).toThrow('no open lease');
     expect(() => shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, look('stop-efficacy'), P2)).toThrow('no open lease review-proven-bugs-2026-12-h2-told');
     BudgetRun.openLease({ runId: 'review-proven-bugs-2026-12-h2-told', leaseUsd: 10, ledgerPath: join(dir, 'ledger-H2-told.sqlite'), maxOutputTokens: 128_000, newRun: true });
     expect([...shardPreflight(plan(2), ['H1-told', 'H2-told'], dir, true, look('stop-efficacy'), P2)]).toEqual([['H1-told', 'its cell stopped at the interim look (stop-efficacy)']]);

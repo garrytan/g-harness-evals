@@ -31,6 +31,26 @@ test('the look reads the first 75 bug PRs and 25 clean PRs in draw order', () =>
   expect(() => interimUnits(synth({ ...spec, repos: 20 }).suite)).toThrow('fewer than the 75');
 });
 
+test('units an amendment excluded keep their draw positions: the look drops them and reads no later units', () => {
+  const s = synth(spec);
+  const byDraw = (k: 'bug' | 'clean') => s.suite.units.filter((u) => u.kind === k).sort((a, b) => a.draw - b.draw);
+  const gone = [byDraw('bug')[0]!, byDraw('bug')[40]!, byDraw('clean')[3]!];
+  const ids = new Set(gone.map((u) => u.id));
+  const suite = { ...s.suite, units: s.suite.units.filter((u) => !ids.has(u.id)), excluded: gone.map((u) => ({ id: u.id, kind: u.kind, draw: u.draw, reason: 'ships agent config' })) };
+  const only = interimUnits(suite);
+  expect(only.size).toBe(97);
+  for (const u of gone) expect(only.has(u.id)).toBe(false);
+  expect(only.has(byDraw('bug')[74]!.id)).toBe(true);
+  expect(only.has(byDraw('bug')[75]!.id)).toBe(false);
+  expect(only.has(byDraw('clean')[25]!.id)).toBe(false);
+  const judge = s.judge.filter((r) => only.has(r.unit));
+  const look = interimLook(suite, scoreInterim(suite, s.sessions.filter((x) => !ids.has(x.unit)), judge), s.cells, o);
+  expect(look.units).toEqual({ bugs: 73, clean: 24 });
+  expect(look.excluded).toEqual({ bugs: 2, clean: 1 });
+  expect(renderInterimText(look)).toContain('2 bug and 1 clean draw positions excluded by amendment');
+  expect(interimLook(s.suite, scoreInterim(s.suite, s.sessions, s.judge.filter((r) => interimUnits(s.suite).has(r.unit))), s.cells, o).excluded).toEqual({ bugs: 0, clean: 0 });
+});
+
 test('the look gives the final scorer numbers on the same units, judged any-severity primary and before execution checks', () => {
   const s = synth(spec);
   const only = interimUnits(s.suite);

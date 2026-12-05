@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { buildUnitRepo, toldLine } from '../../harnesses/qm/gstack/review-smoke.ts';
 import { audit, bodyLine, exposure, gstackReads, preflight, readers, reviewOpen, sessionCalls, type Evidence, type InstalledEdition } from '../../scripts/review-proven-bugs/rig/qm-exposure.ts';
 import { DOCKER_INTERNAL_WRAPPER, INTERNAL_COMPOSE_OVERRIDE } from '../../harnesses/qm/gstack/qm-stack.ts';
-import { ARM_ENABLED, EDITION_COMMIT, EDITION_VERSION, armRefusal, editionLabel, exitOf, fakeAnswer, findingsOf, qmPin, recordOf, resolveQmMain, routeMeters, sandboxNetworkRefusal, turnBodyOf } from '../../scripts/review-proven-bugs/rig/qm-session.ts';
+import { ARM_ENABLED, EDITION_COMMIT, EDITION_VERSION, armRefusal, editionLabel, exitOf, qmNetwork, fakeAnswer, findingsOf, qmPin, recordOf, resolveQmMain, routeMeters, sandboxNetworkRefusal, turnBodyOf } from '../../scripts/review-proven-bugs/rig/qm-session.ts';
 import { armSpec, promptText, sha256 } from '../../scripts/review-proven-bugs/rig/prompt.ts';
 import type { HeadView } from '../../scripts/review-proven-bugs/rig/findings.ts';
 import { systemOf } from '../../harnesses/qm/gstack/s1-probe.ts';
@@ -378,5 +378,20 @@ describe('Item 4: QM main resolution with commit date and review-proven-bugs int
     expect(cfg.stdout).toContain('net.ipv4.ip_forward: "0"');
     expect(cfg.stdout).toContain('QM_CORE_CONTAINER: rpb-qm-core-1');
     expect(cfg.stdout).toContain('rpb_internal:');
+    expect(cfg.stdout).toMatch(/host\.docker\.internal[=:]172\.19\.0\.1/);
+  });
+
+  test('qmNetwork makes an internal network with traffic between its containers on, and refuses one with it off', () => {
+    const calls: string[] = [];
+    let made = false;
+    const run = (...args: string[]) => {
+      calls.push(args.join(' '));
+      if (args[1] === 'create') { made = true; return { status: 0, stdout: '' }; }
+      return made ? { status: 0, stdout: 'true||172.20.0.1\n' } : { status: 1, stdout: '' };
+    };
+    expect(qmNetwork('rpb-qm', run)).toEqual({ name: 'rpb-qm', gateway: '172.20.0.1' });
+    expect(calls[1]).toBe('network create --driver bridge --internal rpb-qm');
+    expect(() => qmNetwork('rpb-qm', () => ({ status: 0, stdout: 'true|false|172.20.0.1' }))).toThrow(/traffic on/);
+    expect(() => qmNetwork('rpb-qm', () => ({ status: 0, stdout: 'false||172.20.0.1' }))).toThrow(/not internal/);
   });
 });

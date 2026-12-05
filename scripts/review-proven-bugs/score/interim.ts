@@ -20,11 +20,11 @@
 //     [--mc-draws 10000] [--guard-limit <n>] [--any-guard-limit <n>] [--break-zones on|off]
 //     [--write-cells <cells.json>] [--json] [--out <file>]
 import { readFileSync, writeFileSync } from 'node:fs';
-import { analyze, ANY_GUARD_LIMIT, defaultOptions, DEFAULT_DRAWS, fmtP, GUARD_LIMIT, INTERIM_BUGS, INTERIM_CLEAN, interimUnits, intFlag, numFlag, parseArgs, type Analysis, type Endpoint, type Guard, type Options } from './analyze.ts';
+import { analyze, ANY_GUARD_LIMIT, defaultOptions, DEFAULT_DRAWS, fmtP, GUARD_LIMIT, INTERIM_BUGS, INTERIM_CLEAN, interimExcluded, interimUnits, intFlag, numFlag, parseArgs, type Analysis, type Endpoint, type Guard, type Options } from './analyze.ts';
 import { breakZonesFlag, DEFAULT_SCORE, fail, loadSuite, readJsonl, score, ScoreError, type ScoreOptions, type Table } from './score.ts';
 import type { CellConfig, JudgeRow, SessionRecord, Suite } from './types.ts';
 
-export { INTERIM_BUGS, INTERIM_CLEAN, interimUnits };
+export { INTERIM_BUGS, INTERIM_CLEAN, interimExcluded, interimUnits };
 export const EFFICACY_P = 0.003;
 export const INTERIM_GUARD_RULE = 'At the interim, both guards are read on the 25 clean PRs with no floor, and every blocking flag on a clean PR counts as a false alarm (no adjudication).';
 
@@ -67,6 +67,8 @@ export function decide(any: Endpoint, anyGuard: Guard, blockingGuard: Guard): { 
 export interface InterimLook {
   record: 'review-proven-bugs-interim';
   units: { bugs: number; clean: number };
+  /** Draw positions in the look that an amendment excluded from every arm; units plus excluded make 75 and 25. */
+  excluded?: { bugs: number; clean: number };
   guard_rule: string;
   analysis: Analysis;
   decisions: Array<{ cell: string; decision: Decision; rule: string }>;
@@ -84,7 +86,7 @@ export function interimLook(
   if (unjudged) fail('interim look requires judge rulings for the first 100 units; ' + unjudged.session + ' has no judge result');
   const analysis = analyze(suite, t, cells, { ...defaultOptions(o.seed), ...o, measure: 'judged', guard: 'deterministic', min_clean: 0 }, only);
   const decisions = analysis.cells.filter((c) => c.primary && c.told).map((c) => ({ cell: c.cell, ...decide(c.told!.any, c.told!.any_guard, c.told!.guard) }));
-  return { record: 'review-proven-bugs-interim', units: { bugs: analysis.scope.bug_units, clean: analysis.scope.clean_units }, guard_rule: INTERIM_GUARD_RULE, analysis, decisions };
+  return { record: 'review-proven-bugs-interim', units: { bugs: analysis.scope.bug_units, clean: analysis.scope.clean_units }, excluded: interimExcluded(suite), guard_rule: INTERIM_GUARD_RULE, analysis, decisions };
 }
 
 /** Records interim stop decisions onto cells.json so the final analysis evaluates stopped cells on their interim units only. */
@@ -104,7 +106,7 @@ export function renderInterimText(look: InterimLook): string {
     const t = c.told!, d = look.decisions.find((x) => x.cell === c.cell);
     return c.cell + ': any-severity judged ' + pts(t.any.delta) + ' (Holm p ' + (t.any.p_holm === null ? 'n/a' : fmtP(t.any.p_holm)) + '), blocking ' + pts(t.blocking.delta) + ' (secondary), guard 1 blocking upper (no adjudication, ' + t.guard.clean_prs + ' clean PRs, no floor) ' + (t.guard.ci95 ? signed(t.guard.ci95[1]) : 'n/a') + ', guard 2 any-severity upper (' + t.any_guard.clean_prs + ' clean PRs, no floor) ' + (t.any_guard.ci95 ? signed(t.any_guard.ci95[1]) : 'n/a') + ': ' + (d ? d.decision + ' (' + d.rule + ')' : 'descriptive');
   });
-  return 'Interim look on ' + look.units.bugs + ' bug PRs and ' + look.units.clean + ' clean PRs.\nGuards: ' + look.guard_rule + '\n' + lines.join('\n') + '\n';
+  return 'Interim look on ' + look.units.bugs + ' bug PRs and ' + look.units.clean + ' clean PRs' + (look.excluded && look.excluded.bugs + look.excluded.clean ? ' (' + look.excluded.bugs + ' bug and ' + look.excluded.clean + ' clean draw positions excluded by amendment)' : '') + '.\nGuards: ' + look.guard_rule + '\n' + lines.join('\n') + '\n';
 }
 
 function main(argv: string[]): void {

@@ -93,7 +93,7 @@ export const INTERNAL_COMPOSE_OVERRIDE = [
   '      - net.ipv4.ip_forward=0',
   '    networks:',
   '      - rpb_internal',
-  '    extra_hosts: !reset',
+  '    extra_hosts: !override',
   '      - "host.docker.internal:${RPB_HOST_GATEWAY}"',
   '    environment:',
   '      DATABASE_URL: postgres://postgres:${QM_PG_PASSWORD:-qm-trial}@pg:5432/qm',

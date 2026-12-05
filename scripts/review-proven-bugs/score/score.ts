@@ -95,6 +95,14 @@ export function loadSuite(path: string): Suite {
       for (const l of u.location) if (!l.ranges.every((r) => anchorGap({ file: l.file, lines: r }, u.changed, unitFiles(u)) === 0)) fail(u.id + ': its location must overlap lines the PR changed (' + l.file + ')');
     }
   }
+  for (const x of suite.excluded ?? []) {
+    if (ids.has(x.id)) fail(x.id + ' is both a unit and excluded');
+    ids.add(x.id);
+    if (x.kind !== 'bug' && x.kind !== 'clean') fail('excluded ' + x.id + ' has kind ' + JSON.stringify(x.kind));
+    if (!Number.isSafeInteger(x.draw) || x.draw < 1 || draws.has('counted ' + x.draw)) fail('excluded ' + x.id + ' has no free draw position');
+    draws.add('counted ' + x.draw);
+    if (typeof x.reason !== 'string' || !x.reason.trim()) fail('excluded ' + x.id + ' has no reason');
+  }
   return suite;
 }
 

@@ -79,14 +79,30 @@ const r2 = (r: [number, number] | null) => (r ? ([round(r[0]), round(r[1])] as [
 export const INTERIM_BUGS = 75;
 export const INTERIM_CLEAN = 25;
 
-/** The units in the interim look: the first bugs counted bug units and first clean counted clean units in draw order. */
-export function interimUnits(suite: Suite, bugs = INTERIM_BUGS, clean = INTERIM_CLEAN): Set<string> {
+/** The interim look's draw positions: the first bugs counted bug units and first clean counted clean units in draw order,
+ *  counting the units an amendment excluded (suite.excluded) at their own draw positions. */
+function interimWindow(suite: Suite, bugs: number, clean: number): Array<{ id: string; excluded: boolean }> {
   const first = (kind: 'bug' | 'clean', n: number) => {
-    const us = suite.units.filter((u) => u.kind === kind && u.pool === 'counted').sort((a, b) => a.draw - b.draw);
+    const us = [
+      ...suite.units.filter((u) => u.kind === kind && u.pool === 'counted').map((u) => ({ id: u.id, draw: u.draw, excluded: false })),
+      ...(suite.excluded ?? []).filter((u) => u.kind === kind).map((u) => ({ id: u.id, draw: u.draw, excluded: true })),
+    ].sort((a, b) => a.draw - b.draw);
     if (us.length < n) fail('the suite has ' + us.length + ' counted ' + kind + ' units, fewer than the ' + n + ' the look reads');
-    return us.slice(0, n).map((u) => u.id);
+    return us.slice(0, n);
   };
-  return new Set([...first('bug', bugs), ...first('clean', clean)]);
+  return [...first('bug', bugs), ...first('clean', clean)];
+}
+
+/** The units in the interim look: its draw positions less the units an amendment excluded. */
+export function interimUnits(suite: Suite, bugs = INTERIM_BUGS, clean = INTERIM_CLEAN): Set<string> {
+  return new Set(interimWindow(suite, bugs, clean).filter((u) => !u.excluded).map((u) => u.id));
+}
+
+/** How many of the interim look's draw positions an amendment excluded, by kind. */
+export function interimExcluded(suite: Suite, bugs = INTERIM_BUGS, clean = INTERIM_CLEAN): { bugs: number; clean: number } {
+  const ex = new Map((suite.excluded ?? []).map((u) => [u.id, u.kind]));
+  const window = interimWindow(suite, bugs, clean).filter((u) => u.excluded);
+  return { bugs: window.filter((u) => ex.get(u.id) === 'bug').length, clean: window.filter((u) => ex.get(u.id) === 'clean').length };
 }
 
 /** The scored units of a run: counted bug units and the counted clean units left after reclassification. */
