@@ -236,6 +236,51 @@ describe('route extraction', () => {
     expect(markerBlockAfter('<!-- install-canary:step1-default -->\n```json\n{"a":1}\n```', '<!-- install-canary:step1-default -->')).toBeNull();
     expect(inlineBacktick('```bash')).toBeNull();
     expect(inlineBacktickAfter('- **Hermes:** no command here\n`later`', '- **Hermes:**')).toBeNull();
+
+    // CommonMark indented headings (1-3 leading spaces) still terminate Step 3 before Step 3.5's cost matrix.
+    const indentedHeading = doc('v0.60.806.0')
+      .replace('**Other harnesses:**', '**Other setups:**')
+      .replace('## Step 3.5:', ' ## Step 3.5:');
+    const ocIndented = resolveRoute('openclaw', indentedHeading, tagCh('v0.60.806.0')).route;
+    expect(ocIndented.missing).toEqual(['init']);
+    expect(ocIndented.lines.some((l) => /Estimated downstream input cost|Haiku/.test(l.command))).toBe(false);
+
+    // Bullet-formatted D8 selector stops at sibling list items even when the marker string itself omits the bullet prefix.
+    const siblingBullet = [
+      '## Step 1',
+      '**Default (Bun 1.4.4+):**',
+      '```bash',
+      'curl -fsSL https://bun.sh/install | bash',
+      '```',
+      '## Step 3',
+      '- **Claude Code or Codex** (missing block)',
+      '- **Other harnesses:**',
+      '  ```bash',
+      '  gbrain init --pglite --no-embedding',
+      '  ```',
+    ].join('\n');
+    const ccBullet = resolveRoute('claude-code', siblingBullet, tagCh('v0.60.806.0')).route;
+    expect(ccBullet.missing).toEqual(['setup']);
+    expect(ccBullet.lines.some((l) => /gbrain init/.test(l.command))).toBe(false);
+
+    // A prose sentence not ending with ":" does not cross a blank line to claim an unrelated fenced block.
+    const unrelatedAfterBlank = [
+      '<!-- install-canary:step1-default -->',
+      'Install Bun first; details are in the troubleshooting notes.',
+      '',
+      '```bash',
+      'rm -rf ~/.gbrain',
+      '```',
+    ].join('\n');
+    expect(markerBlockAfter(unrelatedAfterBlank, '<!-- install-canary:step1-default -->')).toBeNull();
+
+    // A present-but-malformed Tier 1 marker fails closed instead of silently falling back to Tier 2/3.
+    const brokenTier1 = '<!-- install-canary:if-hermes -->\n```json\n{"bad":true}\n```\n\n' + doc('v0.60.806.0');
+    const heBroken = resolveRoute('hermes', brokenTier1, tagCh('v0.60.806.0')).route;
+    expect(heBroken.missing).toEqual(['register']);
+
+    // Inline backtick extraction skips Markdown link labels like [`HERMES.md`](...).
+    expect(inlineBacktick('- **Hermes:** see [`HERMES.md`](docs/mcp/HERMES.md) then run `~/.local/bin/gbrain setup hermes`.')).toBe('~/.local/bin/gbrain setup hermes');
   });
 });
 
@@ -545,7 +590,7 @@ describe('shell scripts', () => {
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('unknown argument --bogus');
   });
-  test('scripts/install-canary/run.sh refuses the redacted placeholder default_dest unless CANARY_DEFAULT_DEST or --dest is set', () => {
+  test('scripts/install-canary/run.sh requires CANARY_DEFAULT_DEST or --dest before touching anything', () => {
     const r = spawnSync('bash', [join(ROOT, 'scripts/install-canary/run.sh')], { env, encoding: 'utf8' });
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('CANARY_DEFAULT_DEST');

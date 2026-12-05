@@ -18,7 +18,7 @@ export type Step = 'bun' | 'binary' | 'setup';
  *  - inline: a fixed command the doc names in prose when marker is present (pre-block OpenClaw)
  *  - default: the nth fenced block after marker before the next Markdown heading */
 export interface Selector { id: string; marker: string; nth?: number; inline?: string; kind?: 'marker' | 'inline-backtick' }
-/** A route part: the first selector that yields commands from the doc wins. */
+/** A route part: the first selector that yields commands from the doc wins (an explicit Tier 1 marker is authoritative). */
 export interface Part { name: string; alternatives: Selector[] }
 
 export const BUN: Part = { name: 'bun-default', alternatives: [
@@ -88,15 +88,14 @@ export function routeParts(harness: Harness, doc: string): { route: Part[]; prob
   return hasReleaseBinary(doc) ? { route: [HERMES_BINARY, HERMES_REGISTER], probe: [BUN] } : { route: [BUN, INIT, HERMES_REGISTER], probe: null };
 }
 
-const HEADING_RE = /^#{1,6}\s/;
+const HEADING_RE = /^[ ]{0,3}#{1,6}(?:\s|$)/;
 const CANARY_MARKER_RE = /<!--\s*install-canary:[^>]+-->/;
 const FENCE_OPEN_RE = /^(\s*)```(?:bash|sh|shell)?\s*$/i;
 const ANY_FENCE_RE = /^\s*```/;
 const FENCE_CLOSE_RE = /^\s*```\s*$/;
 const ANCHOR_ONLY_RE = /^\s*<a\s+[^>]*>\s*<\/a>\s*$/i;
 const HTML_COMMENT_ONLY_RE = /^\s*<!--.*-->\s*$/;
-const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+\.)\s/;
-const TOP_LIST_ITEM_RE = /^(?:[-*+]|\d+\.)\s/;
+const LIST_ITEM_INDENT_RE = /^([ ]*)(?:[-*+]|\d+\.)\s/;
 const BLOCK_INTRO_RE = /:(?:\*{1,2}|_{1,2})?\s*$/;
 
 function readFence(lines: string[], openIdx: number): { end: number; body: string[] } | null {
@@ -114,9 +113,10 @@ function readFence(lines: string[], openIdx: number): { end: number; body: strin
   return { end, body };
 }
 
-/** First non-empty single-backtick inline code span on a line (ignoring fenced code delimiters). */
+/** First non-empty single-backtick inline code span on a line (ignoring fenced delimiters and Markdown link labels `[`name`](...)`). */
 export function inlineBacktick(line: string): string | null {
-  const m = /(?<!`)`([^`\r\n]+)`(?!`)/.exec(line);
+  const cleaned = line.replace(/\[`[^`\r\n]+`\]\([^)\r\n]*\)/g, '');
+  const m = /(?<!`)`([^`\r\n]+)`(?!`)/.exec(cleaned);
   const cmd = m?.[1]?.trim() ?? '';
   return cmd ? cmd : null;
 }
@@ -131,19 +131,19 @@ export function inlineBacktickAfter(doc: string, marker: string): string[] | nul
 }
 
 /** Looks immediately after a lead-in paragraph/list-item at leadIdx for an attached fenced shell block, stopping at headings,
- *  another canary marker, a new list item, an anchor, or a blank line not introducing a fence. Returns undefined when no fence
- *  belongs to the lead-in (so caller may fall back to inline backtick), or a string[] (possibly empty) when a fence matched. */
-function scanAttachedFence(lines: string[], leadIdx: number, hasInlineCmd: boolean): string[] | undefined {
+ *  another canary marker, a new list item, an anchor, or a blank line unless the lead-in ends with a colon introducing a block.
+ *  Returns undefined when no fence belongs to the lead-in, or a string[] (possibly empty) when a fence matched. */
+function scanAttachedFence(lines: string[], leadIdx: number): string[] | undefined {
   for (let j = leadIdx + 1; j < lines.length; j++) {
     const l = lines[j]!;
-    if (HEADING_RE.test(l) || CANARY_MARKER_RE.test(l) || LIST_ITEM_RE.test(l) || ANCHOR_ONLY_RE.test(l)) return undefined;
+    if (HEADING_RE.test(l) || CANARY_MARKER_RE.test(l) || LIST_ITEM_INDENT_RE.test(l) || ANCHOR_ONLY_RE.test(l)) return undefined;
     const fence = readFence(lines, j);
     if (fence) return fence.body;
     if (ANY_FENCE_RE.test(l)) return undefined;
     if (l.trim() === '') {
       let k = j + 1;
       while (k < lines.length && (lines[k]!.trim() === '' || (!CANARY_MARKER_RE.test(lines[k]!) && HTML_COMMENT_ONLY_RE.test(lines[k]!)))) k++;
-      if (k < lines.length && (BLOCK_INTRO_RE.test(lines[j - 1]!) || !hasInlineCmd)) {
+      if (k < lines.length && BLOCK_INTRO_RE.test(lines[j - 1]!)) {
         const afterBlank = readFence(lines, k);
         if (afterBlank) return afterBlank.body;
       }
@@ -166,7 +166,7 @@ export function markerBlockAfter(doc: string, marker: string): string[] | null {
   if (sameLine) {
     if (HEADING_RE.test(sameLine) || CANARY_MARKER_RE.test(sameLine)) return null;
     const inlineCmd = inlineBacktick(sameLine);
-    const attached = scanAttachedFence(lines, 0, inlineCmd !== null);
+    const attached = scanAttachedFence(lines, 0);
     if (attached !== undefined) return attached.length ? attached : null;
     return inlineCmd ? [inlineCmd] : null;
   }
@@ -186,23 +186,29 @@ export function markerBlockAfter(doc: string, marker: string): string[] | null {
   if (ANY_FENCE_RE.test(lines[firstIdx]!)) return null;
 
   const firstInline = inlineBacktick(lines[firstIdx]!);
-  const attached = scanAttachedFence(lines, firstIdx, firstInline !== null);
+  const attached = scanAttachedFence(lines, firstIdx);
   if (attached !== undefined) return attached.length ? attached : null;
   return firstInline ? [firstInline] : null;
 }
 
-/** The lines of the nth fenced block after marker before the next Markdown heading, or null when missing. Blank lines and
- *  whole-line comments are dropped; a comment after a command stays, as written. Indented blocks inside list items are dedented. */
+/** The lines of the nth fenced block after marker before the next Markdown heading (or sibling list item when the matched line
+ *  is a list bullet), or null when missing. Blank lines and whole-line comments are dropped; a comment after a command stays,
+ *  as written. Indented blocks inside list items are dedented. */
 export function blockAfter(doc: string, marker: string, nth = 0): string[] | null {
   const at = doc.indexOf(marker);
   if (at < 0) return null;
-  const lines = doc.slice(at).split(/\r?\n/);
-  const listScoped = TOP_LIST_ITEM_RE.test(marker);
+  const lineStart = doc.lastIndexOf('\n', at) + 1;
+  const lines = doc.slice(lineStart).split(/\r?\n/);
+  const listMatch = LIST_ITEM_INDENT_RE.exec(lines[0]!);
+  const listIndent = listMatch ? listMatch[1]!.length : -1;
   let seen = -1;
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!;
     if (HEADING_RE.test(line)) return null;
-    if (listScoped && TOP_LIST_ITEM_RE.test(line)) return null;
+    if (listIndent >= 0) {
+      const nextItem = LIST_ITEM_INDENT_RE.exec(line);
+      if (nextItem && nextItem[1]!.length <= listIndent) return null;
+    }
     const fence = readFence(lines, i);
     if (fence) {
       seen++;
@@ -257,6 +263,11 @@ export function resolveParts(parts: Part[], doc: string, harness: Harness, chann
   for (const part of parts) {
     let hit: { sel: Selector; body: string[] } | null = null;
     for (const sel of part.alternatives) {
+      if (sel.kind === 'marker' && doc.includes(sel.marker)) {
+        const body = markerBlockAfter(doc, sel.marker);
+        if (body?.length) hit = { sel, body };
+        break;
+      }
       const body = extractSelector(doc, sel);
       if (body?.length) { hit = { sel, body }; break; }
     }
