@@ -1,30 +1,73 @@
 // internal-task: gbrain's install route for each harness, read from INSTALL_FOR_AGENTS.md at the tag under test. This file holds
 // selectors, never commands: a marker in the doc and the fenced block after it (or an inline command the doc names), so the
-// canary runs what the doc at that tag tells an agent to run. Each selector's block sha256 at v0.60.761.0 is kept so a changed
-// block is reported (doc_route: changed); a selector whose marker is gone makes the run INCOMPLETE.
+// canary runs what the doc at that tag tells an agent to run. Selectors resolve in 3-tier priority:
+//   1. stable HTML comment markers (<!-- install-canary:<id> -->), supporting fenced blocks or inline backtick commands
+//   2. D8 layout (v0.60.803.0+) headings and compact inline bullets
+//   3. pre-D8 layout (v0.60.761.0 and earlier) for historical tag checks
+// Each selector's baseline sha256 is recorded in EXPECTED so a changed block is reported (doc_route: changed); a missing
+// route part makes the run INCOMPLETE.
 import { createHash } from 'node:crypto';
 
 export type Harness = 'claude-code' | 'codex' | 'openclaw' | 'hermes';
 export const HARNESSES: Harness[] = ['claude-code', 'codex', 'openclaw', 'hermes'];
 export type Step = 'bun' | 'binary' | 'setup';
 
-/** One way to find a route part in the doc: the nth fenced block after marker, or (inline) a command the doc names in prose. */
-export interface Selector { id: string; marker: string; nth?: number; inline?: string }
-/** A route part: the first selector whose marker the doc holds wins. */
+/** One way to find a route part in the doc:
+ *  - kind 'marker': an HTML comment marker (<!-- install-canary:<id> -->) followed by a fenced block or inline backtick command
+ *  - kind 'inline-backtick': an inline backtick command on the same line after marker
+ *  - inline: a fixed command the doc names in prose when marker is present (pre-block OpenClaw)
+ *  - default: the nth fenced block after marker before the next Markdown heading */
+export interface Selector { id: string; marker: string; nth?: number; inline?: string; kind?: 'marker' | 'inline-backtick' }
+/** A route part: the first selector that yields commands from the doc wins. */
 export interface Part { name: string; alternatives: Selector[] }
 
-export const BUN: Part = { name: 'bun-default', alternatives: [{ id: 'step1-default', marker: 'Default path (Bun' }] };
-export const SETUP_CC: Part = { name: 'setup', alternatives: [{ id: 'step3-claude-code-codex', marker: '**If you are Claude Code or Codex**' }] };
-export const INIT: Part = { name: 'init', alternatives: [{ id: 'step3-otherwise', marker: '## Step 3: Create the Brain', nth: 1 }] };
-export const HERMES_BINARY: Part = { name: 'release-binary', alternatives: [{ id: 'release-binary', marker: '<a id="release-binary"></a>' }] };
-export const HERMES_REGISTER: Part = { name: 'register', alternatives: [{ id: 'if-hermes', marker: '**If you are Hermes:**' }] };
+export const BUN: Part = { name: 'bun-default', alternatives: [
+  { id: 'marker:step1-default', marker: '<!-- install-canary:step1-default -->', kind: 'marker' },
+  { id: 'step1-default-d8', marker: '**Default (Bun 1.4.4+' },
+  { id: 'step1-default', marker: 'Default path (Bun' },
+] };
+export const SETUP_CC: Part = { name: 'setup', alternatives: [
+  { id: 'marker:step3-claude-code-codex', marker: '<!-- install-canary:step3-claude-code-codex -->', kind: 'marker' },
+  { id: 'step3-claude-code-codex-d8', marker: '**Claude Code or Codex**' },
+  { id: 'step3-claude-code-codex', marker: '**If you are Claude Code or Codex**' },
+] };
+export const INIT: Part = { name: 'init', alternatives: [
+  { id: 'marker:step3-otherwise', marker: '<!-- install-canary:step3-otherwise -->', kind: 'marker' },
+  { id: 'step3-otherwise-d8', marker: '**Other harnesses:**', kind: 'inline-backtick' },
+  { id: 'step3-otherwise', marker: '## Step 3: Create the Brain', nth: 1 },
+] };
+export const HERMES_BINARY: Part = { name: 'release-binary', alternatives: [
+  { id: 'marker:release-binary', marker: '<!-- install-canary:release-binary -->', kind: 'marker' },
+  { id: 'release-binary', marker: '<a id="release-binary"></a>' },
+] };
+export const HERMES_REGISTER: Part = { name: 'register', alternatives: [
+  { id: 'marker:if-hermes', marker: '<!-- install-canary:if-hermes -->', kind: 'marker' },
+  { id: 'if-hermes-d8', marker: '- **Hermes:**', kind: 'inline-backtick' },
+  { id: 'if-hermes', marker: '**If you are Hermes:**' },
+] };
 export const OPENCLAW_REGISTER: Part = { name: 'register', alternatives: [
+  { id: 'marker:if-openclaw', marker: '<!-- install-canary:if-openclaw -->', kind: 'marker' },
+  { id: 'if-openclaw-d8', marker: '- **OpenClaw:**' },
   { id: 'if-openclaw', marker: '**If you are OpenClaw:**' },
-  { id: 'inline-setup-openclaw', marker: 'per-turn rule that \`gbrain setup openclaw\` installs', inline: 'gbrain setup openclaw' },
+  { id: 'inline-setup-openclaw', marker: 'per-turn rule that `gbrain setup openclaw` installs', inline: 'gbrain setup openclaw' },
 ] };
 
-/** Block sha256s at v0.60.761.0, and the inline OpenClaw setup at v0.60.757.0 (tests/install-canary.test.ts recomputes them). */
+/** Baseline block sha256s: v0.60.806.0 (D8 + HTML marker baselines), v0.60.761.0 (pre-D8), and inline OpenClaw at v0.60.757.0. */
 export const EXPECTED: Record<string, string> = {
+  // Tier 1 HTML comment markers (pinned to v0.60.806.0 commands)
+  'marker:step1-default': 'd06f4b4e271a4dbfa0002c5c11475c47aa55a0251596419a4f3f0989845f6be3',
+  'marker:step3-claude-code-codex': '14ca41730c07288cd1308ab08c94b076862d0827ab6c6fec14e360070d025c00',
+  'marker:step3-otherwise': 'c4755ac20b6eb644818215f596fc262d4896afc82f9f4084e684c1f0ef3eec71',
+  'marker:release-binary': '816995ace84a42b3a859f652a9f19368288ca1347289f8e830b26b313e28dce7',
+  'marker:if-hermes': '663f1aef8b0578c3403965c1bae21457ba0d7ab1617a2ca20e2b5606999fecc2',
+  'marker:if-openclaw': 'ca9b52e9ada882b422b2fa50edd41f794f6b4ac2b07321396689cad54455e988',
+  // Tier 2 D8 layout (v0.60.803.0-v0.60.806.0)
+  'step1-default-d8': 'd06f4b4e271a4dbfa0002c5c11475c47aa55a0251596419a4f3f0989845f6be3',
+  'step3-claude-code-codex-d8': '14ca41730c07288cd1308ab08c94b076862d0827ab6c6fec14e360070d025c00',
+  'step3-otherwise-d8': 'c4755ac20b6eb644818215f596fc262d4896afc82f9f4084e684c1f0ef3eec71',
+  'if-hermes-d8': '663f1aef8b0578c3403965c1bae21457ba0d7ab1617a2ca20e2b5606999fecc2',
+  'if-openclaw-d8': 'ca9b52e9ada882b422b2fa50edd41f794f6b4ac2b07321396689cad54455e988',
+  // Tier 3 pre-D8 layout (v0.60.761.0 and earlier)
   'step1-default': 'ae568b42c72c2e56cbc5ecbc33c87673018622a46a742ca0f6059e52a122b5fa',
   'step3-claude-code-codex': '9677ca624dbe6a55fa9e118230e17dd830c47ab88a782b44eeeb5d285ba2128c',
   'step3-otherwise': 'adbb6a5df33f7d9d35e1ce9c8051e603848d39390e19f5f0e59b404384ad78fa',
@@ -35,7 +78,7 @@ export const EXPECTED: Record<string, string> = {
 };
 
 /** Hermes's release-binary route exists in the doc from v0.60.757.0; before that the doc sends Hermes down the Bun route. */
-export const hasReleaseBinary = (doc: string) => doc.includes(HERMES_BINARY.alternatives[0]!.marker);
+export const hasReleaseBinary = (doc: string) => HERMES_BINARY.alternatives.some((s) => doc.includes(s.marker));
 
 /** The parts the canary runs for a harness, and (Hermes with a release-binary route only) the probe parts run in their own
  *  trial, whose refusal is recorded and never fails the release. */
@@ -45,20 +88,132 @@ export function routeParts(harness: Harness, doc: string): { route: Part[]; prob
   return hasReleaseBinary(doc) ? { route: [HERMES_BINARY, HERMES_REGISTER], probe: [BUN] } : { route: [BUN, INIT, HERMES_REGISTER], probe: null };
 }
 
-/** The lines of the nth fenced block after marker, or null when the marker or the block is missing. Blank lines and whole-line
- *  comments are dropped; a comment after a command stays, as written. */
+const HEADING_RE = /^#{1,6}\s/;
+const CANARY_MARKER_RE = /<!--\s*install-canary:[^>]+-->/;
+const FENCE_OPEN_RE = /^(\s*)```(?:bash|sh|shell)?\s*$/i;
+const ANY_FENCE_RE = /^\s*```/;
+const FENCE_CLOSE_RE = /^\s*```\s*$/;
+const ANCHOR_ONLY_RE = /^\s*<a\s+[^>]*>\s*<\/a>\s*$/i;
+const HTML_COMMENT_ONLY_RE = /^\s*<!--.*-->\s*$/;
+const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+\.)\s/;
+const TOP_LIST_ITEM_RE = /^(?:[-*+]|\d+\.)\s/;
+const BLOCK_INTRO_RE = /:(?:\*{1,2}|_{1,2})?\s*$/;
+
+function readFence(lines: string[], openIdx: number): { end: number; body: string[] } | null {
+  const open = FENCE_OPEN_RE.exec(lines[openIdx]!);
+  if (!open) return null;
+  const indent = open[1]!;
+  const end = lines.findIndex((l, j) => j > openIdx && FENCE_CLOSE_RE.test(l));
+  if (end < 0) return null;
+  const body = lines.slice(openIdx + 1, end).map((l) => {
+    const trimmedRight = l.replace(/\s+$/, '');
+    if (!indent) return trimmedRight;
+    if (trimmedRight.startsWith(indent)) return trimmedRight.slice(indent.length);
+    return trimmedRight.replace(/^[ \t]+/, (m) => m.slice(indent.length));
+  }).filter((l) => l.trim() !== '' && !/^\s*#/.test(l));
+  return { end, body };
+}
+
+/** First non-empty single-backtick inline code span on a line (ignoring fenced code delimiters). */
+export function inlineBacktick(line: string): string | null {
+  const m = /(?<!`)`([^`\r\n]+)`(?!`)/.exec(line);
+  const cmd = m?.[1]?.trim() ?? '';
+  return cmd ? cmd : null;
+}
+
+/** Inline backtick command on the same line immediately after marker. */
+export function inlineBacktickAfter(doc: string, marker: string): string[] | null {
+  const at = doc.indexOf(marker);
+  if (at < 0) return null;
+  const restOfLine = doc.slice(at + marker.length).split(/\r?\n/, 1)[0] ?? '';
+  const cmd = inlineBacktick(restOfLine);
+  return cmd ? [cmd] : null;
+}
+
+/** Looks immediately after a lead-in paragraph/list-item at leadIdx for an attached fenced shell block, stopping at headings,
+ *  another canary marker, a new list item, an anchor, or a blank line not introducing a fence. Returns undefined when no fence
+ *  belongs to the lead-in (so caller may fall back to inline backtick), or a string[] (possibly empty) when a fence matched. */
+function scanAttachedFence(lines: string[], leadIdx: number, hasInlineCmd: boolean): string[] | undefined {
+  for (let j = leadIdx + 1; j < lines.length; j++) {
+    const l = lines[j]!;
+    if (HEADING_RE.test(l) || CANARY_MARKER_RE.test(l) || LIST_ITEM_RE.test(l) || ANCHOR_ONLY_RE.test(l)) return undefined;
+    const fence = readFence(lines, j);
+    if (fence) return fence.body;
+    if (ANY_FENCE_RE.test(l)) return undefined;
+    if (l.trim() === '') {
+      let k = j + 1;
+      while (k < lines.length && (lines[k]!.trim() === '' || (!CANARY_MARKER_RE.test(lines[k]!) && HTML_COMMENT_ONLY_RE.test(lines[k]!)))) k++;
+      if (k < lines.length && (BLOCK_INTRO_RE.test(lines[j - 1]!) || !hasInlineCmd)) {
+        const afterBlank = readFence(lines, k);
+        if (afterBlank) return afterBlank.body;
+      }
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/** Extracts route lines right after an HTML comment marker (<!-- install-canary:<id> -->):
+ *  either the fenced shell/plain block attached to that marker (before the next heading, marker, or new list item)
+ *  or, when no fenced block precedes the next blank line/heading/marker, an inline backtick command on the immediately
+ *  following non-empty line (or remainder of the same line after the marker). */
+export function markerBlockAfter(doc: string, marker: string): string[] | null {
+  const at = doc.indexOf(marker);
+  if (at < 0) return null;
+  const lines = doc.slice(at + marker.length).split(/\r?\n/);
+  const sameLine = lines[0]!.trim();
+
+  if (sameLine) {
+    if (HEADING_RE.test(sameLine) || CANARY_MARKER_RE.test(sameLine)) return null;
+    const inlineCmd = inlineBacktick(sameLine);
+    const attached = scanAttachedFence(lines, 0, inlineCmd !== null);
+    if (attached !== undefined) return attached.length ? attached : null;
+    return inlineCmd ? [inlineCmd] : null;
+  }
+
+  let firstIdx = -1;
+  for (let i = 1; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (HEADING_RE.test(l) || CANARY_MARKER_RE.test(l)) return null;
+    if (l.trim() === '' || ANCHOR_ONLY_RE.test(l) || HTML_COMMENT_ONLY_RE.test(l)) continue;
+    firstIdx = i;
+    break;
+  }
+  if (firstIdx < 0) return null;
+
+  const direct = readFence(lines, firstIdx);
+  if (direct) return direct.body.length ? direct.body : null;
+  if (ANY_FENCE_RE.test(lines[firstIdx]!)) return null;
+
+  const firstInline = inlineBacktick(lines[firstIdx]!);
+  const attached = scanAttachedFence(lines, firstIdx, firstInline !== null);
+  if (attached !== undefined) return attached.length ? attached : null;
+  return firstInline ? [firstInline] : null;
+}
+
+/** The lines of the nth fenced block after marker before the next Markdown heading, or null when missing. Blank lines and
+ *  whole-line comments are dropped; a comment after a command stays, as written. Indented blocks inside list items are dedented. */
 export function blockAfter(doc: string, marker: string, nth = 0): string[] | null {
   const at = doc.indexOf(marker);
   if (at < 0) return null;
-  const lines = doc.slice(at).split('\n');
+  const lines = doc.slice(at).split(/\r?\n/);
+  const listScoped = TOP_LIST_ITEM_RE.test(marker);
   let seen = -1;
   for (let i = 1; i < lines.length; i++) {
-    if (!/^\s*\x60\x60\x60(bash|sh|shell)?\s*$/.test(lines[i]!)) continue;
-    seen++;
-    const end = lines.findIndex((l, j) => j > i && /^\s*\x60\x60\x60\s*$/.test(l));
-    if (end < 0) return null;
-    if (seen < nth) { i = end; continue; }
-    return lines.slice(i + 1, end).map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() !== '' && !/^\s*#/.test(l));
+    const line = lines[i]!;
+    if (HEADING_RE.test(line)) return null;
+    if (listScoped && TOP_LIST_ITEM_RE.test(line)) return null;
+    const fence = readFence(lines, i);
+    if (fence) {
+      seen++;
+      if (seen < nth) { i = fence.end; continue; }
+      return fence.body;
+    }
+    if (ANY_FENCE_RE.test(line)) {
+      const end = lines.findIndex((l, j) => j > i && FENCE_CLOSE_RE.test(l));
+      if (end < 0) return null;
+      i = end;
+    }
   }
   return null;
 }
@@ -88,6 +243,13 @@ export interface RouteLine { part: string; selector: string; step: Step; doc_lin
 export interface Resolved { selector: string; part: string; found: boolean; sha256: string | null; changed: boolean }
 export interface Route { lines: RouteLine[]; resolved: Resolved[]; missing: string[] }
 
+function extractSelector(doc: string, sel: Selector): string[] | null {
+  if (sel.inline) return doc.includes(sel.marker) ? [sel.inline] : null;
+  if (sel.kind === 'marker') return markerBlockAfter(doc, sel.marker);
+  if (sel.kind === 'inline-backtick') return inlineBacktickAfter(doc, sel.marker);
+  return blockAfter(doc, sel.marker, sel.nth ?? 0);
+}
+
 export function resolveParts(parts: Part[], doc: string, harness: Harness, channel: Channel): Route {
   const lines: RouteLine[] = [];
   const resolved: Resolved[] = [];
@@ -95,7 +257,7 @@ export function resolveParts(parts: Part[], doc: string, harness: Harness, chann
   for (const part of parts) {
     let hit: { sel: Selector; body: string[] } | null = null;
     for (const sel of part.alternatives) {
-      const body = sel.inline ? (doc.includes(sel.marker) ? [sel.inline] : null) : blockAfter(doc, sel.marker, sel.nth ?? 0);
+      const body = extractSelector(doc, sel);
       if (body?.length) { hit = { sel, body }; break; }
     }
     if (!hit) { missing.push(part.name); resolved.push({ selector: part.alternatives.map((s) => s.id).join('|'), part: part.name, found: false, sha256: null, changed: false }); continue; }

@@ -83,7 +83,7 @@ export function evaluateCase(harness: Harness, e: CaseEvidence): { status: Statu
   const changed = e.route.resolved.filter((r) => r.changed).map((r) => r.selector);
   steps.doc_route = e.route.missing.length
     ? emptyStep('incomplete', 'the doc at this ref has no ' + e.route.missing.join(', ') + ' route part (its marker is gone)')
-    : emptyStep('pass', e.route.resolved.map((r) => r.selector + ' ' + (r.sha256 ?? '').slice(0, 12)).join(', ') + (changed.length ? '; changed since v0.60.761.0: ' + changed.join(', ') : ''));
+    : emptyStep('pass', e.route.resolved.map((r) => r.selector + ' ' + (r.sha256 ?? '').slice(0, 12)).join(', ') + (changed.length ? '; changed since recorded baseline: ' + changed.join(', ') : ''));
   if (e.route.missing.length) {
     for (const s of STEPS.slice(1)) steps[s] = emptyStep('skipped', 'not run: the route could not be read from the doc');
     return { status: 'incomplete', steps };

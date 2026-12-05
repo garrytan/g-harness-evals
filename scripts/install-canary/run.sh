@@ -26,7 +26,7 @@
 # 7 published but a commit status did not land.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-default_dest="<private drive>/handoffs/gbrain-install-canary"
+default_dest="${CANARY_DEFAULT_DEST:-<private drive>/handoffs/gbrain-install-canary}"
 dest=$default_dest
 local_run=
 sel=()
@@ -40,6 +40,10 @@ while [ $# -gt 0 ]; do
     *) echo "run.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
+if [ "$dest" = "<private drive>/handoffs/gbrain-install-canary" ]; then
+  echo "run.sh: set CANARY_DEFAULT_DEST or pass --dest DIR" >&2
+  exit 2
+fi
 export PATH="$HOME/.bun/bin:$PATH" UBI_OWNER=installcanary
 c=scripts/install-canary/canary.ts
 run_id=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -100,7 +104,9 @@ if [ "$njobs" -gt 0 ]; then
     CANARY_OUT=$work/out/canary-out bash scripts/install-canary/vm.sh "$plan" >"$work/vm.log" 2>&1
     rc=$?
   else
-    UBI_TTL_HOURS=$(( njobs + 2 )) bash scripts/ubicloud/ubi-runner.sh run --setup scripts/ubicloud/bootstrap.sh \
+    ttl=$(( njobs + 2 ))
+    [ "$ttl" -gt 24 ] && ttl=24
+    UBI_SIZE="${UBI_SIZE:-standard-4}" UBI_GC_HOURS="${UBI_GC_HOURS:-4}" UBI_TTL_HOURS="$ttl" bash scripts/ubicloud/ubi-runner.sh run --setup scripts/ubicloud/bootstrap.sh \
       --pull "/home/ubi/canary-out:$work/out" -- bash scripts/install-canary/vm.sh "$plan" >"$work/vm.log" 2>&1
     rc=$?
   fi
