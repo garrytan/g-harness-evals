@@ -11,7 +11,9 @@ Every script states its rules in its header. This page is the map.
 [types.ts](types.ts) holds the shapes the three parts share:
 
 - `Suite`: bug units (the bug's location by file and line range, its stratum, the fix's diff, test and failure output)
-  and clean units (the lines the PR changed), each with its repo, language and draw position.
+  and clean units (the lines the PR changed), each with its repo, language and draw position. Optional `excluded`
+  lists units a dated amendment dropped from every arm, each with its kind, draw position and reason; they keep their
+  draw positions.
 - `SessionRecord`: one review session from the rig: cell, arm, pass, unit, terminal status, and the findings list
   (file, head line range, blocking or not, one-line claim), cost (`usd`, or `null` when unpriced) and wall time.
 - `CellConfig`: one harness cell, its model under test, whether it is in the Holm family, and its exposure-gate and
@@ -100,7 +102,7 @@ Every script states its rules in its header. This page is the map.
 - **Kappa is fragile at a low match rate.** The pilot sample is mostly findings off the bug, so about 20% of outputs are matches. On 30 to 38 outputs per arm, a handful of disagreements moves kappa across 0.6. Both raw stratified kappa and IPW population kappa must reach 0.6, and the located-only line shows how much rests on the few outputs near the bug.
 - **Missing reads and quorum.** With the 4th family seated, every panel spans 3 provider families, so one missing non-Google read still leaves 2 families; losing both non-Google families leaves one family and no label. Re-read unfinished packets (`label --skip-done`) before scoring.
 
-`interim.ts` is the one interim look at 100 of 200 units (first 75 bug PRs and 25 clean PRs in draw order), using the same single primary as the final analysis (any-severity judged catch; the judge runs on those first 100 units before the look, `--judge` is required, and missing rulings refuse to compute). At the interim, both guards are read on the 25 clean PRs with no floor, and every blocking flag on a clean PR counts as a false alarm (no adjudication). Efficacy stops when Holm-adjusted `p < 0.003` on judged any-severity catch, guard 1 upper <= `+0.3`, and guard 2 upper <= `+2.0`; harm stops when the catch range lies wholly below 0.
+`interim.ts` is the one interim look at 100 of 200 units (first 75 bug PRs and 25 clean PRs in draw order), using the same single primary as the final analysis (any-severity judged catch; the judge runs on those first 100 units before the look, `--judge` is required, and missing rulings refuse to compute). Excluded units that fall in that window keep their draw positions and are left out of the look, which reports how many bug and clean draw positions they took (`excluded` in its JSON, a note in its text). At the interim, both guards are read on the look's clean PRs (25 less any excluded) with no floor, and every blocking flag on a clean PR counts as a false alarm (no adjudication). Efficacy stops when Holm-adjusted `p < 0.003` on judged any-severity catch, guard 1 upper <= `+0.3`, and guard 2 upper <= `+2.0`; harm stops when the catch range lies wholly below 0.
 `power.ts` recomputes the smallest detectable difference with repo clustering for the freeze.
 
 Paid steps (0, 2, 3, 4) go through runner/proxy/metering-proxy.ts in lease mode and need `--ledger`, `--lease-usd` and

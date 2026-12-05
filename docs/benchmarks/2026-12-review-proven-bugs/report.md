@@ -76,7 +76,7 @@ Clean PRs are merged PRs where no later fix touched their changed lines in a fol
 - The 84 confirmed fall on 25 clean PRs. We read six by hand, each in a different repo, and all six were real.
 - Examples: k9s sorts sub-unit capacities as ties, so 750m can sort before 500m. go-github's page iterator skips page 1 when reused. unpackerr cannot be interrupted with Ctrl-C in `--webhook` mode.
 
-So some of what the told reviews flagged on "clean" PRs were real bugs, and the clean set was much dirtier than the pre-run break checks showed.
+So some of what reviewers flagged on "clean" PRs were real bugs. The pre-run break checks had already broken some lines on 43 of the 48 clean PRs, including all 25 that moved. The confirmed defects were outside those broken lines, so the reviews found problems the break checks had not.
 
 ## Why null? (H2, Codex with GPT-6.2 Sol)
 
