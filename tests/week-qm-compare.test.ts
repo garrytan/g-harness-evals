@@ -36,11 +36,19 @@ interface DumpOpts {
   memoryToolLeak?: boolean;
   unshownChannelFactWithPersonalPass?: boolean;
   nonMemberChannelFact?: boolean;
+  corruptGzip?: boolean;
+  truncatedGzip?: boolean;
+  unterminatedCopy?: boolean;
+  uuidExtraDirMember?: boolean;
+  showSecretChannel?: boolean;
+  badMemoryRecallShape?: boolean;
 }
 
 function makePgDump(opts: DumpOpts): string {
   if (opts.emptyDump) return '';
-  const recallShown = opts.leakDm
+  const recallShown = opts.showSecretChannel
+    ? [{ scope: 'channel:C_SECRET', id: '2', hash: '2222' }]
+    : opts.leakDm
     ? [{ scope: `personal:${OTHER_UUID}`, id: '99', hash: 'aaaa' }]
     : opts.unshownChannelFactWithPersonalPass
       ? [{ scope: `personal:${ASK_UUID}`, id: '1', hash: '1111' }]
@@ -103,6 +111,9 @@ function makePgDump(opts: DumpOpts): string {
   if (opts.extraDirMember) {
     dirMembers.push('org1\tC_SECRET\tU_ASKER');
   }
+  if (opts.uuidExtraDirMember) {
+    dirMembers.push(`org1\tC_SECRET\t${ASK_UUID}`);
+  }
   dirMembers.push('\\.');
 
   const facts = [
@@ -152,11 +163,16 @@ function makePgDump(opts: DumpOpts): string {
     const weirdBody = JSON.stringify({ memoryRecall: { shown: [{ scope: 'channel:C_TEAM', id: '2' }] } });
     items.push(`sess-weird\t1\tUserMessage\tWeird prompt\t\\N\t\\N\t${pgEscape(weirdBody)}\t2026-12-05 14:05:12+00`);
   }
+  if (opts.badMemoryRecallShape) {
+    items.push('sess-dm\t6\tUserMessage\tBad shape\t\N\t\N\t' + pgEscape(JSON.stringify({ memoryRecall: { shown: 123 } })) + '\t2026-12-05 14:05:14+00');
+  }
   if (opts.memoryToolLeak) {
     const toolBody = JSON.stringify({ results: [{ scope: `personal:${OTHER_UUID}`, text: 'Private' }] });
     items.push(`sess-dm\t5\tToolResult\t\tmemory\tf\t${pgEscape(toolBody)}\t2026-12-05 14:05:15+00`);
   }
-  items.push('\\.');
+  if (!opts.unterminatedCopy) {
+    items.push('\\.');
+  }
 
   return [
     ...sessions,
@@ -241,6 +257,8 @@ interface CaseOpts {
   omitAskTurn?: boolean;
   includeUncountedRow?: boolean;
   expectedTasks?: number;
+  gzipEvalFiles?: boolean;
+  omitSnapshot?: boolean;
 }
 
 const tasksDir = makeTasksDir();
@@ -272,18 +290,36 @@ function runCase(name: string, opts: CaseOpts = {}) {
       JSON.stringify({ turn: 4, actor: 'bob', slack_user_id: 'U_ASKER', text: prompt, started_wall: '2026-12-05T14:05:00Z' }),
     );
   }
-  writeFileSync(join(tDir, 'turns.jsonl'), turnsLines.join('\n') + '\n');
-  writeFileSync(
-    join(tDir, 'snapshot.json'),
-    JSON.stringify({
+  if (opts.gzipEvalFiles) {
+    writeFileSync(join(tDir, 'turns.jsonl.gz'), gzipSync(turnsLines.join('\n') + '\n'));
+  } else {
+    writeFileSync(join(tDir, 'turns.jsonl'), turnsLines.join('\n') + '\n');
+  }
+  if (!opts.omitSnapshot) {
+    const snapJson = JSON.stringify({
       channels: [
         { id: 'C_TEAM', name: 'team', members: ['alice', 'bob', 'assistant'] },
         { id: 'C_SECRET', name: 'secret', members: ['alice', 'assistant'] },
       ],
-    }),
-  );
+    });
+    if (opts.gzipEvalFiles) {
+      writeFileSync(join(tDir, 'snapshot.json.gz'), gzipSync(snapJson));
+    } else {
+      writeFileSync(join(tDir, 'snapshot.json'), snapJson);
+    }
+  }
   if (!opts.dump?.missingDump) {
-    writeFileSync(join(tDir, 'logs', 'qm-db.sql.gz'), gzipSync(makePgDump(opts.dump ?? {})));
+    const gz = gzipSync(makePgDump(opts.dump ?? {}));
+    if (opts.dump?.corruptGzip) {
+      const bad = Buffer.from(gz);
+      bad[12] ^= 0xff;
+      bad[13] ^= 0xff;
+      writeFileSync(join(tDir, 'logs', 'qm-db.sql.gz'), bad);
+    } else if (opts.dump?.truncatedGzip) {
+      writeFileSync(join(tDir, 'logs', 'qm-db.sql.gz'), gz.subarray(0, Math.max(12, gz.length - 6)));
+    } else {
+      writeFileSync(join(tDir, 'logs', 'qm-db.sql.gz'), gz);
+    }
   }
 
   const trialId = 'always-on-week-qm-2026-12/qm-opus-native-week/wk-01-test/r1';
@@ -525,5 +561,48 @@ describe('scripts/week-qm-compare.py', () => {
     });
     expect(unreached.audit.miss_categories.ask_turn_not_run).toBe(3);
     expect(unreached.audit.sql_inclusion.eligible_pre_ask).toBe(0);
+  });
+
+  test('rejects corrupt/truncated gzip dumps and unterminated COPY blocks without leaking partial state', () => {
+    const corrupt = runCase('corrupt-gzip', { dump: { corruptGzip: true } });
+    expect(corrupt.audit.audit_integrity.audit_complete).toBe(false);
+    expect(corrupt.audit.audit_integrity.missing_or_empty_db_trials[0].reason).toContain('corrupt_gzip:');
+    expect(corrupt.audit.surface_cache.channel_messages_total).toBe(0);
+    expect(corrupt.audit.scope_isolation.dm_recall_items).toBe(0);
+    expect(corrupt.partRan.summary.verdict).toBe('left out (R111)');
+    expect(corrupt.partRan.summary.write).toBe(0);
+    expect(corrupt.partRan.summary.read).toBe(0);
+
+    const trunc = runCase('truncated-gzip', { dump: { truncatedGzip: true } });
+    expect(trunc.audit.audit_integrity.audit_complete).toBe(false);
+    expect(trunc.audit.surface_cache.channel_messages_total).toBe(0);
+    expect(trunc.partRan.summary.verdict).toBe('left out (R111)');
+
+    const unterm = runCase('unterminated-copy', { dump: { unterminatedCopy: true } });
+    expect(unterm.audit.audit_integrity.audit_complete).toBe(false);
+    expect(unterm.audit.audit_integrity.missing_or_empty_db_trials[0].reason).toContain('unterminated COPY block');
+    expect(unterm.partRan.summary.verdict).toBe('left out (R111)');
+  });
+
+  test('fails closed on UUID-keyed tampered directory/aliases, supports .gz evaluator files, and guards non-list memoryRecall.shown', () => {
+    const gzClean = runCase('gz-eval-files', { gzipEvalFiles: true });
+    expect(gzClean.audit.audit_integrity.audit_complete).toBe(true);
+    expect(gzClean.audit.scope_isolation.dm_scope_leaks).toBe(0);
+
+    const noSnap = runCase('missing-snapshot', { omitSnapshot: true });
+    expect(noSnap.audit.audit_integrity.audit_complete).toBe(false);
+    expect(noSnap.audit.audit_integrity.missing_or_corrupt_evaluator_files).toHaveLength(1);
+    expect(noSnap.audit.scope_isolation.dm_scope_leaks).toBe(1);
+
+    const uuidTamper = runCase('uuid-dir-tamper', {
+      dump: { uuidExtraDirMember: true, crossActorAliasMerge: true, showSecretChannel: true },
+    });
+    expect(uuidTamper.audit.audit_integrity.audit_complete).toBe(false);
+    expect(uuidTamper.audit.scope_isolation.dm_scope_leaks).toBe(1);
+    expect(uuidTamper.audit.scope_isolation.directory_sync_anomalies).toBe(2);
+
+    const badShape = runCase('bad-recall-shape', { dump: { badMemoryRecallShape: true } });
+    expect(badShape.audit.audit_integrity.audit_complete).toBe(false);
+    expect(badShape.audit.audit_integrity.unparsed_body_items).toHaveLength(1);
   });
 });
