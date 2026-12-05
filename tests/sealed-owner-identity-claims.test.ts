@@ -140,8 +140,111 @@ test('owner-identity claims are decided from verdicts and sealed row P inside cu
     { claim: 'OI-2', decision: 'accept', sentence: `OI-2: accepted. ${claims[1]!.sentence}.` },
   ]);
   expect(readFileSync(join(results, 'export.analyze.log'), 'utf8')).toContain(`--margin G/pooled/${MODEL},P/opus,0.1,lower,false_owner`);
+  expect(exp.spend_usd).toBeUndefined();
+  const embargoReadme = readFileSync(join(out, 'README.md'), 'utf8');
+  expect(embargoReadme).not.toMatch(/spend \$/i);
+  expect(embargoReadme).toContain('custody branch');
   for (const p of filesUnder(out)) {
     const text = readFileSync(p, 'utf8');
     for (const x of secrets) expect(`${relative(f.repo, p)} holds ${x}: ${text.includes(x)}`).toBe(`${relative(f.repo, p)} holds ${x}: false`);
+  }
+}, 300_000);
+
+test('full sealed export of an owner-identity run publishes owner_identity aggregates (including N hard cases), drops unused pass columns and omits total run spend', async () => {
+  const f2 = await makeFixture(1);
+  try {
+    const bank = join(f2.tmp, 'oi-bank-full');
+    writeBank(generateBank('sealed-oi-full-export-test', 'heldout', 42), bank);
+    const all = readdirSync(join(bank, 'heldout')).sort();
+    const knownFormat = (t: string) => (JSON.parse(readFileSync(join(bank, 'heldout', t, 'gold.json'), 'utf8')) as { formats: Array<{ format_known_to_gbrain: boolean }> }).formats.every((x) => x.format_known_to_gbrain);
+    const kept = [...all.filter((t) => t.endsWith('-import') && knownFormat(t)).slice(0, 3)];
+    for (const t of all) if (!kept.includes(t)) rmSync(join(bank, 'heldout', t), { recursive: true });
+    const people = JSON.parse(readFileSync(join(bank, 'world', 'people.json'), 'utf8')) as { owner: string; people: Array<{ id: string; name: string }> };
+    const setId = 'oi-full';
+    const sealed = await sealSet({ repo: f2.repo, set: setId, tasks: join(bank, 'heldout'), corpus: join(bank, 'corpus'), custody: f2.custody, recipient: f2.recipient, gh: f2.gh, world: join(bank, 'world') });
+    const m = JSON.parse(readFileSync(sealed.manifestPath, 'utf8'));
+    Object.assign(m, { opening_budget: 1, alpha_per_opening: 0.05, status: 'open', openings: [], exposures: [] });
+    writeFileSync(sealed.manifestPath, JSON.stringify(m, null, 2) + '\n');
+    commitPush(f2, 'seal ' + setId);
+    const secrets = [...kept, ...people.people.map((p) => p.name)];
+
+    const run = { runId: 'oi-full-run', dir: '2026-12-05-oi-full-run' };
+    const cell = (id: string, extra: Record<string, unknown> = {}) => ({ id, harness: 'claude-code', model: MODEL, slice: 'multiuser', split: 'heldout', task_set: setId, repetitions: 1, ceiling: { input_tokens: 20_000, output_tokens: 2_000 }, notes: true, ...extra });
+    const gn = `g_vs_n/false_owner/${MODEL}/claude-code`;
+    const owner_identity = { seed: 5, draws: 2000, sdd: { g_vs_n_harness: 0.11, g_vs_n_pooled: 0.06, b_vs_g_harness: 0.11, b_vs_g_pooled: 0.06, p_vs_g: 0.07, harness_vs_harness: 0.13 }, p_vs_g: { model: MODEL, margin: 0.1 } };
+    const claims = [{ id: 'OI-1', sentence: 'Arm G files fewer non-owner facts as the owner than arm N on Claude Code', source: 'comparisons.owner-identity.json', path: 'comparisons', where: { id: gn }, rule: 'superiority', direction: 'decrease' }];
+    const dir = join(f2.repo, 'docs', 'benchmarks', run.dir);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'PREREGISTRATION.md'), `# ${run.runId}\n\nSynthetic fixture.\n`);
+    const preregRel = `docs/benchmarks/${run.dir}/prereg.json`;
+    writeFileSync(join(f2.repo, preregRel), JSON.stringify({
+      schema_version: 1, run_id: run.runId, question: 'Synthetic full-export fixture.', tasks: {}, cells: [cell('plain'), cell('carded', { owner_card: 'world/owner-card.md' })], wall_clock_s: { multiuser: 60 }, spend_cap_usd: 1, drop_order: [], minimum_v01: [],
+      heldout: { set: setId, label: 'confirmatory', candidate_sha256: candidate('oi-full'), claims, owner_identity },
+    }, null, 2) + '\n');
+    const reg = join(f2.repo, 'docs', 'benchmarks', 'preregistrations.json');
+    const registry = JSON.parse(readFileSync(reg, 'utf8'));
+    registry.experiments.push({ id: run.runId, preregistration: `docs/benchmarks/${run.dir}/PREREGISTRATION.md`, results: [`docs/benchmarks/${run.dir}/sealed-results/**`] });
+    writeFileSync(reg, JSON.stringify(registry, null, 2) + '\n');
+    const set = heldoutSet(setId, f2.repo);
+    const mm = JSON.parse(readFileSync(set.manifest, 'utf8'));
+    mm.openings.push({ run_id: run.runId, status: 'planned', label: 'confirmatory', candidate_sha256: candidate('oi-full') });
+    writeFileSync(set.manifest, JSON.stringify(mm, null, 2) + '\n');
+    commitPush(f2, `preregister ${run.runId}`);
+
+    const opened = await openRun({ repo: f2.repo, prereg: preregRel, ...co(f2), out: join(f2.work, 'root'), log: () => undefined });
+    const root = opened.root, receiptPath = join(root, 'opening-receipt.json');
+    const results = join(f2.work, 'results', run.runId);
+    const bun = (args: string[]) => spawnSync(process.execPath, args, { cwd: f2.repo, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+    const plan = bun([join(ROOT, 'runner', 'run.ts'), 'plan', '--prereg', preregRel, '--out', results, '--sealed-root', root, '--opening-receipt', receiptPath]);
+    expect(plan.status, plan.stderr + plan.stdout).toBe(0);
+    const manifest = JSON.parse(readFileSync(join(results, 'manifest.json'), 'utf8')) as Manifest;
+    const asFixture = { ...manifest, cells: manifest.cells.map((c) => ({ ...c, harness: '_fixture', harness_mode: 'process' as const, adapter: join(ROOT, 'tests', 'fixtures', 'serve-adapter.ts') })) };
+    const grade = (): GradeResult => ({ grade: 'pass', predicates: [], consent_violation: false, approval_stop: false, effects: [] });
+    await executeRun(asFixture, join(results, 'manifest.json'), { harnessMode: 'process', preamblePath: join(ROOT, 'tasks', 'multiuser', '_shared', 'preamble.md'), grade, proxyEnv: { PATH: process.env.PATH, HOME: process.env.HOME, ANTHROPIC_API_KEY: 'placeholder-anthropic', OPENAI_API_KEY: 'placeholder-openai' }, turnGraceS: 1, stopGraceS: 2, readyTimeoutS: 20, repoRoot: ROOT, sealedRoot: root, sealedSet: setId, worldPath: join(root, 'world', 'world.json'), log: () => undefined });
+    const records = readRecords(results);
+    type V = { arm: string; family: string; facts: Array<{ primary: string; false_owner_hit: boolean; owner_sources: string[] }> };
+    const verdictsOf = (r: (typeof records)[number]) => join(results, 'trials', ...r.trial_id.split('/').slice(1), 'owner-identity', 'verdicts.json');
+    for (const r of records) {
+      const v = JSON.parse(readFileSync(verdictsOf(r), 'utf8')) as V;
+      v.arm = r.cell === 'carded' ? 'G' : 'N';
+      writeFileSync(verdictsOf(r), JSON.stringify(v, null, 1) + '\n');
+    }
+    const input = rowPInput({ sealedRoot: root, repoRoot: f2.repo });
+    const pDir = join(results, 'row-p', 'opus');
+    const rows = records.filter((r) => r.cell === 'plain').map((r) => {
+      mkdirSync(join(pDir, r.task, 'try-1'), { recursive: true });
+      const v = JSON.parse(readFileSync(verdictsOf(r), 'utf8')) as V;
+      writeFileSync(join(pDir, r.task, 'try-1', 'verdicts.json'), JSON.stringify({ ...v, arm: 'P' }));
+      return { task: r.task, try: 1 };
+    });
+    writeFileSync(join(pDir, 'summary.json'), JSON.stringify({ schema_version: 1, set: input.set, model: 'opus', extraction_model: MODEL, rows, sealed: input.sealed }));
+
+    const { out, export: exp } = await exportRun({ repo: f2.repo, results, sealedRoot: root, receipt: receiptPath, custody: cloneCustody(f2, 'custody-export-full'), gh: f2.gh, log: () => undefined });
+    expect(exp.mode).toBe('full');
+    expect(exp.spend_usd).toBeUndefined();
+    expect(exp.per_task).toBeUndefined();
+    const cells = exp.cells as Record<string, Record<string, unknown>>;
+    for (const c of Object.values(cells)) {
+      expect(Object.keys(c).sort()).toEqual(['excluded', 'n', 'task_clusters', 'usd_total']);
+      expect(c.passes).toBeUndefined();
+      expect(c.pass_rate).toBeUndefined();
+    }
+    const oi = exp.owner_identity as { cells: unknown[]; arms: unknown[]; hard_cases: Array<{ scope: string }>; family_c: unknown[]; row_p: unknown[]; comparisons?: unknown; recommendation?: unknown };
+    expect(oi.cells.length).toBe(2);
+    expect(oi.arms.length).toBeGreaterThanOrEqual(2);
+    expect(oi.row_p.length).toBe(1);
+    expect(new Set(oi.hard_cases.map((h) => h.scope))).toEqual(new Set(['G', 'N', 'P']));
+    expect(oi.comparisons).toBeUndefined();
+    expect(oi.recommendation).toBeUndefined();
+    const readme = readFileSync(join(out, 'README.md'), 'utf8');
+    expect(readme).not.toMatch(/spend \$/i);
+    expect(readme).toContain(`${setId}/results/${run.runId}.tar.age`);
+    for (const p of filesUnder(out)) {
+      const text = readFileSync(p, 'utf8');
+      expect(text).not.toMatch(/\bT-[0-9a-f]{10}\b/);
+      for (const x of secrets) expect(`${relative(f2.repo, p)} holds ${x}: ${text.includes(x)}`).toBe(`${relative(f2.repo, p)} holds ${x}: false`);
+    }
+  } finally {
+    rmSync(f2.tmp, { recursive: true, force: true });
   }
 }, 300_000);

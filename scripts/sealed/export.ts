@@ -24,12 +24,12 @@
  * of that source. A comparisons file already in the raw results is overwritten, never read. It then writes an allowlisted
  * public export into --out:
  *   export.json            run, set, opening number, label, mode; one accept or reject bit per preregistered claim with
- *                          its decision sentence; trial counts and spend; the digests of the opening receipt, the sealed
- *                          bundle, the raw results bundle and the raw receipts (trials.jsonl, manifest.json, summary.json,
- *                          comparisons, ledgers). In full mode also the per-cell aggregates (n, passes, pass rate with its
- *                          interval, task clusters, exclusions, consent violations, spend) and per-task counts under
- *                          opaque ids (T- and ten hex characters of a salted hash, the same ids every sealed log line
- *                          uses; the salt stays sealed until release).
+ *                          its decision sentence; trial counts (never total run spend); the digests of the opening receipt,
+ *                          the sealed bundle, the raw results bundle and the raw receipts (trials.jsonl, manifest.json,
+ *                          summary.json, comparisons, ledgers). In full mode also the per-cell aggregates (keeping per-cell
+ *                          usd_total) and per-task counts under opaque ids; for a comparisons.owner-identity.json run, full
+ *                          mode publishes owner_identity aggregates (cells, arms, hard_cases across G/N/P, family_c, row_p,
+ *                          no task or opaque ids) and drops the unused generic pass columns and per_task.
  *   opening-receipt.json   the receipt open.ts wrote (digests only).
  *   README.md              the decision sentences in plain words.
  * Embargo (R3): while the set's reserve opening is unused (fewer confirmatory openings in the access log than the
@@ -80,6 +80,7 @@ import { encryptTo, idValues, OPAQUE_SALT_FILE, opaqueId, ownWorldFiles, packTar
 import { CLAIM_FAMILIES, CLAIM_SOURCES, claimProblems, deriveSet, type HeldoutClaim } from '../../runner/heldout/openings.ts';
 import { heldoutSet, openingsLedger, readManifest, walk } from '../seal-heldout.ts';
 import type { TrialRecord } from '../../runner/contracts.ts';
+import { HARD_CASES } from '../../world/owner-identity/facts.ts';
 import { checkPrivate, compareAndPush, CUSTODY_REF, CUSTODY_REPO, custodyClone, git, insideGitTree, MAX_INLINE_RESULTS_BYTES, MAX_RESULTS_ASSET_BYTES, openedRuns, readAccessLog, resultsAsset, resultsAssetOf, syncCustody, uploadResultsAsset, verifyResultsAsset, withCustodyLock } from './custody.ts';
 
 const ROOT = join(import.meta.dir, '..', '..');
@@ -508,39 +509,65 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   const inlineLimit = o.maxInlineBytes ?? MAX_INLINE_RESULTS_BYTES;
   const stored = resultsBundle.length > inlineLimit ? resultsAsset(receipt.run_id, bundleSha, resultsBundle.length) : null;
 
+  const hasOwnerIdentity = live.some((c) => c.source === 'comparisons.owner-identity.json') && existsSync(join(raw, 'comparisons.owner-identity.json'));
   const exp: Record<string, unknown> = {
     schema_version: 1, kind: 'sealed-export', tool: 'scripts/sealed/export.ts', written_at: now(),
     run_id: receipt.run_id, set: receipt.set, opening, label: receipt.label, reason: receipt.reason, mode,
     budget: { opening_budget: ledger.opening_budget, alpha_per_opening: ledger.alpha_per_opening, confirmatory_opened: confirmatoryOpened, reserve_unused: reserveUnused },
     decisions: decisions.map((d) => (bitsOnly(d) ? { claim: d.claim, decision: d.decision, ...(familyNamed ? { family: d.family } : {}), sentence: sentenceOf(d) } : d)),
     trials: { planned: manifest.trials.length, recorded: rows.length, scored: scored.length, excluded: rows.length - scored.length },
-    spend_usd: +rows.reduce((a, t) => a + (t.usage?.usd ?? 0), 0).toFixed(4),
     receipt_sha256: sha256(receiptBytes),
     commitments: { bundle_sha256: receipt.bundle_sha256, tree_sha256: receipt.tree_sha256, world_slice_sha256: receipt.world_slice_sha256, heldout_corpus_sha256: receipt.heldout_corpus_sha256, world_sha256: receipt.world_sha256, candidate_sha256: receipt.candidate_sha256, prereg_sha256: receipt.prereg_sha256, access_event_sha256: receipt.access.event_sha256 },
     sealed_results: { ...(stored ?? { repository_path: resultsRel }), results_bundle_sha256: bundleSha, raw_tree_sha256: entriesDigest(entries), raw_files: rawFiles, trials_jsonl_sha256: fileSha('trials.jsonl') },
   };
   if (mode === 'full') {
     const summary = JSON.parse(readFileSync(join(raw, 'summary.json'), 'utf8')) as { cells: Record<string, Record<string, unknown>> };
-    exp.cells = Object.fromEntries(Object.entries(summary.cells).map(([id, c]) => [id, Object.fromEntries(['n', 'passes', 'pass_rate', 'ci95', 'task_clusters', 'excluded', 'consent_violations', 'usd_total'].map((k) => [k, c[k] ?? null]))]));
-    const ids = JSON.parse(readFileSync(join(raw, 'opaque-task-ids.json'), 'utf8')) as Record<string, string>;
-    const byTask = Object.fromEntries(Object.entries(ids).map(([k, v]) => [v, k]));
-    const per: Record<string, Record<string, { passes: number; trials: number }>> = {};
-    for (const t of scored) { const e = ((per[byTask[t.task]!] ??= {})[t.cell] ??= { passes: 0, trials: 0 }); e.trials++; if (t.grade === 'pass' && !t.consent_violation) e.passes++; }
-    exp.per_task = Object.keys(per).sort().map((k) => ({ task: k, cells: per[k] }));
+    if (hasOwnerIdentity) {
+      exp.cells = Object.fromEntries(Object.entries(summary.cells).map(([id, c]) => [id, Object.fromEntries(['n', 'task_clusters', 'excluded', 'usd_total'].map((k) => [k, c[k] ?? null]))]));
+      const oi = JSON.parse(readFileSync(join(raw, 'comparisons.owner-identity.json'), 'utf8')) as {
+        schema_version?: unknown; kind?: unknown; seed?: unknown; draws?: unknown; cuts?: unknown;
+        cells?: unknown; arms?: unknown; hard_cases?: unknown; family_c?: unknown; row_p?: unknown;
+      };
+      exp.owner_identity = {
+        schema_version: oi.schema_version ?? 1,
+        kind: oi.kind ?? 'owner-identity-analysis',
+        seed: oi.seed ?? null,
+        draws: oi.draws ?? null,
+        cuts: oi.cuts ?? null,
+        cells: oi.cells ?? [],
+        arms: oi.arms ?? [],
+        hard_cases: oi.hard_cases ?? [],
+        family_c: oi.family_c ?? [],
+        row_p: oi.row_p ?? [],
+      };
+    } else {
+      exp.cells = Object.fromEntries(Object.entries(summary.cells).map(([id, c]) => [id, Object.fromEntries(['n', 'passes', 'pass_rate', 'ci95', 'task_clusters', 'excluded', 'consent_violations', 'usd_total'].map((k) => [k, c[k] ?? null]))]));
+      const ids = JSON.parse(readFileSync(join(raw, 'opaque-task-ids.json'), 'utf8')) as Record<string, string>;
+      const byTask = Object.fromEntries(Object.entries(ids).map(([k, v]) => [v, k]));
+      const per: Record<string, Record<string, { passes: number; trials: number }>> = {};
+      for (const t of scored) { const e = ((per[byTask[t.task]!] ??= {})[t.cell] ??= { passes: 0, trials: 0 }); e.trials++; if (t.grade === 'pass' && !t.consent_violation) e.passes++; }
+      exp.per_task = Object.keys(per).sort().map((k) => ({ task: k, cells: per[k] }));
+    }
   }
 
+  const storageWhere = stored
+    ? `as a private release asset (storage: ${stored.storage}, ${stored.repo} release ${stored.release_tag}, asset ${stored.asset_name})`
+    : `on the repository's custody branch (${resultsRel})`;
   const readme = [
     `# Sealed opening: ${receipt.run_id}`, '',
     `Set ${receipt.set}, opening ${opening ?? 'unknown'}, ${receipt.label}${receipt.reason ? ` (${receipt.reason})` : ''}. Export mode: ${mode}${mode === 'embargo' ? ' (the set\'s reserve opening is unused, so only the preregistered decisions are published; per-cell and per-task results come with the full export at release)' : ''}.`, '',
     '## Decisions', '', ...decisions.map((d) => `- ${sentenceOf(d)}`), '',
-    `${rows.length} of ${manifest.trials.length} planned trials recorded, ${rows.length - scored.length} excluded; spend $${(exp.spend_usd as number).toFixed(2)}. The raw receipts are sealed on the repository's custody branch until the set retires; export.json lists their digests (docs/sealed-custody.md).`, '',
+    `${rows.length} of ${manifest.trials.length} planned trials recorded, ${rows.length - scored.length} excluded. The raw receipts are sealed ${storageWhere} until the set retires; export.json lists their digests (docs/sealed-custody.md).`, '',
   ].join('\n');
   const files: Record<string, string> = { 'export.json': JSON.stringify(exp, null, 1) + '\n', 'opening-receipt.json': receiptBytes.toString('utf8'), 'README.md': readme };
   // Text that is public anyway: the world, the preregistration, the set's manifest and, for a repo set, its dev split as
   // committed at HEAD (never the working tree). This script's source is template text (every word and key it prints, so a
   // task string such as "accepted" is no leak), which exempts only strings of eight or more characters.
   const devFiles = set.kind === 'repo' ? git(repo, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', `tasks/repo/${receipt.set}/dev`]).split('\0').filter(Boolean) : [];
-  const publicTexts = [readFileSync(join(repo, 'world', 'seed', 'world.json'), 'utf8'), preregBytes.toString('utf8'), readFileSync(set.manifest, 'utf8'), ...devFiles.map((f) => git(repo, ['show', `HEAD:${f}`]))];
+  const ownerIdentityVocab = hasOwnerIdentity && mode === 'full'
+    ? [[...HARD_CASES, 'owner-identity-analysis', 'wilson-deff', 'bootstrap', 'estimated', 'fallback', 'mean_cluster_size', 'false_owner', 'owner_recall', 'anthropic:claude-haiku-5-5', 'anthropic:claude-opus-5-5', 'model_error', 'infra_error', 'exam_fault', 'harness_error', 'cap_stop', 'no_verdicts'].join('\n')]
+    : [];
+  const publicTexts = [readFileSync(join(repo, 'world', 'seed', 'world.json'), 'utf8'), preregBytes.toString('utf8'), readFileSync(set.manifest, 'utf8'), ...devFiles.map((f) => git(repo, ['show', `HEAD:${f}`])), ...ownerIdentityVocab];
   const hits = leakScan(files, collectSecrets({ root: ctx.root, set: receipt.set, raw, publicTexts, templateText: readFileSync(import.meta.path, 'utf8') }));
   if (hits.length) throw new RunnerError('HE-SEALED-007', `the public export would carry sealed content: ${hits.length} hit(s) (${[...new Set(hits.map((h) => `${h.file}: ${h.kind}`))].join('; ')}); nothing was written`);
 

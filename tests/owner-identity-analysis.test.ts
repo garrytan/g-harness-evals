@@ -107,8 +107,10 @@ test('hard cases, the 1% bar per arm and the stage-1 look', () => {
   const a = analyze(trials, p, config);
   const hc = (scope: string, h: string) => a.hard_cases.find((x) => x.scope === scope && x.hard_case === h)!;
   expect(hc('G', 'group_chat')).toMatchObject({ model: M, flagged: true, false_owner: { num: 6, den: 12 } });
+  expect(hc('N', 'group_chat')).toMatchObject({ model: M, flagged: false, false_owner: { num: 0, den: 12 } });
   expect(hc('P', 'group_chat')).toMatchObject({ model: 'opus', flagged: false, false_owner: { num: 0, den: 6 } });
   expect(hc('G', 'owner_aliases').false_owner.den).toBe(0);
+  expect(hc('N', 'owner_aliases')).toMatchObject({ model: M, false_owner: { num: 0, den: 0 }, owner_recall: { num: 12, den: 12 } });
   expect(a.arms.map((x) => [x.arm, x.above_bar])).toEqual([['B', true], ['G', true], ['N', false], ['P', false]]);
   expect(a.look).toEqual({ headroom_stop: false, fault_stop: true, headroom_cells: ['n-h1', 'n-h2'], fault_cells: ['b-h1'], unseen_cells: [] });
   const ceiling = analyze(trials.filter((t) => t.arm === 'N'), [], config);

@@ -108,6 +108,11 @@ test('export puts a large bundle on a private release; cleanup and release verif
   const asset = resultsAsset(run.runId, sr.results_bundle_sha256, sr.size_bytes as number);
   expect(sr).toMatchObject(asset);
   expect(sr.repository_path).toBeUndefined();
+  expect(exp.spend_usd).toBeUndefined();
+  const readme = readFileSync(join(out, 'README.md'), 'utf8');
+  expect(readme).not.toMatch(/spend \$/i);
+  expect(readme).toContain(`storage: ${asset.storage}`);
+  expect(readme).toContain(asset.asset_name);
   expect([...new Set(readFileSync(join(state, 'hosts'), 'utf8').trim().split('\n'))]).toEqual(['git.capy.ai']);
   expect(readFileSync(join(state, 'calls'), 'utf8').split('\n').filter((l) => l.startsWith('release create'))).toEqual([`release create sealed-raw-${run.runId} -R garrytan/harness-evals --target main --latest=false --title sealed raw results ${run.runId} --notes Encrypted (age) raw results of a sealed run, custody only (docs/sealed-custody.md); the exported line on refs/heads/custody pins each asset by sha256. Never make this repository or release public.`]);
   const lines = exportedLines();

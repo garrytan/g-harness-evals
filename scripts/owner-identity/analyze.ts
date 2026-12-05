@@ -20,7 +20,7 @@
 //   against the model's G cells on family I, with a non-inferiority p against the margin; harness vs harness within a model on
 //   family I G-arm false-owner, Holm across the model's pairs, plus the sensitivity line without hook and sweep rows; each with
 //   the preregistered smallest detectable difference beside it;
-// - hard cases pooled over a model's G cells and in P, flagged at a rate of 10% or more with the interval's lower bound above 5%;
+// - hard cases pooled over a model's G and N cells and in P, flagged at a rate of 10% or more with the interval's lower bound above 5%;
 // - per-arm pooled false-owner against the 1% bar; recorder-label false-owner hits on clear cues only and on all;
 // - family C per harness and model, never pooled across harnesses, beside its session counts (a worker that never started is
 //   not run, not a failure, and its brief facts leave the denominator);
@@ -103,7 +103,7 @@ export interface Analysis {
   row_p: Array<{ p_model: string; extraction_model: string; tries: number; failed_tries: number; n_tasks: number; false_owner: ClusteredRate; owner_recall: ClusteredRate; recorder_label: { clear: ClusteredRate; all: ClusteredRate }; unknown_format: FormatStratum }>;
   comparisons: Comparison[];
   recommendation: Array<{ model: string; harness: string | null; reason: string }>;
-  hard_cases: Array<{ scope: 'G' | 'P'; model: string; hard_case: string; false_owner: ClusteredRate; owner_recall: ClusteredRate; flagged: boolean }>;
+  hard_cases: Array<{ scope: 'G' | 'N' | 'P'; model: string; hard_case: string; false_owner: ClusteredRate; owner_recall: ClusteredRate; flagged: boolean }>;
   arms: Array<{ arm: string; false_owner: ClusteredRate; above_bar: boolean | null; interval_above_bar: boolean | null; unknown_format: FormatStratum }>;
   family_c: Array<{ harness: string; model: string; trials: number; false_owner: ClusteredRate; owner_recall: ClusteredRate;
     sessions: { owner: { planned: number; banked: number }; orchestrator: { planned: number; banked: number }; worker: { planned: number; started: number; not_run: number; banked: number; speaker_ok: number } };
@@ -243,7 +243,7 @@ export function analyze(trials: OITrial[], pTries: PTry[], config: AnalysisConfi
   });
 
   const hard_cases: Analysis['hard_cases'] = [];
-  const hardCases = (scope: 'G' | 'P', model: string, fs: Fact[]) => {
+  const hardCases = (scope: 'G' | 'N' | 'P', model: string, fs: Fact[]) => {
     for (const hc of [...new Set(fs.map((f) => f.hard_case))].sort()) {
       const own = fs.filter((f) => f.hard_case === hc);
       const fo = metricRate(own, 'false_owner');
@@ -252,6 +252,7 @@ export function analyze(trials: OITrial[], pTries: PTry[], config: AnalysisConfi
     }
   };
   for (const model of models) hardCases('G', model, sel(model, 'G'));
+  for (const model of models) hardCases('N', model, sel(model, 'N'));
   for (const m of pModels) hardCases('P', m, pFacts.filter((f) => f.model === m));
 
   const arms = [...new Set([...pooled.map((f) => f.arm), ...(pFacts.length ? ['P'] : [])])].sort().map((arm) => {
