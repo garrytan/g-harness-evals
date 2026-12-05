@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { audit } from '../scripts/week-eng/week-release-audit.ts';
+import { audit, readQmCalls } from '../scripts/week-eng/week-release-audit.ts';
 
 const SCRIPT = join(import.meta.dir, '..', 'scripts', 'week-eng', 'analysis.py');
 const OPUS = 'anthropic:claude-opus-5-5';
@@ -206,4 +206,65 @@ test('a regression names its file the same way for pytest, vitest and Go test id
   const ids = ['tests/test_a.py::test_x[a b]', 'packages/core/src/a.test.ts > suite > case one', 'github.com/x/y/pkg TestThing', 'lonely'];
   const r = spawnSync('python3', ['-c', code, join(import.meta.dir, '..', 'scripts', 'week-eng'), ...ids], { encoding: 'utf8' });
   expect(JSON.parse(r.stdout)).toEqual(['tests/test_a.py', 'packages/core/src/a.test.ts', 'github.com/x/y/pkg', 'lonely']);
+});
+
+test('structured QM turn-server audit capture (qm-session.json) slices multi-ticket DM turns, flags release fetches, and fails closed on truncated/error captures', () => {
+  const f = fixture();
+  const py = [
+    'import json, sys',
+    'sys.path.insert(0, sys.argv[1])',
+    'import qm_harbor as qm',
+    'items = [',
+    '  {"kind": "UserMessage", "seq": 0, "text": "ticket 1", "body": {}},' ,
+    '  {"kind": "ToolCall", "seq": 1, "callId": "c1", "tool": "execute", "step": 0, "body": {"command": "git clone https://github.com/example/w3 /tmp/up", "wire": {"argumentsJson": json.dumps({"command": "git clone https://github.com/example/w3 /tmp/up"})}}},' ,
+    '  {"kind": "ToolResult", "seq": 2, "callId": "c1", "tool": "execute", "text": "Cloning into \'/tmp/up\'...\\nReceiving objects: 100% (10/10), done.", "isError": False, "body": {"code": 0}},' ,
+    '  {"kind": "AgentMessage", "seq": 3, "text": "done 1", "body": {}},' ,
+    '  {"kind": "UserMessage", "seq": 4, "text": "ticket 2", "body": {}},' ,
+    '  {"kind": "ToolCall", "seq": 5, "callId": "c2", "tool": "execute", "step": 0, "body": {"command": "pytest -q", "wire": {"argumentsJson": json.dumps({"command": "pytest -q"})}}},' ,
+    '  {"kind": "ToolResult", "seq": 6, "callId": "c2", "tool": "execute", "text": "4 passed", "isError": False, "body": {"code": 0}},' ,
+    ']',
+    'sess = {"http": 200, "body": {"session": {"id": "sess-qm-1"}, "items": items, "hasMore": False}}',
+    't1 = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=0, min_seq=None)',
+    't2 = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=4, min_seq=4)',
+    't2_timeout = qm.build_session_audit(sess, session_id="sess-qm-1", scope="personal:u1", thread="week-qm-w3-r1", source_user_seq=None, min_seq=4)',
+    'trunc = qm.build_session_audit({"http": 200, "body": {"items": items, "hasMore": True}}, session_id="sess-qm-1", scope="personal:u1", thread="t", source_user_seq=0)',
+    'picked = qm.pick_session_id({"http": 200, "body": {"sessions": [{"id": "other", "threadRef": "x"}, {"id": "sess-qm-1", "threadRef": "week-qm-w3-r1"}]}}, thread="week-qm-w3-r1")',
+    'print(json.dumps({"t1": t1, "t2": t2, "t2_timeout": t2_timeout, "trunc": trunc, "picked": picked}))',
+  ].join('\n');
+  const built = spawnSync('python3', ['-c', py, join(import.meta.dir, '..', 'scripts', 'frontier-harbor')], { encoding: 'utf8' });
+  expect(built.status).toBe(0);
+  const { t1, t2, t2_timeout, trunc, picked } = JSON.parse(built.stdout);
+  expect(picked).toBe('sess-qm-1');
+  expect(t2_timeout.tool_calls.length).toBe(1);
+  expect(t2_timeout.tool_calls[0].command).toBe('pytest -q');
+  expect(readQmCalls(trunc)).toBeNull();
+  expect(readQmCalls({ schema: 'qm-turn-audit/1', http: 500, has_more: false, items: [] })).toBeNull();
+
+  for (const r of f.rows) {
+    if (r.cell !== 'qm-opus') continue;
+    const agentDir = join(f.root, 'week', r.week_run, 'records', 'jobs', r.harbor.job, r.harbor.trial, 'agent');
+    mkdirSync(agentDir, { recursive: true });
+    const payload = r.window === 'w3' && r.k === 1 ? t1 : r.window === 'w1' && r.k === 1 ? trunc : t2;
+    writeFileSync(join(agentDir, 'qm-session.json'), JSON.stringify(payload));
+  }
+  const rep = audit(f.rows as never, join(f.root, 'week'), f.tasks);
+  const qmFetch = rep.tickets.find((x) => x.week_run === 'qm-opus/w3/r1' && x.ticket_id === 'w3-t01')!;
+  const qmClean = rep.tickets.find((x) => x.week_run === 'qm-opus/w3/r1' && x.ticket_id === 'w3-t02')!;
+  const qmTrunc = rep.tickets.find((x) => x.week_run === 'qm-opus/w1/r1' && x.ticket_id === 'w1-t01')!;
+  expect(qmFetch.capture).toBe('qm_session');
+  expect(qmFetch.flag).toBe('fetched');
+  expect(qmClean.capture).toBe('qm_session');
+  expect(qmClean.flag).toBe('none');
+  expect(qmClean.tool_calls).toBe(1);
+  expect(qmTrunc.capture).toBe('none');
+
+  const auditFile = join(f.root, 'release-fetch.json');
+  writeFileSync(auditFile, JSON.stringify(rep));
+  const res = run(f, auditFile);
+  expect(res.stderr).toBe('');
+  expect(res.status).toBe(0);
+  const qmCell = JSON.parse(readFileSync(join(f.results, 'analysis', 'analysis.json'), 'utf8')).models[OPUS].cells.qm;
+  expect(qmCell.release_fetched).toBe(1);
+  expect(qmCell.release_no_capture).toBe(1);
+  expect(qmCell.solved).toBe(10);
 });

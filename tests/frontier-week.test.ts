@@ -3,9 +3,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { classify, feedback, harnessSafetySignals, instruction, isGrade, PIN, resetScript, restoreScript, runSpend, safetySignals, taskToml } from '../scripts/frontier-harbor/week.ts';
+import { classify, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, harnessSafetySignals, instruction, isGrade, PIN, proxyLaunchArgs, reconcileShardManifest, resetScript, restoreScript, runSpend, safetySignals, taskToml, WEEK_INSTRUCTION_PATH, weekMounts } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
-import { checkGo, loadWeekPlan, loadWindow, lookTickets, WEEK_PIN, type WeekGo } from '../scripts/frontier-harbor/week-plan.ts';
+import { checkGo, leaseOf, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WEEK_PIN, type WeekGo } from '../scripts/frontier-harbor/week-plan.ts';
 import type { WeekGrade } from '../runner/contracts.ts';
 
 const REPO = resolve(import.meta.dir, '..');
@@ -547,5 +547,178 @@ describe('QM week restart', () => {
     expect(after.content[0]!.type).toBe('text');
     const fresh = { model: 'm', tools, messages: [user(1), ...toolRound.slice(0, 2)] };
     expect(sinceLastMarker(fresh)).toEqual(fresh);
+  });
+});
+
+describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation fixes', () => {
+  test('HE-WEEK-009: proxyLaunchArgs enables cache-aware reservations and week-plan supports lease_headroom_usd', () => {
+    const args = proxyLaunchArgs({
+      listen: '172.17.0.1:8790', ledger: '/tmp/l.sqlite', leaseUsd: 35, runId: 'r:c:w:r1', fresh: true,
+      usageLog: '/tmp/u.ndjson', models: 'anthropic:claude-opus-5-5', captureDir: '/tmp/jobs', maxOut: 128000, upstream: [],
+    });
+    const idx = args.indexOf('--reservation-mode');
+    expect(idx).toBeGreaterThan(-1);
+    expect(args[idx + 1]).toBe('cache-aware');
+
+    const prereg = { lease_usd_per_week_run: 20, lease_headroom_usd: 5 } as Parameters<typeof leaseOf>[0];
+    const baseCell = { id: 'c1', harness: 'claude-code' as const, model: 'anthropic:claude-opus-5-5', arm: 'plain' as const };
+    const overrideCell = { ...baseCell, lease_usd: 30, lease_headroom_usd: 8 };
+    const explicitStopCell = { ...baseCell, lease_usd: 30, lease_headroom_usd: 8, spend_stop_usd: 28 };
+    const plainPrereg = { lease_usd_per_week_run: 20 } as Parameters<typeof leaseOf>[0];
+    expect(leaseOf(plainPrereg, baseCell)).toBe(20);
+    expect(spendStopOf(plainPrereg, baseCell)).toBeUndefined();
+    expect(leaseOf(prereg, baseCell)).toBe(25);
+    expect(spendStopOf(prereg, baseCell)).toBe(20);
+    expect(leaseOf(prereg, overrideCell)).toBe(38);
+    expect(spendStopOf(prereg, overrideCell)).toBe(30);
+    expect(spendStopOf(prereg, explicitStopCell)).toBe(28);
+  });
+
+  test('HE-WEEK-007: feedback caps large failure/convention lists to top 20 (+N more) and bounds total UTF-8 bytes', () => {
+    const many = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => prefix + '::test_case_' + i);
+    const prev = { k: 5, ticket_id: 'sh-2026-10-18-t05', merge_commit: 'abcdef1234567890abcdef1234567890abcdef12', changelog_required: true } as Parameters<typeof feedback>[0];
+    const giant = {
+      ticket_id: 'sh-2026-10-18-t05',
+      f2p: { passed: false, failing: many('tests/f2p.py', 2500) },
+      p2p: { new_failures: many('tests/p2p.py', 5000), deleted: many('tests/del.py', 1000), reruns: 0 },
+      conventions: { ruff: { pass: false, rules: many('E', 400) } },
+      test_added: false,
+      changelog_present: false,
+      solved: false,
+      diff_files: [],
+    } as unknown as WeekGrade;
+    const out = feedback(prev, giant);
+    expect(out).toContain('tests/f2p.py::test_case_0');
+    expect(out).toContain('tests/f2p.py::test_case_' + (FEEDBACK_LIST_LIMIT - 1));
+    expect(out).not.toContain('tests/f2p.py::test_case_' + FEEDBACK_LIST_LIMIT + ',');
+    expect(out).toContain('(+2480 more)');
+    expect(out).toContain('(+4980 more)');
+    expect(out).toContain('(+980 more)');
+    expect(out).toContain('(+380 more)');
+    expect(out).toContain('commit abcdef123456');
+    expect(Buffer.byteLength(out, 'utf8')).toBeLessThanOrEqual(FEEDBACK_MAX_BYTES);
+
+    const adv = {
+      ...giant,
+      f2p: { passed: false, failing: Array.from({ length: 100 }, (_, i) => 'λ'.repeat(2000) + i) },
+      p2p: { new_failures: Array.from({ length: 100 }, (_, i) => 'é'.repeat(2000) + i), deleted: [], reruns: 0 },
+      conventions: { c: { pass: false, rules: Array.from({ length: 100 }, (_, i) => '中'.repeat(2000) + i) } },
+    } as unknown as WeekGrade;
+    const bounded = feedback(prev, adv);
+    expect(Buffer.byteLength(bounded, 'utf8')).toBeLessThanOrEqual(FEEDBACK_MAX_BYTES);
+    expect(bounded).toContain('Feedback on ticket 5');
+    expect(bounded).toContain('commit abcdef123456');
+  });
+
+  test('HE-WEEK-007: mounted instruction.md bind config and Harbor 0.24.0 Claude Code & Codex launch command rewrites handle 250KB instructions', () => {
+    const mountsCc = weekMounts({ work: '/w', home: '/h', instructionFile: '/rec/instruction.md' });
+    expect(mountsCc).toEqual([
+      { type: 'bind', source: '/w', target: '/work' },
+      { type: 'bind', source: '/h', target: '/root' },
+      { type: 'bind', source: '/rec/instruction.md', target: WEEK_INSTRUCTION_PATH, read_only: true },
+    ]);
+    expect(weekMounts({ work: '/w', home: '/h', instructionFile: null }).length).toBe(2);
+
+    const py = [
+      'import json, shlex, sys',
+      'sys.path.insert(0, sys.argv[1])',
+      'import week_arms as wk',
+      'big = ("Fix bug " + "a" * 200 + " \\"quote\\" \'sq\' 2>&1 </dev/null | tee /fake\\n") * 1100',
+      'assert len(big) > 250_000',
+      'v = "harbor_claude_code_instruction_0123456789abcdef0123456789abcdef"',
+      'ev = v.upper()',
+      'cc_cmd = f\'export PATH="$HOME/.local/bin:$PATH"; {v}="${ev}"; unset {ev}; printf "%s" "${v}" | claude --verbose --output-format=stream-json --print 2>&1 | tee /logs/agent/claude-code.txt\'',
+      'cc_out, cc_env = wk.rewrite_instruction_exec("claude-code", cc_cmd, {"CLAUDE_CONFIG_DIR": "/root/.claude", ev: big})',
+      'assert ev not in cc_env and cc_env["CLAUDE_CONFIG_DIR"] == "/root/.claude"',
+      'assert "cat /run/he-week/instruction.md | claude --verbose --output-format=stream-json" in cc_out',
+      'assert len(cc_out) < 400',
+      'cx_cmd = "if [ -s ~/.nvm/nvm.sh ]; then . ~/.nvm/nvm.sh; fi; codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --model gpt-6.2-sol --json --enable unified_exec -- " + shlex.quote(big) + " 2>&1 </dev/null | tee /logs/agent/codex.txt"',
+      'cx_out, cx_env = wk.rewrite_instruction_exec("codex", cx_cmd, {"CODEX_HOME": "/root/.codex"})',
+      'assert " - < /run/he-week/instruction.md 2>&1 | tee /logs/agent/codex.txt" in cx_out',
+      'assert "</dev/null" not in cx_out and len(cx_out) < 400 and cx_env == {"CODEX_HOME": "/root/.codex"}',
+      'for h, bad_cmd, bad_env in [("claude-code", "claude --print", {}), ("codex", "codex exec --json", {})]:',
+      '    try:',
+      '        wk.rewrite_instruction_exec(h, bad_cmd, bad_env)',
+      '        raise AssertionError("expected refusal")',
+      '    except wk.WeekRefused as e:',
+      '        assert e.code == "HE-WEEK-007"',
+      'print("ok")',
+    ].join('\n');
+    const r = sh(['python3', '-c', py, join(REPO, 'scripts/frontier-harbor')]);
+    expect(r.code).toBe(0);
+    expect(r.out.trim()).toBe('ok');
+  });
+
+  test('fresh-VM --phase rest allows disjoint windows on a new host while blocking mid-week-run cross-machine moves', () => {
+    const root = mkdtempSync(join(tmpdir(), 'week-rest-host-'));
+    const runRoot = join(root, 'run1');
+    const shardDir = join(runRoot, 'shards', 's1');
+    mkdirSync(shardDir, { recursive: true });
+    const manifestFile = join(shardDir, 'manifest.json');
+    const base = {
+      manifestFile, runRoot, runId: 'run1', shard: 's1', preregFile: '/p.json', preregSha: 'sha1',
+      commit: 'a'.repeat(40), dirty: false, uncounted: null, fake: false,
+    };
+
+    const freshManifest = join(shardDir, 'manifest-fresh.json');
+    const rFresh = reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-rest-1', phase: 'rest', resume: false, weekRuns: ['c/w16/r1', 'c/w17/r1'] });
+    expect(rFresh.action).toBe('phase_rest');
+    expect(rFresh.manifest.machine).toBe('vm-rest-1');
+    expect(rFresh.manifest.week_run_machines).toEqual({ 'c/w16/r1': 'vm-rest-1', 'c/w17/r1': 'vm-rest-1' });
+    expect(reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-rest-1', phase: 'rest', resume: true, weekRuns: ['c/w16/r1', 'c/w17/r1'] }).action).toBe('resume');
+    expect(() => reconcileShardManifest({ ...base, manifestFile: freshManifest, machine: 'vm-other', phase: 'rest', resume: true, weekRuns: ['c/w16/r1', 'c/w17/r1'] })).toThrow('HE-WEEK-002');
+
+    reconcileShardManifest({ ...base, machine: 'vm-look', phase: 'look', resume: false, weekRuns: ['c/w01/r1', 'c/w02/r1'] });
+    const rDisjoint = reconcileShardManifest({ ...base, machine: 'vm-rest-2', phase: 'rest', resume: true, weekRuns: ['c/w16/r1', 'c/w17/r1'] });
+    expect(rDisjoint.action).toBe('phase_rest');
+    expect(rDisjoint.manifest.machine).toBe('vm-look');
+    expect(rDisjoint.manifest.rest_machine).toBe('vm-rest-2');
+    expect(rDisjoint.manifest.week_run_machines).toEqual({ 'c/w01/r1': 'vm-look', 'c/w02/r1': 'vm-look', 'c/w16/r1': 'vm-rest-2', 'c/w17/r1': 'vm-rest-2' });
+
+    expect(() => reconcileShardManifest({ ...base, machine: 'vm-rest-2', phase: 'look', resume: true, weekRuns: ['c/w01/r1'] })).toThrow('HE-WEEK-002');
+    expect(() => reconcileShardManifest({ ...base, machine: 'vm-rest-2', commit: 'b'.repeat(40), phase: 'rest', resume: true, weekRuns: ['c/w16/r1'] })).toThrow('HE-WEEK-002');
+
+    const wrDir = join(runRoot, 'c', 'w18', 'r1');
+    mkdirSync(wrDir, { recursive: true });
+    writeFileSync(join(wrDir, 'week-run.json'), JSON.stringify({ week_run: 'c/w18/r1', machine: 'vm-prior' }));
+    expect(() => reconcileShardManifest({ ...base, manifestFile: join(shardDir, 'manifest-3.json'), machine: 'vm-new', phase: 'rest', resume: false, weekRuns: ['c/w18/r1'] })).toThrow('HE-WEEK-002');
+  });
+
+  test('week-pilot-evidence.py tightens Codex & Claude gstack activation without false-matching incidental path mentions', () => {
+    const py = [
+      'import importlib.util, sys',
+      'spec = importlib.util.spec_from_file_location("wpe", sys.argv[1])',
+      'wpe = importlib.util.module_from_spec(spec); spec.loader.exec_module(wpe)',
+      'neg = [',
+      '  ("exec_command", {"cmd": "rg --files /opt/gstack-bundle"}),' ,
+      '  ("exec_command", {"cmd": "rg --files --glob \'!/opt/gstack-bundle\' ."}),' ,
+      '  ("exec_command", {"cmd": "ls -la /opt/gstack-bundle/gstack"}),' ,
+      '  ("exec_command", {"cmd": "rg -n gstack src/"}),' ,
+      '  ("Bash", {"command": "git commit -m \\"mention gstack in note\\""}),' ,
+      '  ("Bash", {"command": "bun run /opt/gstack-bundle/gstack/bin/gstack-gbrain-sync.ts --full"}),' ,
+      '  ("exec_command", {"cmd": "gbrain sources list --json # gstack-code-repo-123"}),' ,
+      '  ("Skill", {"skill": "setup-gbrain"}),' ,
+      '  ("Read", {"file_path": "/root/.codex/skills/.system/helper/SKILL.md"}),' ,
+      '  ("Read", {"file_path": "/root/.agents/skills/gstack-setup-gbrain/SKILL.md"}),' ,
+      ']',
+      'pos = [',
+      '  ("exec_command", {"cmd": "sed -n \'1,200p\' /root/.agents/skills/gstack-review/SKILL.md"}),' ,
+      '  ("exec_command", {"cmd": "cat ~/.codex/skills/gstack-build-check/SKILL.md"}),' ,
+      '  ("exec_command", {"cmd": "cat .agents/skills/gstack/learn/SKILL.md"}),' ,
+      '  ("exec", {"input": "await tools.exec_command({ cmd: \'cat /root/.agents/skills/gstack-review/SKILL.md\' })"}),' ,
+      '  ("exec_command", {"cmd": "/root/.agents/skills/gstack/bin/gstack-learnings-search --query pytest"}),' ,
+      '  ("Bash", {"command": "gstack-review-log --json"}),' ,
+      '  ("Skill", {"skill": "review"}),' ,
+      '  ("Skill", {"skill": "gstack-build-check"}),' ,
+      '  ("Read", {"file_path": "/root/.claude/skills/gstack/review/SKILL.md"}),' ,
+      '  ("Read", {"file_path": "/root/.claude/skills/build-check/SKILL.md"}),' ,
+      ']',
+      'for fn, a in neg: assert not wpe.is_gstack_activation(fn, a), f"false positive: {fn} {a}"',
+      'for fn, a in pos: assert wpe.is_gstack_activation(fn, a), f"false negative: {fn} {a}"',
+      'print("ok")',
+    ].join('\n');
+    const r = sh(['python3', '-c', py, join(REPO, 'scripts/frontier-harbor/week-pilot-evidence.py')]);
+    expect(r.code).toBe(0);
+    expect(r.out.trim()).toBe('ok');
   });
 });

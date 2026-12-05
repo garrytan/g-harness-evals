@@ -34,6 +34,7 @@ import re
 import shlex
 import sys
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,8 @@ UPLOAD = "/tmp/he-week"
 GSTACK_TARBALL = UPLOAD + "/gstack-bundle.tgz"
 GBRAIN_TARBALL = UPLOAD + "/gbrain-bundle.tgz"
 LOGS = "/logs/agent/week"
+# Read-only host bind mount of the ticket's instruction.md (week.ts): avoids Linux's 128 KB MAX_ARG_STRLEN on docker exec.
+INSTRUCTION_PATH = "/run/he-week/instruction.md"
 # The background folder (plan C1) week.ts copies into the home folder before ticket 1; the gbrain arms import it into the
 # brain on their first ticket, so gbrain is measured on finding and keeping the same information every arm has.
 HISTORY = HOME + "/team-history"
@@ -116,7 +119,49 @@ def resolve(harness: str, week: dict[str, Any]) -> dict[str, Any]:
         out["gstack_tarball"] = _tarball(week, "gstack_tarball", None)
     if arm in GBRAIN_ARMS:
         out["gbrain_tarball"] = _tarball(week, "gbrain_tarball", PIN["gbrain"]["tarball"]["sha256"])
+    instr_path = week.get("instruction_path")
+    if instr_path is not None:
+        if not isinstance(instr_path, str) or not instr_path.startswith("/") or "\n" in instr_path or "\x00" in instr_path:
+            raise WeekRefused("HE-WEEK-001", f"week instruction_path must be an absolute path, not {instr_path!r}")
+        out["instruction_path"] = instr_path
     return out
+
+
+_CLAUDE_INSTR_ENV_RE = re.compile(r"HARBOR_CLAUDE_CODE_INSTRUCTION_[0-9A-F]+")
+
+
+def rewrite_instruction_exec(
+    harness: str,
+    command: str,
+    env: Mapping[str, str] | None,
+    instruction_path: str = INSTRUCTION_PATH,
+) -> tuple[str, dict[str, str] | None]:
+    """Rewrite Harbor's Claude Code or Codex launch exec so the instruction is read from a mounted file inside the
+    container instead of riding in docker exec argv or env (which hits Linux's 128 KB MAX_ARG_STRLEN, HE-WEEK-007)."""
+    qpath = shlex.quote(instruction_path)
+    if harness == "claude-code":
+        env_dict = dict(env) if env is not None else None
+        env_key = next((k for k in (env_dict or {}) if _CLAUDE_INSTR_ENV_RE.fullmatch(k)), None)
+        if env_key is None:
+            raise WeekRefused("HE-WEEK-007", "Claude Code launch env has no HARBOR_CLAUDE_CODE_INSTRUCTION_* variable to replace with " + instruction_path)
+        shell_var = env_key.lower()
+        needle = f'{shell_var}="${env_key}"; unset {env_key}; printf "%s" "${shell_var}" | '
+        if needle not in command:
+            raise WeekRefused("HE-WEEK-007", "Claude Code launch command does not match Harbor's instruction pipe template")
+        new_cmd = command.replace(needle, f"cat {qpath} | ", 1)
+        assert env_dict is not None
+        env_dict.pop(env_key, None)
+        return new_cmd, env_dict
+    if harness == "codex":
+        launch_at = command.find("codex exec ")
+        sep_at = command.find(" -- ", launch_at) if launch_at >= 0 else -1
+        tail_marker = " 2>&1 </dev/null | tee "
+        tail_at = command.rfind(tail_marker)
+        if launch_at < 0 or sep_at < 0 or tail_at <= sep_at + 4:
+            raise WeekRefused("HE-WEEK-007", "Codex launch command does not match Harbor's codex exec template")
+        new_cmd = command[:sep_at] + f" - < {qpath} 2>&1 | tee " + command[tail_at + len(tail_marker):]
+        return new_cmd, dict(env) if env is not None else None
+    return command, dict(env) if env is not None else None
 
 
 def _tarball(week: dict[str, Any], key: str, want: str | None) -> dict[str, str]:

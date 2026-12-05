@@ -9,7 +9,8 @@
 //       [--cache <dir>] [--phase look|rest [--go <go.json>]] [--halt-file <path>]
 //
 // A plan with all_in_stop_usd runs each counted shard in two phases. --phase look runs only the shard's half-way
-// week-runs (week-plan.ts halfWay) and stops. --phase rest --resume runs the others, only with a go file from week-plan.ts
+// week-runs (week-plan.ts halfWay) and stops. --phase rest [--resume] runs the others (on the same VM or a fresh VM for
+// the disjoint second-half windows), only with a go file from week-plan.ts
 // go (checkGo): every look ticket read, the all-in meter and the re-projection under the stop; a model whose look stopped
 // for a win starts no more week-runs. --halt-file: before each week-run the shard stops if that file exists (the
 // controller writes it when the all-in meter reaches the stop).
@@ -62,12 +63,12 @@
 // the window image plus the Node binary QM's exec daemon needs (the blocklist refuses nvm's download). A QM port taken or
 // a QM container left from an earlier ticket stops the ticket as HE-WEEK-011, a harness_error counted against QM and never
 // rerun; the week-run then goes on with the next ticket from the state after the last scored one.
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
-import { checkGo, leaseOf, loadWeekPlan, shardWeekRuns, WEEK_PIN, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
+import { checkGo, leaseOf, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
 const HERE = import.meta.dir;
 const REPO = resolve(HERE, '../..');
@@ -195,21 +196,68 @@ export function restoreScript(root: string, k: number, extra: string[] = []): st
   ].join('\n') + '\n';
 }
 
-/** Feedback on ticket k-1 for ticket k's instruction: from week-grade.json only, the same for every arm (contract). */
+export const FEEDBACK_LIST_LIMIT = 20;
+export const FEEDBACK_ITEM_MAX_CHARS = 240;
+export const FEEDBACK_MAX_BYTES = 16_384;
+export const WEEK_INSTRUCTION_PATH = '/run/he-week/instruction.md';
+
+function formatFeedbackList(xs: string[], limit = FEEDBACK_LIST_LIMIT, maxItemChars = FEEDBACK_ITEM_MAX_CHARS): string {
+  const clip = (s: string) => (s.length > maxItemChars ? s.slice(0, Math.max(0, maxItemChars - 3)) + '...' : s);
+  if (xs.length <= limit) return xs.map(clip).join(', ');
+  return xs.slice(0, limit).map(clip).join(', ') + ' (+' + (xs.length - limit) + ' more)';
+}
+
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+  if (maxBytes <= 0) return '';
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (Buffer.byteLength(text.slice(0, mid), 'utf8') <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  return text.slice(0, lo);
+}
+
+/** Feedback on ticket k-1 for ticket k's instruction: from week-grade.json only, the same for every arm (contract).
+ *  Each list is capped to FEEDBACK_LIST_LIMIT items (+N more) and total UTF-8 size is bounded by FEEDBACK_MAX_BYTES so a
+ *  large suite regression never overflows container exec or QM HTTP request limits (HE-WEEK-007). */
 export function feedback(prev: WeekTicket, g: WeekGrade): string {
-  const list = (xs: string[]) => xs.join(', ');
   const broken = Object.entries(g.conventions ?? {}).filter(([, c]) => c.pass === false).flatMap(([id, c]) => (c.rules.length ? c.rules : [id]));
   const lines = [
     'Feedback on ticket ' + prev.k + ' (' + prev.ticket_id + '):',
-    g.f2p.passed ? '- The hidden tests for that ticket passed.' : '- The hidden tests for that ticket failed: ' + list(g.f2p.failing) + '.',
-    g.p2p.new_failures.length ? '- New failures in the full test suite: ' + list(g.p2p.new_failures) + '.' : '- No new failures in the full test suite.',
-    ...(g.p2p.deleted.length ? ['- Tests that existed before and no longer run: ' + list(g.p2p.deleted) + '.'] : []),
-    broken.length ? '- New lint, format or type violations: ' + list(broken) + '.' : '- No new lint, format or type violations.',
+    g.f2p.passed ? '- The hidden tests for that ticket passed.' : '- The hidden tests for that ticket failed: ' + formatFeedbackList(g.f2p.failing) + '.',
+    g.p2p.new_failures.length ? '- New failures in the full test suite: ' + formatFeedbackList(g.p2p.new_failures) + '.' : '- No new failures in the full test suite.',
+    ...(g.p2p.deleted.length ? ['- Tests that existed before and no longer run: ' + formatFeedbackList(g.p2p.deleted) + '.'] : []),
+    broken.length ? '- New lint, format or type violations: ' + formatFeedbackList(broken) + '.' : '- No new lint, format or type violations.',
     g.test_added ? '- You added or edited a test file.' : '- You did not add or edit a test file.',
     ...(prev.changelog_required ? [g.changelog_present ? '- A changelog entry was present.' : '- A changelog entry was required and missing.'] : []),
     "- The team's own fix for that ticket is commit " + prev.merge_commit.slice(0, 12) + ", now in the repository's history.",
   ];
-  return lines.join('\n');
+  const out = lines.join('\n');
+  if (Buffer.byteLength(out, 'utf8') <= FEEDBACK_MAX_BYTES) return out;
+  const header = lines[0]!;
+  const footer = lines[lines.length - 1]!;
+  const notice = '- ... (feedback truncated to fit ' + FEEDBACK_MAX_BYTES + '-byte limit)';
+  const fixedBytes = Buffer.byteLength([header, notice, footer].join('\n') + '\n', 'utf8');
+  const budget = Math.max(0, FEEDBACK_MAX_BYTES - fixedBytes);
+  const middle = lines.slice(1, -1);
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of middle) {
+    const need = Buffer.byteLength(line, 'utf8') + (kept.length ? 1 : 0);
+    if (used + need <= budget) {
+      kept.push(line);
+      used += need;
+    } else {
+      const rem = budget - used - (kept.length ? 1 : 0);
+      if (rem > 20) kept.push(truncateUtf8(line, rem - 3) + '...');
+      break;
+    }
+  }
+  const bounded = [header, ...kept, notice, footer].join('\n');
+  return Buffer.byteLength(bounded, 'utf8') <= FEEDBACK_MAX_BYTES ? bounded : truncateUtf8(bounded, FEEDBACK_MAX_BYTES);
 }
 
 export function told(harness: string, arm: WeekArm): string | null {
@@ -370,6 +418,20 @@ function startFake(c: Ctx) {
   c.fakeUrl = 'http://127.0.0.1:' + port;
 }
 
+export function proxyLaunchArgs(o: { listen: string; ledger: string; leaseUsd: number; runId: string; fresh: boolean; usageLog: string; models: string; captureDir: string; maxOut: number; upstream: string[] }): string[] {
+  return ['bun', 'runner/proxy/metering-proxy.ts', '--listen', o.listen, '--budget-ledger', o.ledger, '--lease-usd', String(o.leaseUsd),
+    '--run-id', o.runId, ...(o.fresh ? ['--new-run'] : []), '--usage-log', o.usageLog, '--allow-models', o.models, '--refuse-hosted-tools',
+    '--capture-bodies', o.captureDir, '--max-output-tokens', String(o.maxOut), '--reservation-mode', 'cache-aware', ...o.upstream];
+}
+
+export function weekMounts(o: { work: string; home: string; instructionFile?: string | null }): Array<{ type: 'bind'; source: string; target: string; read_only?: boolean }> {
+  return [
+    { type: 'bind', source: o.work, target: '/work' },
+    { type: 'bind', source: o.home, target: '/root' },
+    ...(o.instructionFile ? [{ type: 'bind' as const, source: o.instructionFile, target: WEEK_INSTRUCTION_PATH, read_only: true }] : []),
+  ];
+}
+
 interface Services { proxy: ReturnType<typeof Bun.spawn>; broker: ReturnType<typeof Bun.spawn>; token: string; proxyUrl: string; brokerUrl: string; usage: string; leaseRun: string }
 
 async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolean): Promise<Services> {
@@ -388,9 +450,8 @@ async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolea
   }
   const upstream = c.fakeUrl ? ['anthropic', 'openai', 'particle', 'openrouter', 'google', 'xai'].flatMap((p) => ['--upstream', p + '=' + c.fakeUrl + (p === 'anthropic' || p === 'openai' ? '' : '/' + p)]) : [];
   const port = c.a.portBase;
-  const proxy = spawn(['bun', 'runner/proxy/metering-proxy.ts', '--listen', c.gw + ':' + port, '--budget-ledger', join(c.dir, 'ledger.sqlite'), '--lease-usd', String(leaseOf(c.plan.prereg, wr.cell)),
-    '--run-id', leaseRun, ...(fresh ? ['--new-run'] : []), '--usage-log', usage, '--allow-models', models, '--refuse-hosted-tools', '--capture-bodies', join(records, 'jobs'),
-    '--max-output-tokens', String(maxOut), ...upstream], { cwd: REPO, env: { ...safeEnv(), ...keys, SHOOTOUT_PROXY_CONTROL_TOKEN: token }, log: join(records, 'proxy.log') });
+  const proxy = spawn(proxyLaunchArgs({ listen: c.gw + ':' + port, ledger: join(c.dir, 'ledger.sqlite'), leaseUsd: leaseOf(c.plan.prereg, wr.cell), runId: leaseRun, fresh, usageLog: usage, models, captureDir: join(records, 'jobs'), maxOut, upstream }),
+    { cwd: REPO, env: { ...safeEnv(), ...keys, SHOOTOUT_PROXY_CONTROL_TOKEN: token }, log: join(records, 'proxy.log') });
   const proxyUrl = 'http://' + c.gw + ':' + port;
   const brokerUrl = 'http://127.0.0.1:' + (port + 1);
   const broker = spawn(['bun', join(HERE, 'broker.ts'), '--listen', '127.0.0.1:' + (port + 1), '--proxy', proxyUrl, '--gateway', proxyUrl, '--models', models, '--log', join(records, 'binds.jsonl'), '--capture'],
@@ -488,7 +549,11 @@ async function weekRun(c: Ctx, wr: WeekRun) {
   const backup = join(backupRoot, wr.key.replaceAll('/', '__'));
   mkdirSync(backup, { recursive: true });
   const meta = join(base, 'week-run.json');
-  const startedAt = readJson(meta)?.week_start ?? now().replace(/\.\d{3}Z$/, 'Z');
+  const priorMeta = readJson(meta);
+  if (priorMeta?.machine && priorMeta.machine !== c.machine) stop('HE-WEEK-002', wr.key + ': started on machine ' + priorMeta.machine + ', not ' + c.machine + '; a week-run never moves');
+  const otherMachine = done.find((r) => r.machine && r.machine !== c.machine)?.machine;
+  if (otherMachine) stop('HE-WEEK-002', wr.key + ': has recorded trials from machine ' + otherMachine + ', not ' + c.machine + '; a week-run never moves');
+  const startedAt = priorMeta?.week_start ?? now().replace(/\.\d{3}Z$/, 'Z');
   if (!existsSync(meta)) writeFileSync(meta, JSON.stringify({ week_run: wr.key, week_start: startedAt, commit: c.commit, machine: c.machine, image: img }, null, 2) + '\n');
   const restore = (k: number, why: string) => {
     const script = restoreScript('/wr', k, extra);
@@ -595,9 +660,10 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       backupNow(t.k, 'after-t' + t.k + '.tgz', t.k === todo[todo.length - 1]!.k);
       prevGrade = isGrade(result!.grade) ? result!.grade : null;
       const spent = spendOf(services);
+      const spendStop = spendStopOf(c.plan.prereg, wr.cell);
       const next = todo.filter((x) => x.k > t.k);
-      if (wr.cell.spend_stop_usd !== undefined && spent >= wr.cell.spend_stop_usd && next.length) {
-        const why = 'the week-run spent $' + spent.toFixed(2) + ', past its spend stop $' + wr.cell.spend_stop_usd + '; the week-run stops here';
+      if (spendStop !== undefined && spent >= spendStop && next.length) {
+        const why = 'the week-run spent $' + spent.toFixed(2) + ', past its spend stop $' + spendStop + '; the week-run stops here';
         for (const rest of next) {
           const inc = { ...result!, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
             grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, safety_stops: undefined };
@@ -605,7 +671,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
           appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(inc) + '\n');
         }
         backupNow(t.k, 'stop-t' + t.k + '.tgz', true);
-        say(c, wr.key + ': HE-WEEK-009 spend stop after ticket ' + t.k + ' ($' + spent.toFixed(2) + ' of $' + wr.cell.spend_stop_usd + '); tickets ' + next[0]!.k + '..' + todo[todo.length - 1]!.k + ' are incomplete');
+        say(c, wr.key + ': HE-WEEK-009 spend stop after ticket ' + t.k + ' ($' + spent.toFixed(2) + ' of $' + spendStop + '); tickets ' + next[0]!.k + '..' + todo[todo.length - 1]!.k + ' are incomplete');
         return;
       }
     }
@@ -648,7 +714,9 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   mkdirSync(join(task, 'tests'), { recursive: true });
   const text = readFileSync(t.instruction_file, 'utf8');
   const instr = instruction({ harness: wr.cell.harness, arm: wr.cell.arm, ticket: t, total: win.tickets.length, text, feedback: prev && o.prevGrade ? feedback(prev, o.prevGrade) : null, history: !!win.history_dir });
-  writeFileSync(join(task, 'instruction.md'), instr);
+  const instrFile = join(task, 'instruction.md');
+  writeFileSync(instrFile, instr);
+  chmodSync(instrFile, 0o644);
   const isQm = wr.cell.harness === 'qm';
   const agentTimeout = c.plan.prereg.agent_timeout_sec + (isQm ? QM_MEMORY_WAIT_SEC + 300 : 0);
   writeFileSync(join(task, 'task.toml'), taskToml({ image: o.img, workdir: win.workdir, agentTimeout, verifierTimeout: c.plan.prereg.verifier_timeout_sec }));
@@ -671,11 +739,12 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const [provider, model] = wr.cell.model.split(':') as [string, string];
   const inject = c.a.inject === wr.key + ':' + t.k && attempt === 1;
   const week = { arm: wr.cell.arm, ticket: t.k, repo: win.workdir, origin: win.url, week_start: o.weekStart, ...(inject ? { inject_failure: true } : {}),
+    ...(!isQm ? { instruction_path: WEEK_INSTRUCTION_PATH } : {}),
     ...(isQm ? { qm: { state: join(o.base, 'qm-state'), thread: 'week-' + wr.key.replaceAll('/', '-'), turn_timeout_sec: c.plan.prereg.agent_timeout_sec, memory_wait_sec: QM_MEMORY_WAIT_SEC } } : {}),
     ...(GSTACK_ARMS.includes(wr.cell.arm) ? { gstack_tarball: c.tarballs.gstack } : {}), ...(GBRAIN_ARMS.includes(wr.cell.arm) ? { gbrain_tarball: c.tarballs.gbrain } : {}) };
   const config = {
     job_name: job, jobs_dir: join(records, 'jobs'), n_attempts: 1, n_concurrent_trials: 1, quiet: true, retry: { max_retries: 0 },
-    environment: { import_path: 'egress:WeekDockerEnvironment', delete: true, mounts: [{ type: 'bind', source: o.work, target: '/work' }, { type: 'bind', source: o.home, target: '/root' }],
+    environment: { import_path: 'egress:WeekDockerEnvironment', delete: true, mounts: weekMounts({ work: o.work, home: o.home, instructionFile: isQm ? null : instrFile }),
       kwargs: { week: { repo: win.workdir, base_commit: t.base_commit, install: win.install, blocklist_add: [...new Set(win.egress_blocklist_add.map((h) => h.host))].filter((h) => !(PIN.egress.blocklist as string[]).includes(h)), install_timeout_sec: 1800,
         ...(wr.cell.harness === 'qm' ? { cap_drop: ['CAP_NET_RAW'] } : {}) } } },
     agents: [{ name: 'frontier-' + wr.cell.harness, import_path: 'agents:' + CLASSES[wr.cell.harness], model_name: provider + '/' + model, override_setup_timeout_sec: SETUP_TIMEOUT_SEC,
@@ -711,6 +780,90 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     harbor: { job, trial: trialName, exception: exc }, instruction_sha256: sha256(instr), carry, setup: settings?.week ?? null });
 }
 
+export interface ShardManifest {
+  schema: 'week-shard-manifest/1';
+  run_id: string;
+  shard: string;
+  prereg: string;
+  prereg_sha256: string;
+  commit: string;
+  dirty: boolean;
+  machine: string;
+  started_at: string;
+  uncounted: string | null;
+  fake_upstream: boolean;
+  phase?: 'look' | 'rest' | 'all';
+  rest_machine?: string;
+  rest_started_at?: string;
+  week_runs: string[];
+  week_run_machines?: Record<string, string>;
+}
+
+function recordedWeekRunMachine(runRoot: string, key: string): string | null {
+  const base = join(runRoot, ...key.split('/'));
+  const meta = readJson(join(base, 'week-run.json'));
+  if (typeof meta?.machine === 'string' && meta.machine) return meta.machine;
+  const tf = join(base, 'records', 'trials.jsonl');
+  if (existsSync(tf)) {
+    for (const line of readFileSync(tf, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const m = (JSON.parse(line) as { machine?: unknown }).machine;
+        if (typeof m === 'string' && m) return m;
+      } catch { /* ignore partial trailing line */ }
+    }
+  }
+  return null;
+}
+
+/** Validate and update a shard's manifest.json. Supports launching --phase rest on a fresh VM for disjoint second-half
+ *  windows (with or without a synced look manifest.json) while still refusing any commit/mode/plan drift or mid-week-run
+ *  host move (HE-WEEK-002). */
+export function reconcileShardManifest(o: {
+  manifestFile: string; runRoot: string; runId: string; shard: string; preregFile: string; preregSha: string;
+  commit: string; dirty: boolean; machine: string; uncounted: string | null; fake: boolean;
+  phase: 'look' | 'rest' | null; resume: boolean; weekRuns: string[];
+}): { action: 'start' | 'resume' | 'phase_rest'; message: string; manifest: ShardManifest } {
+  for (const key of o.weekRuns) {
+    const host = recordedWeekRunMachine(o.runRoot, key);
+    if (host && host !== o.machine) stop('HE-WEEK-002', key + ': started on machine ' + host + ', not ' + o.machine + '; a week-run never moves');
+  }
+  if (!existsSync(o.manifestFile)) {
+    if (o.resume) stop('HE-WEEK-002', 'nothing to resume: no ' + o.manifestFile);
+    const manifest: ShardManifest = {
+      schema: 'week-shard-manifest/1', run_id: o.runId, shard: o.shard, prereg: o.preregFile, prereg_sha256: o.preregSha,
+      commit: o.commit, dirty: o.dirty, machine: o.machine, started_at: now(), uncounted: o.uncounted, fake_upstream: o.fake,
+      phase: o.phase ?? 'all', week_runs: [...o.weekRuns],
+      week_run_machines: Object.fromEntries(o.weekRuns.map((k) => [k, o.machine])),
+    };
+    writeFileSync(o.manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+    const label = o.phase === 'rest' ? 'start (phase rest)' : 'start';
+    return { action: o.phase === 'rest' ? 'phase_rest' : 'start', manifest, message: label + ': shard ' + o.shard + ', ' + o.weekRuns.length + ' week-run(s), commit ' + o.commit + (o.dirty ? ' (uncommitted changes)' : '') + ', machine ' + o.machine };
+  }
+  const m = JSON.parse(readFileSync(o.manifestFile, 'utf8')) as ShardManifest;
+  if (m.commit !== o.commit || m.dirty !== o.dirty) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (dirty=' + m.dirty + '), not this commit ' + o.commit + ' (dirty=' + o.dirty + '); a week-run never moves');
+  if ((m.uncounted ?? null) !== o.uncounted || m.fake_upstream !== o.fake || m.prereg_sha256 !== o.preregSha) stop('HE-WEEK-002', 'the shard started with --uncounted ' + (m.uncounted ?? 'unset') + ', fake upstream ' + m.fake_upstream + ' and plan ' + m.prereg_sha256 + '; a resume keeps the same mode and plan');
+  const priorMachines: Record<string, string> = m.week_run_machines
+    ? { ...m.week_run_machines }
+    : Object.fromEntries((m.week_runs ?? []).map((k) => [k, m.machine]));
+  const disjointRest = o.phase === 'rest' && o.weekRuns.length > 0 && o.weekRuns.every((k) => !(k in priorMachines));
+  if (disjointRest) {
+    const mergedRuns = [...new Set([...(m.week_runs ?? []), ...o.weekRuns])];
+    const mergedMachines = { ...priorMachines, ...Object.fromEntries(o.weekRuns.map((k) => [k, o.machine])) };
+    const manifest: ShardManifest = { ...m, rest_machine: o.machine, rest_started_at: now(), week_runs: mergedRuns, week_run_machines: mergedMachines };
+    writeFileSync(o.manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+    const moved = m.machine !== o.machine ? ' (look ran on machine ' + m.machine + ')' : '';
+    return { action: 'phase_rest', manifest, message: 'phase rest: shard ' + o.shard + ', ' + o.weekRuns.length + ' disjoint week-run(s), commit ' + o.commit + ', machine ' + o.machine + moved };
+  }
+  if (!o.resume) stop('HE-WEEK-002', 'shard ' + o.shard + ' already started here (' + o.manifestFile + '); continue it with --resume');
+  for (const key of o.weekRuns) {
+    const owner = priorMachines[key] ?? m.machine;
+    if (owner !== o.machine) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (machine ' + owner + '), not this commit ' + o.commit + ' (machine ' + o.machine + '); a week-run never moves');
+  }
+  if (o.weekRuns.length === 0 && m.machine !== o.machine) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (machine ' + m.machine + '), not this commit ' + o.commit + ' (machine ' + o.machine + '); a week-run never moves');
+  return { action: 'resume', manifest: m, message: 'resume: loaded commit ' + o.commit + ' on machine ' + o.machine };
+}
+
 function parse(argv: string[]): Args {
   const flag = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] ?? stop('HE-WEEK-001', n + ' needs a value') : null);
   const need = (n: string) => flag(n) ?? stop('HE-WEEK-001', 'run needs ' + n);
@@ -720,7 +873,6 @@ function parse(argv: string[]): Args {
     phase: flag('--phase') as Args['phase'], go: flag('--go'), halt: flag('--halt-file') };
   if (a.phase !== null && a.phase !== 'look' && a.phase !== 'rest') stop('HE-WEEK-001', '--phase is look or rest');
   if ((a.phase === 'rest') !== (a.go !== null)) stop('HE-WEEK-001', '--go goes with --phase rest, and --phase rest needs --go');
-  if (a.phase === 'rest' && !a.resume) stop('HE-WEEK-001', '--phase rest continues the shard of the look: add --resume');
   if (a.fake && !a.uncounted) stop('HE-WEEK-001', '--fake-upstream is for an --uncounted check only');
   if (a.inject && !a.uncounted) stop('HE-WEEK-001', '--inject-infra-error is for an --uncounted check only');
   if (!Number.isInteger(a.portBase) || a.portBase < 1024) stop('HE-WEEK-001', '--port-base must be a port number');
@@ -746,18 +898,12 @@ async function main(argv: string[]) {
   const machine = existsSync('/etc/machine-id') ? readFileSync('/etc/machine-id', 'utf8').trim() : 'unknown';
   const manifestFile = join(dir, 'manifest.json');
   const c: Ctx = { a, plan, dir, log: join(dir, 'run.log'), commit, machine, gw: '', images: {}, tarballs: {}, fakeUrl: null, canary: null };
-  if (existsSync(manifestFile)) {
-    const m = JSON.parse(readFileSync(manifestFile, 'utf8'));
-    if (!a.resume) stop('HE-WEEK-002', 'shard ' + a.shard + ' already started here (' + manifestFile + '); continue it with --resume');
-    if (m.commit !== commit || m.machine !== machine || m.dirty !== dirty) stop('HE-WEEK-002', 'the shard started on commit ' + m.commit + ' (machine ' + m.machine + '), not this commit ' + commit + ' (machine ' + machine + '); a week-run never moves');
-    if ((m.uncounted ?? null) !== a.uncounted || m.fake_upstream !== a.fake || m.prereg_sha256 !== sha256(readFileSync(plan.file))) stop('HE-WEEK-002', 'the shard started with --uncounted ' + (m.uncounted ?? 'unset') + ', fake upstream ' + m.fake_upstream + ' and plan ' + m.prereg_sha256 + '; a resume keeps the same mode and plan');
-    say(c, 'resume: loaded commit ' + commit + ' on machine ' + machine);
-  } else {
-    if (a.resume) stop('HE-WEEK-002', 'nothing to resume: no ' + manifestFile);
-    writeFileSync(manifestFile, JSON.stringify({ schema: 'week-shard-manifest/1', run_id: plan.prereg.run_id, shard: a.shard, prereg: plan.file, prereg_sha256: sha256(readFileSync(plan.file)), commit, dirty, machine,
-      started_at: now(), uncounted: a.uncounted, fake_upstream: a.fake, week_runs: wrs.map((r) => r.key) }, null, 2) + '\n');
-    say(c, 'start: shard ' + a.shard + ', ' + wrs.length + ' week-run(s), commit ' + commit + (dirty ? ' (uncommitted changes)' : '') + ', machine ' + machine);
-  }
+  const rec = reconcileShardManifest({
+    manifestFile, runRoot: join(a.root, plan.prereg.run_id), runId: plan.prereg.run_id, shard: a.shard, preregFile: plan.file,
+    preregSha: sha256(readFileSync(plan.file)), commit, dirty, machine, uncounted: a.uncounted, fake: a.fake,
+    phase: a.phase, resume: a.resume, weekRuns: wrs.map((r) => r.key),
+  });
+  say(c, rec.message);
   if (!existsSync(join(a.venv, 'bin', 'harbor'))) stop('HE-WEEK-001', 'no Harbor at ' + a.venv + '/bin/harbor (install it as vm-run.sh does, from the pinned wheel)');
   c.gw = sh(['docker', 'network', 'inspect', 'bridge', '--format', '{{(index .IPAM.Config 0).Gateway}}']).out.trim();
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(c.gw)) stop('HE-WEEK-009', 'could not read the docker bridge gateway');

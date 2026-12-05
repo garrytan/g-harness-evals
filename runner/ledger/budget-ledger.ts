@@ -1036,6 +1036,25 @@ export class BudgetRun {
     });
   }
 
+  /** Snapshot of this lease's current settled and in-flight totals for concurrent reservation waiting. */
+  leaseState(): { budget_usd: number; committed_usd: number; settled_usd: number; inflight_reserved_usd: number; inflight_count: number; program_cap_usd: number; program_committed_usd: number } {
+    const { db } = connect(this.ledgerPath);
+    const run = db.query('SELECT budget_usd, committed_usd FROM runs WHERE run_id = ?').get(this.runId) as { budget_usd: number; committed_usd: number } | null;
+    const entries = db.query(`SELECT COALESCE(SUM(actual_usd), 0) AS settled_usd,
+      COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS inflight_reserved_usd,
+      COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN 1 ELSE 0 END), 0) AS inflight_count
+      FROM entries WHERE run_id = ?`).get(this.runId) as { settled_usd: number; inflight_reserved_usd: number; inflight_count: number };
+    return {
+      budget_usd: run?.budget_usd ?? this.budgetUsd,
+      committed_usd: run?.committed_usd ?? 0,
+      settled_usd: entries.settled_usd,
+      inflight_reserved_usd: entries.inflight_reserved_usd,
+      inflight_count: entries.inflight_count,
+      program_cap_usd: currentCap(db),
+      program_committed_usd: programRow(db).committed_usd,
+    };
+  }
+
   /** Reserve an allowance for many small requests at once; see BudgetAllowance. */
   allowance(usd: number, description: string): BudgetAllowance {
     return new BudgetAllowance(this, this.reserve(usd, `${description} (allowance)`), usd, description);
@@ -1452,6 +1471,25 @@ export function reservationUsd(price: RequestPrice): number {
   const rates = price.long && price.inputTokens > price.long.above_input_tokens ? price.long : price;
   const inputPrice = Math.max(price.cacheWritePremium ? rates.cache_write ?? 0 : 0, price.cacheWrite1h ? rates.input * ANTHROPIC_CACHE_WRITE_1H_MULT : 0, rates.input);
   return (price.inputTokens * inputPrice + price.maxOutputTokens * rates.output) / 1e6;
+}
+
+/** Default per-call output-token reservation bound in cache-aware reservation mode (keeps the upstream API cap intact). */
+export const DEFAULT_CACHE_AWARE_OUTPUT_TOKENS = 16_384;
+
+/** Cache-aware reservation: prices the warm cached prefix at the provider's cache-read rate, remaining input tokens at the
+ *  uncached or cache-write rate, and bounds the per-call output reservation without lowering the upstream output cap. */
+export function cacheAwareReservationUsd(
+  price: RequestPrice,
+  options: { cachedTokens?: number; maxOutputTokens?: number } = {},
+): number {
+  const rates = price.long && price.inputTokens > price.long.above_input_tokens ? price.long : price;
+  const uncachedInputPrice = Math.max(price.cacheWritePremium ? rates.cache_write ?? 0 : 0, price.cacheWrite1h ? rates.input * ANTHROPIC_CACHE_WRITE_1H_MULT : 0, rates.input);
+  const cachedRate = rates.cache_read ?? uncachedInputPrice;
+  const cached = Math.max(0, Math.min(price.inputTokens, Math.floor(options.cachedTokens ?? 0)));
+  const uncached = price.inputTokens - cached;
+  const outCap = options.maxOutputTokens ?? DEFAULT_CACHE_AWARE_OUTPUT_TOKENS;
+  const reservedOutput = price.kind === 'chat' ? Math.min(price.maxOutputTokens, outCap) : price.maxOutputTokens;
+  return (uncached * uncachedInputPrice + cached * cachedRate + reservedOutput * rates.output) / 1e6;
 }
 
 /** Cost from provider-reported usage, or null when the response carries none. */

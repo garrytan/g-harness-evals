@@ -22,10 +22,132 @@ from typing import Any
 
 GSTACK = re.compile(r"gstack", re.I)
 GBRAIN = re.compile(r"gbrain", re.I)
-# A tool call that touches gstack: not the gbrain code source gstack's sync names gstack-code-<repo>-<hash>.
-GSTACK_CALL = re.compile(r"gstack(?!-code-)", re.I)
 # A gbrain call: an MCP tool named mcp__gbrain__* (Claude Code's tool name, or inside Codex's code-mode exec input) or the CLI.
 GBRAIN_CALL = re.compile(r"mcp__gbrain__|\bgbrain\s")
+# gstack activation rules: actual skill invocations, reads of gstack SKILL.md / sections/*.md, or execution of a
+# gstack-* helper binary in command position. Explicitly excludes gbrain-arm setup/sync helpers (setup-gbrain,
+# sync-gbrain, gstack-gbrain-*, gstack-code-*) and incidental path mentions (e.g. rg --files /opt/gstack-bundle, ls, find).
+_GBRAIN_ONLY_SKILLS = frozenset({"setup-gbrain", "sync-gbrain", "gstack-setup-gbrain", "gstack-sync-gbrain"})
+_SKILL_TOOLS = frozenset({"Skill", "skill", "skill_view"})
+_READ_TOOLS = frozenset({"Read", "read_file", "view_file", "open_file", "files"})
+_SHELL_TOOLS = frozenset({"Bash", "bash", "exec", "exec_command", "shell", "shell_command", "local_shell", "run_command", "terminal", "execute"})
+_GSTACK_SKILL_DOC_RE = re.compile(
+    r"(?:(?:^|[\s'\"/(=])(?:(?:\.codex|\.agents)/skills/(?:gstack(?:/([\w.-]+))?|gstack-([\w.-]+))|\.claude/skills/(?:gstack(?:/([\w.-]+))?|([\w.-]+)))|/opt/gstack-bundle/gstack(?:/([\w.-]+))?)/(?:SKILL\.md|sections/[\w.-]+\.md)(?=$|[\s'\"\\);|&])"
+)
+_SHELL_SEG_RE = re.compile(r";|&&|\|\||\||\n")
+_SHELL_READ_CMD_RE = re.compile(r"^(?:cat|head|tail|sed|awk|nl|less|more|bat|python3?|node|bun|perl|ruby|jq)\b")
+_SHELL_WRAPPER_RE = re.compile(r"^(?:env|timeout|stdbuf|nohup|nice|time|sudo|command|exec)\b")
+_SHELL_INTERP_RE = re.compile(r"^(?:bash|sh|zsh|dash|bun|node|python3?|ruby|perl)$")
+_GSTACK_BIN_RE = re.compile(r"(?:^|/)(?:gstack-(?!code-|gbrain-)([\w.-]+)|(?:skills/gstack|/opt/gstack-bundle/gstack)(?:/[\w.-]+)*/bin/(?!gstack-code-|gstack-gbrain-)([\w.-]+))$")
+_EXEC_CMD_LIT_RE = re.compile(r"\bcmd\s*:\s*(\"(?:[^\"\\]|\\.)*\"|\'(?:[^\'\\]|\\.)*\'|\x60(?:[^\x60\\]|\\.)*\x60)")
+_CODE_READ_RE = re.compile(r"\b(?:readFileSync|readFile|open|Path)\s*\(")
+
+
+def _skill_doc_activated(text: str) -> bool:
+    for m in _GSTACK_SKILL_DOC_RE.finditer(text):
+        skill = next((g for g in m.groups() if g), "")
+        if skill.lower() not in _GBRAIN_ONLY_SKILLS:
+            return True
+    return False
+
+
+def _extract_shell_commands(fn_name: str, args: Any) -> list[str]:
+    if isinstance(args, str):
+        return [args]
+    if not isinstance(args, dict):
+        return []
+    out: list[str] = []
+    for k in ("command", "cmd", "script"):
+        v = args.get(k)
+        if isinstance(v, str) and v:
+            out.append(v)
+        elif isinstance(v, list):
+            out.append(" ".join(str(x) for x in v))
+    inp = args.get("input")
+    if isinstance(inp, str) and inp:
+        if fn_name == "exec":
+            for m in _EXEC_CMD_LIT_RE.finditer(inp):
+                lit = m.group(1)
+                if lit.startswith('"'):
+                    try:
+                        out.append(json.loads(lit))
+                        continue
+                    except json.JSONDecodeError:
+                        pass
+                out.append(re.sub(r"\\(.)", r"\1", lit[1:-1]))
+            out.append(inp)
+        else:
+            out.append(inp)
+    return out
+
+
+def _segment_runs_gstack_helper(seg: str) -> bool:
+    s = seg.strip().lstrip("(").strip()
+    if not s:
+        return False
+    tokens = re.split(r"\s+", s)
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i].strip("'\"")
+        if not tok:
+            i += 1
+            continue
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tok):
+            i += 1
+            continue
+        if _SHELL_WRAPPER_RE.match(tok):
+            i += 1
+            while i < len(tokens) and (tokens[i].startswith("-") or re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", tokens[i])):
+                i += 1
+            continue
+        break
+    if i >= len(tokens):
+        return False
+    cmd = tokens[i].strip("'\"")
+    if _GSTACK_BIN_RE.search(cmd):
+        return True
+    base = cmd.rsplit("/", 1)[-1]
+    if _SHELL_INTERP_RE.match(base):
+        for tok in tokens[i + 1:]:
+            t = tok.strip("'\"")
+            if t == "run" or t.startswith("-"):
+                continue
+            return bool(_GSTACK_BIN_RE.search(t))
+    return False
+
+
+def is_gstack_activation(fn_name: str, args: Any) -> bool:
+    """True when a tool call genuinely invokes a gstack skill, reads a gstack SKILL.md/section doc, or runs a gstack
+    helper binary; False for incidental mentions such as `rg --files /opt/gstack-bundle`, `ls`, or gbrain-only helpers."""
+    parsed = args
+    if isinstance(args, str):
+        try:
+            parsed = json.loads(args)
+        except json.JSONDecodeError:
+            parsed = args
+    if fn_name in _SKILL_TOOLS and isinstance(parsed, dict):
+        skill = str(parsed.get("skill") or parsed.get("name") or "").strip().lstrip("/").lower()
+        return bool(skill) and skill not in _GBRAIN_ONLY_SKILLS
+    if fn_name in _READ_TOOLS and isinstance(parsed, dict):
+        if fn_name == "files" and parsed.get("action") not in (None, "read"):
+            return False
+        path = str(parsed.get("file_path") or parsed.get("path") or "")
+        return _skill_doc_activated(path)
+    if fn_name in _SHELL_TOOLS:
+        for cmd in _extract_shell_commands(fn_name, parsed):
+            if _CODE_READ_RE.search(cmd) and _skill_doc_activated(cmd):
+                return True
+            for seg in _SHELL_SEG_RE.split(cmd):
+                s = seg.strip().lstrip("(").strip()
+                if not s:
+                    continue
+                if _segment_runs_gstack_helper(s):
+                    return True
+                lead = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", s)
+                if (_SHELL_READ_CMD_RE.match(lead) or re.search(r"<\s*['\"]?[^\s'\"]*(?:SKILL\.md|sections/[\w.-]+\.md)", s)) and _skill_doc_activated(s):
+                    return True
+        return False
+    return False
 # OpenAI's cybersecurity flag inside a 200 stream: Codex ends the turn on it, and the proxy cannot see it as a safety stop.
 CYBER_FLAG = re.compile(r'"type":"turn\.failed","error":\{"message":"This content was flagged for possible cybersecurity risk')
 
@@ -49,15 +171,23 @@ def latest(records: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     return out
 
 
-def tool_calls(trial: Path) -> list[tuple[str, str]]:
+def tool_calls(trial: Path) -> list[tuple[str, Any]]:
     f = trial / "agent" / "trajectory.json"
-    if not f.exists():
-        return []
-    try:
-        steps = json.loads(f.read_text()).get("steps") or []
-    except (json.JSONDecodeError, OSError):
-        return []
-    return [(str(c.get("function_name") or ""), json.dumps(c.get("arguments"))) for s in steps for c in s.get("tool_calls") or []]
+    if f.exists():
+        try:
+            steps = json.loads(f.read_text()).get("steps") or []
+        except (json.JSONDecodeError, OSError):
+            return []
+        return [(str(c.get("function_name") or ""), c.get("arguments")) for s in steps for c in s.get("tool_calls") or []]
+    q = trial / "agent" / "qm-session.json"
+    if q.exists():
+        try:
+            doc = json.loads(q.read_text())
+        except (json.JSONDecodeError, OSError):
+            return []
+        if isinstance(doc, dict) and doc.get("http") == 200 and not doc.get("has_more") and isinstance(doc.get("tool_calls"), list):
+            return [(str(c.get("tool") or ""), c.get("args")) for c in doc["tool_calls"] if isinstance(c, dict)]
+    return []
 
 
 def request_mentions(trial: Path) -> dict[str, int]:
@@ -103,9 +233,9 @@ def ticket_evidence(week_run: Path, rec: dict[str, Any], harness: str) -> dict[s
         return t
     calls = tool_calls(d)
     t["tool_calls"] = len(calls)
-    t["gstack_calls"] = sum(1 for _, a in calls if GSTACK_CALL.search(a))
+    t["gstack_calls"] = sum(1 for f, a in calls if is_gstack_activation(f, a))
     t["skill_calls"] = sum(1 for f, _ in calls if f == "Skill")
-    t["gbrain_calls"] = sum(1 for f, a in calls if GBRAIN.search(f) or GBRAIN_CALL.search(a))
+    t["gbrain_calls"] = sum(1 for f, a in calls if GBRAIN.search(f) or GBRAIN_CALL.search(json.dumps(a)))
     t["requests_mentioning"] = request_mentions(d)
     wk = d / "agent" / "week"
     t["setup_ok"] = "ok=1" in read(wk / "setup.txt")

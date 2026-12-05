@@ -42,7 +42,7 @@ export function fail(message: string): never {
  *  tenth of the counted cell budget (R111); spend_stop_usd: a week-run starts no new ticket once its metered spend reaches
  *  this, and the rest are written incomplete as a lease stop (HE-WEEK-009). The ticket in progress finishes, so set it a
  *  ticket's worth under the ceiling; the ceiling check counts min(lease, spend_stop_usd) per week-run. */
-export interface WeekCell { id: string; harness: (typeof WEEK_HOSTS)[number]; model: string; arm: WeekArm; runs?: number; lease_usd?: number; max_cell_usd?: number; spend_stop_usd?: number }
+export interface WeekCell { id: string; harness: (typeof WEEK_HOSTS)[number]; model: string; arm: WeekArm; runs?: number; lease_usd?: number; max_cell_usd?: number; spend_stop_usd?: number; lease_headroom_usd?: number }
 export interface WeekShard { name: string; week_runs: string[] }
 export interface WeekPrereg {
   schema: typeof WEEK_SCHEMA;
@@ -54,6 +54,9 @@ export interface WeekPrereg {
   runs_per_window: number;
   cells: WeekCell[];
   lease_usd_per_week_run: number;
+  /** Optional reservation headroom added to each week-run's proxy lease (counted against cap_usd); when set without an
+   *  explicit spend_stop_usd, the week-run still stops between tickets at its base lease_usd. */
+  lease_headroom_usd?: number;
   cap_usd: number;
   reserve_usd: number;
   agent_timeout_sec: number;
@@ -198,10 +201,12 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
     if (!models.includes(c.model)) fail('cell ' + c.id + ': model ' + c.model + ' is not in pin.json models');
     if (c.runs !== undefined && !(Number.isInteger(c.runs) && c.runs >= 1)) fail('cell ' + c.id + ': runs must be a positive integer');
     for (const k of ['lease_usd', 'max_cell_usd', 'spend_stop_usd'] as const) if (c[k] !== undefined && !(typeof c[k] === 'number' && c[k]! > 0)) fail('cell ' + c.id + ': ' + k + ' must be a positive number');
+    if (c.lease_headroom_usd !== undefined && !(typeof c.lease_headroom_usd === 'number' && c.lease_headroom_usd >= 0)) fail('cell ' + c.id + ': lease_headroom_usd must be a non-negative number');
   }
   if (!ids.size) fail('no cells');
   if (!Number.isInteger(p.runs_per_window) || p.runs_per_window < 1) fail('runs_per_window must be a positive integer');
   for (const k of ['lease_usd_per_week_run', 'cap_usd', 'reserve_usd', 'agent_timeout_sec', 'verifier_timeout_sec'] as const) if (!(typeof p[k] === 'number' && p[k] >= 0)) fail(k + ' must be a number');
+  if (p.lease_headroom_usd !== undefined && !(typeof p.lease_headroom_usd === 'number' && p.lease_headroom_usd >= 0)) fail('lease_headroom_usd must be a non-negative number');
   const windows: Record<string, WeekWindow> = {};
   for (const w of p.windows ?? []) {
     const win = loadWindow(pathOf(w.dir, dirname(file)), cache, (k) => (w.single_tickets ? w.single_tickets.includes(k) : p.first_tickets === undefined || k <= p.first_tickets),
@@ -240,15 +245,26 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
   const leases = weekRuns.reduce((n, x) => n + leaseOf(p, x.cell), 0);
   if (leases + p.reserve_usd > p.cap_usd + 1e-9) fail('the leases ($' + leases.toFixed(2) + ' over ' + weekRuns.length + ' week-runs) plus the reserve $' + p.reserve_usd + ' pass the cap $' + p.cap_usd);
   for (const c of p.cells) {
-    const total = weekRuns.filter((x) => x.cell.id === c.id).length * Math.min(leaseOf(p, c), c.spend_stop_usd ?? Infinity);
+    const total = weekRuns.filter((x) => x.cell.id === c.id).length * Math.min(leaseOf(p, c), spendStopOf(p, c) ?? Infinity);
     if (c.max_cell_usd !== undefined && total > c.max_cell_usd + 1e-9) fail('cell ' + c.id + ': its leases ($' + total.toFixed(2) + ') pass its ceiling $' + c.max_cell_usd);
   }
   return { prereg: p, file, windows, weekRuns, halfWay: weekRuns.filter((x) => p.windows.findIndex((w) => w.id === x.window) < p.windows.length / 2).map((x) => x.key) };
 }
 
-/** The lease of one week-run of a cell: the cell's own lease_usd, else the plan's lease_usd_per_week_run. */
+/** The lease of one week-run of a cell: the cell's own lease_usd (else the plan's lease_usd_per_week_run) plus any
+ *  preregistered reservation headroom (lease_headroom_usd). */
 export function leaseOf(p: WeekPrereg, c: WeekCell): number {
-  return c.lease_usd ?? p.lease_usd_per_week_run;
+  const base = c.lease_usd ?? p.lease_usd_per_week_run;
+  const headroom = c.lease_headroom_usd ?? p.lease_headroom_usd ?? 0;
+  return base + headroom;
+}
+
+/** The between-ticket spend stop for one week-run of a cell: the cell's spend_stop_usd when set, else its base lease_usd
+ *  whenever lease_headroom_usd adds reservation headroom above it. */
+export function spendStopOf(p: WeekPrereg, c: WeekCell): number | undefined {
+  if (c.spend_stop_usd !== undefined) return c.spend_stop_usd;
+  const headroom = c.lease_headroom_usd ?? p.lease_headroom_usd ?? 0;
+  return headroom > 0 ? (c.lease_usd ?? p.lease_usd_per_week_run) : undefined;
 }
 
 export function shardWeekRuns(plan: WeekPlan, name: string): WeekRun[] {
