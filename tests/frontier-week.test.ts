@@ -759,14 +759,14 @@ describe('Wave 2 metering verdicts, usage reconciliation, shard ledgers and QM c
     const unwritableLog = join(d, 'usage-is-a-dir');
     mkdirSync(unwritableLog);
     let holdNext = false;
-    let notifyEntered: (() => void) | null = null;
-    let releaseHeld: (() => void) | null = null;
+    let notifyEntered: () => void = () => {};
+    let releaseHeld: () => void = () => {};
     const up = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
       const b = await req.json() as { model: string };
       if (holdNext) {
         holdNext = false;
         const gate = new Promise<void>((r) => { releaseHeld = r; });
-        notifyEntered?.();
+        notifyEntered();
         await gate;
       }
       return Response.json({ id: 'm', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ok' }], model: b.model, stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 25 } });
@@ -818,7 +818,7 @@ describe('Wave 2 metering verdicts, usage reconciliation, shard ledgers and QM c
       // Another key's entries are never counted for this one.
       expect(readLedgerKeySpend(ledger, leaseRun, 'trial-zz')).toEqual({ usd: 0, requests: 0, open: 0 });
       expect(readLedgerKeySpend(ledger, 'run1:c:w:r2', 'trial-a')).toEqual({ usd: 0, requests: 0, open: 0 });
-      releaseHeld?.();
+      releaseHeld();
       expect((await pending).status).toBe(200);
       expect(readLedgerKeySpend(ledger, leaseRun, 'trial-b').open).toBe(0);
 

@@ -416,14 +416,14 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
     const p = priceRequest('https://api.anthropic.com/v1/messages', bodyObj)!;
     const oneWorst = reservationUsd({ ...p, inputTokens: Math.max(p.inputTokens, Buffer.byteLength(JSON.stringify(bodyObj)) + 64) });
     let forwarded = 0;
-    let notifyFirst: (() => void) | null = null;
-    let releaseFirst: (() => void) | null = null;
+    let notifyFirst: () => void = () => {};
+    let releaseFirst: () => void = () => {};
     const firstEntered = new Promise<void>((r) => { notifyFirst = r; });
     const firstGate = new Promise<void>((r) => { releaseFirst = r; });
     const up = fakeServer(async (_req, body) => {
       forwarded++;
       if (forwarded === 1) {
-        notifyFirst?.();
+        notifyFirst();
         await firstGate;
       }
       return anthropicJson(body.model, 50);
@@ -457,7 +457,7 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
       // The waiter is woken by the abort itself while first is still blocked on firstGate (cannot have settled).
       await waitFor499();
       expect(linesOf(usage).filter((l) => l.status === 499)).toHaveLength(1);
-      releaseFirst?.();
+      releaseFirst();
       expect((await first).status).toBe(200);
       const meter = await proxy.finalize('k1');
       expect(forwarded).toBe(1);
@@ -472,7 +472,7 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
       expect(lease.leaseState().inflight_count).toBe(0);
       expect(ledgerStatus({ ledgerPath: ledger, runId: 'abort-wait' }).totals.requests).toBe(1);
     } finally {
-      releaseFirst?.();
+      releaseFirst();
       proxy.stop();
       up.stop();
     }
