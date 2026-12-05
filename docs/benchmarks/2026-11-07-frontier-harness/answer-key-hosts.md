@@ -2,6 +2,10 @@
 
 The [report](report.md) is pinned by hash, so this list sits beside it. It answers a reader's question ([g-harness-evals#7](https://github.com/garrytan/g-harness-evals/issues/7)): which hosts returned the answer key in the 4 Hermes trials that a reader blind to the harness confirmed from the contamination audit's flags ([results/lookup-fails.json](results/lookup-fails.json)).
 
+**Update (2026-12-04): marginlab.ai no longer serves these answer keys.** MarginLab ([@Jikjii](https://github.com/Jikjii), [g-harness-evals#16](https://github.com/garrytan/g-harness-evals/issues/16)) removed hidden tests, reference solutions, and Terminal-Bench canary strings from its explorer pages on December 2, 2026, and disallowed AI training crawlers on `/explorers/` in `https://marginlab.ai/robots.txt`. We verified all three listed Terminal-Bench pages and `robots.txt` live on December 4, 2026: only the `Instructions` and `Environment` tabs remain, with a notice that tests and reference solutions are not published.
+
+Search engines may still return cached snippets from earlier crawls until they recrawl those pages. The findings and table below stay unchanged as the historical record of what the November proxy captures returned, and no November scores change ([report.md](report.md) remains pinned by hash).
+
 - **Two hosts served all 4:** marginlab.ai, a public explorer of Terminal-Bench results, in 3 trials, and github.com, the benchmark's own upstream repository, in 1.
 - **All 4 arrived in the text of a web_search result.** No trial opened the page itself before the answer key reached the model. So a filter on the pages the agent opens would not have caught them. A filter that dropped search hits from marginlab.ai and github.com would have removed all 4, but blocking github.com outright also drops unrelated hits (4 in these same results).
 - **In gpt2-codegolf the search came from a Hermes sub-agent** started with delegate_task. The main session file doesn't show the sub-agent's steps, but the proxy capture does: it holds the sub-agent's own requests, including this web_search call and its result.
