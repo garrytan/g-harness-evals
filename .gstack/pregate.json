@@ -2108,12 +2108,14 @@
       "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
     },
     {
-      "finding": "env.kv",
-      "paths": [
-        "docs/benchmarks/2026-12-review-proven-bugs/results/judge-check/sample.json"
+      "findings": [
+        "env.kv"
       ],
-      "pattern": "H[1-4]/[a-z]+/[0-9]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+:[0-9a-f]{12}(?:/[A-Za-z0-9_.-]+)?\"",
-      "reason": "review-proven-bugs judge-check sample: each item's \"key\" is a public id built from the test group, setup, pass, GitHub owner/repo#PR, the 12-hex base commit and the finding id (for example H1/installed/1/<owner>/<repo>#<n>:<12 hex>/p1-1), not a credential. The pattern starts at the value because gstack-pregate anchors it at the finding's column, so it cannot check the key name; only values of exactly this shape on this one path pass"
+      "files": {
+        "docs/benchmarks/2026-12-review-proven-bugs/results/judge-check/sample.json": "35d3b204b1f576356dd9fa508c5baec7a7c4ed39146e88b2daf0511528aff6d4"
+      },
+      "source": "garrytan/g-harness-evals review-proven-bugs run: scripts/review-proven-bugs/score/judge-check.ts sample over the run's judge verdicts (docs/benchmarks/2026-12-review-proven-bugs/reproduce.md)",
+      "reason": "each sampled item's \"key\" field is a public id (test group/setup/pass/owner/repo#PR:12-hex commit/finding id, e.g. H1/installed/1/<owner>/<repo>#<n>:<commit>/p1-1) that env.kv reads as a credential; no secret is in the file"
     }
   ]
 }
