@@ -27,7 +27,7 @@ import re
 import secrets
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import frontier_settings as fs
 
@@ -356,6 +356,287 @@ def turn_status(out: dict[str, Any] | None) -> dict[str, Any]:
     status = body.get("status")
     return {"http": (out or {}).get("http"), "status": status, "refusal_kind": body.get("refusalKind"),
             "reason": (body.get("reason") or "")[:500] or None, "finished": (out or {}).get("http") == 200 and status in ("ok", "silent")}
+
+
+QM_SESSION_FILE = "qm-session.json"
+# The authoritative per-turn audit capture is kept beside the trial's agent/ folder, never inside it: <trial>/agent is
+# bind-mounted writable into the task container (/logs/agent), <trial>/qm-audit is evaluator-owned host storage.
+QM_AUDIT_DIR = "qm-audit"
+QM_AUDIT_REL = QM_AUDIT_DIR + "/" + QM_SESSION_FILE
+QM_SESSION_LIMIT = 50000
+
+
+def session_read_path(session_id: str, scope: str, limit: int = QM_SESSION_LIMIT) -> str:
+    """Admin route to read a QM session's stored items for structured per-turn audit capture."""
+    return f"/v1/admin/sessions/{quote(session_id, safe='')}?scope={quote(scope, safe='')}&limit={limit}"
+
+
+def sessions_list_path(scope: str) -> str:
+    """Admin route to list sessions in a scope (fallback when a timed-out turn returned no sessionId)."""
+    return f"/v1/admin/sessions?scope={quote(scope, safe='')}"
+
+
+def _session_matches_thread(session_obj: dict[str, Any], thread: str) -> bool:
+    return (
+        session_obj.get("threadRef") == thread
+        or session_obj.get("thread_ref") == thread
+        or session_obj.get("conversationKey") == f"dm:{thread}"
+    )
+
+
+def _session_declared_thread(body: dict[str, Any]) -> tuple[str | None, str | None]:
+    meta = body.get("session") if isinstance(body.get("session"), dict) else body
+    ref = meta.get("threadRef") or meta.get("thread_ref")
+    conv = meta.get("conversationKey")
+    return (str(ref) if isinstance(ref, str) and ref else None, str(conv) if isinstance(conv, str) and conv else None)
+
+
+def _is_user_boundary_item(item: dict[str, Any]) -> bool:
+    kind = str(item.get("kind") or item.get("type") or "").lower()
+    role = str(item.get("role") or "").lower()
+    return kind in ("usermessage", "user_message", "humanmessage", "human_message", "user") or role == "user"
+
+
+def pick_session_id(
+    list_response: dict[str, Any] | None,
+    thread: str | None = None,
+    *,
+    preferred_session_id: str | None = None,
+) -> str | None:
+    """Extract the session id matching thread from GET /v1/admin/sessions.
+    Never falls back to an unrelated session when thread is given."""
+    if not isinstance(list_response, dict) or list_response.get("http") != 200:
+        return None
+    body = list_response.get("body")
+    sessions = body if isinstance(body, list) else (body.get("sessions") if isinstance(body, dict) else None)
+    if not isinstance(sessions, list):
+        return None
+    candidates = [s for s in sessions if isinstance(s, dict) and isinstance(s.get("id") or s.get("sessionId"), str)]
+    if not candidates:
+        return None
+    if thread:
+        matched = [s for s in candidates if _session_matches_thread(s, thread)]
+        if not matched:
+            return None
+        if preferred_session_id:
+            for s in matched:
+                if str(s.get("id") or s.get("sessionId")) == preferred_session_id:
+                    return preferred_session_id
+        return str(matched[0].get("id") or matched[0].get("sessionId"))
+    if preferred_session_id:
+        for s in candidates:
+            if str(s.get("id") or s.get("sessionId")) == preferred_session_id:
+                return preferred_session_id
+    if len(candidates) == 1:
+        return str(candidates[0].get("id") or candidates[0].get("sessionId"))
+    return None
+
+
+def _item_seq(item: Any) -> int | None:
+    if not isinstance(item, dict):
+        return None
+    raw = item.get("seq")
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str) and raw.strip().isdigit():
+        return int(raw.strip())
+    return None
+
+
+def _parse_json_obj(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            v = json.loads(raw)
+            return v if isinstance(v, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def _extract_qm_tool_calls(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Pair QM ToolCall/ToolResult items (or legacy tool_call/tool_result entries) into structured audit records."""
+    results: dict[str, dict[str, Any]] = {}
+    calls: list[dict[str, Any]] = []
+    for item in items:
+        kind = item.get("kind") or item.get("type")
+        if kind in ("ToolResult", "tool_result"):
+            payload = item.get("body") if kind == "ToolResult" else item.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            cid = item.get("callId") or payload.get("callId")
+            if isinstance(cid, str) and cid:
+                text = item.get("text") if kind == "ToolResult" else payload.get("result")
+                results[cid] = {
+                    "seq": _item_seq(item),
+                    "is_error": bool(item.get("isError") if kind == "ToolResult" else payload.get("isError")),
+                    "exit_code": payload.get("code") if isinstance(payload.get("code"), int) else None,
+                    "result_text": text if isinstance(text, str) else None,
+                }
+        elif kind in ("ToolCall", "tool_call"):
+            payload = item.get("body") if kind == "ToolCall" else item.get("payload")
+            payload = payload if isinstance(payload, dict) else {}
+            cid = str(item.get("callId") or payload.get("callId") or "")
+            tool = str(item.get("tool") or payload.get("tool") or "")
+            wire = payload.get("wire") if isinstance(payload.get("wire"), dict) else {}
+            parsed = _parse_json_obj(wire.get("argumentsJson"))
+            stored = {k: v for k, v in payload.items() if k not in ("callId", "tool", "wire", "step")}
+            args = {**stored, **parsed}
+            cmd = args.get("command") or args.get("cmd") or args.get("script")
+            url = args.get("url") or args.get("uri")
+            path = args.get("path") or args.get("file_path")
+            calls.append({
+                "seq": _item_seq(item),
+                "call_id": cid or None,
+                "tool": tool,
+                "args": args,
+                "command": " ".join(str(x) for x in cmd) if isinstance(cmd, list) else (cmd if isinstance(cmd, str) else None),
+                "url": url if isinstance(url, str) else None,
+                "path": path if isinstance(path, str) else None,
+            })
+    for c in calls:
+        res = results.get(c["call_id"]) if c["call_id"] else None
+        c["result_seq"] = res["seq"] if res else None
+        c["exit_code"] = res["exit_code"] if res else None
+        c["is_error"] = res["is_error"] if res else None
+        c["result_text"] = res["result_text"] if res else None
+    return calls
+
+
+def session_high_water(session_response: dict[str, Any] | None) -> tuple[int | None, bool]:
+    """Return (next_min_seq, ok) from a live pre-turn GET /v1/admin/sessions/<id> response.
+    Returns (None, False) when the read failed or was truncated (hasMore=true) so callers fail closed."""
+    if not isinstance(session_response, dict) or session_response.get("http") != 200:
+        return None, False
+    body = session_response.get("body")
+    if not isinstance(body, dict):
+        return None, False
+    raw_items = body.get("items") if isinstance(body.get("items"), list) else (body.get("entries") if isinstance(body.get("entries"), list) else None)
+    if raw_items is None or bool(body.get("hasMore")):
+        return None, False
+    seqs = [s for it in raw_items if (s := _item_seq(it)) is not None]
+    return (max(seqs) + 1 if seqs else 0), True
+
+
+TIMED_OUT_NOT_QUIESCENT = "timed_out_not_quiescent"
+TURN_NOT_FINISHED = "turn_not_finished"
+
+
+def write_new(path: str | Path, text: str) -> None:
+    """Writes a file under /logs/agent afresh (the pattern of scripts/mcp-at-scale/agents_qm.py write_new). The agent's
+    container can write that directory, so whatever it left at the path, a file or a symlink, is removed and never
+    followed, and a path that reappears in between fails the write instead of truncating a host file."""
+    path = Path(path)
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644), "w") as f:
+        f.write(text)
+
+
+def write_session_audit(trial_dir: str | Path, text: str) -> Path:
+    """Writes the turn's audit capture to <trial>/qm-audit/qm-session.json (QM_AUDIT_REL) and returns its path. The
+    folder is created 0700 on the host beside agent/, where the task container cannot write, and a symlink standing in
+    for it is refused instead of followed."""
+    audit_dir = Path(trial_dir) / QM_AUDIT_DIR
+    if audit_dir.is_symlink():
+        raise RuntimeError(f"HE-QM-003 {audit_dir} is a symlink; the QM audit capture is not written through it")
+    audit_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(audit_dir, 0o700)
+    path = audit_dir / QM_SESSION_FILE
+    write_new(path, text)
+    return path
+
+
+def build_session_audit(
+    session_response: dict[str, Any] | None,
+    *,
+    session_id: str | None,
+    scope: str,
+    thread: str | None,
+    source_user_seq: int | None = None,
+    min_seq: int | None = None,
+    min_seq_live: bool = False,
+    session_thread_verified: bool | None = None,
+    turn_timed_out: bool = False,
+    turn_finished: bool = True,
+) -> dict[str, Any]:
+    """Build the structured per-turn QM audit record saved as <trial>/qm-audit/qm-session.json (QM_AUDIT_REL).
+    In multi-ticket week sessions, slices items starting at source_user_seq (or pre-turn min_seq) and verifies both
+    thread identity and a current-ticket user/turn boundary so stale or unrelated slices fail closed.
+    turn_timed_out: the harness gave up waiting for the turn while QM core was still running it, so the read is a
+    mid-flight snapshot (tool calls may follow it before core stops). The record keeps the items for diagnosis and is
+    marked partial and unverified (verification_error timed_out_not_quiescent, before any other error), so no audit
+    takes it for the turn's complete capture.
+    turn_finished: False when the turn's reply was not a finished turn (turn_status: anything but HTTP 200 with status
+    ok or silent, so queued, pending_approval, refused, failed or no reply). Core may still be working on it or may
+    never have run it, so the record is likewise partial and unverified (verification_error turn_not_finished)."""
+    http = session_response.get("http") if isinstance(session_response, dict) else None
+    body = session_response.get("body") if isinstance(session_response, dict) else None
+    body = body if isinstance(body, dict) else {}
+    raw_items = body.get("items") if isinstance(body.get("items"), list) else (body.get("entries") if isinstance(body.get("entries"), list) else None)
+    has_more = bool(body.get("hasMore")) if raw_items is not None else False
+    cutoff = source_user_seq if isinstance(source_user_seq, int) else (min_seq if isinstance(min_seq, int) else 0)
+    all_seqs = [s for it in (raw_items or []) if (s := _item_seq(it)) is not None]
+    last_seq = max(all_seqs) if all_seqs else None
+    if raw_items is None:
+        sliced: list[dict[str, Any]] | None = None
+        calls: list[dict[str, Any]] = []
+    else:
+        sliced = [it for it in raw_items if isinstance(it, dict) and ((s := _item_seq(it)) is None or s >= cutoff)]
+        calls = _extract_qm_tool_calls(sliced)
+    verification_error: str | None = None
+    if http != 200:
+        verification_error = f"non-200 admin session read ({http})"
+    elif has_more:
+        verification_error = "session read truncated (hasMore=true)"
+    elif sliced is None:
+        verification_error = "missing session items"
+    else:
+        meta_ref, meta_conv = _session_declared_thread(body)
+        if thread:
+            if (meta_ref is not None and meta_ref != thread) or (meta_conv is not None and meta_conv != f"dm:{thread}"):
+                verification_error = f"session thread mismatch (expected {thread}, got ref={meta_ref!r} conv={meta_conv!r})"
+            elif session_thread_verified is False and meta_ref != thread and meta_conv != f"dm:{thread}":
+                verification_error = "session thread identity not verified"
+        if verification_error is None:
+            if isinstance(source_user_seq, int) and not isinstance(source_user_seq, bool):
+                matched = [it for it in sliced if _item_seq(it) == source_user_seq]
+                if not matched:
+                    verification_error = f"source_user_seq {source_user_seq} absent from session slice"
+                elif not any(_is_user_boundary_item(it) for it in matched):
+                    verification_error = f"source_user_seq {source_user_seq} is not a user boundary item"
+                elif min_seq_live and isinstance(min_seq, int) and not isinstance(min_seq, bool) and source_user_seq < min_seq:
+                    verification_error = f"source_user_seq {source_user_seq} precedes live pre-turn high-water mark {min_seq}"
+            else:
+                if not min_seq_live or not isinstance(min_seq, int):
+                    verification_error = "missing source_user_seq without live pre-turn high-water mark"
+                elif not sliced or not any(_is_user_boundary_item(it) and (s := _item_seq(it)) is not None and s >= min_seq for it in sliced):
+                    verification_error = "no current-ticket user boundary item found after live pre-turn high-water mark"
+    if turn_timed_out:
+        verification_error = TIMED_OUT_NOT_QUIESCENT + (f"; {verification_error}" if verification_error else "")
+    elif not turn_finished:
+        verification_error = TURN_NOT_FINISHED + (f"; {verification_error}" if verification_error else "")
+    verified = verification_error is None
+    return {
+        "schema": "qm-turn-audit/1",
+        "session_id": session_id,
+        "scope": scope,
+        "thread": thread,
+        "source_user_seq": source_user_seq,
+        "min_seq": min_seq,
+        "min_seq_live": bool(min_seq_live),
+        "cutoff_seq": cutoff,
+        "http": http,
+        "has_more": has_more,
+        "verified": verified,
+        **({"verification_error": verification_error} if verification_error else {}),
+        **({"partial": True, "turn_timed_out": True} if turn_timed_out else {"partial": True, "turn_finished": False} if not turn_finished else {}),
+        "total_items": len(raw_items) if raw_items is not None else 0,
+        "last_seq": last_seq,
+        "items": sliced,
+        "tool_calls": calls,
+    }
 
 
 def redact(text: str, secrets: list[str]) -> str:

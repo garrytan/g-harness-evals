@@ -12,6 +12,11 @@
 //   bun scripts/frontier-harbor/week-plan.ts shard --prereg <prereg.json> --name <shard>    prints its week-runs, one a line
 //   bun scripts/frontier-harbor/week-plan.ts go --prereg <prereg.json> --interim <analysis.json> --meter-usd <n>
 //       --projection-usd <n> --out <go.json>    the go file for the second half (checkGo); refuses past the all-in stop
+//       [--look-manifest <manifest.json>] [--commit <sha>] [--dirty | --no-dirty] [--fake-upstream | --live-upstream]
+//       [--uncounted <reason> | --counted] [--look-metered-usd <n>]
+//     The look's provenance for a fresh-VM rest start comes from --look-manifest or from the flags: a clean counted look
+//     is --commit <sha> --no-dirty --live-upstream --counted (--clean and --no-fake-upstream are the same as --no-dirty
+//     and --live-upstream). --look-metered-usd may not be under the look spend the interim analysis itself reports.
 //
 // The window (tasks/week-eng/<window>/window.json, the contract in handoffs/internal-task/week-contract.md) is checked by
 // loadWindow: repo, url, licence, kind, workdir, the image recipe, the offline install command, and tickets[] with k
@@ -38,11 +43,12 @@ export function fail(message: string): never {
 }
 
 /** runs: week-runs per window for this cell (default runs_per_window); lease_usd: this cell's lease per week-run (default
- *  lease_usd_per_week_run); max_cell_usd: a ceiling on the cell's total leases (runs x windows x lease), such as a pilot's
- *  tenth of the counted cell budget (R111); spend_stop_usd: a week-run starts no new ticket once its metered spend reaches
- *  this, and the rest are written incomplete as a lease stop (HE-WEEK-009). The ticket in progress finishes, so set it a
- *  ticket's worth under the ceiling; the ceiling check counts min(lease, spend_stop_usd) per week-run. */
-export interface WeekCell { id: string; harness: (typeof WEEK_HOSTS)[number]; model: string; arm: WeekArm; runs?: number; lease_usd?: number; max_cell_usd?: number; spend_stop_usd?: number }
+ *  lease_usd_per_week_run); max_cell_usd: a ceiling on the cell's total leases (runs x windows x the full lease the proxy
+ *  is given, leaseOf: lease_usd plus lease_headroom_usd), such as a pilot's tenth of the counted cell budget (R111);
+ *  spend_stop_usd: a week-run starts no new ticket once its metered spend reaches this, and the rest are written
+ *  incomplete as a lease stop (HE-WEEK-009). The ticket in progress finishes and can spend up to the lease, so the
+ *  ceiling check counts the full lease per week-run, never the spend stop. */
+export interface WeekCell { id: string; harness: (typeof WEEK_HOSTS)[number]; model: string; arm: WeekArm; runs?: number; lease_usd?: number; max_cell_usd?: number; spend_stop_usd?: number; lease_headroom_usd?: number }
 export interface WeekShard { name: string; week_runs: string[] }
 export interface WeekPrereg {
   schema: typeof WEEK_SCHEMA;
@@ -54,6 +60,9 @@ export interface WeekPrereg {
   runs_per_window: number;
   cells: WeekCell[];
   lease_usd_per_week_run: number;
+  /** Optional reservation headroom added to each week-run's proxy lease (counted against cap_usd); when set without an
+   *  explicit spend_stop_usd, the week-run still stops between tickets at its base lease_usd. */
+  lease_headroom_usd?: number;
   cap_usd: number;
   reserve_usd: number;
   agent_timeout_sec: number;
@@ -61,7 +70,9 @@ export interface WeekPrereg {
   shards: WeekShard[];
   /** A pilot's ticket limit: each window runs only its first N tickets. */
   first_tickets?: number;
-  /** A check's run-wide spend stop: a shard starts no new week-run once the run's metered spend reaches this. */
+  /** A check's run-wide spend stop: a shard starts no new week-run once the run's metered spend reaches this. Single-host:
+   *  week.ts reads the shards under the run's folder on its own machine (their ledgers and usage logs) plus the go file's
+   *  look_metered_usd; shards on other machines are stopped by the controller (the halt file), not by this field. */
   run_spend_stop_usd?: number;
   /** The thread's all-in spend stop (model use, paid runs and VMs on every machine), which no machine can read. When set,
    *  a counted shard runs in two phases: look (the half-way week-runs) and rest, which needs a go file from the look. */
@@ -198,10 +209,12 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
     if (!models.includes(c.model)) fail('cell ' + c.id + ': model ' + c.model + ' is not in pin.json models');
     if (c.runs !== undefined && !(Number.isInteger(c.runs) && c.runs >= 1)) fail('cell ' + c.id + ': runs must be a positive integer');
     for (const k of ['lease_usd', 'max_cell_usd', 'spend_stop_usd'] as const) if (c[k] !== undefined && !(typeof c[k] === 'number' && c[k]! > 0)) fail('cell ' + c.id + ': ' + k + ' must be a positive number');
+    if (c.lease_headroom_usd !== undefined && !(typeof c.lease_headroom_usd === 'number' && c.lease_headroom_usd >= 0)) fail('cell ' + c.id + ': lease_headroom_usd must be a non-negative number');
   }
   if (!ids.size) fail('no cells');
   if (!Number.isInteger(p.runs_per_window) || p.runs_per_window < 1) fail('runs_per_window must be a positive integer');
   for (const k of ['lease_usd_per_week_run', 'cap_usd', 'reserve_usd', 'agent_timeout_sec', 'verifier_timeout_sec'] as const) if (!(typeof p[k] === 'number' && p[k] >= 0)) fail(k + ' must be a number');
+  if (p.lease_headroom_usd !== undefined && !(typeof p.lease_headroom_usd === 'number' && p.lease_headroom_usd >= 0)) fail('lease_headroom_usd must be a non-negative number');
   const windows: Record<string, WeekWindow> = {};
   for (const w of p.windows ?? []) {
     const win = loadWindow(pathOf(w.dir, dirname(file)), cache, (k) => (w.single_tickets ? w.single_tickets.includes(k) : p.first_tickets === undefined || k <= p.first_tickets),
@@ -240,15 +253,27 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
   const leases = weekRuns.reduce((n, x) => n + leaseOf(p, x.cell), 0);
   if (leases + p.reserve_usd > p.cap_usd + 1e-9) fail('the leases ($' + leases.toFixed(2) + ' over ' + weekRuns.length + ' week-runs) plus the reserve $' + p.reserve_usd + ' pass the cap $' + p.cap_usd);
   for (const c of p.cells) {
-    const total = weekRuns.filter((x) => x.cell.id === c.id).length * Math.min(leaseOf(p, c), c.spend_stop_usd ?? Infinity);
+    // The ceiling bounds what the proxy may spend: the full lease (base plus headroom), since a ticket in progress runs past the spend stop.
+    const total = weekRuns.filter((x) => x.cell.id === c.id).length * leaseOf(p, c);
     if (c.max_cell_usd !== undefined && total > c.max_cell_usd + 1e-9) fail('cell ' + c.id + ': its leases ($' + total.toFixed(2) + ') pass its ceiling $' + c.max_cell_usd);
   }
   return { prereg: p, file, windows, weekRuns, halfWay: weekRuns.filter((x) => p.windows.findIndex((w) => w.id === x.window) < p.windows.length / 2).map((x) => x.key) };
 }
 
-/** The lease of one week-run of a cell: the cell's own lease_usd, else the plan's lease_usd_per_week_run. */
+/** The lease of one week-run of a cell: the cell's own lease_usd (else the plan's lease_usd_per_week_run) plus any
+ *  preregistered reservation headroom (lease_headroom_usd). */
 export function leaseOf(p: WeekPrereg, c: WeekCell): number {
-  return c.lease_usd ?? p.lease_usd_per_week_run;
+  const base = c.lease_usd ?? p.lease_usd_per_week_run;
+  const headroom = c.lease_headroom_usd ?? p.lease_headroom_usd ?? 0;
+  return base + headroom;
+}
+
+/** The between-ticket spend stop for one week-run of a cell: the cell's spend_stop_usd when set, else its base lease_usd
+ *  whenever lease_headroom_usd adds reservation headroom above it. */
+export function spendStopOf(p: WeekPrereg, c: WeekCell): number | undefined {
+  if (c.spend_stop_usd !== undefined) return c.spend_stop_usd;
+  const headroom = c.lease_headroom_usd ?? p.lease_headroom_usd ?? 0;
+  return headroom > 0 ? (c.lease_usd ?? p.lease_usd_per_week_run) : undefined;
 }
 
 export function shardWeekRuns(plan: WeekPlan, name: string): WeekRun[] {
@@ -262,7 +287,11 @@ export function lookTickets(plan: WeekPlan): number {
 }
 
 export interface WeekGo { schema: 'week-look-go/1'; run_id: string; prereg_sha256: string; look_tickets: number; decisions: Record<string, 'continue' | 'stop'>;
-  meter_usd: number; projection_usd: number; all_in_stop_usd: number; written_at: string }
+  meter_usd: number; projection_usd: number; all_in_stop_usd: number; written_at: string;
+  /** Look runner provenance bound for fresh-VM --phase rest starts without a copied look manifest.json. */
+  commit?: string; dirty?: boolean; uncounted?: string | null; fake_upstream?: boolean;
+  /** Verified metered spend accumulated during --phase look, carried into run_spend_stop_usd on fresh rest VMs. */
+  look_metered_usd?: number }
 
 /** The go file for the second half: the look read every ticket of the half-way week-runs, the all-in meter is under the
  *  stop, the re-projection from counted prices is not above it, and every model has a decision. */
@@ -275,7 +304,130 @@ export function checkGo(plan: WeekPlan, go: WeekGo): WeekGo {
   if (!(typeof go.meter_usd === 'number' && go.meter_usd < stopAt)) fail('the all-in meter reads $' + go.meter_usd + ', at or past the $' + stopAt + ' stop');
   if (!(typeof go.projection_usd === 'number' && go.projection_usd <= stopAt)) fail('the re-projected total is $' + go.projection_usd + ', above the $' + stopAt + ' stop');
   for (const m of new Set(plan.prereg.cells.map((c) => c.model))) if (go.decisions?.[m] !== 'continue' && go.decisions?.[m] !== 'stop') fail('the go file has no decision for ' + m);
+  if (go.commit !== undefined && !(typeof go.commit === 'string' && /^[0-9a-f]{40}$/i.test(go.commit))) fail('the go file commit must be a 40-character git SHA');
+  if (go.dirty !== undefined && typeof go.dirty !== 'boolean') fail('the go file dirty flag must be a boolean');
+  if (go.uncounted !== undefined && go.uncounted !== null && typeof go.uncounted !== 'string') fail('the go file uncounted must be a string or null');
+  if (go.fake_upstream !== undefined && typeof go.fake_upstream !== 'boolean') fail('the go file fake_upstream flag must be a boolean');
+  if (go.look_metered_usd !== undefined && !(typeof go.look_metered_usd === 'number' && Number.isFinite(go.look_metered_usd) && go.look_metered_usd >= 0)) fail('the go file look_metered_usd must be a non-negative finite number');
+  // The all-in meter counts the look's metered spend among its parts, so it can never read less than that part alone.
+  if (go.look_metered_usd !== undefined && go.look_metered_usd > go.meter_usd + 1e-6) fail('the go file look_metered_usd ($' + go.look_metered_usd + ') is above its all-in meter_usd ($' + go.meter_usd + '); the all-in meter includes the look\'s metered spend and cannot be less than it');
   return go;
+}
+
+export interface LookManifestProvenance {
+  schema?: string;
+  run_id?: string;
+  prereg_sha256?: string;
+  phase?: string;
+  commit?: string;
+  dirty?: boolean;
+  uncounted?: string | null;
+  fake_upstream?: boolean;
+}
+
+type InterimCells = Record<string, { spend_usd?: unknown } | null> | Array<{ spend_usd?: unknown } | null>;
+
+/** The look's metered spend as the interim analysis reports it: the sum of every finite spend_usd over models[*].cells[*].
+ *  With `plan`, every cell of the plan must be there with a finite, non-negative spend_usd, at models[<model>].cells[<arm>]
+ *  (scripts/week-eng/analysis.py keys a QM cell as "qm", any other by its arm): a report that lacks a planned cell, or
+ *  holds no number for it, is partial and cannot stand as the floor under --look-metered-usd (HE-WEEK-001). */
+export function interimMeteredUsd(interim: { models?: Record<string, { cells?: InterimCells } | null> }, plan?: WeekPlan): number {
+  if (plan) {
+    for (const cell of plan.prereg.cells) {
+      const key = cell.harness === 'qm' ? 'qm' : cell.arm;
+      const cells = interim.models?.[cell.model]?.cells;
+      const v = cells && !Array.isArray(cells) ? cells[key]?.spend_usd : undefined;
+      if (!(typeof v === 'number' && Number.isFinite(v) && v >= 0)) fail('the interim analysis reports no spend_usd for planned cell ' + cell.id + ' (models["' + cell.model + '"].cells["' + key + '"]); a partial report cannot bound --look-metered-usd');
+    }
+  }
+  let sum = 0;
+  for (const m of Object.values(interim.models ?? {})) {
+    const cells = m?.cells;
+    for (const c of Array.isArray(cells) ? cells : Object.values(cells ?? {})) {
+      const v = c?.spend_usd;
+      if (typeof v === 'number' && Number.isFinite(v)) sum += v;
+    }
+  }
+  return sum;
+}
+
+/** The go command's provenance flags. Each pair is exclusive; a flag left out leaves its field for --look-manifest. */
+export function goFlags(argv: string[]): { commit?: string; dirty?: boolean; uncounted?: string | null; fakeUpstream?: boolean } {
+  const has = (...names: string[]) => names.some((n) => argv.includes(n));
+  const value = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
+  const clean = has('--no-dirty', '--clean');
+  const live = has('--live-upstream', '--no-fake-upstream');
+  if (has('--dirty') && clean) fail('--dirty and --no-dirty (or --clean) cannot both be given');
+  if (has('--fake-upstream') && live) fail('--fake-upstream and --live-upstream (or --no-fake-upstream) cannot both be given');
+  if (has('--uncounted') && has('--counted')) fail('--uncounted and --counted cannot both be given');
+  const reason = value('--uncounted');
+  if (has('--uncounted') && (!reason || reason.startsWith('--'))) fail('--uncounted needs a reason');
+  return {
+    ...(value('--commit') !== undefined ? { commit: value('--commit') } : {}),
+    ...(has('--dirty') ? { dirty: true } : clean ? { dirty: false } : {}),
+    ...(has('--fake-upstream') ? { fakeUpstream: true } : live ? { fakeUpstream: false } : {}),
+    ...(has('--uncounted') ? { uncounted: reason } : has('--counted') ? { uncounted: null } : {}),
+  };
+}
+
+/** Build and validate a week-look-go/1 receipt, binding optional look manifest provenance to the plan and rejecting conflicting
+ *  overrides. look_metered_usd, when given, may not be under the look spend the interim analysis reports (interimMeteredUsd):
+ *  the rest phase adds it to run_spend_stop_usd's meter, so a lower figure would hide spend the look already made. */
+export function buildGo(
+  plan: WeekPlan,
+  interim: { plan_sha256?: string; look_windows?: string[]; look_tickets?: number; models?: Record<string, { interim?: { stop_for_win?: boolean }; cells?: InterimCells }> },
+  o: {
+    meterUsd: number;
+    projectionUsd: number;
+    lookManifest?: LookManifestProvenance | null;
+    commit?: string;
+    dirty?: boolean;
+    uncounted?: string | null;
+    fakeUpstream?: boolean;
+    lookMeteredUsd?: number;
+  },
+): WeekGo {
+  const planSha = createHash('sha256').update(readFileSync(plan.file)).digest('hex');
+  if (interim.plan_sha256 !== planSha) fail('the interim analysis read another plan (' + interim.plan_sha256 + '), not ' + plan.file);
+  const ids = plan.prereg.windows.map((w) => w.id);
+  if (JSON.stringify(interim.look_windows) !== JSON.stringify(ids.slice(0, Math.ceil(ids.length / 2)))) fail('the interim analysis read other look windows than the first half of the plan');
+  const decisions: Record<string, 'continue' | 'stop'> = {};
+  for (const m of new Set(plan.prereg.cells.map((c) => c.model))) {
+    const d = interim.models?.[m]?.interim ?? fail('the interim analysis has no look decision for ' + m);
+    decisions[m] = d.stop_for_win ? 'stop' : 'continue';
+  }
+  const lm = o.lookManifest ?? null;
+  if (lm !== null) {
+    if (lm.schema !== 'week-shard-manifest/1') fail('the --look-manifest has wrong schema (' + String(lm.schema) + '); expected week-shard-manifest/1');
+    if (lm.run_id !== plan.prereg.run_id) fail('the --look-manifest is for run ' + String(lm.run_id) + ', not ' + plan.prereg.run_id);
+    if (lm.prereg_sha256 !== planSha) fail('the --look-manifest has prereg_sha256 ' + String(lm.prereg_sha256) + ', not ' + planSha);
+    if (lm.phase !== 'look' && lm.phase !== 'all') fail('the --look-manifest has phase ' + String(lm.phase) + '; expected look or all');
+    if (typeof lm.commit !== 'string' || !/^[0-9a-f]{40}$/i.test(lm.commit)) fail('the --look-manifest commit must be a 40-character git SHA');
+    if (typeof lm.dirty !== 'boolean') fail('the --look-manifest dirty flag must be a boolean');
+    if (lm.uncounted !== null && lm.uncounted !== undefined && typeof lm.uncounted !== 'string') fail('the --look-manifest uncounted must be a string or null');
+    if (typeof lm.fake_upstream !== 'boolean') fail('the --look-manifest fake_upstream flag must be a boolean');
+    const lmUncounted = lm.uncounted ?? null;
+    if (o.commit !== undefined && o.commit !== lm.commit) fail('--commit (' + o.commit + ') conflicts with --look-manifest commit (' + lm.commit + ')');
+    if (o.dirty !== undefined && o.dirty !== lm.dirty) fail('--dirty conflicts with --look-manifest dirty (' + lm.dirty + ')');
+    if (o.uncounted !== undefined && o.uncounted !== lmUncounted) fail('--uncounted (' + String(o.uncounted) + ') conflicts with --look-manifest uncounted (' + String(lmUncounted) + ')');
+    if (o.fakeUpstream !== undefined && o.fakeUpstream !== lm.fake_upstream) fail('--fake-upstream conflicts with --look-manifest fake_upstream (' + lm.fake_upstream + ')');
+  }
+  const goCommit = o.commit ?? lm?.commit;
+  const goDirty = o.dirty ?? lm?.dirty;
+  const goUncounted = o.uncounted !== undefined ? o.uncounted : lm !== null ? (lm.uncounted ?? null) : undefined;
+  const goFake = o.fakeUpstream ?? lm?.fake_upstream;
+  if (o.lookMeteredUsd !== undefined) {
+    const floor = interimMeteredUsd(interim, plan);
+    if (!(o.lookMeteredUsd >= floor - 1e-6)) fail('--look-metered-usd ($' + o.lookMeteredUsd + ') is under the look spend the interim analysis reports ($' + floor.toFixed(6) + ', the sum of spend_usd over its cells); give the look\'s metered spend, which is at least that');
+  }
+  return checkGo(plan, {
+    schema: 'week-look-go/1', run_id: plan.prereg.run_id, prereg_sha256: planSha,
+    look_tickets: interim.look_tickets as number, decisions, meter_usd: o.meterUsd,
+    projection_usd: o.projectionUsd, all_in_stop_usd: plan.prereg.all_in_stop_usd!, written_at: new Date().toISOString(),
+    ...(goCommit !== undefined ? { commit: goCommit } : {}), ...(goDirty !== undefined ? { dirty: goDirty } : {}),
+    ...(goUncounted !== undefined ? { uncounted: goUncounted } : {}), ...(goFake !== undefined ? { fake_upstream: goFake } : {}),
+    ...(o.lookMeteredUsd !== undefined ? { look_metered_usd: o.lookMeteredUsd } : {}),
+  });
 }
 
 if (import.meta.main) {
@@ -285,20 +437,18 @@ if (import.meta.main) {
     const plan = loadWeekPlan(flag('--prereg') ?? fail(cmd + ' needs --prereg'), flag('--cache') ?? null);
     if (cmd === 'go') {
       const interim = JSON.parse(readFileSync(flag('--interim') ?? fail('go needs --interim <results>/interim/analysis.json'), 'utf8'));
-      const planSha = createHash('sha256').update(readFileSync(plan.file)).digest('hex');
-      if (interim.plan_sha256 !== planSha) fail('the interim analysis read another plan (' + interim.plan_sha256 + '), not ' + plan.file);
-      const ids = plan.prereg.windows.map((w) => w.id);
-      if (JSON.stringify(interim.look_windows) !== JSON.stringify(ids.slice(0, Math.ceil(ids.length / 2)))) fail('the interim analysis read other look windows than the first half of the plan');
-      const decisions: Record<string, 'continue' | 'stop'> = {};
-      for (const m of new Set(plan.prereg.cells.map((c) => c.model))) {
-        const d = interim.models?.[m]?.interim ?? fail('the interim analysis has no look decision for ' + m);
-        decisions[m] = d.stop_for_win ? 'stop' : 'continue';
-      }
-      const go = checkGo(plan, { schema: 'week-look-go/1', run_id: plan.prereg.run_id, prereg_sha256: createHash('sha256').update(readFileSync(plan.file)).digest('hex'),
-        look_tickets: interim.look_tickets, decisions, meter_usd: Number(flag('--meter-usd') ?? fail('go needs --meter-usd')),
-        projection_usd: Number(flag('--projection-usd') ?? fail('go needs --projection-usd')), all_in_stop_usd: plan.prereg.all_in_stop_usd!, written_at: new Date().toISOString() });
+      const lookManifestPath = flag('--look-manifest');
+      const lookManifest = lookManifestPath ? JSON.parse(readFileSync(lookManifestPath, 'utf8')) as LookManifestProvenance : null;
+      const lookMeteredFlag = flag('--look-metered-usd');
+      const go = buildGo(plan, interim, {
+        meterUsd: Number(flag('--meter-usd') ?? fail('go needs --meter-usd')),
+        projectionUsd: Number(flag('--projection-usd') ?? fail('go needs --projection-usd')),
+        lookManifest,
+        ...goFlags(argv),
+        lookMeteredUsd: lookMeteredFlag !== undefined ? Number(lookMeteredFlag) : undefined,
+      });
       writeFileSync(flag('--out') ?? fail('go needs --out'), JSON.stringify(go, null, 2) + '\n');
-      console.log('go: ' + Object.entries(decisions).map(([m, d]) => m + ' ' + d).join(', ') + '; meter $' + go.meter_usd + ', projection $' + go.projection_usd + ' of $' + go.all_in_stop_usd);
+      console.log('go: ' + Object.entries(go.decisions).map(([m, d]) => m + ' ' + d).join(', ') + '; meter $' + go.meter_usd + ', projection $' + go.projection_usd + ' of $' + go.all_in_stop_usd);
     } else if (cmd === 'shard') for (const r of shardWeekRuns(plan, flag('--name') ?? fail('shard needs --name'))) console.log(r.key);
     else if (cmd === 'show' || cmd === 'check') {
       const p = plan.prereg;
