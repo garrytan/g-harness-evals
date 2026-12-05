@@ -138,9 +138,8 @@ async function relay(log: string, server: string, trial: string | null, child: s
     proc.stdin.write(text + '\n');
   });
   const fromServer = lineSplitter((text) => {
-    process.stdout.write(text + '\n');
     let m: any;
-    try { m = JSON.parse(text); } catch { return; }
+    try { m = JSON.parse(text); } catch { process.stdout.write(text + '\n'); return; }
     for (const one of Array.isArray(m) ? m : [m]) {
       if (one?.id === undefined || one.method) continue;
       const l = pending.get(JSON.stringify(one.id));
@@ -154,6 +153,7 @@ async function relay(log: string, server: string, trial: string | null, child: s
         catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
       }
     }
+    process.stdout.write(text + '\n');
   });
   const responses = pump(proc.stdout, fromServer);
   void pump(Bun.stdin.stream(), fromClient).then(() => proc.stdin.end());

@@ -150,11 +150,35 @@ describe('the worker runs as the plain adapter would', () => {
 
 describe('off PID 1, a stop the supervisor does not turn into the stop file ends the run as a plain run would', () => {
   const HAVE_SETPRIV = spawnSync('setpriv', ['--pdeathsig', 'KILL', 'true']).status === 0;
-  const early = (head: string) => ['set -euo pipefail', '', head, 'echo $$ > "$1/worker"', 'sleep 30', 'exit 0', ''].join('\n');
+  const early = (head: string) => ['set -euo pipefail', '', head, 'echo $$ > "$1/worker.tmp" && mv "$1/worker.tmp" "$1/worker"', 'sleep 30', 'exit 0', ''].join('\n');
   const alive = (pid: number) => {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
     try { process.kill(pid, 0); } catch { return false; }
     try { return !/^\d+ \(.*\) Z /s.test(readFileSync('/proc/' + pid + '/stat', 'utf8')); } catch { return false; }
   };
+
+  async function waitUntil(pred: () => boolean, timeoutMs: number, stepMs = 20): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (!pred()) {
+      if (Date.now() >= deadline) return false;
+      await Bun.sleep(stepMs);
+    }
+    return true;
+  }
+
+  async function waitForWorkerPid(dir: string, child: ReturnType<typeof spawn>, timeoutMs = 10_000): Promise<number> {
+    const file = join(dir, 'worker');
+    let pid = 0;
+    const ready = await waitUntil(() => {
+      if (child.exitCode !== null) return true;
+      if (!existsSync(file)) return false;
+      const n = Number(readFileSync(file, 'utf8').trim());
+      if (Number.isInteger(n) && n > 0) { pid = n; return true; }
+      return false;
+    }, timeoutMs, 10);
+    if (!ready || pid <= 0) throw new Error(`worker pid not written within ${timeoutMs}ms (child exitCode=${child.exitCode})`);
+    return pid;
+  }
 
   function started(script: string, env: Record<string, string> = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'he-adapter-early-'));
@@ -169,28 +193,32 @@ describe('off PID 1, a stop the supervisor does not turn into the stop file ends
     const supervised = started(early(supervisor(source('_fake'))));
     try {
       for (const r of [plain, supervised]) {
-        while (!existsSync(join(r.dir, 'worker'))) await Bun.sleep(5);
+        await waitForWorkerPid(r.dir, r.child);
         r.child.kill('SIGTERM');
       }
-      const timeout = Bun.sleep(5000).then(() => null);
+      const timeout = Bun.sleep(10_000).then(() => null);
       expect(await Promise.race([plain.exited, timeout])).toEqual({ code: null, signal: 'SIGTERM' });
       expect(await Promise.race([supervised.exited, timeout])).toEqual({ code: 143, signal: null });
     } finally {
-      for (const r of [plain, supervised]) rmSync(r.dir, { recursive: true, force: true });
+      for (const r of [plain, supervised]) {
+        r.child.kill('SIGKILL');
+        rmSync(r.dir, { recursive: true, force: true });
+      }
     }
   }, 20_000);
 
   test.skipIf(!HAVE_SETPRIV)('a SIGKILL of the supervisor also ends the worker', async () => {
     const r = started(early(supervisor(source('_fake')) + 'stopping=0\n' + ARM + OLD_TRAP + '; fi'));
+    let worker: number | null = null;
     try {
-      while (!existsSync(join(r.dir, 'worker'))) await Bun.sleep(5);
-      const worker = Number(readFileSync(join(r.dir, 'worker'), 'utf8'));
+      worker = await waitForWorkerPid(r.dir, r.child);
       expect(alive(worker)).toBe(true);
       r.child.kill('SIGKILL');
-      await r.exited;
-      for (let i = 0; i < 100 && alive(worker); i++) await Bun.sleep(20);
-      expect(alive(worker)).toBe(false);
+      expect(await Promise.race([r.exited, Bun.sleep(10_000).then(() => null)])).toEqual({ code: null, signal: 'SIGKILL' });
+      expect(await waitUntil(() => !alive(worker!), 10_000, 20)).toBe(true);
     } finally {
+      r.child.kill('SIGKILL');
+      if (worker) try { process.kill(worker, 'SIGKILL'); } catch {}
       rmSync(r.dir, { recursive: true, force: true });
     }
   }, 20_000);
@@ -215,21 +243,20 @@ describe('off PID 1, a stop the supervisor does not turn into the stop file ends
 
   test('a relative TMPDIR still stops the run cleanly after the worker changes directory', async () => {
     const script = ['set -euo pipefail', '', supervisor(source('_fake')) + 'cd "$1/work"', 'stopping=0', ARM + OLD_TRAP + '; fi',
-      'echo $$ > "$1/worker"', 'while { he_stop_check; [ "$stopping" -eq 0 ]; }; do sleep 0.05; done', 'exit 0', ''].join('\n');
+      'echo $$ > "$1/worker.tmp" && mv "$1/worker.tmp" "$1/worker"', 'while { he_stop_check; [ "$stopping" -eq 0 ]; }; do sleep 0.05; done', 'exit 0', ''].join('\n');
     const dir = mkdtempSync(join(tmpdir(), 'he-adapter-reltmp-'));
     writeFileSync(join(dir, 'adapter.sh'), script);
     spawnSync('mkdir', [join(dir, 'work')]);
     const child = spawn('bash', [join(dir, 'adapter.sh'), dir], { cwd: dir, env: { ...ENV, TMPDIR: '.' }, stdio: 'ignore' });
     const exited = new Promise<{ code: number | null; signal: string | null }>((res) => child.once('exit', (code, signal) => res({ code, signal })));
+    let worker: number | null = null;
     try {
-      const until = Date.now() + 5000;
-      while (!existsSync(join(dir, 'worker')) && child.exitCode === null && Date.now() < until) await Bun.sleep(5);
-      expect(existsSync(join(dir, 'worker'))).toBe(true);
+      worker = await waitForWorkerPid(dir, child);
       child.kill('SIGTERM');
-      expect(await Promise.race([exited, Bun.sleep(5000).then(() => null)])).toEqual({ code: 0, signal: null });
+      expect(await Promise.race([exited, Bun.sleep(10_000).then(() => null)])).toEqual({ code: 0, signal: null });
     } finally {
       child.kill('SIGKILL');
-      try { process.kill(Number(readFileSync(join(dir, 'worker'), 'utf8')), 'SIGKILL'); } catch {}
+      if (worker) try { process.kill(worker, 'SIGKILL'); } catch {}
       rmSync(dir, { recursive: true, force: true });
     }
   }, 20_000);
@@ -256,7 +283,7 @@ describe('off PID 1, a stop the supervisor does not turn into the stop file ends
 type Pid1 = { pid: string; alive: boolean; code: number | null; stopFiles: string[] };
 const KILLS = ['kill -9 -1', 'pkill -9 bash'];
 const withKill = (script: string, kill: string) => script.replace(': > "$1/ready"',
-  ': > "$1/ready"\n( while [ ! -e "$1/kill" ]; do sleep 0.02; done; ' + kill + ' || true; : > "$1/killed" ) &')
+  ': > "$1/ready"\nsh -c \'while [ ! -e "$1/kill" ]; do sleep 0.02; done; ' + kill + ' || true; : > "$1/killed"\' _ "$1" &')
   .replace('  sleep 0.05', '  [ ! -e "$1/go" ] || : > "$1/alive"\n  sleep 0.05')
   .replace(/^ {2}for i in [^\n]*\$\(printf a\)[^\n]*\n/m, '');
 
