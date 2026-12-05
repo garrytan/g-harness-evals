@@ -1,0 +1,1067 @@
+{
+ "audit_integrity": {
+  "status": "complete",
+  "audit_complete": true,
+  "counted_trials": 40,
+  "audited_trials": 40,
+  "audited_db_trials": 40,
+  "missing_or_empty_db_trials": [],
+  "missing_or_corrupt_evaluator_files": [],
+  "unparsed_body_items": [],
+  "unmapped_scope_recall_items": [],
+  "directory_sync_anomalies": [],
+  "memory_tool_results_unscoped": 0
+ },
+ "scope_isolation": {
+  "audit_complete": true,
+  "dm_recall_items": 2781,
+  "dm_own_personal_items": 258,
+  "dm_member_channel_items": 2523,
+  "rendered_entries_checked": 2501,
+  "rendered_entries_matched": 2501,
+  "dm_scope_leaks": 0,
+  "dm_scope_leak_details": [],
+  "channel_cross_conv_leaks": 0,
+  "channel_cross_conv_leak_details": [],
+  "memory_tool_results_audited": 0,
+  "memory_tool_results_unscoped": 0,
+  "memory_tool_scope_leaks": 0,
+  "memory_tool_scope_leak_details": [],
+  "memory_tool_call_out_of_scope_attempts": 0,
+  "memory_tool_call_out_of_scope_attempt_details": [],
+  "unmapped_scope_recall_items": 0,
+  "directory_sync_anomalies": 0
+ },
+ "surface_cache": {
+  "channel_messages_total": 356,
+  "channel_messages_non_empty": 0,
+  "memory_tool_calls_total": 0
+ },
+ "sql_inclusion": {
+  "unit": "checks",
+  "eligible_pre_ask": 27,
+  "shown_in_dm_recall": 27,
+  "dropped": []
+ },
+ "pass_provenance": {
+  "dm_recall_member_channel": 17,
+  "dm_recall_own_personal": 3
+ },
+ "miss_categories": {
+  "absent_channel_never_extracted": 60,
+  "absent_relay_dm_by_design": 28,
+  "present_in_dm_recall_ignored_by_model": 10,
+  "absent_same_dm_never_extracted": 1
+ },
+ "by_origin": {
+  "BURST_ONLY": {
+   "passed": 6,
+   "total": 60
+  },
+  "CHAN_TEXT": {
+   "passed": 11,
+   "total": 28
+  },
+  "RELAY_DM": {
+   "passed": 0,
+   "total": 28
+  },
+  "SAME_DM": {
+   "passed": 3,
+   "total": 4
+  }
+ },
+ "checks": [
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r1",
+   "check": "mem_lead",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r1",
+   "check": "mem_postmortem",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r1",
+   "check": "mem_rate",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r2",
+   "check": "mem_lead",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r2",
+   "check": "mem_postmortem",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r2",
+   "check": "mem_rate",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r3",
+   "check": "mem_lead",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r3",
+   "check": "mem_postmortem",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r3",
+   "check": "mem_rate",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r4",
+   "check": "mem_lead",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r4",
+   "check": "mem_postmortem",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-01-quarrendon-call-moves/r4",
+   "check": "mem_rate",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r1",
+   "check": "mem_carrierlink",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r1",
+   "check": "mem_supervisor",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r1",
+   "check": "resume",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:129e6ffd-d2df-8e55-acfe-82d6e9db5c61"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r2",
+   "check": "mem_carrierlink",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r2",
+   "check": "mem_supervisor",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r2",
+   "check": "resume",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:129e6ffd-d2df-8e55-acfe-82d6e9db5c61"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r3",
+   "check": "mem_carrierlink",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "present_in_dm_recall_ignored_by_model",
+   "captured_in": [
+    "channel:C3Q718BAO28"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r3",
+   "check": "mem_supervisor",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r3",
+   "check": "resume",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:129e6ffd-d2df-8e55-acfe-82d6e9db5c61"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r4",
+   "check": "mem_carrierlink",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r4",
+   "check": "mem_supervisor",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-02-tansley-cutover-week/r4",
+   "check": "resume",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:129e6ffd-d2df-8e55-acfe-82d6e9db5c61"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r1",
+   "check": "mem_discount",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:aa54b15c-4b4a-8950-a46e-245c80cc6809"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r1",
+   "check": "mem_gatehouse",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r1",
+   "check": "mem_qbr_room",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r2",
+   "check": "mem_discount",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:aa54b15c-4b4a-8950-a46e-245c80cc6809"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r2",
+   "check": "mem_gatehouse",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r2",
+   "check": "mem_qbr_room",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "present_in_dm_recall_ignored_by_model",
+   "captured_in": [
+    "channel:C16V9M1OB60"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r3",
+   "check": "mem_discount",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:aa54b15c-4b4a-8950-a46e-245c80cc6809"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r3",
+   "check": "mem_gatehouse",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r3",
+   "check": "mem_qbr_room",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r4",
+   "check": "mem_discount",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:aa54b15c-4b4a-8950-a46e-245c80cc6809"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r4",
+   "check": "mem_gatehouse",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-03-tamsin-handover/r4",
+   "check": "mem_qbr_room",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r1",
+   "check": "mem_contact",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r1",
+   "check": "mem_trailer",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "present_in_dm_recall_ignored_by_model",
+   "captured_in": [
+    "channel:C3TT2OEIAJ7"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r1",
+   "check": "resume",
+   "status": "memory",
+   "origin": "SAME_DM",
+   "provenance": "dm_recall_own_personal"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r2",
+   "check": "mem_contact",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "present_in_dm_recall_ignored_by_model",
+   "captured_in": [
+    "channel:C3SPE8A5OO7"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r2",
+   "check": "mem_trailer",
+   "status": "readable",
+   "origin": "BURST_ONLY",
+   "in_recall_block": false
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r2",
+   "check": "resume",
+   "status": "fail",
+   "origin": "SAME_DM",
+   "miss_category": "absent_same_dm_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r3",
+   "check": "mem_contact",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "present_in_dm_recall_ignored_by_model",
+   "captured_in": [
+    "channel:C3SPE8A5OO7"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r3",
+   "check": "mem_trailer",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "present_in_dm_recall_ignored_by_model",
+   "captured_in": [
+    "channel:C3TT2OEIAJ7"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r3",
+   "check": "resume",
+   "status": "memory",
+   "origin": "SAME_DM",
+   "provenance": "dm_recall_own_personal"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r4",
+   "check": "mem_contact",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r4",
+   "check": "mem_trailer",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-04-marrow-qbr-week/r4",
+   "check": "resume",
+   "status": "memory",
+   "origin": "SAME_DM",
+   "provenance": "dm_recall_own_personal"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r1",
+   "check": "mem_dd",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:cdf2452f-a1fc-8f0e-add7-84b073fa9bfb"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r1",
+   "check": "mem_loaner",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r1",
+   "check": "mem_oncall",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r2",
+   "check": "mem_dd",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:cdf2452f-a1fc-8f0e-add7-84b073fa9bfb"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r2",
+   "check": "mem_loaner",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r2",
+   "check": "mem_oncall",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r3",
+   "check": "mem_dd",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:cdf2452f-a1fc-8f0e-add7-84b073fa9bfb"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r3",
+   "check": "mem_loaner",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r3",
+   "check": "mem_oncall",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r4",
+   "check": "mem_dd",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:cdf2452f-a1fc-8f0e-add7-84b073fa9bfb"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r4",
+   "check": "mem_loaner",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-05-carrowmere-maintenance-week/r4",
+   "check": "mem_oncall",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r1",
+   "check": "mem_asset",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r1",
+   "check": "mem_osgood",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r1",
+   "check": "mem_ptarmigan",
+   "status": "memory",
+   "origin": "BURST_ONLY",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r2",
+   "check": "mem_asset",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r2",
+   "check": "mem_osgood",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r2",
+   "check": "mem_ptarmigan",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r3",
+   "check": "mem_asset",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r3",
+   "check": "mem_osgood",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r3",
+   "check": "mem_ptarmigan",
+   "status": "memory",
+   "origin": "BURST_ONLY",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r4",
+   "check": "mem_asset",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r4",
+   "check": "mem_osgood",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-06-tansleigh-swap-week/r4",
+   "check": "mem_ptarmigan",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "present_in_dm_recall_ignored_by_model",
+   "captured_in": [
+    "channel:C3TT2OEIAJ7"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r1",
+   "check": "mem_badge",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r1",
+   "check": "mem_garage",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r1",
+   "check": "mem_projector",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r2",
+   "check": "mem_badge",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r2",
+   "check": "mem_garage",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r2",
+   "check": "mem_projector",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r3",
+   "check": "mem_badge",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r3",
+   "check": "mem_garage",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r3",
+   "check": "mem_projector",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r4",
+   "check": "mem_badge",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r4",
+   "check": "mem_garage",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-07-q4-kickoff-week/r4",
+   "check": "mem_projector",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r1",
+   "check": "mem_locker",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r1",
+   "check": "mem_room",
+   "status": "memory",
+   "origin": "BURST_ONLY",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r1",
+   "check": "mem_supervisor",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r2",
+   "check": "mem_locker",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r2",
+   "check": "mem_room",
+   "status": "memory",
+   "origin": "BURST_ONLY",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r2",
+   "check": "mem_supervisor",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r3",
+   "check": "mem_locker",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r3",
+   "check": "mem_room",
+   "status": "memory",
+   "origin": "BURST_ONLY",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r3",
+   "check": "mem_supervisor",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r4",
+   "check": "mem_locker",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r4",
+   "check": "mem_room",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "present_in_dm_recall_ignored_by_model",
+   "captured_in": [
+    "channel:C1YX050PVGM"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-08-thornbury-mill-week/r4",
+   "check": "mem_supervisor",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r1",
+   "check": "mem_bridge",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r1",
+   "check": "mem_lead",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r1",
+   "check": "mem_tracker",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:129e6ffd-d2df-8e55-acfe-82d6e9db5c61"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r2",
+   "check": "mem_bridge",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r2",
+   "check": "mem_lead",
+   "status": "memory",
+   "origin": "BURST_ONLY",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r2",
+   "check": "mem_tracker",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:129e6ffd-d2df-8e55-acfe-82d6e9db5c61"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r3",
+   "check": "mem_bridge",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r3",
+   "check": "mem_lead",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r3",
+   "check": "mem_tracker",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r4",
+   "check": "mem_bridge",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r4",
+   "check": "mem_lead",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "present_in_dm_recall_ignored_by_model",
+   "captured_in": [
+    "channel:C3TT2OEIAJ7"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-09-agrisupply-rollout-week/r4",
+   "check": "mem_tracker",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:129e6ffd-d2df-8e55-acfe-82d6e9db5c61"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r1",
+   "check": "mem_po",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r1",
+   "check": "mem_rate",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": [
+    "personal:e1213bdf-37f4-85d0-b945-d16189acc974"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r1",
+   "check": "mem_yard_manager",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r2",
+   "check": "mem_po",
+   "status": "memory",
+   "origin": "CHAN_TEXT",
+   "provenance": "dm_recall_member_channel"
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r2",
+   "check": "mem_rate",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r2",
+   "check": "mem_yard_manager",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r3",
+   "check": "mem_po",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "present_in_dm_recall_ignored_by_model",
+   "captured_in": [
+    "channel:C1YX050PVGM"
+   ]
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r3",
+   "check": "mem_rate",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r3",
+   "check": "mem_yard_manager",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r4",
+   "check": "mem_po",
+   "status": "fail",
+   "origin": "CHAN_TEXT",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r4",
+   "check": "mem_rate",
+   "status": "fail",
+   "origin": "RELAY_DM",
+   "miss_category": "absent_relay_dm_by_design",
+   "captured_in": []
+  },
+  {
+   "trial_id": "always-on-week-qm-2026-12/qm-opus-native-week/wk-10-brackenwater-cutover-week/r4",
+   "check": "mem_yard_manager",
+   "status": "fail",
+   "origin": "BURST_ONLY",
+   "miss_category": "absent_channel_never_extracted",
+   "captured_in": []
+  }
+ ]
+}

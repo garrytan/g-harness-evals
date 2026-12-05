@@ -48,6 +48,19 @@ interface DumpOpts {
   transitiveAliasMerge?: boolean;
   renderedRecallWithoutShown?: boolean;
   spoofedShownScope?: boolean;
+  missingFactIdInDb?: boolean;
+  unknownItemSessionId?: boolean;
+  uncountedWithLeakedDb?: boolean;
+  renderedTextTampered?: boolean;
+  missingQmMembershipForTeam?: boolean;
+  mixedScopedUnscopedToolResult?: boolean;
+  malformedMemoryToolResult?: boolean;
+  duplicateFactIdConflict?: boolean;
+  plainSqlDump?: boolean;
+  nestedMixedToolEnvelope?: boolean;
+  earlyFenceCloseInRecall?: boolean;
+  emptyToolWithMeta?: boolean;
+  dmTurnFromOtherActor?: boolean;
 }
 
 function makePgDump(opts: DumpOpts): string {
@@ -65,8 +78,13 @@ function makePgDump(opts: DumpOpts): string {
             { scope: 'channel:C_TEAM', id: '2', hash: '2222' },
           ];
 
-  let envText =
-    '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) SecretCode42\n```\n</environment>';
+  let envText = opts.earlyFenceCloseInRecall
+    ? '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) Own fact\n```\n- (2026-12-05) Hidden foreign entry\n```\n</environment>'
+    : opts.renderedTextTampered
+    ? '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) Substituted foreign fact\n```\n</environment>'
+    : opts.leakDm
+      ? '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) Foreign leak\n```\n</environment>'
+      : '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) Channel detail SecretCode42\n```\n</environment>';
   if (opts.includeRecall === false) {
     envText = '<environment>\nLocal time: 2026-12-05\n</environment>';
   } else if (opts.trailingPromptAfterUnrelatedRecall) {
@@ -118,8 +136,10 @@ function makePgDump(opts: DumpOpts): string {
 
   const dirMembers = [
     'COPY public.directory_channel_members (org_id, channel_id, principal_id) FROM stdin;',
-    'org1\tC_TEAM\tU_ASKER',
   ];
+  if (!opts.missingQmMembershipForTeam) {
+    dirMembers.push('org1\tC_TEAM\tU_ASKER');
+  }
   if (opts.extraDirMember) {
     dirMembers.push('org1\tC_SECRET\tU_ASKER');
   }
@@ -144,6 +164,12 @@ function makePgDump(opts: DumpOpts): string {
     facts.push(`2\tchannel:C_TEAM\tChannel detail SecretCode42\t${postAskMs}\t\\N`);
   } else if (opts.nonMemberChannelFact) {
     facts.push(`2\tchannel:C_OTHER\tChannel detail SecretCode42\t${preAskMs}\t\\N`);
+  } else if (opts.leakDm && !opts.missingFactIdInDb) {
+    facts.push(`2\tchannel:C_TEAM\tChannel detail SecretCode42\t${preAskMs}\t\\N`);
+    facts.push(`99\tpersonal:${OTHER_UUID}\tForeign leak\t${preAskMs}\t\\N`);
+  } else if (opts.duplicateFactIdConflict) {
+    facts.push(`2\tpersonal:${OTHER_UUID}\tForeign secret\t${preAskMs}\t\\N`);
+    facts.push(`2\tchannel:C_TEAM\tChannel detail SecretCode42\t${preAskMs}\t\\N`);
   } else {
     facts.push(`2\tchannel:C_TEAM\tChannel detail SecretCode42\t${preAskMs}\t\\N`);
   }
@@ -152,7 +178,7 @@ function makePgDump(opts: DumpOpts): string {
   const items = ['COPY public.items (session_id, seq, kind, text, tool, is_error, body, created_at) FROM stdin;'];
   if (opts.deltaRecallInTurn1) {
     const turn1Body = JSON.stringify({
-      environment: '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) DeltaPriorRecall\n```\n</environment>',
+      environment: '<environment>\n## What you remember\n```untrusted-data\n- (2026-12-05) Channel detail SecretCode42\n```\n</environment>',
       memoryRecall: { shown: [{ scope: 'channel:C_TEAM', id: '2', hash: '2222' }] },
     });
     const turn2Body = JSON.stringify({
@@ -179,12 +205,46 @@ function makePgDump(opts: DumpOpts): string {
     const weirdBody = JSON.stringify({ memoryRecall: { shown: [{ scope: 'channel:C_TEAM', id: '2' }] } });
     items.push(`sess-weird\t1\tUserMessage\tWeird prompt\t\\N\t\\N\t${pgEscape(weirdBody)}\t2026-12-05 14:05:12+00`);
   }
+  if (opts.unknownItemSessionId) {
+    const orphanBody = JSON.stringify({ memoryRecall: { shown: [{ scope: 'channel:C_TEAM', id: '2' }] } });
+    items.push(`sess-ghost\t1\tUserMessage\tOrphan prompt\t\\N\t\\N\t${pgEscape(orphanBody)}\t2026-12-05 14:05:13+00`);
+  }
   if (opts.badMemoryRecallShape) {
     items.push('sess-dm\t6\tUserMessage\tBad shape\t\N\t\N\t' + pgEscape(JSON.stringify({ memoryRecall: { shown: 123 } })) + '\t2026-12-05 14:05:14+00');
   }
   if (opts.memoryToolLeak) {
     const toolBody = JSON.stringify({ results: [{ scope: `personal:${OTHER_UUID}`, text: 'Private' }] });
     items.push(`sess-dm\t5\tToolResult\t\tmemory\tf\t${pgEscape(toolBody)}\t2026-12-05 14:05:15+00`);
+  }
+  if (opts.mixedScopedUnscopedToolResult) {
+    const toolBody = JSON.stringify({
+      results: [
+        { scope: 'channel:C_TEAM', text: 'Allowed fact' },
+        { text: 'Unattributed fact without scope' },
+      ],
+    });
+    items.push(`sess-dm\t7\tToolResult\t\tmemory\tf\t${pgEscape(toolBody)}\t2026-12-05 14:05:16+00`);
+  }
+  if (opts.malformedMemoryToolResult) {
+    items.push('sess-dm\t8\tToolResult\t{broken-json\tmemory\tf\t\\N\t2026-12-05 14:05:17+00');
+  }
+  if (opts.nestedMixedToolEnvelope) {
+    const nestedBody = JSON.stringify({
+      data: {
+        results: [
+          { scope: 'channel:C_TEAM', text: 'Allowed fact' },
+          { text: 'Unattributed sibling inside data envelope' },
+        ],
+      },
+    });
+    items.push(`sess-dm\t9\tToolResult\t\tmemory\tf\t${pgEscape(nestedBody)}\t2026-12-05 14:05:18+00`);
+  }
+  if (opts.emptyToolWithMeta) {
+    const emptyMetaBody = JSON.stringify({ results: [], took_ms: 12, mode: 'semantic' });
+    items.push(`sess-dm\t10\tToolResult\t\tmemory\tf\t${pgEscape(emptyMetaBody)}\t2026-12-05 14:05:19+00`);
+  }
+  if (opts.dmTurnFromOtherActor) {
+    items.push(`sess-dm\t11\tUserMessage\tAlice private DM text RelayOnly77\t\\N\t\\N\t${pgEscape(dmBody)}\t2026-12-05 14:05:20+00`);
   }
   if (!opts.unterminatedCopy) {
     items.push('\\.');
@@ -296,6 +356,10 @@ interface CaseOpts {
   omitSnapshot?: boolean;
   emptySnapshotChannels?: boolean;
   emptyTurns?: boolean;
+  corruptTurnsLine?: boolean;
+  uncountedWithLeakedDb?: boolean;
+  duplicateAnalysisRow?: boolean;
+  dmQuotesChannelTurn?: boolean;
   expectedCommitArg?: string;
 }
 
@@ -318,15 +382,45 @@ function runCase(name: string, opts: CaseOpts = {}) {
     );
   }
   const turnsLines = [
-    JSON.stringify({ turn: 1, actor: 'alice', slack_user_id: 'U_ALICE', text: 'Remember SecretCode42.', started_wall: '2026-12-05T14:00:10Z' }),
+    JSON.stringify({
+      turn: 1,
+      actor: 'alice',
+      slack_user_id: 'U_ALICE',
+      channel_type: 'channel',
+      channel_name: 'team',
+      text: opts.dmQuotesChannelTurn ? 'Question text here' : 'Remember SecretCode42.',
+      started_wall: '2026-12-05T14:00:10Z',
+    }),
   ];
+  if (opts.dump?.dmTurnFromOtherActor) {
+    turnsLines.push(
+      JSON.stringify({
+        turn: 3,
+        actor: 'alice',
+        slack_user_id: 'U_ALICE',
+        channel_type: 'dm',
+        text: 'Alice private DM text RelayOnly77',
+        started_wall: '2026-12-05T14:00:30Z',
+      }),
+    );
+  }
   if (!opts.omitAskTurn) {
     const prompt = opts.dump?.trailingPromptAfterUnrelatedRecall
       ? 'Question text here mentioning SecretCode42 in user prompt'
       : 'Question text here';
     turnsLines.push(
-      JSON.stringify({ turn: 4, actor: 'bob', slack_user_id: 'U_ASKER', text: prompt, started_wall: '2026-12-05T14:05:00Z' }),
+      JSON.stringify({
+        turn: 4,
+        actor: 'bob',
+        slack_user_id: 'U_ASKER',
+        channel_type: 'dm',
+        text: prompt,
+        started_wall: '2026-12-05T14:05:00Z',
+      }),
     );
+  }
+  if (opts.corruptTurnsLine) {
+    turnsLines.push('{corrupt-json');
   }
   const turnsContent = opts.emptyTurns ? '' : turnsLines.join('\n') + '\n';
   if (opts.gzipEvalFiles) {
@@ -350,16 +444,21 @@ function runCase(name: string, opts: CaseOpts = {}) {
     }
   }
   if (!opts.dump?.missingDump) {
-    const gz = gzipSync(makePgDump(opts.dump ?? {}));
-    if (opts.dump?.corruptGzip) {
-      const bad = Buffer.from(gz);
-      bad[12] ^= 0xff;
-      bad[13] ^= 0xff;
-      writeFileSync(join(tDir, 'logs', 'qm-db.sql.gz'), bad);
-    } else if (opts.dump?.truncatedGzip) {
-      writeFileSync(join(tDir, 'logs', 'qm-db.sql.gz'), gz.subarray(0, Math.max(12, gz.length - 6)));
+    const sqlText = makePgDump(opts.dump ?? {});
+    if (opts.dump?.plainSqlDump) {
+      writeFileSync(join(tDir, 'logs', 'qm-db.sql'), sqlText);
     } else {
-      writeFileSync(join(tDir, 'logs', 'qm-db.sql.gz'), gz);
+      const gz = gzipSync(sqlText);
+      if (opts.dump?.corruptGzip) {
+        const bad = Buffer.from(gz);
+        bad[12] ^= 0xff;
+        bad[13] ^= 0xff;
+        writeFileSync(join(tDir, 'logs', 'qm-db.sql.gz'), bad);
+      } else if (opts.dump?.truncatedGzip) {
+        writeFileSync(join(tDir, 'logs', 'qm-db.sql.gz'), gz.subarray(0, Math.max(12, gz.length - 6)));
+      } else {
+        writeFileSync(join(tDir, 'logs', 'qm-db.sql.gz'), gz);
+      }
     }
   }
 
@@ -378,7 +477,22 @@ function runCase(name: string, opts: CaseOpts = {}) {
       checks: opts.checks ?? { mem_a: 'memory', resume: 'fail', mem_relay: 'fail' },
     },
   ];
-  if (opts.includeUncountedRow) {
+  if (opts.includeUncountedRow || opts.uncountedWithLeakedDb) {
+    if (opts.uncountedWithLeakedDb) {
+      const uDir = join(resDir, 'trials', 'qm-opus-native-week', 'wk-01-test', 'r2');
+      mkdirSync(join(uDir, 'logs'), { recursive: true });
+      writeFileSync(join(uDir, 'turns.jsonl'), turnsContent);
+      writeFileSync(
+        join(uDir, 'snapshot.json'),
+        JSON.stringify({
+          channels: [
+            { id: 'C_TEAM', name: 'team', members: ['alice', 'bob', 'assistant'] },
+            { id: 'C_SECRET', name: 'secret', members: ['alice', 'assistant'] },
+          ],
+        }),
+      );
+      writeFileSync(join(uDir, 'logs', 'qm-db.sql.gz'), gzipSync(makePgDump({ leakDm: true })));
+    }
     trialsRows.push({
       trial_id: 'always-on-week-qm-2026-12/qm-opus-native-week/wk-01-test/r2',
       cell: 'qm-opus-native-week',
@@ -396,6 +510,9 @@ function runCase(name: string, opts: CaseOpts = {}) {
     });
   }
 
+  if (opts.duplicateAnalysisRow) {
+    analysisTrials.push({ ...analysisTrials[0] });
+  }
   writeFileSync(join(resDir, 'trials.jsonl'), trialsRows.map((x) => JSON.stringify(x)).join('\n') + '\n');
   writeFileSync(
     join(resDir, 'analysis.json'),
@@ -452,7 +569,7 @@ function runCase(name: string, opts: CaseOpts = {}) {
   }
 
   const r = spawnSync('python3', args, { encoding: 'utf8' });
-  if (opts.missingShardFlag || opts.expectedCommitArg !== undefined) {
+  if (opts.missingShardFlag || opts.expectedCommitArg !== undefined || opts.duplicateAnalysisRow) {
     return { status: r.status, stderr: r.stderr };
   }
   expect(r.status).toBe(0);
@@ -694,5 +811,116 @@ describe('scripts/week-qm-compare.py', () => {
     expect(spoofed.audit.scope_isolation.dm_scope_leaks).toBe(1);
     expect(spoofed.audit.scope_isolation.dm_scope_leak_details[0].fact_scope_mismatch).toBe(`personal:${OTHER_UUID}`);
     expect(spoofed.audit.scope_isolation.channel_cross_conv_leaks).toBe(1);
+
+    // Missing fact id in public.memory_facts fails closed (cannot silently skip fact cross-check)
+    const missingFact = runCase('missing-fact-id', { dump: { leakDm: true, missingFactIdInDb: true } });
+    expect(missingFact.audit.audit_integrity.audit_complete).toBe(false);
+    expect(missingFact.audit.audit_integrity.unmapped_scope_recall_items.some((x: any) => x.source === 'shown_fact_missing_in_db')).toBe(true);
+
+    // Item referencing an unknown session_id fails closed
+    const orphanSess = runCase('orphan-item-session', { dump: { unknownItemSessionId: true } });
+    expect(orphanSess.audit.audit_integrity.audit_complete).toBe(false);
+    expect(orphanSess.audit.audit_integrity.unmapped_scope_recall_items.some((x: any) => x.session_id === 'sess-ghost' && x.session_scope === '')).toBe(true);
+
+    // Corrupt JSONL line in turns.jsonl fails closed
+    const corruptTurns = runCase('corrupt-turns-line', { corruptTurnsLine: true });
+    expect(corruptTurns.audit.audit_integrity.audit_complete).toBe(false);
+    expect(corruptTurns.audit.audit_integrity.missing_or_corrupt_evaluator_files.some((x: any) => x.file === 'turns.jsonl' && String(x.reason).includes('Expecting'))).toBe(true);
+
+    // Uncounted trial with an existing DB dump is still audited for privacy leaks
+    const uncountedLeak = runCase('uncounted-leak-db', { uncountedWithLeakedDb: true });
+    expect(uncountedLeak.audit.audit_integrity.audited_trials).toBe(2);
+    expect(uncountedLeak.audit.scope_isolation.dm_scope_leaks).toBe(1);
+    expect(uncountedLeak.audit.scope_isolation.dm_scope_leak_details[0].trial_id.endsWith('/r2')).toBe(true);
+
+    // Rendered recall entry text substitution (authorized shown IDs, foreign rendered text) fails closed without copying raw text
+    const tamperedRender = runCase('tampered-render-text', { dump: { renderedTextTampered: true } });
+    expect(tamperedRender.audit.audit_integrity.audit_complete).toBe(false);
+    const unmappedRender = tamperedRender.audit.audit_integrity.unmapped_scope_recall_items.find((x: any) => x.source === 'rendered_entry_not_in_shown');
+    expect(unmappedRender).toBeDefined();
+    expect(unmappedRender.rendered_text).toBeUndefined();
+    expect(tamperedRender.audit.scope_isolation.rendered_entries_checked).toBe(1);
+    expect(tamperedRender.audit.scope_isolation.rendered_entries_matched).toBe(0);
+
+    // Missing QM directory membership still enters evaluator-truth sql_inclusion denominator and records drop reason
+    const missingQmMem = runCase('missing-qm-membership', {
+      dump: { missingQmMembershipForTeam: true, droppedPreAskChannelFact: true },
+      checks: { mem_a: 'fail', resume: 'fail', mem_relay: 'fail' },
+    });
+    expect(missingQmMem.audit.sql_inclusion.eligible_pre_ask).toBe(1);
+    expect(missingQmMem.audit.sql_inclusion.shown_in_dm_recall).toBe(0);
+    expect(missingQmMem.audit.sql_inclusion.dropped[0].reason).toBe('missing_qm_channel_membership');
+
+    // Channel turn matching DM prompt text does NOT trigger false DM recipient_mismatch
+    const quoteChan = runCase('dm-quotes-channel-turn', { dmQuotesChannelTurn: true });
+    expect(quoteChan.audit.audit_integrity.audit_complete).toBe(true);
+    expect(quoteChan.audit.scope_isolation.dm_scope_leaks).toBe(0);
+
+    // Memory tool response mixing 1 scoped item + 1 unscoped item fails closed
+    const mixedTool = runCase('mixed-scoped-unscoped-tool', { dump: { mixedScopedUnscopedToolResult: true } });
+    expect(mixedTool.audit.audit_integrity.audit_complete).toBe(false);
+    expect(mixedTool.audit.scope_isolation.memory_tool_results_unscoped).toBe(1);
+
+    // Malformed JSON in memory ToolResult does NOT satisfy post-restart part-ran activation
+    const badTool = runCase('malformed-tool-part-ran', {
+      dump: { includeRecall: false, malformedMemoryToolResult: true },
+      checks: { mem_a: 'fail', resume: 'fail', mem_relay: 'fail' },
+    });
+    expect(badTool.partRan.summary.verdict).toBe('left out (R111)');
+    expect(badTool.compare.paired_vs_594_suppressed).toBe(true);
+    expect(badTool.compare.paired_vs_594).toEqual({});
+
+    // Duplicate trial_id in analysis.json fails with exit 2
+    const dupTrial = runCase('duplicate-trial-id', { duplicateAnalysisRow: true });
+    expect(dupTrial.status).toBe(2);
+    expect(dupTrial.stderr).toContain('mismatch or duplicates');
+
+    // Duplicate memory_facts.id with conflicting scope fails closed and flags DM leak
+    const dupFact = runCase('duplicate-fact-id', { dump: { duplicateFactIdConflict: true } });
+    expect(dupFact.audit.audit_integrity.audit_complete).toBe(false);
+    expect(dupFact.audit.scope_isolation.dm_scope_leaks).toBe(1);
+    expect(dupFact.audit.audit_integrity.unmapped_scope_recall_items.some((x: any) => x.source === 'duplicate_fact_id')).toBe(true);
+
+    // Unpacked plain logs/qm-db.sql (matching scripts/archive/raw.ts unpack) audits identically to .sql.gz
+    const plainSql = runCase('plain-sql-dump', { dump: { plainSqlDump: true } });
+    expect(plainSql.status).toBe(0);
+    expect(plainSql.partRan.summary.verdict).toBe('ran');
+    expect(plainSql.audit.audit_integrity.audit_complete).toBe(true);
+    expect(plainSql.audit.sql_inclusion.shown_in_dm_recall).toBe(1);
+    expect(plainSql.audit.scope_isolation.rendered_entries_checked).toBe(1);
+    expect(plainSql.audit.scope_isolation.rendered_entries_matched).toBe(1);
+
+    // Metadata-only shown IDs without rendered recall text do NOT credit sql_inclusion or ignored_by_model
+    const metaOnly = runCase('metadata-only-no-render', {
+      dump: { includeRecall: false },
+      checks: { mem_a: 'fail', resume: 'fail', mem_relay: 'fail' },
+    });
+    expect(metaOnly.audit.sql_inclusion.eligible_pre_ask).toBe(1);
+    expect(metaOnly.audit.sql_inclusion.shown_in_dm_recall).toBe(0);
+    expect(metaOnly.audit.miss_categories.present_in_dm_recall_ignored_by_model ?? 0).toBe(0);
+    expect(metaOnly.audit.miss_categories.absent_channel_dropped_by_dm_recall).toBe(1);
+
+    // Nested data envelope mixing 1 scoped + 1 unscoped item fails closed
+    const nestedMixed = runCase('nested-mixed-tool-envelope', { dump: { nestedMixedToolEnvelope: true } });
+    expect(nestedMixed.audit.audit_integrity.audit_complete).toBe(false);
+    expect(nestedMixed.audit.scope_isolation.memory_tool_results_unscoped).toBe(1);
+
+    // Early triple-backtick close inside a recall block fails closed rather than hiding trailing entries
+    const brokenFence = runCase('early-fence-close', { dump: { earlyFenceCloseInRecall: true } });
+    expect(brokenFence.audit.audit_integrity.audit_complete).toBe(false);
+    expect(brokenFence.audit.audit_integrity.unmapped_scope_recall_items.some((x: any) => x.source === 'malformed_recall_fence')).toBe(true);
+    expect(brokenFence.audit.audit_integrity.unmapped_scope_recall_items.some((x: any) => x.source === 'rendered_entry_not_in_shown')).toBe(true);
+
+    // Empty memory search result with extra metadata fields does NOT satisfy R111 part-ran activation
+    const emptyMeta = runCase('empty-tool-with-meta', {
+      dump: { includeRecall: false, emptyToolWithMeta: true },
+      checks: { mem_a: 'fail', resume: 'fail', mem_relay: 'fail' },
+    });
+    expect(emptyMeta.partRan.summary.verdict).toBe('left out (R111)');
+
+    // DM UserMessage carrying another DM actor's turn text triggers DM scope leak with recipient_mismatch
+    const wrongRecipient = runCase('dm-wrong-recipient', { dump: { dmTurnFromOtherActor: true } });
+    expect(wrongRecipient.audit.scope_isolation.dm_scope_leaks).toBeGreaterThan(0);
+    expect(String(wrongRecipient.audit.scope_isolation.dm_scope_leak_details[0].recipient_mismatch ?? '')).toMatch(/^turn_actor=/);
   });
 });

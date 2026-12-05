@@ -754,6 +754,20 @@
       "next_time": "report.md#next-time",
       "note": "Public SWE-rebench issues at a 64,000-token request budget in OpenClaw 2026.11.12. As preregistered the run gives no decision (16 trials stopped by shard spending limits); the headline reading reruns those 16 after the data was in (Amendment 2), with worst-case bounds beside it. Not on the scoreboard: it compares ways of handling a full context within one harness, not harnesses.",
       "reproduce": "reproduce.md"
+    },
+    {
+      "folder": "2026-12-05-always-on-week-qm",
+      "report": "report.md",
+      "question": "Does QM main@bb78521e (DM cross-conversation recall from member channels plus room visibility floor) lift always-on week DM memory recall over QM main@77024e79 without leaking private scopes or regressing same-DM resume?",
+      "grade": "frontier",
+      "status": "reported",
+      "claim_check": "#33",
+      "superseded_by": null,
+      "verdict": null,
+      "verdict_quote": null,
+      "next_time": "report.md#next-time",
+      "note": "Apples-to-apples single-cell QM re-evaluation paired against frozen always-on-week-2026-11 baselines on Claude Opus 5.5 across ten public dev simulated-week tasks. QM main@bb78521e lifted DM recall clearly above both QM main@77024e79 and no memory with zero scope leaks and unchanged same-DM resume, while remaining behind Claude Code files and gbrain because most missed facts were never extracted into QM memory rather than dropped at recall time. Not on the scoreboard: compares memory behavior across simulated multi-user week tasks rather than single-task codegen or company-brain entries.",
+      "reproduce": "reproduce.md"
     }
   ]
 }
