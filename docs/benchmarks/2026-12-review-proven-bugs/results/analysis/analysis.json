@@ -1,0 +1,3938 @@
+{
+  "record": "review-proven-bugs-analysis",
+  "version": 1,
+  "suite": "review-proven-bugs-2026-12",
+  "scope": {
+    "bug_units": 141,
+    "clean_units": 23,
+    "strict_clean_units": 5,
+    "break_zones": "on",
+    "reclassified": [
+      "Donkie/Spoolman#1120:decoy",
+      "Eigenwise/atomic-agents#263:decoy",
+      "EmmyLuaLs/emmylua-analyzer-rust#1051:decoy",
+      "Nexus-Mods/Vortex#22923:decoy",
+      "Unpackerr/unpackerr#677:decoy",
+      "anomalyco/models.dev#2001:decoy",
+      "anyproto/any-sync#797:decoy",
+      "apify/apify-mcp-server#1036:decoy",
+      "ast-grep/ast-grep#2743:decoy",
+      "cactus-compute/cactus#96:decoy",
+      "derailed/k9s#4070:decoy",
+      "gogs/gogs#8386:decoy",
+      "google/go-github#4176:decoy",
+      "harry0703/MoneyPrinterTurbo#1578:decoy",
+      "kanbn/kan#591:decoy",
+      "kunobi-ninja/kache#112:decoy",
+      "langbot-app/LangBot#2103:decoy",
+      "lnreader/lnreader#1812:decoy",
+      "protobom/protobom#476:decoy",
+      "pyc-team/pytorch_concepts#49:decoy",
+      "qdrant/fastembed#757:decoy",
+      "rusq/slackdump#667:decoy",
+      "schollz/croc#1327:decoy",
+      "sighupio/gatekeeper-policy-manager#1498:decoy",
+      "sigstore/cosign#4914:decoy"
+    ],
+    "unadjudicated_flags": 5,
+    "rig_budget_stops": 0,
+    "rig_pin_mismatches": 0
+  },
+  "options": {
+    "seed": 20261201,
+    "draws": 10000,
+    "mc_seed": 20261201,
+    "mc_draws": 10000,
+    "alpha": 0.049,
+    "guard_limit": 0.3,
+    "any_guard_limit": 2,
+    "min_clean": 40,
+    "measure": "judged",
+    "guard": "final"
+  },
+  "holm": {
+    "family": [
+      "H1",
+      "H2",
+      "H4"
+    ],
+    "on": "two-sided Monte Carlo sign-flip p of told minus plain any-severity catch over repo clusters (single primary)"
+  },
+  "cells": [
+    {
+      "cell": "H1",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "primary": true,
+      "stopped_at_interim": null,
+      "units": {
+        "bugs": 141,
+        "clean": 23
+      },
+      "arms": [
+        {
+          "arm": "plain",
+          "pass": 1,
+          "sessions": 164,
+          "gaps": {},
+          "gap_share": 0,
+          "gap_flag": false,
+          "skill_opened": 0,
+          "skill_opened_recorded": 0,
+          "activation_rate": null,
+          "contaminated": 0,
+          "findings_per_session": 2.2378,
+          "bug_findings_per_pr": 2.4255,
+          "clean_findings_per_pr": 1.087,
+          "clean_any_places_per_pr": 0.6522,
+          "clean_any_finding_rate": 0.3913,
+          "blocking_share_of_findings": 0.1008,
+          "caught_given_blocking": 0.3333,
+          "unmatched_blocking_per_bug_session": 0.1773,
+          "neutral_blocking": 0,
+          "neutral_share_of_clean_blocking": 0,
+          "neutral_any": 3,
+          "neutral_share_of_clean_any": 0.12,
+          "usd_per_session": 0.3181,
+          "unpriced_sessions": 0,
+          "usd_per_caught_bug": 1.5518,
+          "median_wall_seconds": 58
+        },
+        {
+          "arm": "installed",
+          "pass": 1,
+          "sessions": 164,
+          "gaps": {
+            "unparseable": 3
+          },
+          "gap_share": 0.0183,
+          "gap_flag": false,
+          "skill_opened": 55,
+          "skill_opened_recorded": 164,
+          "activation_rate": 0.3354,
+          "contaminated": 0,
+          "findings_per_session": 2.8354,
+          "bug_findings_per_pr": 3.0355,
+          "clean_findings_per_pr": 1.6087,
+          "clean_any_places_per_pr": 1.1304,
+          "clean_any_finding_rate": 0.5217,
+          "blocking_share_of_findings": 0.1011,
+          "caught_given_blocking": 0.2432,
+          "unmatched_blocking_per_bug_session": 0.2482,
+          "neutral_blocking": 0,
+          "neutral_share_of_clean_blocking": 0,
+          "neutral_any": 3,
+          "neutral_share_of_clean_any": 0.0811,
+          "usd_per_session": 0.8562,
+          "unpriced_sessions": 0,
+          "usd_per_caught_bug": 3.4471,
+          "median_wall_seconds": 89.5
+        },
+        {
+          "arm": "told",
+          "pass": 1,
+          "sessions": 164,
+          "gaps": {},
+          "gap_share": 0,
+          "gap_flag": false,
+          "skill_opened": 164,
+          "skill_opened_recorded": 164,
+          "activation_rate": 1,
+          "contaminated": 0,
+          "findings_per_session": 7.2622,
+          "bug_findings_per_pr": 7.8085,
+          "clean_findings_per_pr": 3.913,
+          "clean_any_places_per_pr": 2.3478,
+          "clean_any_finding_rate": 0.8696,
+          "blocking_share_of_findings": 0.1008,
+          "caught_given_blocking": 0.2174,
+          "unmatched_blocking_per_bug_session": 0.7163,
+          "neutral_blocking": 0,
+          "neutral_share_of_clean_blocking": 0,
+          "neutral_any": 13,
+          "neutral_share_of_clean_any": 0.1444,
+          "usd_per_session": 5.6493,
+          "unpriced_sessions": 0,
+          "usd_per_caught_bug": 16.9762,
+          "median_wall_seconds": 592
+        }
+      ],
+      "told": {
+        "variant": "told",
+        "reference": "plain",
+        "reference_cell": "H1",
+        "any": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.3546,
+            "reference": 0.2199
+          },
+          "delta": 0.1348,
+          "ci95": [
+            0.0855,
+            0.1852
+          ],
+          "p": 0.00009999000099990002,
+          "p_reason": null,
+          "p_holm": 0.00029997000299970003
+        },
+        "blocking": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.1064,
+            "reference": 0.0709
+          },
+          "delta": 0.0355,
+          "ci95": [
+            0,
+            0.073
+          ],
+          "p": 0.1212878712128787,
+          "p_reason": null,
+          "p_holm": null
+        },
+        "gaps_dropped": {
+          "any": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.3546,
+              "reference": 0.2199
+            },
+            "delta": 0.1348,
+            "ci95": [
+              0.0855,
+              0.1852
+            ],
+            "p": 0.00009999000099990002,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.1064,
+              "reference": 0.0709
+            },
+            "delta": 0.0355,
+            "ci95": [
+              0,
+              0.073
+            ],
+            "p": 0.1212878712128787,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "location_only": {
+          "any": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.6809,
+              "reference": 0.4255
+            },
+            "delta": 0.2553,
+            "ci95": [
+              0.1901,
+              0.3259
+            ],
+            "p": 0.00009999000099990002,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.1631,
+              "reference": 0.0851
+            },
+            "delta": 0.078,
+            "ci95": [
+              0.0365,
+              0.1267
+            ],
+            "p": 0.0020997900209979003,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "any_guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 2.3478,
+            "reference": 0.6522
+          },
+          "limit": 2,
+          "delta": 1.6957,
+          "ci95": [
+            1.2174,
+            2.2174
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_gaps_dropped": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 2.3478,
+            "reference": 0.6522
+          },
+          "limit": 2,
+          "delta": 1.6957,
+          "ci95": [
+            1.2174,
+            2.2174
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 1.6,
+            "reference": 0.6
+          },
+          "limit": 2,
+          "delta": 1,
+          "ci95": [
+            0.4,
+            1.6
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "clean_findings": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 3.913,
+            "reference": 1.087
+          },
+          "delta": 2.8261,
+          "ci95": [
+            2.2174,
+            3.4783
+          ],
+          "reasons": []
+        },
+        "clean_findings_gaps_dropped": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 3.913,
+            "reference": 1.087
+          },
+          "delta": 2.8261,
+          "ci95": [
+            2.2174,
+            3.4783
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate": {
+          "clean_prs": 23,
+          "rate": {
+            "variant": 0.8696,
+            "reference": 0.3913
+          },
+          "delta": 0.4783,
+          "ci95": [
+            0.2609,
+            0.6957
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate_gaps_dropped": {
+          "clean_prs": 23,
+          "rate": {
+            "variant": 0.8696,
+            "reference": 0.3913
+          },
+          "delta": 0.4783,
+          "ci95": [
+            0.2609,
+            0.6957
+          ],
+          "reasons": []
+        },
+        "bug_findings": {
+          "bug_prs": 141,
+          "per_pr": {
+            "variant": 7.8085,
+            "reference": 2.4255
+          },
+          "delta": 5.383,
+          "ci95": [
+            4.8593,
+            5.9237
+          ],
+          "reasons": []
+        },
+        "bug_findings_gaps_dropped": {
+          "bug_prs": 141,
+          "per_pr": {
+            "variant": 7.8085,
+            "reference": 2.4255
+          },
+          "delta": 5.383,
+          "ci95": [
+            4.8593,
+            5.9237
+          ],
+          "reasons": []
+        },
+        "guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 0.0435,
+            "reference": 0.0435
+          },
+          "limit": 0.3,
+          "delta": 0,
+          "ci95": [
+            -0.1304,
+            0.1304
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_gaps_dropped": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 0.0435,
+            "reference": 0.0435
+          },
+          "limit": 0.3,
+          "delta": 0,
+          "ci95": [
+            -0.1304,
+            0.1304
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 0,
+            "reference": 0
+          },
+          "limit": 0.3,
+          "delta": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "per_protocol": null,
+        "strata": [
+          {
+            "stratum": "go",
+            "any": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.3636,
+                "reference": 0.1818
+              },
+              "delta": 0.1818,
+              "ci95": [
+                0.0889,
+                0.2766
+              ],
+              "p": 0.0071992800719928,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.1136,
+                "reference": 0.0227
+              },
+              "delta": 0.0909,
+              "ci95": [
+                0.0213,
+                0.1818
+              ],
+              "p": 0.12568743125687432,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "insertion",
+            "any": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0.1429,
+                "reference": 0.0714
+              },
+              "delta": 0.0714,
+              "ci95": [
+                0,
+                0.2143
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0.0714,
+                "reference": 0.0714
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "modification",
+            "any": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.378,
+                "reference": 0.2362
+              },
+              "delta": 0.1417,
+              "ci95": [
+                0.0894,
+                0.1967
+              ],
+              "p": 0.00009999000099990002,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.1102,
+                "reference": 0.0709
+              },
+              "delta": 0.0394,
+              "ci95": [
+                0,
+                0.082
+              ],
+              "p": 0.1272872712728727,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "python",
+            "any": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.3509,
+                "reference": 0.2632
+              },
+              "delta": 0.0877,
+              "ci95": [
+                0.0204,
+                0.16
+              ],
+              "p": 0.06419358064193581,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.1053,
+                "reference": 0.0877
+              },
+              "delta": 0.0175,
+              "ci95": [
+                -0.0392,
+                0.08
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "rust",
+            "any": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0.25,
+                "reference": 0.0833
+              },
+              "delta": 0.1667,
+              "ci95": [
+                0,
+                0.4
+              ],
+              "p": 0.5004499550044995,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0,
+                "reference": 0
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": null,
+              "p_reason": "floor: neither arm found any bug",
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "typescript",
+            "any": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.3929,
+                "reference": 0.25
+              },
+              "delta": 0.1429,
+              "ci95": [
+                0.037,
+                0.2593
+              ],
+              "p": 0.12588741125887412,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.1429,
+                "reference": 0.1429
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          }
+        ]
+      },
+      "installed": {
+        "variant": "installed",
+        "reference": "plain",
+        "reference_cell": "H1",
+        "any": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.2553,
+            "reference": 0.2199
+          },
+          "delta": 0.0355,
+          "ci95": [
+            -0.021,
+            0.0963
+          ],
+          "p": 0.32836716328367166,
+          "p_reason": null,
+          "p_holm": null
+        },
+        "blocking": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.0638,
+            "reference": 0.0709
+          },
+          "delta": -0.0071,
+          "ci95": [
+            -0.0373,
+            0.0226
+          ],
+          "p": 1,
+          "p_reason": null,
+          "p_holm": null
+        },
+        "gaps_dropped": {
+          "any": {
+            "bugs": 139,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.259,
+              "reference": 0.223
+            },
+            "delta": 0.036,
+            "ci95": [
+              -0.0213,
+              0.0976
+            ],
+            "p": 0.32836716328367166,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 139,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.0647,
+              "reference": 0.0719
+            },
+            "delta": -0.0072,
+            "ci95": [
+              -0.0379,
+              0.0227
+            ],
+            "p": 1,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "location_only": {
+          "any": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.4752,
+              "reference": 0.4255
+            },
+            "delta": 0.0496,
+            "ci95": [
+              -0.0227,
+              0.1269
+            ],
+            "p": 0.26047395260473954,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.0922,
+              "reference": 0.0851
+            },
+            "delta": 0.0071,
+            "ci95": [
+              -0.0342,
+              0.0479
+            ],
+            "p": 1,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "any_guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 1.1304,
+            "reference": 0.6522
+          },
+          "limit": 2,
+          "delta": 0.4783,
+          "ci95": [
+            0.2174,
+            0.7826
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 1.1818,
+            "reference": 0.6818
+          },
+          "limit": 2,
+          "delta": 0.5,
+          "ci95": [
+            0.2273,
+            0.8182
+          ],
+          "holds": null,
+          "reasons": [
+            "22 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 1,
+            "reference": 0.6
+          },
+          "limit": 2,
+          "delta": 0.4,
+          "ci95": [
+            0,
+            0.8
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "clean_findings": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 1.6087,
+            "reference": 1.087
+          },
+          "delta": 0.5217,
+          "ci95": [
+            0,
+            1.2174
+          ],
+          "reasons": []
+        },
+        "clean_findings_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 1.6818,
+            "reference": 1.1364
+          },
+          "delta": 0.5455,
+          "ci95": [
+            0,
+            1.2727
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate": {
+          "clean_prs": 23,
+          "rate": {
+            "variant": 0.5217,
+            "reference": 0.3913
+          },
+          "delta": 0.1304,
+          "ci95": [
+            0,
+            0.2609
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate_gaps_dropped": {
+          "clean_prs": 22,
+          "rate": {
+            "variant": 0.5455,
+            "reference": 0.4091
+          },
+          "delta": 0.1364,
+          "ci95": [
+            0,
+            0.2727
+          ],
+          "reasons": []
+        },
+        "bug_findings": {
+          "bug_prs": 141,
+          "per_pr": {
+            "variant": 3.0355,
+            "reference": 2.4255
+          },
+          "delta": 0.6099,
+          "ci95": [
+            0.3611,
+            0.8832
+          ],
+          "reasons": []
+        },
+        "bug_findings_gaps_dropped": {
+          "bug_prs": 139,
+          "per_pr": {
+            "variant": 3.0791,
+            "reference": 2.3957
+          },
+          "delta": 0.6835,
+          "ci95": [
+            0.4437,
+            0.9444
+          ],
+          "reasons": []
+        },
+        "guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 0.0435,
+            "reference": 0.0435
+          },
+          "limit": 0.3,
+          "delta": 0,
+          "ci95": [
+            -0.1304,
+            0.1304
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 0.0455,
+            "reference": 0.0455
+          },
+          "limit": 0.3,
+          "delta": 0,
+          "ci95": [
+            -0.1364,
+            0.1364
+          ],
+          "holds": null,
+          "reasons": [
+            "22 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 0,
+            "reference": 0
+          },
+          "limit": 0.3,
+          "delta": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "per_protocol": {
+          "recorded": 141,
+          "opened": 49,
+          "total_bugs": 141,
+          "activation_rate": 0.3475,
+          "any": {
+            "bugs": 49,
+            "clusters": 40,
+            "rate": {
+              "variant": 0.3061,
+              "reference": 0.1633
+            },
+            "delta": 0.1429,
+            "ci95": [
+              0.0213,
+              0.2642
+            ],
+            "p": 0.061693830616938304,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 49,
+            "clusters": 40,
+            "rate": {
+              "variant": 0.0408,
+              "reference": 0.0204
+            },
+            "delta": 0.0204,
+            "ci95": [
+              0,
+              0.0625
+            ],
+            "p": 1,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "gaps_dropped": {
+            "any": {
+              "bugs": 47,
+              "clusters": 39,
+              "rate": {
+                "variant": 0.3191,
+                "reference": 0.1702
+              },
+              "delta": 0.1489,
+              "ci95": [
+                0.0227,
+                0.2745
+              ],
+              "p": 0.06469353064693531,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 47,
+              "clusters": 39,
+              "rate": {
+                "variant": 0.0426,
+                "reference": 0.0213
+              },
+              "delta": 0.0213,
+              "ci95": [
+                0,
+                0.0652
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          }
+        },
+        "strata": [
+          {
+            "stratum": "go",
+            "any": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.2045,
+                "reference": 0.1818
+              },
+              "delta": 0.0227,
+              "ci95": [
+                -0.0732,
+                0.1282
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.0455,
+                "reference": 0.0227
+              },
+              "delta": 0.0227,
+              "ci95": [
+                0,
+                0.0714
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "insertion",
+            "any": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0,
+                "reference": 0.0714
+              },
+              "delta": -0.0714,
+              "ci95": [
+                -0.2143,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0,
+                "reference": 0.0714
+              },
+              "delta": -0.0714,
+              "ci95": [
+                -0.2143,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "modification",
+            "any": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.2835,
+                "reference": 0.2362
+              },
+              "delta": 0.0472,
+              "ci95": [
+                -0.0084,
+                0.1111
+              ],
+              "p": 0.21587841215878412,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.0709,
+                "reference": 0.0709
+              },
+              "delta": 0,
+              "ci95": [
+                -0.0317,
+                0.0308
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "python",
+            "any": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.2807,
+                "reference": 0.2632
+              },
+              "delta": 0.0175,
+              "ci95": [
+                -0.0556,
+                0.098
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.0877,
+                "reference": 0.0877
+              },
+              "delta": 0,
+              "ci95": [
+                -0.0508,
+                0.0517
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "rust",
+            "any": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0.25,
+                "reference": 0.0833
+              },
+              "delta": 0.1667,
+              "ci95": [
+                0,
+                0.5
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0,
+                "reference": 0
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": null,
+              "p_reason": "floor: neither arm found any bug",
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "typescript",
+            "any": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.2857,
+                "reference": 0.25
+              },
+              "delta": 0.0357,
+              "ci95": [
+                -0.0714,
+                0.1667
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.0714,
+                "reference": 0.1429
+              },
+              "delta": -0.0714,
+              "ci95": [
+                -0.1613,
+                0
+              ],
+              "p": 0.4928507149285071,
+              "p_reason": null,
+              "p_holm": null
+            }
+          }
+        ]
+      },
+      "versus": null,
+      "equal_spend": {
+        "points": [
+          {
+            "k": 1,
+            "usd_per_unit": {
+              "plain_k": 0.3412,
+              "told": 6.0199
+            },
+            "any": {
+              "bugs": 141,
+              "clusters": 83,
+              "rate": {
+                "variant": 0.3546,
+                "reference": 0.2199
+              },
+              "delta": 0.1348,
+              "ci95": [
+                0.0855,
+                0.1852
+              ],
+              "p": 0.00009999000099990002,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 141,
+              "clusters": 83,
+              "rate": {
+                "variant": 0.1064,
+                "reference": 0.0709
+              },
+              "delta": 0.0355,
+              "ci95": [
+                0,
+                0.073
+              ],
+              "p": 0.1212878712128787,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "any_false_alarms": {
+              "clean_prs": 23,
+              "per_pr": {
+                "variant": 2.3478,
+                "reference": 0.6522
+              },
+              "limit": 2,
+              "delta": 1.6957,
+              "ci95": [
+                1.2174,
+                2.2174
+              ],
+              "holds": false,
+              "reasons": []
+            },
+            "false_alarms": {
+              "clean_prs": 23,
+              "per_pr": {
+                "variant": 0.0435,
+                "reference": 0.0435
+              },
+              "limit": 0.3,
+              "delta": 0,
+              "ci95": [
+                -0.1304,
+                0.1304
+              ],
+              "holds": true,
+              "reasons": []
+            }
+          },
+          {
+            "k": 2,
+            "usd_per_unit": {
+              "plain_k": 0.6908,
+              "told": 6.0199
+            },
+            "any": {
+              "bugs": 141,
+              "clusters": 83,
+              "rate": {
+                "variant": 0.3546,
+                "reference": 0.2482
+              },
+              "delta": 0.1064,
+              "ci95": [
+                0.0606,
+                0.1538
+              ],
+              "p": 0.00019998000199980003,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 141,
+              "clusters": 83,
+              "rate": {
+                "variant": 0.1064,
+                "reference": 0.0709
+              },
+              "delta": 0.0355,
+              "ci95": [
+                0,
+                0.073
+              ],
+              "p": 0.1212878712128787,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "any_false_alarms": {
+              "clean_prs": 23,
+              "per_pr": {
+                "variant": 2.3478,
+                "reference": 0.8261
+              },
+              "limit": 2,
+              "delta": 1.5217,
+              "ci95": [
+                1.0435,
+                2.0435
+              ],
+              "holds": false,
+              "reasons": []
+            },
+            "false_alarms": {
+              "clean_prs": 23,
+              "per_pr": {
+                "variant": 0.0435,
+                "reference": 0.087
+              },
+              "limit": 0.3,
+              "delta": -0.0435,
+              "ci95": [
+                -0.1304,
+                0
+              ],
+              "holds": true,
+              "reasons": []
+            }
+          },
+          {
+            "k": 3,
+            "usd_per_unit": {
+              "plain_k": 1.036,
+              "told": 6.0199
+            },
+            "any": {
+              "bugs": 141,
+              "clusters": 83,
+              "rate": {
+                "variant": 0.3546,
+                "reference": 0.2553
+              },
+              "delta": 0.0993,
+              "ci95": [
+                0.0552,
+                0.1458
+              ],
+              "p": 0.00029997000299970003,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 141,
+              "clusters": 83,
+              "rate": {
+                "variant": 0.1064,
+                "reference": 0.078
+              },
+              "delta": 0.0284,
+              "ci95": [
+                -0.0075,
+                0.0687
+              ],
+              "p": 0.28687131286871315,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "any_false_alarms": {
+              "clean_prs": 23,
+              "per_pr": {
+                "variant": 2.3478,
+                "reference": 1.3913
+              },
+              "limit": 2,
+              "delta": 0.9565,
+              "ci95": [
+                0.4348,
+                1.4783
+              ],
+              "holds": true,
+              "reasons": []
+            },
+            "false_alarms": {
+              "clean_prs": 23,
+              "per_pr": {
+                "variant": 0.0435,
+                "reference": 0.087
+              },
+              "limit": 0.3,
+              "delta": -0.0435,
+              "ci95": [
+                -0.1304,
+                0
+              ],
+              "holds": true,
+              "reasons": []
+            }
+          },
+          {
+            "k": 4,
+            "usd_per_unit": {
+              "plain_k": 1.3879,
+              "told": 6.0199
+            },
+            "any": {
+              "bugs": 141,
+              "clusters": 83,
+              "rate": {
+                "variant": 0.3546,
+                "reference": 0.2908
+              },
+              "delta": 0.0638,
+              "ci95": [
+                0.0219,
+                0.1071
+              ],
+              "p": 0.011698830116988301,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 141,
+              "clusters": 83,
+              "rate": {
+                "variant": 0.1064,
+                "reference": 0.0851
+              },
+              "delta": 0.0213,
+              "ci95": [
+                -0.0208,
+                0.0638
+              ],
+              "p": 0.5038496150384961,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "any_false_alarms": {
+              "clean_prs": 23,
+              "per_pr": {
+                "variant": 2.3478,
+                "reference": 1.5217
+              },
+              "limit": 2,
+              "delta": 0.8261,
+              "ci95": [
+                0.3478,
+                1.3043
+              ],
+              "holds": true,
+              "reasons": []
+            },
+            "false_alarms": {
+              "clean_prs": 23,
+              "per_pr": {
+                "variant": 0.0435,
+                "reference": 0.087
+              },
+              "limit": 0.3,
+              "delta": -0.0435,
+              "ci95": [
+                -0.1304,
+                0
+              ],
+              "holds": true,
+              "reasons": []
+            }
+          }
+        ],
+        "matched_k": null
+      },
+      "headroom": [
+        {
+          "severity": "any",
+          "bugs": 141,
+          "every_arm_caught": 26,
+          "no_arm_caught": 90,
+          "can_tell_apart": 25,
+          "room_above_plain": 0.1418
+        },
+        {
+          "severity": "blocking",
+          "bugs": 141,
+          "every_arm_caught": 6,
+          "no_arm_caught": 124,
+          "can_tell_apart": 11,
+          "room_above_plain": 0.0496
+        }
+      ],
+      "verdict": {
+        "label": "INCONCLUSIVE",
+        "rule": "any-severity catch rose, but a guardrail can't be read: any-severity guardrail (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet); blocking guard (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet)"
+      },
+      "exposure": "pass",
+      "gap_flags": []
+    },
+    {
+      "cell": "H2",
+      "harness": "codex",
+      "model": "openai:gpt-6.2-sol",
+      "primary": true,
+      "stopped_at_interim": null,
+      "units": {
+        "bugs": 141,
+        "clean": 23
+      },
+      "arms": [
+        {
+          "arm": "plain",
+          "pass": 1,
+          "sessions": 164,
+          "gaps": {
+            "safety_stop": 1
+          },
+          "gap_share": 0.0061,
+          "gap_flag": false,
+          "skill_opened": 0,
+          "skill_opened_recorded": 0,
+          "activation_rate": null,
+          "contaminated": 0,
+          "findings_per_session": 4.0854,
+          "bug_findings_per_pr": 4.4043,
+          "clean_findings_per_pr": 2.1304,
+          "clean_any_places_per_pr": 1.4348,
+          "clean_any_finding_rate": 0.6522,
+          "blocking_share_of_findings": 0.7224,
+          "caught_given_blocking": 0.2595,
+          "unmatched_blocking_per_bug_session": 2.9645,
+          "neutral_blocking": 8,
+          "neutral_share_of_clean_blocking": 0.4,
+          "neutral_any": 10,
+          "neutral_share_of_clean_any": 0.2041,
+          "usd_per_session": 0.2335,
+          "unpriced_sessions": 0,
+          "usd_per_caught_bug": 0.9077,
+          "median_wall_seconds": 72
+        },
+        {
+          "arm": "installed",
+          "pass": 1,
+          "sessions": 164,
+          "gaps": {
+            "safety_stop": 1
+          },
+          "gap_share": 0.0061,
+          "gap_flag": false,
+          "skill_opened": 163,
+          "skill_opened_recorded": 164,
+          "activation_rate": 0.9939,
+          "contaminated": 0,
+          "findings_per_session": 4.4024,
+          "bug_findings_per_pr": 4.8014,
+          "clean_findings_per_pr": 1.9565,
+          "clean_any_places_per_pr": 1.3043,
+          "clean_any_finding_rate": 0.5652,
+          "blocking_share_of_findings": 0.7368,
+          "caught_given_blocking": 0.2748,
+          "unmatched_blocking_per_bug_session": 3.2979,
+          "neutral_blocking": 8,
+          "neutral_share_of_clean_blocking": 0.4,
+          "neutral_any": 11,
+          "neutral_share_of_clean_any": 0.2444,
+          "usd_per_session": 0.6636,
+          "unpriced_sessions": 0,
+          "usd_per_caught_bug": 2.5411,
+          "median_wall_seconds": 113
+        },
+        {
+          "arm": "told",
+          "pass": 1,
+          "sessions": 164,
+          "gaps": {
+            "safety_stop": 6
+          },
+          "gap_share": 0.0366,
+          "gap_flag": false,
+          "skill_opened": 164,
+          "skill_opened_recorded": 164,
+          "activation_rate": 1,
+          "contaminated": 0,
+          "findings_per_session": 7.5427,
+          "bug_findings_per_pr": 8.156,
+          "clean_findings_per_pr": 3.7826,
+          "clean_any_places_per_pr": 2.5217,
+          "clean_any_finding_rate": 0.8696,
+          "blocking_share_of_findings": 0.5618,
+          "caught_given_blocking": 0.2955,
+          "unmatched_blocking_per_bug_session": 4.3901,
+          "neutral_blocking": 12,
+          "neutral_share_of_clean_blocking": 0.4615,
+          "neutral_any": 19,
+          "neutral_share_of_clean_any": 0.2184,
+          "usd_per_session": 3.282,
+          "unpriced_sessions": 0,
+          "usd_per_caught_bug": 11.3448,
+          "median_wall_seconds": 316.5
+        }
+      ],
+      "told": {
+        "variant": "told",
+        "reference": "plain",
+        "reference_cell": "H2",
+        "any": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.305,
+            "reference": 0.2695
+          },
+          "delta": 0.0355,
+          "ci95": [
+            -0.0137,
+            0.0873
+          ],
+          "p": 0.2736726327367263,
+          "p_reason": null,
+          "p_holm": 0.2736726327367263
+        },
+        "blocking": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.2766,
+            "reference": 0.2411
+          },
+          "delta": 0.0355,
+          "ci95": [
+            -0.0076,
+            0.0815
+          ],
+          "p": 0.22507749225077492,
+          "p_reason": null,
+          "p_holm": null
+        },
+        "gaps_dropped": {
+          "any": {
+            "bugs": 135,
+            "clusters": 82,
+            "rate": {
+              "variant": 0.3185,
+              "reference": 0.2593
+            },
+            "delta": 0.0593,
+            "ci95": [
+              0.0076,
+              0.1145
+            ],
+            "p": 0.056194380561943806,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 135,
+            "clusters": 82,
+            "rate": {
+              "variant": 0.2889,
+              "reference": 0.2296
+            },
+            "delta": 0.0593,
+            "ci95": [
+              0.0076,
+              0.1168
+            ],
+            "p": 0.056394360563943605,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "location_only": {
+          "any": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.617,
+              "reference": 0.5106
+            },
+            "delta": 0.1064,
+            "ci95": [
+              0.0357,
+              0.1825
+            ],
+            "p": 0.005699430056994301,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.5319,
+              "reference": 0.4113
+            },
+            "delta": 0.1206,
+            "ci95": [
+              0.0515,
+              0.1938
+            ],
+            "p": 0.0017998200179982,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "any_guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 2.5217,
+            "reference": 1.4348
+          },
+          "limit": 2,
+          "delta": 1.087,
+          "ci95": [
+            0.6957,
+            1.5217
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 2.6364,
+            "reference": 1.5
+          },
+          "limit": 2,
+          "delta": 1.1364,
+          "ci95": [
+            0.7273,
+            1.5909
+          ],
+          "holds": null,
+          "reasons": [
+            "22 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 2.4,
+            "reference": 1.6
+          },
+          "limit": 2,
+          "delta": 0.8,
+          "ci95": [
+            0,
+            1.6
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "clean_findings": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 3.7826,
+            "reference": 2.1304
+          },
+          "delta": 1.6522,
+          "ci95": [
+            0.9565,
+            2.3913
+          ],
+          "reasons": []
+        },
+        "clean_findings_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 3.9545,
+            "reference": 2.1364
+          },
+          "delta": 1.8182,
+          "ci95": [
+            1.1818,
+            2.5455
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate": {
+          "clean_prs": 23,
+          "rate": {
+            "variant": 0.8696,
+            "reference": 0.6522
+          },
+          "delta": 0.2174,
+          "ci95": [
+            0.0435,
+            0.3913
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate_gaps_dropped": {
+          "clean_prs": 22,
+          "rate": {
+            "variant": 0.9091,
+            "reference": 0.6818
+          },
+          "delta": 0.2273,
+          "ci95": [
+            0.0455,
+            0.4091
+          ],
+          "reasons": []
+        },
+        "bug_findings": {
+          "bug_prs": 141,
+          "per_pr": {
+            "variant": 8.156,
+            "reference": 4.4043
+          },
+          "delta": 3.7518,
+          "ci95": [
+            3.2587,
+            4.2532
+          ],
+          "reasons": []
+        },
+        "bug_findings_gaps_dropped": {
+          "bug_prs": 135,
+          "per_pr": {
+            "variant": 8.4667,
+            "reference": 4.4889
+          },
+          "delta": 3.9778,
+          "ci95": [
+            3.5286,
+            4.4419
+          ],
+          "reasons": []
+        },
+        "guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 0.5652,
+            "reference": 0.4348
+          },
+          "limit": 0.3,
+          "delta": 0.1304,
+          "ci95": [
+            -0.1739,
+            0.3913
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 0.5909,
+            "reference": 0.4545
+          },
+          "limit": 0.3,
+          "delta": 0.1364,
+          "ci95": [
+            -0.1818,
+            0.4091
+          ],
+          "holds": null,
+          "reasons": [
+            "22 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 0.6,
+            "reference": 0.2
+          },
+          "limit": 0.3,
+          "delta": 0.4,
+          "ci95": [
+            0,
+            0.8
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "per_protocol": null,
+        "strata": [
+          {
+            "stratum": "go",
+            "any": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.2045,
+                "reference": 0.2273
+              },
+              "delta": -0.0227,
+              "ci95": [
+                -0.1,
+                0.05
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.2045,
+                "reference": 0.2045
+              },
+              "delta": 0,
+              "ci95": [
+                -0.0889,
+                0.0952
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "insertion",
+            "any": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0.1429,
+                "reference": 0.0714
+              },
+              "delta": 0.0714,
+              "ci95": [
+                0,
+                0.2143
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0.1429,
+                "reference": 0.0714
+              },
+              "delta": 0.0714,
+              "ci95": [
+                0,
+                0.2143
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "modification",
+            "any": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.3228,
+                "reference": 0.2913
+              },
+              "delta": 0.0315,
+              "ci95": [
+                -0.0159,
+                0.082
+              ],
+              "p": 0.33966603339666035,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.2913,
+                "reference": 0.2598
+              },
+              "delta": 0.0315,
+              "ci95": [
+                -0.0163,
+                0.0833
+              ],
+              "p": 0.35336466353364665,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "python",
+            "any": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.3509,
+                "reference": 0.2807
+              },
+              "delta": 0.0702,
+              "ci95": [
+                0,
+                0.1636
+              ],
+              "p": 0.2501749825017498,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.3333,
+                "reference": 0.2632
+              },
+              "delta": 0.0702,
+              "ci95": [
+                0.0164,
+                0.1429
+              ],
+              "p": 0.1262873712628737,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "rust",
+            "any": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0.1667,
+                "reference": 0.1667
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0.1667,
+                "reference": 0.1667
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "typescript",
+            "any": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.4286,
+                "reference": 0.3571
+              },
+              "delta": 0.0714,
+              "ci95": [
+                -0.0714,
+                0.2143
+              ],
+              "p": 0.6248375162483751,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.3214,
+                "reference": 0.2857
+              },
+              "delta": 0.0357,
+              "ci95": [
+                -0.0833,
+                0.1429
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          }
+        ]
+      },
+      "installed": {
+        "variant": "installed",
+        "reference": "plain",
+        "reference_cell": "H2",
+        "any": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.2766,
+            "reference": 0.2695
+          },
+          "delta": 0.0071,
+          "ci95": [
+            -0.0224,
+            0.0385
+          ],
+          "p": 1,
+          "p_reason": null,
+          "p_holm": null
+        },
+        "blocking": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.2553,
+            "reference": 0.2411
+          },
+          "delta": 0.0142,
+          "ci95": [
+            -0.0196,
+            0.05
+          ],
+          "p": 0.6918308169183082,
+          "p_reason": null,
+          "p_holm": null
+        },
+        "gaps_dropped": {
+          "any": {
+            "bugs": 140,
+            "clusters": 82,
+            "rate": {
+              "variant": 0.2786,
+              "reference": 0.2714
+            },
+            "delta": 0.0071,
+            "ci95": [
+              -0.0229,
+              0.0394
+            ],
+            "p": 1,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 140,
+            "clusters": 82,
+            "rate": {
+              "variant": 0.2571,
+              "reference": 0.2429
+            },
+            "delta": 0.0143,
+            "ci95": [
+              -0.0203,
+              0.0496
+            ],
+            "p": 0.6831316868313169,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "location_only": {
+          "any": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.5106,
+              "reference": 0.5106
+            },
+            "delta": 0,
+            "ci95": [
+              -0.0519,
+              0.0534
+            ],
+            "p": 1,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.4539,
+              "reference": 0.4113
+            },
+            "delta": 0.0426,
+            "ci95": [
+              -0.0069,
+              0.097
+            ],
+            "p": 0.17948205179482052,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "any_guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 1.3043,
+            "reference": 1.4348
+          },
+          "limit": 2,
+          "delta": -0.1304,
+          "ci95": [
+            -0.5217,
+            0.2174
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 1.3636,
+            "reference": 1.5
+          },
+          "limit": 2,
+          "delta": -0.1364,
+          "ci95": [
+            -0.5455,
+            0.2273
+          ],
+          "holds": null,
+          "reasons": [
+            "22 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 1.2,
+            "reference": 1.6
+          },
+          "limit": 2,
+          "delta": -0.4,
+          "ci95": [
+            -1.2,
+            0
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "clean_findings": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 1.9565,
+            "reference": 2.1304
+          },
+          "delta": -0.1739,
+          "ci95": [
+            -0.6522,
+            0.2609
+          ],
+          "reasons": []
+        },
+        "clean_findings_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 2.0455,
+            "reference": 2.1364
+          },
+          "delta": -0.0909,
+          "ci95": [
+            -0.5455,
+            0.3182
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate": {
+          "clean_prs": 23,
+          "rate": {
+            "variant": 0.5652,
+            "reference": 0.6522
+          },
+          "delta": -0.087,
+          "ci95": [
+            -0.2609,
+            0.087
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate_gaps_dropped": {
+          "clean_prs": 22,
+          "rate": {
+            "variant": 0.5909,
+            "reference": 0.6818
+          },
+          "delta": -0.0909,
+          "ci95": [
+            -0.2727,
+            0.0909
+          ],
+          "reasons": []
+        },
+        "bug_findings": {
+          "bug_prs": 141,
+          "per_pr": {
+            "variant": 4.8014,
+            "reference": 4.4043
+          },
+          "delta": 0.3972,
+          "ci95": [
+            0.2028,
+            0.5956
+          ],
+          "reasons": []
+        },
+        "bug_findings_gaps_dropped": {
+          "bug_prs": 140,
+          "per_pr": {
+            "variant": 4.7929,
+            "reference": 4.4357
+          },
+          "delta": 0.3571,
+          "ci95": [
+            0.1788,
+            0.5354
+          ],
+          "reasons": []
+        },
+        "guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 0.4783,
+            "reference": 0.4348
+          },
+          "limit": 0.3,
+          "delta": 0.0435,
+          "ci95": [
+            -0.1304,
+            0.2174
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 0.5,
+            "reference": 0.4545
+          },
+          "limit": 0.3,
+          "delta": 0.0455,
+          "ci95": [
+            -0.1364,
+            0.2273
+          ],
+          "holds": null,
+          "reasons": [
+            "22 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 0.4,
+            "reference": 0.2
+          },
+          "limit": 0.3,
+          "delta": 0.2,
+          "ci95": [
+            0,
+            0.6
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "per_protocol": {
+          "recorded": 141,
+          "opened": 140,
+          "total_bugs": 141,
+          "activation_rate": 0.9929,
+          "any": {
+            "bugs": 140,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.2786,
+              "reference": 0.2714
+            },
+            "delta": 0.0071,
+            "ci95": [
+              -0.0226,
+              0.0388
+            ],
+            "p": 1,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 140,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.2571,
+              "reference": 0.2429
+            },
+            "delta": 0.0143,
+            "ci95": [
+              -0.0197,
+              0.05
+            ],
+            "p": 0.6918308169183082,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "gaps_dropped": {
+            "any": {
+              "bugs": 139,
+              "clusters": 82,
+              "rate": {
+                "variant": 0.2806,
+                "reference": 0.2734
+              },
+              "delta": 0.0072,
+              "ci95": [
+                -0.0229,
+                0.0397
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 139,
+              "clusters": 82,
+              "rate": {
+                "variant": 0.259,
+                "reference": 0.2446
+              },
+              "delta": 0.0144,
+              "ci95": [
+                -0.0204,
+                0.0496
+              ],
+              "p": 0.6831316868313169,
+              "p_reason": null,
+              "p_holm": null
+            }
+          }
+        },
+        "strata": [
+          {
+            "stratum": "go",
+            "any": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.2273,
+                "reference": 0.2273
+              },
+              "delta": 0,
+              "ci95": [
+                -0.0638,
+                0.0638
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.2273,
+                "reference": 0.2045
+              },
+              "delta": 0.0227,
+              "ci95": [
+                -0.0476,
+                0.1064
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "insertion",
+            "any": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0.0714,
+                "reference": 0.0714
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0.0714,
+                "reference": 0.0714
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "modification",
+            "any": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.2992,
+                "reference": 0.2913
+              },
+              "delta": 0.0079,
+              "ci95": [
+                -0.025,
+                0.042
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.2756,
+                "reference": 0.2598
+              },
+              "delta": 0.0157,
+              "ci95": [
+                -0.0222,
+                0.0551
+              ],
+              "p": 0.6861313868613139,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "python",
+            "any": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.3158,
+                "reference": 0.2807
+              },
+              "delta": 0.0351,
+              "ci95": [
+                0,
+                0.0909
+              ],
+              "p": 0.5076492350764924,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.2982,
+                "reference": 0.2632
+              },
+              "delta": 0.0351,
+              "ci95": [
+                0,
+                0.0962
+              ],
+              "p": 0.49775022497750226,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "rust",
+            "any": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0.1667,
+                "reference": 0.1667
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0.1667,
+                "reference": 0.1667
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "typescript",
+            "any": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.3214,
+                "reference": 0.3571
+              },
+              "delta": -0.0357,
+              "ci95": [
+                -0.12,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.25,
+                "reference": 0.2857
+              },
+              "delta": -0.0357,
+              "ci95": [
+                -0.1034,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          }
+        ]
+      },
+      "versus": null,
+      "equal_spend": null,
+      "headroom": [
+        {
+          "severity": "any",
+          "bugs": 141,
+          "every_arm_caught": 32,
+          "no_arm_caught": 92,
+          "can_tell_apart": 17,
+          "room_above_plain": 0.078
+        },
+        {
+          "severity": "blocking",
+          "bugs": 141,
+          "every_arm_caught": 28,
+          "no_arm_caught": 96,
+          "can_tell_apart": 17,
+          "room_above_plain": 0.078
+        }
+      ],
+      "verdict": {
+        "label": "INCONCLUSIVE",
+        "rule": "any-severity catch did not pass (any-severity range [-1.4, 8.7] points, Holm p 0.274); one \"Why null?\" cycle follows"
+      },
+      "exposure": "pass",
+      "gap_flags": []
+    },
+    {
+      "cell": "H3",
+      "harness": "qm",
+      "model": "anthropic:claude-opus-5-5",
+      "primary": false,
+      "stopped_at_interim": null,
+      "units": {
+        "bugs": 141,
+        "clean": 23
+      },
+      "arms": [
+        {
+          "arm": "plain",
+          "pass": 1,
+          "sessions": 164,
+          "gaps": {
+            "unparseable": 3
+          },
+          "gap_share": 0.0183,
+          "gap_flag": false,
+          "skill_opened": 0,
+          "skill_opened_recorded": 0,
+          "activation_rate": null,
+          "contaminated": 0,
+          "findings_per_session": 1.7988,
+          "bug_findings_per_pr": 1.922,
+          "clean_findings_per_pr": 1.0435,
+          "clean_any_places_per_pr": 0.6957,
+          "clean_any_finding_rate": 0.3478,
+          "blocking_share_of_findings": 0.139,
+          "caught_given_blocking": 0.2333,
+          "unmatched_blocking_per_bug_session": 0.227,
+          "neutral_blocking": 0,
+          "neutral_share_of_clean_blocking": 0,
+          "neutral_any": 5,
+          "neutral_share_of_clean_any": 0.2083,
+          "usd_per_session": 0.1258,
+          "unpriced_sessions": 0,
+          "usd_per_caught_bug": 0.7835,
+          "median_wall_seconds": 24
+        }
+      ],
+      "told": null,
+      "installed": null,
+      "versus": {
+        "variant": "plain",
+        "reference": "plain",
+        "reference_cell": "H1",
+        "any": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.1702,
+            "reference": 0.2199
+          },
+          "delta": -0.0496,
+          "ci95": [
+            -0.1119,
+            0.0144
+          ],
+          "p": 0.19148085191480851,
+          "p_reason": null,
+          "p_holm": null
+        },
+        "blocking": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.0496,
+            "reference": 0.0709
+          },
+          "delta": -0.0213,
+          "ci95": [
+            -0.0638,
+            0.0204
+          ],
+          "p": 0.5121487851214879,
+          "p_reason": null,
+          "p_holm": null
+        },
+        "gaps_dropped": {
+          "any": {
+            "bugs": 138,
+            "clusters": 82,
+            "rate": {
+              "variant": 0.1739,
+              "reference": 0.2174
+            },
+            "delta": -0.0435,
+            "ci95": [
+              -0.1061,
+              0.0165
+            ],
+            "p": 0.27287271272872715,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 138,
+            "clusters": 82,
+            "rate": {
+              "variant": 0.0507,
+              "reference": 0.0725
+            },
+            "delta": -0.0217,
+            "ci95": [
+              -0.0656,
+              0.0204
+            ],
+            "p": 0.5071492850714928,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "location_only": {
+          "any": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.3546,
+              "reference": 0.4255
+            },
+            "delta": -0.0709,
+            "ci95": [
+              -0.1603,
+              0.02
+            ],
+            "p": 0.1718828117188281,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.0567,
+              "reference": 0.0851
+            },
+            "delta": -0.0284,
+            "ci95": [
+              -0.0764,
+              0.0204
+            ],
+            "p": 0.38476152384761525,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "any_guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 0.6957,
+            "reference": 0.6522
+          },
+          "limit": 2,
+          "delta": 0.0435,
+          "ci95": [
+            -0.3043,
+            0.3913
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_gaps_dropped": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 0.6957,
+            "reference": 0.6522
+          },
+          "limit": 2,
+          "delta": 0.0435,
+          "ci95": [
+            -0.3043,
+            0.3913
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 0.8,
+            "reference": 0.6
+          },
+          "limit": 2,
+          "delta": 0.2,
+          "ci95": [
+            0,
+            0.6
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "clean_findings": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 1.0435,
+            "reference": 1.087
+          },
+          "delta": -0.0435,
+          "ci95": [
+            -0.5217,
+            0.4348
+          ],
+          "reasons": []
+        },
+        "clean_findings_gaps_dropped": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 1.0435,
+            "reference": 1.087
+          },
+          "delta": -0.0435,
+          "ci95": [
+            -0.5217,
+            0.4348
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate": {
+          "clean_prs": 23,
+          "rate": {
+            "variant": 0.3478,
+            "reference": 0.3913
+          },
+          "delta": -0.0435,
+          "ci95": [
+            -0.2174,
+            0.1304
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate_gaps_dropped": {
+          "clean_prs": 23,
+          "rate": {
+            "variant": 0.3478,
+            "reference": 0.3913
+          },
+          "delta": -0.0435,
+          "ci95": [
+            -0.2174,
+            0.1304
+          ],
+          "reasons": []
+        },
+        "bug_findings": {
+          "bug_prs": 141,
+          "per_pr": {
+            "variant": 1.922,
+            "reference": 2.4255
+          },
+          "delta": -0.5035,
+          "ci95": [
+            -0.7394,
+            -0.2632
+          ],
+          "reasons": []
+        },
+        "bug_findings_gaps_dropped": {
+          "bug_prs": 138,
+          "per_pr": {
+            "variant": 1.9638,
+            "reference": 2.4275
+          },
+          "delta": -0.4638,
+          "ci95": [
+            -0.697,
+            -0.2296
+          ],
+          "reasons": []
+        },
+        "guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 0.087,
+            "reference": 0.0435
+          },
+          "limit": 0.3,
+          "delta": 0.0435,
+          "ci95": [
+            -0.087,
+            0.2174
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_gaps_dropped": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 0.087,
+            "reference": 0.0435
+          },
+          "limit": 0.3,
+          "delta": 0.0435,
+          "ci95": [
+            -0.087,
+            0.2174
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 0.2,
+            "reference": 0
+          },
+          "limit": 0.3,
+          "delta": 0.2,
+          "ci95": [
+            0,
+            0.6
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "per_protocol": null,
+        "strata": [
+          {
+            "stratum": "go",
+            "any": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.1136,
+                "reference": 0.1818
+              },
+              "delta": -0.0682,
+              "ci95": [
+                -0.1628,
+                0.0244
+              ],
+              "p": 0.3828617138286171,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.0682,
+                "reference": 0.0227
+              },
+              "delta": 0.0455,
+              "ci95": [
+                0,
+                0.1143
+              ],
+              "p": 0.5013498650134987,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "insertion",
+            "any": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0,
+                "reference": 0.0714
+              },
+              "delta": -0.0714,
+              "ci95": [
+                -0.2143,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0,
+                "reference": 0.0714
+              },
+              "delta": -0.0714,
+              "ci95": [
+                -0.2143,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "modification",
+            "any": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.189,
+                "reference": 0.2362
+              },
+              "delta": -0.0472,
+              "ci95": [
+                -0.1154,
+                0.0226
+              ],
+              "p": 0.2696730326967303,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.0551,
+                "reference": 0.0709
+              },
+              "delta": -0.0157,
+              "ci95": [
+                -0.0602,
+                0.025
+              ],
+              "p": 0.726027397260274,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "python",
+            "any": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.1754,
+                "reference": 0.2632
+              },
+              "delta": -0.0877,
+              "ci95": [
+                -0.1786,
+                0
+              ],
+              "p": 0.11818818118188182,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.0526,
+                "reference": 0.0877
+              },
+              "delta": -0.0351,
+              "ci95": [
+                -0.1071,
+                0.0345
+              ],
+              "p": 0.6253374662533746,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "rust",
+            "any": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0.25,
+                "reference": 0.0833
+              },
+              "delta": 0.1667,
+              "ci95": [
+                0,
+                0.5
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0,
+                "reference": 0
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": null,
+              "p_reason": "floor: neither arm found any bug",
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "typescript",
+            "any": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.2143,
+                "reference": 0.25
+              },
+              "delta": -0.0357,
+              "ci95": [
+                -0.2,
+                0.1034
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.0357,
+                "reference": 0.1429
+              },
+              "delta": -0.1071,
+              "ci95": [
+                -0.2069,
+                0
+              ],
+              "p": 0.25177482251774824,
+              "p_reason": null,
+              "p_holm": null
+            }
+          }
+        ]
+      },
+      "equal_spend": null,
+      "headroom": [
+        {
+          "severity": "any",
+          "bugs": 141,
+          "every_arm_caught": 24,
+          "no_arm_caught": 117,
+          "can_tell_apart": 0,
+          "room_above_plain": null
+        },
+        {
+          "severity": "blocking",
+          "bugs": 141,
+          "every_arm_caught": 7,
+          "no_arm_caught": 134,
+          "can_tell_apart": 0,
+          "room_above_plain": null
+        }
+      ],
+      "verdict": {
+        "label": "NO VERDICT",
+        "rule": "H3 has no gstack verdict, because its edition never activated unasked (R139)"
+      },
+      "exposure": null,
+      "gap_flags": []
+    },
+    {
+      "cell": "H4",
+      "harness": "claude-code",
+      "model": "particle:particle-1",
+      "primary": true,
+      "stopped_at_interim": null,
+      "units": {
+        "bugs": 141,
+        "clean": 23
+      },
+      "arms": [
+        {
+          "arm": "plain",
+          "pass": 1,
+          "sessions": 164,
+          "gaps": {
+            "unparseable": 4,
+            "failed": 3
+          },
+          "gap_share": 0.0427,
+          "gap_flag": false,
+          "skill_opened": 0,
+          "skill_opened_recorded": 0,
+          "activation_rate": null,
+          "contaminated": 2,
+          "findings_per_session": 2.0549,
+          "bug_findings_per_pr": 2.2199,
+          "clean_findings_per_pr": 1.0435,
+          "clean_any_places_per_pr": 0.7826,
+          "clean_any_finding_rate": 0.4348,
+          "blocking_share_of_findings": 0.1424,
+          "caught_given_blocking": 0.1951,
+          "unmatched_blocking_per_bug_session": 0.2837,
+          "neutral_blocking": 0,
+          "neutral_share_of_clean_blocking": null,
+          "neutral_any": 4,
+          "neutral_share_of_clean_any": 0.1667,
+          "usd_per_session": 0.2326,
+          "unpriced_sessions": 0,
+          "usd_per_caught_bug": 1.2149,
+          "median_wall_seconds": 232.5
+        },
+        {
+          "arm": "told",
+          "pass": 1,
+          "sessions": 164,
+          "gaps": {
+            "failed": 2,
+            "timeout": 8,
+            "unparseable": 7
+          },
+          "gap_share": 0.1037,
+          "gap_flag": true,
+          "skill_opened": 164,
+          "skill_opened_recorded": 164,
+          "activation_rate": 1,
+          "contaminated": 0,
+          "findings_per_session": 6.939,
+          "bug_findings_per_pr": 7.4184,
+          "clean_findings_per_pr": 4,
+          "clean_any_places_per_pr": 2.4348,
+          "clean_any_finding_rate": 0.7826,
+          "blocking_share_of_findings": 0.1221,
+          "caught_given_blocking": 0.2658,
+          "unmatched_blocking_per_bug_session": 0.7518,
+          "neutral_blocking": 3,
+          "neutral_share_of_clean_blocking": 0.375,
+          "neutral_any": 12,
+          "neutral_share_of_clean_any": 0.1304,
+          "usd_per_session": 3.2597,
+          "unpriced_sessions": 0,
+          "usd_per_caught_bug": 11.1223,
+          "median_wall_seconds": 942
+        }
+      ],
+      "told": {
+        "variant": "told",
+        "reference": "plain",
+        "reference_cell": "H4",
+        "any": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.3191,
+            "reference": 0.2057
+          },
+          "delta": 0.1135,
+          "ci95": [
+            0.0533,
+            0.1788
+          ],
+          "p": 0.000999900009999,
+          "p_reason": null,
+          "p_holm": 0.001999800019998
+        },
+        "blocking": {
+          "bugs": 141,
+          "clusters": 83,
+          "rate": {
+            "variant": 0.1489,
+            "reference": 0.0567
+          },
+          "delta": 0.0922,
+          "ci95": [
+            0.0496,
+            0.1387
+          ],
+          "p": 0.0004999500049995,
+          "p_reason": null,
+          "p_holm": null
+        },
+        "gaps_dropped": {
+          "any": {
+            "bugs": 119,
+            "clusters": 75,
+            "rate": {
+              "variant": 0.3782,
+              "reference": 0.2353
+            },
+            "delta": 0.1429,
+            "ci95": [
+              0.0708,
+              0.2162
+            ],
+            "p": 0.0007999200079992001,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 119,
+            "clusters": 75,
+            "rate": {
+              "variant": 0.1765,
+              "reference": 0.0672
+            },
+            "delta": 0.1092,
+            "ci95": [
+              0.0598,
+              0.1622
+            ],
+            "p": 0.0005999400059994001,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "location_only": {
+          "any": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.6099,
+              "reference": 0.3404
+            },
+            "delta": 0.2695,
+            "ci95": [
+              0.1783,
+              0.3595
+            ],
+            "p": 0.00009999000099990002,
+            "p_reason": null,
+            "p_holm": null
+          },
+          "blocking": {
+            "bugs": 141,
+            "clusters": 83,
+            "rate": {
+              "variant": 0.1986,
+              "reference": 0.0709
+            },
+            "delta": 0.1277,
+            "ci95": [
+              0.0764,
+              0.1818
+            ],
+            "p": 0.00019998000199980003,
+            "p_reason": null,
+            "p_holm": null
+          }
+        },
+        "any_guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 2.4348,
+            "reference": 0.7826
+          },
+          "limit": 2,
+          "delta": 1.6522,
+          "ci95": [
+            0.9565,
+            2.3478
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 2.5455,
+            "reference": 0.7727
+          },
+          "limit": 2,
+          "delta": 1.7727,
+          "ci95": [
+            1.0909,
+            2.4545
+          ],
+          "holds": null,
+          "reasons": [
+            "22 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "any_guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 1.8,
+            "reference": 0.8
+          },
+          "limit": 2,
+          "delta": 1,
+          "ci95": [
+            0.2,
+            1.8
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "clean_findings": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 4,
+            "reference": 1.0435
+          },
+          "delta": 2.9565,
+          "ci95": [
+            1.9565,
+            3.9565
+          ],
+          "reasons": []
+        },
+        "clean_findings_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 4.1818,
+            "reference": 1
+          },
+          "delta": 3.1818,
+          "ci95": [
+            2.2727,
+            4.1818
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate": {
+          "clean_prs": 23,
+          "rate": {
+            "variant": 0.7826,
+            "reference": 0.4348
+          },
+          "delta": 0.3478,
+          "ci95": [
+            0.087,
+            0.6087
+          ],
+          "reasons": []
+        },
+        "clean_any_finding_rate_gaps_dropped": {
+          "clean_prs": 22,
+          "rate": {
+            "variant": 0.8182,
+            "reference": 0.4091
+          },
+          "delta": 0.4091,
+          "ci95": [
+            0.1818,
+            0.6364
+          ],
+          "reasons": []
+        },
+        "bug_findings": {
+          "bug_prs": 141,
+          "per_pr": {
+            "variant": 7.4184,
+            "reference": 2.2199
+          },
+          "delta": 5.1986,
+          "ci95": [
+            4.3582,
+            6.0672
+          ],
+          "reasons": []
+        },
+        "bug_findings_gaps_dropped": {
+          "bug_prs": 119,
+          "per_pr": {
+            "variant": 8.4118,
+            "reference": 2.3109
+          },
+          "delta": 6.1008,
+          "ci95": [
+            5.2566,
+            6.9918
+          ],
+          "reasons": []
+        },
+        "guard": {
+          "clean_prs": 23,
+          "per_pr": {
+            "variant": 0.1739,
+            "reference": 0
+          },
+          "limit": 0.3,
+          "delta": 0.1739,
+          "ci95": [
+            0.0435,
+            0.3478
+          ],
+          "holds": null,
+          "reasons": [
+            "23 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_gaps_dropped": {
+          "clean_prs": 22,
+          "per_pr": {
+            "variant": 0.1818,
+            "reference": 0
+          },
+          "limit": 0.3,
+          "delta": 0.1818,
+          "ci95": [
+            0.0455,
+            0.3636
+          ],
+          "holds": null,
+          "reasons": [
+            "22 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "guard_strict": {
+          "clean_prs": 5,
+          "per_pr": {
+            "variant": 0,
+            "reference": 0
+          },
+          "limit": 0.3,
+          "delta": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "holds": null,
+          "reasons": [
+            "5 clean PRs left, fewer than the 40 the guard needs",
+            "5 blocking flags across all arms have no completed execution check yet"
+          ]
+        },
+        "per_protocol": null,
+        "strata": [
+          {
+            "stratum": "go",
+            "any": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.2955,
+                "reference": 0.1818
+              },
+              "delta": 0.1136,
+              "ci95": [
+                0,
+                0.234
+              ],
+              "p": 0.19038096190380963,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 44,
+              "clusters": 23,
+              "rate": {
+                "variant": 0.1591,
+                "reference": 0.0682
+              },
+              "delta": 0.0909,
+              "ci95": [
+                0.0213,
+                0.1778
+              ],
+              "p": 0.12348765123487651,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "insertion",
+            "any": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0.1429,
+                "reference": 0.1429
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 14,
+              "clusters": 14,
+              "rate": {
+                "variant": 0.1429,
+                "reference": 0.1429
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "modification",
+            "any": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.3386,
+                "reference": 0.2126
+              },
+              "delta": 0.126,
+              "ci95": [
+                0.0615,
+                0.1966
+              ],
+              "p": 0.0013998600139986002,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 127,
+              "clusters": 78,
+              "rate": {
+                "variant": 0.1496,
+                "reference": 0.0472
+              },
+              "delta": 0.1024,
+              "ci95": [
+                0.0565,
+                0.1525
+              ],
+              "p": 0.00009999000099990002,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "python",
+            "any": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.2982,
+                "reference": 0.2105
+              },
+              "delta": 0.0877,
+              "ci95": [
+                0.0182,
+                0.1724
+              ],
+              "p": 0.06229377062293771,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 57,
+              "clusters": 33,
+              "rate": {
+                "variant": 0.1404,
+                "reference": 0.0702
+              },
+              "delta": 0.0702,
+              "ci95": [
+                0.0169,
+                0.1373
+              ],
+              "p": 0.12338766123387661,
+              "p_reason": null,
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "rust",
+            "any": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0.1667,
+                "reference": 0.25
+              },
+              "delta": -0.0833,
+              "ci95": [
+                -0.2,
+                0
+              ],
+              "p": 1,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 12,
+              "clusters": 8,
+              "rate": {
+                "variant": 0,
+                "reference": 0
+              },
+              "delta": 0,
+              "ci95": [
+                0,
+                0
+              ],
+              "p": null,
+              "p_reason": "floor: neither arm found any bug",
+              "p_holm": null
+            }
+          },
+          {
+            "stratum": "typescript",
+            "any": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.4643,
+                "reference": 0.2143
+              },
+              "delta": 0.25,
+              "ci95": [
+                0.0952,
+                0.3939
+              ],
+              "p": 0.031996800319968,
+              "p_reason": null,
+              "p_holm": null
+            },
+            "blocking": {
+              "bugs": 28,
+              "clusters": 19,
+              "rate": {
+                "variant": 0.2143,
+                "reference": 0.0357
+              },
+              "delta": 0.1786,
+              "ci95": [
+                0.0714,
+                0.2813
+              ],
+              "p": 0.06579342065793421,
+              "p_reason": null,
+              "p_holm": null
+            }
+          }
+        ]
+      },
+      "installed": null,
+      "versus": null,
+      "equal_spend": null,
+      "headroom": [
+        {
+          "severity": "any",
+          "bugs": 141,
+          "every_arm_caught": 26,
+          "no_arm_caught": 93,
+          "can_tell_apart": 22,
+          "room_above_plain": 0.1348
+        },
+        {
+          "severity": "blocking",
+          "bugs": 141,
+          "every_arm_caught": 8,
+          "no_arm_caught": 120,
+          "can_tell_apart": 13,
+          "room_above_plain": 0.0922
+        }
+      ],
+      "verdict": {
+        "label": "INCONCLUSIVE",
+        "rule": "any-severity catch rose, but a guardrail can't be read: any-severity guardrail (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet); blocking guard (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet)"
+      },
+      "exposure": "pass",
+      "gap_flags": [
+        "told has 10.4% gap sessions"
+      ]
+    }
+  ]
+}

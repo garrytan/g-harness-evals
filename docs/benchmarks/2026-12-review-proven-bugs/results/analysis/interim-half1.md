@@ -1,0 +1,5 @@
+Interim look on 70 bug PRs and 23 clean PRs (5 bug and 2 clean draw positions excluded by amendment).
+Guards: At the interim, both guards are read on the 25 clean PRs with no floor, and every blocking flag on a clean PR counts as a false alarm (no adjudication).
+H1: any-severity judged +11.4 (Holm p 0.025), blocking +7.1 (secondary), guard 1 blocking upper (no adjudication, 23 clean PRs, no floor) +0.13, guard 2 any-severity upper (23 clean PRs, no floor) +2.52: continue (neither stop bound was crossed)
+H2: any-severity judged +1.4 (Holm p 1.000), blocking +4.3 (secondary), guard 1 blocking upper (no adjudication, 23 clean PRs, no floor) +1.13, guard 2 any-severity upper (23 clean PRs, no floor) +2.09: continue (neither stop bound was crossed)
+H4: any-severity judged +12.9 (Holm p 0.025), blocking +15.7 (secondary), guard 1 blocking upper (no adjudication, 23 clean PRs, no floor) +0.57, guard 2 any-severity upper (23 clean PRs, no floor) +2.26: continue (neither stop bound was crossed)
