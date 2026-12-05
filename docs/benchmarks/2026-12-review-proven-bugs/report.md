@@ -70,7 +70,7 @@ The planned limits were +2.0 places and +0.3 blocking false alarms, read on the 
 
 ## Real bugs in "clean" PRs
 
-Clean PRs are merged PRs where no later fix touched their changed lines in the follow-up window (about 60 days). Before the run, two models tried to break each one in an offline sandbox. Any line they broke became a "break zone" that the false-alarm count leaves out. During the run, every blocking comment on a clean PR's changed lines, outside the break zones, went to a model from another family, which tried to write a failing test for it. A test that failed twice in a fresh sandbox, and that Gemini 4 Neon confirmed shows the comment's problem, moved that PR to "buggy".
+Clean PRs are merged PRs where no later fix touched their changed lines in a follow-up window of 51 to 60 days. Before the run, two models tried to break each one in an offline sandbox. Any line they broke became a "break zone" that the false-alarm count leaves out. During the run, every blocking comment on a clean PR's changed lines, outside the break zones, went to a model from another family, which tried to write a failing test for it. A test that failed twice in a fresh sandbox, and that Gemini 4 Neon confirmed shows the comment's problem, moved that PR to "buggy".
 
 - 282 blocking comments on 36 clean PRs were checked: 84 confirmed, 52 reproduced but not confirmed, 141 not reproduced, 5 with a failed confirmer step.
 - The 84 confirmed fall on 25 clean PRs. We read six by hand, each in a different repo, and all six were real.
