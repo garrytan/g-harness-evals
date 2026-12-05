@@ -1,0 +1,1 @@
+Lets the secrets check accept the review-proven-bugs judge-check sample's item ids (group/setup/pass/owner/repo#PR:commit/finding), which it misread as credentials, so the results pull request can pass /ship.

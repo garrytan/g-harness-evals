@@ -2106,6 +2106,14 @@
       },
       "source": "https://github.com/statelyai/xstate.git at the commits tasks/week-eng/xstate-2026-11-10/window.json names, built by scripts/week-eng/build-tasks.py",
       "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "finding": "env.kv",
+      "paths": [
+        "docs/benchmarks/2026-12-review-proven-bugs/results/judge-check/sample.json"
+      ],
+      "pattern": "H[1-4]/[a-z]+/[0-9]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+:[0-9a-f]{12}(?:/[A-Za-z0-9_.-]+)?\"",
+      "reason": "review-proven-bugs judge-check sample: each item's \"key\" is a public id built from the test group, setup, pass, GitHub owner/repo#PR, the 12-hex base commit and the finding id (for example H1/installed/1/<owner>/<repo>#<n>:<12 hex>/p1-1), not a credential. The pattern starts at the value because gstack-pregate anchors it at the finding's column, so it cannot check the key name; only values of exactly this shape on this one path pass"
     }
   ]
 }
