@@ -358,7 +358,7 @@ describe('spec checker', () => {
     expect(problemsOf(variant((s) => { s.cells[0].variant = 'claude-code-no-tool-search'; })).join('\n')).toContain('its arm is mechanism');
     expect(problemsOf(variant((s) => { s.cells[0].arm = 'gbrain'; })).join('\n')).toContain('names gbrain_cell');
     expect(problemsOf(variant((s) => { s.cells[0].variant = 'qm'; })).join('\n')).toContain('harness_versions has no version for qm');
-    expect(problemsOf(variant((s) => { s.cells[0].variant = 'qm'; s.harness_versions.qm = 'main@d700336b'; }))).toEqual([]);
+    expect(problemsOf(variant((s) => { s.cells[0].variant = 'qm'; s.harness_versions.qm = 'main@bb78521e'; }))).toEqual([]);
     expect(problemsOf(variant((s) => { s.cells[1].model = 'anthropic/claude-opus-5-5'; })).join('\n')).toContain('codex cannot call anthropic models');
     expect(problemsOf(variant((s) => { s.cells[0].model = 'anthropic/claude-nonesuch'; })).join('\n')).toContain('not in pin.json models or scripts/mcp-at-scale/versions.json models');
     expect(problemsOf(variant((s) => { s.harness_versions['claude-code'] = '0.0.1'; })).join('\n')).toContain('is neither pinned');

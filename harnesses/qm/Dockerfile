@@ -13,7 +13,7 @@
 ARG NODE_IMAGE=node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
 FROM ${NODE_IMAGE} AS src
 ARG QM_REPO=https://github.com/yc-software/qm
-ARG QM_COMMIT=d700336b9c5ec351ea1b10bcffe3ff8a1d3d7b6b
+ARG QM_COMMIT=bb78521e626fc08a9a765a0dd3c887763dd19979
 RUN apk add --no-cache git \
     && git init -q /src && cd /src \
     && git remote add origin "${QM_REPO}" \
@@ -57,8 +57,8 @@ COPY --from=src /src/docs/images/slack-app-config-token-setup.gif /app/docs/imag
 RUN npm run build
 
 FROM ${NODE_IMAGE}
-ARG QM_VERSION=main@d700336b
-ARG QM_COMMIT=d700336b9c5ec351ea1b10bcffe3ff8a1d3d7b6b
+ARG QM_VERSION=main@bb78521e
+ARG QM_COMMIT=bb78521e626fc08a9a765a0dd3c887763dd19979
 LABEL org.opencontainers.image.title="harness-eval QM harness (core + adapter)" \
       harness-eval.harness="qm" \
       harness-eval.version="${QM_VERSION}" \

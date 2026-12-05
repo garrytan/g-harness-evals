@@ -1,0 +1,1 @@
+- Preregister the `always-on-week-qm-2026-12` benchmark row on QM `main@bb78521e` (carrying DM cross-conversation memory recall and the room visibility floor), update the QM harness pin to `bb78521e626f`, and add `scripts/week-qm-compare.py` for paired comparison and PostgreSQL scope-isolation auditing.
