@@ -169,6 +169,15 @@ describe('to-trials.ts journal and recover', () => {
     expect(rTornUsage.records.map((t) => t.trial_id)).toEqual(['a']);
     expect(rTornUsage.summary).toMatchObject({ journal_rows: 1, usage_partial_lines: 1, spend: { usage_log_usd: 0.75, recovered_trials_usd: 0.5, not_in_a_recovered_record_usd: 0.25 } });
     expect(() => recover(mirror(row('a') + '\n', { usage: usageLine.slice(0, 25) + '\n' + usageLine + '\n' }))).toThrow(/HE-FRONTIER-006.*line 1 is not JSON/);
+
+    const priorTrial = JSON.stringify({ trial_id: 'prior', cell: 'opus-cc', usage: { usd: 1.2 }, frontier: { harbor_trial: 't_prior', stage: 'half' } });
+    const usageMulti = [
+      JSON.stringify({ at: '2026-11-09T00:10:00Z', key: 't_prior', provider: 'anthropic', route: '/v1/messages', model: 'claude-opus-5-5', outcome: 'forwarded', actual_usd: 1.2 }),
+      JSON.stringify({ at: '2026-11-09T00:31:00Z', key: 't_rec', provider: 'anthropic', route: '/v1/messages', model: 'claude-opus-5-5', outcome: 'forwarded', actual_usd: 0.5 }),
+      JSON.stringify({ at: '2026-11-09T00:40:00Z', key: 't_inflight', provider: 'anthropic', route: '/v1/messages', model: 'claude-opus-5-5', outcome: 'forwarded', actual_usd: 0.3 }),
+    ].join('\n') + '\n';
+    const rMulti = recover(mirror(row('a') + '\n', { trials: priorTrial + '\n', usage: usageMulti }));
+    expect(rMulti.summary).toMatchObject({ spend: { usage_log_usd: 2.0, recovered_trials_usd: 0.5, not_in_a_recovered_record_usd: 0.3 } });
   });
   test('a trial the mirror\'s trials.jsonl records is not recovered again, and one id gives one record', () => {
     const r = recover(mirror([row('a'), row('b'), row('b', '2026-11-09T02:00:00Z')].join('\n') + '\n', { trials: JSON.stringify({ trial_id: 'a' }) + '\n' }));

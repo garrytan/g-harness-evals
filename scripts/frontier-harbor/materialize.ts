@@ -111,13 +111,25 @@ function verifierCopiesIntoWork(dockerfile: string): boolean {
   }
   if (buf.trim()) logical.push(buf.trim());
   let workdir = '/';
+  let stageIndex = 0;
+  let stageAlias: string | null = null;
+  const stageWorkdirs = new Map<string, string>();
   for (const line of logical) {
     const m = /^([A-Za-z]+)\s+([\s\S]+)$/.exec(line);
     if (!m) continue;
     const cmd = m[1]!.toUpperCase();
     const rest = m[2]!.trim();
     if (cmd === 'FROM') {
-      workdir = '/';
+      if (stageIndex > 0) {
+        stageWorkdirs.set(String(stageIndex - 1), workdir);
+        if (stageAlias) stageWorkdirs.set(stageAlias, workdir);
+      }
+      const tokens = rest.split(/\s+/).filter((t) => !t.startsWith('--'));
+      const base = (tokens[0] ?? '').toLowerCase();
+      const asIdx = tokens.findIndex((t) => t.toUpperCase() === 'AS');
+      stageAlias = asIdx >= 0 && tokens[asIdx + 1] ? tokens[asIdx + 1]!.toLowerCase() : null;
+      workdir = stageWorkdirs.get(base) ?? '/';
+      stageIndex++;
       continue;
     }
     if (cmd === 'WORKDIR') {

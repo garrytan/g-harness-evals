@@ -576,7 +576,8 @@ export function movedLeases(plan: Plan, files: string[], pin: FrontierPin = load
     const spent = Math.round([...seen.values()].reduce((s, x) => s + x, 0) * 1e6) / 1e6;
     const recorded = firstTrials.filter((t) => r.cells.includes(t.cell)).length;
     const projected = recorded ? spent * r.trials / recorded : r.lease_usd;
-    return { r, need: Math.max(0, projected - r.lease_usd), spare: Math.max(0, r.lease_usd - projected) };
+    const minRetained = Math.min(r.lease_usd, recorded < r.trials ? Math.ceil((spent + r.floor_usd) * 100 - 1e-9) / 100 : spent);
+    return { r, need: Math.max(0, projected - r.lease_usd), spare: Math.max(0, r.lease_usd - Math.max(projected, minRetained)) };
   });
   const need = p.reduce((a, x) => a + x.need, 0), spare = p.reduce((a, x) => a + x.spare, 0), move = Math.min(need, spare);
   return new Map(p.map((x) => [x.r.name, Math.floor((x.r.lease_usd + (need ? x.need / need * move : 0) - (spare ? x.spare / spare * move : 0)) * 100 + 1e-6) / 100]));
@@ -690,7 +691,8 @@ if (import.meta.main) {
       const earlierRerun = (r: { cell: string; stage?: string | null }) => shard!.cells.includes(r.cell) && !!r.stage && r.stage !== rerunStage && RERUN_STAGE_RE.test(r.stage);
       if (shard && rerunStage !== RERUN_STAGE && !argv.includes('--no-earlier-rerun') && !doneRecords([...doneFiles(), ...ownFiles()]).some(earlierRerun)) fail('shard ' + shard.name + ': ' + rerunStage + ' is a later rerun stage, and no --done or --own file holds a record of the shard from an earlier rerun stage; pass that stage\'s trials.jsonl as --done (its spend counts), or --no-earlier-rerun when it ran none of this shard\'s trials');
       const spent = shard ? doneSpendUsd(doneFiles(), shard.cells, { files: ownFiles(), stage: rerunStage }) : 0;
-      const row = checkShard(plan, need('--name'), Number(need('--lease-usd')), loadPin(), undefined, spent);
+      const moved = argv.includes('--move-limits') ? movedLeases(plan, [...doneFiles(), ...ownFiles()]) : undefined;
+      const row = checkShard(plan, need('--name'), Number(need('--lease-usd')), loadPin(), undefined, spent, moved);
       const mine = rerunTrials(plan, readRerunList(resolve(need('--rerun')))).filter((t) => row.cells.includes(t.cell));
       if (!mine.length) fail('the rerun list selects no trial of shard ' + row.name);
       console.log('shard ' + row.name + ': cells ' + row.cells.join(',') + ', ' + mine.length + ' trial(s) to rerun, lease $' + need('--lease-usd') + ' plus $' + spent.toFixed(2) + ' already spent within its planned $' + row.lease_usd.toFixed(2));

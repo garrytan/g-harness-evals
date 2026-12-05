@@ -143,6 +143,8 @@ describe('materializeRepo (decoupled native repo materialization)', () => {
     expect(() => readNativeTask(badBracketGlob, 'copy-bracket-glob')).toThrow(/copies into \/work/);
     const okMultiStage = makeNativeTask(r, 'copy-multistage-ok', { verifierDockerfile: 'FROM scratch AS build\nWORKDIR /work\nFROM scratch\nCOPY verify.sh /verifier/verify.sh\n' });
     expect(readNativeTask(okMultiStage, 'copy-multistage-ok').id).toBe('copy-multistage-ok');
+    const badInheritStage = makeNativeTask(r, 'copy-multistage-inherit', { verifierDockerfile: 'FROM python AS base\nWORKDIR /work\nFROM base\nCOPY verify.sh .\n' });
+    expect(() => readNativeTask(badInheritStage, 'copy-multistage-inherit')).toThrow(/copies into \/work/);
 
     const badArt = makeNativeTask(r, 'bad-art', { toml: 'id = "bad-art"\nkind = "review"\nskill = "review"\nagent_timeout_s = 60\nverifier_timeout_s = 60\ncpus = 1\nmemory_mb = 512\nstorage_mb = 1024\nworkdir = "/work/repo"\nrepo_dir = ""\nartifacts = ["/work", "/etc"]\n' });
     expect(() => readNativeTask(badArt, 'bad-art')).toThrow(/artifacts must be exactly/);

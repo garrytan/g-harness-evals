@@ -159,9 +159,12 @@ export function checkSpec(specPath: string): { inputs: SpecInputs; spec_sha256: 
   const inputs = (JSON.parse(raw) as { canary?: { inputs?: SpecInputs } }).canary?.inputs ?? fail(specPath + ' records no canary.inputs, so it is not a canary spec');
   if (inputs.schema !== 'canary-gstack-spec-inputs/1') fail(specPath + ': canary.inputs.schema is not canary-gstack-spec-inputs/1');
   if (!existsSync(inputs.dir) || realpathSync(dirname(specPath)) !== realpathSync(inputs.dir)) fail(specPath + ' is not in the directory its inputs name (' + inputs.dir + ')');
+  const expectedSpec = join(inputs.dir, 'spec.json');
+  if (!existsSync(expectedSpec) || realpathSync(specPath) !== realpathSync(expectedSpec)) fail(specPath + ' is not ' + expectedSpec);
   const files = render(inputs);
+  if (raw !== files[expectedSpec]) fail(specPath + ' differs from what scripts/canary/gstack/spec.ts renders for the inputs the spec records; it was edited or written by something else');
   for (const [p, body] of Object.entries(files)) {
-    if (!existsSync(p) || readFileSync(p, 'utf8') !== body) fail((p === join(inputs.dir, 'spec.json') ? specPath : p) + ' differs from what scripts/canary/gstack/spec.ts renders for the inputs the spec records; it was edited or written by something else');
+    if (!existsSync(p) || readFileSync(p, 'utf8') !== body) fail((p === expectedSpec ? specPath : p) + ' differs from what scripts/canary/gstack/spec.ts renders for the inputs the spec records; it was edited or written by something else');
   }
   return { inputs, spec_sha256: sha256(raw), inputs_sha256: sha256(JSON.stringify(inputs)) };
 }

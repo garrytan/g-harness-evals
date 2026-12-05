@@ -25,7 +25,7 @@
 // left out: a timeout is a timeout with its verifier grade, an exception a harness_error, and a trial that also met a later
 // infra class (a 429 that stopped the harness, verifier_unavailable) keeps that class. trials.jsonl is never edited:
 // analyze.ts builds both views from it.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PredicateResult, Termination, TrialRecord } from '../../runner/contracts.ts';
 import { CAPTURE_FILE } from '../../runner/proxy/capture.ts';
@@ -189,10 +189,21 @@ export function usageFiles(results: string): string[] {
   return files;
 }
 
+const AGENT_FILE_LIMIT = 32 * 1024 * 1024;
+const readRegular = (p: string): string | null => {
+  const st = lstatSync(p, { throwIfNoEntry: false });
+  if (!st?.isFile() || st.size > AGENT_FILE_LIMIT) return null;
+  return readFileSync(p, 'utf8');
+};
+
 export function readUsageLines(results: string): UsageLine[] {
   const out: UsageLine[] = [];
   for (const p of usageFiles(results)) {
-    for (const l of readFileSync(p, 'utf8').split('\n')) if (l.trim()) out.push(JSON.parse(l) as UsageLine);
+    const lines = readFileSync(p, 'utf8').split('\n').filter((l) => l.trim());
+    lines.forEach((l, i) => {
+      try { out.push(JSON.parse(l) as UsageLine); }
+      catch (e) { if (i < lines.length - 1) throw e; }
+    });
   }
   return out;
 }
@@ -213,11 +224,12 @@ export function applyTruncationRecovery(records: TrialRecord[], results: string,
     const name = r.frontier.harbor_trial;
     const lines = [...(byKey.get(name) ?? []), ...(byKey.get('slot:' + name) ?? [])];
     const { dir, from, reason } = trialDir(r, results, captureRoots);
-    const read = (p: string) => (dir && existsSync(join(dir, p)) ? readFileSync(join(dir, p), 'utf8') : null);
+    const read = (p: string) => (dir ? readRegular(join(dir, p)) : null);
     const capture = dir && existsSync(join(dir, 'proxy-capture', CAPTURE_FILE)) ? join(dir, 'proxy-capture', CAPTURE_FILE) : null;
     const note = capture ? undefined : reason ?? 'no proxy-capture/' + CAPTURE_FILE + ' in its ' + from + ' copy';
-    const settings = read(join('agent', 'harness_settings.json'));
-    const check = { ...checkRecovery(r, lines, capture, settings ? (JSON.parse(settings) as { effort?: { unsent_default?: string } }).effort?.unsent_default ?? null : null), capture_from: capture ? from : null, ...(note ? { capture_note: note } : {}) };
+    const settingsRaw = read(join('agent', 'harness_settings.json'));
+    const unsentDefault = (() => { if (!settingsRaw) return null; try { return (JSON.parse(settingsRaw) as { effort?: { unsent_default?: string } }).effort?.unsent_default ?? null; } catch { return null; } })();
+    const check = { ...checkRecovery(r, lines, capture, unsentDefault), capture_from: capture ? from : null, ...(note ? { capture_note: note } : {}) };
     checks.push(check);
     return check.matched ? rescore(r, lines, read(join('verifier', 'test-stdout.txt')), check) : t;
   });

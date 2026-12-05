@@ -10,13 +10,13 @@
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
 import { analyzeFrontier, type FrontierSpec } from '../scripts/frontier-harbor/analyze.ts';
 import type { FrontierTrialRecord, UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
-import { analyzeWithTruncationRecovery, applyTruncationRecovery, checkRecovery, GEMINI_PLACEHOLDER, HERMES_LENGTH_NUDGE, recoveryShape, TRUNCATION_RECOVERY_TAG } from '../scripts/frontier-harbor/truncation-recovery.ts';
+import { analyzeWithTruncationRecovery, applyTruncationRecovery, checkRecovery, GEMINI_PLACEHOLDER, HERMES_LENGTH_NUDGE, readUsageLines, recoveryShape, TRUNCATION_RECOVERY_TAG } from '../scripts/frontier-harbor/truncation-recovery.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const tmp = mkdtempSync(join(tmpdir(), 'truncation-recovery-'));
@@ -151,5 +151,26 @@ describe('amendment 6: Hermes thinking-only truncation recovery', () => {
     expect(a.truncation_recovery.trials[0]).toMatchObject({ matched: true, evidence: 'usage+capture' });
     expect([a.cells[1].trials.scored, o.cells[1].trials.scored]).toEqual([1, 0]);
     expect(readFileSync(join(results, 'analysis.md'), 'utf8')).toContain('## Hermes cells under amendment 6 and under the original rule');
+  });
+
+  test('readUsageLines tolerates a torn trailing line while refusing mid-file corruption, and applyTruncationRecovery ignores corrupt or symlinked settings', () => {
+    const tornDir = join(tmp, 'torn-usage');
+    mkdirSync(tornDir, { recursive: true });
+    const valid = JSON.stringify(line('t1', 'high', 'STOP'));
+    writeFileSync(join(tornDir, 'proxy-usage.ndjson'), valid + '\n' + valid.slice(0, 18));
+    expect(readUsageLines(tornDir)).toHaveLength(1);
+
+    const corruptMid = join(tmp, 'corrupt-mid');
+    mkdirSync(corruptMid, { recursive: true });
+    writeFileSync(join(corruptMid, 'proxy-usage.ndjson'), valid.slice(0, 18) + '\n' + valid + '\n');
+    expect(() => readUsageLines(corruptMid)).toThrow();
+
+    const symDir = join(tmp, 'sym-settings');
+    const r = record({ name: 'sym1', reward: 1 });
+    mkdirSync(join(symDir, r.paths.trial_dir!, 'harbor', 'agent'), { recursive: true });
+    symlinkSync('/etc/hosts', join(symDir, r.paths.trial_dir!, 'harbor', 'agent', 'harness_settings.json'));
+    const res = applyTruncationRecovery([r], symDir, trial3('sym1'));
+    expect(res.checks).toHaveLength(1);
+    expect(res.checks[0]!.matched).toBe(true);
   });
 });

@@ -124,7 +124,7 @@
 // copy), and refuses an --out that already holds a trials.jsonl. Pass the recovered trials.jsonl as --done to the shard's
 // rerun so those trials do not run again and their spend counts against its lease.
 // It prints counts only.
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -149,6 +149,17 @@ const REPO = resolve(import.meta.dir, '..', '..');
 const fail = (m: string): never => { throw new RunnerError(CODE, m); };
 const jsonl = <T>(path: string): T[] => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as T) : []);
 const readJson = <T>(path: string): T | null => { try { return JSON.parse(readFileSync(path, 'utf8')) as T; } catch { return null; } };
+const AGENT_FILE_LIMIT = 32 * 1024 * 1024;
+const readRegular = (path: string, limit = AGENT_FILE_LIMIT): string | null => {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (!st?.isFile() || st.size > limit) return null;
+  return readFileSync(path, 'utf8');
+};
+const readRegularJson = <T>(path: string, limit = AGENT_FILE_LIMIT): T | null => {
+  const raw = readRegular(path, limit);
+  if (raw === null) return null;
+  try { return JSON.parse(raw) as T; } catch { return null; }
+};
 
 export const INFRA_CLASSES = ['unfinished', 'lease_refused', 'agent_timeout', 'rate_limited', 'setup_failed', 'no_model_response', 'effort_mismatch', 'verifier_unavailable', 'served_elsewhere', 'openrouter_limit', 'model_mismatch', 'gstack_exposure_mismatch', 'gstack_install_failed', 'gstack_contaminated', 'workspace_git', 'web_tool_offered'] as const;
 export type InfraClass = (typeof INFRA_CLASSES)[number];
@@ -247,8 +258,12 @@ export interface AgentLoopEfforts { requests: number; matching: number; sent: Re
 /** The effort an agent-loop request must send: output_config.effort on Anthropic, reasoning effort on OpenAI. A request that
  *  sends no effort field at all also matches when the harness settings declare the provider's default for an unsent effort
  *  (effort.unsent_default, as for Hermes on Grok 4.7, whose default xAI documents as high) and that default is the level. */
-export const sentPreregistered = (provider: string, fields: ReturnType<typeof effortFields>, level: string, unsentDefault: string | null = null) =>
-  (provider === 'anthropic' ? fields.output_config_effort === level : provider === 'google' ? fields.thinking_level === level : fields.reasoning_effort === level)
+export const sentPreregistered = (provider: string, fields: ReturnType<typeof effortFields>, level: string, unsentDefault: string | null = null, openrouterFallback = false) =>
+  (provider === 'anthropic'
+    ? fields.output_config_effort === level
+    : provider === 'google'
+      ? (openrouterFallback ? fields.reasoning_effort === level : fields.thinking_level === level)
+      : fields.reasoning_effort === level)
   || (unsentDefault === level && Object.keys(fields).length === 0);
 
 /** Agent-loop requests in a capture file: on the cell model, declaring at least one tool (every cell-model request when
@@ -257,9 +272,13 @@ export function agentLoopEfforts(captureFile: string, cellModel: string, level: 
   const requests = readCaptureFile(captureFile);
   if (!requests) return null;
   const provider = cellModel.split(':')[0]!;
-  const loop = agentLoopRequests(requests, cellModel).map((r) => ({ route: r.route, fields: effortFields(r.body) }));
+  const loop = agentLoopRequests(requests, cellModel).map((r) => ({
+    route: r.route,
+    fields: effortFields(r.body),
+    openrouterFallback: provider === 'google' && Array.isArray(r.body.messages) && !Array.isArray(r.body.contents) && typeof r.body.model === 'string' && r.body.model.startsWith('google/'),
+  }));
   const lines = loop.map((r) => ({ outcome: 'forwarded' as const, route: r.route, ...r.fields }));
-  return { requests: lines.length, matching: loop.filter((r) => sentPreregistered(provider, r.fields, level, unsentDefault)).length, sent: effortCounts(lines) };
+  return { requests: lines.length, matching: loop.filter((r) => sentPreregistered(provider, r.fields, level, unsentDefault, r.openrouterFallback)).length, sent: effortCounts(lines) };
 }
 
 export interface ReasoningReplay { requests: number; replaying: number; with_reasoning: number; fields: Record<string, number> }
@@ -493,9 +512,8 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
   const lines = linesFor(s.usage, h.name);
   const bound = s.bindOf.has(h.name);
   const dir = join('trials', trial.cell, trial.task, 'a' + trial.attempt);
-  const settingsPath = join(h.dir, 'agent', 'harness_settings.json');
-  const settingsRaw = existsSync(settingsPath) ? readFileSync(settingsPath) : null;
-  const settings = settingsRaw ? JSON.parse(settingsRaw.toString('utf8')) as { effort?: { requested?: string; unsent_default?: string }; endpoint?: { slot_models?: string[] }; install_checks?: { gstack?: { files_checked?: number; found?: string[] } } } & NonNullable<DeliverySettings> : null;
+  const settingsRaw = readRegular(join(h.dir, 'agent', 'harness_settings.json'));
+  const settings = settingsRaw !== null ? (() => { try { return JSON.parse(settingsRaw) as { effort?: { requested?: string; unsent_default?: string }; endpoint?: { slot_models?: string[] }; install_checks?: { gstack?: { files_checked?: number; found?: string[] } } } & NonNullable<DeliverySettings>; } catch { return null; } })() : null;
   const level = settings?.effort?.requested ?? null;
   const effort = level ? agentLoopEfforts(join(h.dir, 'proxy-capture', CAPTURE_FILE), cell.model, level, settings?.effort?.unsent_default ?? null) : null;
   const replay = /^(openrouter|xai|google):/.test(cell.model) ? reasoningReplay(join(h.dir, 'proxy-capture', CAPTURE_FILE), cell.model) : undefined;
@@ -516,11 +534,11 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
     gstack = measureGstack({ cell: gcell, host, cellModel: cell.model, ...loadLocks(lockPath), requests: capture?.requests ?? null,
       inputTokens: captured.reduce((n, l) => n + (l.input_tokens ?? 0), 0), answered: forwarded.some((l) => (l.status ?? 0) < 400), truncated: capture?.truncated ?? false });
   }
-  const copyCheck = join(h.dir, 'agent', 'gstack-skills-copy.txt');
+  const copyCheckText = readRegular(join(h.dir, 'agent', 'gstack-skills-copy.txt'));
   const check = settings?.install_checks?.gstack;
   const installFailed = !!gcell && (gcell.spec === 'none'
     ? !!check && !Array.isArray(check.found)
-    : (!!check && check.files_checked === undefined) || (existsSync(copyCheck) && !/^checked \d+ missing 0$/m.test(readFileSync(copyCheck, 'utf8'))));
+    : (!!check && check.files_checked === undefined) || (copyCheckText !== null && !/^checked \d+ missing 0$/m.test(copyCheckText)));
   const found = gcell?.spec === 'none' && Array.isArray(check?.found) ? check.found : [];
   const delivered = s.plan.prereg.gstack_delivery !== undefined ? gstackDeliveryOf(h, cell, lines, settings) : null;
   const infra = infraClass(h, bound, lines, effort, gstack, installFailed || !!delivered?.installFailed, found.length > 0 || !!delivered?.contaminated,
@@ -591,8 +609,8 @@ function gstackDeliveryOf(h: HarborTrial, cell: Plan['cells'][number], lines: Us
   const arm = String(cell.arm ?? 'none');
   const served = servedModels(lines, cell.model);
   const mismatched = cell.model.startsWith('openai:') ? Object.entries(served.served_models).filter(([m]) => !servedAs(cell.model, m)).flatMap(([m, n]) => Array<string>(n).fill(m)) : [];
-  const gitFile = readJson<{ error?: string; git_provided?: string; sha?: string }>(join(h.dir, 'agent', 'git-setup.json'));
-  const agentCheck = (readJson<{ workspace_git_result?: { agent_check?: { ok?: boolean } | null } }>(join(h.dir, 'agent', 'harness_settings.json'))?.workspace_git_result?.agent_check ?? null);
+  const gitFile = readRegularJson<{ error?: string; git_provided?: string; sha?: string }>(join(h.dir, 'agent', 'git-setup.json'));
+  const agentCheck = (readRegularJson<{ workspace_git_result?: { agent_check?: { ok?: boolean } | null } }>(join(h.dir, 'agent', 'harness_settings.json'))?.workspace_git_result?.agent_check ?? null);
   const gitLine = codeLine(/HE-FRONTIER-016\b/, h.exception_text ?? '');
   const gitError = gitLine ?? (gitFile?.error ? 'HE-FRONTIER-016 workspace git setup failed: ' + gitFile.error : agentCheck?.ok === false ? 'HE-FRONTIER-016 the agent\'s own git check failed in its starting folder' : null);
   const captureFile = join(h.dir, 'proxy-capture', CAPTURE_FILE);
@@ -613,10 +631,9 @@ function gstackDeliveryOf(h: HarborTrial, cell: Plan['cells'][number], lines: Us
  *  window as started_at and ended_at (what usage-export.ts attributes rows by) and the turn's own window in frontier.cursor. */
 export function cursorRecordOf(trial: PlannedTrial, h: HarborTrial, model: string): FrontierTrialRecord {
   const dir = join('trials', trial.cell, trial.task, 'a' + trial.attempt);
-  const settingsPath = join(h.dir, 'agent', 'harness_settings.json');
-  const settingsRaw = existsSync(settingsPath) ? readFileSync(settingsPath) : null;
-  const settings = settingsRaw ? JSON.parse(settingsRaw.toString('utf8')) as { effort?: { requested?: string }; install_checks?: { cursor_api_key?: 'present' | 'absent' } } : null;
-  const status = readJson<CursorStatus>(join(h.dir, 'agent', 'cursor-status.json'));
+  const settingsRaw = readRegular(join(h.dir, 'agent', 'harness_settings.json'));
+  const settings = settingsRaw !== null ? (() => { try { return JSON.parse(settingsRaw) as { effort?: { requested?: string }; install_checks?: { cursor_api_key?: 'present' | 'absent' } }; } catch { return null; } })() : null;
+  const status = readRegularJson<CursorStatus>(join(h.dir, 'agent', 'cursor-status.json'));
   const infra = cursorInfraClass(h, status);
   const job = h.dir.split('/').at(-2) ?? '';
   const stage = /^.+__a\d+__(.+)$/.exec(job.replace(/__k\d+$/, ''))?.[1] ?? null;
@@ -670,7 +687,7 @@ export function convert(o: { prereg: string; out: string; shard: string; leaseRu
     const h = s.ranOf(trial);
     if (!h) continue;
     const record = recordOf(s, trial, h, o.leaseRunId);
-    cpSync(h.dir, join(o.out, record.paths.trial_dir!, 'harbor'), { recursive: true });
+    cpSync(h.dir, join(o.out, record.paths.trial_dir!, 'harbor'), { recursive: true, filter: (src) => !lstatSync(src).isSymbolicLink() });
     records.push(record);
   }
   const ours = o.leaseRunId && existsSync(join(o.out, 'ledger.sqlite')) ? ledgerStatus({ ledgerPath: join(o.out, 'ledger.sqlite'), runId: o.leaseRunId + (o.stage ? ':' + o.stage : '') }).run : null;
@@ -787,7 +804,13 @@ function recoverFrom(dir: string, mirror: string): { records: FrontierTrialRecor
   if (!existsSync(join(res, JOURNAL))) fail('no ' + JOURNAL + ' in ' + mirror + ' or its results/: nothing finished before the last mirror, or the shard ran a vm-run.sh without the journal');
   const att = readJson<ShardAttestation>(join(res, 'attestation.json')) ?? fail('no attestation.json in ' + res + '; records without one are not recovered');
   const { rows, torn } = readJournal(join(res, JOURNAL));
-  const recorded = new Set(jsonl<{ trial_id: string }>(join(res, 'trials.jsonl')).map((r) => r.trial_id));
+  const recordedRows = jsonl<FrontierTrialRecord>(join(res, 'trials.jsonl'));
+  const recorded = new Set(recordedRows.map((r) => r.trial_id));
+  const recordedKeys = new Set<string>();
+  for (const r of recordedRows) {
+    const ht = r.frontier?.harbor_trial;
+    if (ht) { recordedKeys.add(ht); recordedKeys.add('slot:' + ht); }
+  }
   const byId = new Map<string, JournalRow>();
   for (const r of rows) if (!recorded.has(r.record.trial_id) && !byId.has(r.record.trial_id)) byId.set(r.record.trial_id, r);
   const records = [...byId.values()].map(({ record, journaled_at }) => ({ ...record, paths: {}, frontier: { ...record.frontier, recovered: { from: 'mirror' as const, journaled_at } } }));
@@ -795,12 +818,15 @@ function recoverFrom(dir: string, mirror: string): { records: FrontierTrialRecor
   if (!att.uncounted && late) fail('the attestation (' + att.attested_at + ') is dated after a recovered trial started (' + late.started_at + ')');
   const { rows: usageRows, torn: usageTorn } = readTolerantJsonl<UsageLine>(join(res, 'proxy-usage.ndjson'));
   const usageUsd = usageRows.reduce((a, l) => a + (l.actual_usd ?? 0), 0);
+  const recordedUsageUsd = recordedKeys.size
+    ? usageRows.filter((l) => recordedKeys.has(l.key)).reduce((a, l) => a + (l.actual_usd ?? 0), 0)
+    : recordedRows.reduce((a, r) => a + (r.usage?.usd ?? 0), 0);
   const recoveredUsd = records.reduce((a, r) => a + (r.usage?.usd ?? 0), 0);
   return { records, summary: {
     mirror: resolve(mirror), recovered_at: new Date().toISOString(), preregistration_attestation: att,
     journal_rows: rows.length, journal_partial_lines: torn, usage_partial_lines: usageTorn, already_in_trials_jsonl: rows.filter((r) => recorded.has(r.record.trial_id)).length,
     recovered: records.length, pass: records.filter((r) => r.grade === 'pass').length,
-    spend: { usage_log_usd: +usageUsd.toFixed(6), recovered_trials_usd: +recoveredUsd.toFixed(6), not_in_a_recovered_record_usd: +(usageUsd - recoveredUsd).toFixed(6),
+    spend: { usage_log_usd: +usageUsd.toFixed(6), recovered_trials_usd: +recoveredUsd.toFixed(6), not_in_a_recovered_record_usd: Math.max(0, +(usageUsd - recordedUsageUsd - recoveredUsd).toFixed(6)),
       last_journal_meter_total_usd: rows.at(-1)?.meter_total_usd ?? null },
   } };
 }

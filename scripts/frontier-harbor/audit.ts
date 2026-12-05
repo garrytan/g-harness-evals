@@ -90,7 +90,7 @@
 // delivery block installed a gstack commit other than the fingerprints' is refused: rebuild them with gstack-fingerprints.ts.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
 import { readJsonFile, readJsonLines } from '../../runner/heldout/sealed.ts';
@@ -217,10 +217,14 @@ function strings(v: unknown, out: string[] = []): string[] {
   return out;
 }
 
-/** The wire of a request body: its route when it names one, else the body's shape. */
-const wireOf = (body: Record<string, unknown>, route?: string) => route && /:(?:stream)?[Gg]enerateContent\b/.test(route) ? 'gemini'
+const hasGeminiBody = (body: Record<string, unknown>) =>
+  Array.isArray(body.contents) || 'systemInstruction' in body || 'system_instruction' in body;
+
+/** The wire of a request body: body shape for Gemini vs translated OpenRouter fallback, else route or shape. */
+const wireOf = (body: Record<string, unknown>, route?: string) => hasGeminiBody(body) ? 'gemini'
+  : Array.isArray(body.messages) && route && /:(?:stream)?[Gg]enerateContent\b/.test(route) ? 'chat'
+  : route && /:(?:stream)?[Gg]enerateContent\b/.test(route) ? 'gemini'
   : route?.includes('/messages') ? 'anthropic' : route?.includes('/responses') ? 'responses' : route?.includes('/chat/completions') ? 'chat'
-  : Array.isArray(body.contents) || 'systemInstruction' in body || 'system_instruction' in body ? 'gemini'
   : 'input' in body || 'instructions' in body ? 'responses'
   : 'system' in body || (Array.isArray(body.messages) && (body.messages as Array<{ content?: unknown }>).some((m) => Array.isArray(m.content) && (m.content as Array<{ type?: string }>).some((b) => /tool_use|tool_result/.test(b?.type ?? '')))) ? 'anthropic'
   : 'chat';
@@ -334,9 +338,17 @@ export interface TrialCapture { capture: Capture; record: 'ok' | 'broken' | 'unc
 
 const isText = (b: Buffer) => !b.subarray(0, 8192).includes(0);
 
+const AGENT_FILE_LIMIT = 32 * 1024 * 1024;
+function readRegularText(path: string, limit = AGENT_FILE_LIMIT): string | null {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (!st?.isFile() || st.size > limit) return null;
+  return readFileSync(path, 'utf8');
+}
+
 function walk(dir: string): string[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []));
+  const st = lstatSync(dir, { throwIfNoEntry: false });
+  if (!st?.isDirectory()) return [];
+  return readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).flatMap((e) => (e.isSymbolicLink() ? [] : e.isDirectory() ? walk(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []));
 }
 
 /** to-trials.ts journal's file in a running shard's results directory: one { record } row per finished trial. */
@@ -378,18 +390,20 @@ export function readCapture(trialRoot: string | null, requestsMetered: number | 
     return { capture: 'proxy-bodies', record, messages, files: [bodies] };
   }
   const trajectory = join(trialDir, 'agent', 'trajectory.json');
-  if (existsSync(trajectory)) {
+  const trajectoryRaw = readRegularText(trajectory);
+  if (trajectoryRaw !== null) {
     let doc: unknown = null;
-    try { doc = JSON.parse(readFileSync(trajectory, 'utf8')); } catch { return { capture: 'atif', record: 'broken', messages: [], files: [trajectory] }; }
+    try { doc = JSON.parse(trajectoryRaw); } catch { return { capture: 'atif', record: 'broken', messages: [], files: [trajectory] }; }
     for (const m of atifMessages(doc)) messages.push({ ...m, seq: seq++, request: null });
     return { capture: 'atif', record: 'unchained', messages, files: [trajectory] };
   }
   const stream = join(trialDir, 'agent', 'cursor-stream.jsonl');
-  if (existsSync(stream)) {
-    for (const m of cursorStreamMessages(readFileSync(stream, 'utf8'))) messages.push({ ...m, seq: seq++, request: null });
+  const streamRaw = readRegularText(stream);
+  if (streamRaw !== null) {
+    for (const m of cursorStreamMessages(streamRaw)) messages.push({ ...m, seq: seq++, request: null });
     return { capture: 'cursor-stream', record: 'unchained', messages, files: [stream] };
   }
-  const files = walk(join(trialDir, 'agent')).filter((f) => statSync(f).size <= RAW_FILE_LIMIT);
+  const files = walk(join(trialDir, 'agent')).filter((f) => { const st = lstatSync(f, { throwIfNoEntry: false }); return !!st?.isFile() && st.size <= RAW_FILE_LIMIT; });
   for (const f of files) {
     const b = readFileSync(f);
     if (isText(b)) messages.push({ seq: seq++, request: null, role: 'unknown', texts: [b.toString('utf8')], calls: [] });
@@ -706,8 +720,12 @@ interface Delivery { arm?: string; kind?: string; route?: { told?: string | null
 /** The delivery block of the trial's harness_settings.json (delivery.py plan record), or null. */
 function deliveryOf(dir: string | null): Delivery | null {
   if (!dir) return null;
-  const f = [join(dir, 'harbor', 'agent', 'harness_settings.json'), join(dir, 'agent', 'harness_settings.json')].find((x) => existsSync(x));
-  try { return f ? (readJsonFile<{ delivery?: Delivery }>(f).delivery ?? null) : null; } catch { return null; }
+  for (const x of [join(dir, 'harbor', 'agent', 'harness_settings.json'), join(dir, 'agent', 'harness_settings.json')]) {
+    const raw = readRegularText(x);
+    if (raw === null) continue;
+    try { return (JSON.parse(raw) as { delivery?: Delivery }).delivery ?? null; } catch { return null; }
+  }
+  return null;
 }
 
 // ---- masking for the blind reader

@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BudgetRun, closeLedgers } from '../runner/ledger/budget-ledger.ts';
@@ -16,7 +16,7 @@ import { reply, requestFacts } from '../scripts/frontier-harbor/fake-upstream.ts
 import { loadPin, pinImage, sharedOrder } from '../scripts/frontier-harbor/materialize.ts';
 import { checkLeases, checkShard, loadPlan, perCallReserveUsd, planTrials, shardJobs, shardRows } from '../scripts/frontier-harbor/plan.ts';
 import { checkSpec, inputsFrom, writeSpec } from '../scripts/canary/gstack/spec.ts';
-import { attestCanary, buildManifest, convert, effortsSent, readTrials, usageOf, writeConverted, type FrontierTrialRecord, type UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
+import { agentLoopEfforts, attestCanary, buildManifest, convert, effortsSent, readTrials, usageOf, writeConverted, type FrontierTrialRecord, type UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const HERE = join(ROOT, 'scripts/frontier-harbor');
@@ -406,8 +406,62 @@ describe('attestCanary and canary/gstack/spec.ts', () => {
       expect(att.canary?.spec_sha256).toBe(checked.spec_sha256);
       expect(att.canary?.inputs_sha256).toBe(checked.inputs_sha256);
     }
+    const siblingPath = join(dir, 'edited.json');
+    const editedDoc = JSON.parse(readFileSync(specPath, 'utf8')) as Record<string, unknown>;
+    editedDoc.cap_usd = 9999;
+    writeFileSync(siblingPath, JSON.stringify(editedDoc, null, 2) + '\n');
+    expect(() => checkSpec(siblingPath)).toThrow(/is not /);
+    expect(() => attestCanary(siblingPath, fresh('canary-sibling'))).toThrow(/is not /);
     writeFileSync(specPath, readFileSync(specPath, 'utf8') + '\n');
     expect(() => attestCanary(specPath, fresh('canary-bad'))).toThrow(/differs from what scripts\/canary\/gstack\/spec\.ts renders/);
+  });
+
+  test('agentLoopEfforts accepts OpenRouter-translated Gemini fallback reasoning_effort while requiring thinkingLevel on native Gemini', () => {
+    const dir = fresh('gemini-fb-effort');
+    const fbCap = join(dir, 'fallback.ndjson');
+    writeFileSync(fbCap, JSON.stringify({
+      seq: 0,
+      prev: '',
+      route: '/v1beta/models/gemini-4-carbon:streamGenerateContent',
+      body: {
+        model: 'google/gemini-4-carbon',
+        messages: [{ role: 'user', content: 'hi' }],
+        tools: [{ type: 'function', function: { name: 'bash' } }],
+        reasoning: { effort: 'high' },
+      },
+    }) + '\n');
+    expect(agentLoopEfforts(fbCap, 'google:gemini-4-carbon', 'high')).toMatchObject({ requests: 1, matching: 1 });
+
+    const nativeCap = join(dir, 'native.ndjson');
+    writeFileSync(nativeCap, JSON.stringify({
+      seq: 0,
+      prev: '',
+      route: '/v1beta/models/gemini-4-carbon:streamGenerateContent',
+      body: {
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+        tools: [{ functionDeclarations: [{ name: 'bash' }] }],
+        reasoning: { effort: 'high' },
+      },
+    }) + '\n');
+    expect(agentLoopEfforts(nativeCap, 'google:gemini-4-carbon', 'high')).toMatchObject({ requests: 1, matching: 0 });
+  });
+
+  test('convert tolerates corrupt or symlinked agent/harness_settings.json and omits container symlinks when copying trial dirs', () => {
+    const out = fresh('corrupt-settings');
+    const order = pin.shared_order.order;
+    const trialDir = join(out, 'run', 'jobs', 'opus-cc__a1', order[0]! + '__corrupt');
+    mkdirSync(join(trialDir, 'agent'), { recursive: true });
+    writeFileSync(join(out, 'attestation.json'), JSON.stringify({ uncounted: true, reason: 'test', preregistration: FIXTURE, attested_at: '2026-11-07T00:00:00Z' }));
+    writeFileSync(join(trialDir, 'config.json'), JSON.stringify({ task: { path: '/tasks/' + order[0]! }, agent: { model_name: 'anthropic/claude-opus-5-5', kwargs: { cell: 'opus-cc', attempt: 1 } } }));
+    writeFileSync(join(trialDir, 'result.json'), JSON.stringify({ started_at: '2026-11-07T01:00:00Z', finished_at: '2026-11-07T01:05:00Z', verifier_result: { rewards: { reward: 1 } }, exception_info: null }));
+    writeFileSync(join(trialDir, 'agent', 'harness_settings.json'), '{truncated');
+    symlinkSync('/etc/hosts', join(trialDir, 'agent', 'escape.txt'));
+    writeFileSync(join(out, 'run', 'binds.jsonl'), JSON.stringify({ at: '2026-11-07T01:00:00Z', trial: order[0]! + '__corrupt', cell: 'opus-cc', attempt: 1, harness: 'claude-code', model: 'anthropic:claude-opus-5-5', models: ['anthropic:claude-opus-5-5'] }) + '\n');
+    writeFileSync(join(out, 'proxy-usage.ndjson'), JSON.stringify({ at: '2026-11-07T01:01:00Z', key: order[0]! + '__corrupt', provider: 'anthropic', route: '/v1/messages', model: 'claude-opus-5-5', outcome: 'forwarded', status: 200, actual_usd: 0.5 }) + '\n');
+    const r = convert({ prereg: FIXTURE, out, shard: 's1' });
+    expect(r.records).toHaveLength(1);
+    expect(r.records[0]!.grade).toBe('pass');
+    expect(existsSync(join(out, r.records[0]!.paths.trial_dir!, 'harbor', 'agent', 'escape.txt'))).toBe(false);
   });
 
   test('readTrials treats empty, null, blank, boolean, and non-numeric rewards as ungraded null while keeping numeric strings', () => {

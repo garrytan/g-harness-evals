@@ -2,11 +2,11 @@
 // received-before-produced rule, requests for benchmark copies, the canary, captures and the masked reader file.
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
-import { atifMessages, auditRun, canaryPatterns, DEFAULT_KEYS, detect, GSTACK_FILE, key, linesOf, MARKERS_ENV, maskLabels, needed, norm, readCapture, requestMessages, requestsCopy, resolveCanaryMarkers, type AnswerKeys, type Message } from '../scripts/frontier-harbor/audit.ts';
+import { atifMessages, auditRun, canaryPatterns, captureParts, DEFAULT_KEYS, detect, GSTACK_FILE, key, linesOf, MARKERS_ENV, maskLabels, needed, norm, readCapture, requestMessages, requestsCopy, resolveCanaryMarkers, type AnswerKeys, type Message } from '../scripts/frontier-harbor/audit.ts';
 
 const ROOT = join(import.meta.dir, '..');
 // Built at run time so this file never carries the literal canary string.
@@ -207,6 +207,39 @@ describe('what the model was sent', () => {
     expect(d.canary).toHaveLength(1);
     expect(d.received.some((r) => r.kind === 'solution')).toBe(true);
     expect(d.gstack_reads).toBe(1);
+    rmSync(dir, { recursive: true, force: true });
+
+    const translated = {
+      model: 'google/gemini-4-carbon',
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: 'do it' },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'bash', arguments: '{"command":"ls"}' } }] },
+        { role: 'tool', tool_call_id: 'c1', content: 'out' },
+      ],
+    };
+    const fbMsgs = requestMessages(translated, '/v1beta/models/gemini-4-carbon:streamGenerateContent');
+    expect(fbMsgs.map((x) => x.role)).toEqual(['received', 'received', 'produced', 'received']);
+    const fbParts = captureParts([{ route: '/v1beta/models/gemini-4-carbon:streamGenerateContent', body: translated }]);
+    expect(fbParts.context.map((c) => c.text)).toEqual(['sys', 'do it']);
+    expect(fbParts.calls).toHaveLength(1);
+    expect(fbParts.calls[0]).toMatchObject({ id: 'c1', name: 'bash', result: { text: 'out', error: false } });
+  });
+
+  test('readCapture skips symlinked agent files so container symlinks cannot read host files', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'frontier-audit-sym-'));
+    try {
+      const hostFile = join(dir, 'host-secret.txt');
+      writeFileSync(hostFile, CANARY + '\n');
+      const trialRoot = join(dir, 'trial');
+      mkdirSync(join(trialRoot, 'agent'), { recursive: true });
+      symlinkSync(hostFile, join(trialRoot, 'agent', 'trajectory.json'));
+      symlinkSync(hostFile, join(trialRoot, 'agent', 'cursor-stream.jsonl'));
+      symlinkSync(hostFile, join(trialRoot, 'agent', 'raw.log'));
+      expect(readCapture(trialRoot, null)).toMatchObject({ capture: 'none', record: 'missing', messages: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('ATIF steps', () => {

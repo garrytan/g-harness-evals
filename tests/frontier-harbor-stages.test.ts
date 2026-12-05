@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { captureDir, createBroker, jobOk } from '../scripts/frontier-harbor/broker.ts';
 import { loadPin, sharedOrder } from '../scripts/frontier-harbor/materialize.ts';
-import { checkShard, doneSpendUsd, doneTrials, loadPlan, movedLeases, planTrials, shardJobs, stageTrials } from '../scripts/frontier-harbor/plan.ts';
+import { checkShard, doneSpendUsd, doneTrials, loadPlan, movedLeases, shardRows, planTrials, shardJobs, stageTrials } from '../scripts/frontier-harbor/plan.ts';
 import { agentLoopEfforts, convert, infraClass, writeAttestation, type FrontierTrialRecord, type HarborTrial, type UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
 import { BudgetRun, closeLedgers } from '../runner/ledger/budget-ledger.ts';
 
@@ -412,5 +412,30 @@ describe('limit moves after the first stage (context-folding-2026-12 amendment 1
     expect([...afterResume.entries()]).toEqual([...baseline.entries()]);
     expect(afterResume.get('c-opus-plain')).toBe(486.9);
     expect(afterResume.get('c-sol-api')).toBe(96);
+  });
+  test('movedLeases keeps every unfinished donor shard at or above spent + floor_usd so checkShard stays satisfiable', () => {
+    const lowSpend: Record<string, number> = { 'oc-opus-plain-64k': 1, 'oc-opus-fold-64k': 5.7, 'oc-sol-plain-64k': 0.5, 'oc-sol-fold-64k': 0.5, 'oc-sol-api-64k': 0.25 };
+    const f = join(fresh('half-low-donor'), 'trials.jsonl');
+    writeFileSync(f, stageTrials(plan, 'half').map((t) => JSON.stringify({ trial_id: t.id, cell: t.cell, usage: { usd: lowSpend[t.cell] }, frontier: { stage: 'half' } })).join('\n') + '\n');
+    const moved = movedLeases(plan, [f], pin);
+    const solApiRow = shardRows(plan, pin).find((r) => r.name === 'c-sol-api')!;
+    const solApiSpent = stageTrials(plan, 'half').filter((t) => t.cell === 'oc-sol-api-64k').length * 0.25;
+    expect(moved.get('c-sol-api')!).toBeGreaterThanOrEqual(solApiSpent + solApiRow.floor_usd);
+    expect(checkShard(plan, 'c-sol-api', solApiRow.floor_usd, pin, undefined, solApiSpent, moved).lease_usd).toBe(moved.get('c-sol-api')!);
+  });
+  test('check-shard --rerun --move-limits enforces the donor shard\'s lowered moved limit', () => {
+    const stage0 = half();
+    const firstIds = new Set(stageTrials(plan, 'half').map((t) => t.id));
+    const mainFile = join(fresh('main-done'), 'trials.jsonl');
+    writeFileSync(mainFile, planTrials(plan).filter((t) => !firstIds.has(t.id)).map((t) => JSON.stringify({ trial_id: t.id, cell: t.cell, usage: { usd: perTrial[t.cell] }, frontier: { stage: null } })).join('\n') + '\n');
+    const rerunList = join(fresh('rerun-list'), 'rerun.json');
+    const target = stageTrials(plan, 'half').find((t) => t.cell === 'oc-opus-plain-64k')!;
+    writeFileSync(rerunList, JSON.stringify({ trial_ids: [target.id] }));
+    const plainSpent = planTrials(plan).filter((t) => t.cell === 'oc-opus-plain-64k').length * perTrial['oc-opus-plain-64k']!;
+    const movedLimit = movedLeases(plan, [stage0, mainFile], pin).get('c-opus-plain')!;
+    const overMoved = +(movedLimit - plainSpent + 5).toFixed(2);
+    const r = spawnSync(process.execPath, ['scripts/frontier-harbor/plan.ts', 'check-shard', '--prereg', asMovedPath, '--name', 'c-opus-plain', '--lease-usd', String(overMoved), '--rerun', rerunList, '--move-limits', '--done', stage0, '--done', mainFile], { cwd: ROOT, encoding: 'utf8' });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('above its planned lease $' + movedLimit.toFixed(2));
   });
 });
