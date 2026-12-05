@@ -782,8 +782,9 @@ export class MeteringProxy {
     for (const w of waiters) w();
   }
 
-  private waitForLeaseSettlement(timeoutMs: number): Promise<void> {
-    if (this.stopped || timeoutMs <= 0) return Promise.resolve();
+  /** Resolves when another request settles, after at most 100 ms, or at once when `signal` (the waiting client's request) aborts. */
+  private waitForLeaseSettlement(timeoutMs: number, signal?: AbortSignal): Promise<void> {
+    if (this.stopped || timeoutMs <= 0 || signal?.aborted) return Promise.resolve();
     return new Promise<void>((resolve) => {
       let done = false;
       const finish = () => {
@@ -791,10 +792,12 @@ export class MeteringProxy {
         done = true;
         clearTimeout(timer);
         this.leaseWaiters.delete(finish);
+        signal?.removeEventListener('abort', finish);
         resolve();
       };
       const timer = setTimeout(finish, Math.min(timeoutMs, 100));
       this.leaseWaiters.add(finish);
+      signal?.addEventListener('abort', finish, { once: true });
     });
   }
 
@@ -1171,6 +1174,8 @@ export class MeteringProxy {
       const desc = `${upProv}:${bounded.model} ${bounded.kind} [${key}]`;
       const deadline = waitMs > 0 ? Date.now() + waitMs : 0;
       while (true) {
+        // A client that went away while it waited near the cap reserves nothing and is never forwarded.
+        if (req.signal.aborted) return refuse(499, 'canceled', 'the client disconnected while the request waited for lease budget; nothing was reserved or forwarded', model);
         try { entry = p.lease.reserve(reserved, desc); break; }
         catch (e) {
           if (this.stopped || waitMs <= 0) return refuse(402, 'budget', (e as Error).message, model);
@@ -1182,13 +1187,22 @@ export class MeteringProxy {
           const progOver = st.program_committed_usd + reserved > st.program_cap_usd + 1e-9;
           const progCanWait = !progOver || (st.program_inflight_count > 0 && (st.program_committed_usd - st.program_inflight_reserved_usd) + reserved <= st.program_cap_usd + 1e-9);
           if (!runCanWait || !progCanWait || (!runOver && !progOver && st.inflight_count <= 0 && st.program_inflight_count <= 0)) return refuse(402, 'budget', (e as Error).message, model);
-          await this.waitForLeaseSettlement(rem);
+          await this.waitForLeaseSettlement(rem, req.signal);
         }
       }
     }
     let entrySettled = false;
     let meterCharged = false;
+    /** What the meter was charged for this request, once it was, and whether that was a reservation (usage unknown). */
+    let metered: { usd: number; reservation: boolean } | null = null;
     let usageLogged = false;
+    /** The usage line was tried and could not be written; logUsage already recorded that metering error. */
+    let usageLogFailed = false;
+    /** True from the moment settle() starts: the upstream answered, so a later error must never be handled as an unanswered request. */
+    let settleStarted = false;
+    let lastSettleError = '';
+    /** The last settle failure was a locked ledger: Bun's SQLite already waited the whole busy_timeout inside that call. */
+    let lastSettleBusy = false;
     const settleLedger = (actual: Parameters<BudgetRun['settle']>[1], recordErr = true): boolean => {
       if (!entry || entrySettled) return true;
       try {
@@ -1196,7 +1210,9 @@ export class MeteringProxy {
         entrySettled = true;
         return true;
       } catch (e) {
-        if (recordErr) this.recordMeteringError(key, `ledger settle failed: ${((e as Error)?.message ?? String(e))}`);
+        lastSettleError = (e as Error)?.message ?? String(e);
+        lastSettleBusy = (e as { code?: string })?.code === 'SQLITE_BUSY' || /SQLITE_BUSY|database is locked|stayed locked by another process/i.test(lastSettleError);
+        if (recordErr) this.recordMeteringError(key, `ledger settle failed: ${lastSettleError}`);
         return false;
       } finally {
         this.notifyLeaseWaiters();
@@ -1207,6 +1223,7 @@ export class MeteringProxy {
         log(line, install);
         usageLogged = true;
       } catch (e) {
+        usageLogFailed = true;
         this.recordMeteringError(key, `usage log write failed: ${((e as Error)?.message ?? String(e))}`);
       }
     };
@@ -1233,6 +1250,7 @@ export class MeteringProxy {
     /** `unfinished`: `cost` is the partial usage of a stream that ended before its final usage, charged at no less than the reservation.
      *  `response`: the parsed body, or a stream's text, which the usage-line schema v1 fields are read from once the request is charged. */
     const settle = (cost: ReturnType<typeof usageCost>, status: number, isStream: boolean, response: unknown, cached?: number, reason?: string, unfinished = false, facts: Partial<UsageLine> = {}) => {
+      settleStarted = true;
       // internal-task: an install slot charges the hosted web tool fees the response reports on top of its tokens.
       const web = install && bounded ? webToolUse(prov, route, response, isStream) : null;
       const webUsd = web ? web.web_search_usd + web.web_fetch_usd : 0;
@@ -1241,20 +1259,25 @@ export class MeteringProxy {
       const unknownUsd = reserved + (cost ? 0 : webUsd);
       const usageMissing = !!bounded && (!cost || unfinished);
       const targetSettlement = cost && unfinished ? { ...cost, unfinished } : cost ?? (webUsd > 0 ? { usd: unknownUsd, unfinished: true } : null);
-      let ledgerOk = settleLedger(targetSettlement, targetSettlement === null);
-      // Retry measured settlement once on transient failure before recording an error and falling back to full-reservation settlement.
-      if (!ledgerOk && !entrySettled && targetSettlement !== null) ledgerOk = settleLedger(targetSettlement, true);
+      const measuredUsd = !cost ? unknownUsd : unfinished ? Math.max(reserved, cost.usd) : cost.usd;
+      let ledgerOk = settleLedger(targetSettlement, false);
+      // One retry of the measured settlement on a failure that is not a locked ledger. A locked ledger already blocked this
+      // process for the whole busy_timeout inside the failed call, so it is neither retried nor followed by a fallback write
+      // (each would block the event loop that long again): the entry stays open at its reservation.
+      if (!ledgerOk && !entrySettled && targetSettlement !== null && !lastSettleBusy) ledgerOk = settleLedger(targetSettlement, false);
       let fallbackSettled = false;
       let settleFailed = false;
       if (!ledgerOk && !entrySettled) {
-        if (settleLedger(null, true)) fallbackSettled = true;
+        this.recordMeteringError(key, `ledger settle failed: ${lastSettleError}`);
+        // The fallback charges the reservation, or the measured cost when that is known to be more, so an overshoot is never dropped.
+        if (lastSettleBusy) settleFailed = true;
+        else if (settleLedger(measuredUsd > reserved ? { usd: measuredUsd, unfinished: true } : null, true)) fallbackSettled = true;
         else settleFailed = true;
       }
-      const measuredUsd = !cost ? unknownUsd : unfinished ? Math.max(reserved, cost.usd) : cost.usd;
-      // Align meter and usage log with what SQLite actually holds when measured settlement failed.
-      const usd = fallbackSettled ? reserved : settleFailed ? Math.max(reserved, measuredUsd) : measuredUsd;
+      // Meter and usage log hold what SQLite holds after a fallback, and never less than the known cost when no settlement landed.
+      const usd = fallbackSettled || settleFailed ? Math.max(reserved, measuredUsd) : measuredUsd;
       const charged = usageMissing || (!!bounded && (fallbackSettled || settleFailed));
-      if (!meterCharged) { this.charge(key, prov, named ?? null, usd, charged); meterCharged = true; }
+      if (!meterCharged) { this.charge(key, prov, named ?? null, usd, charged); meterCharged = true; metered = { usd, reservation: charged }; }
       const elsewhere = facts.served_elsewhere ? `HE-PROXY-009 OpenRouter answered from ${facts.served_provider ?? 'an unnamed provider'}${facts.served_tier ? ' at its ' + facts.served_tier + ' tier' : ''}, not the pinned ${OPENROUTER_PINS[upModel ?? '']?.served ?? 'endpoint'}${OPENROUTER_PINS[upModel ?? '']?.service_tier ? ' at its standard tier' : ''}; the trial is infra_error (docs/errors.md)` : undefined;
       const limited = facts.openrouter_limit_source ? `HE-PROXY-014 OpenRouter refused the request for its spend limit (${facts.openrouter_limit_source}); no model ran, and new trials wait for the limit to reset (docs/errors.md)` : undefined;
       const why = [elsewhere, limited, reason].filter(Boolean).join('; ');
@@ -1269,7 +1292,7 @@ export class MeteringProxy {
     // The upstream never answered, or its non-streamed body broke off: usage is unknown, so the reservation is charged.
     const failed = (message: string) => {
       settleLedger(null);
-      if (!meterCharged) { this.charge(key, prov, named ?? null, reserved, !!bounded); meterCharged = true; }
+      if (!meterCharged) { this.charge(key, prov, named ?? null, reserved, !!bounded); meterCharged = true; metered = { usd: reserved, reservation: !!bounded }; }
       this.observe(key, 'failed');
       if (!usageLogged) {
         logUsage({ at, key, provider: prov, route, model, outcome: 'failed', reason: message.slice(0, 300), reserved_usd: reserved, actual_usd: reserved, charged_reservation: !!bounded,
@@ -1307,9 +1330,10 @@ export class MeteringProxy {
         const msg = `${prefix}: ${((e as Error)?.message ?? String(e)).slice(0, 250)}`;
         this.recordMeteringError(key, msg);
         if (!entrySettled) settleLedger(null);
-        if (!meterCharged) { this.charge(key, prov, named ?? null, reserved, !!bounded); meterCharged = true; }
+        if (!meterCharged) { this.charge(key, prov, named ?? null, reserved, !!bounded); meterCharged = true; metered = { usd: reserved, reservation: !!bounded }; }
         if (!usageLogged) {
-          logUsage({ at, key, provider: prov, route, model: named, outcome: 'failed', reason: msg, status: res.status, reserved_usd: reserved, actual_usd: reserved, charged_reservation: !!bounded, ...(bounded ? { usage_unknown: true as const, reported_usd: 0 } : {}), streamed: true, ...knobs });
+          // The line carries what the meter was charged (the settled cost when settle() got that far), never a second price.
+          logUsage({ at, key, provider: prov, route, model: named, outcome: 'failed', reason: msg, status: res.status, reserved_usd: reserved, actual_usd: metered?.usd ?? reserved, charged_reservation: !!bounded, ...(bounded ? { usage_unknown: true as const, reported_usd: 0 } : {}), streamed: true, ...knobs });
         }
       };
       void readBody(meterBranch).then(
@@ -1361,8 +1385,19 @@ export class MeteringProxy {
       const answer = res.ok && parsedBody ? fromChat(parsedBody as Record<string, any>, model ?? '', translated.includeThoughts, this.signatures) : geminiError(res.ok ? 502 : res.status, text);
       return new Response(JSON.stringify(answer), { status: res.ok && !parsedBody ? 502 : res.status, headers: out });
     } catch (e) {
-      if (!entrySettled || !usageLogged) return failed(`response handling failed: ${(e as Error).message}`);
-      throw e;
+      const message = ((e as Error)?.message ?? String(e)).slice(0, 250);
+      if (!settleStarted) return failed(`response handling failed: ${message}`);
+      // The upstream answered and settle() ran (or began): the request is charged once, at what was settled. It is not an
+      // unanswered request, so failed() (a reservation-priced failed line and an upstream failure count) never runs here.
+      if (!entrySettled) settleLedger(null);
+      if (!meterCharged) { this.charge(key, prov, named ?? null, reserved, !!bounded); meterCharged = true; metered = { usd: reserved, reservation: !!bounded }; }
+      if (!usageLogged && !usageLogFailed) {
+        this.recordMeteringError(key, `response handling failed after settlement began, before its usage line was written: ${message}`);
+        const m: { usd: number; reservation: boolean } = metered ?? { usd: reserved, reservation: !!bounded };
+        logUsage({ at, key, provider: prov, route, model: named, outcome: 'forwarded', reason: `response handling failed after settlement: ${message}`, status: res.status, reserved_usd: reserved,
+          actual_usd: m.usd, charged_reservation: m.reservation, streamed: false, ...knobs });
+      }
+      return json(502, 'product_error', `response handling failed after the upstream answered: ${message}`);
     }
   }
 }

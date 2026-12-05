@@ -256,6 +256,10 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
   expect(readQmCalls(stale_empty)).toBeNull();
   expect(readQmCalls(wrong_thread)).toBeNull();
   expect(readQmCalls({ schema: 'qm-turn-audit/1', http: 500, has_more: false, verified: false, items: [] })).toBeNull();
+  // Legacy raw session payloads without schema qm-turn-audit/1 or partial timed-out captures must fail closed (return null).
+  expect(readQmCalls({ http: 200, body: { items: [] } })).toBeNull();
+  expect(readQmCalls({ http: 200, body: { items: [{ kind: 'UserMessage', seq: 0, text: 'hi' }] } })).toBeNull();
+  expect(readQmCalls({ ...t1, partial: true })).toBeNull();
 
   for (const r of f.rows) {
     if (r.cell !== 'qm-opus') continue;
@@ -313,39 +317,132 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
   expect(peOut.clean.clean).toBeNull();
   expect(peOut.md_has_unknown).toBe(true);
 
-  // Pilot evidence clean-arm completeness: zero executed tickets, empty ATIF steps, missing or truncated proxy-requests.ndjson -> clean=None; full clean streams -> clean=True.
+  // Pilot evidence clean-arm completeness: zero executed tickets, empty ATIF steps, missing/truncated/broken-chain/short-count
+  // proxy-requests.ndjson -> clean=None; valid chained capture matching forwarded count -> clean=True; multi-attempt retries &
+  // incomplete placeholders still audit prior executed attempts; activation handles rg/grep/Grep/bash -lc/list-form while rejecting non-read Python.
   const peEdgePy = [
-    'import importlib.util, json, sys, tempfile',
+    'import hashlib, importlib.util, json, shutil, sys, tempfile',
     'from pathlib import Path',
     'spec = importlib.util.spec_from_file_location("wpe", sys.argv[1])',
     'wpe = importlib.util.module_from_spec(spec); spec.loader.exec_module(wpe)',
     'base = Path(tempfile.mkdtemp(prefix="he-pe-edge-"))',
-    'plan = {"runs_per_window": 1, "windows": [{"id": "w1"}]}',
-    'cell = {"id": "cc-plain", "harness": "claude-code", "arm": "plain", "lease_usd": 20}',
-    'zero_ev = wpe.cell_evidence(cell, plan, base)',
-    'def mk(name, steps, req_lines):',
-    '  r = base / name; rec = r / "cc-plain" / "w1" / "r1" / "records"; tdir = rec / "jobs" / "j1" / "t1"',
-    '  (tdir / "agent").mkdir(parents=True, exist_ok=True)',
-    '  (tdir / "agent" / "trajectory.json").write_text(json.dumps({"steps": steps}))',
-    '  if req_lines is not None:',
-    '    (tdir / "proxy-capture").mkdir(parents=True, exist_ok=True)',
-    '    (tdir / "proxy-capture" / "proxy-requests.ndjson").write_text(chr(10).join(req_lines) + chr(10))',
-    '  (rec / "trials.jsonl").write_text(json.dumps({"k": 1, "attempt": 1, "status": "scored", "solved": True, "harbor": {"job": "j1", "trial": "t1"}}) + chr(10))',
-    '  return wpe.cell_evidence(cell, plan, r)',
-    'empty_atif = mk("empty_atif", [], [json.dumps({"seq": 1, "body": {"messages": []}})])',
-    'missing_req = mk("missing_req", [{"tool_calls": []}], None)',
-    'trunc_req = mk("trunc_req", [{"tool_calls": []}], [json.dumps({"truncated": True, "reason": "max_bytes"})])',
-    'good_clean = mk("good_clean", [{"tool_calls": []}], [json.dumps({"seq": 1, "body": {"messages": [{"role": "user", "content": "fix bug"}]}})])',
-    'print(json.dumps({',
-    '  "zero": zero_ev["clean_audit"]["clean"],',
-    '  "empty_atif": empty_atif["clean_audit"]["clean"],',
-    '  "missing_req": missing_req["clean_audit"]["clean"],',
-    '  "trunc_req": trunc_req["clean_audit"]["clean"],',
-    '  "trunc_req_count": trunc_req["truncated_request_captures"],',
-    '  "good": good_clean["clean_audit"]["clean"],',
-    '}))',
+    'try:',
+    '  plan = {"runs_per_window": 1, "windows": [{"id": "w1"}]}',
+    '  cell = {"id": "cc-plain", "harness": "claude-code", "arm": "plain", "lease_usd": 20}',
+    '  zero_ev = wpe.cell_evidence(cell, plan, base)',
+    '  def chain(bodies):',
+    '    lines, prev = [], ""',
+    '    for i, b in enumerate(bodies):',
+    '      ln = json.dumps({"seq": i, "prev": prev, "route": "/v1/messages", "body": b})',
+    '      lines.append(ln)',
+    '      prev = hashlib.sha256(ln.encode("utf-8")).hexdigest()[:16]',
+    '    return lines',
+    '  def mk(name, steps, req_text, usage_lines=None, trial_rec=None):',
+    '    r = base / name; rec = r / "cc-plain" / "w1" / "r1" / "records"; tdir = rec / "jobs" / "j1" / "t1"',
+    '    (tdir / "agent").mkdir(parents=True, exist_ok=True)',
+    '    (tdir / "agent" / "trajectory.json").write_text(json.dumps({"steps": steps}))',
+    '    if req_text is not None:',
+    '      (tdir / "proxy-capture").mkdir(parents=True, exist_ok=True)',
+    '      (tdir / "proxy-capture" / "proxy-requests.ndjson").write_text(req_text)',
+    '    if usage_lines is not None:',
+    '      (rec / "proxy-usage.ndjson").write_text(chr(10).join(usage_lines) + chr(10))',
+    '    t = trial_rec or {"k": 1, "attempt": 1, "status": "scored", "solved": True, "harbor": {"job": "j1", "trial": "t1"}, "usage": {"requests": 1, "usd": 0.1}}',
+    '    (rec / "trials.jsonl").write_text(json.dumps(t) + chr(10))',
+    '    return wpe.cell_evidence(cell, plan, r)',
+    '  valid1 = chr(10).join(chain([{"messages": [{"role": "user", "content": "fix bug"}]}])) + chr(10)',
+    '  valid2 = chr(10).join(chain([{"messages": [{"role": "user", "content": "step 1"}]}, {"messages": [{"role": "user", "content": "step 2"}]}])) + chr(10)',
+    '  empty_atif = mk("empty_atif", [], valid1)',
+    '  missing_req = mk("missing_req", [{"tool_calls": []}], None)',
+    '  trunc_req = mk("trunc_req", [{"tool_calls": []}], json.dumps({"seq": 0, "prev": "", "truncated": True}) + chr(10))',
+    '  bad_seq = mk("bad_seq", [{"tool_calls": []}], json.dumps({"seq": 3, "prev": "", "route": "/v1/messages", "body": {}}) + chr(10))',
+    '  bad_prev = mk("bad_prev", [{"tool_calls": []}], json.dumps({"seq": 0, "prev": "", "route": "/v1/messages", "body": {}}) + chr(10) + json.dumps({"seq": 1, "prev": "0000000000000000", "route": "/v1/messages", "body": {}}) + chr(10))',
+    '  no_nl = mk("no_nl", [{"tool_calls": []}], json.dumps({"seq": 0, "prev": "", "route": "/v1/messages", "body": {}}))',
+    '  short_cov = mk("short_cov", [{"tool_calls": []}], valid1, usage_lines=[json.dumps({"key": "t1", "outcome": "forwarded"}), json.dumps({"key": "t1", "outcome": "forwarded"})])',
+    '  good_clean = mk("good_clean", [{"tool_calls": []}], valid2, usage_lines=[json.dumps({"key": "t1", "outcome": "forwarded"}), json.dumps({"key": "t1", "outcome": "forwarded"}), json.dumps({"key": "t1", "outcome": "refused"})])',
+    '  # Multi-attempt contamination & placeholder coverage:',
+    '  r_retry = base / "retry_contam"; rec = r_retry / "cc-plain" / "w1" / "r1" / "records"',
+    '  for idx, calls in [(1, [{"function_name": "Read", "arguments": {"file_path": "/root/.claude/skills/gstack/review/SKILL.md"}}]), (2, [])]:',
+    '    td = rec / "jobs" / f"j{idx}" / f"t{idx}"',
+    '    (td / "agent").mkdir(parents=True, exist_ok=True)',
+    '    (td / "agent" / "trajectory.json").write_text(json.dumps({"steps": [{"tool_calls": calls}]}))',
+    '    (td / "proxy-capture").mkdir(parents=True, exist_ok=True)',
+    '    (td / "proxy-capture" / "proxy-requests.ndjson").write_text(valid1)',
+    '  (rec / "trials.jsonl").write_text(chr(10).join([',
+    '    json.dumps({"k": 1, "attempt": 1, "status": "infra_error", "solved": None, "harbor": {"job": "j1", "trial": "t1"}, "usage": {"requests": 1, "usd": 0.5}}),',
+    '    json.dumps({"k": 1, "attempt": 2, "status": "scored", "solved": True, "harbor": {"job": "j2", "trial": "t2"}, "usage": {"requests": 1, "usd": 0.5}}),',
+    '  ]) + chr(10))',
+    '  retry_ev = wpe.cell_evidence(cell, plan, r_retry)',
+    '  # Incomplete placeholder following an unaudited failed attempt must still surface missing capture (clean=None, never clean=True):',
+    '  r_ph = base / "placeholder_hide"; rec = r_ph / "cc-plain" / "w1" / "r1" / "records"',
+    '  td1 = rec / "jobs" / "j1" / "t1"; (td1 / "agent").mkdir(parents=True, exist_ok=True)',
+    '  (td1 / "agent" / "trajectory.json").write_text(json.dumps({"steps": [{"tool_calls": []}]}))',
+    '  (td1 / "proxy-capture").mkdir(parents=True, exist_ok=True)',
+    '  (td1 / "proxy-capture" / "proxy-requests.ndjson").write_text(valid1)',
+    '  (rec / "trials.jsonl").write_text(chr(10).join([',
+    '    json.dumps({"k": 1, "attempt": 1, "status": "scored", "solved": True, "harbor": {"job": "j1", "trial": "t1"}, "usage": {"requests": 1, "usd": 0.2}}),',
+    '    json.dumps({"k": 2, "attempt": 1, "status": "infra_error", "solved": None, "harbor": {"job": "j2", "trial": "missing-trial"}, "usage": {"requests": 1, "usd": 0.3}}),',
+    '    json.dumps({"k": 2, "attempt": 1, "status": "incomplete", "stop_code": "HE-WEEK-009", "solved": None, "harbor": {"job": "", "trial": None}, "usage": None}),',
+    '  ]) + chr(10))',
+    '  ph_ev = wpe.cell_evidence(cell, plan, r_ph)',
+    '  # Raw legacy QM session (no schema qm-turn-audit/1) and partial timed-out QM session must not count as captured:',
+    '  r_qm = base / "qm_raw"; rec = r_qm / "qm-plain" / "w1" / "r1" / "records"; tdq = rec / "jobs" / "j1" / "t1"',
+    '  (tdq / "agent").mkdir(parents=True, exist_ok=True)',
+    '  (tdq / "agent" / "qm-session.json").write_text(json.dumps({"http": 200, "body": {"items": []}}))',
+    '  qm_raw_cap = wpe.read_tool_calls(tdq)[1]',
+    '  (tdq / "agent" / "qm-session.json").write_text(json.dumps({"schema": "qm-turn-audit/1", "http": 200, "verified": True, "partial": True, "has_more": False, "items": [{"kind": "UserMessage", "seq": 0}], "tool_calls": []}))',
+    '  qm_partial_cap = wpe.read_tool_calls(tdq)[1]',
+    '  # Activation edge cases: rg/grep/Grep/bash -lc/list-form shell + non-read Python exclusions:',
+    '  act_pos = json.loads(sys.argv[2])',
+    '  act_neg = json.loads(sys.argv[3])',
+    '  for fn, a in act_pos: assert wpe.is_gstack_activation(fn, a), f"missed activation: {fn} {a}"',
+    '  for fn, a in act_neg: assert not wpe.is_gstack_activation(fn, a), f"false activation: {fn} {a}"',
+    '  print(json.dumps({',
+    '    "zero": zero_ev["clean_audit"]["clean"],',
+    '    "empty_atif": empty_atif["clean_audit"]["clean"],',
+    '    "missing_req": missing_req["clean_audit"]["clean"],',
+    '    "trunc_req": trunc_req["clean_audit"]["clean"],',
+    '    "trunc_req_count": trunc_req["truncated_request_captures"],',
+    '    "bad_seq": bad_seq["clean_audit"]["clean"],',
+    '    "bad_prev": bad_prev["clean_audit"]["clean"],',
+    '    "no_nl": no_nl["clean_audit"]["clean"],',
+    '    "short_cov": short_cov["clean_audit"]["clean"],',
+    '    "good": good_clean["clean_audit"]["clean"],',
+    '    "retry_clean": retry_ev["clean_audit"]["clean"],',
+    '    "retry_gstack": retry_ev["clean_audit"]["gstack_tool_calls"],',
+    '    "ph_clean": ph_ev["clean_audit"]["clean"],',
+    '    "ph_missing": ph_ev["missing_captures"],',
+    '    "qm_raw_cap": qm_raw_cap,',
+    '    "qm_partial_cap": qm_partial_cap,',
+    '  }))',
+    'finally:',
+    '  shutil.rmtree(base, ignore_errors=True)',
   ].join('\n');
-  const peEdgeRes = spawnSync('python3', ['-c', peEdgePy, join(import.meta.dir, '..', 'scripts', 'frontier-harbor', 'week-pilot-evidence.py')], { encoding: 'utf8' });
+  const actPos = [
+    ['exec_command', { cmd: 'rg -n Review /root/.codex/skills/gstack-review/SKILL.md' }],
+    ['exec_command', { cmd: 'grep -n Step /root/.agents/skills/gstack-review/SKILL.md' }],
+    ['exec_command', { cmd: 'rg -n Step /root/.codex/skills/gstack-review' }],
+    ['Grep', { path: '/root/.claude/skills/gstack/review/SKILL.md', pattern: 'Step' }],
+    ['Grep', { path: '/root/.claude/skills/gstack/review', pattern: 'Step' }],
+    ['Bash', { command: "bash -lc 'cat ~/.claude/skills/gstack/SKILL.md'" }],
+    ['Bash', { command: "bash -lc 'cd /work; rg -n Review /root/.codex/skills/gstack-review/SKILL.md'" }],
+    ['shell_command', { command: ['bash', '-lc', 'cat /root/.codex/skills/gstack-review/SKILL.md'] }],
+    ['Bash', { command: `python3 -c "import pathlib; print(pathlib.Path('/root/.claude/skills/gstack/review/SKILL.md').read_text())"` }],
+    ['Bash', { command: `python3 -c "print(open('/root/.claude/skills/gstack/review/SKILL.md').read())"` }],
+  ];
+  const actNeg = [
+    ['exec_command', { cmd: 'rg --files /opt/gstack-bundle' }],
+    ['exec_command', { cmd: 'rg --files /root/.codex/skills/gstack-review/SKILL.md' }],
+    ['shell_command', { command: ['bash', '-lc', 'rg --files /opt/gstack-bundle'] }],
+    ['Grep', { path: 'src/', pattern: 'gstack' }],
+    ['Grep', { path: '/root/.agents/skills/gstack-setup-gbrain/SKILL.md', pattern: 'sync' }],
+    ['Bash', { command: `python3 -c "print('/root/.claude/skills/gstack/review/SKILL.md')"` }],
+    ['Bash', { command: `python3 -c "import os; print(os.path.exists('/root/.claude/skills/gstack/review/SKILL.md'))"` }],
+    ['Bash', { command: `python3 -c "from pathlib import Path; print(Path('/root/.claude/skills/gstack/review/SKILL.md').exists())"` }],
+    ['Bash', { command: `node -e "console.log(require('fs').existsSync('/root/.claude/skills/gstack/review/SKILL.md'))"` }],
+    ['Bash', { command: "bash -lc 'ls -la /root/.claude/skills/gstack/SKILL.md'" }],
+  ];
+  const peEdgeRes = spawnSync('python3', ['-c', peEdgePy, join(import.meta.dir, '..', 'scripts', 'frontier-harbor', 'week-pilot-evidence.py'), JSON.stringify(actPos), JSON.stringify(actNeg)], { encoding: 'utf8' });
+  expect(peEdgeRes.stderr).toBe('');
   expect(peEdgeRes.status).toBe(0);
   const edge = JSON.parse(peEdgeRes.stdout);
   expect(edge.zero).toBeNull();
@@ -353,5 +450,15 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
   expect(edge.missing_req).toBeNull();
   expect(edge.trunc_req).toBeNull();
   expect(edge.trunc_req_count).toBe(1);
+  expect(edge.bad_seq).toBeNull();
+  expect(edge.bad_prev).toBeNull();
+  expect(edge.no_nl).toBeNull();
+  expect(edge.short_cov).toBeNull();
   expect(edge.good).toBe(true);
+  expect(edge.retry_clean).toBe(false);
+  expect(edge.retry_gstack).toBe(1);
+  expect(edge.ph_clean).toBeNull();
+  expect(edge.ph_missing).toBe(1);
+  expect(edge.qm_raw_cap).toBe(false);
+  expect(edge.qm_partial_cap).toBe(false);
 });

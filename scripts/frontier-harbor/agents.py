@@ -1389,9 +1389,9 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         logs = Path(self.logs_dir)
         logs.mkdir(parents=True, exist_ok=True)
         code, out, err = await self._docker("logs", self._qm_core, timeout=60)
-        (logs / "qm-core.log").write_text(qm.redact(out + err, self._qm_secrets))
+        qm.write_new(logs / "qm-core.log", qm.redact(out + err, self._qm_secrets))
         if self._qm_dir is not None and (await self._docker("cp", f"{self._qm_core}:/data/shim/calls.log", str(self._qm_dir / "calls.log"), timeout=30))[0] == 0:
-            (logs / "qm-docker-shim-calls.log").write_text(qm.redact((self._qm_dir / "calls.log").read_text(errors="replace"), self._qm_secrets))
+            qm.write_new(logs / "qm-docker-shim-calls.log", qm.redact((self._qm_dir / "calls.log").read_text(errors="replace"), self._qm_secrets))
 
     async def _qm_stop(self, environment: BaseEnvironment) -> None:
         try:
@@ -1443,10 +1443,14 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         source_user_seq: int | None,
         min_seq: int | None,
         min_seq_live: bool,
+        turn_timed_out: bool = False,
     ) -> dict[str, Any] | None:
         """Fetch the turn's stored QM session items from core while core is still running and write redacted
         /logs/agent/qm-session.json so release-fetch audits cover every QM ticket. When the turn returned no
-        sessionId (e.g. timeout), verifies thread identity via GET /v1/admin/sessions instead of trusting stale state."""
+        sessionId (e.g. timeout), verifies thread identity via GET /v1/admin/sessions instead of trusting stale state.
+        turn_timed_out: the wait for the turn ran out while core was still working, so this read is a mid-flight
+        snapshot; the record is kept, marked partial and unverified (qm_harbor.build_session_audit). The file is
+        written with qm.write_new: the task container can write /logs/agent, so a symlink left there is never followed."""
         if not self._qm_core:
             return None
         sid = session_id
@@ -1467,8 +1471,9 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             min_seq=min_seq,
             min_seq_live=min_seq_live,
             session_thread_verified=thread_verified,
+            turn_timed_out=turn_timed_out,
         )
-        (logs / qm.QM_SESSION_FILE).write_text(qm.redact(json.dumps(audit, indent=2), self._qm_secrets) + "\n")
+        qm.write_new(logs / qm.QM_SESSION_FILE, qm.redact(json.dumps(audit, indent=2), self._qm_secrets) + "\n")
         return audit
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
@@ -1522,7 +1527,7 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             try:
                 logs = Path(self.logs_dir)
                 logs.mkdir(parents=True, exist_ok=True)
-                (logs / "qm-turn.json").write_text(qm.redact(json.dumps({"status": status, "reply": out}, indent=2), self._qm_secrets) + "\n")
+                qm.write_new(logs / "qm-turn.json", qm.redact(json.dumps({"status": status, "reply": out}, indent=2), self._qm_secrets) + "\n")
                 body = out.get("body") if isinstance(out.get("body"), dict) else {}
                 audit: dict[str, Any] | None = None
                 if self._qm_core and (week is None or self._frontier_launched):
@@ -1535,6 +1540,8 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                             source_user_seq=body.get("sourceUserSeq") if isinstance(body.get("sourceUserSeq"), int) else None,
                             min_seq=pre_turn_min_seq,
                             min_seq_live=pre_turn_min_seq_live,
+                            # Not quiescent: the wait for the turn ran out, or the turn call was cut off before any reply.
+                            turn_timed_out=bool(week is not None and self._frontier_week_record.get("qm", {}).get("turn_timed_out")) or not isinstance(out.get("http"), int),
                         )
                     except Exception as e:
                         if week is not None:
@@ -1551,11 +1558,14 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                             "http": audit.get("http"),
                             "verified": bool(audit.get("verified")),
                             **({"verification_error": audit["verification_error"]} if audit.get("verification_error") else {}),
+                            **({"partial": True} if audit.get("partial") else {}),
                             "items": len(audit["items"]) if isinstance(audit.get("items"), list) else 0,
                             "tool_calls": len(audit.get("tool_calls") or []),
                             "has_more": bool(audit.get("has_more")),
                         }
-                        if audit.get("verified") is True:
+                        # Only a verified capture of a finished turn moves the thread's high-water mark: a timed-out
+                        # (partial) or otherwise unverified one leaves week.json's session_id and last_seq as they were.
+                        if audit.get("verified") is True and not audit.get("partial"):
                             meta_path = Path(week["qm"]["state"], "week.json")
                             try:
                                 meta_data = json.loads(meta_path.read_text()) if meta_path.exists() else {}

@@ -663,7 +663,6 @@ const RUNBOOK_HINTS = [
   'cap mismatch: unset --program-cap-usd / BRAINBENCH_PROGRAM_CAP_USD to use the recorded cap; run `set-cap` only with the user\'s authorization',
 ];
 
-/** Read-only status of the ledger at `ledgerPath`, plus one run when `runId` names it. Never creates or migrates. */
 /** Read-only durable per-run spend totals from a SQLite ledger (SUM(COALESCE(actual_usd, reserved_usd)) per run).
  *  Throws if the ledger exists and cannot be opened or queried so callers fail closed rather than undercounting. */
 export function readLedgerRunSpend(ledgerPath: string, runIdPrefix?: string): Map<string, number> {
@@ -693,6 +692,26 @@ export function readLedgerRunSpend(ledgerPath: string, runIdPrefix?: string): Ma
   }
 }
 
+/** Read-only durable spend of one metering-proxy key inside a run: the entries the proxy reserved for it (their
+ *  description ends in " [<key>]"), settled ones at their charge and open ones at their reservation. `open` counts the
+ *  entries still unsettled. Throws if the ledger exists and cannot be read, so callers never take a failed read for $0. */
+export function readLedgerKeySpend(ledgerPath: string, runId: string, key: string): { usd: number; requests: number; open: number } {
+  if (!existsSync(ledgerPath)) return { usd: 0, requests: 0, open: 0 };
+  const db = new Database(ledgerPath, { readonly: true });
+  try {
+    const suffix = ` [${key}]`;
+    const row = db.query<{ usd: number; requests: number; open: number }, [string, string, string]>(
+      `SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS usd, COUNT(*) AS requests,
+         COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN 1 ELSE 0 END), 0) AS open
+       FROM entries WHERE run_id = ? AND substr(description, -length(?)) = ?`,
+    ).get(runId, suffix, suffix);
+    return { usd: Number(row?.usd) || 0, requests: Number(row?.requests) || 0, open: Number(row?.open) || 0 };
+  } finally {
+    db.close();
+  }
+}
+
+/** Read-only status of the ledger at `ledgerPath`, plus one run when `runId` names it. Never creates or migrates. */
 export function ledgerStatus(options: { ledgerPath?: string; runId?: string | null } = {}): LedgerStatus {
   const t0 = performance.now();
   const paths = ledgerPaths(options.ledgerPath ?? DEFAULT_LEDGER_PATH);

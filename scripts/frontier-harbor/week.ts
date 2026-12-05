@@ -39,7 +39,11 @@
 //      week_arms.py)
 //   4. the record: week-grade.json read, the slot's usage summed, one WeekTicketTrial appended to the week-run's and the
 //      shard's trials.jsonl. A ticket with a valid grade is scored; with no grade it is an infra error (a model error when
-//      the slot saw upstream failures). An infra or model error is rerun once from the state after ticket k-1 (.state/cur
+//      the slot saw upstream failures). A metering problem (the proxy's finalize failed, reported metering errors or left
+//      requests in flight) never changes a decided verdict (scored, safety stop, harness error, lease stop): the record
+//      keeps it and carries metering_error, with usage taken as the largest of the usage log, the finalized meter and
+//      the ledger's entries for the slot. Only an attempt with no decided verdict becomes HE-PROXY-003 on a failed
+//      finalize or a proxy metering error. An infra or model error is rerun once from the state after ticket k-1 (.state/cur
 //      copied back in place, keeping the /work and /work/<repo> folders themselves so gbrain's ownership stamps hold); a
 //      second failure writes tickets k..N as incomplete with HE-WEEK-008 and the week-run stops
 //   5. after a scored ticket: .state/cur replaced, and a backup tarball of work/, home/, records/ (and qm-state/ on a QM
@@ -49,6 +53,11 @@
 //
 // --resume loads the manifest, refuses another commit or machine (HE-WEEK-002), skips finished week-runs and continues
 // each other one after its last scored ticket from .state/cur.
+//
+// run_spend_stop_usd is a single-host stop: each shard reads the spend of every shard under <root>/<run_id>/ on this
+// machine (the shards' ledgers and the week-runs' usage logs) before it starts a week-run, plus go.look_metered_usd
+// carried from the look into the rest. Shards on other machines are not seen; across machines the controller enforces
+// the run-wide stop (--halt-file and the go file). No lock or shared store coordinates shards across machines.
 //
 // Stop codes: HE-WEEK-001 plan or usage, 002 resume on another commit or machine, 003 contamination (a later commit
 // reachable, or a gstack or gbrain file in a clean arm), 004 bundle mismatch, 005 reset or install, 006 arm setup,
@@ -68,7 +77,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
-import { ledgerStatus, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
+import { ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS } from '../../runner/proxy/metering-proxy.ts';
 import { checkGo, leaseOf, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
@@ -209,7 +218,8 @@ function formatFeedbackList(xs: string[], limit = FEEDBACK_LIST_LIMIT, maxItemCh
   return xs.slice(0, limit).map(clip).join(', ') + ' (+' + (xs.length - limit) + ' more)';
 }
 
-function truncateUtf8(text: string, maxBytes: number): string {
+/** The longest prefix of text that fits maxBytes of UTF-8 and never ends between the two halves of a surrogate pair. */
+export function truncateUtf8(text: string, maxBytes: number): string {
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
   if (maxBytes <= 0) return '';
   let lo = 0;
@@ -218,6 +228,10 @@ function truncateUtf8(text: string, maxBytes: number): string {
     const mid = Math.ceil((lo + hi) / 2);
     if (Buffer.byteLength(text.slice(0, mid), 'utf8') <= maxBytes) lo = mid;
     else hi = mid - 1;
+  }
+  if (lo > 0 && lo < text.length) {
+    const last = text.charCodeAt(lo - 1);
+    if (last >= 0xd800 && last <= 0xdbff) lo--;
   }
   return text.slice(0, lo);
 }
@@ -473,17 +487,56 @@ async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolea
   return stop('HE-WEEK-009', 'the metering proxy (lease ' + leaseRun + ') or the broker did not come up; see ' + records + '/proxy.log and broker.log');
 }
 
-async function finalizeKey(s: Services, key: string): Promise<{ ok: boolean; meteringErrors: number; lastMeteringError?: string }> {
+/** One key's meter as POST /__proxy/finalize returned it. finalized is false when the call itself failed, so no meter was
+ *  read (usd and requests are then 0 and say nothing). undrained counts requests still in flight after the drain wait:
+ *  their cost is in the ledger (an open reservation) and not in this meter. */
+export interface FinalizedMeter { finalized: boolean; usd: number; requests: number; unpriced: number; undrained: number; meteringErrors: number; lastMeteringError?: string }
+
+export async function finalizeKey(s: { proxyUrl: string; token: string }, key: string, timeoutMs = 30_000): Promise<FinalizedMeter> {
+  const none = { finalized: false, usd: 0, requests: 0, unpriced: 0, undrained: 0, meteringErrors: 0 };
   try {
-    const res = await fetch(s.proxyUrl + '/__proxy/finalize', { method: 'POST', headers: { 'content-type': 'application/json', 'x-proxy-control': s.token }, body: JSON.stringify({ key, timeout_ms: 30000 }), signal: AbortSignal.timeout(60000) });
-    if (!res.ok) return { ok: false, meteringErrors: 1, lastMeteringError: 'finalize returned HTTP ' + res.status };
-    const body = await res.json() as { metering_errors?: number; last_metering_error?: string; undrained?: number };
-    const meteringErrors = (typeof body.metering_errors === 'number' ? body.metering_errors : 0) + (typeof body.undrained === 'number' && body.undrained > 0 ? body.undrained : 0);
-    const detail = body.last_metering_error ?? (body.undrained ? body.undrained + ' request(s) undrained at finalize' : undefined);
-    return { ok: meteringErrors === 0, meteringErrors, lastMeteringError: detail };
+    const res = await fetch(s.proxyUrl + '/__proxy/finalize', { method: 'POST', headers: { 'content-type': 'application/json', 'x-proxy-control': s.token }, body: JSON.stringify({ key, timeout_ms: timeoutMs }), signal: AbortSignal.timeout(timeoutMs + 30_000) });
+    if (!res.ok) return { ...none, lastMeteringError: 'finalize returned HTTP ' + res.status };
+    const body = await res.json() as { usd?: unknown; requests?: unknown; unpriced?: unknown; metering_errors?: unknown; last_metering_error?: unknown; undrained?: unknown };
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+    return { finalized: true, usd: num(body.usd), requests: num(body.requests), unpriced: num(body.unpriced), undrained: num(body.undrained), meteringErrors: num(body.metering_errors),
+      ...(typeof body.last_metering_error === 'string' ? { lastMeteringError: body.last_metering_error } : {}) };
   } catch (e) {
-    return { ok: false, meteringErrors: 1, lastMeteringError: 'finalize request failed: ' + ((e as Error)?.message ?? String(e)).slice(0, 200) };
+    return { ...none, lastMeteringError: 'finalize request failed: ' + ((e as Error)?.message ?? String(e)).slice(0, 200) };
   }
+}
+
+type TicketClass = ReturnType<typeof classify>;
+type TicketUsage = NonNullable<WeekTicketTrial['usage']>;
+
+/** A decided attempt, which is never rerun: scored, a safety stop, a harness error, or a lease stop (HE-WEEK-009). */
+export const attemptIsFinal = (r: { status: WeekTicketTrial['status']; stop_code: string | null }): boolean =>
+  r.status === 'scored' || r.status === 'harness_error' || r.status === 'safety_stop' || r.stop_code === 'HE-WEEK-009';
+
+/** One attempt's verdict and usage after its slot's meter was finalized. classify's verdict stands whenever it decided the
+ *  attempt: scored, safety_stop and harness_error are final, and a lease stop (HE-WEEK-009) is never rerun, so a metering
+ *  problem never turns one of them into a retryable error. Only an attempt with no decided verdict (an infra or model
+ *  error) becomes infra_error HE-PROXY-003, and only when finalize failed or the proxy reported metering errors; requests
+ *  still in flight at finalize (an agent timeout during a long generation) are not a failure by themselves.
+ *  usage is never less than any source knows: the usage log, the finalized meter, and, when the meter is not clean, the
+ *  ledger's entries for the key (settled ones at their charge, open ones at their reservation). meteringError says what
+ *  was off, for the record's metering_error; null when the meter was clean and agrees with the usage log. */
+export function reconcileTicketMetering(o: { cls: TicketClass; logUsage: TicketUsage | null; fin: FinalizedMeter | null; ledger?: { usd: number; requests: number } | null; ledgerError?: string | null }): { cls: TicketClass; usage: TicketUsage | null; meteringError: string | null } {
+  const { cls, fin } = o;
+  if (!fin) return { cls, usage: o.logUsage, meteringError: null };
+  const log: TicketUsage = o.logUsage ?? { requests: 0, input_tokens: 0, output_tokens: 0, usd: 0 };
+  const unclean = !fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0;
+  const ledger = unclean ? o.ledger ?? null : null;
+  const usage: TicketUsage = { ...log, requests: Math.max(log.requests, fin.requests, ledger?.requests ?? 0), usd: Math.max(log.usd, fin.usd, ledger?.usd ?? 0) };
+  const notes: string[] = [];
+  if (!fin.finalized) notes.push(fin.lastMeteringError ?? 'finalize failed');
+  else if (fin.meteringErrors > 0) notes.push(fin.meteringErrors + ' metering error(s) at the proxy' + (fin.lastMeteringError ? ': ' + fin.lastMeteringError : ''));
+  if (fin.undrained > 0) notes.push(fin.undrained + ' request(s) still in flight at finalize, counted at their ledger reservation');
+  if (fin.usd > log.usd + 1e-6) notes.push('the usage log holds $' + log.usd.toFixed(6) + ' of the meter\'s $' + fin.usd.toFixed(6));
+  if (unclean && !ledger) notes.push('the ledger was not read for this key' + (o.ledgerError ? ' (' + o.ledgerError + ')' : ''));
+  if (!fin.finalized && !ledger && log.requests === 0) notes.push('neither the usage log nor the meter establishes the charge');
+  const meterFailed = !fin.finalized || fin.meteringErrors > 0;
+  return { cls: !attemptIsFinal(cls) && meterFailed ? { status: 'infra_error', stop_code: 'HE-PROXY-003' } : cls, usage, meteringError: notes.length ? notes.join('; ').slice(0, 600) : null };
 }
 
 async function stopServices(s: Services) {
@@ -503,26 +556,43 @@ function ledgerKeyToWeekRun(ledgerRunId: string, runId?: string): string | null 
   return parts.length >= 4 ? parts.slice(-3).join('/') : null;
 }
 
+/** Every durable spend ledger under the run's folder on this machine: one per shard, where startServices puts it
+ *  (<runDir>/shards/<shard>/ledger.sqlite), and <runDir>/ledger.sqlite when an older layout left one. */
+function runLedgerFiles(runDir: string): string[] {
+  const files: string[] = [];
+  const shards = join(runDir, 'shards');
+  for (const s of existsSync(shards) ? readdirSync(shards).sort() : []) {
+    const f = join(shards, s, 'ledger.sqlite');
+    if (existsSync(f)) files.push(f);
+  }
+  const legacy = join(runDir, 'ledger.sqlite');
+  if (existsSync(legacy)) files.push(legacy);
+  return files;
+}
+
+/** The run's metered spend by week-run, split into look and rest: for each week-run the largest of what any shard ledger
+ *  under runDir holds for its lease and the sum of its usage log. It reads this machine's run folder only, so
+ *  run_spend_stop_usd is a single-host stop over the shards under runDir (plus go.look_metered_usd, effectiveRunSpend);
+ *  shards on other machines are the controller's to stop. */
 function splitRunSpend(runDir: string, halfWay?: ReadonlySet<string>, runId?: string): { look: number; rest: number; coveredLook: Set<string> } {
   const byWr = new Map<string, number>();
   const coveredLook = new Set<string>();
-  const ledgerFile = join(runDir, 'ledger.sqlite');
-  let ledgerTotals = new Map<string, number>();
-  if (existsSync(ledgerFile)) {
+  for (const ledgerFile of runLedgerFiles(runDir)) {
+    let ledgerTotals = new Map<string, number>();
     try {
       ledgerTotals = readLedgerRunSpend(ledgerFile, runId ? runId + ':' : undefined);
     } catch (e) {
       stop('HE-WEEK-009', 'could not read durable spend ledger ' + ledgerFile + ': ' + ((e as Error)?.message ?? String(e)));
     }
-  }
-  for (const [lRunId, usd] of ledgerTotals) {
-    const wrKey = ledgerKeyToWeekRun(lRunId, runId);
-    if (!wrKey) {
-      byWr.set('__ledger__/' + lRunId, Math.max(byWr.get('__ledger__/' + lRunId) ?? 0, usd));
-      continue;
+    for (const [lRunId, usd] of ledgerTotals) {
+      const wrKey = ledgerKeyToWeekRun(lRunId, runId);
+      if (!wrKey) {
+        byWr.set('__ledger__/' + lRunId, Math.max(byWr.get('__ledger__/' + lRunId) ?? 0, usd));
+        continue;
+      }
+      byWr.set(wrKey, Math.max(byWr.get(wrKey) ?? 0, usd));
+      if (halfWay?.has(wrKey)) coveredLook.add(wrKey);
     }
-    byWr.set(wrKey, Math.max(byWr.get(wrKey) ?? 0, usd));
-    if (halfWay?.has(wrKey)) coveredLook.add(wrKey);
   }
   for (const cell of existsSync(runDir) ? readdirSync(runDir) : []) {
     if (cell === 'shards') continue;
@@ -558,7 +628,8 @@ function splitRunSpend(runDir: string, halfWay?: ReadonlySet<string>, runId?: st
   return { look, rest, coveredLook };
 }
 
-/** The run's metered spend so far, over every week-run of every shard under the run's folder on this machine (max of usage logs and SQLite ledger). */
+/** The run's metered spend so far, over every week-run of every shard under the run's folder on this machine (per week-run,
+ *  the max of its usage log and the shard ledgers under <runDir>/shards/). */
 export function runSpend(runDir: string, runId?: string): number {
   const s = splitRunSpend(runDir, undefined, runId);
   return s.look + s.rest;
@@ -566,7 +637,9 @@ export function runSpend(runDir: string, runId?: string): number {
 
 /** Effective run-wide metered spend for run_spend_stop_usd enforcement: combines durable SQLite ledger totals with usage
  *  logs per week-run, carries forward go.look_metered_usd without double counting on --phase rest, and fails closed when
- *  local look records are incomplete and look_metered_usd is missing. */
+ *  local look records are incomplete and look_metered_usd is missing. Single-host by design: it sees the shards under
+ *  runDir on this machine and the look total the go file carries, nothing on other machines; a run spread over several
+ *  VMs is stopped run-wide by the controller (the halt file and the go file), not by a lock shared between shards. */
 export function effectiveRunSpend(runDir: string, o: { phase: 'look' | 'rest' | null; halfWay: ReadonlySet<string>; go: WeekGo | null; runSpendStopUsd: number | undefined; runId?: string }): number {
   const local = splitRunSpend(runDir, o.halfWay, o.runId);
   if (o.phase === 'rest' && o.runSpendStopUsd !== undefined) {
@@ -723,7 +796,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
     for (const rest of remaining) {
       const baseRec: WeekTicketTrial = template
         ? { ...template, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', wall_seconds: 0, error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
-          grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, safety_stops: undefined }
+          grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, safety_stops: undefined, metering_error: undefined }
         : { schema: 'week-ticket-trial/1', run_id: c.plan.prereg.run_id, week_run: wr.key, cell: wr.cell.id, harness: wr.cell.harness, model: wr.cell.model, arm: wr.cell.arm, window: wr.window,
           run: wr.run, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
           started_at: ts, ended_at: ts, wall_seconds: 0, grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null },
@@ -751,7 +824,8 @@ async function weekRun(c: Ctx, wr: WeekRun) {
         appendFileSync(trialsFile, JSON.stringify(result) + '\n');
         appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
         say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': ' + result.status + (result.stop_code ? ' ' + result.stop_code : '') + (result.solved === null ? '' : ' solved=' + result.solved));
-        if (result.status === 'scored' || result.status === 'harness_error' || result.status === 'safety_stop' || result.stop_code === 'HE-WEEK-009') break;
+        if (result.metering_error) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': metering error (the verdict stands, usage is the largest known): ' + result.metering_error);
+        if (attemptIsFinal(result)) break;
       }
       if (result!.status === 'harness_error') {
         restore(lastScored, 'harness error on ticket ' + t.k + '; the next ticket starts from the state after the last scored one');
@@ -765,7 +839,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
         for (const rest of todo.filter((x) => x.k >= t.k)) {
           const inc = { ...result!, ticket_id: rest.ticket_id, k: rest.k, attempt: result!.attempt, status: 'incomplete' as const, stop_code: leaseStop ? 'HE-WEEK-009' : 'HE-WEEK-008', wall_seconds: 0,
             error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
-            grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null };
+            grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, metering_error: undefined };
           appendFileSync(trialsFile, JSON.stringify(inc) + '\n');
           appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(inc) + '\n');
         }
@@ -873,7 +947,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const trialName = existsSync(jobDir) ? readdirSync(jobDir).find((d) => existsSync(join(jobDir, d, 'result.json'))) ?? null : null;
   const trialDir = trialName ? join(jobDir, trialName) : null;
   const meterName = trialName ?? (existsSync(jobDir) ? readdirSync(jobDir).find((d) => statSync(join(jobDir, d)).isDirectory()) ?? null : null);
-  const fin = meterName ? await finalizeKey(o.services, meterName) : { ok: true, meteringErrors: 0 };
+  const fin = meterName ? await finalizeKey(o.services, meterName) : null;
   const res = trialDir ? readJson(join(trialDir, 'result.json')) : null;
   const exc = res?.exception_info ? res.exception_info.exception_type + ': ' + String(res.exception_info.exception_message).slice(0, 500) : trialDir ? null : 'harbor exited ' + h.code + ' with no trial result';
   const grade = trialDir ? readJson(join(trialDir, 'verifier', 'week-grade.json')) : null;
@@ -881,14 +955,22 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const proxyView = meterName ? usageOf(o.services, meterName) : { usage: null, failures: 0, leaseRefusals: 0, safetyStops: [] as string[] };
   const codexOut = trialDir && existsSync(join(trialDir, 'agent', 'codex.txt')) ? readFileSync(join(trialDir, 'agent', 'codex.txt'), 'utf8') : '';
   const u = { ...proxyView, safetyStops: [...proxyView.safetyStops, ...harnessSafetySignals(codexOut + '\n' + String(res?.exception_info?.exception_message ?? ''))] };
-  const meterFailed = !fin.ok || fin.meteringErrors > 0;
-  const cls = meterFailed ? { status: 'infra_error' as const, stop_code: 'HE-PROXY-003' } : classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length);
+  // The ledger is read for the key only when the meter is not clean: it then holds what the meter or the usage log may lack.
+  let ledgerKey: { usd: number; requests: number } | null = null;
+  let ledgerError: string | null = null;
+  if (meterName && fin && (!fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0)) {
+    try { ledgerKey = readLedgerKeySpend(o.services.ledger, o.services.leaseRun, meterName); }
+    catch (e) { ledgerError = ((e as Error)?.message ?? String(e)).slice(0, 200); }
+  }
+  const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError });
+  const cls = metered.cls;
   const stopped = cls.status === 'safety_stop';
   const timedOut = (exc?.startsWith('AgentTimeoutError') ?? false) || (isGrade(grade) && grade.timed_out) || settings?.week?.qm?.turn_timed_out === true;
-  const errText = meterFailed ? 'metering reconciliation failed: ' + (fin.lastMeteringError ?? fin.meteringErrors + ' metering error(s)')
+  const errText = cls.stop_code === 'HE-PROXY-003' ? 'metering reconciliation failed: ' + (metered.meteringError ?? 'unknown') + '; ' + (exc ?? 'no week-grade.json')
     : cls.status === 'scored' ? null : stopped ? 'provider safety stop: ' + u.safetyStops.join(', ') : exc ?? 'no week-grade.json';
   return record({ status: cls.status, stop_code: cls.stop_code, error: errText, grade: isGrade(grade) ? grade : null,
-    reward: meterFailed ? null : res?.verifier_result?.rewards?.reward ?? null, solved: meterFailed ? null : stopped ? false : isGrade(grade) ? grade.solved : null, timed_out: timedOut, usage: u.usage,
+    reward: res?.verifier_result?.rewards?.reward ?? null, solved: stopped ? false : isGrade(grade) ? grade.solved : null, timed_out: timedOut, usage: metered.usage,
+    ...(metered.meteringError ? { metering_error: metered.meteringError } : {}),
     ...(stopped ? { safety_stops: u.safetyStops } : {}),
     harbor: { job, trial: trialName, exception: exc }, instruction_sha256: sha256(instr), carry, setup: settings?.week ?? null });
 }

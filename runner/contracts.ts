@@ -1007,8 +1007,13 @@ export interface WeekTicketTrial {
   timed_out: boolean;
   /** On a safety_stop: the stop signals of the attempt's usage lines, as the proxy spells them (no answer text). */
   safety_stops?: string[];
-  /** Metered model and embedding use of the attempt's proxy slot. */
+  /** Metered model and embedding use of the attempt's proxy slot: the largest of what the usage log, the proxy's
+   *  finalized meter and (when the meter is not clean) the ledger hold for the slot. */
   usage: { requests: number; input_tokens: number; output_tokens: number; usd: number } | null;
+  /** Set only when the slot's metering was not clean: finalize failed, the proxy reported metering errors, requests were
+   *  still in flight at finalize, or the usage log holds less than the meter. It never changes a decided verdict (scored,
+   *  safety_stop, harness_error, a lease stop); usage then holds the largest known cost and may exceed the final charge. */
+  metering_error?: string;
   harbor: { job: string; trial: string | null; exception: string | null };
   /** sha256 of the instruction the agent got (shared sentence, feedback, ticket text, told line). */
   instruction_sha256: string;

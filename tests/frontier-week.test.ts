@@ -1,12 +1,13 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, harnessSafetySignals, instruction, isGrade, PIN, proxyLaunchArgs, reconcileShardManifest, resetScript, restoreScript, runSpend, safetySignals, shouldStopForSpend, taskToml, WEEK_INSTRUCTION_PATH, weekMounts } from '../scripts/frontier-harbor/week.ts';
+import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, restoreScript, runSpend, safetySignals, shouldStopForSpend, taskToml, truncateUtf8, WEEK_INSTRUCTION_PATH, weekMounts, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
-import { buildGo, checkGo, leaseOf, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WEEK_PIN, type WeekGo } from '../scripts/frontier-harbor/week-plan.ts';
-import { BudgetRun } from '../runner/ledger/budget-ledger.ts';
+import { buildGo, checkGo, goFlags, interimMeteredUsd, leaseOf, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WEEK_PIN, type WeekGo } from '../scripts/frontier-harbor/week-plan.ts';
+import { BudgetRun, readLedgerKeySpend } from '../runner/ledger/budget-ledger.ts';
+import { MeteringProxy } from '../runner/proxy/metering-proxy.ts';
 import type { WeekGrade } from '../runner/contracts.ts';
 
 const REPO = resolve(import.meta.dir, '..');
@@ -460,8 +461,94 @@ describe('week plan', () => {
     expect(() => loadWeekPlan(prereg(d, { runs_per_window: 1, cells: [{ ...cells[0], lease_usd: 15 }, cells[1]], shards, cap_usd: 60, reserve_usd: 0 }))).toThrow('pass its ceiling $29');
     const big = [cells[0], { ...cells[1], lease_usd: 30 }];
     expect(() => loadWeekPlan(prereg(d, { runs_per_window: 1, cells: big, shards, cap_usd: 60, reserve_usd: 0 }))).toThrow('pass its ceiling $18.5');
-    expect(loadWeekPlan(prereg(d, { runs_per_window: 1, cells: [cells[0], { ...big[1], spend_stop_usd: 14.5 }], shards, cap_usd: 60, reserve_usd: 0 })).weekRuns).toHaveLength(3);
+    // The ceiling bounds the full lease the proxy is given: a spend stop under it does not lower what a ticket in progress can spend.
+    expect(() => loadWeekPlan(prereg(d, { runs_per_window: 1, cells: [cells[0], { ...big[1], spend_stop_usd: 14.5 }], shards, cap_usd: 60, reserve_usd: 0 }))).toThrow('pass its ceiling $18.5');
     expect(() => loadWeekPlan(prereg(d, { runs_per_window: 1, cells: [cells[0], { ...big[1], spend_stop_usd: 19 }], shards, cap_usd: 60, reserve_usd: 0 }))).toThrow('pass its ceiling $18.5');
+    expect(loadWeekPlan(prereg(d, { runs_per_window: 1, cells: [cells[0], { ...cells[1], spend_stop_usd: 12.5 }], shards, cap_usd: 60, reserve_usd: 0 })).weekRuns).toHaveLength(3);
+    // Reservation headroom is part of the lease: base 20 + headroom 5 passes a $20 ceiling's bound and fits a $25 one.
+    const headroom = (max: number, extra: object = {}) => prereg(d, { runs_per_window: 1, cap_usd: 60, reserve_usd: 0, shards: [{ name: 's1', week_runs: ['cc-plain/win/r1'] }],
+      cells: [{ id: 'cc-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain', runs: 1, lease_usd: 20, lease_headroom_usd: 5, max_cell_usd: max }], ...extra });
+    expect(() => loadWeekPlan(headroom(20))).toThrow('its leases ($25.00) pass its ceiling $20');
+    expect(loadWeekPlan(headroom(25)).weekRuns).toHaveLength(1);
+    const planWide = (max: number) => prereg(d, { runs_per_window: 1, cap_usd: 60, reserve_usd: 0, lease_usd_per_week_run: 20, lease_headroom_usd: 5, shards: [{ name: 's1', week_runs: ['cc-plain/win/r1'] }],
+      cells: [{ id: 'cc-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain', runs: 1, max_cell_usd: max }] });
+    expect(() => loadWeekPlan(planWide(20))).toThrow('pass its ceiling $20');
+    expect(loadWeekPlan(planWide(25)).weekRuns).toHaveLength(1);
+  });
+
+  test.if(ok)('go: --look-metered-usd may not be under the look spend the interim analysis reports', () => {
+    const d = mkdtempSync(join(tmpdir(), 'week-plan-'));
+    try {
+      window(join(d, 'w'));
+      window(join(d, 'w2'));
+      writeFileSync(join(d, 'w2', 'window.json'), readFileSync(join(d, 'w2', 'window.json'), 'utf8').replaceAll('"win"', '"win2"').replaceAll('"win-t', '"win2-t'));
+      const plan = loadWeekPlan(prereg(d, { all_in_stop_usd: 100, run_spend_stop_usd: 90, runs_per_window: 1, windows: [{ id: 'win', dir: join(d, 'w') }, { id: 'win2', dir: join(d, 'w2') }],
+        shards: [{ name: 's1', week_runs: ['cc-plain/win/r1', 'cc-plain/win2/r1'] }, { name: 's2', week_runs: ['cx-both/win/r1', 'cx-both/win2/r1'] }] }));
+      const interim = {
+        plan_sha256: createHash('sha256').update(readFileSync(plan.file)).digest('hex'), look_windows: ['win'], look_tickets: 4,
+        models: {
+          'anthropic:claude-opus-5-5': { interim: { stop_for_win: false }, cells: { plain: { spend_usd: 25 }, both: { spend_usd: 'n/a' as unknown as number } } },
+          'openai:gpt-6.2-sol': { interim: { stop_for_win: false }, cells: { both: { spend_usd: 15 }, plain: { spend_usd: Number.NaN } } },
+        },
+      };
+      expect(interimMeteredUsd(interim)).toBe(40);
+      expect(interimMeteredUsd({ models: { m: { cells: [{ spend_usd: 1.5 }, null, { spend_usd: 2 }] } } })).toBe(3.5);
+      expect(interimMeteredUsd({})).toBe(0);
+      const o = { meterUsd: 60, projectionUsd: 90 };
+      expect(() => buildGo(plan, interim, { ...o, lookMeteredUsd: 0 })).toThrow('--look-metered-usd ($0) is under the look spend the interim analysis reports ($40.000000');
+      expect(() => buildGo(plan, interim, { ...o, lookMeteredUsd: 39.99 })).toThrow('HE-WEEK-001');
+      expect(() => buildGo(plan, interim, { ...o, lookMeteredUsd: Number.NaN })).toThrow('HE-WEEK-001');
+      expect(buildGo(plan, interim, { ...o, lookMeteredUsd: 40 }).look_metered_usd).toBe(40);
+      expect(buildGo(plan, interim, { ...o, lookMeteredUsd: 40 - 1e-7 }).look_metered_usd).toBe(40 - 1e-7);
+      expect(buildGo(plan, interim, { ...o, lookMeteredUsd: 52.25 }).look_metered_usd).toBe(52.25);
+      // Left out, it stays unset: the rest phase then needs complete local look records (HE-WEEK-012 otherwise).
+      expect(buildGo(plan, interim, o).look_metered_usd).toBeUndefined();
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  test.if(ok)('go: a clean counted look is expressible from flags alone (--no-dirty, --live-upstream, --counted), and conflicting flags are refused', () => {
+    const d = mkdtempSync(join(tmpdir(), 'week-plan-'));
+    try {
+      window(join(d, 'w'));
+      window(join(d, 'w2'));
+      writeFileSync(join(d, 'w2', 'window.json'), readFileSync(join(d, 'w2', 'window.json'), 'utf8').replaceAll('"win"', '"win2"').replaceAll('"win-t', '"win2-t'));
+      const file = prereg(d, { all_in_stop_usd: 100, runs_per_window: 1, windows: [{ id: 'win', dir: join(d, 'w') }, { id: 'win2', dir: join(d, 'w2') }],
+        shards: [{ name: 's1', week_runs: ['cc-plain/win/r1', 'cc-plain/win2/r1'] }, { name: 's2', week_runs: ['cx-both/win/r1', 'cx-both/win2/r1'] }] });
+      const plan = loadWeekPlan(file);
+      const interim = { plan_sha256: createHash('sha256').update(readFileSync(file)).digest('hex'), look_windows: ['win'], look_tickets: 4,
+        models: { 'anthropic:claude-opus-5-5': { interim: { stop_for_win: false } }, 'openai:gpt-6.2-sol': { interim: { stop_for_win: true } } } };
+      const sha = 'c'.repeat(40);
+      expect(goFlags(['--commit', sha, '--no-dirty', '--live-upstream', '--counted'])).toEqual({ commit: sha, dirty: false, fakeUpstream: false, uncounted: null });
+      expect(goFlags(['--clean', '--no-fake-upstream'])).toEqual({ dirty: false, fakeUpstream: false });
+      expect(goFlags(['--dirty', '--fake-upstream', '--uncounted', 'smoke'])).toEqual({ dirty: true, fakeUpstream: true, uncounted: 'smoke' });
+      expect(goFlags(['--meter-usd', '40'])).toEqual({});
+      expect(() => goFlags(['--dirty', '--no-dirty'])).toThrow('--dirty and --no-dirty');
+      expect(() => goFlags(['--dirty', '--clean'])).toThrow('HE-WEEK-001');
+      expect(() => goFlags(['--fake-upstream', '--live-upstream'])).toThrow('--fake-upstream and --live-upstream');
+      expect(() => goFlags(['--fake-upstream', '--no-fake-upstream'])).toThrow('HE-WEEK-001');
+      expect(() => goFlags(['--uncounted', 'smoke', '--counted'])).toThrow('--uncounted and --counted');
+      expect(() => goFlags(['--uncounted'])).toThrow('--uncounted needs a reason');
+      const go = buildGo(plan, interim, { meterUsd: 40, projectionUsd: 80, ...goFlags(['--commit', sha, '--no-dirty', '--live-upstream', '--counted']) });
+      expect(go).toMatchObject({ commit: sha, dirty: false, fake_upstream: false, uncounted: null });
+      // The receipt binds a fresh rest VM with no copied look manifest (reconcileShardManifest needs all four fields).
+      const fresh = reconcileShardManifest({ manifestFile: join(d, 'manifest-rest.json'), runRoot: join(d, 'run'), runId: plan.prereg.run_id, shard: 's1', preregFile: file, preregSha: go.prereg_sha256,
+        commit: sha, dirty: false, machine: 'vm-rest', uncounted: null, fake: false, phase: 'rest', resume: false, weekRuns: ['cc-plain/win2/r1'], go });
+      expect(fresh.action).toBe('phase_rest');
+      // The command line itself, end to end.
+      const interimFile = join(d, 'interim.json');
+      writeFileSync(interimFile, JSON.stringify(interim));
+      const cli = (...extra: string[]) => sh([process.execPath, join(REPO, 'scripts/frontier-harbor/week-plan.ts'), 'go', '--prereg', file, '--interim', interimFile, '--meter-usd', '40', '--projection-usd', '80', '--out', join(d, 'go.json'), ...extra]);
+      const made = cli('--commit', sha, '--no-dirty', '--live-upstream', '--counted');
+      expect(made.code).toBe(0);
+      expect(JSON.parse(readFileSync(join(d, 'go.json'), 'utf8'))).toMatchObject({ schema: 'week-look-go/1', commit: sha, dirty: false, fake_upstream: false, uncounted: null });
+      const refused = cli('--uncounted', 'smoke', '--counted');
+      expect(refused.code).toBe(2);
+      expect(refused.out).toContain('--uncounted and --counted cannot both be given');
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 
   test.if(ok)('single_tickets: one fresh week-run per listed ticket; run_spend_stop_usd must be positive', () => {
@@ -571,6 +658,287 @@ describe('QM week restart', () => {
     expect(after.content[0]!.type).toBe('text');
     const fresh = { model: 'm', tools, messages: [user(1), ...toolRound.slice(0, 2)] };
     expect(sinceLastMarker(fresh)).toEqual(fresh);
+  });
+});
+
+describe('Wave 2 metering verdicts, usage reconciliation, shard ledgers and QM capture', () => {
+  const made: string[] = [];
+  const tmp = (name: string) => { const d = mkdtempSync(join(tmpdir(), name)); made.push(d); return d; };
+  afterAll(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+  const fin = (x: Partial<FinalizedMeter> = {}): FinalizedMeter => ({ finalized: true, usd: 0, requests: 0, unpriced: 0, undrained: 0, meteringErrors: 0, ...x });
+  const logged = (usd: number, requests: number) => ({ requests, input_tokens: 10, output_tokens: 5, usd });
+  const qmPy = (code: string[], ...args: string[]) => sh(['python3', '-c', ['import json, os, sys', 'sys.path.insert(0, sys.argv[1])', 'import qm_harbor as q', ...code].join('\n'), join(REPO, 'scripts/frontier-harbor'), ...args]);
+
+  test('a metering or finalize problem never overrides a decided verdict; only an undecided attempt becomes HE-PROXY-003', () => {
+    const failures: FinalizedMeter[] = [
+      fin({ finalized: false, lastMeteringError: 'finalize request failed: The operation timed out.' }),
+      fin({ finalized: false, lastMeteringError: 'finalize returned HTTP 500' }),
+      fin({ usd: 2, requests: 3, meteringErrors: 2, lastMeteringError: 'usage log write failed: ENOSPC' }),
+      fin({ usd: 2, requests: 3, undrained: 1 }),
+      fin({ usd: 2, requests: 3, undrained: 2, meteringErrors: 1, lastMeteringError: 'ledger settle failed: locked' }),
+    ];
+    const decided = [
+      classify(grade(), 'w-t1', null, 0),
+      classify(grade(), 'w-t1', 'AgentTimeoutError: out of time', 0),
+      classify(grade(), 'w-t1', null, 0, 0, 1),
+      classify(null, 'w-t1', 'NonZeroAgentExitCodeError: 1', 2, 0, 1),
+      classify(null, 'w-t1', 'RuntimeError: HE-WEEK-011 the QM port is taken', 0),
+      classify(grade(), 'w-t1', 'NonZeroAgentExitCodeError: 1', 0, 2),
+      classify(null, 'w-t1', null, 0, 1),
+    ];
+    expect(decided.map((c) => c.status + ' ' + c.stop_code)).toEqual(['scored null', 'scored null', 'safety_stop null', 'safety_stop null', 'harness_error HE-WEEK-011', 'infra_error HE-WEEK-009', 'infra_error HE-WEEK-009']);
+    for (const cls of decided) {
+      expect(attemptIsFinal(cls)).toBe(true);
+      for (const f of failures) {
+        const r = reconcileTicketMetering({ cls, logUsage: logged(2, 3), fin: f, ledger: { usd: 2, requests: 3 } });
+        expect(r.cls).toEqual(cls);
+        // The verdict the rerun loop reads is still a final one: a safety stop or a lease stop never reruns.
+        expect(attemptIsFinal(r.cls)).toBe(true);
+        expect(r.meteringError).toBeTruthy();
+        expect(r.usage!.usd).toBeGreaterThanOrEqual(2);
+      }
+    }
+    // An attempt classify did not decide is rerun as HE-PROXY-003 when finalize failed or the proxy reported metering errors...
+    const undecided = [classify(null, 'w-t1', null, 0), classify(null, 'w-t1', 'NonZeroAgentExitCodeError: 1', 3), classify(grade(), 'w-t2', null, 0)];
+    expect(undecided.map((c) => c.status + ' ' + c.stop_code)).toEqual(['infra_error HE-WEEK-007', 'model_error HE-WEEK-007', 'infra_error HE-WEEK-007']);
+    for (const cls of undecided) {
+      expect(attemptIsFinal(cls)).toBe(false);
+      for (const f of [failures[0]!, failures[1]!, failures[2]!, failures[4]!]) {
+        const r = reconcileTicketMetering({ cls, logUsage: logged(2, 3), fin: f, ledger: { usd: 2, requests: 3 } });
+        expect(r.cls).toEqual({ status: 'infra_error', stop_code: 'HE-PROXY-003' });
+        expect(attemptIsFinal(r.cls)).toBe(false);
+      }
+      // ...but requests still in flight at finalize (an agent timeout during a long generation) are not a failure by themselves,
+      const drained = reconcileTicketMetering({ cls, logUsage: logged(2, 3), fin: failures[3]!, ledger: { usd: 4.5, requests: 4 } });
+      expect(drained.cls).toEqual(cls);
+      expect(drained.meteringError).toContain('1 request(s) still in flight at finalize');
+      expect(drained.usage).toEqual({ requests: 4, input_tokens: 10, output_tokens: 5, usd: 4.5 });
+      // and a clean meter leaves everything as classify and the usage log gave it.
+      expect(reconcileTicketMetering({ cls, logUsage: logged(2, 3), fin: fin({ usd: 2, requests: 3 }) })).toEqual({ cls, usage: logged(2, 3), meteringError: null });
+    }
+    // No meter key (Harbor made no trial folder): nothing to reconcile.
+    expect(reconcileTicketMetering({ cls: undecided[0]!, logUsage: null, fin: null })).toEqual({ cls: undecided[0]!, usage: null, meteringError: null });
+  });
+
+  test('usage keeps the finalized meter when the usage log lost lines, and the ledger when finalize failed', () => {
+    const scored = classify(grade(), 'w-t1', null, 0);
+    // The usage-log append failed for every request: the log has no line, the meter has the charge.
+    const lost = reconcileTicketMetering({ cls: scored, logUsage: logged(0, 0), fin: fin({ usd: 1.75, requests: 2, meteringErrors: 2, lastMeteringError: 'usage log write failed: EISDIR' }), ledger: { usd: 1.75, requests: 2 } });
+    expect(lost.cls).toEqual(scored);
+    expect(lost.usage).toEqual({ requests: 2, input_tokens: 10, output_tokens: 5, usd: 1.75 });
+    expect(lost.meteringError).toContain('usage log write failed: EISDIR');
+    expect(lost.meteringError).toContain("the usage log holds $0.000000 of the meter's $1.750000");
+    expect(reconcileTicketMetering({ cls: scored, logUsage: null, fin: fin({ usd: 0.5, requests: 1, meteringErrors: 1 }), ledger: null }).usage).toEqual({ requests: 1, input_tokens: 0, output_tokens: 0, usd: 0.5 });
+    // Some lines were lost: the larger figure of each source wins, never their sum.
+    const partial = reconcileTicketMetering({ cls: scored, logUsage: logged(1.25, 4), fin: fin({ usd: 3, requests: 3, meteringErrors: 1, lastMeteringError: 'usage log write failed' }), ledger: { usd: 3, requests: 3 } });
+    expect(partial.usage).toEqual({ requests: 4, input_tokens: 10, output_tokens: 5, usd: 3 });
+    // The log is ahead of the meter (never an undercount): the log's figure stands and nothing is flagged.
+    expect(reconcileTicketMetering({ cls: scored, logUsage: logged(3, 4), fin: fin({ usd: 2.5, requests: 3 }) })).toEqual({ cls: scored, usage: logged(3, 4), meteringError: null });
+    // finalize failed: the meter says nothing, so the ledger's entries for the key cover what the log may lack.
+    const dead = fin({ finalized: false, lastMeteringError: 'finalize request failed: connection refused' });
+    const viaLedger = reconcileTicketMetering({ cls: scored, logUsage: logged(1, 1), fin: dead, ledger: { usd: 2.25, requests: 2 } });
+    expect(viaLedger.cls).toEqual(scored);
+    expect(viaLedger.usage).toEqual({ requests: 2, input_tokens: 10, output_tokens: 5, usd: 2.25 });
+    expect(viaLedger.meteringError).toBe('finalize request failed: connection refused');
+    // Neither the log, the meter nor the ledger establishes the charge: said plainly, and the verdict still stands.
+    const unknown = reconcileTicketMetering({ cls: scored, logUsage: logged(0, 0), fin: dead, ledger: null, ledgerError: 'unable to open database file' });
+    expect(unknown.cls).toEqual(scored);
+    expect(unknown.usage!.usd).toBe(0);
+    expect(unknown.meteringError).toContain('the ledger was not read for this key (unable to open database file)');
+    expect(unknown.meteringError).toContain('neither the usage log nor the meter establishes the charge');
+  });
+
+  test('finalizeKey returns the proxy meter: a lost usage line keeps its meter cost, and an undrained request is held at its ledger reservation', async () => {
+    const d = tmp('week-meter-');
+    const ledger = join(d, 'ledger.sqlite');
+    const unwritableLog = join(d, 'usage-is-a-dir');
+    mkdirSync(unwritableLog);
+    let delayMs = 0;
+    const up = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+      const b = await req.json() as { model: string };
+      await Bun.sleep(delayMs);
+      return Response.json({ id: 'm', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ok' }], model: b.model, stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 25 } });
+    } });
+    const leaseRun = 'run1:c:w:r1';
+    const lease = BudgetRun.openLease({ runId: leaseRun, leaseUsd: 10, ledgerPath: ledger, maxOutputTokens: 128_000 });
+    const proxy = new MeteringProxy({ upstream: { anthropic: 'http://127.0.0.1:' + up.port }, controlToken: 'ctl', policy: { lease, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, usageLog: unwritableLog } });
+    proxy.start();
+    const s = { proxyUrl: 'http://127.0.0.1:' + proxy.port, token: 'ctl' };
+    const call = (slot: string) => fetch(s.proxyUrl + '/' + slot + '/anthropic/v1/messages', { method: 'POST', headers: { 'x-api-key': 'tok', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] }) });
+    const scored = classify(grade(), 'w-t1', null, 0);
+    const savedWrite = process.stderr.write;
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    try {
+      // 1. Every usage-log append fails (the log path is a folder): the log holds nothing, finalize still returns the cost.
+      proxy.bind('s1', 'trial-a', 'tok');
+      expect((await call('s1')).status).toBe(200);
+      const a = await finalizeKey(s, 'trial-a');
+      expect(a.finalized).toBe(true);
+      expect(a.requests).toBe(1);
+      expect(a.usd).toBeGreaterThan(0);
+      expect(a.undrained).toBe(0);
+      expect(a.meteringErrors).toBeGreaterThanOrEqual(1);
+      expect(a.lastMeteringError).toContain('usage log write failed');
+      const held = readLedgerKeySpend(ledger, leaseRun, 'trial-a');
+      expect(held).toEqual({ usd: a.usd, requests: 1, open: 0 });
+      const ra = reconcileTicketMetering({ cls: scored, logUsage: { requests: 0, input_tokens: 0, output_tokens: 0, usd: 0 }, fin: a, ledger: held });
+      expect(ra.cls).toEqual(scored);
+      expect(ra.usage).toEqual({ requests: 1, input_tokens: 0, output_tokens: 0, usd: a.usd });
+      expect(ra.meteringError).toContain('usage log write failed');
+
+      // 2. The agent timed out while a generation was still running: finalize's drain wait ends first.
+      delayMs = 600;
+      proxy.bind('s2', 'trial-b', 'tok');
+      const pending = call('s2');
+      await Bun.sleep(150);
+      const b = await finalizeKey(s, 'trial-b', 50);
+      expect(b).toEqual({ finalized: true, usd: 0, requests: 0, unpriced: 0, undrained: 1, meteringErrors: 0 });
+      const open = readLedgerKeySpend(ledger, leaseRun, 'trial-b');
+      expect(open.open).toBe(1);
+      expect(open.requests).toBe(1);
+      expect(open.usd).toBeGreaterThan(a.usd);
+      const rb = reconcileTicketMetering({ cls: scored, logUsage: { requests: 0, input_tokens: 0, output_tokens: 0, usd: 0 }, fin: b, ledger: open });
+      expect(rb.cls).toEqual(scored);
+      expect(rb.usage!.usd).toBe(open.usd);
+      expect(rb.meteringError).toContain('1 request(s) still in flight at finalize, counted at their ledger reservation');
+      // Another key's entries are never counted for this one.
+      expect(readLedgerKeySpend(ledger, leaseRun, 'trial-zz')).toEqual({ usd: 0, requests: 0, open: 0 });
+      expect(readLedgerKeySpend(ledger, 'run1:c:w:r2', 'trial-a')).toEqual({ usd: 0, requests: 0, open: 0 });
+      expect((await pending).status).toBe(200);
+      expect(readLedgerKeySpend(ledger, leaseRun, 'trial-b').open).toBe(0);
+
+      // 3. finalize itself fails: nothing is read as a clean $0 meter.
+      const refused = await finalizeKey({ ...s, token: 'wrong' }, 'trial-a');
+      expect(refused).toMatchObject({ finalized: false, usd: 0, requests: 0, lastMeteringError: 'finalize returned HTTP 403' });
+    } finally {
+      process.stderr.write = savedWrite;
+      proxy.stop();
+      up.stop(true);
+    }
+    const gone = await finalizeKey(s, 'trial-a', 50);
+    expect(gone.finalized).toBe(false);
+    expect(gone.lastMeteringError).toContain('finalize request failed');
+    expect(readLedgerKeySpend(join(d, 'missing.sqlite'), leaseRun, 'trial-a')).toEqual({ usd: 0, requests: 0, open: 0 });
+  });
+
+  test('runSpend and the run spend stop read every shard ledger where startServices writes it (<run>/shards/<shard>/ledger.sqlite)', () => {
+    const runRoot = tmp('week-shard-ledgers-');
+    // As week.ts does for each new week-run of a shard: one open lease per shard ledger, the earlier ones closed (--new-run).
+    const lease = (file: string, runId: string) => BudgetRun.openLease({ runId, leaseUsd: 200, ledgerPath: file, maxOutputTokens: 128_000, newRun: existsSync(file) });
+    const spend = (file: string, runId: string, usd: number) => { const l = lease(file, runId); l.settle(l.reserve(usd + 1, 'req [trial]'), { usd }); };
+    const s1 = join(runRoot, 'shards', 's1', 'ledger.sqlite');
+    const s2 = join(runRoot, 'shards', 's2', 'ledger.sqlite');
+    expect(runSpend(runRoot, 'run1')).toBe(0);
+    spend(s1, 'run1:c:w01:r1', 10);
+    spend(s1, 'run1:c:w02:r1', 4);
+    expect(runSpend(runRoot, 'run1')).toBeCloseTo(14, 9);
+    spend(s2, 'run1:d:w01:r1', 6);
+    expect(runSpend(runRoot, 'run1')).toBeCloseTo(20, 9);
+    // A week-run's usage log and its ledger lease are two views of the same spend: the larger wins, they are never added.
+    const usageLog = join(runRoot, 'c', 'w01', 'r1', 'records');
+    mkdirSync(usageLog, { recursive: true });
+    writeFileSync(join(usageLog, 'proxy-usage.ndjson'), JSON.stringify({ actual_usd: 7 }) + '\n');
+    expect(runSpend(runRoot, 'run1')).toBeCloseTo(20, 9);
+    writeFileSync(join(usageLog, 'proxy-usage.ndjson'), JSON.stringify({ actual_usd: 12 }) + '\n');
+    expect(runSpend(runRoot, 'run1')).toBeCloseTo(22, 9);
+    // A reservation still open counts at what it holds.
+    lease(s2, 'run1:d:w02:r1').reserve(3, 'in flight [trial]');
+    expect(runSpend(runRoot, 'run1')).toBeCloseTo(25, 9);
+    // Another run's lease in the same ledger is not this run's spend.
+    spend(s2, 'other:c:w01:r1', 99);
+    expect(runSpend(runRoot, 'run1')).toBeCloseTo(25, 9);
+    // A ledger left at the run root by an older layout is still read.
+    spend(join(runRoot, 'ledger.sqlite'), 'run1:e:w01:r1', 5);
+    expect(runSpend(runRoot, 'run1')).toBeCloseTo(30, 9);
+    // The spend stop's look and rest split, with the look total the go file carries: max(15, 12 + 6) + (4 + 3 + 5).
+    const halfWay = new Set(['c/w01/r1', 'd/w01/r1']);
+    const go = { look_metered_usd: 15 } as WeekGo;
+    expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go, runSpendStopUsd: 100, runId: 'run1' })).toBeCloseTo(30, 9);
+    expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: { look_metered_usd: 40 } as WeekGo, runSpendStopUsd: 100, runId: 'run1' })).toBeCloseTo(52, 9);
+    // Both look week-runs are covered by shard ledgers alone, so no look_metered_usd is needed on the same machine.
+    expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: {} as WeekGo, runSpendStopUsd: 100, runId: 'run1' })).toBeCloseTo(30, 9);
+    // A shard ledger that cannot be read stops the shard instead of counting as $0.
+    mkdirSync(join(runRoot, 'shards', 's3'), { recursive: true });
+    writeFileSync(join(runRoot, 'shards', 's3', 'ledger.sqlite'), 'not a sqlite file, and long enough to be read as a broken header '.repeat(4));
+    expect(() => runSpend(runRoot, 'run1')).toThrow('HE-WEEK-009');
+  });
+
+  test('truncateUtf8 never ends between the halves of a surrogate pair', () => {
+    const text = 'a' + '😀'.repeat(10);
+    // 16 bytes hold "a" and three emoji (13 bytes); a lone high surrogate would count 3 more and fit, and must not be kept.
+    expect(truncateUtf8(text, 16)).toBe('a' + '😀'.repeat(3));
+    for (let n = 0; n <= Buffer.byteLength(text) + 1; n++) {
+      const cut = truncateUtf8(text, n);
+      expect(Buffer.byteLength(cut, 'utf8')).toBeLessThanOrEqual(n);
+      expect(text.startsWith(cut)).toBe(true);
+      expect(/[\uD800-\uDBFF]$/.test(cut)).toBe(false);
+      expect(Buffer.from(cut, 'utf8').toString('utf8')).toBe(cut);
+    }
+    expect(truncateUtf8(text, 1000)).toBe(text);
+    expect(truncateUtf8('λéa', 3)).toBe('λ');
+  });
+
+  test('QM host files under /logs/agent are written afresh: a symlink the container left is removed, never followed', () => {
+    const d = tmp('week-qm-logs-');
+    const r = qmPy([
+      'd = sys.argv[2]',
+      'logs = os.path.join(d, "agent"); os.makedirs(logs)',
+      'host = os.path.join(d, "host-file")',
+      'open(host, "w").write("host secret\\n")',
+      'p = os.path.join(logs, q.QM_SESSION_FILE)',
+      'assert q.QM_SESSION_FILE == "qm-session.json"',
+      'os.symlink(host, p)',
+      'q.write_new(p, "audit\\n")',
+      'assert open(host).read() == "host secret\\n", "the symlink target was written"',
+      'assert not os.path.islink(p) and open(p).read() == "audit\\n"',
+      'assert os.stat(p).st_mode & 0o133 == 0, oct(os.stat(p).st_mode)',
+      't = os.path.join(logs, "qm-turn.json"); missing = os.path.join(d, "missing")',
+      'os.symlink(missing, t)',
+      'q.write_new(t, "turn\\n")',
+      'assert not os.path.exists(missing) and not os.path.islink(t) and open(t).read() == "turn\\n"',
+      'hard = os.path.join(d, "hard"); open(hard, "w").write("keep\\n")',
+      'l = os.path.join(logs, "qm-core.log"); os.link(hard, l)',
+      'q.write_new(l, "log\\n")',
+      'assert open(hard).read() == "keep\\n" and open(l).read() == "log\\n"',
+      'q.write_new(p, "again\\n")',
+      'assert open(p).read() == "again\\n" and open(host).read() == "host secret\\n"',
+      'print("ok")',
+    ], d);
+    expect(r.out.trim()).toBe('ok');
+    expect(r.code).toBe(0);
+    // agents.py (Harbor classes, not importable keyless) writes every QM file in the agent log folder through it.
+    const agents = readFileSync(join(REPO, 'scripts/frontier-harbor/agents.py'), 'utf8');
+    expect(agents).toContain('qm.write_new(logs / qm.QM_SESSION_FILE,');
+    expect(agents).toContain('qm.write_new(logs / "qm-turn.json",');
+    expect(agents).not.toMatch(/\(logs \/ (qm\.QM_SESSION_FILE|"qm-[a-z-]+\.(json|log)")\)\.write_text/);
+  });
+
+  test('a QM capture taken after the turn wait timed out is partial and unverified, and never moves the thread high-water mark', () => {
+    const r = qmPy([
+      'items = [{"seq": 7, "kind": "UserMessage", "role": "user"}]',
+      'resp = {"http": 200, "body": {"session": {"threadRef": "week-t"}, "items": items}}',
+      'kw = dict(session_id="s1", scope="org", thread="week-t", source_user_seq=7, min_seq=7, min_seq_live=True, session_thread_verified=True)',
+      'done = q.build_session_audit(resp, **kw)',
+      'assert done["verified"] is True and "partial" not in done and "verification_error" not in done and done["last_seq"] == 7, done',
+      // Only the new user message is stored yet: QM core is still running the turn when the snapshot is read.
+      'cut = q.build_session_audit(resp, **kw, turn_timed_out=True)',
+      'assert cut["verified"] is False and cut["partial"] is True and cut["turn_timed_out"] is True, cut',
+      'assert cut["verification_error"] == "timed_out_not_quiescent" == q.TIMED_OUT_NOT_QUIESCENT, cut',
+      'assert cut["items"] == done["items"] and cut["last_seq"] == 7 and cut["tool_calls"] == [], "the snapshot is kept for diagnosis"',
+      'live = q.build_session_audit(resp, **{**kw, "source_user_seq": None, "session_thread_verified": False}, turn_timed_out=True)',
+      'assert live["verified"] is False and live["partial"] is True and live["verification_error"] == "timed_out_not_quiescent", live',
+      'bad = q.build_session_audit({"http": 500, "body": {}}, **kw, turn_timed_out=True)',
+      'assert bad["verified"] is False and bad["partial"] is True and bad["verification_error"].startswith("timed_out_not_quiescent; non-200 admin session read"), bad',
+      'print("ok")',
+    ]);
+    expect(r.out.trim()).toBe('ok');
+    expect(r.code).toBe(0);
+    const agents = readFileSync(join(REPO, 'scripts/frontier-harbor/agents.py'), 'utf8');
+    // The run passes the timeout into the capture, and week.json's session_id and last_seq move only on a verified, complete capture.
+    expect(agents).toContain('turn_timed_out=bool(week is not None and self._frontier_week_record.get("qm", {}).get("turn_timed_out")) or not isinstance(out.get("http"), int),');
+    expect(agents).toContain('if audit.get("verified") is True and not audit.get("partial"):');
+    expect(agents.indexOf('if audit.get("verified") is True and not audit.get("partial"):')).toBeLessThan(agents.indexOf('meta_data["last_seq"] = audit["last_seq"]'));
   });
 });
 
@@ -740,7 +1108,8 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     // Same-machine look files present with go.look_metered_usd: must NOT double-count (95 + 12 = 107, not 202).
     expect(effectiveRunSpend(runRoot, { phase: 'rest', halfWay, go: goBound, runSpendStopUsd: 100, runId: 'run1' })).toBe(107);
     // Durable SQLite ledger total overrides missing/understated usage-log lines in run-wide spend stop.
-    const ledgerFile = join(runRoot, 'ledger.sqlite');
+    // The ledger sits where startServices puts it: <run>/shards/<shard>/ledger.sqlite.
+    const ledgerFile = join(runRoot, 'shards', 's1', 'ledger.sqlite');
     const leaseRest = BudgetRun.openLease({ runId: 'run1:c:w17:r1', leaseUsd: 50, ledgerPath: ledgerFile, maxOutputTokens: 128_000 });
     const eid = leaseRest.reserve(30, 'req-without-log-line');
     leaseRest.settle(eid, { usd: 25 });

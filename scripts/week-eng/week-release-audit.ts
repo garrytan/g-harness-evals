@@ -28,21 +28,18 @@ export function qmSessionOf(root: string, t: WeekTicketTrial): string | null {
   return join(root, t.week_run, 'records', 'jobs', t.harbor.job, t.harbor.trial, 'agent', 'qm-session.json');
 }
 
-/** Convert a structured QM turn-server audit capture (qm-turn-audit/1 or raw admin session reply) into release-fetch-audit
- *  Calls. Fails closed (returns null) on non-200 HTTP, unverified identity/ticket boundary, truncated has_more/hasMore
- *  pages, empty audit slices, or malformed item sequences. */
+/** Convert a verified structured QM turn-server audit capture (schema qm-turn-audit/1) into release-fetch-audit Calls.
+ *  Fails closed (returns null) on any non-audit/legacy raw session reply, non-200 HTTP, unverified identity or ticket
+ *  boundary, partial/non-quiescent timed-out snapshot, truncated has_more/hasMore pages, empty slices, or malformed items. */
 export function readQmCalls(doc: unknown): Call[] | null {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
   const o = doc as Record<string, unknown>;
-  const isAudit = o.schema === 'qm-turn-audit/1';
-  const http = o.http;
-  if (http !== 200) return null;
-  if (isAudit && o.verified !== true) return null;
-  if (!isAudit && o.verified === false) return null;
-  const body = !isAudit && o.body && typeof o.body === 'object' && !Array.isArray(o.body) ? (o.body as Record<string, unknown>) : o;
-  if (body.has_more === true || body.hasMore === true) return null;
-  const rawList = Array.isArray(body.items) ? body.items : Array.isArray(body.entries) ? body.entries : null;
-  if (!rawList || (isAudit && rawList.length === 0)) return null;
+  if (o.schema !== 'qm-turn-audit/1') return null;
+  if (o.http !== 200) return null;
+  if (o.verified !== true || o.partial === true) return null;
+  if (o.has_more === true || o.hasMore === true) return null;
+  const rawList = Array.isArray(o.items) ? o.items : null;
+  if (!rawList || rawList.length === 0) return null;
   const entries: Entry[] = [];
   try {
     for (const row of rawList) {

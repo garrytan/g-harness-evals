@@ -516,6 +516,19 @@ def session_high_water(session_response: dict[str, Any] | None) -> tuple[int | N
     return (max(seqs) + 1 if seqs else 0), True
 
 
+TIMED_OUT_NOT_QUIESCENT = "timed_out_not_quiescent"
+
+
+def write_new(path: str | Path, text: str) -> None:
+    """Writes a file under /logs/agent afresh (the pattern of scripts/mcp-at-scale/agents_qm.py write_new). The agent's
+    container can write that directory, so whatever it left at the path, a file or a symlink, is removed and never
+    followed, and a path that reappears in between fails the write instead of truncating a host file."""
+    path = Path(path)
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644), "w") as f:
+        f.write(text)
+
+
 def build_session_audit(
     session_response: dict[str, Any] | None,
     *,
@@ -526,10 +539,15 @@ def build_session_audit(
     min_seq: int | None = None,
     min_seq_live: bool = False,
     session_thread_verified: bool | None = None,
+    turn_timed_out: bool = False,
 ) -> dict[str, Any]:
     """Build the structured per-turn QM audit record saved as /logs/agent/qm-session.json.
     In multi-ticket week sessions, slices items starting at source_user_seq (or pre-turn min_seq) and verifies both
-    thread identity and a current-ticket user/turn boundary so stale or unrelated slices fail closed."""
+    thread identity and a current-ticket user/turn boundary so stale or unrelated slices fail closed.
+    turn_timed_out: the harness gave up waiting for the turn while QM core was still running it, so the read is a
+    mid-flight snapshot (tool calls may follow it before core stops). The record keeps the items for diagnosis and is
+    marked partial and unverified (verification_error timed_out_not_quiescent, before any other error), so no audit
+    takes it for the turn's complete capture."""
     http = session_response.get("http") if isinstance(session_response, dict) else None
     body = session_response.get("body") if isinstance(session_response, dict) else None
     body = body if isinstance(body, dict) else {}
@@ -567,6 +585,8 @@ def build_session_audit(
                     verification_error = "missing source_user_seq without live pre-turn high-water mark"
                 elif not sliced or not any(_is_user_boundary_item(it) and (s := _item_seq(it)) is not None and s >= min_seq for it in sliced):
                     verification_error = "no current-ticket user boundary item found after live pre-turn high-water mark"
+    if turn_timed_out:
+        verification_error = TIMED_OUT_NOT_QUIESCENT + (f"; {verification_error}" if verification_error else "")
     verified = verification_error is None
     return {
         "schema": "qm-turn-audit/1",
@@ -581,6 +601,7 @@ def build_session_audit(
         "has_more": has_more,
         "verified": verified,
         **({"verification_error": verification_error} if verification_error else {}),
+        **({"partial": True, "turn_timed_out": True} if turn_timed_out else {}),
         "total_items": len(raw_items) if raw_items is not None else 0,
         "last_seq": last_seq,
         "items": sliced,

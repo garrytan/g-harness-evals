@@ -13,9 +13,11 @@ no ticket text, prompt or model output is copied into either file.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
+import shlex
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -43,17 +45,72 @@ _GSTACK_SKILLS = frozenset({
 })
 _SKILL_TOOLS = frozenset({"Skill", "skill", "skill_view"})
 _READ_TOOLS = frozenset({"Read", "read_file", "view_file", "open_file", "files"})
+_SEARCH_TOOLS = frozenset({"Grep", "grep", "ripgrep", "search_files"})
 _SHELL_TOOLS = frozenset({"Bash", "bash", "exec", "exec_command", "shell", "shell_command", "local_shell", "run_command", "terminal", "execute"})
 _GSTACK_SKILL_DOC_RE = re.compile(
     r"(?:(?:^|[\s'\"/(=])(?:(?:\.codex|\.agents)/skills/(?:gstack(?:/([\w.-]+))?|gstack-([\w.-]+))|\.claude/skills/(?:gstack(?:/([\w.-]+))?|([\w.-]+)))|/opt/gstack-bundle/gstack(?:/([\w.-]+))?)/(?:SKILL\.md|sections/[\w.-]+\.md)(?=$|[\s'\"\\);|&])"
 )
-_SHELL_SEG_RE = re.compile(r";|&&|\|\||\||\n")
-_SHELL_READ_CMD_RE = re.compile(r"^(?:cat|head|tail|sed|awk|nl|less|more|bat|python3?|node|bun|perl|ruby|jq)\b")
+_GSTACK_SKILL_DIR_RE = re.compile(
+    r"(?:(?:^|[\s'\"/(=])(?:(?:\.codex|\.agents)/skills/(?:gstack(?:/([\w.-]+))?|gstack-([\w.-]+))|\.claude/skills/(?:gstack(?:/([\w.-]+))?|([\w.-]+)))|/opt/gstack-bundle/gstack(?:/([\w.-]+))?)/?(?=$|[\s'\"\\);|&])"
+)
+def _split_shell_segments(cmd: str) -> list[str]:
+    """Split a shell command on unquoted ;, &&, ||, |, and newlines while preserving quoted scripts."""
+    segs: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if quote is not None:
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                buf.append(ch)
+                buf.append(cmd[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(ch)
+            buf.append(cmd[i + 1])
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in (";", "\n", "|"):
+            segs.append("".join(buf))
+            buf = []
+            if ch == "|" and i + 1 < n and cmd[i + 1] == "|":
+                i += 2
+            else:
+                i += 1
+            continue
+        if ch == "&" and i + 1 < n and cmd[i + 1] == "&":
+            segs.append("".join(buf))
+            buf = []
+            i += 2
+            continue
+        buf.append(ch)
+        i += 1
+    if buf:
+        segs.append("".join(buf))
+    return segs
+_SHELL_READ_CMD_RE = re.compile(r"^(?:cat|head|tail|sed|awk|nl|less|more|bat|jq)\b")
+_SHELL_SEARCH_CMD_RE = re.compile(r"^(?:grep|egrep|fgrep|rg|ag)\b")
+_RG_FILE_LIST_RE = re.compile(r"(?:^|\s)--files(?=$|\s)")
 _SHELL_WRAPPER_RE = re.compile(r"^(?:env|timeout|stdbuf|nohup|nice|time|sudo|command|exec)\b")
+_SHELL_BIN_RE = re.compile(r"^(?:bash|sh|zsh|dash)$")
+_CODE_INTERP_RE = re.compile(r"^(?:bun|node|python3?|ruby|perl)$")
 _SHELL_INTERP_RE = re.compile(r"^(?:bash|sh|zsh|dash|bun|node|python3?|ruby|perl)$")
-_GSTACK_BIN_RE = re.compile(r"(?:^|/)(?:gstack-(?!code-|gbrain-)([\w.-]+)|(?:skills/gstack|/opt/gstack-bundle/gstack)(?:/[\w.-]+)*/bin/(?!gstack-code-|gstack-gbrain-)([\w.-]+))$")
+_GSTACK_BIN_RE = re.compile(r"^(?:[^\s]*/)?(?:gstack-(?!code-|gbrain-|bundle$)([\w.-]+)|(?:skills/gstack|/opt/gstack-bundle/gstack)(?:/[\w.-]+)*/bin/(?!gstack-code-|gstack-gbrain-)([\w.-]+))$")
 _EXEC_CMD_LIT_RE = re.compile(r"\bcmd\s*:\s*(\"(?:[^\"\\]|\\.)*\"|\'(?:[^\'\\]|\\.)*\'|\x60(?:[^\x60\\]|\\.)*\x60)")
-_CODE_READ_RE = re.compile(r"\b(?:readFileSync|readFile|open|Path)\s*\(")
+_CODE_READ_RE = re.compile(r"\b(?:readFileSync|readFile|open)\s*\(|\.(?:read_text|read_bytes|read|readlines)\s*\(|\b(?:File|IO)\.read\s*\(|\bBun\.file\s*\([^)]*\)\.(?:text|bytes|arrayBuffer|stream)\s*\(")
 
 
 def _is_known_gstack_skill(name: str) -> bool:
@@ -72,8 +129,8 @@ def _is_known_gstack_skill(name: str) -> bool:
     return False
 
 
-def _skill_doc_activated(text: str) -> bool:
-    for m in _GSTACK_SKILL_DOC_RE.finditer(text):
+def _match_gstack_skill_path(pattern: re.Pattern[str], text: str) -> bool:
+    for m in pattern.finditer(text):
         g1, g2, g3, g4, g5 = m.groups()
         if g4 is not None:
             if _is_known_gstack_skill(g4):
@@ -86,6 +143,59 @@ def _skill_doc_activated(text: str) -> bool:
             if sub is None or _is_known_gstack_skill(sub):
                 return True
     return False
+
+
+def _skill_doc_activated(text: str) -> bool:
+    return _match_gstack_skill_path(_GSTACK_SKILL_DOC_RE, text)
+
+
+def _skill_dir_activated(text: str) -> bool:
+    return _match_gstack_skill_path(_GSTACK_SKILL_DIR_RE, text)
+
+
+def _skip_env_and_wrappers(tokens: list[str]) -> int:
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i].strip("'\"")
+        if not tok:
+            i += 1
+            continue
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tok):
+            i += 1
+            continue
+        base = tok.rsplit("/", 1)[-1]
+        if _SHELL_WRAPPER_RE.match(base):
+            i += 1
+            while i < len(tokens) and (tokens[i].startswith("-") or re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", tokens[i])):
+                i += 1
+            continue
+        break
+    return i
+
+
+def _extract_shell_c_script(tokens: list[str]) -> str | None:
+    """When tokens invoke sh/bash/zsh/dash with -c / -lc / -ec, return the raw script argument."""
+    i = _skip_env_and_wrappers(tokens)
+    if i >= len(tokens):
+        return None
+    base = tokens[i].strip("'\"").rsplit("/", 1)[-1]
+    if not _SHELL_BIN_RE.match(base):
+        return None
+    j = i + 1
+    while j < len(tokens):
+        tok = tokens[j]
+        if tok == "--":
+            return None
+        if tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:]:
+            return tokens[j + 1] if j + 1 < len(tokens) else None
+        if tok == "-o":
+            j += 2
+            continue
+        if tok.startswith("-"):
+            j += 1
+            continue
+        return None
+    return None
 
 
 def _extract_shell_commands(fn_name: str, args: Any) -> list[str]:
@@ -103,8 +213,12 @@ def _extract_shell_commands(fn_name: str, args: Any) -> list[str]:
         v = args.get(k)
         if isinstance(v, str) and v:
             out.append(v)
-        elif isinstance(v, list):
-            out.append(" ".join(str(x) for x in v))
+        elif isinstance(v, list) and v:
+            parts = [str(x) for x in v]
+            inner = _extract_shell_c_script(parts)
+            if inner:
+                out.append(inner)
+            out.append(shlex.join(parts))
     inp = args.get("input")
     if isinstance(inp, str) and inp:
         if fn_name == "exec":
@@ -123,26 +237,15 @@ def _extract_shell_commands(fn_name: str, args: Any) -> list[str]:
     return out
 
 
-def _segment_runs_gstack_helper(seg: str) -> bool:
-    s = seg.strip().lstrip("(").strip()
-    if not s:
-        return False
-    tokens = re.split(r"\s+", s)
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i].strip("'\"")
-        if not tok:
-            i += 1
-            continue
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tok):
-            i += 1
-            continue
-        if _SHELL_WRAPPER_RE.match(tok):
-            i += 1
-            while i < len(tokens) and (tokens[i].startswith("-") or re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", tokens[i])):
-                i += 1
-            continue
-        break
+def _split_tokens(seg: str) -> list[str]:
+    try:
+        return shlex.split(seg)
+    except ValueError:
+        return re.split(r"\s+", seg)
+
+
+def _segment_runs_gstack_helper(tokens: list[str]) -> bool:
+    i = _skip_env_and_wrappers(tokens)
     if i >= len(tokens):
         return False
     cmd = tokens[i].strip("'\"")
@@ -158,9 +261,46 @@ def _segment_runs_gstack_helper(seg: str) -> bool:
     return False
 
 
+def _shell_command_activates(cmd: str, *, depth: int = 0) -> bool:
+    if depth > 3 or not cmd:
+        return False
+    for seg in _split_shell_segments(cmd):
+        s = seg.strip().lstrip("(").strip()
+        if not s:
+            continue
+        tokens = _split_tokens(s)
+        if not tokens:
+            continue
+        inner = _extract_shell_c_script(tokens)
+        if inner is not None:
+            if _shell_command_activates(inner, depth=depth + 1):
+                return True
+            continue
+        if _segment_runs_gstack_helper(tokens):
+            return True
+        i = _skip_env_and_wrappers(tokens)
+        if i >= len(tokens):
+            continue
+        verb = tokens[i].strip("'\"").rsplit("/", 1)[-1]
+        rest = " ".join(tokens[i + 1:])
+        if _SHELL_READ_CMD_RE.match(verb) and _skill_doc_activated(rest):
+            return True
+        if _SHELL_SEARCH_CMD_RE.match(verb):
+            if verb == "rg" and _RG_FILE_LIST_RE.search(rest):
+                continue
+            if _skill_doc_activated(rest) or _skill_dir_activated(rest):
+                return True
+        if _CODE_INTERP_RE.match(verb) and _CODE_READ_RE.search(s) and _skill_doc_activated(s):
+            return True
+        if re.search(r"<\s*['\"]?[^\s'\"]*(?:SKILL\.md|sections/[\w.-]+\.md)", s) and _skill_doc_activated(s):
+            return True
+    return False
+
+
 def is_gstack_activation(fn_name: str, args: Any) -> bool:
-    """True when a tool call genuinely invokes a gstack skill, reads a gstack SKILL.md/section doc, or runs a gstack
-    helper binary; False for incidental mentions such as `rg --files /opt/gstack-bundle`, `ls`, or gbrain-only helpers."""
+    """True when a tool call genuinely invokes a gstack skill, reads or content-searches a gstack SKILL.md/section doc,
+    or runs a gstack helper binary; False for file listings (`rg --files`, `ls`), non-read interpreter commands
+    (`python -c "print(...)"`, `os.path.exists(...)`), or gbrain-only helpers."""
     parsed = args
     if isinstance(args, str):
         try:
@@ -175,19 +315,15 @@ def is_gstack_activation(fn_name: str, args: Any) -> bool:
             return False
         path = str(parsed.get("file_path") or parsed.get("path") or "")
         return _skill_doc_activated(path)
+    if fn_name in _SEARCH_TOOLS and isinstance(parsed, dict):
+        path = str(parsed.get("path") or parsed.get("file_path") or "")
+        return _skill_doc_activated(path) or _skill_dir_activated(path)
     if fn_name in _SHELL_TOOLS:
         for cmd in _extract_shell_commands(fn_name, parsed):
-            if _CODE_READ_RE.search(cmd) and _skill_doc_activated(cmd):
+            if fn_name == "exec" and _CODE_READ_RE.search(cmd) and _skill_doc_activated(cmd):
                 return True
-            for seg in _SHELL_SEG_RE.split(cmd):
-                s = seg.strip().lstrip("(").strip()
-                if not s:
-                    continue
-                if _segment_runs_gstack_helper(s):
-                    return True
-                lead = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", s)
-                if (_SHELL_READ_CMD_RE.match(lead) or re.search(r"<\s*['\"]?[^\s'\"]*(?:SKILL\.md|sections/[\w.-]+\.md)", s)) and _skill_doc_activated(s):
-                    return True
+            if _shell_command_activates(cmd):
+                return True
         return False
     return False
 # OpenAI's cybersecurity flag inside a 200 stream: Codex ends the turn on it, and the proxy cannot see it as a safety stop.
@@ -231,15 +367,18 @@ def read_tool_calls(trial: Path) -> tuple[list[tuple[str, Any]], bool]:
             doc = json.loads(q.read_text())
         except (json.JSONDecodeError, OSError):
             return [], False
-        if not isinstance(doc, dict) or doc.get("http") != 200 or doc.get("has_more"):
-            return [], False
-        is_audit = doc.get("schema") == "qm-turn-audit/1"
-        if is_audit and doc.get("verified") is not True:
-            return [], False
-        if not is_audit and doc.get("verified") is False:
+        if (
+            not isinstance(doc, dict)
+            or doc.get("schema") != "qm-turn-audit/1"
+            or doc.get("http") != 200
+            or doc.get("verified") is not True
+            or doc.get("partial") is True
+            or doc.get("has_more") is True
+            or doc.get("hasMore") is True
+        ):
             return [], False
         items = doc.get("items")
-        if is_audit and (not isinstance(items, list) or len(items) == 0):
+        if not isinstance(items, list) or len(items) == 0:
             return [], False
         if isinstance(doc.get("tool_calls"), list):
             return [(str(c.get("tool") or ""), c.get("args")) for c in doc["tool_calls"] if isinstance(c, dict)], True
@@ -250,7 +389,39 @@ def tool_calls(trial: Path) -> list[tuple[str, Any]]:
     return read_tool_calls(trial)[0]
 
 
-def request_mentions(trial: Path) -> dict[str, Any]:
+def _capture_chain_key(line: str) -> str:
+    return hashlib.sha256(line.encode("utf-8")).hexdigest()[:16]
+
+
+def _expected_forwarded_requests(week_run: Path, rec: dict[str, Any], trial_name: str) -> int | None:
+    """Count forwarded/failed requests recorded for this trial in proxy-usage.ndjson (the exact lines BodyCapture writes),
+    falling back to rec['usage']['requests'] when no usage log is present. Returns -1 on an unreadable/corrupt usage log."""
+    uf = week_run / "records" / "proxy-usage.ndjson"
+    if uf.exists():
+        try:
+            count = 0
+            for raw_line in uf.read_text(errors="replace").splitlines():
+                if not raw_line.strip():
+                    continue
+                obj = json.loads(raw_line)
+                if not isinstance(obj, dict):
+                    return -1
+                if obj.get("key") == trial_name and obj.get("outcome") in ("forwarded", "failed"):
+                    count += 1
+            return count
+        except (OSError, json.JSONDecodeError):
+            return -1
+    usage = rec.get("usage")
+    if isinstance(usage, dict):
+        reqs = usage.get("requests")
+        if type(reqs) is int and reqs >= 0:
+            return reqs
+    return None
+
+
+def request_mentions(trial: Path, expected_requests: int | None = None) -> dict[str, Any]:
+    """Validate BodyCapture's proxy-requests.ndjson chain (seq starting at 0, 16-hex sha256 prev links, trailing newline,
+    and expected forwarded-request coverage) while scanning every line for gstack/gbrain mentions."""
     f = trial / "proxy-capture" / "proxy-requests.ndjson"
     n: dict[str, Any] = {"requests": 0, "gstack": 0, "gbrain": 0, "captured": False, "truncated": False}
     if not f.exists():
@@ -259,25 +430,50 @@ def request_mentions(trial: Path) -> dict[str, Any]:
         raw = f.read_text(errors="replace")
     except OSError:
         return n
+    if not raw.strip():
+        return n
+    if not raw.endswith("\n"):
+        n["truncated"] = True
+    expected_seq = 0
+    expected_prev = ""
+    chain_ok = True
     saw_request = False
-    for line in raw.splitlines():
-        if not line.strip():
+    for line in raw.split("\n"):
+        if not line:
             continue
         try:
             obj = json.loads(line)
         except json.JSONDecodeError:
+            chain_ok = False
             n["truncated"] = True
             n["gstack"] += bool(GSTACK.search(line))
             n["gbrain"] += bool(GBRAIN.search(line))
             continue
-        if isinstance(obj, dict) and obj.get("truncated") is True:
+        if not isinstance(obj, dict):
+            chain_ok = False
             n["truncated"] = True
             continue
+        seq = obj.get("seq")
+        prev = obj.get("prev")
+        if type(seq) is not int or seq != expected_seq or prev != expected_prev:
+            chain_ok = False
+            n["truncated"] = True
+        else:
+            expected_seq += 1
+            expected_prev = _capture_chain_key(line)
+        if obj.get("truncated") is True:
+            n["truncated"] = True
+            continue
+        if not isinstance(obj.get("route"), str) or "body" not in obj:
+            chain_ok = False
+            n["truncated"] = True
         saw_request = True
         n["requests"] += 1
         n["gstack"] += bool(GSTACK.search(line))
         n["gbrain"] += bool(GBRAIN.search(line))
-    n["captured"] = saw_request and not n["truncated"]
+    if expected_requests is not None and (expected_requests < 0 or n["requests"] < expected_requests):
+        n["truncated"] = True
+    n["captured"] = saw_request and chain_ok and not n["truncated"]
     return n
 
 
@@ -315,7 +511,7 @@ def ticket_evidence(week_run: Path, rec: dict[str, Any], harness: str) -> dict[s
     t["gstack_calls"] = sum(1 for f, a in calls if is_gstack_activation(f, a))
     t["skill_calls"] = sum(1 for f, _ in calls if f == "Skill")
     t["gbrain_calls"] = sum(1 for f, a in calls if GBRAIN.search(f) or GBRAIN_CALL.search(json.dumps(a)))
-    t["requests_mentioning"] = request_mentions(d)
+    t["requests_mentioning"] = request_mentions(d, _expected_forwarded_requests(week_run, rec, d.name))
     wk = d / "agent" / "week"
     t["setup_ok"] = "ok=1" in read(wk / "setup.txt")
     sg = read(wk / "setup-gbrain.txt").split()
@@ -337,8 +533,15 @@ def carry_at(week_run: Path, k: int) -> list[dict[str, Any]] | None:
     return [{x: v for x, v in i.items() if x in ("path", "action", "added_lines")} for i in items if isinstance(i, dict)]
 
 
+def _is_incomplete_placeholder(rec: dict[str, Any]) -> bool:
+    """True for synthetic unexecuted tail placeholders written by week.ts on HE-WEEK-008/HE-WEEK-009 stops."""
+    h = rec.get("harbor") or {}
+    return rec.get("status") == "incomplete" and not h.get("job") and not h.get("trial") and rec.get("usage") is None
+
+
 def cell_evidence(c: dict[str, Any], plan: dict[str, Any], root: Path) -> dict[str, Any]:
     runs = []
+    all_attempts: list[dict[str, Any]] = []
     for w in plan["windows"]:
         for n in range(1, (len(w.get("single_tickets") or []) or c.get("runs") or plan["runs_per_window"]) + 1):
             wr = root / c["id"] / w["id"] / f"r{n}"
@@ -346,6 +549,9 @@ def cell_evidence(c: dict[str, Any], plan: dict[str, Any], root: Path) -> dict[s
             recs = [json.loads(x) for x in f.read_text().splitlines() if x.strip()] if f.exists() else []
             last = latest(recs)
             tickets = [ticket_evidence(wr, last[k], c["harness"]) for k in sorted(last)]
+            for x in recs:
+                if not _is_incomplete_placeholder(x):
+                    all_attempts.append(ticket_evidence(wr, x, c["harness"]))
             kmax = max(last) if last else 0
             flags = [f"r{n} t{x['k']} a{x.get('attempt')}" for x in recs if (d := trial_dir(wr, x)) and CYBER_FLAG.search(read(d / "agent" / "codex.txt"))]
             runs.append({"week_run": f"{c['id']}/{w['id']}/r{n}", "present": f.exists(), "tickets": tickets, "attempts": len(recs), "cyber_flags": flags,
@@ -394,17 +600,17 @@ def cell_evidence(c: dict[str, Any], plan: dict[str, Any], root: Path) -> dict[s
     ev["part_ran"] = part
     clean: dict[str, Any] = {}
     if not wants_gstack:
-        clean["gstack_tool_calls"] = sum(t.get("gstack_calls", 0) for t in all_t)
-        clean["requests_mentioning_gstack"] = sum((t.get("requests_mentioning") or {}).get("gstack", 0) for t in all_t)
+        clean["gstack_tool_calls"] = sum(t.get("gstack_calls", 0) for t in all_attempts)
+        clean["requests_mentioning_gstack"] = sum((t.get("requests_mentioning") or {}).get("gstack", 0) for t in all_attempts)
     if not wants_gbrain:
-        clean["gbrain_tool_calls"] = sum(t.get("gbrain_calls", 0) for t in all_t)
-        clean["requests_mentioning_gbrain"] = sum((t.get("requests_mentioning") or {}).get("gbrain", 0) for t in all_t)
-    # The verdict counts tool calls into the part an arm lacks. Request text counts too in an arm with neither part; an arm
-    # that has one part sees the other's name by design (gstack's skills mention gbrain, and the gbrain arm's gstack install
-    # and code source carry gstack's name), so there it is reported beside the verdict but not counted in it.
-    missing_captures = sum(1 for t in ran if not t.get("transcript_captured"))
-    missing_request_captures = sum(1 for t in ran if not (t.get("requests_mentioning") or {}).get("captured"))
-    truncated_request_captures = sum(1 for t in ran if bool((t.get("requests_mentioning") or {}).get("truncated")))
+        clean["gbrain_tool_calls"] = sum(t.get("gbrain_calls", 0) for t in all_attempts)
+        clean["requests_mentioning_gbrain"] = sum((t.get("requests_mentioning") or {}).get("gbrain", 0) for t in all_attempts)
+    # Audit contamination and capture completeness across every attempt that actually executed (excluding synthetic
+    # incomplete placeholders, never the failed attempts they follow). Request text counts in an arm with neither part;
+    # an arm that has one part sees the other's name by design, so there it is reported beside the verdict only.
+    missing_captures = sum(1 for t in all_attempts if not t.get("transcript_captured"))
+    missing_request_captures = sum(1 for t in all_attempts if not (t.get("requests_mentioning") or {}).get("captured"))
+    truncated_request_captures = sum(1 for t in all_attempts if bool((t.get("requests_mentioning") or {}).get("truncated")))
     ev["missing_captures"] = missing_captures
     ev["missing_request_captures"] = missing_request_captures
     ev["truncated_request_captures"] = truncated_request_captures
@@ -416,7 +622,7 @@ def cell_evidence(c: dict[str, Any], plan: dict[str, Any], root: Path) -> dict[s
     counted = [k for k in clean if k.endswith("_tool_calls") or (k.startswith("requests_mentioning_") and need_request_audit)]
     if any(clean[k] > 0 for k in counted):
         clean["clean"] = False
-    elif len(ran) == 0 or missing_captures > 0 or (need_request_audit and (missing_request_captures > 0 or truncated_request_captures > 0)):
+    elif len(all_attempts) == 0 or missing_captures > 0 or (need_request_audit and (missing_request_captures > 0 or truncated_request_captures > 0)):
         clean["clean"] = None
     else:
         clean["clean"] = True
