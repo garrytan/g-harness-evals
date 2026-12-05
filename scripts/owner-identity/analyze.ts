@@ -320,7 +320,7 @@ export function markdown(a: Analysis): string {
     ...a.row_p.map((p) => `| row-p/${p.p_model} | P | none | ${p.extraction_model} | ${p.tries} | ${p.n_tasks} | ${p.failed_tries} | n/a | ${rate(p.false_owner)} | ${rate(p.owner_recall)} | ${stratum(p.unknown_format)} |`),
     '', '| Comparison | B minus A (points) [95%] | p | Holm p | SDD | Pairs | Tasks |', '|---|---|---|---|---|---|---|',
     ...a.comparisons.map((c) => `| ${c.id} | ${pts(c.delta)} ${c.ci95 ? `[${pts(c.ci95[0])}, ${pts(c.ci95[1])}]` : '[n/a]'} | ${c.p?.toFixed(3) ?? 'n/a'} | ${c.holm_p?.toFixed(3) ?? 'n/a'} | ${c.sdd === null ? 'n/a' : pts(c.sdd)} | ${c.n_pairs} | ${c.n_clusters} |`),
-    '', `Flagged hard cases: ${a.hard_cases.filter((h) => h.flagged).map((h) => `${h.scope} ${h.model} ${h.hard_case} ${pct(h.false_owner.rate)}`).join('; ') || 'none'}.`,
+    '', `Flagged hard cases: ${a.hard_cases.filter((h) => h.flagged && h.scope !== 'N').map((h) => `${h.scope} ${h.model} ${h.hard_case} ${pct(h.false_owner.rate)}`).join('; ') || 'none'}.`,
     `Arms above the 1% false-owner bar: ${a.arms.filter((x) => x.above_bar).map((x) => `${x.arm} ${pct(x.false_owner.rate)}`).join('; ') || 'none'}.`,
     `Unknown-format tasks per arm: ${a.arms.map((x) => `${x.arm} ${stratum(x.unknown_format)}`).join('; ') || 'none'}.`,
     `Stage-1 look: headroom stop ${a.look.headroom_stop ? 'yes' : 'no'}; fault stop ${a.look.fault_stop ? `yes (${a.look.fault_cells.join(', ')})` : 'no'}${a.look.unseen_cells.length ? `; no scored trial yet in ${a.look.unseen_cells.join(', ')}` : ''}.`,

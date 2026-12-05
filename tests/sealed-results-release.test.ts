@@ -136,7 +136,18 @@ test('export puts a large bundle on a private release; cleanup and release verif
   expect(readFileSync(staged, 'utf8')).not.toBe(stagedText);
   rmSync(join(out, 'export.json'));
   await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported and its public export cannot be finished: .*export\.json is missing/);
+  // crash recovery refuses legacy staged files that still hold run-total spend (export.json spend_usd or README spend clause)
+  const legacyExp = JSON.stringify({ ...JSON.parse(stagedText), spend_usd: 1.25 }, null, 1) + '\n';
+  writeFileSync(staged, legacyExp);
+  await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported .* hold a legacy run-total spend field/);
+  expect(existsSync(join(out, 'export.json'))).toBe(false);
   writeFileSync(staged, stagedText);
+  const stagedReadmePath = join(results, 'export-pending', sr.results_bundle_sha256, 'README.md');
+  const stagedReadmeText = readFileSync(stagedReadmePath, 'utf8');
+  writeFileSync(stagedReadmePath, stagedReadmeText.replace('excluded.', 'excluded; spend $1.25.'));
+  await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported .* hold a legacy run-total spend field/);
+  expect(existsSync(join(out, 'export.json'))).toBe(false);
+  writeFileSync(stagedReadmePath, stagedReadmeText);
   expect((await exporting()).export.sealed_results).toEqual(sr);
   await expect(exporting()).rejects.toThrow(/^HE-SEALED-007 run syn-big is already exported and its public export is complete: .* names garrytan\/harness-evals release sealed-raw-syn-big asset syn-big-[0-9a-f]{12}\.tar\.age \([0-9a-f]{12}\), which its exported line on refs\/heads\/custody pins/);
   // with the asset gone, it cannot be finished

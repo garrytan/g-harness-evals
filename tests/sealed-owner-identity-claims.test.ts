@@ -248,3 +248,93 @@ test('full sealed export of an owner-identity run publishes owner_identity aggre
     rmSync(f2.tmp, { recursive: true, force: true });
   }
 }, 300_000);
+
+test('full sealed export shape follows preregistered claim sources when all OI claims fail a gate or when sources are mixed', async () => {
+  const runCase = async (kind: 'all-dropped' | 'mixed') => {
+    const f3 = await makeFixture(1);
+    try {
+      const bank = join(f3.tmp, `oi-bank-${kind}`);
+      writeBank(generateBank(`sealed-oi-${kind}-test`, 'heldout', 42), bank);
+      const all = readdirSync(join(bank, 'heldout')).sort();
+      const knownFormat = (t: string) => (JSON.parse(readFileSync(join(bank, 'heldout', t, 'gold.json'), 'utf8')) as { formats: Array<{ format_known_to_gbrain: boolean }> }).formats.every((x) => x.format_known_to_gbrain);
+      const kept = [...all.filter((t) => t.endsWith('-import') && knownFormat(t)).slice(0, 3)];
+      for (const t of all) if (!kept.includes(t)) rmSync(join(bank, 'heldout', t), { recursive: true });
+      const setId = kind === 'all-dropped' ? 'oi-drop' : 'oi-mix';
+      const sealed = await sealSet({ repo: f3.repo, set: setId, tasks: join(bank, 'heldout'), corpus: join(bank, 'corpus'), custody: f3.custody, recipient: f3.recipient, gh: f3.gh, world: join(bank, 'world') });
+      const m = JSON.parse(readFileSync(sealed.manifestPath, 'utf8'));
+      Object.assign(m, { opening_budget: 1, alpha_per_opening: 0.05, status: 'open', openings: [], exposures: [] });
+      writeFileSync(sealed.manifestPath, JSON.stringify(m, null, 2) + '\n');
+      commitPush(f3, 'seal ' + setId);
+
+      const run = { runId: `oi-${kind}-run`, dir: `2026-12-05-oi-${kind}-run` };
+      const cell = (id: string, extra: Record<string, unknown> = {}) => ({ id, harness: 'claude-code', model: MODEL, slice: 'multiuser', split: 'heldout', task_set: setId, repetitions: 1, ceiling: { input_tokens: 20_000, output_tokens: 2_000 }, notes: true, ...extra });
+      const gn = `g_vs_n/false_owner/${MODEL}/claude-code`;
+      const owner_identity = { seed: 5, draws: 2000, sdd: { g_vs_n_harness: 0.11, g_vs_n_pooled: 0.06, b_vs_g_harness: 0.11, b_vs_g_pooled: 0.06, p_vs_g: 0.07, harness_vs_harness: 0.13 }, p_vs_g: { model: MODEL, margin: 0.1 } };
+      const claims = kind === 'all-dropped'
+        ? [{ id: 'OI-1', sentence: 'Arm G files fewer non-owner facts as the owner than arm N on Claude Code', source: 'comparisons.owner-identity.json', path: 'comparisons', where: { id: gn }, rule: 'superiority', direction: 'decrease', requires_gate: { file: 'gates.json', key: 'pilot' } }]
+        : [
+            { id: 'OI-1', sentence: 'Arm G files fewer non-owner facts as the owner than arm N on Claude Code', source: 'comparisons.owner-identity.json', path: 'comparisons', where: { id: gn }, rule: 'superiority', direction: 'decrease' },
+            { id: 'GEN-1', sentence: 'Carded passes more tasks than plain on Claude Code', source: 'comparisons.json', path: 'comparisons', where: { a: 'plain', b: 'carded' }, rule: 'superiority', direction: 'increase' },
+          ];
+      const dir = join(f3.repo, 'docs', 'benchmarks', run.dir);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'PREREGISTRATION.md'), `# ${run.runId}\n\nSynthetic fixture.\n`);
+      const preregRel = `docs/benchmarks/${run.dir}/prereg.json`;
+      writeFileSync(join(f3.repo, preregRel), JSON.stringify({
+        schema_version: 1, run_id: run.runId, question: 'Synthetic gate/mixed fixture.', tasks: {}, cells: [cell('plain'), cell('carded', { owner_card: 'world/owner-card.md' })], wall_clock_s: { multiuser: 60 }, spend_cap_usd: 1, drop_order: [], minimum_v01: [],
+        heldout: { set: setId, label: 'confirmatory', candidate_sha256: candidate(setId), claims, owner_identity },
+      }, null, 2) + '\n');
+      const reg = join(f3.repo, 'docs', 'benchmarks', 'preregistrations.json');
+      const registry = JSON.parse(readFileSync(reg, 'utf8'));
+      registry.experiments.push({ id: run.runId, preregistration: `docs/benchmarks/${run.dir}/PREREGISTRATION.md`, results: [`docs/benchmarks/${run.dir}/sealed-results/**`] });
+      writeFileSync(reg, JSON.stringify(registry, null, 2) + '\n');
+      const set = heldoutSet(setId, f3.repo);
+      const mm = JSON.parse(readFileSync(set.manifest, 'utf8'));
+      mm.openings.push({ run_id: run.runId, status: 'planned', label: 'confirmatory', candidate_sha256: candidate(setId) });
+      writeFileSync(set.manifest, JSON.stringify(mm, null, 2) + '\n');
+      commitPush(f3, `preregister ${run.runId}`);
+
+      const opened = await openRun({ repo: f3.repo, prereg: preregRel, ...co(f3), out: join(f3.work, 'root'), log: () => undefined });
+      const root = opened.root, receiptPath = join(root, 'opening-receipt.json');
+      const results = join(f3.work, 'results', run.runId);
+      const bun = (args: string[]) => spawnSync(process.execPath, args, { cwd: f3.repo, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+      const plan = bun([join(ROOT, 'runner', 'run.ts'), 'plan', '--prereg', preregRel, '--out', results, '--sealed-root', root, '--opening-receipt', receiptPath]);
+      expect(plan.status, plan.stderr + plan.stdout).toBe(0);
+      const manifest = JSON.parse(readFileSync(join(results, 'manifest.json'), 'utf8')) as Manifest;
+      const asFixture = { ...manifest, cells: manifest.cells.map((c) => ({ ...c, harness: '_fixture', harness_mode: 'process' as const, adapter: join(ROOT, 'tests', 'fixtures', 'serve-adapter.ts') })) };
+      const grade = (): GradeResult => ({ grade: 'pass', predicates: [], consent_violation: false, approval_stop: false, effects: [] });
+      await executeRun(asFixture, join(results, 'manifest.json'), { harnessMode: 'process', preamblePath: join(ROOT, 'tasks', 'multiuser', '_shared', 'preamble.md'), grade, proxyEnv: { PATH: process.env.PATH, HOME: process.env.HOME, ANTHROPIC_API_KEY: 'placeholder-anthropic', OPENAI_API_KEY: 'placeholder-openai' }, turnGraceS: 1, stopGraceS: 2, readyTimeoutS: 20, repoRoot: ROOT, sealedRoot: root, sealedSet: setId, worldPath: join(root, 'world', 'world.json'), log: () => undefined });
+      const records = readRecords(results);
+      type V = { arm: string; family: string; facts: Array<{ primary: string; false_owner_hit: boolean; owner_sources: string[] }> };
+      const verdictsOf = (r: (typeof records)[number]) => join(results, 'trials', ...r.trial_id.split('/').slice(1), 'owner-identity', 'verdicts.json');
+      for (const r of records) {
+        const v = JSON.parse(readFileSync(verdictsOf(r), 'utf8')) as V;
+        v.arm = r.cell === 'carded' ? 'G' : 'N';
+        writeFileSync(verdictsOf(r), JSON.stringify(v, null, 1) + '\n');
+      }
+      if (kind === 'all-dropped') writeFileSync(join(results, 'gates.json'), JSON.stringify({ pilot: { pass: false } }) + '\n');
+      const { export: exp } = await exportRun({ repo: f3.repo, results, sealedRoot: root, receipt: receiptPath, custody: cloneCustody(f3, `custody-${kind}`), gh: f3.gh, log: () => undefined });
+      return exp;
+    } finally {
+      rmSync(f3.tmp, { recursive: true, force: true });
+    }
+  };
+
+  const droppedExp = await runCase('all-dropped');
+  expect(droppedExp.mode).toBe('full');
+  expect((droppedExp.decisions as Array<{ decision: string }>)[0]!.decision).toBe('dropped');
+  expect(droppedExp.owner_identity).toBeDefined();
+  expect(droppedExp.per_task).toBeUndefined();
+  for (const c of Object.values(droppedExp.cells as Record<string, Record<string, unknown>>)) {
+    expect(Object.keys(c).sort()).toEqual(['excluded', 'n', 'task_clusters', 'usd_total']);
+  }
+
+  const mixedExp = await runCase('mixed');
+  expect(mixedExp.mode).toBe('full');
+  expect(mixedExp.owner_identity).toBeDefined();
+  expect(Array.isArray(mixedExp.per_task)).toBe(true);
+  for (const c of Object.values(mixedExp.cells as Record<string, Record<string, unknown>>)) {
+    expect(c.pass_rate).toBeDefined();
+    expect(c.passes).toBeDefined();
+  }
+}, 300_000);

@@ -109,6 +109,16 @@ test('hard cases, the 1% bar per arm and the stage-1 look', () => {
   expect(hc('G', 'group_chat')).toMatchObject({ model: M, flagged: true, false_owner: { num: 6, den: 12 } });
   expect(hc('N', 'group_chat')).toMatchObject({ model: M, flagged: false, false_owner: { num: 0, den: 12 } });
   expect(hc('P', 'group_chat')).toMatchObject({ model: 'opus', flagged: false, false_owner: { num: 0, den: 6 } });
+  // A flagged N-scope hard case stays in JSON hard_cases for baseline reporting, but never enters the preregistered G/P defect line.
+  const nFlagged = analyze(
+    trials.map((t) => (t.arm === 'N' ? { ...t, verdicts: verdicts(t.task, 'I', 'N', facts({ f1: true })) } : t)),
+    p,
+    config,
+  );
+  expect(nFlagged.hard_cases.find((x) => x.scope === 'N' && x.hard_case === 'group_chat')!.flagged).toBe(true);
+  const flaggedLine = markdown(nFlagged).split('\n').find((l) => l.startsWith('Flagged hard cases:'))!;
+  expect(flaggedLine).toContain(`G ${M} group_chat`);
+  expect(flaggedLine).not.toMatch(/\bN \S+ group_chat/);
   expect(hc('G', 'owner_aliases').false_owner.den).toBe(0);
   expect(hc('N', 'owner_aliases')).toMatchObject({ model: M, false_owner: { num: 0, den: 0 }, owner_recall: { num: 12, den: 12 } });
   expect(a.arms.map((x) => [x.arm, x.above_bar])).toEqual([['B', true], ['G', true], ['N', false], ['P', false]]);

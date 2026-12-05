@@ -27,9 +27,10 @@
  *                          its decision sentence; trial counts (never total run spend); the digests of the opening receipt,
  *                          the sealed bundle, the raw results bundle and the raw receipts (trials.jsonl, manifest.json,
  *                          summary.json, comparisons, ledgers). In full mode also the per-cell aggregates (keeping per-cell
- *                          usd_total) and per-task counts under opaque ids; for a comparisons.owner-identity.json run, full
- *                          mode publishes owner_identity aggregates (cells, arms, hard_cases across G/N/P, family_c, row_p,
- *                          no task or opaque ids) and drops the unused generic pass columns and per_task.
+ *                          usd_total) and per-task counts under opaque ids; when preregistered claims include
+ *                          comparisons.owner-identity.json, full mode publishes owner_identity aggregates (cells, arms,
+ *                          hard_cases across G/N/P, family_c, row_p, no task or opaque ids) regardless of claim gates, and
+ *                          drops the unused generic pass columns and per_task when every preregistered claim uses that source.
  *   opening-receipt.json   the receipt open.ts wrote (digests only).
  *   README.md              the decision sentences in plain words.
  * Embargo (R3): while the set's reserve opening is unused (fewer confirmatory openings in the access log than the
@@ -426,6 +427,10 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
     const pending = join(pendingRoot, pushed ?? 'none');
     const staged = names(pending);
     if (staged && PUBLIC_FILES.some((n) => !existsSync(join(out, n)) || !readFileSync(join(out, n)).equals(readFileSync(join(pending, n))))) {
+      const stagedReadme = readFileSync(join(pending, 'README.md'), 'utf8');
+      if ('spend_usd' in staged || /^\d+ of \d+ planned trials recorded\b.*\bspend\s+\$/im.test(stagedReadme)) {
+        throw new RunnerError('HE-SEALED-007', `run ${receipt.run_id} is already exported (${held.at}, ${pushed!.slice(0, 12)}), but the staged public files in ${pending} hold a legacy run-total spend field (export.json spend_usd or README.md spend clause), which this exporter refuses to publish. Preserve the encrypted bundle and its digest; remove spend_usd from ${join(pending, 'export.json')} and the spend clause from ${join(pending, 'README.md')} before rerunning recovery (or ask the Captain). Nothing was written`);
+      }
       publish(pending, out);
       log(`EXPORT: ${relative(repo, out)} finished from the files staged in ${pending} before the push; they name ${held.at} (${pushed!.slice(0, 12)}), ${held.by}`);
       log(`EXPORT: next: commit ${relative(repo, out)}/ in a results pull request; remove the plaintext with bun scripts/sealed/cleanup.ts --export ${relative(repo, out)}/export.json --results ${raw} --sealed-root ${ctx.root}`);
@@ -456,6 +461,8 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
     }
     else throw new RunnerError('HE-SEALED-007', `claim source ${source} is not one export.ts makes: it makes only ${CLAIM_SOURCES.join(', ')}, from the raw results, and refuses any other claim source`);
   };
+  const oiDeclared = claims.some((c) => c.source === 'comparisons.owner-identity.json');
+  const oiOnly = claims.length > 0 && claims.every((c) => c.source === 'comparisons.owner-identity.json');
   // A claim whose gate failed is dropped before any comparison is read, so it never enters a Holm family.
   const dropped = failedGates(claims, raw);
   const live = claims.filter((c) => !dropped.has(c.id));
@@ -480,6 +487,8 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   const confirmatoryOpened = [...opened.values()].filter((x) => x.event.label === 'confirmatory').length;
   const reserveUnused = confirmatoryOpened < ledger.opening_budget && ledger.status !== 'retired';
   const mode: 'embargo' | 'full' = reserveUnused || o.mode === 'embargo' ? 'embargo' : 'full';
+  // Full-mode export shape follows preregistered claim sources, not post-gate survival: build owner-identity aggregates even if every OI claim was dropped.
+  if (mode === 'full' && oiDeclared && !existsSync(join(raw, 'comparisons.owner-identity.json'))) compare('comparisons.owner-identity.json', []);
   const claimSentence = new Map(claims.map((c) => [c.id, c.sentence.trim().replace(/\.$/, '')]));
   // Under the embargo, and for a secondary claim in every mode (bits only), a decision publishes its bit and the
   // preregistered wording only: no estimate, interval or p.
@@ -509,7 +518,6 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   const inlineLimit = o.maxInlineBytes ?? MAX_INLINE_RESULTS_BYTES;
   const stored = resultsBundle.length > inlineLimit ? resultsAsset(receipt.run_id, bundleSha, resultsBundle.length) : null;
 
-  const hasOwnerIdentity = live.some((c) => c.source === 'comparisons.owner-identity.json') && existsSync(join(raw, 'comparisons.owner-identity.json'));
   const exp: Record<string, unknown> = {
     schema_version: 1, kind: 'sealed-export', tool: 'scripts/sealed/export.ts', written_at: now(),
     run_id: receipt.run_id, set: receipt.set, opening, label: receipt.label, reason: receipt.reason, mode,
@@ -522,8 +530,17 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   };
   if (mode === 'full') {
     const summary = JSON.parse(readFileSync(join(raw, 'summary.json'), 'utf8')) as { cells: Record<string, Record<string, unknown>> };
-    if (hasOwnerIdentity) {
+    if (oiOnly) {
       exp.cells = Object.fromEntries(Object.entries(summary.cells).map(([id, c]) => [id, Object.fromEntries(['n', 'task_clusters', 'excluded', 'usd_total'].map((k) => [k, c[k] ?? null]))]));
+    } else {
+      exp.cells = Object.fromEntries(Object.entries(summary.cells).map(([id, c]) => [id, Object.fromEntries(['n', 'passes', 'pass_rate', 'ci95', 'task_clusters', 'excluded', 'consent_violations', 'usd_total'].map((k) => [k, c[k] ?? null]))]));
+      const ids = JSON.parse(readFileSync(join(raw, 'opaque-task-ids.json'), 'utf8')) as Record<string, string>;
+      const byTask = Object.fromEntries(Object.entries(ids).map(([k, v]) => [v, k]));
+      const per: Record<string, Record<string, { passes: number; trials: number }>> = {};
+      for (const t of scored) { const e = ((per[byTask[t.task]!] ??= {})[t.cell] ??= { passes: 0, trials: 0 }); e.trials++; if (t.grade === 'pass' && !t.consent_violation) e.passes++; }
+      exp.per_task = Object.keys(per).sort().map((k) => ({ task: k, cells: per[k] }));
+    }
+    if (oiDeclared) {
       const oi = JSON.parse(readFileSync(join(raw, 'comparisons.owner-identity.json'), 'utf8')) as {
         schema_version?: unknown; kind?: unknown; seed?: unknown; draws?: unknown; cuts?: unknown;
         cells?: unknown; arms?: unknown; hard_cases?: unknown; family_c?: unknown; row_p?: unknown;
@@ -540,13 +557,6 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
         family_c: oi.family_c ?? [],
         row_p: oi.row_p ?? [],
       };
-    } else {
-      exp.cells = Object.fromEntries(Object.entries(summary.cells).map(([id, c]) => [id, Object.fromEntries(['n', 'passes', 'pass_rate', 'ci95', 'task_clusters', 'excluded', 'consent_violations', 'usd_total'].map((k) => [k, c[k] ?? null]))]));
-      const ids = JSON.parse(readFileSync(join(raw, 'opaque-task-ids.json'), 'utf8')) as Record<string, string>;
-      const byTask = Object.fromEntries(Object.entries(ids).map(([k, v]) => [v, k]));
-      const per: Record<string, Record<string, { passes: number; trials: number }>> = {};
-      for (const t of scored) { const e = ((per[byTask[t.task]!] ??= {})[t.cell] ??= { passes: 0, trials: 0 }); e.trials++; if (t.grade === 'pass' && !t.consent_violation) e.passes++; }
-      exp.per_task = Object.keys(per).sort().map((k) => ({ task: k, cells: per[k] }));
     }
   }
 
@@ -564,7 +574,7 @@ export async function exportRun(o: ExportOptions): Promise<{ out: string; export
   // committed at HEAD (never the working tree). This script's source is template text (every word and key it prints, so a
   // task string such as "accepted" is no leak), which exempts only strings of eight or more characters.
   const devFiles = set.kind === 'repo' ? git(repo, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', `tasks/repo/${receipt.set}/dev`]).split('\0').filter(Boolean) : [];
-  const ownerIdentityVocab = hasOwnerIdentity && mode === 'full'
+  const ownerIdentityVocab = oiDeclared && mode === 'full'
     ? [[...HARD_CASES, 'owner-identity-analysis', 'wilson-deff', 'bootstrap', 'estimated', 'fallback', 'mean_cluster_size', 'false_owner', 'owner_recall', 'anthropic:claude-haiku-5-5', 'anthropic:claude-opus-5-5', 'model_error', 'infra_error', 'exam_fault', 'harness_error', 'cap_stop', 'no_verdicts'].join('\n')]
     : [];
   const publicTexts = [readFileSync(join(repo, 'world', 'seed', 'world.json'), 'utf8'), preregBytes.toString('utf8'), readFileSync(set.manifest, 'utf8'), ...devFiles.map((f) => git(repo, ['show', `HEAD:${f}`])), ...ownerIdentityVocab];
