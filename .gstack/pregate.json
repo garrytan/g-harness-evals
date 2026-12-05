@@ -2106,6 +2106,16 @@
       },
       "source": "https://github.com/statelyai/xstate.git at the commits tasks/week-eng/xstate-2026-11-10/window.json names, built by scripts/week-eng/build-tasks.py",
       "reason": "upstream tests, fixtures and lockfile snapshots copied byte for byte into the always-on engineer task set"
+    },
+    {
+      "findings": [
+        "env.kv"
+      ],
+      "files": {
+        "docs/benchmarks/2026-12-review-proven-bugs/results/judge-check/sample.json": "35d3b204b1f576356dd9fa508c5baec7a7c4ed39146e88b2daf0511528aff6d4"
+      },
+      "source": "garrytan/g-harness-evals review-proven-bugs run: scripts/review-proven-bugs/score/judge-check.ts sample over the run's judge verdicts (docs/benchmarks/2026-12-review-proven-bugs/reproduce.md)",
+      "reason": "each sampled item's \"key\" field is a public id (test group/setup/pass/owner/repo#PR:12-hex commit/finding id, e.g. H1/installed/1/<owner>/<repo>#<n>:<commit>/p1-1) that env.kv reads as a credential; no secret is in the file"
     }
   ]
 }
