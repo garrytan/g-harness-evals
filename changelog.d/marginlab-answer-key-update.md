@@ -1,0 +1,1 @@
+- Note in `docs/benchmarks/2026-11-07-frontier-harness/answer-key-hosts.md` that MarginLab removed hidden tests, reference solutions, and Terminal-Bench canary strings from its explorer pages on December 2, 2026 (verified December 4, 2026) and disallowed AI training crawlers on `/explorers/` in `robots.txt`; November findings and scores remain unchanged.
