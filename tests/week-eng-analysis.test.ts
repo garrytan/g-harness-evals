@@ -355,7 +355,7 @@ test('structured QM turn-server audit capture (qm-session.json) slices multi-tic
     '  missing_req = mk("missing_req", [{"tool_calls": []}], None)',
     '  trunc_req = mk("trunc_req", [{"tool_calls": []}], json.dumps({"seq": 0, "prev": "", "truncated": True}) + chr(10))',
     '  bad_seq = mk("bad_seq", [{"tool_calls": []}], json.dumps({"seq": 3, "prev": "", "route": "/v1/messages", "body": {}}) + chr(10))',
-    '  bad_prev = mk("bad_prev", [{"tool_calls": []}], json.dumps({"seq": 0, "prev": "", "route": "/v1/messages", "body": {}}) + chr(10) + json.dumps({"seq": 1, "prev": "0000000000000000", "route": "/v1/messages", "body": {}}) + chr(10))',
+    '  bad_prev = mk("bad_prev", [{"tool_calls": []}], json.dumps({"seq": 0, "prev": "", "route": "/v1/messages", "body": {}}) + chr(10) + json.dumps({"seq": 1, "prev": "deadbeefdeadbeef", "route": "/v1/messages", "body": {}}) + chr(10))',
     '  no_nl = mk("no_nl", [{"tool_calls": []}], json.dumps({"seq": 0, "prev": "", "route": "/v1/messages", "body": {}}))',
     '  short_cov = mk("short_cov", [{"tool_calls": []}], valid1, usage_lines=[json.dumps({"key": "t1", "outcome": "forwarded"}), json.dumps({"key": "t1", "outcome": "forwarded"})])',
     '  good_clean = mk("good_clean", [{"tool_calls": []}], valid2, usage_lines=[json.dumps({"key": "t1", "outcome": "forwarded"}), json.dumps({"key": "t1", "outcome": "forwarded"}), json.dumps({"key": "t1", "outcome": "refused"})])',

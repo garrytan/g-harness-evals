@@ -758,10 +758,17 @@ describe('Wave 2 metering verdicts, usage reconciliation, shard ledgers and QM c
     const ledger = join(d, 'ledger.sqlite');
     const unwritableLog = join(d, 'usage-is-a-dir');
     mkdirSync(unwritableLog);
-    let delayMs = 0;
+    let holdNext = false;
+    let notifyEntered: (() => void) | null = null;
+    let releaseHeld: (() => void) | null = null;
     const up = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
       const b = await req.json() as { model: string };
-      await Bun.sleep(delayMs);
+      if (holdNext) {
+        holdNext = false;
+        const gate = new Promise<void>((r) => { releaseHeld = r; });
+        notifyEntered?.();
+        await gate;
+      }
       return Response.json({ id: 'm', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ok' }], model: b.model, stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 25 } });
     } });
     const leaseRun = 'run1:c:w:r1';
@@ -793,10 +800,11 @@ describe('Wave 2 metering verdicts, usage reconciliation, shard ledgers and QM c
       expect(ra.meteringError).toContain('usage log write failed');
 
       // 2. The agent timed out while a generation was still running: finalize's drain wait ends first.
-      delayMs = 600;
+      holdNext = true;
+      const entered = new Promise<void>((r) => { notifyEntered = r; });
       proxy.bind('s2', 'trial-b', 'tok');
       const pending = call('s2');
-      await Bun.sleep(150);
+      await entered;
       const b = await finalizeKey(s, 'trial-b', 50);
       expect(b).toEqual({ finalized: true, usd: 0, requests: 0, unpriced: 0, undrained: 1, meteringErrors: 0 });
       const open = readLedgerKeySpend(ledger, leaseRun, 'trial-b');
@@ -810,6 +818,7 @@ describe('Wave 2 metering verdicts, usage reconciliation, shard ledgers and QM c
       // Another key's entries are never counted for this one.
       expect(readLedgerKeySpend(ledger, leaseRun, 'trial-zz')).toEqual({ usd: 0, requests: 0, open: 0 });
       expect(readLedgerKeySpend(ledger, 'run1:c:w:r2', 'trial-a')).toEqual({ usd: 0, requests: 0, open: 0 });
+      releaseHeld?.();
       expect((await pending).status).toBe(200);
       expect(readLedgerKeySpend(ledger, leaseRun, 'trial-b').open).toBe(0);
 

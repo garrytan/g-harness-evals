@@ -416,9 +416,16 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
     const p = priceRequest('https://api.anthropic.com/v1/messages', bodyObj)!;
     const oneWorst = reservationUsd({ ...p, inputTokens: Math.max(p.inputTokens, Buffer.byteLength(JSON.stringify(bodyObj)) + 64) });
     let forwarded = 0;
+    let notifyFirst: (() => void) | null = null;
+    let releaseFirst: (() => void) | null = null;
+    const firstEntered = new Promise<void>((r) => { notifyFirst = r; });
+    const firstGate = new Promise<void>((r) => { releaseFirst = r; });
     const up = fakeServer(async (_req, body) => {
       forwarded++;
-      await Bun.sleep(400);
+      if (forwarded === 1) {
+        notifyFirst?.();
+        await firstGate;
+      }
       return anthropicJson(body.model, 50);
     });
     // The lease holds one worst-case reservation at a time, so a second request waits for the first to settle.
@@ -431,22 +438,29 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
     proxy.bind('s1', 'k1', 'tok-1');
     try {
       const first = post(proxy.port, bodyObj);
-      await Bun.sleep(100);
+      await firstEntered;
       expect(forwarded).toBe(1);
+      expect(lease.leaseState().inflight_count).toBe(1);
       const ac = new AbortController();
       const second = post(proxy.port, bodyObj, ac.signal).then((r) => String(r.status), (e) => (e as Error).name);
-      await Bun.sleep(100);
-      expect(lease.leaseState().inflight_count).toBe(1);
+      // Wait for the second request to enter the near-cap reservation wait loop before aborting while first is still held.
+      const waitFor499 = async () => {
+        const deadline = Date.now() + 2_000;
+        while (Date.now() < deadline) {
+          if (linesOf(usage).some((l) => l.status === 499)) return;
+          await Bun.sleep(10);
+        }
+      };
+      await Bun.sleep(80); // gstack-timing-ok: allow HTTP request to reach proxy reservation wait loop while first is held by latch
       ac.abort();
       expect(await second).toBe('AbortError');
-      // The waiter is woken by the abort itself, long before the first request settles.
-      await Bun.sleep(50);
+      // The waiter is woken by the abort itself while first is still blocked on firstGate (cannot have settled).
+      await waitFor499();
       expect(linesOf(usage).filter((l) => l.status === 499)).toHaveLength(1);
+      releaseFirst?.();
       expect((await first).status).toBe(200);
-      // Well past the first settlement: a request still waiting would have reserved and gone upstream by now.
-      await Bun.sleep(300);
-      expect(forwarded).toBe(1);
       const meter = await proxy.finalize('k1');
+      expect(forwarded).toBe(1);
       expect(meter.requests).toBe(1);
       const lines = linesOf(usage);
       expect(lines.filter((l) => l.outcome === 'forwarded')).toHaveLength(1);
@@ -458,6 +472,7 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
       expect(lease.leaseState().inflight_count).toBe(0);
       expect(ledgerStatus({ ledgerPath: ledger, runId: 'abort-wait' }).totals.requests).toBe(1);
     } finally {
+      releaseFirst?.();
       proxy.stop();
       up.stop();
     }
