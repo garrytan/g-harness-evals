@@ -49,7 +49,7 @@
 | [qm_harbor.py](qm_harbor.py), [qm-call.mjs](qm-call.mjs), [qm-docker-shim.sh](qm-docker-shim.sh) | QM on this path ([QM](#qm)): its models, settings and setup commands; the signed admin calls and the turn, made from inside QM core; core's docker CLI, mapped to the task container |
 | [qm-install-check.sh](qm-install-check.sh), [qm-install-report.py](qm-install-report.py), [install-check-qm-prereg.json](install-check-qm-prereg.json), [install-check-qm.json](install-check-qm.json), [install-check-qm-smoke.json](install-check-qm-smoke.json) | QM's keyless install check, its report writer, its cells, its receipt, and the metered one-trial-per-model smoke |
 | [egress-probe/](egress-probe/) | a do-nothing task whose verifier checks the blocklist from inside a task container (install check step 3) |
-| audit.ts, [answer-keys/](answer-keys/) | the contamination audit over captured requests: the benchmark canary, Harness Leaderboard answer-key fingerprints (Apache-2.0, see its NOTICE.md), benchmark-fetch requests and gstack file reads |
+| audit.ts, [answer-keys/](answer-keys/) | the contamination audit over captured requests: benchmark canary markers (via `--markers <json>` or `HE_AUDIT_MARKERS`, or `--allow-no-markers` to skip), Harness Leaderboard answer-key fingerprints (Apache-2.0, see its NOTICE.md), benchmark-fetch requests and gstack file reads |
 | ../canary/gstack/ | the gstack regression canary rig: release arm builder, tier spec, exposure, install check and tier runner |
 | [delivery.py](delivery.py), [delivery-pin.json](delivery-pin.json), [delivery/](delivery/) | the internal-task delivery arms (none, skill, hook, startup, placebo): each arm's files, commands and before-ready health checks per harness, and the hook, plugin and extension files they install |
 | [delivery-smoke.sh](delivery-smoke.sh), [delivery_smoke.py](delivery_smoke.py) | the keyless smoke of every harness and arm on a repo task, and its checks |
@@ -370,7 +370,7 @@ Since 2026-11-14 the OpenAI organization behind the shared key enforces zero dat
   bash scripts/frontier-harbor/vm-run.sh --prereg scripts/frontier-harbor/cursor-smoke-prereg.json --name cursor-smoke \
     --lease-usd 1 --out ~/cursor-smoke --tb21 ~/terminal-bench-2-1 --uncounted "internal-task Cursor keyed one-trial smoke"
   bun scripts/cursor/web-tool-audit.ts ~/cursor-smoke/trials.jsonl
-  bun scripts/frontier-harbor/audit.ts --results ~/cursor-smoke
+  bun scripts/frontier-harbor/audit.ts --results ~/cursor-smoke --allow-no-markers  # or pass --markers <json> / set HE_AUDIT_MARKERS
   ```
 
   Pass: exit 0, the key scan prints clean, the trial's `cursor-status.json` has `model_ok: true` and `success: true`. The lease is nominal: no Cursor call goes through the proxy.
