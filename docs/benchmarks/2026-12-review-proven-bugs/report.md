@@ -11,7 +11,7 @@
 
 ## What we tested
 
-Each bug PR is a real, merged GitHub pull request that a later PR fixed, with a test that fails before the fix and passes after it. The reviewer sees the original PR at its head, with no network and no sight of the fix. A comment counts as a catch when it points within 3 lines of where the fix changed the code and a judge from another model family rules it describes the same bug. Gemini 4 Neon judged every harness. No harness under test uses a Google model, and neither does any told arm's second-opinion reader.
+Each bug PR is a real, merged GitHub pull request that a later PR fixed, with a test that fails before the fix and passes after it. The reviewer sees the original PR at its head, with no network and no sight of the fix. A comment counts as a catch when it points within 3 lines of where the fix changed the code and a judge from another model family rules it describes the same bug. Gemini 4 Neon judged every harness. No harness under test uses a Google model, and neither does the second-opinion reader in any told review.
 
 Each harness ran three ways:
 
@@ -83,7 +83,7 @@ So some of what the told reviews flagged on "clean" PRs were real bugs, and the 
 1. **The skill was used.** Told Codex opened gstack review in 100% of reviews, so this is not a setup failure.
 2. **Sol starts high.** Plain Sol caught 27.0%, the highest plain rate here. Only 17 of 141 bugs separate any two Codex ways (25 for H1, 22 for H4). 32 were caught every way and 92 never.
 3. **Told Sol lands in the right place more, but on other things.** Location-only catch rose +10.6 points [+3.6, +18.3]. But the judge matched 31% of told Sol's located comments to the bug (57 of 185), against 42% plain (50 of 118). gstack added comments at the bug's location about something else.
-4. **Provider safety stops cost the told arm.** OpenAI stopped 6 told sessions with a `cyber_policy` error (5 on bug PRs), against 1 plain. Dropping stopped and failed sessions, told minus plain is +5.9 points [+0.8, +11.5] on 135 bugs.
+4. **Provider safety stops cost the told way.** OpenAI stopped 6 told sessions with a `cyber_policy` error (5 on bug PRs), against 1 plain. Dropping stopped and failed sessions, told minus plain is +5.9 points [+0.8, +11.5] on 135 bugs.
 
 Verdict: **KEEP**, not a cut candidate. gstack review did no measurable harm on Codex. Two fixes to test: the security reader prompt that trips OpenAI's `cyber_policy` filter, and the extra off-target comments.
 
