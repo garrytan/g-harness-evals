@@ -69,13 +69,15 @@ describe('tokens', () => {
     }
   });
   test('a pool refuses tokens that appear as substrings of English words or avoided bank vocabulary', () => {
-    const pool = new TokenPool(rng([1, 2, 3, 4]), [], ['timestamp_ms', 'pasting', 'planning', '@chloenorbury']);
+    const pool = new TokenPool(rng([1, 2, 3, 4]), [], [...STATIC_AVOID_WORDS, 'timestamp_ms', 'pasting', 'planning', '@chloenorbury']);
     expect(pool.ok('Mornin')).toBe(false);
     expect(pool.ok('Marath')).toBe(false);
     expect(pool.ok('Mestam')).toBe(false);
     expect(pool.ok('Pastin')).toBe(false);
     expect(pool.ok('Lannin')).toBe(false);
     expect(pool.ok('Oenorb')).toBe(false);
+    expect(pool.ok('Ninven')).toBe(false);
+    expect(pool.ok('Reportin')).toBe(false);
     expect(pool.ok('Varnimel')).toBe(true);
   });
   test('previously colliding 256-bit seeds generate clean banks with no duplicate token hits', () => {
@@ -100,14 +102,16 @@ describe('tokens', () => {
       }
     }
     const castRuns = new Set<string>();
-    for (const m of probe.get('world/people.json')!.matchAll(/[A-Za-z]{5,}/g)) castRuns.add(m[0].toLowerCase());
+    for (const m of probe.get('world/people.json')!.matchAll(/[A-Za-z]{3,}/g)) {
+      const w = m[0].toLowerCase();
+      castRuns.add(w);
+      castRuns.add('n' + w);
+      castRuns.add('t' + w);
+    }
     const uncovered = new Set<string>();
     for (const [k, v] of probe) {
-      if (k.endsWith('gold.json') || k.endsWith('README.md')) continue;
-      const text = k === 'world/world.json'
-        ? (JSON.parse(v) as { files: Array<{ body: string }> }).files.map((f) => f.body).join('\n') + '\n' + JSON.stringify({ ...JSON.parse(v), files: [] })
-        : v;
-      for (const m of text.matchAll(/[A-Za-z]{5,}/g)) {
+      if (k.endsWith('gold.json')) continue;
+      for (const m of v.matchAll(/[A-Za-z]{5,}/g)) {
         const w = m[0].toLowerCase();
         if (!gold.has(w) && !papers.has(w) && !castRuns.has(w) && !eng.has(w) && !avoided.has(w) && !/^[a-f]+$/.test(w)) uncovered.add(w);
       }
