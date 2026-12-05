@@ -26,7 +26,10 @@
 # 7 published but a commit status did not land.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-default_dest="<private drive>/handoffs/gbrain-install-canary"
+# CANARY_DEFAULT_DEST names the production results folder gbrain reads (only runs targeting it without --harness post
+# commit statuses); pass --dest DIR for test or scratch runs so they never post statuses.
+norm_dir() { local p=$1; while [ "$p" != "/" ] && [ "${p%/}" != "$p" ]; do p=${p%/}; done; printf %s "$p"; }
+default_dest=$(norm_dir "${CANARY_DEFAULT_DEST:-}")
 dest=$default_dest
 local_run=
 sel=()
@@ -40,6 +43,11 @@ while [ $# -gt 0 ]; do
     *) echo "run.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
+dest=$(norm_dir "$dest")
+if [ -z "$dest" ]; then
+  echo "run.sh: set CANARY_DEFAULT_DEST (production results folder) or pass --dest DIR (test run, no commit status)" >&2
+  exit 2
+fi
 export PATH="$HOME/.bun/bin:$PATH" UBI_OWNER=installcanary
 c=scripts/install-canary/canary.ts
 run_id=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -66,12 +74,12 @@ if [ -f "$request" ] && mv "$request" "$request.$run_id" 2>/dev/null; then
       *) echo "run.sh: request.args has $(printf %q "${req[$i]}"), which it does not take; leaving the file in place" >&2; ok=; break ;;
     esac
   done
-  if [ -n "$ok" ]; then sel+=(${rsel[@]+"${rsel[@]}"}); dest=$rdest; harness=$rharness
+  if [ -n "$ok" ]; then sel+=(${rsel[@]+"${rsel[@]}"}); dest=$(norm_dir "$rdest"); harness=$rharness
   else requeue "$claimed"; claimed=; fi
 fi
 post_status=1
 if [ -n "$harness" ]; then post_status=; echo "[canary] commit status: none posted (a --harness check is no verdict on the release)"
-elif [ "$dest" != "$default_dest" ]; then post_status=; echo "[canary] commit status: none posted (results go to $dest, not the folder gbrain reads)"; fi
+elif [ -z "$default_dest" ] || [ "$dest" != "$default_dest" ]; then post_status=; echo "[canary] commit status: none posted (results go to $dest, not the folder gbrain reads)"; fi
 status_rc=0
 watcher=
 plan=.install-canary-plan-$run_id.json

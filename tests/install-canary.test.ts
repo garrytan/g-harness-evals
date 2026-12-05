@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { dropLock, type IndexLine, latestOf, notifications, type Plan, publish, readIndex, type Release, resultReason, selectJobs, sendStatuses, STATUS_MAX, statusDescription, statusLines, statusPosts, statusState, takeLock, versionKey } from '../scripts/install-canary/canary.ts';
 import { classifyLine, foundId, lineCommand, MCP_ERROR, mcpArgs, mcpCall, PROVENANCE } from '../scripts/install-canary/fake-model.ts';
-import { blockAfter, EXPECTED, resolveRoute, stepOf, substitute } from '../scripts/install-canary/routes.ts';
+import { blockAfter, EXPECTED, HARNESSES, hasReleaseBinary, inlineBacktick, inlineBacktickAfter, markerBlockAfter, resolveRoute, stepOf, substitute } from '../scripts/install-canary/routes.ts';
 import { newFakeState } from '../scripts/install-canary/fake-model.ts';
 import { evaluateCase, gbrainCode, overall, SCHEMA, stableRelease, type TagResult, verdictFields } from '../scripts/install-canary/run-tag.ts';
 
@@ -73,6 +73,288 @@ describe('route extraction', () => {
     expect(pinned).toContain('/releases/download/v1.2.3.4/');
     expect(pinned).toContain('#v1.2.3.4');
     expect(stepOf('curl -fsSL https://bun.sh/install | bash')).toBe('bun');
+  });
+
+  test('v0.60.806.0 (D8 layout): all four harnesses and Hermes Bun probe resolve with recorded checksums', () => {
+    const d = doc('v0.60.806.0');
+    for (const h of HARNESSES) {
+      const { route, probe } = resolveRoute(h, d, tagCh('v0.60.806.0'));
+      expect(route.missing).toEqual([]);
+      for (const x of route.resolved) {
+        expect(x.found).toBe(true);
+        expect(x.sha256).toBe(EXPECTED[x.selector]);
+        expect(x.changed).toBe(false);
+      }
+      if (probe) {
+        expect(probe.missing).toEqual([]);
+        for (const x of probe.resolved) {
+          expect(x.found).toBe(true);
+          expect(x.sha256).toBe(EXPECTED[x.selector]);
+          expect(x.changed).toBe(false);
+        }
+      }
+    }
+    const cc = resolveRoute('claude-code', d, tagCh('v0.60.806.0')).route;
+    expect(cc.resolved.map((r) => r.selector)).toEqual(['step1-default-d8', 'step3-claude-code-codex-d8']);
+    expect(cc.lines.map((l) => l.command)).toEqual([
+      'curl -fsSL https://bun.sh/install | bash   # skip if Bun 1.4.4+ is installed',
+      'export PATH="$HOME/.bun/bin:$PATH"',
+      'bun install -g github:garrytan/gbrain#v0.60.806.0 && gbrain --version',
+      'gbrain setup claude-code --dry-run --json',
+      'gbrain setup claude-code --json',
+    ]);
+    const cx = resolveRoute('codex', d, tagCh('v0.60.806.0')).route;
+    expect(cx.lines.filter((l) => l.step === 'setup').map((l) => l.command)).toEqual([
+      'gbrain setup codex --dry-run --json',
+      'gbrain setup codex --json',
+    ]);
+    const oc = resolveRoute('openclaw', d, tagCh('v0.60.806.0')).route;
+    expect(oc.resolved.map((r) => r.selector)).toEqual(['step1-default-d8', 'step3-otherwise-d8', 'if-openclaw-d8']);
+    expect(oc.lines.filter((l) => l.part === 'init').map((l) => l.command)).toEqual([
+      'gbrain init --pglite --no-embedding && gbrain doctor --json',
+    ]);
+    expect(oc.lines.filter((l) => l.part === 'register').map((l) => l.command)).toEqual([
+      'openclaw mcp add gbrain --command "$(command -v gbrain)" --arg serve --arg --surface --arg full --env GBRAIN_HOME=$HOME',
+      'gbrain setup openclaw',
+    ]);
+    expect(oc.lines.every((l) => !/^\s/.test(l.doc_line))).toBe(true);
+    const he = resolveRoute('hermes', d, tagCh('v0.60.806.0'));
+    expect(he.route.resolved.map((r) => r.selector)).toEqual(['release-binary', 'if-hermes-d8']);
+    expect(he.route.lines.filter((l) => l.part === 'register').map((l) => l.command)).toEqual([
+      '~/.local/bin/gbrain setup hermes',
+    ]);
+    expect(he.probe?.resolved.map((r) => r.selector)).toEqual(['step1-default-d8']);
+    expect(he.probe?.lines.some((l) => l.command.startsWith('bun install -g github:garrytan/gbrain#v0.60.806.0'))).toBe(true);
+  });
+  test('v0.60.806.0: removing Other harnesses reports init missing instead of falling through to Step 3.5 cost matrix', () => {
+    const cut = doc('v0.60.806.0').replace('**Other harnesses:**', '**Other setups:**');
+    const oc = resolveRoute('openclaw', cut, tagCh('v0.60.806.0')).route;
+    expect(oc.missing).toEqual(['init']);
+    expect(oc.lines.some((l) => /Estimated downstream input cost|Haiku/.test(l.command))).toBe(false);
+  });
+  test('Tier 1 HTML markers resolve both fenced blocks and inline backtick commands, taking priority over Tier 2/3', () => {
+    const synthetic = [
+      '## Step 1',
+      '<!-- install-canary:step1-default -->',
+      '**Default (Bun 1.4.4+; needs `unzip` for the Bun installer):**',
+      '',
+      '```bash',
+      'curl -fsSL https://bun.sh/install | bash   # skip if Bun 1.4.4+ is installed',
+      'export PATH="$HOME/.bun/bin:$PATH"',
+      'bun install -g github:garrytan/gbrain#stable && gbrain --version',
+      '```',
+      '',
+      '<!-- install-canary:release-binary -->',
+      '```sh',
+      'curl -fL --create-dirs -o ~/.local/bin/gbrain https://github.com/garrytan/gbrain/releases/latest/download/gbrain-linux-x64',
+      'chmod +x ~/.local/bin/gbrain',
+      '~/.local/bin/gbrain --version',
+      '~/.local/bin/gbrain init --pglite --no-embedding',
+      '```',
+      '',
+      '## Step 3',
+      '<!-- install-canary:step3-claude-code-codex -->',
+      '```',
+      'gbrain setup claude-code --dry-run --json',
+      'gbrain setup claude-code --json',
+      '```',
+      '',
+      '<!-- install-canary:step3-otherwise -->',
+      '**Other harnesses:** `gbrain init --pglite --no-embedding && gbrain doctor --json`. Keep user notes outside.',
+      '',
+      '## Step 3.5',
+      '```',
+      'Estimated downstream input cost of the retrieved payload @ 10K queries/mo:',
+      '```',
+      '',
+      '## Step 5',
+      '<!-- install-canary:if-hermes -->',
+      '- **Hermes:** `~/.local/bin/gbrain setup hermes` (see docs).',
+      '<!-- install-canary:if-openclaw -->',
+      '- **OpenClaw:** run both lines:',
+      '  ```bash',
+      '  openclaw mcp add gbrain --command "$(command -v gbrain)" --arg serve --arg --surface --arg full --env GBRAIN_HOME=$HOME',
+      '  gbrain setup openclaw',
+      '  ```',
+    ].join('\n');
+
+    expect(hasReleaseBinary(synthetic)).toBe(true);
+    for (const h of HARNESSES) {
+      const { route, probe } = resolveRoute(h, synthetic, tagCh('v0.60.807.0'));
+      expect(route.missing).toEqual([]);
+      for (const x of route.resolved) {
+        expect(x.selector.startsWith('marker:')).toBe(true);
+        expect(x.sha256).toBe(EXPECTED[x.selector]);
+        expect(x.changed).toBe(false);
+      }
+      if (probe) {
+        expect(probe.missing).toEqual([]);
+        expect(probe.resolved[0]!.selector).toBe('marker:step1-default');
+      }
+    }
+    const oc = resolveRoute('openclaw', synthetic, tagCh('v0.60.807.0')).route;
+    expect(oc.lines.filter((l) => l.part === 'init').map((l) => l.command)).toEqual([
+      'gbrain init --pglite --no-embedding && gbrain doctor --json',
+    ]);
+    expect(oc.lines.filter((l) => l.part === 'register').map((l) => l.command)).toEqual([
+      'openclaw mcp add gbrain --command "$(command -v gbrain)" --arg serve --arg --surface --arg full --env GBRAIN_HOME=$HOME',
+      'gbrain setup openclaw',
+    ]);
+
+    // Tier 1 beats Tier 2/3 when both markers exist in one doc.
+    const override = '<!-- install-canary:if-hermes -->\n`~/.local/bin/gbrain setup hermes --v2`\n\n' + doc('v0.60.806.0');
+    const he = resolveRoute('hermes', override, tagCh('v0.60.807.0')).route;
+    expect(he.resolved.find((r) => r.part === 'register')?.selector).toBe('marker:if-hermes');
+    expect(he.lines.filter((l) => l.part === 'register').map((l) => l.command)).toEqual(['~/.local/bin/gbrain setup hermes --v2']);
+  });
+  test('HTML marker edge cases: inline bullet before another bullet fence, same-line inline, and missing/stopped markers', () => {
+    const bulletBeforeFence = [
+      '<!-- install-canary:if-hermes -->',
+      '- **Hermes:** `~/.local/bin/gbrain setup hermes` (docs).',
+      '- **OpenClaw:** run both:',
+      '  ```bash',
+      '  gbrain setup openclaw',
+      '  ```',
+    ].join('\n');
+    expect(markerBlockAfter(bulletBeforeFence, '<!-- install-canary:if-hermes -->')).toEqual(['~/.local/bin/gbrain setup hermes']);
+
+    const inlineBeforeBlankFence = [
+      '<!-- install-canary:step3-otherwise -->',
+      '`gbrain init --pglite --no-embedding`',
+      '',
+      '```bash',
+      'unrelated-command',
+      '```',
+    ].join('\n');
+    expect(markerBlockAfter(inlineBeforeBlankFence, '<!-- install-canary:step3-otherwise -->')).toEqual(['gbrain init --pglite --no-embedding']);
+
+    const sameLineInline = '- **Hermes:** <!-- install-canary:if-hermes --> `~/.local/bin/gbrain setup hermes`\n- **OpenClaw:**\n  ```bash\n  gbrain setup openclaw\n  ```';
+    expect(markerBlockAfter(sameLineInline, '<!-- install-canary:if-hermes -->')).toEqual(['~/.local/bin/gbrain setup hermes']);
+
+    expect(markerBlockAfter('<!-- install-canary:step1-default -->\n## Step 2\n```bash\necho no\n```', '<!-- install-canary:step1-default -->')).toBeNull();
+    expect(markerBlockAfter('<!-- install-canary:step1-default -->\n<!-- install-canary:step3-otherwise -->\n```bash\necho no\n```', '<!-- install-canary:step1-default -->')).toBeNull();
+    expect(markerBlockAfter('<!-- install-canary:step1-default -->\n```json\n{"a":1}\n```', '<!-- install-canary:step1-default -->')).toBeNull();
+    expect(inlineBacktick('```bash')).toBeNull();
+    expect(inlineBacktickAfter('- **Hermes:** no command here\n`later`', '- **Hermes:**')).toBeNull();
+
+    // CommonMark indented headings (1-3 leading spaces) still terminate Step 3 before Step 3.5's cost matrix.
+    const indentedHeading = doc('v0.60.806.0')
+      .replace('**Other harnesses:**', '**Other setups:**')
+      .replace('## Step 3.5:', ' ## Step 3.5:');
+    const ocIndented = resolveRoute('openclaw', indentedHeading, tagCh('v0.60.806.0')).route;
+    expect(ocIndented.missing).toEqual(['init']);
+    expect(ocIndented.lines.some((l) => /Estimated downstream input cost|Haiku/.test(l.command))).toBe(false);
+
+    // Bullet-formatted D8 selector stops at sibling list items even when the marker string itself omits the bullet prefix.
+    const siblingBullet = [
+      '## Step 1',
+      '**Default (Bun 1.4.4+):**',
+      '```bash',
+      'curl -fsSL https://bun.sh/install | bash',
+      '```',
+      '## Step 3',
+      '- **Claude Code or Codex** (missing block)',
+      '- **Other harnesses:**',
+      '  ```bash',
+      '  gbrain init --pglite --no-embedding',
+      '  ```',
+    ].join('\n');
+    const ccBullet = resolveRoute('claude-code', siblingBullet, tagCh('v0.60.806.0')).route;
+    expect(ccBullet.missing).toEqual(['setup']);
+    expect(ccBullet.lines.some((l) => /gbrain init/.test(l.command))).toBe(false);
+
+    // A prose sentence not ending with ":" does not cross a blank line to claim an unrelated fenced block.
+    const unrelatedAfterBlank = [
+      '<!-- install-canary:step1-default -->',
+      'Install Bun first; details are in the troubleshooting notes.',
+      '',
+      '```bash',
+      'rm -rf ~/.gbrain',
+      '```',
+    ].join('\n');
+    expect(markerBlockAfter(unrelatedAfterBlank, '<!-- install-canary:step1-default -->')).toBeNull();
+
+    // A present-but-malformed Tier 1 marker fails closed instead of silently falling back to Tier 2/3.
+    const brokenTier1 = '<!-- install-canary:if-hermes -->\n```json\n{"bad":true}\n```\n\n' + doc('v0.60.806.0');
+    const heBroken = resolveRoute('hermes', brokenTier1, tagCh('v0.60.806.0')).route;
+    expect(heBroken.missing).toEqual(['register']);
+
+    // Inline backtick extraction skips Markdown link labels like [`HERMES.md`](...).
+    expect(inlineBacktick('- **Hermes:** see [`HERMES.md`](docs/mcp/HERMES.md) then run `~/.local/bin/gbrain setup hermes`.')).toBe('~/.local/bin/gbrain setup hermes');
+
+    // Empty OpenClaw bullet stops when the list ends at an unindented paragraph (never steals later commands).
+    const emptyBulletBeforePara = [
+      '## Step 1',
+      '**Default (Bun 1.4.4+):**',
+      '```bash',
+      'curl -fsSL https://bun.sh/install | bash',
+      '```',
+      '## Step 3',
+      '**Other harnesses:** `gbrain init --pglite --no-embedding`.',
+      '## Step 5',
+      '- **OpenClaw:** see OPENCLAW.md.',
+      '',
+      'Check the CLI version:',
+      '```bash',
+      'gbrain --version',
+      '```',
+    ].join('\n');
+    const ocEmptyBullet = resolveRoute('openclaw', emptyBulletBeforePara, tagCh('v0.60.806.0')).route;
+    expect(ocEmptyBullet.missing).toEqual(['register']);
+    expect(ocEmptyBullet.lines.some((l) => l.command === 'gbrain --version')).toBe(false);
+
+    // Mentioning a marker inside inline code or a fenced example does not hide the real HTML comment marker.
+    const quotedBeforeReal = [
+      'Note: tag blocks with `<!-- install-canary:step1-default -->`.',
+      '```markdown',
+      '<!-- install-canary:step1-default -->',
+      '```',
+      '',
+      '<!--install-canary:step1-default-->',
+      '```bash',
+      'curl -fsSL https://bun.sh/install | bash',
+      '```',
+    ].join('\n');
+    expect(markerBlockAfter(quotedBeforeReal, '<!-- install-canary:step1-default -->')).toEqual([
+      'curl -fsSL https://bun.sh/install | bash',
+    ]);
+
+    // Empty inline-marker bullet stops at the next sibling bullet (never steals another harness's command).
+    const emptyMarkerBullet = [
+      '<!-- install-canary:release-binary -->',
+      '```bash',
+      'curl -fsSL https://github.com/garrytan/gbrain/releases/latest/download/gbrain-linux-x64 -o ~/.local/bin/gbrain',
+      '```',
+      '- **Hermes:** <!-- install-canary:if-hermes -->',
+      '- **OpenClaw:** run `openclaw plugins install @garrytan/gbrain-openclaw`.',
+    ].join('\n');
+    const hermesEmpty = resolveRoute('hermes', emptyMarkerBullet, tagCh('v0.60.806.0')).route;
+    expect(hermesEmpty.missing).toEqual(['register']);
+    expect(hermesEmpty.lines.some((l) => l.command.includes('openclaw'))).toBe(false);
+
+    // 4-backtick outer fence, tilde fence, blockquote fence, and multi-line HTML comment all close accurately and never hide a later real marker.
+    const multiFenceDoc = [
+      '````markdown',
+      '```bash',
+      '<!-- install-canary:if-hermes -->',
+      '```',
+      '````',
+      '~~~markdown',
+      '<!-- install-canary:if-hermes -->',
+      '~~~',
+      '> ```bash',
+      '> <!-- install-canary:if-hermes -->',
+      '> ```',
+      '<!-- example comment:',
+      '<!-- install-canary:if-hermes -->',
+      '-->',
+      '',
+      '<!-- install-canary:if-hermes -->',
+      '- **Hermes:** `~/.local/bin/gbrain setup hermes`',
+    ].join('\n');
+    expect(markerBlockAfter(multiFenceDoc, '<!-- install-canary:if-hermes -->')).toEqual([
+      '~/.local/bin/gbrain setup hermes',
+    ]);
   });
 });
 
@@ -382,7 +664,12 @@ describe('shell scripts', () => {
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('unknown argument --bogus');
   });
-  test('scripts/install-canary/run.sh posts no commit status when results go to another folder or for a --harness check', () => {
+  test('scripts/install-canary/run.sh requires CANARY_DEFAULT_DEST or --dest before touching anything', () => {
+    const r = spawnSync('bash', [join(ROOT, 'scripts/install-canary/run.sh')], { env, encoding: 'utf8' });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('CANARY_DEFAULT_DEST');
+  });
+  test('scripts/install-canary/run.sh posts no commit status when results go to another folder or for a --harness check, and enables status for CANARY_DEFAULT_DEST', () => {
     const dest = mkdtempSync(join(tmpdir(), 'install-canary-nostatus-'));
     const bin = join(dest, 'bin');
     mkdirSync(bin);
@@ -391,6 +678,9 @@ describe('shell scripts', () => {
     expect(r.stdout).toContain('commit status: none posted (results go to ' + dest);
     const h = spawnSync('bash', [join(ROOT, 'scripts/install-canary/run.sh'), '--dest', dest, '--harness', 'codex'], { env: { PATH: bin + ':/usr/bin:/bin', HOME: dest }, encoding: 'utf8' });
     expect(h.stdout).toContain('commit status: none posted (a --harness check');
+    const def = spawnSync('bash', [join(ROOT, 'scripts/install-canary/run.sh')], { env: { PATH: bin + ':/usr/bin:/bin', HOME: dest, CANARY_DEFAULT_DEST: dest + '/' }, encoding: 'utf8' });
+    expect(def.status).toBe(4);
+    expect(def.stdout).not.toContain('commit status: none posted');
   });
   test('scripts/install-canary/run.sh puts request.args back when it stops before publishing, and leaves a bad one alone', () => {
     for (const body of ['--max 2\n', '--bogus\n']) {

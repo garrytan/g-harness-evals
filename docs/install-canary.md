@@ -15,7 +15,7 @@
 1. **Pick releases** (`canary.ts select`): one GitHub call lists gbrain's releases. Every release with no final line in `index.jsonl` is a job, newest first, at most 4 per run. Older ones past the cap get a `skipped` line. The next stable candidate (`--candidate`) always runs, first. A release whose `gbrain-linux-x64` binary isn't uploaded yet waits up to 2 hours. When gbrain's `stable` tag has moved, one more job runs the guide exactly as written (`#stable`, `releases/latest`) from the guide on master.
 2. **Run them on one VM** (`vm.sh`, through `scripts/ubicloud/ubi-runner.sh`): build the four install-mode harness images, then run `run-tag.ts` once per job.
 3. **Per harness** (`run-tag.ts`):
-   - Read the route from `INSTALL_FOR_AGENTS.md` at the tag (`routes.ts`): the Bun install block, the gbrain install, `gbrain init`, and the harness's own registration block. `#stable` and `releases/latest` are pinned to the tag under test.
+   - Read the route from `INSTALL_FOR_AGENTS.md` at the tag (`routes.ts`): the Bun install block, the gbrain install, `gbrain init`, and the harness's own registration block. `#stable` and `releases/latest` are pinned to the tag under test. The parser tries, in order, stable `<!-- install-canary:* -->` markers, the compressed layout from `v0.60.803.0`, and the older `v0.60.761.0` layout.
    - Hermes follows the guide's rule: when the guide has a release-binary section, Hermes takes the binary route and the Bun route is run separately as a probe; before that, Hermes takes the Bun route.
    - Run the harness's install trial (`runner/trial/run.ts`, install mode) against the scripted model (`fake-model.ts`). It sends each line as one shell tool call, stops at the first line that is refused or fails, then saves a fact (`remember`) and asks for it back (`recall`) through the gbrain MCP tools the harness discovered (directly, or through the harness's own tool search).
    - Each tool call is a fresh shell, so the guide's earlier `export` lines are put in front of each later line, as they would be in one terminal session. The line the guard judges is otherwise the guide's line, byte for byte.
@@ -61,7 +61,7 @@ gbrain's maintainers are told about every `fail` and `harness_or_env`, and about
 The description is `v<V> run <run id>: pass` or `v<V> run <run id>: fail <harness/step,...>` (`testing` while pending), at most 140 characters. A failure that names no harness names its status instead (`fail incomplete`), and a list too long to fit ends in `+<n>`. A release and its stable-channel job on the same commit post once: `failure` if either failed. There's no link: the results folder isn't public. A re-test posts again, and GitHub shows the newest status.
 
 - **Who posts:** Capy machines post through Capy's GitHub app, so the status shows as `capy-ai[bot]`, the login gbrain accepts. `run.sh` reads the poster back from each reply and logs it.
-- **When none is posted:** a `--harness` check (a few harnesses only; no verdict on the release) and a run whose results go to another `--dest` folder.
+- **When none is posted:** a `--harness` check (a few harnesses only; no verdict on the release) and a run whose results go to another `--dest` folder. Set `CANARY_DEFAULT_DEST` only to the production results folder gbrain reads (never a scratch directory; use `--dest` for test runs).
 - **When a post fails:** `run.sh` prints a `CANARY_STATUS` line and exits 7, after the results are published. If publish itself fails, the releases keep this run's pending status, and `run.sh` prints a `CANARY_STATUS` line naming them. The automation forwards `CANARY_STATUS` lines. Repost by hand with `bun scripts/install-canary/canary.ts status --dest <results folder> --run-id <run id> [--tag <tag>]`.
 
 ## Guard modes
@@ -104,12 +104,12 @@ Every failure prints one code and a fix line. Codes are stable.
 ## Running it by hand
 
 ```bash
-bash scripts/install-canary/run.sh                       # what the automation runs
-bash scripts/install-canary/run.sh --tag v0.60.757.0     # one release again
-bash scripts/install-canary/run.sh --dest /tmp/canary    # publish somewhere else
-bash scripts/install-canary/run.sh --tag v0.60.757.0 --harness claude-code,codex   # some harnesses only (not promotable)
+CANARY_DEFAULT_DEST=<results folder> bash scripts/install-canary/run.sh                      # what the automation runs (posts commit status)
+CANARY_DEFAULT_DEST=<results folder> bash scripts/install-canary/run.sh --tag v0.60.757.0    # one release again (posts commit status)
+bash scripts/install-canary/run.sh --dest /tmp/canary                                        # publish somewhere else (no commit status)
+bash scripts/install-canary/run.sh --dest /tmp/canary --tag v0.60.757.0 --harness claude-code,codex   # some harnesses only (not promotable)
 ```
 
 The same arguments (`--candidate`, `--tag`, `--max`, `--harness`, `--dest`) can be left in `request.args` in the results folder, one request per line. The next run claims the file by renaming it and runs the first line. Once it has published it puts the other lines back; if it stops before then, it puts every line back ahead of any request written in the meantime. That is how the next stable candidate gets tested first.
 
-`run.sh` needs `UBICLOUD_API_KEY` and tags its VM with owner `installcanary`. To run one release on a machine that already has the images built: `bun scripts/install-canary/run-tag.ts --out /tmp/x --tag v0.60.757.0`.
+`run.sh` needs `UBICLOUD_API_KEY` and `CANARY_DEFAULT_DEST` (or `--dest` for a non-status test run) and tags its VM with owner `installcanary` (building four Docker images and running sequential harness trials with TTL-based cleanup `UBI_TTL_HOURS = njobs + 2`; override VM size with `UBI_SIZE` if needed). To run one release on a machine that already has the images built: `bun scripts/install-canary/run-tag.ts --out /tmp/x --tag v0.60.757.0`.
