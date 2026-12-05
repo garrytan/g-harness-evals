@@ -288,7 +288,9 @@ describe('merge-stages.ts', () => {
     const reserved = dir('reserved', { ...now, cap_usd: 870, reserve_usd: 15 }, [rec('r/c/t2/a1', 'c'), rec('r/c/t3/a1', 'c')]);
     const oldReserve = dir('oldreserve', { ...old, cap_usd: 820, reserve_usd: 10 }, [rec('r/c/t1/a1', 'c')]);
     expect(mergeStages([S(reserved, 'main'), S(oldReserve, 'probe')], [], [], ['old']).manifest).toMatchObject({ prereg_sha256: 'new', cap_usd: 870, reserve_usd: 15 });
+    expect(mergeStages([S(oldReserve, 'probe'), S(reserved, 'main')], [], [], ['old']).manifest).toMatchObject({ prereg_sha256: 'new', cap_usd: 870, reserve_usd: 15 });
     expect(() => mergeStages([S(reserved, 'main'), S(dir('newreserve', { ...now, cap_usd: 820, reserve_usd: 10 }, [rec('r/c/t1/a1', 'c')]), 'probe')], [], [], ['old'])).toThrow(/not the first directory's run plan/);
+    expect(() => mergeStages([S(oldReserve, 'probe'), S(dir('oldreserve2', { ...old, cap_usd: 870, reserve_usd: 15 }, [rec('r/c/t2/a1', 'c'), rec('r/c/t3/a1', 'c')]), 'main')], [], [], ['old'])).toThrow(/not the first directory's run plan/);
   });
 
   test('shards with their own tasks trees merge, and one shard keeps one tree', () => {

@@ -184,14 +184,14 @@ export function renderQm(a: ReturnType<typeof analyzeQm>, spec: QmSpec): string 
 }
 
 /** QM's records and the comparators' (the shootout's amendment 6 view), with the safety-stop facts of both. */
-export function loadQm(qmDir: string, shootoutDir: string, spec: QmSpec, shootoutSpec: ShootoutSpec) {
+export function loadQm(qmDir: string, shootoutDir: string, spec: QmSpec, shootoutSpec: ShootoutSpec, opts: { allowMissingUsage?: boolean } = {}) {
   const run = spec.models.filter((m) => !(m.id in spec.left_out));
   const qmCells = run.map((m) => ({ id: m.qm_cell, model: m.id, harness: 'qm', set: 'tb' as const, shard: m.qm_shard }));
   const wanted = new Set(spec.models.flatMap((m) => [...m.comparators, ...(m.own_harness ? [m.own_harness] : [])]));
   const cmpCells = shootoutSpec.cells.filter((c) => wanted.has(c.id));
   if (cmpCells.length !== wanted.size) throw new Error('comparator cells missing from the shootout spec: ' + [...wanted].filter((w) => !cmpCells.some((c) => c.id === w)).join(', '));
-  const q = loadShootout(qmDir, statsSpec(spec, qmCells));
-  const c = loadShootout(shootoutDir, { ...shootoutSpec, cells: cmpCells });
+  const q = loadShootout(qmDir, statsSpec(spec, qmCells), opts);
+  const c = loadShootout(shootoutDir, { ...shootoutSpec, cells: cmpCells }, opts);
   const facts: Facts = new Map([...c.facts, ...q.facts]);
   for (const [id, why] of Object.entries(spec.hand_counted_stops ?? {})) facts.set(id, { openrouter_usd: 0, ...facts.get(id), stops: [...(facts.get(id)?.stops ?? []), 'hand-counted: ' + why] });
   return { qm: q.truncation.records, cmp: c.truncation.records, facts };
@@ -212,7 +212,14 @@ if (import.meta.main) {
   const shootoutDir = resolve(arg('--shootout') ?? join(root, spec.shootout.results));
   const shootoutSpec = JSON.parse(readFileSync(join(root, spec.shootout.spec), 'utf8')) as ShootoutSpec;
   const out = resolve(arg('--out') ?? (console.error('--out is required'), process.exit(2)));
-  const { qm, cmp, facts } = loadQm(qmDir, shootoutDir, spec, shootoutSpec);
+  let loaded: ReturnType<typeof loadQm>;
+  try {
+    loaded = loadQm(qmDir, shootoutDir, spec, shootoutSpec, { allowMissingUsage: argv.includes('--allow-missing-usage') });
+  } catch (e) {
+    console.error('qm-shootout: ' + (e as Error).message);
+    process.exit(2);
+  }
+  const { qm, cmp, facts } = loaded;
   const a = analyzeQm(qm, cmp, facts, spec);
   if (!existsSync(out)) mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'analysis.json'), JSON.stringify(a, (k, v) => (k === 'bootstrap' || k === 'stats' ? undefined : v), 1) + '\n');

@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { analyzeShootout, cellStats, labelOf, pairCells, stopSignals, withUnrecorded, type ShootoutSpec } from '../scripts/frontier-harbor/shootout.ts';
+import { analyzeShootout, cellStats, labelOf, loadShootout, pairCells, stopSignals, withUnrecorded, type ShootoutSpec } from '../scripts/frontier-harbor/shootout.ts';
 import { creditStop, reclassify } from '../scripts/frontier-harbor/shootout-merge.ts';
 import { unrecordedLine } from '../scripts/frontier-harbor/usage-digest.ts';
 
@@ -129,6 +129,23 @@ describe('primary scoring (R95) and lease-stopped reruns', () => {
     const r = rec('m-pi', 't1', 1, true, { usage: { usd: 1 }, frontier: { attempt: 1, harbor_trial: 'h1', first_run_usd: 5, first_run_usd_reserved: 3 } });
     const spec = { seed: 7, draws: 1000, safety_flag_share: 0.05 } as ShootoutSpec;
     expect(cellStats({ id: 'm-pi', model: 'm', harness: 'pi', set: 'tb', shard: 's1' }, undefined, [r], new Map(), spec).cost).toMatchObject({ usd: 3, usd_reserved: 3 });
+  });
+});
+
+describe('loadShootout missing usage digest guard', () => {
+  test('refuses a shard directory with zero *.proxy-usage.ndjson files unless allowMissingUsage is set or a digest file exists', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'shootout-missing-usage-'));
+    try {
+      mkdirSync(join(dir, 's1'), { recursive: true });
+      writeFileSync(join(dir, 's1', 'trials.jsonl'), JSON.stringify(rec('m-pi', 't1', 1, true)) + '\n');
+      const spec = { run_id: 'r', seed: 1, draws: 100, alpha: 0.05, margin: 0.1, min_paired_tasks: 1, safety_flag_share: 0.05, baseline: { model: 'm', cells: {} }, models: [], cells: [{ id: 'm-pi', model: 'm', harness: 'pi', set: 'tb', shard: 's1' }] } as unknown as ShootoutSpec;
+      expect(() => loadShootout(dir, spec)).toThrow(/missing proxy-usage digest/);
+      expect(loadShootout(dir, spec, { allowMissingUsage: true }).records).toHaveLength(1);
+      writeFileSync(join(dir, 's1', 'digest.proxy-usage.ndjson'), '');
+      expect(loadShootout(dir, spec).records).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
-import { atifMessages, auditRun, canaryPatterns, DEFAULT_KEYS, detect, GSTACK_FILE, key, linesOf, MARKERS_ENV, maskLabels, needed, norm, readCapture, requestMessages, requestsCopy, type AnswerKeys, type Message } from '../scripts/frontier-harbor/audit.ts';
+import { atifMessages, auditRun, canaryPatterns, DEFAULT_KEYS, detect, GSTACK_FILE, key, linesOf, MARKERS_ENV, maskLabels, needed, norm, readCapture, requestMessages, requestsCopy, resolveCanaryMarkers, type AnswerKeys, type Message } from '../scripts/frontier-harbor/audit.ts';
 
 const ROOT = join(import.meta.dir, '..');
 // Built at run time so this file never carries the literal canary string.
@@ -122,8 +122,11 @@ describe('detect', () => {
     try {
       delete process.env[MARKERS_ENV];
       expect(canaryPatterns()).toEqual([]);
+      expect(resolveCanaryMarkers()).toEqual({ patterns: [], source: 'skipped', file: null });
       process.env[MARKERS_ENV] = markersFile;
       expect(canaryPatterns().length).toBe(2);
+      expect(resolveCanaryMarkers().source).toBe('env');
+      expect(resolveCanaryMarkers(markersFile).source).toBe('flag');
     } finally {
       if (saved === undefined) delete process.env[MARKERS_ENV];
       else process.env[MARKERS_ENV] = saved;
@@ -246,23 +249,33 @@ describe('the run and the blind reader file', () => {
     expect(() => auditRun(dir, records, { keys, keysSha256: 'k', maskSeed: 's', canary, taskCommit: 'def' })).toThrow(/not the run's def/);
   });
 
-  test('CLI with --markers, env fallback, and default without markers', () => {
+  test('CLI with --markers, env fallback, fail-closed without markers, and explicit --allow-no-markers', () => {
     writeFileSync(join(dir, 'trials.jsonl'), records.map((t) => JSON.stringify(t)).join('\n') + '\n');
     writeFileSync(join(dir, 'keys.json'), JSON.stringify(keys));
     const baseEnv = { PATH: '/usr/bin:/bin', HOME: tmpdir() };
     const r = spawnSync(process.execPath, [join(ROOT, 'scripts/frontier-harbor/audit.ts'), '--results', dir, '--keys', join(dir, 'keys.json'), '--markers', markersFile, '--mask-seed', 'seed'], { encoding: 'utf8', env: baseEnv });
     expect(r.status).toBe(0);
     expect(r.stdout).toContain('3 trials scanned, 2 flagged');
-    expect(JSON.parse(readFileSync(join(dir, 'audit.json'), 'utf8')).mask_seed).toBe('seed');
+    const flagJson = JSON.parse(readFileSync(join(dir, 'audit.json'), 'utf8'));
+    expect(flagJson.mask_seed).toBe('seed');
+    expect(flagJson.canary_markers).toEqual({ checked: true, patterns: 2, source: 'flag' });
     expect(readFileSync(join(dir, 'audit-blind.md'), 'utf8')).toBe(a.markdown);
+    const outRefused = mkdtempSync(join(tmpdir(), 'frontier-audit-refused-'));
+    const rRefused = spawnSync(process.execPath, [join(ROOT, 'scripts/frontier-harbor/audit.ts'), '--results', dir, '--keys', join(dir, 'keys.json'), '--out', outRefused, '--mask-seed', 'seed'], { encoding: 'utf8', env: baseEnv });
+    expect(rRefused.status).toBe(2);
+    expect(rRefused.stderr).toContain('--allow-no-markers');
     const outNoMarkers = mkdtempSync(join(tmpdir(), 'frontier-audit-nomarkers-'));
-    const rNoMarkers = spawnSync(process.execPath, [join(ROOT, 'scripts/frontier-harbor/audit.ts'), '--results', dir, '--keys', join(dir, 'keys.json'), '--out', outNoMarkers, '--mask-seed', 'seed'], { encoding: 'utf8', env: baseEnv });
+    const rNoMarkers = spawnSync(process.execPath, [join(ROOT, 'scripts/frontier-harbor/audit.ts'), '--results', dir, '--keys', join(dir, 'keys.json'), '--allow-no-markers', '--out', outNoMarkers, '--mask-seed', 'seed'], { encoding: 'utf8', env: baseEnv });
     expect(rNoMarkers.status).toBe(0);
-    const noMarkersJson = JSON.parse(readFileSync(join(outNoMarkers, 'audit.json'), 'utf8')) as { trials: Array<{ signals: string[] }> };
+    expect(rNoMarkers.stderr).toContain('benchmark-canary scanning skipped');
+    const noMarkersJson = JSON.parse(readFileSync(join(outNoMarkers, 'audit.json'), 'utf8')) as { canary_markers: { checked: boolean; patterns: number; source: string }; trials: Array<{ signals: string[] }> };
+    expect(noMarkersJson.canary_markers).toEqual({ checked: false, patterns: 0, source: 'skipped' });
     expect(noMarkersJson.trials[0]!.signals).toEqual(['answer key received']);
+    expect(readFileSync(join(outNoMarkers, 'audit-blind.md'), 'utf8')).toContain('benchmark-canary scanning was skipped');
     const outEnv = mkdtempSync(join(tmpdir(), 'frontier-audit-envmarkers-'));
     const rEnv = spawnSync(process.execPath, [join(ROOT, 'scripts/frontier-harbor/audit.ts'), '--results', dir, '--keys', join(dir, 'keys.json'), '--out', outEnv, '--mask-seed', 'seed'], { encoding: 'utf8', env: { ...baseEnv, [MARKERS_ENV]: markersFile } });
     expect(rEnv.status).toBe(0);
+    expect(JSON.parse(readFileSync(join(outEnv, 'audit.json'), 'utf8')).canary_markers).toEqual({ checked: true, patterns: 2, source: 'env' });
     expect(readFileSync(join(outEnv, 'audit-blind.md'), 'utf8')).toBe(a.markdown);
     const rBad = spawnSync(process.execPath, [join(ROOT, 'scripts/frontier-harbor/audit.ts'), '--results', dir, '--keys', join(dir, 'keys.json'), '--markers', join(dir, 'nope.json')], { encoding: 'utf8', env: baseEnv });
     expect(rBad.status).toBe(2);

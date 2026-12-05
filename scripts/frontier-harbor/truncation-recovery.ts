@@ -175,17 +175,25 @@ export function rescore(r: FrontierTrialRecord, lines: UsageLine[], verifierStdo
 
 /** Every usage line under a results directory: proxy-usage.ndjson, merge-shards.ts's <shard>.proxy-usage.ndjson and
  *  merge-stages.ts's shards/<name>/<label>/proxy-usage.ndjson. Trial directories and Harbor's run tree are skipped. */
-export function readUsageLines(results: string): UsageLine[] {
-  const out: UsageLine[] = [];
+/** Every proxy-usage ndjson file under a results directory, skipping trials/ and run/. */
+export function usageFiles(results: string): string[] {
+  const files: string[] = [];
   const walk = (dir: string, depth: number) => {
-    for (const name of readdirSync(dir)) {
+    for (const name of readdirSync(dir).sort()) {
       const p = join(dir, name);
       if (statSync(p).isDirectory()) { if (depth < 4 && name !== 'trials' && name !== 'run') walk(p, depth + 1); continue; }
-      if (!/(^|[.])proxy-usage[.]ndjson$/.test(name)) continue;
-      for (const l of readFileSync(p, 'utf8').split('\n')) if (l.trim()) out.push(JSON.parse(l) as UsageLine);
+      if (/(^|[.])proxy-usage[.]ndjson$/.test(name)) files.push(p);
     }
   };
   walk(results, 0);
+  return files;
+}
+
+export function readUsageLines(results: string): UsageLine[] {
+  const out: UsageLine[] = [];
+  for (const p of usageFiles(results)) {
+    for (const l of readFileSync(p, 'utf8').split('\n')) if (l.trim()) out.push(JSON.parse(l) as UsageLine);
+  }
   return out;
 }
 

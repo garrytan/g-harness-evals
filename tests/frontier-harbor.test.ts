@@ -16,7 +16,7 @@ import { reply, requestFacts } from '../scripts/frontier-harbor/fake-upstream.ts
 import { loadPin, pinImage, sharedOrder } from '../scripts/frontier-harbor/materialize.ts';
 import { checkLeases, checkShard, loadPlan, perCallReserveUsd, planTrials, shardJobs, shardRows } from '../scripts/frontier-harbor/plan.ts';
 import { checkSpec, inputsFrom, writeSpec } from '../scripts/canary/gstack/spec.ts';
-import { attestCanary, buildManifest, convert, effortsSent, usageOf, writeConverted, type FrontierTrialRecord, type UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
+import { attestCanary, buildManifest, convert, effortsSent, readTrials, usageOf, writeConverted, type FrontierTrialRecord, type UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const HERE = join(ROOT, 'scripts/frontier-harbor');
@@ -408,5 +408,24 @@ describe('attestCanary and canary/gstack/spec.ts', () => {
     }
     writeFileSync(specPath, readFileSync(specPath, 'utf8') + '\n');
     expect(() => attestCanary(specPath, fresh('canary-bad'))).toThrow(/differs from what scripts\/canary\/gstack\/spec\.ts renders/);
+  });
+
+  test('readTrials treats empty verifier rewards ({}) as ungraded (null -> infra_error) rather than NaN fail', () => {
+    const jobsRoot = fresh('empty-rewards');
+    const trialPath = join(jobsRoot, 'opus-claude-code__a1', 'cobol-modernization__empty1');
+    mkdirSync(trialPath, { recursive: true });
+    writeFileSync(join(trialPath, 'config.json'), JSON.stringify({
+      task: { path: '/tasks/cobol-modernization' },
+      agent: { model_name: 'anthropic/claude-opus-5-5', kwargs: { cell: 'opus-claude-code', attempt: 1 } },
+    }));
+    writeFileSync(join(trialPath, 'result.json'), JSON.stringify({
+      started_at: '2026-11-01T00:00:00Z',
+      finished_at: '2026-11-01T00:01:00Z',
+      verifier_result: { rewards: {} },
+      exception_info: null,
+    }));
+    const parsed = readTrials(jobsRoot);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]!.reward).toBeNull();
   });
 });

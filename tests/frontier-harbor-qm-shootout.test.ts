@@ -131,7 +131,18 @@ test('the CLI reads the shootout\'s committed comparator shards with the preregi
   expect(relabel('s09', 'opus-pi', 'qm-opus', 'q2')).toBe(156);
   relabel('s07', 'opus-hermes', 'qm-sol', 'q3');
   const spec = join(ROOT, 'docs', 'benchmarks', '2026-11-21-qm-shootout-followup', 'analysis-spec.json');
-  const res = spawnSync('bun', [join(ROOT, 'scripts', 'frontier-harbor', 'qm-shootout.ts'), '--spec', spec, '--qm', join(tmp, 'qm'), '--out', join(tmp, 'out')], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
+  const hasDigests = existsSync(join(shards, 's06', 'digest.proxy-usage.ndjson'));
+  if (!hasDigests) {
+    const refused = spawnSync('bun', [join(ROOT, 'scripts', 'frontier-harbor', 'qm-shootout.ts'), '--spec', spec, '--qm', join(tmp, 'qm'), '--out', join(tmp, 'out-refused')], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain('missing proxy-usage digest');
+  }
+  const cliArgs = [join(ROOT, 'scripts', 'frontier-harbor', 'qm-shootout.ts'), '--spec', spec, '--qm', join(tmp, 'qm'), '--out', join(tmp, 'out'), ...(hasDigests ? [] : ['--allow-missing-usage'])];
+  if (hasDigests) {
+    writeFileSync(join(tmp, 'qm', 'q2', 'digest.proxy-usage.ndjson'), '');
+    writeFileSync(join(tmp, 'qm', 'q3', 'digest.proxy-usage.ndjson'), '');
+  }
+  const res = spawnSync('bun', cliArgs, { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
   expect(res.stderr).toBe('');
   expect(res.status).toBe(0);
   const a = JSON.parse(readFileSync(join(tmp, 'out', 'analysis.json'), 'utf8'));
@@ -146,11 +157,15 @@ test('loadQm counts the spec\'s hand-counted stops as stops and keeps a flagged 
   const dir = join(ROOT, 'docs', 'benchmarks', '2026-11-21-qm-shootout-followup');
   const s = JSON.parse(readFileSync(join(dir, 'analysis-spec.json'), 'utf8')) as QmSpec;
   const ss = JSON.parse(readFileSync(join(ROOT, s.shootout.spec), 'utf8'));
-  const { qm, facts } = loadQm(join(ROOT, s.qm_results), join(ROOT, s.shootout.results), s, ss);
+  const hasDigests = existsSync(join(ROOT, s.qm_results, 'q2', 'digest.proxy-usage.ndjson'));
+  if (!hasDigests) {
+    expect(() => loadQm(join(ROOT, s.qm_results), join(ROOT, s.shootout.results), s, ss)).toThrow(/missing proxy-usage digest/);
+  }
+  const { qm, facts } = loadQm(join(ROOT, s.qm_results), join(ROOT, s.shootout.results), s, ss, { allowMissingUsage: !hasDigests });
   const hand = Object.keys(s.hand_counted_stops ?? {});
   expect(hand.length).toBe(3);
   for (const id of hand) expect(facts.get(id)!.stops).toEqual([expect.stringMatching(/^hand-counted: /)]);
-  if (existsSync(join(ROOT, s.qm_results, 'q2', 'digest.proxy-usage.ndjson'))) {
+  if (hasDigests) {
     const flagged = qm.filter((r) => r.cell === 'qm-opus' && facts.get(r.trial_id)!.stops.length).map((r) => r.trial_id);
     expect(flagged.length).toBe(14);
     const both = loadQm(join(ROOT, s.qm_results), join(ROOT, s.shootout.results), { ...s, hand_counted_stops: { [flagged[0]!]: 'x' } }, ss).facts.get(flagged[0]!)!.stops;
@@ -158,15 +173,22 @@ test('loadQm counts the spec\'s hand-counted stops as stops and keeps a flagged 
     expect(both.at(-1)).toBe('hand-counted: x');
   } else {
     const synthDir = join(tmp, 'qm-synth-digest');
+    const synthCmpDir = join(tmp, 'shootout-synth-digest');
     cpSync(join(ROOT, s.qm_results), synthDir, { recursive: true });
     const sample = qm.find((r) => r.cell === 'qm-opus' && !hand.includes(r.trial_id))!;
     writeFileSync(join(synthDir, 'q2', 'digest.proxy-usage.ndjson'), JSON.stringify({
       at: '2026-11-21T00:00:00Z', key: sample.frontier.harbor_trial, provider: 'anthropic', route: '/v1/messages',
       model: 'claude-opus-5-5', outcome: 'forwarded', status: 200, safety_stop: 'refusal',
     }) + '\n');
-    const withDigest = loadQm(synthDir, join(ROOT, s.shootout.results), s, ss);
+    writeFileSync(join(synthDir, 'q3', 'digest.proxy-usage.ndjson'), '');
+    for (const sh of ['s01', 's02', 's03', 's04', 's06', 's07', 's08', 's09']) {
+      mkdirSync(join(synthCmpDir, sh), { recursive: true });
+      cpSync(join(ROOT, s.shootout.results, sh, 'trials.jsonl'), join(synthCmpDir, sh, 'trials.jsonl'));
+      writeFileSync(join(synthCmpDir, sh, 'digest.proxy-usage.ndjson'), '');
+    }
+    const withDigest = loadQm(synthDir, synthCmpDir, s, ss);
     expect(withDigest.facts.get(sample.trial_id)!.stops).toEqual(['refusal']);
-    const both = loadQm(synthDir, join(ROOT, s.shootout.results), { ...s, hand_counted_stops: { [sample.trial_id]: 'x' } }, ss).facts.get(sample.trial_id)!.stops;
+    const both = loadQm(synthDir, synthCmpDir, { ...s, hand_counted_stops: { [sample.trial_id]: 'x' } }, ss).facts.get(sample.trial_id)!.stops;
     expect(both).toEqual(['refusal', 'hand-counted: x']);
   }
 }, 120_000);

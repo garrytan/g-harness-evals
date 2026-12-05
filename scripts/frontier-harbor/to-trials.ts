@@ -179,11 +179,13 @@ export function readTrials(jobsDir: string): HarborTrial[] {
       if (!config?.task) continue;
       const result = readJson<{ started_at?: string; finished_at?: string; verifier_result?: { rewards?: Record<string, number> } | null; exception_info?: { exception_type?: string; exception_message?: string; exception_traceback?: string } | null }>(join(dir, 'result.json'));
       const rewards = result?.verifier_result?.rewards ?? null;
+      const rawReward = rewards ? (rewards.reward ?? Object.values(rewards)[0]) : undefined;
+      const parsedReward = rawReward !== undefined && Number.isFinite(Number(rawReward)) ? Number(rawReward) : null;
       out.push({
         name, dir, task: String(config.task.path ?? '').split('/').filter(Boolean).at(-1) ?? '',
         cell: config.agent?.kwargs?.cell ?? null, attempt: config.agent?.kwargs?.attempt ?? null, model: String(config.agent?.model_name ?? ''),
         started_at: result?.started_at ?? null, finished_at: result?.finished_at ?? null, finished: result !== null,
-        reward: rewards ? Number(rewards.reward ?? Object.values(rewards)[0]) : null, exception: result?.exception_info?.exception_type ?? null,
+        reward: parsedReward, exception: result?.exception_info?.exception_type ?? null,
         exception_text: [result?.exception_info?.exception_message, result?.exception_info?.exception_traceback].filter((x): x is string => typeof x === 'string').join('\n'),
         verifier_unavailable: verifierUnavailable(verifierStdout(dir) ?? ''),
       });

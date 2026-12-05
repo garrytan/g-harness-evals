@@ -2,10 +2,11 @@
 // cell): the split's task list, arms, task id lists, one cell per model, harness and arm, the delivery kwarg on each job,
 // and native repo-task materialization without external bridge imports.
 import { afterAll, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { materializeRepo, readNativeTask, repoTaskToml, treeDigest, treeOf } from '../scripts/frontier-harbor/materialize.ts';
+import { checkNativeManifest, materializeRepo, readNativeTask, treeDigest, treeOf } from '../scripts/frontier-harbor/materialize.ts';
 import { loadPlan, planTrials, repoTaskIds, shardJobs } from '../scripts/frontier-harbor/plan.ts';
 
 const tmp = mkdtempSync(join(tmpdir(), 'frontier-repo-'));
@@ -86,20 +87,103 @@ describe('materializeRepo (decoupled native repo materialization)', () => {
     expect(r.entries['gd-dev-review-01']!.digest).toBe(treeDigest(taskDir));
   });
 
-  test('refuses non-dev splits, invalid native tasks, and escaping symlinks', () => {
+  function makeNativeTask(root: string, id: string, overrides: { toml?: string; verifierDockerfile?: string } = {}) {
+    const task = join(root, id);
+    mkdirSync(join(task, 'environment'), { recursive: true });
+    mkdirSync(join(task, 'verifier'), { recursive: true });
+    writeFileSync(join(task, 'instruction.md'), 'fix it\n');
+    writeFileSync(join(task, 'environment', 'Dockerfile'), 'FROM scratch\n');
+    writeFileSync(join(task, 'verifier', 'Dockerfile'), overrides.verifierDockerfile ?? 'FROM scratch\n');
+    writeFileSync(join(task, 'verifier', 'verify.sh'), '#!/bin/sh\nexit 0\n');
+    writeFileSync(join(task, 'task.toml'), overrides.toml ?? `id = "${id}"\nkind = "review"\nskill = "review"\nagent_timeout_s = 60\nverifier_timeout_s = 60\ncpus = 1\nmemory_mb = 512\nstorage_mb = 1024\nworkdir = "/work/repo"\nrepo_dir = ""\nartifacts = ["/work"]\n`);
+    return task;
+  }
+
+  test('refuses non-dev splits, escaping symlinks (including instruction.md and loops), and deduplicates --ids', () => {
     expect(() => materializeRepo({ src: DIR, out: join(tmp, 'mat-held'), split: 'heldout' })).toThrow(/sealed custody/);
+    const dedup = materializeRepo({ src: DIR, out: join(tmp, 'mat-dedup'), ids: ['gd-dev-review-01', 'gd-dev-review-01'] });
+    expect(dedup.ids).toEqual(['gd-dev-review-01']);
+    expect(JSON.parse(readFileSync(join(tmp, 'mat-dedup', 'materialize.json'), 'utf8')).tasks).toBe(1);
+
     const badRoot = join(tmp, 'bad-tasks');
-    const badTask = join(badRoot, 'bad-01');
-    mkdirSync(join(badTask, 'environment'), { recursive: true });
-    mkdirSync(join(badTask, 'verifier'), { recursive: true });
-    writeFileSync(join(badTask, 'instruction.md'), 'fix it\n');
-    writeFileSync(join(badTask, 'environment', 'Dockerfile'), 'FROM scratch\n');
-    writeFileSync(join(badTask, 'verifier', 'Dockerfile'), 'FROM scratch\n');
-    writeFileSync(join(badTask, 'verifier', 'verify.sh'), '#!/bin/sh\nexit 0\n');
-    writeFileSync(join(badTask, 'task.toml'), 'id = "bad-01"\nkind = "review"\nskill = "review"\nagent_timeout_s = 60\nverifier_timeout_s = 60\ncpus = 1\nmemory_mb = 512\nstorage_mb = 1024\nworkdir = "/work/repo"\nrepo_dir = ""\nartifacts = ["/work"]\n');
+    const badTask = makeNativeTask(badRoot, 'bad-01');
     expect(readNativeTask(badTask, 'bad-01').kind).toBe('review');
     symlinkSync(join(badTask, 'verifier', 'verify.sh'), join(badTask, 'environment', 'escape.sh'));
     expect(() => materializeRepo({ src: badRoot, out: join(tmp, 'mat-bad') })).toThrow(/symbolic link outside environment/);
-    expect(() => repoTaskToml('[agent]\ntimeout_sec = 60.0\nnetwork_mode = "public"\n', 'x')).toThrow(/did not have the agent and environment network lines/);
+
+    const instrRoot = join(tmp, 'bad-instr-link');
+    const instrTask = makeNativeTask(instrRoot, 'instr-01');
+    const outside = join(tmp, 'outside-secret.txt');
+    writeFileSync(outside, 'outside\n');
+    rmSync(join(instrTask, 'instruction.md'));
+    symlinkSync(outside, join(instrTask, 'instruction.md'));
+    expect(() => materializeRepo({ src: instrRoot, out: join(tmp, 'mat-instr-bad') })).toThrow(/instruction\.md is a symbolic link outside/);
+
+    const loopRoot = join(tmp, 'loop-tasks');
+    const loopTask = makeNativeTask(loopRoot, 'loop-01');
+    symlinkSync(join(loopTask, 'environment'), join(loopTask, 'environment', 'self'));
+    expect(() => materializeRepo({ src: loopRoot, out: join(tmp, 'mat-loop') })).toThrow(/symbolic link loop/);
+  });
+
+  test('readNativeTask refuses invalid task contracts and verifier /work isolation bypasses', () => {
+    const r = join(tmp, 'refusals');
+    const badCopy = makeNativeTask(r, 'copy-upper', { verifierDockerfile: 'FROM scratch\nCOPY a /work/a\n' });
+    expect(() => readNativeTask(badCopy, 'copy-upper')).toThrow(/copies into \/work/);
+    const badLower = makeNativeTask(r, 'copy-lower', { verifierDockerfile: 'FROM scratch\ncopy --chown=0:0 evil /work/evil\n' });
+    expect(() => readNativeTask(badLower, 'copy-lower')).toThrow(/copies into \/work/);
+    const badJson = makeNativeTask(r, 'copy-json', { verifierDockerfile: 'FROM scratch\nCOPY ["evil", "/work/evil"]\n' });
+    expect(() => readNativeTask(badJson, 'copy-json')).toThrow(/copies into \/work/);
+    const badWorkdir = makeNativeTask(r, 'copy-workdir', { verifierDockerfile: 'FROM scratch\nWORKDIR /work\nADD evil .\n' });
+    expect(() => readNativeTask(badWorkdir, 'copy-workdir')).toThrow(/copies into \/work/);
+
+    const badArt = makeNativeTask(r, 'bad-art', { toml: 'id = "bad-art"\nkind = "review"\nskill = "review"\nagent_timeout_s = 60\nverifier_timeout_s = 60\ncpus = 1\nmemory_mb = 512\nstorage_mb = 1024\nworkdir = "/work/repo"\nrepo_dir = ""\nartifacts = ["/work", "/etc"]\n' });
+    expect(() => readNativeTask(badArt, 'bad-art')).toThrow(/artifacts must be exactly/);
+
+    const badSkill = makeNativeTask(r, 'bad-skill', { toml: 'id = "bad-skill"\nkind = "fix"\nskill = "review"\nagent_timeout_s = 60\nverifier_timeout_s = 60\ncpus = 1\nmemory_mb = 512\nstorage_mb = 1024\nworkdir = "/work/repo"\nrepo_dir = ""\nartifacts = ["/work"]\n' });
+    expect(() => readNativeTask(badSkill, 'bad-skill')).toThrow(/invokes skill investigate/);
+
+    const badTimeout = makeNativeTask(r, 'bad-timeout', { toml: 'id = "bad-timeout"\nkind = "review"\nskill = "review"\nagent_timeout_s = 0\nverifier_timeout_s = 60\ncpus = 1\nmemory_mb = 512\nstorage_mb = 1024\nworkdir = "/work/repo"\nrepo_dir = ""\nartifacts = ["/work"]\n' });
+    expect(() => readNativeTask(badTimeout, 'bad-timeout')).toThrow(/agent_timeout_s must be a positive number/);
+
+    const reserved = makeNativeTask(r, 'reserved-sh');
+    writeFileSync(join(reserved, 'verifier', 'test.sh'), '#!/bin/sh\n');
+    expect(() => readNativeTask(reserved, 'reserved-sh')).toThrow(/reserved/);
+
+    const noVerDf = makeNativeTask(r, 'no-ver-df');
+    rmSync(join(noVerDf, 'verifier', 'Dockerfile'));
+    expect(() => readNativeTask(noVerDf, 'no-ver-df')).toThrow(/no verifier\/Dockerfile/);
+  });
+
+  test('checkNativeManifest validates hashes, image digest, path containment, and rejects unlisted files', () => {
+    const splitDir = join(tmp, 'manifest-split');
+    const taskDir = makeNativeTask(splitDir, 'm-01');
+    const h = (rel: string) => createHash('sha256').update(readFileSync(join(taskDir, rel))).digest('hex');
+    const baseFiles = {
+      'task.toml': h('task.toml'),
+      'instruction.md': h('instruction.md'),
+      'verifier/Dockerfile': h('verifier/Dockerfile'),
+      'verifier/verify.sh': h('verifier/verify.sh'),
+    };
+    const imgSha = treeDigest(join(taskDir, 'environment'));
+    const writeManifest = (tasks: Record<string, unknown>) => writeFileSync(join(splitDir, 'MANIFEST.json'), JSON.stringify({ tasks }));
+
+    writeManifest({ 'm-01': { files: baseFiles, image_input_sha256: imgSha } });
+    expect(checkNativeManifest(splitDir, 'm-01', taskDir)).toBe(true);
+
+    writeManifest({});
+    expect(() => checkNativeManifest(splitDir, 'm-01', taskDir)).toThrow(/no entry/);
+
+    writeManifest({ 'm-01': { files: { ...baseFiles, 'instruction.md': '0'.repeat(64) }, image_input_sha256: imgSha } });
+    expect(() => checkNativeManifest(splitDir, 'm-01', taskDir)).toThrow(/differ from MANIFEST\.json/);
+
+    writeManifest({ 'm-01': { files: { ...baseFiles, '../outside': '0'.repeat(64) }, image_input_sha256: imgSha } });
+    expect(() => checkNativeManifest(splitDir, 'm-01', taskDir)).toThrow(/escapes task directory/);
+
+    writeManifest({ 'm-01': { files: baseFiles, image_input_sha256: '0'.repeat(64) } });
+    expect(() => checkNativeManifest(splitDir, 'm-01', taskDir)).toThrow(/image_input_sha256/);
+
+    writeManifest({ 'm-01': { files: baseFiles, image_input_sha256: imgSha } });
+    writeFileSync(join(taskDir, 'verifier', 'injected.sh'), '#!/bin/sh\n');
+    expect(() => checkNativeManifest(splitDir, 'm-01', taskDir)).toThrow(/unlisted file\(s\) outside MANIFEST\.json/);
   });
 });

@@ -69,7 +69,15 @@ export function mergeStages(shards: StageDir[], exclude: string[] = [], reruns: 
     trees.set(s.name, tree);
     const m = { ...raw, tasks_tree_sha256: null };
     if (!manifest) manifest = m;
-    else if (JSON.stringify(m) !== JSON.stringify(manifest) && !(preregShas.includes(m.prereg_sha256) && JSON.stringify({ ...m, prereg_sha256: manifest.prereg_sha256, cap_usd: manifest.cap_usd, reserve_usd: manifest.reserve_usd }) === JSON.stringify(manifest))) fail(s.dir + ': its manifest.json is not the first directory\'s run plan');
+    else if (JSON.stringify(m) !== JSON.stringify(manifest)) {
+      const mOld = typeof m.prereg_sha256 === 'string' && preregShas.includes(m.prereg_sha256);
+      const manOld = typeof manifest.prereg_sha256 === 'string' && preregShas.includes(manifest.prereg_sha256);
+      const sameOther = JSON.stringify({ ...m, prereg_sha256: manifest.prereg_sha256, cap_usd: manifest.cap_usd, reserve_usd: manifest.reserve_usd }) === JSON.stringify(manifest);
+      if (!((mOld || manOld) && m.prereg_sha256 !== manifest.prereg_sha256 && sameOther)) {
+        fail(s.dir + ': its manifest.json is not the first directory\'s run plan');
+      }
+      if (manOld && !mOld) manifest = m;
+    }
     for (const r of read(s)) {
       if (records.has(r.trial_id)) fail('trial ' + r.trial_id + ' is recorded twice (again in ' + s.dir + ')');
       records.set(r.trial_id, r);

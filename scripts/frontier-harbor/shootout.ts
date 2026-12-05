@@ -44,7 +44,7 @@ import { clusteredPairedDelta, holmAdjusted, nonInferiorityP, powerNote, type Pa
 import { costPerSolve, pairedCostRatio, taskBootstrapMean } from '../../runner/stats/frontier.ts';
 import { trialValue } from '../matrix-analysis.ts';
 import type { FrontierTrialRecord, UsageLine } from './to-trials.ts';
-import { applyTruncationRecovery, readUsageLines } from './truncation-recovery.ts';
+import { applyTruncationRecovery, readUsageLines, usageFiles } from './truncation-recovery.ts';
 
 export interface ShootoutModel { id: string; label: string; tier: 'comparator' | 'frontier' | 'near'; note?: string; rate_multiplier_from?: { date: string; multiplier: number } }
 export interface ShootoutCell { id: string; model: string; harness: string; set: 'tb' | 'fresh'; shard: string; own_harness?: boolean }
@@ -273,12 +273,15 @@ export function withUnrecorded(records: Rec[], usage: UsageLine[]): Rec[] {
   return out;
 }
 
-export function loadShootout(results: string, spec: ShootoutSpec) {
+export function loadShootout(results: string, spec: ShootoutSpec, opts: { allowMissingUsage?: boolean } = {}) {
   const records: Rec[] = [];
   const facts = new Map<string, TrialFacts>();
   const truncation = { records: [] as Rec[], checks: [] as unknown[] };
   for (const shard of [...new Set(spec.cells.map((c) => c.shard))]) {
     const dir = join(results, shard);
+    if (!opts.allowMissingUsage && usageFiles(dir).length === 0) {
+      throw new Error('missing proxy-usage digest (*.proxy-usage.ndjson) in shard directory ' + dir + '; restore usage digests from the raw archive or pass --allow-missing-usage for a dry run without safety stops');
+    }
     const usage = readUsageLines(dir);
     const own = withUnrecorded(readFileSync(join(dir, 'trials.jsonl'), 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as Rec), usage);
     const byKey = new Map<string, UsageLine[]>();
@@ -301,7 +304,14 @@ if (import.meta.main) {
   const results = resolve(arg('--results') ?? (console.error('--results is required'), process.exit(2)));
   const spec = JSON.parse(readFileSync(resolve(arg('--spec') ?? (console.error('--spec is required'), process.exit(2))), 'utf8')) as ShootoutSpec;
   const out = resolve(arg('--out') ?? results);
-  const { records, facts, truncation } = loadShootout(results, spec);
+  let loaded: ReturnType<typeof loadShootout>;
+  try {
+    loaded = loadShootout(results, spec, { allowMissingUsage: argv.includes('--allow-missing-usage') });
+  } catch (e) {
+    console.error('shootout: ' + (e as Error).message);
+    process.exit(2);
+  }
+  const { records, facts, truncation } = loaded;
   const amended = analyzeShootout(truncation.records, facts, spec), original = analyzeShootout(records, facts, spec);
   const checks = truncation.checks as Array<{ cell: string; matched: boolean }>;
   const hermes = spec.cells.filter((c) => c.harness === 'hermes').map((c) => ({ cell: c.id, effort_mismatch_original_rule: checks.filter((k) => k.cell === c.id).length, tagged: checks.filter((k) => k.cell === c.id && k.matched).length, amendment_6: amended.cells.find((x) => x.id === c.id)!.pass_rate, original_rule: original.cells.find((x) => x.id === c.id)!.pass_rate }));

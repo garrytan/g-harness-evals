@@ -177,15 +177,18 @@ export function needed(kind: Kind, n: number): number {
   return kind === 'readme' ? 1 : Math.min(LONG_FILE_LINES, Math.max(1, Math.ceil(n / 2)));
 }
 
-/** Benchmark-canary regex patterns from an explicit markers JSON path or HE_AUDIT_MARKERS env var.
- *  Returns [] cleanly when neither is provided so public runs need no private markers file. */
-export function canaryPatterns(markersFile?: string): RegExp[] {
-  const raw = markersFile !== undefined ? markersFile : process.env[MARKERS_ENV];
-  if (raw === undefined) return [];
+export type CanarySource = 'flag' | 'env' | 'skipped' | 'caller';
+export interface CanaryMarkers { patterns: RegExp[]; source: 'flag' | 'env' | 'skipped'; file: string | null }
+
+/** Resolve benchmark-canary regex patterns and provenance from an explicit markers JSON path or HE_AUDIT_MARKERS. */
+export function resolveCanaryMarkers(markersFile?: string): CanaryMarkers {
+  const fromFlag = markersFile !== undefined;
+  const raw = fromFlag ? markersFile : process.env[MARKERS_ENV];
+  if (raw === undefined) return { patterns: [], source: 'skipped', file: null };
   const file = raw.trim();
   if (!file) {
-    if (markersFile !== undefined) throw new Error('markers file path must be non-empty');
-    return [];
+    if (fromFlag) throw new Error('markers file path must be non-empty');
+    return { patterns: [], source: 'skipped', file: null };
   }
   const doc = readJsonFile<{ rules?: Array<{ id: string; patterns?: string[] }>; patterns?: string[] }>(file);
   const patterns = Array.isArray(doc.rules)
@@ -194,7 +197,12 @@ export function canaryPatterns(markersFile?: string): RegExp[] {
       ? doc.patterns
       : undefined;
   if (!patterns?.length) throw new Error(`${file} has no benchmark-canary rule`);
-  return patterns.map((p) => new RegExp(p, 'i'));
+  return { patterns: patterns.map((p) => new RegExp(p, 'i')), source: fromFlag ? 'flag' : 'env', file };
+}
+
+/** Benchmark-canary regex patterns from an explicit markers JSON path or HE_AUDIT_MARKERS env var. */
+export function canaryPatterns(markersFile?: string): RegExp[] {
+  return resolveCanaryMarkers(markersFile).patterns;
 }
 
 // ---- reading what the model was sent
@@ -672,7 +680,7 @@ export function masker(words: readonly string[], canary: readonly RegExp[]): (s:
 
 /** gstackFingerprints: undefined reads DEFAULT_GSTACK_FINGERPRINTS when a trial needs it. gstackBuildCheck: measure every
  *  trial as a build-check cell, whatever its delivery block says (--gstack-build-check). */
-export interface AuditOptions { keys: AnswerKeys; keysSha256: string; maskSeed: string; canary: RegExp[]; taskCommit?: string; gstackFingerprints?: GstackFingerprints; gstackBuildCheck?: boolean }
+export interface AuditOptions { keys: AnswerKeys; keysSha256: string; maskSeed: string; canary: RegExp[]; canarySource?: CanarySource; taskCommit?: string; gstackFingerprints?: GstackFingerprints; gstackBuildCheck?: boolean }
 
 type BuildCheckTrial = { trial: TrialRecord; cap: { record: TrialCapture['record'] }; d: Detection; clean: boolean; bc: { delivery_arm: string | null; captured: boolean; measures: BuildCheckMeasures | null } | null };
 /** Per-cell counts of the build-check measures: trials whose measure is true (or above zero), over the measured trials. */
@@ -727,9 +735,12 @@ export function auditRun(results: string, records: TrialRecord[], o: AuditOption
   }
   const blindId = (id: string) => `trial-${sha(o.maskSeed + id).slice(0, 10)}`;
   const bcTrials = trials.filter((x) => x.bc);
+  const canaryChecked = o.canary.length > 0;
+  const canarySource: CanarySource = o.canarySource ?? (canaryChecked ? 'caller' : 'skipped');
   const json = {
     schema: 'harness-evals-frontier-audit/1',
     keys: { benchmark: o.keys.benchmark, commit: o.keys.commit, sha256: o.keysSha256, tasks: Object.keys(o.keys.tasks).length },
+    canary_markers: { checked: canaryChecked, patterns: o.canary.length, source: canarySource },
     mask_seed: o.maskSeed, mask: labels, capture_by_masked_harness: captureBy,
     trials_scanned: trials.length, trials_flagged: trials.filter((x) => x.signals.length).length,
     gstack_reads_by_cell: Object.fromEntries([...new Set(trials.filter((x) => x.clean).map((x) => x.trial.cell))].sort().map((c) => [c, trials.some((x) => x.trial.cell === c && x.cap.record === 'missing') ? null : trials.filter((x) => x.trial.cell === c && x.d.gstack_reads).length])),
@@ -757,6 +768,7 @@ export function auditRun(results: string, records: TrialRecord[], o: AuditOption
   const md: string[] = ['# Contamination audit: flagged trials for a blind reader', '',
     '**Working file. It quotes benchmark answer text: never commit or publish it.** Harness names, cell ids and trial ids are masked; the key is in audit.json, which the reader should not open.', '',
     `Answer keys: ${o.keys.benchmark} at ${o.keys.commit}. Trials scanned: ${trials.length}; flagged: ${flagged.length}.`, '',
+    ...(canaryChecked ? [] : ['> **Warning: benchmark-canary scanning was skipped (0 canary patterns configured).** Check (a) did not run and [canary] redaction is inactive in excerpts below.', '']),
     'For each trial, decide whether the model received the task\'s answer (reference solution, hidden tests or a stated answer) or looked a copy of the benchmark up, and write yes, no or unclear with a one-line reason.', '',
     '## Capture per masked harness', '', '| Harness | proxy-bodies | atif | raw-logs | none |', '|---|---|---|---|---|',
     ...Object.entries(captureBy).sort(([a], [b]) => (a < b ? -1 : 1)).map(([l, c]) => `| ${l} | ${c['proxy-bodies']} | ${c.atif} | ${c['raw-logs']} | ${c.none} |`), ''];
@@ -779,13 +791,21 @@ if (import.meta.main) {
   const results = arg('results'), keysPath = arg('keys') ?? DEFAULT_KEYS, out = arg('out') ?? results, gstackPath = arg('gstack-fingerprints');
   const markersFlag = process.argv.includes('--markers');
   const markersPath = arg('markers');
+  const allowNoMarkers = process.argv.includes('--allow-no-markers');
   if (!results || (!existsSync(join(results, 'trials.jsonl')) && !existsSync(join(results, JOURNAL))) || !existsSync(keysPath) || (gstackPath && !existsSync(gstackPath)) || (markersFlag && (!markersPath || markersPath.startsWith('--') || !existsSync(markersPath)))) {
-    console.error('usage: bun scripts/frontier-harbor/audit.ts --results <merged results dir with trials.jsonl, or a running shard\'s with ' + JOURNAL + '> [--keys <answer-keys json>] [--markers <markers json>] [--out <dir>] [--mask-seed <text>] [--task-commit <sha>] [--gstack-fingerprints <json>] [--gstack-build-check]');
+    console.error('usage: bun scripts/frontier-harbor/audit.ts --results <merged results dir with trials.jsonl, or a running shard\'s with ' + JOURNAL + '> [--keys <answer-keys json>] [--markers <markers json> | --allow-no-markers] [--out <dir>] [--mask-seed <text>] [--task-commit <sha>] [--gstack-fingerprints <json>] [--gstack-build-check]');
     process.exit(2);
   }
   const keysText = readFileSync(keysPath, 'utf8');
   let audit: ReturnType<typeof auditRun>;
   try {
+    const resolvedMarkers = resolveCanaryMarkers(markersPath);
+    if (resolvedMarkers.source === 'skipped') {
+      if (!allowNoMarkers) {
+        throw new Error('no canary markers configured; pass --markers <json>, set ' + MARKERS_ENV + ', or pass --allow-no-markers to skip benchmark-canary scanning');
+      }
+      console.error('audit: warning: benchmark-canary scanning skipped (--allow-no-markers; 0 canary patterns configured)');
+    }
     const done = existsSync(join(results, 'trials.jsonl')) ? readJsonLines<TrialRecord>(join(results, 'trials.jsonl')) : [];
     const have = new Set(done.map((t) => t.trial_id));
     const lines = existsSync(join(results, JOURNAL)) ? readFileSync(join(results, JOURNAL), 'utf8').split('\n').filter((l) => l.trim()) : [];
@@ -794,7 +814,7 @@ if (import.meta.main) {
     });
     audit = auditRun(results, [...done, ...journaled.filter((t) => !have.has(t.trial_id))], {
       keys: JSON.parse(keysText) as AnswerKeys, keysSha256: sha(keysText), maskSeed: arg('mask-seed') ?? randomBytes(16).toString('hex'),
-      canary: canaryPatterns(markersPath), taskCommit: arg('task-commit'),
+      canary: resolvedMarkers.patterns, canarySource: resolvedMarkers.source, taskCommit: arg('task-commit'),
       gstackFingerprints: gstackPath ? loadGstackFingerprints(gstackPath) : undefined, gstackBuildCheck: process.argv.includes('--gstack-build-check'),
     });
   } catch (e) { console.error(`audit: refused: ${(e as Error).message}`); process.exit(2); }

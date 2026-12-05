@@ -36,7 +36,7 @@
 // Only digests and order print task ids, and they read public pinned data only.
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { RunnerError } from '../../runner/errors.ts';
 
 export const PIN_PATH = join(import.meta.dir, 'pin.json');
@@ -60,23 +60,93 @@ export function treeOf(digests: Record<string, string>): string {
   return h.digest('hex');
 }
 
-/** Deterministic sha256 over a task directory's file paths and contents. */
-export function treeDigest(dir: string): string {
+const isOutside = (base: string, p: string) => {
+  const rel = relative(base, p);
+  return rel === '..' || rel.startsWith('../') || isAbsolute(rel);
+};
+
+/** Deterministic sha256 over a task directory's file paths and contents (loop-safe). */
+export function treeDigest(dir: string, label?: string): string {
+  if (!existsSync(dir)) fail(`${label ? label + ': ' : ''}${dir} does not exist`);
+  const root = realpathSync(dir);
   const files: string[] = [];
-  const walk = (d: string) => {
-    for (const name of readdirSync(d).sort()) {
-      const p = join(d, name);
-      if (statSync(p).isDirectory()) walk(p);
+  const walk = (d: string, chain: string[]) => {
+    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const p = join(d, e.name);
+      if (e.isSymbolicLink()) {
+        let target: string;
+        try { target = realpathSync(p); } catch (err) {
+          return fail(`${label ? label + ': ' : ''}${relative(dir, p)} is a symbolic link ${(err as NodeJS.ErrnoException).code === 'ENOENT' ? 'to nothing' : 'that cannot be resolved'}`);
+        }
+        const st = statSync(target);
+        if (st.isDirectory()) {
+          if (chain.some((c) => !isOutside(target, c))) fail(`${label ? label + ': ' : ''}${relative(dir, p)} is a symbolic link loop`);
+          walk(p, [...chain, target]);
+        } else files.push(p);
+        continue;
+      }
+      if (e.isDirectory()) walk(p, [...chain, realpathSync(p)]);
       else files.push(p);
     }
   };
-  walk(dir);
+  walk(dir, [root]);
   const h = createHash('sha256');
   for (const f of files.sort()) {
     const rel = relative(dir, f);
     h.update(rel + '\0' + createHash('sha256').update(readFileSync(f)).digest('hex') + '\n');
   }
   return h.digest('hex');
+}
+
+/** True if a verifier Dockerfile copies or adds files into /work (shell form, JSON exec form, or relative under WORKDIR /work). */
+function verifierCopiesIntoWork(dockerfile: string): boolean {
+  const logical: string[] = [];
+  let buf = '';
+  for (const raw of dockerfile.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!buf && (!trimmed || trimmed.startsWith('#'))) continue;
+    if (trimmed.endsWith('\\')) { buf += trimmed.slice(0, -1) + ' '; continue; }
+    logical.push((buf + trimmed).trim());
+    buf = '';
+  }
+  if (buf.trim()) logical.push(buf.trim());
+  let workdir = '/';
+  for (const line of logical) {
+    const m = /^([A-Za-z]+)\s+([\s\S]+)$/.exec(line);
+    if (!m) continue;
+    const cmd = m[1]!.toUpperCase();
+    const rest = m[2]!.trim();
+    if (cmd === 'WORKDIR') {
+      const dirArg = rest.split(/\s+/)[0]!.replace(/^["']|["']$/g, '');
+      workdir = posix.resolve(workdir, dirArg);
+      continue;
+    }
+    if (cmd !== 'COPY' && cmd !== 'ADD') continue;
+    let body = rest;
+    while (body.startsWith('--')) {
+      const sp = body.search(/\s/);
+      if (sp < 0) { body = ''; break; }
+      body = body.slice(sp).trimStart();
+    }
+    let dest: string | null = null;
+    if (body.startsWith('[')) {
+      try {
+        const arr = JSON.parse(body);
+        if (Array.isArray(arr) && arr.length >= 2 && typeof arr[arr.length - 1] === 'string') dest = arr[arr.length - 1];
+      } catch {
+        // Malformed JSON exec form: fall back to checking any /work token.
+        if (/(?:^|["'\s])\/work(?:\/|["'\s]|$)/.test(body)) return true;
+      }
+    } else {
+      const parts = body.split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) dest = parts[parts.length - 1]!.replace(/^["']|["']$/g, '');
+    }
+    if (dest) {
+      const resolved = posix.resolve(workdir, dest);
+      if (resolved === '/work' || resolved.startsWith('/work/')) return true;
+    }
+  }
+  return false;
 }
 
 export interface NativeTask {
@@ -109,21 +179,61 @@ export function readNativeTask(src: string, id: string): NativeTask {
   if (t.repo_dir !== '') fail(`task ${id}: repo_dir must be "" (graded on container state)`);
   for (const f of ['instruction.md', 'environment/Dockerfile', 'verifier/verify.sh']) if (!existsSync(join(src, f))) fail(`task ${id}: ${f} is missing`);
   if (!existsSync(join(src, 'verifier/Dockerfile'))) fail(`task ${id}: no verifier/Dockerfile; shared verification (grading inside the agent's container) is refused, the verifier needs its own image`);
-  if (/^\s*(COPY|ADD)\b.*\s\/work(\/|\s|$)/m.test(readFileSync(join(src, 'verifier/Dockerfile'), 'utf8'))) fail(`task ${id}: verifier/Dockerfile copies into /work; the verifier sees only the agent's /work, restored as an artifact`);
+  if (verifierCopiesIntoWork(readFileSync(join(src, 'verifier/Dockerfile'), 'utf8'))) fail(`task ${id}: verifier/Dockerfile copies into /work; the verifier sees only the agent's /work, restored as an artifact`);
   if (JSON.stringify(t.artifacts) !== '["/work"]') fail(`task ${id}: artifacts must be exactly ["/work"] for gstack-native-v1; nothing else of the agent's container reaches the verifier`);
   if (existsSync(join(src, 'verifier/test.sh'))) fail(`task ${id}: verifier/test.sh is reserved for the verifier entry point`);
   return t as unknown as NativeTask;
 }
 
-/** The split's MANIFEST.json, when present, must hold every file's sha256 and the build-input digest of environment/. */
+/** The split's MANIFEST.json, when present, must hold every file's sha256 (with no extra unlisted files) and the build-input digest of environment/. */
 export function checkNativeManifest(splitDir: string, id: string, src: string): boolean {
   const path = join(splitDir, 'MANIFEST.json');
   if (!existsSync(path)) return false;
-  const entry = (JSON.parse(readFileSync(path, 'utf8')) as { tasks?: Record<string, { files: Record<string, string>; image_input_sha256: string }> }).tasks?.[id];
+  const entry = (JSON.parse(readFileSync(path, 'utf8')) as { tasks?: Record<string, { files?: unknown; image_input_sha256?: unknown }> }).tasks?.[id];
   if (!entry) return fail(`task ${id}: no entry in its split's MANIFEST.json`);
-  const bad = Object.entries(entry.files).filter(([f, want]) => !existsSync(join(src, f)) || sha256(readFileSync(join(src, f))) !== want);
+  if (!entry.files || typeof entry.files !== 'object' || Array.isArray(entry.files)) fail(`task ${id}: MANIFEST.json files must be an object`);
+  const filesMap = entry.files as Record<string, unknown>;
+  const root = realpathSync(src);
+  const expected = new Set<string>();
+  const bad: string[] = [];
+  for (const [f, want] of Object.entries(filesMap)) {
+    if (!f || isAbsolute(f) || typeof want !== 'string') fail(`task ${id}: invalid MANIFEST.json file entry ${JSON.stringify(f)}`);
+    const p = resolve(root, f);
+    if (isOutside(root, p)) fail(`task ${id}: MANIFEST.json path escapes task directory: ${f}`);
+    const normRel = relative(root, p).replaceAll('\\', '/');
+    expected.add(normRel);
+    if (!existsSync(p)) { bad.push(f); continue; }
+    let real: string;
+    try { real = realpathSync(p); } catch { bad.push(f); continue; }
+    if (isOutside(root, real) || !statSync(real).isFile() || sha256(readFileSync(real)) !== want) bad.push(f);
+  }
   if (bad.length) fail(`task ${id}: ${bad.length} file(s) differ from MANIFEST.json`);
-  if (treeDigest(join(src, 'environment')) !== entry.image_input_sha256) fail(`task ${id}: environment/ differs from MANIFEST.json image_input_sha256`);
+  const unlisted: string[] = [];
+  const walkUnlisted = (d: string, chain: string[]) => {
+    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const p = join(d, e.name);
+      const rel = relative(root, p).replaceAll('\\', '/');
+      if (rel === 'environment' || rel.startsWith('environment/')) continue;
+      if (e.isSymbolicLink()) {
+        let target: string;
+        try { target = realpathSync(p); } catch { return fail(`task ${id}: ${rel} is a dangling symbolic link`); }
+        if (isOutside(root, target)) fail(`task ${id}: ${rel} is a symbolic link outside task directory`);
+        const st = statSync(target);
+        if (st.isDirectory()) {
+          if (chain.some((c) => !isOutside(target, c))) fail(`task ${id}: ${rel} is a symbolic link loop`);
+          walkUnlisted(p, [...chain, target]);
+        } else if (!expected.has(rel)) unlisted.push(rel);
+        continue;
+      }
+      if (e.isDirectory()) walkUnlisted(p, [...chain, realpathSync(p)]);
+      else if (!expected.has(rel)) unlisted.push(rel);
+    }
+  };
+  walkUnlisted(root, [root]);
+  if (unlisted.length) fail(`task ${id}: ${unlisted.length} unlisted file(s) outside MANIFEST.json: ${unlisted.slice(0, 5).join(', ')}`);
+  if (typeof entry.image_input_sha256 !== 'string' || treeDigest(join(src, 'environment'), `task ${id}`) !== entry.image_input_sha256) {
+    fail(`task ${id}: environment/ differs from MANIFEST.json image_input_sha256`);
+  }
   return true;
 }
 
@@ -165,7 +275,7 @@ function copyResolved(taskDir: string, from: string, to: string, id: string) {
 function nativeRepoTaskToml(t: NativeTask): string {
   return [
     'schema_version = "1.4"', `artifacts = [${t.artifacts.map((a) => JSON.stringify(a)).join(', ')}]`, '',
-    '[metadata]', `gstack_native_id = "${t.id}"`, `kind = "${t.kind}"`, `skill = "${t.skill}"`,
+    '[metadata]', `gstack_native_id = ${JSON.stringify(t.id)}`, `kind = ${JSON.stringify(t.kind)}`, `skill = ${JSON.stringify(t.skill)}`,
     'frontier_source = "gstack-native task (docs/gstack-native-format.md), separate verifier"', '',
     '[verifier]', `timeout_sec = ${t.verifier_timeout_s.toFixed(1)}`, 'environment_mode = "separate"', 'network_mode = "no-network"', '',
     '[verifier.environment]', 'network_mode = "no-network"', 'build_timeout_sec = 1800.0', `cpus = ${t.cpus}`, `memory_mb = ${t.memory_mb}`, `storage_mb = ${t.storage_mb}`, '',
@@ -340,21 +450,23 @@ export function materializeTb21(o: { src: string; out: string; ids?: string[]; p
   return { ids, tree, entries };
 }
 
-/** Rewrite a native task.toml so the agent and environment are public (the run's environment class applies the
- *  blocklist) while keeping the separate verifier offline. */
-export function repoTaskToml(native: string, id: string): string {
-  const out = native
-    .replace(/^(\[agent\]\ntimeout_sec = [^\n]+\n)network_mode = "allowlist"$/m, '$1network_mode = "public"')
-    .replace(/^\[environment\]\nnetwork_mode = "no-network"$/m, '[environment]\nnetwork_mode = "public"');
-  if ((out.match(/^network_mode = "public"$/gm) ?? []).length !== 2) fail('task ' + id + ': the native task.toml did not have the agent and environment network lines this expects');
-  return out.replace('laneb_source = "gstack-native task (docs/gstack-native-format.md), separate verifier"', 'frontier_source = "gstack-native task (docs/gstack-native-format.md), separate verifier"');
+function copyInstructionResolved(taskDir: string, id: string, destFile: string) {
+  const root = realpathSync(taskDir);
+  const srcFile = join(taskDir, 'instruction.md');
+  let target: string;
+  try { target = realpathSync(srcFile); } catch (err) {
+    return fail(`task ${id}: instruction.md is a symbolic link ${(err as NodeJS.ErrnoException).code === 'ENOENT' ? 'to nothing' : 'that cannot be resolved'}`);
+  }
+  if (isOutside(root, target)) fail(`task ${id}: instruction.md is a symbolic link outside task directory`);
+  if (!statSync(target).isFile()) fail(`task ${id}: instruction.md must be a regular file`);
+  writeFileSync(destFile, readFileSync(target));
 }
 
 export function materializeRepo(o: { src: string; out: string; ids?: string[]; split?: string }) {
   const split = o.split ?? 'dev';
   if (split !== 'dev') fail('repo tasks: only a published split (dev) runs on this path; a held-out split stays in sealed custody');
   const all = readdirSync(o.src).filter((d) => d && existsSync(join(o.src, d, 'task.toml'))).sort();
-  const ids = o.ids?.length ? [...o.ids].sort() : all;
+  const ids = o.ids?.length ? [...new Set(o.ids)].sort() : all;
   if (!ids.length) fail('no repo task under ' + o.src);
   const missing = ids.filter((id) => !all.includes(id));
   if (missing.length) fail(missing.length + ' --ids task(s) are not in ' + o.src);
@@ -362,12 +474,12 @@ export function materializeRepo(o: { src: string; out: string; ids?: string[]; s
   const entries: Record<string, { kind: string; skill: string; source_digest: string; digest: string }> = {};
   for (const id of ids) {
     const src = join(o.src, id);
-    checkNativeManifest(o.src, id, src);
     const task = readNativeTask(src, id);
+    checkNativeManifest(o.src, id, src);
     const dest = join(o.out, 'tasks', id);
     if (existsSync(dest)) rmSync(dest, { recursive: true });
     mkdirSync(dest, { recursive: true });
-    cpSync(join(src, 'instruction.md'), join(dest, 'instruction.md'));
+    copyInstructionResolved(src, id, join(dest, 'instruction.md'));
     copyResolved(src, join(src, 'environment'), join(dest, 'environment'), id);
     copyResolved(src, join(src, 'verifier'), join(dest, 'tests'), id);
     writeFileSync(join(dest, 'tests/test.sh'), TEST_SH, { mode: 0o755 });
@@ -377,7 +489,7 @@ export function materializeRepo(o: { src: string; out: string; ids?: string[]; s
       writeFileSync(join(dest, 'solution/solve.sh'), ORACLE_SH, { mode: 0o755 });
     }
     writeFileSync(join(dest, 'task.toml'), nativeRepoTaskToml(task));
-    entries[id] = { kind: task.kind, skill: task.skill, source_digest: treeDigest(src), digest: treeDigest(dest) };
+    entries[id] = { kind: task.kind, skill: task.skill, source_digest: treeDigest(src, `task ${id}`), digest: treeDigest(dest, `task ${id}`) };
   }
   const tree = treeOf(Object.fromEntries(ids.map((id) => [id, entries[id]!.source_digest])));
   const files: Record<string, string> = {
