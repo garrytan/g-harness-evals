@@ -27,6 +27,7 @@ python3 scripts/week-analysis.py \
   --seed 20261123
 
 # 3. Run the paired comparison, R111 part-ran check, and PostgreSQL scope audit
+# (reads both logs/qm-db.sql.gz and unpacked logs/qm-db.sql from the raw archive)
 python3 scripts/week-qm-compare.py \
   --results /tmp/aow-qm-merged \
   --baseline docs/benchmarks/2026-11-22-always-on-week/results/analysis/analysis.json \
@@ -38,6 +39,8 @@ python3 scripts/week-qm-compare.py \
   --out /tmp/aow-qm-analysis
 
 # 4. Run the legacy end-of-trial scope summary and clean-arm contamination audit
+# (raw.ts unpacks qm-db.sql.gz to qm-db.sql; restore .gz copies for frozen week-qm-misses.py)
+find /tmp/aow-qm-merged/trials -name qm-db.sql -exec gzip -kf {} +
 python3 scripts/week-qm-misses.py \
   --results /tmp/aow-qm-merged \
   --out /tmp/aow-qm-analysis/qm-misses.json

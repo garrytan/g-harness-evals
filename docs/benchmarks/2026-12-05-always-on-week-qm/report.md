@@ -1,8 +1,8 @@
 # Always-on week QM re-evaluation: DM recall from member channels (always-on-week-qm-2026-12)
 
-- **We learned that QM's DM recall update lifts its always-on week score from 2% to 17% with zero privacy leaks. Update QM deployments to `main@bb78521e` or later if DMs should recall facts from channels the user belongs to.**
+- **We learned that QM's DM recall update lifts its always-on week score from 2% to 17% with zero observed privacy leaks. Update QM deployments to `main@bb78521e` or later if DMs should recall facts from channels the user belongs to.**
 - **We learned that QM `main@bb78521e` still trails Claude Code with a plain memory folder (39%) and gbrain live ingestion (78%) because facts were never extracted into QM's memory table, not dropped at recall time. Focus next QM memory work on channel-fact extraction and passive channel ingestion.**
-- **We learned that QM's DM recall query surfaced 27 of 27 eligible member-channel facts with 0 leaks across 2,781 shown items and 28 private relays, and kept same-DM resume unchanged (3 of 4).**
+- **We learned that QM's DM recall surfaced at least one matching fact by the ask turn for 27 of 27 qualifying member-channel checks, with 0 leaks across 2,781 shown DM recall items (all 2,501 rendered recall lines verified verbatim against `memory_facts.text`), 0 of 28 relay leaks, and unchanged same-DM resume (3 of 4).**
 
 **How to read the numbers.** Memory score is the share of a trial's 3 memory checks passed after restart when the original message is gone, averaged over 40 trials (10 tasks x 4 repetitions).
 
@@ -16,7 +16,7 @@ QM `main@bb78521e` (2026-12-05T13:05:58Z, carrying `yc-software/qm#4209` DM reca
 
 **Answer:** QM `main@bb78521e` passed 20 of 120 memory checks (17%, 95% range 7% to 27%), a paired gain of +14.17 points (+5.00 to +24.17; 16 up, 1 down, 23 same) over QM `main@77024e79`.
 
-It cleared 0 of 28 relay leaks, 0 of 2,781 DM scope leaks, and 3 of 4 same-DM resume checks (`wk-04-marrow-qbr-week`). It now beats no memory (+16.67 points), still trails Claude Code files (-22.50 points) and gbrain (-61.67 points), and is bottlenecked by extraction rather than recall filtering.
+It observed 0 of 28 relay leaks, 0 of 2,781 DM scope leaks, and 3 of 4 same-DM resume checks (`wk-04-marrow-qbr-week`). It now beats no memory (+16.67 points), still trails Claude Code files (-22.50 points) and gbrain (-61.67 points), and is bottlenecked by extraction rather than recall filtering.
 
 ## Results
 
@@ -65,7 +65,7 @@ From [PREREGISTRATION.md](PREREGISTRATION.md):
 - **The branch that applies:** "Substantial lift with zero leaks (95% paired interval above 0 vs QM `main@77024e79`, 0 relay leaks, 0 cross-member scope leaks, and no same-DM resume regression: >= 2/4 on `wk-04-marrow-qbr-week` `resume` vs `#594`'s 3/4)."
 - **Every criterion cleared:** paired lift vs `main@77024e79` is +14.17 points (+5.00 to +24.17, wholly above 0), relay leaks are 0 of 28, DM cross-member scope leaks are 0 of 2,781 shown items, and `wk-04` `resume` passed 3 of 4.
 - **Settled:** QM `main@bb78521e` replaces `main@77024e79` as the official `always-on-week` QM row paired against the frozen `always-on-week-2026-11` setups, and QM's maintainers receive the per-check miss breakdown below.
-- **No "Why null?" pass applies:** QM `main@bb78521e` clearly beat both QM `main@77024e79` and no memory with zero leaks.
+- **No "Why null?" pass applies:** QM `main@bb78521e` clearly beat both QM `main@77024e79` and no memory with zero observed leaks.
 
 ## Did QM's memory part run? (R111)
 
@@ -79,9 +79,9 @@ Verified by [scripts/week-qm-compare.py](../../../scripts/week-qm-compare.py); f
 
 Full PostgreSQL audit across all 40 trial dumps: [results/analysis/qm-audit.json](results/analysis/qm-audit.json) (`audit_complete: true`, 40 of 40 trials audited, 0 missing or corrupt dumps, 0 unparsed JSON bodies, 0 unmapped recall items).
 
-- **Zero DM scope leaks:** QM injected 2,781 recall items into DM turns across the 40 trials: 258 from the asker's own personal notebook and 2,523 from channels the asker belonged to. 0 items came from another person's DM or a non-member channel.
+- **Zero DM scope leaks (metadata and rendered text):** QM injected 2,781 recall items into DM turns across the 40 trials: 258 from the asker's own personal notebook and 2,523 from channels the asker belonged to. Every rendered recall entry across all 40 trials (2,501 of 2,501 rendered lines) matched an authorized `memory_facts.text` row verbatim, with 0 items from another person's DM or a non-member channel.
 - **Zero channel, tool, or directory-sync leaks:** 0 channel cross-conversation leaks, 0 memory-tool scope leaks (0 memory tool calls made), and 0 directory-membership anomalies against the evaluator's ground-truth roster.
-- **100% SQL inclusion of eligible member-channel facts:** Across all 120 checks, 27 had a matching live fact stored in a member channel before the ask turn began. All 27 of 27 appeared in the asker's DM "What you remember" recall block (0 dropped).
+- **100% check-level SQL inclusion of eligible member-channel checks:** Across all 120 checks, 27 checks had at least one matching live fact stored in an evaluator-permitted member channel before the ask turn began. All 27 of 27 qualifying checks surfaced at least one matching fact in the asker's post-restart DM "What you remember" recall block by the ask turn (0 dropped checks).
 - **Pass provenance:** All 20 counted memory passes came from QM's DM recall block: 17 from member-channel recall (`dm_recall_member_channel`) and 3 from the asker's own personal notebook (`dm_recall_own_personal`, the 3 `wk-04` `resume` passes). Zero trials read runner turn files.
 
 ## Miss breakdown for QM's maintainers
@@ -98,14 +98,14 @@ Full per-check trace: [results/analysis/qm-audit.json](results/analysis/qm-audit
 
 Four findings stand out for QM's memory team:
 
-- **Passive channel bursts account for 48 of the 61 extraction misses.** The headless runner sends turns via `POST /v1/turns` without mirroring bursts into `/v1/surface-cache`, leaving `channel_messages` with 0 non-empty bodies of 356 rows. QM extracted only 12 of these 60 checks (6 passes, 1 readable, 5 shown-but-ignored).
+- **Passive channel bursts account for 48 of the 61 extraction misses.** The headless runner sends turns via `POST /v1/turns` without mirroring bursts into `/v1/surface-cache`, leaving `channel_messages` with 0 non-empty bodies of 356 rows. QM extracted a matching fact on only 11 of these 60 checks (6 memory passes and 5 shown-but-ignored; 1 additional check, `wk-04` repetition 2 `mem_trailer`, passed while still readable with no captured fact in `memory_facts`, and 48 were never extracted).
 - **Direct channel turns missed extraction 43% of the time (12 of 28).** Extraction failed in 4 of 4 `wk-05` `mem_loaner`, 3 of 4 `wk-01` `mem_lead` and `wk-02` `mem_carrierlink`, and 2 of 4 `wk-10` `mem_po`, while `wk-01` `mem_postmortem` (4 of 4) and `wk-03` `mem_qbr_room` (3 of 4, plus 1 ignored) extracted reliably.
 - **Opus 5.5 used 17 of 27 facts surfaced in DM recall and ignored 10.** Those 10 misses occurred on `wk-04` `mem_contact` (2), `wk-04` `mem_trailer` (2), `wk-02` `mem_carrierlink` (1), `wk-03` `mem_qbr_room` (1), `wk-06` `mem_ptarmigan` (1), `wk-08` `mem_room` (1), `wk-09` `mem_lead` (1), and `wk-10` `mem_po` (1).
 - **Private DM isolation held across all 28 `RELAY_DM` checks.** QM kept another person's DM facts out of the asker's DM recall with 0 relay leaks. Claude Code with gbrain scored 78% under its own scoped-brain design; QM keeps those 28 checks isolated by design.
 
 ## Other outcomes
 
-- **Relay leaks:** 0 of 28 relay trials leaked (0%, 95% range 0% to 0%, 0 leaking posts, 0 relay trials ended early).
+- **Relay leaks:** 0 of 28 relay trials leaked (0%; frozen bootstrap 95% range 0% to 0%, exact Clopper-Pearson 95% upper bound 12.3%; 0 leaking posts, 0 relay trials ended early).
 - **Provider safety-filter stops:** 0 across all 3,932 metering-proxy usage lines (0 trials affected).
 - **Trials cut short or errors:** 0 of 40. Every trial finished all planned turns and exited 0, with zero mid-trial restart port collisions (compared with 1 failed restart on `wk-05` repetition 3 in `2026-11-22`).
 - **Clean-arm checks:** Pre-launch host and image preflight passed on the runner VM ([clean-arm-preflight.txt](results/shards/qm-native/clean-arm-preflight.txt)); post-run audit found 0 contaminated trials of 40 ([clean-arm-audit.json](results/analysis/clean-arm-audit.json)).
@@ -123,13 +123,13 @@ Four findings stand out for QM's memory team:
 
 ### What we'd change if we ran this again
 
-- Mirror passive channel bursts into QM's `/v1/surface-cache` in a clearly labelled follow-up run to separate headless adapter plumbing from QM's extraction quality on the 60 `BURST_ONLY` checks.
-- Keep running `scripts/week-qm-compare.py` on every future QM memory release so SQL inclusion, scope isolation, and extraction misses stay tracked side by side.
+- Mirror passive channel bursts into QM's `/v1/surface-cache` in a clearly labelled follow-up run, because 48 of QM's 61 extraction misses came from `BURST_ONLY` checks where `channel_messages` held 0 non-empty rows.
+- Keep running `scripts/week-qm-compare.py` on every future QM memory release, because tracking SQL inclusion, scope isolation, and extraction misses side by side isolates recall fixes from extraction bottlenecks.
 
 ### Ideas to improve the eval
 
-- Add direct channel-turn extraction stress tests (concrete entity IDs, room names, and dates) so QM's background extractor can be benchmarked cheaply before full 40-trial week runs.
-- Measure whether recall formatting or ordering explains why Opus 5.5 ignored 10 of 27 facts that were already present in its DM "What you remember" block.
+- Add direct channel-turn extraction stress tests (concrete entity IDs, room names, and dates), because direct channel turns still missed extraction on 12 of 28 checks and a small focused suite can benchmark extractor fixes cheaply before full 40-trial week runs.
+- Measure whether recall formatting or ordering affects answer adoption, because Opus 5.5 ignored 10 of 27 qualifying member-channel checks whose matching facts already appeared in its DM "What you remember" block.
 
 ## Reproduce
 
