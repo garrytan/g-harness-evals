@@ -277,7 +277,7 @@ does. It is a websocket, not long polling.
 
 ## Tests
 
-`bun test tests/` runs offline with no model and no key: import counts and manifest stability (and a
+`bun test ./tests/` runs offline with no model and no key: import counts and manifest stability (and a
 re-import when the messy-company-v1 checkout is present at `~/.capy/work/harness-eval/gbrain-evals` or
 `$MESSY_COMPANY_V1`), Slack conformance (membership on reads, a post in history and in the log, DM
 visibility, threads, the socket), clock determinism and the admin-only advance, and world-MCP scope over

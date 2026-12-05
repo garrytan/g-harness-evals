@@ -7,7 +7,6 @@
 // it under the embargo with the leak scan. Nothing here is a real key or a real seed.
 import { afterAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { sealSet } from '../scripts/sealed/seal.ts';
@@ -23,6 +22,7 @@ import { readRowP } from '../scripts/owner-identity/analyze.ts';
 import { candidate, cloneCustody, co, commitPush, makeFixture, ROOT, type Fixture } from './sealed-fixture.ts';
 
 const SET = 'oi-claims';
+const SEED = 'sealed-owner-identity-claims-test';
 const MODEL = 'anthropic:claude-opus-5-5';
 let f: Fixture | undefined;
 afterAll(() => { if (f) rmSync(f.tmp, { recursive: true, force: true }); });
@@ -31,7 +31,7 @@ const filesUnder = (dir: string): string[] => readdirSync(dir, { recursive: true
 test('owner-identity claims are decided from verdicts and sealed row P inside custody, and the export prints only bits', async () => {
   f = await makeFixture(2);
   const bank = join(f.tmp, 'oi-bank');
-  writeBank(generateBank(randomBytes(32).toString('hex'), 'heldout', 42), bank);
+  writeBank(generateBank(SEED, 'heldout', 42), bank);
   const all = readdirSync(join(bank, 'heldout')).sort();
   // three imports gbrain can parse: a task with an unknown-format file is left out of P against G, so a bank whose first three
   // imports all hold one (about 1 seed in 70) would leave the P-against-G claim with no pair

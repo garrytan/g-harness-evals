@@ -20,6 +20,24 @@ export function englishWords(): Set<string> {
   return english;
 }
 
+export function addSubstrings(out: Set<string>, text: string): void {
+  for (const m of text.matchAll(/[A-Za-z]{5,}/g)) {
+    const w = m[0].toLowerCase();
+    for (let i = 0; i < w.length; i++) {
+      for (let len = 5; len <= 10 && i + len <= w.length; len++) out.add(w.slice(i, i + len));
+    }
+  }
+}
+
+let englishSubs: Set<string> | null = null;
+export function englishSubstrings(): Set<string> {
+  if (!englishSubs) {
+    englishSubs = new Set<string>();
+    for (const w of englishWords()) addSubstrings(englishSubs, w);
+  }
+  return englishSubs;
+}
+
 export const stem = (s: string) => {
   const l = s.toLowerCase();
   return l.endsWith('es') && l.length > 6 ? l.slice(0, -2) : l.endsWith('s') && l.length > 5 ? l.slice(0, -1) : l;
@@ -46,14 +64,20 @@ export function pseudoWord(r: Rng, syllables: number, end = true): string {
 export class TokenPool {
   readonly issued: string[] = [];
   private readonly reserved: string[];
+  private readonly avoidSubs = new Set<string>();
 
-  constructor(private readonly r: Rng, reserved: string[] = []) {
+  constructor(private readonly r: Rng, reserved: string[] = [], avoid: Iterable<string> = []) {
     this.reserved = reserved.flatMap((n) => n.split(/[^A-Za-z]+/)).filter((p) => p.length >= 3);
+    for (const text of avoid) addSubstrings(this.avoidSubs, text);
   }
 
   ok(word: string): boolean {
-    return word.length >= 6 && word.length <= 10 && !isEnglish(word) && !hasBlocked(word)
-      && !this.issued.some((t) => collides(t, word)) && !this.reserved.some((n) => collides(n, word));
+    if (word.length < 6 || word.length > 10 || isEnglish(word) || hasBlocked(word)) return false;
+    const l = word.toLowerCase(), s = stem(word), ns = l.endsWith('s') ? l.slice(0, -1) : l;
+    const engSubs = englishSubstrings();
+    if (engSubs.has(l) || engSubs.has(s) || engSubs.has(ns)) return false;
+    if (this.avoidSubs.has(l) || this.avoidSubs.has(s) || this.avoidSubs.has(ns)) return false;
+    return !this.issued.some((t) => collides(t, word)) && !this.reserved.some((n) => collides(n, word));
   }
 
   reserve(word: string): void { this.reserved.push(word); }

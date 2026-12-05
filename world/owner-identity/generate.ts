@@ -84,6 +84,27 @@ const ASK = [
   (f: string) => `New export for the brain: ${f}/. Please import it.`,
 ];
 const THEMES = ['weekend-crew', 'lake-trip', 'supper-club', 'trail-runners', 'pottery-people', 'book-club', 'garden-plot', 'climbing-crew', 'fair-prep', 'game-night', 'bike-repair', 'choir-friends'];
+// Non-2of12 words (days, months, inflections, format/JSON/ICS keys, concatenated thread ids) emitted into generated banks.
+// Passing these to TokenPool keeps planted tokens from matching as substrings of format or template text.
+export const STATIC_AVOID_WORDS = [
+  'absorbs', 'actors', 'admin', 'agents', 'aider', 'alerts', 'america', 'angeles', 'april', 'asked', 'attendees',
+  'august', 'bookclub', 'booked', 'called', 'charset', 'chatgpt', 'chats', 'citing', 'claims', 'clashes', 'claude',
+  'cofounder', 'compiled', 'conversation', 'conversations', 'dataset', 'december', 'delays', 'detected', 'discord',
+  'dropped', 'dtend', 'dtstamp', 'dtstart', 'earlier', 'errors', 'expected', 'exported', 'extends', 'faircommittee',
+  'farmers', 'favour', 'february', 'files', 'forecasters', 'forwarded', 'forwarding', 'friday', 'fridays', 'friends',
+  'gbrain', 'geoblocked', 'gitbranch', 'gmail', 'handling', 'hatchback', 'ideas', 'imessage', 'imports', 'inbox',
+  'inputs', 'invented', 'issidechain', 'january', 'joining', 'jsonl', 'july', 'june', 'labels', 'laketrip',
+  'laketripcrew', 'leaving', 'lunches', 'mailto', 'mapping', 'march', 'members', 'mentioned', 'messages', 'metadata',
+  'monday', 'moves', 'multiuser', 'named', 'needed', 'neighbourhood', 'notetaker', 'november', 'october', 'offsite',
+  'offsites', 'orchestrated', 'orchestrator', 'organised', 'originator', 'parentuuid', 'parser', 'participants',
+  'partners', 'parts', 'partstat', 'pasting', 'planning', 'plans', 'potterypeople', 'predicates', 'prefers', 'prints',
+  'prodid', 'questions', 'quoted', 'quotes', 'readme', 'reads', 'records', 'relays', 'reported', 'required', 'saturday',
+  'scheduler', 'scheduling', 'schema', 'scripts', 'sending', 'september', 'sessionid', 'sessions', 'settings', 'signed',
+  'slugs', 'sonnet', 'sorting', 'sounds', 'started', 'starting', 'states', 'subagent', 'successfully', 'sunday',
+  'supperclub', 'swapped', 'takes', 'tasks', 'teams', 'telegram', 'tests', 'thrid', 'thursday', 'timestamp', 'todos',
+  'tools', 'trailclub', 'tuesday', 'turns', 'typed', 'updated', 'usertype', 'vcalendar', 'vevent', 'wants', 'wednesday',
+  'weekendcrew', 'weekendplans', 'whatsapp', 'workers',
+] as const;
 
 const display = (cast: Cast, id: string) => { const p = cast.people.find((x) => x.id === id)!; return p.first === cast.owner.first ? p.name : p.first; };
 
@@ -155,7 +176,12 @@ export function generateBank(seed: string, split: Split, nTasks: number): Map<st
   const r: Rng = rng(seedWords(seed));
   const cast = makeCast(r);
   const o = cast.owner;
-  const pool = new TokenPool(r, [...cast.people.flatMap((p) => [p.first, p.last, p.nick ?? '', p.discord]), 'Notetaker']);
+  const avoid = [
+    ...STATIC_AVOID_WORDS,
+    ...THEMES,
+    ...cast.people.flatMap((p) => [p.name, p.first, p.last, p.nick ?? '', p.id, p.discord, p.telegram, p.slack, p.whatsapp_name, p.signal_name, p.teams_name, p.role_in_story, ...p.emails, ...p.aliases]),
+  ];
+  const pool = new TokenPool(r, [...cast.people.flatMap((p) => [p.first, p.last, p.nick ?? '', p.discord]), 'Notetaker'], avoid);
   const order = r.shuffle(profile.imports.map((_, i) => i));
   const iIds = profile.imports.map((_, i) => `oi-${String(order[i]! + 1).padStart(2, '0')}-import`);
   const today = localAt(`${TODAY}T09:00:00`);

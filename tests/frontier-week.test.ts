@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -9,7 +9,12 @@ import { checkGo, loadWeekPlan, loadWindow, lookTickets, WEEK_PIN, type WeekGo }
 import type { WeekGrade } from '../runner/contracts.ts';
 
 const REPO = resolve(import.meta.dir, '..');
-const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: mkdtempSync(join(tmpdir(), 'week-home-')), TZ: 'UTC', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
+const homeDir = mkdtempSync(join(tmpdir(), 'week-home-'));
+const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: homeDir, TZ: 'UTC', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
+const tmpDirs: string[] = [];
+const makeTmp = (prefix: string) => { const d = mkdtempSync(join(tmpdir(), prefix)); tmpDirs.push(d); return d; };
+afterEach(() => { for (const d of tmpDirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterAll(() => { rmSync(homeDir, { recursive: true, force: true }); });
 function sh(cmd: string[], cwd?: string, input?: string) {
   const p = Bun.spawnSync(cmd, { cwd, env, stdin: input === undefined ? 'ignore' : new TextEncoder().encode(input), stdout: 'pipe', stderr: 'pipe' });
   return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() };
@@ -18,7 +23,7 @@ const git = (cwd: string, ...a: string[]) => sh(['git', '-c', 'init.defaultBranc
 
 /** Upstream: c1 base1, c2 fix1, c3 base2 (adds AGENTS.md), c4 fix2, c5 base3, c6 fix3; bundles b<k> hold history to base_k. */
 function upstream() {
-  const d = mkdtempSync(join(tmpdir(), 'week-up-'));
+  const d = makeTmp('week-up-');
   const up = join(d, 'up');
   mkdirSync(up);
   git(up, 'init', '-q');
@@ -91,7 +96,7 @@ describe('week reset and memory carry', () => {
   });
 
   test('an upstream-tracked AGENTS.md that changes and then is deleted: added lines by line diff, upstream first, deleted lines not carried; tracked .claude/ resets, untracked stays', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-carry-'));
+    const d = makeTmp('week-carry-');
     const up = join(d, 'up');
     mkdirSync(join(up, '.claude'), { recursive: true });
     git(up, 'init', '-q');
@@ -128,7 +133,7 @@ describe('week reset and memory carry', () => {
   });
 
   test('an upstream-deleted AGENTS.md the agent added nothing to goes; an unchanged one keeps the agent copy byte for byte', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-carry-'));
+    const d = makeTmp('week-carry-');
     const up = join(d, 'up');
     mkdirSync(up);
     git(up, 'init', '-q');
@@ -169,7 +174,7 @@ describe('week reset and memory carry', () => {
 
 describe('week restore', () => {
   test('puts work and home back as the snapshot holds them and keeps every folder that exists in both', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-restore-'));
+    const d = makeTmp('week-restore-');
     const put = (p: string, v: string) => { mkdirSync(resolve(join(d, p), '..'), { recursive: true }); writeFileSync(join(d, p), v); };
     put('.state/cur/k', '1\n');
     put('.state/cur/work/repo/a.txt', 'snap\n');
@@ -193,7 +198,7 @@ describe('week restore', () => {
   });
 
   test('a QM week-run also puts qm-state back (Postgres data, core data, secrets); other cells leave it alone', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-restore-qm-'));
+    const d = makeTmp('week-restore-qm-');
     const put = (p: string, v: string) => { mkdirSync(resolve(join(d, p), '..'), { recursive: true }); writeFileSync(join(d, p), v); };
     put('.state/cur/k', '2\n');
     put('.state/cur/qm-state/pg/base/1', 'after t2\n');
@@ -314,7 +319,7 @@ describe('week plan', () => {
   const ok = models.includes('anthropic:claude-opus-5-5') && models.includes('openai:gpt-6.2-sol');
 
   test.if(ok)('week-runs, shards of whole week-runs and the half-way look units', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-plan-'));
+    const d = makeTmp('week-plan-');
     window(join(d, 'w'));
     const plan = loadWeekPlan(prereg(d));
     expect(plan.weekRuns.map((r) => r.key)).toEqual(['cc-plain/win/r1', 'cc-plain/win/r2', 'cx-both/win/r1', 'cx-both/win/r2']);
@@ -323,7 +328,7 @@ describe('week plan', () => {
   });
 
   test.if(ok)('the go file for the second half: look count, all-in meter, re-projection and a decision per model', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-plan-'));
+    const d = makeTmp('week-plan-');
     window(join(d, 'w'));
     window(join(d, 'w2'));
     writeFileSync(join(d, 'w2', 'window.json'), readFileSync(join(d, 'w2', 'window.json'), 'utf8').replaceAll('"win"', '"win2"').replaceAll('"win-t', '"win2-t'));
@@ -342,7 +347,7 @@ describe('week plan', () => {
   });
 
   test.if(ok)('refusals: a week-run in two shards or none, QM cells, leases over the cap', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-plan-'));
+    const d = makeTmp('week-plan-');
     window(join(d, 'w'));
     expect(() => loadWeekPlan(prereg(d, { shards: [{ name: 's1', week_runs: ['cc-plain/win/r1', 'cc-plain/win/r2', 'cx-both/win/r1'] }, { name: 's2', week_runs: ['cx-both/win/r1', 'cx-both/win/r2'] }] }))).toThrow('a week-run runs on one machine');
     expect(() => loadWeekPlan(prereg(d, { shards: [{ name: 's1', week_runs: ['cc-plain/win/r1'] }] }))).toThrow('in no shard');
@@ -352,7 +357,7 @@ describe('week plan', () => {
   });
 
   test('window checks: k order, ticket ids, full shas, bundles', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-win-'));
+    const d = makeTmp('week-win-');
     window(d);
     expect(loadWindow(d).tickets).toHaveLength(2);
     const b2 = readFileSync(join(d, 'bundles', 'b2.bundle'));
@@ -378,7 +383,7 @@ describe('week plan', () => {
   });
 
   test("the task builder's format: per-ticket graders, ticket text, bundles and the background folder from the private cache", () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-real-'));
+    const d = makeTmp('week-real-');
     const cache = join(d, 'cache');
     const win = join(d, 'w');
     const text = '# Fix the thing\n\nIt breaks.\n';
@@ -425,7 +430,7 @@ describe('week plan', () => {
   });
 
   test.if(ok)('per-cell runs, leases and ceilings', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-plan-'));
+    const d = makeTmp('week-plan-');
     window(join(d, 'w'));
     const cells = [{ id: 'cc-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain', runs: 2, lease_usd: 14.5, max_cell_usd: 29 },
       { id: 'cx-gstack', harness: 'codex', model: 'openai:gpt-6.2-sol', arm: 'gstack', runs: 1, lease_usd: 13.8, max_cell_usd: 18.5 }];
@@ -441,7 +446,7 @@ describe('week plan', () => {
   });
 
   test.if(ok)('single_tickets: one fresh week-run per listed ticket; run_spend_stop_usd must be positive', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-plan-'));
+    const d = makeTmp('week-plan-');
     window(join(d, 'w'));
     const cells = [{ id: 'cx-gstack', harness: 'codex', model: 'openai:gpt-6.2-sol', arm: 'gstack', runs: 1, lease_usd: 30 }];
     const one = (single: number[], extra: Record<string, unknown> = {}) => prereg(d, { runs_per_window: 1, cells, cap_usd: 60, reserve_usd: 0, run_spend_stop_usd: 25,
@@ -455,7 +460,7 @@ describe('week plan', () => {
   });
 
   test('runSpend sums every week-run\'s usage log under the run folder, and skips the shards folder', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-spend-'));
+    const d = makeTmp('week-spend-');
     for (const [r, usd] of [['cx/win/r1', 1.25], ['cx/win/r2', 2.5], ['shards/s1/x', 100]] as const) {
       mkdirSync(join(d, r, 'records'), { recursive: true });
       writeFileSync(join(d, r, 'records', 'proxy-usage.ndjson'), JSON.stringify({ actual_usd: usd }) + '\n' + JSON.stringify({ outcome: 'refused' }) + '\n');
@@ -465,7 +470,7 @@ describe('week plan', () => {
   });
 
   test.if(ok)('first_tickets keeps each window\'s first N tickets', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-plan-'));
+    const d = makeTmp('week-plan-');
     window(join(d, 'w'));
     const all = loadWeekPlan(prereg(d)).windows.win!.tickets.length;
     expect(all).toBeGreaterThan(1);
@@ -509,7 +514,7 @@ describe('QM week restart', () => {
     expect(py('print(q.week_ports_command())').out).toContain('/dev/tcp/127.0.0.1/$p');
     expect(py("print(q.week_sandbox_scope('31ebf0f2-518a-8595-a829-380d43075a9b\\n', 0), q.week_sandbox_scope('', 3), q.week_sandbox_scope('not-a-uuid', 0))").out.trim())
       .toBe('personal:31ebf0f2-518a-8595-a829-380d43075a9b personal:U1 personal:U1');
-    const d = mkdtempSync(join(tmpdir(), 'week-qm-state-'));
+    const d = makeTmp('week-qm-state-');
     const a = JSON.parse(py("print(json.dumps(q.week_secrets(sys.argv[2])))".replace('sys.argv[2]', JSON.stringify(d))).out);
     expect(Object.keys(a).sort()).toEqual(['connector_secret_key', 'core_signing_secret', 'pg_password']);
     expect(statSync(join(d, 'secrets.json')).mode & 0o777).toBe(0o600);
@@ -519,7 +524,7 @@ describe('QM week restart', () => {
   });
 
   test('the week shim answers QM main\'s container-state inspect as JSON with the task container\'s real CapDrop, and passes the rest on', () => {
-    const d = mkdtempSync(join(tmpdir(), 'week-qm-shim-'));
+    const d = makeTmp('week-qm-shim-');
     for (const x of ['state/known', 'state/running', 'bin']) mkdirSync(join(d, x), { recursive: true });
     writeFileSync(join(d, 'state/known/sbx'), '');
     writeFileSync(join(d, 'state/running/sbx'), '');
