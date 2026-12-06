@@ -42,6 +42,7 @@ export const LockedFileEntrySchema = z.object({
   sha256: z.string().regex(SHA256_RE),
   bytes: z.number().int().nonnegative(),
   executable: z.boolean(),
+  exec_mode: z.number().int().min(0).max(0o111),
   canonical_path: z.string().min(1),
   symlink_target: z.string().nullable(),
 });
@@ -81,6 +82,8 @@ export const ModeChangedEntrySchema = z.object({
   path: z.string(),
   expected_executable: z.boolean(),
   actual_executable: z.boolean(),
+  expected_exec_mode: z.number().int().min(0).max(0o111),
+  actual_exec_mode: z.number().int().min(0).max(0o111),
 });
 
 export const PathViolationSchema = z.object({
@@ -147,23 +150,25 @@ function isInsideRoot(rootReal: string, candidateReal: string): boolean {
   return candidateReal.startsWith(prefix);
 }
 
-function sha256File(absPath: string, st?: { mode: number }): { sha256: string; bytes: number; executable: boolean } {
+function sha256File(absPath: string, st?: { mode: number }): { sha256: string; bytes: number; executable: boolean; exec_mode: number } {
   const fileStat = st ?? statSync(absPath);
+  const execMode = fileStat.mode & 0o111;
   const buf = readFileSync(absPath);
   const sha256 = createHash('sha256').update(buf).digest('hex');
-  return { sha256, bytes: buf.byteLength, executable: (fileStat.mode & 0o111) !== 0 };
+  return { sha256, bytes: buf.byteLength, executable: execMode !== 0, exec_mode: execMode };
 }
 
 interface ScannedFileMeta {
   sha256: string;
   bytes: number;
   executable: boolean;
+  exec_mode: number;
   canonical_path: string;
   symlink_target: string | null;
 }
 
 type PathInspection =
-  | { kind: 'file'; absPath: string; sha256: string; bytes: number; executable: boolean; canonical_path: string; symlink_target: string | null }
+  | { kind: 'file'; absPath: string; sha256: string; bytes: number; executable: boolean; exec_mode: number; canonical_path: string; symlink_target: string | null }
   | { kind: 'directory'; absPath: string }
   | { kind: 'missing' }
   | { kind: 'symlink_escape'; detail: string }
@@ -256,7 +261,7 @@ function inspectPathUnderRoot(rootReal: string, relPosix: string): PathInspectio
   if (!finalStat.isFile()) {
     return { kind: 'non_regular', detail: `path ${clean} is not a regular file` };
   }
-  const { sha256, bytes, executable } = sha256File(cur, finalStat);
+  const { sha256, bytes, executable, exec_mode } = sha256File(cur, finalStat);
   const canonicalPath = toPosix(relative(rootReal, finalReal));
   let symlinkTarget: string | null = null;
   if (leafLstat?.isSymbolicLink()) {
@@ -272,6 +277,7 @@ function inspectPathUnderRoot(rootReal: string, relPosix: string): PathInspectio
     sha256,
     bytes,
     executable,
+    exec_mode,
     canonical_path: canonicalPath,
     symlink_target: symlinkTarget,
   };
@@ -280,6 +286,7 @@ function inspectPathUnderRoot(rootReal: string, relPosix: string): PathInspectio
 interface SubtreeScanResult {
   files: Map<string, ScannedFileMeta>;
   symlinkEscapes: Map<string, string>;
+  nonRegular: Map<string, string>;
 }
 
 /**
@@ -296,16 +303,21 @@ function walkSubtreeSafe(
 ): SubtreeScanResult {
   const files = new Map<string, ScannedFileMeta>();
   const symlinkEscapes = new Map<string, string>();
+  const nonRegular = new Map<string, string>();
 
   const startAbs = relStart ? join(rootReal, ...relStart.split('/')) : rootReal;
   if (relStart) {
     const check = inspectPathUnderRoot(rootReal, relStart);
     if (check.kind === 'symlink_escape') {
       symlinkEscapes.set(relStart, check.detail);
-      return { files, symlinkEscapes };
+      return { files, symlinkEscapes, nonRegular };
+    }
+    if (check.kind === 'non_regular') {
+      nonRegular.set(relStart, check.detail);
+      return { files, symlinkEscapes, nonRegular };
     }
     if (check.kind !== 'directory') {
-      return { files, symlinkEscapes };
+      return { files, symlinkEscapes, nonRegular };
     }
   }
 
@@ -392,6 +404,8 @@ function walkSubtreeSafe(
               symlink_target: linkTarget,
             });
           }
+        } else if (!opts.filterGlob || opts.filterGlob.match(childRel)) {
+          nonRegular.set(childRel, `symlink points to non-regular file (${targetReal})`);
         }
         continue;
       }
@@ -408,12 +422,14 @@ function walkSubtreeSafe(
             symlink_target: null,
           });
         }
+      } else if (!opts.filterGlob || opts.filterGlob.match(childRel)) {
+        nonRegular.set(childRel, `non-regular file entry detected at ${childRel}`);
       }
     }
   };
 
   walk(startAbs, relStart, new Set<string>(), 0);
-  return { files, symlinkEscapes };
+  return { files, symlinkEscapes, nonRegular };
 }
 
 function staticGlobPrefix(pattern: string): string {
@@ -429,6 +445,7 @@ function staticGlobPrefix(pattern: string): string {
 function expandPatternSafe(rootReal: string, pattern: string): SubtreeScanResult {
   const files = new Map<string, ScannedFileMeta>();
   const symlinkEscapes = new Map<string, string>();
+  const nonRegular = new Map<string, string>();
   const segments = pattern.split('/');
   const includeGit = segments.includes('.git');
   const includeRootNodeModules = segments[0] === 'node_modules';
@@ -437,22 +454,27 @@ function expandPatternSafe(rootReal: string, pattern: string): SubtreeScanResult
     const inspected = inspectPathUnderRoot(rootReal, pattern);
     if (inspected.kind === 'symlink_escape') {
       symlinkEscapes.set(pattern, inspected.detail);
-      return { files, symlinkEscapes };
+      return { files, symlinkEscapes, nonRegular };
+    }
+    if (inspected.kind === 'non_regular') {
+      nonRegular.set(pattern, inspected.detail);
+      return { files, symlinkEscapes, nonRegular };
     }
     if (inspected.kind === 'file') {
       files.set(pattern, {
         sha256: inspected.sha256,
         bytes: inspected.bytes,
         executable: inspected.executable,
+        exec_mode: inspected.exec_mode,
         canonical_path: inspected.canonical_path,
         symlink_target: inspected.symlink_target,
       });
-      return { files, symlinkEscapes };
+      return { files, symlinkEscapes, nonRegular };
     }
     if (inspected.kind === 'directory') {
       return walkSubtreeSafe(rootReal, pattern, { includeGit, includeRootNodeModules: true });
     }
-    return { files, symlinkEscapes };
+    return { files, symlinkEscapes, nonRegular };
   }
 
   const prefix = staticGlobPrefix(pattern);
@@ -480,6 +502,7 @@ export function computeManifestSha256(
       sha256: f.sha256,
       bytes: f.bytes,
       executable: f.executable,
+      exec_mode: f.exec_mode,
       canonical_path: f.canonical_path,
       symlink_target: f.symlink_target,
     })),
@@ -524,6 +547,13 @@ export function createGraderLock(opts: CreateGraderLockOptions): GraderLockManif
         .join('; ');
       throw new Error(`refusing to lock unsafe/escaping symlink(s) under ${pattern}: ${details}`);
     }
+    if (res.nonRegular.size > 0) {
+      const details = [...res.nonRegular.entries()]
+        .sort(([a], [b]) => comparePosix(a, b))
+        .map(([p, d]) => `${p}: ${d}`)
+        .join('; ');
+      throw new Error(`refusing to lock non-regular file(s) under ${pattern}: ${details}`);
+    }
     if (res.files.size === 0) {
       throw new Error(`pattern matched zero regular files under ${rootReal}: ${pattern}`);
     }
@@ -539,6 +569,7 @@ export function createGraderLock(opts: CreateGraderLockOptions): GraderLockManif
       sha256: meta.sha256,
       bytes: meta.bytes,
       executable: meta.executable,
+      exec_mode: meta.exec_mode,
       canonical_path: meta.canonical_path,
       symlink_target: meta.symlink_target,
     }));
@@ -647,7 +678,13 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
   const manifestTampered = expectedManifestSha !== manifest.manifest_sha256;
 
   const modified: Array<{ path: string; expected_sha256: string; actual_sha256: string; expected_bytes: number; actual_bytes: number }> = [];
-  const modeChanged: Array<{ path: string; expected_executable: boolean; actual_executable: boolean }> = [];
+  const modeChanged: Array<{
+    path: string;
+    expected_executable: boolean;
+    actual_executable: boolean;
+    expected_exec_mode: number;
+    actual_exec_mode: number;
+  }> = [];
   const missing: Array<{ path: string; expected_sha256: string }> = [];
   const addedMap = new Map<string, { actual_sha256: string; actual_bytes: number }>();
   const symlinkEscapeMap = new Map<string, string>();
@@ -667,7 +704,7 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
       nonRegularMap.set(entry.path, inspected.kind === 'directory' ? 'locked regular file replaced with directory' : inspected.detail);
     } else {
       const contentChanged = inspected.sha256 !== entry.sha256;
-      const execChanged = inspected.executable !== entry.executable;
+      const execChanged = inspected.exec_mode !== entry.exec_mode || inspected.executable !== entry.executable;
       const linkChanged =
         inspected.symlink_target !== entry.symlink_target ||
         inspected.canonical_path !== entry.canonical_path;
@@ -685,6 +722,8 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
           path: entry.path,
           expected_executable: entry.executable,
           actual_executable: inspected.executable,
+          expected_exec_mode: entry.exec_mode,
+          actual_exec_mode: inspected.exec_mode,
         });
       }
       if (linkChanged) {
@@ -713,6 +752,9 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
     const res = expandPatternSafe(rootReal, pattern);
     for (const [p, detail] of res.symlinkEscapes.entries()) {
       if (!symlinkEscapeMap.has(p)) symlinkEscapeMap.set(p, detail);
+    }
+    for (const [p, detail] of res.nonRegular.entries()) {
+      if (!nonRegularMap.has(p)) nonRegularMap.set(p, detail);
     }
     for (const [relPath, meta] of res.files.entries()) {
       if (!lockedPaths.has(relPath)) {
@@ -775,7 +817,9 @@ export function formatGraderLockVerifySummary(report: GraderLockVerifyReport): s
     lines.push(`  MODIFIED ${m.path}: expected ${m.expected_sha256.slice(0, 12)}, got ${m.actual_sha256.slice(0, 12)}`);
   }
   for (const mc of report.mode_changed) {
-    lines.push(`  MODE_CHANGED ${mc.path}: expected executable=${mc.expected_executable}, got executable=${mc.actual_executable}`);
+    lines.push(
+      `  MODE_CHANGED ${mc.path}: expected exec_mode=0o${mc.expected_exec_mode.toString(8).padStart(3, '0')}, got exec_mode=0o${mc.actual_exec_mode.toString(8).padStart(3, '0')}`,
+    );
   }
   for (const m of report.missing) {
     lines.push(`  MISSING ${m.path}: expected ${m.expected_sha256.slice(0, 12)}`);
@@ -852,10 +896,8 @@ if (import.meta.main) {
     const parsed = parseCliArgs(process.argv.slice(2));
     if (parsed.command === 'help' || parsed.flags.has('--help') || parsed.flags.has('-h')) {
       console.log(usage());
-      process.exit(0);
-    }
-
-    if (parsed.command === 'lock') {
+      process.exitCode = 0;
+    } else if (parsed.command === 'lock') {
       const outPath = parsed.singles.get('--out');
       if (!outPath) throw new Error('lock requires --out <lock.json>');
       if (parsed.files.length === 0) throw new Error('lock requires --files <glob|path...>');
@@ -872,23 +914,23 @@ if (import.meta.main) {
           `grader-lock: locked ${manifest.files.length} file(s) from ${manifest.patterns.length} pattern(s) -> ${outPath} (manifest ${manifest.manifest_sha256.slice(0, 12)})`,
         );
       }
-      process.exit(0);
-    }
-
-    const lockPath = parsed.singles.get('--lock');
-    if (!lockPath) throw new Error('verify requires --lock <lock.json>');
-    const report = verifyGraderLock({
-      lockPath,
-      root: parsed.singles.get('--root'),
-    });
-    if (parsed.flags.has('--json')) {
-      process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+      process.exitCode = 0;
     } else {
-      console.log(formatGraderLockVerifySummary(report));
+      const lockPath = parsed.singles.get('--lock');
+      if (!lockPath) throw new Error('verify requires --lock <lock.json>');
+      const report = verifyGraderLock({
+        lockPath,
+        root: parsed.singles.get('--root'),
+      });
+      if (parsed.flags.has('--json')) {
+        process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+      } else {
+        console.log(formatGraderLockVerifySummary(report));
+      }
+      process.exitCode = report.verdict === 'pass' ? 0 : 1;
     }
-    process.exit(report.verdict === 'pass' ? 0 : 1);
   } catch (err) {
     console.error(`grader-lock: ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(2);
+    process.exitCode = 2;
   }
 }

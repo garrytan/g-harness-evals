@@ -30,7 +30,7 @@ bun scripts/eval-rigor/selftest.ts \
   --json
 ```
 
-Subprocesses spawned by `--cmd` run with an explicit allowlisted environment so provider API keys and expected good/broken labels are never forwarded, and spawned worker trees are reaped on exit or timeout. Pass `--expect-code <CODE>` (repeatable) to require specific structured failure codes on every `--broken` fixture; crashes (`exit >= 128`), bare `exit 2` usage errors without a structured fail verdict, contradictory JSON `pass` verdicts with non-zero exits, timeouts, and output-limit overflows (>1 MiB per stream) never count as caught mutations. Schema: `eval-selftest/1`. Exit codes: `0` all clean baselines passed and every mutation was caught, `1` a baseline failed or a mutation escaped, `2` invalid arguments or missing fixture paths.
+Subprocesses spawned by `--cmd` run with an explicit allowlisted environment, an isolated temporary `HOME`, and Bun `--no-env-file` so local `.env` files, provider API keys, and expected good/broken labels are never forwarded, and spawned worker trees are reaped on exit or timeout. Pass `--expect-code <CODE>` (repeatable) to require specific structured failure codes on every `--broken` fixture; signal crashes (`exit >= 128`), uncaught JS/Python runtime tracebacks without a structured fail verdict, bare `exit 2` usage errors, contradictory JSON `pass` verdicts with non-zero exits, timeouts, and output-limit overflows (>1 MiB per stream) never count as caught mutations. Schema: `eval-selftest/1`. Exit codes: `0` all clean baselines passed and every mutation was caught, `1` a baseline failed or a mutation escaped, `2` invalid arguments or missing fixture paths.
 
 ## 2. A/A noise-floor preflight (`aa-preflight.ts`)
 
@@ -66,20 +66,22 @@ Schema: `aa-preflight/1`.
 
 ## 3. Immutable grader and harness SHA-256 lock (`grader-lock.ts`)
 
-Scoped strictly to autonomous hill-climbing loops (methodology item 14 and R149 #5), where an automated loop proposes prompt or retrieval edits and the outer controller verifies grader, verifier, and harness files stayed untouched before accepting a step. Keep the lockfile outside the agent's writable directory (or compare its own SHA-256 in the outer controller).
+Scoped strictly to autonomous hill-climbing loops (methodology item 14 and R149 #5), where an automated loop proposes prompt or retrieval edits and the outer controller verifies grader, verifier, and harness files stayed untouched before accepting a step. Keep BOTH the lockfile and the pinned verifier script (`grader-lock.ts` and its runtime) in a controller-owned directory outside the agent's writable checkout, and pass the candidate checkout only via `--root`.
 
 ```bash
 # Capture exact SHA-256 hashes (including local grader dependencies) before starting a hill-climbing loop
-bun scripts/eval-rigor/grader-lock.ts lock \
+bun /controller/pinned/grader-lock.ts lock \
+  --root /workspace/candidate-checkout \
   --files "runner/grade/**/*.ts" runner/contracts.ts "world/**/*.ts" harnesses/claude-code/adapter.sh \
-  --out /tmp/loop-grader.lock.json
+  --out /controller/state/loop-grader.lock.json
 
-# Verify before scoring each autonomous optimization step
-bun scripts/eval-rigor/grader-lock.ts verify \
-  --lock /tmp/loop-grader.lock.json \
+# Verify from the controller-owned verifier before scoring each autonomous optimization step
+bun /controller/pinned/grader-lock.ts verify \
+  --root /workspace/candidate-checkout \
+  --lock /controller/state/loop-grader.lock.json \
   --json
 ```
 
-`verify` re-hashes every locked file, checks its executable bit, canonical path, and symlink target, and re-expands every locked pattern against `--root` (default current working directory). It fails closed (exit `1`) on any modified file, executable-bit change (`mode_changed`), missing file, newly added file matching a locked glob or directory, file-to-symlink or symlink-target swap, non-regular file swap, lockfile `manifest_sha256` mismatch, or symlink escaping `--root` (including intermediate directory symlinks and broken or cyclic symlinks). The lock covers only files matched by `--files` (list transitive local imports and repo-root `node_modules` explicitly when needed); nested `node_modules/` inside subdirectories are always hashed, while `.git` and repo-root `node_modules/` are skipped unless explicitly named in `--files`.
+`verify` re-hashes every locked file, checks its full execute permission mask (`exec_mode`), canonical path, and symlink target, and re-expands every locked pattern against `--root` (default current working directory). It fails closed (exit `1`) on any modified file, execute-bit mask change (`mode_changed`), missing file, newly added file or non-regular entry (such as a FIFO) matching a locked glob or directory, file-to-symlink or symlink-target swap, non-regular file swap, lockfile `manifest_sha256` mismatch, or symlink escaping `--root` (including intermediate directory symlinks and broken or cyclic symlinks). The lock covers only files matched by `--files` (list transitive local imports and repo-root `node_modules` explicitly when needed); nested `node_modules/` inside subdirectories are always hashed, while `.git` and repo-root `node_modules/` are skipped unless explicitly named in `--files`.
 
 Schemas: `grader-lock/1` and `grader-lock-verify/1`. Exit codes: `0` clean lock or clean verification, `1` tampering or drift detected, `2` invalid arguments, unmatched pattern on lock, unsafe path, or unreadable lockfile.

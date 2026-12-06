@@ -52,6 +52,7 @@ export const AaObservationSchema = z.object({
   task: z.string().min(1),
   cluster: z.string().min(1),
   cell: z.string().optional(),
+  arm: z.string().optional(),
   model: z.string().optional(),
   harness: z.string().optional(),
   repetition: z.number().int().optional(),
@@ -127,6 +128,7 @@ export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): 
   const obj = raw as Record<string, unknown>;
   const units = opts.units ?? 'points';
 
+  const hasExplicitTaskField = obj.task !== undefined || obj.task_id !== undefined;
   const rawTask = obj.task ?? obj.task_id ?? obj.id;
   if (typeof rawTask !== 'string' || rawTask.trim().length === 0) {
     throw new Error(`${label}: missing non-empty task identifier (task, task_id, or id)`);
@@ -142,13 +144,23 @@ export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): 
     cluster = rawCluster.trim();
   }
 
-  const rawCell = obj.cell ?? obj.arm;
   let cell: string | undefined;
-  if (rawCell !== undefined && rawCell !== null) {
-    if (typeof rawCell !== 'string' || rawCell.trim().length === 0) {
-      throw new Error(`${label}: cell/arm must be a non-empty string when provided`);
+  if (obj.cell !== undefined && obj.cell !== null) {
+    if (typeof obj.cell !== 'string' || obj.cell.trim().length === 0) {
+      throw new Error(`${label}: cell must be a non-empty string when provided`);
     }
-    cell = rawCell.trim();
+    cell = obj.cell.trim();
+  }
+  let arm: string | undefined;
+  if (obj.arm !== undefined && obj.arm !== null) {
+    if (typeof obj.arm !== 'string' || obj.arm.trim().length === 0) {
+      throw new Error(`${label}: arm must be a non-empty string when provided`);
+    }
+    arm = obj.arm.trim();
+  }
+  // When only arm is supplied (no cell field), treat arm as the cell label for --cell compatibility while still preserving arm.
+  if (cell === undefined && arm !== undefined) {
+    cell = arm;
   }
 
   const rawModel = obj.model ?? obj.model_id;
@@ -178,7 +190,9 @@ export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): 
     repetition = rawRep;
   }
 
-  const trialId = typeof obj.trial_id === 'string' && obj.trial_id.trim().length > 0 ? obj.trial_id.trim() : undefined;
+  // Preserve id as trial_id when task/task_id already identifies the task (matching lane-matrix.ts).
+  const rawTrialId = obj.trial_id ?? (hasExplicitTaskField ? obj.id : undefined);
+  const trialId = typeof rawTrialId === 'string' && rawTrialId.trim().length > 0 ? rawTrialId.trim() : undefined;
   const termination = typeof obj.termination === 'string' ? obj.termination : undefined;
   const excluded = obj.excluded === true || (termination !== undefined && EXCLUDED_TERMINATIONS.has(termination));
 
@@ -188,6 +202,7 @@ export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): 
       task,
       cluster,
       ...(cell ? { cell } : {}),
+      ...(arm ? { arm } : {}),
       ...(model ? { model } : {}),
       ...(harness ? { harness } : {}),
       ...(repetition !== undefined ? { repetition } : {}),
@@ -229,6 +244,7 @@ export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): 
     task,
     cluster,
     ...(cell ? { cell } : {}),
+    ...(arm ? { arm } : {}),
     ...(model ? { model } : {}),
     ...(harness ? { harness } : {}),
     ...(repetition !== undefined ? { repetition } : {}),
@@ -442,9 +458,10 @@ export function runAaPreflight(
   let filtered: readonly AaObservation[] = observations;
   let activeCell: string | null = opts.cell ?? null;
   if (opts.cell) {
-    filtered = observations.filter((r) => r.cell === opts.cell);
+    filtered = observations.filter((r) => r.cell === opts.cell || r.arm === opts.cell);
     if (filtered.length === 0) {
-      throw new Error(`no rows matched --cell ${JSON.stringify(opts.cell)} (available: ${[...distinctCells].sort().join(', ') || 'none'})`);
+      const avail = [...new Set([...distinctCells, ...observations.map((r) => r.arm).filter((x): x is string => Boolean(x))])].sort();
+      throw new Error(`no rows matched --cell/--arm ${JSON.stringify(opts.cell)} (available: ${avail.join(', ') || 'none'})`);
     }
   } else if (distinctCells.size > 1) {
     throw new Error(
@@ -459,16 +476,37 @@ export function runAaPreflight(
     activeCell = [...distinctCells][0]!;
   }
 
-  // Enforce single model and single harness identity within the selected arm so distinct models/harnesses are never mixed.
+  // Enforce single cell, arm, model, and harness identity within the selected slice so distinct treatments are never mixed.
+  const distinctFilteredCells = new Set<string>();
+  const distinctArms = new Set<string>();
+  let unlabeledArmCount = 0;
   const distinctModels = new Set<string>();
   let unlabeledModelCount = 0;
   const distinctHarnesses = new Set<string>();
   let unlabeledHarnessCount = 0;
   for (const row of filtered) {
+    if (row.cell) distinctFilteredCells.add(row.cell);
+    if (row.arm) distinctArms.add(row.arm);
+    else unlabeledArmCount++;
     if (row.model) distinctModels.add(row.model);
     else unlabeledModelCount++;
     if (row.harness) distinctHarnesses.add(row.harness);
     else unlabeledHarnessCount++;
+  }
+  if (distinctFilteredCells.size > 1) {
+    throw new Error(
+      `selected slice mixes multiple cells (${[...distinctFilteredCells].sort().join(', ')}); filter to a single cell`,
+    );
+  }
+  if (distinctArms.size > 1) {
+    throw new Error(
+      `selected slice mixes multiple arms (${[...distinctArms].sort().join(', ')}); pass --arm <id> so A/A preflight only measures same-arm replicates`,
+    );
+  }
+  if (distinctArms.size === 1 && unlabeledArmCount > 0) {
+    throw new Error(
+      `selected slice mixes rows labeled with arm ${[...distinctArms][0]!} and ${unlabeledArmCount} unlabeled arm row(s); label every row consistently`,
+    );
   }
   if (distinctModels.size > 1) {
     throw new Error(
@@ -1157,9 +1195,9 @@ if (import.meta.main) {
     } else {
       console.log(formatAaPreflightSummary(report));
     }
-    process.exit(report.status === 'pass' ? 0 : 1);
+    process.exitCode = report.status === 'pass' ? 0 : 1;
   } catch (err) {
     console.error(`aa-preflight: ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(2);
+    process.exitCode = 2;
   }
 }

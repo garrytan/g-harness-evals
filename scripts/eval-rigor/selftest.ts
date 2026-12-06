@@ -31,7 +31,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createNetServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -693,16 +693,28 @@ function readLinuxProcPpidAndPgid(pid: number): { ppid: number; pgid: number } |
   }
 }
 
+const UNCAUGHT_EXCEPTION_RE =
+  /(?:Traceback \(most recent call last\):|\b(?:TypeError|ReferenceError|SyntaxError|RangeError|URIError|EvalError|ImportError|ModuleNotFoundError|NameError|AttributeError|IndentationError|KeyError|ZeroDivisionError):|UnhandledPromiseRejection|^\s*panic:)/m;
+
+function shellSingleQuote(s: string): string {
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /**
- * Reclaim the entire spawned process tree, including descendants that called setsid() into a separate session.
- * Uses process-group SIGKILL on all POSIX systems, plus /proc PPID-tree + opaque invocation-tag sweep on Linux.
+ * Reclaim spawned processes owned by this invocation, including descendants that called setsid().
+ * Only signals rootPid (and walks its PPID tree) while leaderAlive is true; once the leader has exited/reaped,
+ * only sweeps processes verified by their /proc/<pid>/environ invocation tag so PID reuse can never kill unrelated jobs.
  */
-function killProcessTree(rootPid: number | undefined, invocationId: string): void {
+function killProcessTree(rootPid: number | undefined, invocationId: string, leaderAlive: boolean): void {
   const selfPid = process.pid;
   const selfMeta = process.platform === 'linux' ? readLinuxProcPpidAndPgid(selfPid) : null;
   const selfPgid = selfMeta?.pgid ?? null;
 
-  const collectLinuxTargets = (): Array<{ pid: number; pgid: number | null }> => {
+  const collectLinuxTargets = (walkLeaderTree: boolean): Array<{ pid: number; pgid: number | null }> => {
     if (process.platform !== 'linux') return [];
     const byParent = new Map<number, number[]>();
     const pgidByPid = new Map<number, number>();
@@ -722,12 +734,14 @@ function killProcessTree(rootPid: number | undefined, invocationId: string): voi
       const meta = readLinuxProcPpidAndPgid(p);
       if (meta) {
         pgidByPid.set(p, meta.pgid);
-        let kids = byParent.get(meta.ppid);
-        if (!kids) {
-          kids = [];
-          byParent.set(meta.ppid, kids);
+        if (walkLeaderTree) {
+          let kids = byParent.get(meta.ppid);
+          if (!kids) {
+            kids = [];
+            byParent.set(meta.ppid, kids);
+          }
+          kids.push(p);
         }
-        kids.push(p);
       }
       try {
         const envBuf = readFileSync(`/proc/${p}/environ`);
@@ -738,7 +752,7 @@ function killProcessTree(rootPid: number | undefined, invocationId: string): voi
     }
 
     const found = new Set<number>(tagged);
-    if (rootPid !== undefined && rootPid > 1) {
+    if (walkLeaderTree && rootPid !== undefined && rootPid > 1) {
       const queue = [rootPid];
       while (queue.length > 0) {
         const cur = queue.pop()!;
@@ -754,9 +768,9 @@ function killProcessTree(rootPid: number | undefined, invocationId: string): voi
     return [...found].map((pid) => ({ pid, pgid: pgidByPid.get(pid) ?? null }));
   };
 
-  const targetsBefore = collectLinuxTargets();
+  const targetsBefore = collectLinuxTargets(leaderAlive);
 
-  if (rootPid !== undefined && rootPid > 1) {
+  if (leaderAlive && rootPid !== undefined && rootPid > 1) {
     try {
       process.kill(-rootPid, 'SIGKILL');
     } catch {
@@ -778,8 +792,8 @@ function killProcessTree(rootPid: number | undefined, invocationId: string): voi
   };
 
   killTargets(targetsBefore);
-  // Second pass catches any setsid descendant forked between the first scan and parent SIGKILL.
-  killTargets(collectLinuxTargets());
+  // Second pass catches any setsid descendant forked between the first scan and parent SIGKILL (tag-verified only).
+  killTargets(collectLinuxTargets(false));
 }
 
 async function invokeGraderCommand(
@@ -793,16 +807,38 @@ async function invokeGraderCommand(
   const hasPlaceholder = /\{(?:path|candidate)\}/.test(cmd);
   // Substitute placeholders with "$1" and pass absTarget as argv $1 so file paths are never interpolated into shell code.
   // Never pass expected good/broken labels in environment variables; only pass an opaque per-invocation token for process-tree cleanup.
-  const shellExpr = hasPlaceholder
+  let shellExpr = hasPlaceholder
     ? cmd.replace(/\{(?:path|candidate)\}/g, '"$1"')
     : `${cmd} "$1"`;
   const invocationId = randomBytes(12).toString('hex');
+
+  // Isolate HOME/XDG_CONFIG_HOME and disable automatic Bun .env loading so local developer credentials cannot leak into keyless graders.
+  const isolatedHome = mkdtempSync(join(tmpdir(), 'he-selftest-home-'));
+  const shimDir = join(isolatedHome, 'bin');
+  mkdirSync(shimDir, { recursive: true });
+  const bunExec = process.execPath;
+  if (basename(bunExec).toLowerCase().startsWith('bun')) {
+    const bunShim = join(shimDir, 'bun');
+    writeFileSync(bunShim, `#!/bin/sh\nexec ${shellSingleQuote(bunExec)} --no-env-file "$@"\n`);
+    chmodSync(bunShim, 0o755);
+    // Also inject --no-env-file if cmd invokes process.execPath directly by absolute path.
+    const quotedExecRe = new RegExp(`^(\\s*["']?${escapeRegExp(bunExec)}["']?)(?!\\s+--no-env-file\\b)`);
+    shellExpr = shellExpr.replace(quotedExecRe, '$1 --no-env-file');
+  }
+
+  const baseEnv = buildKeylessEnv({
+    [INVOCATION_TAG_ENV]: invocationId,
+    HOME: isolatedHome,
+    XDG_CONFIG_HOME: isolatedHome,
+    DOTENV_CONFIG_PATH: '/dev/null',
+  });
+  baseEnv.PATH = `${shimDir}:${baseEnv.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`;
 
   const t0 = performance.now();
   return new Promise((resolvePromise) => {
     const child = spawn('sh', ['-c', shellExpr, '_', absTarget], {
       cwd,
-      env: buildKeylessEnv({ [INVOCATION_TAG_ENV]: invocationId }),
+      env: baseEnv,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -812,16 +848,23 @@ async function invokeGraderCommand(
     let stdoutBytes = 0;
     let stderrBytes = 0;
     let settled = false;
+    let leaderAlive = true;
+
+    child.on('exit', () => {
+      leaderAlive = false;
+    });
 
     const finish = (result: { observed: 'pass' | 'fail'; execError: string | null; codes: string[]; exitCode: number | null; durationMs: number }) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      try { rmSync(isolatedHome, { recursive: true, force: true }); } catch { /* ignore cleanup */ }
       resolvePromise(result);
     };
 
     const failOutputLimit = (streamName: string) => {
-      killProcessTree(child.pid, invocationId);
+      killProcessTree(child.pid, invocationId, leaderAlive);
+      leaderAlive = false;
       child.stdout?.destroy();
       child.stderr?.destroy();
       child.unref();
@@ -854,7 +897,8 @@ async function invokeGraderCommand(
     });
 
     const timer = setTimeout(() => {
-      killProcessTree(child.pid, invocationId);
+      killProcessTree(child.pid, invocationId, leaderAlive);
+      leaderAlive = false;
       child.stdout?.destroy();
       child.stderr?.destroy();
       child.unref();
@@ -878,7 +922,9 @@ async function invokeGraderCommand(
     });
 
     child.on('close', (status, signal) => {
-      killProcessTree(child.pid, invocationId);
+      leaderAlive = false;
+      // Only sweep invocation-tagged orphaned descendants after close; never signal the reaped leader PID.
+      killProcessTree(undefined, invocationId, false);
       const durationMs = performance.now() - t0;
       const stdout = Buffer.concat(stdoutChunks).toString('utf8');
       const stderr = Buffer.concat(stderrChunks).toString('utf8');
@@ -931,6 +977,17 @@ async function invokeGraderCommand(
           observed: 'fail',
           execError: `Grader command exited with usage/runtime error status 2 without structured fail verdict: ${stderr.trim() || stdout.trim()}`,
           codes: ['CMD-USAGE-ERROR'],
+          exitCode: status,
+          durationMs,
+        });
+        return;
+      }
+      // Uncaught runtime exceptions (Python tracebacks, JS/Bun TypeError/SyntaxError/ReferenceError, panics) without a structured fail verdict never count as caught mutations.
+      if (status !== 0 && parsed.structuredVerdict !== 'fail' && UNCAUGHT_EXCEPTION_RE.test(stderr)) {
+        finish({
+          observed: 'fail',
+          execError: `Grader command crashed with an uncaught runtime exception (exit ${String(status)}): ${stderr.trim().slice(0, 240)}`,
+          codes: ['CMD-UNCAUGHT-EXCEPTION'],
           exitCode: status,
           durationMs,
         });
@@ -1155,7 +1212,8 @@ if (import.meta.main) {
     const { singles, broken, expectCodes, flags } = parseArgs(process.argv.slice(2));
     if (flags.has('--help') || flags.has('-h')) {
       console.log(usage());
-      process.exit(0);
+      process.exitCode = 0;
+      return;
     }
 
     const cmd = singles.get('--cmd');
@@ -1208,9 +1266,9 @@ if (import.meta.main) {
     } else {
       console.log(formatSelftestSummary(report));
     }
-    process.exit(report.verdict === 'pass' ? 0 : 1);
+    process.exitCode = report.verdict === 'pass' ? 0 : 1;
   })().catch((err) => {
     console.error(`eval-selftest: ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(2);
+    process.exitCode = 2;
   });
 }

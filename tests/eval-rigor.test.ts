@@ -422,6 +422,48 @@ process.exit(0);
     expect(contraCases[1]!.ok).toBe(false);
     expect(contraCases[1]!.caught_codes).toContain('CMD-CONTRADICTORY-EXIT');
 
+    // 2c. Uncaught runtime exception (e.g. TypeError exiting 1 without structured fail verdict) must NOT count as caught.
+    const crashyGrader = join(dir, 'crashy.ts');
+    writeFileSync(
+      crashyGrader,
+      [
+        "import { readFileSync } from 'node:fs';",
+        "const text = readFileSync(process.argv[2]!, 'utf8').trim();",
+        "if (text === 'good') process.exit(0);",
+        "const obj: any = {};",
+        "console.log(obj.missing.length);",
+      ].join('\n') + '\n',
+    );
+    const uncaughtCases = await runCommandGraderSelftest({
+      cmd: `${process.execPath} "${crashyGrader}"`,
+      goodPath,
+      brokenPaths: [brokenPath],
+    });
+    expect(uncaughtCases[0]!.ok).toBe(true);
+    expect(uncaughtCases[1]!.ok).toBe(false);
+    expect(uncaughtCases[1]!.caught_codes).toContain('CMD-UNCAUGHT-EXCEPTION');
+
+    // 2d. Bun grader must NOT auto-load credentials from a .env file sitting in cwd.
+    const dotenvDir = freshDir('custom-dotenv-cwd');
+    writeFileSync(join(dotenvDir, '.env'), 'OPENAI_API_KEY=synthetic-dotenv-sentinel\n');
+    const dotenvChecker = join(dotenvDir, 'check-dotenv.ts');
+    writeFileSync(
+      dotenvChecker,
+      [
+        "import { readFileSync } from 'node:fs';",
+        "if (process.env.OPENAI_API_KEY) { console.error('DOTENV_LEAKED'); process.exit(9); }",
+        "process.exit(readFileSync(process.argv[2]!, 'utf8').trim() === 'good' ? 0 : 1);",
+      ].join('\n') + '\n',
+    );
+    const dotenvCases = await runCommandGraderSelftest({
+      cmd: `bun "${dotenvChecker}"`,
+      goodPath,
+      brokenPaths: [brokenPath],
+      cwd: dotenvDir,
+    });
+    expect(dotenvCases[0]!.ok).toBe(true);
+    expect(dotenvCases[1]!.ok).toBe(true);
+
     // 3. Output exceeding maxOutputBytes fails closed with CMD-OUTPUT-LIMIT instead of buffering unbounded RAM.
     const floodScript = join(dir, 'flood.ts');
     writeFileSync(
@@ -843,6 +885,25 @@ describe('eval-rigor aa-preflight: noise-floor gating and statistical edge cases
     ];
     expect(() => runAaPreflight(mixedHarnesses, { mdd: 10 })).toThrow(/multiple harnesses/i);
 
+    // Rows carrying both task and id must preserve id as trial_id (matching lane-matrix) and reject duplicates.
+    const idAliased = [
+      normalizeAaRow({ id: 'tr-1', task: 't1', passed: true }),
+      normalizeAaRow({ id: 'tr-1', task: 't1', passed: true }),
+      normalizeAaRow({ id: 'tr-2', task: 't2', passed: false }),
+      normalizeAaRow({ id: 'tr-2', task: 't2', passed: false }),
+    ];
+    expect(idAliased[0]!.trial_id).toBe('tr-1');
+    expect(() => runAaPreflight(idAliased, { mdd: 10, strictReplicates: true })).toThrow(/duplicate trial_id/i);
+
+    // Rows sharing cell but carrying different arm values must fail closed without --arm.
+    const cellWithTwoArms = [
+      normalizeAaRow({ task: 't1', cell: 'c1', arm: 'a', repetition: 1, passed: true }),
+      normalizeAaRow({ task: 't1', cell: 'c1', arm: 'b', repetition: 2, passed: true }),
+      normalizeAaRow({ task: 't2', cell: 'c1', arm: 'a', repetition: 1, passed: false }),
+      normalizeAaRow({ task: 't2', cell: 'c1', arm: 'b', repetition: 2, passed: false }),
+    ];
+    expect(() => runAaPreflight(cellWithTwoArms, { mdd: 10 })).toThrow(/multiple arms/i);
+
     // Same task assigned to two different clusters must fail closed.
     const splitCluster: AaObservation[] = [
       { task: 'shared-task', cluster: 'c1', repetition: 1, score: 1, excluded: false },
@@ -1038,13 +1099,34 @@ describe('eval-rigor grader-lock: SHA-256 lock and tamper/symlink-escape detecti
     expect(manifest.files[0]!.executable).toBe(true);
     expect(verifyGraderLock({ root, lockPath }).verdict).toBe('pass');
 
-    // Strip executable bit without changing file bytes -> fails closed with mode_changed
+    // Strip owner execute bit only (0755 -> 0655) -> fails closed with mode_changed even though group/other stay executable
+    chmodSync(adapterPath, 0o655);
+    const partialModeReport = verifyGraderLock({ root, lockPath });
+    expect(partialModeReport.verdict).toBe('fail');
+    expect(partialModeReport.modified).toEqual([]);
+    expect(partialModeReport.mode_changed).toEqual([
+      {
+        path: 'harnesses/alpha/adapter.sh',
+        expected_executable: true,
+        actual_executable: true,
+        expected_exec_mode: 0o111,
+        actual_exec_mode: 0o011,
+      },
+    ]);
+
+    // Strip all execute bits (0755 -> 0644) -> fails closed with mode_changed
     chmodSync(adapterPath, 0o644);
     const modeReport = verifyGraderLock({ root, lockPath });
     expect(modeReport.verdict).toBe('fail');
     expect(modeReport.modified).toEqual([]);
     expect(modeReport.mode_changed).toEqual([
-      { path: 'harnesses/alpha/adapter.sh', expected_executable: true, actual_executable: false },
+      {
+        path: 'harnesses/alpha/adapter.sh',
+        expected_executable: true,
+        actual_executable: false,
+        expected_exec_mode: 0o111,
+        actual_exec_mode: 0o000,
+      },
     ]);
 
     // Refuses --out pointing at a locked file (preserves file bytes untouched)
@@ -1082,6 +1164,19 @@ describe('eval-rigor grader-lock: SHA-256 lock and tamper/symlink-escape detecti
     expect(() =>
       createGraderLock({ root: aliasRoot, files: ['z_target'], outPath: join(aliasRoot, 'z_target', 'lock.json') }),
     ).toThrow(/locked pattern/i);
+
+    // 4. Newly planted FIFO inside a locked directory must fail verify as non_regular.
+    const mkfifoCheck = spawnSync('sh', ['-c', 'command -v mkfifo >/dev/null 2>&1']);
+    if (mkfifoCheck.status === 0) {
+      const fifoLock = join(outside, 'fifo.lock.json');
+      createGraderLock({ root: aliasRoot, files: ['z_target'], outPath: fifoLock });
+      const fifoPath = join(aliasRoot, 'z_target', 'sneaky.fifo');
+      expect(spawnSync('mkfifo', [fifoPath]).status).toBe(0);
+      const fifoReport = verifyGraderLock({ root: aliasRoot, lockPath: fifoLock });
+      expect(fifoReport.verdict).toBe('fail');
+      expect(fifoReport.non_regular.some((n) => n.path === 'z_target/sneaky.fifo')).toBe(true);
+      unlinkSync(fifoPath);
+    }
   });
 
   test('lock refuses escaping symlinks, path traversal, and unmatched globs; verify catches directory swap and manifest tamper', () => {
