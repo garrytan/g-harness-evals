@@ -22,7 +22,7 @@ Tasks and slices reaching `>= 95%` appear under `graduation_candidates` in the J
 
 ## Per-slice capability x cost x latency matrix
 
-[scripts/analysis/lane-matrix.ts](../scripts/analysis/lane-matrix.ts) reads standard `trials.jsonl` records (with optional `manifest.json` or `--slice-map`) or generic trial JSON/JSONL rows. Scoring matches [scripts/matrix-analysis.ts](../scripts/matrix-analysis.ts): `model_error`, `infra_error`, and `exam_fault` are excluded from the denominator and counted separately, while `harness_error` counts as a fail.
+[scripts/analysis/lane-matrix.ts](../scripts/analysis/lane-matrix.ts) reads standard `trials.jsonl` records (with optional `manifest.json` or `--slice-map`) or generic trial JSON/JSONL rows. Scoring matches [scripts/matrix-analysis.ts](../scripts/matrix-analysis.ts): `model_error`, `infra_error`, and `exam_fault` are excluded from the denominator and counted separately, while `harness_error` counts as a fail. When rows carry `cell`, `harness`, or `model` (including via `--manifest`), rows are stratified by `(cell / harness+model, slice)` so distinct harnesses and models sharing a slice never pool into a composite number. Cells with `harness: "scripted"` (oracle or mutation controls) are excluded by default unless `--include-scripted` is passed.
 
 For each slice, the matrix reports:
 

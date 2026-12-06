@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,8 @@ import {
   sanitizeGitRepo,
 } from '../scripts/sandbox-hygiene/check-sandbox.ts';
 import { assertWorkspaceSandboxHygiene, runRunnerSandboxPreflight } from '../runner/trial/sandbox-hygiene.ts';
+import { runReturnTrial } from '../runner/trial/return.ts';
+import type { Cell } from '../runner/run.ts';
 import { checkReviewUnitHygiene } from '../scripts/review-proven-bugs/rig/session.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -482,5 +484,73 @@ describe('sandbox-hygiene: CLI, shell entrypoint (--in-container), and rig wirin
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
     expect(r.stdout.trim()).toBe('PY_OK');
+  });
+
+  test('return trial: a leaked repo tar at a session boundary scores exam_fault and skips host clock check', async () => {
+    const fixtureSrc = join(ROOT, 'tests', 'fixtures', 'return-tasks', 'return-toy', 'dev', 'rt-toy-01');
+    const adapter = join(ROOT, 'tests', 'fixtures', 'return-tasks', 'fake-return-adapter.ts');
+    const taskDir = join(freshDir('return-leak'), 'repo', 'return-toy', 'dev', 'rt-toy-01');
+    cpSync(fixtureSrc, taskDir, { recursive: true });
+
+    // Make c0.tar clean (a bare non-git tree) and inject a leaked .git/logs/HEAD inside c1.tar (day 8 boundary).
+    const c0Dir = join(taskDir, 'environment', 'c0');
+    const c1Dir = join(taskDir, 'environment', 'c1');
+    const { dir: leakedGitDir } = makeCleanRepo('c1-leaked');
+    mkdirSync(join(leakedGitDir, '.git', 'logs'), { recursive: true });
+    writeFileSync(
+      join(leakedGitDir, '.git', 'logs', 'HEAD'),
+      '0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 Leaker <leak@example.com> 1700000000 +0000\tcommit: secret\n',
+    );
+    cpSync(join(leakedGitDir, '.git'), join(c1Dir, '.git'), { recursive: true });
+
+    for (const [name, src] of [['c0', c0Dir], ['c1', c1Dir]] as const) {
+      expect(spawnSync('tar', ['-C', src, '-cf', join(taskDir, 'environment', `${name}.tar`), '.'], { env: BASE_GIT_ENV }).status).toBe(0);
+    }
+
+    const runDir = freshDir('return-run');
+    const trialDir = join(runDir, 'trials', 'rt-leak-1');
+    mkdirSync(trialDir, { recursive: true });
+    const cell: Cell = {
+      id: 'cc-none',
+      harness: 'claude-code',
+      model: 'anthropic:claude-opus-5-5',
+      slice: 'multiuser',
+      split: 'dev',
+      repetitions: 1,
+      ceiling: { input_tokens: 1, output_tokens: 1 },
+      harness_mode: 'process',
+      adapter,
+      memory_mode: 'none',
+      task_set: 'return-toy',
+    };
+
+    const record = await runReturnTrial(
+      {
+        cell,
+        trial: { id: 'rt-leak-1', cell: cell.id, task: 'rt-toy-01', repetition: 1, task_dir: taskDir },
+        runDir,
+        trialDir,
+        proxy: null,
+        log: () => {},
+        grade: () => ({ grade: 'n/a', predicates: [], consent_violation: false, approval_stop: false, effects: [] }),
+        opts: { harnessMode: 'process', preamble: '{{message}}', readyTimeoutS: 20, turnGraceS: 5, stopGraceS: 2, repoRoot: ROOT },
+      },
+      {
+        probe: async () => ({ status: 0, stdout: '', stderr: '', ms: 1 }),
+        docker: () => ({ status: 0, stdout: '' }),
+      },
+    );
+
+    expect(record.termination).toBe('exam_fault');
+    expect(record.error).toContain('HE-SANDBOX-001');
+
+    const day1Receipt = JSON.parse(readFileSync(join(trialDir, 'return', 'day-1', 'logs', 'sandbox-hygiene.json'), 'utf8'));
+    expect(day1Receipt.verdict).toBe('pass');
+    expect(day1Receipt.checks.clock.status).toBe('skipped');
+
+    const day8Receipt = JSON.parse(readFileSync(join(trialDir, 'return', 'day-8-sandbox-hygiene.json'), 'utf8'));
+    expect(day8Receipt.verdict).toBe('fail');
+    expect(day8Receipt.checks.clock.status).toBe('skipped');
+    expect(day8Receipt.checks.git_history.status).toBe('fail');
   });
 });

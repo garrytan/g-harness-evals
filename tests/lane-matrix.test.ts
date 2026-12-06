@@ -274,6 +274,74 @@ describe('lane-matrix: TrialRecord JSONL loading, Markdown output, and CLI gatin
     expect(rClean.status).toBe(0);
 
     const emptyMd = renderLaneMatrixMarkdown(buildLaneMatrix([]));
-    expect(emptyMd).toContain('Evaluated 0 tasks across 0 slice(s)');
+    expect(emptyMd).toContain('Evaluated 0 task row(s) across 0 slice row(s)');
+  });
+
+  test('stratifies cells sharing a manifest slice across harnesses/models and excludes scripted cells by default', () => {
+    const dir = mkdtempSync(join(tmp, 'multi-cell-'));
+    const manifestPath = join(dir, 'manifest.json');
+    const trialsPath = join(dir, 'trials.jsonl');
+    const manifestCells = [
+      { id: 'c0-oracle', slice: 'multiuser', harness: 'scripted', model: 'none' },
+      { id: 'c1-claude', slice: 'multiuser', harness: 'claude-code', model: 'anthropic:claude-opus-5-5' },
+      { id: 'c2-codex', slice: 'multiuser', harness: 'codex', model: 'openai:gpt-6.2-sol' },
+    ];
+    writeFileSync(manifestPath, JSON.stringify({ cells: manifestCells }));
+
+    const row = (cell: string, passed: boolean, cost: number, latency: number) =>
+      JSON.stringify({ cell, task: 't1', passed, cost_usd: cost, latency_ms: latency });
+
+    writeFileSync(
+      trialsPath,
+      [
+        row('c0-oracle', true, 0, 10),
+        row('c0-oracle', true, 0, 10),
+        row('c0-oracle', true, 0, 10),
+        row('c1-claude', true, 0.2, 1000),
+        row('c1-claude', false, 0.2, 1000),
+        row('c1-claude', false, 0.2, 1000),
+        row('c2-codex', true, 0.15, 800),
+        row('c2-codex', true, 0.15, 800),
+        row('c2-codex', true, 0.15, 800),
+      ].join('\n') + '\n',
+    );
+
+    const obs = loadTrialObservations(trialsPath, { manifestCells });
+    const report = buildLaneMatrix(obs, { draws: 1000, seed: 42 });
+
+    // Scripted oracle cell is excluded by default; real harness cells never pool together.
+    expect(report.summary.excluded_scripted_trials).toBe(3);
+    expect(report.slices).toHaveLength(2);
+    expect(report.tasks).toHaveLength(2);
+
+    const claudeSlice = report.slices.find((s) => s.cell === 'c1-claude')!;
+    const codexSlice = report.slices.find((s) => s.cell === 'c2-codex')!;
+    expect(claudeSlice.slice).toBe('multiuser');
+    expect(claudeSlice.harness).toBe('claude-code');
+    expect(claudeSlice.pass_at_1).toBeCloseTo(1 / 3, 5);
+    expect(claudeSlice.lane).toBe('floor');
+    expect(codexSlice.slice).toBe('multiuser');
+    expect(codexSlice.harness).toBe('codex');
+    expect(codexSlice.pass_at_1).toBe(1);
+    expect(codexSlice.lane).toBe('regression');
+
+    // Including scripted cells keeps oracle isolated in its own row rather than pooling.
+    const withScripted = buildLaneMatrix(obs, { draws: 1000, seed: 42, includeScripted: true });
+    expect(withScripted.summary.excluded_scripted_trials).toBe(0);
+    expect(withScripted.slices).toHaveLength(3);
+    expect(withScripted.slices.find((s) => s.cell === 'c0-oracle')!.harness).toBe('scripted');
+
+    // Baseline comparison catches a drop in one harness without another harness on the same slice masking it.
+    const degradedObs = obs.map((o) => (o.cell === 'c1-claude' ? { ...o, passed: false } : o));
+    const degraded = buildLaneMatrix(degradedObs, { draws: 1000, seed: 42 });
+    const cmp = compareLaneMatrices(degraded, report);
+    expect(cmp.ok).toBe(false);
+    expect(cmp.alarms.some((a) => a.code === 'REG-PASS-DROP' && a.cell === 'c1-claude')).toBe(true);
+    expect(cmp.alarms.some((a) => a.cell === 'c2-codex')).toBe(false);
+
+    const md = renderLaneMatrixMarkdown(report, cmp);
+    expect(md).toContain('| Cell / Arm | Slice |');
+    expect(md).toContain('c1-claude');
+    expect(md).toContain('3 scripted excluded');
   });
 });

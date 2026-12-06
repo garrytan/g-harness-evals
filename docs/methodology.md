@@ -113,7 +113,7 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
 
 ### 2026-12-06: Coding-sandbox leak-hygiene preflight and Regression/Capability lane matrix
 
-Added the reusable coding-sandbox leak-hygiene preflight ([sandbox-hygiene.md](sandbox-hygiene.md), `scripts/sandbox-hygiene/check-sandbox.ts` and `check-sandbox.sh`) enforcing zero post-cutoff `.git` commits, tags, reflogs, and unreachable objects, pinned `TZ=UTC` clocks, and fail-closed outbound internet kill across coding and PR-review rigs. Added the Regression (`>=95%`) vs Capability (`40-70%`) lane classifier and per-slice capability x cost x latency matrix with exact `pass^3` consistency and CI regression alarms ([lane-matrix.md](lane-matrix.md), `scripts/analysis/lane-matrix.ts`).
+Added the reusable coding-sandbox leak-hygiene preflight and repo sanitizer ([sandbox-hygiene.md](sandbox-hygiene.md), `scripts/sandbox-hygiene/check-sandbox.ts` and `check-sandbox.sh`) checking post-cutoff `.git` commits/tags/reflogs/unreachable objects, pinned `TZ=UTC` clocks, and fail-closed outbound internet probes. Default rig wiring enforces git-history checks in `return-v1` and `review-proven-bugs`, pins `TZ=UTC` in trial containers and `frontier-harbor/vm-run.sh`, and exposes opt-in container/egress checks in `frontier-harbor/egress.py` and `runner/run.ts`. Added the Regression (`>=95%`) vs Capability (`40-70%`) lane classifier and per-cell/slice capability x cost x latency matrix with exact `pass^3` consistency and CI regression alarms ([lane-matrix.md](lane-matrix.md), `scripts/analysis/lane-matrix.ts`).
 
 ### 2026-12-01: Item 16 adds Stage-0 checks, per-arm judge floors, stratified IPW kappa, and family-weighted panels
 

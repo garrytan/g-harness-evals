@@ -8,7 +8,7 @@
  *
  * CLI:
  *   bun scripts/analysis/lane-matrix.ts --input <trials.jsonl|rows.json> [--manifest <manifest.json>]
- *       [--slice-map <json>] [--k 3] [--min-graduation-reps 3] [--draws 2000] [--seed 20261206]
+ *       [--slice-map <json>] [--include-scripted] [--k 3] [--min-graduation-reps 3] [--draws 2000] [--seed 20261206]
  *       [--baseline <baseline-matrix.json>] [--fail-on-regression] [--regression-lane-only]
  *       [--max-pass-drop 0.02] [--max-cost-spike 0.20] [--max-latency-spike 0.20]
  *       [--out-json <matrix.json>] [--out-md <matrix.md>]
@@ -71,6 +71,9 @@ export type TrialObservation = z.infer<typeof TrialObservationSchema>;
 export const TaskMatrixRowSchema = z.object({
   task: z.string().min(1),
   slice: z.string().min(1),
+  cell: z.string().min(1).optional(),
+  harness: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
   lane: LaneKindSchema,
   scored_trials: z.number().int().nonnegative(),
   passed_trials: z.number().int().nonnegative(),
@@ -89,6 +92,9 @@ export type TaskMatrixRow = z.infer<typeof TaskMatrixRowSchema>;
 
 export const SliceMatrixRowSchema = z.object({
   slice: z.string().min(1),
+  cell: z.string().min(1).optional(),
+  harness: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
   lane: LaneKindSchema,
   tasks_total: z.number().int().nonnegative(),
   tasks_scored: z.number().int().nonnegative(),
@@ -131,6 +137,9 @@ export const GraduationCandidateSchema = z.object({
   kind: z.enum(['task', 'slice']),
   id: z.string().min(1),
   slice: z.string().min(1),
+  cell: z.string().min(1).optional(),
+  harness: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
   pass_at_1: z.number().min(0).max(1),
   pass_pow_k: z.number().min(0).max(1).nullable(),
   scored_trials: z.number().int().nonnegative(),
@@ -152,6 +161,7 @@ export const LaneMatrixReportSchema = z.object({
     tasks_total: z.number().int().nonnegative(),
     scored_trials: z.number().int().nonnegative(),
     excluded_trials: z.number().int().nonnegative(),
+    excluded_scripted_trials: z.number().int().nonnegative().default(0),
     slice_lanes: z.object({
       regression: z.number().int().nonnegative(),
       watch: z.number().int().nonnegative(),
@@ -183,6 +193,9 @@ export const RegressionAlarmSchema = z.object({
     'REG-SLICE-MISSING',
   ]),
   slice: z.string().min(1),
+  cell: z.string().min(1).optional(),
+  harness: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
   baseline_lane: LaneKindSchema,
   current_lane: LaneKindSchema.nullable(),
   metric: z.string(),
@@ -280,27 +293,38 @@ const RawRowSchema = z.object({
   usage: z.object({ usd: z.number().finite().nonnegative().nullable().optional() }).nullable().optional(),
 });
 
+export interface ManifestCellMeta {
+  id: string;
+  slice: string;
+  harness?: string;
+  model?: string;
+}
+
 export interface LoadObservationsOptions {
   /** Optional mapping of task id or cell id -> slice name. */
   sliceMap?: Record<string, string>;
-  /** Optional manifest.json cells array (maps cell.id -> cell.slice). */
-  manifestCells?: ReadonlyArray<{ id: string; slice: string }>;
+  /** Optional manifest.json cells array (maps cell.id -> cell.slice, harness, model). */
+  manifestCells?: ReadonlyArray<ManifestCellMeta>;
   /** Default slice name when row, manifest, and sliceMap omit one. */
   defaultSlice?: string;
 }
 
 export function normalizeRawRow(raw: unknown, opts: LoadObservationsOptions = {}): TrialObservation {
   const parsed = RawRowSchema.parse(raw);
-  const cellToSlice = new Map<string, string>();
-  for (const c of opts.manifestCells ?? []) cellToSlice.set(c.id, c.slice);
+  const cellMetaById = new Map<string, ManifestCellMeta>();
+  for (const c of opts.manifestCells ?? []) cellMetaById.set(c.id, c);
+
+  const cellId = parsed.cell ?? parsed.arm;
+  const meta = cellId ? cellMetaById.get(cellId) : undefined;
+  const harness = parsed.harness ?? meta?.harness;
+  const model = parsed.model ?? meta?.model;
 
   const slice =
     parsed.slice ??
     (opts.sliceMap ? opts.sliceMap[parsed.task] : undefined) ??
-    (parsed.cell && opts.sliceMap ? opts.sliceMap[parsed.cell] : undefined) ??
-    (parsed.cell ? cellToSlice.get(parsed.cell) : undefined) ??
-    parsed.cell ??
-    parsed.arm ??
+    (cellId && opts.sliceMap ? opts.sliceMap[cellId] : undefined) ??
+    meta?.slice ??
+    cellId ??
     opts.defaultSlice ??
     'default';
 
@@ -333,9 +357,9 @@ export function normalizeRawRow(raw: unknown, opts: LoadObservationsOptions = {}
   return TrialObservationSchema.parse({
     task: parsed.task,
     slice,
-    ...(parsed.cell ? { cell: parsed.cell } : {}),
-    ...(parsed.harness ? { harness: parsed.harness } : {}),
-    ...(parsed.model ? { model: parsed.model } : {}),
+    ...(cellId ? { cell: cellId } : {}),
+    ...(harness ? { harness } : {}),
+    ...(model ? { model } : {}),
     ...(parsed.repetition !== undefined ? { repetition: parsed.repetition } : {}),
     passed,
     excluded,
@@ -396,10 +420,45 @@ export interface LaneMatrixOptions {
   seed?: number;
   /** Bootstrap draws (default 2000; minimum 1000). */
   draws?: number;
+  /** Include harness === 'scripted' (oracle/mutation) cells (default false: excluded so scripted baselines never mix with agent cells). */
+  includeScripted?: boolean;
 }
 
 function emptyLaneCounts() {
   return { regression: 0, watch: 0, capability: 0, floor: 0, unscored: 0 };
+}
+
+interface SliceGroupMeta {
+  slice: string;
+  cell?: string;
+  harness?: string;
+  model?: string;
+  rows: TrialObservation[];
+}
+
+export function sliceStratificationKey(row: {
+  slice: string;
+  cell?: string;
+  harness?: string;
+  model?: string;
+}): string {
+  if (row.cell) return `cell:${row.cell}|slice:${row.slice}`;
+  if (row.harness || row.model) return `arm:${row.harness ?? ''}|${row.model ?? ''}|slice:${row.slice}`;
+  return `slice:${row.slice}`;
+}
+
+function formatSliceContext(row: {
+  slice: string;
+  cell?: string;
+  harness?: string;
+  model?: string;
+}): string {
+  if (row.cell) return `${row.cell} (${row.slice})`;
+  if (row.harness || row.model) {
+    const arm = [row.harness, row.model].filter(Boolean).join('@');
+    return `${arm} (${row.slice})`;
+  }
+  return row.slice;
 }
 
 export function buildLaneMatrix(
@@ -413,6 +472,7 @@ export function buildLaneMatrix(
   const minGraduationReps = opts.minGraduationReps ?? DEFAULT_THRESHOLDS.minGraduationReps;
   const seed = opts.seed ?? 20261206;
   const draws = opts.draws ?? 2000;
+  const includeScripted = opts.includeScripted ?? false;
 
   if (!(capabilityMin >= 0 && capabilityMin <= capabilityMax && capabilityMax < regressionMin && regressionMin <= 1)) {
     throw new Error(`Invalid lane thresholds: expected 0 <= capabilityMin (${capabilityMin}) <= capabilityMax (${capabilityMax}) < regressionMin (${regressionMin}) <= 1`);
@@ -423,16 +483,34 @@ export function buildLaneMatrix(
 
   const thresholdCfg = { regressionMin, capabilityMin, capabilityMax };
 
-  // Group observations by slice, then by task within each slice (preserving deterministic sorted order).
-  const bySlice = new Map<string, TrialObservation[]>();
+  // Stratify by (cell / harness+model, slice) so distinct harnesses or models sharing a task slice never pool.
+  const byGroup = new Map<string, SliceGroupMeta>();
+  let excludedScriptedTrials = 0;
   for (const obs of observations) {
     const validated = TrialObservationSchema.parse(obs);
-    const list = bySlice.get(validated.slice) ?? [];
-    list.push(validated);
-    bySlice.set(validated.slice, list);
+    if (!includeScripted && validated.harness === 'scripted') {
+      excludedScriptedTrials++;
+      continue;
+    }
+    const key = sliceStratificationKey(validated);
+    let group = byGroup.get(key);
+    if (!group) {
+      group = {
+        slice: validated.slice,
+        ...(validated.cell ? { cell: validated.cell } : {}),
+        ...(validated.harness ? { harness: validated.harness } : {}),
+        ...(validated.model ? { model: validated.model } : {}),
+        rows: [],
+      };
+      byGroup.set(key, group);
+    } else {
+      if (!group.harness && validated.harness) group.harness = validated.harness;
+      if (!group.model && validated.model) group.model = validated.model;
+    }
+    group.rows.push(validated);
   }
 
-  const sliceNames = [...bySlice.keys()].sort();
+  const groupKeys = [...byGroup.keys()].sort();
   const sliceRows: SliceMatrixRow[] = [];
   const taskRows: TaskMatrixRow[] = [];
   const graduationCandidates: GraduationCandidate[] = [];
@@ -441,10 +519,16 @@ export function buildLaneMatrix(
   let totalScoredTrials = 0;
   let totalExcludedTrials = 0;
 
-  for (const sliceName of sliceNames) {
-    const sliceObs = bySlice.get(sliceName)!;
+  for (const groupKey of groupKeys) {
+    const group = byGroup.get(groupKey)!;
+    const sliceName = group.slice;
+    const groupIdFields = {
+      ...(group.cell ? { cell: group.cell } : {}),
+      ...(group.harness ? { harness: group.harness } : {}),
+      ...(group.model ? { model: group.model } : {}),
+    };
     const byTask = new Map<string, TrialObservation[]>();
-    for (const obs of sliceObs) {
+    for (const obs of group.rows) {
       const list = byTask.get(obs.task) ?? [];
       list.push(obs);
       byTask.set(obs.task, list);
@@ -494,6 +578,7 @@ export function buildLaneMatrix(
       const taskRow: TaskMatrixRow = {
         task: taskName,
         slice: sliceName,
+        ...groupIdFields,
         lane,
         scored_trials: scored.length,
         passed_trials: passedCount,
@@ -520,6 +605,7 @@ export function buildLaneMatrix(
           kind: 'task',
           id: taskName,
           slice: sliceName,
+          ...groupIdFields,
           pass_at_1: round(p1),
           pass_pow_k: pPowK === null ? null : round(pPowK),
           scored_trials: scored.length,
@@ -545,6 +631,7 @@ export function buildLaneMatrix(
 
     const sliceRow: SliceMatrixRow = {
       slice: sliceName,
+      ...groupIdFields,
       lane: sliceLane,
       tasks_total: taskNames.length,
       tasks_scored: taskPassRates.length,
@@ -581,8 +668,9 @@ export function buildLaneMatrix(
       const meetsSliceFloor = sliceScoredTrials >= minGraduationReps;
       graduationCandidates.push({
         kind: 'slice',
-        id: sliceName,
+        id: group.cell ?? sliceName,
         slice: sliceName,
+        ...groupIdFields,
         pass_at_1: slicePass1,
         pass_pow_k: slicePassPowK,
         scored_trials: sliceScoredTrials,
@@ -608,6 +696,7 @@ export function buildLaneMatrix(
       tasks_total: taskRows.length,
       scored_trials: totalScoredTrials,
       excluded_trials: totalExcludedTrials,
+      excluded_scripted_trials: excludedScriptedTrials,
       slice_lanes: totalSliceLanes,
       task_lanes: totalTaskLanes,
     },
@@ -647,19 +736,27 @@ export function compareLaneMatrices(
   const maxLatencySpike = opts.maxLatencySpike ?? DEFAULT_REGRESSION_LIMITS.maxLatencySpike;
   const regressionLaneOnly = opts.regressionLaneOnly ?? false;
 
-  const currentBySlice = new Map(current.slices.map((s) => [s.slice, s]));
+  const currentByKey = new Map(current.slices.map((s) => [sliceStratificationKey(s), s]));
   const alarms: RegressionAlarm[] = [];
   let slicesCompared = 0;
 
   for (const baseSlice of baseline.slices) {
     if (regressionLaneOnly && baseSlice.lane !== 'regression') continue;
-    const curSlice = currentBySlice.get(baseSlice.slice);
+    const key = sliceStratificationKey(baseSlice);
+    const curSlice = currentByKey.get(key);
+    const ctxLabel = formatSliceContext(baseSlice);
+    const idFields = {
+      ...(baseSlice.cell ? { cell: baseSlice.cell } : {}),
+      ...(baseSlice.harness ? { harness: baseSlice.harness } : {}),
+      ...(baseSlice.model ? { model: baseSlice.model } : {}),
+    };
 
     if (!curSlice || curSlice.pass_at_1 === null) {
       if (baseSlice.lane === 'regression' || regressionLaneOnly) {
         alarms.push({
           code: 'REG-SLICE-MISSING',
           slice: baseSlice.slice,
+          ...idFields,
           baseline_lane: baseSlice.lane,
           current_lane: curSlice?.lane ?? null,
           metric: 'slice_presence',
@@ -667,7 +764,7 @@ export function compareLaneMatrices(
           current_value: null,
           delta: null,
           threshold: 0,
-          message: `Baseline regression slice ${baseSlice.slice} is missing or unscored in the current matrix`,
+          message: `Baseline regression slice ${ctxLabel} is missing or unscored in the current matrix`,
         });
       }
       continue;
@@ -682,6 +779,7 @@ export function compareLaneMatrices(
         alarms.push({
           code: 'REG-PASS-DROP',
           slice: baseSlice.slice,
+          ...idFields,
           baseline_lane: baseSlice.lane,
           current_lane: curSlice.lane,
           metric: 'pass_at_1',
@@ -689,7 +787,7 @@ export function compareLaneMatrices(
           current_value: curSlice.pass_at_1,
           delta: round(-drop),
           threshold: maxPassDrop,
-          message: `Slice ${baseSlice.slice} pass@1 dropped ${(drop * 100).toFixed(2)} pts (${(baseSlice.pass_at_1 * 100).toFixed(1)}% -> ${(curSlice.pass_at_1 * 100).toFixed(1)}%, limit ${(maxPassDrop * 100).toFixed(1)} pts)`,
+          message: `Slice ${ctxLabel} pass@1 dropped ${(drop * 100).toFixed(2)} pts (${(baseSlice.pass_at_1 * 100).toFixed(1)}% -> ${(curSlice.pass_at_1 * 100).toFixed(1)}%, limit ${(maxPassDrop * 100).toFixed(1)} pts)`,
         });
       }
     }
@@ -711,6 +809,7 @@ export function compareLaneMatrices(
         alarms.push({
           code: chk.code,
           slice: baseSlice.slice,
+          ...idFields,
           baseline_lane: baseSlice.lane,
           current_lane: curSlice.lane,
           metric: chk.label,
@@ -718,7 +817,7 @@ export function compareLaneMatrices(
           current_value: chk.curVal,
           delta: Number.isFinite(rel) ? round(rel) : null,
           threshold: maxCostSpike,
-          message: `Slice ${baseSlice.slice} ${chk.label} spiked ${Number.isFinite(rel) ? `+${(rel * 100).toFixed(1)}%` : 'from $0'} ($${chk.baseVal.toFixed(4)} -> $${chk.curVal.toFixed(4)}, limit +${(maxCostSpike * 100).toFixed(0)}%)`,
+          message: `Slice ${ctxLabel} ${chk.label} spiked ${Number.isFinite(rel) ? `+${(rel * 100).toFixed(1)}%` : 'from $0'} ($${chk.baseVal.toFixed(4)} -> $${chk.curVal.toFixed(4)}, limit +${(maxCostSpike * 100).toFixed(0)}%)`,
         });
       }
     }
@@ -740,6 +839,7 @@ export function compareLaneMatrices(
         alarms.push({
           code: chk.code,
           slice: baseSlice.slice,
+          ...idFields,
           baseline_lane: baseSlice.lane,
           current_lane: curSlice.lane,
           metric: chk.label,
@@ -747,7 +847,7 @@ export function compareLaneMatrices(
           current_value: chk.curVal,
           delta: Number.isFinite(rel) ? round(rel) : null,
           threshold: maxLatencySpike,
-          message: `Slice ${baseSlice.slice} ${chk.label} spiked ${Number.isFinite(rel) ? `+${(rel * 100).toFixed(1)}%` : 'from 0 ms'} (${chk.baseVal.toFixed(0)} ms -> ${chk.curVal.toFixed(0)} ms, limit +${(maxLatencySpike * 100).toFixed(0)}%)`,
+          message: `Slice ${ctxLabel} ${chk.label} spiked ${Number.isFinite(rel) ? `+${(rel * 100).toFixed(1)}%` : 'from 0 ms'} (${chk.baseVal.toFixed(0)} ms -> ${chk.curVal.toFixed(0)} ms, limit +${(maxLatencySpike * 100).toFixed(0)}%)`,
         });
       }
     }
@@ -786,12 +886,14 @@ const LANE_LABEL: Record<LaneKind, string> = {
 export function renderLaneMatrixMarkdown(report: LaneMatrixReport, comparison?: RegressionComparison): string {
   const k = report.thresholds.pass_pow_k;
   const s = report.summary;
+  const scriptedNote = s.excluded_scripted_trials > 0 ? `, ${s.excluded_scripted_trials} scripted excluded` : '';
+  const hasArms = report.slices.some((r) => Boolean(r.cell || r.harness || r.model));
   const lines: string[] = [
     '# Eval lane classification and slice matrix',
     '',
     '## Takeaways',
     '',
-    `- Evaluated ${s.tasks_total} tasks across ${s.slices_total} slice(s) (${s.scored_trials} scored trials, ${s.excluded_trials} excluded).`,
+    `- Evaluated ${s.tasks_total} task row(s) across ${s.slices_total} slice row(s) (${s.scored_trials} scored trials, ${s.excluded_trials} excluded${scriptedNote}).`,
     `- Task lanes: ${s.task_lanes.regression} Regression (>=95%), ${s.task_lanes.watch} Watch (70-95%), ${s.task_lanes.capability} Capability (40-70%), ${s.task_lanes.floor} Floor (<40%).`,
   ];
 
@@ -811,8 +913,10 @@ export function renderLaneMatrixMarkdown(report: LaneMatrixReport, comparison?: 
     '',
     `Each slice reports task-weighted \`pass@1\` (with 95% task bootstrap interval when >=2 tasks are scored), exact combinatorial \`pass^${k}\` consistency over tasks with >=${k} scored attempts, median and mean USD cost per trial, and median and nearest-rank p95 latency.`,
     '',
-    `| Slice | Lane | Tasks (scored) | pass@1 [95% CI] | pass^${k} (n tasks) | Cost median / mean | Latency median / p95 |`,
-    '|---|---|---|---|---|---|---|',
+    hasArms
+      ? `| Cell / Arm | Slice | Lane | Tasks (scored) | pass@1 [95% CI] | pass^${k} (n tasks) | Cost median / mean | Latency median / p95 |`
+      : `| Slice | Lane | Tasks (scored) | pass@1 [95% CI] | pass^${k} (n tasks) | Cost median / mean | Latency median / p95 |`,
+    hasArms ? '|---|---|---|---|---|---|---|---|' : '|---|---|---|---|---|---|---|',
   );
 
   for (const row of report.slices) {
@@ -820,7 +924,12 @@ export function renderLaneMatrixMarkdown(report: LaneMatrixReport, comparison?: 
     const pk = row.pass_pow_k !== null ? `${pct(row.pass_pow_k)} (${row.pass_pow_k_tasks})` : `n/a (<${k} reps)`;
     const cost = `${usdText(row.cost_usd.median)} / ${usdText(row.cost_usd.mean)}`;
     const lat = `${secText(row.latency_ms.median)} / ${secText(row.latency_ms.p95)}`;
-    lines.push(`| \`${row.slice}\` | ${LANE_LABEL[row.lane]} | ${row.tasks_scored}/${row.tasks_total} | ${p1} | ${pk} | ${cost} | ${lat} |`);
+    if (hasArms) {
+      const armLabel = row.cell ?? ([row.harness, row.model].filter(Boolean).join('@') || 'default');
+      lines.push(`| \`${armLabel}\` | \`${row.slice}\` | ${LANE_LABEL[row.lane]} | ${row.tasks_scored}/${row.tasks_total} | ${p1} | ${pk} | ${cost} | ${lat} |`);
+    } else {
+      lines.push(`| \`${row.slice}\` | ${LANE_LABEL[row.lane]} | ${row.tasks_scored}/${row.tasks_total} | ${p1} | ${pk} | ${cost} | ${lat} |`);
+    }
   }
 
   lines.push('', '## Graduation candidates (>=95% pass rate)', '');
@@ -856,7 +965,7 @@ export function renderLaneMatrixMarkdown(report: LaneMatrixReport, comparison?: 
 function parseCli(argv: readonly string[]) {
   const singles = new Map<string, string>();
   const flags = new Set<string>();
-  const BOOL_KEYS = new Set(['--fail-on-regression', '--regression-lane-only', '--help', '-h']);
+  const BOOL_KEYS = new Set(['--fail-on-regression', '--regression-lane-only', '--include-scripted', '--help', '-h']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (BOOL_KEYS.has(a)) { flags.add(a); continue; }
@@ -885,10 +994,10 @@ if (import.meta.main) {
     const inputPath = singles.get('--input');
     if (!inputPath) throw new Error('Missing required --input <trials.jsonl|rows.json>');
 
-    let manifestCells: Array<{ id: string; slice: string }> | undefined;
+    let manifestCells: ManifestCellMeta[] | undefined;
     const manifestPath = singles.get('--manifest');
     if (manifestPath) {
-      const m = JSON.parse(readFileSync(resolve(manifestPath), 'utf8')) as { cells?: Array<{ id: string; slice: string }> };
+      const m = JSON.parse(readFileSync(resolve(manifestPath), 'utf8')) as { cells?: ManifestCellMeta[] };
       if (!Array.isArray(m.cells)) throw new Error(`${manifestPath}: missing cells array`);
       manifestCells = m.cells;
     }
@@ -905,6 +1014,7 @@ if (import.meta.main) {
       minGraduationReps: readNumberOpt(singles, '--min-graduation-reps', DEFAULT_THRESHOLDS.minGraduationReps),
       seed: readNumberOpt(singles, '--seed', 20261206),
       draws: readNumberOpt(singles, '--draws', 2000),
+      includeScripted: flags.has('--include-scripted'),
     });
 
     let comparison: RegressionComparison | undefined;
