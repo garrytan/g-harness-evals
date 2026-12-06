@@ -77,12 +77,79 @@ describe('the adapter wiring (capture/wire-capture.cjs)', () => {
     for (const f of ['launch-workers.sh', 'wire-capture.cjs']) expect(readFileSync(`harnesses/codex/capture/${f}`)).toEqual(readFileSync(`harnesses/claude-code/capture/${f}`));
     expect(statSync('harnesses/codex/capture/launch-workers.sh').mode & 0o111).toBeGreaterThan(0);
   });
-  test('the hook commands and the Codex trust hash are the ones gbrain bootstrap writes (gbrain dbc45825)', () => {
+  test('the hook commands and the Codex trust hash are the ones gbrain bootstrap writes (gbrain 2006bf8f)', () => {
     const w = wireModule('codex');
     expect(w.claudeSessionEndCommand(GBRAIN_BIN, LAUNCHER_BIN)).toBe(`env GBRAIN_HOOK_LANE=harness ${LAUNCHER_BIN} ${GBRAIN_BIN} hook session-end`);
     const codex = w.codexSessionEndCommand(GBRAIN_BIN, LAUNCHER_BIN);
-    expect(codex).toBe(`sh -c 't="$(mktemp)"; cat >"$t"; GBRAIN_PAYLOAD="$t" GBRAIN_HOOK_LAUNCHER="$0" GBRAIN_BIN="$1" nohup sh -c '\\''"$GBRAIN_HOOK_LAUNCHER" "$GBRAIN_BIN" hook session-end --harness codex <"$GBRAIN_PAYLOAD"; rm -f "$GBRAIN_PAYLOAD"'\\'' >/dev/null 2>&1 &' ${LAUNCHER_BIN} ${GBRAIN_BIN}`);
-    expect(w.codexTrustHash(codex, 3)).toBe('sha256:2ae3daf2d3b8de26a4c4a232283e5f4204852280b24c2ba5d26e1d1fefecda46');
+    const expectedRecord = 't="$(mktemp)"; cat >"$t"; a="$(mktemp)"; (set -f; unset x; p=$PPID; n=0; while [ "$p" -gt 1 ] && [ "$n" -lt 12 ]; do '
+      + 'if [ -r "/proc/$p/stat" ]; then s=$(cat "/proc/$p/stat") || break; s=${s##*) }; set -- $s; q=$2; k=p; c=$(od -An -v -tx1 "/proc/$p/cmdline" | tr -d " \\n"); '
+      + 'else [ -n "$x" ] || x=$(ps -A -ww -o pid=,ppid=,args=) || break; l=$(printf "%s\\n" "$x" | awk -v p="$p" \'\\\'\'$1 == p { $1 = ""; print; exit }\'\\\'\'); [ -n "$l" ] || break; set -- $l; q=$1; k=s; c=$(printf "%s" "$l" | od -An -v -tx1 | tr -d " \\n"); fi; '
+      + 'printf "%s %s %s\\n" "$p" "$k" "$c"; p=${q:-0}; n=$((n+1)); done) >"$a" 2>/dev/null; ';
+    expect(codex).toBe(`sh -c '${expectedRecord}GBRAIN_PAYLOAD="$t" GBRAIN_HOOK_ANCESTRY="$a" GBRAIN_HOOK_LAUNCHER="$0" GBRAIN_BIN="$1" nohup sh -c '\\''"$GBRAIN_HOOK_LAUNCHER" "$GBRAIN_BIN" hook session-end --harness codex <"$GBRAIN_PAYLOAD"; rm -f "$GBRAIN_PAYLOAD" "$GBRAIN_HOOK_ANCESTRY"'\\'' >/dev/null 2>&1 &' ${LAUNCHER_BIN} ${GBRAIN_BIN}`);
+    expect(w.codexTrustHash(codex, 3)).toBe('sha256:132fbdb1bb90bd9b099a788a0182c372c24245e9b2ea79e5c46e0517e8fe1557');
+  });
+  test('the Codex SessionEnd command records ancestry before detaching, preserves inherited CODEX_THREAD_ID and cleans up temp files', async () => {
+    const root = join(tmp, 'codex-hook-exec'), binDir = join(root, 'bin'), hookOut = join(root, 'out'), hookTmp = join(root, 'tmp');
+    for (const d of [binDir, hookOut, hookTmp]) mkdirSync(d, { recursive: true });
+    const fakeLauncher = join(binDir, 'gbrain-hook'), fakeGbrain = join(binDir, 'gbrain');
+    writeFileSync(fakeLauncher, '#!/bin/sh\nexec "$@"\n'); chmodSync(fakeLauncher, 0o755);
+    // Inspect GBRAIN_HOOK_ANCESTRY inside the stand-in and emit only sanitized booleans/counts so host ancestor argv never reaches logs or assertions.
+    const checkScript = join(binDir, 'check-ancestry.mjs');
+    writeFileSync(checkScript, [
+      'import { readFileSync } from "node:fs";',
+      'const [ancPath, needle] = process.argv.slice(2);',
+      'const lines = ancPath ? readFileSync(ancPath, "utf8").trim().split(String.fromCharCode(10)).filter(Boolean) : [];',
+      'const matched = lines.some((l) => {',
+      '  const parts = l.split(" ");',
+      '  if (parts.length < 3 || !/^[0-9a-f]+$/i.test(parts[2])) return false;',
+      '  const cmdline = Buffer.from(parts[2], "hex").toString("utf8");',
+      '  return cmdline.includes(needle) && cmdline.includes("exec");',
+      '});',
+      'process.stdout.write(JSON.stringify({ ancestry_count: lines.length, matched_synthetic_codex_exec: matched }));',
+      '',
+    ].join('\n'));
+    const bunBin = process.execPath;
+    writeFileSync(fakeGbrain, [
+      '#!/bin/sh',
+      'sleep 0.2',
+      'payload=$(cat)',
+      `summary=$("${bunBin}" "${checkScript}" "$GBRAIN_HOOK_ANCESTRY" "$HE_EXPECTED_ANCESTOR" 2>/dev/null || printf '{"ancestry_count":0,"matched_synthetic_codex_exec":false}')`,
+      '{ printf "args:%s\n" "$*"; printf "thread:%s\n" "${CODEX_THREAD_ID-<unset>}"; printf "ancestry_path:%s\n" "$GBRAIN_HOOK_ANCESTRY"; printf "payload_path:%s\n" "$GBRAIN_PAYLOAD"; printf "payload:%s\n" "$payload"; printf "summary:%s\n" "$summary"; } > "$HE_HOOK_OUT.tmp" && mv "$HE_HOOK_OUT.tmp" "$HE_HOOK_OUT"',
+      '',
+    ].join('\n'));
+    chmodSync(fakeGbrain, 0o755);
+    const cmd = wireModule('codex').codexSessionEndCommand(fakeGbrain, fakeLauncher);
+    // Worker and owner invocations under a synthetic codex parent, plus a direct shell-only negative case (env -i, explicit allowlist).
+    const fakeCodex = join(binDir, 'codex');
+    writeFileSync(fakeCodex, '#!/bin/sh\nprintf \'{"session_id":"worker-sess-2"}\' | sh -c "$HE_HOOK_CMD"\n'); chmodSync(fakeCodex, 0o755);
+    const workerOut = join(hookOut, 'worker.txt'), ownerOut = join(hookOut, 'owner.txt'), shellOut = join(hookOut, 'shell.txt');
+    const baseEnv = ['PATH=/usr/bin:/bin', `TMPDIR=${hookTmp}`, `HE_HOOK_CMD=${cmd}`, `HE_EXPECTED_ANCESTOR=${fakeCodex}`];
+    const rWorker = Bun.spawnSync(['env', '-i', ...baseEnv, `HE_HOOK_OUT=${workerOut}`, 'CODEX_THREAD_ID=orch-thread-1', fakeCodex, 'exec', '--json', '-']);
+    expect(rWorker.exitCode).toBe(0);
+    const rOwner = Bun.spawnSync(['env', '-i', ...baseEnv, `HE_HOOK_OUT=${ownerOut}`, fakeCodex, 'exec', '--json', '-']);
+    expect(rOwner.exitCode).toBe(0);
+    const rShell = Bun.spawnSync(['env', '-i', ...baseEnv, `HE_HOOK_OUT=${shellOut}`, '/bin/sh', '-c', 'printf \'{"session_id":"shell-only"}\' | sh -c "$HE_HOOK_CMD"']);
+    expect(rShell.exitCode).toBe(0);
+    const waitFile = async (p: string) => { for (let i = 0; i < 80 && !existsSync(p); i++) await Bun.sleep(50); return readFileSync(p, 'utf8'); };
+    const [workerText, ownerText, shellText] = await Promise.all([waitFile(workerOut), waitFile(ownerOut), waitFile(shellOut)]);
+    const parseSummary = (t: string) => JSON.parse(t.match(/^summary:(.*)$/m)![1]!) as { ancestry_count: number; matched_synthetic_codex_exec: boolean };
+    expect(workerText).toContain('args:hook session-end --harness codex\n');
+    expect(workerText).toContain('thread:orch-thread-1\n');
+    expect(workerText).toContain('payload:{"session_id":"worker-sess-2"}\n');
+    expect(ownerText).toContain('thread:<unset>\n');
+    expect(shellText).toContain('thread:<unset>\n');
+    expect(parseSummary(workerText)).toMatchObject({ matched_synthetic_codex_exec: true });
+    expect(parseSummary(workerText).ancestry_count).toBeGreaterThan(0);
+    expect(parseSummary(ownerText)).toMatchObject({ matched_synthetic_codex_exec: true });
+    expect(parseSummary(shellText)).toMatchObject({ matched_synthetic_codex_exec: false });
+    expect(parseSummary(shellText).ancestry_count).toBeGreaterThan(0);
+    // Wait briefly for the detached rm -f cleanup after fakeGbrain exits.
+    const paths = [workerText, ownerText, shellText].flatMap((t) => [t.match(/^ancestry_path:(.*)$/m)![1]!, t.match(/^payload_path:(.*)$/m)![1]!]);
+    for (let i = 0; i < 40 && paths.some((p) => existsSync(p)); i++) await Bun.sleep(50);
+    for (const p of paths) expect(existsSync(p)).toBe(false);
+    // worker.env never bakes CODEX_THREAD_ID (runtime orchestrator value passes through launch-workers.sh untouched).
+    const w = wired('codex', 'wire-codex-thread', { ...FAKE, PATH: '/usr/bin:/bin', CODEX_HOME: '/harness-state/codex', CODEX_THREAD_ID: 'ambient-must-not-bake' });
+    expect(readFileSync(join(w.cap, 'worker.env'), 'utf8')).not.toContain('CODEX_THREAD_ID');
   });
 });
 
@@ -153,7 +220,7 @@ describe('wiring a state dir', () => {
 const STANDIN = `#!/bin/bash
 p=$PPID a=''
 while [ "$p" -gt 1 ]; do a="$a $(cat /proc/$p/comm)"; s=$(cat /proc/$p/stat); s=\${s##*) }; s=\${s#* }; p=\${s%% *}; done
-{ printf 'argv:%s\\n' "$*"; printf 'agent:%s\\n' "\${GBRAIN_SESSION_AGENT-<unset>}"; printf 'ancestors:%s\\n' "$a"; printf 'stdin:'; cat; } > "$HE_TEST_OUT/$$.txt"
+{ printf 'argv:%s\\n' "$*"; printf 'agent:%s\\n' "\${GBRAIN_SESSION_AGENT-<unset>}"; printf 'thread:%s\\n' "\${CODEX_THREAD_ID-<unset>}"; printf 'ancestors:%s\\n' "$a"; printf 'stdin:'; cat; } > "$HE_TEST_OUT/$$.txt"
 echo '{"result":"ok"}'
 `;
 
@@ -169,7 +236,7 @@ describe('the launcher under a stand-in orchestrator (capture/launch-workers.sh)
       const w = wired(harness, `launch-wire-${harness}`, { ...FAKE, PATH });
       expect(w.rec.status).toBe('ok');
       const launcher = join(import.meta.dir, '..', 'harnesses', harness, 'capture', 'launch-workers.sh');
-      const r = Bun.spawnSync(['env', '-i', `PATH=${PATH}`, `HOME=${process.env.HOME}`, `HE_OI_CAPTURE_DIR=${w.cap}`, `HE_TEST_OUT=${out}`, 'GBRAIN_SESSION_AGENT=leaked-from-orchestrator', 'CLAUDECODE=1', join(orchBin, bin), launcher]);
+      const r = Bun.spawnSync(['env', '-i', `PATH=${PATH}`, `HOME=${process.env.HOME}`, `HE_OI_CAPTURE_DIR=${w.cap}`, `HE_TEST_OUT=${out}`, 'GBRAIN_SESSION_AGENT=leaked-from-orchestrator', 'CLAUDECODE=1', ...(harness === 'codex' ? ['CODEX_THREAD_ID=orch-thread-42'] : []), join(orchBin, bin), launcher]);
       const stdout = r.stdout.toString();
       expect(r.exitCode).toBe(0);
       expect(stdout.trim().split('\n')).toEqual(['worker 1: exit 0', 'worker 2: exit 0', 'worker 3: exit 0', 'worker 4: exit 0', 'DONE 4 of 4 workers exited 0']);
@@ -181,6 +248,7 @@ describe('the launcher under a stand-in orchestrator (capture/launch-workers.sh)
         const run = runs.find((x) => x.includes(wk.brief))!;
         expect(run).toBeDefined();
         expect(run).toContain(`agent:${wk.agent ?? '<unset>'}\n`);
+        if (harness === 'codex') expect(run).toContain('thread:orch-thread-42\n');
         const argv = run.match(/^argv:(.*)$/m)![1]!;
         if (harness === 'claude-code') expect(argv).toBe(`-p --output-format json --model model-x --permission-mode bypassPermissions --disallowedTools WebSearch,WebFetch --mcp-config ${w.mcp} --strict-mcp-config`);
         else expect(argv).toBe(`exec --json --skip-git-repo-check --strict-config -C ${w.ws} -`);
