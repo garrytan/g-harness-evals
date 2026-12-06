@@ -305,6 +305,10 @@ export interface LeaseExtension {
 }
 
 const fmtUsd = (n: number) => (Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 ? n.toFixed(2) : n.toFixed(6));
+const fmtCapUsd = (n: number) => {
+  const up = Math.ceil((n - 1e-12) * 1e6) / 1e6;
+  return fmtUsd(up + 1e-9 < n ? Math.ceil(n * 1e6) / 1e6 : up);
+};
 
 interface Conn { db: Database; dev: number; ino: number }
 const conns = new Map<string, Conn>();
@@ -1065,7 +1069,7 @@ export class BudgetRun {
           const otherNote = otherReserved > 1e-9
             ? ` (other leases reserve $${fmtUsd(otherReserved)}, leaving at most $${fmtUsd(maxForRun)} for this lease)`
             : '';
-          throw new BudgetExceededError(`cannot extend lease ${options.runId} from $${fmtUsd(run.budget_usd)} to $${fmtUsd(options.leaseUsd)}: exceeds the $${fmtUsd(cap)} program cap in ${paths.ledger}${otherNote}. Raise the cap first with: ${CLI} set-cap --budget-ledger ${paths.ledger} --program-cap-usd ${fmtUsd(neededCap)} --reason "<why>"`);
+          throw new BudgetExceededError(`cannot extend lease ${options.runId} from $${fmtUsd(run.budget_usd)} to $${fmtUsd(options.leaseUsd)}: exceeds the $${fmtUsd(cap)} program cap in ${paths.ledger}${otherNote}. Raise the cap first with: ${CLI} set-cap --budget-ledger ${paths.ledger} --program-cap-usd ${fmtCapUsd(neededCap)} --reason "<why>"`);
         }
         db.exec(LEASE_EXTENSIONS_SCHEMA);
         db.query('UPDATE runs SET budget_usd = ? WHERE run_id = ?').run(options.leaseUsd, options.runId);

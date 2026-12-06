@@ -71,7 +71,7 @@ def lock(rep, who, when):
             time.sleep(0.5)
 
 
-def units(rep, run_id, stage, who, when, reopen=None, reopen_lease=None):
+def units(rep, run_id, stage, who, when, reopen=None):
     """{shard dest: {reservation: lease}} for the run id and stage, in ledger order; --resume lines add nothing, a
     reservation fanout.sh released (its shard never launched) is dropped, and a settled one counts its settled dollars
     until a later --resume line for its dest reopens it. reopen names a dest whose --resume is about to be written, so its
@@ -98,7 +98,7 @@ def units(rep, run_id, stage, who, when, reopen=None, reopen_lease=None):
         if e.get('resume'):
             k = last.get(dest)
             settled.pop((dest, k), None)
-            if k is not None and k in out.get(dest, {}): out[dest][k] = max(out[dest][k], lease)
+            if e.get('launched_at') and k is not None and k in out.get(dest, {}): out[dest][k] = max(out[dest][k], lease)
             continue
         k = e.get('reservation') or 'line %d' % i
         if e.get('released'): released.add((dest, k)); continue
@@ -109,10 +109,7 @@ def units(rep, run_id, stage, who, when, reopen=None, reopen_lease=None):
         d[k] = max(d.get(k, 0.0), lease)
         if e.get('launched_at'): last[dest] = k
     if reopen:
-        k = last.get(reopen)
-        settled.pop((reopen, k), None)
-        if reopen_lease is not None and k is not None and k in out.get(reopen, {}):
-            out[reopen][k] = max(out[reopen][k], reopen_lease)
+        settled.pop((reopen, last.get(reopen)), None)
     for d, k in released: out.get(d, {}).pop(k, None)
     for (d, k), usd in settled.items():
         if k in out.get(d, {}): out[d][k] = min(out[d][k], usd)
@@ -210,11 +207,17 @@ def main(argv):
     held = lock(rep, who, when)
     u = units(rep, run_id, stage, who, when)
     if resume:
-        reopened_only = sum(units(rep, run_id, stage, who, when, reopen=dest).get(dest, {}).values()) - sum(u.get(dest, {}).values())
-        added = sum(units(rep, run_id, stage, who, when, reopen=dest, reopen_lease=lease).get(dest, {}).values()) - sum(u.get(dest, {}).values())
+        u_reopen = units(rep, run_id, stage, who, when, reopen=dest)
+        dest_units = u_reopen.get(dest, {})
+        if dest_units:
+            prior = dest_units[list(dest_units)[-1]]
+            if lease > prior + 1e-9:
+                sys.exit('%s: refused %s: qm-driver --resume cannot raise the lease of %s from $%g to $%g (s1e-probe.ts does not support growing a lease on --resume)' % (who, when, dest, prior, lease))
+            if lease < prior - 1e-9:
+                sys.exit('%s: refused %s: qm-driver --resume cannot shrink the lease of %s from $%g to $%g' % (who, when, dest, prior, lease))
+        added = sum(dest_units.values()) - sum(u.get(dest, {}).values())
         if added > 1e-9:
-            why = 'this --resume reopens a settled lease of %s' if reopened_only > 1e-9 else 'this --resume raises the lease of %s'
-            over(who, when + ' (' + (why % dest) + ')', run_id, stage, rep, added, u, cap)
+            over(who, when + ' (this --resume reopens a settled lease of %s)' % dest, run_id, stage, rep, added, u, cap)
             append(rep, dict(row, reopened_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), by='run-shard.sh'))
         return
     if rid:

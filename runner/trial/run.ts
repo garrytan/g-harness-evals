@@ -57,6 +57,7 @@ export interface RunOptions {
   /** The gbrain sidecar image for cells that carry gbrain (default harness-eval/gbrain:dev). */
   gbrainImage?: string;
   resume?: boolean;
+  noLeaseGrow?: boolean;
   stopOnCap?: boolean;
   /** Only these cell ids. */
   cells?: string[];
@@ -263,7 +264,7 @@ export async function executeRun(manifest: Manifest, manifestPath: string, opts:
       proxy = await RunProxy.start({
         runId: manifest.run_id, runDir, ledgerPath: opts.ledgerPath ?? join(runDir, 'ledger.sqlite'), leaseUsd: opts.leaseUsd ?? manifest.spend_cap_usd,
         allowModels: [...new Set([...manifest.cells.flatMap(cellModels), ...embeddingModels, ...sidecarModels])], maxOutputTokens: opts.maxOutputTokens,
-        reachableFromContainers: docker || embeddingModels.length > 0 || sidecarModels.length > 0, ...(network ? { gatewayAddress: network.gateway } : {}), env: opts.proxyEnv, newRun: opts.newLease, allowLeaseGrow: opts.resume, capture: opts.capture, ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}), logSections,
+        reachableFromContainers: docker || embeddingModels.length > 0 || sidecarModels.length > 0, ...(network ? { gatewayAddress: network.gateway } : {}), env: opts.proxyEnv, newRun: opts.newLease, allowLeaseGrow: Boolean(opts.resume && opts.leaseUsd !== undefined && !opts.noLeaseGrow), capture: opts.capture, ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}), logSections,
         routeTexts: routeTextsFor(manifest.cells, opts.repoRoot),
         ...(manifest.cells.some((c) => c.ablation) ? { ablationLog: true } : {}),
       });

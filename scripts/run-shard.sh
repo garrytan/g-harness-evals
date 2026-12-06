@@ -131,6 +131,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$prereg" ] && [ -n "$name" ] && [ -n "$cells" ] && [ -n "$lease" ] || { echo "run-shard: --prereg, --name, --cells and --lease-usd are required" >&2; exit 2; }
+python3 - "$lease" <<'PY' || { echo "run-shard: --lease-usd must be a finite positive number (got $lease)" >&2; exit 2; }
+import math, sys
+try: v = float(sys.argv[1])
+except ValueError: sys.exit(1)
+if not (math.isfinite(v) and v > 0): sys.exit(1)
+PY
 [ -f "$prereg" ] || { echo "run-shard: $prereg does not exist" >&2; exit 2; }
 sealed=() sealed_brain=0
 if [ -n "$sealed_root" ] || [ -n "$opening_receipt" ]; then
@@ -427,13 +433,25 @@ if [ "$resume" -eq 1 ] && [ -f "$out/shard.json" ]; then
     log "resume refused: shard.json records commit $recorded and HEAD is $commit; a resume loads the recorded commit, or names HEAD with --amendment <commit> under a dated amendment"; exit 2
   fi
   python3 - "$out" "$commit" "$images" "$amendment" "$lease" <<'PY'
-import json, sys, datetime
+import json, math, sys, datetime
+lv = float(sys.argv[5])
+if not (math.isfinite(lv) and lv > 0): sys.exit('run-shard: --lease-usd must be a finite positive number')
 p = sys.argv[1] + '/shard.json'; s = json.load(open(p))
-s.setdefault('resumes', []).append({'at': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'commit': sys.argv[2], 'images': json.loads('{' + sys.argv[3] + '}'), 'amendment': sys.argv[4] or None, 'lease_usd': float(sys.argv[5])})
+s.setdefault('resumes', []).append({'at': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'commit': sys.argv[2], 'images': json.loads('{' + sys.argv[3] + '}'), 'amendment': sys.argv[4] or None, 'lease_usd': lv})
 s.pop('exit', None); s.pop('finished_at', None)
-json.dump(s, open(p, 'w'), indent=1); open(p, 'a').write('\n')
+json.dump(s, open(p, 'w'), indent=1, allow_nan=False); open(p, 'a').write('\n')
 PY
   log "resume at $commit (recorded $recorded${amendment:+, amendment $amendment})"
+elif [ "$resume" -eq 0 ] && [ -f "$out/trials.jsonl" ] && [ -f "$out/shard.json" ]; then
+  python3 - "$out/shard.json" "$lease" <<'PY' || exit 2
+import json, math, sys
+s = json.load(open(sys.argv[1]))
+req = float(sys.argv[2])
+res = [r.get('lease_usd') for r in (s.get('resumes') or []) if isinstance(r, dict) and isinstance(r.get('lease_usd'), (int, float))]
+rec = float(res[-1]) if res else s.get('lease_usd')
+if isinstance(rec, (int, float)) and math.isfinite(rec) and abs(req - float(rec)) > 1e-9:
+    sys.exit(f'run-shard: refused: {sys.argv[1]} already records lease_usd {rec:g} beside trials.jsonl; pass --resume --lease-usd {req:g} to extend a lease instead of re-running without --resume')
+PY
 else
   sealed_json=""
   [ -z "$sealed_root" ] || sealed_json=$(printf ', "sealed": true, "opening_receipt_sha256": "%s"' "$(sha256sum "$opening_receipt" | cut -d' ' -f1)")
@@ -489,7 +507,11 @@ prune &
 prune_pid=$!
 
 run_args=(run --manifest "$out/manifest.json" --cells "$cells" --lease-usd "$lease" --stop-on-cap --max-output-tokens "$max_output_tokens" --gbrain-image "$gbrain_image" ${sealed[@]+"${sealed[@]}"})
-[ "$resume" -eq 1 ] || [ -f "$out/trials.jsonl" ] && run_args+=(--resume)
+if [ "$resume" -eq 1 ]; then
+  run_args+=(--resume)
+elif [ -f "$out/trials.jsonl" ]; then
+  run_args+=(--resume --no-lease-grow)
+fi
 [ "$cursor_offline" -eq 0 ] || run_args+=(--cursor-offline)
 [ -z "$task_half" ] || run_args+=(--task-half "$task_half")
 log "run ${run_args[*]}"

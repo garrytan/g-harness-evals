@@ -12,7 +12,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { GradeResult } from '../runner/contracts.ts';
@@ -454,8 +454,147 @@ describe('Ubicloud stage-cap accounting counts a grown lease on resume', () => {
     expect(ok.status, ok.stderr).toBe(0);
   }, 60_000);
 
-  test('stage_ledger.py enforces the raised delta on --resume and counts it for later launches', () => {
-    const dir = mkdtempSync(join(tmp, 'stage-grow-'));
+  test('fanout.sh refuses mixed shrink + grow on --resume so stage_cap_usd cannot be bypassed', () => {
+    const dir = mkdtempSync(join(tmp, 'fanout-shrink-grow-'));
+    const scriptsDir = join(dir, 'scripts', 'ubicloud');
+    mkdirSync(scriptsDir, { recursive: true });
+    copyFileSync(join(ROOT, 'scripts', 'ubicloud', 'fanout.sh'), join(scriptsDir, 'fanout.sh'));
+    copyFileSync(join(ROOT, 'scripts', 'ubicloud', 'prune-pending.sh'), join(scriptsDir, 'prune-pending.sh'));
+    copyFileSync(join(ROOT, 'scripts', 'ubicloud', 'stage_ledger.py'), join(scriptsDir, 'stage_ledger.py'));
+    const launchedLog = join(dir, 'launched.log');
+    const fakeRunShard = join(scriptsDir, 'run-shard.sh');
+    writeFileSync(fakeRunShard, `#!/usr/bin/env bash\necho "$*" >> ${JSON.stringify(launchedLog)}\nexit 0\n`);
+    chmodSync(fakeRunShard, 0o755);
+    const fakeUbi = join(dir, 'ubi-runner.sh');
+    writeFileSync(fakeUbi, '#!/usr/bin/env bash\ncase $1 in usage) echo "total 0 0" ;; esac\nexit 0\n');
+    chmodSync(fakeUbi, 0o755);
+
+    const dest = join(dir, 'dest');
+    for (const [name, prior] of [['s1', 10], ['s2', 5]] as const) {
+      mkdirSync(join(dest, name), { recursive: true });
+      writeFileSync(join(dest, name, 'leases.jsonl'), JSON.stringify({ lease_usd: prior, launched_at: '2026-12-06T00:00:00Z', vm: 'vm-' + name, resume: false }) + '\n');
+      writeFileSync(join(dest, name, 'shard-vm.json'), JSON.stringify({ vm: 'vm-' + name, cleanup: 'done', launched_at: '2026-12-06T00:00:00Z', lease_usd: prior }));
+    }
+    const prereg = join(dir, 'prereg.json');
+    writeFileSync(prereg, JSON.stringify({ run_id: 'mixed-shrink-grow' }));
+    const manifest = join(dir, 'm.json');
+    // Stage cap is $15; prior leases are $10 and $5. Requesting $1 + $10 sums to $11 <= $15 but shrinks s1 -> must refuse!
+    writeFileSync(manifest, JSON.stringify({
+      commit: 'a'.repeat(40), prereg, dest, stage_cap_usd: 15, options: ['--resume'],
+      shards: [{ name: 's1', cells: 'c1', lease_usd: 1 }, { name: 's2', cells: 'c2', lease_usd: 10 }],
+    }));
+    const r = spawnSync('bash', [join(scriptsDir, 'fanout.sh'), '--manifest', manifest], {
+      encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, UBI_RUNNER: fakeUbi, UBI_OWNER: 'test-owner' },
+    });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('shrinking a lease is refused');
+    expect(existsSync(launchedLog)).toBe(false);
+  }, 60_000);
+
+  test('fanout.sh seeds legacy shard-vm.json shards into leases.jsonl under the lock so their lease is never lost on resume', () => {
+    const dir = mkdtempSync(join(tmp, 'fanout-legacy-seed-'));
+    const scriptsDir = join(dir, 'scripts', 'ubicloud');
+    mkdirSync(scriptsDir, { recursive: true });
+    copyFileSync(join(ROOT, 'scripts', 'ubicloud', 'fanout.sh'), join(scriptsDir, 'fanout.sh'));
+    copyFileSync(join(ROOT, 'scripts', 'ubicloud', 'prune-pending.sh'), join(scriptsDir, 'prune-pending.sh'));
+    copyFileSync(join(ROOT, 'scripts', 'ubicloud', 'stage_ledger.py'), join(scriptsDir, 'stage_ledger.py'));
+    const fakeUbi = join(dir, 'ubi-runner.sh');
+    writeFileSync(fakeUbi, '#!/usr/bin/env bash\ncase $1 in usage) echo "total 0 0" ;; esac\nexit 0\n');
+    chmodSync(fakeUbi, 0o755);
+
+    const dest = join(dir, 'dest');
+    mkdirSync(join(dest, 'legacy-a'), { recursive: true });
+    // Legacy shard: only shard-vm.json, NO leases.jsonl.
+    writeFileSync(join(dest, 'legacy-a', 'shard-vm.json'), JSON.stringify({ vm: 'vm-old', cleanup: 'done', launched_at: '2026-12-06T00:00:00Z', lease_usd: 10 }));
+    const prereg = join(dir, 'prereg.json');
+    writeFileSync(prereg, JSON.stringify({ run_id: 'legacy-seed-test' }));
+
+    // Case 1: resume fails before launch -> fanout releases the resume reservation, but seeded prior $10 stays counted!
+    const fakeFail = join(scriptsDir, 'run-shard.sh');
+    writeFileSync(fakeFail, '#!/usr/bin/env bash\nexit 3\n');
+    chmodSync(fakeFail, 0o755);
+    const mResume = join(dir, 'm-resume.json');
+    writeFileSync(mResume, JSON.stringify({
+      commit: 'a'.repeat(40), prereg, dest, stage_cap_usd: 15, options: ['--resume'],
+      shards: [{ name: 'legacy-a', cells: 'c1', lease_usd: 12 }],
+    }));
+    spawnSync('bash', [join(scriptsDir, 'fanout.sh'), '--manifest', mResume], {
+      encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, UBI_RUNNER: fakeUbi, UBI_OWNER: 'test-owner' },
+    });
+    expect(existsSync(join(dest, 'legacy-a', 'leases.jsonl'))).toBe(true);
+    // Next shard asking $6 under $15 cap must see the seeded $10 ($6 + $10 = $16 > $15), not $0 or $12!
+    const mNext = join(dir, 'm-next.json');
+    writeFileSync(mNext, JSON.stringify({
+      commit: 'a'.repeat(40), prereg, dest, stage_cap_usd: 15,
+      shards: [{ name: 'shard-b', cells: 'c2', lease_usd: 6 }],
+    }));
+    const rNext = spawnSync('bash', [join(scriptsDir, 'fanout.sh'), '--manifest', mNext], {
+      encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, UBI_RUNNER: fakeUbi, UBI_OWNER: 'test-owner' },
+    });
+    expect(rNext.status).toBe(2);
+    expect(rNext.stderr).toContain('the shard leases sum to $6 plus $10 launched earlier');
+
+    // Case 2: shard-b at $5 fits ($5 + $10 = $15 <= $15).
+    const fakeOk = join(scriptsDir, 'run-shard.sh');
+    writeFileSync(fakeOk, '#!/usr/bin/env bash\nexit 0\n');
+    chmodSync(fakeOk, 0o755);
+    const mFit = join(dir, 'm-fit.json');
+    writeFileSync(mFit, JSON.stringify({
+      commit: 'a'.repeat(40), prereg, dest, stage_cap_usd: 15,
+      shards: [{ name: 'shard-b', cells: 'c2', lease_usd: 5 }],
+    }));
+    const rFit = spawnSync('bash', [join(scriptsDir, 'fanout.sh'), '--manifest', mFit], {
+      encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, UBI_RUNNER: fakeUbi, UBI_OWNER: 'test-owner' },
+    });
+    expect(rFit.status, rFit.stderr).toBe(0);
+  }, 60_000);
+
+  test('direct scripts/ubicloud/run-shard.sh --resume refuses raising or shrinking an unsettled lease without fanout.sh', () => {
+    const dir = mkdtempSync(join(tmp, 'ubi-direct-resume-'));
+    const repo = join(dir, 'repo');
+    mkdirSync(join(repo, 'scripts', 'ubicloud'), { recursive: true });
+    copyFileSync(join(ROOT, 'scripts', 'run-shard.sh'), join(repo, 'scripts', 'run-shard.sh'));
+    for (const f of ['run-shard.sh', 'bootstrap.sh', 'vm-shard.sh', 'provider-keys.sh', 'smoke-lease.ts', 'prune-pending.sh', 'stage_ledger.py']) {
+      copyFileSync(join(ROOT, 'scripts', 'ubicloud', f), join(repo, 'scripts', 'ubicloud', f));
+    }
+    const g = (...a: string[]) => execFileSync('git', a, { cwd: repo, stdio: 'pipe', encoding: 'utf8' });
+    writeFileSync(join(repo, 'prereg.json'), JSON.stringify({ run_id: 'direct-resume-test' }));
+    g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('add', '.'); g('commit', '-q', '-m', 'init');
+    const runner = join(dir, 'ubi-runner.sh');
+    const callsLog = join(dir, 'calls.log');
+    writeFileSync(runner, `#!/usr/bin/env bash\necho "$*" >> ${JSON.stringify(callsLog)}\nexit 1\n`);
+    chmodSync(runner, 0o755);
+
+    const dest = join(dir, 'shard-a');
+    mkdirSync(join(dest, 'results'), { recursive: true });
+    writeFileSync(join(dest, 'results', 'trials.jsonl'), '{"id":"t1"}\n');
+    writeFileSync(join(dest, 'results', 'shard.json'), JSON.stringify({ name: 'shard-a', lease_usd: 10 }) + '\n');
+    writeFileSync(join(dest, 'shard-vm.json'), JSON.stringify({ vm: 'vm-1', cleanup: 'done', launched_at: '2026-12-06T00:00:00Z', lease_usd: 10 }));
+    writeFileSync(join(dest, 'leases.jsonl'), JSON.stringify({ lease_usd: 10, launched_at: '2026-12-06T00:00:00Z', vm: 'vm-1', resume: false }) + '\n');
+
+    const runDirect = (lease: string) => spawnSync('bash', [
+      join(repo, 'scripts', 'ubicloud', 'run-shard.sh'),
+      '--commit', 'HEAD', '--prereg', 'prereg.json', '--name', 'shard-a', '--cells', 'c1',
+      '--lease-usd', lease, '--dest', dest, '--resume',
+    ], {
+      cwd: repo, encoding: 'utf8', timeout: 60_000,
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, UBI_RUNNER: runner, UBI_OWNER: 'test-owner', UBICLOUD_API_KEY: 'placeholder-not-a-key', ANTHROPIC_API_KEY: 'placeholder-not-a-key' },
+    });
+
+    const grow = runDirect('20');
+    expect(grow.status).toBe(2);
+    expect(grow.stderr).toContain('raises the lease of');
+    expect(grow.stderr).toContain('fanout.sh --resume');
+    expect(existsSync(callsLog)).toBe(false);
+
+    const shrink = runDirect('5');
+    expect(shrink.status).toBe(2);
+    expect(shrink.stderr).toContain('shrinking a lease is refused');
+    expect(existsSync(callsLog)).toBe(false);
+  }, 60_000);
+
+  test('stage_ledger.py refuses unsupported qm-driver lease increases or shrinks on --resume without writing a row', () => {
+    const dir = mkdtempSync(join(tmp, 'stage-qm-refuse-'));
     const repo = join(dir, 'repo');
     mkdirSync(repo, { recursive: true });
     const g = (...a: string[]) => execFileSync('git', a, { cwd: repo, stdio: 'pipe', encoding: 'utf8' });
@@ -464,34 +603,146 @@ describe('Ubicloud stage-cap accounting counts a grown lease on resume', () => {
     const commit = g('rev-parse', 'HEAD').trim();
     const rep = join(dir, 'rep');
     const destA = join(dir, 'dest-a');
-    const destB = join(dir, 'dest-b');
-    mkdirSync(rep, { recursive: true }); mkdirSync(destA, { recursive: true }); mkdirSync(destB, { recursive: true });
+    mkdirSync(rep, { recursive: true }); mkdirSync(destA, { recursive: true });
 
     const sl = (...a: string[]) => spawnSync('python3', [join(ROOT, 'scripts', 'ubicloud', 'stage_ledger.py'), ...a], { encoding: 'utf8' });
 
-    // Launch shard A at $8, record it.
     const l1 = sl('launch', repo, commit, 'prereg.json', rep, destA, '8', '0', '', '--stage', 'main');
     expect(l1.status, l1.stderr).toBe(0);
     const rid = l1.stdout.trim();
     expect(sl('record', repo, commit, 'prereg.json', rep, destA, '8', '0', rid, '2026-12-06T00:00:00Z', 'vm-1', '--stage', 'main').status).toBe(0);
+    const beforeLines = readFileSync(join(rep, 'stage-ledger.jsonl'), 'utf8').trim().split('\n').length;
 
-    // Resuming shard A at $16 exceeds the $15 cap ($8 + $8 delta = $16 > $15) -> refused!
-    const badResume = sl('launch', repo, commit, 'prereg.json', rep, destA, '16', '1', '', '--stage', 'main');
-    expect(badResume.status).not.toBe(0);
-    expect(badResume.stderr).toContain('this --resume raises the lease of');
+    const grow = sl('launch', repo, commit, 'prereg.json', rep, destA, '12', '1', '', '--stage', 'main');
+    expect(grow.status).not.toBe(0);
+    expect(grow.stderr).toContain('qm-driver --resume cannot raise the lease');
+    expect(readFileSync(join(rep, 'stage-ledger.jsonl'), 'utf8').trim().split('\n').length).toBe(beforeLines);
 
-    // Resuming shard A at $12 fits ($8 + $4 delta = $12 <= $15).
-    const okResume = sl('launch', repo, commit, 'prereg.json', rep, destA, '12', '1', '', '--stage', 'main');
-    expect(okResume.status, okResume.stderr).toBe(0);
-    expect(sl('record', repo, commit, 'prereg.json', rep, destA, '12', '1', '', '2026-12-06T01:00:00Z', 'vm-2', '--stage', 'main').status).toBe(0);
+    const shrink = sl('launch', repo, commit, 'prereg.json', rep, destA, '4', '1', '', '--stage', 'main');
+    expect(shrink.status).not.toBe(0);
+    expect(shrink.stderr).toContain('qm-driver --resume cannot shrink the lease');
+    expect(readFileSync(join(rep, 'stage-ledger.jsonl'), 'utf8').trim().split('\n').length).toBe(beforeLines);
 
-    // Later launch of shard B at $4 sees shard A at $12 ($4 + $12 = $16 > $15) -> refused!
-    const overB = sl('launch', repo, commit, 'prereg.json', rep, destB, '4', '0', '', '--stage', 'main');
-    expect(overB.status).not.toBe(0);
-    expect(overB.stderr).toContain('the leases sum to $4 plus $12 launched earlier');
-
-    // Later launch of shard B at $3 fits ($3 + $12 = $15 <= $15).
-    const okB = sl('launch', repo, commit, 'prereg.json', rep, destB, '3', '0', '', '--stage', 'main');
-    expect(okB.status, okB.stderr).toBe(0);
+    // Same-amount resume still succeeds cleanly.
+    const same = sl('launch', repo, commit, 'prereg.json', rep, destA, '8', '1', '', '--stage', 'main');
+    expect(same.status, same.stderr).toBe(0);
   }, 60_000);
+});
+
+describe('Review-hardening regressions: bare --resume, NaN lease validation, and cap hint rounding', () => {
+  test('bare --resume without explicit --lease-usd does not silently grow a smaller open lease to manifest.spend_cap_usd', async () => {
+    const runDir = mkdtempSync(join(tmp, 'bare-resume-'));
+    const ledgerPath = join(runDir, 'ledger.sqlite');
+    const runId = 'anatomy-capture-bare-resume';
+    const tasksRoot = join(runDir, 'tasks');
+    const muDir = join(tasksRoot, 'multiuser', 'dev', 't1');
+    mkdirSync(muDir, { recursive: true });
+    writeFileSync(join(muDir, 'task.toml'), 'id = "t1"\nslice = "multiuser"\nsplit = "dev"\ntime_budget_s = 20\nactors = ["dana-okafor"]\n\n[[turns]]\nactor = "dana-okafor"\nchannel = "north-team"\ntext = "hi"\n\n[predicates]\nrequired = []\nforbidden_effects = []\n');
+    const cell: Cell = {
+      id: 'fx', harness: '_fixture', model: 'anthropic:claude-sonnet-5-5', slice: 'multiuser', split: 'dev', repetitions: 1, tasks: ['t1'],
+      ceiling: { input_tokens: 20_000, output_tokens: 2_000 }, harness_mode: 'process', adapter: join(FIXTURES, 'serve-adapter.ts'),
+    };
+    const preregPath = join(runDir, 'prereg.json');
+    writeFileSync(preregPath, JSON.stringify({
+      schema_version: 1, run_id: runId, question: 'bare resume guard', tasks: {}, cells: [cell],
+      wall_clock_s: { multiuser: 120 }, spend_cap_usd: 10, drop_order: [], minimum_v01: [],
+    } satisfies Prereg));
+    const { prereg, sha256 } = loadPrereg(preregPath);
+    const manifest = buildManifest(prereg, sha256, '2026-12-06T00:00:00Z', { tasksRoot });
+    const manifestPath = join(runDir, 'manifest.json');
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+
+    // Seed an open lease of $1 and raise the program cap to $10.
+    BudgetRun.openLease({ runId, leaseUsd: 1, ledgerPath, runner: 'metering-proxy' });
+    setProgramCap({ ledgerPath, programCapUsd: 10, reason: 'headroom for another reason' });
+    closeLedgers();
+
+    // Bare --resume (no leaseUsd) defaults leaseUsd to manifest.spend_cap_usd ($10) but must NOT allow growth!
+    let err: unknown;
+    try {
+      await executeRun(manifest, manifestPath, {
+        harnessMode: 'process',
+        resume: true,
+        ledgerPath,
+        capture: { upstream: { anthropic: 'http://127.0.0.1:1' }, dns: null },
+        log: () => {},
+      });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeDefined();
+    expect(String(err)).toContain('HE-PROXY-003');
+    expect(String(err)).toContain('was opened for $1.00, not $10.00');
+    closeLedgers();
+    expect(BudgetRun.leaseExtensions(ledgerPath, runId)).toHaveLength(0);
+    // Explicit noLeaseGrow: true also keeps an explicit leaseUsd from growing under --resume (used by run-shard.sh implicit trials.jsonl continuation).
+    let errNoGrow: unknown;
+    try {
+      await executeRun(manifest, manifestPath, {
+        harnessMode: 'process',
+        resume: true,
+        noLeaseGrow: true,
+        leaseUsd: 5,
+        ledgerPath,
+        capture: { upstream: { anthropic: 'http://127.0.0.1:1' }, dns: null },
+        log: () => {},
+      });
+    } catch (e) {
+      errNoGrow = e;
+    }
+    expect(errNoGrow).toBeDefined();
+    expect(String(errNoGrow)).toContain('HE-PROXY-003');
+    expect(String(errNoGrow)).toContain('was opened for $1.00, not $5.00');
+    closeLedgers();
+    expect(BudgetRun.leaseExtensions(ledgerPath, runId)).toHaveLength(0);
+  }, 60_000);
+
+  test('scripts/run-shard.sh rejects non-finite or non-positive --lease-usd before touching shard.json', () => {
+    const dir = mkdtempSync(join(tmp, 'run-shard-nan-'));
+    const out = join(dir, 'out');
+    mkdirSync(out, { recursive: true });
+    const shardJson = join(out, 'shard.json');
+    const orig = JSON.stringify({ name: 's1', commit: 'a'.repeat(40), lease_usd: 5 }) + '\n';
+    writeFileSync(shardJson, orig);
+    const prereg = join(dir, 'prereg.json');
+    writeFileSync(prereg, JSON.stringify({ run_id: 'nan-test' }));
+
+    for (const bad of ['NaN', 'Infinity', '1e309', '0', '-5', 'abc']) {
+      const r = spawnSync('bash', [
+        join(ROOT, 'scripts', 'run-shard.sh'),
+        '--prereg', prereg, '--name', 's1', '--cells', 'c1', '--lease-usd', bad, '--out', out, '--resume',
+      ], { cwd: ROOT, encoding: 'utf8' });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('--lease-usd must be a finite positive number');
+      expect(readFileSync(shardJson, 'utf8')).toBe(orig);
+    }
+  });
+
+  test('over-cap error message rounds suggested --program-cap-usd upward so fractional overshoots succeed on retry', () => {
+    const ledgerPath = join(mkdtempSync(join(tmp, 'cap-round-up-')), 'ledger.sqlite');
+    const r1 = BudgetRun.openLease({ runId: 'closed-overshoot', leaseUsd: 2, ledgerPath });
+    const h = r1.reserve(1, 'overshoot');
+    r1.settle(h, { usd: 2.0000004 });
+    closeRun(ledgerPath, 'closed-overshoot');
+    BudgetRun.openLease({ runId: 'active-run', leaseUsd: 5, ledgerPath, newRun: true });
+
+    let errMsg = '';
+    try {
+      BudgetRun.openLease({ runId: 'active-run', leaseUsd: 10, ledgerPath, allowGrow: true });
+    } catch (e) {
+      errMsg = e instanceof Error ? e.message : String(e);
+    }
+    const m = errMsg.match(/--program-cap-usd\s+([0-9.]+)/);
+    expect(m, errMsg).not.toBeNull();
+    const suggested = Number(m![1]);
+    expect(suggested).toBeGreaterThanOrEqual(12.0000004);
+    expect(m![1]).toBe('12.000001');
+
+    // Setting the exact suggested cap must immediately admit the lease extension.
+    setProgramCap({ ledgerPath, programCapUsd: suggested, reason: 'suggested cap' });
+    const grown = BudgetRun.openLease({ runId: 'active-run', leaseUsd: 10, ledgerPath, allowGrow: true });
+    expect(grown.budgetUsd).toBe(10);
+    closeLedgers();
+    expect(verifyLedger(ledgerPath)).toMatchObject({ ok: true, problems: [] });
+  });
 });
