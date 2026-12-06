@@ -96,7 +96,9 @@ def units(rep, run_id, stage, who, when, reopen=None):
         if e.get('run_id') != run_id or e.get('stage') != stage: continue
         dest = e.get('dest') or '?'
         if e.get('resume'):
-            settled.pop((dest, last.get(dest)), None)
+            k = last.get(dest)
+            settled.pop((dest, k), None)
+            if e.get('launched_at') and k is not None and k in out.get(dest, {}): out[dest][k] = max(out[dest][k], lease)
             continue
         k = e.get('reservation') or 'line %d' % i
         if e.get('released'): released.add((dest, k)); continue
@@ -106,7 +108,8 @@ def units(rep, run_id, stage, who, when, reopen=None):
         d = out.setdefault(dest, {})
         d[k] = max(d.get(k, 0.0), lease)
         if e.get('launched_at'): last[dest] = k
-    if reopen: settled.pop((reopen, last.get(reopen)), None)
+    if reopen:
+        settled.pop((reopen, last.get(reopen)), None)
     for d, k in released: out.get(d, {}).pop(k, None)
     for (d, k), usd in settled.items():
         if k in out.get(d, {}): out[d][k] = min(out[d][k], usd)
@@ -204,7 +207,15 @@ def main(argv):
     held = lock(rep, who, when)
     u = units(rep, run_id, stage, who, when)
     if resume:
-        added = sum(units(rep, run_id, stage, who, when, reopen=dest).get(dest, {}).values()) - sum(u.get(dest, {}).values())
+        u_reopen = units(rep, run_id, stage, who, when, reopen=dest)
+        dest_units = u_reopen.get(dest, {})
+        if dest_units:
+            prior = dest_units[list(dest_units)[-1]]
+            if lease > prior + 1e-9:
+                sys.exit('%s: refused %s: qm-driver --resume cannot raise the lease of %s from $%g to $%g (s1e-probe.ts does not support growing a lease on --resume)' % (who, when, dest, prior, lease))
+            if lease < prior - 1e-9:
+                sys.exit('%s: refused %s: qm-driver --resume cannot shrink the lease of %s from $%g to $%g' % (who, when, dest, prior, lease))
+        added = sum(dest_units.values()) - sum(u.get(dest, {}).values())
         if added > 1e-9:
             over(who, when + ' (this --resume reopens a settled lease of %s)' % dest, run_id, stage, rep, added, u, cap)
             append(rep, dict(row, reopened_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), by='run-shard.sh'))

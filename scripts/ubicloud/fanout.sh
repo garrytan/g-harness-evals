@@ -336,6 +336,7 @@ if mode == 'reserve':
         except BlockingIOError:
             if time.time() - t0 >= wait: sys.exit('fanout: refused %s: another fan-out holds the stage lock %s after %gs, so its reservations are not written yet; run this one when that fan-out has launched its shards' % (when, lp, wait))
             time.sleep(0.5)
+req_of = {s['name']: float(s['lease_usd']) for s in shards}
 def leases(d):
     p = os.path.join(dest, d, 'leases.jsonl')
     if os.path.isfile(p):
@@ -352,7 +353,14 @@ def leases(d):
         freed = {e.get('reservation') for _, e, _ in rows if e.get('released') and e.get('reservation')}
         for i, e, lease in rows:
             if e.get('resume'):
-                if e.get('reservation') not in freed or e.get('launched_at'): settled.pop(last, None)
+                if e.get('reservation') not in freed or e.get('launched_at'):
+                    if last is not None:
+                        settled.pop(last, None)
+                        if last in units: units[last] = max(units[last], lease)
+                    else:
+                        k = 'legacy-resume'
+                        units[k] = max(units.get(k, 0.0), lease)
+                        if e.get('launched_at'): last = k
                 continue
             k = e.get('reservation') or ('launch %s %s' % (e['launched_at'], e.get('vm')) if e.get('launched_at') else 'line %d' % i)
             if e.get('released'): released.add(k); continue
@@ -361,14 +369,30 @@ def leases(d):
                 continue
             units[k] = max(units.get(k, 0.0), lease)
             if e.get('launched_at'): last = k
-        counted = {k: min(v, settled[k]) if k in settled else v for k, v in units.items() if k not in released}
-        if resume and d in names and counted: counted.pop(last if last in counted else list(counted)[-1])
+        active = {k: v for k, v in units.items() if k not in released}
+        counted = {k: min(v, settled[k]) if k in settled else v for k, v in active.items()}
+        if resume and d in names and active:
+            lk = last if last in active else list(active)[-1]
+            prior = active[lk]
+            if req_of[d] < prior - 1e-9:
+                sys.exit('fanout: refused %s: shard %s requests --resume lease_usd $%g, below its earlier lease of $%g (shrinking a lease is refused)' % (when, d, req_of[d], prior))
+            if workload == 'qm-driver' and req_of[d] > prior + 1e-9:
+                sys.exit('fanout: refused %s: qm-driver shard %s requests --resume lease_usd $%g, above its earlier lease of $%g (qm-driver does not support growing a lease on --resume)' % (when, d, req_of[d], prior))
+            counted.pop(lk, None)
         return list(counted.values())
     q = os.path.join(dest, d, 'shard-vm.json')
     if not os.path.isfile(q): return []
     try: v = json.load(open(q))
     except ValueError: sys.exit('fanout: refused %s: %s is unreadable, so its lease cannot be counted against stage_cap_usd' % (when, q))
-    return [] if resume and d in names else [float(v.get('lease_usd') or 0)] if v.get('launched_at') else []
+    if not v.get('launched_at'): return []
+    prior = float(v.get('lease_usd') or 0)
+    if resume and d in names:
+        if prior > 0 and req_of[d] < prior - 1e-9:
+            sys.exit('fanout: refused %s: shard %s requests --resume lease_usd $%g, below its earlier lease of $%g (shrinking a lease is refused)' % (when, d, req_of[d], prior))
+        if workload == 'qm-driver' and prior > 0 and req_of[d] > prior + 1e-9:
+            sys.exit('fanout: refused %s: qm-driver shard %s requests --resume lease_usd $%g, above its earlier lease of $%g (qm-driver does not support growing a lease on --resume)' % (when, d, req_of[d], prior))
+        return []
+    return [prior]
 earlier = {}
 for d in sorted(os.listdir(dest)) if os.path.isdir(dest) else []:
     if not os.path.isdir(os.path.join(dest, d)): continue
@@ -396,7 +420,15 @@ if workload == 'qm-driver':
     u = sl.units(rep, design['run_id'], stage, 'fanout', when)
     if resume:
         for n in names:
-            d = u.get(os.path.realpath(os.path.join(dest, n)), {})
+            rp = os.path.realpath(os.path.join(dest, n))
+            u_full = sl.units(rep, design['run_id'], stage, 'fanout', when, reopen=rp).get(rp, {})
+            if u_full:
+                prior = u_full[list(u_full)[-1]]
+                if req_of[n] < prior - 1e-9:
+                    sys.exit('fanout: refused %s: shard %s requests --resume lease_usd $%g, below its earlier lease of $%g (shrinking a lease is refused)' % (when, n, req_of[n], prior))
+                if req_of[n] > prior + 1e-9:
+                    sys.exit('fanout: refused %s: qm-driver shard %s requests --resume lease_usd $%g, above its earlier lease of $%g (qm-driver does not support growing a lease on --resume)' % (when, n, req_of[n], prior))
+            d = u.get(rp, {})
             if d: d.pop(list(d)[-1])
     sl.over('fanout', when, design['run_id'], stage, rep, total, u, cap)
 if mode == 'reserve':
@@ -411,7 +443,16 @@ if mode == 'reserve':
 if mode == 'reserve' and resume and workload != 'qm-driver':
     for s in shards:
         p = os.path.join(dest, s['name'], 'leases.jsonl')
-        if not os.path.isfile(p): continue
+        if not os.path.isfile(p):
+            q = os.path.join(dest, s['name'], 'shard-vm.json')
+            if not os.path.isfile(q): continue
+            try: v = json.load(open(q))
+            except ValueError: sys.exit('fanout: refused %s: %s is unreadable, so its lease cannot be counted against stage_cap_usd' % (when, q))
+            if not v.get('launched_at'): continue
+            prior = float(v.get('lease_usd') or 0)
+            if prior <= 0: continue
+            with open(p, 'a') as f:
+                f.write(json.dumps({'lease_usd': prior, 'launched_at': v['launched_at'], 'vm': v.get('vm'), 'resume': False, 'seeded_from': 'shard-vm.json', 'by': 'fanout.sh', **mark}) + '\n')
         rid = '%s-%d-%s' % (stamp, os.getpid(), s['name'])
         with open(p, 'a') as f:
             f.write(json.dumps({'reservation': rid, 'lease_usd': s['lease_usd'], 'reserved_at': stamp, 'reopened_at': stamp, 'by': 'fanout.sh', 'resume': True, **mark}) + '\n')

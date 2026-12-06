@@ -985,21 +985,59 @@ else
     # any exit but 0 (a crash included) refuses.
     if [ "$workload" != qm-driver ] && [ "${UBI_STAGE_CHECKED:-}" != 1 ]; then
       guard_rc=0
-      python3 - "$dest/leases.jsonl" <<'PY' || guard_rc=$?
-import json, sys
-try: rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
-except FileNotFoundError: sys.exit(0)
-except (OSError, ValueError): sys.exit(3)
-if not all(isinstance(e, dict) for e in rows): sys.exit(3)
-reopens = False
-for e in rows:
-    if e.get('settled'): reopens = True
-    elif e.get('launched_at'): reopens = False
-sys.exit(2 if reopens else 0)
+      guard_prior=$(python3 - "$dest/leases.jsonl" "$lease" "$dest/shard-vm.json" <<'PY' 2>/dev/null
+import json, math, os, sys
+p, lease_s, vm_p = sys.argv[1:4]
+try:
+    req = float(lease_s)
+    if not (math.isfinite(req) and req > 0): sys.exit(3)
+except ValueError:
+    sys.exit(3)
+if os.path.isfile(p):
+    try: rows = [json.loads(l) for l in open(p) if l.strip()]
+    except (OSError, ValueError): sys.exit(3)
+    if not all(isinstance(e, dict) for e in rows): sys.exit(3)
+    freed = {e.get('reservation') for e in rows if e.get('released') and e.get('reservation')}
+    reopens = False
+    prior = None
+    for e in rows:
+        if e.get('kept_vm') or e.get('released'): continue
+        if e.get('settled'):
+            reopens = True
+            continue
+        if e.get('resume'):
+            if e.get('launched_at'):
+                reopens = False
+                lv = e.get('lease_usd')
+                if isinstance(lv, (int, float)) and not isinstance(lv, bool) and lv > 0:
+                    prior = max(prior or 0.0, float(lv))
+            continue
+        if e.get('launched_at'):
+            reopens = False
+            lv = e.get('lease_usd')
+            if isinstance(lv, (int, float)) and not isinstance(lv, bool) and lv > 0:
+                prior = max(prior or 0.0, float(lv))
+    if reopens: sys.exit(2)
+    if prior is not None:
+        if req > prior + 1e-9: print('%g' % prior); sys.exit(4)
+        if req < prior - 1e-9: print('%g' % prior); sys.exit(5)
+    sys.exit(0)
+if os.path.isfile(vm_p):
+    try: v = json.load(open(vm_p))
+    except (OSError, ValueError): sys.exit(0)
+    lv = v.get('lease_usd')
+    if v.get('launched_at') and isinstance(lv, (int, float)) and not isinstance(lv, bool) and lv > 0:
+        prior = float(lv)
+        if req > prior + 1e-9: print('%g' % prior); sys.exit(4)
+        if req < prior - 1e-9: print('%g' % prior); sys.exit(5)
+sys.exit(0)
 PY
+      ) || guard_rc=$?
       case $guard_rc in
         0) ;;
         2) echo "run-shard (ubicloud): refused: the last launch into $dest was settled at what it metered, so a --resume reopens its whole lease, and only fanout.sh checks that against stage_cap_usd; resume it with fanout.sh --resume and the manifest that names this shard" >&2; exit 2 ;;
+        4) echo "run-shard (ubicloud): refused: this --resume raises the lease of $dest from \$$guard_prior to \$$lease, and only fanout.sh checks that against stage_cap_usd; resume it with fanout.sh --resume and the manifest that names this shard" >&2; exit 2 ;;
+        5) echo "run-shard (ubicloud): refused: this --resume lowers the lease of $dest from \$$guard_prior to \$$lease (shrinking a lease is refused)" >&2; exit 2 ;;
         *) echo "run-shard (ubicloud): refused: $dest/leases.jsonl cannot be read, so whether this --resume reopens a settled lease is not known; fix or restore it, or resume with fanout.sh --resume, which refuses it too" >&2; exit 2 ;;
       esac
     fi
