@@ -114,7 +114,7 @@ describe('the adapter wiring (capture/wire-capture.cjs)', () => {
       'sleep 0.2',
       'payload=$(cat)',
       `summary=$("${bunBin}" "${checkScript}" "$GBRAIN_HOOK_ANCESTRY" "$HE_EXPECTED_ANCESTOR" 2>/dev/null || printf '{"ancestry_count":0,"matched_synthetic_codex_exec":false}')`,
-      '{ printf "args:%s\n" "$*"; printf "thread:%s\n" "${CODEX_THREAD_ID-<unset>}"; printf "ancestry_path:%s\n" "$GBRAIN_HOOK_ANCESTRY"; printf "payload_path:%s\n" "$GBRAIN_PAYLOAD"; printf "payload:%s\n" "$payload"; printf "summary:%s\n" "$summary"; } > "$HE_HOOK_OUT"',
+      '{ printf "args:%s\n" "$*"; printf "thread:%s\n" "${CODEX_THREAD_ID-<unset>}"; printf "ancestry_path:%s\n" "$GBRAIN_HOOK_ANCESTRY"; printf "payload_path:%s\n" "$GBRAIN_PAYLOAD"; printf "payload:%s\n" "$payload"; printf "summary:%s\n" "$summary"; } > "$HE_HOOK_OUT.tmp" && mv "$HE_HOOK_OUT.tmp" "$HE_HOOK_OUT"',
       '',
     ].join('\n'));
     chmodSync(fakeGbrain, 0o755);
