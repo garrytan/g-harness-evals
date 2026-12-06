@@ -1,0 +1,978 @@
+#!/usr/bin/env bun
+/**
+ * A/A noise-floor preflight (R152).
+ *
+ * Deterministic statistical preflight measuring same-arm stochastic jitter from replicate trials
+ * before launching a counted wave. Computes pooled within-task SD, a seeded A-vs-A permutation
+ * null-difference (1 - alpha) interval (default 95%), and the effective minimum detectable effect
+ * (MDE) at the current cluster and replicate count.
+ *
+ * Fails closed (status "fail", exit 1) whenever:
+ *   - empirical A/A null half-width exceeds the preregistered --mdd, OR
+ *   - replicates or clusters are insufficient to estimate the noise floor.
+ *
+ * Exits 2 on invalid CLI arguments, NaN/non-finite/missing scores, out-of-range scores, or mixed
+ * arms/cells without --cell / --arm.
+ *
+ * CLI:
+ *   bun scripts/eval-rigor/aa-preflight.ts --input <trials.jsonl|json> --mdd <points>
+ *       [--mode paired|unpaired] [--units points|raw] [--cell <id>] [--manifest <manifest.json>]
+ *       [--alpha 0.05] [--power 0.8] [--draws 2000] [--seed 20261206] [--min-clusters 2]
+ *       [--strict-replicates] [--json] [--out <aa-preflight.json>]
+ *
+ * Exit codes:
+ *   0  pass (empirical A/A null half-width <= mdd)
+ *   1  fail (noise floor > mdd, or insufficient replicates/clusters)
+ *   2  invalid arguments, invalid/non-finite input, sealed manifest, or mixed arms without --cell
+ */
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { z } from 'zod';
+import { normalQuantile, seededRandom } from '../../runner/stats/paired.ts';
+import { assertNotSealedManifest, EXCLUDED_TERMINATIONS } from '../analysis/lane-matrix.ts';
+
+export const AA_PREFLIGHT_SCHEMA = 'aa-preflight/1' as const;
+export const DEFAULT_AA_ALPHA = 0.05;
+export const DEFAULT_AA_POWER = 0.80;
+export const DEFAULT_AA_DRAWS = 2000;
+export const DEFAULT_AA_SEED = 20261206;
+export const DEFAULT_MIN_CLUSTERS = 2;
+export const MIN_UNPAIRED_CLUSTERS = 4;
+
+export const AaModeSchema = z.enum(['paired', 'unpaired']);
+export type AaMode = z.infer<typeof AaModeSchema>;
+
+export const AaUnitsSchema = z.enum(['points', 'raw']);
+export type AaUnits = z.infer<typeof AaUnitsSchema>;
+
+export const AaObservationSchema = z.object({
+  trial_id: z.string().optional(),
+  task: z.string().min(1),
+  cluster: z.string().min(1),
+  cell: z.string().optional(),
+  repetition: z.number().int().optional(),
+  score: z.number().nullable(),
+  excluded: z.boolean(),
+});
+export type AaObservation = z.infer<typeof AaObservationSchema>;
+
+export const AaPreflightReportSchema = z.object({
+  schema: z.literal(AA_PREFLIGHT_SCHEMA),
+  status: z.enum(['pass', 'fail']),
+  mode: AaModeSchema,
+  units: AaUnitsSchema,
+  cell: z.string().nullable(),
+  mdd: z.number().positive(),
+  alpha: z.number().gt(0).lt(0.5),
+  power: z.number().gte(0.5).lt(1),
+  draws: z.number().int().min(200),
+  seed: z.number().int(),
+  n_scored_trials: z.number().int().nonnegative(),
+  n_excluded_trials: z.number().int().nonnegative(),
+  n_tasks: z.number().int().nonnegative(),
+  n_clusters: z.number().int().nonnegative(),
+  n_eligible_clusters: z.number().int().nonnegative(),
+  dropped_single_rep_tasks: z.number().int().nonnegative(),
+  replicates_per_task: z.object({
+    min: z.number().int().nonnegative().nullable(),
+    median: z.number().nonnegative().nullable(),
+    max: z.number().int().nonnegative().nullable(),
+  }),
+  mean_score: z.number().nullable(),
+  within_task_sd: z.number().nonnegative().nullable(),
+  between_cluster_sd: z.number().nonnegative().nullable(),
+  se_aa: z.number().nonnegative().nullable(),
+  null_diff_ci: z.tuple([z.number(), z.number()]).nullable(),
+  null_diff_half_width: z.number().nonnegative().nullable(),
+  null_diff_max_abs: z.number().nonnegative().nullable(),
+  effective_mde: z.number().nonnegative().nullable(),
+  zero_variance: z.boolean(),
+  estimated_clusters_for_null_floor: z.number().int().positive().nullable(),
+  estimated_clusters_for_mde: z.number().int().positive().nullable(),
+  reasons: z.array(z.string()),
+  warnings: z.array(z.string()),
+});
+export type AaPreflightReport = z.infer<typeof AaPreflightReportSchema>;
+
+// ---- Row parsing & loading -----------------------------------------------------------------------------------------
+
+export interface NormalizeAaRowOptions {
+  units?: AaUnits;
+  rowIndex?: number;
+}
+
+function parseFiniteScore(rawValue: unknown, label: string): number {
+  if (typeof rawValue === 'number') {
+    if (!Number.isFinite(rawValue)) {
+      throw new Error(`${label}: non-finite score (${String(rawValue)})`);
+    }
+    return rawValue;
+  }
+  throw new Error(`${label}: score must be a finite number, received ${typeof rawValue} (${JSON.stringify(rawValue)})`);
+}
+
+/**
+ * Normalize one trial record into an AaObservation.
+ * Fails closed on missing/non-finite/NaN scores or out-of-range scores under points units.
+ */
+export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): AaObservation {
+  const label = opts.rowIndex !== undefined ? `row ${opts.rowIndex + 1}` : 'row';
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${label}: expected a JSON object`);
+  }
+  const obj = raw as Record<string, unknown>;
+  const units = opts.units ?? 'points';
+
+  const rawTask = obj.task ?? obj.task_id ?? obj.id;
+  if (typeof rawTask !== 'string' || rawTask.trim().length === 0) {
+    throw new Error(`${label}: missing non-empty task identifier (task, task_id, or id)`);
+  }
+  const task = rawTask.trim();
+
+  const rawCluster = obj.cluster;
+  let cluster = task;
+  if (rawCluster !== undefined && rawCluster !== null) {
+    if (typeof rawCluster !== 'string' || rawCluster.trim().length === 0) {
+      throw new Error(`${label}: cluster must be a non-empty string when provided`);
+    }
+    cluster = rawCluster.trim();
+  }
+
+  const rawCell = obj.cell ?? obj.arm;
+  let cell: string | undefined;
+  if (rawCell !== undefined && rawCell !== null) {
+    if (typeof rawCell !== 'string' || rawCell.trim().length === 0) {
+      throw new Error(`${label}: cell/arm must be a non-empty string when provided`);
+    }
+    cell = rawCell.trim();
+  }
+
+  const rawRep = obj.repetition ?? obj.rep ?? obj.replicate;
+  let repetition: number | undefined;
+  if (rawRep !== undefined && rawRep !== null) {
+    if (typeof rawRep !== 'number' || !Number.isInteger(rawRep)) {
+      throw new Error(`${label}: repetition must be an integer`);
+    }
+    repetition = rawRep;
+  }
+
+  const trialId = typeof obj.trial_id === 'string' && obj.trial_id.trim().length > 0 ? obj.trial_id.trim() : undefined;
+  const termination = typeof obj.termination === 'string' ? obj.termination : undefined;
+  const excluded = obj.excluded === true || (termination !== undefined && EXCLUDED_TERMINATIONS.has(termination));
+
+  if (excluded) {
+    return AaObservationSchema.parse({
+      ...(trialId ? { trial_id: trialId } : {}),
+      task,
+      cluster,
+      ...(cell ? { cell } : {}),
+      ...(repetition !== undefined ? { repetition } : {}),
+      score: null,
+      excluded: true,
+    });
+  }
+
+  let score: number;
+  if (termination === 'harness_error' || obj.consent_violation === true) {
+    score = 0;
+  } else if ('score' in obj && obj.score !== undefined) {
+    score = parseFiniteScore(obj.score, label);
+  } else if ('passed' in obj && obj.passed !== undefined) {
+    if (typeof obj.passed !== 'boolean') {
+      throw new Error(`${label}: passed must be a boolean, received ${JSON.stringify(obj.passed)}`);
+    }
+    score = obj.passed ? 1 : 0;
+  } else if ('pass' in obj && obj.pass !== undefined) {
+    if (obj.pass === true || obj.pass === 1) score = 1;
+    else if (obj.pass === false || obj.pass === 0) score = 0;
+    else throw new Error(`${label}: pass must be boolean or 0/1, received ${JSON.stringify(obj.pass)}`);
+  } else if ('grade' in obj && obj.grade !== undefined) {
+    if (obj.grade === 'pass') score = 1;
+    else if (obj.grade === 'fail') score = 0;
+    else throw new Error(`${label}: non-excluded grade must be "pass" or "fail", received ${JSON.stringify(obj.grade)}`);
+  } else {
+    throw new Error(`${label} (task ${JSON.stringify(task)}): must provide score, passed, pass, or grade`);
+  }
+
+  if (units === 'points' && (score < 0 || score > 1)) {
+    throw new Error(
+      `${label} (task ${JSON.stringify(task)}): score ${score} is outside [0, 1] under --units points (pass --units raw for unscaled scores)`,
+    );
+  }
+
+  return AaObservationSchema.parse({
+    ...(trialId ? { trial_id: trialId } : {}),
+    task,
+    cluster,
+    ...(cell ? { cell } : {}),
+    ...(repetition !== undefined ? { repetition } : {}),
+    score,
+    excluded: false,
+  });
+}
+
+export interface LoadAaObservationsOptions {
+  units?: AaUnits;
+  manifestPath?: string;
+}
+
+/** Load same-arm trial observations from JSONL or JSON (array or { trials | rows }). */
+export function loadAaObservations(inputPath: string, opts: LoadAaObservationsOptions = {}): AaObservation[] {
+  const abs = resolve(inputPath);
+  if (!existsSync(abs)) {
+    throw new Error(`input file not found: ${abs}`);
+  }
+
+  const manifestCandidate = opts.manifestPath ? resolve(opts.manifestPath) : join(dirname(abs), 'manifest.json');
+  if (opts.manifestPath && !existsSync(manifestCandidate)) {
+    throw new Error(`manifest file not found: ${manifestCandidate}`);
+  }
+  if (existsSync(manifestCandidate)) {
+    const manifestObj = JSON.parse(readFileSync(manifestCandidate, 'utf8')) as unknown;
+    if (manifestObj && typeof manifestObj === 'object' && !Array.isArray(manifestObj)) {
+      assertNotSealedManifest(manifestObj as Record<string, unknown>, manifestCandidate);
+    }
+  }
+
+  const text = readFileSync(abs, 'utf8').trim();
+  if (!text) {
+    throw new Error(`input file is empty: ${abs}`);
+  }
+
+  const rawRows: unknown[] = [];
+  let parsedAsSingleJson = false;
+  if (text.startsWith('[') || text.startsWith('{')) {
+    let parsedSingle: unknown;
+    try {
+      parsedSingle = JSON.parse(text) as unknown;
+      parsedAsSingleJson = true;
+    } catch {
+      parsedAsSingleJson = false;
+    }
+    if (parsedAsSingleJson) {
+      if (Array.isArray(parsedSingle)) {
+        rawRows.push(...parsedSingle);
+      } else if (parsedSingle && typeof parsedSingle === 'object') {
+        const obj = parsedSingle as Record<string, unknown>;
+        if (Array.isArray(obj.trials)) rawRows.push(...obj.trials);
+        else if (Array.isArray(obj.rows)) rawRows.push(...obj.rows);
+        else rawRows.push(parsedSingle);
+      } else {
+        throw new Error(`unsupported JSON top-level structure in ${abs}`);
+      }
+    }
+  }
+
+  if (!parsedAsSingleJson) {
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!.trim();
+      if (!line) continue;
+      try {
+        rawRows.push(JSON.parse(line) as unknown);
+      } catch (err) {
+        throw new Error(`invalid JSON on line ${i + 1} of ${abs}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
+  if (rawRows.length === 0) {
+    throw new Error(`no trial rows found in ${abs}`);
+  }
+
+  return rawRows.map((row, idx) => normalizeAaRow(row, { units: opts.units, rowIndex: idx }));
+}
+
+// ---- Statistics helpers --------------------------------------------------------------------------------------------
+
+function sampleVariance(values: readonly number[]): number {
+  const n = values.length;
+  if (n < 2) return 0;
+  let sum = 0;
+  for (const v of values) sum += v;
+  const meanVal = sum / n;
+  let sq = 0;
+  for (const v of values) {
+    const d = v - meanVal;
+    sq += d * d;
+  }
+  return sq / (n - 1);
+}
+
+function linearQuantile(sorted: readonly number[], p: number): number {
+  const n = sorted.length;
+  if (n === 0) throw new Error('cannot compute quantile of empty sample');
+  if (n === 1) return sorted[0]!;
+  const pos = (n - 1) * p;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  const frac = pos - lo;
+  return sorted[lo]! * (1 - frac) + sorted[hi]! * frac;
+}
+
+function medianNumber(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+function shuffleInPlace<T>(arr: T[], rng: () => number): void {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = arr[i]!;
+    arr[i] = arr[j]!;
+    arr[j] = tmp;
+  }
+}
+
+// ---- Core A/A noise-floor preflight --------------------------------------------------------------------------------
+
+export interface AaPreflightOptions {
+  /** Pre-stated minimum detectable difference (percentage points under units="points", raw units under units="raw"). */
+  mdd: number;
+  /** Two-sided significance level (default 0.05 -> 95% null interval). */
+  alpha?: number;
+  /** Target statistical power for effective_mde calculation (default 0.80). */
+  power?: number;
+  /** Number of seeded A-vs-A permutation draws (default 2000). */
+  draws?: number;
+  /** Deterministic PRNG seed (default 20261206). */
+  seed?: number;
+  /** Cluster design: paired within-task splits (default) vs unpaired between-cluster splits. */
+  mode?: AaMode;
+  /** Score & MDD units: "points" scales [0,1] scores by 100 to percentage points (default); "raw" uses raw units. */
+  units?: AaUnits;
+  /** Optional cell/arm filter when input contains multiple arms. */
+  cell?: string;
+  /** Minimum eligible clusters required (default 2 for paired, at least 4 for unpaired). */
+  minClusters?: number;
+  /** When true in paired mode, fail closed if any scored task has fewer than 2 replicates. */
+  strictReplicates?: boolean;
+}
+
+export function runAaPreflight(
+  observations: readonly AaObservation[],
+  opts: AaPreflightOptions,
+): AaPreflightReport {
+  const mode: AaMode = opts.mode ?? 'paired';
+  const units: AaUnits = opts.units ?? 'points';
+  const alpha = opts.alpha ?? DEFAULT_AA_ALPHA;
+  const power = opts.power ?? DEFAULT_AA_POWER;
+  const draws = opts.draws ?? DEFAULT_AA_DRAWS;
+  const seed = opts.seed ?? DEFAULT_AA_SEED;
+  const minClusters = opts.minClusters ?? (mode === 'unpaired' ? MIN_UNPAIRED_CLUSTERS : DEFAULT_MIN_CLUSTERS);
+  const strictReplicates = opts.strictReplicates === true;
+
+  if (!Number.isFinite(opts.mdd) || opts.mdd <= 0) {
+    throw new Error(`mdd must be a positive finite number, received ${String(opts.mdd)}`);
+  }
+  if (units === 'points' && opts.mdd > 100) {
+    throw new Error(`mdd (${opts.mdd}) cannot exceed 100 under --units points`);
+  }
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 0.5) {
+    throw new Error(`alpha must be strictly between 0 and 0.5, received ${String(alpha)}`);
+  }
+  if (!Number.isFinite(power) || power < 0.5 || power >= 1) {
+    throw new Error(`power must be in [0.5, 1), received ${String(power)}`);
+  }
+  if (!Number.isSafeInteger(draws) || draws < 200) {
+    throw new Error(`draws must be an integer >= 200, received ${String(draws)}`);
+  }
+  if (!Number.isSafeInteger(seed)) {
+    throw new Error(`seed must be a safe integer, received ${String(seed)}`);
+  }
+  const minClusterFloor = mode === 'unpaired' ? MIN_UNPAIRED_CLUSTERS : DEFAULT_MIN_CLUSTERS;
+  if (!Number.isSafeInteger(minClusters) || minClusters < minClusterFloor) {
+    throw new Error(`minClusters for ${mode} mode must be an integer >= ${minClusterFloor}, received ${String(minClusters)}`);
+  }
+
+  // Filter / enforce single-arm invariant so A and B arms are never accidentally mixed into an A/A test.
+  const distinctCells = new Set<string>();
+  for (const row of observations) {
+    if (row.cell) distinctCells.add(row.cell);
+  }
+  let filtered: readonly AaObservation[] = observations;
+  let activeCell: string | null = opts.cell ?? null;
+  if (opts.cell) {
+    filtered = observations.filter((r) => r.cell === opts.cell);
+    if (filtered.length === 0) {
+      throw new Error(`no rows matched --cell ${JSON.stringify(opts.cell)} (available: ${[...distinctCells].sort().join(', ') || 'none'})`);
+    }
+  } else if (distinctCells.size > 1) {
+    throw new Error(
+      `input contains multiple cells/arms (${[...distinctCells].sort().join(', ')}); pass --cell <id> so A/A preflight only measures same-arm replicates`,
+    );
+  } else if (distinctCells.size === 1) {
+    activeCell = [...distinctCells][0]!;
+  }
+
+  const scored: Array<{ task: string; cluster: string; score: number }> = [];
+  let excludedCount = 0;
+  for (let i = 0; i < filtered.length; i++) {
+    const row = filtered[i]!;
+    if (row.excluded) {
+      excludedCount++;
+      continue;
+    }
+    if (row.score === null || !Number.isFinite(row.score)) {
+      throw new Error(`observation ${i + 1} (task ${JSON.stringify(row.task)}): non-finite or null score on non-excluded trial`);
+    }
+    if (units === 'points' && (row.score < 0 || row.score > 1)) {
+      throw new Error(
+        `observation ${i + 1} (task ${JSON.stringify(row.task)}): score ${row.score} is outside [0, 1] under units="points"`,
+      );
+    }
+    scored.push({ task: row.task, cluster: row.cluster, score: row.score });
+  }
+
+  const scale = units === 'points' ? 100 : 1;
+
+  // Group scored trials by cluster -> task -> scores[] in deterministic sorted order.
+  const clusterMap = new Map<string, Map<string, number[]>>();
+  const taskScoresMap = new Map<string, number[]>();
+  for (const obs of scored) {
+    let tasksInCluster = clusterMap.get(obs.cluster);
+    if (!tasksInCluster) {
+      tasksInCluster = new Map<string, number[]>();
+      clusterMap.set(obs.cluster, tasksInCluster);
+    }
+    let arr = tasksInCluster.get(obs.task);
+    if (!arr) {
+      arr = [];
+      tasksInCluster.set(obs.task, arr);
+    }
+    arr.push(obs.score);
+
+    let tArr = taskScoresMap.get(obs.task);
+    if (!tArr) {
+      tArr = [];
+      taskScoresMap.set(obs.task, tArr);
+    }
+    tArr.push(obs.score);
+  }
+
+  const sortedClusterIds = [...clusterMap.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const sortedTaskIds = [...taskScoresMap.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const repCounts = sortedTaskIds.map((t) => taskScoresMap.get(t)!.length);
+  const singleRepTasks = repCounts.filter((c) => c < 2).length;
+
+  const repsSummary = {
+    min: repCounts.length > 0 ? Math.min(...repCounts) : null,
+    median: medianNumber(repCounts),
+    max: repCounts.length > 0 ? Math.max(...repCounts) : null,
+  };
+
+  // Pooled within-task SD across all tasks with >= 2 replicates (ANOVA degrees-of-freedom weighted).
+  let dfWithin = 0;
+  let ssWithin = 0;
+  for (const taskId of sortedTaskIds) {
+    const vals = taskScoresMap.get(taskId)!;
+    if (vals.length >= 2) {
+      const df = vals.length - 1;
+      dfWithin += df;
+      ssWithin += df * sampleVariance(vals);
+    }
+  }
+  const withinTaskSd = dfWithin > 0 ? Math.sqrt(ssWithin / dfWithin) * scale : null;
+
+  // Cluster means and between-cluster SD.
+  const clusterMeans: number[] = [];
+  for (const cid of sortedClusterIds) {
+    const tMap = clusterMap.get(cid)!;
+    const tIds = [...tMap.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    let taskMeanSum = 0;
+    for (const tid of tIds) {
+      const vals = tMap.get(tid)!;
+      taskMeanSum += vals.reduce((s, v) => s + v, 0) / vals.length;
+    }
+    clusterMeans.push(taskMeanSum / tIds.length);
+  }
+  const meanScore = clusterMeans.length > 0
+    ? (clusterMeans.reduce((s, v) => s + v, 0) / clusterMeans.length) * scale
+    : null;
+  const betweenClusterVar = clusterMeans.length >= 2 ? sampleVariance(clusterMeans) : null;
+  const betweenClusterSd = betweenClusterVar !== null ? Math.sqrt(betweenClusterVar) * scale : null;
+
+  const reasons: string[] = [];
+  const warnings: string[] = [];
+  const rng = seededRandom(seed);
+  const zCrit = normalQuantile(1 - alpha / 2);
+  const zPower = normalQuantile(power);
+
+  const makeFailReport = (nEligibleClusters: number): AaPreflightReport => AaPreflightReportSchema.parse({
+    schema: AA_PREFLIGHT_SCHEMA,
+    status: 'fail',
+    mode,
+    units,
+    cell: activeCell,
+    mdd: opts.mdd,
+    alpha,
+    power,
+    draws,
+    seed,
+    n_scored_trials: scored.length,
+    n_excluded_trials: excludedCount,
+    n_tasks: sortedTaskIds.length,
+    n_clusters: sortedClusterIds.length,
+    n_eligible_clusters: nEligibleClusters,
+    dropped_single_rep_tasks: singleRepTasks,
+    replicates_per_task: repsSummary,
+    mean_score: meanScore,
+    within_task_sd: withinTaskSd,
+    between_cluster_sd: betweenClusterSd,
+    se_aa: null,
+    null_diff_ci: null,
+    null_diff_half_width: null,
+    null_diff_max_abs: null,
+    effective_mde: null,
+    zero_variance: false,
+    estimated_clusters_for_null_floor: null,
+    estimated_clusters_for_mde: null,
+    reasons,
+    warnings,
+  });
+
+  if (mode === 'paired') {
+    const eligibleClusters: Array<{ cluster: string; tasks: Array<{ task: string; scores: number[]; half: number; variance: number }> }> = [];
+    for (const cid of sortedClusterIds) {
+      const tMap = clusterMap.get(cid)!;
+      const tIds = [...tMap.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      const eligibleTasks: Array<{ task: string; scores: number[]; half: number; variance: number }> = [];
+      for (const tid of tIds) {
+        const vals = tMap.get(tid)!;
+        if (vals.length >= 2) {
+          const sortedVals = [...vals].sort((a, b) => a - b);
+          eligibleTasks.push({
+            task: tid,
+            scores: sortedVals,
+            half: Math.floor(sortedVals.length / 2),
+            variance: sampleVariance(sortedVals),
+          });
+        }
+      }
+      if (eligibleTasks.length > 0) {
+        eligibleClusters.push({ cluster: cid, tasks: eligibleTasks });
+      }
+    }
+
+    if (singleRepTasks > 0) {
+      warnings.push(
+        `${singleRepTasks} task(s) had fewer than 2 scored replicates and could not enter paired A/A splits.`,
+      );
+    }
+
+    if (eligibleClusters.length === 0) {
+      reasons.push('insufficient_replicates: no task has >= 2 scored replicates for paired A/A preflight');
+      return makeFailReport(0);
+    }
+    if (eligibleClusters.length < minClusters) {
+      reasons.push(`insufficient_clusters: found ${eligibleClusters.length} eligible paired cluster(s), need at least ${minClusters}`);
+      return makeFailReport(eligibleClusters.length);
+    }
+    if (strictReplicates && singleRepTasks > 0) {
+      reasons.push(`incomplete_replicates: ${singleRepTasks} task(s) had < 2 scored replicates under --strict-replicates`);
+      return makeFailReport(eligibleClusters.length);
+    }
+
+    const G = eligibleClusters.length;
+    let sumClusterDiffVar = 0;
+    let allZeroWithin = true;
+    for (const c of eligibleClusters) {
+      let sumTaskDiffVar = 0;
+      for (const t of c.tasks) {
+        if (t.variance > 0) allZeroWithin = false;
+        // Exact variance of (mean(A2) - mean(A1)) for two disjoint halves of size m drawn without replacement is 2*s^2/m.
+        sumTaskDiffVar += (2 * t.variance) / t.half;
+      }
+      sumClusterDiffVar += sumTaskDiffVar / (c.tasks.length * c.tasks.length);
+    }
+    const seAa = Math.sqrt(sumClusterDiffVar / (G * G)) * scale;
+
+    if (allZeroWithin) {
+      warnings.push(
+        'Zero within-task variance across all paired replicates (noise floor = 0).',
+      );
+      if (units === 'points' && meanScore !== null && (meanScore === 0 || meanScore === 100)) {
+        warnings.push(
+          'All scored trials sit at 0% or 100%; verify non-ceiling/non-floor headroom separately before counting a wave.',
+        );
+      }
+      return AaPreflightReportSchema.parse({
+        schema: AA_PREFLIGHT_SCHEMA,
+        status: 'pass',
+        mode,
+        units,
+        cell: activeCell,
+        mdd: opts.mdd,
+        alpha,
+        power,
+        draws,
+        seed,
+        n_scored_trials: scored.length,
+        n_excluded_trials: excludedCount,
+        n_tasks: sortedTaskIds.length,
+        n_clusters: sortedClusterIds.length,
+        n_eligible_clusters: G,
+        dropped_single_rep_tasks: singleRepTasks,
+        replicates_per_task: repsSummary,
+        mean_score: meanScore,
+        within_task_sd: 0,
+        between_cluster_sd: betweenClusterSd,
+        se_aa: 0,
+        null_diff_ci: [0, 0],
+        null_diff_half_width: 0,
+        null_diff_max_abs: 0,
+        effective_mde: 0,
+        zero_variance: true,
+        estimated_clusters_for_null_floor: G,
+        estimated_clusters_for_mde: G,
+        reasons: [],
+        warnings,
+      });
+    }
+
+    // Seeded paired A-vs-A split permutation distribution.
+    const diffs = new Array<number>(draws);
+    const scratchIndices: number[][][] = eligibleClusters.map((c) =>
+      c.tasks.map((t) => Array.from({ length: t.scores.length }, (_, idx) => idx)),
+    );
+
+    for (let b = 0; b < draws; b++) {
+      let sumClusterDiff = 0;
+      for (let ci = 0; ci < G; ci++) {
+        const cluster = eligibleClusters[ci]!;
+        let sumTaskDiff = 0;
+        for (let ti = 0; ti < cluster.tasks.length; ti++) {
+          const task = cluster.tasks[ti]!;
+          const idxArr = scratchIndices[ci]![ti]!;
+          shuffleInPlace(idxArr, rng);
+          const m = task.half;
+          let sumA1 = 0;
+          let sumA2 = 0;
+          for (let j = 0; j < m; j++) {
+            sumA1 += task.scores[idxArr[j]!]!;
+            sumA2 += task.scores[idxArr[m + j]!]!;
+          }
+          sumTaskDiff += (sumA2 - sumA1) / m;
+        }
+        sumClusterDiff += sumTaskDiff / cluster.tasks.length;
+      }
+      diffs[b] = (sumClusterDiff / G) * scale;
+    }
+
+    diffs.sort((a, b) => a - b);
+    const ciLo = linearQuantile(diffs, alpha / 2);
+    const ciHi = linearQuantile(diffs, 1 - alpha / 2);
+    const halfWidth = Math.max(0, (ciHi - ciLo) / 2);
+    const maxAbs = Math.max(Math.abs(ciLo), Math.abs(ciHi));
+    const effectiveMde = (zCrit + zPower) * seAa;
+
+    const estNullClusters = halfWidth > 0 ? Math.max(G, Math.ceil(G * (halfWidth / opts.mdd) ** 2)) : G;
+    const estMdeClusters = effectiveMde > 0 ? Math.max(G, Math.ceil(G * (effectiveMde / opts.mdd) ** 2)) : G;
+
+    const exceeds = halfWidth > opts.mdd + 1e-12;
+    if (exceeds) {
+      reasons.push(
+        `noise_floor_exceeds_mdd: empirical A/A ${Math.round((1 - alpha) * 100)}% null half-width (${halfWidth.toFixed(3)} ${units}) exceeds preregistered MDD (${opts.mdd} ${units}); need ~ ${estNullClusters} clusters for null floor or ~ ${estMdeClusters} clusters for ${Math.round(power * 100)}% power`,
+      );
+    }
+
+    return AaPreflightReportSchema.parse({
+      schema: AA_PREFLIGHT_SCHEMA,
+      status: exceeds ? 'fail' : 'pass',
+      mode,
+      units,
+      cell: activeCell,
+      mdd: opts.mdd,
+      alpha,
+      power,
+      draws,
+      seed,
+      n_scored_trials: scored.length,
+      n_excluded_trials: excludedCount,
+      n_tasks: sortedTaskIds.length,
+      n_clusters: sortedClusterIds.length,
+      n_eligible_clusters: G,
+      dropped_single_rep_tasks: singleRepTasks,
+      replicates_per_task: repsSummary,
+      mean_score: meanScore,
+      within_task_sd: withinTaskSd,
+      between_cluster_sd: betweenClusterSd,
+      se_aa: seAa,
+      null_diff_ci: [ciLo, ciHi],
+      null_diff_half_width: halfWidth,
+      null_diff_max_abs: maxAbs,
+      effective_mde: effectiveMde,
+      zero_variance: false,
+      estimated_clusters_for_null_floor: estNullClusters,
+      estimated_clusters_for_mde: estMdeClusters,
+      reasons,
+      warnings,
+    });
+  }
+
+  // ---- Unpaired mode: randomly split G clusters into two disjoint halves of floor(G/2) ----
+  const G = clusterMeans.length;
+  if (G < minClusters) {
+    reasons.push(`insufficient_clusters: unpaired A/A preflight found ${G} cluster(s), need at least ${minClusters}`);
+    return makeFailReport(G);
+  }
+
+  const halfG = Math.floor(G / 2);
+  const sBetweenVar = betweenClusterVar ?? 0;
+  const seAa = Math.sqrt((2 * sBetweenVar) / halfG) * scale;
+
+  if (sBetweenVar === 0) {
+    warnings.push('Zero between-cluster variance across all clusters (unpaired noise floor = 0).');
+    if (units === 'points' && meanScore !== null && (meanScore === 0 || meanScore === 100)) {
+      warnings.push(
+        'All clusters sit at 0% or 100%; verify non-ceiling/non-floor headroom separately before counting a wave.',
+      );
+    }
+    return AaPreflightReportSchema.parse({
+      schema: AA_PREFLIGHT_SCHEMA,
+      status: 'pass',
+      mode,
+      units,
+      cell: activeCell,
+      mdd: opts.mdd,
+      alpha,
+      power,
+      draws,
+      seed,
+      n_scored_trials: scored.length,
+      n_excluded_trials: excludedCount,
+      n_tasks: sortedTaskIds.length,
+      n_clusters: G,
+      n_eligible_clusters: G,
+      dropped_single_rep_tasks: 0,
+      replicates_per_task: repsSummary,
+      mean_score: meanScore,
+      within_task_sd: withinTaskSd,
+      between_cluster_sd: 0,
+      se_aa: 0,
+      null_diff_ci: [0, 0],
+      null_diff_half_width: 0,
+      null_diff_max_abs: 0,
+      effective_mde: 0,
+      zero_variance: true,
+      estimated_clusters_for_null_floor: G,
+      estimated_clusters_for_mde: G,
+      reasons: [],
+      warnings,
+    });
+  }
+
+  const diffs = new Array<number>(draws);
+  const idxArr = Array.from({ length: G }, (_, i) => i);
+  for (let b = 0; b < draws; b++) {
+    shuffleInPlace(idxArr, rng);
+    let sumA1 = 0;
+    let sumA2 = 0;
+    for (let j = 0; j < halfG; j++) {
+      sumA1 += clusterMeans[idxArr[j]!]!;
+      sumA2 += clusterMeans[idxArr[halfG + j]!]!;
+    }
+    diffs[b] = ((sumA2 - sumA1) / halfG) * scale;
+  }
+
+  diffs.sort((a, b) => a - b);
+  const ciLo = linearQuantile(diffs, alpha / 2);
+  const ciHi = linearQuantile(diffs, 1 - alpha / 2);
+  const halfWidth = Math.max(0, (ciHi - ciLo) / 2);
+  const maxAbs = Math.max(Math.abs(ciLo), Math.abs(ciHi));
+  const effectiveMde = (zCrit + zPower) * seAa;
+
+  const estNullClusters = halfWidth > 0 ? Math.max(G, Math.ceil(G * (halfWidth / opts.mdd) ** 2)) : G;
+  const estMdeClusters = effectiveMde > 0 ? Math.max(G, Math.ceil(G * (effectiveMde / opts.mdd) ** 2)) : G;
+
+  const exceeds = halfWidth > opts.mdd + 1e-12;
+  if (exceeds) {
+    reasons.push(
+      `noise_floor_exceeds_mdd: empirical unpaired A/A ${Math.round((1 - alpha) * 100)}% null half-width (${halfWidth.toFixed(3)} ${units}) exceeds preregistered MDD (${opts.mdd} ${units}); need ~ ${estNullClusters} clusters for null floor or ~ ${estMdeClusters} clusters for ${Math.round(power * 100)}% power`,
+    );
+  }
+
+  return AaPreflightReportSchema.parse({
+    schema: AA_PREFLIGHT_SCHEMA,
+    status: exceeds ? 'fail' : 'pass',
+    mode,
+    units,
+    cell: activeCell,
+    mdd: opts.mdd,
+    alpha,
+    power,
+    draws,
+    seed,
+    n_scored_trials: scored.length,
+    n_excluded_trials: excludedCount,
+    n_tasks: sortedTaskIds.length,
+    n_clusters: G,
+    n_eligible_clusters: G,
+    dropped_single_rep_tasks: 0,
+    replicates_per_task: repsSummary,
+    mean_score: meanScore,
+    within_task_sd: withinTaskSd,
+    between_cluster_sd: betweenClusterSd,
+    se_aa: seAa,
+    null_diff_ci: [ciLo, ciHi],
+    null_diff_half_width: halfWidth,
+    null_diff_max_abs: maxAbs,
+    effective_mde: effectiveMde,
+    zero_variance: false,
+    estimated_clusters_for_null_floor: estNullClusters,
+    estimated_clusters_for_mde: estMdeClusters,
+    reasons,
+    warnings,
+  });
+}
+
+export function formatAaPreflightSummary(report: AaPreflightReport): string {
+  const unitLabel = report.units === 'points' ? 'pts' : 'units';
+  const ciPct = Math.round((1 - report.alpha) * 100);
+  const lines = [
+    `aa-preflight: ${report.status.toUpperCase()} (mode=${report.mode}, clusters=${report.n_eligible_clusters}/${report.n_clusters}, scored=${report.n_scored_trials}, mdd=${report.mdd} ${unitLabel})`,
+  ];
+  if (report.within_task_sd !== null) {
+    lines.push(`  within_task_sd: ${report.within_task_sd.toFixed(3)} ${unitLabel}`);
+  }
+  if (report.null_diff_ci !== null && report.null_diff_half_width !== null) {
+    lines.push(
+      `  null_diff_${ciPct}%_ci: [${report.null_diff_ci[0].toFixed(3)}, ${report.null_diff_ci[1].toFixed(3)}] ${unitLabel} (half-width ${report.null_diff_half_width.toFixed(3)} ${unitLabel})`,
+    );
+  }
+  if (report.effective_mde !== null) {
+    lines.push(`  effective_mde (${Math.round(report.power * 100)}% power): ${report.effective_mde.toFixed(3)} ${unitLabel}`);
+  }
+  for (const r of report.reasons) lines.push(`  FAIL: ${r}`);
+  for (const w of report.warnings) lines.push(`  WARN: ${w}`);
+  return lines.join('\n');
+}
+
+// ---- CLI -----------------------------------------------------------------------------------------------------------
+
+function parseArgs(argv: string[]) {
+  const singles = new Map<string, string>();
+  const flags = new Set<string>();
+  const valueFlags = new Set([
+    '--input',
+    '--mdd',
+    '--alpha',
+    '--power',
+    '--draws',
+    '--seed',
+    '--mode',
+    '--units',
+    '--cell',
+    '--arm',
+    '--manifest',
+    '--min-clusters',
+    '--out',
+  ]);
+  const boolFlags = new Set(['--json', '--strict-replicates', '--help', '-h']);
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (boolFlags.has(a)) {
+      flags.add(a);
+    } else if (valueFlags.has(a)) {
+      const next = argv[i + 1];
+      if (next === undefined || next === '' || (next.startsWith('--') && (valueFlags.has(next) || boolFlags.has(next)))) {
+        throw new Error(`missing value for ${a}`);
+      }
+      singles.set(a, next);
+      i++;
+    } else {
+      throw new Error(`unknown argument: ${a}`);
+    }
+  }
+  return { singles, flags };
+}
+
+function readNum(singles: Map<string, string>, flag: string, fallback: number): number {
+  const raw = singles.get(flag);
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new Error(`invalid numeric value for ${flag}: ${raw}`);
+  return n;
+}
+
+function usage(): string {
+  return [
+    'Usage:',
+    '  bun scripts/eval-rigor/aa-preflight.ts --input <trials.jsonl|json> --mdd <points>',
+    '      [--mode paired|unpaired] [--units points|raw] [--cell <id>] [--manifest <manifest.json>]',
+    '      [--alpha 0.05] [--power 0.8] [--draws 2000] [--seed 20261206] [--min-clusters 2]',
+    '      [--strict-replicates] [--json] [--out <aa-preflight.json>]',
+  ].join('\n');
+}
+
+if (import.meta.main) {
+  try {
+    const { singles, flags } = parseArgs(process.argv.slice(2));
+    if (flags.has('--help') || flags.has('-h')) {
+      console.log(usage());
+      process.exit(0);
+    }
+
+    const inputPath = singles.get('--input');
+    const mddRaw = singles.get('--mdd');
+    if (!inputPath) throw new Error('missing required --input <trials.jsonl|json>');
+    if (mddRaw === undefined) throw new Error('missing required --mdd <points>');
+    const mdd = Number(mddRaw);
+    if (!Number.isFinite(mdd)) throw new Error(`invalid --mdd: ${mddRaw}`);
+
+    const modeRaw = singles.get('--mode') ?? 'paired';
+    const mode = AaModeSchema.parse(modeRaw);
+    const unitsRaw = singles.get('--units') ?? 'points';
+    const units = AaUnitsSchema.parse(unitsRaw);
+
+    const cellFlag = singles.get('--cell') ?? singles.get('--arm');
+    if (singles.has('--cell') && singles.has('--arm') && singles.get('--cell') !== singles.get('--arm')) {
+      throw new Error('conflicting --cell and --arm values');
+    }
+
+    const minClustersRaw = singles.get('--min-clusters');
+    const minClusters = minClustersRaw !== undefined ? Number(minClustersRaw) : undefined;
+    if (minClusters !== undefined && !Number.isSafeInteger(minClusters)) {
+      throw new Error(`invalid --min-clusters: ${minClustersRaw}`);
+    }
+
+    const observations = loadAaObservations(inputPath, {
+      units,
+      manifestPath: singles.get('--manifest'),
+    });
+
+    const report = runAaPreflight(observations, {
+      mdd,
+      alpha: readNum(singles, '--alpha', DEFAULT_AA_ALPHA),
+      power: readNum(singles, '--power', DEFAULT_AA_POWER),
+      draws: readNum(singles, '--draws', DEFAULT_AA_DRAWS),
+      seed: readNum(singles, '--seed', DEFAULT_AA_SEED),
+      mode,
+      units,
+      cell: cellFlag,
+      minClusters,
+      strictReplicates: flags.has('--strict-replicates'),
+    });
+
+    const outPath = singles.get('--out');
+    if (outPath) {
+      const absOut = resolve(outPath);
+      mkdirSync(dirname(absOut), { recursive: true });
+      writeFileSync(absOut, JSON.stringify(report, null, 2) + '\n');
+    }
+
+    if (flags.has('--json')) {
+      process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+    } else {
+      console.log(formatAaPreflightSummary(report));
+    }
+    process.exit(report.status === 'pass' ? 0 : 1);
+  } catch (err) {
+    console.error(`aa-preflight: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(2);
+  }
+}
