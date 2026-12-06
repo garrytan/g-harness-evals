@@ -355,9 +355,9 @@ test('every committed preregistration still loads; only the gbrain arm, the comp
         expect(c.gbrain).toEqual({ surface: 'starter', install: c.harness === 'qm' ? 'mcp' : 'gbrain-installer', llm: 'proxy', extraction_model: 'anthropic:claude-haiku-5-5' });
       }
       else if (p.run_id === 'owner-identity-b2-2026-12') {
-        // The owner-identity bank 2 confirmatory wave at gbrain v0.60.809.0 (2006bf8f), cap $1,100: 20 cells across Claude Code, Codex, OpenClaw and QM.
+        // The owner-identity bank 2 confirmatory wave at gbrain v0.60.809.0 (2006bf8f), cap $1,250: 20 cells across Claude Code, Codex, OpenClaw and QM.
         expect(c.split).toBe('heldout'); expect(c.task_set).toBe('owner-identity-b2'); expect(c.repetitions).toBe(3); expect(c.preamble).toBe('tasks/multiuser/_shared/preamble.owner-identity.md');
-        expect(p.spend_cap_usd).toBe(1100); expect(p.gbrain_commit).toBe('2006bf8fa90e10c44f173e8a0519f7d5f7966708'); expect(p.gbrain_surface_tools).toEqual({ starter: 32 }); expect(p.cells).toHaveLength(20);
+        expect(p.spend_cap_usd).toBe(1250); expect(p.gbrain_commit).toBe('2006bf8fa90e10c44f173e8a0519f7d5f7966708'); expect(p.gbrain_surface_tools).toEqual({ starter: 32 }); expect(p.cells).toHaveLength(20);
         if (!c.gbrain) { expect(c.notes).toBe(true); continue; }
         expect(c.gbrain).toEqual({ surface: 'starter', install: c.harness === 'qm' ? 'mcp' : 'gbrain-installer', llm: 'proxy', extraction_model: 'anthropic:claude-haiku-5-5' });
       }

@@ -1,15 +1,15 @@
 {
   "schema": "plan-cost/1",
-  "generated_at": "2026-12-06T00:44:15.566Z",
+  "generated_at": "2026-12-06T01:21:51.002Z",
   "run_id": "owner-identity-b2-2026-12",
   "verdict": "under",
   "plan_files": [
     {
       "path": "docs/benchmarks/2026-12-06-owner-identity-b2/prereg.json",
-      "sha256": "7db3447bce4099c83a6c3034b49c12006fc3992dd41f56184c352d7ec93a1b94"
+      "sha256": "c59cd83317b0070128c4d8db3f6232bef33ebfc14698bde85ca31e62fd75e170"
     }
   ],
-  "stop_usd": 1100,
+  "stop_usd": 1250,
   "stop_source": "stop from PREREGISTRATION.md",
   "inputs": {
     "pilot": [
@@ -82,32 +82,40 @@
     "results": [],
     "ledgers": [
       {
-        "name": "stage0-qm.ledger.sqlite",
-        "usd": 4.60009274
-      },
-      {
-        "name": "stage0-codex-gc.ledger.sqlite",
-        "usd": 0.937413745
-      },
-      {
         "name": "stage0-cc-il.ledger.sqlite",
         "usd": 3.93630005
-      },
-      {
-        "name": "stage0-codex-il.ledger.sqlite",
-        "usd": 1.42224353
-      },
-      {
-        "name": "stage0-oc-il.ledger.sqlite",
-        "usd": 9.623341875
       },
       {
         "name": "stage0-cc-gc.ledger.sqlite",
         "usd": 0.46888569
       },
       {
+        "name": "stage0-codex-il.ledger.sqlite",
+        "usd": 1.42224353
+      },
+      {
+        "name": "stage0-codex-gc.ledger.sqlite",
+        "usd": 0.937413745
+      },
+      {
+        "name": "stage0-oc-il.ledger.sqlite",
+        "usd": 9.623341875
+      },
+      {
+        "name": "stage0-qm.ledger.sqlite",
+        "usd": 4.60009274
+      },
+      {
         "name": "stage0-verified-chatgpt.ledger.sqlite",
         "usd": 0.000627175
+      },
+      {
+        "name": "stage0-rowp-shipped.ledger.sqlite",
+        "usd": 0.003005295
+      },
+      {
+        "name": "stage0-rowp-opus.ledger.sqlite",
+        "usd": 0.1071564
       }
     ],
     "vm": [],
@@ -115,7 +123,7 @@
   },
   "projection": {
     "run_id": "owner-identity-b2-2026-12",
-    "stop_usd": 1100,
+    "stop_usd": 1250,
     "cells": [
       {
         "id": "cc-opus-n",
@@ -539,14 +547,14 @@
       }
     ],
     "unpriced": [],
-    "spent_usd": 20.988904805,
+    "spent_usd": 21.099066500000003,
     "vm_spent_usd": 0,
     "own_usd": null,
     "remaining_usd": 754.13093221425,
     "remaining_upper_usd": 1004.6029305112502,
     "vm_remaining_usd": 33.37944194841667,
-    "total_usd": 808.4992789676667,
-    "total_upper_usd": 1058.971277264667,
+    "total_usd": 808.6094406626667,
+    "total_upper_usd": 1059.081438959667,
     "lower_bound": false,
     "over_stop": false,
     "upper_over_stop": false
