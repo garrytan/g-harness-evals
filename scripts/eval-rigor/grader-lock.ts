@@ -689,12 +689,14 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
   const addedMap = new Map<string, { actual_sha256: string; actual_bytes: number }>();
   const symlinkEscapeMap = new Map<string, string>();
   const nonRegularMap = new Map<string, string>();
-  const lockedPaths = new Set<string>();
-  let verifiedFiles = 0;
+  const lockedByPath = new Map<string, LockedFileEntry>();
+  const verifiedSet = new Set<string>();
+  const modifiedPaths = new Set<string>();
+  const modeChangedPaths = new Set<string>();
 
   // 1. Verify every locked path directly.
   for (const entry of manifest.files) {
-    lockedPaths.add(entry.path);
+    lockedByPath.set(entry.path, entry);
     const inspected = inspectPathUnderRoot(rootReal, entry.path);
     if (inspected.kind === 'symlink_escape') {
       symlinkEscapeMap.set(entry.path, inspected.detail);
@@ -709,6 +711,7 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
         inspected.symlink_target !== entry.symlink_target ||
         inspected.canonical_path !== entry.canonical_path;
       if (contentChanged) {
+        modifiedPaths.add(entry.path);
         modified.push({
           path: entry.path,
           expected_sha256: entry.sha256,
@@ -718,6 +721,7 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
         });
       }
       if (execChanged) {
+        modeChangedPaths.add(entry.path);
         modeChanged.push({
           path: entry.path,
           expected_executable: entry.executable,
@@ -735,12 +739,12 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
         nonRegularMap.set(entry.path, detail);
       }
       if (!contentChanged && !execChanged && !linkChanged) {
-        verifiedFiles++;
+        verifiedSet.add(entry.path);
       }
     }
   }
 
-  // 2. Re-expand every locked pattern to catch newly added files or planted escaping symlinks.
+  // 2. Re-expand every locked pattern to catch newly added files, escaping symlinks, and any concurrent drift on locked files.
   for (const rawPattern of manifest.patterns) {
     let pattern: string;
     try {
@@ -757,11 +761,43 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
       if (!nonRegularMap.has(p)) nonRegularMap.set(p, detail);
     }
     for (const [relPath, meta] of res.files.entries()) {
-      if (!lockedPaths.has(relPath)) {
+      const entry = lockedByPath.get(relPath);
+      if (!entry) {
         addedMap.set(relPath, { actual_sha256: meta.sha256, actual_bytes: meta.bytes });
+      } else {
+        if (meta.sha256 !== entry.sha256 && !modifiedPaths.has(relPath)) {
+          modifiedPaths.add(relPath);
+          verifiedSet.delete(relPath);
+          modified.push({
+            path: relPath,
+            expected_sha256: entry.sha256,
+            actual_sha256: meta.sha256,
+            expected_bytes: entry.bytes,
+            actual_bytes: meta.bytes,
+          });
+        }
+        if ((meta.exec_mode !== entry.exec_mode || meta.executable !== entry.executable) && !modeChangedPaths.has(relPath)) {
+          modeChangedPaths.add(relPath);
+          verifiedSet.delete(relPath);
+          modeChanged.push({
+            path: relPath,
+            expected_executable: entry.executable,
+            actual_executable: meta.executable,
+            expected_exec_mode: entry.exec_mode,
+            actual_exec_mode: meta.exec_mode,
+          });
+        }
+        if ((meta.symlink_target !== entry.symlink_target || meta.canonical_path !== entry.canonical_path) && !nonRegularMap.has(relPath)) {
+          verifiedSet.delete(relPath);
+          nonRegularMap.set(
+            relPath,
+            `resolved path or symlink target changed during pattern verification (expected canonical=${entry.canonical_path}, got ${meta.canonical_path})`,
+          );
+        }
       }
     }
   }
+  const verifiedFiles = verifiedSet.size;
 
   modified.sort((a, b) => comparePosix(a.path, b.path));
   modeChanged.sort((a, b) => comparePosix(a.path, b.path));

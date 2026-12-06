@@ -693,8 +693,14 @@ function readLinuxProcPpidAndPgid(pid: number): { ppid: number; pgid: number } |
   }
 }
 
-const UNCAUGHT_EXCEPTION_RE =
-  /(?:Traceback \(most recent call last\):|\b(?:TypeError|ReferenceError|SyntaxError|RangeError|URIError|EvalError|ImportError|ModuleNotFoundError|NameError|AttributeError|IndentationError|KeyError|ZeroDivisionError):|UnhandledPromiseRejection|^\s*panic:)/m;
+const DIRECT_CRASH_RE = /(?:Traceback \(most recent call last\):|UnhandledPromiseRejection|^\s*panic:)/m;
+const ERROR_HEADER_RE = /(?:^error:\s|\b\w*Error:\s|\bE[A-Z]{2,}:\s)/m;
+const STACK_OR_RUNTIME_FOOTER_RE = /(?:^\s+at\s+\S+|^Bun v\d+\.\d+|^Node\.js v\d+\.\d+)/m;
+
+function isUncaughtRuntimeCrash(stderr: string): boolean {
+  if (DIRECT_CRASH_RE.test(stderr)) return true;
+  return ERROR_HEADER_RE.test(stderr) && STACK_OR_RUNTIME_FOOTER_RE.test(stderr);
+}
 
 function shellSingleQuote(s: string): string {
   return `'${s.replace(/'/g, "'\\''")}'`;
@@ -983,7 +989,7 @@ async function invokeGraderCommand(
         return;
       }
       // Uncaught runtime exceptions (Python tracebacks, JS/Bun TypeError/SyntaxError/ReferenceError, panics) without a structured fail verdict never count as caught mutations.
-      if (status !== 0 && parsed.structuredVerdict !== 'fail' && UNCAUGHT_EXCEPTION_RE.test(stderr)) {
+      if (status !== 0 && parsed.structuredVerdict !== 'fail' && isUncaughtRuntimeCrash(stderr)) {
         finish({
           observed: 'fail',
           execError: `Grader command crashed with an uncaught runtime exception (exit ${String(status)}): ${stderr.trim().slice(0, 240)}`,

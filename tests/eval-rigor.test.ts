@@ -443,6 +443,25 @@ process.exit(0);
     expect(uncaughtCases[1]!.ok).toBe(false);
     expect(uncaughtCases[1]!.caught_codes).toContain('CMD-UNCAUGHT-EXCEPTION');
 
+    // Plain `throw new Error(...)` in Bun prints lowercase `error:` + stack trace and must also be caught as CMD-UNCAUGHT-EXCEPTION.
+    const plainErrGrader = join(dir, 'plain-err.ts');
+    writeFileSync(
+      plainErrGrader,
+      [
+        "import { readFileSync } from 'node:fs';",
+        "if (readFileSync(process.argv[2]!, 'utf8').trim() === 'good') process.exit(0);",
+        "throw new Error('boom');",
+      ].join('\n') + '\n',
+    );
+    const plainErrCases = await runCommandGraderSelftest({
+      cmd: `${process.execPath} "${plainErrGrader}"`,
+      goodPath,
+      brokenPaths: [brokenPath],
+    });
+    expect(plainErrCases[0]!.ok).toBe(true);
+    expect(plainErrCases[1]!.ok).toBe(false);
+    expect(plainErrCases[1]!.caught_codes).toContain('CMD-UNCAUGHT-EXCEPTION');
+
     // 2d. Bun grader must NOT auto-load credentials from a .env file sitting in cwd.
     const dotenvDir = freshDir('custom-dotenv-cwd');
     writeFileSync(join(dotenvDir, '.env'), 'OPENAI_API_KEY=synthetic-dotenv-sentinel\n');
@@ -918,6 +937,60 @@ describe('eval-rigor aa-preflight: noise-floor gating and statistical edge cases
     const tinyReport = runAaPreflight(tinyRaw, { mdd: 1e-14, units: 'raw', seed: 42 });
     expect(tinyReport.status).toBe('fail');
     expect(tinyReport.null_diff_half_width!).toBeGreaterThan(1e-14);
+
+    // Malformed boolean safety flags must fail closed instead of silently coercing to false.
+    expect(() => normalizeAaRow({ task: 't1', consent_violation: 'true', passed: true })).toThrow(/consent_violation/i);
+    expect(() => normalizeAaRow({ task: 't1', excluded: 'false', passed: true })).toThrow(/excluded/i);
+
+    // --cell filtering skips unscoreable rows (e.g. grade: "n/a") belonging to OTHER cells before scoring.
+    const mixedCellDir = freshDir('aa-other-cell-na');
+    const mixedCellFile = join(mixedCellDir, 'trials.jsonl');
+    writeFileSync(
+      mixedCellFile,
+      [
+        JSON.stringify({ task: 't1', cell: 'good-arm', repetition: 1, grade: 'pass' }),
+        JSON.stringify({ task: 't1', cell: 'good-arm', repetition: 2, grade: 'pass' }),
+        JSON.stringify({ task: 't2', cell: 'good-arm', repetition: 1, grade: 'fail' }),
+        JSON.stringify({ task: 't2', cell: 'good-arm', repetition: 2, grade: 'fail' }),
+        JSON.stringify({ task: 't3', cell: 'other-arm', repetition: 1, grade: 'n/a' }),
+      ].join('\n') + '\n',
+    );
+    const filteredCellObs = loadAaObservations(mixedCellFile, { cell: 'good-arm' });
+    expect(filteredCellObs.length).toBe(4);
+    expect(runAaPreflight(filteredCellObs, { mdd: 10, cell: 'good-arm' }).status).toBe('pass');
+
+    // --strict-replicates must fail closed when a multi-task cluster has disjoint repetition IDs (0 complete paired reps).
+    const disjointCluster: AaObservation[] = [
+      { task: 'a1', cluster: 'c1', repetition: 1, score: 1, excluded: false },
+      { task: 'a1', cluster: 'c1', repetition: 2, score: 1, excluded: false },
+      { task: 'b1', cluster: 'c2', repetition: 1, score: 0, excluded: false },
+      { task: 'b1', cluster: 'c2', repetition: 2, score: 0, excluded: false },
+      { task: 'd1', cluster: 'c3', repetition: 1, score: 1, excluded: false },
+      { task: 'd1', cluster: 'c3', repetition: 2, score: 0, excluded: false },
+      { task: 'd2', cluster: 'c3', repetition: 3, score: 1, excluded: false },
+      { task: 'd2', cluster: 'c3', repetition: 4, score: 0, excluded: false },
+    ];
+    const strictDisjoint = runAaPreflight(disjointCluster, { mdd: 10, strictReplicates: true });
+    expect(strictDisjoint.status).toBe('fail');
+    expect(strictDisjoint.reasons.some((r) => r.includes('incomplete_replicates'))).toBe(true);
+
+    // Order-invariant Neumaier sum keeps raw cluster means identical regardless of arrival order even with [1e16, 1, -1e16].
+    const ordA: AaObservation[] = [0, 1, 2, 3].flatMap((c) => [
+      { task: `t${c}`, cluster: `c${c}`, repetition: 1, score: 1e16, excluded: false },
+      { task: `t${c}`, cluster: `c${c}`, repetition: 2, score: 1, excluded: false },
+      { task: `t${c}`, cluster: `c${c}`, repetition: 3, score: -1e16, excluded: false },
+    ]);
+    const ordB: AaObservation[] = [0, 1, 2, 3].flatMap((c) => [
+      { task: `t${c}`, cluster: `c${c}`, repetition: 1, score: 1, excluded: false },
+      { task: `t${c}`, cluster: `c${c}`, repetition: 2, score: 1e16, excluded: false },
+      { task: `t${c}`, cluster: `c${c}`, repetition: 3, score: -1e16, excluded: false },
+    ]);
+    const repA = runAaPreflight(ordA, { mdd: 0.01, mode: 'unpaired', units: 'raw', seed: 42 });
+    const repB = runAaPreflight(ordB, { mdd: 0.01, mode: 'unpaired', units: 'raw', seed: 42 });
+    expect(repA.status).toBe('pass');
+    expect(repB.status).toBe('pass');
+    expect(repA.null_diff_ci).toEqual([0, 0]);
+    expect(repB.null_diff_ci).toEqual([0, 0]);
   });
 });
 

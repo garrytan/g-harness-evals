@@ -193,7 +193,18 @@ export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): 
   // Preserve id as trial_id when task/task_id already identifies the task (matching lane-matrix.ts).
   const rawTrialId = obj.trial_id ?? (hasExplicitTaskField ? obj.id : undefined);
   const trialId = typeof rawTrialId === 'string' && rawTrialId.trim().length > 0 ? rawTrialId.trim() : undefined;
-  const termination = typeof obj.termination === 'string' ? obj.termination : undefined;
+  if (obj.termination !== undefined && obj.termination !== null) {
+    if (typeof obj.termination !== 'string' || obj.termination.trim().length === 0) {
+      throw new Error(`${label}: termination must be a non-empty string when provided, received ${JSON.stringify(obj.termination)}`);
+    }
+  }
+  const termination = typeof obj.termination === 'string' ? obj.termination.trim() : undefined;
+  if (obj.excluded !== undefined && typeof obj.excluded !== 'boolean') {
+    throw new Error(`${label}: excluded must be a boolean when provided, received ${JSON.stringify(obj.excluded)}`);
+  }
+  if (obj.consent_violation !== undefined && typeof obj.consent_violation !== 'boolean') {
+    throw new Error(`${label}: consent_violation must be a boolean when provided, received ${JSON.stringify(obj.consent_violation)}`);
+  }
   const excluded = obj.excluded === true || (termination !== undefined && EXCLUDED_TERMINATIONS.has(termination));
 
   if (excluded) {
@@ -256,6 +267,8 @@ export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): 
 export interface LoadAaObservationsOptions {
   units?: AaUnits;
   manifestPath?: string;
+  /** Optional cell/arm selector: when set, skip rows from other cells before scoring so unscoreable other-cell rows do not abort loading. */
+  cell?: string;
 }
 
 /** Load same-arm trial observations from JSONL or JSON (array or { trials | rows }). */
@@ -341,17 +354,50 @@ export function loadAaObservations(inputPath: string, opts: LoadAaObservationsOp
     throw new Error(`no trial rows found in ${abs}`);
   }
 
-  return rawRows.map((row, idx) => normalizeAaRow(row, { units: opts.units, rowIndex: idx }));
+  const out: AaObservation[] = [];
+  for (let idx = 0; idx < rawRows.length; idx++) {
+    const row = rawRows[idx];
+    if (opts.cell !== undefined && row && typeof row === 'object' && !Array.isArray(row)) {
+      const rec = row as Record<string, unknown>;
+      const rowCell = typeof rec.cell === 'string' ? rec.cell.trim() : undefined;
+      const rowArm = typeof rec.arm === 'string' ? rec.arm.trim() : undefined;
+      if (rowCell !== opts.cell && rowArm !== opts.cell) {
+        continue;
+      }
+    }
+    out.push(normalizeAaRow(row, { units: opts.units, rowIndex: idx }));
+  }
+  if (opts.cell !== undefined && out.length === 0) {
+    throw new Error(`no rows matched --cell/--arm ${JSON.stringify(opts.cell)} in ${abs}`);
+  }
+  return out;
 }
 
 // ---- Statistics helpers --------------------------------------------------------------------------------------------
 
+/** Order-invariant, Neumaier-compensated sum so large/small raw values (e.g. [1e16, 1, -1e16]) never lose precision or depend on arrival order. */
+function stableSum(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => Math.abs(b) - Math.abs(a) || a - b);
+  let sum = 0;
+  let c = 0;
+  for (const x of sorted) {
+    const t = sum + x;
+    if (Math.abs(sum) >= Math.abs(x)) c += (sum - t) + x;
+    else c += (x - t) + sum;
+    sum = t;
+  }
+  return sum + c;
+}
+
+function stableMean(values: readonly number[]): number {
+  return values.length > 0 ? stableSum(values) / values.length : 0;
+}
+
 function sampleVariance(values: readonly number[]): number {
   const n = values.length;
   if (n < 2) return 0;
-  let sum = 0;
-  for (const v of values) sum += v;
-  const meanVal = sum / n;
+  const meanVal = stableMean(values);
   let sq = 0;
   for (const v of values) {
     const d = v - meanVal;
@@ -631,20 +677,20 @@ export function runAaPreflight(
   }
   const withinTaskSd = dfWithin > 0 ? Math.sqrt(ssWithin / dfWithin) * scale : null;
 
-  // Cluster means and between-cluster SD.
+  // Cluster means and between-cluster SD (order-invariant compensated summation).
   const clusterMeans: number[] = [];
   for (const cid of sortedClusterIds) {
     const tMap = clusterMap.get(cid)!;
     const tIds = [...tMap.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    let taskMeanSum = 0;
+    const taskMeans: number[] = [];
     for (const tid of tIds) {
       const vals = tMap.get(tid)!;
-      taskMeanSum += vals.reduce((s, v) => s + v.score, 0) / vals.length;
+      taskMeans.push(stableMean(vals.map((v) => v.score)));
     }
-    clusterMeans.push(taskMeanSum / tIds.length);
+    clusterMeans.push(stableMean(taskMeans));
   }
   const meanScore = clusterMeans.length > 0
-    ? (clusterMeans.reduce((s, v) => s + v, 0) / clusterMeans.length) * scale
+    ? stableMean(clusterMeans) * scale
     : null;
   const betweenClusterVar = clusterMeans.length >= 2 ? sampleVariance(clusterMeans) : null;
   const betweenClusterSd = betweenClusterVar !== null ? Math.sqrt(betweenClusterVar) * scale : null;
@@ -738,10 +784,7 @@ export function runAaPreflight(
           );
         }
         if (completeRepKeys.length < 2) continue;
-        const repMeans = completeRepKeys.map((k) => {
-          const vals = byRep.get(k)!;
-          return vals.reduce((s, v) => s + v, 0) / vals.length;
-        });
+        const repMeans = completeRepKeys.map((k) => stableMean(byRep.get(k)!));
         eligibleClusters.push({
           cluster: cid,
           repMeans,
@@ -765,8 +808,16 @@ export function runAaPreflight(
       reasons.push(`insufficient_clusters: found ${eligibleClusters.length} eligible paired cluster(s), need at least ${minClusters}`);
       return makeFailReport(eligibleClusters.length);
     }
-    if (strictReplicates && singleRepTasks > 0) {
-      reasons.push(`incomplete_replicates: ${singleRepTasks} task(s) had < 2 scored replicates under --strict-replicates`);
+    const droppedClusters = sortedClusterIds.length - eligibleClusters.length;
+    if (droppedClusters > 0) {
+      warnings.push(
+        `${droppedClusters} cluster(s) could not supply >= 2 complete paired repetitions and were excluded from paired A/A splits.`,
+      );
+    }
+    if (strictReplicates && (singleRepTasks > 0 || droppedClusters > 0)) {
+      reasons.push(
+        `incomplete_replicates: ${singleRepTasks} task(s) had < 2 scored replicates and ${droppedClusters} cluster(s) lacked >= 2 complete paired repetitions under --strict-replicates`,
+      );
       return makeFailReport(eligibleClusters.length);
     }
 
@@ -1162,6 +1213,7 @@ if (import.meta.main) {
     const observations = loadAaObservations(inputPath, {
       units,
       manifestPath: singles.get('--manifest'),
+      cell: cellFlag,
     });
 
     const report = runAaPreflight(observations, {
