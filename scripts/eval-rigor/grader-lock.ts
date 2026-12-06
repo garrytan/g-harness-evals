@@ -372,7 +372,7 @@ function expandPatternSafe(rootReal: string, pattern: string): SubtreeScanResult
       return { files, symlinkEscapes };
     }
     if (inspected.kind === 'directory') {
-      return walkSubtreeSafe(rootReal, pattern, { includeGit, includeNodeModules });
+      return walkSubtreeSafe(rootReal, pattern, { includeGit, includeNodeModules: true });
     }
     return { files, symlinkEscapes };
   }
@@ -381,7 +381,7 @@ function expandPatternSafe(rootReal: string, pattern: string): SubtreeScanResult
   const matcher = new Bun.Glob(pattern);
   return walkSubtreeSafe(rootReal, prefix, {
     includeGit,
-    includeNodeModules,
+    includeNodeModules: includeNodeModules || prefix.length > 0,
     filterGlob: matcher,
   });
 }

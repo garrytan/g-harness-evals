@@ -408,10 +408,17 @@ export function runAaPreflight(
     activeCell = [...distinctCells][0]!;
   }
 
+  const seenTrialIds = new Set<string>();
   const scored: Array<{ task: string; cluster: string; score: number }> = [];
   let excludedCount = 0;
   for (let i = 0; i < filtered.length; i++) {
     const row = filtered[i]!;
+    if (row.trial_id !== undefined) {
+      if (seenTrialIds.has(row.trial_id)) {
+        throw new Error(`Duplicate trial_id detected: ${JSON.stringify(row.trial_id)}`);
+      }
+      seenTrialIds.add(row.trial_id);
+    }
     if (row.excluded) {
       excludedCount++;
       continue;

@@ -79,6 +79,6 @@ bun scripts/eval-rigor/grader-lock.ts verify \
   --json
 ```
 
-`verify` re-hashes every locked file and re-expands every locked pattern against `--root` (default current working directory). It fails closed (exit `1`) on any modified file, missing file, newly added file matching a locked glob or directory, non-regular file swap, lockfile `manifest_sha256` mismatch, or symlink escaping `--root` (including intermediate directory symlinks and broken or cyclic symlinks).
+`verify` re-hashes every locked file and re-expands every locked pattern against `--root` (default current working directory). It fails closed (exit `1`) on any modified file, missing file, newly added file matching a locked glob or directory, non-regular file swap, lockfile `manifest_sha256` mismatch, or symlink escaping `--root` (including intermediate directory symlinks and broken or cyclic symlinks). Locked directories and subtree globs hash local `node_modules/` dependencies too; `.git` directories (and repo-root `node_modules/` on root-level globs) are skipped unless explicitly named in `--files`.
 
 Schemas: `grader-lock/1` and `grader-lock-verify/1`. Exit codes: `0` clean lock or clean verification, `1` tampering or drift detected, `2` invalid arguments, unmatched pattern on lock, unsafe path, or unreadable lockfile.

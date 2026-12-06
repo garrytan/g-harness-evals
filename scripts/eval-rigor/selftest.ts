@@ -29,7 +29,7 @@
  *   2  invalid CLI arguments or missing fixture files
  */
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createNetServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -670,75 +670,127 @@ function parseGraderJsonOutput(stdout: string): ParsedGraderOutput {
   return { structuredVerdict: null, codes: [] };
 }
 
-function invokeGraderCommand(
+function killProcessGroup(pid: number | undefined): void {
+  if (pid === undefined || pid <= 0) return;
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Process already exited.
+    }
+  }
+}
+
+async function invokeGraderCommand(
   cmd: string,
   targetPath: string,
-  role: 'good' | 'broken',
   timeoutMs: number,
   cwd: string,
-): { observed: 'pass' | 'fail'; execError: string | null; codes: string[]; exitCode: number | null; durationMs: number } {
+): Promise<{ observed: 'pass' | 'fail'; execError: string | null; codes: string[]; exitCode: number | null; durationMs: number }> {
   const absTarget = resolve(targetPath);
   const hasPlaceholder = /\{(?:path|candidate)\}/.test(cmd);
   // Substitute placeholders with "$1" and pass absTarget as argv $1 so file paths are never interpolated into shell code.
+  // Never pass expected good/broken labels in environment variables so the grader under test cannot cheat.
   const shellExpr = hasPlaceholder
     ? cmd.replace(/\{(?:path|candidate)\}/g, '"$1"')
     : `${cmd} "$1"`;
 
   const t0 = performance.now();
-  const r = spawnSync('sh', ['-c', shellExpr, '_', absTarget], {
-    cwd,
-    env: buildKeylessEnv({
-      EVAL_CANDIDATE_PATH: absTarget,
-      EVAL_SELFTEST_ROLE: role,
-    }),
-    encoding: 'utf8',
-    timeout: timeoutMs,
+  return new Promise((resolvePromise) => {
+    const child = spawn('sh', ['-c', shellExpr, '_', absTarget], {
+      cwd,
+      env: buildKeylessEnv(),
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => { stdout += chunk; });
+    child.stderr?.on('data', (chunk: string) => { stderr += chunk; });
+
+    const finish = (result: { observed: 'pass' | 'fail'; execError: string | null; codes: string[]; exitCode: number | null; durationMs: number }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise(result);
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessGroup(child.pid);
+    }, timeoutMs);
+
+    child.on('error', (err) => {
+      finish({
+        observed: 'fail',
+        execError: `Grader command failed to execute: ${err.message}`,
+        codes: ['CMD-SPAWN-ERROR'],
+        exitCode: null,
+        durationMs: performance.now() - t0,
+      });
+    });
+
+    child.on('close', (status, signal) => {
+      const durationMs = performance.now() - t0;
+      if (timedOut) {
+        // Ensure no background grandchild survived in the detached process group.
+        killProcessGroup(child.pid);
+        finish({
+          observed: 'fail',
+          execError: `Grader command timed out after ${timeoutMs}ms`,
+          codes: ['CMD-TIMEOUT'],
+          exitCode: status,
+          durationMs,
+        });
+        return;
+      }
+      if (signal) {
+        finish({
+          observed: 'fail',
+          execError: `Grader command terminated by signal ${signal}`,
+          codes: ['CMD-SIGNAL'],
+          exitCode: status,
+          durationMs,
+        });
+        return;
+      }
+      if (status === 126 || status === 127) {
+        finish({
+          observed: 'fail',
+          execError: `Grader command not found or not executable (exit ${status}): ${stderr.trim()}`,
+          codes: ['CMD-NOT-FOUND'],
+          exitCode: status,
+          durationMs,
+        });
+        return;
+      }
+
+      const parsed = parseGraderJsonOutput(stdout);
+      const codes = [...parsed.codes];
+      if (status !== 0) {
+        codes.push(`EXIT-${String(status)}`);
+      } else if (parsed.structuredVerdict === 'fail') {
+        codes.push('JSON-VERDICT-FAIL');
+      }
+      const observed: 'pass' | 'fail' = status !== 0 || parsed.structuredVerdict === 'fail' ? 'fail' : 'pass';
+      finish({ observed, execError: null, codes, exitCode: status, durationMs });
+    });
   });
-  const durationMs = performance.now() - t0;
-
-  if (r.error) {
-    const errCode = (r.error as NodeJS.ErrnoException).code;
-    const msg = errCode === 'ETIMEDOUT'
-      ? `Grader command timed out after ${timeoutMs}ms`
-      : `Grader command failed to execute: ${r.error.message}`;
-    return { observed: 'fail', execError: msg, codes: [errCode === 'ETIMEDOUT' ? 'CMD-TIMEOUT' : 'CMD-SPAWN-ERROR'], exitCode: r.status, durationMs };
-  }
-  if (r.signal) {
-    return {
-      observed: 'fail',
-      execError: `Grader command terminated by signal ${r.signal}`,
-      codes: ['CMD-SIGNAL'],
-      exitCode: r.status,
-      durationMs,
-    };
-  }
-  if (r.status === 126 || r.status === 127) {
-    return {
-      observed: 'fail',
-      execError: `Grader command not found or not executable (exit ${r.status}): ${(r.stderr || '').trim()}`,
-      codes: ['CMD-NOT-FOUND'],
-      exitCode: r.status,
-      durationMs,
-    };
-  }
-
-  const parsed = parseGraderJsonOutput(r.stdout ?? '');
-  const codes = [...parsed.codes];
-  if (r.status !== 0) {
-    codes.push(`EXIT-${r.status}`);
-  } else if (parsed.structuredVerdict === 'fail') {
-    codes.push('JSON-VERDICT-FAIL');
-  }
-
-  const observed: 'pass' | 'fail' = r.status !== 0 || parsed.structuredVerdict === 'fail' ? 'fail' : 'pass';
-  return { observed, execError: null, codes, exitCode: r.status, durationMs };
 }
 
 /**
  * Runs a user-supplied grader command against one known-good fixture and one or more planted-broken fixtures.
  * Passes only when --good passes AND every --broken fixture fails cleanly (non-zero exit or structured JSON fail).
  */
-export function runCommandGraderSelftest(opts: CommandGraderSelftestOptions): SelftestCaseResult[] {
+export async function runCommandGraderSelftest(opts: CommandGraderSelftestOptions): Promise<SelftestCaseResult[]> {
   const cmd = opts.cmd.trim();
   if (!cmd) throw new Error('--cmd must be a non-empty command');
   const absGood = resolve(opts.goodPath);
@@ -757,7 +809,7 @@ export function runCommandGraderSelftest(opts: CommandGraderSelftestOptions): Se
   const cwd = opts.cwd ? resolve(opts.cwd) : process.cwd();
   const cases: SelftestCaseResult[] = [];
 
-  const goodRes = invokeGraderCommand(cmd, absGood, 'good', timeoutMs, cwd);
+  const goodRes = await invokeGraderCommand(cmd, absGood, timeoutMs, cwd);
   cases.push(SelftestCaseResultSchema.parse({
     id: 'custom-cmd.good',
     suite: 'custom-cmd',
@@ -776,7 +828,7 @@ export function runCommandGraderSelftest(opts: CommandGraderSelftestOptions): Se
 
   for (let i = 0; i < absBroken.length; i++) {
     const rawPath = opts.brokenPaths[i]!;
-    const brokenRes = invokeGraderCommand(cmd, absBroken[i]!, 'broken', timeoutMs, cwd);
+    const brokenRes = await invokeGraderCommand(cmd, absBroken[i]!, timeoutMs, cwd);
     // Execution errors (timeout, command-not-found, signal) must NEVER count as catching a planted mutation.
     const caught = brokenRes.execError === null && brokenRes.observed === 'fail';
     cases.push(SelftestCaseResultSchema.parse({
@@ -821,7 +873,7 @@ export async function runEvalSelftest(opts: RunEvalSelftestOptions = {}): Promis
   }
   if (opts.custom) {
     suitesToRun.push('custom-cmd');
-    cases.push(...runCommandGraderSelftest(opts.custom));
+    cases.push(...(await runCommandGraderSelftest(opts.custom)));
   }
   if (cases.length === 0) {
     throw new Error('no selftest suites selected');

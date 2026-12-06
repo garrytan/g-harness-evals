@@ -154,7 +154,7 @@ process.exit(data.answer === 42 ? 0 : 1);
     expect(report.summary.mutations_caught).toBe(1);
   });
 
-  test('passes when grader exits 0 with structured JSON verdict fail on broken candidate', () => {
+  test('passes when grader exits 0 with structured JSON verdict fail on broken candidate', async () => {
     const dir = freshDir('custom-json-verdict');
     const goodPath = join(dir, 'good.txt');
     const brokenPath = join(dir, 'broken.txt');
@@ -170,7 +170,7 @@ else console.log(JSON.stringify({ verdict: 'fail', codes: ['GR-PLANTED-BUG'] }))
 `,
     );
 
-    const cases = runCommandGraderSelftest({
+    const cases = await runCommandGraderSelftest({
       cmd: `${process.execPath} "${graderScript}"`,
       goodPath,
       brokenPaths: [brokenPath],
@@ -277,6 +277,58 @@ Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
     const brokenCase = timeoutReport.cases.find((c) => c.kind === 'planted_mutation')!;
     expect(brokenCase.ok).toBe(false);
     expect(brokenCase.caught_codes).toContain('CMD-TIMEOUT');
+  });
+
+  test('does not leak expected good/broken role to grader env and kills child process group on timeout', async () => {
+    const dir = freshDir('custom-no-role-pgkill');
+    const goodPath = join(dir, 'fixture-a.txt');
+    const brokenPath = join(dir, 'fixture-b.txt');
+    const pidFile = join(dir, 'child.pid');
+    // Identical fixtures: a grader trying to read EVAL_SELFTEST_ROLE or EVAL_CANDIDATE_PATH must NOT get an answer key.
+    writeFileSync(goodPath, 'identical');
+    writeFileSync(brokenPath, 'identical');
+    const envSpy = join(dir, 'spy.ts');
+    writeFileSync(
+      envSpy,
+      `if (process.env.EVAL_SELFTEST_ROLE || process.env.EVAL_CANDIDATE_PATH) process.exit(99);
+process.exit(0);
+`,
+    );
+    const spyReport = await runEvalSelftest({
+      custom: { cmd: `${process.execPath} "${envSpy}"`, goodPath, brokenPaths: [brokenPath] },
+    });
+    // Good exits 0 (env vars absent), broken also exits 0 (identical file, no leaked role) -> missed mutation fails closed.
+    expect(spyReport.verdict).toBe('fail');
+    expect(spyReport.summary.clean_baselines_passed).toBe(1);
+    expect(spyReport.summary.mutations_caught).toBe(0);
+
+    // Timeout must kill detached child process group so background grandchildren are not left orphaned.
+    const slowCmd = `sh -c 'if [ "$(cat "$1")" = "good" ]; then exit 0; fi; sleep 10 & echo $! > "${pidFile}"; wait' _ {path}`;
+    writeFileSync(goodPath, 'good');
+    writeFileSync(brokenPath, 'broken');
+    const timeoutCases = await runCommandGraderSelftest({
+      cmd: slowCmd,
+      goodPath,
+      brokenPaths: [brokenPath],
+      timeoutMs: 200,
+    });
+    expect(timeoutCases[0]!.ok).toBe(true);
+    expect(timeoutCases[1]!.ok).toBe(false);
+    expect(timeoutCases[1]!.caught_codes).toContain('CMD-TIMEOUT');
+    const spawnedPid = Number(readFileSync(pidFile, 'utf8').trim());
+    expect(Number.isInteger(spawnedPid) && spawnedPid > 0).toBe(true);
+    // Give the OS a brief moment to reap the SIGKILLed process group, then verify PID is gone.
+    let alive = true;
+    for (let attempt = 0; attempt < 15; attempt++) {
+      try {
+        process.kill(spawnedPid, 0);
+        await Bun.sleep(25);
+      } catch {
+        alive = false;
+        break;
+      }
+    }
+    expect(alive).toBe(false);
   });
 
   test('CLI exits 2 on missing fixture path or incomplete custom-cmd flags', () => {
@@ -487,6 +539,15 @@ describe('eval-rigor aa-preflight: noise-floor gating and statistical edge cases
     expect(harnessErrRow.excluded).toBe(false);
     expect(harnessErrRow.score).toBe(0);
 
+    // Duplicate trial_id rows fail closed (prevents inflated replicate counts from shrinking A/A half-width)
+    const dupRows = [0, 1].flatMap((t) =>
+      [0, 1].map((r) => normalizeAaRow({ trial_id: `t${t}-r${r}`, task: `task-${t}`, cell: 'arm-a', passed: (t + r) % 2 === 0 })),
+    );
+    expect(() => runAaPreflight([...dupRows, ...dupRows], { mdd: 40 })).toThrow(/duplicate trial_id/i);
+    const dupFile = join(freshDir('aa-dup'), 'dup.jsonl');
+    writeFileSync(dupFile, [...dupRows, ...dupRows].map((row) => JSON.stringify(row)).join('\n') + '\n');
+    expect(runBun([AA_CLI, '--input', dupFile, '--mdd', '40']).status).toBe(2);
+
     // CLI exits 2 on NaN/null score file and on sealed sibling manifest
     const dir = freshDir('aa-invalid');
     const badFile = join(dir, 'bad.jsonl');
@@ -626,6 +687,27 @@ describe('eval-rigor grader-lock: SHA-256 lock and tamper/symlink-escape detecti
     const report2 = verifyGraderLock({ root, lockPath });
     expect(report2.verdict).toBe('fail');
     expect(report2.symlink_escapes.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('hashes and verifies local node_modules inside locked directories and subtree globs', () => {
+    const { root, lockPath } = makeWorkspace('node-modules');
+    mkdirSync(join(root, 'graders', 'node_modules', 'dep'), { recursive: true });
+    writeFileSync(join(root, 'graders', 'node_modules', 'dep', 'index.js'), 'module.exports = () => 1;\n');
+
+    const manifest = createGraderLock({
+      root,
+      files: ['graders'],
+      outPath: lockPath,
+    });
+    expect(manifest.files.map((f) => f.path)).toContain('graders/node_modules/dep/index.js');
+
+    writeFileSync(join(root, 'graders', 'node_modules', 'dep', 'index.js'), 'module.exports = () => 999;\n');
+    writeFileSync(join(root, 'graders', 'node_modules', 'dep', 'extra.js'), 'module.exports = true;\n');
+
+    const report = verifyGraderLock({ root, lockPath });
+    expect(report.verdict).toBe('fail');
+    expect(report.modified.map((m) => m.path)).toEqual(['graders/node_modules/dep/index.js']);
+    expect(report.added.map((a) => a.path)).toEqual(['graders/node_modules/dep/extra.js']);
   });
 
   test('lock refuses escaping symlinks, path traversal, and unmatched globs; verify catches directory swap and manifest tamper', () => {
