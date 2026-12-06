@@ -74,7 +74,7 @@
  * Standalone (lease mode):
  *   bun runner/proxy/metering-proxy.ts --listen 172.17.0.1:8787 --budget-ledger <file> --lease-usd <n> --run-id <id>
  *     [--usage-log <file>] [--allow-models openai:gpt-4.1-mini,...] [--max-output-tokens 32768] [--free-count-tokens]
- *     [--forbidden-markers <file>] [--streaming meter|refuse] [--upstream openai=http://...] [--new-run] [--control-token <t>] [--ablation-log <file>] [--log-sections]
+ *     [--forbidden-markers <file>] [--streaming meter|refuse] [--upstream openai=http://...] [--new-run] [--allow-lease-grow] [--control-token <t>] [--ablation-log <file>] [--log-sections]
  *     [--route-texts <file.json>] [--refuse-hosted-tools] [--capture-bodies <dir> [--capture-max-bytes <n>]] [--google-via openrouter]
  *     [--port-file <file>]
  *   bun runner/proxy/metering-proxy.ts summary --budget-ledger <file> --run-id <id> [--usage-log <file>]
@@ -921,7 +921,7 @@ export class MeteringProxy {
   status() {
     const p = this.options.policy;
     const run = p ? ledgerStatus({ ledgerPath: p.lease.ledgerPath, runId: p.lease.runId }).run : null;
-    return { mode: p ? 'lease' : 'in-process', run_id: p?.lease.runId ?? null, lease_usd: p?.lease.budgetUsd ?? null, committed_usd: run?.committed_usd ?? null,
+    return { mode: p ? 'lease' : 'in-process', run_id: p?.lease.runId ?? null, lease_usd: run?.budget_usd ?? p?.lease.budgetUsd ?? null, committed_usd: run?.committed_usd ?? null,
       settled_usd: run?.settled_usd ?? null, inflight_reserved_usd: run?.inflight_reserved_usd ?? null, max_inflight_reserved_usd: run?.max_inflight_reserved_usd ?? null,
       cap_basis_usd: run?.committed_usd ?? null,
       stop_reached: run ? stopReached(run, run.budget_usd) : null,
@@ -1497,7 +1497,7 @@ export class ProxyControl {
 
 export interface ProxyCliArgs {
   host: string; port: number; ledger: string; leaseUsd: number; runId: string; usageLog: string | null;
-  allowModels: string[] | null; maxOutputTokens: number | null; forbiddenMarkers: string[]; streaming: 'meter' | 'refuse'; upstream: Partial<Record<ProviderName, string>>; newRun: boolean;
+  allowModels: string[] | null; maxOutputTokens: number | null; forbiddenMarkers: string[]; streaming: 'meter' | 'refuse'; upstream: Partial<Record<ProviderName, string>>; newRun: boolean; allowLeaseGrow: boolean;
   controlToken: string | null; freeCountTokens: boolean; ablationLog: string | null; logSections: boolean;
   /** --port-file <file>: once listening, the bound port is written there (atomically), so a caller can pass --listen host:0. */
   portFile: string | null;
@@ -1514,7 +1514,45 @@ export interface ProxyCliArgs {
 }
 
 export function parseProxyArgs(argv: string[]): ProxyCliArgs {
-  const one = (name: string) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
+  const VALUE_FLAGS = new Set([
+    '--listen', '--budget-ledger', '--run-id', '--lease-usd', '--usage-log',
+    '--allow-models', '--max-output-tokens', '--forbidden-markers', '--streaming',
+    '--upstream', '--control-token', '--ablation-log', '--route-texts',
+    '--capture-bodies', '--capture-max-bytes', '--google-via', '--port-file',
+    '--reservation-wait-ms',
+  ]);
+  const BOOL_FLAGS = new Set([
+    '--new-run', '--allow-lease-grow', '--free-count-tokens', '--log-sections',
+    '--refuse-hosted-tools',
+  ]);
+  const isKnownFlag = (tok: string): boolean => {
+    if (tok === '--' || VALUE_FLAGS.has(tok) || BOOL_FLAGS.has(tok)) return true;
+    const eq = tok.indexOf('=');
+    return eq > 0 && VALUE_FLAGS.has(tok.slice(0, eq));
+  };
+  const values = new Map<string, string>();
+  const upstreams: string[] = [];
+  const flags = new Set<string>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    const eq = arg.indexOf('=');
+    if (eq > 0 && VALUE_FLAGS.has(arg.slice(0, eq))) {
+      const name = arg.slice(0, eq);
+      const val = arg.slice(eq + 1);
+      if (name === '--upstream') upstreams.push(val);
+      else if (!values.has(name)) values.set(name, val);
+    } else if (VALUE_FLAGS.has(arg)) {
+      const val = argv[++i];
+      if (val === undefined || isKnownFlag(val)) throw new Error(`${arg} requires a value`);
+      if (arg === '--upstream') upstreams.push(val);
+      else if (!values.has(arg)) values.set(arg, val);
+    } else if (BOOL_FLAGS.has(arg)) {
+      flags.add(arg);
+    } else {
+      throw new Error(`unexpected argument at position ${i + 1}`);
+    }
+  }
+  const one = (name: string) => values.get(name);
   const listen = one('--listen') ?? '127.0.0.1:8787';
   const at = listen.lastIndexOf(':');
   const port = Number(listen.slice(at + 1));
@@ -1524,12 +1562,12 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
   const streaming = (one('--streaming') ?? 'meter') as 'meter' | 'refuse';
   if (!['meter', 'refuse'].includes(streaming)) throw new Error('--streaming must be meter or refuse');
   const upstream: Partial<Record<ProviderName, string>> = {};
-  argv.forEach((a, i) => {
-    if (a !== '--upstream') return;
-    const [prov, base] = [argv[i + 1].slice(0, argv[i + 1].indexOf('=')), argv[i + 1].slice(argv[i + 1].indexOf('=') + 1)];
+  for (const spec of upstreams) {
+    const eq = spec.indexOf('=');
+    const [prov, base] = eq >= 0 ? [spec.slice(0, eq), spec.slice(eq + 1)] : ['', ''];
     if (!(prov in UPSTREAM) || !/^https?:\/\//.test(base)) throw new Error('--upstream must look like openai=http://host:port');
     upstream[prov as ProviderName] = base.replace(/\/$/, '');
-  });
+  }
   const markersFile = one('--forbidden-markers');
   const routeTextsFile = one('--route-texts');
   let routeTexts: RouteTexts | null = null;
@@ -1547,13 +1585,18 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
   if (captureMax !== undefined && !one('--capture-bodies')) throw new Error('--capture-max-bytes needs --capture-bodies <dir>');
   if (maxOutput !== undefined && !(Number.isSafeInteger(Number(maxOutput)) && Number(maxOutput) > 0)) throw new Error('--max-output-tokens must be a positive whole number of tokens (the harness\'s own max output)');
   const reservationWait = one('--reservation-wait-ms');
-  if (reservationWait !== undefined && !(Number.isSafeInteger(Number(reservationWait)) && Number(reservationWait) >= 0)) throw new Error('--reservation-wait-ms must be a non-negative whole number of milliseconds');
+  if (reservationWait !== undefined && !(reservationWait.trim() !== '' && Number.isSafeInteger(Number(reservationWait)) && Number(reservationWait) >= 0)) throw new Error('--reservation-wait-ms must be a non-negative whole number of milliseconds');
+  const controlTokenArg = one('--control-token');
+  if (controlTokenArg !== undefined && controlTokenArg === '') throw new Error('--control-token must be non-empty');
+  const allowModelsArg = one('--allow-models');
+  const allowModels = allowModelsArg !== undefined ? allowModelsArg.split(',').map(s => s.trim()).filter(Boolean) : null;
+  if (allowModels !== null && !allowModels.length) throw new Error('--allow-models must name at least one model');
   return {
     host: listen.slice(0, at), port, ledger, leaseUsd: Number(lease), runId, usageLog: one('--usage-log') ?? null,
-    allowModels: one('--allow-models') ? one('--allow-models')!.split(',').map(s => s.trim()).filter(Boolean) : null,
+    allowModels,
     maxOutputTokens: maxOutput !== undefined ? Number(maxOutput) : null,
     forbiddenMarkers: markersFile ? readFileSync(markersFile, 'utf8').split('\n').map(s => s.trim()).filter(Boolean) : [],
-    streaming, upstream, newRun: argv.includes('--new-run'), freeCountTokens: argv.includes('--free-count-tokens'), logSections: argv.includes('--log-sections'), refuseHostedTools: argv.includes('--refuse-hosted-tools'), captureBodies: one('--capture-bodies') ?? null, captureMaxBytes: captureMax !== undefined ? Number(captureMax) : null, controlToken: one('--control-token') ?? process.env.SHOOTOUT_PROXY_CONTROL_TOKEN ?? null,
+    streaming, upstream, newRun: flags.has('--new-run'), allowLeaseGrow: flags.has('--allow-lease-grow'), freeCountTokens: flags.has('--free-count-tokens'), logSections: flags.has('--log-sections'), refuseHostedTools: flags.has('--refuse-hosted-tools'), captureBodies: one('--capture-bodies') ?? null, captureMaxBytes: captureMax !== undefined ? Number(captureMax) : null, controlToken: one('--control-token') ?? process.env.SHOOTOUT_PROXY_CONTROL_TOKEN ?? null,
     routeTexts,
     ablationLog: one('--ablation-log') ?? null,
     googleVia: googleVia as typeof VIA_OPENROUTER | null,
@@ -1563,7 +1606,7 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
 }
 
 export function startLeaseProxy(a: ProxyCliArgs, env: Record<string, string | undefined> = process.env): MeteringProxy {
-  const lease = BudgetRun.openLease({ runId: a.runId, leaseUsd: a.leaseUsd, ledgerPath: a.ledger, runner: 'metering-proxy', maxOutputTokens: a.maxOutputTokens, newRun: a.newRun });
+  const lease = BudgetRun.openLease({ runId: a.runId, leaseUsd: a.leaseUsd, ledgerPath: a.ledger, runner: 'metering-proxy', maxOutputTokens: a.maxOutputTokens, newRun: a.newRun, allowGrow: a.allowLeaseGrow });
   const proxy = new MeteringProxy({ hostname: a.host, port: a.port, upstream: a.upstream, controlToken: a.controlToken,
     policy: { lease, env, allowModels: a.allowModels, maxOutputTokens: a.maxOutputTokens ?? undefined, ...(a.reservationWaitMs !== null ? { reservationWaitMs: a.reservationWaitMs } : {}), forbiddenMarkers: a.forbiddenMarkers, streaming: a.streaming, usageLog: a.usageLog ?? `${lease.ledgerPath}.usage.ndjson`, freeCountTokens: a.freeCountTokens, ...(a.googleVia ? { googleVia: a.googleVia } : {}), logSections: a.logSections, ...(a.refuseHostedTools ? { refuseHostedTools: true } : {}), ...(a.captureBodies ? { captureRoot: resolve(a.captureBodies), ...(a.captureMaxBytes ? { captureMaxBytes: a.captureMaxBytes } : {}) } : {}), ...(a.ablationLog ? { ablationLog: a.ablationLog } : {}), ...(a.routeTexts ? { routeTexts: a.routeTexts } : {}) } });
   proxy.start();

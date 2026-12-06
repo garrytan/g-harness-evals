@@ -1,0 +1,1 @@
+- Allow `--resume --lease-usd <new>` to atomically extend an existing open budget lease within the ledger's remaining program cap after `set-cap`, recording audit rows in `lease_extensions` while keeping non-resume mismatches, bare `--resume`, `--no-lease-grow`, shrinks, over-cap raises, closed leases, and legacy `ledger.json` migrations fail-closed.

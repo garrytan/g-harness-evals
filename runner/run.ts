@@ -14,7 +14,7 @@
  *   bun runner/run.ts plan|dry-run --replication-of <run id> --cells <id,id> --reps <n> --run-id <new id> [--out <dir>]
  *   bun runner/run.ts preflight --manifest results/<run-id>/manifest.json [--gbrain-image <tag>] [--image <tag>] [--ledger <file>] [--cells a,b]
  *   bun runner/run.ts run --manifest results/<run-id>/manifest.json [--harness-mode docker|process|scripted]
- *       [--adapter <script>] [--image <tag>] [--gbrain-image <tag>] [--resume] [--stop-on-cap] [--cells a,b] [--ledger <file>]
+ *       [--adapter <script>] [--image <tag>] [--gbrain-image <tag>] [--resume] [--no-lease-grow] [--stop-on-cap] [--cells a,b] [--ledger <file>]
  *       [--lease-usd <n>] [--new-lease] [--max-output-tokens <n>] [--preamble <file>] [--ready-timeout-s <n>]
  *       [--turn-grace-s <n>] [--harness-env K=V ...] [--capture-upstream anthropic|openai=<url> ...] [--capture-dns <ip>]
  *       [--cursor-offline] [--task-half 1|2]
@@ -1036,12 +1036,73 @@ function sealedContextFor(m: Manifest, flag: (name: string) => string | undefine
   return openSealedContext({ sealedRoot: flag('--sealed-root'), receiptPath: flag('--opening-receipt'), set: m.sealed.set, runId: m.run_id, preregSha: m.prereg_sha256, candidate: m.sealed.receipt.candidate_sha256, label: m.sealed.receipt.label, expectReceipt: m.sealed.receipt });
 }
 
+const RUNNER_VALUE_FLAGS = new Set([
+  '--prereg', '--replication-of', '--cells', '--reps', '--run-id', '--sealed-root', '--opening-receipt', '--out',
+  '--manifest', '--image', '--gbrain-image', '--gbrain-commit', '--ledger', '--sandbox-repo', '--cutoff-commit',
+  '--cutoff-timestamp', '--pinned-clock', '--docker-network', '--harness-mode', '--harness-env', '--capture-upstream',
+  '--capture-dns', '--task-half', '--adapter', '--lease-usd', '--max-output-tokens', '--preamble', '--ready-timeout-s',
+  '--turn-grace-s',
+]);
+const RUNNER_BOOL_FLAGS = new Set([
+  '--sandbox-hygiene', '--check-egress', '--cursor-offline', '--resume', '--no-lease-grow', '--stop-on-cap', '--new-lease',
+]);
+
+export function parseRunnerFlags(rest: string[], strict = false): {
+  flag: (name: string) => string | undefined;
+  has: (name: string) => boolean;
+  all: (name: string) => string[];
+} {
+  const isKnownFlag = (tok: string): boolean => {
+    if (tok === '--' || RUNNER_VALUE_FLAGS.has(tok) || RUNNER_BOOL_FLAGS.has(tok)) return true;
+    const eq = tok.indexOf('=');
+    return eq > 0 && RUNNER_VALUE_FLAGS.has(tok.slice(0, eq));
+  };
+  const present = new Set<string>();
+  const single = new Map<string, string | undefined>();
+  const multi = new Map<string, string[]>();
+  for (let i = 0; i < rest.length; i++) {
+    const tok = rest[i]!;
+    if (tok === '--') break;
+    const eq = tok.indexOf('=');
+    if (eq > 0 && RUNNER_VALUE_FLAGS.has(tok.slice(0, eq))) {
+      const name = tok.slice(0, eq);
+      const val = tok.slice(eq + 1);
+      present.add(name);
+      if (!single.has(name)) single.set(name, val);
+      const list = multi.get(name) ?? [];
+      list.push(val);
+      multi.set(name, list);
+      continue;
+    }
+    if (RUNNER_VALUE_FLAGS.has(tok)) {
+      present.add(tok);
+      const val = rest[++i];
+      if (strict && (val === undefined || isKnownFlag(val))) throw new RunnerError('HE-RUN-002', `${tok} requires a value`);
+      if (!single.has(tok)) single.set(tok, val);
+      if (val !== undefined) {
+        const list = multi.get(tok) ?? [];
+        list.push(val);
+        multi.set(tok, list);
+      }
+      continue;
+    }
+    if (RUNNER_BOOL_FLAGS.has(tok)) {
+      present.add(tok);
+      continue;
+    }
+    if (strict) throw new RunnerError('HE-RUN-002', `unexpected argument at position ${i + 1}`);
+  }
+  return {
+    flag: (name) => single.get(name),
+    has: (name) => present.has(name),
+    all: (name) => multi.get(name) ?? [],
+  };
+}
+
 async function main(argv: string[]): Promise<number> {
   const cursorKey = takeCursorKey();
   const [cmd, ...rest] = argv;
-  const flag = (name: string) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
-  const has = (name: string) => rest.includes(name);
-  const all = (name: string) => rest.map((a, i) => (a === name ? rest[i + 1] : undefined)).filter((v): v is string => v !== undefined);
+  const { flag, has, all } = parseRunnerFlags(rest, cmd === 'run');
   if (cmd === 'plan' || cmd === 'dry-run') {
     const path = flag('--prereg');
     const of = flag('--replication-of');
@@ -1472,8 +1533,8 @@ async function main(argv: string[]): Promise<number> {
     const result = await executeRun(manifest, path, {
       ...(onlyTasks ? { tasks: onlyTasks } : {}),
       ...(sealed ? { worldPath: sealed.worldPath, sealedRoot: sealed.root, sealedSet: sealed.set } : {}),
-      harnessMode: mode as HarnessMode, adapter: flag('--adapter'), image: flag('--image'), gbrainImage, resume: has('--resume'), stopOnCap: has('--stop-on-cap'),
-      cells, ledgerPath: flag('--ledger'), leaseUsd: flag('--lease-usd') ? Number(flag('--lease-usd')) : undefined,
+      harnessMode: mode as HarnessMode, adapter: flag('--adapter'), image: flag('--image'), gbrainImage, resume: has('--resume'), noLeaseGrow: has('--no-lease-grow'), stopOnCap: has('--stop-on-cap'),
+      cells, ledgerPath: flag('--ledger'), leaseUsd: has('--lease-usd') ? Number(flag('--lease-usd') ?? NaN) : undefined,
       newLease: has('--new-lease'), maxOutputTokens: flag('--max-output-tokens') ? Number(flag('--max-output-tokens')) : undefined, preamblePath: flag('--preamble'),
       readyTimeoutS: flag('--ready-timeout-s') ? Number(flag('--ready-timeout-s')) : undefined, turnGraceS: flag('--turn-grace-s') ? Number(flag('--turn-grace-s')) : undefined,
       harnessEnv, capture, log: sealed ? sealedProgress() : (line) => console.log(line),
