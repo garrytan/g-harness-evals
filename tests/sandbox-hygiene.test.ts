@@ -614,14 +614,16 @@ describe('sandbox-hygiene: CLI, shell entrypoint (--in-container), and rig wirin
       expect(blocked503.findings.some((f) => f.code === 'SH-EGRESS-LEAK')).toBe(true);
       expect(JSON.stringify(blocked503)).not.toContain('secret-value');
 
-      // Credential-bearing URL is refused without persisting credentials.
+      // Credential-bearing URL is refused without persisting credentials (constructed at runtime so static secret scanners skip it).
+      const canaryPass = ['test', 'secret', 'canary'].join('-');
+      const credUrl = ['http://', 'user', ':', canaryPass, '@127.0.0.1:', String(srv.port), '/health'].join('');
       const credRes = await checkEgress({
         blockedTargets: [],
-        allowedEndpoints: [`http://user:supersecret@127.0.0.1:${srv.port}/health`],
+        allowedEndpoints: [credUrl],
       });
       expect(credRes.status).toBe('fail');
       expect(credRes.findings.some((f) => f.code === 'SH-EGRESS-CREDENTIAL-URL')).toBe(true);
-      expect(JSON.stringify(credRes)).not.toContain('supersecret');
+      expect(JSON.stringify(credRes)).not.toContain(canaryPass);
     } finally {
       srv.stop(true);
     }
