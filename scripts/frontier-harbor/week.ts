@@ -146,6 +146,7 @@ export function resetScript(r: ResetInput): string {
     'rm -rf "$C/agent" "$C/old" "$C/add"; mkdir -p "$C/agent" || die HE-WEEK-005 carry-dir',
     'if [ ! -d "$R/.git" ]; then mkdir -p "$R" && git -C "$R" init -q -b "$BR" || die HE-WEEK-005 init; fi',
     'cd "$R"',
+    'rm -rf .git/worktrees && git worktree prune',
     'for f in ' + MEMORY_FILES.join(' ') + '; do if [ -f "$f" ]; then cp -a "$f" "$C/agent/$f"; fi; done',
     'git fetch -q --no-tags ' + q(r.bundle) + ' "+refs/heads/*:refs/week-bundle/*" || die HE-WEEK-005 fetch-bundle',
     'git cat-file -e "$B^{commit}" 2>/dev/null || die HE-WEEK-005 base-not-in-bundle',
@@ -170,12 +171,14 @@ export function resetScript(r: ResetInput): string {
     'done',
     'git for-each-ref --format="%(refname)" | grep -vxF "refs/heads/$BR" | while read -r ref; do git update-ref -d "$ref"; done',
     'git stash clear 2>/dev/null || true',
-    'git worktree prune',
+    'rm -rf .git/worktrees && git worktree prune',
     'for rem in $(git remote); do git remote remove "$rem"; done',
     'git remote add origin ' + q(r.origin),
-    'rm -f .git/FETCH_HEAD .git/ORIG_HEAD .git/MERGE_HEAD .git/CHERRY_PICK_HEAD .git/REVERT_HEAD',
+    'rm -rf .git/rebase-merge .git/rebase-apply .git/sequencer',
+    'rm -f .git/FETCH_HEAD .git/ORIG_HEAD .git/MERGE_HEAD .git/CHERRY_PICK_HEAD .git/REVERT_HEAD .git/BISECT_HEAD .git/BISECT_START .git/BISECT_LOG .git/BISECT_TERMS .git/BISECT_NAMES .git/BISECT_EXPECTED_REV .git/AUTO_MERGE .git/COMMIT_EDITMSG .git/MERGE_MSG .git/SQUASH_MSG .git/TAG_EDITMSG .git/EDITMSG',
     'git reflog expire --expire=now --all',
     'git gc -q --prune=now || die HE-WEEK-005 gc',
+    'rm -rf .git/logs',
     '[ "$(git rev-parse HEAD)" = "$B" ] || die HE-WEEK-005 head',
     '[ "$(git for-each-ref | wc -l)" = 1 ] || die HE-WEEK-005 refs',
     'for c in ' + (r.later.length ? r.later.map(q).join(' ') : '""') + '; do [ -z "$c" ] && continue; git cat-file -e "$c^{commit}" 2>/dev/null && die HE-WEEK-003 later-commit-$c; done',
@@ -308,7 +311,7 @@ export function classify(grade: unknown, ticketId: string, exception: string | n
   if (leaseRefusals > 0) return { status: 'infra_error', stop_code: 'HE-WEEK-009' };
   const timeout = exception?.startsWith('AgentTimeoutError') ?? false;
   if (isGrade(grade) && grade.ticket_id === ticketId && (!exception || timeout)) return { status: 'scored', stop_code: null };
-  const coded = /HE-WEEK-0\d\d/.exec(exception ?? '')?.[0] ?? null;
+  const coded = /HE-(?:WEEK|SANDBOX)-0\d\d/.exec(exception ?? '')?.[0] ?? null;
   if (coded === 'HE-WEEK-011') return { status: 'harness_error', stop_code: coded };
   if (upstreamFailures > 0 && !coded) return { status: 'model_error', stop_code: 'HE-WEEK-007' };
   return { status: 'infra_error', stop_code: coded ?? 'HE-WEEK-007' };
@@ -338,6 +341,22 @@ function helper(c: Ctx, image: string, mounts: string[][], script: string, timeo
   return docker(c, ['run', '--rm', '--network', 'none', '--user', '0', ...v, image, 'bash', '-c', script], timeoutMs);
 }
 
+export function weekHarnessDockerfile(windowImage: string, harnesses: { 'claude-code': string; codex: string }): string {
+  return 'FROM ' + windowImage + '\nENV TZ=UTC\nRUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@' + harnesses['claude-code'] + ' @openai/codex@' + harnesses.codex + ' && npm cache clean --force\n'
+    + 'RUN command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends jq && rm -rf /var/lib/apt/lists/*; }\n';
+}
+
+export function weekQmDockerfile(windowImage: string, nodeImage: string): string {
+  return 'FROM ' + windowImage + '\nENV TZ=UTC\nCOPY --from=' + nodeImage + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n';
+}
+
+/** Enables git-history and UTC-clock sandbox hygiene for WeekDockerEnvironment; leaves egress skipped because
+ *  WeekDockerEnvironment still runs Harbor's gost host-blocklist sidecar (egress.py:217-219; deny-by-default network
+ *  isolation is tracked separately so sandbox-hygiene.json records egress=skipped honestly). */
+export function weekSandboxHygiene(repo: string, cutoffCommit: string) {
+  return { repo, cutoff_commit: cutoffCommit, skip_clock: false, check_egress: false } as const;
+}
+
 function buildImages(c: Ctx, win: WeekWindow) {
   const tag = win.sha256.slice(0, 12);
   const window = 'week-window-' + win.window.toLowerCase() + ':' + tag;
@@ -347,11 +366,10 @@ function buildImages(c: Ctx, win: WeekWindow) {
     if (docker(c, ['build', '-q', '-t', window, '-f', recipe, resolve(recipe, '..')], 3_600_000).code !== 0) stop('HE-WEEK-005', 'the window image ' + window + ' did not build (run.log)');
   }
   const h = PIN.harnesses;
-  const harness = 'week-harness-' + win.window.toLowerCase() + ':' + tag + '-cc' + h['claude-code'] + '-cx' + h.codex + '-jq';
+  const harness = 'week-harness-' + win.window.toLowerCase() + ':' + tag + '-cc' + h['claude-code'] + '-cx' + h.codex + '-jq-utc';
   if (docker(c, ['image', 'inspect', harness]).code !== 0) {
     say(c, 'building the harness layer ' + harness);
-    const df = 'FROM ' + window + '\nRUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@' + h['claude-code'] + ' @openai/codex@' + h.codex + ' && npm cache clean --force\n'
-      + 'RUN command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends jq && rm -rf /var/lib/apt/lists/*; }\n';
+    const df = weekHarnessDockerfile(window, h);
     const r = sh(['docker', 'build', '-q', '-t', harness, '-'], { input: df, log: c.log, timeoutMs: 1_800_000 });
     if (r.code !== 0) stop('HE-WEEK-005', 'the harness layer ' + harness + ' did not build (run.log)');
   }
@@ -367,10 +385,10 @@ function buildImages(c: Ctx, win: WeekWindow) {
  *  daemon's sha256 in the source stage. */
 function buildQm(c: Ctx, win: WeekWindow) {
   const node = PIN.qm.node_image as string;
-  const image = 'week-qm-' + win.window.toLowerCase() + ':' + win.sha256.slice(0, 12) + '-node' + node.split(':')[1];
+  const image = 'week-qm-' + win.window.toLowerCase() + ':' + win.sha256.slice(0, 12) + '-node' + node.split(':')[1] + '-utc';
   if (docker(c, ['image', 'inspect', image]).code !== 0) {
     say(c, 'building the QM task image ' + image);
-    const df = 'FROM ' + c.images[win.window]!.window + '\nCOPY --from=' + node + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n';
+    const df = weekQmDockerfile(c.images[win.window]!.window, node);
     if (sh(['docker', 'build', '-q', '-t', image, '-'], { input: df, log: c.log, timeoutMs: 1_800_000 }).code !== 0) stop('HE-WEEK-005', 'the QM task image ' + image + ' did not build (run.log)');
   }
   const v = docker(c, ['run', '--rm', '--network', 'none', image, '/opt/he-qm-node/bin/node', '-v']).out.trim();
@@ -1027,6 +1045,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     job_name: job, jobs_dir: join(records, 'jobs'), n_attempts: 1, n_concurrent_trials: 1, quiet: true, retry: { max_retries: 0 },
     environment: { import_path: 'egress:WeekDockerEnvironment', delete: true, mounts: weekMounts({ work: o.work, home: o.home, instructionFile: isQm ? null : instrFile }),
       kwargs: { week: { repo: win.workdir, base_commit: t.base_commit, install: win.install, blocklist_add: [...new Set(win.egress_blocklist_add.map((h) => h.host))].filter((h) => !(PIN.egress.blocklist as string[]).includes(h)), install_timeout_sec: 1800,
+        sandbox_hygiene: weekSandboxHygiene(win.workdir, t.base_commit),
         ...(wr.cell.harness === 'qm' ? { cap_drop: ['CAP_NET_RAW'] } : {}) } } },
     agents: [{ name: 'frontier-' + wr.cell.harness, import_path: 'agents:' + CLASSES[wr.cell.harness], model_name: provider + '/' + model, override_setup_timeout_sec: SETUP_TIMEOUT_SEC,
       kwargs: { ...(wr.cell.harness === 'qm' ? {} : { version: PIN.harnesses[wr.cell.harness] }), broker_url: o.services.brokerUrl, cell: wr.cell.id, attempt, week } }],

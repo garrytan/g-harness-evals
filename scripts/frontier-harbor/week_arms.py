@@ -204,6 +204,11 @@ def probe_script(repo: str) -> str:
 def _setup_gstack(harness: str, arm: str) -> list[str]:
     b = PIN["bundle"]
     host = SETUP_HOST[harness]
+    pack_args = (
+        "--pack gbrain" if arm == "gbrain"
+        else "--pack gbrain --include build-check,learn" if arm == "both"
+        else "--include build-check,learn"
+    )
     flags = " ".join(b["setup_flags"] + (list(GBRAIN_ONLY_FLAGS) if arm == "gbrain" else []))
     config = " ".join(f"{k}={v}" for k, v in b["config"].items())
     lines = [
@@ -212,14 +217,16 @@ def _setup_gstack(harness: str, arm: str) -> list[str]:
         f'ln -sf {GSTACK_DIR}/bun/bin/bun /usr/local/bin/bun && ln -sf {GSTACK_DIR}/bun/bin/bunx /usr/local/bin/bunx || fail 6 link-bun',
         f'export PATH="{GSTACK_DIR}/bun/bin:$HOME/.local/bin:$PATH"',
         f'for kv in {config}; do {GSTACK_DIR}/gstack/bin/gstack-config set "${{kv%%=*}}" "${{kv#*=}}" >> $L/gstack-setup.log 2>&1 || fail 6 gstack-config; done',
-        f'(cd {GSTACK_DIR}/gstack && ./setup --host {host} {flags}) >> $L/gstack-setup.log 2>&1 || fail 6 gstack-setup',
+        f'PACK_FLAGS=""; if grep -q -- "--pack)" {GSTACK_DIR}/gstack/setup 2>/dev/null && grep -q -- "--include)" {GSTACK_DIR}/gstack/setup 2>/dev/null; then PACK_FLAGS="{pack_args}"; fi',
+        'echo "pack_flags=$PACK_FLAGS" >> $L/gstack-setup.log',
+        f'(cd {GSTACK_DIR}/gstack && ./setup --host {host} {flags} $PACK_FLAGS) >> $L/gstack-setup.log 2>&1 || fail 6 gstack-setup',
     ]
     if arm == "gbrain":
         keep = " ".join(f"-e {k}" for k in GBRAIN_ONLY_KEEP + GSTACK_CANNOT_DISABLE)
         lines += [
             f'ALL=$(ls {GSTACK_DIR}/gstack/*/SKILL.md.tmpl | xargs -n1 dirname | xargs -n1 basename | grep -v -x {keep} | paste -sd, -)',
             f'{GSTACK_DIR}/gstack/bin/gstack-config set disabled_skills "$ALL" >> $L/gstack-setup.log 2>&1 || fail 6 disabled-skills',
-            f'(cd {GSTACK_DIR}/gstack && ./setup --host {host} {flags}) >> $L/gstack-setup.log 2>&1 || fail 6 gstack-setup-2',
+            f'(cd {GSTACK_DIR}/gstack && ./setup --host {host} {flags} $PACK_FLAGS) >> $L/gstack-setup.log 2>&1 || fail 6 gstack-setup-2',
         ]
     if arm in FULL_GSTACK_ARMS:
         root = "$HOME/.claude/skills" if harness == "claude-code" else "$CODEX_HOME/skills $HOME/.agents/skills"
@@ -264,7 +271,11 @@ def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
         f'  if [ -d {HISTORY} ]; then gbrain import {HISTORY} --no-embed >> $L/setup-gbrain.log 2>&1 || fail 6 gbrain-import-history; echo history=imported >> $L/setup-gbrain.txt; fi',
         f'  "$G/gstack-config" set transcript_ingest_mode {q("new@" + r["week_start"])} >> $L/setup-gbrain.log 2>&1 || fail 6 transcript-mode',
         persist,
-        '  gbrain embed --stale --yes > $L/embed.log 2>&1 || fail 6 gbrain-embed',
+        '  EMBED_HELP=$(gbrain embed --help 2>/dev/null) || fail 6 gbrain-embed-help',
+        '  [ -n "$EMBED_HELP" ] || fail 6 gbrain-embed-help',
+        '  EMBED_FLAGS=""; case "$EMBED_HELP" in *--max-usd*) EMBED_FLAGS="--max-usd 5" ;; esac',
+        '  echo "embed_flags=$EMBED_FLAGS" >> $L/setup-gbrain.txt',
+        '  gbrain embed --stale --yes $EMBED_FLAGS > $L/embed.log 2>&1 || fail 6 gbrain-embed',
         '  S="setup-gbrain-smoke-test-$(date +%s)"; echo "Smoke test for /setup-gbrain." | gbrain put "$S" >> $L/setup-gbrain.log 2>&1',
         '  gbrain search "smoke test" 2>> $L/setup-gbrain.log | grep -q "$S" && echo smoke=ok >> $L/setup-gbrain.txt || echo smoke=fail >> $L/setup-gbrain.txt',
         '  [ "$("$G/gstack-config" endpoint-hash 2>/dev/null)" = local ] && "$G/gstack-config" set brain_trust_policy@local personal >> $L/setup-gbrain.log 2>&1',

@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekMounts, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
+import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
 import { buildGo, checkGo, goFlags, interimMeteredUsd, leaseOf, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan } from '../scripts/frontier-harbor/week-plan.ts';
 import { BudgetRun, readLedgerKeySpend } from '../runner/ledger/budget-ledger.ts';
@@ -171,6 +171,54 @@ describe('week reset and memory carry', () => {
     const { d, c, bundles } = upstream();
     const r = reset(d, bundles[0]!, c[2]!, null, []);
     expect(r.out).toContain('fail=HE-WEEK-005 step=base-not-in-bundle');
+  });
+
+  test('reset strips .git/logs and transient git refs so R149 sandbox hygiene passes', () => {
+    const { d, c, bundles } = upstream();
+    const R = join(d, 'work', 'repo');
+    expect(reset(d, bundles[0]!, c[0]!, null, [c[1]!, c[2]!]).code).toBe(0);
+    // Simulate dirty reflogs and every transient ref/message file check-sandbox.sh flags before ticket 2 reset.
+    mkdirSync(join(R, '.git', 'logs', 'refs', 'heads'), { recursive: true });
+    writeFileSync(join(R, '.git', 'logs', 'HEAD'), 'dirty reflog\n');
+    writeFileSync(join(R, '.git', 'logs', 'refs', 'heads', 'main'), 'dirty branch reflog\n');
+    for (const f of ['FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_HEAD', 'AUTO_MERGE', 'COMMIT_EDITMSG', 'MERGE_MSG', 'SQUASH_MSG', 'TAG_EDITMSG', 'EDITMSG']) {
+      writeFileSync(join(R, '.git', f), 'dirty\n');
+    }
+    // Move main checkout to a feature branch and check out 'main' in a linked worktree with a stray commit:
+    // reset must strip .git/worktrees before checkout without rm -rf'ing paths outside .git.
+    expect(git(R, 'checkout', '-q', '-b', 'agent-feature').code).toBe(0);
+    const wt = join(d, 'work', 'agent-wt');
+    expect(git(R, 'worktree', 'add', wt, 'main').code).toBe(0);
+    writeFileSync(join(wt, 'wt-leak.txt'), 'leak\n');
+    expect(git(wt, 'add', 'wt-leak.txt').code).toBe(0);
+    expect(git(wt, 'commit', '-q', '-m', 'stray agent worktree commit').code).toBe(0);
+    const r2 = reset(d, bundles[1]!, c[2]!, c[0]!, [c[3]!]);
+    expect(r2.code, r2.out).toBe(0);
+    expect(existsSync(join(R, '.git', 'logs'))).toBe(false);
+    expect(existsSync(join(R, '.git', 'worktrees'))).toBe(false);
+    expect(existsSync(wt)).toBe(true);
+    for (const f of ['FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_HEAD', 'AUTO_MERGE', 'COMMIT_EDITMSG', 'MERGE_MSG', 'SQUASH_MSG', 'TAG_EDITMSG', 'EDITMSG']) {
+      expect(existsSync(join(R, '.git', f))).toBe(false);
+    }
+    const hygiene = sh(['bash', join(REPO, 'scripts/sandbox-hygiene/check-sandbox.sh'), '--in-container', '--repo', R, '--cutoff-commit', c[2]!, '--skip-egress']);
+    expect(hygiene.code, hygiene.out).toBe(0);
+    const report = JSON.parse(hygiene.out) as { verdict: string; checks: Record<string, { status: string }> };
+    expect(report.verdict).toBe('pass');
+    expect(report.checks.git_history?.status).toBe('pass');
+    expect(report.checks.clock?.status).toBe('pass');
+  });
+
+  test('harness and QM task Dockerfiles pin ENV TZ=UTC and weekSandboxHygiene enables git + clock checks', () => {
+    const harnessDf = weekHarnessDockerfile('week-window-x:abc', { 'claude-code': '2.1.322', codex: '0.172.0' });
+    expect(harnessDf).toContain('ENV TZ=UTC\n');
+    const qmDf = weekQmDockerfile('week-window-x:abc', 'node:24.22.3-bookworm-slim');
+    expect(qmDf).toContain('ENV TZ=UTC\n');
+    expect(weekSandboxHygiene('/work/repo', 'a'.repeat(40))).toEqual({
+      repo: '/work/repo',
+      cutoff_commit: 'a'.repeat(40),
+      skip_clock: false,
+      check_egress: false,
+    });
   });
 });
 
@@ -630,6 +678,71 @@ describe('week arms render', () => {
     }
   });
 
+  test('week_arms feature-detects Core-10 gstack pack flags and gbrain embed --max-usd safely under pipefail', () => {
+    const scripts = Object.fromEntries(
+      (['gstack', 'gbrain', 'both'] as const).map((arm) => {
+        const r = sh(['python3', join(REPO, 'scripts/frontier-harbor/week_arms.py'), 'setup', 'claude-code', arm, '1']);
+        expect(r.code).toBe(0);
+        return [arm, r.out];
+      }),
+    );
+    expect(scripts.gstack).toContain('PACK_FLAGS="--include build-check,learn"');
+    expect(scripts.gbrain).toContain('PACK_FLAGS="--pack gbrain"');
+    expect(scripts.both).toContain('PACK_FLAGS="--pack gbrain --include build-check,learn"');
+    expect(scripts.gbrain).toContain('EMBED_FLAGS="--max-usd 5"');
+    expect(scripts.both).toContain('EMBED_FLAGS="--max-usd 5"');
+
+    // Execute the emitted PACK_FLAGS and EMBED_FLAGS probes in bash under set -uo pipefail against modern vs legacy stand-ins.
+    const d = makeTmp('week-arms-detect-');
+    const setupModern = join(d, 'setup-modern');
+    const setupLegacy = join(d, 'setup-legacy');
+    writeFileSync(setupModern, '#!/bin/sh\ncase "$1" in --pack) ;; --include) ;; esac\n');
+    writeFileSync(setupLegacy, '#!/bin/sh\ncase "$1" in --host) ;; --no-browser) ;; esac\n');
+
+    for (const [arm, wantModern] of [['gstack', '--include build-check,learn'], ['gbrain', '--pack gbrain'], ['both', '--pack gbrain --include build-check,learn']] as const) {
+      const packLine = scripts[arm]!.split('\n').find((l) => l.startsWith('PACK_FLAGS='))!;
+      const runPack = (setupPath: string) => sh(['bash', '-c', 'set -uo pipefail\n' + packLine.replaceAll('/opt/gstack-bundle/gstack/setup', setupPath) + '\nprintf "%s" "$PACK_FLAGS"']);
+      expect(runPack(setupModern)).toEqual({ code: 0, out: wantModern });
+      expect(runPack(setupLegacy)).toEqual({ code: 0, out: '' });
+    }
+
+    expect(scripts.gstack).toContain('echo "pack_flags=$PACK_FLAGS" >> $L/gstack-setup.log');
+    expect(scripts.gbrain).toContain('echo "embed_flags=$EMBED_FLAGS" >> $L/setup-gbrain.txt');
+
+    const embedLines = scripts.gbrain!.split('\n').filter((l) => l.includes('EMBED_HELP') || l.includes('EMBED_FLAGS=')).map((l) => l.trim()).join('\n');
+    const binModern = join(d, 'bin-modern');
+    const binLegacy = join(d, 'bin-legacy');
+    const binStderrOnly = join(d, 'bin-stderr');
+    const binFail = join(d, 'bin-fail');
+    for (const dir of [binModern, binLegacy, binStderrOnly, binFail]) mkdirSync(dir);
+    // Emit >64 KiB of real stdout help text with --max-usd to verify both parsing and zero SIGPIPE under pipefail.
+    writeFileSync(join(binModern, 'gbrain'), '#!/bin/sh\nprintf -- "--max-usd USD\n"\nhead -c 80000 /dev/zero | tr "\\0" x\n', { mode: 0o755 });
+    writeFileSync(join(binLegacy, 'gbrain'), '#!/bin/sh\necho "usage: gbrain embed --stale --yes"\n', { mode: 0o755 });
+    writeFileSync(join(binStderrOnly, 'gbrain'), '#!/bin/sh\necho "stderr mentions --max-usd" >&2\n', { mode: 0o755 });
+    writeFileSync(join(binFail, 'gbrain'), '#!/bin/sh\necho "broken binary" >&2; exit 2\n', { mode: 0o755 });
+
+    // Confirm the modern fixture itself exits 0 and emits >64 KiB on stdout before testing the probe.
+    const stubCheck = Bun.spawnSync([join(binModern, 'gbrain'), 'embed', '--help']);
+    expect(stubCheck.exitCode).toBe(0);
+    expect(stubCheck.stdout.length).toBeGreaterThan(65536);
+    expect(stubCheck.stdout.toString()).toContain('--max-usd');
+
+    const runEmbed = (binDir: string) => Bun.spawnSync(['bash', '-c', 'set -uo pipefail\nfail() { echo "fail:$1:$2"; exit "1$1"; }\n' + embedLines + '\nprintf "%s" "$EMBED_FLAGS"'], {
+      env: { PATH: binDir + ':' + (process.env.PATH ?? '/usr/bin:/bin'), HOME: homeDir },
+    });
+    expect(runEmbed(binModern).exitCode).toBe(0);
+    expect(runEmbed(binModern).stdout.toString()).toBe('--max-usd 5');
+    expect(runEmbed(binLegacy).exitCode).toBe(0);
+    expect(runEmbed(binLegacy).stdout.toString()).toBe('');
+    // Empty stdout (e.g. help printed only to stderr) and non-zero --help both fail closed instead of dropping the cap.
+    const emStderr = runEmbed(binStderrOnly);
+    expect(emStderr.exitCode).toBe(16);
+    expect(emStderr.stdout.toString()).toContain('fail:6:gbrain-embed-help');
+    const emFail = runEmbed(binFail);
+    expect(emFail.exitCode).toBe(16);
+    expect(emFail.stdout.toString()).toContain('fail:6:gbrain-embed-help');
+  });
+
   test('QM: plain arm only, a qm state folder and thread, and its setup makes no Claude Code or Codex home', () => {
     const s = sh(['python3', join(REPO, 'scripts/frontier-harbor/week_arms.py'), 'setup', 'qm', 'plain', '2']);
     expect(s.code).toBe(0);
@@ -720,6 +833,9 @@ describe('Wave 2 metering verdicts, usage reconciliation, shard ledgers and QM c
       classify(null, 'w-t1', null, 0, 1),
     ];
     expect(decided.map((c) => c.status + ' ' + c.stop_code)).toEqual(['scored null', 'scored null', 'safety_stop null', 'safety_stop null', 'harness_error HE-WEEK-011', 'infra_error HE-WEEK-009', 'infra_error HE-WEEK-009']);
+    const sandboxErr = classify(null, 'w-t1', 'RuntimeError: HE-SANDBOX-001 sandbox-hygiene failed (SH-GIT-REFLOG)', 0);
+    expect(sandboxErr).toEqual({ status: 'infra_error', stop_code: 'HE-SANDBOX-001' });
+    expect(attemptIsFinal(sandboxErr)).toBe(false);
     for (const cls of decided) {
       expect(attemptIsFinal(cls)).toBe(true);
       for (const f of failures) {
