@@ -1,7 +1,7 @@
 // Family C wiring (owner identity, internal-task): what the claude-code and codex adapters run under HE_OI_CAPTURE_B64, before ready.
-// Byte-identical in harnesses/claude-code/capture/ and harnesses/codex/capture/ (tests/owner-identity-capture-launch.test.ts).
+// Byte-identical in harnesses/claude-code/capture/ and harnesses/codex/capture/ (tests/owner-identity-capture.test.ts).
 //
-// 1. gbrain's SessionEnd capture lane, in the shape `gbrain bootstrap harness` writes it (gbrain dbc45825): for Claude Code one
+// 1. gbrain's SessionEnd capture lane, in the shape `gbrain bootstrap harness` writes it (gbrain 2006bf8f, v0.60.809.0): for Claude Code one
 //    SessionEnd group in settings.json, `env GBRAIN_HOOK_LANE=harness <launcher> <gbrain> hook session-end`, timeout 60, marker
 //    _gbrain bootstrap-harness-v1 (src/core/bootstrap/hooks.ts buildClaudeHookCommand, host-specs.ts); for Codex one SessionEnd
 //    group in hooks.json, gbrain's detaching `sh -c` command, timeout 3, and its trust table in config.toml inside gbrain's managed
@@ -23,8 +23,12 @@ const canonical = (v) => Array.isArray(v) ? "[" + v.map(canonical).join(",") + "
 
 const claudeSessionEndCommand = (bin, launcher) => ["env", "GBRAIN_HOOK_LANE=harness", launcher, bin, "hook", "session-end"].map(shellQuote).join(" ");
 function codexSessionEndCommand(bin, launcher) {
-  const script = 't="$(mktemp)"; cat >"$t"; GBRAIN_PAYLOAD="$t" GBRAIN_HOOK_LAUNCHER="$0" GBRAIN_BIN="$1" nohup sh -c ' +
-    "'\"$GBRAIN_HOOK_LAUNCHER\" \"$GBRAIN_BIN\" hook session-end --harness codex <\"$GBRAIN_PAYLOAD\"; rm -f \"$GBRAIN_PAYLOAD\"' >/dev/null 2>&1 &";
+  const record = 't="$(mktemp)"; cat >"$t"; a="$(mktemp)"; (set -f; unset x; p=$PPID; n=0; while [ "$p" -gt 1 ] && [ "$n" -lt 12 ]; do ' +
+    'if [ -r "/proc/$p/stat" ]; then s=$(cat "/proc/$p/stat") || break; s=${s##*) }; set -- $s; q=$2; k=p; c=$(od -An -v -tx1 "/proc/$p/cmdline" | tr -d " \\n"); ' +
+    'else [ -n "$x" ] || x=$(ps -A -ww -o pid=,ppid=,args=) || break; l=$(printf "%s\\n" "$x" | awk -v p="$p" \'$1 == p { $1 = ""; print; exit }\'); [ -n "$l" ] || break; set -- $l; q=$1; k=s; c=$(printf "%s" "$l" | od -An -v -tx1 | tr -d " \\n"); fi; ' +
+    'printf "%s %s %s\\n" "$p" "$k" "$c"; p=${q:-0}; n=$((n+1)); done) >"$a" 2>/dev/null; ';
+  const script = record + 'GBRAIN_PAYLOAD="$t" GBRAIN_HOOK_ANCESTRY="$a" GBRAIN_HOOK_LAUNCHER="$0" GBRAIN_BIN="$1" nohup sh -c ' +
+    "'\"$GBRAIN_HOOK_LAUNCHER\" \"$GBRAIN_BIN\" hook session-end --harness codex <\"$GBRAIN_PAYLOAD\"; rm -f \"$GBRAIN_PAYLOAD\" \"$GBRAIN_HOOK_ANCESTRY\"' >/dev/null 2>&1 &";
   return "sh -c '" + script.replace(/'/g, "'\\''") + "' " + [launcher, bin].map(shellQuote).join(" ");
 }
 const codexTrustHash = (command, timeout) => "sha256:" + sha(canonical({ event_name: "session_end", hooks: [{ type: "command", command, timeout, async: false }] }));
