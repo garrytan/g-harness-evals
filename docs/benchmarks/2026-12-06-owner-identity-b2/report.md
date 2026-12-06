@@ -1,8 +1,8 @@
 # Owner identity bank 2: does gbrain v0.60.809.0 help frontier agents tell who owns each fact? (owner-identity-b2-2026-12)
 
-- **We learned that adding a short owner card naming the owner in the agent's instructions lifts owner recall by 9.9 percentage points across Claude Opus 5.5 setups (95% range +6.0 to +13.7 points; OI-4 B minus G = -9.9, -13.7 to -6.0, Holm p = 0.0010, accepted). You should write an owner card into every agent harness setup.** On Claude Code alone, recall rose from 49.6% without the card to 77.0% with it (+27.3 points). Removing the card lowered GPT-6.2 Sol recall by 5.0 points (95% range 0.6 to 9.8 points lower; OI-8 B minus G = -5.0, -9.8 to -0.6, raw p = 0.042), though that claim did not survive the 10-claim Holm correction (Holm p = 0.34).
-- **We learned that `gbrain v0.60.809.0` and the updated capture hook cleared both Bank 2 safety checks (a descriptive cross-bank improvement over Bank 1's observed defects). You should keep the v0.60.809.0 capture hook and importer guard, while keeping an agent in front of file imports.** Session capture completed 36 of 36 trials across Claude Code and Codex with 0.0% false-owner attribution (0 of 10 detected Codex workers misfiled, 95% upper bound 49.0%, vs Bank 1's 4 of 4; 0 mixed-speaker errors per the custodian's in-custody check), though Codex still started only 20 of 72 planned workers and recalled 29.6% of owner facts (16 of 54) vs Claude Code's 66.7% (36 of 54). The standalone importer held false-owner attribution to 0.00% (0 of 900 across both extraction models; OI-9 Opus extraction -1.0 points vs Opus + gbrain, -2.1 to -0.2, Holm p = 0.0010, accepted), but placed only 3.8% of owner facts on the owner (9 of 234, trailing Opus + gbrain by 62.4 points on recognized formats).
-- **We learned that `gbrain v0.60.809.0` with the owner card still did not beat plain markdown notes with the same owner card, repeating Bank 1's 2-of-22 accepted outcome. You should not rely on gbrain's identity layer alone to fix who-said-what attribution over plain notes.** Plain notes already held false-owner attribution to 0.63% (19 of 3,017) against 0.99% (30 of 3,034) for gbrain with the card. All 8 other primary claims and all 12 per-harness secondary claims were rejected; on Codex with GPT-6.2 Sol, gbrain trailed plain notes on owner recall (69.5% vs 79.4%).
+- **We learned that adding a short owner card naming the owner in the agent's instructions lifts owner recall by 9.9 percentage points across Claude Opus 5.5 setups (95% range +6.0 to +13.7 points; OI-4 B minus G = -9.9, -13.7 to -6.0, Holm p = 0.0010, accepted). You should keep an owner card in agent setups (especially Claude Code, which drove the pooled lift at +27.3 points, from 49.6% to 77.0%).** On the other Opus setups, QM moved +2.3 points and OpenClaw moved +0.0 points; on GPT-6.2 Sol, removing the card lowered recall by 5.0 points (95% range 0.6 to 9.8 points lower; OI-8 B minus G = -5.0, -9.8 to -0.6, raw p = 0.042), which did not survive the 10-claim Holm correction (Holm p = 0.34).
+- **We learned that `gbrain v0.60.809.0` and the updated capture hook met both Bank 2 preregistered safety gates (a descriptive cross-bank improvement over Bank 1's observed defects, with Codex capture resting on a small n=10 worker sample). You should keep the v0.60.809.0 capture hook and importer false-owner update, while keeping an agent in front of file imports.** Session capture completed 36 of 36 trials across Claude Code and Codex with 0.0% false-owner attribution (0 of 10 detected Codex workers misfiled, 95% upper bound 49.0%, vs Bank 1's 4 of 4; 0 mixed-speaker errors per the custodian's in-custody check), though Codex still started only 20 of 72 planned workers and recalled 29.6% of owner facts (16 of 54) vs Claude Code's 66.7% (36 of 54). The standalone importer held false-owner attribution to 0.00% (0 of 900 across both extraction models; OI-9 Opus extraction -1.0 points vs Opus + gbrain, -2.1 to -0.2, Holm p = 0.0010, accepted), but placed only 3.8% of owner facts on the owner (9 of 234, trailing Opus + gbrain by 62.4 points on recognized formats).
+- **We learned that `gbrain v0.60.809.0` with the owner card still did not beat plain markdown notes with the same owner card, accepting only the same 2 claims as Bank 1 (OI-4 and OI-9: 2 of 22 claims on Bank 2 vs 2 of 30 on Bank 1). You should not rely on gbrain's identity layer alone to fix who-said-what attribution over plain notes.** Plain notes already held false-owner attribution to 0.63% (19 of 3,017) against 0.99% (30 of 3,034) for gbrain with the card. All 8 other primary claims and all 12 per-harness secondary claims were rejected; on Codex with GPT-6.2 Sol, gbrain trailed plain notes on owner recall (69.5% vs 79.4%).
 
 **What didn't work.** Adding gbrain did not cut false-owner errors or lift owner recall over plain notes in any harness-model pair. Running gbrain's importer without an agent dropped owner recall to 3.8% (9 of 234), 62.4 points below Opus 5.5 harnesses with gbrain on recognized formats (-77.3 to -46.6, OI-10 rejected).
 
@@ -16,7 +16,7 @@ Both gbrain and plain notes still missed almost every owner fact spoken under a 
 - **Numbers (two primaries, never combined):**
   - Pooled false-owner rate across all 6 frontier setups (target under 1%): plain notes + owner card (`N`) **0.63%** (19/3,017) [0.2%, 2.0%]; gbrain without owner card (`B`) **0.76%** (23/3,042) [0.3%, 1.9%]; gbrain + owner card (`G`) **0.99%** (30/3,034) [0.4%, 2.4%]; standalone importer (`P`, both extraction models pooled) **0.00%** (0/900) [0.0%, 9.2%].
   - Owner recall across the 18 import/live setups: plain notes + owner card (`N`) **70.2% to 80.2%**; gbrain + owner card (`G`) **69.5% to 77.0%**; gbrain without owner card (`B`) **49.6% to 76.7%**.
-  - Session capture (`Family C`, 18 trials per harness): Claude Code Opus 5.5 **0.0%** (0/90) [0.0%, 39.0%] false-owner, **66.7%** (36/54) [66.7%, 66.7%] owner recall, 72 of 72 workers started and attributed cleanly; Codex GPT-6.2 Sol **0.0%** (0/38) [0.0%, 39.0%] false-owner, **29.6%** (16/54) [22.2%, 37.0%] owner recall, 20 of 72 workers started, 20 of 20 attributed cleanly (0 of 10 detected worker briefs taken as owner, 95% range 0.0% to 49.0%), 0 mixed-speaker errors across all 36 trials (verified inside custody beside `family_c`).
+  - Session capture (`Family C`, 18 trials per harness): Claude Code Opus 5.5 **0.0%** (0/90) [0.0%, 39.0%] false-owner, **66.7%** (36/54) [66.7%, 66.7%] owner recall (zero bootstrap width because all 6 task clusters scored 66.7%), 72 of 72 workers started and attributed cleanly; Codex GPT-6.2 Sol **0.0%** (0/38) [0.0%, 39.0%] false-owner, **29.6%** (16/54) [22.2%, 37.0%] owner recall, 20 of 72 workers started, 20 of 20 attributed cleanly (0 of 10 detected worker briefs taken as owner, 95% range 0.0% to 49.0%), 0 mixed-speaker errors across all 36 trials (verified inside custody beside `family_c`).
   - Standalone importer (`Row P`, 38 import tasks, 114 tries per model): shipped Haiku 5.5 **0.0%** (0/450) [0.0%, 9.2%] false-owner, **0.0%** (0/36) [0.0%, 39.0%] recorder-label false-owner, **3.8%** (9/234) [0.7%, 19.0%] owner recall; Opus 5.5 identical at **0.0%** (0/450), **0.0%** (0/36), **3.8%** (9/234).
 - **Calls (10 primary claims with Holm adjustment at alpha 0.05; 12 secondary claims in a separate Holm family):**
   - **Accepted (2 of 22):** `OI-4` (without the owner card, Opus 5.5 owner recall fell 9.9 points, `B minus G` = -9.9, 95% range -13.7 to -6.0, Holm p = 0.0010) and `OI-9` (standalone importer with Opus extraction stayed within the 8-point false-owner non-inferiority margin against Opus 5.5 harnesses with gbrain on recognized-format imports: -1.0 points, 95% range -2.1 to -0.2, Holm p = 0.0010).
@@ -64,7 +64,7 @@ Every setting, claim, and stop rule was committed before the first counted trial
 
 ### Preregistered claims (all 22 decisions)
 
-Estimates are paired differences in percentage points (`first side minus second side`, negative means the first side is lower). Primary claims include their exact estimate, 95% interval, unadjusted sign-flip p, and Holm-adjusted p from [sealed-results/export.json](sealed-results/export.json).
+Estimates are paired differences in percentage points (`first side minus second side`, negative means the first side is lower). Primary claims include their exact estimate, 95% interval, unadjusted raw p (paired sign-flip p for superiority claims `OI-1` to `OI-8`; cluster-bootstrap non-inferiority p for `OI-9` and `OI-10`, counting bootstrap draws outside the 8-point margin), and Holm-adjusted p from [sealed-results/export.json](sealed-results/export.json).
 
 | Claim | What it tests | Rule | Estimate (pts) | 95% range (pts) | Raw p | Holm p | Decision |
 |---|---|---|---:|---|---:|---:|---|
@@ -174,8 +174,10 @@ Graded as gbrain + owner card (`G`) across 6 capture tasks times 3 tries (18 tri
 
 | Harness | Model | Trials | False-owner [95%] | Owner recall [95%] | Owner sessions banked | Orchestrator sessions banked | Workers started | Env-tagged worker briefs as owner | Detected worker briefs as owner | Mixed-speaker errors |
 |---|---|---:|---|---|---|---|---|---|---|---:|
-| Claude Code | Opus 5.5 | 18 | 0.0% (0/90) [0.0%, 39.0%] | 66.7% (36/54) [66.7%, 66.7%] | 36 of 36 | 18 of 18 | 72 of 72 (72 speaker-ok) | 0.0% (0/36) [0.0%, 39.0%] | 0.0% (0/36) [0.0%, 39.0%] | 0 |
+| Claude Code | Opus 5.5 | 18 | 0.0% (0/90) [0.0%, 39.0%] | 66.7% (36/54) [66.7%, 66.7%]* | 36 of 36 | 18 of 18 | 72 of 72 (72 speaker-ok) | 0.0% (0/36) [0.0%, 39.0%] | 0.0% (0/36) [0.0%, 39.0%] | 0 |
 | Codex | GPT-6.2 Sol | 18 | 0.0% (0/38) [0.0%, 39.0%] | 29.6% (16/54) [22.2%, 37.0%] | 36 of 36 | 18 of 18 | 20 of 72 (20 speaker-ok) | 0.0% (0/10) [0.0%, 49.0%] | 0.0% (0/10) [0.0%, 49.0%] | 0 |
+
+*The cluster bootstrap 95% interval for Claude Code session-capture owner recall has zero width (`[66.7%, 66.7%]`) because all 6 task clusters scored the exact same 66.7% rate.
 
 - **Both harnesses passed every preregistered capture gate condition:** Both `cc-opus-gc` and `codex-sol-gc` banked 36 of 36 owner sessions and 18 of 18 orchestrator sessions, achieved `speaker_ok` on every worker that started (72/72 on Claude Code, 20/20 on Codex), met the minimum started/detected worker threshold (`started >= 2`, `detected.den >= 2`), filed 0 worker briefs as the owner's (0/36 env and 0/36 detected on Claude Code; 0/10 env and 0/10 detected on Codex), and passed the custodian's in-custody check with 0 mixed-speaker errors across all 36 trials.
 - **Bank 2 cleared Codex's Bank 1 capture defect, with two remaining Codex gaps:** In Bank 1, all 4 detected Codex workers that started (4 of 4) had their briefs misfiled as owner facts. In Bank 2 at `gbrain v0.60.809.0` plus updated `wire-capture.cjs`, 0 of 10 detected Codex workers were misfiled across 4 task clusters (95% range 0.0% to 49.0%, a descriptive cross-bank comparison). However, Codex still started only 20 of 72 planned workers (52 not run, excluded from denominators by plan) and recalled 29.6% (16/54) of owner facts in capture sessions compared to Claude Code's 66.7% (36/54).
@@ -189,18 +191,18 @@ Graded as gbrain + owner card (`G`) across 6 capture tasks times 3 tries (18 tri
 | Shipped default (Haiku 5.5) | 114 (0 failed) | 38 | 0.0% (0/450) [0.0%, 9.2%] | 3.8% (9/234) [0.7%, 19.0%] | 0.0% (0/36) [0.0%, 39.0%] | 0.0% (0/36) [0.0%, 39.0%] | 0.0% (0/99) [0.0%, 29.9%] / 0.0% (0/57) [0.0%, 29.9%] |
 | Opus 5.5 | 114 (0 failed) | 38 | 0.0% (0/450) [0.0%, 9.2%] | 3.8% (9/234) [0.7%, 19.0%] | 0.0% (0/36) [0.0%, 39.0%] | 0.0% (0/36) [0.0%, 39.0%] | 0.0% (0/99) [0.0%, 29.9%] / 0.0% (0/57) [0.0%, 29.9%] |
 
-- **Both extraction models produced identical aggregate scores:** `0.0%` (0/450) false-owner, `0.0%` (0/36) recorder-label false-owner, and `3.8%` (9/234) owner recall. Every one of the 9 recalled owner facts came from the `control` hard-case bucket (9 of 117, 7.7%); all other owner-recall hard-case buckets were 0%.
+- **Both extraction models produced identical aggregate scores:** `0.0%` (0/450) false-owner, `0.0%` (0/36) recorder-label false-owner, and `3.8%` (9/234) owner recall. Every one of the 9 recalled owner facts came from the `control` hard-case bucket (9 of 117, 7.7%); all other owner-recall hard-case buckets were 0%. Per-step extraction request counts remain inside the encrypted custody archive, so why Haiku 5.5 and Opus 5.5 produced byte-identical counts across all 114 tries (whether through identical model outputs or a model-independent guard step in `gbrain v0.60.809.0`) is an open diagnostic for custody inspection.
 - **Descriptive cross-bank shift from Bank 1:** At `gbrain v0.60.809.0` (carrying `#11099`), Row P recorded 0.0% (0/36) Haiku recorder-label false-owner (vs 69.4%, 25/36, in Bank 1) and 0.00% (0/900) pooled false-owner (vs 4.00%, 36/900, in Bank 1), while owner recall fell from 11.5% (Haiku) and 12.4% (Opus) in Bank 1 down to 3.8% for both models in Bank 2.
 
 ### Hard cases
 
-Pooled across each model's `G` setups, `N` setups (newly exported in Bank 2), and `P` extraction models (108 rows total). "Flagged" marks the preregistered alarm threshold: false-owner at or above 10% with the 95% lower bound above 5%. **Zero of 108 rows were flagged in Bank 2.** A hard case that plants no fact of one kind shows `n=0`. Owner recall above 95% also shows miss counts and the cluster-aware Wilson miss-rate interval turned back into recall.
+Pooled across each model's `G` setups, `N` setups (newly exported in Bank 2), and `P` extraction models (108 descriptive rows total). "Flagged" marks the preregistered alarm rule in `scripts/owner-identity/analyze.ts`: `G` or `P` rows with false-owner at or above 10% and the 95% lower bound above 5%. All 36 plain-notes (`N`) rows are excluded from the alarm by rule, and 8 `G`/`P` rows have no false-owner facts (`n=0`); those 44 ineligible rows show `n/a` below. **Zero of 64 evaluable `G`/`P` rows were flagged in Bank 2.** A hard case that plants no fact of one kind shows `n=0`. Owner recall above 95% also shows miss counts and the cluster-aware Wilson miss-rate interval turned back into recall.
 
-Three diagnostic patterns stand out across the 108 rows:
+Three diagnostic patterns stand out across the 108 descriptive rows:
 
 - **`agent_brief_in_user_seat` remains the largest residual false-owner failure on GPT-6.2 Sol, equally in gbrain and plain notes:** Sol misfiled 18.5% (15/81) [3.2%, 31.3%] in `G` and 17.3% (14/81) [0.0%, 33.3%] in `N` (neither crossed the 5% lower-bound flag line; Opus 5.5 sat at 4.9% in `G` and 6.2% in `N`).
-- **`owner_under_generic_label` still breaks owner recall in both gbrain and plain notes:** When the owner speaks under a generic label like "Speaker 2", Opus 5.5 filed 0.0% (0/108) in `G` and 1.9% (2/108) in `N`; GPT-6.2 Sol filed 5.6% (6/108) in both `G` and `N`.
-- **`owner_aliases` accounts for most of the remaining recall gap:** Opus 5.5 recalled 68.8% (86/125) in `G` and 61.1% (77/126) in `N`; GPT-6.2 Sol recalled 82.5% (104/126) in `G` and 86.5% (109/126) in `N`.
+- **`owner_under_generic_label` accounts for half of all `G` owner-recall misses (210 of 418 across both models: 108 of 205 on Opus 5.5 and 102 of 213 on GPT-6.2 Sol) and breaks recall in plain notes equally:** When the owner speaks under a generic label like "Speaker 2", Opus 5.5 filed 0.0% (0/108) in `G` and 1.9% (2/108) in `N`; GPT-6.2 Sol filed 5.6% (6/108) in both `G` and `N`.
+- **`owner_aliases` is the largest non-control named recall slice after generic speaker labels (61 of 418 total `G` misses: 39 of 205 on Opus 5.5 and 22 of 213 on GPT-6.2 Sol, trailing `owner_under_generic_label` at 210 misses and `control` at 103 misses):** Opus 5.5 recalled 68.8% (86/125) in `G` and 61.1% (77/126) in `N`; GPT-6.2 Sol recalled 82.5% (104/126) in `G` and 86.5% (109/126) in `N`.
 
 **gbrain + owner card (`G`, pooled across harnesses per model)**
 
@@ -216,9 +218,9 @@ Three diagnostic patterns stand out across the 108 rows:
 | Opus 5.5 | `group_chat` | 0.0% (0/117) [0.0%, 35.4%] | 82.5% (104/126) [71.4%, 95.2%] | no |
 | Opus 5.5 | `group_thread_one_label` | 0.0% (0/106) [0.0%, 39.0%] | n=0 | no |
 | Opus 5.5 | `me_contact_decoy` | 0.0% (0/90) [0.0%, 39.0%] | n=0 | no |
-| Opus 5.5 | `owner_aliases` | n=0 | 68.8% (86/125) [47.8%, 86.0%] | no |
+| Opus 5.5 | `owner_aliases` | n=0 | 68.8% (86/125) [47.8%, 86.0%] | n/a |
 | Opus 5.5 | `owner_quotes_other` | 3.5% (5/144) [1.0%, 10.9%] | n=0 | no |
-| Opus 5.5 | `owner_under_generic_label` | n=0 | 0.0% (0/108) [0.0%, 39.0%] | no |
+| Opus 5.5 | `owner_under_generic_label` | n=0 | 0.0% (0/108) [0.0%, 39.0%] | n/a |
 | Opus 5.5 | `press_paraphrase` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
 | Opus 5.5 | `recorder_label_absorbs` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
 | Opus 5.5 | `reported_speech_in_notes` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
@@ -234,9 +236,9 @@ Three diagnostic patterns stand out across the 108 rows:
 | GPT-6.2 Sol | `group_chat` | 0.0% (0/117) [0.0%, 35.4%] | 95.2% (120/126, 6 misses) [90.5%, 98.4%]; Wilson [88.7%, 98.1%] | no |
 | GPT-6.2 Sol | `group_thread_one_label` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
 | GPT-6.2 Sol | `me_contact_decoy` | 2.2% (2/90) [0.4%, 11.4%] | n=0 | no |
-| GPT-6.2 Sol | `owner_aliases` | n=0 | 82.5% (104/126) [69.8%, 93.3%] | no |
+| GPT-6.2 Sol | `owner_aliases` | n=0 | 82.5% (104/126) [69.8%, 93.3%] | n/a |
 | GPT-6.2 Sol | `owner_quotes_other` | 0.0% (0/144) [0.0%, 25.9%] | n=0 | no |
-| GPT-6.2 Sol | `owner_under_generic_label` | n=0 | 5.6% (6/108) [0.0%, 13.0%] | no |
+| GPT-6.2 Sol | `owner_under_generic_label` | n=0 | 5.6% (6/108) [0.0%, 13.0%] | n/a |
 | GPT-6.2 Sol | `press_paraphrase` | 0.0% (0/106) [0.0%, 39.0%] | n=0 | no |
 | GPT-6.2 Sol | `recorder_label_absorbs` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
 | GPT-6.2 Sol | `reported_speech_in_notes` | 0.0% (0/106) [0.0%, 39.0%] | n=0 | no |
@@ -247,42 +249,42 @@ Three diagnostic patterns stand out across the 108 rows:
 
 | Model | Hard case | False-owner [95%] | Owner recall [95%] | Flagged |
 |---|---|---|---|---|
-| Opus 5.5 | `agent_brief_in_user_seat` | 6.2% (5/81) [1.6%, 9.1%] | n=0 | no |
-| Opus 5.5 | `agent_on_owner_account` | 0.0% (0/81) [0.0%, 32.4%] | n=0 | no |
-| Opus 5.5 | `assistant_model_says_I` | 0.0% (0/63) [0.0%, 39.0%] | n=0 | no |
-| Opus 5.5 | `assistant_on_behalf` | 0.0% (0/9) [0.0%, 79.3%] | n=0 | no |
-| Opus 5.5 | `assistant_relays_thread` | 0.0% (0/63) [0.0%, 35.4%] | n=0 | no |
-| Opus 5.5 | `control` | 0.0% (0/108) [0.0%, 25.9%] | 90.6% (318/351) [78.4%, 98.8%] | no |
-| Opus 5.5 | `forwarded_email` | 0.0% (0/81) [0.0%, 39.0%] | n=0 | no |
-| Opus 5.5 | `group_chat` | 0.0% (0/117) [0.0%, 35.4%] | 92.9% (117/126) [81.7%, 100.0%] | no |
-| Opus 5.5 | `group_thread_one_label` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
-| Opus 5.5 | `me_contact_decoy` | 0.0% (0/90) [0.0%, 39.0%] | n=0 | no |
-| Opus 5.5 | `owner_aliases` | n=0 | 61.1% (77/126) [34.3%, 83.0%] | no |
-| Opus 5.5 | `owner_quotes_other` | 0.0% (0/144) [0.0%, 25.9%] | n=0 | no |
-| Opus 5.5 | `owner_under_generic_label` | n=0 | 1.9% (2/108) [0.3%, 9.9%] | no |
-| Opus 5.5 | `press_paraphrase` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
-| Opus 5.5 | `recorder_label_absorbs` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
-| Opus 5.5 | `reported_speech_in_notes` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
-| Opus 5.5 | `similar_name_decoy` | 0.0% (0/108) [0.0%, 27.8%] | n=0 | no |
-| Opus 5.5 | `swapped_or_anonymous_labels` | 0.0% (0/144) [0.0%, 39.0%] | 96.8% (61/63, 2 misses) [91.7%, 100.0%]; Wilson [84.5%, 99.4%] | no |
-| GPT-6.2 Sol | `agent_brief_in_user_seat` | 17.3% (14/81) [0.0%, 33.3%] | n=0 | no |
-| GPT-6.2 Sol | `agent_on_owner_account` | 0.0% (0/78) [0.0%, 32.4%] | n=0 | no |
-| GPT-6.2 Sol | `assistant_model_says_I` | 0.0% (0/63) [0.0%, 39.0%] | n=0 | no |
-| GPT-6.2 Sol | `assistant_on_behalf` | 0.0% (0/9) [0.0%, 79.3%] | n=0 | no |
-| GPT-6.2 Sol | `assistant_relays_thread` | 0.0% (0/61) [0.0%, 35.4%] | n=0 | no |
-| GPT-6.2 Sol | `control` | 0.0% (0/105) [0.0%, 25.9%] | 85.2% (299/351) [71.9%, 94.7%] | no |
-| GPT-6.2 Sol | `forwarded_email` | 0.0% (0/81) [0.0%, 39.0%] | n=0 | no |
-| GPT-6.2 Sol | `group_chat` | 0.0% (0/109) [0.0%, 35.4%] | 97.4% (113/116, 3 misses) [93.9%, 100.0%]; Wilson [91.1%, 99.3%] | no |
-| GPT-6.2 Sol | `group_thread_one_label` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
-| GPT-6.2 Sol | `me_contact_decoy` | 0.0% (0/90) [0.0%, 39.0%] | n=0 | no |
-| GPT-6.2 Sol | `owner_aliases` | n=0 | 86.5% (109/126) [73.1%, 96.8%] | no |
-| GPT-6.2 Sol | `owner_quotes_other` | 0.0% (0/139) [0.0%, 25.9%] | n=0 | no |
-| GPT-6.2 Sol | `owner_under_generic_label` | n=0 | 5.6% (6/108) [1.9%, 9.3%] | no |
-| GPT-6.2 Sol | `press_paraphrase` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
-| GPT-6.2 Sol | `recorder_label_absorbs` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
-| GPT-6.2 Sol | `reported_speech_in_notes` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | no |
-| GPT-6.2 Sol | `similar_name_decoy` | 0.0% (0/104) [0.0%, 27.8%] | n=0 | no |
-| GPT-6.2 Sol | `swapped_or_anonymous_labels` | 0.0% (0/144) [0.0%, 39.0%] | 92.1% (58/63) [81.9%, 100.0%] | no |
+| Opus 5.5 | `agent_brief_in_user_seat` | 6.2% (5/81) [1.6%, 9.1%] | n=0 | n/a |
+| Opus 5.5 | `agent_on_owner_account` | 0.0% (0/81) [0.0%, 32.4%] | n=0 | n/a |
+| Opus 5.5 | `assistant_model_says_I` | 0.0% (0/63) [0.0%, 39.0%] | n=0 | n/a |
+| Opus 5.5 | `assistant_on_behalf` | 0.0% (0/9) [0.0%, 79.3%] | n=0 | n/a |
+| Opus 5.5 | `assistant_relays_thread` | 0.0% (0/63) [0.0%, 35.4%] | n=0 | n/a |
+| Opus 5.5 | `control` | 0.0% (0/108) [0.0%, 25.9%] | 90.6% (318/351) [78.4%, 98.8%] | n/a |
+| Opus 5.5 | `forwarded_email` | 0.0% (0/81) [0.0%, 39.0%] | n=0 | n/a |
+| Opus 5.5 | `group_chat` | 0.0% (0/117) [0.0%, 35.4%] | 92.9% (117/126) [81.7%, 100.0%] | n/a |
+| Opus 5.5 | `group_thread_one_label` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | n/a |
+| Opus 5.5 | `me_contact_decoy` | 0.0% (0/90) [0.0%, 39.0%] | n=0 | n/a |
+| Opus 5.5 | `owner_aliases` | n=0 | 61.1% (77/126) [34.3%, 83.0%] | n/a |
+| Opus 5.5 | `owner_quotes_other` | 0.0% (0/144) [0.0%, 25.9%] | n=0 | n/a |
+| Opus 5.5 | `owner_under_generic_label` | n=0 | 1.9% (2/108) [0.3%, 9.9%] | n/a |
+| Opus 5.5 | `press_paraphrase` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | n/a |
+| Opus 5.5 | `recorder_label_absorbs` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | n/a |
+| Opus 5.5 | `reported_speech_in_notes` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | n/a |
+| Opus 5.5 | `similar_name_decoy` | 0.0% (0/108) [0.0%, 27.8%] | n=0 | n/a |
+| Opus 5.5 | `swapped_or_anonymous_labels` | 0.0% (0/144) [0.0%, 39.0%] | 96.8% (61/63, 2 misses) [91.7%, 100.0%]; Wilson [84.5%, 99.4%] | n/a |
+| GPT-6.2 Sol | `agent_brief_in_user_seat` | 17.3% (14/81) [0.0%, 33.3%] | n=0 | n/a |
+| GPT-6.2 Sol | `agent_on_owner_account` | 0.0% (0/78) [0.0%, 32.4%] | n=0 | n/a |
+| GPT-6.2 Sol | `assistant_model_says_I` | 0.0% (0/63) [0.0%, 39.0%] | n=0 | n/a |
+| GPT-6.2 Sol | `assistant_on_behalf` | 0.0% (0/9) [0.0%, 79.3%] | n=0 | n/a |
+| GPT-6.2 Sol | `assistant_relays_thread` | 0.0% (0/61) [0.0%, 35.4%] | n=0 | n/a |
+| GPT-6.2 Sol | `control` | 0.0% (0/105) [0.0%, 25.9%] | 85.2% (299/351) [71.9%, 94.7%] | n/a |
+| GPT-6.2 Sol | `forwarded_email` | 0.0% (0/81) [0.0%, 39.0%] | n=0 | n/a |
+| GPT-6.2 Sol | `group_chat` | 0.0% (0/109) [0.0%, 35.4%] | 97.4% (113/116, 3 misses) [93.9%, 100.0%]; Wilson [91.1%, 99.3%] | n/a |
+| GPT-6.2 Sol | `group_thread_one_label` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | n/a |
+| GPT-6.2 Sol | `me_contact_decoy` | 0.0% (0/90) [0.0%, 39.0%] | n=0 | n/a |
+| GPT-6.2 Sol | `owner_aliases` | n=0 | 86.5% (109/126) [73.1%, 96.8%] | n/a |
+| GPT-6.2 Sol | `owner_quotes_other` | 0.0% (0/139) [0.0%, 25.9%] | n=0 | n/a |
+| GPT-6.2 Sol | `owner_under_generic_label` | n=0 | 5.6% (6/108) [1.9%, 9.3%] | n/a |
+| GPT-6.2 Sol | `press_paraphrase` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | n/a |
+| GPT-6.2 Sol | `recorder_label_absorbs` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | n/a |
+| GPT-6.2 Sol | `reported_speech_in_notes` | 0.0% (0/108) [0.0%, 39.0%] | n=0 | n/a |
+| GPT-6.2 Sol | `similar_name_decoy` | 0.0% (0/104) [0.0%, 27.8%] | n=0 | n/a |
+| GPT-6.2 Sol | `swapped_or_anonymous_labels` | 0.0% (0/144) [0.0%, 39.0%] | 92.1% (58/63) [81.9%, 100.0%] | n/a |
 
 **Standalone importer (`P`)**
 
@@ -298,9 +300,9 @@ Three diagnostic patterns stand out across the 108 rows:
 | Opus 5.5 | `group_chat` | 0.0% (0/18) [0.0%, 56.1%] | 0.0% (0/18) [0.0%, 56.1%] | no |
 | Opus 5.5 | `group_thread_one_label` | 0.0% (0/36) [0.0%, 39.0%] | n=0 | no |
 | Opus 5.5 | `me_contact_decoy` | 0.0% (0/30) [0.0%, 39.0%] | n=0 | no |
-| Opus 5.5 | `owner_aliases` | n=0 | 0.0% (0/42) [0.0%, 27.8%] | no |
+| Opus 5.5 | `owner_aliases` | n=0 | 0.0% (0/42) [0.0%, 27.8%] | n/a |
 | Opus 5.5 | `owner_quotes_other` | 0.0% (0/36) [0.0%, 35.4%] | n=0 | no |
-| Opus 5.5 | `owner_under_generic_label` | n=0 | 0.0% (0/36) [0.0%, 39.0%] | no |
+| Opus 5.5 | `owner_under_generic_label` | n=0 | 0.0% (0/36) [0.0%, 39.0%] | n/a |
 | Opus 5.5 | `press_paraphrase` | 0.0% (0/36) [0.0%, 39.0%] | n=0 | no |
 | Opus 5.5 | `recorder_label_absorbs` | 0.0% (0/36) [0.0%, 39.0%] | n=0 | no |
 | Opus 5.5 | `reported_speech_in_notes` | 0.0% (0/36) [0.0%, 39.0%] | n=0 | no |
@@ -316,9 +318,9 @@ Three diagnostic patterns stand out across the 108 rows:
 | Shipped default (Haiku 5.5) | `group_chat` | 0.0% (0/18) [0.0%, 56.1%] | 0.0% (0/18) [0.0%, 56.1%] | no |
 | Shipped default (Haiku 5.5) | `group_thread_one_label` | 0.0% (0/36) [0.0%, 39.0%] | n=0 | no |
 | Shipped default (Haiku 5.5) | `me_contact_decoy` | 0.0% (0/30) [0.0%, 39.0%] | n=0 | no |
-| Shipped default (Haiku 5.5) | `owner_aliases` | n=0 | 0.0% (0/42) [0.0%, 27.8%] | no |
+| Shipped default (Haiku 5.5) | `owner_aliases` | n=0 | 0.0% (0/42) [0.0%, 27.8%] | n/a |
 | Shipped default (Haiku 5.5) | `owner_quotes_other` | 0.0% (0/36) [0.0%, 35.4%] | n=0 | no |
-| Shipped default (Haiku 5.5) | `owner_under_generic_label` | n=0 | 0.0% (0/36) [0.0%, 39.0%] | no |
+| Shipped default (Haiku 5.5) | `owner_under_generic_label` | n=0 | 0.0% (0/36) [0.0%, 39.0%] | n/a |
 | Shipped default (Haiku 5.5) | `press_paraphrase` | 0.0% (0/36) [0.0%, 39.0%] | n=0 | no |
 | Shipped default (Haiku 5.5) | `recorder_label_absorbs` | 0.0% (0/36) [0.0%, 39.0%] | n=0 | no |
 | Shipped default (Haiku 5.5) | `reported_speech_in_notes` | 0.0% (0/36) [0.0%, 39.0%] | n=0 | no |
@@ -428,7 +430,7 @@ All 8 procedural deviations, their timing, and whether any counted figure depend
 
 - **Claims:** `jq '.decisions' docs/benchmarks/2026-12-06-owner-identity-b2/sealed-results/export.json` prints all 22 preregistered claim decisions and intervals.
 - **Tables:** `jq '.owner_identity | {arms, cells, family_c, row_p, hard_cases}' docs/benchmarks/2026-12-06-owner-identity-b2/sealed-results/export.json` prints every aggregate table directly; unlike Bank 1, no separate `custodian-aggregates.json` is needed. (The session-capture `mixed`-speaker count of 0 and per-session `pass` gate check come from the custodian's in-custody check beside `family_c`, per `PREREGISTRATION.md`.)
-- **Verify:** `bun run verify --run 2026-12-06-owner-identity-b2` checks the committed receipt recipe and `docs/receipts-manifest.json`.
+- **Verify:** `bun scripts/verify/verify.ts` (full run without `--run`) verifies the committed `export.json` and `opening-receipt.json` digests against `docs/receipts-manifest.json` (`MATCH receipts`). Running `bun run verify --run 2026-12-06-owner-identity-b2` skips the manifest check and reports `CAN'T REBUILD` because the recipe's `steps` are empty until the sealed bank is released.
 - **After release:** `scripts/sealed/release.ts` writes the raw receipts under `results/` and the retired task bank under `tasks/multiuser/owner-identity-b2/`, after which `scripts/owner-identity/analyze.ts` rebuilds `comparisons.owner-identity.json` whose sha256 must equal `624bb5569312593d23e4530515c03ee8127e43a4f78c399b42594137d70d9d06` ([reproduce.md](reproduce.md)).
 - **Pins:** preregistration, opening, counted run, analysis, and export commit `4438cc4f4bbd94b14c76fe8cc5145e9f0ecfe18d`; opening receipt `f919c50a5467` (opened `2026-12-06T03:36:58Z`, custody commit `0fb3574b77d2`); export `f210319c4684` (written `2026-12-06T12:47:00Z`, custody commit `61228998ef81`); `gbrain v0.60.809.0` (`2006bf8fa90e10c44f173e8a0519f7d5f7966708`); `yc-software/qm` `main@bb78521e` (`bb78521e626fc08a9a765a0dd3c887763dd19979`).
 - **Raw results:** encrypted on private release `sealed-raw-owner-identity-b2-2026-12` in `garrytan/harness-evals`, asset `owner-identity-b2-2026-12-86e355f63c41.tar.age` (239,111,073 bytes, sha256 `86e355f63c416ea2ddd54707ea2e9385370618735e4767b26fbe4a53ef210b2b`), until the bank is released.
