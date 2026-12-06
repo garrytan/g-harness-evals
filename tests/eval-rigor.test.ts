@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -302,31 +304,48 @@ process.exit(0);
     expect(spyReport.summary.clean_baselines_passed).toBe(1);
     expect(spyReport.summary.mutations_caught).toBe(0);
 
+    const isPidRunning = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+      // On Linux, a SIGKILLed process awaiting parent waitpid appears as zombie ('Z') briefly; treat 'Z' as dead.
+      try {
+        const statText = readFileSync(`/proc/${pid}/stat`, 'utf8');
+        const closeParen = statText.lastIndexOf(')');
+        if (closeParen !== -1 && statText.slice(closeParen + 2, closeParen + 3) === 'Z') {
+          return false;
+        }
+      } catch {
+        return false;
+      }
+      return true;
+    };
+
     // Timeout must kill detached child process group so background grandchildren are not left orphaned.
-    const slowCmd = `sh -c 'if [ "$(cat "$1")" = "good" ]; then exit 0; fi; sleep 10 & echo $! > "${pidFile}"; wait' _ {path}`;
+    const slowCmd = `sh -c 'if [ "$(cat "$1")" = "good" ]; then exit 0; fi; sleep 10 & echo $! > "${pidFile}.tmp" && mv "${pidFile}.tmp" "${pidFile}"; wait' _ {path}`;
     writeFileSync(goodPath, 'good');
     writeFileSync(brokenPath, 'broken');
     const timeoutCases = await runCommandGraderSelftest({
       cmd: slowCmd,
       goodPath,
       brokenPaths: [brokenPath],
-      timeoutMs: 200,
+      timeoutMs: 350,
     });
     expect(timeoutCases[0]!.ok).toBe(true);
     expect(timeoutCases[1]!.ok).toBe(false);
     expect(timeoutCases[1]!.caught_codes).toContain('CMD-TIMEOUT');
+    expect(existsSync(pidFile)).toBe(true);
     const spawnedPid = Number(readFileSync(pidFile, 'utf8').trim());
     expect(Number.isInteger(spawnedPid) && spawnedPid > 0).toBe(true);
-    // Give the OS a brief moment to reap the SIGKILLed process group, then verify PID is gone.
     let alive = true;
-    for (let attempt = 0; attempt < 15; attempt++) {
-      try {
-        process.kill(spawnedPid, 0);
-        await Bun.sleep(25);
-      } catch {
+    for (let attempt = 0; attempt < 25; attempt++) {
+      if (!isPidRunning(spawnedPid)) {
         alive = false;
         break;
       }
+      await Bun.sleep(25);
     }
     expect(alive).toBe(false);
 
@@ -334,19 +353,19 @@ process.exit(0);
     const hasSetsid = spawnSync('sh', ['-c', 'command -v setsid >/dev/null 2>&1']).status === 0;
     if (hasSetsid) {
       const setsidPidFile = join(dir, 'setsid.pid');
-      const setsidCmd = `sh -c 'if [ "$(cat "$1")" = "good" ]; then exit 0; fi; setsid sleep 15 & echo $! > "${setsidPidFile}"; sleep 15' _ {path}`;
+      const setsidCmd = `sh -c 'if [ "$(cat "$1")" = "good" ]; then exit 0; fi; setsid sleep 15 & echo $! > "${setsidPidFile}.tmp" && mv "${setsidPidFile}.tmp" "${setsidPidFile}"; sleep 15' _ {path}`;
       const t0 = performance.now();
       const setsidCases = await runCommandGraderSelftest({
         cmd: setsidCmd,
         goodPath,
         brokenPaths: [brokenPath],
-        timeoutMs: 250,
+        timeoutMs: 350,
       });
       const elapsed = performance.now() - t0;
       expect(setsidCases[0]!.ok).toBe(true);
       expect(setsidCases[1]!.ok).toBe(false);
       expect(setsidCases[1]!.caught_codes).toContain('CMD-TIMEOUT');
-      expect(elapsed).toBeLessThan(1500);
+      expect(elapsed).toBeLessThan(2000);
       // Clean up the intentionally detached setsid sleep so the test leaves no lingering child.
       try {
         const sidPid = Number(readFileSync(setsidPidFile, 'utf8').trim());
@@ -357,11 +376,124 @@ process.exit(0);
     }
   });
 
-  test('CLI exits 2 on missing fixture path or incomplete custom-cmd flags', () => {
+  test('never counts exit-2 usage errors, signal-crash exits (>=128), or output overflows as caught mutations; enforces --expect-code', async () => {
+    const dir = freshDir('custom-crash-usage-cap');
+    const goodPath = join(dir, 'good.txt');
+    const brokenPath = join(dir, 'broken.txt');
+    writeFileSync(goodPath, 'good');
+    writeFileSync(brokenPath, 'broken');
+
+    // 1. Bare exit 2 (CLI usage error without structured JSON fail verdict) must NOT count as caught.
+    const usageCases = await runCommandGraderSelftest({
+      cmd: 'sh -c \'if [ "$(cat "$1")" = "good" ]; then exit 0; else echo "bad flag" >&2; exit 2; fi\' _ {path}',
+      goodPath,
+      brokenPaths: [brokenPath],
+    });
+    expect(usageCases[0]!.ok).toBe(true);
+    expect(usageCases[1]!.ok).toBe(false);
+    expect(usageCases[1]!.caught_codes).toContain('CMD-USAGE-ERROR');
+
+    // 2. Exit 139 (SIGSEGV shell signal-crash status >= 128) must NOT count as caught.
+    const crashCases = await runCommandGraderSelftest({
+      cmd: 'sh -c \'if [ "$(cat "$1")" = "good" ]; then exit 0; else exit 139; fi\' _ {path}',
+      goodPath,
+      brokenPaths: [brokenPath],
+    });
+    expect(crashCases[0]!.ok).toBe(true);
+    expect(crashCases[1]!.ok).toBe(false);
+    expect(crashCases[1]!.caught_codes).toContain('CMD-CRASH');
+
+    // 3. Output exceeding maxOutputBytes fails closed with CMD-OUTPUT-LIMIT instead of buffering unbounded RAM.
+    const floodScript = join(dir, 'flood.ts');
+    writeFileSync(
+      floodScript,
+      [
+        "import { readFileSync } from 'node:fs';",
+        "if (readFileSync(process.argv[2]!, 'utf8').trim() === 'good') process.exit(0);",
+        "process.stdout.write('x'.repeat(20_000));",
+        "process.exit(1);",
+      ].join('\n') + '\n',
+    );
+    const floodCases = await runCommandGraderSelftest({
+      cmd: `${process.execPath} "${floodScript}"`,
+      goodPath,
+      brokenPaths: [brokenPath],
+      maxOutputBytes: 4096,
+    });
+    expect(floodCases[0]!.ok).toBe(true);
+    expect(floodCases[1]!.ok).toBe(false);
+    expect(floodCases[1]!.caught_codes).toContain('CMD-OUTPUT-LIMIT');
+
+    // 4. --expect-code requires the broken fixture to emit a matching failure code (passes on match, fails on mismatch).
+    const codedGrader = join(dir, 'coded.ts');
+    writeFileSync(
+      codedGrader,
+      [
+        "import { readFileSync } from 'node:fs';",
+        "if (readFileSync(process.argv[2]!, 'utf8').trim() === 'good') {",
+        "  console.log(JSON.stringify({ verdict: 'pass', codes: [] }));",
+        "  process.exit(0);",
+        "}",
+        "console.log(JSON.stringify({ verdict: 'fail', codes: ['GR-WRONG-ANSWER'] }));",
+        "process.exit(1);",
+      ].join('\n') + '\n',
+    );
+    const matchRes = runBun([
+      SELFTEST_CLI,
+      '--cmd',
+      `${process.execPath} "${codedGrader}"`,
+      '--good',
+      goodPath,
+      '--broken',
+      brokenPath,
+      '--expect-code',
+      'GR-WRONG-ANSWER',
+      '--json',
+    ]);
+    expect(matchRes.status).toBe(0);
+
+    const mismatchRes = runBun([
+      SELFTEST_CLI,
+      '--cmd',
+      `${process.execPath} "${codedGrader}"`,
+      '--good',
+      goodPath,
+      '--broken',
+      brokenPath,
+      '--expect-code',
+      'GR-DIFFERENT-CODE',
+      '--json',
+    ]);
+    expect(mismatchRes.status).toBe(1);
+    const mismatchReport = SelftestReportSchema.parse(JSON.parse(mismatchRes.stdout));
+    expect(mismatchReport.cases[1]!.ok).toBe(false);
+    expect(mismatchReport.cases[1]!.expected_codes).toEqual(['GR-DIFFERENT-CODE']);
+  });
+
+  test('CLI exits 2 on missing fixture path, incomplete custom-cmd flags, or --out aliasing a fixture', () => {
     const r1 = runBun([SELFTEST_CLI, '--cmd', 'true', '--good', '/nonexistent/good.json']);
     expect(r1.status).toBe(2);
     const r2 = runBun([SELFTEST_CLI, '--cmd', 'true', '--good', '/nonexistent/good.json', '--broken', '/nonexistent/broken.json']);
     expect(r2.status).toBe(2);
+
+    const dir = freshDir('selftest-out-alias');
+    const goodPath = join(dir, 'good.txt');
+    const brokenPath = join(dir, 'broken.txt');
+    writeFileSync(goodPath, 'good-original');
+    writeFileSync(brokenPath, 'broken-original');
+    const rAlias = runBun([
+      SELFTEST_CLI,
+      '--cmd',
+      'true',
+      '--good',
+      goodPath,
+      '--broken',
+      brokenPath,
+      '--out',
+      goodPath,
+    ]);
+    expect(rAlias.status).toBe(2);
+    expect(readFileSync(goodPath, 'utf8')).toBe('good-original');
   });
 });
 
@@ -586,6 +718,71 @@ describe('eval-rigor aa-preflight: noise-floor gating and statistical edge cases
     const sealedTrials = join(sealedDir, 'trials.jsonl');
     writeFileSync(sealedTrials, '{"task":"t1","passed":true}\n');
     expect(() => loadAaObservations(sealedTrials)).toThrow(/sealed|heldout/i);
+
+    // Passing a separate clean --manifest must NOT bypass the sibling sealed manifest check
+    const cleanManifest = join(dir, 'clean-manifest.json');
+    writeFileSync(cleanManifest, JSON.stringify({ split: 'dev', sealed: false }));
+    expect(() => loadAaObservations(sealedTrials, { manifestPath: cleanManifest })).toThrow(/sealed|heldout/i);
+
+    // Non-object manifest JSON (e.g. array) must fail closed
+    const badManifest = join(dir, 'bad-manifest.json');
+    writeFileSync(badManifest, '["not","an","object"]');
+    const okTrials = join(dir, 'ok-trials.jsonl');
+    writeFileSync(okTrials, '{"task":"t1","passed":true}\n');
+    expect(() => loadAaObservations(okTrials, { manifestPath: badManifest })).toThrow(/invalid manifest/i);
+
+    // Mixed labeled + unlabeled cells must fail closed without --cell
+    const mixedLabeledUnlabeled = [
+      ...makeAaObs(4, 4, () => 1, 'arm-a'),
+      ...makeAaObs(4, 4, () => 0),
+    ];
+    expect(() => runAaPreflight(mixedLabeledUnlabeled, { mdd: 10 })).toThrow(/unlabeled/i);
+
+    // Duplicate explicit repetition without trial_id must fail closed
+    const dupRep = [
+      { task: 't1', cluster: 'c1', repetition: 1, score: 1, excluded: false },
+      { task: 't1', cluster: 'c1', repetition: 1, score: 1, excluded: false },
+      { task: 't1', cluster: 'c1', repetition: 2, score: 0, excluded: false },
+      { task: 't2', cluster: 'c2', repetition: 1, score: 1, excluded: false },
+      { task: 't2', cluster: 'c2', repetition: 2, score: 0, excluded: false },
+    ];
+    expect(() => runAaPreflight(dupRep, { mdd: 50 })).toThrow(/duplicate repetition/i);
+
+    // CLI refuses --out aliasing --input or sibling manifest.json (preserves evidence untouched)
+    const aliasDir = freshDir('aa-out-alias');
+    const aliasInput = join(aliasDir, 'trials.jsonl');
+    const aliasManifest = join(aliasDir, 'manifest.json');
+    const inputBody = makeAaObs(4, 4, () => 1).map((row) => JSON.stringify(row)).join('\n') + '\n';
+    writeFileSync(aliasInput, inputBody);
+    writeFileSync(aliasManifest, '{"split":"dev"}\n');
+    expect(runBun([AA_CLI, '--input', aliasInput, '--mdd', '10', '--out', aliasInput]).status).toBe(2);
+    expect(readFileSync(aliasInput, 'utf8')).toBe(inputBody);
+    expect(runBun([AA_CLI, '--input', aliasInput, '--mdd', '10', '--out', aliasManifest]).status).toBe(2);
+    expect(readFileSync(aliasManifest, 'utf8')).toBe('{"split":"dev"}\n');
+  });
+
+  test('preserves cluster-level correlation in paired mode for multi-task clusters instead of averaging tasks independently', () => {
+    // 2 multi-task clusters x 20 tasks x 4 reps: every task in a cluster succeeds/fails together per repetition.
+    // Independent per-task shuffling would falsely shrink half-width below 20 pts; cluster-preserving splits report large half-width.
+    const correlated: AaObservation[] = [];
+    for (let c = 0; c < 2; c++) {
+      for (let t = 0; t < 20; t++) {
+        for (let r = 1; r <= 4; r++) {
+          correlated.push({
+            task: `c${c}-t${t}`,
+            cluster: `cluster-${c}`,
+            repetition: r,
+            score: r <= 2 ? 0 : 1,
+            excluded: false,
+          });
+        }
+      }
+    }
+    const report = runAaPreflight(correlated, { mdd: 20, alpha: 0.05, seed: 2026, draws: 1000 });
+    expect(report.status).toBe('fail');
+    expect(report.n_eligible_clusters).toBe(2);
+    expect(report.null_diff_half_width!).toBeGreaterThan(50);
+    expect(report.reasons.some((r) => r.includes('noise_floor_exceeds_mdd'))).toBe(true);
   });
 });
 
@@ -715,17 +912,30 @@ describe('eval-rigor grader-lock: SHA-256 lock and tamper/symlink-escape detecti
     expect(report2.symlink_escapes.length).toBeGreaterThanOrEqual(1);
   });
 
-  test('hashes and verifies local node_modules inside locked directories and subtree globs', () => {
-    const { root, lockPath } = makeWorkspace('node-modules');
+  test('hashes nested node_modules under both directory locks and root-level globs while skipping repo-root node_modules', () => {
+    const { root, lockPath, outside } = makeWorkspace('node-modules');
+    mkdirSync(join(root, 'node_modules', 'root-pkg'), { recursive: true });
+    writeFileSync(join(root, 'node_modules', 'root-pkg', 'index.js'), 'module.exports = "root";\n');
     mkdirSync(join(root, 'graders', 'node_modules', 'dep'), { recursive: true });
     writeFileSync(join(root, 'graders', 'node_modules', 'dep', 'index.js'), 'module.exports = () => 1;\n');
 
+    // Directory lock includes nested graders/node_modules
     const manifest = createGraderLock({
       root,
       files: ['graders'],
       outPath: lockPath,
     });
     expect(manifest.files.map((f) => f.path)).toContain('graders/node_modules/dep/index.js');
+
+    // Root-level glob (**/*.js) also hashes nested graders/node_modules while skipping repo-root node_modules
+    const rootGlobLock = join(outside, 'root-glob.lock.json');
+    const globManifest = createGraderLock({
+      root,
+      files: ['**/*.js'],
+      outPath: rootGlobLock,
+    });
+    expect(globManifest.files.map((f) => f.path)).toContain('graders/node_modules/dep/index.js');
+    expect(globManifest.files.map((f) => f.path)).not.toContain('node_modules/root-pkg/index.js');
 
     writeFileSync(join(root, 'graders', 'node_modules', 'dep', 'index.js'), 'module.exports = () => 999;\n');
     writeFileSync(join(root, 'graders', 'node_modules', 'dep', 'extra.js'), 'module.exports = true;\n');
@@ -734,6 +944,41 @@ describe('eval-rigor grader-lock: SHA-256 lock and tamper/symlink-escape detecti
     expect(report.verdict).toBe('fail');
     expect(report.modified.map((m) => m.path)).toEqual(['graders/node_modules/dep/index.js']);
     expect(report.added.map((a) => a.path)).toEqual(['graders/node_modules/dep/extra.js']);
+
+    const globReport = verifyGraderLock({ root, lockPath: rootGlobLock });
+    expect(globReport.verdict).toBe('fail');
+    expect(globReport.modified.map((m) => m.path)).toEqual(['graders/node_modules/dep/index.js']);
+    expect(globReport.added.map((a) => a.path)).toEqual(['graders/node_modules/dep/extra.js']);
+  });
+
+  test('detects executable permission bit flips (mode_changed) and refuses --out overwriting a locked file', () => {
+    const { root, lockPath } = makeWorkspace('mode-and-out');
+    const adapterPath = join(root, 'harnesses', 'alpha', 'adapter.sh');
+    chmodSync(adapterPath, 0o755);
+
+    const manifest = createGraderLock({
+      root,
+      files: ['harnesses/alpha/adapter.sh'],
+      outPath: lockPath,
+    });
+    expect(manifest.files[0]!.executable).toBe(true);
+    expect(verifyGraderLock({ root, lockPath }).verdict).toBe('pass');
+
+    // Strip executable bit without changing file bytes -> fails closed with mode_changed
+    chmodSync(adapterPath, 0o644);
+    const modeReport = verifyGraderLock({ root, lockPath });
+    expect(modeReport.verdict).toBe('fail');
+    expect(modeReport.modified).toEqual([]);
+    expect(modeReport.mode_changed).toEqual([
+      { path: 'harnesses/alpha/adapter.sh', expected_executable: true, actual_executable: false },
+    ]);
+
+    // Refuses --out pointing at a locked file (preserves file bytes untouched)
+    const origContent = readFileSync(adapterPath, 'utf8');
+    expect(() =>
+      createGraderLock({ root, files: ['harnesses/alpha/adapter.sh'], outPath: adapterPath }),
+    ).toThrow(/refusing to overwrite locked file/i);
+    expect(readFileSync(adapterPath, 'utf8')).toBe(origContent);
   });
 
   test('lock refuses escaping symlinks, path traversal, and unmatched globs; verify catches directory swap and manifest tamper', () => {

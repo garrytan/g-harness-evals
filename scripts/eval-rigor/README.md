@@ -30,7 +30,7 @@ bun scripts/eval-rigor/selftest.ts \
   --json
 ```
 
-Subprocesses spawned by `--cmd` run with an explicit allowlisted environment so provider API keys are never forwarded. Schema: `eval-selftest/1`. Exit codes: `0` all clean baselines passed and every mutation was caught, `1` a baseline failed or a mutation escaped, `2` invalid arguments or missing fixture paths.
+Subprocesses spawned by `--cmd` run with an explicit allowlisted environment so provider API keys and expected good/broken labels are never forwarded. Pass `--expect-code <CODE>` (repeatable) to require specific structured failure codes on every `--broken` fixture; crashes (`exit >= 128`), bare `exit 2` usage errors without a structured fail verdict, timeouts, and output-limit overflows (>1 MiB per stream) never count as caught mutations. Schema: `eval-selftest/1`. Exit codes: `0` all clean baselines passed and every mutation was caught, `1` a baseline failed or a mutation escaped, `2` invalid arguments or missing fixture paths.
 
 ## 2. A/A noise-floor preflight (`aa-preflight.ts`)
 
@@ -58,7 +58,8 @@ bun scripts/eval-rigor/aa-preflight.ts \
 Fail-closed rules:
 
 - Fails (`status: "fail"`, exit `1`) whenever empirical `null_diff_half_width > mdd`, or when fewer than the required replicates or clusters are available (minimum 2 paired clusters with at least 2 scored replicates per task, or 4 clusters in `unpaired` mode).
-- Exits `2` on invalid arguments, NaN or non-finite scores, out-of-range scores under `--units points`, sealed held-out manifests, or mixed arms/cells without `--cell`.
+- In `paired` mode, multi-task clusters keep repetition identity intact (one cluster-level split across complete repetitions) so within-cluster task correlation never understates the null interval.
+- Exits `2` on invalid arguments, NaN or non-finite scores, out-of-range scores under `--units points`, duplicate explicit repetitions, sealed held-out manifests (checked on both sibling `manifest.json` and any `--manifest`), or mixed labeled/unlabeled arms/cells without `--cell`.
 - Zero-variance deterministic runs pass cleanly with `null_diff_half_width: 0` and `zero_variance: true`, with a warning to check headroom separately when every score sits at 0% or 100%.
 
 Schema: `aa-preflight/1`.
@@ -79,6 +80,6 @@ bun scripts/eval-rigor/grader-lock.ts verify \
   --json
 ```
 
-`verify` re-hashes every locked file and re-expands every locked pattern against `--root` (default current working directory). It fails closed (exit `1`) on any modified file, missing file, newly added file matching a locked glob or directory, non-regular file swap, lockfile `manifest_sha256` mismatch, or symlink escaping `--root` (including intermediate directory symlinks and broken or cyclic symlinks). Locked directories and subtree globs hash local `node_modules/` dependencies too; `.git` directories (and repo-root `node_modules/` on root-level globs) are skipped unless explicitly named in `--files`.
+`verify` re-hashes every locked file, checks its executable bit, and re-expands every locked pattern against `--root` (default current working directory). It fails closed (exit `1`) on any modified file, executable-bit change (`mode_changed`), missing file, newly added file matching a locked glob or directory, non-regular file swap, lockfile `manifest_sha256` mismatch, or symlink escaping `--root` (including intermediate directory symlinks and broken or cyclic symlinks). Nested `node_modules/` directories inside subdirectories are always hashed; only `.git` directories and repo-root `node_modules/` are skipped unless explicitly named in `--files`.
 
 Schemas: `grader-lock/1` and `grader-lock-verify/1`. Exit codes: `0` clean lock or clean verification, `1` tampering or drift detected, `2` invalid arguments, unmatched pattern on lock, unsafe path, or unreadable lockfile.

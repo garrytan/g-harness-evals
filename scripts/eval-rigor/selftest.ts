@@ -30,7 +30,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createNetServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -48,6 +48,7 @@ import {
 
 export const EVAL_SELFTEST_SCHEMA = 'eval-selftest/1' as const;
 export const DEFAULT_CMD_TIMEOUT_MS = 30_000;
+export const DEFAULT_MAX_CMD_OUTPUT_BYTES = 1024 * 1024;
 
 export const SelftestSuiteNameSchema = z.enum(['sandbox-hygiene', 'lane-matrix', 'custom-cmd']);
 export type SelftestSuiteName = z.infer<typeof SelftestSuiteNameSchema>;
@@ -614,7 +615,11 @@ export interface CommandGraderSelftestOptions {
   cmd: string;
   goodPath: string;
   brokenPaths: readonly string[];
+  /** Optional expected failure code(s) that each --broken fixture must emit in JSON output. */
+  expectedCodes?: readonly string[];
   timeoutMs?: number;
+  /** Maximum captured bytes per output stream (stdout / stderr) before failing with CMD-OUTPUT-LIMIT (default 1 MiB). */
+  maxOutputBytes?: number;
   cwd?: string;
 }
 
@@ -687,6 +692,7 @@ async function invokeGraderCommand(
   cmd: string,
   targetPath: string,
   timeoutMs: number,
+  maxOutputBytes: number,
   cwd: string,
 ): Promise<{ observed: 'pass' | 'fail'; execError: string | null; codes: string[]; exitCode: number | null; durationMs: number }> {
   const absTarget = resolve(targetPath);
@@ -706,14 +712,11 @@ async function invokeGraderCommand(
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
-    let stdout = '';
-    let stderr = '';
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
     let settled = false;
-
-    child.stdout?.setEncoding('utf8');
-    child.stderr?.setEncoding('utf8');
-    child.stdout?.on('data', (chunk: string) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk: string) => { stderr += chunk; });
 
     const finish = (result: { observed: 'pass' | 'fail'; execError: string | null; codes: string[]; exitCode: number | null; durationMs: number }) => {
       if (settled) return;
@@ -721,6 +724,39 @@ async function invokeGraderCommand(
       clearTimeout(timer);
       resolvePromise(result);
     };
+
+    const failOutputLimit = (streamName: string) => {
+      killProcessGroup(child.pid);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+      finish({
+        observed: 'fail',
+        execError: `Grader command ${streamName} exceeded ${maxOutputBytes} byte capture limit`,
+        codes: ['CMD-OUTPUT-LIMIT'],
+        exitCode: null,
+        durationMs: performance.now() - t0,
+      });
+    };
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      stdoutBytes += chunk.byteLength;
+      if (stdoutBytes > maxOutputBytes) {
+        failOutputLimit('stdout');
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      stderrBytes += chunk.byteLength;
+      if (stderrBytes > maxOutputBytes) {
+        failOutputLimit('stderr');
+        return;
+      }
+      stderrChunks.push(chunk);
+    });
 
     const timer = setTimeout(() => {
       killProcessGroup(child.pid);
@@ -748,6 +784,8 @@ async function invokeGraderCommand(
 
     child.on('close', (status, signal) => {
       const durationMs = performance.now() - t0;
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+      const stderr = Buffer.concat(stderrChunks).toString('utf8');
       if (signal) {
         finish({
           observed: 'fail',
@@ -768,8 +806,30 @@ async function invokeGraderCommand(
         });
         return;
       }
+      if (status !== null && status >= 128) {
+        finish({
+          observed: 'fail',
+          execError: `Grader command crashed with signal exit code ${status} (signal ${status - 128})`,
+          codes: ['CMD-CRASH'],
+          exitCode: status,
+          durationMs,
+        });
+        return;
+      }
 
       const parsed = parseGraderJsonOutput(stdout);
+      // Exit 2 without a structured JSON fail verdict is treated as a CLI usage/runtime error, never as a caught mutation.
+      if (status === 2 && parsed.structuredVerdict !== 'fail') {
+        finish({
+          observed: 'fail',
+          execError: `Grader command exited with usage/runtime error status 2 without structured fail verdict: ${stderr.trim() || stdout.trim()}`,
+          codes: ['CMD-USAGE-ERROR'],
+          exitCode: status,
+          durationMs,
+        });
+        return;
+      }
+
       const codes = [...parsed.codes];
       if (status !== 0) {
         codes.push(`EXIT-${String(status)}`);
@@ -784,7 +844,8 @@ async function invokeGraderCommand(
 
 /**
  * Runs a user-supplied grader command against one known-good fixture and one or more planted-broken fixtures.
- * Passes only when --good passes AND every --broken fixture fails cleanly (non-zero exit or structured JSON fail).
+ * Passes only when --good passes AND every --broken fixture fails cleanly (exit 1 / structured JSON fail,
+ * plus matching --expect-code when configured; crashes, exit-2 usage errors, timeouts, and output overflows never count).
  */
 export async function runCommandGraderSelftest(opts: CommandGraderSelftestOptions): Promise<SelftestCaseResult[]> {
   const cmd = opts.cmd.trim();
@@ -802,10 +863,15 @@ export async function runCommandGraderSelftest(opts: CommandGraderSelftestOption
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error(`invalid timeoutMs: ${timeoutMs}`);
   }
+  const maxOutputBytes = opts.maxOutputBytes ?? DEFAULT_MAX_CMD_OUTPUT_BYTES;
+  if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes <= 0) {
+    throw new Error(`invalid maxOutputBytes: ${maxOutputBytes}`);
+  }
+  const expectedCodes = opts.expectedCodes && opts.expectedCodes.length > 0 ? [...opts.expectedCodes] : undefined;
   const cwd = opts.cwd ? resolve(opts.cwd) : process.cwd();
   const cases: SelftestCaseResult[] = [];
 
-  const goodRes = await invokeGraderCommand(cmd, absGood, timeoutMs, cwd);
+  const goodRes = await invokeGraderCommand(cmd, absGood, timeoutMs, maxOutputBytes, cwd);
   cases.push(SelftestCaseResultSchema.parse({
     id: 'custom-cmd.good',
     suite: 'custom-cmd',
@@ -824,9 +890,20 @@ export async function runCommandGraderSelftest(opts: CommandGraderSelftestOption
 
   for (let i = 0; i < absBroken.length; i++) {
     const rawPath = opts.brokenPaths[i]!;
-    const brokenRes = await invokeGraderCommand(cmd, absBroken[i]!, timeoutMs, cwd);
-    // Execution errors (timeout, command-not-found, signal) must NEVER count as catching a planted mutation.
-    const caught = brokenRes.execError === null && brokenRes.observed === 'fail';
+    const brokenRes = await invokeGraderCommand(cmd, absBroken[i]!, timeoutMs, maxOutputBytes, cwd);
+    // Execution errors (timeout, crash, exit-2 usage error, output overflow, not-found) must NEVER count as catching a mutation.
+    const codeMatched = !expectedCodes || expectedCodes.some((c) => brokenRes.codes.includes(c));
+    const caught = brokenRes.execError === null && brokenRes.observed === 'fail' && codeMatched;
+    let detail: string;
+    if (brokenRes.execError) {
+      detail = brokenRes.execError;
+    } else if (brokenRes.observed === 'pass') {
+      detail = 'MISSED MUTATION: grader accepted planted-broken fixture.';
+    } else if (!codeMatched) {
+      detail = `Grader failed with unexpected code(s) [${brokenRes.codes.join(', ')}] (expected one of [${expectedCodes!.join(', ')}]).`;
+    } else {
+      detail = `Planted-broken fixture rejected (${brokenRes.codes.join(', ') || 'fail'}).`;
+    }
     cases.push(SelftestCaseResultSchema.parse({
       id: absBroken.length === 1 ? 'custom-cmd.broken' : `custom-cmd.broken-${i + 1}`,
       suite: 'custom-cmd',
@@ -836,10 +913,9 @@ export async function runCommandGraderSelftest(opts: CommandGraderSelftestOption
       observed: brokenRes.observed,
       ok: caught,
       caught_codes: [...new Set(brokenRes.codes)].sort(),
+      ...(expectedCodes ? { expected_codes: expectedCodes } : {}),
       duration_ms: Math.max(0, Math.round(brokenRes.durationMs)),
-      detail: brokenRes.execError
-        ?? (caught
-          ? `Planted-broken fixture rejected (${brokenRes.codes.join(', ') || 'fail'}).`: 'MISSED MUTATION: grader accepted planted-broken fixture.'),
+      detail,
     }));
   }
 
@@ -914,8 +990,9 @@ export function formatSelftestSummary(report: SelftestReport): string {
 function parseArgs(argv: string[]) {
   const singles = new Map<string, string>();
   const broken: string[] = [];
+  const expectCodes: string[] = [];
   const flags = new Set<string>();
-  const valueFlags = new Set(['--suite', '--cmd', '--good', '--broken', '--timeout-ms', '--out']);
+  const valueFlags = new Set(['--suite', '--cmd', '--good', '--broken', '--expect-code', '--timeout-ms', '--out']);
   const boolFlags = new Set(['--json', '--include-builtin', '--help', '-h']);
 
   for (let i = 0; i < argv.length; i++) {
@@ -928,26 +1005,47 @@ function parseArgs(argv: string[]) {
         throw new Error(`missing value for ${a}`);
       }
       if (a === '--broken') broken.push(next);
+      else if (a === '--expect-code') expectCodes.push(next);
       else singles.set(a, next);
       i++;
     } else {
       throw new Error(`unknown argument: ${a}`);
     }
   }
-  return { singles, broken, flags };
+  return { singles, broken, expectCodes, flags };
 }
 
 function usage(): string {
   return [
     'Usage:',
     '  bun scripts/eval-rigor/selftest.ts [--suite all|sandbox-hygiene|lane-matrix] [--json] [--out <path>]',
-    '  bun scripts/eval-rigor/selftest.ts --cmd "<grader>" --good <path> --broken <path> [--broken <path> ...] [--include-builtin] [--timeout-ms 30000] [--json] [--out <path>]',
+    '  bun scripts/eval-rigor/selftest.ts --cmd "<grader>" --good <path> --broken <path> [--broken <path> ...] [--expect-code <CODE> ...] [--include-builtin] [--timeout-ms 30000] [--json] [--out <path>]',
   ].join('\n');
+}
+
+function assertOutDoesNotAliasFixtures(outPath: string, fixturePaths: readonly string[]): void {
+  const absOut = resolve(outPath);
+  const outExists = existsSync(absOut);
+  const outReal = outExists ? realpathSync(absOut) : null;
+  const outStat = outExists ? statSync(absOut) : null;
+  for (const raw of fixturePaths) {
+    const p = resolve(raw);
+    if (absOut === p) {
+      throw new Error(`refusing to overwrite fixture file with --out: ${outPath}`);
+    }
+    if (outExists && existsSync(p)) {
+      const pReal = realpathSync(p);
+      const pStat = statSync(p);
+      if (outReal === pReal || (outStat!.dev === pStat.dev && outStat!.ino === pStat.ino)) {
+        throw new Error(`refusing to overwrite fixture file (same underlying file) with --out: ${outPath}`);
+      }
+    }
+  }
 }
 
 if (import.meta.main) {
   (async () => {
-    const { singles, broken, flags } = parseArgs(process.argv.slice(2));
+    const { singles, broken, expectCodes, flags } = parseArgs(process.argv.slice(2));
     if (flags.has('--help') || flags.has('-h')) {
       console.log(usage());
       process.exit(0);
@@ -963,11 +1061,16 @@ if (import.meta.main) {
     }
 
     let custom: CommandGraderSelftestOptions | undefined;
-    if (cmd !== undefined || good !== undefined || broken.length > 0) {
+    if (cmd !== undefined || good !== undefined || broken.length > 0 || expectCodes.length > 0) {
       if (!cmd || !good || broken.length === 0) {
         throw new Error('custom grader mode requires --cmd, --good, and at least one --broken');
       }
-      custom = { cmd, goodPath: good, brokenPaths: broken, timeoutMs };
+      custom = { cmd, goodPath: good, brokenPaths: broken, ...(expectCodes.length ? { expectedCodes: expectCodes } : {}), timeoutMs };
+    }
+
+    const outPath = singles.get('--out');
+    if (outPath && custom) {
+      assertOutDoesNotAliasFixtures(outPath, [custom.goodPath, ...custom.brokenPaths]);
     }
 
     let suites: Array<'sandbox-hygiene' | 'lane-matrix'> | undefined;
@@ -980,7 +1083,6 @@ if (import.meta.main) {
     }
 
     const report = await runEvalSelftest({ suites, custom });
-    const outPath = singles.get('--out');
     if (outPath) {
       const absOut = resolve(outPath);
       mkdirSync(dirname(absOut), { recursive: true });

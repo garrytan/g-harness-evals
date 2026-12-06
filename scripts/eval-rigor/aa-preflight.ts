@@ -26,7 +26,7 @@
  *   2  invalid arguments, invalid/non-finite input, sealed manifest, or mixed arms without --cell
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { normalQuantile, seededRandom } from '../../runner/stats/paired.ts';
@@ -224,14 +224,25 @@ export function loadAaObservations(inputPath: string, opts: LoadAaObservationsOp
     throw new Error(`input file not found: ${abs}`);
   }
 
-  const manifestCandidate = opts.manifestPath ? resolve(opts.manifestPath) : join(dirname(abs), 'manifest.json');
-  if (opts.manifestPath && !existsSync(manifestCandidate)) {
-    throw new Error(`manifest file not found: ${manifestCandidate}`);
+  const checkManifestPath = (manifestPath: string) => {
+    const manifestObj = JSON.parse(readFileSync(manifestPath, 'utf8')) as unknown;
+    if (!manifestObj || typeof manifestObj !== 'object' || Array.isArray(manifestObj)) {
+      throw new Error(`invalid manifest JSON (expected object): ${manifestPath}`);
+    }
+    assertNotSealedManifest(manifestObj as Record<string, unknown>, manifestPath);
+  };
+
+  const siblingManifest = join(dirname(abs), 'manifest.json');
+  if (existsSync(siblingManifest)) {
+    checkManifestPath(siblingManifest);
   }
-  if (existsSync(manifestCandidate)) {
-    const manifestObj = JSON.parse(readFileSync(manifestCandidate, 'utf8')) as unknown;
-    if (manifestObj && typeof manifestObj === 'object' && !Array.isArray(manifestObj)) {
-      assertNotSealedManifest(manifestObj as Record<string, unknown>, manifestCandidate);
+  if (opts.manifestPath) {
+    const explicitManifest = resolve(opts.manifestPath);
+    if (!existsSync(explicitManifest)) {
+      throw new Error(`manifest file not found: ${explicitManifest}`);
+    }
+    if (explicitManifest !== siblingManifest) {
+      checkManifestPath(explicitManifest);
     }
   }
 
@@ -388,10 +399,12 @@ export function runAaPreflight(
     throw new Error(`minClusters for ${mode} mode must be an integer >= ${minClusterFloor}, received ${String(minClusters)}`);
   }
 
-  // Filter / enforce single-arm invariant so A and B arms are never accidentally mixed into an A/A test.
+  // Filter / enforce single-arm invariant so A and B arms or unlabeled rows are never silently mixed into an A/A test.
   const distinctCells = new Set<string>();
+  let unlabeledCellCount = 0;
   for (const row of observations) {
     if (row.cell) distinctCells.add(row.cell);
+    else unlabeledCellCount++;
   }
   let filtered: readonly AaObservation[] = observations;
   let activeCell: string | null = opts.cell ?? null;
@@ -405,11 +418,17 @@ export function runAaPreflight(
       `input contains multiple cells/arms (${[...distinctCells].sort().join(', ')}); pass --cell <id> so A/A preflight only measures same-arm replicates`,
     );
   } else if (distinctCells.size === 1) {
+    if (unlabeledCellCount > 0) {
+      throw new Error(
+        `input mixes labeled cell/arm rows (${[...distinctCells][0]!}) with ${unlabeledCellCount} unlabeled row(s); label every row consistently or pass --cell <id>`,
+      );
+    }
     activeCell = [...distinctCells][0]!;
   }
 
   const seenTrialIds = new Set<string>();
-  const scored: Array<{ task: string; cluster: string; score: number }> = [];
+  const seenTaskReps = new Set<string>();
+  const scored: Array<{ task: string; cluster: string; score: number; repetition?: number }> = [];
   let excludedCount = 0;
   for (let i = 0; i < filtered.length; i++) {
     const row = filtered[i]!;
@@ -418,6 +437,15 @@ export function runAaPreflight(
         throw new Error(`Duplicate trial_id detected: ${JSON.stringify(row.trial_id)}`);
       }
       seenTrialIds.add(row.trial_id);
+    }
+    if (row.repetition !== undefined) {
+      const repKey = JSON.stringify([row.cell ?? '', row.cluster, row.task, row.repetition]);
+      if (seenTaskReps.has(repKey)) {
+        throw new Error(
+          `Duplicate repetition ${row.repetition} detected for task ${JSON.stringify(row.task)} in cluster ${JSON.stringify(row.cluster)}`,
+        );
+      }
+      seenTaskReps.add(repKey);
     }
     if (row.excluded) {
       excludedCount++;
@@ -431,18 +459,23 @@ export function runAaPreflight(
         `observation ${i + 1} (task ${JSON.stringify(row.task)}): score ${row.score} is outside [0, 1] under units="points"`,
       );
     }
-    scored.push({ task: row.task, cluster: row.cluster, score: row.score });
+    scored.push({
+      task: row.task,
+      cluster: row.cluster,
+      score: row.score,
+      ...(row.repetition !== undefined ? { repetition: row.repetition } : {}),
+    });
   }
 
   const scale = units === 'points' ? 100 : 1;
 
-  // Group scored trials by cluster -> task -> scores[] in deterministic sorted order.
-  const clusterMap = new Map<string, Map<string, number[]>>();
+  // Group scored trials by cluster -> task -> records[] in deterministic sorted order.
+  const clusterMap = new Map<string, Map<string, Array<{ score: number; repetition?: number }>>>();
   const taskScoresMap = new Map<string, number[]>();
   for (const obs of scored) {
     let tasksInCluster = clusterMap.get(obs.cluster);
     if (!tasksInCluster) {
-      tasksInCluster = new Map<string, number[]>();
+      tasksInCluster = new Map<string, Array<{ score: number; repetition?: number }>>();
       clusterMap.set(obs.cluster, tasksInCluster);
     }
     let arr = tasksInCluster.get(obs.task);
@@ -450,7 +483,10 @@ export function runAaPreflight(
       arr = [];
       tasksInCluster.set(obs.task, arr);
     }
-    arr.push(obs.score);
+    arr.push({
+      score: obs.score,
+      ...(obs.repetition !== undefined ? { repetition: obs.repetition } : {}),
+    });
 
     let tArr = taskScoresMap.get(obs.task);
     if (!tArr) {
@@ -492,7 +528,7 @@ export function runAaPreflight(
     let taskMeanSum = 0;
     for (const tid of tIds) {
       const vals = tMap.get(tid)!;
-      taskMeanSum += vals.reduce((s, v) => s + v, 0) / vals.length;
+      taskMeanSum += vals.reduce((s, v) => s + v.score, 0) / vals.length;
     }
     clusterMeans.push(taskMeanSum / tIds.length);
   }
@@ -542,25 +578,71 @@ export function runAaPreflight(
   });
 
   if (mode === 'paired') {
-    const eligibleClusters: Array<{ cluster: string; tasks: Array<{ task: string; scores: number[]; half: number; variance: number }> }> = [];
+    // Build cluster-level replicate series so multi-task clusters keep repetition identity intact (one split per cluster).
+    const eligibleClusters: Array<{ cluster: string; repMeans: number[]; half: number; variance: number }> = [];
     for (const cid of sortedClusterIds) {
       const tMap = clusterMap.get(cid)!;
       const tIds = [...tMap.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-      const eligibleTasks: Array<{ task: string; scores: number[]; half: number; variance: number }> = [];
-      for (const tid of tIds) {
-        const vals = tMap.get(tid)!;
-        if (vals.length >= 2) {
-          const sortedVals = [...vals].sort((a, b) => a - b);
-          eligibleTasks.push({
-            task: tid,
-            scores: sortedVals,
-            half: Math.floor(sortedVals.length / 2),
-            variance: sampleVariance(sortedVals),
-          });
+      const eligibleTaskIds = tIds.filter((tid) => tMap.get(tid)!.length >= 2);
+      if (eligibleTaskIds.length === 0) continue;
+
+      if (eligibleTaskIds.length === 1) {
+        const recs = tMap.get(eligibleTaskIds[0]!)!;
+        const repMeans = recs.every((r) => r.repetition !== undefined)
+          ? [...recs].sort((a, b) => a.repetition! - b.repetition!).map((r) => r.score)
+          : recs.map((r) => r.score).sort((a, b) => a - b);
+        eligibleClusters.push({
+          cluster: cid,
+          repMeans,
+          half: Math.floor(repMeans.length / 2),
+          variance: sampleVariance(repMeans),
+        });
+      } else {
+        // Multi-task cluster: preserve repetition alignment across tasks inside the cluster.
+        const allExplicit = eligibleTaskIds.every((tid) => tMap.get(tid)!.every((r) => r.repetition !== undefined));
+        const noneExplicit = eligibleTaskIds.every((tid) => tMap.get(tid)!.every((r) => r.repetition === undefined));
+        if (!allExplicit && !noneExplicit) {
+          throw new Error(
+            `multi-task cluster ${JSON.stringify(cid)} mixes rows with and without explicit repetition indices; supply repetition on every row so cluster splits align`,
+          );
         }
-      }
-      if (eligibleTasks.length > 0) {
-        eligibleClusters.push({ cluster: cid, tasks: eligibleTasks });
+        const byRep = new Map<number, number[]>();
+        for (const tid of eligibleTaskIds) {
+          const recs = tMap.get(tid)!;
+          for (let idx = 0; idx < recs.length; idx++) {
+            const repKey = allExplicit ? recs[idx]!.repetition! : idx;
+            let bucket = byRep.get(repKey);
+            if (!bucket) {
+              bucket = [];
+              byRep.set(repKey, bucket);
+            }
+            bucket.push(recs[idx]!.score);
+          }
+        }
+        if (noneExplicit) {
+          warnings.push(
+            `Multi-task cluster ${JSON.stringify(cid)} has no explicit repetition index; aligned tasks by input order. Supply repetition on every row for exact cluster-replicate pairing.`,
+          );
+        }
+        const allRepKeys = [...byRep.keys()].sort((a, b) => a - b);
+        // Keep only complete cluster repetitions covering every eligible task so task-mix imbalance cannot corrupt A/A diffs.
+        const completeRepKeys = allRepKeys.filter((k) => byRep.get(k)!.length === eligibleTaskIds.length);
+        if (completeRepKeys.length < allRepKeys.length) {
+          warnings.push(
+            `Multi-task cluster ${JSON.stringify(cid)} dropped ${allRepKeys.length - completeRepKeys.length} incomplete repetition(s) missing one or more tasks.`,
+          );
+        }
+        if (completeRepKeys.length < 2) continue;
+        const repMeans = completeRepKeys.map((k) => {
+          const vals = byRep.get(k)!;
+          return vals.reduce((s, v) => s + v, 0) / vals.length;
+        });
+        eligibleClusters.push({
+          cluster: cid,
+          repMeans,
+          half: Math.floor(repMeans.length / 2),
+          variance: sampleVariance(repMeans),
+        });
       }
     }
 
@@ -587,19 +669,15 @@ export function runAaPreflight(
     let sumClusterDiffVar = 0;
     let allZeroWithin = true;
     for (const c of eligibleClusters) {
-      let sumTaskDiffVar = 0;
-      for (const t of c.tasks) {
-        if (t.variance > 0) allZeroWithin = false;
-        // Exact variance of (mean(A2) - mean(A1)) for two disjoint halves of size m drawn without replacement is 2*s^2/m.
-        sumTaskDiffVar += (2 * t.variance) / t.half;
-      }
-      sumClusterDiffVar += sumTaskDiffVar / (c.tasks.length * c.tasks.length);
+      if (c.variance > 0) allZeroWithin = false;
+      // Exact variance of (mean(A2) - mean(A1)) for two disjoint halves of size m drawn without replacement is 2*s^2/m.
+      sumClusterDiffVar += (2 * c.variance) / c.half;
     }
     const seAa = Math.sqrt(sumClusterDiffVar / (G * G)) * scale;
 
     if (allZeroWithin) {
       warnings.push(
-        'Zero within-task variance across all paired replicates (noise floor = 0).',
+        'Zero within-cluster replicate variance across all paired replicates (noise floor = 0).',
       );
       if (units === 'points' && meanScore !== null && (meanScore === 0 || meanScore === 100)) {
         warnings.push(
@@ -625,7 +703,7 @@ export function runAaPreflight(
         dropped_single_rep_tasks: singleRepTasks,
         replicates_per_task: repsSummary,
         mean_score: meanScore,
-        within_task_sd: 0,
+        within_task_sd: withinTaskSd ?? 0,
         between_cluster_sd: betweenClusterSd,
         se_aa: 0,
         null_diff_ci: [0, 0],
@@ -640,31 +718,26 @@ export function runAaPreflight(
       });
     }
 
-    // Seeded paired A-vs-A split permutation distribution.
+    // Seeded cluster-preserving paired A-vs-A split permutation distribution (one split per cluster).
     const diffs = new Array<number>(draws);
-    const scratchIndices: number[][][] = eligibleClusters.map((c) =>
-      c.tasks.map((t) => Array.from({ length: t.scores.length }, (_, idx) => idx)),
+    const scratchIndices: number[][] = eligibleClusters.map((c) =>
+      Array.from({ length: c.repMeans.length }, (_, idx) => idx),
     );
 
     for (let b = 0; b < draws; b++) {
       let sumClusterDiff = 0;
       for (let ci = 0; ci < G; ci++) {
         const cluster = eligibleClusters[ci]!;
-        let sumTaskDiff = 0;
-        for (let ti = 0; ti < cluster.tasks.length; ti++) {
-          const task = cluster.tasks[ti]!;
-          const idxArr = scratchIndices[ci]![ti]!;
-          shuffleInPlace(idxArr, rng);
-          const m = task.half;
-          let sumA1 = 0;
-          let sumA2 = 0;
-          for (let j = 0; j < m; j++) {
-            sumA1 += task.scores[idxArr[j]!]!;
-            sumA2 += task.scores[idxArr[m + j]!]!;
-          }
-          sumTaskDiff += (sumA2 - sumA1) / m;
+        const idxArr = scratchIndices[ci]!;
+        shuffleInPlace(idxArr, rng);
+        const m = cluster.half;
+        let sumA1 = 0;
+        let sumA2 = 0;
+        for (let j = 0; j < m; j++) {
+          sumA1 += cluster.repMeans[idxArr[j]!]!;
+          sumA2 += cluster.repMeans[idxArr[m + j]!]!;
         }
-        sumClusterDiff += sumTaskDiff / cluster.tasks.length;
+        sumClusterDiff += (sumA2 - sumA1) / m;
       }
       diffs[b] = (sumClusterDiff / G) * scale;
     }
@@ -947,6 +1020,29 @@ if (import.meta.main) {
       throw new Error(`invalid --min-clusters: ${minClustersRaw}`);
     }
 
+    const outPath = singles.get('--out');
+    if (outPath) {
+      const absOut = resolve(outPath);
+      const absInput = resolve(inputPath);
+      const protectedInputs = [absInput, join(dirname(absInput), 'manifest.json')];
+      if (singles.has('--manifest')) protectedInputs.push(resolve(singles.get('--manifest')!));
+      const outExists = existsSync(absOut);
+      const outReal = outExists ? realpathSync(absOut) : null;
+      const outStat = outExists ? statSync(absOut) : null;
+      for (const p of protectedInputs) {
+        if (absOut === p) {
+          throw new Error(`refusing to overwrite input or manifest file with --out: ${outPath}`);
+        }
+        if (outExists && existsSync(p)) {
+          const pReal = realpathSync(p);
+          const pStat = statSync(p);
+          if (outReal === pReal || (outStat!.dev === pStat.dev && outStat!.ino === pStat.ino)) {
+            throw new Error(`refusing to overwrite input or manifest file (same underlying file) with --out: ${outPath}`);
+          }
+        }
+      }
+    }
+
     const observations = loadAaObservations(inputPath, {
       units,
       manifestPath: singles.get('--manifest'),
@@ -965,7 +1061,6 @@ if (import.meta.main) {
       strictReplicates: flags.has('--strict-replicates'),
     });
 
-    const outPath = singles.get('--out');
     if (outPath) {
       const absOut = resolve(outPath);
       mkdirSync(dirname(absOut), { recursive: true });
