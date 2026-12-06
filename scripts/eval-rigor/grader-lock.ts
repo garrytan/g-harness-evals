@@ -24,9 +24,9 @@
  *   2  invalid CLI arguments, unmatched pattern on lock, unsafe path on lock, or unreadable/malformed lockfile
  */
 
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 
 export const GRADER_LOCK_SCHEMA = 'grader-lock/1' as const;
@@ -35,12 +35,15 @@ export const GRADER_LOCK_SCOPE = 'r149-hill-climbing' as const;
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const GLOB_META_RE = /[*?\[{]/;
+const MAX_WALK_DEPTH = 64;
 
 export const LockedFileEntrySchema = z.object({
   path: z.string().min(1),
   sha256: z.string().regex(SHA256_RE),
   bytes: z.number().int().nonnegative(),
   executable: z.boolean(),
+  canonical_path: z.string().min(1),
+  symlink_target: z.string().nullable(),
 });
 export type LockedFileEntry = z.infer<typeof LockedFileEntrySchema>;
 
@@ -151,8 +154,16 @@ function sha256File(absPath: string, st?: { mode: number }): { sha256: string; b
   return { sha256, bytes: buf.byteLength, executable: (fileStat.mode & 0o111) !== 0 };
 }
 
+interface ScannedFileMeta {
+  sha256: string;
+  bytes: number;
+  executable: boolean;
+  canonical_path: string;
+  symlink_target: string | null;
+}
+
 type PathInspection =
-  | { kind: 'file'; absPath: string; sha256: string; bytes: number; executable: boolean }
+  | { kind: 'file'; absPath: string; sha256: string; bytes: number; executable: boolean; canonical_path: string; symlink_target: string | null }
   | { kind: 'directory'; absPath: string }
   | { kind: 'missing' }
   | { kind: 'symlink_escape'; detail: string }
@@ -172,6 +183,7 @@ function inspectPathUnderRoot(rootReal: string, relPosix: string): PathInspectio
 
   const segments = clean.split('/');
   let cur = rootReal;
+  let leafLstat: ReturnType<typeof lstatSync> | null = null;
   for (let i = 0; i < segments.length; i++) {
     cur = join(cur, segments[i]!);
     let lst;
@@ -203,7 +215,9 @@ function inspectPathUnderRoot(rootReal: string, relPosix: string): PathInspectio
       }
     }
 
-    if (i < segments.length - 1) {
+    if (i === segments.length - 1) {
+      leafLstat = lst;
+    } else {
       let st;
       try {
         st = statSync(cur);
@@ -243,17 +257,35 @@ function inspectPathUnderRoot(rootReal: string, relPosix: string): PathInspectio
     return { kind: 'non_regular', detail: `path ${clean} is not a regular file` };
   }
   const { sha256, bytes, executable } = sha256File(cur, finalStat);
-  return { kind: 'file', absPath: cur, sha256, bytes, executable };
+  const canonicalPath = toPosix(relative(rootReal, finalReal));
+  let symlinkTarget: string | null = null;
+  if (leafLstat?.isSymbolicLink()) {
+    try {
+      symlinkTarget = readlinkSync(cur);
+    } catch (err) {
+      return { kind: 'symlink_escape', detail: `cannot readlink ${clean}: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+  return {
+    kind: 'file',
+    absPath: cur,
+    sha256,
+    bytes,
+    executable,
+    canonical_path: canonicalPath,
+    symlink_target: symlinkTarget,
+  };
 }
 
 interface SubtreeScanResult {
-  files: Map<string, { sha256: string; bytes: number; executable: boolean }>;
+  files: Map<string, ScannedFileMeta>;
   symlinkEscapes: Map<string, string>;
 }
 
 /**
  * Safely walk a directory subtree beneath rootReal without following symlinks outside rootReal,
- * recording every regular file and every symlink escape encountered.
+ * recording every regular file (and its canonical path + symlink target) and every symlink escape encountered.
+ * Detects cycles on the current ancestry stack (never suppressing independent logical aliases that match a glob).
  * Skips repo-root node_modules only when walking from root (relDir === '') unless explicitly requested;
  * nested node_modules inside subdirectories are always hashed.
  */
@@ -262,9 +294,8 @@ function walkSubtreeSafe(
   relStart: string,
   opts: { includeGit?: boolean; includeRootNodeModules?: boolean; filterGlob?: Bun.Glob } = {},
 ): SubtreeScanResult {
-  const files = new Map<string, { sha256: string; bytes: number; executable: boolean }>();
+  const files = new Map<string, ScannedFileMeta>();
   const symlinkEscapes = new Map<string, string>();
-  const visitedDirs = new Set<string>();
 
   const startAbs = relStart ? join(rootReal, ...relStart.split('/')) : rootReal;
   if (relStart) {
@@ -278,7 +309,11 @@ function walkSubtreeSafe(
     }
   }
 
-  const walk = (absDir: string, relDir: string) => {
+  const walk = (absDir: string, relDir: string, ancestors: ReadonlySet<string>, depth: number) => {
+    if (depth > MAX_WALK_DEPTH) {
+      symlinkEscapes.set(relDir || '.', `max directory traversal depth (${MAX_WALK_DEPTH}) exceeded`);
+      return;
+    }
     let dirReal: string;
     try {
       dirReal = realpathSync(absDir);
@@ -290,8 +325,9 @@ function walkSubtreeSafe(
       symlinkEscapes.set(relDir || '.', `directory symlink escapes root (${dirReal})`);
       return;
     }
-    if (visitedDirs.has(dirReal)) return;
-    visitedDirs.add(dirReal);
+    if (ancestors.has(dirReal)) return;
+    const nextAncestors = new Set(ancestors);
+    nextAncestors.add(dirReal);
 
     const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => comparePosix(a.name, b.name));
     for (const entry of entries) {
@@ -339,26 +375,44 @@ function walkSubtreeSafe(
           continue;
         }
         if (targetStat.isDirectory()) {
-          walk(childAbs, childRel);
+          walk(childAbs, childRel, nextAncestors, depth + 1);
         } else if (targetStat.isFile()) {
           if (!opts.filterGlob || opts.filterGlob.match(childRel)) {
-            files.set(childRel, sha256File(childAbs, targetStat));
+            let linkTarget: string;
+            try {
+              linkTarget = readlinkSync(childAbs);
+            } catch (err) {
+              symlinkEscapes.set(childRel, `cannot readlink ${childRel}: ${err instanceof Error ? err.message : String(err)}`);
+              continue;
+            }
+            const meta = sha256File(childAbs, targetStat);
+            files.set(childRel, {
+              ...meta,
+              canonical_path: toPosix(relative(rootReal, targetReal)),
+              symlink_target: linkTarget,
+            });
           }
         }
         continue;
       }
 
       if (lst.isDirectory()) {
-        walk(childAbs, childRel);
+        walk(childAbs, childRel, nextAncestors, depth + 1);
       } else if (lst.isFile()) {
         if (!opts.filterGlob || opts.filterGlob.match(childRel)) {
-          files.set(childRel, sha256File(childAbs, lst));
+          const meta = sha256File(childAbs, lst);
+          const childReal = join(dirReal, name);
+          files.set(childRel, {
+            ...meta,
+            canonical_path: toPosix(relative(rootReal, childReal)),
+            symlink_target: null,
+          });
         }
       }
     }
   };
 
-  walk(startAbs, relStart);
+  walk(startAbs, relStart, new Set<string>(), 0);
   return { files, symlinkEscapes };
 }
 
@@ -373,7 +427,7 @@ function staticGlobPrefix(pattern: string): string {
 }
 
 function expandPatternSafe(rootReal: string, pattern: string): SubtreeScanResult {
-  const files = new Map<string, { sha256: string; bytes: number; executable: boolean }>();
+  const files = new Map<string, ScannedFileMeta>();
   const symlinkEscapes = new Map<string, string>();
   const segments = pattern.split('/');
   const includeGit = segments.includes('.git');
@@ -386,7 +440,13 @@ function expandPatternSafe(rootReal: string, pattern: string): SubtreeScanResult
       return { files, symlinkEscapes };
     }
     if (inspected.kind === 'file') {
-      files.set(pattern, { sha256: inspected.sha256, bytes: inspected.bytes, executable: inspected.executable });
+      files.set(pattern, {
+        sha256: inspected.sha256,
+        bytes: inspected.bytes,
+        executable: inspected.executable,
+        canonical_path: inspected.canonical_path,
+        symlink_target: inspected.symlink_target,
+      });
       return { files, symlinkEscapes };
     }
     if (inspected.kind === 'directory') {
@@ -415,7 +475,14 @@ export function computeManifestSha256(
     schema: GRADER_LOCK_SCHEMA,
     scope: GRADER_LOCK_SCOPE,
     patterns,
-    files: files.map((f) => ({ path: f.path, sha256: f.sha256, bytes: f.bytes, executable: f.executable })),
+    files: files.map((f) => ({
+      path: f.path,
+      sha256: f.sha256,
+      bytes: f.bytes,
+      executable: f.executable,
+      canonical_path: f.canonical_path,
+      symlink_target: f.symlink_target,
+    })),
   });
   return createHash('sha256').update(canonical).digest('hex');
 }
@@ -446,7 +513,7 @@ export function createGraderLock(opts: CreateGraderLockOptions): GraderLockManif
   const rootReal = realpathSync(rootAbs);
 
   const normalizedPatterns = [...new Set(opts.files.map((p) => normalizeSafeRelativePattern(p)))].sort(comparePosix);
-  const collected = new Map<string, { sha256: string; bytes: number; executable: boolean }>();
+  const collected = new Map<string, ScannedFileMeta>();
 
   for (const pattern of normalizedPatterns) {
     const res = expandPatternSafe(rootReal, pattern);
@@ -467,7 +534,14 @@ export function createGraderLock(opts: CreateGraderLockOptions): GraderLockManif
 
   const entries: LockedFileEntry[] = [...collected.entries()]
     .sort(([a], [b]) => comparePosix(a, b))
-    .map(([path, meta]) => ({ path, sha256: meta.sha256, bytes: meta.bytes, executable: meta.executable }));
+    .map(([path, meta]) => ({
+      path,
+      sha256: meta.sha256,
+      bytes: meta.bytes,
+      executable: meta.executable,
+      canonical_path: meta.canonical_path,
+      symlink_target: meta.symlink_target,
+    }));
 
   const manifestSha = computeManifestSha256(normalizedPatterns, entries);
   const manifest = GraderLockManifestSchema.parse({
@@ -498,8 +572,32 @@ export function createGraderLock(opts: CreateGraderLockOptions): GraderLockManif
         }
       }
     }
-    mkdirSync(dirname(absOut), { recursive: true });
-    writeFileSync(absOut, JSON.stringify(manifest, null, 2) + '\n');
+    // Also refuse placing --out under root where any locked pattern would re-expand it as an ADDED file on verify.
+    const parentAbs = dirname(absOut);
+    const resolvedOutForRootCheck = outReal
+      ?? (existsSync(parentAbs) ? join(realpathSync(parentAbs), basename(absOut)) : absOut);
+    if (isInsideRoot(rootReal, resolvedOutForRootCheck) && resolvedOutForRootCheck !== rootReal) {
+      const relOut = toPosix(relative(rootReal, resolvedOutForRootCheck));
+      for (const pattern of normalizedPatterns) {
+        const covered = GLOB_META_RE.test(pattern)
+          ? new Bun.Glob(pattern).match(relOut)
+          : (relOut === pattern || relOut.startsWith(`${pattern}/`));
+        if (covered) {
+          throw new Error(
+            `refusing to write lockfile inside locked pattern ${JSON.stringify(pattern)} (${relOut}); place --out outside locked files/directories`,
+          );
+        }
+      }
+    }
+    mkdirSync(parentAbs, { recursive: true });
+    const tmpOut = join(parentAbs, `.${basename(absOut)}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`);
+    try {
+      writeFileSync(tmpOut, JSON.stringify(manifest, null, 2) + '\n');
+      renameSync(tmpOut, absOut);
+    } catch (err) {
+      try { rmSync(tmpOut, { force: true }); } catch { /* ignore cleanup error */ }
+      throw err;
+    }
   }
 
   return manifest;
@@ -570,6 +668,9 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
     } else {
       const contentChanged = inspected.sha256 !== entry.sha256;
       const execChanged = inspected.executable !== entry.executable;
+      const linkChanged =
+        inspected.symlink_target !== entry.symlink_target ||
+        inspected.canonical_path !== entry.canonical_path;
       if (contentChanged) {
         modified.push({
           path: entry.path,
@@ -586,7 +687,15 @@ export function verifyGraderLock(opts: VerifyGraderLockOptions): GraderLockVerif
           actual_executable: inspected.executable,
         });
       }
-      if (!contentChanged && !execChanged) {
+      if (linkChanged) {
+        const detail = entry.symlink_target === null && inspected.symlink_target !== null
+          ? `locked regular file replaced with symlink (-> ${inspected.symlink_target}, resolves to ${inspected.canonical_path})`
+          : entry.symlink_target !== null && inspected.symlink_target === null
+            ? `locked symlink (-> ${entry.symlink_target}) replaced with regular file`
+            : `resolved path or symlink target changed (expected canonical=${entry.canonical_path} link=${String(entry.symlink_target)}, got canonical=${inspected.canonical_path} link=${String(inspected.symlink_target)})`;
+        nonRegularMap.set(entry.path, detail);
+      }
+      if (!contentChanged && !execChanged && !linkChanged) {
         verifiedFiles++;
       }
     }

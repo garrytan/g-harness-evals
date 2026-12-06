@@ -26,8 +26,9 @@
  *   2  invalid arguments, invalid/non-finite input, sealed manifest, or mixed arms without --cell
  */
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { normalQuantile, seededRandom } from '../../runner/stats/paired.ts';
 import { assertNotSealedManifest, EXCLUDED_TERMINATIONS } from '../analysis/lane-matrix.ts';
@@ -51,6 +52,8 @@ export const AaObservationSchema = z.object({
   task: z.string().min(1),
   cluster: z.string().min(1),
   cell: z.string().optional(),
+  model: z.string().optional(),
+  harness: z.string().optional(),
   repetition: z.number().int().optional(),
   score: z.number().nullable(),
   excluded: z.boolean(),
@@ -148,6 +151,24 @@ export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): 
     cell = rawCell.trim();
   }
 
+  const rawModel = obj.model ?? obj.model_id;
+  let model: string | undefined;
+  if (rawModel !== undefined && rawModel !== null) {
+    if (typeof rawModel !== 'string' || rawModel.trim().length === 0) {
+      throw new Error(`${label}: model must be a non-empty string when provided`);
+    }
+    model = rawModel.trim();
+  }
+
+  const rawHarness = obj.harness ?? obj.arm_harness;
+  let harness: string | undefined;
+  if (rawHarness !== undefined && rawHarness !== null) {
+    if (typeof rawHarness !== 'string' || rawHarness.trim().length === 0) {
+      throw new Error(`${label}: harness must be a non-empty string when provided`);
+    }
+    harness = rawHarness.trim();
+  }
+
   const rawRep = obj.repetition ?? obj.rep ?? obj.replicate;
   let repetition: number | undefined;
   if (rawRep !== undefined && rawRep !== null) {
@@ -167,6 +188,8 @@ export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): 
       task,
       cluster,
       ...(cell ? { cell } : {}),
+      ...(model ? { model } : {}),
+      ...(harness ? { harness } : {}),
       ...(repetition !== undefined ? { repetition } : {}),
       score: null,
       excluded: true,
@@ -206,6 +229,8 @@ export function normalizeAaRow(raw: unknown, opts: NormalizeAaRowOptions = {}): 
     task,
     cluster,
     ...(cell ? { cell } : {}),
+    ...(model ? { model } : {}),
+    ...(harness ? { harness } : {}),
     ...(repetition !== undefined ? { repetition } : {}),
     score,
     excluded: false,
@@ -232,18 +257,26 @@ export function loadAaObservations(inputPath: string, opts: LoadAaObservationsOp
     assertNotSealedManifest(manifestObj as Record<string, unknown>, manifestPath);
   };
 
-  const siblingManifest = join(dirname(abs), 'manifest.json');
-  if (existsSync(siblingManifest)) {
-    checkManifestPath(siblingManifest);
-  }
+  const checkedManifests = new Set<string>();
+  const maybeCheckManifest = (manifestPath: string) => {
+    const resolved = resolve(manifestPath);
+    if (!existsSync(resolved)) return;
+    const real = realpathSync(resolved);
+    if (checkedManifests.has(real)) return;
+    checkedManifests.add(real);
+    checkManifestPath(resolved);
+  };
+
+  // Check manifests beside both the supplied input path AND its canonical realpath target (catches symlinked held-out files).
+  maybeCheckManifest(join(dirname(abs), 'manifest.json'));
+  const canonAbs = realpathSync(abs);
+  maybeCheckManifest(join(dirname(canonAbs), 'manifest.json'));
   if (opts.manifestPath) {
     const explicitManifest = resolve(opts.manifestPath);
     if (!existsSync(explicitManifest)) {
       throw new Error(`manifest file not found: ${explicitManifest}`);
     }
-    if (explicitManifest !== siblingManifest) {
-      checkManifestPath(explicitManifest);
-    }
+    maybeCheckManifest(explicitManifest);
   }
 
   const text = readFileSync(abs, 'utf8').trim();
@@ -426,8 +459,41 @@ export function runAaPreflight(
     activeCell = [...distinctCells][0]!;
   }
 
+  // Enforce single model and single harness identity within the selected arm so distinct models/harnesses are never mixed.
+  const distinctModels = new Set<string>();
+  let unlabeledModelCount = 0;
+  const distinctHarnesses = new Set<string>();
+  let unlabeledHarnessCount = 0;
+  for (const row of filtered) {
+    if (row.model) distinctModels.add(row.model);
+    else unlabeledModelCount++;
+    if (row.harness) distinctHarnesses.add(row.harness);
+    else unlabeledHarnessCount++;
+  }
+  if (distinctModels.size > 1) {
+    throw new Error(
+      `selected arm mixes multiple models (${[...distinctModels].sort().join(', ')}); pass --cell <id> or filter to one model so A/A preflight only measures same-arm replicates`,
+    );
+  }
+  if (distinctModels.size === 1 && unlabeledModelCount > 0) {
+    throw new Error(
+      `selected arm mixes rows labeled with model ${[...distinctModels][0]!} and ${unlabeledModelCount} unlabeled model row(s); label every row consistently`,
+    );
+  }
+  if (distinctHarnesses.size > 1) {
+    throw new Error(
+      `selected arm mixes multiple harnesses (${[...distinctHarnesses].sort().join(', ')}); pass --cell <id> or filter to one harness so A/A preflight only measures same-arm replicates`,
+    );
+  }
+  if (distinctHarnesses.size === 1 && unlabeledHarnessCount > 0) {
+    throw new Error(
+      `selected arm mixes rows labeled with harness ${[...distinctHarnesses][0]!} and ${unlabeledHarnessCount} unlabeled harness row(s); label every row consistently`,
+    );
+  }
+
   const seenTrialIds = new Set<string>();
   const seenTaskReps = new Set<string>();
+  const taskClusterMap = new Map<string, string>();
   const scored: Array<{ task: string; cluster: string; score: number; repetition?: number }> = [];
   let excludedCount = 0;
   for (let i = 0; i < filtered.length; i++) {
@@ -447,6 +513,13 @@ export function runAaPreflight(
       }
       seenTaskReps.add(repKey);
     }
+    const prevCluster = taskClusterMap.get(row.task);
+    if (prevCluster !== undefined && prevCluster !== row.cluster) {
+      throw new Error(
+        `Inconsistent cluster assignment for task ${JSON.stringify(row.task)}: found both ${JSON.stringify(prevCluster)} and ${JSON.stringify(row.cluster)}`,
+      );
+    }
+    taskClusterMap.set(row.task, row.cluster);
     if (row.excluded) {
       excludedCount++;
       continue;
@@ -598,31 +671,25 @@ export function runAaPreflight(
           variance: sampleVariance(repMeans),
         });
       } else {
-        // Multi-task cluster: preserve repetition alignment across tasks inside the cluster.
+        // Multi-task cluster: require explicit repetition on every row so cluster splits never depend on arrival/shard order.
         const allExplicit = eligibleTaskIds.every((tid) => tMap.get(tid)!.every((r) => r.repetition !== undefined));
-        const noneExplicit = eligibleTaskIds.every((tid) => tMap.get(tid)!.every((r) => r.repetition === undefined));
-        if (!allExplicit && !noneExplicit) {
+        if (!allExplicit) {
           throw new Error(
-            `multi-task cluster ${JSON.stringify(cid)} mixes rows with and without explicit repetition indices; supply repetition on every row so cluster splits align`,
+            `multi-task cluster ${JSON.stringify(cid)} has rows without explicit repetition indices; supply repetition on every row in multi-task clusters so cluster splits are invariant to row order`,
           );
         }
         const byRep = new Map<number, number[]>();
         for (const tid of eligibleTaskIds) {
           const recs = tMap.get(tid)!;
-          for (let idx = 0; idx < recs.length; idx++) {
-            const repKey = allExplicit ? recs[idx]!.repetition! : idx;
+          for (const rec of recs) {
+            const repKey = rec.repetition!;
             let bucket = byRep.get(repKey);
             if (!bucket) {
               bucket = [];
               byRep.set(repKey, bucket);
             }
-            bucket.push(recs[idx]!.score);
+            bucket.push(rec.score);
           }
-        }
-        if (noneExplicit) {
-          warnings.push(
-            `Multi-task cluster ${JSON.stringify(cid)} has no explicit repetition index; aligned tasks by input order. Supply repetition on every row for exact cluster-replicate pairing.`,
-          );
         }
         const allRepKeys = [...byRep.keys()].sort((a, b) => a - b);
         // Keep only complete cluster repetitions covering every eligible task so task-mix imbalance cannot corrupt A/A diffs.
@@ -679,6 +746,12 @@ export function runAaPreflight(
       warnings.push(
         'Zero within-cluster replicate variance across all paired replicates (noise floor = 0).',
       );
+      const minClusterReps = Math.min(...eligibleClusters.map((c) => c.repMeans.length));
+      if (G < 10 || minClusterReps < 3) {
+        warnings.push(
+          `Small-sample zero variance (${G} cluster(s), min ${minClusterReps} replicate(s)): observed zero jitter on small samples cannot rule out moderate underlying stochasticity.`,
+        );
+      }
       if (units === 'points' && meanScore !== null && (meanScore === 0 || meanScore === 100)) {
         warnings.push(
           'All scored trials sit at 0% or 100%; verify non-ceiling/non-floor headroom separately before counting a wave.',
@@ -752,7 +825,8 @@ export function runAaPreflight(
     const estNullClusters = halfWidth > 0 ? Math.max(G, Math.ceil(G * (halfWidth / opts.mdd) ** 2)) : G;
     const estMdeClusters = effectiveMde > 0 ? Math.max(G, Math.ceil(G * (effectiveMde / opts.mdd) ** 2)) : G;
 
-    const exceeds = halfWidth > opts.mdd + 1e-12;
+    const tol = 1e-12 * Math.max(Math.abs(opts.mdd), Math.abs(halfWidth));
+    const exceeds = halfWidth > opts.mdd + tol;
     if (exceeds) {
       reasons.push(
         `noise_floor_exceeds_mdd: empirical A/A ${Math.round((1 - alpha) * 100)}% null half-width (${halfWidth.toFixed(3)} ${units}) exceeds preregistered MDD (${opts.mdd} ${units}); need ~ ${estNullClusters} clusters for null floor or ~ ${estMdeClusters} clusters for ${Math.round(power * 100)}% power`,
@@ -868,7 +942,8 @@ export function runAaPreflight(
   const estNullClusters = halfWidth > 0 ? Math.max(G, Math.ceil(G * (halfWidth / opts.mdd) ** 2)) : G;
   const estMdeClusters = effectiveMde > 0 ? Math.max(G, Math.ceil(G * (effectiveMde / opts.mdd) ** 2)) : G;
 
-  const exceeds = halfWidth > opts.mdd + 1e-12;
+  const tol = 1e-12 * Math.max(Math.abs(opts.mdd), Math.abs(halfWidth));
+  const exceeds = halfWidth > opts.mdd + tol;
   if (exceeds) {
     reasons.push(
       `noise_floor_exceeds_mdd: empirical unpaired A/A ${Math.round((1 - alpha) * 100)}% null half-width (${halfWidth.toFixed(3)} ${units}) exceeds preregistered MDD (${opts.mdd} ${units}); need ~ ${estNullClusters} clusters for null floor or ~ ${estMdeClusters} clusters for ${Math.round(power * 100)}% power`,
@@ -1025,6 +1100,9 @@ if (import.meta.main) {
       const absOut = resolve(outPath);
       const absInput = resolve(inputPath);
       const protectedInputs = [absInput, join(dirname(absInput), 'manifest.json')];
+      if (existsSync(absInput)) {
+        protectedInputs.push(join(dirname(realpathSync(absInput)), 'manifest.json'));
+      }
       if (singles.has('--manifest')) protectedInputs.push(resolve(singles.get('--manifest')!));
       const outExists = existsSync(absOut);
       const outReal = outExists ? realpathSync(absOut) : null;
@@ -1064,7 +1142,14 @@ if (import.meta.main) {
     if (outPath) {
       const absOut = resolve(outPath);
       mkdirSync(dirname(absOut), { recursive: true });
-      writeFileSync(absOut, JSON.stringify(report, null, 2) + '\n');
+      const tmpOut = join(dirname(absOut), `.${basename(absOut)}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`);
+      try {
+        writeFileSync(tmpOut, JSON.stringify(report, null, 2) + '\n');
+        renameSync(tmpOut, absOut);
+      } catch (err) {
+        try { rmSync(tmpOut, { force: true }); } catch { /* ignore cleanup error */ }
+        throw err;
+      }
     }
 
     if (flags.has('--json')) {

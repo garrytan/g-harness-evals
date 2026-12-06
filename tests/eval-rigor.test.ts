@@ -345,11 +345,12 @@ process.exit(0);
         alive = false;
         break;
       }
+      // gstack-timing-ok: bounded poll waiting for OS kernel to reap SIGKILLed process group
       await Bun.sleep(25);
     }
     expect(alive).toBe(false);
 
-    // If a grader spawns a detached setsid grandchild holding stdio open, timeout must still settle promptly.
+    // If a grader spawns a detached setsid grandchild holding stdio open, timeout must settle promptly AND reap it.
     const hasSetsid = spawnSync('sh', ['-c', 'command -v setsid >/dev/null 2>&1']).status === 0;
     if (hasSetsid) {
       const setsidPidFile = join(dir, 'setsid.pid');
@@ -365,13 +366,21 @@ process.exit(0);
       expect(setsidCases[0]!.ok).toBe(true);
       expect(setsidCases[1]!.ok).toBe(false);
       expect(setsidCases[1]!.caught_codes).toContain('CMD-TIMEOUT');
+      // gstack-timing-ok: verifies prompt timeout settlement rather than waiting for 15s child sleep
       expect(elapsed).toBeLessThan(2000);
-      // Clean up the intentionally detached setsid sleep so the test leaves no lingering child.
-      try {
+      if (process.platform === 'linux' && existsSync(setsidPidFile)) {
         const sidPid = Number(readFileSync(setsidPidFile, 'utf8').trim());
-        if (Number.isInteger(sidPid) && sidPid > 0) process.kill(sidPid, 'SIGKILL');
-      } catch {
-        // Already gone.
+        expect(Number.isInteger(sidPid) && sidPid > 0).toBe(true);
+        let sidAlive = true;
+        for (let attempt = 0; attempt < 25; attempt++) {
+          if (!isPidRunning(sidPid)) {
+            sidAlive = false;
+            break;
+          }
+          // gstack-timing-ok: bounded poll waiting for OS kernel to reap SIGKILLed setsid worker
+          await Bun.sleep(25);
+        }
+        expect(sidAlive).toBe(false);
       }
     }
   });
@@ -402,6 +411,16 @@ process.exit(0);
     expect(crashCases[0]!.ok).toBe(true);
     expect(crashCases[1]!.ok).toBe(false);
     expect(crashCases[1]!.caught_codes).toContain('CMD-CRASH');
+
+    // 2b. Contradictory JSON pass verdict + non-zero exit status is an execution failure, never a caught mutation.
+    const contraCases = await runCommandGraderSelftest({
+      cmd: 'sh -c \'if [ "$(cat "$1")" = "good" ]; then echo "{\\"verdict\\":\\"pass\\"}"; exit 0; else echo "{\\"verdict\\":\\"pass\\"}"; exit 73; fi\' _ {path}',
+      goodPath,
+      brokenPaths: [brokenPath],
+    });
+    expect(contraCases[0]!.ok).toBe(true);
+    expect(contraCases[1]!.ok).toBe(false);
+    expect(contraCases[1]!.caught_codes).toContain('CMD-CONTRADICTORY-EXIT');
 
     // 3. Output exceeding maxOutputBytes fails closed with CMD-OUTPUT-LIMIT instead of buffering unbounded RAM.
     const floodScript = join(dir, 'flood.ts');
@@ -783,6 +802,61 @@ describe('eval-rigor aa-preflight: noise-floor gating and statistical edge cases
     expect(report.n_eligible_clusters).toBe(2);
     expect(report.null_diff_half_width!).toBeGreaterThan(50);
     expect(report.reasons.some((r) => r.includes('noise_floor_exceeds_mdd'))).toBe(true);
+
+    // Multi-task clusters without explicit repetition must fail closed rather than relying on row arrival order.
+    const noRepMultiTask: AaObservation[] = [
+      { task: 'c0-t0', cluster: 'c0', score: 0, excluded: false },
+      { task: 'c0-t0', cluster: 'c0', score: 1, excluded: false },
+      { task: 'c0-t1', cluster: 'c0', score: 0, excluded: false },
+      { task: 'c0-t1', cluster: 'c0', score: 1, excluded: false },
+      { task: 'c1-t0', cluster: 'c1', score: 0, excluded: false },
+      { task: 'c1-t0', cluster: 'c1', score: 1, excluded: false },
+    ];
+    expect(() => runAaPreflight(noRepMultiTask, { mdd: 20 })).toThrow(/explicit repetition/i);
+  });
+
+  test('checks symlink target sealed manifests, rejects mixed model/harness or task-cluster splits, and scales raw MDD tolerance', () => {
+    // Symlinked input file into a sealed held-out directory must still be refused before reading rows.
+    const sealedRealDir = freshDir('aa-sealed-real');
+    const linkHolderDir = freshDir('aa-sealed-link');
+    writeFileSync(join(sealedRealDir, 'manifest.json'), JSON.stringify({ split: 'heldout', sealed: true }));
+    const realTrials = join(sealedRealDir, 'trials.jsonl');
+    writeFileSync(realTrials, '{"task":"secret-task","passed":true}\n');
+    const linkedTrials = join(linkHolderDir, 'alias.jsonl');
+    symlinkSync(realTrials, linkedTrials);
+    expect(() => loadAaObservations(linkedTrials)).toThrow(/sealed|heldout/i);
+
+    // Mixed models or mixed harnesses without cell separation must fail closed.
+    const mixedModels: AaObservation[] = [
+      { task: 't1', cluster: 't1', model: 'model-a', repetition: 1, score: 1, excluded: false },
+      { task: 't1', cluster: 't1', model: 'model-b', repetition: 2, score: 1, excluded: false },
+      { task: 't2', cluster: 't2', model: 'model-a', repetition: 1, score: 0, excluded: false },
+      { task: 't2', cluster: 't2', model: 'model-b', repetition: 2, score: 0, excluded: false },
+    ];
+    expect(() => runAaPreflight(mixedModels, { mdd: 10 })).toThrow(/multiple models/i);
+
+    const mixedHarnesses: AaObservation[] = [
+      { task: 't1', cluster: 't1', harness: 'h-a', repetition: 1, score: 1, excluded: false },
+      { task: 't1', cluster: 't1', harness: 'h-b', repetition: 2, score: 1, excluded: false },
+      { task: 't2', cluster: 't2', harness: 'h-a', repetition: 1, score: 0, excluded: false },
+      { task: 't2', cluster: 't2', harness: 'h-b', repetition: 2, score: 0, excluded: false },
+    ];
+    expect(() => runAaPreflight(mixedHarnesses, { mdd: 10 })).toThrow(/multiple harnesses/i);
+
+    // Same task assigned to two different clusters must fail closed.
+    const splitCluster: AaObservation[] = [
+      { task: 'shared-task', cluster: 'c1', repetition: 1, score: 1, excluded: false },
+      { task: 'shared-task', cluster: 'c2', repetition: 2, score: 0, excluded: false },
+      { task: 't2', cluster: 'c3', repetition: 1, score: 1, excluded: false },
+      { task: 't2', cluster: 'c3', repetition: 2, score: 0, excluded: false },
+    ];
+    expect(() => runAaPreflight(splitCluster, { mdd: 50, strictReplicates: true })).toThrow(/inconsistent cluster/i);
+
+    // Tiny-scale raw units (e.g. 1e-13 vs mdd 1e-14) must fail closed rather than being masked by a fixed 1e-12 epsilon.
+    const tinyRaw = makeAaObs(4, 4, (_t, r) => (r % 2 === 0 ? 0 : 1e-13));
+    const tinyReport = runAaPreflight(tinyRaw, { mdd: 1e-14, units: 'raw', seed: 42 });
+    expect(tinyReport.status).toBe('fail');
+    expect(tinyReport.null_diff_half_width!).toBeGreaterThan(1e-14);
   });
 });
 
@@ -979,6 +1053,35 @@ describe('eval-rigor grader-lock: SHA-256 lock and tamper/symlink-escape detecti
       createGraderLock({ root, files: ['harnesses/alpha/adapter.sh'], outPath: adapterPath }),
     ).toThrow(/refusing to overwrite locked file/i);
     expect(readFileSync(adapterPath, 'utf8')).toBe(origContent);
+  });
+
+  test('detects in-root symlink substitution, handles aliased directory globs, and refuses --out inside a locked pattern', () => {
+    const { root, lockPath, outside } = makeWorkspace('inroot-sym-alias');
+    // 1. Replacing a locked regular file with an in-root symlink to identical bytes must fail closed.
+    mkdirSync(join(root, 'alt'), { recursive: true });
+    writeFileSync(join(root, 'alt', 'score.ts'), 'export const score = () => 1;\n');
+    createGraderLock({ root, files: ['graders/score.ts'], outPath: lockPath });
+    unlinkSync(join(root, 'graders', 'score.ts'));
+    symlinkSync(join(root, 'alt', 'score.ts'), join(root, 'graders', 'score.ts'));
+    const inRootSwap = verifyGraderLock({ root, lockPath });
+    expect(inRootSwap.verdict).toBe('fail');
+    expect(inRootSwap.non_regular.some((n) => n.path === 'graders/score.ts')).toBe(true);
+
+    // 2. An alphabetically earlier symlink alias that does not match a glob must NOT suppress a later matching path.
+    const aliasRoot = freshDir('lock-alias-glob');
+    mkdirSync(join(aliasRoot, 'z_target'), { recursive: true });
+    writeFileSync(join(aliasRoot, 'z_target', 'grade.ts'), 'export const g = 1;\n');
+    symlinkSync(join(aliasRoot, 'z_target'), join(aliasRoot, 'a_alias'));
+    const aliasLock = join(outside, 'alias-glob.lock.json');
+    const aliasManifest = createGraderLock({ root: aliasRoot, files: ['z_target/*.ts'], outPath: aliasLock });
+    expect(aliasManifest.files.map((f) => f.path)).toEqual(['z_target/grade.ts']);
+    const globAliasManifest = createGraderLock({ root: aliasRoot, files: ['z_*/*.ts'], outPath: aliasLock });
+    expect(globAliasManifest.files.map((f) => f.path)).toEqual(['z_target/grade.ts']);
+
+    // 3. Refuses --out placed inside a locked directory or matching a locked glob.
+    expect(() =>
+      createGraderLock({ root: aliasRoot, files: ['z_target'], outPath: join(aliasRoot, 'z_target', 'lock.json') }),
+    ).toThrow(/locked pattern/i);
   });
 
   test('lock refuses escaping symlinks, path traversal, and unmatched globs; verify catches directory swap and manifest tamper', () => {
