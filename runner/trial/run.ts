@@ -57,6 +57,7 @@ export interface RunOptions {
   /** The gbrain sidecar image for cells that carry gbrain (default harness-eval/gbrain:dev). */
   gbrainImage?: string;
   resume?: boolean;
+  noLeaseGrow?: boolean;
   stopOnCap?: boolean;
   /** Only these cell ids. */
   cells?: string[];
@@ -263,7 +264,7 @@ export async function executeRun(manifest: Manifest, manifestPath: string, opts:
       proxy = await RunProxy.start({
         runId: manifest.run_id, runDir, ledgerPath: opts.ledgerPath ?? join(runDir, 'ledger.sqlite'), leaseUsd: opts.leaseUsd ?? manifest.spend_cap_usd,
         allowModels: [...new Set([...manifest.cells.flatMap(cellModels), ...embeddingModels, ...sidecarModels])], maxOutputTokens: opts.maxOutputTokens,
-        reachableFromContainers: docker || embeddingModels.length > 0 || sidecarModels.length > 0, ...(network ? { gatewayAddress: network.gateway } : {}), env: opts.proxyEnv, newRun: opts.newLease, capture: opts.capture, ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}), logSections,
+        reachableFromContainers: docker || embeddingModels.length > 0 || sidecarModels.length > 0, ...(network ? { gatewayAddress: network.gateway } : {}), env: opts.proxyEnv, newRun: opts.newLease, allowLeaseGrow: Boolean(opts.resume && opts.leaseUsd !== undefined && !opts.noLeaseGrow), capture: opts.capture, ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}), logSections,
         routeTexts: routeTextsFor(manifest.cells, opts.repoRoot),
         ...(manifest.cells.some((c) => c.ablation) ? { ablationLog: true } : {}),
       });
@@ -345,7 +346,8 @@ export async function executeRun(manifest: Manifest, manifestPath: string, opts:
         }
         if (startup?.cap_stop) {
           capStop = true;
-          console.error(`HE-BUDGET-001 the metering proxy refused a call for trial ${trial.id} before its harness started: the lease or the program cap in ${proxy?.ledgerPath} is spent. ${opts.stopOnCap ? 'Stopping: the run is incomplete.' : 'Continuing with the next trial.'} Recovery: raise the cap in the ledger (set-cap, with the owner's authorization) and rerun with --resume --lease-usd <new>`);
+          const ledger = proxy?.ledgerPath ?? opts.ledgerPath ?? join(runDir, 'ledger.sqlite');
+          console.error(`HE-BUDGET-001 the metering proxy refused a call for trial ${trial.id} before its harness started: the lease or the program cap in ${ledger} is spent. ${opts.stopOnCap ? 'Stopping: the run is incomplete.' : 'Continuing with the next trial.'} Recovery: raise the cap in the ledger (bun runner/ledger/budget-ledger.ts set-cap --budget-ledger ${ledger} --program-cap-usd <new-cap> --reason "<owner authorization>") and rerun with --resume --lease-usd <new-lease>`);
           if (opts.stopOnCap) { exit = RUN_EXIT.capStop; break; }
         }
         providerStop = providerStopAfter(trial.id, attemptStart);
@@ -369,7 +371,8 @@ export async function executeRun(manifest: Manifest, manifestPath: string, opts:
       log(`trial ${trial.id}: termination=${record.termination} grade=${record.grade} consent_violation=${record.consent_violation} wall_ms=${record.wall_ms}${record.usage ? ` usd=${record.usage.usd.toFixed(4)}` : ''}${record.cap_stop ? ' cap_stop' : ''}`);
       if (record.cap_stop) {
         capStop = true;
-        console.error(`HE-BUDGET-001 the metering proxy refused a call for trial ${trial.id}: the lease or the program cap in ${proxy?.ledgerPath} is spent; the trial is recorded as model_error with cap_stop. ${opts.stopOnCap ? 'Stopping: the run is incomplete.' : 'Continuing with the next trial.'} Recovery: raise the cap in the ledger (set-cap, with the owner's authorization) and rerun with --resume --lease-usd <new>`);
+        const ledger = proxy?.ledgerPath ?? opts.ledgerPath ?? join(runDir, 'ledger.sqlite');
+        console.error(`HE-BUDGET-001 the metering proxy refused a call for trial ${trial.id}: the lease or the program cap in ${ledger} is spent; the trial is recorded as model_error with cap_stop. ${opts.stopOnCap ? 'Stopping: the run is incomplete.' : 'Continuing with the next trial.'} Recovery: raise the cap in the ledger (bun runner/ledger/budget-ledger.ts set-cap --budget-ledger ${ledger} --program-cap-usd <new-cap> --reason "<owner authorization>") and rerun with --resume --lease-usd <new-lease>`);
         if (opts.stopOnCap) { exit = RUN_EXIT.capStop; break; }
       }
       providerStop = providerStopAfter(trial.id, attemptStart);

@@ -58,13 +58,13 @@
  * together, across restarted batches too. A joined worker's summary covers
  * only its own requests; only the opener closes the run.
  *
- *   bun eval/runner/budget-ledger.ts init --budget-ledger <path> [--program-cap-usd <n>] [--reason <text>]
- *   bun eval/runner/budget-ledger.ts status [--budget-ledger <path>] [--budget-run-id <id>]
- *   bun eval/runner/budget-ledger.ts verify --budget-ledger <path>
- *   bun eval/runner/budget-ledger.ts set-cap --budget-ledger <path> --program-cap-usd <n> --reason <text>
- *   bun eval/runner/budget-ledger.ts migrate --finish --budget-ledger <path>
- *   bun eval/runner/budget-ledger.ts open --runner <name> --budget-usd <n> [--estimate-usd <n>]
- *   bun eval/runner/budget-ledger.ts close --budget-run-id <id>
+ *   bun runner/ledger/budget-ledger.ts init --budget-ledger <path> [--program-cap-usd <n>] [--reason <text>]
+ *   bun runner/ledger/budget-ledger.ts status [--budget-ledger <path>] [--budget-run-id <id>]
+ *   bun runner/ledger/budget-ledger.ts verify --budget-ledger <path>
+ *   bun runner/ledger/budget-ledger.ts set-cap --budget-ledger <path> --program-cap-usd <n> --reason <text>
+ *   bun runner/ledger/budget-ledger.ts migrate --finish --budget-ledger <path>
+ *   bun runner/ledger/budget-ledger.ts open --runner <name> --budget-usd <n> [--estimate-usd <n>]
+ *   bun runner/ledger/budget-ledger.ts close --budget-run-id <id>
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -78,7 +78,7 @@ import { lookupEmbeddingPrice } from '../pricing/embedding-pricing.ts';
 
 export const DEFAULT_PROGRAM_CAP_USD = 500;
 export const DEFAULT_LEDGER_PATH = resolve(import.meta.dir, '../../.budget/ledger.sqlite');
-const CLI = 'bun eval/runner/budget-ledger.ts';
+const CLI = 'bun runner/ledger/budget-ledger.ts';
 const LEDGER_FORMAT = 'brainbench-budget-ledger';
 const SCHEMA_VERSION = 2;
 /** How long a writer waits for another process's transaction before refusing. */
@@ -275,6 +275,12 @@ const missingLedgerMessage = (ledger: string) =>
 
 // ─── SQLite storage ─────────────────────────────────────────────────
 
+const LEASE_EXTENSIONS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS lease_extensions (seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
+  previous_budget_usd REAL NOT NULL, new_budget_usd REAL NOT NULL, program_cap_usd REAL NOT NULL,
+  committed_usd REAL NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL);
+`;
+
 const SCHEMA = `
 CREATE TABLE ledger_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE caps (seq INTEGER PRIMARY KEY AUTOINCREMENT, program_cap_usd REAL NOT NULL, kind TEXT NOT NULL, reason TEXT, by TEXT NOT NULL, at TEXT NOT NULL);
@@ -285,7 +291,24 @@ CREATE TABLE entries (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UN
   created_at TEXT NOT NULL, settled_at TEXT, participant TEXT, legacy INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX entries_by_run ON entries (run_id, participant);
 CREATE TABLE program (id INTEGER PRIMARY KEY CHECK (id = 1), committed_usd REAL NOT NULL, overshoot_usd REAL NOT NULL);
-`;
+${LEASE_EXTENSIONS_SCHEMA}`;
+
+export interface LeaseExtension {
+  seq: number;
+  run_id: string;
+  previous_budget_usd: number;
+  new_budget_usd: number;
+  program_cap_usd: number;
+  committed_usd: number;
+  by: string;
+  at: string;
+}
+
+const fmtUsd = (n: number) => (Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 ? n.toFixed(2) : n.toFixed(6));
+const fmtCapUsd = (n: number) => {
+  const up = Math.ceil((n - 1e-12) * 1e6) / 1e6;
+  return fmtUsd(up + 1e-9 < n ? Math.ceil(n * 1e6) / 1e6 : up);
+};
 
 interface Conn { db: Database; dev: number; ino: number }
 const conns = new Map<string, Conn>();
@@ -458,15 +481,18 @@ function tombstoneLegacy(paths: LedgerPaths): void {
  * The legacy file's program_cap_usd only recorded its last writer's flag, so
  * the migrated ledger records `capUsd` instead.
  */
-function migrateLegacy(paths: LedgerPaths, capUsd: number, log: (line: string) => void): void {
+type MigrateCapUsd = number | ((legacy: LegacyLedgerFile) => number);
+
+function migrateLegacy(paths: LedgerPaths, capUsd: MigrateCapUsd, log: (line: string) => void): void {
   withFileLock(`${paths.legacy}.lock`, () => withFileLock(`${paths.ledger}.lock`, () => {
     const state = legacyState(paths.legacy);
     if (state.kind !== 'ledger') return;
     if (existsSync(paths.ledger)) throw new BudgetExceededError(bothPresentMessage(paths, state.file).message);
-    buildLedgerFile(paths.ledger, { usd: capUsd, kind: 'migration', reason: `migrated from ${paths.legacy} (${state.file.entries.length} entries)` }, state.file, paths.legacy);
+    const resolvedCap = typeof capUsd === 'function' ? capUsd(state.file) : capUsd;
+    buildLedgerFile(paths.ledger, { usd: resolvedCap, kind: 'migration', reason: `migrated from ${paths.legacy} (${state.file.entries.length} entries)` }, state.file, paths.legacy);
     ledgerTestHooks.migrationStep?.('ledger-renamed');
     tombstoneLegacy(paths);
-    log(`[budget] migrated ${paths.legacy} to ${paths.ledger} (program cap $${capUsd.toFixed(2)}); the old file is kept as ${paths.legacy}.migrated`);
+    log(`[budget] migrated ${paths.legacy} to ${paths.ledger} (program cap $${resolvedCap.toFixed(2)}); the old file is kept as ${paths.legacy}.migrated`);
   }));
 }
 
@@ -490,7 +516,7 @@ export function finishMigration(ledgerPath: string): { ledger: string; legacy: s
  * legacy file, refuse conflicting or unknown files, and create a missing
  * ledger only when `create` is given.
  */
-function ensureLedger(paths: LedgerPaths, options: { migrateCapUsd: number; create: { capUsd: number; reason: string } | null; log?: (line: string) => void }): void {
+function ensureLedger(paths: LedgerPaths, options: { migrateCapUsd: MigrateCapUsd; create: { capUsd: number; reason: string } | null; log?: (line: string) => void }): void {
   const state = legacyState(paths.legacy);
   if (state.kind === 'unrecognized') throw unrecognizedLegacy(paths, state.detail);
   if (existsSync(paths.ledger)) {
@@ -814,6 +840,17 @@ export function verifyLedger(ledgerPath: string): VerifyReport {
     if (orphans) problems.push(`${orphans} entries name no run`);
     const cap = db.query('SELECT program_cap_usd FROM caps ORDER BY seq DESC LIMIT 1').get() as { program_cap_usd: number } | null;
     if (!cap) problems.push('no recorded program cap');
+    const hasExt = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lease_extensions'").get();
+    if (hasExt) {
+      const orphanExt = (db.query('SELECT COUNT(*) AS n FROM lease_extensions WHERE run_id NOT IN (SELECT run_id FROM runs)').get() as { n: number }).n;
+      if (orphanExt) problems.push(`${orphanExt} lease_extensions rows name no run`);
+      const badExt = db.query(`SELECT seq, run_id, previous_budget_usd, new_budget_usd, program_cap_usd, committed_usd
+        FROM lease_extensions WHERE previous_budget_usd <= 0 OR committed_usd < -1e-9 OR program_cap_usd <= 0 OR new_budget_usd <= previous_budget_usd + 1e-9 OR new_budget_usd < committed_usd - 1e-6 OR new_budget_usd > program_cap_usd + 1e-6`).all() as Array<{ seq: number; run_id: string }>;
+      for (const e of badExt) problems.push(`lease_extensions seq ${e.seq} (${e.run_id}) has invalid bounds`);
+      const runExt = db.query(`SELECT r.run_id, r.budget_usd, MAX(x.new_budget_usd) AS max_ext
+        FROM runs r JOIN lease_extensions x ON x.run_id = r.run_id GROUP BY r.run_id`).all() as Array<{ run_id: string; budget_usd: number; max_ext: number }>;
+      for (const r of runExt) if (r.budget_usd + 1e-6 < r.max_ext) problems.push(`run ${r.run_id}: budget_usd $${r.budget_usd.toFixed(6)} is below recorded extension $${r.max_ext.toFixed(6)}`);
+    }
     return { ledger: paths.ledger, ok: problems.length === 0, problems, totals: { ...totals, program_cap_usd: cap?.program_cap_usd ?? null } };
   } catch (error) {
     problems.push(`${(error as { code?: string }).code ?? 'error'}: ${(error as Error).message}`);
@@ -984,22 +1021,40 @@ export class BudgetRun {
    * program cap is the sum of the leases opened in it, so one file can hold a
    * cell's reruns. A lease run that already exists is resumed with its
    * committed spend and its recorded output cap, so restarting the proxy never
-   * grants the lease again. Refused: a closed lease, a different amount or
-   * output cap for the same id, a ledger that is not a lease ledger, and a new
-   * lease while another lease in the file is still open, unless `newRun`
-   * closes the open ones first (they are never reopened).
+   * grants the lease again. With `allowGrow` (passed on `--resume`), an open
+   * lease may be extended strictly upward within the remaining program cap
+   * (after `set-cap`), recording an audit row in `lease_extensions`. Refused:
+   * a closed lease, a different amount without `allowGrow`, shrinking a lease
+   * or setting it below committed spend, growing past the remaining program
+   * cap, a different output cap for the same id, a ledger that is not a lease
+   * ledger, and a new lease while another lease in the file is still open,
+   * unless `newRun` closes the open ones first (they are never reopened).
    */
-  static openLease(options: { runId: string; leaseUsd: number; ledgerPath: string; maxOutputTokens?: number | null; newRun?: boolean; runner?: string; log?: (line: string) => void }): BudgetRun {
+  static openLease(options: { runId: string; leaseUsd: number; ledgerPath: string; maxOutputTokens?: number | null; newRun?: boolean; allowGrow?: boolean; runner?: string; log?: (line: string) => void }): BudgetRun {
     if (!Number.isFinite(options.leaseUsd) || options.leaseUsd <= 0) throw new BudgetExceededError('--lease-usd must be a positive number of dollars');
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(options.runId)) throw new BudgetExceededError(`lease run id ${JSON.stringify(options.runId)} must be 1-128 characters of [A-Za-z0-9._:-]`);
     const maxOut = options.maxOutputTokens ?? null;
     if (maxOut !== null && !(Number.isInteger(maxOut) && maxOut > 0)) throw new BudgetExceededError('--max-output-tokens must be a positive integer');
     const paths = ledgerPaths(options.ledgerPath);
     const fresh = !existsSync(paths.ledger);
-    ensureLedger(paths, { migrateCapUsd: options.leaseUsd, create: { capUsd: options.leaseUsd, reason: `lease ${options.runId}` }, log: options.log });
+    // A legacy ledger.json with existing runs always migrates at its recorded lease sum (never the caller's requested
+    // amount), so a non-allowGrow mismatch, a refused shrink, or a pre-set-cap growth attempt leaves the migrated cap untouched.
+    const migrateCapUsd = (file: LegacyLedgerFile): number => {
+      if (!file.runs.length) return options.leaseUsd;
+      if (!file.runs.every(r => r.runner === 'metering-proxy' || r.runner === 'lease')) {
+        throw new BudgetExceededError(`${paths.ledger} is not a lease ledger; a metering proxy never raises another ledger's cap. Give the proxy its own --budget-ledger file`);
+      }
+      const recorded = sum(file.runs.map(r => r.budget_usd));
+      if (!file.runs.every(r => Number.isFinite(r.budget_usd) && r.budget_usd > 0) || !Number.isFinite(recorded) || recorded <= 0) {
+        throw new BudgetExceededError(`legacy ledger ${paths.legacy} has invalid run budget totals; refusing to migrate automatically`);
+      }
+      return recorded;
+    };
+    ensureLedger(paths, { migrateCapUsd, create: { capUsd: options.leaseUsd, reason: `lease ${options.runId}` }, log: options.log });
+    let effectiveBudgetUsd = options.leaseUsd;
     write(paths.ledger, `lease ${options.runId}`, db => {
       const meta = (key: string) => (db.query('SELECT value FROM ledger_meta WHERE key = ?').get(key) as { value: string } | null)?.value ?? null;
-      const runs = db.query('SELECT run_id, runner, budget_usd, finished_at FROM runs').all() as Array<{ run_id: string; runner: string; budget_usd: number; finished_at: string | null }>;
+      const runs = db.query('SELECT run_id, runner, budget_usd, committed_usd, finished_at FROM runs').all() as Array<{ run_id: string; runner: string; budget_usd: number; committed_usd: number; finished_at: string | null }>;
       if (fresh && !runs.length) db.query(`INSERT OR REPLACE INTO ledger_meta (key, value) VALUES ('lease_ledger', '1')`).run();
       else if (meta('lease_ledger') !== '1' && !(runs.length && runs.every(r => r.runner === 'metering-proxy' || r.runner === 'lease'))) {
         throw new BudgetExceededError(`${paths.ledger} is not a lease ledger; a metering proxy never raises another ledger's cap. Give the proxy its own --budget-ledger file`);
@@ -1008,9 +1063,36 @@ export class BudgetRun {
       const capKey = `lease_max_output_tokens:${options.runId}`;
       if (run) {
         if (run.finished_at) throw new BudgetExceededError(`lease ${options.runId} was closed at ${run.finished_at}; a closed lease is never reopened`);
-        if (Math.abs(run.budget_usd - options.leaseUsd) > 1e-9) throw new BudgetExceededError(`lease ${options.runId} was opened for $${run.budget_usd.toFixed(2)}, not $${options.leaseUsd.toFixed(2)}`);
+        const sameAmount = Math.abs(run.budget_usd - options.leaseUsd) <= 1e-9;
+        if (!sameAmount && !options.allowGrow) {
+          throw new BudgetExceededError(`lease ${options.runId} was opened for $${fmtUsd(run.budget_usd)}, not $${fmtUsd(options.leaseUsd)}`);
+        }
         const recorded = meta(capKey);
         if ((recorded === null ? null : Number(recorded)) !== maxOut) throw new BudgetExceededError(`lease ${options.runId} was opened with an output cap of ${recorded ?? 'the default'}, not ${maxOut ?? 'the default'}`);
+        if (sameAmount) { effectiveBudgetUsd = run.budget_usd; return; }
+        if (options.leaseUsd < run.committed_usd - 1e-9) {
+          throw new BudgetExceededError(`cannot set lease ${options.runId} to $${fmtUsd(options.leaseUsd)}: the lease has already committed $${run.committed_usd.toFixed(6)}`);
+        }
+        if (options.leaseUsd < run.budget_usd - 1e-9) {
+          throw new BudgetExceededError(`cannot shrink lease ${options.runId} from $${fmtUsd(run.budget_usd)} to $${fmtUsd(options.leaseUsd)}: a resumed lease can only keep or raise its amount`);
+        }
+        const cap = currentCap(db);
+        const otherAllocated = sum(runs.filter(r => r.run_id !== options.runId).map(r => Math.max(r.budget_usd, r.committed_usd)));
+        const otherCommitted = Math.max(0, programRow(db).committed_usd - run.committed_usd);
+        const otherReserved = Math.max(otherAllocated, otherCommitted);
+        if (options.leaseUsd + otherReserved > cap + 1e-9) {
+          const maxForRun = Math.max(0, cap - otherReserved);
+          const neededCap = options.leaseUsd + otherReserved;
+          const otherNote = otherReserved > 1e-9
+            ? ` (other leases reserve $${fmtUsd(otherReserved)}, leaving at most $${fmtUsd(maxForRun)} for this lease)`
+            : '';
+          throw new BudgetExceededError(`cannot extend lease ${options.runId} from $${fmtUsd(run.budget_usd)} to $${fmtUsd(options.leaseUsd)}: exceeds the $${fmtUsd(cap)} program cap in ${paths.ledger}${otherNote}. Raise the cap first with: ${CLI} set-cap --budget-ledger ${paths.ledger} --program-cap-usd ${fmtCapUsd(neededCap)} --reason "<why>"`);
+        }
+        db.exec(LEASE_EXTENSIONS_SCHEMA);
+        db.query('UPDATE runs SET budget_usd = ? WHERE run_id = ?').run(options.leaseUsd, options.runId);
+        db.query('INSERT INTO lease_extensions (run_id, previous_budget_usd, new_budget_usd, program_cap_usd, committed_usd, by, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(options.runId, run.budget_usd, options.leaseUsd, cap, run.committed_usd, whoami(), now());
+        options.log?.(`[budget] extended lease ${options.runId} from $${fmtUsd(run.budget_usd)} to $${fmtUsd(options.leaseUsd)} (program cap $${fmtUsd(cap)}, committed $${run.committed_usd.toFixed(6)})`);
         return;
       }
       const open = runs.filter(r => r.finished_at === null);
@@ -1020,7 +1102,17 @@ export class BudgetRun {
       db.query(`INSERT INTO runs (${RUN_COLUMNS}) VALUES (?, ?, ?, ?, ?, NULL)`).run(options.runId, options.runner ?? 'lease', options.leaseUsd, null, now());
       if (maxOut !== null) db.query('INSERT OR REPLACE INTO ledger_meta (key, value) VALUES (?, ?)').run(capKey, String(maxOut));
     });
-    return new BudgetRun(options.runId, options.leaseUsd, paths.ledger);
+    return new BudgetRun(options.runId, effectiveBudgetUsd, paths.ledger);
+  }
+
+  /** Audit trail of lease extensions recorded in the ledger (oldest first). */
+  static leaseExtensions(ledgerPath: string, runId?: string): LeaseExtension[] {
+    const db = connect(ledgerPaths(ledgerPath).ledger).db;
+    if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lease_extensions'").get()) return [];
+    if (runId !== undefined) {
+      return db.query('SELECT seq, run_id, previous_budget_usd, new_budget_usd, program_cap_usd, committed_usd, by, at FROM lease_extensions WHERE run_id = ? ORDER BY seq').all(runId) as LeaseExtension[];
+    }
+    return db.query('SELECT seq, run_id, previous_budget_usd, new_budget_usd, program_cap_usd, committed_usd, by, at FROM lease_extensions ORDER BY seq').all() as LeaseExtension[];
   }
 
   /** Requests recorded against one run (a lease ledger can hold several). */
@@ -2083,5 +2175,7 @@ if (import.meta.main) {
     }
   } catch (error) {
     fail((error as Error).message);
+  } finally {
+    closeLedgers();
   }
 }
