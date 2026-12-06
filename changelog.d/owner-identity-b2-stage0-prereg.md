@@ -1,1 +1,1 @@
-- Update Codex and Claude Code session-capture hooks (`wire-capture.cjs`) for `gbrain v0.60.809.0` ancestry capture and add the confirmatory `owner-identity-b2-2026-12` preregistration after passing dev-seed Stage 0 across all four harnesses.
+- Update the Codex session-capture hook in `wire-capture.cjs` (kept byte-identical in Claude Code's copy) for `gbrain v0.60.809.0` ancestry capture and add the confirmatory `owner-identity-b2-2026-12` preregistration after passing dev-seed Stage 0 across all four harnesses.
