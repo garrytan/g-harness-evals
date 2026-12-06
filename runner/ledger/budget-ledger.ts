@@ -1088,13 +1088,17 @@ export class BudgetRun {
         const otherAllocated = sum(runs.filter(r => r.run_id !== options.runId).map(r => Math.max(r.budget_usd, r.committed_usd)));
         const otherCommitted = Math.max(0, programRow(db).committed_usd - run.committed_usd);
         const otherReserved = Math.max(otherAllocated, otherCommitted);
-        if (options.leaseUsd + otherReserved > cap + 1e-9) {
+        const neededCap = options.leaseUsd + otherReserved;
+        if (neededCap > cap + 1e-9) {
           const maxForRun = Math.max(0, cap - otherReserved);
-          const neededCap = options.leaseUsd + otherReserved;
           const otherNote = otherReserved > 1e-9
             ? ` (other leases reserve $${fmtUsd(otherReserved)}, leaving at most $${fmtUsd(maxForRun)} for this lease)`
             : '';
           throw new BudgetExceededError(`cannot extend lease ${options.runId} from $${fmtUsd(run.budget_usd)} to $${fmtUsd(options.leaseUsd)}: exceeds the $${fmtUsd(cap)} program cap in ${paths.ledger}${otherNote}. Raise the cap first with: ${CLI} set-cap --budget-ledger ${shellArg(paths.ledger)} --program-cap-usd ${fmtCapUsd(neededCap)} --reason "<why>"`);
+        }
+        const migratedSeq = (db.query(`SELECT MAX(seq) AS seq FROM caps WHERE kind = 'migration'`).get() as { seq: number | null }).seq;
+        if (migratedSeq !== null && !db.query(`SELECT 1 FROM caps WHERE kind = 'set_cap' AND seq > ?`).get(migratedSeq)) {
+          throw new BudgetExceededError(`cannot extend lease ${options.runId} from $${fmtUsd(run.budget_usd)} to $${fmtUsd(options.leaseUsd)}: ${paths.ledger} was migrated from a legacy ledger and has no recorded set-cap authorization since migration. Authorize the cap first with: ${CLI} set-cap --budget-ledger ${shellArg(paths.ledger)} --program-cap-usd ${fmtCapUsd(neededCap)} --reason "<why>"`);
         }
         db.exec(LEASE_EXTENSIONS_SCHEMA);
         db.query('UPDATE runs SET budget_usd = ? WHERE run_id = ?').run(options.leaseUsd, options.runId);

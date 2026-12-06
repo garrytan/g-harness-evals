@@ -30,7 +30,7 @@ import {
   verifyLedger,
 } from '../runner/ledger/budget-ledger.ts';
 import { MeteringProxy, parseProxyArgs, type UsageLine } from '../runner/proxy/metering-proxy.ts';
-import { buildManifest, loadPrereg, type Cell, type Prereg } from '../runner/run.ts';
+import { buildManifest, loadPrereg, parseRunnerFlags, type Cell, type Prereg } from '../runner/run.ts';
 import { RunProxy } from '../runner/trial/proxy.ts';
 import { RUN_EXIT, executeRun, readRecords } from '../runner/trial/run.ts';
 import { summarizeLedger, summarizeTrials } from '../scripts/reconcile-provider.ts';
@@ -298,17 +298,21 @@ describe('BudgetRun.openLease atomic lease extension on --resume', () => {
     expect(first.summary().budget_usd).toBeCloseTo(9, 9);
   });
 
-  test('parseProxyArgs never treats option values like --run-id --allow-lease-grow as boolean flags', () => {
-    const asValue = parseProxyArgs([
+  test('parseProxyArgs supports --flag=value for literal flag-shaped values without flipping boolean switches', () => {
+    const asEqValue = parseProxyArgs([
       '--budget-ledger', '/tmp/a.sqlite',
       '--lease-usd', '5',
-      '--run-id', '--allow-lease-grow',
-      '--usage-log', '--new-run',
+      '--run-id=--allow-lease-grow',
+      '--usage-log=--refuse-hosted-tools',
+      '--refuse-hosted-tools',
+      '--control-token=tok-123',
     ]);
-    expect(asValue.runId).toBe('--allow-lease-grow');
-    expect(asValue.usageLog).toBe('--new-run');
-    expect(asValue.allowLeaseGrow).toBe(false);
-    expect(asValue.newRun).toBe(false);
+    expect(asEqValue.runId).toBe('--allow-lease-grow');
+    expect(asEqValue.usageLog).toBe('--refuse-hosted-tools');
+    expect(asEqValue.allowLeaseGrow).toBe(false);
+    expect(asEqValue.newRun).toBe(false);
+    expect(asEqValue.refuseHostedTools).toBe(true);
+    expect(asEqValue.controlToken).toBe('tok-123');
 
     const standalone = parseProxyArgs([
       '--budget-ledger', '/tmp/a.sqlite',
@@ -319,39 +323,50 @@ describe('BudgetRun.openLease atomic lease extension on --resume', () => {
     expect(standalone.allowLeaseGrow).toBe(true);
     expect(standalone.newRun).toBe(false);
 
-    const dashDashValue = parseProxyArgs([
+    const dashDashEq = parseProxyArgs([
       '--budget-ledger', '/tmp/a.sqlite',
       '--lease-usd', '5',
-      '--run-id', '--',
+      '--run-id=--',
     ]);
-    expect(dashDashValue.runId).toBe('--');
+    expect(dashDashEq.runId).toBe('--');
   });
 
-  test('parseProxyArgs rejects omitted values, stray --, unknown flags, and malformed args without leaking secrets', () => {
+  test('parseProxyArgs rejects omitted values before bool/value flags, stray --, unknown flags, and empty values without leaking secrets', () => {
     const base = ['--budget-ledger', '/tmp/a.sqlite', '--lease-usd', '5', '--run-id', 'r1'];
-    // Omitted filename before --allow-models must fail instead of dropping the allowlist.
-    expect(() => parseProxyArgs([...base, '--usage-log', '--allow-models', 'anthropic:claude-sonnet-5-5'])).toThrow(/unexpected argument/);
-    // Omitted filename before --control-token must fail without echoing the secret token value.
+    // Omitted filename before --refuse-hosted-tools must fail instead of disabling hosted-tool refusal.
+    expect(() => parseProxyArgs([...base, '--usage-log', '--refuse-hosted-tools'])).toThrow(/--usage-log requires a value/);
+    // Omitted value before --allow-lease-grow or --allow-models must fail.
+    expect(() => parseProxyArgs(['--budget-ledger', '/tmp/a.sqlite', '--lease-usd', '5', '--run-id', '--allow-lease-grow'])).toThrow(/--run-id requires a value/);
+    expect(() => parseProxyArgs([...base, '--usage-log', '--allow-models', 'anthropic:claude-sonnet-5-5'])).toThrow(/--usage-log requires a value/);
+    // Omitted filename before --control-token (space or = form) must fail without echoing the secret token value.
     const sentinel = 'secret-control-sentinel-987654';
-    let tokenErr = '';
-    try {
-      parseProxyArgs([...base, '--usage-log', '--control-token', sentinel]);
-    } catch (e) {
-      tokenErr = (e as Error).message;
+    for (const bad of [
+      [...base, '--usage-log', '--control-token', sentinel],
+      [...base, '--usage-log', `--control-token=${sentinel}`],
+    ]) {
+      let tokenErr = '';
+      try { parseProxyArgs(bad); } catch (e) { tokenErr = (e as Error).message; }
+      expect(tokenErr).toContain('--usage-log requires a value');
+      expect(tokenErr).not.toContain(sentinel);
     }
-    expect(tokenErr).toContain('unexpected argument');
-    expect(tokenErr).not.toContain(sentinel);
-    // Bare -- cannot be used to silently drop trailing security flags.
+    // Bare -- cannot be used as a value or to silently drop trailing security flags.
+    expect(() => parseProxyArgs([...base, '--usage-log', '--', '--refuse-hosted-tools'])).toThrow(/--usage-log requires a value/);
     expect(() => parseProxyArgs([...base, '--', '--allow-models', 'anthropic:claude-sonnet-5-5'])).toThrow(/unexpected argument/);
-    // Unknown flag=value must not echo its value.
-    let eqErr = '';
+    // Unknown --flag=secret must not echo its value.
+    let unknownErr = '';
     try {
-      parseProxyArgs([...base, `--control-token=${sentinel}`]);
+      parseProxyArgs([...base, `--unknown-token=${sentinel}`]);
     } catch (e) {
-      eqErr = (e as Error).message;
+      unknownErr = (e as Error).message;
     }
-    expect(eqErr).toContain('unexpected argument');
-    expect(eqErr).not.toContain(sentinel);
+    expect(unknownErr).toContain('unexpected argument');
+    expect(unknownErr).not.toContain(sentinel);
+    // Empty --control-token and --reservation-wait-ms values via = or space are rejected.
+    expect(() => parseProxyArgs([...base, '--control-token='])).toThrow(/--control-token must be non-empty/);
+    expect(() => parseProxyArgs([...base, '--control-token', ''])).toThrow(/--control-token must be non-empty/);
+    expect(() => parseProxyArgs([...base, '--reservation-wait-ms='])).toThrow(/--reservation-wait-ms must be/);
+    expect(() => parseProxyArgs([...base, '--allow-models='])).toThrow(/--allow-models must name at least one model/);
+    expect(() => parseProxyArgs([...base, '--allow-models', ''])).toThrow(/--allow-models must name at least one model/);
     // Trailing value flag with missing value.
     expect(() => parseProxyArgs(['--budget-ledger', '/tmp/a.sqlite', '--lease-usd', '5', '--run-id'])).toThrow(/--run-id requires a value/);
     // Malformed --upstream without '='.
@@ -367,7 +382,7 @@ describe('BudgetRun.openLease atomic lease extension on --resume', () => {
     const writer = new Database(path, { readwrite: true, create: false, strict: true });
     try {
       writer.exec('BEGIN IMMEDIATE');
-      writer.query(`INSERT INTO caps (at, program_cap_usd, kind, reason, by) VALUES ('2026-12-06T00:00:01Z', 15, 'set', 'bump', 'test')`).run();
+      writer.query(`INSERT INTO caps (at, program_cap_usd, kind, reason, by) VALUES ('2026-12-06T00:00:01Z', 15, 'set_cap', 'bump', 'test')`).run();
       writer.query(`UPDATE runs SET budget_usd = 15, committed_usd = 10 WHERE run_id = ?`).run(runId);
       writer.query(`INSERT INTO entries (id, run_id, participant, created_at, description, reserved_usd, actual_usd, settled_at, status)
         VALUES ('e1', ?, NULL, '2026-12-06T00:00:01Z', 'call', 10, 10, '2026-12-06T00:00:01Z', 'reconciled')`).run(runId);
@@ -401,7 +416,7 @@ describe('BudgetRun.openLease atomic lease extension on --resume', () => {
         db.transaction(() => {
           const next = 15 + i * 10;
           const prev = next - 10;
-          db.query("INSERT INTO caps (at, program_cap_usd, kind, reason, by) VALUES ('2026-12-06T00:00:02Z', ?, 'set', 'step', 'test')").run(next);
+          db.query("INSERT INTO caps (at, program_cap_usd, kind, reason, by) VALUES ('2026-12-06T00:00:02Z', ?, 'set_cap', 'step', 'test')").run(next);
           db.query("UPDATE runs SET budget_usd = ?, committed_usd = committed_usd + 10 WHERE run_id = ?").run(next, runId);
           db.query("INSERT INTO lease_extensions (run_id, previous_budget_usd, new_budget_usd, program_cap_usd, committed_usd, by, at) VALUES (?, ?, ?, ?, ?, 'test', '2026-12-06T00:00:02Z')").run(runId, prev, next, next, 10 + (i - 1) * 10);
           db.query("INSERT INTO entries (id, run_id, participant, created_at, description, reserved_usd, actual_usd, settled_at, status) VALUES (?, ?, NULL, '2026-12-06T00:00:02Z', 'step', 10, 10, '2026-12-06T00:00:02Z', 'reconciled')").run('c' + i, runId);
@@ -531,6 +546,41 @@ describe('Legacy ledger.json migration preserves recorded lease cap fail-closed'
       .toThrow(/not a lease ledger/);
     expect(existsSync(nonLease.ledgerPath)).toBe(false);
     expect(readFileSync(nonLease.legacyPath, 'utf8')).toBe(beforeRaw);
+  });
+
+  test('already-migrated SQLite ledger with excess pre-upgrade migration cap refuses growth until explicit set-cap runs', () => {
+    // Simulate a pre-upgrade origin/main migration where a rejected $8 -> $12 attempt migrated ledger.json with
+    // kind='migration' program_cap_usd=12 and left runs.budget_usd=8 on disk with no set_cap row.
+    const leg = writeLegacyLease('pre-upgrade', [{ run_id: 'pre-up-run', runner: 'metering-proxy', budget_usd: 8 }]);
+    // First migrate normally, then simulate the pre-upgrade excess migration cap in caps.
+    BudgetRun.openLease({ runId: 'pre-up-run', leaseUsd: 8, ledgerPath: leg.ledgerPath, log: () => {} });
+    closeLedgers();
+    const db = new Database(leg.ledgerPath, { readwrite: true, create: false, strict: true });
+    try {
+      db.query(`UPDATE caps SET program_cap_usd = 12 WHERE kind = 'migration'`).run();
+    } finally {
+      db.close();
+    }
+
+    // Resuming at the same $8 still works without set-cap.
+    expect(BudgetRun.openLease({ runId: 'pre-up-run', leaseUsd: 8, ledgerPath: leg.ledgerPath, allowGrow: true }).budgetUsd).toBeCloseTo(8, 9);
+    // Attempting to grow to $12 using unauthorized migration headroom must fail closed until set-cap runs.
+    expect(() => BudgetRun.openLease({ runId: 'pre-up-run', leaseUsd: 12, ledgerPath: leg.ledgerPath, allowGrow: true }))
+      .toThrow(/no recorded set-cap authorization since migration.*set-cap --budget-ledger/);
+    expect(ledgerStatus({ ledgerPath: leg.ledgerPath, runId: 'pre-up-run' }).run!.budget_usd).toBeCloseTo(8, 9);
+    expect(BudgetRun.leaseExtensions(leg.ledgerPath, 'pre-up-run')).toHaveLength(0);
+
+    // Even if a later --new-run lease appends a kind='lease' cap row, unauthorized migration headroom stays refused.
+    BudgetRun.openLease({ runId: 'pre-up-next', leaseUsd: 2, ledgerPath: leg.ledgerPath, newRun: true });
+    expect(() => BudgetRun.openLease({ runId: 'pre-up-next', leaseUsd: 6, ledgerPath: leg.ledgerPath, allowGrow: true }))
+      .toThrow(/no recorded set-cap authorization since migration/);
+
+    // After explicit set-cap, growth within the authorized cap succeeds.
+    setProgramCap({ ledgerPath: leg.ledgerPath, programCapUsd: 14, reason: 'explicit owner cap authorization' });
+    const grown = BudgetRun.openLease({ runId: 'pre-up-next', leaseUsd: 6, ledgerPath: leg.ledgerPath, allowGrow: true });
+    expect(grown.budgetUsd).toBeCloseTo(6, 9);
+    expect(BudgetRun.leaseExtensions(leg.ledgerPath, 'pre-up-next')).toHaveLength(1);
+    expect(verifyLedger(leg.ledgerPath)).toMatchObject({ ok: true, problems: [] });
   });
 });
 
@@ -814,6 +864,52 @@ forbidden_effects = []
     expect(cliEmptyLease.status).toBe(2);
     expect(cliEmptyLease.stderr).toContain('HE-PROXY-003');
     expect(cliEmptyLease.stderr).toContain('--lease-usd must be a positive number of dollars');
+
+    // Positional parsing in runner/run.ts: option values like --image=--resume, --image --resume, or tokens after --
+    // can never enable --resume or drop --no-lease-grow.
+    const eqParsed = parseRunnerFlags(['--manifest', manifestPath, '--image=--resume', '--lease-usd=5'], true);
+    expect(eqParsed.flag('--image')).toBe('--resume');
+    expect(eqParsed.flag('--lease-usd')).toBe('5');
+    expect(eqParsed.has('--resume')).toBe(false);
+
+    const afterDash = parseRunnerFlags(['--manifest', manifestPath, '--', '--resume', '--lease-usd', '5'], true);
+    expect(afterDash.has('--resume')).toBe(false);
+    expect(afterDash.has('--lease-usd')).toBe(false);
+
+    expect(() => parseRunnerFlags(['--manifest', manifestPath, '--image', '--resume', '--lease-usd', '5'], true))
+      .toThrow(/--image requires a value/);
+    expect(() => parseRunnerFlags(['--manifest', manifestPath, '--image', '--no-lease-grow', '--resume', '--lease-usd', '5'], true))
+      .toThrow(/--image requires a value/);
+    expect(() => parseRunnerFlags(['--manifest', manifestPath, '--lease-usd'], true))
+      .toThrow(/--lease-usd requires a value/);
+
+    const cliImgResume = spawnSync(process.execPath, [
+      'runner/run.ts', 'run',
+      '--manifest', manifestPath,
+      '--harness-mode', 'process',
+      '--image', '--resume',
+      '--lease-usd', '5',
+      '--ledger', ledgerPath,
+      '--capture-upstream', 'anthropic=http://127.0.0.1:1',
+    ], { cwd: ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmp } });
+    expect(cliImgResume.status).toBe(2);
+    expect(cliImgResume.stderr).toContain('HE-RUN-002');
+    expect(cliImgResume.stderr).toContain('--image requires a value');
+    expect(BudgetRun.leaseExtensions(ledgerPath, runId)).toHaveLength(0);
+
+    const cliImgEqResume = spawnSync(process.execPath, [
+      'runner/run.ts', 'run',
+      '--manifest', manifestPath,
+      '--harness-mode', 'process',
+      '--image=--resume',
+      '--lease-usd=5',
+      '--ledger', ledgerPath,
+      '--capture-upstream', 'anthropic=http://127.0.0.1:1',
+    ], { cwd: ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmp } });
+    expect(cliImgEqResume.status).toBe(2);
+    expect(cliImgEqResume.stderr).toContain('HE-PROXY-003');
+    expect(cliImgEqResume.stderr).toContain('was opened for $1.00, not $5.00');
+    expect(BudgetRun.leaseExtensions(ledgerPath, runId)).toHaveLength(0);
   }, 60_000);
 
   test('filtered --cells resume preserves unresolved startup cap_stop from not-started.jsonl until that trial is recorded', async () => {

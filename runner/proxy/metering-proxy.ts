@@ -1525,14 +1525,25 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
     '--new-run', '--allow-lease-grow', '--free-count-tokens', '--log-sections',
     '--refuse-hosted-tools',
   ]);
+  const isKnownFlag = (tok: string): boolean => {
+    if (tok === '--' || VALUE_FLAGS.has(tok) || BOOL_FLAGS.has(tok)) return true;
+    const eq = tok.indexOf('=');
+    return eq > 0 && VALUE_FLAGS.has(tok.slice(0, eq));
+  };
   const values = new Map<string, string>();
   const upstreams: string[] = [];
   const flags = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (VALUE_FLAGS.has(arg)) {
+    const eq = arg.indexOf('=');
+    if (eq > 0 && VALUE_FLAGS.has(arg.slice(0, eq))) {
+      const name = arg.slice(0, eq);
+      const val = arg.slice(eq + 1);
+      if (name === '--upstream') upstreams.push(val);
+      else if (!values.has(name)) values.set(name, val);
+    } else if (VALUE_FLAGS.has(arg)) {
       const val = argv[++i];
-      if (val === undefined) throw new Error(`${arg} requires a value`);
+      if (val === undefined || isKnownFlag(val)) throw new Error(`${arg} requires a value`);
       if (arg === '--upstream') upstreams.push(val);
       else if (!values.has(arg)) values.set(arg, val);
     } else if (BOOL_FLAGS.has(arg)) {
@@ -1574,10 +1585,15 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
   if (captureMax !== undefined && !one('--capture-bodies')) throw new Error('--capture-max-bytes needs --capture-bodies <dir>');
   if (maxOutput !== undefined && !(Number.isSafeInteger(Number(maxOutput)) && Number(maxOutput) > 0)) throw new Error('--max-output-tokens must be a positive whole number of tokens (the harness\'s own max output)');
   const reservationWait = one('--reservation-wait-ms');
-  if (reservationWait !== undefined && !(Number.isSafeInteger(Number(reservationWait)) && Number(reservationWait) >= 0)) throw new Error('--reservation-wait-ms must be a non-negative whole number of milliseconds');
+  if (reservationWait !== undefined && !(reservationWait.trim() !== '' && Number.isSafeInteger(Number(reservationWait)) && Number(reservationWait) >= 0)) throw new Error('--reservation-wait-ms must be a non-negative whole number of milliseconds');
+  const controlTokenArg = one('--control-token');
+  if (controlTokenArg !== undefined && controlTokenArg === '') throw new Error('--control-token must be non-empty');
+  const allowModelsArg = one('--allow-models');
+  const allowModels = allowModelsArg !== undefined ? allowModelsArg.split(',').map(s => s.trim()).filter(Boolean) : null;
+  if (allowModels !== null && !allowModels.length) throw new Error('--allow-models must name at least one model');
   return {
     host: listen.slice(0, at), port, ledger, leaseUsd: Number(lease), runId, usageLog: one('--usage-log') ?? null,
-    allowModels: one('--allow-models') ? one('--allow-models')!.split(',').map(s => s.trim()).filter(Boolean) : null,
+    allowModels,
     maxOutputTokens: maxOutput !== undefined ? Number(maxOutput) : null,
     forbiddenMarkers: markersFile ? readFileSync(markersFile, 'utf8').split('\n').map(s => s.trim()).filter(Boolean) : [],
     streaming, upstream, newRun: flags.has('--new-run'), allowLeaseGrow: flags.has('--allow-lease-grow'), freeCountTokens: flags.has('--free-count-tokens'), logSections: flags.has('--log-sections'), refuseHostedTools: flags.has('--refuse-hosted-tools'), captureBodies: one('--capture-bodies') ?? null, captureMaxBytes: captureMax !== undefined ? Number(captureMax) : null, controlToken: one('--control-token') ?? process.env.SHOOTOUT_PROXY_CONTROL_TOKEN ?? null,
