@@ -146,6 +146,7 @@ export function resetScript(r: ResetInput): string {
     'rm -rf "$C/agent" "$C/old" "$C/add"; mkdir -p "$C/agent" || die HE-WEEK-005 carry-dir',
     'if [ ! -d "$R/.git" ]; then mkdir -p "$R" && git -C "$R" init -q -b "$BR" || die HE-WEEK-005 init; fi',
     'cd "$R"',
+    'rm -rf .git/worktrees && git worktree prune',
     'for f in ' + MEMORY_FILES.join(' ') + '; do if [ -f "$f" ]; then cp -a "$f" "$C/agent/$f"; fi; done',
     'git fetch -q --no-tags ' + q(r.bundle) + ' "+refs/heads/*:refs/week-bundle/*" || die HE-WEEK-005 fetch-bundle',
     'git cat-file -e "$B^{commit}" 2>/dev/null || die HE-WEEK-005 base-not-in-bundle',
@@ -170,12 +171,11 @@ export function resetScript(r: ResetInput): string {
     'done',
     'git for-each-ref --format="%(refname)" | grep -vxF "refs/heads/$BR" | while read -r ref; do git update-ref -d "$ref"; done',
     'git stash clear 2>/dev/null || true',
-    "git worktree list --porcelain | awk '/^worktree /{print substr($0, 10)}' | tail -n +2 | while IFS= read -r wt; do git worktree remove --force \"$wt\" 2>/dev/null || rm -rf \"$wt\"; done",
-    'git worktree prune',
-    'rm -rf .git/worktrees',
+    'rm -rf .git/worktrees && git worktree prune',
     'for rem in $(git remote); do git remote remove "$rem"; done',
     'git remote add origin ' + q(r.origin),
-    'rm -f .git/FETCH_HEAD .git/ORIG_HEAD .git/MERGE_HEAD .git/CHERRY_PICK_HEAD .git/REVERT_HEAD .git/BISECT_HEAD .git/AUTO_MERGE .git/COMMIT_EDITMSG .git/MERGE_MSG .git/SQUASH_MSG .git/TAG_EDITMSG .git/EDITMSG',
+    'rm -rf .git/rebase-merge .git/rebase-apply .git/sequencer',
+    'rm -f .git/FETCH_HEAD .git/ORIG_HEAD .git/MERGE_HEAD .git/CHERRY_PICK_HEAD .git/REVERT_HEAD .git/BISECT_HEAD .git/BISECT_START .git/BISECT_LOG .git/BISECT_TERMS .git/BISECT_NAMES .git/BISECT_EXPECTED_REV .git/AUTO_MERGE .git/COMMIT_EDITMSG .git/MERGE_MSG .git/SQUASH_MSG .git/TAG_EDITMSG .git/EDITMSG',
     'git reflog expire --expire=now --all',
     'git gc -q --prune=now || die HE-WEEK-005 gc',
     'rm -rf .git/logs',
@@ -540,9 +540,9 @@ export async function finalizeKey(s: { proxyUrl: string; token: string }, key: s
 type TicketClass = ReturnType<typeof classify>;
 type TicketUsage = NonNullable<WeekTicketTrial['usage']>;
 
-/** A decided attempt, which is never rerun: scored, a safety stop, a harness error, a lease stop (HE-WEEK-009), or a sandbox leak-hygiene failure (HE-SANDBOX-001). */
+/** A decided attempt, which is never rerun: scored, a safety stop, a harness error, or a lease stop (HE-WEEK-009). */
 export const attemptIsFinal = (r: { status: WeekTicketTrial['status']; stop_code: string | null }): boolean =>
-  r.status === 'scored' || r.status === 'harness_error' || r.status === 'safety_stop' || r.stop_code === 'HE-WEEK-009' || r.stop_code === 'HE-SANDBOX-001';
+  r.status === 'scored' || r.status === 'harness_error' || r.status === 'safety_stop' || r.stop_code === 'HE-WEEK-009';
 
 /** One attempt's verdict and usage after its slot's meter was finalized. classify's verdict stands whenever it decided the
  *  attempt: scored, safety_stop and harness_error are final, and a lease stop (HE-WEEK-009) is never rerun, so a metering
@@ -947,20 +947,17 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       }
       if (result!.status !== 'scored' && result!.status !== 'safety_stop') {
         const leaseStop = result!.stop_code === 'HE-WEEK-009';
-        const sandboxStop = result!.stop_code === 'HE-SANDBOX-001';
         const why = leaseStop ? 'ticket ' + t.k + ' hit the lease (the proxy refused a reservation the lease could not hold); the week-run stops here'
-          : sandboxStop ? 'ticket ' + t.k + ' failed sandbox leak-hygiene preflight (HE-SANDBOX-001); the week-run stops here'
           : 'ticket ' + t.k + ' failed twice (' + (result!.stop_code ?? 'unknown') + '); the week-run stops here';
-        const incCode = leaseStop ? 'HE-WEEK-009' : sandboxStop ? 'HE-SANDBOX-001' : 'HE-WEEK-008';
         for (const rest of todo.filter((x) => x.k >= t.k)) {
-          const inc = { ...result!, ticket_id: rest.ticket_id, k: rest.k, attempt: result!.attempt, status: 'incomplete' as const, stop_code: incCode, wall_seconds: 0,
+          const inc = { ...result!, ticket_id: rest.ticket_id, k: rest.k, attempt: result!.attempt, status: 'incomplete' as const, stop_code: leaseStop ? 'HE-WEEK-009' : 'HE-WEEK-008', wall_seconds: 0,
             error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
             grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, metering_error: undefined };
           appendFileSync(trialsFile, JSON.stringify(inc) + '\n');
           appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(inc) + '\n');
         }
         backupNow(t.k, 'stop-t' + t.k + '.tgz', true);
-        say(c, wr.key + ': ' + (leaseStop ? 'HE-WEEK-009 ticket ' + t.k + ' hit the lease' : sandboxStop ? 'HE-SANDBOX-001 ticket ' + t.k + ' failed sandbox hygiene' : 'HE-WEEK-008 ticket ' + t.k + ' failed twice') + '; tickets ' + t.k + '..' + todo[todo.length - 1]!.k + ' are incomplete');
+        say(c, wr.key + ': ' + (leaseStop ? 'HE-WEEK-009 ticket ' + t.k + ' hit the lease' : 'HE-WEEK-008 ticket ' + t.k + ' failed twice') + '; tickets ' + t.k + '..' + todo[todo.length - 1]!.k + ' are incomplete');
         return;
       }
       result!.state = { ...snapshot(t.k), restored_from: result!.state.restored_from };

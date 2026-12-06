@@ -272,6 +272,7 @@ def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
         f'  "$G/gstack-config" set transcript_ingest_mode {q("new@" + r["week_start"])} >> $L/setup-gbrain.log 2>&1 || fail 6 transcript-mode',
         persist,
         '  EMBED_HELP=$(gbrain embed --help 2>/dev/null) || fail 6 gbrain-embed-help',
+        '  [ -n "$EMBED_HELP" ] || fail 6 gbrain-embed-help',
         '  EMBED_FLAGS=""; case "$EMBED_HELP" in *--max-usd*) EMBED_FLAGS="--max-usd 5" ;; esac',
         '  echo "embed_flags=$EMBED_FLAGS" >> $L/setup-gbrain.txt',
         '  gbrain embed --stale --yes $EMBED_FLAGS > $L/embed.log 2>&1 || fail 6 gbrain-embed',

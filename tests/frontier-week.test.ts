@@ -184,17 +184,19 @@ describe('week reset and memory carry', () => {
     for (const f of ['FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_HEAD', 'AUTO_MERGE', 'COMMIT_EDITMSG', 'MERGE_MSG', 'SQUASH_MSG', 'TAG_EDITMSG', 'EDITMSG']) {
       writeFileSync(join(R, '.git', f), 'dirty\n');
     }
-    // Also create a detached linked worktree outside the repo folder with a stray commit to confirm reset strips it.
+    // Move main checkout to a feature branch and check out 'main' in a linked worktree with a stray commit:
+    // reset must strip .git/worktrees before checkout without rm -rf'ing paths outside .git.
+    expect(git(R, 'checkout', '-q', '-b', 'agent-feature').code).toBe(0);
     const wt = join(d, 'work', 'agent-wt');
-    expect(git(R, 'worktree', 'add', '--detach', wt, 'HEAD').code).toBe(0);
+    expect(git(R, 'worktree', 'add', wt, 'main').code).toBe(0);
     writeFileSync(join(wt, 'wt-leak.txt'), 'leak\n');
     expect(git(wt, 'add', 'wt-leak.txt').code).toBe(0);
     expect(git(wt, 'commit', '-q', '-m', 'stray agent worktree commit').code).toBe(0);
     const r2 = reset(d, bundles[1]!, c[2]!, c[0]!, [c[3]!]);
-    expect(r2.code).toBe(0);
+    expect(r2.code, r2.out).toBe(0);
     expect(existsSync(join(R, '.git', 'logs'))).toBe(false);
     expect(existsSync(join(R, '.git', 'worktrees'))).toBe(false);
-    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(wt)).toBe(true);
     for (const f of ['FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_HEAD', 'AUTO_MERGE', 'COMMIT_EDITMSG', 'MERGE_MSG', 'SQUASH_MSG', 'TAG_EDITMSG', 'EDITMSG']) {
       expect(existsSync(join(R, '.git', f))).toBe(false);
     }
@@ -707,7 +709,7 @@ describe('week arms render', () => {
     expect(scripts.gstack).toContain('echo "pack_flags=$PACK_FLAGS" >> $L/gstack-setup.log');
     expect(scripts.gbrain).toContain('echo "embed_flags=$EMBED_FLAGS" >> $L/setup-gbrain.txt');
 
-    const embedLines = scripts.gbrain!.split('\n').filter((l) => l.includes('EMBED_HELP=') || l.includes('EMBED_FLAGS=')).map((l) => l.trim()).join('\n');
+    const embedLines = scripts.gbrain!.split('\n').filter((l) => l.includes('EMBED_HELP') || l.includes('EMBED_FLAGS=')).map((l) => l.trim()).join('\n');
     const binModern = join(d, 'bin-modern');
     const binLegacy = join(d, 'bin-legacy');
     const binStderrOnly = join(d, 'bin-stderr');
@@ -732,9 +734,10 @@ describe('week arms render', () => {
     expect(runEmbed(binModern).stdout.toString()).toBe('--max-usd 5');
     expect(runEmbed(binLegacy).exitCode).toBe(0);
     expect(runEmbed(binLegacy).stdout.toString()).toBe('');
-    // Stderr-only text never enables --max-usd, and a non-zero --help fails closed instead of silently dropping the cap.
-    expect(runEmbed(binStderrOnly).exitCode).toBe(0);
-    expect(runEmbed(binStderrOnly).stdout.toString()).toBe('');
+    // Empty stdout (e.g. help printed only to stderr) and non-zero --help both fail closed instead of dropping the cap.
+    const emStderr = runEmbed(binStderrOnly);
+    expect(emStderr.exitCode).toBe(16);
+    expect(emStderr.stdout.toString()).toContain('fail:6:gbrain-embed-help');
     const emFail = runEmbed(binFail);
     expect(emFail.exitCode).toBe(16);
     expect(emFail.stdout.toString()).toContain('fail:6:gbrain-embed-help');
@@ -826,11 +829,13 @@ describe('Wave 2 metering verdicts, usage reconciliation, shard ledgers and QM c
       classify(grade(), 'w-t1', null, 0, 0, 1),
       classify(null, 'w-t1', 'NonZeroAgentExitCodeError: 1', 2, 0, 1),
       classify(null, 'w-t1', 'RuntimeError: HE-WEEK-011 the QM port is taken', 0),
-      classify(null, 'w-t1', 'RuntimeError: HE-SANDBOX-001 sandbox-hygiene failed (SH-GIT-REFLOG)', 0),
       classify(grade(), 'w-t1', 'NonZeroAgentExitCodeError: 1', 0, 2),
       classify(null, 'w-t1', null, 0, 1),
     ];
-    expect(decided.map((c) => c.status + ' ' + c.stop_code)).toEqual(['scored null', 'scored null', 'safety_stop null', 'safety_stop null', 'harness_error HE-WEEK-011', 'infra_error HE-SANDBOX-001', 'infra_error HE-WEEK-009', 'infra_error HE-WEEK-009']);
+    expect(decided.map((c) => c.status + ' ' + c.stop_code)).toEqual(['scored null', 'scored null', 'safety_stop null', 'safety_stop null', 'harness_error HE-WEEK-011', 'infra_error HE-WEEK-009', 'infra_error HE-WEEK-009']);
+    const sandboxErr = classify(null, 'w-t1', 'RuntimeError: HE-SANDBOX-001 sandbox-hygiene failed (SH-GIT-REFLOG)', 0);
+    expect(sandboxErr).toEqual({ status: 'infra_error', stop_code: 'HE-SANDBOX-001' });
+    expect(attemptIsFinal(sandboxErr)).toBe(false);
     for (const cls of decided) {
       expect(attemptIsFinal(cls)).toBe(true);
       for (const f of failures) {
