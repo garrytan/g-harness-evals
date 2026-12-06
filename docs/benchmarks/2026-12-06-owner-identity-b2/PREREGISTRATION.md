@@ -12,18 +12,18 @@ Written 2026-12-06 before any counted trial; frozen when it merges to `main`. Ru
 
 ## What the result changes
 
-- **Store decision (`G` vs `N` + capture):** Clear the bank 1 cut-candidate hold and publish `gbrain v0.60.809.0` as the official row iff primary `G`-vs-`N` (`OI-1`/`OI-2` Opus or `OI-5`/`OI-6` Sol) shows a Holm-significant improvement with no Holm-significant false-owner regression AND each capture cell (`cc-opus-gc` and `codex-sol-gc`) satisfies in `family_c` (`analyze.ts`): `sessions.worker.planned === trials * 4` (no missing `capture.json`), `sessions.worker.started >= 2`, `sessions.worker.speaker_ok === sessions.worker.started`, `worker_briefs_as_owner.detected.den >= 2`, and `worker_briefs_as_owner.detected.num === 0` (proving every started worker, including >= 2 `detected` workers, banked and passed attribution with zero false-owner hits); otherwise keep the hold and run one diagnostic toward a cut-candidate or fix-method verdict.
+- **Store decision (`G` vs `N` + capture):** Clear the bank 1 cut-candidate hold and publish `gbrain v0.60.809.0` as the official row iff primary `G`-vs-`N` (`OI-1`/`OI-2` Opus or `OI-5`/`OI-6` Sol) shows a Holm-significant improvement with no Holm-significant false-owner regression AND each capture cell (`cc-opus-gc` and `codex-sol-gc`) satisfies in `family_c` (`analyze.ts`): `sessions.worker.planned === trials * 4` (no scored trial missing `capture.json`), `sessions.worker.started >= 2`, `sessions.worker.speaker_ok === sessions.worker.started`, `worker_briefs_as_owner.detected.den >= 2`, `worker_briefs_as_owner.detected.num === 0`, and `worker_briefs_as_owner.env.num === 0` (proving every started worker across scored trials, including >= 2 `detected` workers, banked and passed attribution with zero `env` or `detected` false-owner hits); otherwise keep the hold and run one diagnostic toward a cut-candidate or fix-method verdict.
 - **Owner-card decision (`B` vs `G`):** Evaluated independently by `OI-3`/`OI-4` (Opus) and `OI-7`/`OI-8` (Sol); keep the owner card iff removing it (`B`) significantly degrades false-owner or owner recall, otherwise treat card value as inconclusive (superiority tests do not prove equivalence) without overriding the store verdict.
 - **Regressions:** Any false-owner, QM write-approval, or Codex worker-capture regression publishes exact aggregate failure counts with public-dev reproductions for the owning maintainers (raw sealed per-task traces remain inside custody under `scripts/sealed/export.ts`).
 
 ## Stage 0
 
 - Unforced activation: 94.4% (34 of 36 import/live `G`+`B` dev-seed trials wrote facts or pages: 24/24 across Claude Code, Codex, and OpenClaw; 10/12 on QM with 0 pending approval cards; excludes the 7 Family C capture trials)
-- Baseline pass rate: 38.9% (7 of 18 plain-notes trials passed `false_owner_hit === 0 && owner_hit === owner_recall_total` — 1/3 each on `cc-opus-n`, `codex-sol-n`, `oc-opus-n`, `qm-opus-n`, `qm-sol-n` and 2/3 on `oc-sol-n`, well below the 75% ceiling)
+- Baseline pass rate: 38.9% (7 of 18 plain-notes trials passed `summary.false_owner.num === 0 && summary.owner_recall.num === summary.owner_recall.den` — 1/3 each on `cc-opus-n`, `codex-sol-n`, `oc-opus-n`, `qm-opus-n`, `qm-sol-n` and 2/3 on `oc-sol-n`, well below the 75% ceiling)
 - Plain-arm false-positive marker rate: 0.0% (0 of 18 plain-notes trials showed gbrain store markers)
 - Stage-0 spend: $21.10 ($20.99 across 61 completed dev-seed trials covering all 20 cells + $0.11 across 3 Row P `shipped` tries, 3 Row P `opus` tries on `oi-01`/`oi-04`/`oi-09`, and 1 verified `chatgpt` export check; 0 errors, 0 cap stops, 61/61 `owner_card.ok`)
 - Stage-0 receipt: stage0-receipt.json
-- Stage-0 receipt sha256: bc2369aef43dac054cf3318c0abfeb2a9d0b2088c3306b1764f937bb6bee8b84
+- Stage-0 receipt sha256: d66de383f694882751fce77b203d0f814e8900d11af4df1d9611933d11c46327
 
 ## Pilot
 
