@@ -31,6 +31,7 @@ import { SessionStepFault, type TrialDirs } from './harness.ts';
 import { trialSlug } from './proxy.ts';
 import { archiveSessionLogs, crossingSet, layRepo, resetForSession, stashCrossing, staleStoreFiles, takeBaseline, tarFiles, REPO_DIR } from './return-memory.ts';
 import { checkReturnCell, tokenRegex, type ReturnFact, type ReturnGbrainCell } from './return-task.ts';
+import { assertWorkspaceSandboxHygiene } from './sandbox-hygiene.ts';
 import { loadTask, type TaskSpec } from './task.ts';
 import { runTrial, type TrialContext } from './trial.ts';
 
@@ -535,6 +536,24 @@ export async function runReturnTrial(ctx: TrialContext, deps: Partial<ReturnDeps
         if (gstackInstall?.runtime) { cpSync(gstackInstall.runtime, dirs.state, { recursive: true, verbatimSymlinks: true }); const root = join(gstackInstall.runtime, GSTACK_STATE_ROOT); if (existsSync(root)) for (const e of readdirSync(root, { recursive: true, withFileTypes: true })) if (e.isFile()) installed.add(`state/${relative(gstackInstall.runtime, join(e.parentPath, e.name))}`); }
         if (mode === 'gstack-triggered') log(`gstack-triggered: SessionStart hook in ${installSessionStartHook(dirs.state)}`);
       });
+      try {
+        const day1Head = typeof spec.source[`${spec.sessions[0]!.repo}_head`] === 'string' && /^[0-9a-f]{40}$/.test(String(spec.source[`${spec.sessions[0]!.repo}_head`]))
+          ? String(spec.source[`${spec.sessions[0]!.repo}_head`])
+          : undefined;
+        await assertWorkspaceSandboxHygiene({
+          repoDir: join(dirs.workspace, REPO_DIR),
+          outPath: join(dirs.logs, 'sandbox-hygiene.json'),
+          label: `return trial ${trial.id} day ${spec.sessions[0]!.day}`,
+          requireGit: Boolean(day1Head),
+          ...(day1Head ? { git: { cutoffCommit: day1Head } } : {}),
+          clock: false,
+        });
+      } catch (err) {
+        if (err instanceof RunnerError && err.code === 'HE-SANDBOX-001') {
+          throw new SessionStepFault('exam_fault', err.message);
+        }
+        throw err;
+      }
       const r = await step('the clean-arm probe', () => probe(CLEAN_ARM_PROBE, dirs));
       if (r.status !== 0) throw new SessionStepFault('infra_error', `HE-RETURN-006 the clean-arm probe failed: exit ${r.status} ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
       preflight = parseProbe(r.stdout);
@@ -573,6 +592,24 @@ export async function runReturnTrial(ctx: TrialContext, deps: Partial<ReturnDeps
         const stash = join(retDir(dirs), 'crossing', `day-${turn.session_start!.day}`);
         meta.crossing = await step('copying the crossing set', () => stashCrossing(dirs, set, stash));
         await step('the reset', () => resetForSession(dirs, { baselineDir: join(retDir(dirs), 'baseline-state'), set, stashDir: stash, repoTar: tarOf(turn.session_start!.repo) }));
+        try {
+          const dayNHead = typeof spec.source[`${turn.session_start!.repo}_head`] === 'string' && /^[0-9a-f]{40}$/.test(String(spec.source[`${turn.session_start!.repo}_head`]))
+            ? String(spec.source[`${turn.session_start!.repo}_head`])
+            : undefined;
+          await assertWorkspaceSandboxHygiene({
+            repoDir: join(dirs.workspace, REPO_DIR),
+            outPath: join(retDir(dirs), `day-${turn.session_start!.day}-sandbox-hygiene.json`),
+            label: `return trial ${trial.id} day ${turn.session_start!.day}`,
+            requireGit: Boolean(dayNHead),
+            ...(dayNHead ? { git: { cutoffCommit: dayNHead } } : {}),
+            clock: false,
+          });
+        } catch (err) {
+          if (err instanceof RunnerError && err.code === 'HE-SANDBOX-001') {
+            throw new SessionStepFault('exam_fault', err.message);
+          }
+          throw err;
+        }
         log(`day ${turn.session_start!.day}: ${turn.session_start!.repo} at workspace/${REPO_DIR}, ${meta.crossing.length} file(s) crossed (${mode})`);
       } catch (e) {
         meta.error = (e as Error).message;

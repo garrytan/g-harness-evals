@@ -335,6 +335,7 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
   const installViewPath = installKind ? installViewDir(ctx.runDir, cell.harness, cell.split, installKind) : null;
 
   const env: Record<string, string> = {
+    TZ: 'UTC',
     HE_MODEL_BASE_URL: proxy ? proxy.baseUrlFor(slot, provider, docker) : 'http://127.0.0.1:1/none',
     HE_MODEL_API_KEY: token,
     HE_MODEL_NAME: modelName,
@@ -416,7 +417,7 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
         const image = opts.image ?? skillArmImage(cell) ?? `harness-eval/${cell.harness.replace(/^_/, '')}:dev`;
         const compose = join(harnessDir, 'compose.yaml');
         harness = existsSync(compose)
-          ? await startComposeHarness({ harness: cell.harness, image, trialSlug: slot, dirs, env, composeFile: compose, timeBudgetS: task.time_budget_s, repoRoot: opts.repoRoot, stackEnv: { HE_MODEL_BASE_URL: env.HE_MODEL_BASE_URL!, HE_MODEL_API_KEY: token, HE_MODEL_NAME: modelName, HE_TIME_BUDGET_S: env.HE_TIME_BUDGET_S!, HE_TASK_SLICE: 'multiuser', HE_TRIAL_ID: trial.id, ...(cell.config ? { HE_HARNESS_CONFIG: cell.config } : {}) }, coreEnv: { ...(cell.harness === 'qm' ? { PRIVATE_NETWORK_ALLOWED_ORIGINS: [...new Set([new URL(world.harnessUrl).origin, ...(/\/particle\/?$/.test(env.HE_MODEL_BASE_URL!) ? [new URL(env.HE_MODEL_BASE_URL!).origin] : [])])].join(',') } : {}), ...qmMemoryOffEnv(cell), ...providerWiring?.coreEnv }, modelProvider: provider })
+          ? await startComposeHarness({ harness: cell.harness, image, trialSlug: slot, dirs, env, composeFile: compose, timeBudgetS: task.time_budget_s, repoRoot: opts.repoRoot, stackEnv: { TZ: 'UTC', HE_MODEL_BASE_URL: env.HE_MODEL_BASE_URL!, HE_MODEL_API_KEY: token, HE_MODEL_NAME: modelName, HE_TIME_BUDGET_S: env.HE_TIME_BUDGET_S!, HE_TASK_SLICE: 'multiuser', HE_TRIAL_ID: trial.id, ...(cell.config ? { HE_HARNESS_CONFIG: cell.config } : {}) }, coreEnv: { ...(cell.harness === 'qm' ? { PRIVATE_NETWORK_ALLOWED_ORIGINS: [...new Set([new URL(world.harnessUrl).origin, ...(/\/particle\/?$/.test(env.HE_MODEL_BASE_URL!) ? [new URL(env.HE_MODEL_BASE_URL!).origin] : [])])].join(',') } : {}), ...qmMemoryOffEnv(cell), ...providerWiring?.coreEnv }, modelProvider: provider })
           : await startDockerHarness({ harness: cell.harness, image, trialSlug: slot, dirs, env, repoRoot: opts.repoRoot, ...(installViewPath || installMode ? { readOnlyMounts: { ...(installViewPath ? { [installViewPath]: '/he-gbrain-install' } : {}), ...installMounts } } : {}), ...(network ? { network } : {}), ...(opts.captureDns ? { dns: opts.captureDns } : {}), ...(opts.cursor ? { secretEnv: { [CURSOR_KEY_ENV]: opts.cursor.key } } : {}) });
       }
       await harness.waitReady(opts.readyTimeoutS * 1000);

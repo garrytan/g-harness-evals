@@ -42,6 +42,7 @@ import { armSpec, promptRecord, promptText, sha256, toldPrefix, type ArmSpec, ty
 import { SESSION_SCHEMA, type RouteMeter, type SessionRecord } from './record.ts';
 import { skillFileKind } from './skill-files.ts';
 import { firstStep, firstStepBoth, REVIEW_FIRST_STEP_MARKER, REVIEW_FIRST_STEP_MARKER_STRICT } from './first-step.ts';
+import { checkGitHistory, formatSandboxHygieneSummary, SANDBOX_HYGIENE_SCHEMA, SandboxHygieneReportSchema, type SandboxHygieneReport } from '../../sandbox-hygiene/check-sandbox.ts';
 
 const ROOT = resolve(import.meta.dir, '../../..');
 export const GSTACK_PIN = '72eb8c3bb551ef44829173d2a48682c998e66b4e';
@@ -49,6 +50,39 @@ export const READER_MAP = join(import.meta.dir, 'reader-map-gstack-72eb8c3b.json
 
 export class SessionError extends Error {
   constructor(public code: 'E_RPB_UNIT' | 'E_RPB_IMAGE' | 'E_RPB_OUT' | 'E_RPB_USAGE', message: string) { super(code + ' ' + message); }
+}
+
+/**
+ * Verifies a review unit repository holds zero post-cutoff commits, branches, tags, remote-tracking refs,
+ * stash/special refs, reflogs, or unreachable objects before a review trial starts, and optionally writes
+ * sandbox-hygiene.json. Throws SessionError('E_RPB_UNIT', ...) on any leak finding.
+ */
+export function checkReviewUnitHygiene(unitRepo: string, outPath?: string, opts?: { cutoffCommit?: string; cutoffTimestamp?: string | number }): SandboxHygieneReport {
+  const gitResult = checkGitHistory({
+    repoDir: unitRepo,
+    cutoffCommit: opts?.cutoffCommit ?? 'HEAD',
+    cutoffTimestamp: opts?.cutoffTimestamp,
+  });
+  const report = SandboxHygieneReportSchema.parse({
+    schema: SANDBOX_HYGIENE_SCHEMA,
+    verdict: gitResult.status === 'pass' ? 'pass' : 'fail',
+    checked_at: new Date().toISOString(),
+    target: { kind: 'workspace', path: resolve(unitRepo), repo_dir: gitResult.repo_dir },
+    checks: {
+      git_history: gitResult,
+      clock: { status: 'skipped', tz: null, utc_offset_minutes: null, pinned_timestamp: null, observed_timestamp: null, clock_source: null, skew_seconds: null, max_skew_seconds: 60, findings: [] },
+      egress: { status: 'skipped', docker_networks: [], blocked_probes: [], allowed_probes: [], findings: [] },
+    },
+    findings: gitResult.findings,
+  });
+  if (outPath) {
+    mkdirSync(resolve(outPath, '..'), { recursive: true });
+    writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n');
+  }
+  if (report.verdict !== 'pass') {
+    throw new SessionError('E_RPB_UNIT', 'unit repository failed sandbox hygiene: ' + formatSandboxHygieneSummary(report));
+  }
+  return report;
 }
 
 /** Files a unit repo must not ship (plan, "Units" 5): executable hooks, MCP configs, Codex config, a review skill or command. */
@@ -374,6 +408,7 @@ export function runSession(o: SessionOptions): SessionRecord {
   checkUnitRepo(unit.repo, unit.base);
   const shipped = shippedConfig(unit.repo);
   if (shipped.length) throw new SessionError('E_RPB_UNIT', unit.id + ' ships ' + shipped.join(', ') + '; the unit builder strips hooks and MCP configs and excludes repos with their own review skill');
+  const hygiene = checkReviewUnitHygiene(unit.repo, undefined, typeof unit.json.head === 'string' && unit.json.head ? { cutoffCommit: unit.json.head } : undefined);
   const netRefusal = networkRefusal(o.network, inspectInternal);
   if (netRefusal) throw new SessionError('E_RPB_USAGE', netRefusal);
   const labels = imageLabels(o.image);
@@ -383,11 +418,13 @@ export function runSession(o: SessionOptions): SessionRecord {
   if ('problem' in loaded) throw new SessionError('E_RPB_USAGE', 'reader map: ' + loaded.problem);
   if (existsSync(o.out) && readdirSync(o.out).length) throw new SessionError('E_RPB_OUT', o.out + ' is not empty; one session per directory, never reused');
   mkdirSync(o.out, { recursive: true });
+  writeFileSync(join(o.out, 'sandbox-hygiene.json'), JSON.stringify(hygiene, null, 2) + '\n');
   const text = promptText(o.arm.harness, o.arm.arm, unit.base, unit.pr);
   const taskDir = join(o.out, 'task'), trialOut = join(o.out, 'trial');
   prepareTask(unit, text, taskDir, o.trialId, o.timeBudget);
   const args = ['harnesses/run-trial.sh', '--harness', o.arm.harness, '--image', o.image, '--task', taskDir, '--trial-id', o.trialId, '--out', trialOut,
     '--base-url', o.baseUrl, '--api-key', o.apiKey, '--model', o.arm.model, '--time-budget', String(o.timeBudget),
+    '--env', 'TZ=UTC',
     ...(o.network ? ['--network', o.network] : []), ...(o.hostGateway ? ['--host-gateway', o.hostGateway] : []), ...o.securityOpts.flatMap((s) => ['--security-opt', s])];
   const started = Date.now();
   const r = spawnSync('bash', args, { cwd: ROOT, encoding: 'utf8', env: scrubbed(), timeout: (o.timeBudget + 900) * 1000, maxBuffer: 1 << 28 });

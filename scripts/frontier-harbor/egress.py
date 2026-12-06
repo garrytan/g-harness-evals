@@ -34,6 +34,7 @@ runs the window's offline install command there (week.install), before any agent
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import shlex
 import tempfile
@@ -53,6 +54,112 @@ WEEK_SOURCE = "week-eng-2026-12"
 
 HERE = Path(__file__).resolve().parent
 SIDECAR = HERE / "egress-sidecar"
+SANDBOX_HYGIENE_SCRIPT = HERE.parent / "sandbox-hygiene" / "check-sandbox.sh"
+SANDBOX_HYGIENE_FILE = "sandbox-hygiene.json"
+
+
+def _sandbox_hygiene_expected_checks(cfg: dict[str, Any]) -> list[str]:
+    expected: list[str] = []
+    if cfg.get("repo") and not cfg.get("skip_git"):
+        expected.append("git_history")
+    if not cfg.get("skip_clock"):
+        expected.append("clock")
+    want_egress = bool(
+        cfg.get("check_egress") is True
+        or cfg.get("blocked_targets")
+        or cfg.get("allowed_endpoints")
+    ) and not cfg.get("skip_egress")
+    if want_egress:
+        expected.append("egress")
+    return expected
+
+
+def _normalize_sandbox_hygiene_cfg(
+    opt: Any,
+    *,
+    defaults: dict[str, Any] | None = None,
+    require_dict_hint: str | None = None,
+) -> dict[str, Any] | None:
+    if opt is None or opt is False:
+        return None
+    if opt is True:
+        if require_dict_hint:
+            raise RuntimeError(f"HE-SANDBOX-001 {require_dict_hint}")
+        cfg = dict(defaults or {})
+    elif isinstance(opt, dict):
+        cfg = {**(defaults or {}), **opt}
+    else:
+        raise RuntimeError("HE-SANDBOX-001 sandbox_hygiene must be a bool or dict")
+    if cfg.get("pinned_clock") is not None and "skip_clock" not in (opt if isinstance(opt, dict) else {}):
+        cfg["skip_clock"] = False
+    if not _sandbox_hygiene_expected_checks(cfg):
+        raise RuntimeError("HE-SANDBOX-001 sandbox_hygiene config enables zero checks; specify repo, clock (skip_clock=False), or egress targets")
+    return cfg
+
+
+def _sandbox_hygiene_command(cfg: dict[str, Any], script_path: str = "/tmp/he-check-sandbox.sh") -> str:
+    expected = _sandbox_hygiene_expected_checks(cfg)
+    args = ["bash", script_path, "--in-container"]
+    if "git_history" in expected:
+        args.extend(["--repo", str(cfg["repo"])])
+    else:
+        args.append("--skip-git")
+    if cfg.get("cutoff_commit"):
+        args.extend(["--cutoff-commit", str(cfg["cutoff_commit"])])
+    if cfg.get("cutoff_timestamp") is not None:
+        args.extend(["--cutoff-timestamp", str(cfg["cutoff_timestamp"])])
+    if cfg.get("pinned_clock") is not None:
+        args.extend(["--pinned-clock", str(cfg["pinned_clock"])])
+    if cfg.get("forbid_tags"):
+        args.append("--forbid-tags")
+    if cfg.get("forbid_remotes"):
+        args.append("--forbid-remotes")
+    if "clock" not in expected:
+        args.append("--skip-clock")
+    if "egress" not in expected:
+        args.append("--skip-egress")
+    else:
+        for target in cfg.get("blocked_targets") or []:
+            args.extend(["--blocked-target", str(target)])
+        for endpoint in cfg.get("allowed_endpoints") or []:
+            args.extend(["--allow-endpoint", str(endpoint)])
+    return " ".join(shlex.quote(a) for a in args)
+
+
+async def run_container_sandbox_hygiene(env: Any, cfg: dict[str, Any], out_path: Path) -> dict[str, Any]:
+    """Run scripts/sandbox-hygiene/check-sandbox.sh inside a task container and persist sandbox-hygiene.json.
+
+    Raises RuntimeError('HE-SANDBOX-001 ...') if the preflight fails, omits a requested check, or returns invalid JSON.
+    """
+    expected_checks = _sandbox_hygiene_expected_checks(cfg)
+    if not expected_checks:
+        raise RuntimeError("HE-SANDBOX-001 sandbox_hygiene config enables zero checks; specify repo, clock, or egress targets")
+    payload = base64.b64encode(SANDBOX_HYGIENE_SCRIPT.read_bytes()).decode("ascii")
+    install_cmd = f"printf '%s' {shlex.quote(payload)} | base64 -d > /tmp/he-check-sandbox.sh && chmod 0755 /tmp/he-check-sandbox.sh"
+    prep = await env.exec(command=install_cmd, user="root", timeout_sec=30)
+    if prep.return_code != 0:
+        raise RuntimeError(f"HE-SANDBOX-001 failed to stage check-sandbox.sh in container (exit {prep.return_code}): {(prep.stderr or prep.stdout or '')[:300]}")
+    cmd = _sandbox_hygiene_command(cfg)
+    res = await env.exec(command=cmd, user="root", timeout_sec=120)
+    raw = (res.stdout or "").strip()
+    try:
+        report = json.loads(raw) if raw else None
+    except json.JSONDecodeError:
+        report = None
+    if not isinstance(report, dict) or report.get("schema") != "sandbox-hygiene/1":
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps({"schema": "sandbox-hygiene/1", "verdict": "fail", "error": "invalid output", "exit": res.return_code, "stdout": raw[-1000:], "stderr": (res.stderr or "")[-1000:]}, indent=2) + "\n")
+        raise RuntimeError(f"HE-SANDBOX-001 sandbox-hygiene check returned invalid JSON (exit {res.return_code}, log {out_path})")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+    if res.return_code != 0 or report.get("verdict") != "pass":
+        codes = ", ".join(str(f.get("code", "UNKNOWN")) for f in (report.get("findings") or [])[:5]) or f"exit {res.return_code}"
+        raise RuntimeError(f"HE-SANDBOX-001 sandbox-hygiene failed ({codes}); receipt {out_path}")
+    checks = report.get("checks") or {}
+    missing = [name for name in expected_checks if (checks.get(name) or {}).get("status") != "pass"]
+    if missing:
+        raise RuntimeError(f"HE-SANDBOX-001 requested sandbox-hygiene check(s) did not pass: {', '.join(missing)}; receipt {out_path}")
+    return report
 
 
 def pinned_blocklist() -> list[str]:
@@ -109,10 +216,19 @@ class BlocklistDockerEnvironment(DockerEnvironment):
     def _requires_egress_control(*, startup_network_policy: NetworkPolicy, phase_network_policies: Sequence[NetworkPolicy]) -> bool:
         return True
 
-    def __init__(self, *args: Any, workspace_git: bool = False, cap_drop: list[str] | None = None, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, workspace_git: bool = False, cap_drop: list[str] | None = None, sandbox_hygiene: bool | dict[str, Any] = False, **kwargs: Any) -> None:
         if sidecar_blocklist() != pinned_blocklist():
             raise RuntimeError("HE-FRONTIER-004 egress-sidecar/blocklist.txt differs from pin.json egress.blocklist")
         self._workspace_git = workspace_git is True
+        # Under Harbor's gost blocklist sidecar, transparent TCP interception answers port-443 SYNs on the sidecar
+        # before SNI filtering, and benchmark images do not pin TZ=UTC by default. Default opt-in hygiene therefore
+        # enforces workspace git hygiene and leaves clock/egress probes to explicit dict options.
+        base_defaults: dict[str, Any] = {"skip_clock": True, "check_egress": False, **({"repo": "."} if self._workspace_git else {})}
+        self._sandbox_hygiene: dict[str, Any] | None = _normalize_sandbox_hygiene_cfg(
+            sandbox_hygiene,
+            defaults=base_defaults,
+            require_dict_hint=None if self._workspace_git else "sandbox_hygiene=True on BlocklistDockerEnvironment requires workspace_git=True (or pass a dict with repo/cutoff_commit/check_egress)",
+        )
         self._cap_drop_compose = _apply_cap_drop(cap_drop, kwargs)
         try:
             super().__init__(*args, **kwargs)
@@ -133,8 +249,12 @@ class BlocklistDockerEnvironment(DockerEnvironment):
         and arm (oracle and nop too). An image with no git first gets the pinned static git (pin.json git_static). It
         writes git-setup.json into the trial's agent log directory, and a failed setup stops the trial (HE-FRONTIER-016)."""
         await super().start(force_build)
-        if not self._workspace_git:
-            return
+        if self._workspace_git:
+            await self._setup_workspace_git()
+        if self._sandbox_hygiene is not None:
+            await run_container_sandbox_hygiene(self, self._sandbox_hygiene, Path(self.trial_paths.agent_dir) / SANDBOX_HYGIENE_FILE)
+
+    async def _setup_workspace_git(self) -> None:
         started = time.monotonic()
         provided = None
         try:
@@ -156,6 +276,17 @@ class BlocklistDockerEnvironment(DockerEnvironment):
         if "error" in record:
             image = self.task_env_config.docker_image or self.environment_name
             raise RuntimeError(f"HE-FRONTIER-016 workspace git setup failed: image {image}, exit {record['exit']}, log {log}: {record['error']}")
+        if self._sandbox_hygiene is not None:
+            # workspace_git_script creates an initial commit and runs git fetch, leaving setup reflogs, FETCH_HEAD, and COMMIT_EDITMSG.
+            clean = await self.exec(
+                command='set -eu; gd=$(git -c safe.directory="*" rev-parse --git-dir); rm -rf "$gd/logs" "$gd/FETCH_HEAD" "$gd/COMMIT_EDITMSG"',
+                user="root",
+                timeout_sec=30,
+            )
+            if clean.return_code != 0:
+                raise RuntimeError(
+                    f"HE-SANDBOX-001 failed to clean workspace_git setup metadata (exit {clean.return_code}): {(clean.stderr or clean.stdout or '')[:300]}"
+                )
 
 
 class CursorBlocklistDockerEnvironment(BlocklistDockerEnvironment):
@@ -198,10 +329,23 @@ class WeekDockerEnvironment(SourceBlocklistDockerEnvironment):
         self._week = week
         self._source_sidecar, digest = render_sidecar(WEEK_SOURCE, extra=list(week.get("blocklist_add") or []))
         self._source_sidecar_name = f"frontier-harbor:egress-blocklist-{WEEK_SOURCE}-{digest[:12]}"
+        # Normalize sandbox_hygiene once across top-level kwargs and week.sandbox_hygiene, suppressing parent pre-install execution.
+        top_hygiene = kwargs.pop("sandbox_hygiene", False)
+        week_hygiene = week.get("sandbox_hygiene")
+        if week_hygiene is not None and week_hygiene is not False:
+            merged_opt: Any = {**(top_hygiene if isinstance(top_hygiene, dict) else {}), **(week_hygiene if isinstance(week_hygiene, dict) else {})} if (isinstance(top_hygiene, dict) or isinstance(week_hygiene, dict)) else True
+        elif top_hygiene is not None and top_hygiene is not False:
+            merged_opt = top_hygiene
+        else:
+            merged_opt = False
+        self._week_sandbox_hygiene: dict[str, Any] | None = _normalize_sandbox_hygiene_cfg(
+            merged_opt,
+            defaults={"repo": week["repo"], "cutoff_commit": week["base_commit"], "skip_clock": True, "check_egress": False},
+        )
         # QM's week cell: the task container is QM's sandbox, which QM runs without these capabilities.
         self._week_compose = _apply_cap_drop(week.get("cap_drop"), kwargs, err_prefix="HE-WEEK-001 week.cap_drop")
         try:
-            BlocklistDockerEnvironment.__init__(self, *args, **kwargs)
+            BlocklistDockerEnvironment.__init__(self, *args, sandbox_hygiene=False, **kwargs)
         except BaseException:
             if self._week_compose is not None:
                 self._week_compose.cleanup()
@@ -230,3 +374,5 @@ class WeekDockerEnvironment(SourceBlocklistDockerEnvironment):
         log.write_text(json.dumps(record, indent=2) + "\n")
         if "error" in record:
             raise RuntimeError(f"HE-WEEK-005 {record['error']} ({log})")
+        if self._week_sandbox_hygiene is not None:
+            await run_container_sandbox_hygiene(self, self._week_sandbox_hygiene, Path(self.trial_paths.agent_dir) / SANDBOX_HYGIENE_FILE)
