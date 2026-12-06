@@ -708,7 +708,6 @@ async function invokeGraderCommand(
 
     let stdout = '';
     let stderr = '';
-    let timedOut = false;
     let settled = false;
 
     child.stdout?.setEncoding('utf8');
@@ -724,8 +723,17 @@ async function invokeGraderCommand(
     };
 
     const timer = setTimeout(() => {
-      timedOut = true;
       killProcessGroup(child.pid);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+      finish({
+        observed: 'fail',
+        execError: `Grader command timed out after ${timeoutMs}ms`,
+        codes: ['CMD-TIMEOUT'],
+        exitCode: null,
+        durationMs: performance.now() - t0,
+      });
     }, timeoutMs);
 
     child.on('error', (err) => {
@@ -740,18 +748,6 @@ async function invokeGraderCommand(
 
     child.on('close', (status, signal) => {
       const durationMs = performance.now() - t0;
-      if (timedOut) {
-        // Ensure no background grandchild survived in the detached process group.
-        killProcessGroup(child.pid);
-        finish({
-          observed: 'fail',
-          execError: `Grader command timed out after ${timeoutMs}ms`,
-          codes: ['CMD-TIMEOUT'],
-          exitCode: status,
-          durationMs,
-        });
-        return;
-      }
       if (signal) {
         finish({
           observed: 'fail',

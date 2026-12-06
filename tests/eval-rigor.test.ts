@@ -329,6 +329,32 @@ process.exit(0);
       }
     }
     expect(alive).toBe(false);
+
+    // If a grader spawns a detached setsid grandchild holding stdio open, timeout must still settle promptly.
+    const hasSetsid = spawnSync('sh', ['-c', 'command -v setsid >/dev/null 2>&1']).status === 0;
+    if (hasSetsid) {
+      const setsidPidFile = join(dir, 'setsid.pid');
+      const setsidCmd = `sh -c 'if [ "$(cat "$1")" = "good" ]; then exit 0; fi; setsid sleep 15 & echo $! > "${setsidPidFile}"; sleep 15' _ {path}`;
+      const t0 = performance.now();
+      const setsidCases = await runCommandGraderSelftest({
+        cmd: setsidCmd,
+        goodPath,
+        brokenPaths: [brokenPath],
+        timeoutMs: 250,
+      });
+      const elapsed = performance.now() - t0;
+      expect(setsidCases[0]!.ok).toBe(true);
+      expect(setsidCases[1]!.ok).toBe(false);
+      expect(setsidCases[1]!.caught_codes).toContain('CMD-TIMEOUT');
+      expect(elapsed).toBeLessThan(1500);
+      // Clean up the intentionally detached setsid sleep so the test leaves no lingering child.
+      try {
+        const sidPid = Number(readFileSync(setsidPidFile, 'utf8').trim());
+        if (Number.isInteger(sidPid) && sidPid > 0) process.kill(sidPid, 'SIGKILL');
+      } catch {
+        // Already gone.
+      }
+    }
   });
 
   test('CLI exits 2 on missing fixture path or incomplete custom-cmd flags', () => {
