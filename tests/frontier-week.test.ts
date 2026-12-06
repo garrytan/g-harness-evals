@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekMounts, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
+import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
 import { buildGo, checkGo, goFlags, interimMeteredUsd, leaseOf, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan } from '../scripts/frontier-harbor/week-plan.ts';
 import { BudgetRun, readLedgerKeySpend } from '../runner/ledger/budget-ledger.ts';
@@ -171,6 +171,44 @@ describe('week reset and memory carry', () => {
     const { d, c, bundles } = upstream();
     const r = reset(d, bundles[0]!, c[2]!, null, []);
     expect(r.out).toContain('fail=HE-WEEK-005 step=base-not-in-bundle');
+  });
+
+  test('reset strips .git/logs and transient git refs so R149 sandbox hygiene passes', () => {
+    const { d, c, bundles } = upstream();
+    const R = join(d, 'work', 'repo');
+    expect(reset(d, bundles[0]!, c[0]!, null, [c[1]!, c[2]!]).code).toBe(0);
+    // Simulate dirty reflogs and every transient ref/message file check-sandbox.sh flags before ticket 2 reset.
+    mkdirSync(join(R, '.git', 'logs', 'refs', 'heads'), { recursive: true });
+    writeFileSync(join(R, '.git', 'logs', 'HEAD'), 'dirty reflog\n');
+    writeFileSync(join(R, '.git', 'logs', 'refs', 'heads', 'main'), 'dirty branch reflog\n');
+    for (const f of ['FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_HEAD', 'AUTO_MERGE', 'COMMIT_EDITMSG', 'MERGE_MSG', 'SQUASH_MSG', 'TAG_EDITMSG', 'EDITMSG']) {
+      writeFileSync(join(R, '.git', f), 'dirty\n');
+    }
+    const r2 = reset(d, bundles[1]!, c[2]!, c[0]!, [c[3]!]);
+    expect(r2.code).toBe(0);
+    expect(existsSync(join(R, '.git', 'logs'))).toBe(false);
+    for (const f of ['FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_HEAD', 'AUTO_MERGE', 'COMMIT_EDITMSG', 'MERGE_MSG', 'SQUASH_MSG', 'TAG_EDITMSG', 'EDITMSG']) {
+      expect(existsSync(join(R, '.git', f))).toBe(false);
+    }
+    const hygiene = sh(['bash', join(REPO, 'scripts/sandbox-hygiene/check-sandbox.sh'), '--in-container', '--repo', R, '--cutoff-commit', c[2]!, '--skip-egress']);
+    expect(hygiene.code, hygiene.out).toBe(0);
+    const report = JSON.parse(hygiene.out) as { verdict: string; checks: Record<string, { status: string }> };
+    expect(report.verdict).toBe('pass');
+    expect(report.checks.git_history?.status).toBe('pass');
+    expect(report.checks.clock?.status).toBe('pass');
+  });
+
+  test('harness and QM task Dockerfiles pin ENV TZ=UTC and weekSandboxHygiene enables git + clock checks', () => {
+    const harnessDf = weekHarnessDockerfile('week-window-x:abc', { 'claude-code': '2.1.322', codex: '0.172.0' });
+    expect(harnessDf).toContain('ENV TZ=UTC\n');
+    const qmDf = weekQmDockerfile('week-window-x:abc', 'node:24.22.3-bookworm-slim');
+    expect(qmDf).toContain('ENV TZ=UTC\n');
+    expect(weekSandboxHygiene('/work/repo', 'a'.repeat(40))).toEqual({
+      repo: '/work/repo',
+      cutoff_commit: 'a'.repeat(40),
+      skip_clock: false,
+      check_egress: false,
+    });
   });
 });
 
@@ -628,6 +666,53 @@ describe('week arms render', () => {
       if (arm.startsWith('plain')) expect(s.out).toContain('fail 3 contaminated');
       expect(s.out).toContain('mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" || fail 6 homes');
     }
+  });
+
+  test('week_arms feature-detects Core-10 gstack pack flags and gbrain embed --max-usd safely under pipefail', () => {
+    const scripts = Object.fromEntries(
+      (['gstack', 'gbrain', 'both'] as const).map((arm) => {
+        const r = sh(['python3', join(REPO, 'scripts/frontier-harbor/week_arms.py'), 'setup', 'claude-code', arm, '1']);
+        expect(r.code).toBe(0);
+        return [arm, r.out];
+      }),
+    );
+    expect(scripts.gstack).toContain('PACK_FLAGS="--include build-check,learn"');
+    expect(scripts.gbrain).toContain('PACK_FLAGS="--pack gbrain"');
+    expect(scripts.both).toContain('PACK_FLAGS="--pack gbrain --include build-check,learn"');
+    expect(scripts.gbrain).toContain('EMBED_FLAGS="--max-usd 5"');
+    expect(scripts.both).toContain('EMBED_FLAGS="--max-usd 5"');
+
+    // Execute the emitted PACK_FLAGS and EMBED_FLAGS probes in bash under set -uo pipefail against modern vs legacy stand-ins.
+    const d = makeTmp('week-arms-detect-');
+    const setupModern = join(d, 'setup-modern');
+    const setupLegacy = join(d, 'setup-legacy');
+    writeFileSync(setupModern, '#!/bin/sh\ncase "$1" in --pack) ;; --include) ;; esac\n');
+    writeFileSync(setupLegacy, '#!/bin/sh\ncase "$1" in --host) ;; --no-browser) ;; esac\n');
+
+    for (const [arm, wantModern] of [['gstack', '--include build-check,learn'], ['gbrain', '--pack gbrain'], ['both', '--pack gbrain --include build-check,learn']] as const) {
+      const packLine = scripts[arm]!.split('\n').find((l) => l.startsWith('PACK_FLAGS='))!;
+      const runPack = (setupPath: string) => sh(['bash', '-c', 'set -uo pipefail\n' + packLine.replaceAll('/opt/gstack-bundle/gstack/setup', setupPath) + '\nprintf "%s" "$PACK_FLAGS"']);
+      expect(runPack(setupModern)).toEqual({ code: 0, out: wantModern });
+      expect(runPack(setupLegacy)).toEqual({ code: 0, out: '' });
+    }
+
+    const embedLine = scripts.gbrain!.split('\n').find((l) => l.includes('EMBED_FLAGS='))!.trim();
+    const binModern = join(d, 'bin-modern');
+    const binLegacy = join(d, 'bin-legacy');
+    mkdirSync(binModern);
+    mkdirSync(binLegacy);
+    // Emit >64KB of help output before/after --max-usd to verify zero SIGPIPE failure under set -uo pipefail.
+    writeFileSync(join(binModern, 'gbrain'), '#!/bin/sh\npython3 -c "print(\'--max-usd USD\n\' + \'x\' * 80000)"\n', { mode: 0o755 });
+    writeFileSync(join(binLegacy, 'gbrain'), '#!/bin/sh\necho "usage: gbrain embed --stale --yes"\n', { mode: 0o755 });
+    const runEmbed = (binDir: string) => Bun.spawnSync(['bash', '-c', 'set -uo pipefail\n' + embedLine + '\nprintf "%s" "$EMBED_FLAGS"'], {
+      env: { PATH: binDir + ':' + (process.env.PATH ?? '/usr/bin:/bin'), HOME: homeDir },
+    });
+    const emModern = runEmbed(binModern);
+    expect(emModern.exitCode).toBe(0);
+    expect(emModern.stdout.toString()).toBe('--max-usd 5');
+    const emLegacy = runEmbed(binLegacy);
+    expect(emLegacy.exitCode).toBe(0);
+    expect(emLegacy.stdout.toString()).toBe('');
   });
 
   test('QM: plain arm only, a qm state folder and thread, and its setup makes no Claude Code or Codex home', () => {
