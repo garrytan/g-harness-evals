@@ -352,7 +352,9 @@ def leases(d):
         freed = {e.get('reservation') for _, e, _ in rows if e.get('released') and e.get('reservation')}
         for i, e, lease in rows:
             if e.get('resume'):
-                if e.get('reservation') not in freed or e.get('launched_at'): settled.pop(last, None)
+                if e.get('reservation') not in freed or e.get('launched_at'):
+                    settled.pop(last, None)
+                    if last in units: units[last] = max(units[last], lease)
                 continue
             k = e.get('reservation') or ('launch %s %s' % (e['launched_at'], e.get('vm')) if e.get('launched_at') else 'line %d' % i)
             if e.get('released'): released.add(k); continue

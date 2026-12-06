@@ -426,10 +426,10 @@ if [ "$resume" -eq 1 ] && [ -f "$out/shard.json" ]; then
   if [ "$recorded" != "$commit" ] && [ "$amendment" != "$commit" ]; then
     log "resume refused: shard.json records commit $recorded and HEAD is $commit; a resume loads the recorded commit, or names HEAD with --amendment <commit> under a dated amendment"; exit 2
   fi
-  python3 - "$out" "$commit" "$images" "$amendment" <<'PY'
+  python3 - "$out" "$commit" "$images" "$amendment" "$lease" <<'PY'
 import json, sys, datetime
 p = sys.argv[1] + '/shard.json'; s = json.load(open(p))
-s.setdefault('resumes', []).append({'at': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'commit': sys.argv[2], 'images': json.loads('{' + sys.argv[3] + '}'), 'amendment': sys.argv[4] or None})
+s.setdefault('resumes', []).append({'at': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'commit': sys.argv[2], 'images': json.loads('{' + sys.argv[3] + '}'), 'amendment': sys.argv[4] or None, 'lease_usd': float(sys.argv[5])})
 s.pop('exit', None); s.pop('finished_at', None)
 json.dump(s, open(p, 'w'), indent=1); open(p, 'a').write('\n')
 PY

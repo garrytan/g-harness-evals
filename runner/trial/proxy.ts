@@ -54,6 +54,8 @@ export interface RunProxyOptions {
   env?: Record<string, string | undefined>;
   /** Close a lease left open in the ledger by an earlier run id (the proxy's --new-run). */
   newRun?: boolean;
+  /** Allow extending an existing open lease strictly upward within the ledger's program cap on --resume (the proxy's --allow-lease-grow). */
+  allowLeaseGrow?: boolean;
   /** Capture mode: forward to these fake upstreams (the proxy's --upstream) and give the proxy dummy provider keys
    *  instead of `env`'s, keeping only PATH and HOME from it (runner/trial/capture.ts). */
   capture?: CaptureConfig;
@@ -122,6 +124,7 @@ export class RunProxy {
     if (opts.allowModels.length) args.push('--allow-models', opts.allowModels.join(','));
     if (opts.maxOutputTokens) args.push('--max-output-tokens', String(opts.maxOutputTokens));
     if (opts.newRun) args.push('--new-run');
+    if (opts.allowLeaseGrow) args.push('--allow-lease-grow');
     const ablationLog = opts.ablationLog ? join(opts.runDir, 'ablation.ndjson') : null;
     if (ablationLog) args.push('--ablation-log', ablationLog);
     if (opts.logSections) args.push('--log-sections');

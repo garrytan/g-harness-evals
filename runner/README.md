@@ -28,7 +28,7 @@ A cell can also set `"access": "rules"` (member brain and member scope only, no 
 | `--adapter <script>` | Process mode: the adapter script (`.sh` under bash, `.ts` under bun) started with the argument `serve`. |
 | `--image <tag>` | Docker mode: image instead of `harness-eval/<harness>:dev`. |
 | `--gbrain-image <tag>` | Cells with `gbrain`: the sidecar image instead of `harness-eval/gbrain:dev`. The sidecar image is independent of `--image`: a harness image never carries gbrain. `preflight` requires the image's `/opt/sidecar/image.json` to record the gbrain commit `gbrain/pin.json` pins (HE-GBRAIN-002 otherwise), or the commit `--gbrain-commit <sha>` names, which `scripts/gbrain-check.ts` passes for the candidate it checks; it also refuses an installer view with no `installer.turn_hook` (HE-GBRAIN-006) while `gbrain/pin.json`'s `install.installer.turn_hook_expected` is true, except under `--gbrain-commit`. When the preregistration names `gbrain_commit`, that commit takes the pin's place in this check, and an image recording another one is HE-GBRAIN-016. The same image serves both surfaces, the keyword and the embedded brains and the install bundle; `preflight` checks the adapter in every harness image against the checkout (HE-ADAPTER-005), probes each distinct keyword configuration against the pinned tool count, probes each embedded configuration through the proxy under a $0.05 lease of its own (`<run_id>-preflight`, HE-GBRAIN-005 if no embedding line is forwarded or the reply is degraded) and exports and verifies every gbrain-docs cell's bundle view into `results/<run>/gbrain-install/<harness>/<split>` (HE-GBRAIN-006). |
-| `--resume` | Skip trials that already have a line in `trials.jsonl`. Without it a run directory that holds trials is refused (HE-RUN-003). |
+| `--resume` | Skip trials that already have a line in `trials.jsonl`. Without it a run directory that holds trials is refused (HE-RUN-003). Passes `--allow-lease-grow` to the metering proxy so an existing open lease can be extended strictly upward via `--lease-usd <new>` after raising the ledger cap with `set-cap` (cannot shrink, exceed remaining program cap, or reopen a closed lease). |
 | `--stop-on-cap` | Stop at the first proxy lease refusal and exit 3; the default records the trial and continues. |
 | `--cells a,b` | Only these cells. |
 | `--ledger <file>`, `--lease-usd <n>`, `--new-lease` | The proxy's lease ledger (default `results/<run>/ledger.sqlite`), the lease (default the preregistered cap) and the proxy's `--new-run` for a ledger whose open lease belongs to another run id. |
@@ -164,6 +164,10 @@ A `gbrain-install` cell asks a freshly set-up harness to install gbrain, then ch
 - **Tests.** `tests/gbrain-install-runner.test.ts` runs an oracle, a nop and a harness-memory decoy through the runner with a process-mode fixture adapter.
 
 ## Changelog
+
+### 2026-12-06: atomic lease growth on --resume after set-cap
+
+`BudgetRun.openLease` accepts `allowGrow: true` (proxy CLI `--allow-lease-grow`, passed by `runner/trial/run.ts` only under `--resume`) so an existing open lease can grow strictly upward within the ledger's remaining program cap after `set-cap`, recording an append-only audit row in `lease_extensions` inside the same SQLite transaction. Non-resume mismatches, shrinking a lease, values below committed spend, growth past the remaining program cap (accounting for other leases in the same ledger), output-cap mismatches, and closed leases still fail closed. `HE-BUDGET-001` recovery messages now print the exact `bun runner/ledger/budget-ledger.ts set-cap` command, and `scripts/ubicloud/fanout.sh` and `stage_ledger.py` count a raised lease on resume against stage caps. Why: resuming a cap-stopped shard after `set-cap` previously failed with `HE-PROXY-003` (`lease ... was opened for $X, not $Y`).
 
 ### 2026-12-01: shared per-file post-run workspace secret sanitizer
 
