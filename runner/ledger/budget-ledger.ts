@@ -755,26 +755,33 @@ export function ledgerStatus(options: { ledgerPath?: string; runId?: string | nu
     if (legacy.kind === 'ledger') hints.push(bothPresentMessage(paths, legacy.file).message);
     if (legacy.kind === 'unrecognized') hints.push(unrecognizedLegacy(paths, legacy.detail).message);
     const { db } = connect(paths.ledger);
-    const cap = currentCap(db);
-    const agg = db.query(`SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS committed_usd, COALESCE(SUM(actual_usd), 0) AS reconciled_usd,
-      COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS open_usd,
-      COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS max_open_usd,
-      COUNT(*) AS requests, ${MEASURED_SQL} AS measured_usd FROM entries`).get() as { committed_usd: number; reconciled_usd: number; open_usd: number; max_open_usd: number; requests: number; measured_usd: number };
-    const program = programRow(db);
-    totals = { program_cap_usd: cap, committed_usd: agg.committed_usd, settled_usd: agg.reconciled_usd, inflight_reserved_usd: agg.open_usd,
-      max_inflight_reserved_usd: agg.max_open_usd, reconciled_usd: agg.reconciled_usd, open_reservations_usd: agg.open_usd,
-      remaining_usd: cap - agg.committed_usd, requests: agg.requests, overshoot_usd: program.overshoot_usd, measured_usd: agg.measured_usd, usage_unknown_usd: agg.committed_usd - agg.measured_usd };
-    snapshotRuns = db.query(`SELECT ${RUN_COLUMNS} FROM runs`).all() as LedgerRun[];
-    lastCap = db.query('SELECT program_cap_usd, kind, reason, by, at FROM caps ORDER BY seq DESC LIMIT 1').get() as LedgerStatus['last_cap_change'];
-    if (options.runId) {
-      const r = db.query(`SELECT ${RUN_COLUMNS}, committed_usd, overshoot_usd,
-        (SELECT COALESCE(SUM(actual_usd), 0) FROM entries WHERE entries.run_id = runs.run_id) AS settled_usd,
-        (SELECT COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) FROM entries WHERE entries.run_id = runs.run_id) AS inflight_reserved_usd,
-        (SELECT COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) FROM entries WHERE entries.run_id = runs.run_id) AS max_inflight_reserved_usd,
-        (SELECT ${MEASURED_SQL} FROM entries WHERE entries.run_id = runs.run_id) AS measured_usd
-        FROM runs WHERE run_id = ?`).get(options.runId) as (LedgerRun & { committed_usd: number; settled_usd: number; inflight_reserved_usd: number; max_inflight_reserved_usd: number; overshoot_usd: number; measured_usd: number }) | null;
-      if (r) run = { ...r, remaining_usd: r.budget_usd - r.committed_usd, usage_unknown_usd: r.committed_usd - r.measured_usd };
-    }
+    const snap = db.transaction(() => {
+      const cap = currentCap(db);
+      const agg = db.query(`SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS committed_usd, COALESCE(SUM(actual_usd), 0) AS reconciled_usd,
+        COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS open_usd,
+        COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS max_open_usd,
+        COUNT(*) AS requests, ${MEASURED_SQL} AS measured_usd FROM entries`).get() as { committed_usd: number; reconciled_usd: number; open_usd: number; max_open_usd: number; requests: number; measured_usd: number };
+      const program = programRow(db);
+      const runs = db.query(`SELECT ${RUN_COLUMNS} FROM runs`).all() as LedgerRun[];
+      const capRow = db.query('SELECT program_cap_usd, kind, reason, by, at FROM caps ORDER BY seq DESC LIMIT 1').get() as LedgerStatus['last_cap_change'];
+      let runRow: LedgerRunStatus | null = null;
+      if (options.runId) {
+        const r = db.query(`SELECT ${RUN_COLUMNS}, committed_usd, overshoot_usd,
+          (SELECT COALESCE(SUM(actual_usd), 0) FROM entries WHERE entries.run_id = runs.run_id) AS settled_usd,
+          (SELECT COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) FROM entries WHERE entries.run_id = runs.run_id) AS inflight_reserved_usd,
+          (SELECT COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) FROM entries WHERE entries.run_id = runs.run_id) AS max_inflight_reserved_usd,
+          (SELECT ${MEASURED_SQL} FROM entries WHERE entries.run_id = runs.run_id) AS measured_usd
+          FROM runs WHERE run_id = ?`).get(options.runId) as (LedgerRun & { committed_usd: number; settled_usd: number; inflight_reserved_usd: number; max_inflight_reserved_usd: number; overshoot_usd: number; measured_usd: number }) | null;
+        if (r) runRow = { ...r, remaining_usd: r.budget_usd - r.committed_usd, usage_unknown_usd: r.committed_usd - r.measured_usd };
+      }
+      return { cap, agg, program, runs, capRow, runRow };
+    })();
+    totals = { program_cap_usd: snap.cap, committed_usd: snap.agg.committed_usd, settled_usd: snap.agg.reconciled_usd, inflight_reserved_usd: snap.agg.open_usd,
+      max_inflight_reserved_usd: snap.agg.max_open_usd, reconciled_usd: snap.agg.reconciled_usd, open_reservations_usd: snap.agg.open_usd,
+      remaining_usd: snap.cap - snap.agg.committed_usd, requests: snap.agg.requests, overshoot_usd: snap.program.overshoot_usd, measured_usd: snap.agg.measured_usd, usage_unknown_usd: snap.agg.committed_usd - snap.agg.measured_usd };
+    snapshotRuns = snap.runs;
+    lastCap = snap.capRow;
+    run = snap.runRow;
   } else {
     if (legacy.kind === 'ledger') {
       state = 'legacy';
@@ -1208,20 +1215,24 @@ export class BudgetRun {
 
   summary(): RunSummary {
     const { db } = connect(this.ledgerPath);
-    const liveBudget = (db.query('SELECT budget_usd FROM runs WHERE run_id = ?').get(this.runId) as { budget_usd: number } | null)?.budget_usd ?? this.budgetUsd;
     const where = this.participant === null ? 'run_id = ?' : 'run_id = ? AND participant = ?';
-    const row = db.query(`SELECT COALESCE(SUM(reserved_usd), 0) AS reserved_usd, COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS actual_usd,
-      COALESCE(SUM(actual_usd), 0) AS settled_usd,
-      COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS inflight_reserved_usd,
-      COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS max_inflight_reserved_usd,
-      COALESCE(SUM(CASE WHEN status = 'reconciled' THEN 0 ELSE 1 END), 0) AS charged_reservations, COUNT(*) AS requests,
-      ${MEASURED_SQL} AS measured_usd,
-      COALESCE(SUM(COALESCE(input_tokens, 0)), 0) AS input_tokens, COALESCE(SUM(COALESCE(output_tokens, 0)), 0) AS output_tokens,
-      COALESCE(SUM(MAX(0, COALESCE(actual_usd, reserved_usd) - reserved_usd)), 0) AS overshoot_usd FROM entries WHERE ${where}`)
-      .get(...(this.participant === null ? [this.runId] : [this.runId, this.participant])) as Omit<RunSummary, 'run_id' | 'budget_usd' | 'ledger_path' | 'program_cap_usd' | 'event_loop_lag_ms' | 'usage_unknown_usd'>;
+    const { liveBudget, row, programCap } = db.transaction(() => {
+      const liveBudget = (db.query('SELECT budget_usd FROM runs WHERE run_id = ?').get(this.runId) as { budget_usd: number } | null)?.budget_usd ?? this.budgetUsd;
+      const row = db.query(`SELECT COALESCE(SUM(reserved_usd), 0) AS reserved_usd, COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS actual_usd,
+        COALESCE(SUM(actual_usd), 0) AS settled_usd,
+        COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS inflight_reserved_usd,
+        COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS max_inflight_reserved_usd,
+        COALESCE(SUM(CASE WHEN status = 'reconciled' THEN 0 ELSE 1 END), 0) AS charged_reservations, COUNT(*) AS requests,
+        ${MEASURED_SQL} AS measured_usd,
+        COALESCE(SUM(COALESCE(input_tokens, 0)), 0) AS input_tokens, COALESCE(SUM(COALESCE(output_tokens, 0)), 0) AS output_tokens,
+        COALESCE(SUM(MAX(0, COALESCE(actual_usd, reserved_usd) - reserved_usd)), 0) AS overshoot_usd FROM entries WHERE ${where}`)
+        .get(...(this.participant === null ? [this.runId] : [this.runId, this.participant])) as Omit<RunSummary, 'run_id' | 'budget_usd' | 'ledger_path' | 'program_cap_usd' | 'event_loop_lag_ms' | 'usage_unknown_usd'>;
+      const programCap = currentCap(db);
+      return { liveBudget, row, programCap };
+    })();
     const lag = this.lag?.stats() ?? null;
     return {
-      run_id: this.runId, budget_usd: liveBudget, ...row, usage_unknown_usd: row.actual_usd - row.measured_usd, ledger_path: this.ledgerPath, program_cap_usd: currentCap(db),
+      run_id: this.runId, budget_usd: liveBudget, ...row, usage_unknown_usd: row.actual_usd - row.measured_usd, ledger_path: this.ledgerPath, program_cap_usd: programCap,
       event_loop_lag_ms: lag,
       ...(lag ? {} : { event_loop_lag_unavailable: this.lag ? 'no lag samples were taken (the run closed within one sampling interval)' : 'no lag monitor: the run was not started through startPaidRun' }),
     };

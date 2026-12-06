@@ -104,17 +104,24 @@ export const RUN_EXIT = { ok: 0, capStop: 3, harnessNotStarted: 7, providerStop:
 
 export const NOT_STARTED_FILE = 'not-started.jsonl';
 
-/** The trials of `selected` that some invocation wrote to not-started.jsonl and none has recorded in trials.jsonl since. */
-export function unstartedTrials(runDir: string, selected: Trial[]): Array<{ trial_id: string; cell: string }> {
+interface NotStartedRow { trial_id: string; cell: string; cap_stop?: boolean | null }
+
+function readNotStarted(runDir: string): NotStartedRow[] {
   const file = join(runDir, NOT_STARTED_FILE);
   if (!existsSync(file)) return [];
-  const recorded = new Set(readRecords(runDir).map((r) => r.trial_id));
-  const lines = readFileSync(file, 'utf8').split('\n').map((l, i) => {
+  return readFileSync(file, 'utf8').split('\n').map((l, i) => {
     if (!l) return null;
-    try { return JSON.parse(l) as { trial_id: string; cell: string }; } catch (e) {
+    try { return JSON.parse(l) as NotStartedRow; } catch (e) {
       throw new RunnerError('HE-RUN-007', `${file} line ${i + 1} is not JSON (${(e as Error).name}); fix: read that line on your own machine, then repair or remove it, and rerun`);
     }
-  }).filter((l) => l !== null);
+  }).filter((l): l is NotStartedRow => l !== null);
+}
+
+/** The trials of `selected` that some invocation wrote to not-started.jsonl and none has recorded in trials.jsonl since. */
+export function unstartedTrials(runDir: string, selected: Trial[]): Array<{ trial_id: string; cell: string }> {
+  const lines = readNotStarted(runDir);
+  if (!lines.length) return [];
+  const recorded = new Set(readRecords(runDir).map((r) => r.trial_id));
   const ids = new Set(lines.map((l) => l.trial_id));
   return selected.filter((t) => ids.has(t.id) && !recorded.has(t.id)).map((t) => ({ trial_id: t.id, cell: t.cell }));
 }
@@ -391,15 +398,20 @@ export async function executeRun(manifest: Manifest, manifestPath: string, opts:
     }
     if (network) log(await removeInternalNetwork(network.name) ? `internal network ${network.name} removed` : `internal network ${network.name} not removed (a container is still attached); fix: docker network rm ${network.name}`);
   }
-  const unstarted = unstartedTrials(runDir, selected);
+  const notStartedRows = readNotStarted(runDir);
+  const allRecords = readRecords(runDir), recorded = allRecords.length, ids = new Set(allRecords.map((r) => r.trial_id));
+  const notStartedIds = new Set(notStartedRows.map((l) => l.trial_id));
+  const unstarted = selected.filter((t) => notStartedIds.has(t.id) && !ids.has(t.id)).map((t) => ({ trial_id: t.id, cell: t.cell }));
   if (unstarted.length) {
     log(`run ${manifest.run_id}: ${unstarted.length} trials never started (cells ${[...new Set(unstarted.map((t) => t.cell))].join(', ')}), listed in ${NOT_STARTED_FILE}; fix the harness start and rerun with --resume`);
     if (exit !== RUN_EXIT.capStop && exit !== RUN_EXIT.providerStop) exit = RUN_EXIT.harnessNotStarted;
   }
-  const allRecords = readRecords(runDir), recorded = allRecords.length, ids = new Set(allRecords.map((r) => r.trial_id));
   const lastTrialStop = !!providerStop && selected.every((t) => ids.has(t.id));
   if (lastTrialStop && exit === RUN_EXIT.providerStop) exit = RUN_EXIT.ok;
-  const anyCapStop = capStop || allRecords.some((r) => r.cap_stop === true);
+  const latestNotStartedCapStop = new Map<string, boolean>();
+  for (const row of notStartedRows) latestNotStartedCapStop.set(row.trial_id, row.cap_stop === true);
+  const unresolvedStartupCapStop = manifest.trials.some((t) => !ids.has(t.id) && latestNotStartedCapStop.get(t.id) === true);
+  const anyCapStop = capStop || allRecords.some((r) => r.cap_stop === true) || unresolvedStartupCapStop;
   const summary = { run_id: manifest.run_id, finished_at: new Date().toISOString(), trials_recorded: recorded, trials_planned: manifest.trials.length, cap_stop: anyCapStop, ...(providerStop ? { provider_stop: providerStop.provider } : {}), complete: recorded === manifest.trials.length && !anyCapStop, ...(logSections ? { log_sections: true } : {}), ...(opts.capture ? { capture: captureSummary(opts.capture) } : {}) };
   writeAtomic(join(runDir, 'run-summary.json'), JSON.stringify(summary, null, 1) + '\n');
   log(`run ${manifest.run_id}: ${records.length} trials recorded this invocation; ${summary.trials_recorded}/${summary.trials_planned} total${anyCapStop ? '; incomplete (cap stop)' : ''}${providerStop ? (lastTrialStop ? `; provider stop (${providerStop.provider}) after the last trial, so nothing was left to stop` : `; incomplete (provider stop: ${providerStop.provider})`) : ''}`);

@@ -1521,19 +1521,24 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
     '--capture-bodies', '--capture-max-bytes', '--google-via', '--port-file',
     '--reservation-wait-ms',
   ]);
+  const BOOL_FLAGS = new Set([
+    '--new-run', '--allow-lease-grow', '--free-count-tokens', '--log-sections',
+    '--refuse-hosted-tools',
+  ]);
   const values = new Map<string, string>();
   const upstreams: string[] = [];
   const flags = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === '--') break;
     if (VALUE_FLAGS.has(arg)) {
       const val = argv[++i];
       if (val === undefined) throw new Error(`${arg} requires a value`);
       if (arg === '--upstream') upstreams.push(val);
       else if (!values.has(arg)) values.set(arg, val);
-    } else {
+    } else if (BOOL_FLAGS.has(arg)) {
       flags.add(arg);
+    } else {
+      throw new Error(`unexpected argument at position ${i + 1}`);
     }
   }
   const one = (name: string) => values.get(name);

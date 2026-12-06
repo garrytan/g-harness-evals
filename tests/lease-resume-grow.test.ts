@@ -318,6 +318,116 @@ describe('BudgetRun.openLease atomic lease extension on --resume', () => {
     ]);
     expect(standalone.allowLeaseGrow).toBe(true);
     expect(standalone.newRun).toBe(false);
+
+    const dashDashValue = parseProxyArgs([
+      '--budget-ledger', '/tmp/a.sqlite',
+      '--lease-usd', '5',
+      '--run-id', '--',
+    ]);
+    expect(dashDashValue.runId).toBe('--');
+  });
+
+  test('parseProxyArgs rejects omitted values, stray --, unknown flags, and malformed args without leaking secrets', () => {
+    const base = ['--budget-ledger', '/tmp/a.sqlite', '--lease-usd', '5', '--run-id', 'r1'];
+    // Omitted filename before --allow-models must fail instead of dropping the allowlist.
+    expect(() => parseProxyArgs([...base, '--usage-log', '--allow-models', 'anthropic:claude-sonnet-5-5'])).toThrow(/unexpected argument/);
+    // Omitted filename before --control-token must fail without echoing the secret token value.
+    const sentinel = 'secret-control-sentinel-987654';
+    let tokenErr = '';
+    try {
+      parseProxyArgs([...base, '--usage-log', '--control-token', sentinel]);
+    } catch (e) {
+      tokenErr = (e as Error).message;
+    }
+    expect(tokenErr).toContain('unexpected argument');
+    expect(tokenErr).not.toContain(sentinel);
+    // Bare -- cannot be used to silently drop trailing security flags.
+    expect(() => parseProxyArgs([...base, '--', '--allow-models', 'anthropic:claude-sonnet-5-5'])).toThrow(/unexpected argument/);
+    // Unknown flag=value must not echo its value.
+    let eqErr = '';
+    try {
+      parseProxyArgs([...base, `--control-token=${sentinel}`]);
+    } catch (e) {
+      eqErr = (e as Error).message;
+    }
+    expect(eqErr).toContain('unexpected argument');
+    expect(eqErr).not.toContain(sentinel);
+    // Trailing value flag with missing value.
+    expect(() => parseProxyArgs(['--budget-ledger', '/tmp/a.sqlite', '--lease-usd', '5', '--run-id'])).toThrow(/--run-id requires a value/);
+    // Malformed --upstream without '='.
+    expect(() => parseProxyArgs([...base, '--upstream', 'openai'])).toThrow(/--upstream must look like/);
+  });
+
+  test('BudgetRun.summary() and ledgerStatus() read runs, entries, and caps in one atomic snapshot', async () => {
+    const path = ledgerFile('atomic-summary');
+    const runId = 'atomic-snap';
+    const lease = BudgetRun.openLease({ runId, leaseUsd: 5, ledgerPath: path });
+
+    // Hold an uncommitted transaction raising cap, growing lease, and inserting an entry exceeding the old lease.
+    const writer = new Database(path, { readwrite: true, create: false, strict: true });
+    try {
+      writer.exec('BEGIN IMMEDIATE');
+      writer.query(`INSERT INTO caps (at, program_cap_usd, kind, reason, by) VALUES ('2026-12-06T00:00:01Z', 15, 'set', 'bump', 'test')`).run();
+      writer.query(`UPDATE runs SET budget_usd = 15, committed_usd = 10 WHERE run_id = ?`).run(runId);
+      writer.query(`INSERT INTO entries (id, run_id, participant, created_at, description, reserved_usd, actual_usd, settled_at, status)
+        VALUES ('e1', ?, NULL, '2026-12-06T00:00:01Z', 'call', 10, 10, '2026-12-06T00:00:01Z', 'reconciled')`).run(runId);
+
+      // Before commit, summary() and ledgerStatus() observe the coherent pre-commit snapshot.
+      const preSum = lease.summary();
+      expect(preSum.budget_usd).toBeCloseTo(5, 9);
+      expect(preSum.actual_usd).toBeCloseTo(0, 9);
+      expect(preSum.program_cap_usd).toBeCloseTo(5, 9);
+      const preStatus = ledgerStatus({ ledgerPath: path, runId });
+      expect(preStatus.totals.program_cap_usd).toBeCloseTo(5, 9);
+      expect(preStatus.run!.budget_usd).toBeCloseTo(5, 9);
+
+      writer.exec('COMMIT');
+    } finally {
+      writer.close();
+    }
+
+    const postSum = lease.summary();
+    expect(postSum.budget_usd).toBeCloseTo(15, 9);
+    expect(postSum.actual_usd).toBeCloseTo(10, 9);
+    expect(postSum.program_cap_usd).toBeCloseTo(15, 9);
+
+    // Concurrent child writer performs atomic (cap + lease + entry) steps while parent polls summary() and ledgerStatus().
+    const childCode = `
+      import { Database } from 'bun:sqlite';
+      const db = new Database(process.argv[1], { readwrite: true, create: false, strict: true });
+      db.exec('PRAGMA busy_timeout = 10000;');
+      const runId = process.argv[2];
+      for (let i = 1; i <= 50; i++) {
+        db.transaction(() => {
+          const next = 15 + i * 10;
+          const prev = next - 10;
+          db.query("INSERT INTO caps (at, program_cap_usd, kind, reason, by) VALUES ('2026-12-06T00:00:02Z', ?, 'set', 'step', 'test')").run(next);
+          db.query("UPDATE runs SET budget_usd = ?, committed_usd = committed_usd + 10 WHERE run_id = ?").run(next, runId);
+          db.query("INSERT INTO lease_extensions (run_id, previous_budget_usd, new_budget_usd, program_cap_usd, committed_usd, by, at) VALUES (?, ?, ?, ?, ?, 'test', '2026-12-06T00:00:02Z')").run(runId, prev, next, next, 10 + (i - 1) * 10);
+          db.query("INSERT INTO entries (id, run_id, participant, created_at, description, reserved_usd, actual_usd, settled_at, status) VALUES (?, ?, NULL, '2026-12-06T00:00:02Z', 'step', 10, 10, '2026-12-06T00:00:02Z', 'reconciled')").run('c' + i, runId);
+        }).immediate();
+      }
+      db.close();
+    `;
+    const child = Bun.spawn([process.execPath, '-e', childCode, path, runId], {
+      cwd: ROOT, stdout: 'ignore', stderr: 'pipe',
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmp },
+    });
+    let checks = 0;
+    while (child.exitCode === null) {
+      const s = lease.summary();
+      expect(s.actual_usd).toBeLessThanOrEqual(s.budget_usd + 1e-9);
+      expect(s.budget_usd).toBeLessThanOrEqual(s.program_cap_usd + 1e-9);
+      const st = ledgerStatus({ ledgerPath: path, runId });
+      expect(st.run!.budget_usd).toBeLessThanOrEqual(st.totals.program_cap_usd! + 1e-9);
+      expect(st.run!.committed_usd).toBeLessThanOrEqual(st.run!.budget_usd + 1e-9);
+      checks++;
+      if (checks % 25 === 0) await Bun.sleep(1);
+    }
+    const exitCode = await child.exited;
+    expect(exitCode).toBe(0);
+    expect(checks).toBeGreaterThan(0);
+    expect(lease.summary()).toMatchObject({ budget_usd: 515, actual_usd: 510, program_cap_usd: 515 });
   });
 });
 
@@ -705,4 +815,95 @@ forbidden_effects = []
     expect(cliEmptyLease.stderr).toContain('HE-PROXY-003');
     expect(cliEmptyLease.stderr).toContain('--lease-usd must be a positive number of dollars');
   }, 60_000);
+
+  test('filtered --cells resume preserves unresolved startup cap_stop from not-started.jsonl until that trial is recorded', async () => {
+    let calls = 0;
+    const fake = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => {
+        calls++;
+        return Response.json({
+          id: `msg_ns_${calls}`, type: 'message', role: 'assistant', model: 'claude-sonnet-5-5',
+          content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn',
+          usage: { input_tokens: 1_000, output_tokens: 100 },
+        });
+      },
+    });
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      const runDir = mkdtempSync(join(tmp, 'not-started-cap-'));
+      const ledgerPath = join(runDir, 'ledger.sqlite');
+      const runId = 'anatomy-capture-not-started-cap';
+      const tasksRoot = join(runDir, 'tasks');
+      const muDir = join(tasksRoot, 'multiuser', 'dev', 't1');
+      mkdirSync(muDir, { recursive: true });
+      writeFileSync(join(muDir, 'task.toml'), 'id = "t1"\nslice = "multiuser"\nsplit = "dev"\ntime_budget_s = 20\nactors = ["dana-okafor"]\n\n[[turns]]\nactor = "dana-okafor"\nchannel = "north-team"\ntext = "hi"\n\n[predicates]\nrequired = []\nforbidden_effects = []\n');
+      const baseCell = {
+        harness: '_fixture', model: 'anthropic:claude-sonnet-5-5', slice: 'multiuser' as const, split: 'dev' as const,
+        repetitions: 1, tasks: ['t1'], ceiling: { input_tokens: 20_000, output_tokens: 2_000 },
+        harness_mode: 'process' as const, adapter: join(FIXTURES, 'serve-adapter.ts'),
+      };
+      const preregPath = join(runDir, 'prereg.json');
+      writeFileSync(preregPath, JSON.stringify({
+        schema_version: 1, run_id: runId, question: 'not-started startup cap stop persistence', tasks: {},
+        cells: [{ ...baseCell, id: 'cellA' }, { ...baseCell, id: 'cellB' }],
+        wall_clock_s: { multiuser: 120 }, spend_cap_usd: 1.0, drop_order: [], minimum_v01: [],
+      } satisfies Prereg));
+      const { prereg, sha256 } = loadPrereg(preregPath);
+      const manifest = buildManifest(prereg, sha256, '2026-12-06T00:00:00Z', { tasksRoot });
+      const manifestPath = join(runDir, 'manifest.json');
+      writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+
+      const trialA = manifest.trials.find((t) => t.cell === 'cellA')!;
+      // Record an unresolved startup cap_stop for cellA in not-started.jsonl.
+      writeFileSync(join(runDir, 'not-started.jsonl'), JSON.stringify({
+        at: '2026-12-06T00:00:00Z', trial_id: trialA.id, cell: 'cellA', error: 'startup cap stop', usd: 0, undrained: 0, cap_stop: true,
+      }) + '\n');
+
+      BudgetRun.openLease({ runId, leaseUsd: 0.25, ledgerPath, runner: 'metering-proxy' });
+      setProgramCap({ ledgerPath, programCapUsd: 1.0, reason: 'not-started cap_stop test' });
+      closeLedgers();
+
+      // Filtered --cells cellB resume succeeds for cellB, yet run-summary.json must still report cap_stop: true for unresolved cellA.
+      const rB = await executeRun(manifest, manifestPath, {
+        harnessMode: 'process',
+        resume: true,
+        cells: ['cellB'],
+        leaseUsd: 0.5,
+        ledgerPath,
+        capture: { upstream: { anthropic: `http://127.0.0.1:${fake.port}` }, dns: null },
+        proxyEnv: PROXY_ENV,
+        grade: stubGrade,
+        log: () => {},
+      });
+      expect(rB.exit).toBe(RUN_EXIT.ok);
+      const summaryAfterB = JSON.parse(readFileSync(join(runDir, 'run-summary.json'), 'utf8')) as {
+        trials_recorded: number; trials_planned: number; cap_stop: boolean; complete: boolean;
+      };
+      expect(summaryAfterB).toMatchObject({ trials_recorded: 1, trials_planned: 2, cap_stop: true, complete: false });
+
+      // Retrying cellA resolves the not-started startup cap_stop and marks the run complete.
+      const rA = await executeRun(manifest, manifestPath, {
+        harnessMode: 'process',
+        resume: true,
+        cells: ['cellA'],
+        leaseUsd: 0.5,
+        ledgerPath,
+        capture: { upstream: { anthropic: `http://127.0.0.1:${fake.port}` }, dns: null },
+        proxyEnv: PROXY_ENV,
+        grade: stubGrade,
+        log: () => {},
+      });
+      expect(rA.exit).toBe(RUN_EXIT.ok);
+      const summaryAfterA = JSON.parse(readFileSync(join(runDir, 'run-summary.json'), 'utf8')) as {
+        trials_recorded: number; trials_planned: number; cap_stop: boolean; complete: boolean;
+      };
+      expect(summaryAfterA).toMatchObject({ trials_recorded: 2, trials_planned: 2, cap_stop: false, complete: true });
+    } finally {
+      console.error = origError;
+      fake.stop(true);
+    }
+  }, 120_000);
 });
