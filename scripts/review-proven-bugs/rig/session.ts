@@ -408,7 +408,7 @@ export function runSession(o: SessionOptions): SessionRecord {
   checkUnitRepo(unit.repo, unit.base);
   const shipped = shippedConfig(unit.repo);
   if (shipped.length) throw new SessionError('E_RPB_UNIT', unit.id + ' ships ' + shipped.join(', ') + '; the unit builder strips hooks and MCP configs and excludes repos with their own review skill');
-  const hygiene = checkReviewUnitHygiene(unit.repo);
+  const hygiene = checkReviewUnitHygiene(unit.repo, undefined, typeof unit.json.head === 'string' && unit.json.head ? { cutoffCommit: unit.json.head } : undefined);
   const netRefusal = networkRefusal(o.network, inspectInternal);
   if (netRefusal) throw new SessionError('E_RPB_USAGE', netRefusal);
   const labels = imageLabels(o.image);

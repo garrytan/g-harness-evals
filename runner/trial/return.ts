@@ -537,10 +537,15 @@ export async function runReturnTrial(ctx: TrialContext, deps: Partial<ReturnDeps
         if (mode === 'gstack-triggered') log(`gstack-triggered: SessionStart hook in ${installSessionStartHook(dirs.state)}`);
       });
       try {
+        const day1Head = typeof spec.source[`${spec.sessions[0]!.repo}_head`] === 'string' && /^[0-9a-f]{40}$/.test(String(spec.source[`${spec.sessions[0]!.repo}_head`]))
+          ? String(spec.source[`${spec.sessions[0]!.repo}_head`])
+          : undefined;
         await assertWorkspaceSandboxHygiene({
           repoDir: join(dirs.workspace, REPO_DIR),
           outPath: join(dirs.logs, 'sandbox-hygiene.json'),
           label: `return trial ${trial.id} day ${spec.sessions[0]!.day}`,
+          requireGit: Boolean(day1Head),
+          ...(day1Head ? { git: { cutoffCommit: day1Head } } : {}),
           clock: false,
         });
       } catch (err) {
@@ -588,10 +593,15 @@ export async function runReturnTrial(ctx: TrialContext, deps: Partial<ReturnDeps
         meta.crossing = await step('copying the crossing set', () => stashCrossing(dirs, set, stash));
         await step('the reset', () => resetForSession(dirs, { baselineDir: join(retDir(dirs), 'baseline-state'), set, stashDir: stash, repoTar: tarOf(turn.session_start!.repo) }));
         try {
+          const dayNHead = typeof spec.source[`${turn.session_start!.repo}_head`] === 'string' && /^[0-9a-f]{40}$/.test(String(spec.source[`${turn.session_start!.repo}_head`]))
+            ? String(spec.source[`${turn.session_start!.repo}_head`])
+            : undefined;
           await assertWorkspaceSandboxHygiene({
             repoDir: join(dirs.workspace, REPO_DIR),
             outPath: join(retDir(dirs), `day-${turn.session_start!.day}-sandbox-hygiene.json`),
             label: `return trial ${trial.id} day ${turn.session_start!.day}`,
+            requireGit: Boolean(dayNHead),
+            ...(dayNHead ? { git: { cutoffCommit: dayNHead } } : {}),
             clock: false,
           });
         } catch (err) {

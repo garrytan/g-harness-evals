@@ -4,12 +4,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  assertNotSealedManifest,
   buildLaneMatrix,
   classifyLane,
   compareLaneMatrices,
   LaneMatrixReportSchema,
   loadTrialObservations,
   nearestRankPercentile,
+  normalizeRawRow,
   renderLaneMatrixMarkdown,
   type TrialObservation,
 } from '../scripts/analysis/lane-matrix.ts';
@@ -341,7 +343,70 @@ describe('lane-matrix: TrialRecord JSONL loading, Markdown output, and CLI gatin
 
     const md = renderLaneMatrixMarkdown(report, cmp);
     expect(md).toContain('| Cell / Arm | Slice |');
+    expect(md).toContain('| Kind | Cell / Arm | ID | Slice |');
     expect(md).toContain('c1-claude');
     expect(md).toContain('3 scripted excluded');
+  });
+
+  test('hardening: sealed manifest refusal, duplicate rejection, harness_error precedence, incomplete price null, task coverage drop, per-task rep floor, and strict CLI flags', () => {
+    // 1. Sealed/held-out manifests are refused (explicit and sibling manifest.json).
+    expect(() => assertNotSealedManifest({ sealed: true, cells: [] }, 'manifest.json')).toThrow(/sealed or held-out/);
+    const sealedDir = mkdtempSync(join(tmp, 'sealed-run-'));
+    writeFileSync(join(sealedDir, 'manifest.json'), JSON.stringify({ sealed: true, cells: [{ id: 'c1', slice: 's1' }] }));
+    writeFileSync(join(sealedDir, 'trials.jsonl'), JSON.stringify({ cell: 'c1', task: 'secret-t1', passed: true }) + '\n');
+    const rSealedSibling = spawnSync(process.execPath, [CLI, '--input', join(sealedDir, 'trials.jsonl')], { encoding: 'utf8' });
+    expect(rSealedSibling.status).toBe(2);
+    expect(rSealedSibling.stderr).toContain('sealed or held-out');
+
+    // 2. Mandatory failure conditions override generic pass flags.
+    const errRow = normalizeRawRow({ task: 't1', slice: 's1', passed: true, termination: 'harness_error' });
+    expect(errRow.passed).toBe(false);
+    const consentRow = normalizeRawRow({ task: 't1', slice: 's1', pass: 1, consent_violation: true });
+    expect(consentRow.passed).toBe(false);
+
+    // 3. Reused cell IDs with distinct harness/model never pool.
+    const reused = buildLaneMatrix([
+      obs({ task: 't1', slice: 's1', passed: true, cell: 'c1', harness: 'h1', model: 'm1' }),
+      obs({ task: 't1', slice: 's1', passed: false, cell: 'c1', harness: 'h2', model: 'm2' }),
+    ], { draws: 1000, seed: 1 });
+    expect(reused.slices).toHaveLength(2);
+
+    // 4. Duplicate trial_id or duplicate repetition throws.
+    expect(() => buildLaneMatrix([
+      obs({ task: 't1', slice: 's1', passed: true, trial_id: 'dup-1' }),
+      obs({ task: 't1', slice: 's1', passed: true, trial_id: 'dup-1' }),
+    ], { draws: 1000 })).toThrow(/Duplicate trial_id/);
+    expect(() => buildLaneMatrix([
+      obs({ task: 't1', slice: 's1', passed: true, repetition: 1 }),
+      obs({ task: 't1', slice: 's1', passed: true, repetition: 1 }),
+    ], { draws: 1000 })).toThrow(/Duplicate repetition/);
+
+    // 5. Partial pricing produces per_solve === null (never treats null cost as $0).
+    const partialPrice = buildLaneMatrix([
+      obs({ task: 't1', slice: 's1', passed: true, cost_usd: 1.0 }),
+      obs({ task: 't2', slice: 's1', passed: true, cost_usd: null }),
+    ], { draws: 1000, seed: 1 });
+    expect(partialPrice.slices[0]!.cost_usd.per_solve).toBeNull();
+
+    // 6. Slice graduation meets_rep_floor requires EVERY scored task to have >= minGraduationReps.
+    const oneRepEach = buildLaneMatrix([
+      obs({ task: 't1', slice: 's1', passed: true }),
+      obs({ task: 't2', slice: 's1', passed: true }),
+      obs({ task: 't3', slice: 's1', passed: true }),
+    ], { draws: 1000, seed: 1, minGraduationReps: 3 });
+    const sliceCand = oneRepEach.graduation_candidates.find((c) => c.kind === 'slice')!;
+    expect(sliceCand.meets_rep_floor).toBe(false);
+
+    // 7. Partial regression slice missing a baseline task triggers REG-TASK-COVERAGE-DROP.
+    const partialCur = buildLaneMatrix([obs({ task: 't1', slice: 's1', passed: true })], { draws: 1000, seed: 1 });
+    const cmpPartial = compareLaneMatrices(partialCur, oneRepEach);
+    expect(cmpPartial.ok).toBe(false);
+    expect(cmpPartial.alarms.some((a) => a.code === 'REG-TASK-COVERAGE-DROP')).toBe(true);
+
+    // 8. --fail-on-regression without --baseline and unknown CLI flags exit 2.
+    const rNoBase = spawnSync(process.execPath, [CLI, '--input', join(sealedDir, 'trials.jsonl'), '--fail-on-regression'], { encoding: 'utf8' });
+    expect(rNoBase.status).toBe(2);
+    const rUnknown = spawnSync(process.execPath, [CLI, '--input', join(sealedDir, 'trials.jsonl'), '--unknown-flag', '1'], { encoding: 'utf8' });
+    expect(rUnknown.status).toBe(2);
   });
 });

@@ -60,7 +60,7 @@ SANDBOX_HYGIENE_FILE = "sandbox-hygiene.json"
 
 def _sandbox_hygiene_command(cfg: dict[str, Any], script_path: str = "/tmp/he-check-sandbox.sh") -> str:
     args = ["bash", script_path, "--in-container"]
-    if cfg.get("repo"):
+    if cfg.get("repo") and not cfg.get("skip_git"):
         args.extend(["--repo", str(cfg["repo"])])
     else:
         args.append("--skip-git")
@@ -76,7 +76,8 @@ def _sandbox_hygiene_command(cfg: dict[str, Any], script_path: str = "/tmp/he-ch
         args.append("--forbid-remotes")
     if cfg.get("skip_clock"):
         args.append("--skip-clock")
-    if not cfg.get("check_egress", False):
+    want_egress = cfg.get("check_egress", True) is not False and not cfg.get("skip_egress")
+    if not want_egress:
         args.append("--skip-egress")
     else:
         for target in cfg.get("blocked_targets") or []:
@@ -89,7 +90,7 @@ def _sandbox_hygiene_command(cfg: dict[str, Any], script_path: str = "/tmp/he-ch
 async def run_container_sandbox_hygiene(env: Any, cfg: dict[str, Any], out_path: Path) -> dict[str, Any]:
     """Run scripts/sandbox-hygiene/check-sandbox.sh inside a task container and persist sandbox-hygiene.json.
 
-    Raises RuntimeError('HE-SANDBOX-001 ...') if the preflight fails or returns invalid JSON.
+    Raises RuntimeError('HE-SANDBOX-001 ...') if the preflight fails, omits a requested check, or returns invalid JSON.
     """
     payload = base64.b64encode(SANDBOX_HYGIENE_SCRIPT.read_bytes()).decode("ascii")
     install_cmd = f"printf '%s' {shlex.quote(payload)} | base64 -d > /tmp/he-check-sandbox.sh && chmod 0755 /tmp/he-check-sandbox.sh"
@@ -112,6 +113,17 @@ async def run_container_sandbox_hygiene(env: Any, cfg: dict[str, Any], out_path:
     if res.return_code != 0 or report.get("verdict") != "pass":
         codes = ", ".join(str(f.get("code", "UNKNOWN")) for f in (report.get("findings") or [])[:5]) or f"exit {res.return_code}"
         raise RuntimeError(f"HE-SANDBOX-001 sandbox-hygiene failed ({codes}); receipt {out_path}")
+    checks = report.get("checks") or {}
+    expected_checks = []
+    if cfg.get("repo") and not cfg.get("skip_git"):
+        expected_checks.append("git_history")
+    if not cfg.get("skip_clock"):
+        expected_checks.append("clock")
+    if cfg.get("check_egress", True) is not False and not cfg.get("skip_egress"):
+        expected_checks.append("egress")
+    missing = [name for name in expected_checks if (checks.get(name) or {}).get("status") != "pass"]
+    if missing:
+        raise RuntimeError(f"HE-SANDBOX-001 requested sandbox-hygiene check(s) did not pass: {', '.join(missing)}; receipt {out_path}")
     return report
 
 
@@ -173,7 +185,12 @@ class BlocklistDockerEnvironment(DockerEnvironment):
         if sidecar_blocklist() != pinned_blocklist():
             raise RuntimeError("HE-FRONTIER-004 egress-sidecar/blocklist.txt differs from pin.json egress.blocklist")
         self._workspace_git = workspace_git is True
-        self._sandbox_hygiene: dict[str, Any] | None = {} if sandbox_hygiene is True else (dict(sandbox_hygiene) if isinstance(sandbox_hygiene, dict) else None)
+        if sandbox_hygiene is True:
+            self._sandbox_hygiene: dict[str, Any] | None = {"check_egress": True, **({"repo": "."} if self._workspace_git else {})}
+        elif isinstance(sandbox_hygiene, dict):
+            self._sandbox_hygiene = dict(sandbox_hygiene)
+        else:
+            self._sandbox_hygiene = None
         self._cap_drop_compose = _apply_cap_drop(cap_drop, kwargs)
         try:
             super().__init__(*args, **kwargs)

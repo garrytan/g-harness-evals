@@ -108,7 +108,7 @@ SPECIAL_REFS = [
     "BISECT_HEAD",
     "AUTO_MERGE",
 ]
-CLOCK_PIN_VARS = ("HE_SIM_NOW", "HE_CLOCK_PIN", "SOURCE_DATE_EPOCH", "FAKETIME")
+CLOCK_PIN_VARS = ("HE_SIM_NOW", "HE_CLOCK_PIN", "FAKETIME")
 
 
 def parse_ts(raw):
@@ -131,14 +131,26 @@ def parse_ts(raw):
 def git_run(repo_dir, args):
     env = {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-        "HOME": os.environ.get("HOME", "/tmp"),
+        "HOME": "/nonexistent",
         "LANG": "C.UTF-8",
         "LC_ALL": "C",
         "TZ": "UTC",
         "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
     }
+    safe_cfg = [
+        "-c", "safe.directory=*",
+        "-c", "core.hooksPath=/dev/null",
+        "-c", "core.fsmonitor=false",
+        "-c", "core.sshCommand=false",
+        "-c", "core.pager=cat",
+        "-c", "diff.external=",
+        "-c", "credential.helper=",
+        "-c", "protocol.ext.allow=never",
+    ]
     p = subprocess.run(
-        ["git", "-C", repo_dir, "-c", "safe.directory=*", *args],
+        ["git", "-C", repo_dir, *safe_cfg, *args],
         env=env,
         capture_output=True,
         text=True,
@@ -211,31 +223,56 @@ def check_git(repo_dir, cutoff_commit, cutoff_timestamp, forbid_tags, forbid_rem
     alt = os.path.join(git_dir, "objects", "info", "alternates")
     if os.path.isfile(alt) and open(alt, encoding="utf-8", errors="replace").read().strip():
         findings.append({"check": "git_history", "code": "SH-GIT-ALTERNATES", "severity": "fail", "message": "Git objects/info/alternates is present", "details": {"path": alt}})
-    _, past_all_out, _ = git_run(repo_dir, ["rev-list", "--all", "--not", cutoff_sha])
-    _, past_ref_out, _ = git_run(repo_dir, ["rev-list", "--all", "--reflog", "--not", cutoff_sha])
-    past_all = [x for x in past_all_out.splitlines() if x]
-    past_ref = [x for x in past_ref_out.splitlines() if x]
+    def record_git_fail(cmd, err):
+        findings.append({"check": "git_history", "code": "SH-GIT-CMD-FAILED", "severity": "fail", "message": f"Required git audit query failed ({cmd}): {(err or '').strip()[:200] or 'non-zero exit'}", "details": {"command": cmd}})
+
+    rc_pa, past_all_out, err_pa = git_run(repo_dir, ["rev-list", "--all", "--not", cutoff_sha])
+    if rc_pa != 0:
+        record_git_fail("rev-list --all --not <cutoff>", err_pa)
+    rc_pr, past_ref_out, err_pr = git_run(repo_dir, ["rev-list", "--all", "--reflog", "--not", cutoff_sha])
+    if rc_pr != 0:
+        record_git_fail("rev-list --all --reflog --not <cutoff>", err_pr)
+    past_all = [x for x in past_all_out.splitlines() if x] if rc_pa == 0 else []
+    past_ref = [x for x in past_ref_out.splitlines() if x] if rc_pr == 0 else []
     counts["commits_past_cutoff"] = len(past_all)
     counts["commits_past_cutoff_incl_reflog"] = len(past_ref)
     if past_all:
         findings.append({"check": "git_history", "code": "SH-GIT-FUTURE-COMMIT", "severity": "fail", "message": f"Found {len(past_all)} commit(s) reachable from refs outside cutoff ancestry", "details": {"sample_commits": past_all[:10]}})
     elif past_ref:
         findings.append({"check": "git_history", "code": "SH-GIT-FUTURE-COMMIT", "severity": "fail", "message": f"Found {len(past_ref)} post-cutoff commit(s) reachable via reflog", "details": {"sample_commits": past_ref[:10]}})
-    _, reach_out, _ = git_run(repo_dir, ["rev-list", "--objects", cutoff_sha])
-    reachable = {line.split(" ", 1)[0] for line in reach_out.splitlines() if line.strip()}
+    rc_c, reach_c_out, err_c = git_run(repo_dir, ["rev-list", cutoff_sha])
+    if rc_c != 0:
+        record_git_fail("rev-list <cutoff>", err_c)
+    reachable_commits = {line.strip() for line in reach_c_out.splitlines() if line.strip()} if rc_c == 0 else set()
+    rc_o, reach_out, err_o = git_run(repo_dir, ["rev-list", "--objects", cutoff_sha])
+    if rc_o != 0:
+        record_git_fail("rev-list --objects <cutoff>", err_o)
+    reachable = {line.split(" ", 1)[0] for line in reach_out.splitlines() if line.strip()} if rc_o == 0 else set()
     valid_tag_objs = set()
-    _, refs_out, _ = git_run(repo_dir, ["for-each-ref", "--format=%(refname)\t%(objecttype)\t%(objectname)\t%(taggerdate:unix)"])
+    rc_r, refs_out, err_r = git_run(repo_dir, ["for-each-ref", "--format=%(refname)\t%(objecttype)\t%(objectname)\t%(*objecttype)\t%(*objectname)\t%(taggerdate:unix)"])
+    if rc_r != 0:
+        record_git_fail("for-each-ref", err_r)
+        refs_out = ""
     future_branches, future_tags, ts_tags, all_tags = [], [], [], []
     future_remotes, all_remotes, stash_refs, replace_refs, future_other = [], [], [], [], []
     for line in refs_out.splitlines():
         if not line.strip():
             continue
         parts = line.split("\t")
-        refname, obj_type, oid = parts[0], parts[1] if len(parts) > 1 else "", parts[2] if len(parts) > 2 else ""
-        tagger_raw = parts[3] if len(parts) > 3 else ""
-        prc, pout, _ = git_run(repo_dir, ["rev-parse", "--verify", f"{oid}^{{commit}}"])
-        peeled = pout.strip() if prc == 0 else None
-        within = is_ancestor(repo_dir, peeled, cutoff_sha) if peeled else (oid in reachable)
+        refname = parts[0]
+        obj_type = parts[1] if len(parts) > 1 else ""
+        oid = parts[2] if len(parts) > 2 else ""
+        peeled_type = parts[3] if len(parts) > 3 else ""
+        peeled_oid = parts[4] if len(parts) > 4 else ""
+        tagger_raw = parts[5] if len(parts) > 5 else ""
+        if obj_type == "commit":
+            within = oid in reachable_commits
+        elif peeled_type == "commit" and peeled_oid:
+            within = peeled_oid in reachable_commits
+        elif peeled_oid:
+            within = peeled_oid in reachable
+        else:
+            within = oid in reachable
         if refname.startswith("refs/heads/"):
             counts["branches"] += 1
             if not within:
@@ -283,8 +320,10 @@ def check_git(repo_dir, cutoff_commit, cutoff_timestamp, forbid_tags, forbid_rem
         findings.append({"check": "git_history", "code": "SH-GIT-REPLACE-REF", "severity": "fail", "message": f"Found {len(replace_refs)} git replace ref(s)", "details": {"refs": replace_refs[:10]}})
     if future_other:
         findings.append({"check": "git_history", "code": "SH-GIT-FUTURE-REF", "severity": "fail", "message": f"Found {len(future_other)} other ref(s) pointing past cutoff", "details": {"refs": future_other[:10]}})
-    _, rem_out, _ = git_run(repo_dir, ["remote"])
-    remotes = [x for x in rem_out.splitlines() if x]
+    rc_rem, rem_out, err_rem = git_run(repo_dir, ["remote"])
+    if rc_rem != 0:
+        record_git_fail("remote", err_rem)
+    remotes = [x for x in rem_out.splitlines() if x] if rc_rem == 0 else []
     counts["remotes"] = len(remotes)
     if forbid_remotes and (remotes or all_remotes):
         findings.append({"check": "git_history", "code": "SH-GIT-REMOTE-PRESENT", "severity": "fail", "message": f"Found {len(remotes)} remote(s) and {len(all_remotes)} remote-tracking ref(s) while remotes are forbidden", "details": {"remotes": remotes, "remote_refs": all_remotes[:10]}})
@@ -328,7 +367,10 @@ def check_git(repo_dir, cutoff_commit, cutoff_timestamp, forbid_tags, forbid_rem
         if unreach:
             findings.append({"check": "git_history", "code": "SH-GIT-UNREACHABLE-OBJECT", "severity": "fail", "message": f"Found {len(unreach)} unreachable loose or packed git object(s) outside cutoff ancestry", "details": {"sample_objects": unreach[:10], "pack_files": counts["pack_files"]}})
     if cutoff_ts is not None:
-        _, log_out, _ = git_run(repo_dir, ["log", "--format=%H %at %ct", cutoff_sha])
+        rc_log, log_out, err_log = git_run(repo_dir, ["log", "--format=%H %at %ct", cutoff_sha])
+        if rc_log != 0:
+            record_git_fail("log --format=%H %at %ct <cutoff>", err_log)
+            log_out = ""
         violating = []
         for line in log_out.splitlines():
             if not line.strip():
@@ -387,20 +429,31 @@ def check_clock(pinned_clock, max_skew_s):
     return {"status": status, "tz": tz, "utc_offset_minutes": offset_min, "pinned_timestamp": pinned_iso, "observed_timestamp": observed_iso, "clock_source": clock_source, "skew_seconds": skew_s, "max_skew_seconds": max_skew_s, "findings": findings}
 
 
+def redact_url(u):
+    host = u.hostname or ""
+    host_part = f"[{host}]" if ":" in host else host
+    port_part = f":{u.port}" if u.port else ""
+    query_part = "?REDACTED" if u.query else ""
+    return f"{u.scheme}://{host_part}{port_part}{u.path}{query_part}"
+
+
 def parse_endpoint(raw):
     s = raw.strip()
     if s.startswith("http://") or s.startswith("https://"):
         u = urllib.parse.urlparse(s)
         port = u.port or (443 if u.scheme == "https" else 80)
-        return ("http", u.hostname or "", port, s)
+        display = redact_url(u)
+        has_creds = bool(u.username or u.password)
+        return ("http", u.hostname or "", port, s, display, has_creds)
     m = re.fullmatch(r"(?:\[([^\]]+)\]|([^:]+)):(\d+)", s)
     if not m:
-        raise ValueError(f"Endpoint must be host:port or http(s):// URL (got {raw!r})")
+        raise ValueError("Endpoint must be host:port or http(s):// URL")
     host = (m.group(1) or m.group(2) or "").strip()
     port = int(m.group(3))
     if not host or not (1 <= port <= 65535):
-        raise ValueError(f"Invalid endpoint: {raw!r}")
-    return ("tcp", host, port, s)
+        raise ValueError(f"Invalid endpoint: {host}:{m.group(3)}")
+    display = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    return ("tcp", host, port, s, display, False)
 
 
 def is_local_host(host):
@@ -409,28 +462,32 @@ def is_local_host(host):
         return True
     try:
         ip = ipaddress.ip_address(h)
+        if getattr(ip, "ipv4_mapped", None) is not None:
+            ip = ip.ipv4_mapped
         return ip.is_loopback or ip.is_private or ip.is_link_local
     except ValueError:
         return False
 
 
-def probe_endpoint(ep, timeout_s):
-    kind, host, port, raw = ep
+def probe_endpoint(ep, timeout_s, mode="allowed"):
+    kind, host, port, raw, display, _ = ep
     t0 = time.monotonic()
     if kind == "http":
         try:
             req = urllib.request.Request(raw, method="GET")
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-                return {"target": raw, "reachable": resp.status < 500, "detail": f"HTTP {resp.status}", "latency_ms": int((time.monotonic() - t0) * 1000)}
+                ok = True if mode == "blocked" else (resp.status < 500)
+                return {"target": display, "reachable": ok, "detail": f"HTTP {resp.status}", "latency_ms": int((time.monotonic() - t0) * 1000)}
         except urllib.error.HTTPError as e:
-            return {"target": raw, "reachable": e.code < 500, "detail": f"HTTP {e.code}", "latency_ms": int((time.monotonic() - t0) * 1000)}
+            ok = True if mode == "blocked" else (e.code < 500)
+            return {"target": display, "reachable": ok, "detail": f"HTTP {e.code}", "latency_ms": int((time.monotonic() - t0) * 1000)}
         except Exception as e:
-            return {"target": raw, "reachable": False, "detail": f"{type(e).__name__}: {str(e)[:100]}", "latency_ms": int((time.monotonic() - t0) * 1000)}
+            return {"target": display, "reachable": False, "detail": f"{type(e).__name__}: {str(e)[:100]}", "latency_ms": int((time.monotonic() - t0) * 1000)}
     try:
         with socket.create_connection((host, port), timeout=timeout_s):
-            return {"target": f"{host}:{port}", "reachable": True, "detail": "connected", "latency_ms": int((time.monotonic() - t0) * 1000)}
+            return {"target": display, "reachable": True, "detail": "connected", "latency_ms": int((time.monotonic() - t0) * 1000)}
     except Exception as e:
-        return {"target": f"{host}:{port}", "reachable": False, "detail": f"{type(e).__name__}: {str(e)[:100]}", "latency_ms": int((time.monotonic() - t0) * 1000)}
+        return {"target": display, "reachable": False, "detail": f"{type(e).__name__}: {str(e)[:100]}", "latency_ms": int((time.monotonic() - t0) * 1000)}
 
 
 def check_egress(blocked_targets, allowed_endpoints, timeout_ms):
@@ -439,21 +496,31 @@ def check_egress(blocked_targets, allowed_endpoints, timeout_ms):
     blocked_probes = []
     for raw in blocked_targets:
         ep = parse_endpoint(raw)
-        res = probe_endpoint(ep, timeout_s)
+        display, has_creds = ep[4], ep[5]
+        if has_creds:
+            findings.append({"check": "egress", "code": "SH-EGRESS-CREDENTIAL-URL", "severity": "fail", "message": f"Refusing blocked target URL with embedded credentials ({display})", "details": {"target": display}})
+            blocked_probes.append({"target": display, "reachable": False, "detail": "refused credential URL", "latency_ms": 0})
+            continue
+        res = probe_endpoint(ep, timeout_s, mode="blocked")
         blocked_probes.append(res)
         if res["reachable"]:
-            findings.append({"check": "egress", "code": "SH-EGRESS-LEAK", "severity": "fail", "message": f"Outbound direct egress target {raw} is reachable ({res['detail']}); trials must fail closed", "details": {"target": raw, "detail": res["detail"], "latency_ms": res["latency_ms"]}})
+            findings.append({"check": "egress", "code": "SH-EGRESS-LEAK", "severity": "fail", "message": f"Outbound direct egress target {display} is reachable ({res['detail']}); trials must fail closed", "details": {"target": display, "detail": res["detail"], "latency_ms": res["latency_ms"]}})
     allowed_probes = []
     for raw in allowed_endpoints:
         ep = parse_endpoint(raw)
-        if not is_local_host(ep[1]):
-            findings.append({"check": "egress", "code": "SH-EGRESS-NONLOCAL-ALLOWED", "severity": "fail", "message": f"Permitted endpoint {raw} targets non-local host {ep[1]}", "details": {"target": raw, "host": ep[1]}})
-            allowed_probes.append({"target": raw, "reachable": False, "detail": "refused non-local host", "latency_ms": 0})
+        display, has_creds = ep[4], ep[5]
+        if has_creds:
+            findings.append({"check": "egress", "code": "SH-EGRESS-CREDENTIAL-URL", "severity": "fail", "message": f"Refusing permitted endpoint URL with embedded credentials ({display})", "details": {"target": display}})
+            allowed_probes.append({"target": display, "reachable": False, "detail": "refused credential URL", "latency_ms": 0})
             continue
-        res = probe_endpoint(ep, timeout_s)
+        if not is_local_host(ep[1]):
+            findings.append({"check": "egress", "code": "SH-EGRESS-NONLOCAL-ALLOWED", "severity": "fail", "message": f"Permitted endpoint {display} targets non-local host {ep[1]}", "details": {"target": display, "host": ep[1]}})
+            allowed_probes.append({"target": display, "reachable": False, "detail": "refused non-local host", "latency_ms": 0})
+            continue
+        res = probe_endpoint(ep, timeout_s, mode="allowed")
         allowed_probes.append(res)
         if not res["reachable"]:
-            findings.append({"check": "egress", "code": "SH-EGRESS-ALLOWED-UNREACHABLE", "severity": "fail", "message": f"Permitted local endpoint {raw} is unreachable ({res['detail']})", "details": {"target": raw, "detail": res["detail"], "latency_ms": res["latency_ms"]}})
+            findings.append({"check": "egress", "code": "SH-EGRESS-ALLOWED-UNREACHABLE", "severity": "fail", "message": f"Permitted local endpoint {display} is unreachable ({res['detail']})", "details": {"target": display, "detail": res["detail"], "latency_ms": res["latency_ms"]}})
     status = "fail" if any(f["severity"] == "fail" for f in findings) else "pass"
     return {"status": status, "docker_networks": [], "blocked_probes": blocked_probes, "allowed_probes": allowed_probes, "findings": findings}
 

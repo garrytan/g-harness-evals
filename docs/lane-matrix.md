@@ -39,8 +39,9 @@ Passing `--baseline <baseline-matrix.json>` compares each slice against a record
 - `REG-COST-MEDIAN-SPIKE` / `REG-COST-MEAN-SPIKE`: slice median or mean cost increased by more than `20%` (`--max-cost-spike`)
 - `REG-LATENCY-MEDIAN-SPIKE` / `REG-LATENCY-P95-SPIKE`: slice median or p95 latency increased by more than `20%` (`--max-latency-spike`)
 - `REG-SLICE-MISSING`: a baseline Regression-lane slice is absent or unscored in the current run
+- `REG-TASK-COVERAGE-DROP`: one or more tasks scored in the baseline slice are missing or unscored in the current run
 
-Pass `--regression-lane-only` to restrict alarms to slices whose baseline lane is `regression`, and pass `--fail-on-regression` to exit with status `1` whenever any alarm fires.
+Pass `--regression-lane-only` to restrict alarms to slices whose baseline lane is `regression`, and pass `--fail-on-regression` (requires `--baseline`) to exit with status `1` whenever any alarm fires. Runs whose manifest (explicit `--manifest` or sibling `manifest.json`) marks `sealed: true` or `split: "heldout"` are refused before printing task identifiers.
 
 ## CLI usage
 

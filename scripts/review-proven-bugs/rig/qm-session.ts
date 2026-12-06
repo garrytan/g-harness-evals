@@ -495,7 +495,7 @@ async function main(): Promise<number> {
   try { sandboxScope = memberScope(images.core.name); } catch (e) { console.error('qm-session: ' + String((e as Error).message)); return 3; }
   writeFileSync(join(out, 'qm', 'preflight.json'), JSON.stringify({ images, ...image, sandbox_scope: sandboxScope }, null, 2) + '\n');
   if (image.problems.length) { console.error('qm-session: unit image: ' + image.problems.join('; ')); return 3; }
-  try { checkReviewUnitHygiene(unit.repo, join(out, 'qm', 'sandbox-hygiene.json')); } catch (e) { console.error('qm-session: ' + String((e as Error).message)); return 3; }
+  try { checkReviewUnitHygiene(unit.repo, join(out, 'qm', 'sandbox-hygiene.json'), typeof unit.json.head === 'string' && unit.json.head ? { cutoffCommit: unit.json.head } : undefined); } catch (e) { console.error('qm-session: ' + String((e as Error).message)); return 3; }
 
   const inspectInternal = (name: string) => { const r = docker('network', 'inspect', '-f', '{{.Internal}}', name); return r.status === 0 ? r.stdout.trim() : null; };
   const containerNetworks = (name: string): string[] => {

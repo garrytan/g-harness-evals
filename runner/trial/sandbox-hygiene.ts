@@ -84,7 +84,12 @@ export async function runRunnerSandboxPreflight(opts: {
       : false,
     clock: { env: opts.env, pinnedTimestamp: opts.pinnedTimestamp },
     egress: opts.checkEgress || opts.dockerNetwork
-      ? { dockerNetwork: opts.dockerNetwork, blockedTargets: opts.blockedTargets, allowedEndpoints: opts.allowedEndpoints }
+      ? {
+          dockerNetwork: opts.dockerNetwork,
+          // When only dockerNetwork is provided on an online host, inspect Docker --internal without host TCP probes.
+          blockedTargets: opts.blockedTargets !== undefined ? opts.blockedTargets : (opts.checkEgress ? undefined : []),
+          allowedEndpoints: opts.allowedEndpoints,
+        }
       : false,
     outPath: opts.outPath,
   });

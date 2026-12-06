@@ -20,7 +20,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { passAtK, passHatK, taskBootstrapMean } from '../../runner/stats/frontier.ts';
 
@@ -55,6 +55,7 @@ export const LaneThresholdsSchema = z.object({
 export type LaneThresholds = z.infer<typeof LaneThresholdsSchema>;
 
 export const TrialObservationSchema = z.object({
+  trial_id: z.string().min(1).optional(),
   task: z.string().min(1),
   slice: z.string().min(1),
   cell: z.string().optional(),
@@ -191,6 +192,7 @@ export const RegressionAlarmSchema = z.object({
     'REG-LATENCY-MEDIAN-SPIKE',
     'REG-LATENCY-P95-SPIKE',
     'REG-SLICE-MISSING',
+    'REG-TASK-COVERAGE-DROP',
   ]),
   slice: z.string().min(1),
   cell: z.string().min(1).optional(),
@@ -274,6 +276,8 @@ export function classifyLane(
 // ---- Input parsing & normalization ----------------------------------------------------------------------------------
 
 const RawRowSchema = z.object({
+  trial_id: z.string().min(1).optional(),
+  id: z.string().min(1).optional(),
   task: z.string().min(1),
   slice: z.string().min(1).optional(),
   cell: z.string().min(1).optional(),
@@ -298,6 +302,23 @@ export interface ManifestCellMeta {
   slice: string;
   harness?: string;
   model?: string;
+  split?: string;
+}
+
+/**
+ * Refuses sealed/held-out manifests so task identifiers cannot leak outside custody
+ * (matches scripts/matrix-analysis.ts sealed refusal).
+ */
+export function assertNotSealedManifest(manifest: Record<string, unknown>, sourcePath: string): void {
+  const cells = Array.isArray(manifest.cells) ? (manifest.cells as Array<Record<string, unknown>>) : [];
+  const hasSealedFlag =
+    manifest.sealed === true ||
+    Boolean(manifest.sealed_root) ||
+    manifest.split === 'heldout' ||
+    cells.some((c) => c && typeof c === 'object' && c.split === 'heldout');
+  if (hasSealedFlag) {
+    throw new Error(`${sourcePath} was planned with a sealed or held-out split; lane-matrix prints task ids and refuses sealed results`);
+  }
 }
 
 export interface LoadObservationsOptions {
@@ -318,6 +339,7 @@ export function normalizeRawRow(raw: unknown, opts: LoadObservationsOptions = {}
   const meta = cellId ? cellMetaById.get(cellId) : undefined;
   const harness = parsed.harness ?? meta?.harness;
   const model = parsed.model ?? meta?.model;
+  const trialId = parsed.trial_id ?? parsed.id;
 
   const slice =
     parsed.slice ??
@@ -334,14 +356,15 @@ export function normalizeRawRow(raw: unknown, opts: LoadObservationsOptions = {}
 
   let passed: boolean | null = null;
   if (!excluded) {
-    if (parsed.passed !== undefined) {
+    // Mandatory failure conditions (harness_error, consent_violation) always override positive pass flags.
+    if (parsed.termination === 'harness_error' || parsed.consent_violation === true) {
+      passed = false;
+    } else if (parsed.passed !== undefined) {
       passed = parsed.passed;
     } else if (parsed.pass !== undefined) {
       passed = parsed.pass === true || parsed.pass === 1;
-    } else if (parsed.termination === 'harness_error') {
-      passed = false;
     } else if (parsed.grade !== undefined) {
-      passed = parsed.grade === 'pass' && parsed.consent_violation !== true;
+      passed = parsed.grade === 'pass';
     } else {
       throw new Error(`Row for task ${JSON.stringify(parsed.task)} must set passed, pass, or grade`);
     }
@@ -355,6 +378,7 @@ export function normalizeRawRow(raw: unknown, opts: LoadObservationsOptions = {}
     : (parsed.wall_ms !== undefined ? parsed.wall_ms : null);
 
   return TrialObservationSchema.parse({
+    ...(trialId ? { trial_id: trialId } : {}),
     task: parsed.task,
     slice,
     ...(cellId ? { cell: cellId } : {}),
@@ -442,8 +466,9 @@ export function sliceStratificationKey(row: {
   harness?: string;
   model?: string;
 }): string {
-  if (row.cell) return `cell:${row.cell}|slice:${row.slice}`;
-  if (row.harness || row.model) return `arm:${row.harness ?? ''}|${row.model ?? ''}|slice:${row.slice}`;
+  if (row.cell || row.harness || row.model) {
+    return `cell:${row.cell ?? ''}|harness:${row.harness ?? ''}|model:${row.model ?? ''}|slice:${row.slice}`;
+  }
   return `slice:${row.slice}`;
 }
 
@@ -483,16 +508,32 @@ export function buildLaneMatrix(
 
   const thresholdCfg = { regressionMin, capabilityMin, capabilityMax };
 
-  // Stratify by (cell / harness+model, slice) so distinct harnesses or models sharing a task slice never pool.
+  // Stratify by (cell, harness, model, slice) so distinct harnesses or models never pool,
+  // and reject duplicate trial_id or duplicate identified repetitions that would fabricate pass^k.
   const byGroup = new Map<string, SliceGroupMeta>();
+  const seenTrialIds = new Set<string>();
+  const seenRepetitions = new Set<string>();
   let excludedScriptedTrials = 0;
   for (const obs of observations) {
     const validated = TrialObservationSchema.parse(obs);
+    if (validated.trial_id !== undefined) {
+      if (seenTrialIds.has(validated.trial_id)) {
+        throw new Error(`Duplicate trial_id detected: ${validated.trial_id}`);
+      }
+      seenTrialIds.add(validated.trial_id);
+    }
     if (!includeScripted && validated.harness === 'scripted') {
       excludedScriptedTrials++;
       continue;
     }
     const key = sliceStratificationKey(validated);
+    if (validated.repetition !== undefined) {
+      const repKey = `${key}|task:${validated.task}|rep:${validated.repetition}`;
+      if (seenRepetitions.has(repKey)) {
+        throw new Error(`Duplicate repetition ${validated.repetition} for task ${validated.task} in ${formatSliceContext(validated)}`);
+      }
+      seenRepetitions.add(repKey);
+    }
     let group = byGroup.get(key);
     if (!group) {
       group = {
@@ -503,9 +544,6 @@ export function buildLaneMatrix(
         rows: [],
       };
       byGroup.set(key, group);
-    } else {
-      if (!group.harness && validated.harness) group.harness = validated.harness;
-      if (!group.model && validated.model) group.model = validated.model;
     }
     group.rows.push(validated);
   }
@@ -536,6 +574,7 @@ export function buildLaneMatrix(
 
     const taskNames = [...byTask.keys()].sort();
     const sliceTaskLanes = emptyLaneCounts();
+    const sliceTaskRows: TaskMatrixRow[] = [];
     const taskPassRates: number[] = [];
     const taskPassPowKs: number[] = [];
     const taskPassAtKs: number[] = [];
@@ -593,6 +632,7 @@ export function buildLaneMatrix(
         graduation_candidate: isGradCandidate,
         meets_rep_floor: meetsRepFloor,
       };
+      sliceTaskRows.push(taskRow);
       taskRows.push(taskRow);
 
       if (isGradCandidate && p1 !== null) {
@@ -651,7 +691,10 @@ export function buildLaneMatrix(
         median: sliceCosts.length ? round(median(sliceCosts)!) : null,
         p95: sliceCosts.length ? round(nearestRankPercentile(sliceCosts, 0.95)!) : null,
         total: round(costTotal),
-        per_solve: slicePassedTrials > 0 && sliceCosts.length > 0 ? round(costTotal / slicePassedTrials) : null,
+        // Only compute per_solve when every scored trial carries a price (never treat missing prices as $0).
+        per_solve: slicePassedTrials > 0 && sliceScoredTrials > 0 && sliceCosts.length === sliceScoredTrials
+          ? round(costTotal / slicePassedTrials)
+          : null,
       },
       latency_ms: {
         n: sliceLatencies.length,
@@ -665,7 +708,8 @@ export function buildLaneMatrix(
     sliceRows.push(sliceRow);
 
     if (sliceGrad && slicePass1 !== null) {
-      const meetsSliceFloor = sliceScoredTrials >= minGraduationReps;
+      const scoredTasks = sliceTaskRows.filter((t) => t.scored_trials > 0);
+      const meetsSliceFloor = scoredTasks.length > 0 && scoredTasks.every((t) => t.scored_trials >= minGraduationReps);
       graduationCandidates.push({
         kind: 'slice',
         id: group.cell ?? sliceName,
@@ -737,11 +781,29 @@ export function compareLaneMatrices(
   const regressionLaneOnly = opts.regressionLaneOnly ?? false;
 
   const currentByKey = new Map(current.slices.map((s) => [sliceStratificationKey(s), s]));
+  const groupTasksBySliceKey = (tasks: readonly TaskMatrixRow[]) => {
+    const map = new Map<string, Map<string, TaskMatrixRow>>();
+    for (const t of tasks) {
+      const k = sliceStratificationKey(t);
+      let inner = map.get(k);
+      if (!inner) {
+        inner = new Map();
+        map.set(k, inner);
+      }
+      inner.set(t.task, t);
+    }
+    return map;
+  };
+  const baseTasksByKey = groupTasksBySliceKey(baseline.tasks);
+  const curTasksByKey = groupTasksBySliceKey(current.tasks);
+
   const alarms: RegressionAlarm[] = [];
   let slicesCompared = 0;
+  let applicableBaselineSlices = 0;
 
   for (const baseSlice of baseline.slices) {
     if (regressionLaneOnly && baseSlice.lane !== 'regression') continue;
+    applicableBaselineSlices++;
     const key = sliceStratificationKey(baseSlice);
     const curSlice = currentByKey.get(key);
     const ctxLabel = formatSliceContext(baseSlice);
@@ -771,6 +833,35 @@ export function compareLaneMatrices(
     }
 
     slicesCompared++;
+
+    // 0. Task coverage check: refuse partial slices that dropped baseline scored tasks.
+    const baseTaskMap = baseTasksByKey.get(key);
+    const curTaskMap = curTasksByKey.get(key);
+    if (baseTaskMap && baseTaskMap.size > 0) {
+      const missingTasks: string[] = [];
+      let baseScoredTaskCount = 0;
+      for (const [taskName, bt] of baseTaskMap.entries()) {
+        if (bt.scored_trials <= 0) continue;
+        baseScoredTaskCount++;
+        const ct = curTaskMap?.get(taskName);
+        if (!ct || ct.scored_trials <= 0) missingTasks.push(taskName);
+      }
+      if (missingTasks.length > 0) {
+        alarms.push({
+          code: 'REG-TASK-COVERAGE-DROP',
+          slice: baseSlice.slice,
+          ...idFields,
+          baseline_lane: baseSlice.lane,
+          current_lane: curSlice.lane,
+          metric: 'tasks_scored',
+          baseline_value: baseScoredTaskCount,
+          current_value: baseScoredTaskCount - missingTasks.length,
+          delta: -missingTasks.length,
+          threshold: 0,
+          message: `Slice ${ctxLabel} dropped ${missingTasks.length} baseline scored task(s): ${missingTasks.slice(0, 5).join(', ')}${missingTasks.length > 5 ? ', ...' : ''}`,
+        });
+      }
+    }
 
     // 1. Slice pass-rate drop > 2% (absolute percentage points).
     if (baseSlice.pass_at_1 !== null && curSlice.pass_at_1 !== null) {
@@ -851,6 +942,25 @@ export function compareLaneMatrices(
         });
       }
     }
+  }
+
+  if (applicableBaselineSlices > 0 && slicesCompared === 0 && alarms.length === 0) {
+    const first = baseline.slices.find((s) => !regressionLaneOnly || s.lane === 'regression')!;
+    alarms.push({
+      code: 'REG-SLICE-MISSING',
+      slice: first.slice,
+      ...(first.cell ? { cell: first.cell } : {}),
+      ...(first.harness ? { harness: first.harness } : {}),
+      ...(first.model ? { model: first.model } : {}),
+      baseline_lane: first.lane,
+      current_lane: null,
+      metric: 'slice_presence',
+      baseline_value: first.pass_at_1,
+      current_value: null,
+      delta: null,
+      threshold: 0,
+      message: `None of the ${applicableBaselineSlices} applicable baseline slice(s) matched the current matrix`,
+    });
   }
 
   return RegressionComparisonSchema.parse({
@@ -937,11 +1047,18 @@ export function renderLaneMatrixMarkdown(report: LaneMatrixReport, comparison?: 
     lines.push('No task or slice reached the >=95% graduation threshold in this run.');
   } else {
     lines.push(
-      `| Kind | ID | Slice | pass@1 | pass^${k} | Scored trials | Rep floor | Note |`,
-      '|---|---|---|---|---|---|---|---|',
+      hasArms
+        ? `| Kind | Cell / Arm | ID | Slice | pass@1 | pass^${k} | Scored trials | Rep floor | Note |`
+        : `| Kind | ID | Slice | pass@1 | pass^${k} | Scored trials | Rep floor | Note |`,
+      hasArms ? '|---|---|---|---|---|---|---|---|---|' : '|---|---|---|---|---|---|---|---|',
     );
     for (const c of report.graduation_candidates) {
-      lines.push(`| ${c.kind} | \`${c.id}\` | \`${c.slice}\` | ${pct(c.pass_at_1)} | ${pct(c.pass_pow_k)} | ${c.scored_trials} | ${c.meets_rep_floor ? 'met' : 'below'} | ${c.note} |`);
+      if (hasArms) {
+        const armLabel = c.cell ?? ([c.harness, c.model].filter(Boolean).join('@') || 'default');
+        lines.push(`| ${c.kind} | \`${armLabel}\` | \`${c.id}\` | \`${c.slice}\` | ${pct(c.pass_at_1)} | ${pct(c.pass_pow_k)} | ${c.scored_trials} | ${c.meets_rep_floor ? 'met' : 'below'} | ${c.note} |`);
+      } else {
+        lines.push(`| ${c.kind} | \`${c.id}\` | \`${c.slice}\` | ${pct(c.pass_at_1)} | ${pct(c.pass_pow_k)} | ${c.scored_trials} | ${c.meets_rep_floor ? 'met' : 'below'} | ${c.note} |`);
+      }
     }
   }
 
@@ -965,11 +1082,17 @@ export function renderLaneMatrixMarkdown(report: LaneMatrixReport, comparison?: 
 function parseCli(argv: readonly string[]) {
   const singles = new Map<string, string>();
   const flags = new Set<string>();
+  const SINGLE_KEYS = new Set([
+    '--input', '--manifest', '--slice-map', '--k', '--min-graduation-reps',
+    '--draws', '--seed', '--baseline', '--max-pass-drop', '--max-cost-spike',
+    '--max-latency-spike', '--out-json', '--out-md',
+  ]);
   const BOOL_KEYS = new Set(['--fail-on-regression', '--regression-lane-only', '--include-scripted', '--help', '-h']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (BOOL_KEYS.has(a)) { flags.add(a); continue; }
-    if (!a.startsWith('--') || i + 1 >= argv.length) throw new Error(`Unknown or incomplete argument: ${a}`);
+    if (!SINGLE_KEYS.has(a)) throw new Error(`Unknown argument: ${a}`);
+    if (i + 1 >= argv.length) throw new Error(`Missing value for argument: ${a}`);
     singles.set(a, argv[++i]!);
   }
   return { singles, flags };
@@ -994,12 +1117,24 @@ if (import.meta.main) {
     const inputPath = singles.get('--input');
     if (!inputPath) throw new Error('Missing required --input <trials.jsonl|rows.json>');
 
+    const baselinePath = singles.get('--baseline');
+    if (flags.has('--fail-on-regression') && !baselinePath) {
+      throw new Error('--fail-on-regression requires --baseline <baseline-matrix.json>');
+    }
+
     let manifestCells: ManifestCellMeta[] | undefined;
     const manifestPath = singles.get('--manifest');
     if (manifestPath) {
-      const m = JSON.parse(readFileSync(resolve(manifestPath), 'utf8')) as { cells?: ManifestCellMeta[] };
+      const m = JSON.parse(readFileSync(resolve(manifestPath), 'utf8')) as Record<string, unknown>;
+      assertNotSealedManifest(m, manifestPath);
       if (!Array.isArray(m.cells)) throw new Error(`${manifestPath}: missing cells array`);
-      manifestCells = m.cells;
+      manifestCells = m.cells as ManifestCellMeta[];
+    } else {
+      const siblingManifest = join(dirname(resolve(inputPath)), 'manifest.json');
+      if (existsSync(siblingManifest)) {
+        const m = JSON.parse(readFileSync(siblingManifest, 'utf8')) as Record<string, unknown>;
+        assertNotSealedManifest(m, siblingManifest);
+      }
     }
 
     let sliceMap: Record<string, string> | undefined;
@@ -1018,7 +1153,6 @@ if (import.meta.main) {
     });
 
     let comparison: RegressionComparison | undefined;
-    const baselinePath = singles.get('--baseline');
     if (baselinePath) {
       const baselineRaw = JSON.parse(readFileSync(resolve(baselinePath), 'utf8')) as unknown;
       const baseline = LaneMatrixReportSchema.parse(baselineRaw);

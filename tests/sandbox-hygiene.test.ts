@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import {
   checkClock,
   checkEgress,
+  isLocalOrGatewayHost,
   checkGitHistory,
   runSandboxHygiene,
   SANDBOX_HYGIENE_SCHEMA,
@@ -552,5 +553,89 @@ describe('sandbox-hygiene: CLI, shell entrypoint (--in-container), and rig wirin
     expect(day8Receipt.verdict).toBe('fail');
     expect(day8Receipt.checks.clock.status).toBe('skipped');
     expect(day8Receipt.checks.git_history.status).toBe('fail');
+  });
+
+  test('sanitizeGitRepo refuses enclosing repos, linked worktrees, does not run hooks/filters, and preserves alternates objects', () => {
+    // 1. Subdirectory inside an enclosing repo must be refused (never mutate enclosing history).
+    const { dir: parentRepo, baseSha } = makeCleanRepo('enclosing');
+    const nested = join(parentRepo, 'nested-fixture');
+    mkdirSync(nested, { recursive: true });
+    expect(() => sanitizeGitRepo({ repoDir: nested })).toThrow(/no local .git directory/);
+
+    // 2. Linked worktree must be refused.
+    const wtDir = join(tmp, 'linked-wt');
+    git(parentRepo, ['worktree', 'add', '-b', 'wt-branch', wtDir, baseSha]);
+    expect(() => sanitizeGitRepo({ repoDir: wtDir })).toThrow(/standalone directory|linked worktree/);
+
+    // 3. Hostile post-checkout hook and custom smudge filter must NEVER execute during strip.
+    const { dir: hostileRepo, baseSha: hBase } = makeCleanRepo('hostile-hooks');
+    const markerFile = join(tmp, 'pwned-marker.txt');
+    mkdirSync(join(hostileRepo, '.git', 'hooks'), { recursive: true });
+    writeFileSync(join(hostileRepo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\ntouch ${markerFile}\n`, { mode: 0o755 });
+    git(hostileRepo, ['config', 'filter.evil.smudge', `sh -c 'touch ${markerFile}; cat'`]);
+    writeFileSync(join(hostileRepo, '.gitattributes'), '*.txt filter=evil\n');
+    writeFileSync(join(hostileRepo, 'secret.txt'), 'future\n');
+    git(hostileRepo, ['add', '.gitattributes', 'secret.txt']);
+    git(hostileRepo, ['commit', '-m', 'future']);
+    const resHostile = sanitizeGitRepo({ repoDir: hostileRepo, cutoffCommit: hBase, keepBranch: 'main' });
+    expect(resHostile.ok).toBe(true);
+    expect(existsSync(markerFile)).toBe(false);
+
+    // 4. Shared/reference clone using objects/info/alternates materializes cutoff objects before detaching alternates.
+    const sharedDir = join(tmp, 'shared-clone');
+    expect(spawnSync('git', ['clone', '--shared', parentRepo, sharedDir], { env: BASE_GIT_ENV }).status).toBe(0);
+    expect(existsSync(join(sharedDir, '.git', 'objects', 'info', 'alternates'))).toBe(true);
+    const resShared = sanitizeGitRepo({ repoDir: sharedDir, cutoffCommit: baseSha, keepBranch: 'main' });
+    expect(resShared.ok).toBe(true);
+    expect(existsSync(join(sharedDir, '.git', 'objects', 'info', 'alternates'))).toBe(false);
+  });
+
+  test('egress hardening: IPv6 prefix check, HTTP 503 blocked-target leak detection, credential redaction, and Docker-only inspect', async () => {
+    // Public DNS names starting with fc/fd must NOT match IPv6 ULA prefixes.
+    expect(isLocalOrGatewayHost('fcm.googleapis.com')).toBe(false);
+    expect(isLocalOrGatewayHost('fd.example.com')).toBe(false);
+    expect(isLocalOrGatewayHost('::ffff:8.8.8.8')).toBe(false);
+    expect(isLocalOrGatewayHost('::ffff:127.0.0.1')).toBe(true);
+    expect(isLocalOrGatewayHost('fd12:3456:789a::1')).toBe(true);
+
+    // HTTP 503 from a blocked target STILL proves outbound connectivity -> SH-EGRESS-LEAK.
+    const srv = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => new Response('unavailable', { status: 503 }),
+    });
+    try {
+      const blocked503 = await checkEgress({
+        blockedTargets: [`http://127.0.0.1:${srv.port}/status?token=secret-value`],
+        allowedEndpoints: [],
+      });
+      expect(blocked503.status).toBe('fail');
+      expect(blocked503.findings.some((f) => f.code === 'SH-EGRESS-LEAK')).toBe(true);
+      expect(JSON.stringify(blocked503)).not.toContain('secret-value');
+
+      // Credential-bearing URL is refused without persisting credentials.
+      const credRes = await checkEgress({
+        blockedTargets: [],
+        allowedEndpoints: [`http://user:supersecret@127.0.0.1:${srv.port}/health`],
+      });
+      expect(credRes.status).toBe('fail');
+      expect(credRes.findings.some((f) => f.code === 'SH-EGRESS-CREDENTIAL-URL')).toBe(true);
+      expect(JSON.stringify(credRes)).not.toContain('supersecret');
+    } finally {
+      srv.stop(true);
+    }
+
+    // Docker-network-only check inspects --internal without probing public internet from the online host.
+    const dockerOnly = await checkEgress({
+      dockerNetwork: 'he-internal-net',
+      dockerInspect: () => [{ name: 'he-internal-net', internal: true }],
+    });
+    expect(dockerOnly.status).toBe('pass');
+    expect(dockerOnly.blocked_probes).toHaveLength(0);
+
+    // Unknown CLI flag fails closed with exit 2 instead of silently falling back to HEAD.
+    const badCli = spawnSync(process.execPath, [TS_SCRIPT, 'check', '--cutof-commit', 'deadbeef'], { encoding: 'utf8' });
+    expect(badCli.status).toBe(2);
+    expect(badCli.stderr).toContain('Unknown argument');
   });
 });

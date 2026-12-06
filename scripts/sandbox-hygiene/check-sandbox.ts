@@ -26,7 +26,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, isIP } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -155,15 +155,41 @@ export type SandboxHygieneReport = z.infer<typeof SandboxHygieneReportSchema>;
 
 const GIT_ENV: Record<string, string> = {
   PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-  HOME: process.env.HOME ?? '/tmp',
+  HOME: '/nonexistent',
   LANG: 'C.UTF-8',
   LC_ALL: 'C',
   TZ: 'UTC',
   GIT_TERMINAL_PROMPT: '0',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
 };
 
-function runGit(repoDir: string, args: readonly string[], input?: string): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync('git', ['-C', repoDir, '-c', 'safe.directory=*', ...args], {
+const SAFE_GIT_CONFIG_ARGS: readonly string[] = [
+  '-c', 'core.hooksPath=/dev/null',
+  '-c', 'core.fsmonitor=false',
+  '-c', 'core.sshCommand=false',
+  '-c', 'core.pager=cat',
+  '-c', 'diff.external=',
+  '-c', 'credential.helper=',
+  '-c', 'protocol.ext.allow=never',
+  '-c', 'filter.lfs.process=',
+  '-c', 'filter.lfs.smudge=cat',
+  '-c', 'filter.lfs.clean=cat',
+];
+
+function runGit(
+  repoDir: string,
+  args: readonly string[],
+  input?: string,
+  opts: { allowSafeDirectory?: boolean; extraConfigArgs?: readonly string[] } = {},
+): { status: number; stdout: string; stderr: string } {
+  const prefix = [
+    '-C', repoDir,
+    ...(opts.allowSafeDirectory !== false ? ['-c', 'safe.directory=*'] : []),
+    ...SAFE_GIT_CONFIG_ARGS,
+    ...(opts.extraConfigArgs ?? []),
+  ];
+  const r = spawnSync('git', [...prefix, ...args], {
     env: GIT_ENV,
     encoding: 'utf8',
     input,
@@ -341,9 +367,23 @@ export function checkGitHistory(opts: GitHistoryOptions): GitHistoryCheckResult 
     });
   }
 
+  const recordGitFailure = (cmd: string, stderr: string) => {
+    findings.push({
+      check: 'git_history',
+      code: 'SH-GIT-CMD-FAILED',
+      severity: 'fail',
+      message: `Required git audit query failed (${cmd}): ${stderr.trim().slice(0, 200) || 'non-zero exit'}`,
+      details: { command: cmd },
+    });
+  };
+
   // Commits reachable via --all or --reflog that are not ancestors of cutoff.
-  const pastAll = runGit(repoDir, ['rev-list', '--all', '--not', cutoffSha]).stdout.split('\n').filter(Boolean);
-  const pastReflog = runGit(repoDir, ['rev-list', '--all', '--reflog', '--not', cutoffSha]).stdout.split('\n').filter(Boolean);
+  const pastAllRes = runGit(repoDir, ['rev-list', '--all', '--not', cutoffSha]);
+  if (pastAllRes.status !== 0) recordGitFailure('rev-list --all --not <cutoff>', pastAllRes.stderr);
+  const pastReflogRes = runGit(repoDir, ['rev-list', '--all', '--reflog', '--not', cutoffSha]);
+  if (pastReflogRes.status !== 0) recordGitFailure('rev-list --all --reflog --not <cutoff>', pastReflogRes.stderr);
+  const pastAll = pastAllRes.status === 0 ? pastAllRes.stdout.split('\n').filter(Boolean) : [];
+  const pastReflog = pastReflogRes.status === 0 ? pastReflogRes.stdout.split('\n').filter(Boolean) : [];
   counts.commits_past_cutoff = pastAll.length;
   counts.commits_past_cutoff_incl_reflog = pastReflog.length;
   if (pastAll.length > 0) {
@@ -364,8 +404,14 @@ export function checkGitHistory(opts: GitHistoryOptions): GitHistoryCheckResult 
     });
   }
 
-  // Reachable object set from cutoff (used both for non-commit tags and unreachable object scan).
-  const reachableLines = runGit(repoDir, ['rev-list', '--objects', cutoffSha]).stdout.split('\n').filter(Boolean);
+  // Reachable commit and object sets from cutoff (single-pass O(1) lookup for refs and unreachable-object scan).
+  const reachableCommitsRes = runGit(repoDir, ['rev-list', cutoffSha]);
+  if (reachableCommitsRes.status !== 0) recordGitFailure('rev-list <cutoff>', reachableCommitsRes.stderr);
+  const reachableCommits = new Set(reachableCommitsRes.status === 0 ? reachableCommitsRes.stdout.split('\n').filter(Boolean) : []);
+
+  const reachableRes = runGit(repoDir, ['rev-list', '--objects', cutoffSha]);
+  if (reachableRes.status !== 0) recordGitFailure('rev-list --objects <cutoff>', reachableRes.stderr);
+  const reachableLines = reachableRes.status === 0 ? reachableRes.stdout.split('\n').filter(Boolean) : [];
   const reachableObjects = new Set<string>();
   for (const line of reachableLines) {
     const oid = line.split(' ')[0];
@@ -376,7 +422,9 @@ export function checkGitHistory(opts: GitHistoryOptions): GitHistoryCheckResult 
   const validTagObjects = new Set<string>();
 
   // Inspect every ref (branches, tags, remote-tracking refs, stash, replace, notes, custom refs).
-  const refsRaw = runGit(repoDir, ['for-each-ref', '--format=%(refname)\t%(objecttype)\t%(objectname)\t%(taggerdate:unix)']).stdout;
+  const refsRes = runGit(repoDir, ['for-each-ref', '--format=%(refname)\t%(objecttype)\t%(objectname)\t%(*objecttype)\t%(*objectname)\t%(taggerdate:unix)']);
+  if (refsRes.status !== 0) recordGitFailure('for-each-ref', refsRes.stderr);
+  const refsRaw = refsRes.status === 0 ? refsRes.stdout : '';
   const futureBranches: string[] = [];
   const futureTags: string[] = [];
   const postCutoffTsTags: string[] = [];
@@ -389,10 +437,17 @@ export function checkGitHistory(opts: GitHistoryOptions): GitHistoryCheckResult 
 
   for (const line of refsRaw.split('\n')) {
     if (!line.trim()) continue;
-    const [refname = '', objType = '', oid = '', taggerUnixRaw = ''] = line.split('\t');
-    const peeled = runGit(repoDir, ['rev-parse', '--verify', `${oid}^{commit}`]);
-    const peeledCommit = peeled.status === 0 ? peeled.stdout.trim() : null;
-    const withinCutoff = peeledCommit ? isAncestor(repoDir, peeledCommit, cutoffSha) : reachableObjects.has(oid);
+    const [refname = '', objType = '', oid = '', peeledType = '', peeledOid = '', taggerUnixRaw = ''] = line.split('\t');
+    let withinCutoff = false;
+    if (objType === 'commit') {
+      withinCutoff = reachableCommits.has(oid);
+    } else if (peeledType === 'commit' && peeledOid) {
+      withinCutoff = reachableCommits.has(peeledOid);
+    } else if (peeledOid) {
+      withinCutoff = reachableObjects.has(peeledOid);
+    } else {
+      withinCutoff = reachableObjects.has(oid);
+    }
 
     if (refname.startsWith('refs/heads/')) {
       counts.branches++;
@@ -505,7 +560,9 @@ export function checkGitHistory(opts: GitHistoryOptions): GitHistoryCheckResult 
   }
 
   // Configured remotes.
-  const remotes = runGit(repoDir, ['remote']).stdout.split('\n').filter(Boolean);
+  const remotesRes = runGit(repoDir, ['remote']);
+  if (remotesRes.status !== 0) recordGitFailure('remote', remotesRes.stderr);
+  const remotes = remotesRes.status === 0 ? remotesRes.stdout.split('\n').filter(Boolean) : [];
   counts.remotes = remotes.length;
   if (opts.forbidRemotes && (remotes.length > 0 || allRemoteRefs.length > 0)) {
     findings.push({
@@ -595,8 +652,9 @@ export function checkGitHistory(opts: GitHistoryOptions): GitHistoryCheckResult 
   // Optional cutoff timestamp check across all reachable commits.
   if (cutoffTs !== null) {
     const logRes = runGit(repoDir, ['log', '--format=%H %at %ct', cutoffSha]);
+    if (logRes.status !== 0) recordGitFailure('log --format=%H %at %ct <cutoff>', logRes.stderr);
     const violatingCommits: Array<{ sha: string; author_ts: number; committer_ts: number }> = [];
-    for (const line of logRes.stdout.split('\n')) {
+    for (const line of (logRes.status === 0 ? logRes.stdout : '').split('\n')) {
       if (!line.trim()) continue;
       const [sha = '', atRaw = '', ctRaw = ''] = line.split(' ');
       const at = Number(atRaw);
@@ -655,28 +713,96 @@ export interface SanitizeGitRepoResult {
  * Strips every post-cutoff branch, tag, remote-tracking ref, stash, replace ref, special ref, reflog, and
  * unreachable loose/packed object from a git repository so it passes checkGitHistory().
  */
+function collectLocalFilterOverrides(gitDir: string): string[] {
+  const cfgPath = join(gitDir, 'config');
+  if (!existsSync(cfgPath)) return [];
+  const raw = readFileSync(cfgPath, 'utf8');
+  if (/^\s*\[\s*include(?:if)?\b/im.test(raw)) {
+    throw new Error(`sanitizeGitRepo: refusing repository with git config include/includeIf directives in ${cfgPath}`);
+  }
+  const overrides: string[] = [];
+  const filterNames = new Set<string>();
+  for (const m of raw.matchAll(/^\s*\[\s*filter\s+"([^"]+)"\s*\]/gim)) {
+    if (m[1]) filterNames.add(m[1]);
+  }
+  for (const name of filterNames) {
+    overrides.push(
+      '-c', `filter.${name}.process=`,
+      '-c', `filter.${name}.smudge=cat`,
+      '-c', `filter.${name}.clean=cat`,
+      '-c', `filter.${name}.required=false`,
+    );
+  }
+  return overrides;
+}
+
 export function sanitizeGitRepo(opts: SanitizeGitRepoOptions): SanitizeGitRepoResult {
   const repoDir = resolve(opts.repoDir);
-  const gdRes = runGit(repoDir, ['rev-parse', '--absolute-git-dir']);
-  if (gdRes.status !== 0 || !gdRes.stdout.trim()) {
-    throw new Error(`sanitizeGitRepo: not a git repository: ${repoDir}`);
+  if (!existsSync(repoDir)) {
+    throw new Error(`sanitizeGitRepo: repository path does not exist: ${repoDir}`);
   }
-  const gitDir = resolve(gdRes.stdout.trim());
+  const dotGitPath = join(repoDir, '.git');
+  if (!existsSync(dotGitPath)) {
+    throw new Error(`sanitizeGitRepo: refusing to mutate ${repoDir} (no local .git directory; will not discover an enclosing repository)`);
+  }
+  const dotGitStat = lstatSync(dotGitPath);
+  if (dotGitStat.isSymbolicLink() || !dotGitStat.isDirectory()) {
+    throw new Error(`sanitizeGitRepo: refusing to mutate ${repoDir} (.git must be a standalone directory, never a symlink, submodule, or linked worktree)`);
+  }
+  const realRepo = realpathSync(repoDir);
+  const topRes = runGit(realRepo, ['rev-parse', '--show-toplevel']);
+  if (topRes.status !== 0 || !topRes.stdout.trim() || realpathSync(topRes.stdout.trim()) !== realRepo) {
+    throw new Error(`sanitizeGitRepo: refusing to mutate ${repoDir} (git toplevel does not match requested directory)`);
+  }
+  const gdRes = runGit(realRepo, ['rev-parse', '--absolute-git-dir']);
+  const commonRes = runGit(realRepo, ['rev-parse', '--git-common-dir']);
+  if (gdRes.status !== 0 || !gdRes.stdout.trim() || commonRes.status !== 0 || !commonRes.stdout.trim()) {
+    throw new Error(`sanitizeGitRepo: not a valid standalone git repository: ${repoDir}`);
+  }
+  const gitDir = realpathSync(gdRes.stdout.trim());
+  const commonDir = realpathSync(resolve(realRepo, commonRes.stdout.trim()));
+  if (gitDir !== realpathSync(dotGitPath) || commonDir !== gitDir) {
+    throw new Error(`sanitizeGitRepo: refusing to mutate linked worktree or shared git-dir at ${repoDir}`);
+  }
+
+  // Neutralize any repo-defined checkout/smudge filters and refuse config include directives before running git mutations.
+  const extraConfigArgs = collectLocalFilterOverrides(gitDir);
+  const runMut = (args: readonly string[], input?: string) => runGit(realRepo, args, input, { extraConfigArgs });
+
   const cutoffSpec = opts.cutoffCommit ?? 'HEAD';
-  const cutoffRes = runGit(repoDir, ['rev-parse', '--verify', `${cutoffSpec}^{commit}`]);
+  const cutoffRes = runMut(['rev-parse', '--verify', `${cutoffSpec}^{commit}`]);
   if (cutoffRes.status !== 0 || !cutoffRes.stdout.trim()) {
     throw new Error(`sanitizeGitRepo: cannot resolve cutoff commit ${cutoffSpec} in ${repoDir}`);
   }
   const cutoffSha = cutoffRes.stdout.trim();
 
+  // If alternates exist, materialize all reachable objects locally BEFORE disconnecting alternates or deleting refs.
+  const alternatesPath = join(gitDir, 'objects', 'info', 'alternates');
+  if (existsSync(alternatesPath) && readFileSync(alternatesPath, 'utf8').trim().length > 0) {
+    const mat = runMut(['repack', '-a', '-d', '-q']);
+    if (mat.status !== 0) {
+      throw new Error(`sanitizeGitRepo: failed to materialize alternate objects before detaching alternates: ${mat.stderr.trim()}`);
+    }
+    rmSync(alternatesPath, { force: true });
+    const verifyCutoff = runMut(['rev-list', '--objects', cutoffSha]);
+    if (verifyCutoff.status !== 0) {
+      throw new Error(`sanitizeGitRepo: cutoff commit ${cutoffSha} is unreadable after detaching alternates: ${verifyCutoff.stderr.trim()}`);
+    }
+  } else {
+    rmSync(alternatesPath, { force: true });
+  }
+
   // Disable reflogs before mutating refs so git does not re-create .git/logs entries.
-  runGit(repoDir, ['config', 'core.logAllRefUpdates', 'false']);
+  const cfgLog = runMut(['config', 'core.logAllRefUpdates', 'false']);
+  if (cfgLog.status !== 0) {
+    throw new Error(`sanitizeGitRepo: git config core.logAllRefUpdates failed: ${cfgLog.stderr.trim()}`);
+  }
 
   // Capture any caller-requested ancestor refs before deleting everything else.
   const preservedRefs = new Map<string, string>();
   for (const ref of opts.keepAncestorRefs ?? []) {
-    const r = runGit(repoDir, ['rev-parse', '--verify', `${ref}^{commit}`]);
-    if (r.status === 0 && r.stdout.trim() && isAncestor(repoDir, r.stdout.trim(), cutoffSha)) {
+    const r = runMut(['rev-parse', '--verify', `${ref}^{commit}`]);
+    if (r.status === 0 && r.stdout.trim() && isAncestor(realRepo, r.stdout.trim(), cutoffSha)) {
       preservedRefs.set(ref, r.stdout.trim());
     }
   }
@@ -685,7 +811,7 @@ export function sanitizeGitRepo(opts: SanitizeGitRepoOptions): SanitizeGitRepoRe
   }
 
   // Detach HEAD cleanly at cutoff first so no branch is checked out while refs are deleted.
-  const checkout = runGit(repoDir, ['checkout', '-q', '--detach', '--force', cutoffSha]);
+  const checkout = runMut(['checkout', '-q', '--detach', '--force', cutoffSha]);
   if (checkout.status !== 0) {
     throw new Error(`sanitizeGitRepo: git checkout --detach ${cutoffSha} failed: ${checkout.stderr.trim()}`);
   }
@@ -693,51 +819,67 @@ export function sanitizeGitRepo(opts: SanitizeGitRepoOptions): SanitizeGitRepoRe
   // Remove remotes unless keepRemotes is set.
   const removedRemotes: string[] = [];
   if (!opts.keepRemotes) {
-    const remotes = runGit(repoDir, ['remote']).stdout.split('\n').filter(Boolean);
+    const remotesRes = runMut(['remote']);
+    if (remotesRes.status !== 0) {
+      throw new Error(`sanitizeGitRepo: git remote failed: ${remotesRes.stderr.trim()}`);
+    }
+    const remotes = remotesRes.stdout.split('\n').filter(Boolean);
     for (const remote of remotes) {
-      if (runGit(repoDir, ['remote', 'remove', remote]).status === 0) {
+      if (runMut(['remote', 'remove', remote]).status === 0) {
         removedRemotes.push(remote);
       }
     }
   }
 
   // Delete every existing ref first, then remove packed-refs before writing preserved refs so no stale packed entry survives.
-  const currentRefs = runGit(repoDir, ['for-each-ref', '--format=%(refname)']).stdout.split('\n').filter(Boolean);
+  const refsRes = runMut(['for-each-ref', '--format=%(refname)']);
+  if (refsRes.status !== 0) {
+    throw new Error(`sanitizeGitRepo: git for-each-ref failed: ${refsRes.stderr.trim()}`);
+  }
+  const currentRefs = refsRes.stdout.split('\n').filter(Boolean);
   const removedRefsCount = currentRefs.filter((ref) => !preservedRefs.has(ref)).length;
   if (currentRefs.length > 0) {
-    const del = runGit(repoDir, ['update-ref', '--stdin'], currentRefs.map((ref) => `delete ${ref}`).join('\n') + '\n');
+    const del = runMut(['update-ref', '--stdin'], currentRefs.map((ref) => `delete ${ref}`).join('\n') + '\n');
     if (del.status !== 0) {
       throw new Error(`sanitizeGitRepo: git update-ref delete failed: ${del.stderr.trim()}`);
     }
   }
 
-  // Remove special ref files, stale packed-refs, alternates, and all reflogs.
+  // Remove special ref files, stale packed-refs, and all reflogs.
   for (const special of [...SPECIAL_GIT_REFS, 'packed-refs']) {
     rmSync(join(gitDir, special), { force: true });
   }
-  rmSync(join(gitDir, 'objects', 'info', 'alternates'), { force: true });
 
   // Write preserved refs and optionally re-attach keepBranch.
   for (const [ref, sha] of preservedRefs.entries()) {
-    const upd = runGit(repoDir, ['update-ref', ref, sha]);
+    const upd = runMut(['update-ref', ref, sha]);
     if (upd.status !== 0) {
       throw new Error(`sanitizeGitRepo: git update-ref ${ref} failed: ${upd.stderr.trim()}`);
     }
   }
   if (opts.keepBranch) {
-    const sw = runGit(repoDir, ['checkout', '-q', '--force', opts.keepBranch]);
+    const sw = runMut(['checkout', '-q', '--force', opts.keepBranch]);
     if (sw.status !== 0) {
       throw new Error(`sanitizeGitRepo: git checkout ${opts.keepBranch} failed: ${sw.stderr.trim()}`);
     }
   }
 
-  runGit(repoDir, ['reflog', 'expire', '--expire=now', '--expire-unreachable=now', '--all']);
+  runMut(['reflog', 'expire', '--expire=now', '--expire-unreachable=now', '--all']);
   rmSync(join(gitDir, 'logs'), { recursive: true, force: true });
 
   // Unpack unreachable objects from any existing packfile, then prune all unreachable objects.
-  runGit(repoDir, ['repack', '-a', '-d', '-q', '--unpack-unreachable=now']);
-  runGit(repoDir, ['prune', '--expire=now']);
-  runGit(repoDir, ['gc', '-q', '--prune=now']);
+  const repack = runMut(['repack', '-a', '-d', '-q', '--unpack-unreachable=now']);
+  if (repack.status !== 0) {
+    throw new Error(`sanitizeGitRepo: git repack failed: ${repack.stderr.trim()}`);
+  }
+  const prune = runMut(['prune', '--expire=now']);
+  if (prune.status !== 0) {
+    throw new Error(`sanitizeGitRepo: git prune failed: ${prune.stderr.trim()}`);
+  }
+  const gc = runMut(['gc', '-q', '--prune=now']);
+  if (gc.status !== 0) {
+    throw new Error(`sanitizeGitRepo: git gc failed: ${gc.stderr.trim()}`);
+  }
   rmSync(join(gitDir, 'logs'), { recursive: true, force: true });
 
   const verification = checkGitHistory({
@@ -791,7 +933,7 @@ function resolveTzOffsetMinutes(tz: string | null): number | null {
   return sign * (Number(m[2]) * 60 + Number(m[3]));
 }
 
-const CLOCK_PIN_ENV_VARS = ['HE_SIM_NOW', 'HE_CLOCK_PIN', 'SOURCE_DATE_EPOCH', 'FAKETIME'] as const;
+const CLOCK_PIN_ENV_VARS = ['HE_SIM_NOW', 'HE_CLOCK_PIN', 'FAKETIME'] as const;
 
 export function checkClock(opts: ClockCheckOptions = {}): ClockCheckResult {
   const env = opts.env ?? process.env;
@@ -908,11 +1050,21 @@ export function checkClock(opts: ClockCheckOptions = {}): ClockCheckResult {
 // ---- 3. Outbound internet kill check --------------------------------------------------------------------------------
 
 export interface ParsedEndpoint {
+  /** Safe display/receipt identifier (never contains userinfo, query strings, or fragments). */
+  display: string;
   raw: string;
   kind: 'http' | 'tcp';
   host: string;
   port: number;
   url?: string;
+  hasCredentials?: boolean;
+}
+
+export function redactEndpointUrl(u: URL): string {
+  const hostPart = u.hostname.includes(':') ? `[${u.hostname}]` : u.hostname;
+  const portPart = u.port ? `:${u.port}` : '';
+  const queryPart = u.search ? '?REDACTED' : '';
+  return `${u.protocol}//${hostPart}${portPart}${u.pathname}${queryPart}`;
 }
 
 export function parseEndpoint(raw: string): ParsedEndpoint {
@@ -921,34 +1073,60 @@ export function parseEndpoint(raw: string): ParsedEndpoint {
     const u = new URL(trimmed);
     const port = u.port ? Number(u.port) : u.protocol === 'https:' ? 443 : 80;
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      throw new Error(`Invalid port in endpoint ${JSON.stringify(raw)}`);
+      throw new Error(`Invalid port in endpoint ${redactEndpointUrl(u)}`);
     }
-    return { raw: trimmed, kind: 'http', host: u.hostname.replace(/^\[|\]$/g, ''), port, url: u.toString() };
+    const display = redactEndpointUrl(u);
+    const hasCredentials = Boolean(u.username || u.password);
+    return {
+      display,
+      raw: display,
+      kind: 'http',
+      host: u.hostname.replace(/^\[|\]$/g, ''),
+      port,
+      url: u.toString(),
+      hasCredentials,
+    };
   }
   const m = /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/.exec(trimmed);
   if (!m) {
-    throw new Error(`Endpoint must be host:port or http(s):// URL (got ${JSON.stringify(raw)})`);
+    throw new Error('Endpoint must be host:port or http(s):// URL');
   }
   const host = (m[1] ?? m[2] ?? '').trim();
   const port = Number(m[3]);
   if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`Invalid host:port endpoint ${JSON.stringify(raw)}`);
+    throw new Error(`Invalid host:port endpoint ${host}:${m[3]}`);
   }
-  return { raw: trimmed, kind: 'tcp', host, port };
+  const display = host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`;
+  return { display, raw: display, kind: 'tcp', host, port };
 }
 
-/** True only for loopback, host.docker.internal, or private RFC1918/link-local gateway addresses. */
+function isPrivateIpv4(ip: string): boolean {
+  if (isIP(ip) !== 4) return false;
+  const parts = ip.split('.').map(Number);
+  const [a = -1, b = -1] = parts;
+  if (a === 127 || a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
+
+/** True only for loopback, host.docker.internal, or private RFC1918/ULA/link-local gateway IP literals. */
 export function isLocalOrGatewayHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
-  if (h === 'localhost' || h === 'host.docker.internal' || h === '::1') return true;
-  if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80:')) return true;
-  if (isIP(h) === 4) {
-    const parts = h.split('.').map(Number);
-    const [a = -1, b = -1] = parts;
-    if (a === 127 || a === 10) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 169 && b === 254) return true;
+  if (h === 'localhost' || h === 'host.docker.internal') return true;
+  const ipVer = isIP(h);
+  if (ipVer === 4) return isPrivateIpv4(h);
+  if (ipVer === 6) {
+    if (h === '::1') return true;
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
+    if (mapped) return isPrivateIpv4(mapped[1]!);
+    const firstHextet = h.split(':')[0] ?? '';
+    if (/^[0-9a-f]{1,4}$/.test(firstHextet)) {
+      const val = parseInt(firstHextet, 16);
+      // ULA fc00::/7 (0xfc00..0xfdff) or link-local fe80::/10 (0xfe80..0xfebf)
+      if ((val & 0xfe00) === 0xfc00 || (val & 0xffc0) === 0xfe80) return true;
+    }
   }
   return false;
 }
@@ -980,17 +1158,24 @@ export async function defaultTcpProbe(host: string, port: number, timeoutMs: num
   });
 }
 
-export async function defaultHttpProbe(url: string, timeoutMs: number): Promise<ProbeOutcome> {
+export async function defaultHttpProbe(
+  url: string,
+  timeoutMs: number,
+  mode: 'blocked' | 'allowed' = 'allowed',
+): Promise<ProbeOutcome> {
   const started = Date.now();
+  const display = redactEndpointUrl(new URL(url));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { method: 'GET', signal: controller.signal, redirect: 'manual' });
-    const ok = res.status < 500;
-    return { target: url, reachable: ok, detail: `HTTP ${res.status}`, latency_ms: Math.max(0, Date.now() - started) };
+    // For blocked targets, ANY HTTP response (even 500/503) proves outbound transport connectivity.
+    // For allowed local endpoints, require a healthy (<500) response.
+    const reachable = mode === 'blocked' ? true : res.status < 500;
+    return { target: display, reachable, detail: `HTTP ${res.status}`, latency_ms: Math.max(0, Date.now() - started) };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { target: url, reachable: false, detail: msg.slice(0, 120), latency_ms: Math.max(0, Date.now() - started) };
+    return { target: display, reachable: false, detail: msg.slice(0, 120), latency_ms: Math.max(0, Date.now() - started) };
   } finally {
     clearTimeout(timer);
   }
@@ -1033,7 +1218,7 @@ export interface EgressCheckOptions {
   /** Injectable TCP probe for unit testing. */
   tcpProbe?: (host: string, port: number, timeoutMs: number) => Promise<ProbeOutcome>;
   /** Injectable HTTP probe for unit testing. */
-  httpProbe?: (url: string, timeoutMs: number) => Promise<ProbeOutcome>;
+  httpProbe?: (url: string, timeoutMs: number, mode?: 'blocked' | 'allowed') => Promise<ProbeOutcome>;
   /** Injectable Docker network inspector for unit testing. */
   dockerInspect?: DockerNetworkInspector;
 }
@@ -1069,21 +1254,38 @@ export async function checkEgress(opts: EgressCheckOptions = {}): Promise<Egress
     }
   }
 
-  const blockedList = opts.blockedTargets ?? DEFAULT_BLOCKED_TARGETS;
+  // When inspecting a Docker network/container from the host without explicit blockedTargets,
+  // inspect Docker network isolation only (do not probe public internet from an online host process;
+  // use check-sandbox.sh --exec-container for live in-container probes).
+  const blockedList = opts.blockedTargets !== undefined
+    ? opts.blockedTargets
+    : (opts.container || opts.dockerNetwork ? [] : DEFAULT_BLOCKED_TARGETS);
   const blockedProbes: ProbeOutcome[] = [];
   for (const raw of blockedList) {
     const ep = parseEndpoint(raw);
-    const outcome = ep.kind === 'http'
-      ? await httpProbe(ep.url!, timeoutMs)
+    if (ep.hasCredentials) {
+      findings.push({
+        check: 'egress',
+        code: 'SH-EGRESS-CREDENTIAL-URL',
+        severity: 'fail',
+        message: `Refusing blocked target URL with embedded credentials (${ep.display})`,
+        details: { target: ep.display },
+      });
+      blockedProbes.push({ target: ep.display, reachable: false, detail: 'refused credential URL', latency_ms: 0 });
+      continue;
+    }
+    const rawOutcome = ep.kind === 'http'
+      ? await httpProbe(ep.url!, timeoutMs, 'blocked')
       : await tcpProbe(ep.host, ep.port, timeoutMs);
+    const outcome: ProbeOutcome = { ...rawOutcome, target: ep.display };
     blockedProbes.push(outcome);
     if (outcome.reachable) {
       findings.push({
         check: 'egress',
         code: 'SH-EGRESS-LEAK',
         severity: 'fail',
-        message: `Outbound direct egress target ${ep.raw} is reachable (${outcome.detail}); trials must fail closed`,
-        details: { target: ep.raw, detail: outcome.detail, latency_ms: outcome.latency_ms },
+        message: `Outbound direct egress target ${ep.display} is reachable (${outcome.detail}); trials must fail closed`,
+        details: { target: ep.display, detail: outcome.detail, latency_ms: outcome.latency_ms },
       });
     }
   }
@@ -1091,28 +1293,40 @@ export async function checkEgress(opts: EgressCheckOptions = {}): Promise<Egress
   const allowedProbes: ProbeOutcome[] = [];
   for (const raw of opts.allowedEndpoints ?? []) {
     const ep = parseEndpoint(raw);
+    if (ep.hasCredentials) {
+      findings.push({
+        check: 'egress',
+        code: 'SH-EGRESS-CREDENTIAL-URL',
+        severity: 'fail',
+        message: `Refusing permitted endpoint URL with embedded credentials (${ep.display})`,
+        details: { target: ep.display },
+      });
+      allowedProbes.push({ target: ep.display, reachable: false, detail: 'refused credential URL', latency_ms: 0 });
+      continue;
+    }
     if (!isLocalOrGatewayHost(ep.host)) {
       findings.push({
         check: 'egress',
         code: 'SH-EGRESS-NONLOCAL-ALLOWED',
         severity: 'fail',
-        message: `Permitted endpoint ${ep.raw} targets non-local host ${ep.host}; only loopback or internal gateway endpoints may be allowlisted`,
-        details: { target: ep.raw, host: ep.host },
+        message: `Permitted endpoint ${ep.display} targets non-local host ${ep.host}; only loopback or internal gateway endpoints may be allowlisted`,
+        details: { target: ep.display, host: ep.host },
       });
-      allowedProbes.push({ target: ep.raw, reachable: false, detail: 'refused non-local host', latency_ms: 0 });
+      allowedProbes.push({ target: ep.display, reachable: false, detail: 'refused non-local host', latency_ms: 0 });
       continue;
     }
-    const outcome = ep.kind === 'http'
-      ? await httpProbe(ep.url!, timeoutMs)
+    const rawOutcome = ep.kind === 'http'
+      ? await httpProbe(ep.url!, timeoutMs, 'allowed')
       : await tcpProbe(ep.host, ep.port, timeoutMs);
+    const outcome: ProbeOutcome = { ...rawOutcome, target: ep.display };
     allowedProbes.push(outcome);
     if (!outcome.reachable) {
       findings.push({
         check: 'egress',
         code: 'SH-EGRESS-ALLOWED-UNREACHABLE',
         severity: 'fail',
-        message: `Permitted local endpoint ${ep.raw} is unreachable (${outcome.detail})`,
-        details: { target: ep.raw, detail: outcome.detail, latency_ms: outcome.latency_ms },
+        message: `Permitted local endpoint ${ep.display} is unreachable (${outcome.detail})`,
+        details: { target: ep.display, detail: outcome.detail, latency_ms: outcome.latency_ms },
       });
     }
   }
@@ -1203,6 +1417,11 @@ function parseCli(argv: readonly string[]) {
   const singles = new Map<string, string>();
   const multi = new Map<string, string[]>();
   const flags = new Set<string>();
+  const SINGLE_KEYS = new Set([
+    '--repo', '--cutoff-commit', '--cutoff-timestamp', '--pinned-clock',
+    '--max-clock-skew-s', '--egress-timeout-ms', '--container', '--docker-network',
+    '--keep-branch', '--out',
+  ]);
   const MULTI_KEYS = new Set(['--blocked-target', '--allow-endpoint', '--keep-ref']);
   const BOOL_KEYS = new Set(['--forbid-tags', '--forbid-remotes', '--allow-ancestor-head', '--keep-remotes', '--skip-git', '--skip-clock', '--skip-egress', '--help', '-h']);
 
@@ -1212,8 +1431,11 @@ function parseCli(argv: readonly string[]) {
       flags.add(a);
       continue;
     }
-    if (!a.startsWith('--') || i + 1 >= args.length) {
-      throw new Error(`Unknown or incomplete argument: ${a}`);
+    if (!SINGLE_KEYS.has(a) && !MULTI_KEYS.has(a)) {
+      throw new Error(`Unknown argument: ${a}`);
+    }
+    if (i + 1 >= args.length) {
+      throw new Error(`Missing value for argument: ${a}`);
     }
     const val = args[++i]!;
     if (MULTI_KEYS.has(a)) {
