@@ -30,7 +30,7 @@ Both gbrain and plain notes still missed almost every owner fact spoken under a 
   - Four planned Stage-1 trials in `codex-sol-n` never started after a shard spending-cap stop hit a lease-resume bug (`HE-PROXY-003`), leaving `codex-sol-n` with 122 recorded and 121 scored trials across 41 of 42 tasks (merged with `--partial`). Three recorded trials were excluded (1 cap-stop `model_error`, 2 `infra_error`), and `cc-opus-g` recorded 2 timed-out gbrain extraction jobs ([deviations.md](deviations.md)).
   - Bank 2 covers the 4 active frontier harnesses (Claude Code, Codex, OpenClaw, QM) and excludes Hermes and `particle-1`. Because Bank 1 and Bank 2 are two separate synthetic sealed banks, Bank 1 vs Bank 2 numbers are descriptive rather than paired on the same tasks.
   - Pairwise harness-against-harness comparisons remain inside the encrypted archive until release, so no single harness is recommended over the others for chat imports.
-- **Status:** Draft verified results pull request on `garrytan/g-harness-evals` (cross-family claim check recorded on this pull request; model grader audit is not applicable because scoring uses deterministic code on a sealed held-out bank, see [grader-audit.na.json](grader-audit.na.json)).
+- **Status:** Verified results pull request `garrytan/g-harness-evals#38` (cross-family claim check recorded on `#38`; model grader audit is not applicable because scoring uses deterministic code on a sealed held-out bank, see [grader-audit.na.json](grader-audit.na.json)).
 
 ## The concrete case
 
