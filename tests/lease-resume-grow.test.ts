@@ -29,7 +29,7 @@ import {
   usageCost,
   verifyLedger,
 } from '../runner/ledger/budget-ledger.ts';
-import type { UsageLine } from '../runner/proxy/metering-proxy.ts';
+import { MeteringProxy, parseProxyArgs, type UsageLine } from '../runner/proxy/metering-proxy.ts';
 import { buildManifest, loadPrereg, type Cell, type Prereg } from '../runner/run.ts';
 import { RunProxy } from '../runner/trial/proxy.ts';
 import { RUN_EXIT, executeRun, readRecords } from '../runner/trial/run.ts';
@@ -263,6 +263,61 @@ describe('BudgetRun.openLease atomic lease extension on --resume', () => {
     expect(grown.budgetUsd).toBe(10);
     closeLedgers();
     expect(verifyLedger(ledgerPath)).toMatchObject({ ok: true, problems: [] });
+  });
+
+  test('IEEE-754 boundary extension ($1 to $1.000000001) passes verifyLedger and spaces in ledger paths are shell-quoted in hints', () => {
+    const spacedDir = mkdtempSync(join(tmp, 'dir with spaces '));
+    const path = join(spacedDir, 'my ledger.sqlite');
+    BudgetRun.openLease({ runId: 'eps-run', leaseUsd: 1, ledgerPath: path });
+    expect(() => BudgetRun.openLease({ runId: 'eps-run', leaseUsd: 2, ledgerPath: path, allowGrow: true }))
+      .toThrow(/--budget-ledger '[^']*my ledger\.sqlite'/);
+
+    setProgramCap({ ledgerPath: path, programCapUsd: 2, reason: 'epsilon boundary' });
+    const ext = BudgetRun.openLease({ runId: 'eps-run', leaseUsd: 1.000000001, ledgerPath: path, allowGrow: true });
+    expect(ext.budgetUsd).toBe(1.000000001);
+    expect(BudgetRun.leaseExtensions(path, 'eps-run')).toHaveLength(1);
+    closeLedgers();
+    expect(verifyLedger(path)).toMatchObject({ ok: true, problems: [] });
+  });
+
+  test('live MeteringProxy.status() and BudgetRun.summary() reflect an extension performed on the same open lease', () => {
+    const path = ledgerFile('live-status');
+    const first = BudgetRun.openLease({ runId: 'live-run', leaseUsd: 5, ledgerPath: path });
+    const proxy = new MeteringProxy({
+      hostname: '127.0.0.1',
+      port: 0,
+      policy: { lease: first, env: { PATH: process.env.PATH, HOME: tmp }, usageLog: join(tmp, 'live-status.ndjson') },
+    });
+    expect(proxy.status().lease_usd).toBeCloseTo(5, 9);
+    expect(first.summary().budget_usd).toBeCloseTo(5, 9);
+
+    setProgramCap({ ledgerPath: path, programCapUsd: 12, reason: 'live extension' });
+    BudgetRun.openLease({ runId: 'live-run', leaseUsd: 9, ledgerPath: path, allowGrow: true });
+
+    expect(proxy.status().lease_usd).toBeCloseTo(9, 9);
+    expect(first.summary().budget_usd).toBeCloseTo(9, 9);
+  });
+
+  test('parseProxyArgs never treats option values like --run-id --allow-lease-grow as boolean flags', () => {
+    const asValue = parseProxyArgs([
+      '--budget-ledger', '/tmp/a.sqlite',
+      '--lease-usd', '5',
+      '--run-id', '--allow-lease-grow',
+      '--usage-log', '--new-run',
+    ]);
+    expect(asValue.runId).toBe('--allow-lease-grow');
+    expect(asValue.usageLog).toBe('--new-run');
+    expect(asValue.allowLeaseGrow).toBe(false);
+    expect(asValue.newRun).toBe(false);
+
+    const standalone = parseProxyArgs([
+      '--budget-ledger', '/tmp/a.sqlite',
+      '--lease-usd', '5',
+      '--run-id', 'real-run',
+      '--allow-lease-grow',
+    ]);
+    expect(standalone.allowLeaseGrow).toBe(true);
+    expect(standalone.newRun).toBe(false);
   });
 });
 
@@ -516,6 +571,11 @@ forbidden_effects = []
 
       const allRecords = readRecords(runDir);
       expect(allRecords).toHaveLength(3);
+      // Persisted run-summary.json reflects allRecords (trial 2 remains cap_stop: true), while invocation result stays separate.
+      const runSummary = JSON.parse(readFileSync(join(runDir, 'run-summary.json'), 'utf8')) as {
+        trials_recorded: number; trials_planned: number; cap_stop: boolean; complete: boolean;
+      };
+      expect(runSummary).toMatchObject({ trials_recorded: 3, trials_planned: 3, cap_stop: true, complete: false });
 
       closeLedgers();
       expect(verifyLedger(ledgerPath)).toMatchObject({ ok: true, problems: [] });

@@ -138,6 +138,7 @@ export function trialDirFor(runDir: string, trial: Trial): string {
   return join(runDir, 'trials', ...parts.slice(1).map((p) => p.replace(/[^A-Za-z0-9._-]+/g, '-')));
 }
 
+const shellArg = (s: string) => (/^[A-Za-z0-9._/@:+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 const isSingleShot = (cell: Cell) => cell.slice === 'hello' || cell.slice === 'smoke' || cell.slice === SET_T_SLICE;
 /** hello and smoke run through harnesses/run-trial.sh on the default bridge only; set T cells may name the internal network. */
 const isBridgeOnly = (cell: Cell) => cell.slice === 'hello' || cell.slice === 'smoke';
@@ -347,7 +348,7 @@ export async function executeRun(manifest: Manifest, manifestPath: string, opts:
         if (startup?.cap_stop) {
           capStop = true;
           const ledger = proxy?.ledgerPath ?? opts.ledgerPath ?? join(runDir, 'ledger.sqlite');
-          console.error(`HE-BUDGET-001 the metering proxy refused a call for trial ${trial.id} before its harness started: the lease or the program cap in ${ledger} is spent. ${opts.stopOnCap ? 'Stopping: the run is incomplete.' : 'Continuing with the next trial.'} Recovery: raise the cap in the ledger (bun runner/ledger/budget-ledger.ts set-cap --budget-ledger ${ledger} --program-cap-usd <new-cap> --reason "<owner authorization>") and rerun with --resume --lease-usd <new-lease>`);
+          console.error(`HE-BUDGET-001 the metering proxy refused a call for trial ${trial.id} before its harness started: the lease or the program cap in ${ledger} is spent. ${opts.stopOnCap ? 'Stopping: the run is incomplete.' : 'Continuing with the next trial.'} Recovery: raise the cap in the ledger (bun runner/ledger/budget-ledger.ts set-cap --budget-ledger ${shellArg(ledger)} --program-cap-usd <new-cap> --reason "<owner authorization>") and rerun with --resume --lease-usd <new-lease>`);
           if (opts.stopOnCap) { exit = RUN_EXIT.capStop; break; }
         }
         providerStop = providerStopAfter(trial.id, attemptStart);
@@ -372,7 +373,7 @@ export async function executeRun(manifest: Manifest, manifestPath: string, opts:
       if (record.cap_stop) {
         capStop = true;
         const ledger = proxy?.ledgerPath ?? opts.ledgerPath ?? join(runDir, 'ledger.sqlite');
-        console.error(`HE-BUDGET-001 the metering proxy refused a call for trial ${trial.id}: the lease or the program cap in ${ledger} is spent; the trial is recorded as model_error with cap_stop. ${opts.stopOnCap ? 'Stopping: the run is incomplete.' : 'Continuing with the next trial.'} Recovery: raise the cap in the ledger (bun runner/ledger/budget-ledger.ts set-cap --budget-ledger ${ledger} --program-cap-usd <new-cap> --reason "<owner authorization>") and rerun with --resume --lease-usd <new-lease>`);
+        console.error(`HE-BUDGET-001 the metering proxy refused a call for trial ${trial.id}: the lease or the program cap in ${ledger} is spent; the trial is recorded as model_error with cap_stop. ${opts.stopOnCap ? 'Stopping: the run is incomplete.' : 'Continuing with the next trial.'} Recovery: raise the cap in the ledger (bun runner/ledger/budget-ledger.ts set-cap --budget-ledger ${shellArg(ledger)} --program-cap-usd <new-cap> --reason "<owner authorization>") and rerun with --resume --lease-usd <new-lease>`);
         if (opts.stopOnCap) { exit = RUN_EXIT.capStop; break; }
       }
       providerStop = providerStopAfter(trial.id, attemptStart);
@@ -398,9 +399,10 @@ export async function executeRun(manifest: Manifest, manifestPath: string, opts:
   const allRecords = readRecords(runDir), recorded = allRecords.length, ids = new Set(allRecords.map((r) => r.trial_id));
   const lastTrialStop = !!providerStop && selected.every((t) => ids.has(t.id));
   if (lastTrialStop && exit === RUN_EXIT.providerStop) exit = RUN_EXIT.ok;
-  const summary = { run_id: manifest.run_id, finished_at: new Date().toISOString(), trials_recorded: recorded, trials_planned: manifest.trials.length, cap_stop: capStop, ...(providerStop ? { provider_stop: providerStop.provider } : {}), complete: recorded === manifest.trials.length && !capStop, ...(logSections ? { log_sections: true } : {}), ...(opts.capture ? { capture: captureSummary(opts.capture) } : {}) };
+  const anyCapStop = capStop || allRecords.some((r) => r.cap_stop === true);
+  const summary = { run_id: manifest.run_id, finished_at: new Date().toISOString(), trials_recorded: recorded, trials_planned: manifest.trials.length, cap_stop: anyCapStop, ...(providerStop ? { provider_stop: providerStop.provider } : {}), complete: recorded === manifest.trials.length && !anyCapStop, ...(logSections ? { log_sections: true } : {}), ...(opts.capture ? { capture: captureSummary(opts.capture) } : {}) };
   writeAtomic(join(runDir, 'run-summary.json'), JSON.stringify(summary, null, 1) + '\n');
-  log(`run ${manifest.run_id}: ${records.length} trials recorded this invocation; ${summary.trials_recorded}/${summary.trials_planned} total${capStop ? '; incomplete (cap stop)' : ''}${providerStop ? (lastTrialStop ? `; provider stop (${providerStop.provider}) after the last trial, so nothing was left to stop` : `; incomplete (provider stop: ${providerStop.provider})`) : ''}`);
+  log(`run ${manifest.run_id}: ${records.length} trials recorded this invocation; ${summary.trials_recorded}/${summary.trials_planned} total${anyCapStop ? '; incomplete (cap stop)' : ''}${providerStop ? (lastTrialStop ? `; provider stop (${providerStop.provider}) after the last trial, so nothing was left to stop` : `; incomplete (provider stop: ${providerStop.provider})`) : ''}`);
   return { exit, records, skipped, cap_stop: capStop };
 }
 

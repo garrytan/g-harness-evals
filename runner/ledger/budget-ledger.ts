@@ -309,6 +309,7 @@ const fmtCapUsd = (n: number) => {
   const up = Math.ceil((n - 1e-12) * 1e6) / 1e6;
   return fmtUsd(up + 1e-9 < n ? Math.ceil(n * 1e6) / 1e6 : up);
 };
+const shellArg = (s: string) => (/^[A-Za-z0-9._/@:+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
 interface Conn { db: Database; dev: number; ino: number }
 const conns = new Map<string, Conn>();
@@ -845,7 +846,7 @@ export function verifyLedger(ledgerPath: string): VerifyReport {
       const orphanExt = (db.query('SELECT COUNT(*) AS n FROM lease_extensions WHERE run_id NOT IN (SELECT run_id FROM runs)').get() as { n: number }).n;
       if (orphanExt) problems.push(`${orphanExt} lease_extensions rows name no run`);
       const badExt = db.query(`SELECT seq, run_id, previous_budget_usd, new_budget_usd, program_cap_usd, committed_usd
-        FROM lease_extensions WHERE previous_budget_usd <= 0 OR committed_usd < -1e-9 OR program_cap_usd <= 0 OR new_budget_usd <= previous_budget_usd + 1e-9 OR new_budget_usd < committed_usd - 1e-6 OR new_budget_usd > program_cap_usd + 1e-6`).all() as Array<{ seq: number; run_id: string }>;
+        FROM lease_extensions WHERE previous_budget_usd <= 0 OR committed_usd < -1e-9 OR program_cap_usd <= 0 OR (new_budget_usd - previous_budget_usd) <= 1e-9 OR new_budget_usd < committed_usd - 1e-6 OR new_budget_usd > program_cap_usd + 1e-6`).all() as Array<{ seq: number; run_id: string }>;
       for (const e of badExt) problems.push(`lease_extensions seq ${e.seq} (${e.run_id}) has invalid bounds`);
       const runExt = db.query(`SELECT r.run_id, r.budget_usd, MAX(x.new_budget_usd) AS max_ext
         FROM runs r JOIN lease_extensions x ON x.run_id = r.run_id GROUP BY r.run_id`).all() as Array<{ run_id: string; budget_usd: number; max_ext: number }>;
@@ -1086,7 +1087,7 @@ export class BudgetRun {
           const otherNote = otherReserved > 1e-9
             ? ` (other leases reserve $${fmtUsd(otherReserved)}, leaving at most $${fmtUsd(maxForRun)} for this lease)`
             : '';
-          throw new BudgetExceededError(`cannot extend lease ${options.runId} from $${fmtUsd(run.budget_usd)} to $${fmtUsd(options.leaseUsd)}: exceeds the $${fmtUsd(cap)} program cap in ${paths.ledger}${otherNote}. Raise the cap first with: ${CLI} set-cap --budget-ledger ${paths.ledger} --program-cap-usd ${fmtCapUsd(neededCap)} --reason "<why>"`);
+          throw new BudgetExceededError(`cannot extend lease ${options.runId} from $${fmtUsd(run.budget_usd)} to $${fmtUsd(options.leaseUsd)}: exceeds the $${fmtUsd(cap)} program cap in ${paths.ledger}${otherNote}. Raise the cap first with: ${CLI} set-cap --budget-ledger ${shellArg(paths.ledger)} --program-cap-usd ${fmtCapUsd(neededCap)} --reason "<why>"`);
         }
         db.exec(LEASE_EXTENSIONS_SCHEMA);
         db.query('UPDATE runs SET budget_usd = ? WHERE run_id = ?').run(options.leaseUsd, options.runId);
@@ -1207,6 +1208,7 @@ export class BudgetRun {
 
   summary(): RunSummary {
     const { db } = connect(this.ledgerPath);
+    const liveBudget = (db.query('SELECT budget_usd FROM runs WHERE run_id = ?').get(this.runId) as { budget_usd: number } | null)?.budget_usd ?? this.budgetUsd;
     const where = this.participant === null ? 'run_id = ?' : 'run_id = ? AND participant = ?';
     const row = db.query(`SELECT COALESCE(SUM(reserved_usd), 0) AS reserved_usd, COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS actual_usd,
       COALESCE(SUM(actual_usd), 0) AS settled_usd,
@@ -1219,7 +1221,7 @@ export class BudgetRun {
       .get(...(this.participant === null ? [this.runId] : [this.runId, this.participant])) as Omit<RunSummary, 'run_id' | 'budget_usd' | 'ledger_path' | 'program_cap_usd' | 'event_loop_lag_ms' | 'usage_unknown_usd'>;
     const lag = this.lag?.stats() ?? null;
     return {
-      run_id: this.runId, budget_usd: this.budgetUsd, ...row, usage_unknown_usd: row.actual_usd - row.measured_usd, ledger_path: this.ledgerPath, program_cap_usd: currentCap(db),
+      run_id: this.runId, budget_usd: liveBudget, ...row, usage_unknown_usd: row.actual_usd - row.measured_usd, ledger_path: this.ledgerPath, program_cap_usd: currentCap(db),
       event_loop_lag_ms: lag,
       ...(lag ? {} : { event_loop_lag_unavailable: this.lag ? 'no lag samples were taken (the run closed within one sampling interval)' : 'no lag monitor: the run was not started through startPaidRun' }),
     };
