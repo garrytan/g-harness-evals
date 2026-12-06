@@ -131,11 +131,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$prereg" ] && [ -n "$name" ] && [ -n "$cells" ] && [ -n "$lease" ] || { echo "run-shard: --prereg, --name, --cells and --lease-usd are required" >&2; exit 2; }
-python3 - "$lease" <<'PY' || { echo "run-shard: --lease-usd must be a finite positive number (got $lease)" >&2; exit 2; }
-import math, sys
-try: v = float(sys.argv[1])
+# shard.json takes the lease as written, so it must read as a JSON number: float() also takes .5, +2 and 01, which do not.
+python3 - "$lease" <<'PY' || { echo "run-shard: --lease-usd must be a finite positive number written as JSON reads one, such as 5, 0.5 or 1e2 (got $lease)" >&2; exit 2; }
+import json, math, sys
+a = sys.argv[1]
+try: v = json.loads(a)
 except ValueError: sys.exit(1)
-if not (math.isfinite(v) and v > 0): sys.exit(1)
+if a != a.strip() or type(v) not in (int, float) or not (math.isfinite(v) and v > 0): sys.exit(1)
 PY
 [ -f "$prereg" ] || { echo "run-shard: $prereg does not exist" >&2; exit 2; }
 sealed=() sealed_brain=0
@@ -427,31 +429,35 @@ if [ -n "$fw_images" ]; then
     log "first-wow image $tag: $rec"
   done
 fi
-if [ "$resume" -eq 1 ] && [ -f "$out/shard.json" ]; then
+# A launch without --resume beside trials.jsonl continues the shard as a resume does (the runner gets --resume
+# --no-lease-grow below), so it passes the same commit check and is recorded in "resumes" the same way; its lease must be
+# the one shard.json records, since only --resume may raise a lease.
+rerun=0
+[ "$resume" -eq 1 ] || [ ! -f "$out/trials.jsonl" ] || rerun=1
+if { [ "$resume" -eq 1 ] || [ "$rerun" -eq 1 ]; } && [ -f "$out/shard.json" ]; then
   recorded=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['commit'])" "$out/shard.json")
   if [ "$recorded" != "$commit" ] && [ "$amendment" != "$commit" ]; then
     log "resume refused: shard.json records commit $recorded and HEAD is $commit; a resume loads the recorded commit, or names HEAD with --amendment <commit> under a dated amendment"; exit 2
   fi
-  python3 - "$out" "$commit" "$images" "$amendment" "$lease" <<'PY'
+  python3 - "$out" "$commit" "$images" "$amendment" "$lease" "$rerun" <<'PY' || exit 2
 import json, math, sys, datetime
-lv = float(sys.argv[5])
+lv, rerun = float(sys.argv[5]), sys.argv[6] == '1'
 if not (math.isfinite(lv) and lv > 0): sys.exit('run-shard: --lease-usd must be a finite positive number')
 p = sys.argv[1] + '/shard.json'; s = json.load(open(p))
-s.setdefault('resumes', []).append({'at': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'commit': sys.argv[2], 'images': json.loads('{' + sys.argv[3] + '}'), 'amendment': sys.argv[4] or None, 'lease_usd': lv})
+if rerun:
+    res = [r.get('lease_usd') for r in (s.get('resumes') or []) if isinstance(r, dict) and isinstance(r.get('lease_usd'), (int, float))]
+    rec = float(res[-1]) if res else s.get('lease_usd')
+    if isinstance(rec, (int, float)) and math.isfinite(rec) and abs(lv - float(rec)) > 1e-9:
+        sys.exit(f'run-shard: refused: {p} already records lease_usd {rec:g} beside trials.jsonl; pass --resume --lease-usd {lv:g} to extend a lease instead of re-running without --resume')
+s.setdefault('resumes', []).append({'at': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'commit': sys.argv[2], 'images': json.loads('{' + sys.argv[3] + '}'), 'amendment': sys.argv[4] or None, 'lease_usd': lv, **({'without_resume_flag': True} if rerun else {})})
 s.pop('exit', None); s.pop('finished_at', None)
 json.dump(s, open(p, 'w'), indent=1, allow_nan=False); open(p, 'a').write('\n')
 PY
-  log "resume at $commit (recorded $recorded${amendment:+, amendment $amendment})"
-elif [ "$resume" -eq 0 ] && [ -f "$out/trials.jsonl" ] && [ -f "$out/shard.json" ]; then
-  python3 - "$out/shard.json" "$lease" <<'PY' || exit 2
-import json, math, sys
-s = json.load(open(sys.argv[1]))
-req = float(sys.argv[2])
-res = [r.get('lease_usd') for r in (s.get('resumes') or []) if isinstance(r, dict) and isinstance(r.get('lease_usd'), (int, float))]
-rec = float(res[-1]) if res else s.get('lease_usd')
-if isinstance(rec, (int, float)) and math.isfinite(rec) and abs(req - float(rec)) > 1e-9:
-    sys.exit(f'run-shard: refused: {sys.argv[1]} already records lease_usd {rec:g} beside trials.jsonl; pass --resume --lease-usd {req:g} to extend a lease instead of re-running without --resume')
-PY
+  if [ "$rerun" -eq 1 ]; then
+    log "launch without --resume beside trials.jsonl: continuing at $commit (recorded $recorded${amendment:+, amendment $amendment}) under the recorded lease, as a resume that cannot raise it"
+  else
+    log "resume at $commit (recorded $recorded${amendment:+, amendment $amendment})"
+  fi
 else
   sealed_json=""
   [ -z "$sealed_root" ] || sealed_json=$(printf ', "sealed": true, "opening_receipt_sha256": "%s"' "$(sha256sum "$opening_receipt" | cut -d' ' -f1)")

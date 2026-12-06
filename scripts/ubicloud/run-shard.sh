@@ -734,6 +734,43 @@ PY
   if [ -z "$replicate_to" ]; then log "WARNING: no --replicate-to, so the stage ledger is not settled; it still counts the whole lease"; return 0; fi
   python3 "$here/stage_ledger.py" settle "$replicate_to" "$dest" "$rid" "$usd" "$why" || log "WARNING: the stage ledger in $replicate_to was not settled; it still counts the whole lease"
 }
+# reconcile_grow: a harness --resume launch that asked for more than the lease its ledger holds (the proxy refused the
+# increase, or the run never reached the proxy) gets a grow_refused line in leases.jsonl at the amount the pulled
+# ledger.sqlite records, once its VM is destroyed. fanout.sh and the next --resume then count that amount for this resume,
+# so a retry at the real lease is not refused as a shrink and the other shards are not charged for dollars the ledger never
+# granted. The evidence rules are settle_lease's: the shard was seen to exit, its results came back, and no ledger is stale,
+# unreadable or has an unmerged -wal; without that the amount asked for still counts.
+reconcile_grow() {
+  [ "$workload" = harness ] && [ "$exited" -eq 1 ] && [ "$results_pulled" -eq 1 ] && [ -d "$dest/results" ] && [ "$ledger_stale" -eq 0 ] || return 0
+  local out
+  out=$(python3 - "$dest" "$vm" "$(jq1 launched_at)" 2>&1 <<'PY'
+import glob, json, os, sqlite3, sys, time, urllib.parse
+dest, vm, at = sys.argv[1:4]
+p = os.path.join(dest, 'leases.jsonl')
+try: rows = [json.loads(l) for l in open(p) if l.strip()]
+except (OSError, ValueError): sys.exit(0)
+mine = [e for e in rows if isinstance(e, dict) and at and e.get('launched_at') == at and e.get('vm') == vm]
+if not mine or not all(e.get('resume') for e in mine) or any(e.get('grow_refused') for e in mine): sys.exit(0)
+asked = mine[-1].get('lease_usd')
+if not isinstance(asked, (int, float)) or isinstance(asked, bool) or asked <= 0: sys.exit(0)
+held = None
+for f in sorted(glob.glob(os.path.join(dest, 'results', '**', 'ledger.sqlite'), recursive=True)):
+    if os.path.exists(f + '-wal') and os.path.getsize(f + '-wal') > 0: sys.exit(0)
+    try:
+        db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(f), uri=True)
+        for (b,) in db.execute('SELECT budget_usd FROM runs'): held = max(held or 0.0, float(b))
+        db.close()
+    except (sqlite3.Error, TypeError, ValueError): sys.exit(0)
+if held is None or held >= asked - 1e-9: sys.exit(0)
+row = {'lease_usd': held, 'asked_usd': asked, 'launched_at': at, 'vm': vm, 'resume': True, 'grow_refused': True, 'reconciled_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+       'reason': 'the pulled ledger holds a lease of $%g, not the $%g this --resume asked for' % (held, asked), 'by': 'run-shard.sh'}
+if mine[-1].get('reservation'): row['reservation'] = mine[-1]['reservation']
+open(p, 'a').write(json.dumps(row) + '\n')
+print('lease growth not applied: the ledger that came back holds $%g, not the $%g this --resume asked for; the stage cap counts $%g for it' % (held, asked, held))
+PY
+) || { log "WARNING: ${out:-the lease this --resume holds could not be read back; the amount asked for still counts}"; return 0; }
+  [ -z "$out" ] || log "$out"
+}
 teardown() {
   trap "" INT TERM HUP QUIT
   set +e
@@ -875,7 +912,7 @@ PY
     map_event down-failed; mirror
     return 0
   fi
-  [ "$launched" -eq 0 ] || settle_lease
+  [ "$launched" -eq 0 ] || { settle_lease; reconcile_grow; }
   local created=${t_create:-$(jq1 created_epoch)} life=null minutes="" cost=""
   [ -z "$created" ] || life=$(( t_down1 - created ))
   if [ "$life" != null ] && [ -n "$rate" ]; then
@@ -980,7 +1017,8 @@ else
       exit 2
     fi
     # A settled launch counts only what it metered against fanout.sh's stage_cap_usd; a --resume reopens its whole lease,
-    # and only fanout.sh (which sets UBI_STAGE_CHECKED) checks that against the cap. qm-driver checks in stage_ledger.py.
+    # and only fanout.sh checks that against the cap: it sets UBI_STAGE_CHECKED for a shard whose lease it reserved under
+    # stage_cap_usd, and not for a manifest without one, which checks nothing. qm-driver checks in stage_ledger.py.
     # A leases.jsonl that exists but cannot be read is refused too, as fanout.sh refuses it; only a missing one passes, and
     # any exit but 0 (a crash included) refuses.
     if [ "$workload" != qm-driver ] && [ "${UBI_STAGE_CHECKED:-}" != 1 ]; then
@@ -998,6 +1036,9 @@ if os.path.isfile(p):
     except (OSError, ValueError): sys.exit(3)
     if not all(isinstance(e, dict) for e in rows): sys.exit(3)
     freed = {e.get('reservation') for e in rows if e.get('released') and e.get('reservation')}
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+    # a grow_refused line (reconcile_grow, at teardown) names the lease the ledger of a --resume launch really holds
+    granted = {e.get('reservation') or (e.get('launched_at'), e.get('vm')): float(e['lease_usd']) for e in rows if e.get('grow_refused') and num(e.get('lease_usd'))}
     reopens = False
     prior = None
     for e in rows:
@@ -1009,14 +1050,15 @@ if os.path.isfile(p):
             if e.get('launched_at'):
                 reopens = False
                 lv = e.get('lease_usd')
-                if isinstance(lv, (int, float)) and not isinstance(lv, bool) and lv > 0:
-                    prior = max(prior or 0.0, float(lv))
+                if num(lv):
+                    lv = min(float(lv), granted.get(e.get('reservation') or (e.get('launched_at'), e.get('vm')), float(lv)))
+                    prior = max(prior or 0.0, lv)
             continue
         if e.get('launched_at'):
             reopens = False
             lv = e.get('lease_usd')
-            if isinstance(lv, (int, float)) and not isinstance(lv, bool) and lv > 0:
-                prior = max(prior or 0.0, float(lv))
+            # a fresh launch opens its own lease: the one a --resume continues, whatever earlier launches held
+            if num(lv): prior = float(lv)
     if reopens: sys.exit(2)
     if prior is not None:
         if req > prior + 1e-9: print('%g' % prior); sys.exit(4)
@@ -1035,10 +1077,10 @@ PY
       ) || guard_rc=$?
       case $guard_rc in
         0) ;;
-        2) echo "run-shard (ubicloud): refused: the last launch into $dest was settled at what it metered, so a --resume reopens its whole lease, and only fanout.sh checks that against stage_cap_usd; resume it with fanout.sh --resume and the manifest that names this shard" >&2; exit 2 ;;
-        4) echo "run-shard (ubicloud): refused: this --resume raises the lease of $dest from \$$guard_prior to \$$lease, and only fanout.sh checks that against stage_cap_usd; resume it with fanout.sh --resume and the manifest that names this shard" >&2; exit 2 ;;
+        2) echo "run-shard (ubicloud): refused: the last launch into $dest was settled at what it metered, so a --resume reopens its whole lease, and only fanout.sh checks that against stage_cap_usd; resume it with fanout.sh --manifest <file>, where the manifest names this shard, sets stage_cap_usd and has --resume in its options" >&2; exit 2 ;;
+        4) echo "run-shard (ubicloud): refused: this --resume raises the lease of $dest from \$$guard_prior to \$$lease, and only fanout.sh checks that against stage_cap_usd; resume it with fanout.sh --manifest <file>, where the manifest names this shard, sets stage_cap_usd and has --resume in its options" >&2; exit 2 ;;
         5) echo "run-shard (ubicloud): refused: this --resume lowers the lease of $dest from \$$guard_prior to \$$lease (shrinking a lease is refused)" >&2; exit 2 ;;
-        *) echo "run-shard (ubicloud): refused: $dest/leases.jsonl cannot be read, so whether this --resume reopens a settled lease is not known; fix or restore it, or resume with fanout.sh --resume, which refuses it too" >&2; exit 2 ;;
+        *) echo "run-shard (ubicloud): refused: $dest/leases.jsonl cannot be read, so whether this --resume reopens a settled lease is not known; fix or restore it (fanout.sh --manifest <file> with --resume in the manifest's options refuses it too)" >&2; exit 2 ;;
       esac
     fi
   fi

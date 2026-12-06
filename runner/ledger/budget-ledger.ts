@@ -1034,7 +1034,11 @@ export class BudgetRun {
     if (maxOut !== null && !(Number.isInteger(maxOut) && maxOut > 0)) throw new BudgetExceededError('--max-output-tokens must be a positive integer');
     const paths = ledgerPaths(options.ledgerPath);
     const fresh = !existsSync(paths.ledger);
-    ensureLedger(paths, { migrateCapUsd: options.leaseUsd, create: { capUsd: options.leaseUsd, reason: `lease ${options.runId}` }, log: options.log });
+    // A legacy ledger.json migrates at the lease it already records for this id, not at a larger one asked for with
+    // allowGrow, so growing a migrated lease still needs the cap raised with set-cap first.
+    const legacy = options.allowGrow ? legacyState(paths.legacy) : null;
+    const recordedUsd = legacy?.kind === 'ledger' ? legacy.file.runs.find(r => r.run_id === options.runId)?.budget_usd : undefined;
+    ensureLedger(paths, { migrateCapUsd: typeof recordedUsd === 'number' ? Math.min(recordedUsd, options.leaseUsd) : options.leaseUsd, create: { capUsd: options.leaseUsd, reason: `lease ${options.runId}` }, log: options.log });
     write(paths.ledger, `lease ${options.runId}`, db => {
       const meta = (key: string) => (db.query('SELECT value FROM ledger_meta WHERE key = ?').get(key) as { value: string } | null)?.value ?? null;
       const runs = db.query('SELECT run_id, runner, budget_usd, committed_usd, finished_at FROM runs').all() as Array<{ run_id: string; runner: string; budget_usd: number; committed_usd: number; finished_at: string | null }>;

@@ -147,7 +147,11 @@ log() { printf '%(%Y-%m-%dT%H:%M:%SZ)T fanout: %s\n' -1 "$*" >&2; }
 # reservation and the launch that used it count once, and a --resume (read only before "--" in options) continues its
 # shard's last launched lease; outside qm-driver, reserve appends a reopening line ("resume": true, with a reservation id)
 # to each resumed shard's leases.jsonl under the lock, so a settled lease counts in full again before the lock is
-# released, and a resumed shard that never launches gives the reopening back the way a reservation is released. A dest
+# released, and a resumed shard that never launches gives the reopening back the way a reservation is released. A
+# --resume may ask for a higher lease only under --workload harness, whose runner can extend an open lease; when the VM's
+# ledger comes back still holding the earlier lease, run-shard.sh adds a grow_refused line and that resume counts the
+# amount the ledger holds. A shard whose reopening line has not launched or been released, and whose fan-out cannot be
+# shown to have ended (the sweep's proof below), is not resumed by a second fan-out. A dest
 # from before leases.jsonl counts its shard-vm.json lease. "check" runs before any VM call;
 # "reserve" runs before the first launch under an exclusive lock on <dest>/.stage-cap.lock (waiting up to
 # UBI_STAGE_LOCK_SECONDS, default 300), checks again and appends one reservation per shard it launches fresh, printing
@@ -220,33 +224,33 @@ if mode == 'release':
             continue
         print(name)
     sys.exit(0)
-if mode == 'sweep':
+def verdict(c, ctl_root):
+    """(why the fan-out of controller record c is provably dead, None) or (None, why it is not)."""
     import socket
+    host, now, stale = socket.gethostname(), time.time(), float(os.environ.get('UBI_CONTROLLER_STALE_SECONDS') or 900)
+    try: boot = open('/proc/sys/kernel/random/boot_id').read().strip() or None
+    except OSError: boot = None
+    if c.get('host') != host: return None, 'its fan-out ran on host %s, not %s; run the sweep there' % (c.get('host'), host)
+    files = [c.get('lock'), c.get('beat')]
+    if not all(isinstance(f, str) and os.path.dirname(os.path.realpath(f)) == ctl_root for f in files): return None, 'its controller record names files outside %s' % ctl_root
+    if not boot or not c.get('boot_id'): return None, 'no boot id to compare, so its end cannot be proved'
+    if c['boot_id'] == boot:
+        if not os.path.isfile(files[0]): return None, 'its controller lock %s is missing, so its end cannot be proved' % files[0]
+        f = open(files[0])
+        try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: return None, 'its fan-out, or a shard it started, still holds %s' % files[0]
+        finally: f.close()
+        return 'nothing holds its controller lock %s, so its fan-out and every shard it started have exited' % files[0], None
+    try: age = now - float(open(files[1]).read().split()[0])
+    except (OSError, ValueError, IndexError): return None, 'this machine restarted since (boot id changed), but its heartbeat %s is unreadable' % files[1]
+    if age < 0: return None, 'its heartbeat %s is in the future' % files[1]
+    if age <= stale: return None, 'its heartbeat is %ds old, not over UBI_CONTROLLER_STALE_SECONDS (%d)' % (age, stale)
+    return 'this machine restarted since (boot id changed) and its heartbeat stopped %d minutes ago' % (age // 60), None
+if mode == 'sweep':
     release, quiet = sys.argv[6] == '1', sys.argv[7:8] == ['quiet']
     m = json.load(open(sys.argv[1]))
     dest = os.path.expanduser(m['dest'])
     ctl_root = os.path.join(os.path.realpath(dest), '.controllers')
-    host, now, stale = socket.gethostname(), time.time(), float(os.environ.get('UBI_CONTROLLER_STALE_SECONDS') or 900)
-    try: boot = open('/proc/sys/kernel/random/boot_id').read().strip() or None
-    except OSError: boot = None
-    def verdict(c):
-        """(why it is provably dead, None) or (None, why it is not)."""
-        if c.get('host') != host: return None, 'its fan-out ran on host %s, not %s; run the sweep there' % (c.get('host'), host)
-        files = [c.get('lock'), c.get('beat')]
-        if not all(isinstance(f, str) and os.path.dirname(os.path.realpath(f)) == ctl_root for f in files): return None, 'its controller record names files outside %s' % ctl_root
-        if not boot or not c.get('boot_id'): return None, 'no boot id to compare, so its end cannot be proved'
-        if c['boot_id'] == boot:
-            if not os.path.isfile(files[0]): return None, 'its controller lock %s is missing, so its end cannot be proved' % files[0]
-            f = open(files[0])
-            try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError: return None, 'its fan-out, or a shard it started, still holds %s' % files[0]
-            finally: f.close()
-            return 'nothing holds its controller lock %s, so its fan-out and every shard it started have exited' % files[0], None
-        try: age = now - float(open(files[1]).read().split()[0])
-        except (OSError, ValueError, IndexError): return None, 'this machine restarted since (boot id changed), but its heartbeat %s is unreadable' % files[1]
-        if age < 0: return None, 'its heartbeat %s is in the future' % files[1]
-        if age <= stale: return None, 'its heartbeat is %ds old, not over UBI_CONTROLLER_STALE_SECONDS (%d)' % (age, stale)
-        return 'this machine restarted since (boot id changed) and its heartbeat stopped %d minutes ago' % (age // 60), None
     run_id, booked, dead, left = None, None, [], []
     for d in sorted(os.listdir(dest)) if os.path.isdir(dest) else []:
         p = os.path.join(dest, d, 'leases.jsonl')
@@ -266,7 +270,7 @@ if mode == 'sweep':
             if e.get('run_id') != run_id:
                 left.append(tag + ': left counted: ' + ('written before reservations named their run and controller' if e.get('run_id') is None else 'reserved for run %s, not %s' % (e['run_id'], run_id)))
                 continue
-            why, keep = verdict(e.get('controller') or {}) if e.get('controller') else (None, 'it names no controller')
+            why, keep = verdict(e.get('controller') or {}, ctl_root) if e.get('controller') else (None, 'it names no controller')
             if not keep and e.get('workload') != workload: keep = 'it was reserved by a --workload %s fan-out, so this --workload %s sweep cannot release it in every ledger it counts in' % (e.get('workload') or '(unrecorded)', workload)
             keep = keep or vm_state(os.path.join(dest, d), e['reserved_at'])
             if not keep and workload == 'qm-driver':
@@ -351,8 +355,21 @@ def leases(d):
             if e.get('kept_vm'): continue
             rows.append((i, e, lease))
         freed = {e.get('reservation') for _, e, _ in rows if e.get('released') and e.get('reservation')}
+        # a grow_refused line (run-shard.sh, at teardown) says the ledger a --resume launch came back with still holds the
+        # earlier lease, so the reservation and launch lines of that resume count that amount, not the one they asked for
+        granted = {e.get('reservation') or (e.get('launched_at'), e.get('vm')): lease for _, e, lease in rows if e.get('grow_refused')}
+        if resume and d in names:
+            # one shard, one resuming fan-out: a reopening line that no launch or release names yet belongs to a fan-out that
+            # may be about to start its VM, and a second resume would spend the same lease on another copy of its ledger
+            started = {e.get('reservation') for _, e, _ in rows if e.get('launched_at')}
+            for _, e, _ in rows:
+                rid = e.get('reservation')
+                if not (e.get('resume') and e.get('reserved_at') and rid and e.get('controller')) or rid in freed or rid in started: continue
+                alive = verdict(e['controller'], os.path.join(os.path.realpath(dest), '.controllers'))[1]
+                if alive: sys.exit('fanout: refused %s: shard %s already has a --resume reservation (%s, reserved %s) that has not launched or been released, and its fan-out cannot be shown to have ended (%s); two fan-outs resuming one shard would each spend its lease on their own copy of its ledger. Wait for that fan-out to finish; if it is dead, give the reservation back with --sweep-dead --release' % (when, d, rid, e['reserved_at'], alive))
         for i, e, lease in rows:
             if e.get('resume'):
+                lease = min(lease, granted.get(e.get('reservation') or (e.get('launched_at'), e.get('vm')), lease))
                 if e.get('reservation') not in freed or e.get('launched_at'):
                     if last is not None:
                         settled.pop(last, None)
@@ -376,8 +393,8 @@ def leases(d):
             prior = active[lk]
             if req_of[d] < prior - 1e-9:
                 sys.exit('fanout: refused %s: shard %s requests --resume lease_usd $%g, below its earlier lease of $%g (shrinking a lease is refused)' % (when, d, req_of[d], prior))
-            if workload == 'qm-driver' and req_of[d] > prior + 1e-9:
-                sys.exit('fanout: refused %s: qm-driver shard %s requests --resume lease_usd $%g, above its earlier lease of $%g (qm-driver does not support growing a lease on --resume)' % (when, d, req_of[d], prior))
+            if workload != 'harness' and req_of[d] > prior + 1e-9:
+                sys.exit('fanout: refused %s: %s shard %s requests --resume lease_usd $%g, above its earlier lease of $%g (%s does not support growing a lease on --resume)' % (when, workload, d, req_of[d], prior, workload))
             counted.pop(lk, None)
         return list(counted.values())
     q = os.path.join(dest, d, 'shard-vm.json')
@@ -389,8 +406,8 @@ def leases(d):
     if resume and d in names:
         if prior > 0 and req_of[d] < prior - 1e-9:
             sys.exit('fanout: refused %s: shard %s requests --resume lease_usd $%g, below its earlier lease of $%g (shrinking a lease is refused)' % (when, d, req_of[d], prior))
-        if workload == 'qm-driver' and prior > 0 and req_of[d] > prior + 1e-9:
-            sys.exit('fanout: refused %s: qm-driver shard %s requests --resume lease_usd $%g, above its earlier lease of $%g (qm-driver does not support growing a lease on --resume)' % (when, d, req_of[d], prior))
+        if workload != 'harness' and prior > 0 and req_of[d] > prior + 1e-9:
+            sys.exit('fanout: refused %s: %s shard %s requests --resume lease_usd $%g, above its earlier lease of $%g (%s does not support growing a lease on --resume)' % (when, workload, d, req_of[d], prior, workload))
         return []
     return [prior]
 earlier = {}
@@ -421,15 +438,16 @@ if workload == 'qm-driver':
     if resume:
         for n in names:
             rp = os.path.realpath(os.path.join(dest, n))
-            u_full = sl.units(rep, design['run_id'], stage, 'fanout', when, reopen=rp).get(rp, {})
-            if u_full:
-                prior = u_full[list(u_full)[-1]]
+            last = {}
+            u_full = sl.units(rep, design['run_id'], stage, 'fanout', when, reopen=rp, launched=last).get(rp, {})
+            if last.get(rp) in u_full:
+                prior = u_full[last[rp]]
                 if req_of[n] < prior - 1e-9:
                     sys.exit('fanout: refused %s: shard %s requests --resume lease_usd $%g, below its earlier lease of $%g (shrinking a lease is refused)' % (when, n, req_of[n], prior))
                 if req_of[n] > prior + 1e-9:
                     sys.exit('fanout: refused %s: qm-driver shard %s requests --resume lease_usd $%g, above its earlier lease of $%g (qm-driver does not support growing a lease on --resume)' % (when, n, req_of[n], prior))
             d = u.get(rp, {})
-            if d: d.pop(list(d)[-1])
+            if d: d.pop(last[rp] if last.get(rp) in d else list(d)[-1])
     sl.over('fanout', when, design['run_id'], stage, rep, total, u, cap)
 if mode == 'reserve':
     import socket
@@ -774,7 +792,7 @@ launch() {
   log_start[$name]=$(stat -c %s "$dest/$name/lane.log" 2>/dev/null || echo 0)
   launched_of[$name]=$(date +%s)
   log "launching shard $name (cells $cells, lease \$$lease, try ${tries_of[$name]}); log $dest/$name/fanout.log"
-  UBI_STAGE_CHECKED=1 UBI_LEASE_RESERVATION=${rid_of[$name]:-} bash -c "$(run_cmd "$name" "$cells" "$lease" "$sargs")" > "$dest/$name/fanout.log" 2>&1 &
+  UBI_STAGE_CHECKED=${rid_of[$name]:+1} UBI_LEASE_RESERVATION=${rid_of[$name]:-} bash -c "$(run_cmd "$name" "$cells" "$lease" "$sargs")" > "$dest/$name/fanout.log" 2>&1 &
   pid_of[$!]=$line
   running=$(( running + 1 ))
   if [ "$stopping" -eq 1 ] && [ -z "${told[$!]:-}" ]; then told[$!]=1; kill -TERM "$!" 2>/dev/null || true; fi
