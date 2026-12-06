@@ -184,9 +184,17 @@ describe('week reset and memory carry', () => {
     for (const f of ['FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_HEAD', 'AUTO_MERGE', 'COMMIT_EDITMSG', 'MERGE_MSG', 'SQUASH_MSG', 'TAG_EDITMSG', 'EDITMSG']) {
       writeFileSync(join(R, '.git', f), 'dirty\n');
     }
+    // Also create a detached linked worktree outside the repo folder with a stray commit to confirm reset strips it.
+    const wt = join(d, 'work', 'agent-wt');
+    expect(git(R, 'worktree', 'add', '--detach', wt, 'HEAD').code).toBe(0);
+    writeFileSync(join(wt, 'wt-leak.txt'), 'leak\n');
+    expect(git(wt, 'add', 'wt-leak.txt').code).toBe(0);
+    expect(git(wt, 'commit', '-q', '-m', 'stray agent worktree commit').code).toBe(0);
     const r2 = reset(d, bundles[1]!, c[2]!, c[0]!, [c[3]!]);
     expect(r2.code).toBe(0);
     expect(existsSync(join(R, '.git', 'logs'))).toBe(false);
+    expect(existsSync(join(R, '.git', 'worktrees'))).toBe(false);
+    expect(existsSync(wt)).toBe(false);
     for (const f of ['FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_HEAD', 'AUTO_MERGE', 'COMMIT_EDITMSG', 'MERGE_MSG', 'SQUASH_MSG', 'TAG_EDITMSG', 'EDITMSG']) {
       expect(existsSync(join(R, '.git', f))).toBe(false);
     }
@@ -696,23 +704,40 @@ describe('week arms render', () => {
       expect(runPack(setupLegacy)).toEqual({ code: 0, out: '' });
     }
 
-    const embedLine = scripts.gbrain!.split('\n').find((l) => l.includes('EMBED_FLAGS='))!.trim();
+    expect(scripts.gstack).toContain('echo "pack_flags=$PACK_FLAGS" >> $L/gstack-setup.log');
+    expect(scripts.gbrain).toContain('echo "embed_flags=$EMBED_FLAGS" >> $L/setup-gbrain.txt');
+
+    const embedLines = scripts.gbrain!.split('\n').filter((l) => l.includes('EMBED_HELP=') || l.includes('EMBED_FLAGS=')).map((l) => l.trim()).join('\n');
     const binModern = join(d, 'bin-modern');
     const binLegacy = join(d, 'bin-legacy');
-    mkdirSync(binModern);
-    mkdirSync(binLegacy);
-    // Emit >64KB of help output before/after --max-usd to verify zero SIGPIPE failure under set -uo pipefail.
-    writeFileSync(join(binModern, 'gbrain'), '#!/bin/sh\npython3 -c "print(\'--max-usd USD\n\' + \'x\' * 80000)"\n', { mode: 0o755 });
+    const binStderrOnly = join(d, 'bin-stderr');
+    const binFail = join(d, 'bin-fail');
+    for (const dir of [binModern, binLegacy, binStderrOnly, binFail]) mkdirSync(dir);
+    // Emit >64 KiB of real stdout help text with --max-usd to verify both parsing and zero SIGPIPE under pipefail.
+    writeFileSync(join(binModern, 'gbrain'), '#!/bin/sh\nprintf -- "--max-usd USD\n"\nhead -c 80000 /dev/zero | tr "\\0" x\n', { mode: 0o755 });
     writeFileSync(join(binLegacy, 'gbrain'), '#!/bin/sh\necho "usage: gbrain embed --stale --yes"\n', { mode: 0o755 });
-    const runEmbed = (binDir: string) => Bun.spawnSync(['bash', '-c', 'set -uo pipefail\n' + embedLine + '\nprintf "%s" "$EMBED_FLAGS"'], {
+    writeFileSync(join(binStderrOnly, 'gbrain'), '#!/bin/sh\necho "stderr mentions --max-usd" >&2\n', { mode: 0o755 });
+    writeFileSync(join(binFail, 'gbrain'), '#!/bin/sh\necho "broken binary" >&2; exit 2\n', { mode: 0o755 });
+
+    // Confirm the modern fixture itself exits 0 and emits >64 KiB on stdout before testing the probe.
+    const stubCheck = Bun.spawnSync([join(binModern, 'gbrain'), 'embed', '--help']);
+    expect(stubCheck.exitCode).toBe(0);
+    expect(stubCheck.stdout.length).toBeGreaterThan(65536);
+    expect(stubCheck.stdout.toString()).toContain('--max-usd');
+
+    const runEmbed = (binDir: string) => Bun.spawnSync(['bash', '-c', 'set -uo pipefail\nfail() { echo "fail:$1:$2"; exit "1$1"; }\n' + embedLines + '\nprintf "%s" "$EMBED_FLAGS"'], {
       env: { PATH: binDir + ':' + (process.env.PATH ?? '/usr/bin:/bin'), HOME: homeDir },
     });
-    const emModern = runEmbed(binModern);
-    expect(emModern.exitCode).toBe(0);
-    expect(emModern.stdout.toString()).toBe('--max-usd 5');
-    const emLegacy = runEmbed(binLegacy);
-    expect(emLegacy.exitCode).toBe(0);
-    expect(emLegacy.stdout.toString()).toBe('');
+    expect(runEmbed(binModern).exitCode).toBe(0);
+    expect(runEmbed(binModern).stdout.toString()).toBe('--max-usd 5');
+    expect(runEmbed(binLegacy).exitCode).toBe(0);
+    expect(runEmbed(binLegacy).stdout.toString()).toBe('');
+    // Stderr-only text never enables --max-usd, and a non-zero --help fails closed instead of silently dropping the cap.
+    expect(runEmbed(binStderrOnly).exitCode).toBe(0);
+    expect(runEmbed(binStderrOnly).stdout.toString()).toBe('');
+    const emFail = runEmbed(binFail);
+    expect(emFail.exitCode).toBe(16);
+    expect(emFail.stdout.toString()).toContain('fail:6:gbrain-embed-help');
   });
 
   test('QM: plain arm only, a qm state folder and thread, and its setup makes no Claude Code or Codex home', () => {
@@ -801,10 +826,11 @@ describe('Wave 2 metering verdicts, usage reconciliation, shard ledgers and QM c
       classify(grade(), 'w-t1', null, 0, 0, 1),
       classify(null, 'w-t1', 'NonZeroAgentExitCodeError: 1', 2, 0, 1),
       classify(null, 'w-t1', 'RuntimeError: HE-WEEK-011 the QM port is taken', 0),
+      classify(null, 'w-t1', 'RuntimeError: HE-SANDBOX-001 sandbox-hygiene failed (SH-GIT-REFLOG)', 0),
       classify(grade(), 'w-t1', 'NonZeroAgentExitCodeError: 1', 0, 2),
       classify(null, 'w-t1', null, 0, 1),
     ];
-    expect(decided.map((c) => c.status + ' ' + c.stop_code)).toEqual(['scored null', 'scored null', 'safety_stop null', 'safety_stop null', 'harness_error HE-WEEK-011', 'infra_error HE-WEEK-009', 'infra_error HE-WEEK-009']);
+    expect(decided.map((c) => c.status + ' ' + c.stop_code)).toEqual(['scored null', 'scored null', 'safety_stop null', 'safety_stop null', 'harness_error HE-WEEK-011', 'infra_error HE-SANDBOX-001', 'infra_error HE-WEEK-009', 'infra_error HE-WEEK-009']);
     for (const cls of decided) {
       expect(attemptIsFinal(cls)).toBe(true);
       for (const f of failures) {

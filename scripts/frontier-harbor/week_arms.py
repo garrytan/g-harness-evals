@@ -218,6 +218,7 @@ def _setup_gstack(harness: str, arm: str) -> list[str]:
         f'export PATH="{GSTACK_DIR}/bun/bin:$HOME/.local/bin:$PATH"',
         f'for kv in {config}; do {GSTACK_DIR}/gstack/bin/gstack-config set "${{kv%%=*}}" "${{kv#*=}}" >> $L/gstack-setup.log 2>&1 || fail 6 gstack-config; done',
         f'PACK_FLAGS=""; if grep -q -- "--pack)" {GSTACK_DIR}/gstack/setup 2>/dev/null && grep -q -- "--include)" {GSTACK_DIR}/gstack/setup 2>/dev/null; then PACK_FLAGS="{pack_args}"; fi',
+        'echo "pack_flags=$PACK_FLAGS" >> $L/gstack-setup.log',
         f'(cd {GSTACK_DIR}/gstack && ./setup --host {host} {flags} $PACK_FLAGS) >> $L/gstack-setup.log 2>&1 || fail 6 gstack-setup',
     ]
     if arm == "gbrain":
@@ -270,7 +271,9 @@ def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
         f'  if [ -d {HISTORY} ]; then gbrain import {HISTORY} --no-embed >> $L/setup-gbrain.log 2>&1 || fail 6 gbrain-import-history; echo history=imported >> $L/setup-gbrain.txt; fi',
         f'  "$G/gstack-config" set transcript_ingest_mode {q("new@" + r["week_start"])} >> $L/setup-gbrain.log 2>&1 || fail 6 transcript-mode',
         persist,
-        '  EMBED_FLAGS=""; case "$(gbrain embed --help 2>&1 || true)" in *--max-usd*) EMBED_FLAGS="--max-usd 5" ;; esac',
+        '  EMBED_HELP=$(gbrain embed --help 2>/dev/null) || fail 6 gbrain-embed-help',
+        '  EMBED_FLAGS=""; case "$EMBED_HELP" in *--max-usd*) EMBED_FLAGS="--max-usd 5" ;; esac',
+        '  echo "embed_flags=$EMBED_FLAGS" >> $L/setup-gbrain.txt',
         '  gbrain embed --stale --yes $EMBED_FLAGS > $L/embed.log 2>&1 || fail 6 gbrain-embed',
         '  S="setup-gbrain-smoke-test-$(date +%s)"; echo "Smoke test for /setup-gbrain." | gbrain put "$S" >> $L/setup-gbrain.log 2>&1',
         '  gbrain search "smoke test" 2>> $L/setup-gbrain.log | grep -q "$S" && echo smoke=ok >> $L/setup-gbrain.txt || echo smoke=fail >> $L/setup-gbrain.txt',
