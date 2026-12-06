@@ -1339,6 +1339,21 @@ async function main(argv: string[]): Promise<number> {
         }
       }
     }
+    const sandboxRepo = flag('--sandbox-repo');
+    if (sandboxRepo || has('--sandbox-hygiene')) {
+      const { runRunnerSandboxPreflight } = await import('./trial/sandbox-hygiene.ts');
+      const report = await runRunnerSandboxPreflight({
+        outPath: join(runDir, 'sandbox-hygiene.json'),
+        label: `preflight ${m.run_id}`,
+        repoDir: sandboxRepo,
+        cutoffCommit: flag('--cutoff-commit'),
+        cutoffTimestamp: flag('--cutoff-timestamp'),
+        pinnedTimestamp: flag('--pinned-clock'),
+        dockerNetwork: flag('--docker-network'),
+        checkEgress: has('--check-egress'),
+      });
+      console.log(`SANDBOX-HYGIENE: verdict=${report.verdict} git=${report.checks.git_history.status} clock=${report.checks.clock.status} egress=${report.checks.egress.status} receipt=${join(runDir, 'sandbox-hygiene.json')}`);
+    }
     console.log(`PREFLIGHT: ok run=${m.run_id} trials=${m.trials.length}`);
     return 0;
   }
@@ -1480,7 +1495,11 @@ async function main(argv: string[]): Promise<number> {
     console.log(`SECTIONS: ok run=${manifest.run_id} cells=${cells.join(',')} chat_lines=${lines.filter((l) => l.outcome === 'forwarded' && typeof l.sections === 'object').length}`);
     return 0;
   }
-  throw new RunnerError('HE-RUN-002', 'usage: bun runner/run.ts plan|dry-run --prereg <file> | plan|dry-run --replication-of <run id> --cells <id,id> --reps <n> --run-id <new id> | preflight --manifest <file> | run --manifest <file> [options] [--sealed-root <dir> --opening-receipt <file>] | check-sections --manifest <file> | leak-preflight --manifest <file> [--cells a,b] [--gbrain-image <tag>]');
+  if (cmd === 'sandbox-hygiene') {
+    const r = spawnSync(process.execPath, [resolve(import.meta.dir, '../scripts/sandbox-hygiene/check-sandbox.ts'), ...argv.slice(1)], { stdio: 'inherit' });
+    return r.status ?? 1;
+  }
+  throw new RunnerError('HE-RUN-002', 'usage: bun runner/run.ts plan|dry-run --prereg <file> | plan|dry-run --replication-of <run id> --cells <id,id> --reps <n> --run-id <new id> | preflight --manifest <file> | run --manifest <file> [options] [--sealed-root <dir> --opening-receipt <file>] | check-sections --manifest <file> | leak-preflight --manifest <file> [--cells a,b] [--gbrain-image <tag>] | sandbox-hygiene [check|strip] [options]');
 }
 
 if (import.meta.main) {

@@ -111,6 +111,10 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
 
 ## Changelog
 
+### 2026-12-06: Coding-sandbox leak-hygiene preflight and Regression/Capability lane matrix
+
+Added the reusable coding-sandbox leak-hygiene preflight ([sandbox-hygiene.md](sandbox-hygiene.md), `scripts/sandbox-hygiene/check-sandbox.ts` and `check-sandbox.sh`) enforcing zero post-cutoff `.git` commits, tags, reflogs, and unreachable objects, pinned `TZ=UTC` clocks, and fail-closed outbound internet kill across coding and PR-review rigs. Added the Regression (`>=95%`) vs Capability (`40-70%`) lane classifier and per-slice capability x cost x latency matrix with exact `pass^3` consistency and CI regression alarms ([lane-matrix.md](lane-matrix.md), `scripts/analysis/lane-matrix.ts`).
+
 ### 2026-12-01: Item 16 adds Stage-0 checks, per-arm judge floors, stratified IPW kappa, and family-weighted panels
 
 From 2026-12-02, new counted plans state a Stage-0 mechanical smoke check (under $25 spend, at least 50% unforced activation, below 75% baseline pass rate, and plain-arm false-positive marker rate below 10% or at least 40 percentage points of lift). Model-judge plans require at least 20 labelled outputs per arm (or, when any arm plans fewer than 20, 25 per canonical model-family/judge pairing across at least 2 distinct pairings with at least 10 per arm), family-weighted majority panel weighting (1 vote per provider family; ties count as "can't tell") across at least 3 independent provider families excluding every judge's own family with at most 15% dropped "can't tell" outputs, and, when sampling is stratified, an inverse-probability weighted (IPW) population kappa bar of at least 0.60 with per-arm class-denominator FP/FN parity reporting and cell-reconciled receipt verification.

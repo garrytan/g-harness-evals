@@ -70,7 +70,7 @@ import { routeLeaseStop, routeStops, terminalState } from './gaps.ts';
 import { armSpec, BODY_TEMPLATE, promptRecord, promptText, sha256, type Arm, type ArmSpec, type Route } from './prompt.ts';
 import { SESSION_SCHEMA, type RouteMeter, type SessionRecord } from './record.ts';
 import { audit, exposure, sessionCalls, GSTACK_WORD, REVIEW_SKILL, type Evidence, type InstalledEdition } from './qm-exposure.ts';
-import { networkRefusal } from './session.ts';
+import { checkReviewUnitHygiene, networkRefusal } from './session.ts';
 import { gstackSkillShas, isSkillMd, skillFileKind } from './skill-files.ts';
 
 export const RUN_ID = 'review-proven-bugs-rig-smoke';
@@ -495,6 +495,7 @@ async function main(): Promise<number> {
   try { sandboxScope = memberScope(images.core.name); } catch (e) { console.error('qm-session: ' + String((e as Error).message)); return 3; }
   writeFileSync(join(out, 'qm', 'preflight.json'), JSON.stringify({ images, ...image, sandbox_scope: sandboxScope }, null, 2) + '\n');
   if (image.problems.length) { console.error('qm-session: unit image: ' + image.problems.join('; ')); return 3; }
+  try { checkReviewUnitHygiene(unit.repo, join(out, 'qm', 'sandbox-hygiene.json')); } catch (e) { console.error('qm-session: ' + String((e as Error).message)); return 3; }
 
   const inspectInternal = (name: string) => { const r = docker('network', 'inspect', '-f', '{{.Internal}}', name); return r.status === 0 ? r.stdout.trim() : null; };
   const containerNetworks = (name: string): string[] => {

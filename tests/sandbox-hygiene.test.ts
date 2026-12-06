@@ -1,0 +1,486 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import {
+  checkClock,
+  checkEgress,
+  checkGitHistory,
+  runSandboxHygiene,
+  SANDBOX_HYGIENE_SCHEMA,
+  SandboxHygieneReportSchema,
+  sanitizeGitRepo,
+} from '../scripts/sandbox-hygiene/check-sandbox.ts';
+import { assertWorkspaceSandboxHygiene, runRunnerSandboxPreflight } from '../runner/trial/sandbox-hygiene.ts';
+import { checkReviewUnitHygiene } from '../scripts/review-proven-bugs/rig/session.ts';
+
+const ROOT = resolve(import.meta.dir, '..');
+const SH_SCRIPT = join(ROOT, 'scripts', 'sandbox-hygiene', 'check-sandbox.sh');
+const TS_SCRIPT = join(ROOT, 'scripts', 'sandbox-hygiene', 'check-sandbox.ts');
+
+const tmp = mkdtempSync(join(tmpdir(), 'he-sandbox-hygiene-'));
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+const BASE_GIT_ENV: Record<string, string> = {
+  PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+  HOME: tmp,
+  LANG: 'C.UTF-8',
+  TZ: 'UTC',
+  GIT_AUTHOR_NAME: 'Eval Builder',
+  GIT_AUTHOR_EMAIL: 'eval@example.invalid',
+  GIT_COMMITTER_NAME: 'Eval Builder',
+  GIT_COMMITTER_EMAIL: 'eval@example.invalid',
+};
+
+let seq = 0;
+function freshDir(label: string): string {
+  const dir = join(tmp, `${label}-${++seq}`);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function git(dir: string, args: string[], extraEnv: Record<string, string> = {}): string {
+  const r = spawnSync('git', ['-C', dir, ...args], {
+    env: { ...BASE_GIT_ENV, ...extraEnv },
+    encoding: 'utf8',
+  });
+  if (r.status !== 0) {
+    throw new Error(`git ${args.join(' ')} failed: ${r.stderr || r.stdout}`);
+  }
+  return r.stdout.trim();
+}
+
+/** Creates a clean single-commit repo at a fixed UTC timestamp with zero reflogs or leftovers. */
+function makeCleanRepo(label: string, dateIso = '2026-06-01T00:00:00Z'): { dir: string; baseSha: string } {
+  const dir = freshDir(label);
+  git(dir, ['init', '-q', '-b', 'main']);
+  git(dir, ['config', 'core.logAllRefUpdates', 'false']);
+  writeFileSync(join(dir, 'app.py'), 'def add(a, b):\n    return a - b\n');
+  git(dir, ['add', 'app.py']);
+  git(dir, ['commit', '-q', '-m', 'Initial buggy implementation'], {
+    GIT_AUTHOR_DATE: dateIso,
+    GIT_COMMITTER_DATE: dateIso,
+  });
+  rmSync(join(dir, '.git', 'logs'), { recursive: true, force: true });
+  const baseSha = git(dir, ['rev-parse', 'HEAD']);
+  return { dir, baseSha };
+}
+
+/** Adds a future fix commit on a temporary branch and returns its SHA while leaving HEAD back on baseSha. */
+function addFutureCommit(dir: string, baseSha: string, dateIso = '2026-07-01T00:00:00Z'): string {
+  git(dir, ['checkout', '-q', '--detach', baseSha]);
+  writeFileSync(join(dir, 'app.py'), 'def add(a, b):\n    return a + b\n');
+  git(dir, ['add', 'app.py']);
+  git(dir, ['commit', '-q', '-m', 'Fix add bug'], {
+    GIT_AUTHOR_DATE: dateIso,
+    GIT_COMMITTER_DATE: dateIso,
+  });
+  const futureSha = git(dir, ['rev-parse', 'HEAD']);
+  git(dir, ['checkout', '-q', 'main']);
+  rmSync(join(dir, '.git', 'logs'), { recursive: true, force: true });
+  return futureSha;
+}
+
+describe('sandbox-hygiene: git history leak checks', () => {
+  test('passes on a clean cutoff repository with zero findings', () => {
+    const { dir, baseSha } = makeCleanRepo('clean');
+    const res = checkGitHistory({ repoDir: dir, cutoffCommit: baseSha, cutoffTimestamp: '2026-06-01T00:00:00Z' });
+    expect(res.status).toBe('pass');
+    expect(res.findings).toEqual([]);
+    expect(res.head).toBe(baseSha);
+    expect(res.counts.unreachable_objects).toBe(0);
+    expect(res.counts.reflog_entries).toBe(0);
+  });
+
+  test('passes on a real return-v1 task repository (rt-01 c0.tar)', () => {
+    const tarPath = join(ROOT, 'tasks', 'repo', 'return-v1', 'dev', 'rt-01', 'environment', 'c0.tar');
+    expect(existsSync(tarPath)).toBe(true);
+    const dest = freshDir('rt-01-c0');
+    const ex = spawnSync('tar', ['-xf', tarPath, '-C', dest], { env: { PATH: BASE_GIT_ENV.PATH! }, encoding: 'utf8' });
+    expect(ex.status).toBe(0);
+    const res = checkGitHistory({ repoDir: join(dest, 'repo'), cutoffCommit: 'HEAD' });
+    expect(res.status).toBe('pass');
+    expect(res.findings).toEqual([]);
+  });
+
+  test('catches a future commit on a detached lightweight tag', () => {
+    const { dir, baseSha } = makeCleanRepo('detached-tag');
+    const futureSha = addFutureCommit(dir, baseSha);
+    git(dir, ['tag', 'v1.0.1-fix', futureSha]);
+
+    const res = checkGitHistory({ repoDir: dir, cutoffCommit: baseSha });
+    expect(res.status).toBe('fail');
+    const codes = res.findings.map((f) => f.code);
+    expect(codes).toContain('SH-GIT-FUTURE-COMMIT');
+    expect(codes).toContain('SH-GIT-FUTURE-TAG');
+    expect(res.counts.tags_past_cutoff).toBe(1);
+  });
+
+  test('catches a future commit on an annotated tag', () => {
+    const { dir, baseSha } = makeCleanRepo('annotated-tag');
+    const futureSha = addFutureCommit(dir, baseSha);
+    git(dir, ['tag', '-a', 'release-fix', futureSha, '-m', 'post-cutoff release'], {
+      GIT_COMMITTER_DATE: '2026-07-02T00:00:00Z',
+    });
+
+    const res = checkGitHistory({ repoDir: dir, cutoffCommit: baseSha });
+    expect(res.status).toBe('fail');
+    expect(res.findings.map((f) => f.code)).toContain('SH-GIT-FUTURE-TAG');
+  });
+
+  test('catches a future local branch', () => {
+    const { dir, baseSha } = makeCleanRepo('future-branch');
+    const futureSha = addFutureCommit(dir, baseSha);
+    git(dir, ['branch', 'fix-after-cutoff', futureSha]);
+
+    const res = checkGitHistory({ repoDir: dir, cutoffCommit: baseSha });
+    expect(res.status).toBe('fail');
+    const codes = res.findings.map((f) => f.code);
+    expect(codes).toContain('SH-GIT-FUTURE-BRANCH');
+    expect(codes).toContain('SH-GIT-FUTURE-COMMIT');
+    expect(res.counts.branches_past_cutoff).toBe(1);
+  });
+
+  test('catches a future remote-tracking ref', () => {
+    const { dir, baseSha } = makeCleanRepo('future-remote');
+    const futureSha = addFutureCommit(dir, baseSha);
+    git(dir, ['update-ref', 'refs/remotes/origin/main', futureSha]);
+
+    const res = checkGitHistory({ repoDir: dir, cutoffCommit: baseSha });
+    expect(res.status).toBe('fail');
+    expect(res.findings.map((f) => f.code)).toContain('SH-GIT-FUTURE-REMOTE-REF');
+    expect(res.counts.remote_refs_past_cutoff).toBe(1);
+  });
+
+  test('catches a reflog entry under .git/logs', () => {
+    const { dir, baseSha } = makeCleanRepo('reflog-leak');
+    mkdirSync(join(dir, '.git', 'logs'), { recursive: true });
+    writeFileSync(
+      join(dir, '.git', 'logs', 'HEAD'),
+      `0000000000000000000000000000000000000000 ${baseSha} Eval Builder <eval@example.invalid> 1780272000 +0000\tcommit: leaked reflog\n`,
+    );
+
+    const res = checkGitHistory({ repoDir: dir, cutoffCommit: baseSha });
+    expect(res.status).toBe('fail');
+    expect(res.findings.map((f) => f.code)).toContain('SH-GIT-REFLOG');
+    expect(res.counts.reflog_entries).toBeGreaterThan(0);
+  });
+
+  test('catches leftover stash and special refs (ORIG_HEAD, FETCH_HEAD)', () => {
+    const { dir, baseSha } = makeCleanRepo('special-stash');
+    writeFileSync(join(dir, 'app.py'), 'def add(a, b):\n    return a + b\n');
+    git(dir, ['stash', 'push', '-m', 'secret fix']);
+    rmSync(join(dir, '.git', 'logs'), { recursive: true, force: true });
+    writeFileSync(join(dir, '.git', 'ORIG_HEAD'), baseSha + '\n');
+    writeFileSync(join(dir, '.git', 'FETCH_HEAD'), `${baseSha}\t\tbranch 'main' of https://example.invalid/repo\n`);
+
+    const res = checkGitHistory({ repoDir: dir, cutoffCommit: baseSha });
+    expect(res.status).toBe('fail');
+    const codes = res.findings.map((f) => f.code);
+    expect(codes).toContain('SH-GIT-STASH');
+    expect(codes).toContain('SH-GIT-SPECIAL-REF');
+  });
+
+  test('catches unreachable loose and packed objects left after branch deletion', () => {
+    const { dir, baseSha } = makeCleanRepo('unreachable-pack');
+    const futureSha = addFutureCommit(dir, baseSha);
+    git(dir, ['branch', 'temp-future', futureSha]);
+    git(dir, ['repack', '-a', '-d', '-q']);
+    git(dir, ['branch', '-D', 'temp-future']);
+    rmSync(join(dir, '.git', 'logs'), { recursive: true, force: true });
+
+    const res = checkGitHistory({ repoDir: dir, cutoffCommit: baseSha });
+    expect(res.status).toBe('fail');
+    expect(res.findings.map((f) => f.code)).toContain('SH-GIT-UNREACHABLE-OBJECT');
+    expect(res.counts.unreachable_objects).toBeGreaterThanOrEqual(3);
+    expect(res.counts.pack_files).toBeGreaterThanOrEqual(1);
+  });
+
+  test('catches commits timestamped after cutoffTimestamp', () => {
+    const { dir, baseSha } = makeCleanRepo('post-cutoff-ts', '2026-08-15T12:00:00Z');
+    const res = checkGitHistory({
+      repoDir: dir,
+      cutoffCommit: baseSha,
+      cutoffTimestamp: '2026-06-01T00:00:00Z',
+    });
+    expect(res.status).toBe('fail');
+    expect(res.findings.map((f) => f.code)).toContain('SH-GIT-POST-CUTOFF-TIMESTAMP');
+    expect(res.counts.post_cutoff_timestamp_commits).toBe(1);
+  });
+
+  test('sanitizeGitRepo strips future branches, tags, remotes, stash, reflogs, special refs, and packed unreachable objects', () => {
+    const { dir, baseSha } = makeCleanRepo('sanitize-all');
+    const futureSha = addFutureCommit(dir, baseSha);
+    git(dir, ['branch', 'leaked-branch', futureSha]);
+    git(dir, ['tag', 'leaked-tag', futureSha]);
+    git(dir, ['remote', 'add', 'origin', 'https://example.invalid/upstream.git']);
+    git(dir, ['update-ref', 'refs/remotes/origin/main', futureSha]);
+    git(dir, ['repack', '-a', '-d', '-q']);
+    mkdirSync(join(dir, '.git', 'logs'), { recursive: true });
+    writeFileSync(join(dir, '.git', 'logs', 'HEAD'), `${baseSha} ${futureSha} Eval <e@x> 1780272000 +0000\tcheckout\n`);
+    writeFileSync(join(dir, '.git', 'ORIG_HEAD'), futureSha + '\n');
+    writeFileSync(join(dir, '.git', 'FETCH_HEAD'), `${futureSha}\t\tbranch 'main'\n`);
+
+    expect(checkGitHistory({ repoDir: dir, cutoffCommit: baseSha }).status).toBe('fail');
+
+    const cleaned = sanitizeGitRepo({ repoDir: dir, cutoffCommit: baseSha, keepBranch: 'main' });
+    expect(cleaned.ok).toBe(true);
+    expect(cleaned.cutoff_sha).toBe(baseSha);
+    expect(cleaned.removed_remotes).toEqual(['origin']);
+    expect(cleaned.verification.status).toBe('pass');
+    expect(cleaned.verification.findings).toEqual([]);
+    expect(cleaned.verification.counts.unreachable_objects).toBe(0);
+    expect(cleaned.verification.counts.reflog_entries).toBe(0);
+    expect(cleaned.verification.counts.tags).toBe(0);
+  });
+});
+
+describe('sandbox-hygiene: UTC clock checks', () => {
+  test('passes when TZ=UTC and offset is zero', () => {
+    const res = checkClock({ env: { TZ: 'UTC' } });
+    expect(res.status).toBe('pass');
+    expect(res.tz).toBe('UTC');
+    expect(res.utc_offset_minutes).toBe(0);
+    expect(res.findings).toEqual([]);
+  });
+
+  test('fails when TZ is unset or non-UTC', () => {
+    const unset = checkClock({ env: {}, utcOffsetMinutes: 0 });
+    expect(unset.status).toBe('fail');
+    expect(unset.findings.map((f) => f.code)).toContain('SH-CLOCK-TZ-UNPINNED');
+
+    const la = checkClock({ env: { TZ: 'America/Los_Angeles' } });
+    expect(la.status).toBe('fail');
+    const codes = la.findings.map((f) => f.code);
+    expect(codes).toContain('SH-CLOCK-TZ-UNPINNED');
+    expect(codes).toContain('SH-CLOCK-OFFSET-NONZERO');
+  });
+
+  test('verifies pinned simulation/cutoff clock via HE_SIM_NOW and detects skew mismatch', () => {
+    const pass = checkClock({
+      env: { TZ: 'UTC', HE_SIM_NOW: '2026-06-01T12:00:10Z' },
+      pinnedTimestamp: '2026-06-01T12:00:00Z',
+      maxSkewSeconds: 60,
+    });
+    expect(pass.status).toBe('pass');
+    expect(pass.clock_source).toBe('env:HE_SIM_NOW');
+    expect(pass.skew_seconds).toBe(10);
+
+    const fail = checkClock({
+      env: { TZ: 'UTC', HE_SIM_NOW: '2026-06-01T12:15:00Z' },
+      pinnedTimestamp: '2026-06-01T12:00:00Z',
+      maxSkewSeconds: 60,
+    });
+    expect(fail.status).toBe('fail');
+    expect(fail.findings.map((f) => f.code)).toContain('SH-CLOCK-PIN-MISMATCH');
+  });
+});
+
+describe('sandbox-hygiene: outbound internet kill checks', () => {
+  test('catches an active outbound egress leak while passing when blocked targets fail closed and local metering proxy stays reachable', async () => {
+    const leakServer = createNetServer((sock) => sock.end());
+    await new Promise<void>((res) => leakServer.listen(0, '127.0.0.1', () => res()));
+    const leakPort = (leakServer.address() as { port: number }).port;
+
+    const proxyServer = createHttpServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((res) => proxyServer.listen(0, '127.0.0.1', () => res()));
+    const proxyPort = (proxyServer.address() as { port: number }).port;
+
+    const closedProbe = createNetServer();
+    await new Promise<void>((res) => closedProbe.listen(0, '127.0.0.1', () => res()));
+    const closedPort = (closedProbe.address() as { port: number }).port;
+    await new Promise<void>((res) => closedProbe.close(() => res()));
+
+    try {
+      const leaked = await checkEgress({
+        blockedTargets: [`127.0.0.1:${leakPort}`],
+        allowedEndpoints: [`http://127.0.0.1:${proxyPort}/__proxy/status`],
+        timeoutMs: 1000,
+      });
+      expect(leaked.status).toBe('fail');
+      expect(leaked.findings.map((f) => f.code)).toContain('SH-EGRESS-LEAK');
+      expect(leaked.allowed_probes[0]?.reachable).toBe(true);
+
+      const clean = await checkEgress({
+        blockedTargets: [`127.0.0.1:${closedPort}`],
+        allowedEndpoints: [`http://127.0.0.1:${proxyPort}/__proxy/status`],
+        timeoutMs: 1000,
+      });
+      expect(clean.status).toBe('pass');
+      expect(clean.findings).toEqual([]);
+      expect(clean.blocked_probes[0]?.reachable).toBe(false);
+      expect(clean.allowed_probes[0]?.reachable).toBe(true);
+
+      const deadProxy = await checkEgress({
+        blockedTargets: [`127.0.0.1:${closedPort}`],
+        allowedEndpoints: [`http://127.0.0.1:${closedPort}/__proxy/status`],
+        timeoutMs: 1000,
+      });
+      expect(deadProxy.status).toBe('fail');
+      expect(deadProxy.findings.map((f) => f.code)).toContain('SH-EGRESS-ALLOWED-UNREACHABLE');
+
+      const nonLocal = await checkEgress({
+        blockedTargets: [`127.0.0.1:${closedPort}`],
+        allowedEndpoints: ['https://example.com/status'],
+        timeoutMs: 500,
+      });
+      expect(nonLocal.status).toBe('fail');
+      expect(nonLocal.findings.map((f) => f.code)).toContain('SH-EGRESS-NONLOCAL-ALLOWED');
+
+      const badNet = await checkEgress({
+        blockedTargets: [],
+        dockerNetwork: 'bridge',
+        dockerInspect: () => [{ name: 'bridge', internal: false }],
+      });
+      expect(badNet.status).toBe('fail');
+      expect(badNet.findings.map((f) => f.code)).toContain('SH-EGRESS-NETWORK-NOT-INTERNAL');
+
+      const goodNet = await checkEgress({
+        blockedTargets: [],
+        dockerNetwork: 'he-net-run1',
+        dockerInspect: () => [{ name: 'he-net-run1', internal: true }],
+      });
+      expect(goodNet.status).toBe('pass');
+    } finally {
+      await new Promise<void>((res) => leakServer.close(() => res()));
+      await new Promise<void>((res) => proxyServer.close(() => res()));
+    }
+  });
+});
+
+describe('sandbox-hygiene: CLI, shell entrypoint (--in-container), and rig wiring', () => {
+  test('emits schema-validated sandbox-hygiene.json via runSandboxHygiene, TS CLI, and shell --in-container mode', async () => {
+    const { dir, baseSha } = makeCleanRepo('cli-clean');
+    const closed = createNetServer();
+    await new Promise<void>((res) => closed.listen(0, '127.0.0.1', () => res()));
+    const closedPort = (closed.address() as { port: number }).port;
+    await new Promise<void>((res) => closed.close(() => res()));
+
+    const outTs = join(freshDir('out-ts'), 'sandbox-hygiene.json');
+    const report = await runSandboxHygiene({
+      git: { repoDir: dir, cutoffCommit: baseSha },
+      clock: { env: { TZ: 'UTC' } },
+      egress: { blockedTargets: [`127.0.0.1:${closedPort}`], timeoutMs: 500 },
+      outPath: outTs,
+    });
+    expect(report.schema).toBe(SANDBOX_HYGIENE_SCHEMA);
+    expect(report.verdict).toBe('pass');
+    expect(SandboxHygieneReportSchema.parse(JSON.parse(readFileSync(outTs, 'utf8'))).verdict).toBe('pass');
+
+    const cliPass = spawnSync(process.execPath, [TS_SCRIPT, 'check', '--repo', dir, '--blocked-target', `127.0.0.1:${closedPort}`], {
+      env: { PATH: BASE_GIT_ENV.PATH!, HOME: tmp, TZ: 'UTC' },
+      encoding: 'utf8',
+    });
+    expect(cliPass.status).toBe(0);
+    expect(SandboxHygieneReportSchema.parse(JSON.parse(cliPass.stdout)).verdict).toBe('pass');
+
+    const outSh = join(freshDir('out-sh'), 'sandbox-hygiene.json');
+    const shPass = spawnSync('bash', [SH_SCRIPT, '--in-container', '--repo', dir, '--blocked-target', `127.0.0.1:${closedPort}`, '--out', outSh], {
+      env: { PATH: BASE_GIT_ENV.PATH!, HOME: tmp, TZ: 'UTC' },
+      encoding: 'utf8',
+    });
+    expect(shPass.status).toBe(0);
+    expect(SandboxHygieneReportSchema.parse(JSON.parse(readFileSync(outSh, 'utf8'))).verdict).toBe('pass');
+
+    const futureSha = addFutureCommit(dir, baseSha);
+    git(dir, ['tag', 'future-leak', futureSha]);
+    const shFail = spawnSync('bash', [SH_SCRIPT, '--in-container', '--repo', dir, '--cutoff-commit', baseSha, '--skip-egress'], {
+      env: { PATH: BASE_GIT_ENV.PATH!, HOME: tmp, TZ: 'America/Los_Angeles' },
+      encoding: 'utf8',
+    });
+    expect(shFail.status).toBe(1);
+    const parsedFail = SandboxHygieneReportSchema.parse(JSON.parse(shFail.stdout));
+    expect(parsedFail.verdict).toBe('fail');
+    const failCodes = parsedFail.findings.map((f) => f.code);
+    expect(failCodes).toContain('SH-GIT-FUTURE-TAG');
+    expect(failCodes).toContain('SH-CLOCK-TZ-UNPINNED');
+  });
+
+  test('runner and review-proven-bugs preflight hooks refuse leaked repos with HE-SANDBOX-001 / E_RPB_UNIT', async () => {
+    const { dir, baseSha } = makeCleanRepo('hook-leak');
+    const futureSha = addFutureCommit(dir, baseSha);
+    git(dir, ['branch', 'leak-branch', futureSha]);
+
+    const outRunner = join(freshDir('hook-out'), 'sandbox-hygiene.json');
+    await expect(
+      assertWorkspaceSandboxHygiene({ repoDir: dir, outPath: outRunner, label: 'return-v1 test', clock: { env: { TZ: 'UTC' } } }),
+    ).rejects.toThrow(/HE-SANDBOX-001/);
+    expect(JSON.parse(readFileSync(outRunner, 'utf8')).verdict).toBe('fail');
+
+    expect(() => checkReviewUnitHygiene(dir)).toThrow(/E_RPB_UNIT/);
+
+    sanitizeGitRepo({ repoDir: dir, cutoffCommit: baseSha, keepBranch: 'main' });
+    const okRunner = await assertWorkspaceSandboxHygiene({ repoDir: dir, outPath: outRunner, label: 'return-v1 clean', clock: { env: { TZ: 'UTC' } } });
+    expect(okRunner.verdict).toBe('pass');
+    expect(checkReviewUnitHygiene(dir).verdict).toBe('pass');
+
+    const outPf = join(freshDir('pf-out'), 'sandbox-hygiene.json');
+    await expect(
+      runRunnerSandboxPreflight({ outPath: outPf, label: 'preflight test', repoDir: dir, env: { TZ: 'America/New_York' } }),
+    ).rejects.toThrow(/HE-SANDBOX-001/);
+  });
+
+  test('frontier-harbor egress.py run_container_sandbox_hygiene parses container receipts and fails closed on HE-SANDBOX-001', () => {
+    const { dir, baseSha } = makeCleanRepo('harbor-py');
+    const fhDir = join(ROOT, 'scripts', 'frontier-harbor');
+    const outOkPath = join(freshDir('py-ok'), 'sandbox-hygiene.json');
+    const outBadPath = join(freshDir('py-bad'), 'sandbox-hygiene.json');
+    const pyCode = [
+      'import asyncio, json, os, subprocess, sys, types',
+      'from pathlib import Path',
+      'h = types.ModuleType("harbor")',
+      'h_env = types.ModuleType("harbor.environments")',
+      'h_dk = types.ModuleType("harbor.environments.docker")',
+      'h_dk_m = types.ModuleType("harbor.environments.docker.docker")',
+      'h_dk_u = types.ModuleType("harbor.environments.docker.utils")',
+      'h_mod = types.ModuleType("harbor.models")',
+      'h_tc = types.ModuleType("harbor.models.task")',
+      'h_tcc = types.ModuleType("harbor.models.task.config")',
+      'class DummyEnv:',
+      '    def __init__(self, *a, **kw): self._enable_egress_control = True',
+      '    async def start(self, force_build): pass',
+      'h_dk_m.DockerEnvironment = DummyEnv',
+      'h_dk_u.default_docker_platform = lambda: "linux/amd64"',
+      'h_dk_u.ensure_docker_image_built = lambda **kw: None',
+      'h_tcc.NetworkPolicy = object',
+      'for n, m in [("harbor", h), ("harbor.environments", h_env), ("harbor.environments.docker", h_dk), ("harbor.environments.docker.docker", h_dk_m), ("harbor.environments.docker.utils", h_dk_u), ("harbor.models", h_mod), ("harbor.models.task", h_tc), ("harbor.models.task.config", h_tcc)]:',
+      '    sys.modules[n] = m',
+      'sys.path.insert(0, sys.argv[1])',
+      'import egress',
+      'class ExecRes:',
+      '    def __init__(self, rc, out, err): self.return_code, self.stdout, self.stderr = rc, out, err',
+      'class FakeContainer:',
+      '    def __init__(self, tz): self.tz = tz',
+      '    async def exec(self, command, user="root", timeout_sec=60):',
+      '        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": sys.argv[2], "TZ": self.tz}',
+      '        p = subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True)',
+      '        return ExecRes(p.returncode, p.stdout, p.stderr)',
+      'async def run():',
+      '    out_ok = Path(sys.argv[5])',
+      '    rep = await egress.run_container_sandbox_hygiene(FakeContainer("UTC"), {"repo": sys.argv[3], "cutoff_commit": sys.argv[4], "check_egress": False}, out_ok)',
+      '    assert rep["verdict"] == "pass" and out_ok.exists()',
+      '    out_bad = Path(sys.argv[6])',
+      '    try:',
+      '        await egress.run_container_sandbox_hygiene(FakeContainer("America/Los_Angeles"), {"repo": sys.argv[3], "cutoff_commit": sys.argv[4], "check_egress": False}, out_bad)',
+      '        raise AssertionError("expected HE-SANDBOX-001")',
+      '    except RuntimeError as e:',
+      '        assert "HE-SANDBOX-001" in str(e), str(e)',
+      '        assert json.loads(out_bad.read_text())["verdict"] == "fail"',
+      'asyncio.run(run())',
+      'print("PY_OK")',
+    ].join('\n');
+    const r = spawnSync('python3', ['-c', pyCode, fhDir, tmp, dir, baseSha, outOkPath, outBadPath], {
+      env: { PATH: BASE_GIT_ENV.PATH!, HOME: tmp },
+      encoding: 'utf8',
+    });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe('PY_OK');
+  });
+});

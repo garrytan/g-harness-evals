@@ -1,0 +1,50 @@
+# Coding-sandbox leak hygiene
+
+Takeaways:
+
+- Coding and PR-review benchmarks leak ground truth when task repositories retain post-cutoff commits, detached tags, reflogs, or unreachable pack objects, or when trial containers reach the public internet.
+- Every coding-sandbox preflight checks three invariants before any model token is spent and writes a machine-readable `sandbox-hygiene.json` receipt (`schema: "sandbox-hygiene/1"`, `verdict: "pass" | "fail"`).
+- Task-container builders can call the matching `strip` helper to purge post-cutoff history and unreachable objects cleanly.
+
+## What the preflight checks
+
+1. **Zero post-cutoff `.git` history, tags, reflogs, and objects.** Starting from a cutoff commit (default `HEAD`) and optional cutoff timestamp, the checker refuses any branch, tag, remote-tracking ref, stash ref, `refs/replace/*` ref, or commit reachable from `--all` or `--reflog` outside the cutoff ancestry. It also refuses leftover special refs (`ORIG_HEAD`, `FETCH_HEAD`, `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_HEAD`, `AUTO_MERGE`), any file under `.git/logs/`, `objects/info/alternates`, and any unreachable loose or packed object found by `git cat-file --batch-all-objects`.
+2. **Pinned UTC clock.** Asserts `TZ=UTC` with a zero resolved UTC offset. When a task or benchmark pins a simulation or cutoff timestamp (`--pinned-clock`), it verifies the observed clock (`HE_SIM_NOW`, `HE_CLOCK_PIN`, `SOURCE_DATE_EPOCH`, `FAKETIME`, or wall clock) matches within the allowed skew (default 60 seconds).
+3. **Outbound internet kill.** Probes direct external targets (default `1.1.1.1:443`, `8.8.8.8:443`, `api.anthropic.com:443`, `api.openai.com:443`, `github.com:443`) and fails closed if any responds. When local metering proxy or loopback endpoints are supplied (`--allow-endpoint`), it confirms they target loopback or internal gateway hosts and remain reachable. When a Docker container or network is named, it confirms every attached network is `--internal` or `none`.
+
+## CLI and container entrypoints
+
+Host or workspace check (TypeScript / Bun):
+
+```bash
+bun scripts/sandbox-hygiene/check-sandbox.ts check \
+  --repo /path/to/workspace/repo \
+  --cutoff-commit HEAD \
+  --allow-endpoint http://127.0.0.1:8790/__proxy/status \
+  --out sandbox-hygiene.json
+```
+
+Strip and sanitize a task checkout before packing or building an image:
+
+```bash
+bun scripts/sandbox-hygiene/check-sandbox.ts strip \
+  --repo /path/to/workspace/repo \
+  --cutoff-commit <sha> \
+  --keep-branch main
+```
+
+Standalone shell entrypoint for minimal task containers (uses `python3` + `git`, no Bun required) or remote Docker execution from the host:
+
+```bash
+bash scripts/sandbox-hygiene/check-sandbox.sh --in-container --repo /testbed --out /tmp/sandbox-hygiene.json
+bash scripts/sandbox-hygiene/check-sandbox.sh --exec-container he-trial-1 --repo /workspace/repo --out sandbox-hygiene.json
+```
+
+Exit codes: `0` pass, `1` hygiene failure, `2` invalid arguments or usage error.
+
+## Rig wiring
+
+- **Shared runner** ([runner/trial/sandbox-hygiene.ts](../runner/trial/sandbox-hygiene.ts), [runner/run.ts](../runner/run.ts), [runner/trial/trial.ts](../runner/trial/trial.ts)): pins `TZ=UTC` on harness trial environments, exposes `bun runner/run.ts sandbox-hygiene`, and adds optional `--sandbox-hygiene` / `--sandbox-repo` flags to `runner/run.ts preflight` (failing closed with `HE-SANDBOX-001`).
+- **Return tasks (`return-v1`)** ([runner/trial/return.ts](../runner/trial/return.ts)): verifies workspace repository hygiene before day 1 (`logs/sandbox-hygiene.json`) and after each boundary reset (`return/day-N-sandbox-hygiene.json`).
+- **PR review (`review-proven-bugs`)** ([scripts/review-proven-bugs/rig/session.ts](../scripts/review-proven-bugs/rig/session.ts), [scripts/review-proven-bugs/rig/qm-session.ts](../scripts/review-proven-bugs/rig/qm-session.ts)): verifies unit repositories with `checkReviewUnitHygiene` before trial start, writes `sandbox-hygiene.json`, and passes `--env TZ=UTC` to `harnesses/run-trial.sh`.
+- **Frontier Harbor** ([scripts/frontier-harbor/egress.py](../scripts/frontier-harbor/egress.py), [scripts/frontier-harbor/vm-run.sh](../scripts/frontier-harbor/vm-run.sh)): `vm-run.sh` runs the clock preflight into `preflight-sandbox-hygiene.json` before opening any lease, and `egress.py` provides `run_container_sandbox_hygiene` for container-side checks on `BlocklistDockerEnvironment` and `WeekDockerEnvironment`.
