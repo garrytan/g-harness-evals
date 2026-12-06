@@ -28,20 +28,21 @@ For each slice, the matrix reports:
 
 - `pass@1` (task-weighted mean with a 95% task bootstrap interval via [runner/stats/frontier.ts](../runner/stats/frontier.ts) when at least 2 tasks are scored)
 - `pass^k` consistency (default `k = 3`, exact combinatorial `C(c, k) / C(n, k)` over tasks with at least `k` scored attempts; reported as `n/a` when fewer than `k` attempts exist)
-- Median and mean USD cost per scored trial, plus cost per solve
+- Median and mean USD cost per scored trial, plus total spend and cost per solve across all attempts (including excluded `model_error`, `infra_error`, and `exam_fault` spend per [docs/methodology.md](methodology.md) item 10; `per_solve` is `null` when any attempt lacks a price)
 - Median and nearest-rank p95 latency in milliseconds
 
 ## Regression alarms and CI gating
 
 Passing `--baseline <baseline-matrix.json>` compares each slice against a recorded baseline matrix:
 
-- `REG-PASS-DROP`: slice `pass@1` dropped by more than `2.0` percentage points (`--max-pass-drop`)
+- `REG-PASS-DROP`: matched baseline task cohort (or overall slice) `pass@1` dropped by more than `2.0` percentage points (`--max-pass-drop`), preventing newly added easy tasks from diluting drops on baseline tasks
 - `REG-COST-MEDIAN-SPIKE` / `REG-COST-MEAN-SPIKE`: slice median or mean cost increased by more than `20%` (`--max-cost-spike`)
 - `REG-LATENCY-MEDIAN-SPIKE` / `REG-LATENCY-P95-SPIKE`: slice median or p95 latency increased by more than `20%` (`--max-latency-spike`)
+- `REG-METRIC-MISSING`: a cost or latency metric recorded in the baseline disappeared (`null`) in the current run
 - `REG-SLICE-MISSING`: a baseline Regression-lane slice is absent or unscored in the current run
 - `REG-TASK-COVERAGE-DROP`: one or more tasks scored in the baseline slice are missing or unscored in the current run
 
-Pass `--regression-lane-only` to restrict alarms to slices whose baseline lane is `regression`, and pass `--fail-on-regression` (requires `--baseline`) to exit with status `1` whenever any alarm fires. Runs whose manifest (explicit `--manifest` or sibling `manifest.json`) marks `sealed: true` or `split: "heldout"` are refused before printing task identifiers.
+Pass `--regression-lane-only` to restrict alarms to slices whose baseline lane is `regression`, and pass `--fail-on-regression` (requires `--baseline`) to exit with status `1` whenever any alarm fires. Runs whose explicit `--manifest` or sibling `manifest.json` beside `--input` carries any truthy `sealed` marker (boolean or runner receipt object) or `split: "heldout"` are refused before printing task identifiers.
 
 ## CLI usage
 

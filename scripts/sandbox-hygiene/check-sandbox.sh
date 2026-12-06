@@ -108,6 +108,13 @@ SPECIAL_REFS = [
     "BISECT_HEAD",
     "AUTO_MERGE",
 ]
+TRANSIENT_METADATA = [
+    "COMMIT_EDITMSG",
+    "MERGE_MSG",
+    "SQUASH_MSG",
+    "TAG_EDITMSG",
+    "EDITMSG",
+]
 CLOCK_PIN_VARS = ("HE_SIM_NOW", "HE_CLOCK_PIN", "FAKETIME")
 
 
@@ -148,6 +155,11 @@ def git_run(repo_dir, args):
         "-c", "diff.external=",
         "-c", "credential.helper=",
         "-c", "protocol.ext.allow=never",
+        "-c", "core.attributesFile=/dev/null",
+        "-c", "core.autocrlf=false",
+        "-c", "filter.lfs.process=",
+        "-c", "filter.lfs.smudge=cat",
+        "-c", "filter.lfs.clean=cat",
     ]
     p = subprocess.run(
         ["git", "-C", repo_dir, *safe_cfg, *args],
@@ -189,7 +201,7 @@ def empty_counts():
     }
 
 
-def check_git(repo_dir, cutoff_commit, cutoff_timestamp, forbid_tags, forbid_remotes, allow_ancestor_head):
+def check_git(repo_dir, cutoff_commit, cutoff_timestamp, forbid_tags, forbid_remotes, allow_ancestor_head, _depth=0):
     findings = []
     counts = empty_counts()
     repo_dir = os.path.abspath(repo_dir)
@@ -244,9 +256,9 @@ def check_git(repo_dir, cutoff_commit, cutoff_timestamp, forbid_tags, forbid_rem
     if rc_c != 0:
         record_git_fail("rev-list <cutoff>", err_c)
     reachable_commits = {line.strip() for line in reach_c_out.splitlines() if line.strip()} if rc_c == 0 else set()
-    rc_o, reach_out, err_o = git_run(repo_dir, ["rev-list", "--objects", cutoff_sha])
+    rc_o, reach_out, err_o = git_run(repo_dir, ["rev-list", "--objects", "--no-object-names", cutoff_sha])
     if rc_o != 0:
-        record_git_fail("rev-list --objects <cutoff>", err_o)
+        record_git_fail("rev-list --objects --no-object-names <cutoff>", err_o)
     reachable = {line.split(" ", 1)[0] for line in reach_out.splitlines() if line.strip()} if rc_o == 0 else set()
     valid_tag_objs = set()
     rc_r, refs_out, err_r = git_run(repo_dir, ["for-each-ref", "--format=%(refname)\t%(objecttype)\t%(objectname)\t%(*objecttype)\t%(*objectname)\t%(taggerdate:unix)"])
@@ -331,6 +343,44 @@ def check_git(repo_dir, cutoff_commit, cutoff_timestamp, forbid_tags, forbid_rem
     counts["special_refs_present"] = len(present_special)
     if present_special:
         findings.append({"check": "git_history", "code": "SH-GIT-SPECIAL-REF", "severity": "fail", "message": f"Found leftover git special ref file(s): {', '.join(present_special)}", "details": {"files": present_special}})
+    present_transient = [name for name in TRANSIENT_METADATA if os.path.exists(os.path.join(git_dir, name))]
+    if present_transient:
+        findings.append({"check": "git_history", "code": "SH-GIT-TRANSIENT-METADATA", "severity": "fail", "message": f"Found leftover git commit/merge message file(s): {', '.join(present_transient)}", "details": {"files": present_transient}})
+    rc_sub, sub_out, err_sub = git_run(repo_dir, ["ls-tree", "-r", cutoff_sha])
+    if rc_sub != 0:
+        record_git_fail("ls-tree -r <cutoff>", err_sub)
+    else:
+        verified_mod_dirs = set()
+        for line in sub_out.splitlines():
+            if not line.startswith("160000 commit ") or "\t" not in line:
+                continue
+            head_part, sub_rel = line.split("\t", 1)
+            pinned_sha = head_part[len("160000 commit "):].strip()
+            sub_dir = os.path.join(repo_dir, sub_rel)
+            if not os.path.exists(os.path.join(sub_dir, ".git")):
+                continue
+            if _depth >= 4:
+                findings.append({"check": "git_history", "code": "SH-GIT-SUBMODULE-HISTORY", "severity": "fail", "message": f"Submodule nesting exceeded limit at {sub_rel}", "details": {"submodule": sub_rel}})
+                continue
+            src_gd, sgd_out, _ = git_run(sub_dir, ["rev-parse", "--absolute-git-dir"])
+            if src_gd == 0 and sgd_out.strip():
+                verified_mod_dirs.add(os.path.realpath(sgd_out.strip()))
+            sub_res = check_git(sub_dir, pinned_sha, cutoff_timestamp, forbid_tags, forbid_remotes, allow_ancestor_head, _depth=_depth + 1)
+            for sf in sub_res["findings"]:
+                findings.append({"check": "git_history", "code": "SH-GIT-SUBMODULE-HISTORY", "severity": "fail", "message": f"Submodule {sub_rel} failed hygiene [{sf['code']}]: {sf['message']}", "details": {"submodule": sub_rel, "inner_code": sf["code"], "pinned_sha": pinned_sha}})
+        mods_root = os.path.join(git_dir, "modules")
+        if os.path.isdir(mods_root):
+            unverified_mod = False
+            for mroot, _, mfiles in os.walk(mods_root):
+                for mf in mfiles:
+                    rp = os.path.realpath(os.path.join(mroot, mf))
+                    if not any(rp == vd or rp.startswith(vd + os.sep) for vd in verified_mod_dirs):
+                        unverified_mod = True
+                        break
+                if unverified_mod:
+                    break
+            if unverified_mod:
+                findings.append({"check": "git_history", "code": "SH-GIT-SUBMODULE-HISTORY", "severity": "fail", "message": "Found unverified submodule metadata under .git/modules that may retain post-cutoff history", "details": {"modules_dir": mods_root}})
     logs_dir = os.path.join(git_dir, "logs")
     reflog_files, reflog_entries = [], 0
     if os.path.isdir(logs_dir):
@@ -469,18 +519,25 @@ def is_local_host(host):
         return False
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect())
+
+
 def probe_endpoint(ep, timeout_s, mode="allowed"):
     kind, host, port, raw, display, _ = ep
     t0 = time.monotonic()
-    if kind == "http":
+    # Blocked targets always use TCP transport connectivity so TLS cert errors or HTTP redirects can never hide a leak.
+    if kind == "http" and mode == "allowed":
         try:
             req = urllib.request.Request(raw, method="GET")
-            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-                ok = True if mode == "blocked" else (resp.status < 500)
-                return {"target": display, "reachable": ok, "detail": f"HTTP {resp.status}", "latency_ms": int((time.monotonic() - t0) * 1000)}
+            with _NO_REDIRECT_OPENER.open(req, timeout=timeout_s) as resp:
+                return {"target": display, "reachable": resp.status < 500, "detail": f"HTTP {resp.status}", "latency_ms": int((time.monotonic() - t0) * 1000)}
         except urllib.error.HTTPError as e:
-            ok = True if mode == "blocked" else (e.code < 500)
-            return {"target": display, "reachable": ok, "detail": f"HTTP {e.code}", "latency_ms": int((time.monotonic() - t0) * 1000)}
+            return {"target": display, "reachable": e.code < 500, "detail": f"HTTP {e.code}", "latency_ms": int((time.monotonic() - t0) * 1000)}
         except Exception as e:
             return {"target": display, "reachable": False, "detail": f"{type(e).__name__}: {str(e)[:100]}", "latency_ms": int((time.monotonic() - t0) * 1000)}
     try:

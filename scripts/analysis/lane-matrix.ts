@@ -191,6 +191,7 @@ export const RegressionAlarmSchema = z.object({
     'REG-COST-MEAN-SPIKE',
     'REG-LATENCY-MEDIAN-SPIKE',
     'REG-LATENCY-P95-SPIKE',
+    'REG-METRIC-MISSING',
     'REG-SLICE-MISSING',
     'REG-TASK-COVERAGE-DROP',
   ]),
@@ -311,8 +312,9 @@ export interface ManifestCellMeta {
  */
 export function assertNotSealedManifest(manifest: Record<string, unknown>, sourcePath: string): void {
   const cells = Array.isArray(manifest.cells) ? (manifest.cells as Array<Record<string, unknown>>) : [];
+  // Runner manifests store manifest.sealed as an object ({ set, receipt_sha256, receipt }); check truthiness, not === true.
   const hasSealedFlag =
-    manifest.sealed === true ||
+    Boolean(manifest.sealed) ||
     Boolean(manifest.sealed_root) ||
     manifest.split === 'heldout' ||
     cells.some((c) => c && typeof c === 'object' && c.split === 'heldout');
@@ -579,6 +581,7 @@ export function buildLaneMatrix(
     const taskPassPowKs: number[] = [];
     const taskPassAtKs: number[] = [];
     const sliceCosts: number[] = [];
+    const sliceAllAttemptCosts: number[] = [];
     const sliceLatencies: number[] = [];
     let sliceScoredTrials = 0;
     let slicePassedTrials = 0;
@@ -595,8 +598,10 @@ export function buildLaneMatrix(
       sliceExcludedTrials += excludedCount;
 
       const costs = scored.map((r) => r.cost_usd).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+      const allCosts = rows.map((r) => r.cost_usd).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
       const latencies = scored.map((r) => r.latency_ms).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
       sliceCosts.push(...costs);
+      sliceAllAttemptCosts.push(...allCosts);
       sliceLatencies.push(...latencies);
 
       const p1 = scored.length > 0 ? passAtK(scored.length, passedCount, 1) : null;
@@ -666,7 +671,9 @@ export function buildLaneMatrix(
     const sliceLane = classifyLane(slicePass1, thresholdCfg);
     totalSliceLanes[sliceLane]++;
 
-    const costTotal = sliceCosts.reduce((acc, v) => acc + v, 0);
+    const sliceTotalAttempts = sliceScoredTrials + sliceExcludedTrials;
+    // Per docs/methodology.md item 10, cost per solve includes all attributable spend across scored and excluded attempts.
+    const costTotal = sliceAllAttemptCosts.reduce((acc, v) => acc + v, 0);
     const sliceGrad = sliceLane === 'regression';
 
     const sliceRow: SliceMatrixRow = {
@@ -691,8 +698,8 @@ export function buildLaneMatrix(
         median: sliceCosts.length ? round(median(sliceCosts)!) : null,
         p95: sliceCosts.length ? round(nearestRankPercentile(sliceCosts, 0.95)!) : null,
         total: round(costTotal),
-        // Only compute per_solve when every scored trial carries a price (never treat missing prices as $0).
-        per_solve: slicePassedTrials > 0 && sliceScoredTrials > 0 && sliceCosts.length === sliceScoredTrials
+        // Only compute per_solve when every attempt (scored and excluded) carries a price; never treat missing prices as $0.
+        per_solve: slicePassedTrials > 0 && sliceTotalAttempts > 0 && sliceAllAttemptCosts.length === sliceTotalAttempts
           ? round(costTotal / slicePassedTrials)
           : null,
       },
@@ -864,7 +871,42 @@ export function compareLaneMatrices(
     }
 
     // 1. Slice pass-rate drop > 2% (absolute percentage points).
-    if (baseSlice.pass_at_1 !== null && curSlice.pass_at_1 !== null) {
+    // Compare on the matched baseline task cohort first so newly added easy tasks cannot dilute a drop on existing tasks.
+    let passDropFlagged = false;
+    if (baseTaskMap && curTaskMap) {
+      const matchedBaseRates: number[] = [];
+      const matchedCurRates: number[] = [];
+      for (const [taskName, bt] of baseTaskMap.entries()) {
+        if (bt.pass_at_1 === null) continue;
+        const ct = curTaskMap.get(taskName);
+        if (!ct || ct.pass_at_1 === null) continue;
+        matchedBaseRates.push(bt.pass_at_1);
+        matchedCurRates.push(ct.pass_at_1);
+      }
+      if (matchedBaseRates.length > 0) {
+        const matchedBaseMean = mean(matchedBaseRates)!;
+        const matchedCurMean = mean(matchedCurRates)!;
+        const matchedDrop = matchedBaseMean - matchedCurMean;
+        const cohortDiffers = curTaskMap.size !== matchedBaseRates.length || baseTaskMap.size !== matchedBaseRates.length;
+        if (matchedDrop > maxPassDrop + 1e-12) {
+          passDropFlagged = true;
+          alarms.push({
+            code: 'REG-PASS-DROP',
+            slice: baseSlice.slice,
+            ...idFields,
+            baseline_lane: baseSlice.lane,
+            current_lane: curSlice.lane,
+            metric: cohortDiffers ? 'pass_at_1_matched' : 'pass_at_1',
+            baseline_value: round(matchedBaseMean),
+            current_value: round(matchedCurMean),
+            delta: round(-matchedDrop),
+            threshold: maxPassDrop,
+            message: `Slice ${ctxLabel} ${cohortDiffers ? `matched-cohort (n=${matchedBaseRates.length}) ` : ''}pass@1 dropped ${(matchedDrop * 100).toFixed(2)} pts (${(matchedBaseMean * 100).toFixed(1)}% -> ${(matchedCurMean * 100).toFixed(1)}%, limit ${(maxPassDrop * 100).toFixed(1)} pts)`,
+          });
+        }
+      }
+    }
+    if (!passDropFlagged && baseSlice.pass_at_1 !== null && curSlice.pass_at_1 !== null) {
       const drop = baseSlice.pass_at_1 - curSlice.pass_at_1;
       if (drop > maxPassDrop + 1e-12) {
         alarms.push({
@@ -883,7 +925,7 @@ export function compareLaneMatrices(
       }
     }
 
-    // 2. Slice cost spikes > 20% (median and mean).
+    // 2. Slice cost spikes > 20% (median and mean), failing closed if baseline telemetry disappeared.
     const costChecks: Array<{
       code: 'REG-COST-MEDIAN-SPIKE' | 'REG-COST-MEAN-SPIKE';
       label: string;
@@ -894,7 +936,23 @@ export function compareLaneMatrices(
       { code: 'REG-COST-MEAN-SPIKE', label: 'cost_usd.mean', baseVal: baseSlice.cost_usd.mean, curVal: curSlice.cost_usd.mean },
     ];
     for (const chk of costChecks) {
-      if (chk.baseVal === null || chk.curVal === null) continue;
+      if (chk.baseVal === null) continue;
+      if (chk.curVal === null) {
+        alarms.push({
+          code: 'REG-METRIC-MISSING',
+          slice: baseSlice.slice,
+          ...idFields,
+          baseline_lane: baseSlice.lane,
+          current_lane: curSlice.lane,
+          metric: chk.label,
+          baseline_value: chk.baseVal,
+          current_value: null,
+          delta: null,
+          threshold: maxCostSpike,
+          message: `Slice ${ctxLabel} ${chk.label} is missing in current matrix (baseline $${chk.baseVal.toFixed(4)})`,
+        });
+        continue;
+      }
       const rel = relativeSpike(chk.baseVal, chk.curVal);
       if (rel !== null && rel > maxCostSpike + 1e-12) {
         alarms.push({
@@ -913,7 +971,7 @@ export function compareLaneMatrices(
       }
     }
 
-    // 3. Slice latency spikes > 20% (median and p95).
+    // 3. Slice latency spikes > 20% (median and p95), failing closed if baseline telemetry disappeared.
     const latencyChecks: Array<{
       code: 'REG-LATENCY-MEDIAN-SPIKE' | 'REG-LATENCY-P95-SPIKE';
       label: string;
@@ -924,7 +982,23 @@ export function compareLaneMatrices(
       { code: 'REG-LATENCY-P95-SPIKE', label: 'latency_ms.p95', baseVal: baseSlice.latency_ms.p95, curVal: curSlice.latency_ms.p95 },
     ];
     for (const chk of latencyChecks) {
-      if (chk.baseVal === null || chk.curVal === null) continue;
+      if (chk.baseVal === null) continue;
+      if (chk.curVal === null) {
+        alarms.push({
+          code: 'REG-METRIC-MISSING',
+          slice: baseSlice.slice,
+          ...idFields,
+          baseline_lane: baseSlice.lane,
+          current_lane: curSlice.lane,
+          metric: chk.label,
+          baseline_value: chk.baseVal,
+          current_value: null,
+          delta: null,
+          threshold: maxLatencySpike,
+          message: `Slice ${ctxLabel} ${chk.label} is missing in current matrix (baseline ${chk.baseVal.toFixed(0)} ms)`,
+        });
+        continue;
+      }
       const rel = relativeSpike(chk.baseVal, chk.curVal);
       if (rel !== null && rel > maxLatencySpike + 1e-12) {
         alarms.push({
@@ -1122,19 +1196,21 @@ if (import.meta.main) {
       throw new Error('--fail-on-regression requires --baseline <baseline-matrix.json>');
     }
 
+    // Always inspect a sibling manifest.json beside --input so passing an unsealed --manifest cannot bypass sealed custody.
+    const siblingManifest = join(dirname(resolve(inputPath)), 'manifest.json');
+    if (existsSync(siblingManifest)) {
+      const sm = JSON.parse(readFileSync(siblingManifest, 'utf8')) as Record<string, unknown>;
+      assertNotSealedManifest(sm, siblingManifest);
+    }
+
     let manifestCells: ManifestCellMeta[] | undefined;
     const manifestPath = singles.get('--manifest');
     if (manifestPath) {
-      const m = JSON.parse(readFileSync(resolve(manifestPath), 'utf8')) as Record<string, unknown>;
+      const absManifest = resolve(manifestPath);
+      const m = JSON.parse(readFileSync(absManifest, 'utf8')) as Record<string, unknown>;
       assertNotSealedManifest(m, manifestPath);
       if (!Array.isArray(m.cells)) throw new Error(`${manifestPath}: missing cells array`);
       manifestCells = m.cells as ManifestCellMeta[];
-    } else {
-      const siblingManifest = join(dirname(resolve(inputPath)), 'manifest.json');
-      if (existsSync(siblingManifest)) {
-        const m = JSON.parse(readFileSync(siblingManifest, 'utf8')) as Record<string, unknown>;
-        assertNotSealedManifest(m, siblingManifest);
-      }
     }
 
     let sliceMap: Record<string, string> | undefined;

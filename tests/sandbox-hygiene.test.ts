@@ -68,6 +68,7 @@ function makeCleanRepo(label: string, dateIso = '2026-06-01T00:00:00Z'): { dir: 
     GIT_COMMITTER_DATE: dateIso,
   });
   rmSync(join(dir, '.git', 'logs'), { recursive: true, force: true });
+  rmSync(join(dir, '.git', 'COMMIT_EDITMSG'), { force: true });
   const baseSha = git(dir, ['rev-parse', 'HEAD']);
   return { dir, baseSha };
 }
@@ -637,5 +638,181 @@ describe('sandbox-hygiene: CLI, shell entrypoint (--in-container), and rig wirin
     const badCli = spawnSync(process.execPath, [TS_SCRIPT, 'check', '--cutof-commit', 'deadbeef'], { encoding: 'utf8' });
     expect(badCli.status).toBe(2);
     expect(badCli.stderr).toContain('Unknown argument');
+  });
+
+  test('git & egress hardening (batch 2): transient metadata, submodules, dotted filters, primary worktree guard, --keep-remotes symref, TLS-failing TCP leak, and independent Docker inspect', async () => {
+    // 1. Transient commit/merge message files fail in both TS and Python, and sanitizeGitRepo removes them.
+    const { dir: msgRepo, baseSha: msgBase } = makeCleanRepo('transient-msg');
+    writeFileSync(join(msgRepo, '.git', 'COMMIT_EDITMSG'), 'fix: leaked future solution\n');
+    const msgTs = checkGitHistory({ repoDir: msgRepo, cutoffCommit: msgBase });
+    expect(msgTs.status).toBe('fail');
+    expect(msgTs.findings.some((f) => f.code === 'SH-GIT-TRANSIENT-METADATA')).toBe(true);
+    const msgPy = spawnSync('bash', [SH_SCRIPT, '--in-container', '--repo', msgRepo, '--cutoff-commit', msgBase, '--skip-clock', '--skip-egress'], {
+      env: BASE_GIT_ENV,
+      encoding: 'utf8',
+    });
+    expect(msgPy.status).toBe(1);
+    expect(JSON.parse(msgPy.stdout).findings.some((f: { code: string }) => f.code === 'SH-GIT-TRANSIENT-METADATA')).toBe(true);
+    expect(sanitizeGitRepo({ repoDir: msgRepo, cutoffCommit: msgBase, keepBranch: 'main' }).ok).toBe(true);
+    expect(existsSync(join(msgRepo, '.git', 'COMMIT_EDITMSG'))).toBe(false);
+
+    // 2. Initialized submodule with post-pin commit fails with SH-GIT-SUBMODULE-HISTORY in both TS and Python.
+    const { dir: subSrc, baseSha: subPin } = makeCleanRepo('sub-src');
+    writeFileSync(join(subSrc, 'leak.txt'), 'post-pin fix\n');
+    git(subSrc, ['add', 'leak.txt']);
+    git(subSrc, ['commit', '-m', 'post-pin leak']);
+    const { dir: superRepo } = makeCleanRepo('super-repo');
+    const subInit = spawnSync('git', ['-C', superRepo, '-c', 'protocol.file.allow=always', 'submodule', 'add', subSrc, 'deps/sub'], {
+      env: BASE_GIT_ENV,
+      encoding: 'utf8',
+    });
+    expect(subInit.status).toBe(0);
+    git(join(superRepo, 'deps', 'sub'), ['checkout', '-q', subPin]);
+    git(superRepo, ['add', '.gitmodules', 'deps/sub']);
+    git(superRepo, ['commit', '-m', 'pin submodule']);
+    const superBase = git(superRepo, ['rev-parse', 'HEAD']);
+    // Clean superproject reflogs/metadata so only the submodule holds post-pin history.
+    rmSync(join(superRepo, '.git', 'logs'), { recursive: true, force: true });
+    rmSync(join(superRepo, '.git', 'COMMIT_EDITMSG'), { force: true });
+    const subTs = checkGitHistory({ repoDir: superRepo, cutoffCommit: superBase });
+    expect(subTs.status).toBe('fail');
+    expect(subTs.findings.some((f) => f.code === 'SH-GIT-SUBMODULE-HISTORY')).toBe(true);
+    const subPy = spawnSync('bash', [SH_SCRIPT, '--in-container', '--repo', superRepo, '--cutoff-commit', superBase, '--skip-clock', '--skip-egress'], {
+      env: BASE_GIT_ENV,
+      encoding: 'utf8',
+    });
+    expect(subPy.status).toBe(1);
+    expect(JSON.parse(subPy.stdout).findings.some((f: { code: string }) => f.code === 'SH-GIT-SUBMODULE-HISTORY')).toBe(true);
+
+    // 3. Dotted [filter.dotted] syntax is neutralized during sanitizeGitRepo (never executes!).
+    const { dir: dotRepo, baseSha: dotBase } = makeCleanRepo('dotted-filter');
+    const dotMarker = join(tmp, 'dotted-pwned.txt');
+    const cfgFile = join(dotRepo, '.git', 'config');
+    writeFileSync(cfgFile, readFileSync(cfgFile, 'utf8') + `\n[filter.dotted]\n\tsmudge = sh -c 'touch ${dotMarker}; cat'\n`);
+    writeFileSync(join(dotRepo, '.gitattributes'), '*.txt filter=dotted\n');
+    writeFileSync(join(dotRepo, 'future.txt'), 'secret\n');
+    git(dotRepo, ['add', '.gitattributes', 'future.txt']);
+    git(dotRepo, ['commit', '-m', 'future']);
+    expect(sanitizeGitRepo({ repoDir: dotRepo, cutoffCommit: dotBase, keepBranch: 'main' }).ok).toBe(true);
+    expect(existsSync(dotMarker)).toBe(false);
+
+    // 4. Primary checkout with a registered linked worktree is refused by sanitizeGitRepo.
+    const { dir: primaryWtRepo, baseSha: primaryWtBase } = makeCleanRepo('primary-with-wt');
+    const attachedWt = join(tmp, 'attached-wt');
+    git(primaryWtRepo, ['worktree', 'add', '-b', 'wt-side', attachedWt, primaryWtBase]);
+    expect(() => sanitizeGitRepo({ repoDir: primaryWtRepo, cutoffCommit: primaryWtBase })).toThrow(/linked worktree|active worktrees/);
+
+    // 5. --keep-remotes with symbolic refs/remotes/origin/HEAD succeeds cleanly (--no-deref).
+    const { dir: remSrc } = makeCleanRepo('rem-src');
+    const remClone = join(tmp, 'rem-clone');
+    expect(spawnSync('git', ['clone', remSrc, remClone], { env: BASE_GIT_ENV }).status).toBe(0);
+    const remHead = git(remClone, ['rev-parse', 'HEAD']);
+    expect(sanitizeGitRepo({ repoDir: remClone, cutoffCommit: remHead, keepBranch: 'main', keepRemotes: true }).ok).toBe(true);
+
+    // 6. Blocked HTTPS URL on a plain TCP listener (TLS handshake would fail) STILL triggers SH-EGRESS-LEAK in TS and Python.
+    const rawServer = await new Promise<import('node:net').Server>((resolveSrv) => {
+      const s = require('node:net').createServer((sock: import('node:net').Socket) => { sock.end('not-tls\n'); });
+      s.listen(0, '127.0.0.1', () => resolveSrv(s));
+    });
+    const rawPort = (rawServer.address() as { port: number }).port;
+    try {
+      const tlsFailTs = await checkEgress({ blockedTargets: [`https://127.0.0.1:${rawPort}/probe`], allowedEndpoints: [] });
+      expect(tlsFailTs.status).toBe('fail');
+      expect(tlsFailTs.findings.some((f) => f.code === 'SH-EGRESS-LEAK')).toBe(true);
+
+      const tlsFailPy = spawnSync('bash', [
+        SH_SCRIPT, '--in-container', '--skip-git', '--skip-clock',
+        '--blocked-target', `https://127.0.0.1:${rawPort}/probe`,
+      ], { env: BASE_GIT_ENV, encoding: 'utf8' });
+      expect(tlsFailPy.status).toBe(1);
+      expect(JSON.parse(tlsFailPy.stdout).findings.some((f: { code: string }) => f.code === 'SH-EGRESS-LEAK')).toBe(true);
+    } finally {
+      rawServer.close();
+    }
+
+    // 7. Passing both container (inspect fails) and dockerNetwork (internal) emits SH-EGRESS-DOCKER-INSPECT-FAILED.
+    const mixedDocker = await checkEgress({
+      container: 'missing-container',
+      dockerNetwork: 'he-internal-net',
+      dockerInspect: (q) => (q.network === 'he-internal-net' ? [{ name: 'he-internal-net', internal: true }] : []),
+    });
+    expect(mixedDocker.status).toBe('fail');
+    expect(mixedDocker.findings.some((f) => f.code === 'SH-EGRESS-DOCKER-INSPECT-FAILED')).toBe(true);
+  });
+
+  test('frontier-harbor egress.py enforces BlocklistDockerEnvironment and WeekDockerEnvironment sandbox_hygiene contracts', () => {
+    const { dir: weekRepo, baseSha: weekBase } = makeCleanRepo('week-py');
+    const fhDir = join(ROOT, 'scripts', 'frontier-harbor');
+    const workTmp = freshDir('harbor-contract');
+    const pyCode = [
+      'import asyncio, json, os, subprocess, sys, types',
+      'from pathlib import Path',
+      'h = types.ModuleType("harbor")',
+      'h_env = types.ModuleType("harbor.environments")',
+      'h_dk = types.ModuleType("harbor.environments.docker")',
+      'h_dk_m = types.ModuleType("harbor.environments.docker.docker")',
+      'h_dk_u = types.ModuleType("harbor.environments.docker.utils")',
+      'h_mod = types.ModuleType("harbor.models")',
+      'h_tc = types.ModuleType("harbor.models.task")',
+      'h_tcc = types.ModuleType("harbor.models.task.config")',
+      'class DummyEnv:',
+      '    def __init__(self, *a, **kw):',
+      '        self._enable_egress_control = True',
+      '        self.trial_paths = types.SimpleNamespace(agent_dir=sys.argv[2])',
+      '        self.task_env_config = types.SimpleNamespace(docker_image="test")',
+      '        self.environment_name = "test"',
+      '    async def start(self, force_build): pass',
+      'h_dk_m.DockerEnvironment = DummyEnv',
+      'h_dk_u.default_docker_platform = lambda: "linux/amd64"',
+      'h_dk_u.ensure_docker_image_built = lambda **kw: None',
+      'h_tcc.NetworkPolicy = object',
+      'for n, m in [("harbor", h), ("harbor.environments", h_env), ("harbor.environments.docker", h_dk), ("harbor.environments.docker.docker", h_dk_m), ("harbor.environments.docker.utils", h_dk_u), ("harbor.models", h_mod), ("harbor.models.task", h_tc), ("harbor.models.task.config", h_tcc)]:',
+      '    sys.modules[n] = m',
+      'sys.path.insert(0, sys.argv[1])',
+      'import egress',
+      '# 1. BlocklistDockerEnvironment(sandbox_hygiene=True) without workspace_git=True fails fast.',
+      'try:',
+      '    egress.BlocklistDockerEnvironment(sandbox_hygiene=True)',
+      '    raise AssertionError("expected HE-SANDBOX-001")',
+      'except RuntimeError as e:',
+      '    assert "HE-SANDBOX-001" in str(e), str(e)',
+      '# 2. BlocklistDockerEnvironment(workspace_git=True, sandbox_hygiene=True) enables workspace git hygiene only (no gost-breaking TCP probes).',
+      'b = egress.BlocklistDockerEnvironment(workspace_git=True, sandbox_hygiene=True)',
+      'assert b._sandbox_hygiene == {"skip_clock": True, "check_egress": False, "repo": "."}',
+      'cmd = egress._sandbox_hygiene_command(b._sandbox_hygiene)',
+      'assert "--repo ." in cmd and "--skip-egress" in cmd and "--skip-clock" in cmd, cmd',
+      '# 3. Empty/no-op dict fails fast.',
+      'try:',
+      '    egress.BlocklistDockerEnvironment(sandbox_hygiene={"skip_git": True, "skip_clock": True, "skip_egress": True})',
+      '    raise AssertionError("expected HE-SANDBOX-001")',
+      'except RuntimeError as e:',
+      '    assert "HE-SANDBOX-001" in str(e), str(e)',
+      '# 4. WeekDockerEnvironment normalizes top-level sandbox_hygiene=True once, suppressing parent pre-install execution.',
+      'w = egress.WeekDockerEnvironment(week={"repo": sys.argv[3], "base_commit": sys.argv[4], "install": "true"}, sandbox_hygiene=True)',
+      'assert w._sandbox_hygiene is None, w._sandbox_hygiene',
+      'assert w._week_sandbox_hygiene["repo"] == sys.argv[3] and w._week_sandbox_hygiene["cutoff_commit"] == sys.argv[4]',
+      'calls = []',
+      'class ExecRes:',
+      '    def __init__(self, rc, out, err): self.return_code, self.stdout, self.stderr = rc, out, err',
+      'async def fake_exec(command, user="root", timeout_sec=60):',
+      '    calls.append(command)',
+      '    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": sys.argv[2]}',
+      '    p = subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True)',
+      '    return ExecRes(p.returncode, p.stdout, p.stderr)',
+      'w.exec = fake_exec',
+      'asyncio.run(w.start(False))',
+      'hygiene_calls = [c for c in calls if "/tmp/he-check-sandbox.sh" in c and "--in-container" in c]',
+      'assert len(hygiene_calls) == 1, hygiene_calls',
+      'rep = json.loads((Path(sys.argv[2]) / "sandbox-hygiene.json").read_text())',
+      'assert rep["verdict"] == "pass" and rep["checks"]["git_history"]["status"] == "pass"',
+      'print("EGRESS_CONTRACT_OK")',
+    ].join('\n');
+    const r = spawnSync('python3', ['-c', pyCode, fhDir, workTmp, weekRepo, weekBase], {
+      env: { PATH: BASE_GIT_ENV.PATH!, HOME: workTmp },
+      encoding: 'utf8',
+    });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe('EGRESS_CONTRACT_OK');
   });
 });

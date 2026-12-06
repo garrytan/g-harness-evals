@@ -409,4 +409,71 @@ describe('lane-matrix: TrialRecord JSONL loading, Markdown output, and CLI gatin
     const rUnknown = spawnSync(process.execPath, [CLI, '--input', join(sealedDir, 'trials.jsonl'), '--unknown-flag', '1'], { encoding: 'utf8' });
     expect(rUnknown.status).toBe(2);
   });
+
+  test('sealed object manifests, decoy --manifest bypass refusal, excluded-attempt cost accounting, REG-METRIC-MISSING, and matched-cohort pass drop', () => {
+    // 1. Runner object-valued manifest.sealed ({ set, receipt_sha256, receipt }) is refused.
+    expect(() => assertNotSealedManifest({
+      sealed: { set: 'return-v1', receipt_sha256: 'abc123', receipt: { schema: 'opening/1' } },
+      cells: [],
+    }, 'manifest.json')).toThrow(/sealed or held-out/);
+
+    // 2. Passing an unsealed --manifest cannot bypass a sealed sibling manifest.json beside --input.
+    const sealedRun = mkdtempSync(join(tmp, 'sealed-obj-run-'));
+    const decoyManifest = join(tmp, 'decoy-unsealed-manifest.json');
+    writeFileSync(join(sealedRun, 'manifest.json'), JSON.stringify({
+      sealed: { set: 'heldout-set', receipt_sha256: 'deadbeef' },
+      cells: [{ id: 'c1', slice: 's1' }],
+    }));
+    writeFileSync(join(sealedRun, 'trials.jsonl'), JSON.stringify({ cell: 'c1', task: 'secret-t1', passed: true }) + '\n');
+    writeFileSync(decoyManifest, JSON.stringify({ cells: [{ id: 'c1', slice: 's1' }] }));
+    const rBypass = spawnSync(process.execPath, [CLI, '--input', join(sealedRun, 'trials.jsonl'), '--manifest', decoyManifest], { encoding: 'utf8' });
+    expect(rBypass.status).toBe(2);
+    expect(rBypass.stderr).toContain('sealed or held-out');
+
+    // 3. Excluded-attempt spend is included in cost_usd.total and cost_usd.per_solve (docs/methodology.md item 10),
+    //    and an unpriced excluded attempt yields per_solve: null rather than silently understating cost.
+    const withExclSpend = buildLaneMatrix([
+      obs({ task: 't1', slice: 's1', passed: true, cost_usd: 2.0 }),
+      obs({ task: 't1', slice: 's1', passed: null, excluded: true, cost_usd: 1.0 }),
+    ], { draws: 1000, seed: 1 });
+    expect(withExclSpend.slices[0]!.cost_usd.total).toBeCloseTo(3.0, 6);
+    expect(withExclSpend.slices[0]!.cost_usd.per_solve).toBeCloseTo(3.0, 6);
+
+    const withUnpricedExcl = buildLaneMatrix([
+      obs({ task: 't1', slice: 's1', passed: true, cost_usd: 2.0 }),
+      obs({ task: 't1', slice: 's1', passed: null, excluded: true, cost_usd: null }),
+    ], { draws: 1000, seed: 1 });
+    expect(withUnpricedExcl.slices[0]!.cost_usd.per_solve).toBeNull();
+
+    // 4. REG-METRIC-MISSING fires when baseline had cost/latency telemetry and current drops it to null.
+    const baseWithTelemetry = buildLaneMatrix([
+      obs({ task: 't1', slice: 's1', passed: true, cost_usd: 1.0, latency_ms: 5000 }),
+      obs({ task: 't2', slice: 's1', passed: true, cost_usd: 1.0, latency_ms: 5000 }),
+    ], { draws: 1000, seed: 1 });
+    const curMissingTelemetry = buildLaneMatrix([
+      obs({ task: 't1', slice: 's1', passed: true, cost_usd: null, latency_ms: null }),
+      obs({ task: 't2', slice: 's1', passed: true, cost_usd: null, latency_ms: null }),
+    ], { draws: 1000, seed: 1 });
+    const cmpMissing = compareLaneMatrices(curMissingTelemetry, baseWithTelemetry);
+    expect(cmpMissing.ok).toBe(false);
+    expect(cmpMissing.alarms.filter((a) => a.code === 'REG-METRIC-MISSING').length).toBe(4);
+
+    // 5. Adding easy passing tasks cannot dilute a >2% drop on the matched baseline task cohort.
+    const baseCohort = buildLaneMatrix(
+      Array.from({ length: 10 }, (_, i) => obs({ task: `base-${i}`, slice: 's1', passed: true, cost_usd: 1.0, latency_ms: 1000 })),
+      { draws: 1000, seed: 1 },
+    );
+    const dilutedCur = buildLaneMatrix([
+      // 1 of 10 baseline tasks fails (matched cohort drops 10 pts: 100% -> 90%)...
+      obs({ task: 'base-0', slice: 's1', passed: false, cost_usd: 1.0, latency_ms: 1000 }),
+      ...Array.from({ length: 9 }, (_, i) => obs({ task: `base-${i + 1}`, slice: 's1', passed: true, cost_usd: 1.0, latency_ms: 1000 })),
+      // ...while 50 easy new tasks pass (overall slice pass@1 is 59/60 = 98.3%, only a 1.7 pt overall drop).
+      ...Array.from({ length: 50 }, (_, i) => obs({ task: `easy-${i}`, slice: 's1', passed: true, cost_usd: 1.0, latency_ms: 1000 })),
+    ], { draws: 1000, seed: 1 });
+    const cmpDiluted = compareLaneMatrices(dilutedCur, baseCohort);
+    expect(cmpDiluted.ok).toBe(false);
+    const passAlarm = cmpDiluted.alarms.find((a) => a.code === 'REG-PASS-DROP');
+    expect(passAlarm).toBeDefined();
+    expect(passAlarm!.metric).toBe('pass_at_1_matched');
+  });
 });

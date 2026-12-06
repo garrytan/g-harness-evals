@@ -51,6 +51,14 @@ export const SPECIAL_GIT_REFS: readonly string[] = [
   'AUTO_MERGE',
 ];
 
+export const TRANSIENT_GIT_METADATA: readonly string[] = [
+  'COMMIT_EDITMSG',
+  'MERGE_MSG',
+  'SQUASH_MSG',
+  'TAG_EDITMSG',
+  'EDITMSG',
+];
+
 export const HygieneFindingSchema = z.object({
   check: z.enum(['git_history', 'clock', 'egress']),
   code: z.string().min(1),
@@ -172,6 +180,8 @@ const SAFE_GIT_CONFIG_ARGS: readonly string[] = [
   '-c', 'diff.external=',
   '-c', 'credential.helper=',
   '-c', 'protocol.ext.allow=never',
+  '-c', 'core.attributesFile=/dev/null',
+  '-c', 'core.autocrlf=false',
   '-c', 'filter.lfs.process=',
   '-c', 'filter.lfs.smudge=cat',
   '-c', 'filter.lfs.clean=cat',
@@ -196,10 +206,12 @@ function runGit(
     timeout: 120_000,
     maxBuffer: 128 * 1024 * 1024,
   });
+  const errNote = r.error ? `${(r.error as NodeJS.ErrnoException).code ?? r.error.name}: ${r.error.message}` : '';
+  const stderr = [r.stderr ?? '', errNote].filter(Boolean).join(r.stderr ? '\n' : '');
   return {
     status: r.status ?? 1,
     stdout: r.stdout ?? '',
-    stderr: r.stderr ?? '',
+    stderr,
   };
 }
 
@@ -409,8 +421,8 @@ export function checkGitHistory(opts: GitHistoryOptions): GitHistoryCheckResult 
   if (reachableCommitsRes.status !== 0) recordGitFailure('rev-list <cutoff>', reachableCommitsRes.stderr);
   const reachableCommits = new Set(reachableCommitsRes.status === 0 ? reachableCommitsRes.stdout.split('\n').filter(Boolean) : []);
 
-  const reachableRes = runGit(repoDir, ['rev-list', '--objects', cutoffSha]);
-  if (reachableRes.status !== 0) recordGitFailure('rev-list --objects <cutoff>', reachableRes.stderr);
+  const reachableRes = runGit(repoDir, ['rev-list', '--objects', '--no-object-names', cutoffSha]);
+  if (reachableRes.status !== 0) recordGitFailure('rev-list --objects --no-object-names <cutoff>', reachableRes.stderr);
   const reachableLines = reachableRes.status === 0 ? reachableRes.stdout.split('\n').filter(Boolean) : [];
   const reachableObjects = new Set<string>();
   for (const line of reachableLines) {
@@ -590,6 +602,90 @@ export function checkGitHistory(opts: GitHistoryOptions): GitHistoryCheckResult 
     });
   }
 
+  // Transient commit/merge message metadata files that can disclose a stripped fix commit.
+  const presentTransient: string[] = [];
+  for (const name of TRANSIENT_GIT_METADATA) {
+    if (existsSync(join(gitDir, name))) presentTransient.push(name);
+  }
+  if (presentTransient.length > 0) {
+    findings.push({
+      check: 'git_history',
+      code: 'SH-GIT-TRANSIENT-METADATA',
+      severity: 'fail',
+      message: `Found leftover git commit/merge message file(s): ${presentTransient.join(', ')}`,
+      details: { files: presentTransient },
+    });
+  }
+
+  // Initialized submodules: verify every checked-out gitlink at its pinned commit and refuse unreferenced .git/modules.
+  const subTreeRes = runGit(repoDir, ['ls-tree', '-r', cutoffSha]);
+  if (subTreeRes.status !== 0) {
+    recordGitFailure('ls-tree -r <cutoff>', subTreeRes.stderr);
+  } else {
+    const verifiedModuleDirs = new Set<string>();
+    const depth = (opts as GitHistoryOptions & { _submoduleDepth?: number })._submoduleDepth ?? 0;
+    for (const line of subTreeRes.stdout.split('\n')) {
+      if (!line.startsWith('160000 commit ')) continue;
+      const tabIdx = line.indexOf('\t');
+      if (tabIdx < 0) continue;
+      const pinnedSha = line.slice('160000 commit '.length, tabIdx).trim();
+      const subRelPath = line.slice(tabIdx + 1).trim();
+      const subDir = join(repoDir, subRelPath);
+      if (!existsSync(join(subDir, '.git'))) continue;
+      if (depth >= 4) {
+        findings.push({
+          check: 'git_history',
+          code: 'SH-GIT-SUBMODULE-HISTORY',
+          severity: 'fail',
+          message: `Submodule nesting exceeded limit at ${subRelPath}`,
+          details: { submodule: subRelPath },
+        });
+        continue;
+      }
+      const subGdRes = runGit(subDir, ['rev-parse', '--absolute-git-dir']);
+      if (subGdRes.status === 0 && subGdRes.stdout.trim()) {
+        try { verifiedModuleDirs.add(realpathSync(subGdRes.stdout.trim())); } catch { /* ignore */ }
+      }
+      const subCheck = checkGitHistory({
+        ...opts,
+        repoDir: subDir,
+        cutoffCommit: pinnedSha,
+        _submoduleDepth: depth + 1,
+      } as GitHistoryOptions);
+      for (const sf of subCheck.findings) {
+        findings.push({
+          check: 'git_history',
+          code: 'SH-GIT-SUBMODULE-HISTORY',
+          severity: 'fail',
+          message: `Submodule ${subRelPath} failed hygiene [${sf.code}]: ${sf.message}`,
+          details: { submodule: subRelPath, inner_code: sf.code, pinned_sha: pinnedSha },
+        });
+      }
+    }
+    const modulesRoot = join(gitDir, 'modules');
+    if (existsSync(modulesRoot)) {
+      const moduleFiles = walkFiles(modulesRoot);
+      const unverified = moduleFiles.some((f) => {
+        try {
+          const rf = realpathSync(f);
+          for (const vd of verifiedModuleDirs) {
+            if (rf === vd || rf.startsWith(vd + '/')) return false;
+          }
+        } catch { /* treat unreadable as unverified */ }
+        return true;
+      });
+      if (unverified) {
+        findings.push({
+          check: 'git_history',
+          code: 'SH-GIT-SUBMODULE-HISTORY',
+          severity: 'fail',
+          message: 'Found unverified submodule metadata under .git/modules that may retain post-cutoff history',
+          details: { modules_dir: modulesRoot },
+        });
+      }
+    }
+  }
+
   // Reflogs under <git-dir>/logs/.
   const logsDir = join(gitDir, 'logs');
   const reflogFiles = walkFiles(logsDir);
@@ -716,14 +812,35 @@ export interface SanitizeGitRepoResult {
 function collectLocalFilterOverrides(gitDir: string): string[] {
   const cfgPath = join(gitDir, 'config');
   if (!existsSync(cfgPath)) return [];
-  const raw = readFileSync(cfgPath, 'utf8');
-  if (/^\s*\[\s*include(?:if)?\b/im.test(raw)) {
+  const runCfgQuery = (pattern: string) =>
+    spawnSync('git', ['config', '--file', cfgPath, '--name-only', '--get-regexp', pattern], {
+      env: GIT_ENV,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+
+  // Check for any include/includeIf directives using git's own config parser (matches [include], [include.path], [includeIf "..."]).
+  const incRes = runCfgQuery('^include');
+  if (incRes.status === 0 && incRes.stdout.trim().length > 0) {
     throw new Error(`sanitizeGitRepo: refusing repository with git config include/includeIf directives in ${cfgPath}`);
+  }
+  if (incRes.status !== 0 && incRes.status !== 1) {
+    throw new Error(`sanitizeGitRepo: failed to parse git config ${cfgPath}: ${(incRes.stderr ?? '').trim()}`);
+  }
+
+  // Discover every filter.<subsection>.* key via git's own parser (handles both [filter "name"] and dotted [filter.name]).
+  const filterRes = runCfgQuery('^filter\\.');
+  if (filterRes.status !== 0 && filterRes.status !== 1) {
+    throw new Error(`sanitizeGitRepo: failed to inspect filter config in ${cfgPath}: ${(filterRes.stderr ?? '').trim()}`);
   }
   const overrides: string[] = [];
   const filterNames = new Set<string>();
-  for (const m of raw.matchAll(/^\s*\[\s*filter\s+"([^"]+)"\s*\]/gim)) {
-    if (m[1]) filterNames.add(m[1]);
+  if (filterRes.status === 0) {
+    for (const line of filterRes.stdout.split('\n')) {
+      const key = line.trim();
+      const m = /^filter\.(.+)\.[^.]+$/i.exec(key);
+      if (m && m[1]) filterNames.add(m[1]);
+    }
   }
   for (const name of filterNames) {
     overrides.push(
@@ -763,6 +880,17 @@ export function sanitizeGitRepo(opts: SanitizeGitRepoOptions): SanitizeGitRepoRe
   const commonDir = realpathSync(resolve(realRepo, commonRes.stdout.trim()));
   if (gitDir !== realpathSync(dotGitPath) || commonDir !== gitDir) {
     throw new Error(`sanitizeGitRepo: refusing to mutate linked worktree or shared git-dir at ${repoDir}`);
+  }
+  const worktreesDir = join(gitDir, 'worktrees');
+  if (existsSync(worktreesDir) && readdirSync(worktreesDir).length > 0) {
+    throw new Error(`sanitizeGitRepo: refusing to mutate primary checkout with registered linked worktrees under ${worktreesDir}`);
+  }
+  const wtListRes = runGit(realRepo, ['worktree', 'list', '--porcelain']);
+  if (wtListRes.status === 0) {
+    const wtCount = wtListRes.stdout.split('\n').filter((l) => l.startsWith('worktree ')).length;
+    if (wtCount > 1) {
+      throw new Error(`sanitizeGitRepo: refusing to mutate repository with ${wtCount} active worktrees at ${repoDir}`);
+    }
   }
 
   // Neutralize any repo-defined checkout/smudge filters and refuse config include directives before running git mutations.
@@ -839,14 +967,14 @@ export function sanitizeGitRepo(opts: SanitizeGitRepoOptions): SanitizeGitRepoRe
   const currentRefs = refsRes.stdout.split('\n').filter(Boolean);
   const removedRefsCount = currentRefs.filter((ref) => !preservedRefs.has(ref)).length;
   if (currentRefs.length > 0) {
-    const del = runMut(['update-ref', '--stdin'], currentRefs.map((ref) => `delete ${ref}`).join('\n') + '\n');
+    const del = runMut(['update-ref', '--no-deref', '--stdin'], currentRefs.map((ref) => `delete ${ref}`).join('\n') + '\n');
     if (del.status !== 0) {
       throw new Error(`sanitizeGitRepo: git update-ref delete failed: ${del.stderr.trim()}`);
     }
   }
 
-  // Remove special ref files, stale packed-refs, and all reflogs.
-  for (const special of [...SPECIAL_GIT_REFS, 'packed-refs']) {
+  // Remove special ref files, transient commit/merge message files, stale packed-refs, and all reflogs.
+  for (const special of [...SPECIAL_GIT_REFS, ...TRANSIENT_GIT_METADATA, 'packed-refs']) {
     rmSync(join(gitDir, special), { force: true });
   }
 
@@ -1230,17 +1358,41 @@ export async function checkEgress(opts: EgressCheckOptions = {}): Promise<Egress
   const httpProbe = opts.httpProbe ?? defaultHttpProbe;
   const inspectDocker = opts.dockerInspect ?? defaultDockerNetworkInspector;
 
-  const dockerNetworks = (opts.container || opts.dockerNetwork)
-    ? inspectDocker({ container: opts.container, network: opts.dockerNetwork })
-    : [];
-
-  if ((opts.container || opts.dockerNetwork) && dockerNetworks.length === 0) {
-    findings.push({
-      check: 'egress',
-      code: 'SH-EGRESS-DOCKER-INSPECT-FAILED',
-      severity: 'fail',
-      message: `Could not inspect Docker network settings for ${opts.container ?? opts.dockerNetwork}`,
-    });
+  const dockerNetworks: Array<{ name: string; internal: boolean | null }> = [];
+  const seenNets = new Set<string>();
+  const addNets = (nets: Array<{ name: string; internal: boolean | null }>) => {
+    for (const n of nets) {
+      if (!seenNets.has(n.name)) {
+        seenNets.add(n.name);
+        dockerNetworks.push(n);
+      }
+    }
+  };
+  if (opts.container) {
+    const cNets = inspectDocker({ container: opts.container });
+    if (cNets.length === 0) {
+      findings.push({
+        check: 'egress',
+        code: 'SH-EGRESS-DOCKER-INSPECT-FAILED',
+        severity: 'fail',
+        message: `Could not inspect Docker network settings for container ${opts.container}`,
+      });
+    } else {
+      addNets(cNets);
+    }
+  }
+  if (opts.dockerNetwork) {
+    const nNets = inspectDocker({ network: opts.dockerNetwork });
+    if (nNets.length === 0) {
+      findings.push({
+        check: 'egress',
+        code: 'SH-EGRESS-DOCKER-INSPECT-FAILED',
+        severity: 'fail',
+        message: `Could not inspect Docker network ${opts.dockerNetwork}`,
+      });
+    } else {
+      addNets(nNets);
+    }
   }
   for (const net of dockerNetworks) {
     if (net.internal !== true) {
@@ -1274,7 +1426,9 @@ export async function checkEgress(opts: EgressCheckOptions = {}): Promise<Egress
       blockedProbes.push({ target: ep.display, reachable: false, detail: 'refused credential URL', latency_ms: 0 });
       continue;
     }
-    const rawOutcome = ep.kind === 'http'
+    // Blocked targets are judged by TCP transport reachability so TLS cert errors or HTTP redirects can never hide a leak.
+    // If a custom httpProbe was injected for tests on an http target, fall back to tcpProbe unless tcp reaches or fails.
+    const rawOutcome = ep.kind === 'http' && opts.httpProbe && !opts.tcpProbe
       ? await httpProbe(ep.url!, timeoutMs, 'blocked')
       : await tcpProbe(ep.host, ep.port, timeoutMs);
     const outcome: ProbeOutcome = { ...rawOutcome, target: ep.display };
