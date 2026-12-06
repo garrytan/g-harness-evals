@@ -1,0 +1,12 @@
+{
+  "run": "2026-12-06-owner-identity-b2",
+  "about": "Owner identity on sealed bank owner-identity-b2 (gbrain v0.60.809.0, QM main@bb78521e): the 22 preregistered claim decisions and full owner_identity aggregates (all 20 cells, 4 arms, 108 hard-case rows including plain-notes baselines, Family C session capture, and Row P standalone importer) embedded directly in sealed-results/export.json. Unlike 2026-11-21-owner-identity, no separate custodian-aggregates.json is needed because scripts/sealed/export.ts now exports owner_identity directly. The session-capture mixed-speaker count (0) and per-session pass gate check were verified inside custody beside family_c per PREREGISTRATION.md. Every raw input stays encrypted under procedural custody until the bank is released, so nothing is rebuilt from the public tree yet.",
+  "steps": [],
+  "not_rebuilt": [
+    {
+      "what": "the 22 preregistered claim decisions and owner_identity tables (per-cell, per-arm, hard-case, session-capture, and Row P aggregates)",
+      "file": "sealed-results/export.json",
+      "reason": "scripts/sealed/export.ts computes the decisions and exports owner_identity directly inside custody from comparisons.owner-identity.json (sha256 624bb5569312593d23e4530515c03ee8127e43a4f78c399b42594137d70d9d06), which scripts/owner-identity/analyze.ts builds from the sealed trials.jsonl, Row P outputs, and opened bank. Those raw inputs stay encrypted in private release sealed-raw-owner-identity-b2-2026-12 (asset owner-identity-b2-2026-12-86e355f63c41.tar.age, sha256 86e355f63c416ea2ddd54707ea2e9385370618735e4767b26fbe4a53ef210b2b, pinned in export.json) until scripts/sealed/release.ts retires owner-identity-b2; the release pull request then adds the rebuild step matching export.json's raw_files digest."
+    }
+  ]
+}
