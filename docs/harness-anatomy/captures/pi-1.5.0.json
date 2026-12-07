@@ -1,0 +1,588 @@
+{
+  "schema": "harness-anatomy-static-capture/1",
+  "harness": "pi",
+  "package": "@earendil-works/pi-coding-agent",
+  "version": "1.5.0",
+  "npm_integrity": "sha512-xNDZ5kqowO6Z03FS2gwAkPEGk1ssxVcYKQ6qZId84mFEvwACvvyc2l0vAMOS+c5zvxLRMLBE9r4y44IGYkMJaQ==",
+  "licence": "MIT",
+  "captured_at": "2026-12-07",
+  "capture_method": "keyless loopback fake endpoint ($0 paid API spend); real pinned npm binary run with PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0 and dummy placeholder keys",
+  "token_estimators": {
+    "primary": "o200k_base (gpt-tokenizer 4.1.0, local estimate; not an Anthropic or OpenAI provider count)",
+    "secondary": "chars/4 (Math.ceil(chars / 4), local byte-length heuristic)"
+  },
+  "captures": {
+    "opus-coding": {
+      "label": "pi-opus-coding",
+      "scenario": "coding-short-prompt",
+      "prompt_kind": "45-byte coding instruction",
+      "wire": "anthropic-messages",
+      "path": "/v1/messages",
+      "model": "claude-opus-5-5",
+      "requests_total": 1,
+      "side_calls": 0,
+      "discovery_calls": 0,
+      "body_bytes": 6147,
+      "counted_bytes": 5999,
+      "system_bytes": 2347,
+      "tools_bytes": 3385,
+      "messages_bytes": 137,
+      "tokens_o200k": {
+        "total": 1368,
+        "system": 540,
+        "tools": 747,
+        "messages": 33,
+        "bytes_per_token": 4.385
+      },
+      "tokens_chars4": {
+        "total": 1500,
+        "system": 587,
+        "tools": 847,
+        "messages": 35
+      },
+      "settings": {
+        "model": "claude-opus-5-5",
+        "max_tokens": 128000,
+        "stream": true,
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "high"
+        }
+      },
+      "cache_control": [
+        {
+          "where": "system",
+          "index": 0
+        },
+        {
+          "where": "tools",
+          "index": 3
+        },
+        {
+          "where": "messages",
+          "index": 0,
+          "block": 0
+        }
+      ],
+      "headers_observed": {
+        "user_agent": "pi/1.5.0 (linux; node/v24.22.3; x64)",
+        "anthropic_beta": "inline-tools-2026-09-15",
+        "has_session_id_header": false,
+        "has_client_request_id_header": false
+      },
+      "system_blocks": [
+        {
+          "bytes": 2347,
+          "cache_control": true,
+          "source": "system"
+        }
+      ],
+      "system_sections": [
+        {
+          "title": "preamble",
+          "bytes": 128,
+          "tokens_o200k": 26,
+          "tokens_chars4": 32,
+          "sha256": "c50cb71eafd8e1f7c445504a3a95f2fc423834ea6f3c9e2f88352c310c2f7c24"
+        },
+        {
+          "title": "<tools>",
+          "bytes": 275,
+          "tokens_o200k": 63,
+          "tokens_chars4": 69,
+          "sha256": "8f485004a44b4a507ee9966a6134bf222db9cd603b30b377517e6f7d4a3c2e52"
+        },
+        {
+          "title": "<rules>",
+          "bytes": 590,
+          "tokens_o200k": 124,
+          "tokens_chars4": 148,
+          "sha256": "ffdc17d6b99bf3540f7f007ae165899aaa6cc360436fa4eba0f9e147921445ad"
+        },
+        {
+          "title": "<docs>",
+          "bytes": 1300,
+          "tokens_o200k": 303,
+          "tokens_chars4": 325,
+          "sha256": "11d07ee3b6dc9c4947c262c23aca1c73f25f53ecafd43291a58133e4e30d220c"
+        },
+        {
+          "title": "<cwd>",
+          "bytes": 51,
+          "tokens_o200k": 24,
+          "tokens_chars4": 13,
+          "sha256": "5ef9c723587d00110e37a3ad7d04641dda07ef3de731501b5da847863b3995d6"
+        }
+      ],
+      "tools": [
+        {
+          "name": "read",
+          "bytes": 800,
+          "desc_bytes": 303,
+          "schema_bytes": 406,
+          "tokens_o200k": 193,
+          "tokens_chars4": 200
+        },
+        {
+          "name": "bash",
+          "bytes": 624,
+          "desc_bytes": 248,
+          "schema_bytes": 285,
+          "tokens_o200k": 139,
+          "tokens_chars4": 156
+        },
+        {
+          "name": "edit",
+          "bytes": 1251,
+          "desc_bytes": 326,
+          "schema_bytes": 834,
+          "tokens_o200k": 261,
+          "tokens_chars4": 313
+        },
+        {
+          "name": "write",
+          "bytes": 510,
+          "desc_bytes": 127,
+          "schema_bytes": 254,
+          "tokens_o200k": 110,
+          "tokens_chars4": 128
+        },
+        {
+          "name": "__pi_deferred_placeholder__",
+          "bytes": 194,
+          "desc_bytes": 55,
+          "schema_bytes": 47,
+          "tokens_o200k": 43,
+          "tokens_chars4": 49
+        }
+      ],
+      "digests": {
+        "source_log_sha256": "0974cd537b733251e4d916ece03c7fa18083e61646b87f32530e4cc043308a12",
+        "request_body_sha256": "f0716ebb80b9d7d211a0dffc003a85c21854950f68ccfb16a2d87cc2914ca7e3",
+        "tools_sha256": "e311f26feb6cfc97e8583c71dda0c881f7f828e1a957681ec4dca4b82d55f2ba"
+      }
+    },
+    "sol-coding": {
+      "label": "pi-sol-coding",
+      "scenario": "coding-short-prompt",
+      "prompt_kind": "45-byte coding instruction",
+      "wire": "openai-responses",
+      "path": "/v1/responses",
+      "model": "gpt-6.1-sol",
+      "requests_total": 1,
+      "side_calls": 0,
+      "discovery_calls": 0,
+      "body_bytes": 5911,
+      "counted_bytes": 5687,
+      "system_bytes": 2346,
+      "tools_bytes": 3158,
+      "messages_bytes": 106,
+      "tokens_o200k": {
+        "total": 1283,
+        "system": 538,
+        "tools": 687,
+        "messages": 27,
+        "bytes_per_token": 4.433
+      },
+      "tokens_chars4": {
+        "total": 1422,
+        "system": 587,
+        "tools": 790,
+        "messages": 27
+      },
+      "settings": {
+        "model": "gpt-6.1-sol",
+        "stream": true,
+        "prompt_cache_key": "<session-uuid>",
+        "store": false,
+        "max_output_tokens": 128000,
+        "reasoning": {
+          "effort": "high",
+          "summary": "auto"
+        },
+        "include": [
+          "reasoning.encrypted_content"
+        ]
+      },
+      "cache_control": [],
+      "headers_observed": {
+        "user_agent": "pi/1.5.0 (linux; node/v24.22.3; x64)",
+        "anthropic_beta": null,
+        "has_session_id_header": true,
+        "has_client_request_id_header": true
+      },
+      "system_blocks": [
+        {
+          "bytes": 2346,
+          "cache_control": false,
+          "source": "input[1]"
+        }
+      ],
+      "system_sections": [
+        {
+          "title": "preamble",
+          "bytes": 128,
+          "tokens_o200k": 26,
+          "tokens_chars4": 32,
+          "sha256": "c50cb71eafd8e1f7c445504a3a95f2fc423834ea6f3c9e2f88352c310c2f7c24"
+        },
+        {
+          "title": "<tools>",
+          "bytes": 275,
+          "tokens_o200k": 63,
+          "tokens_chars4": 69,
+          "sha256": "8f485004a44b4a507ee9966a6134bf222db9cd603b30b377517e6f7d4a3c2e52"
+        },
+        {
+          "title": "<rules>",
+          "bytes": 590,
+          "tokens_o200k": 124,
+          "tokens_chars4": 148,
+          "sha256": "ffdc17d6b99bf3540f7f007ae165899aaa6cc360436fa4eba0f9e147921445ad"
+        },
+        {
+          "title": "<docs>",
+          "bytes": 1300,
+          "tokens_o200k": 303,
+          "tokens_chars4": 325,
+          "sha256": "11d07ee3b6dc9c4947c262c23aca1c73f25f53ecafd43291a58133e4e30d220c"
+        },
+        {
+          "title": "<cwd>",
+          "bytes": 50,
+          "tokens_o200k": 22,
+          "tokens_chars4": 13,
+          "sha256": "fa59d6e28be73a3b991021a74e2f2f688fcc211396a9af5faa801a45472ced14"
+        }
+      ],
+      "tools": [
+        {
+          "name": "read",
+          "bytes": 787,
+          "desc_bytes": 303,
+          "schema_bytes": 406,
+          "tokens_o200k": 188,
+          "tokens_chars4": 197
+        },
+        {
+          "name": "bash",
+          "bytes": 611,
+          "desc_bytes": 248,
+          "schema_bytes": 285,
+          "tokens_o200k": 134,
+          "tokens_chars4": 153
+        },
+        {
+          "name": "edit",
+          "bytes": 1238,
+          "desc_bytes": 326,
+          "schema_bytes": 834,
+          "tokens_o200k": 256,
+          "tokens_chars4": 310
+        },
+        {
+          "name": "write",
+          "bytes": 460,
+          "desc_bytes": 127,
+          "schema_bytes": 254,
+          "tokens_o200k": 97,
+          "tokens_chars4": 115
+        }
+      ],
+      "digests": {
+        "source_log_sha256": "2ff580641a1d2d76c4b7352ef2613659309677f6ceff4192b03517b96907625e",
+        "request_body_sha256": "1fefaa60d86b1a131a0caa20221dce62aade47d5d8e7fb8a01724df02214397a",
+        "tools_sha256": "ee09f505b42d8e4703bad7a956dd59d9a34e99b7b75f13113fae2bedc998debd"
+      }
+    },
+    "opus-si01": {
+      "label": "pi-opus-si01",
+      "scenario": "si-01-marrow-agrisupply-site-turn1",
+      "prompt_kind": "3,625-byte si-01 turn-1 prompt matching existing anatomy captures",
+      "wire": "anthropic-messages",
+      "path": "/v1/messages",
+      "model": "claude-opus-5-5",
+      "requests_total": 1,
+      "side_calls": 0,
+      "discovery_calls": 0,
+      "body_bytes": 9754,
+      "counted_bytes": 9604,
+      "system_bytes": 2345,
+      "tools_bytes": 3385,
+      "messages_bytes": 3744,
+      "tokens_o200k": {
+        "total": 2203,
+        "system": 542,
+        "tools": 747,
+        "messages": 866,
+        "bytes_per_token": 4.36
+      },
+      "tokens_chars4": {
+        "total": 2401,
+        "system": 587,
+        "tools": 847,
+        "messages": 936
+      },
+      "settings": {
+        "model": "claude-opus-5-5",
+        "max_tokens": 128000,
+        "stream": true,
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "medium"
+        }
+      },
+      "cache_control": [
+        {
+          "where": "system",
+          "index": 0
+        },
+        {
+          "where": "tools",
+          "index": 3
+        },
+        {
+          "where": "messages",
+          "index": 0,
+          "block": 0
+        }
+      ],
+      "headers_observed": {
+        "user_agent": "pi/1.5.0 (linux; node/v24.22.3; x64)",
+        "anthropic_beta": "inline-tools-2026-09-15",
+        "has_session_id_header": false,
+        "has_client_request_id_header": false
+      },
+      "system_blocks": [
+        {
+          "bytes": 2345,
+          "cache_control": true,
+          "source": "system"
+        }
+      ],
+      "system_sections": [
+        {
+          "title": "preamble",
+          "bytes": 128,
+          "tokens_o200k": 26,
+          "tokens_chars4": 32,
+          "sha256": "c50cb71eafd8e1f7c445504a3a95f2fc423834ea6f3c9e2f88352c310c2f7c24"
+        },
+        {
+          "title": "<tools>",
+          "bytes": 275,
+          "tokens_o200k": 63,
+          "tokens_chars4": 69,
+          "sha256": "8f485004a44b4a507ee9966a6134bf222db9cd603b30b377517e6f7d4a3c2e52"
+        },
+        {
+          "title": "<rules>",
+          "bytes": 590,
+          "tokens_o200k": 124,
+          "tokens_chars4": 148,
+          "sha256": "ffdc17d6b99bf3540f7f007ae165899aaa6cc360436fa4eba0f9e147921445ad"
+        },
+        {
+          "title": "<docs>",
+          "bytes": 1300,
+          "tokens_o200k": 303,
+          "tokens_chars4": 325,
+          "sha256": "11d07ee3b6dc9c4947c262c23aca1c73f25f53ecafd43291a58133e4e30d220c"
+        },
+        {
+          "title": "<cwd>",
+          "bytes": 49,
+          "tokens_o200k": 26,
+          "tokens_chars4": 13,
+          "sha256": "c1e622a6e0de09ad273a56c00fc037520e9eacbb8f5f6ac4566ef0378fb761e4"
+        }
+      ],
+      "tools": [
+        {
+          "name": "read",
+          "bytes": 800,
+          "desc_bytes": 303,
+          "schema_bytes": 406,
+          "tokens_o200k": 193,
+          "tokens_chars4": 200
+        },
+        {
+          "name": "bash",
+          "bytes": 624,
+          "desc_bytes": 248,
+          "schema_bytes": 285,
+          "tokens_o200k": 139,
+          "tokens_chars4": 156
+        },
+        {
+          "name": "edit",
+          "bytes": 1251,
+          "desc_bytes": 326,
+          "schema_bytes": 834,
+          "tokens_o200k": 261,
+          "tokens_chars4": 313
+        },
+        {
+          "name": "write",
+          "bytes": 510,
+          "desc_bytes": 127,
+          "schema_bytes": 254,
+          "tokens_o200k": 110,
+          "tokens_chars4": 128
+        },
+        {
+          "name": "__pi_deferred_placeholder__",
+          "bytes": 194,
+          "desc_bytes": 55,
+          "schema_bytes": 47,
+          "tokens_o200k": 43,
+          "tokens_chars4": 49
+        }
+      ],
+      "digests": {
+        "source_log_sha256": "c0521bf18041eaeace3bd98a0b17df7c08017647470a06b91d344181aa6c852b",
+        "request_body_sha256": "cab2cd8edb258129d81f33d4bccf9591beb12865fe7bcb8acecdc68e1ad66c6b",
+        "tools_sha256": "e311f26feb6cfc97e8583c71dda0c881f7f828e1a957681ec4dca4b82d55f2ba"
+      }
+    },
+    "sol-si01": {
+      "label": "pi-sol-si01",
+      "scenario": "si-01-marrow-agrisupply-site-turn1",
+      "prompt_kind": "3,625-byte si-01 turn-1 prompt matching existing anatomy captures",
+      "wire": "openai-responses",
+      "path": "/v1/responses",
+      "model": "gpt-6.1-sol",
+      "requests_total": 1,
+      "side_calls": 0,
+      "discovery_calls": 0,
+      "body_bytes": 9518,
+      "counted_bytes": 9292,
+      "system_bytes": 2344,
+      "tools_bytes": 3158,
+      "messages_bytes": 3713,
+      "tokens_o200k": {
+        "total": 2118,
+        "system": 540,
+        "tools": 687,
+        "messages": 860,
+        "bytes_per_token": 4.387
+      },
+      "tokens_chars4": {
+        "total": 2323,
+        "system": 586,
+        "tools": 790,
+        "messages": 929
+      },
+      "settings": {
+        "model": "gpt-6.1-sol",
+        "stream": true,
+        "prompt_cache_key": "<session-uuid>",
+        "store": false,
+        "max_output_tokens": 128000,
+        "reasoning": {
+          "effort": "medium",
+          "summary": "auto"
+        },
+        "include": [
+          "reasoning.encrypted_content"
+        ]
+      },
+      "cache_control": [],
+      "headers_observed": {
+        "user_agent": "pi/1.5.0 (linux; node/v24.22.3; x64)",
+        "anthropic_beta": null,
+        "has_session_id_header": true,
+        "has_client_request_id_header": true
+      },
+      "system_blocks": [
+        {
+          "bytes": 2344,
+          "cache_control": false,
+          "source": "input[1]"
+        }
+      ],
+      "system_sections": [
+        {
+          "title": "preamble",
+          "bytes": 128,
+          "tokens_o200k": 26,
+          "tokens_chars4": 32,
+          "sha256": "c50cb71eafd8e1f7c445504a3a95f2fc423834ea6f3c9e2f88352c310c2f7c24"
+        },
+        {
+          "title": "<tools>",
+          "bytes": 275,
+          "tokens_o200k": 63,
+          "tokens_chars4": 69,
+          "sha256": "8f485004a44b4a507ee9966a6134bf222db9cd603b30b377517e6f7d4a3c2e52"
+        },
+        {
+          "title": "<rules>",
+          "bytes": 590,
+          "tokens_o200k": 124,
+          "tokens_chars4": 148,
+          "sha256": "ffdc17d6b99bf3540f7f007ae165899aaa6cc360436fa4eba0f9e147921445ad"
+        },
+        {
+          "title": "<docs>",
+          "bytes": 1300,
+          "tokens_o200k": 303,
+          "tokens_chars4": 325,
+          "sha256": "11d07ee3b6dc9c4947c262c23aca1c73f25f53ecafd43291a58133e4e30d220c"
+        },
+        {
+          "title": "<cwd>",
+          "bytes": 48,
+          "tokens_o200k": 24,
+          "tokens_chars4": 12,
+          "sha256": "299c1c2dd8f28d0d7b20d380dfeaabcbb84ec4c0e8e9dd82bb4549c34e705dfa"
+        }
+      ],
+      "tools": [
+        {
+          "name": "read",
+          "bytes": 787,
+          "desc_bytes": 303,
+          "schema_bytes": 406,
+          "tokens_o200k": 188,
+          "tokens_chars4": 197
+        },
+        {
+          "name": "bash",
+          "bytes": 611,
+          "desc_bytes": 248,
+          "schema_bytes": 285,
+          "tokens_o200k": 134,
+          "tokens_chars4": 153
+        },
+        {
+          "name": "edit",
+          "bytes": 1238,
+          "desc_bytes": 326,
+          "schema_bytes": 834,
+          "tokens_o200k": 256,
+          "tokens_chars4": 310
+        },
+        {
+          "name": "write",
+          "bytes": 460,
+          "desc_bytes": 127,
+          "schema_bytes": 254,
+          "tokens_o200k": 97,
+          "tokens_chars4": 115
+        }
+      ],
+      "digests": {
+        "source_log_sha256": "58c8d09569d22c002a4ee39c76d34717eee692a59367695648bd8282d2f1f335",
+        "request_body_sha256": "d43b405948ec03ec624c286c820f2e37277e04e1669b8d64c3b79d075d210482",
+        "tools_sha256": "ee09f505b42d8e4703bad7a956dd59d9a34e99b7b75f13113fae2bedc998debd"
+      }
+    }
+  }
+}

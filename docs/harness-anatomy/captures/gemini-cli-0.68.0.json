@@ -1,0 +1,1619 @@
+{
+  "schema": "harness-anatomy-static-capture/1",
+  "harness": "gemini-cli",
+  "package": "@google/gemini-cli",
+  "version": "0.68.0",
+  "npm_integrity": "sha512-eq7AWY+YCijNGKVwyiRjN+GuOdXU/djuOZhX18p+HDmNyUqFdqH7C5V6vDJLl1uffhRPhGijePV+YvY8lymrbQ==",
+  "licence": "Apache-2.0",
+  "captured_at": "2026-12-07",
+  "capture_method": "keyless loopback fake Gemini v1beta endpoint ($0 paid API spend); real pinned npm bundle run with GEMINI_CLI_TRUST_WORKSPACE=true, HTTPS_PROXY=http://127.0.0.1:9, and dummy placeholder GEMINI_API_KEY",
+  "token_estimators": {
+    "primary": "o200k_base (gpt-tokenizer 4.1.0, local estimate; not a Google countTokens value)",
+    "secondary": "chars/4 (Math.ceil(chars / 4), matching the metering proxy local countTokens estimate declared in scripts/frontier-harbor/pin.json)"
+  },
+  "housekeeping_models_from_pin": [
+    {
+      "role": "prompt-completion, fast-ack-helper, edit-corrector, summarizer-default, summarizer-shell",
+      "model": "flash-lite"
+    },
+    {
+      "role": "web-search, web-fetch, loop-detection, llm-edit-fixer, next-speaker-checker, context-snapshotter, agent-history-provider-summarizer",
+      "model": "gemini-3-flash-preview"
+    },
+    {
+      "role": "loop-detection-double-check, chat-compression-default",
+      "model": "gemini-3-pro-preview (resolves to gemini-3.1-pro-preview-customtools with API key)"
+    },
+    {
+      "role": "model router classifier",
+      "model": "local Gemma model"
+    }
+  ],
+  "captures": {
+    "frontier-coding": {
+      "label": "gemini-cli-frontier-coding",
+      "scenario": "coding-short-prompt",
+      "prompt_kind": "45-byte coding instruction",
+      "config_note": "Harbor FrontierGeminiCli + frontier_settings.gemini_cli_settings (web tools excluded, customOverrides thinkingLevel HIGH, usageStatisticsEnabled false)",
+      "wire": "google-gemini-v1beta",
+      "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+      "model": "gemini-4-carbon",
+      "requests_total": 1,
+      "count_tokens_calls": 0,
+      "body_bytes": 48186,
+      "counted_bytes": 48100,
+      "system_bytes": 30396,
+      "tools_bytes": 16671,
+      "contents_bytes": 659,
+      "tokens_o200k": {
+        "total": 10141,
+        "system": 6150,
+        "tools": 3564,
+        "contents": 187,
+        "bytes_per_token": 4.743
+      },
+      "tokens_chars4": {
+        "total": 12021,
+        "system": 7595,
+        "tools": 4168,
+        "contents": 165
+      },
+      "headers_observed": {
+        "user_agent": "GeminiCLI-tui/0.68.0/harbor-gemini-4-carbon-high (linux; x64; terminal)",
+        "x_goog_api_client": "google-genai-sdk/1.30.0 gl-node/v24.22.3"
+      },
+      "first_content_parts": [
+        {
+          "index": 0,
+          "bytes": 548,
+          "tokens_o200k": 152,
+          "has_session_context_tag": true
+        },
+        {
+          "index": 1,
+          "bytes": 45,
+          "tokens_o200k": 8,
+          "has_session_context_tag": false
+        }
+      ],
+      "system_sections": [
+        {
+          "title": "preamble",
+          "bytes": 192,
+          "tokens_o200k": 37,
+          "tokens_chars4": 48,
+          "sha256": "b74d829cff4b29b7d6c49cce657959c5b61121bf85cdef48947e6b6bff661a8c"
+        },
+        {
+          "title": "# Core Mandates",
+          "bytes": 15,
+          "tokens_o200k": 4,
+          "tokens_chars4": 4,
+          "sha256": "246f8c91a43fc48def1521f0ecb2efd6c3af7f37de17608be07f8f18fa3ff659"
+        },
+        {
+          "title": "## Security & System Integrity",
+          "bytes": 901,
+          "tokens_o200k": 169,
+          "tokens_chars4": 226,
+          "sha256": "77555434703e94350fdb7efaf23a6c03b0226f51e914e3ef5f4adf0cf73388cd"
+        },
+        {
+          "title": "## Context Efficiency:",
+          "bytes": 2862,
+          "tokens_o200k": 554,
+          "tokens_chars4": 716,
+          "sha256": "57f1207152fda3b010b48fbcea248eeb55c7bfbb227c78ccab266c8c759fcda3"
+        },
+        {
+          "title": "## Engineering Standards",
+          "bytes": 5293,
+          "tokens_o200k": 1002,
+          "tokens_chars4": 1323,
+          "sha256": "d80aa4ab56fa7c7384ebeeaac2832cf14fb1fc4fd63e1672e75f72b5431b695d"
+        },
+        {
+          "title": "## Topic Updates",
+          "bytes": 3203,
+          "tokens_o200k": 634,
+          "tokens_chars4": 801,
+          "sha256": "5204eb64d4fe0a5f14424e238fa5356517fc51d409b0993c1d6e815c0242c2ee"
+        },
+        {
+          "title": "# Available Sub-Agents",
+          "bytes": 243,
+          "tokens_o200k": 51,
+          "tokens_chars4": 61,
+          "sha256": "3c7f3cdf3323e9f967149e24370cde074a028f0a511fa9b4aea1e2e45af2f179"
+        },
+        {
+          "title": "### Strategic Orchestration & Delegation",
+          "bytes": 3311,
+          "tokens_o200k": 662,
+          "tokens_chars4": 828,
+          "sha256": "43f694cd9d7abbd1a2d2fca4291fcd4db290c9e2306262985d1881f2183023f2"
+        },
+        {
+          "title": "# Available Agent Skills",
+          "bytes": 1148,
+          "tokens_o200k": 261,
+          "tokens_chars4": 287,
+          "sha256": "797078ee75ef47fde090fe3309f6b4fcd503a18b595b201986a5bc3663b3b93b"
+        },
+        {
+          "title": "# Hook Context",
+          "bytes": 401,
+          "tokens_o200k": 78,
+          "tokens_chars4": 101,
+          "sha256": "cee4badb945612fb260124b7c550bcb470768f6e58569c37b3b565753a9fb6d1"
+        },
+        {
+          "title": "# Primary Workflows",
+          "bytes": 19,
+          "tokens_o200k": 4,
+          "tokens_chars4": 5,
+          "sha256": "3500028e782b6948324ad5e44750ded4c37f29f42a47dd9f3ebd10c980e5d7c2"
+        },
+        {
+          "title": "## Development Lifecycle",
+          "bytes": 3059,
+          "tokens_o200k": 595,
+          "tokens_chars4": 765,
+          "sha256": "41cbf681e55fe18dc1814089fafe3674a98885de2972c2c5cb7ecd16c2bd9058"
+        },
+        {
+          "title": "## New Applications",
+          "bytes": 1686,
+          "tokens_o200k": 339,
+          "tokens_chars4": 422,
+          "sha256": "10412e166e89dfd60cd96f81e90ea053920874baef876ecb7723fc0e80f2196d"
+        },
+        {
+          "title": "# Operational Guidelines",
+          "bytes": 24,
+          "tokens_o200k": 3,
+          "tokens_chars4": 6,
+          "sha256": "2395c5407bdc9c3d780a4eeb68368785e3f38e52771df9293849b5e1211ab310"
+        },
+        {
+          "title": "## Tone and Style",
+          "bytes": 1239,
+          "tokens_o200k": 254,
+          "tokens_chars4": 310,
+          "sha256": "658eea229d93cd9bbd753958bbec62dd4df97c9a85e3eb8b9f5935fd214bb178"
+        },
+        {
+          "title": "## Security and Safety Rules",
+          "bytes": 676,
+          "tokens_o200k": 137,
+          "tokens_chars4": 169,
+          "sha256": "25e35f40325dfe5d2b13a0ec1409e90b2dcc6bc795b78f0d4dc9b29a7459c97c"
+        },
+        {
+          "title": "## Tool Usage",
+          "bytes": 5913,
+          "tokens_o200k": 1323,
+          "tokens_chars4": 1476,
+          "sha256": "755f83225f680d7ee6080f07f9608ed634311acc36dffc5aa0b864b9e0c8009d"
+        },
+        {
+          "title": "## Interaction Details",
+          "bytes": 178,
+          "tokens_o200k": 40,
+          "tokens_chars4": 45,
+          "sha256": "c5d03630cb53f08752471ab5d2a615f04d56082d11c2212b225273dbae995881"
+        }
+      ],
+      "tools": [
+        {
+          "name": "update_topic",
+          "bytes": 984,
+          "desc_bytes": 137,
+          "schema_bytes": 783,
+          "tokens_o200k": 202,
+          "tokens_chars4": 246
+        },
+        {
+          "name": "list_directory",
+          "bytes": 931,
+          "desc_bytes": 150,
+          "schema_bytes": 715,
+          "tokens_o200k": 185,
+          "tokens_chars4": 233
+        },
+        {
+          "name": "read_file",
+          "bytes": 878,
+          "desc_bytes": 444,
+          "schema_bytes": 373,
+          "tokens_o200k": 209,
+          "tokens_chars4": 220
+        },
+        {
+          "name": "grep_search",
+          "bytes": 2551,
+          "desc_bytes": 63,
+          "schema_bytes": 2425,
+          "tokens_o200k": 539,
+          "tokens_chars4": 638
+        },
+        {
+          "name": "glob",
+          "bytes": 1085,
+          "desc_bytes": 261,
+          "schema_bytes": 768,
+          "tokens_o200k": 225,
+          "tokens_chars4": 272
+        },
+        {
+          "name": "replace",
+          "bytes": 4222,
+          "desc_bytes": 2063,
+          "schema_bytes": 2089,
+          "tokens_o200k": 942,
+          "tokens_chars4": 1056
+        },
+        {
+          "name": "write_file",
+          "bytes": 576,
+          "desc_bytes": 162,
+          "schema_bytes": 350,
+          "tokens_o200k": 122,
+          "tokens_chars4": 144
+        },
+        {
+          "name": "run_shell_command",
+          "bytes": 2311,
+          "desc_bytes": 1154,
+          "schema_bytes": 1075,
+          "tokens_o200k": 500,
+          "tokens_chars4": 578
+        },
+        {
+          "name": "list_background_processes",
+          "bytes": 463,
+          "desc_bytes": 94,
+          "schema_bytes": 292,
+          "tokens_o200k": 90,
+          "tokens_chars4": 116
+        },
+        {
+          "name": "read_background_output",
+          "bytes": 877,
+          "desc_bytes": 82,
+          "schema_bytes": 721,
+          "tokens_o200k": 182,
+          "tokens_chars4": 220
+        },
+        {
+          "name": "enter_plan_mode",
+          "bytes": 293,
+          "desc_bytes": 95,
+          "schema_bytes": 131,
+          "tokens_o200k": 58,
+          "tokens_chars4": 74
+        },
+        {
+          "name": "invoke_agent",
+          "bytes": 769,
+          "desc_bytes": 62,
+          "schema_bytes": 643,
+          "tokens_o200k": 156,
+          "tokens_chars4": 193
+        },
+        {
+          "name": "activate_skill",
+          "bytes": 690,
+          "desc_bytes": 368,
+          "schema_bytes": 256,
+          "tokens_o200k": 147,
+          "tokens_chars4": 173
+        }
+      ],
+      "turns": [
+        {
+          "i": 0,
+          "method": "POST",
+          "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+          "body_bytes": 48186,
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true,
+              "thinkingLevel": "HIGH"
+            }
+          },
+          "has_max_output_tokens": false,
+          "thinking_level": "HIGH",
+          "include_thoughts": true,
+          "replays_thought_signature": false,
+          "wraps_shell_output_as_untrusted": false
+        }
+      ],
+      "digests": {
+        "source_log_sha256": "7863617326e65bdb1a4778485b37520b426fbf2259f56e944f605765f9c8c930",
+        "request_body_sha256": "69637b4647c08d9ba011511a5c3598582b3a66172f34b9be82105dc0ca178069",
+        "system_sha256": "a1362c23b11f94cb6fd6020174ddfd05f135244fbab0c08a14231915dad3979f",
+        "tools_sha256": "0d1c4a31c38fcae331c737f2e0e8f54f98bc55df59ae4563957798408da0ff8c"
+      }
+    },
+    "stock-coding": {
+      "label": "gemini-cli-stock-coding",
+      "scenario": "coding-short-prompt",
+      "prompt_kind": "45-byte coding instruction",
+      "config_note": "Stock tool set (google_web_search and web_fetch included, no customOverrides)",
+      "wire": "google-gemini-v1beta",
+      "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+      "model": "gemini-4-carbon",
+      "requests_total": 1,
+      "count_tokens_calls": 0,
+      "body_bytes": 49444,
+      "counted_bytes": 49358,
+      "system_bytes": 30390,
+      "tools_bytes": 17944,
+      "contents_bytes": 650,
+      "tokens_o200k": {
+        "total": 10419,
+        "system": 6150,
+        "tools": 3842,
+        "contents": 187,
+        "bytes_per_token": 4.737
+      },
+      "tokens_chars4": {
+        "total": 12335,
+        "system": 7593,
+        "tools": 4486,
+        "contents": 163
+      },
+      "headers_observed": {
+        "user_agent": "GeminiCLI-tui/0.68.0/harbor-gemini-4-carbon-high (linux; x64; terminal)",
+        "x_goog_api_client": "google-genai-sdk/1.30.0 gl-node/v24.22.3"
+      },
+      "first_content_parts": [
+        {
+          "index": 0,
+          "bytes": 539,
+          "tokens_o200k": 152,
+          "has_session_context_tag": true
+        },
+        {
+          "index": 1,
+          "bytes": 45,
+          "tokens_o200k": 8,
+          "has_session_context_tag": false
+        }
+      ],
+      "system_sections": [
+        {
+          "title": "preamble",
+          "bytes": 192,
+          "tokens_o200k": 37,
+          "tokens_chars4": 48,
+          "sha256": "b74d829cff4b29b7d6c49cce657959c5b61121bf85cdef48947e6b6bff661a8c"
+        },
+        {
+          "title": "# Core Mandates",
+          "bytes": 15,
+          "tokens_o200k": 4,
+          "tokens_chars4": 4,
+          "sha256": "246f8c91a43fc48def1521f0ecb2efd6c3af7f37de17608be07f8f18fa3ff659"
+        },
+        {
+          "title": "## Security & System Integrity",
+          "bytes": 901,
+          "tokens_o200k": 169,
+          "tokens_chars4": 226,
+          "sha256": "77555434703e94350fdb7efaf23a6c03b0226f51e914e3ef5f4adf0cf73388cd"
+        },
+        {
+          "title": "## Context Efficiency:",
+          "bytes": 2862,
+          "tokens_o200k": 554,
+          "tokens_chars4": 716,
+          "sha256": "57f1207152fda3b010b48fbcea248eeb55c7bfbb227c78ccab266c8c759fcda3"
+        },
+        {
+          "title": "## Engineering Standards",
+          "bytes": 5293,
+          "tokens_o200k": 1002,
+          "tokens_chars4": 1323,
+          "sha256": "d80aa4ab56fa7c7384ebeeaac2832cf14fb1fc4fd63e1672e75f72b5431b695d"
+        },
+        {
+          "title": "## Topic Updates",
+          "bytes": 3203,
+          "tokens_o200k": 634,
+          "tokens_chars4": 801,
+          "sha256": "5204eb64d4fe0a5f14424e238fa5356517fc51d409b0993c1d6e815c0242c2ee"
+        },
+        {
+          "title": "# Available Sub-Agents",
+          "bytes": 243,
+          "tokens_o200k": 51,
+          "tokens_chars4": 61,
+          "sha256": "3c7f3cdf3323e9f967149e24370cde074a028f0a511fa9b4aea1e2e45af2f179"
+        },
+        {
+          "title": "### Strategic Orchestration & Delegation",
+          "bytes": 3311,
+          "tokens_o200k": 662,
+          "tokens_chars4": 828,
+          "sha256": "43f694cd9d7abbd1a2d2fca4291fcd4db290c9e2306262985d1881f2183023f2"
+        },
+        {
+          "title": "# Available Agent Skills",
+          "bytes": 1148,
+          "tokens_o200k": 261,
+          "tokens_chars4": 287,
+          "sha256": "797078ee75ef47fde090fe3309f6b4fcd503a18b595b201986a5bc3663b3b93b"
+        },
+        {
+          "title": "# Hook Context",
+          "bytes": 401,
+          "tokens_o200k": 78,
+          "tokens_chars4": 101,
+          "sha256": "cee4badb945612fb260124b7c550bcb470768f6e58569c37b3b565753a9fb6d1"
+        },
+        {
+          "title": "# Primary Workflows",
+          "bytes": 19,
+          "tokens_o200k": 4,
+          "tokens_chars4": 5,
+          "sha256": "3500028e782b6948324ad5e44750ded4c37f29f42a47dd9f3ebd10c980e5d7c2"
+        },
+        {
+          "title": "## Development Lifecycle",
+          "bytes": 3059,
+          "tokens_o200k": 595,
+          "tokens_chars4": 765,
+          "sha256": "41cbf681e55fe18dc1814089fafe3674a98885de2972c2c5cb7ecd16c2bd9058"
+        },
+        {
+          "title": "## New Applications",
+          "bytes": 1686,
+          "tokens_o200k": 339,
+          "tokens_chars4": 422,
+          "sha256": "10412e166e89dfd60cd96f81e90ea053920874baef876ecb7723fc0e80f2196d"
+        },
+        {
+          "title": "# Operational Guidelines",
+          "bytes": 24,
+          "tokens_o200k": 3,
+          "tokens_chars4": 6,
+          "sha256": "2395c5407bdc9c3d780a4eeb68368785e3f38e52771df9293849b5e1211ab310"
+        },
+        {
+          "title": "## Tone and Style",
+          "bytes": 1239,
+          "tokens_o200k": 254,
+          "tokens_chars4": 310,
+          "sha256": "658eea229d93cd9bbd753958bbec62dd4df97c9a85e3eb8b9f5935fd214bb178"
+        },
+        {
+          "title": "## Security and Safety Rules",
+          "bytes": 676,
+          "tokens_o200k": 137,
+          "tokens_chars4": 169,
+          "sha256": "25e35f40325dfe5d2b13a0ec1409e90b2dcc6bc795b78f0d4dc9b29a7459c97c"
+        },
+        {
+          "title": "## Tool Usage",
+          "bytes": 5907,
+          "tokens_o200k": 1323,
+          "tokens_chars4": 1474,
+          "sha256": "2d5a670229a611ed83ea5eac690afc56fceb8b24939b0bc6afea6ee3c83c58c8"
+        },
+        {
+          "title": "## Interaction Details",
+          "bytes": 178,
+          "tokens_o200k": 40,
+          "tokens_chars4": 45,
+          "sha256": "c5d03630cb53f08752471ab5d2a615f04d56082d11c2212b225273dbae995881"
+        }
+      ],
+      "tools": [
+        {
+          "name": "update_topic",
+          "bytes": 984,
+          "desc_bytes": 137,
+          "schema_bytes": 783,
+          "tokens_o200k": 202,
+          "tokens_chars4": 246
+        },
+        {
+          "name": "list_directory",
+          "bytes": 931,
+          "desc_bytes": 150,
+          "schema_bytes": 715,
+          "tokens_o200k": 185,
+          "tokens_chars4": 233
+        },
+        {
+          "name": "read_file",
+          "bytes": 878,
+          "desc_bytes": 444,
+          "schema_bytes": 373,
+          "tokens_o200k": 209,
+          "tokens_chars4": 220
+        },
+        {
+          "name": "grep_search",
+          "bytes": 2551,
+          "desc_bytes": 63,
+          "schema_bytes": 2425,
+          "tokens_o200k": 539,
+          "tokens_chars4": 638
+        },
+        {
+          "name": "glob",
+          "bytes": 1085,
+          "desc_bytes": 261,
+          "schema_bytes": 768,
+          "tokens_o200k": 225,
+          "tokens_chars4": 272
+        },
+        {
+          "name": "replace",
+          "bytes": 4222,
+          "desc_bytes": 2063,
+          "schema_bytes": 2089,
+          "tokens_o200k": 942,
+          "tokens_chars4": 1056
+        },
+        {
+          "name": "write_file",
+          "bytes": 576,
+          "desc_bytes": 162,
+          "schema_bytes": 350,
+          "tokens_o200k": 122,
+          "tokens_chars4": 144
+        },
+        {
+          "name": "web_fetch",
+          "bytes": 893,
+          "desc_bytes": 233,
+          "schema_bytes": 599,
+          "tokens_o200k": 200,
+          "tokens_chars4": 224
+        },
+        {
+          "name": "run_shell_command",
+          "bytes": 2311,
+          "desc_bytes": 1154,
+          "schema_bytes": 1075,
+          "tokens_o200k": 500,
+          "tokens_chars4": 578
+        },
+        {
+          "name": "list_background_processes",
+          "bytes": 463,
+          "desc_bytes": 94,
+          "schema_bytes": 292,
+          "tokens_o200k": 90,
+          "tokens_chars4": 116
+        },
+        {
+          "name": "read_background_output",
+          "bytes": 877,
+          "desc_bytes": 82,
+          "schema_bytes": 721,
+          "tokens_o200k": 182,
+          "tokens_chars4": 220
+        },
+        {
+          "name": "google_web_search",
+          "bytes": 378,
+          "desc_bytes": 165,
+          "schema_bytes": 144,
+          "tokens_o200k": 78,
+          "tokens_chars4": 95
+        },
+        {
+          "name": "enter_plan_mode",
+          "bytes": 293,
+          "desc_bytes": 95,
+          "schema_bytes": 131,
+          "tokens_o200k": 58,
+          "tokens_chars4": 74
+        },
+        {
+          "name": "invoke_agent",
+          "bytes": 769,
+          "desc_bytes": 62,
+          "schema_bytes": 643,
+          "tokens_o200k": 156,
+          "tokens_chars4": 193
+        },
+        {
+          "name": "activate_skill",
+          "bytes": 690,
+          "desc_bytes": 368,
+          "schema_bytes": 256,
+          "tokens_o200k": 147,
+          "tokens_chars4": 173
+        }
+      ],
+      "turns": [
+        {
+          "i": 0,
+          "method": "POST",
+          "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+          "body_bytes": 49444,
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true,
+              "thinkingLevel": "HIGH"
+            }
+          },
+          "has_max_output_tokens": false,
+          "thinking_level": "HIGH",
+          "include_thoughts": true,
+          "replays_thought_signature": false,
+          "wraps_shell_output_as_untrusted": false
+        }
+      ],
+      "digests": {
+        "source_log_sha256": "353294dd5f5df61b1be547c8035a4a5d35bde72365543d92bdc32ba62eb15498",
+        "request_body_sha256": "63c7c291da66b44abe25f7f9b117391af0a2056907b17c4adfa30929948f2519",
+        "system_sha256": "bc9bca6ea5d8cbf8ed9cc7621634dc001c8e474b9a96e3cce0db5069fe694fed",
+        "tools_sha256": "6f43d4340818894444b586b584ac2a18460ad6c6d337e7ce18fe88a7674f8ee2"
+      }
+    },
+    "frontier-si01": {
+      "label": "gemini-cli-frontier-si01",
+      "scenario": "si-01-marrow-agrisupply-site-turn1",
+      "prompt_kind": "3,625-byte si-01 turn-1 prompt matching existing anatomy captures",
+      "config_note": "Harbor FrontierGeminiCli + frontier_settings.gemini_cli_settings",
+      "wire": "google-gemini-v1beta",
+      "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+      "model": "gemini-4-carbon",
+      "requests_total": 1,
+      "count_tokens_calls": 0,
+      "body_bytes": 51783,
+      "counted_bytes": 51697,
+      "system_bytes": 30392,
+      "tools_bytes": 16671,
+      "contents_bytes": 4260,
+      "tokens_o200k": {
+        "total": 10974,
+        "system": 6150,
+        "tools": 3564,
+        "contents": 1020,
+        "bytes_per_token": 4.711
+      },
+      "tokens_chars4": {
+        "total": 12920,
+        "system": 7594,
+        "tools": 4168,
+        "contents": 1065
+      },
+      "headers_observed": {
+        "user_agent": "GeminiCLI-tui/0.68.0/harbor-gemini-4-carbon-high (linux; x64; terminal)",
+        "x_goog_api_client": "google-genai-sdk/1.30.0 gl-node/v24.22.3"
+      },
+      "first_content_parts": [
+        {
+          "index": 0,
+          "bytes": 542,
+          "tokens_o200k": 152,
+          "has_session_context_tag": true
+        },
+        {
+          "index": 1,
+          "bytes": 3625,
+          "tokens_o200k": 824,
+          "has_session_context_tag": false
+        }
+      ],
+      "system_sections": [
+        {
+          "title": "preamble",
+          "bytes": 192,
+          "tokens_o200k": 37,
+          "tokens_chars4": 48,
+          "sha256": "b74d829cff4b29b7d6c49cce657959c5b61121bf85cdef48947e6b6bff661a8c"
+        },
+        {
+          "title": "# Core Mandates",
+          "bytes": 15,
+          "tokens_o200k": 4,
+          "tokens_chars4": 4,
+          "sha256": "246f8c91a43fc48def1521f0ecb2efd6c3af7f37de17608be07f8f18fa3ff659"
+        },
+        {
+          "title": "## Security & System Integrity",
+          "bytes": 901,
+          "tokens_o200k": 169,
+          "tokens_chars4": 226,
+          "sha256": "77555434703e94350fdb7efaf23a6c03b0226f51e914e3ef5f4adf0cf73388cd"
+        },
+        {
+          "title": "## Context Efficiency:",
+          "bytes": 2862,
+          "tokens_o200k": 554,
+          "tokens_chars4": 716,
+          "sha256": "57f1207152fda3b010b48fbcea248eeb55c7bfbb227c78ccab266c8c759fcda3"
+        },
+        {
+          "title": "## Engineering Standards",
+          "bytes": 5293,
+          "tokens_o200k": 1002,
+          "tokens_chars4": 1323,
+          "sha256": "d80aa4ab56fa7c7384ebeeaac2832cf14fb1fc4fd63e1672e75f72b5431b695d"
+        },
+        {
+          "title": "## Topic Updates",
+          "bytes": 3203,
+          "tokens_o200k": 634,
+          "tokens_chars4": 801,
+          "sha256": "5204eb64d4fe0a5f14424e238fa5356517fc51d409b0993c1d6e815c0242c2ee"
+        },
+        {
+          "title": "# Available Sub-Agents",
+          "bytes": 243,
+          "tokens_o200k": 51,
+          "tokens_chars4": 61,
+          "sha256": "3c7f3cdf3323e9f967149e24370cde074a028f0a511fa9b4aea1e2e45af2f179"
+        },
+        {
+          "title": "### Strategic Orchestration & Delegation",
+          "bytes": 3311,
+          "tokens_o200k": 662,
+          "tokens_chars4": 828,
+          "sha256": "43f694cd9d7abbd1a2d2fca4291fcd4db290c9e2306262985d1881f2183023f2"
+        },
+        {
+          "title": "# Available Agent Skills",
+          "bytes": 1148,
+          "tokens_o200k": 261,
+          "tokens_chars4": 287,
+          "sha256": "797078ee75ef47fde090fe3309f6b4fcd503a18b595b201986a5bc3663b3b93b"
+        },
+        {
+          "title": "# Hook Context",
+          "bytes": 401,
+          "tokens_o200k": 78,
+          "tokens_chars4": 101,
+          "sha256": "cee4badb945612fb260124b7c550bcb470768f6e58569c37b3b565753a9fb6d1"
+        },
+        {
+          "title": "# Primary Workflows",
+          "bytes": 19,
+          "tokens_o200k": 4,
+          "tokens_chars4": 5,
+          "sha256": "3500028e782b6948324ad5e44750ded4c37f29f42a47dd9f3ebd10c980e5d7c2"
+        },
+        {
+          "title": "## Development Lifecycle",
+          "bytes": 3059,
+          "tokens_o200k": 595,
+          "tokens_chars4": 765,
+          "sha256": "41cbf681e55fe18dc1814089fafe3674a98885de2972c2c5cb7ecd16c2bd9058"
+        },
+        {
+          "title": "## New Applications",
+          "bytes": 1686,
+          "tokens_o200k": 339,
+          "tokens_chars4": 422,
+          "sha256": "10412e166e89dfd60cd96f81e90ea053920874baef876ecb7723fc0e80f2196d"
+        },
+        {
+          "title": "# Operational Guidelines",
+          "bytes": 24,
+          "tokens_o200k": 3,
+          "tokens_chars4": 6,
+          "sha256": "2395c5407bdc9c3d780a4eeb68368785e3f38e52771df9293849b5e1211ab310"
+        },
+        {
+          "title": "## Tone and Style",
+          "bytes": 1239,
+          "tokens_o200k": 254,
+          "tokens_chars4": 310,
+          "sha256": "658eea229d93cd9bbd753958bbec62dd4df97c9a85e3eb8b9f5935fd214bb178"
+        },
+        {
+          "title": "## Security and Safety Rules",
+          "bytes": 676,
+          "tokens_o200k": 137,
+          "tokens_chars4": 169,
+          "sha256": "25e35f40325dfe5d2b13a0ec1409e90b2dcc6bc795b78f0d4dc9b29a7459c97c"
+        },
+        {
+          "title": "## Tool Usage",
+          "bytes": 5909,
+          "tokens_o200k": 1323,
+          "tokens_chars4": 1475,
+          "sha256": "93232a5b5d2bed15831f304313228b180911ab75125b8de054fcba375eb10dce"
+        },
+        {
+          "title": "## Interaction Details",
+          "bytes": 178,
+          "tokens_o200k": 40,
+          "tokens_chars4": 45,
+          "sha256": "c5d03630cb53f08752471ab5d2a615f04d56082d11c2212b225273dbae995881"
+        }
+      ],
+      "tools": [
+        {
+          "name": "update_topic",
+          "bytes": 984,
+          "desc_bytes": 137,
+          "schema_bytes": 783,
+          "tokens_o200k": 202,
+          "tokens_chars4": 246
+        },
+        {
+          "name": "list_directory",
+          "bytes": 931,
+          "desc_bytes": 150,
+          "schema_bytes": 715,
+          "tokens_o200k": 185,
+          "tokens_chars4": 233
+        },
+        {
+          "name": "read_file",
+          "bytes": 878,
+          "desc_bytes": 444,
+          "schema_bytes": 373,
+          "tokens_o200k": 209,
+          "tokens_chars4": 220
+        },
+        {
+          "name": "grep_search",
+          "bytes": 2551,
+          "desc_bytes": 63,
+          "schema_bytes": 2425,
+          "tokens_o200k": 539,
+          "tokens_chars4": 638
+        },
+        {
+          "name": "glob",
+          "bytes": 1085,
+          "desc_bytes": 261,
+          "schema_bytes": 768,
+          "tokens_o200k": 225,
+          "tokens_chars4": 272
+        },
+        {
+          "name": "replace",
+          "bytes": 4222,
+          "desc_bytes": 2063,
+          "schema_bytes": 2089,
+          "tokens_o200k": 942,
+          "tokens_chars4": 1056
+        },
+        {
+          "name": "write_file",
+          "bytes": 576,
+          "desc_bytes": 162,
+          "schema_bytes": 350,
+          "tokens_o200k": 122,
+          "tokens_chars4": 144
+        },
+        {
+          "name": "run_shell_command",
+          "bytes": 2311,
+          "desc_bytes": 1154,
+          "schema_bytes": 1075,
+          "tokens_o200k": 500,
+          "tokens_chars4": 578
+        },
+        {
+          "name": "list_background_processes",
+          "bytes": 463,
+          "desc_bytes": 94,
+          "schema_bytes": 292,
+          "tokens_o200k": 90,
+          "tokens_chars4": 116
+        },
+        {
+          "name": "read_background_output",
+          "bytes": 877,
+          "desc_bytes": 82,
+          "schema_bytes": 721,
+          "tokens_o200k": 182,
+          "tokens_chars4": 220
+        },
+        {
+          "name": "enter_plan_mode",
+          "bytes": 293,
+          "desc_bytes": 95,
+          "schema_bytes": 131,
+          "tokens_o200k": 58,
+          "tokens_chars4": 74
+        },
+        {
+          "name": "invoke_agent",
+          "bytes": 769,
+          "desc_bytes": 62,
+          "schema_bytes": 643,
+          "tokens_o200k": 156,
+          "tokens_chars4": 193
+        },
+        {
+          "name": "activate_skill",
+          "bytes": 690,
+          "desc_bytes": 368,
+          "schema_bytes": 256,
+          "tokens_o200k": 147,
+          "tokens_chars4": 173
+        }
+      ],
+      "turns": [
+        {
+          "i": 0,
+          "method": "POST",
+          "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+          "body_bytes": 51783,
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true,
+              "thinkingLevel": "HIGH"
+            }
+          },
+          "has_max_output_tokens": false,
+          "thinking_level": "HIGH",
+          "include_thoughts": true,
+          "replays_thought_signature": false,
+          "wraps_shell_output_as_untrusted": false
+        }
+      ],
+      "digests": {
+        "source_log_sha256": "6e6de0520cbe057f9ad8f8ffd6cec02d24ee2710c68fc85017de924cb142fe17",
+        "request_body_sha256": "017a022692e50c2a769134d741ca46edc67e3dbd3a81184177385f84a9afa50d",
+        "system_sha256": "b54aaa745bbd300095bad6d0ac8556289092575f6b414d9e83cd43c46282fa68",
+        "tools_sha256": "0d1c4a31c38fcae331c737f2e0e8f54f98bc55df59ae4563957798408da0ff8c"
+      }
+    },
+    "two-turn-with-override": {
+      "label": "gemini-cli-2turn-with-override",
+      "scenario": "two-turn-tool-loop",
+      "prompt_kind": "45-byte coding instruction + run_shell_command round-trip",
+      "config_note": "With frontier_settings customOverrides matching bare gemini-4-carbon",
+      "wire": "google-gemini-v1beta",
+      "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+      "model": "gemini-4-carbon",
+      "requests_total": 2,
+      "count_tokens_calls": 0,
+      "body_bytes": 48206,
+      "counted_bytes": 48120,
+      "system_bytes": 30404,
+      "tools_bytes": 16671,
+      "contents_bytes": 671,
+      "tokens_o200k": {
+        "total": 10156,
+        "system": 6156,
+        "tools": 3564,
+        "contents": 196,
+        "bytes_per_token": 4.738
+      },
+      "tokens_chars4": {
+        "total": 12026,
+        "system": 7597,
+        "tools": 4168,
+        "contents": 168
+      },
+      "headers_observed": {
+        "user_agent": "GeminiCLI-tui/0.68.0/harbor-gemini-4-carbon-high (linux; x64; terminal)",
+        "x_goog_api_client": "google-genai-sdk/1.30.0 gl-node/v24.22.3"
+      },
+      "first_content_parts": [
+        {
+          "index": 0,
+          "bytes": 560,
+          "tokens_o200k": 161,
+          "has_session_context_tag": true
+        },
+        {
+          "index": 1,
+          "bytes": 45,
+          "tokens_o200k": 8,
+          "has_session_context_tag": false
+        }
+      ],
+      "system_sections": [
+        {
+          "title": "preamble",
+          "bytes": 192,
+          "tokens_o200k": 37,
+          "tokens_chars4": 48,
+          "sha256": "b74d829cff4b29b7d6c49cce657959c5b61121bf85cdef48947e6b6bff661a8c"
+        },
+        {
+          "title": "# Core Mandates",
+          "bytes": 15,
+          "tokens_o200k": 4,
+          "tokens_chars4": 4,
+          "sha256": "246f8c91a43fc48def1521f0ecb2efd6c3af7f37de17608be07f8f18fa3ff659"
+        },
+        {
+          "title": "## Security & System Integrity",
+          "bytes": 901,
+          "tokens_o200k": 169,
+          "tokens_chars4": 226,
+          "sha256": "77555434703e94350fdb7efaf23a6c03b0226f51e914e3ef5f4adf0cf73388cd"
+        },
+        {
+          "title": "## Context Efficiency:",
+          "bytes": 2862,
+          "tokens_o200k": 554,
+          "tokens_chars4": 716,
+          "sha256": "57f1207152fda3b010b48fbcea248eeb55c7bfbb227c78ccab266c8c759fcda3"
+        },
+        {
+          "title": "## Engineering Standards",
+          "bytes": 5293,
+          "tokens_o200k": 1002,
+          "tokens_chars4": 1323,
+          "sha256": "d80aa4ab56fa7c7384ebeeaac2832cf14fb1fc4fd63e1672e75f72b5431b695d"
+        },
+        {
+          "title": "## Topic Updates",
+          "bytes": 3203,
+          "tokens_o200k": 634,
+          "tokens_chars4": 801,
+          "sha256": "5204eb64d4fe0a5f14424e238fa5356517fc51d409b0993c1d6e815c0242c2ee"
+        },
+        {
+          "title": "# Available Sub-Agents",
+          "bytes": 243,
+          "tokens_o200k": 51,
+          "tokens_chars4": 61,
+          "sha256": "3c7f3cdf3323e9f967149e24370cde074a028f0a511fa9b4aea1e2e45af2f179"
+        },
+        {
+          "title": "### Strategic Orchestration & Delegation",
+          "bytes": 3311,
+          "tokens_o200k": 662,
+          "tokens_chars4": 828,
+          "sha256": "43f694cd9d7abbd1a2d2fca4291fcd4db290c9e2306262985d1881f2183023f2"
+        },
+        {
+          "title": "# Available Agent Skills",
+          "bytes": 1148,
+          "tokens_o200k": 261,
+          "tokens_chars4": 287,
+          "sha256": "797078ee75ef47fde090fe3309f6b4fcd503a18b595b201986a5bc3663b3b93b"
+        },
+        {
+          "title": "# Hook Context",
+          "bytes": 401,
+          "tokens_o200k": 78,
+          "tokens_chars4": 101,
+          "sha256": "cee4badb945612fb260124b7c550bcb470768f6e58569c37b3b565753a9fb6d1"
+        },
+        {
+          "title": "# Primary Workflows",
+          "bytes": 19,
+          "tokens_o200k": 4,
+          "tokens_chars4": 5,
+          "sha256": "3500028e782b6948324ad5e44750ded4c37f29f42a47dd9f3ebd10c980e5d7c2"
+        },
+        {
+          "title": "## Development Lifecycle",
+          "bytes": 3059,
+          "tokens_o200k": 595,
+          "tokens_chars4": 765,
+          "sha256": "41cbf681e55fe18dc1814089fafe3674a98885de2972c2c5cb7ecd16c2bd9058"
+        },
+        {
+          "title": "## New Applications",
+          "bytes": 1686,
+          "tokens_o200k": 339,
+          "tokens_chars4": 422,
+          "sha256": "10412e166e89dfd60cd96f81e90ea053920874baef876ecb7723fc0e80f2196d"
+        },
+        {
+          "title": "# Operational Guidelines",
+          "bytes": 24,
+          "tokens_o200k": 3,
+          "tokens_chars4": 6,
+          "sha256": "2395c5407bdc9c3d780a4eeb68368785e3f38e52771df9293849b5e1211ab310"
+        },
+        {
+          "title": "## Tone and Style",
+          "bytes": 1239,
+          "tokens_o200k": 254,
+          "tokens_chars4": 310,
+          "sha256": "658eea229d93cd9bbd753958bbec62dd4df97c9a85e3eb8b9f5935fd214bb178"
+        },
+        {
+          "title": "## Security and Safety Rules",
+          "bytes": 676,
+          "tokens_o200k": 137,
+          "tokens_chars4": 169,
+          "sha256": "25e35f40325dfe5d2b13a0ec1409e90b2dcc6bc795b78f0d4dc9b29a7459c97c"
+        },
+        {
+          "title": "## Tool Usage",
+          "bytes": 5921,
+          "tokens_o200k": 1329,
+          "tokens_chars4": 1478,
+          "sha256": "4f9fc8af1c831f8fa803c32c435dbc27dce36c50951c997543375f25be58c8b6"
+        },
+        {
+          "title": "## Interaction Details",
+          "bytes": 178,
+          "tokens_o200k": 40,
+          "tokens_chars4": 45,
+          "sha256": "c5d03630cb53f08752471ab5d2a615f04d56082d11c2212b225273dbae995881"
+        }
+      ],
+      "tools": [
+        {
+          "name": "update_topic",
+          "bytes": 984,
+          "desc_bytes": 137,
+          "schema_bytes": 783,
+          "tokens_o200k": 202,
+          "tokens_chars4": 246
+        },
+        {
+          "name": "list_directory",
+          "bytes": 931,
+          "desc_bytes": 150,
+          "schema_bytes": 715,
+          "tokens_o200k": 185,
+          "tokens_chars4": 233
+        },
+        {
+          "name": "read_file",
+          "bytes": 878,
+          "desc_bytes": 444,
+          "schema_bytes": 373,
+          "tokens_o200k": 209,
+          "tokens_chars4": 220
+        },
+        {
+          "name": "grep_search",
+          "bytes": 2551,
+          "desc_bytes": 63,
+          "schema_bytes": 2425,
+          "tokens_o200k": 539,
+          "tokens_chars4": 638
+        },
+        {
+          "name": "glob",
+          "bytes": 1085,
+          "desc_bytes": 261,
+          "schema_bytes": 768,
+          "tokens_o200k": 225,
+          "tokens_chars4": 272
+        },
+        {
+          "name": "replace",
+          "bytes": 4222,
+          "desc_bytes": 2063,
+          "schema_bytes": 2089,
+          "tokens_o200k": 942,
+          "tokens_chars4": 1056
+        },
+        {
+          "name": "write_file",
+          "bytes": 576,
+          "desc_bytes": 162,
+          "schema_bytes": 350,
+          "tokens_o200k": 122,
+          "tokens_chars4": 144
+        },
+        {
+          "name": "run_shell_command",
+          "bytes": 2311,
+          "desc_bytes": 1154,
+          "schema_bytes": 1075,
+          "tokens_o200k": 500,
+          "tokens_chars4": 578
+        },
+        {
+          "name": "list_background_processes",
+          "bytes": 463,
+          "desc_bytes": 94,
+          "schema_bytes": 292,
+          "tokens_o200k": 90,
+          "tokens_chars4": 116
+        },
+        {
+          "name": "read_background_output",
+          "bytes": 877,
+          "desc_bytes": 82,
+          "schema_bytes": 721,
+          "tokens_o200k": 182,
+          "tokens_chars4": 220
+        },
+        {
+          "name": "enter_plan_mode",
+          "bytes": 293,
+          "desc_bytes": 95,
+          "schema_bytes": 131,
+          "tokens_o200k": 58,
+          "tokens_chars4": 74
+        },
+        {
+          "name": "invoke_agent",
+          "bytes": 769,
+          "desc_bytes": 62,
+          "schema_bytes": 643,
+          "tokens_o200k": 156,
+          "tokens_chars4": 193
+        },
+        {
+          "name": "activate_skill",
+          "bytes": 690,
+          "desc_bytes": 368,
+          "schema_bytes": 256,
+          "tokens_o200k": 147,
+          "tokens_chars4": 173
+        }
+      ],
+      "turns": [
+        {
+          "i": 0,
+          "method": "POST",
+          "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+          "body_bytes": 48206,
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true,
+              "thinkingLevel": "HIGH"
+            }
+          },
+          "has_max_output_tokens": false,
+          "thinking_level": "HIGH",
+          "include_thoughts": true,
+          "replays_thought_signature": false,
+          "wraps_shell_output_as_untrusted": false
+        },
+        {
+          "i": 1,
+          "method": "POST",
+          "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+          "body_bytes": 48705,
+          "generationConfig": {
+            "temperature": 1,
+            "topP": 0.95,
+            "topK": 64,
+            "thinkingConfig": {
+              "includeThoughts": true,
+              "thinkingLevel": "HIGH"
+            }
+          },
+          "has_max_output_tokens": false,
+          "thinking_level": "HIGH",
+          "include_thoughts": true,
+          "replays_thought_signature": true,
+          "wraps_shell_output_as_untrusted": true
+        }
+      ],
+      "digests": {
+        "source_log_sha256": "1c0513661fc286462100b8dd0e14083968f84afc80e207f34b8eadfc97aec16e",
+        "request_body_sha256": "bdb25c18ea6765c28e0a5d839520581d9c162790f33b01be899fdcef051c4c78",
+        "system_sha256": "740b2e28d5510dd30aef0ca1d404f96bf4f24c90a2b7a17dfab0a4a76d7a465f",
+        "tools_sha256": "0d1c4a31c38fcae331c737f2e0e8f54f98bc55df59ae4563957798408da0ff8c"
+      }
+    },
+    "two-turn-no-override": {
+      "label": "gemini-cli-2turn-no-override",
+      "scenario": "two-turn-tool-loop",
+      "prompt_kind": "45-byte coding instruction + run_shell_command round-trip",
+      "config_note": "Without customOverrides (reproduces thinkingLevel HIGH drop on request 2)",
+      "wire": "google-gemini-v1beta",
+      "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+      "model": "gemini-4-carbon",
+      "requests_total": 2,
+      "count_tokens_calls": 0,
+      "body_bytes": 48196,
+      "counted_bytes": 48110,
+      "system_bytes": 30400,
+      "tools_bytes": 16671,
+      "contents_bytes": 665,
+      "tokens_o200k": {
+        "total": 10156,
+        "system": 6156,
+        "tools": 3564,
+        "contents": 196,
+        "bytes_per_token": 4.737
+      },
+      "tokens_chars4": {
+        "total": 12023,
+        "system": 7596,
+        "tools": 4168,
+        "contents": 167
+      },
+      "headers_observed": {
+        "user_agent": "GeminiCLI-tui/0.68.0/harbor-gemini-4-carbon-high (linux; x64; terminal)",
+        "x_goog_api_client": "google-genai-sdk/1.30.0 gl-node/v24.22.3"
+      },
+      "first_content_parts": [
+        {
+          "index": 0,
+          "bytes": 554,
+          "tokens_o200k": 161,
+          "has_session_context_tag": true
+        },
+        {
+          "index": 1,
+          "bytes": 45,
+          "tokens_o200k": 8,
+          "has_session_context_tag": false
+        }
+      ],
+      "system_sections": [
+        {
+          "title": "preamble",
+          "bytes": 192,
+          "tokens_o200k": 37,
+          "tokens_chars4": 48,
+          "sha256": "b74d829cff4b29b7d6c49cce657959c5b61121bf85cdef48947e6b6bff661a8c"
+        },
+        {
+          "title": "# Core Mandates",
+          "bytes": 15,
+          "tokens_o200k": 4,
+          "tokens_chars4": 4,
+          "sha256": "246f8c91a43fc48def1521f0ecb2efd6c3af7f37de17608be07f8f18fa3ff659"
+        },
+        {
+          "title": "## Security & System Integrity",
+          "bytes": 901,
+          "tokens_o200k": 169,
+          "tokens_chars4": 226,
+          "sha256": "77555434703e94350fdb7efaf23a6c03b0226f51e914e3ef5f4adf0cf73388cd"
+        },
+        {
+          "title": "## Context Efficiency:",
+          "bytes": 2862,
+          "tokens_o200k": 554,
+          "tokens_chars4": 716,
+          "sha256": "57f1207152fda3b010b48fbcea248eeb55c7bfbb227c78ccab266c8c759fcda3"
+        },
+        {
+          "title": "## Engineering Standards",
+          "bytes": 5293,
+          "tokens_o200k": 1002,
+          "tokens_chars4": 1323,
+          "sha256": "d80aa4ab56fa7c7384ebeeaac2832cf14fb1fc4fd63e1672e75f72b5431b695d"
+        },
+        {
+          "title": "## Topic Updates",
+          "bytes": 3203,
+          "tokens_o200k": 634,
+          "tokens_chars4": 801,
+          "sha256": "5204eb64d4fe0a5f14424e238fa5356517fc51d409b0993c1d6e815c0242c2ee"
+        },
+        {
+          "title": "# Available Sub-Agents",
+          "bytes": 243,
+          "tokens_o200k": 51,
+          "tokens_chars4": 61,
+          "sha256": "3c7f3cdf3323e9f967149e24370cde074a028f0a511fa9b4aea1e2e45af2f179"
+        },
+        {
+          "title": "### Strategic Orchestration & Delegation",
+          "bytes": 3311,
+          "tokens_o200k": 662,
+          "tokens_chars4": 828,
+          "sha256": "43f694cd9d7abbd1a2d2fca4291fcd4db290c9e2306262985d1881f2183023f2"
+        },
+        {
+          "title": "# Available Agent Skills",
+          "bytes": 1148,
+          "tokens_o200k": 261,
+          "tokens_chars4": 287,
+          "sha256": "797078ee75ef47fde090fe3309f6b4fcd503a18b595b201986a5bc3663b3b93b"
+        },
+        {
+          "title": "# Hook Context",
+          "bytes": 401,
+          "tokens_o200k": 78,
+          "tokens_chars4": 101,
+          "sha256": "cee4badb945612fb260124b7c550bcb470768f6e58569c37b3b565753a9fb6d1"
+        },
+        {
+          "title": "# Primary Workflows",
+          "bytes": 19,
+          "tokens_o200k": 4,
+          "tokens_chars4": 5,
+          "sha256": "3500028e782b6948324ad5e44750ded4c37f29f42a47dd9f3ebd10c980e5d7c2"
+        },
+        {
+          "title": "## Development Lifecycle",
+          "bytes": 3059,
+          "tokens_o200k": 595,
+          "tokens_chars4": 765,
+          "sha256": "41cbf681e55fe18dc1814089fafe3674a98885de2972c2c5cb7ecd16c2bd9058"
+        },
+        {
+          "title": "## New Applications",
+          "bytes": 1686,
+          "tokens_o200k": 339,
+          "tokens_chars4": 422,
+          "sha256": "10412e166e89dfd60cd96f81e90ea053920874baef876ecb7723fc0e80f2196d"
+        },
+        {
+          "title": "# Operational Guidelines",
+          "bytes": 24,
+          "tokens_o200k": 3,
+          "tokens_chars4": 6,
+          "sha256": "2395c5407bdc9c3d780a4eeb68368785e3f38e52771df9293849b5e1211ab310"
+        },
+        {
+          "title": "## Tone and Style",
+          "bytes": 1239,
+          "tokens_o200k": 254,
+          "tokens_chars4": 310,
+          "sha256": "658eea229d93cd9bbd753958bbec62dd4df97c9a85e3eb8b9f5935fd214bb178"
+        },
+        {
+          "title": "## Security and Safety Rules",
+          "bytes": 676,
+          "tokens_o200k": 137,
+          "tokens_chars4": 169,
+          "sha256": "25e35f40325dfe5d2b13a0ec1409e90b2dcc6bc795b78f0d4dc9b29a7459c97c"
+        },
+        {
+          "title": "## Tool Usage",
+          "bytes": 5917,
+          "tokens_o200k": 1329,
+          "tokens_chars4": 1477,
+          "sha256": "e47feb08cd8ad1f00a5c6bb74fe524547a43ebe60c781f0e2823f258d7bac146"
+        },
+        {
+          "title": "## Interaction Details",
+          "bytes": 178,
+          "tokens_o200k": 40,
+          "tokens_chars4": 45,
+          "sha256": "c5d03630cb53f08752471ab5d2a615f04d56082d11c2212b225273dbae995881"
+        }
+      ],
+      "tools": [
+        {
+          "name": "update_topic",
+          "bytes": 984,
+          "desc_bytes": 137,
+          "schema_bytes": 783,
+          "tokens_o200k": 202,
+          "tokens_chars4": 246
+        },
+        {
+          "name": "list_directory",
+          "bytes": 931,
+          "desc_bytes": 150,
+          "schema_bytes": 715,
+          "tokens_o200k": 185,
+          "tokens_chars4": 233
+        },
+        {
+          "name": "read_file",
+          "bytes": 878,
+          "desc_bytes": 444,
+          "schema_bytes": 373,
+          "tokens_o200k": 209,
+          "tokens_chars4": 220
+        },
+        {
+          "name": "grep_search",
+          "bytes": 2551,
+          "desc_bytes": 63,
+          "schema_bytes": 2425,
+          "tokens_o200k": 539,
+          "tokens_chars4": 638
+        },
+        {
+          "name": "glob",
+          "bytes": 1085,
+          "desc_bytes": 261,
+          "schema_bytes": 768,
+          "tokens_o200k": 225,
+          "tokens_chars4": 272
+        },
+        {
+          "name": "replace",
+          "bytes": 4222,
+          "desc_bytes": 2063,
+          "schema_bytes": 2089,
+          "tokens_o200k": 942,
+          "tokens_chars4": 1056
+        },
+        {
+          "name": "write_file",
+          "bytes": 576,
+          "desc_bytes": 162,
+          "schema_bytes": 350,
+          "tokens_o200k": 122,
+          "tokens_chars4": 144
+        },
+        {
+          "name": "run_shell_command",
+          "bytes": 2311,
+          "desc_bytes": 1154,
+          "schema_bytes": 1075,
+          "tokens_o200k": 500,
+          "tokens_chars4": 578
+        },
+        {
+          "name": "list_background_processes",
+          "bytes": 463,
+          "desc_bytes": 94,
+          "schema_bytes": 292,
+          "tokens_o200k": 90,
+          "tokens_chars4": 116
+        },
+        {
+          "name": "read_background_output",
+          "bytes": 877,
+          "desc_bytes": 82,
+          "schema_bytes": 721,
+          "tokens_o200k": 182,
+          "tokens_chars4": 220
+        },
+        {
+          "name": "enter_plan_mode",
+          "bytes": 293,
+          "desc_bytes": 95,
+          "schema_bytes": 131,
+          "tokens_o200k": 58,
+          "tokens_chars4": 74
+        },
+        {
+          "name": "invoke_agent",
+          "bytes": 769,
+          "desc_bytes": 62,
+          "schema_bytes": 643,
+          "tokens_o200k": 156,
+          "tokens_chars4": 193
+        },
+        {
+          "name": "activate_skill",
+          "bytes": 690,
+          "desc_bytes": 368,
+          "schema_bytes": 256,
+          "tokens_o200k": 147,
+          "tokens_chars4": 173
+        }
+      ],
+      "turns": [
+        {
+          "i": 0,
+          "method": "POST",
+          "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+          "body_bytes": 48196,
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true,
+              "thinkingLevel": "HIGH"
+            }
+          },
+          "has_max_output_tokens": false,
+          "thinking_level": "HIGH",
+          "include_thoughts": true,
+          "replays_thought_signature": false,
+          "wraps_shell_output_as_untrusted": false
+        },
+        {
+          "i": 1,
+          "method": "POST",
+          "path": "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse",
+          "body_bytes": 48672,
+          "generationConfig": {
+            "temperature": 1,
+            "topP": 0.95,
+            "topK": 64,
+            "thinkingConfig": {
+              "includeThoughts": true
+            }
+          },
+          "has_max_output_tokens": false,
+          "thinking_level": null,
+          "include_thoughts": true,
+          "replays_thought_signature": true,
+          "wraps_shell_output_as_untrusted": true
+        }
+      ],
+      "digests": {
+        "source_log_sha256": "6b436883c7f3485d3fa492fd00e2af17b7388c4fad29820a928c2bb060b1d649",
+        "request_body_sha256": "ba296569e9963aa814d7eb2b7e8357d6d9c4a179cd7964a29cf49e26058b374d",
+        "system_sha256": "ad749a2a27a6431f2a847ec566e7fc7cde76ca5f4b9c7fceb9f6fea1704bfe9f",
+        "tools_sha256": "0d1c4a31c38fcae331c737f2e0e8f54f98bc55df59ae4563957798408da0ff8c"
+      }
+    }
+  }
+}
