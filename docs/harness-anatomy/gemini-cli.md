@@ -8,7 +8,7 @@
 
 - **Heavy system prompt, mid-size tool list.** In our benchmark configuration (web tools excluded), Gemini CLI 0.68.0 sends 48,186 body bytes on a short coding task: about 10,141 tokens (`o200k_base`) or 12,021 (`chars/4`). Its 30,396-byte `systemInstruction` is 13x larger in bytes than Pi's system prompt.
 - **13 coding tools in benchmark config, 15 in stock defaults.** Excluding `google_web_search` (78 tok) and `web_fetch` (200 tok) removes 1,273 bytes of tool schemas and prevents outside web lookups on benchmark tasks.
-- **Dynamic `<session_context>` precedes every turn-1 prompt.** Gemini CLI injects a 580-byte first user part containing the locale-formatted date, OS, temp directory, workspace path, and up to 200 directory entries before the user's actual instruction.
+- **Dynamic `<session_context>` precedes every turn-1 prompt.** Gemini CLI injects a 548-byte first user part on frontier coding (542 bytes on `si-01`; 539 to 560 bytes across all five captures) containing the locale-formatted date, OS, temp directory, workspace path, and up to 200 directory entries before the user's actual instruction.
 - **Thinking effort silently drops after turn 1 without a `customOverrides` patch.** Measured live in a two-turn tool loop: Harbor's `customAliases` entry puts `thinkingLevel: "HIGH"` on request 1, but Gemini CLI switches to the bare model name on request 2 and drops `thinkingLevel` unless `modelConfigs.customOverrides` pins the bare model.
 - **Tied Pi on Gemini 4 Carbon Terminal-Bench pass rate and cost, with more timeouts and harness errors.** In `frontier-shootout-2026-11`, Gemini CLI scored 57.1% [46.2%, 67.9%] at $1.59/solve (15.8 min median, 41.0% timeouts, 5 harness errors), matching Pi's 57.1% and $1.59/solve (35.3% timeouts, 1 harness error).
 
@@ -28,15 +28,15 @@ Summary record: [captures/gemini-cli-0.68.0.json](captures/gemini-cli-0.68.0.jso
 
 | Heading | Bytes | `o200k_base` tokens | `chars/4` tokens |
 |---|---:|---:|---:|
-| `## Tool Usage` | 5,918 | 1,329 | 1,480 |
-| `## Engineering Standards` | 5,293 | 1,002 | 1,324 |
-| `### Strategic Orchestration & Delegation` | 3,312 | 662 | 828 |
-| `## Topic Updates` | 3,204 | 634 | 801 |
-| `## Development Lifecycle` | 3,060 | 595 | 765 |
-| `## Context Efficiency:` | 2,863 | 554 | 716 |
-| `## New Applications` | 1,687 | 339 | 422 |
-| `## Tone and Style` | 1,240 | 254 | 310 |
-| `# Available Agent Skills` | 1,149 | 261 | 288 |
+| `## Tool Usage` | 5,913 | 1,323 | 1,476 |
+| `## Engineering Standards` | 5,293 | 1,002 | 1,323 |
+| `### Strategic Orchestration & Delegation` | 3,311 | 662 | 828 |
+| `## Topic Updates` | 3,203 | 634 | 801 |
+| `## Development Lifecycle` | 3,059 | 595 | 765 |
+| `## Context Efficiency:` | 2,862 | 554 | 716 |
+| `## New Applications` | 1,686 | 339 | 422 |
+| `## Tone and Style` | 1,239 | 254 | 310 |
+| `# Available Agent Skills` | 1,148 | 261 | 287 |
 
 ### Tool schemas (measured)
 

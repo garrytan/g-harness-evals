@@ -96,7 +96,7 @@ Each number links to a record below. A **record** is one capture turned into JSO
 | OpenClaw 2026.10.6, GPT-6.1 Sol | [plain](records/openclaw-sol/plain.json) | [tools](records/openclaw-sol/tools.json) | refused (asks for 128,000): [proxy log](cap-probe/anatomy-capture-openclaw-sol-cap100k-plain-20261031t205811/proxy-usage.ndjson) |
 | Hermes v2026.9.24 (one-shot), GPT-6.1 Sol | [plain](records/hermes-sol/plain.json) | [tools](records/hermes-sol/tools.json) | forwarded at 100,000 (sends no cap): [proxy log](cap-probe/anatomy-capture-hermes-sol-cap100k-plain-20261031t205907/proxy-usage.ndjson) |
 
-**Static first-request captures (2026-12-06, $0 loopback fake endpoints).** Metadata summaries outside `records/` (see [scripts/anatomy/build-teardown.ts](../../scripts/anatomy/build-teardown.ts) to rebuild [teardowns.md](teardowns.md)):
+**Static first-request captures (2026-12-07, $0 loopback fake endpoints).** Metadata summaries outside `records/` (see [scripts/anatomy/build-teardown.ts](../../scripts/anatomy/build-teardown.ts) to rebuild [teardowns.md](teardowns.md)):
 
 | Harness and pin | Capture summary JSON | Anatomy page |
 |---|---|---|
@@ -129,7 +129,7 @@ Each number links to a record below. A **record** is one capture turned into JSO
 
 ## Changelog
 
-- 2026-12-06: added static first-request anatomy pages for Pi 1.5.0 ([pi.md](pi.md)) and Gemini CLI 0.68.0 ([gemini-cli.md](gemini-cli.md)), the deterministic cross-harness teardown page ([teardowns.md](teardowns.md), built by `scripts/anatomy/build-teardown.ts`), and the architectural synthesis ([ideal-harness.md](ideal-harness.md)).
+- 2026-12-07: added static first-request anatomy pages for Pi 1.5.0 ([pi.md](pi.md)) and Gemini CLI 0.68.0 ([gemini-cli.md](gemini-cli.md)), the deterministic cross-harness teardown page ([teardowns.md](teardowns.md), built by `scripts/anatomy/build-teardown.ts`), and the architectural synthesis ([ideal-harness.md](ideal-harness.md)).
 - 2026-11-03: added a closing Disclosures section with the line for each product the page features, word for word from the shared disclosures list, because every page that features a tested product carries its disclosure line.
 - 2026-10-31: added free count_tokens counts for the three Opus recaptures (216 calls, $0), so every frontier recapture has a token count (internal-task).
 - 2026-10-31: added Codex (its own page and a row in the first-request table), the frontier recaptures on Opus 5.5 and GPT-6.1 Sol with one model per capture, and the output-cap probe, because the harness-evals cells now run frontier models and Codex runs on the Responses API (internal-task).

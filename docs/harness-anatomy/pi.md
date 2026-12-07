@@ -20,7 +20,7 @@ Summary record: [captures/pi-1.5.0.json](captures/pi-1.5.0.json). All token coun
 | Part | Opus 5.5 (Anthropic Messages) | GPT-6.1 Sol (OpenAI Responses) | What is in it |
 |---|---:|---:|---|
 | Whole request | 2,203 (2,401 `chars/4`) | 2,118 (2,323 `chars/4`) | 9,754 body bytes on Anthropic, 9,518 on OpenAI |
-| System prompt | 542 (2,345 B) | 540 (2,344 B) | One static block: preamble (128 B / 26 tok), `<tools>` (275 B / 54 tok), `<rules>` (590 B / 136 tok), `<docs>` (1,300 B / 306 tok), `<cwd>` (51 B / 18 tok) |
+| System prompt | 542 (2,345 B) | 540 (2,344 B) | One static block: preamble (128 B / 26 tok), `<tools>` (275 B / 63 tok), `<rules>` (590 B / 124 tok), `<docs>` (1,300 B / 303 tok), `<cwd>` (49 B / 26 tok on `opus-si01`, 48 B / 24 tok on `sol-si01`) |
 | Tool schemas | 747 (3,385 B) | 687 (3,158 B) | Four coding tools: `edit` (261 tok), `read` (193), `bash` (139), `write` (110). Anthropic adds `__pi_deferred_placeholder__` (43 tok) |
 | Messages | 866 (3,744 B) | 860 (3,740 B) | One user message carrying the `si-01` prompt with zero wrapper text added by Pi |
 
@@ -41,13 +41,13 @@ Four measured engineering choices explain Pi's cost and speed lead across our Te
 
 | Run and model | Pi cost per solved task [95% CI] | Pi pass rate [95% CI] | Pi median time | Matched comparators (cost per solved task, median time) |
 |---|---|---|---|---|
-| [frontier-harness-2026-11](../benchmarks/2026-11-07-frontier-harness/report.md), GPT-6.1 Sol (52 TB 2.1 tasks, 2 attempts) | **$0.23 [$0.17, $0.31]** | 80.4% [70.6%, 90.2%] | **220.5 s** | Codex $0.31* (1.35x, 279.2 s); Hermes $0.38* (438.5 s); OpenClaw $0.50* (325.6 s) |
+| [frontier-harness-2026-11](../benchmarks/2026-11-07-frontier-harness/report.md), GPT-6.1 Sol (52 TB 2.1 tasks, 2 attempts) | **$0.23 [$0.17, $0.31]** | 80.4% [70.6%, 90.2%] | **220.5 s** | Codex $0.31* (1.35x, 279.2 s); Hermes $0.37* (1.65x, 438.5 s); OpenClaw $0.50* (2.18x, 325.6 s) |
 | [frontier-harness-2026-11](../benchmarks/2026-11-07-frontier-harness/report.md), Opus 5.5 (52 TB 2.1 tasks, 2 attempts) | **$0.62 [$0.35, $0.95]** | 81.4% [71.6%, 90.2%] | **196.4 s** | Claude Code $0.63 (252.0 s); Hermes $0.88 (427.0 s); OpenClaw $0.88 (287.8 s) |
 | [frontier-shootout-2026-11](../benchmarks/2026-11-16-frontier-shootout/README.md), Opus 5.5 (52 TB 2.1 tasks, 3 attempts) | **$0.55 [$0.33, $0.85]** | 80.1% [69.9%, 89.1%] | **198.0 s** | Claude Code $0.62 (246.0 s); Hermes $0.69 (474.0 s); QM $0.76 (216.0 s); OpenClaw $0.85 (306.0 s) |
 | [frontier-shootout-2026-11](../benchmarks/2026-11-16-frontier-shootout/README.md), GPT-6.1 Sol (52 TB 2.1 tasks, 3 attempts) | **$0.21 [$0.16, $0.27]** | 85.3% [76.9%, 92.3%] | **210.0 s** | Hermes $0.41 (594.0 s) |
 | [frontier-shootout-2026-11](../benchmarks/2026-11-16-frontier-shootout/README.md), Gemini 4 Carbon (52 TB 2.1 tasks, 3 attempts) | **$1.59 [$1.26, $2.02]** | 57.1% [45.5%, 68.6%] | 960.0 s | Gemini CLI $1.59 (948.0 s); Hermes $1.72 (1,224.0 s); OpenClaw $2.27 (1,038.0 s) |
 
-*Corrected 2026-11-09 Sol figures excluding unreturned-stream reservation charges ([correction](../corrections/2026-11-09/README.md)). Gemini 4 Carbon costs double at the 2026-12-01 list rate.
+*Corrected Sol figures after both the [2026-11-09 correction](../corrections/2026-11-09/README.md) (excluding unreturned-stream reservation charges) and the [2026-11-10 correction](../corrections/2026-11-10/README.md) (removing egress-timeout Hermes non-streamed charges). Gemini 4 Carbon costs double at the 2026-12-01 list rate.
 
 1. **A 1,227- to 1,289-token fixed prefix instead of 11,000 to 20,000.** Every multi-step coding run pays for its system prompt and tool schemas on every cache write and every cache read. Keeping the fixed prefix near 1.3K estimated tokens avoids the 10x upfront tax seen on heavier harnesses.
 2. **Cache-stable framing on both wire formats.** Pi writes no clock timestamps into its system prompt, pins three `ephemeral` breakpoints on Anthropic Messages, and sends a deterministic `prompt_cache_key` on OpenAI Responses.

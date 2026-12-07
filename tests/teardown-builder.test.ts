@@ -34,7 +34,7 @@ describe('scripts/anatomy/build-teardown.ts', () => {
       'Hermes Agent',
     ]);
 
-    expect(byHarness.get('Pi')).toMatchObject({ totalTokens: 2203, systemTokens: 542, toolTokens: 747, directTools: 4 });
+    expect(byHarness.get('Pi')).toMatchObject({ totalTokens: 2203, systemTokens: 542, toolTokens: 747, directTools: 5 });
     expect(byHarness.get('Gemini CLI')).toMatchObject({ totalTokens: 10974, systemTokens: 6150, toolTokens: 3564, directTools: 13 });
     expect(byHarness.get('Codex')).toMatchObject({ totalTokens: 12900, systemTokens: 5494, toolTokens: 5896, directTools: 11 });
     expect(byHarness.get('QM')).toMatchObject({ totalTokens: 13408, systemTokens: 3873, toolTokens: 8327, directTools: 15 });
@@ -42,6 +42,56 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     expect(byHarness.get('Claude Code')).toMatchObject({ totalTokens: 18416, systemTokens: 2910, toolTokens: 10780, directTools: 12 });
     expect(byHarness.get('Hermes Agent')).toMatchObject({ totalTokens: 20613, systemTokens: 4422, toolTokens: 15040, directTools: 24 });
     expect(byHarness.get('Hermes Agent')?.sideTraffic).toContain('24 model-discovery probes');
+  });
+
+  test('matches committed scoreboard paired cost ratios, h10 baselines, and always-on-engineer totals', () => {
+    const data = collectTeardownData(REPO_ROOT);
+    const md = renderTeardownsMarkdown(data);
+
+    // Scoreboard-exact frontier-harness-2026-11 ratios and CIs (scored > 0 filter + method seed=7, draws=10000)
+    expect(md).toContain('| Opus 5.5 | Pi | 1.5.0 | 81.4% [71.6%, 90.2%] | 83 / 102 | $0.62 [$0.35, $0.95] | 1.00x (baseline) |');
+    expect(md).toContain('| Opus 5.5 | Claude Code | 2.1.312 | 88.5% [79.8%, 96.2%] | 91 / 103 | $0.63 [$0.41, $0.89] | 1.03x [0.85x, 1.33x] |');
+    expect(md).toContain('| GPT-6.1 Sol | Codex | 0.165.0 | 83.7% [74.0%, 92.3%] | 87 / 104 | $0.31 [$0.23, $0.40] | 1.35x [1.14x, 1.59x] |');
+    expect(md).toContain('| GPT-6.1 Sol | Hermes Agent | v2026.9.24 | 85.6% [76.9%, 93.3%] | 88 / 103 | $0.37 [$0.28, $0.50] | 1.65x [1.38x, 1.95x] |');
+    expect(md).toContain('| GPT-6.1 Sol | OpenClaw | 2026.10.6 | 76.0% [64.4%, 86.5%] | 79 / 104 | $0.50 [$0.37, $0.68] | 2.18x [1.79x, 2.68x] |');
+    expect(md).toContain('| Opus 5.5 | QM | 77024e79 (follow-up) | 82.7% [73.1%, 91.0%] | 129 / 156 | $0.76 [$0.48, $1.11] | 1.40x [1.13x, 1.72x] |');
+
+    // h10 "gbrain with no rule" arms from report-extras.json (*-gbrain-route-tool-mu-v031-dev)
+    expect(data.hookAndSkillDormancy.h10HookRates.map((r) => r.noRule)).toEqual(['4/30', '0/30', '4/30', '14/30']);
+
+    // always-on-engineer authoritative totals (150 total, 41 completed, 109 stopped incl. 24 argv + 1 HTTP 413)
+    expect(data.alwaysOnEngineer.totalWeekRuns).toBe(150);
+    expect(data.alwaysOnEngineer.completed12).toBe(41);
+    expect(data.alwaysOnEngineer.promptSizeArgvStops).toBe(24);
+    expect(data.alwaysOnEngineer.promptSizeHttp413Stops).toBe(1);
+    expect(md).toContain('109 of 150 week-runs stopped before ticket 12');
+
+    // review-proven-bugs installed activation: H1 33.5%, H2 99.4% (163/164), H3 QM plain-only
+    expect(md).toContain('**33.5%** of Claude Code PRs vs **99.4%** (163/164) on Codex (QM ran plain-only');
+    expect(md).toContain('(matching 0 of 426 cache-writing calls');
+  });
+
+  test('pi.md and gemini-cli.md tables match committed capture JSONs', () => {
+    const piCap = JSON.parse(readFileSync(join(REPO_ROOT, 'docs/harness-anatomy/captures/pi-1.5.0.json'), 'utf8'));
+    const piMd = readFileSync(join(REPO_ROOT, 'docs/harness-anatomy/pi.md'), 'utf8');
+    for (const sec of piCap.captures['opus-si01'].system_sections) {
+      expect(piMd).toContain(`${sec.bytes.toLocaleString('en-US')} B / ${sec.tokens_o200k} tok`);
+    }
+
+    const gemCap = JSON.parse(readFileSync(join(REPO_ROOT, 'docs/harness-anatomy/captures/gemini-cli-0.68.0.json'), 'utf8'));
+    const gemMd = readFileSync(join(REPO_ROOT, 'docs/harness-anatomy/gemini-cli.md'), 'utf8');
+    const codingPart0 = gemCap.captures['frontier-coding'].first_content_parts[0].bytes;
+    const si01Part0 = gemCap.captures['frontier-si01'].first_content_parts[0].bytes;
+    expect(gemMd).toContain(`${codingPart0}-byte`);
+    expect(gemMd).toContain(`${si01Part0} bytes`);
+    const top9 = [...gemCap.captures['frontier-coding'].system_sections]
+      .sort((a: { bytes: number }, b: { bytes: number }) => b.bytes - a.bytes)
+      .slice(0, 9);
+    for (const sec of top9) {
+      expect(gemMd).toContain(
+        `| \`${sec.title}\` | ${sec.bytes.toLocaleString('en-US')} | ${sec.tokens_o200k.toLocaleString('en-US')} | ${sec.tokens_chars4.toLocaleString('en-US')} |`,
+      );
+    }
   });
 
   test('renders deterministically and matches committed docs/harness-anatomy/teardowns.md', () => {
@@ -55,10 +105,10 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     expect(check.message).toContain('teardowns: ok');
   });
 
-  test('--check detects missing and drifted outputs and passes after generation', () => {
+  test('--check detects missing and drifted outputs and creates missing parent directories on write', () => {
     const dir = mkdtempSync(join(tmpdir(), 'teardown-builder-'));
     tempDirs.push(dir);
-    const outPath = join(dir, 'teardowns.md');
+    const outPath = join(dir, 'nested', 'subdir', 'teardowns.md');
 
     const missing = runCli(['--check', '--root', REPO_ROOT, '--out', outPath]);
     expect(missing.ok).toBe(false);
@@ -82,7 +132,9 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     expect(() => collectTeardownData(emptyDir)).toThrow(/missing required dataset file/);
     expect(() => runCli(['--bogus-flag'])).toThrow(/unknown flag/);
     expect(() => runCli(['--root'])).toThrow(/--root requires a path/);
+    expect(() => runCli(['--root', '--check'])).toThrow(/--root requires a path/);
     expect(() => runCli(['--out'])).toThrow(/--out requires a path/);
+    expect(() => runCli(['--out', '--check'])).toThrow(/--out requires a path/);
   });
 
   test('marks unmeasured billing splits explicitly and enforces public-safety & plain-English rules', () => {
