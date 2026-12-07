@@ -1756,18 +1756,17 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     try {
       const makeWin = (id: string) => {
         const wDir = join(d, id);
+        mkdirSync(join(wDir, 'tests/hidden'), { recursive: true });
         mkdirSync(join(wDir, 'bundles'), { recursive: true });
         writeFileSync(join(wDir, 'Dockerfile'), 'FROM scratch\n');
-        writeFileSync(join(wDir, 'bundles', 't1.bundle'), 'b');
+        writeFileSync(join(wDir, 't1.md'), 'Fix bug\n');
+        writeFileSync(join(wDir, 'tests/test.sh'), '#!/bin/sh\n');
+        writeFileSync(join(wDir, 'tests/hidden/t.txt'), 'ok\n');
+        writeFileSync(join(wDir, 'bundles/b1.bundle'), 'x');
         writeFileSync(join(wDir, 'window.json'), JSON.stringify({
-          schema: 'week-window/1', window: id, repo: 'o/r', language: 'go',
-          image: { recipe: 'Dockerfile', workdir: '/work/r' },
-          tickets: [{
-            k: 1, ticket_id: id + '-t01', merge_commit: 'a'.repeat(40), base_commit: 'b'.repeat(40),
-            issue: {}, pr: {}, instruction_ref: 'hi', hidden_test_files: [], f2p: ['t'],
-            p2p_cmd: 'true', p2p_baseline_ref: null, convention_checks: [], fix_adds_test: false, changelog_required: false,
-            bundle: { path: 'bundles/t1.bundle', sha256: createHash('sha256').update('b').digest('hex') },
-          }],
+          window: id, repo: 'o/r', url: 'https://example/r.git', licence: 'MIT', kind: 'Go tool', workdir: '/work/r',
+          image: { recipe: 'Dockerfile' }, install: 'true',
+          tickets: [{ k: 1, ticket_id: id + '-t1', base_commit: 'a'.repeat(40), merge_commit: 'b'.repeat(40), instruction_ref: 't1.md', hidden_test_files: ['hidden/t.txt'], f2p: ['t1'], p2p_cmd: 'true' }],
         }));
         return wDir;
       };
