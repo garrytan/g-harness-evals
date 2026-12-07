@@ -529,7 +529,7 @@
     if (state.selectedRowId && !rows.some(function (r) { return r.id === state.selectedRowId; })) {
       state.selectedRowId = null;
     }
-    if (autoPick && !state.selectedRowId && pareto.length) {
+    if (autoPick && !state.selectedRowId && bench.has_ranks && pareto.length) {
       state.selectedRowId = pareto[pareto.length - 1].id;
     }
     renderChart(bench, rows, pareto, paretoIds);

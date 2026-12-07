@@ -57,7 +57,7 @@
           </div>
           <div class="kpi-card">
             <span class="kpi-val" id="stat-studies">69</span>
-            <span class="kpi-label">Published reports (42 frontier)</span>
+            <span class="kpi-label">Published reports (22 frontier)</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-val" id="stat-recipes">4</span>
@@ -198,9 +198,10 @@
           </select>
           <select id="study-grade" class="select-input" aria-label="Filter studies by grade">
             <option value="all">All grades</option>
-            <option value="frontier">Frontier only</option>
+            <option value="frontier">Frontier (indexed)</option>
             <option value="method">Method</option>
             <option value="appendix">Appendix (older models)</option>
+            <option value="unindexed">Unindexed reports</option>
           </select>
           <select id="study-verdict" class="select-input" aria-label="Filter studies by verdict">
             <option value="all">All verdicts</option>
@@ -222,7 +223,7 @@
         <div>
           <h3>How to read this scoreboard</h3>
           <ul class="glossary-list">
-            <li><strong>Pareto frontier:</strong> setups where no other visible setup in the same benchmark is both cheaper per solve and equal or higher on pass rate.</li>
+            <li><strong>Pareto frontier (point estimates):</strong> setups where no other visible setup in the same benchmark is both cheaper per solve and equal or higher on pass rate. The dashed curve ignores intervals; read the 95% crosshairs, Call text, and linked report for paired significance.</li>
             <li><strong>95% range [low, high]:</strong> task-clustered bootstrap interval resampled by task so a few lucky tasks cannot narrow uncertainty.</li>
             <li><strong>Rank &amp; pass-rate guard (§):</strong> same-model harnesses ranked by paired cost per solved task; rank 1 requires not trailing the model's pass-rate leader.</li>
             <li><strong>Inline corrected cost (‡):</strong> recomputed from trial records after published billing corrections so dollar figures match paired ratios.</li>

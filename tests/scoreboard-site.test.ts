@@ -115,6 +115,47 @@ describe('scoreboard site generator', () => {
     const rev = data.studies.find((s) => s.folder === '2026-12-review-proven-bugs');
     expect(rev).toBeDefined();
     expect(rev!.verdict).toBeNull();
+
+    // Regression guard: unindexed folders never count as indexed frontier studies, and multi-verdict reports stay null
+    expect(data.studies.filter((s) => !s.indexed && s.grade === 'frontier')).toEqual([]);
+    expect(data.stats.frontier_studies_count).toBe(data.studies.filter((s) => s.indexed && s.grade === 'frontier').length);
+    const h10 = data.studies.find((s) => s.folder === '2026-11-20-h10-rule-placement-rerun');
+    expect(h10).toBeDefined();
+    expect(h10!.verdict).toBeNull();
+  });
+
+  test('hand-built benchmarks match their committed analysis.json and export.json numbers exactly', () => {
+    const foldAna = JSON.parse(
+      readFileSync(join(ROOT, 'docs/benchmarks/2026-11-30-context-folding/results/analysis/analysis.json'), 'utf8'),
+    ) as { cells: { cell: string; scored: number; passes: number; usd: number }[] };
+    const foldBench = data.benchmarks.find((b) => b.id === 'context-folding-2026-12')!;
+    expect(foldBench.rows.length).toBe(foldAna.cells.length);
+    for (const c of foldAna.cells) {
+      const row = foldBench.rows.find((r) => r.id === c.cell)!;
+      expect(row).toBeDefined();
+      expect(row.passes).toBe(c.passes);
+      expect(row.scored).toBe(c.scored);
+      expect(row.usd_per_trial).toBeCloseTo(c.usd / c.scored, 4);
+      expect(row.usd_per_solved!).toBeCloseTo(c.usd / c.passes, 4);
+    }
+
+    const rtpExp = JSON.parse(
+      readFileSync(join(ROOT, 'docs/benchmarks/2026-12-return-to-project/sealed-results/export.json'), 'utf8'),
+    ) as { cells: Record<string, { n: number; passes: number; usd_total: number }> };
+    const rtpBench = data.benchmarks.find((b) => b.id === 'return-to-project-2026-12')!;
+    for (const row of rtpBench.rows) {
+      const src = rtpExp.cells[row.id]!;
+      expect(src).toBeDefined();
+      expect(row.passes).toBe(src.passes);
+      expect(row.scored).toBe(src.n);
+      if (src.passes > 0) expect(row.usd_per_solved!).toBeCloseTo(src.usd_total / src.passes, 4);
+    }
+
+    // Every recipe snippet matches its expected playbook code block
+    expect(data.recipes.find((r) => r.slug === 'project-memory-notes')!.snippet).toContain('This work goes on over several sessions');
+    expect(data.recipes.find((r) => r.slug === 'owner-identity-card')!.snippet).toContain('# Owner:');
+    expect(data.recipes.find((r) => r.slug === 'context-folding')!.snippet).toContain('"he-fold"');
+    expect(data.recipes.find((r) => r.slug === 'rule-placement-and-hooks')!.snippet).toContain('UserPromptSubmit');
   });
 
   test('every benchmark report, study report, reproduce link, and recipe path resolves on disk', () => {

@@ -1,6 +1,6 @@
 # harness-evals
 
-**Which AI agent harness should you use with a frontier model, and which prompt, memory, and context patterns actually hold up under measurement?** A harness is the program wrapped around a model: its system prompt, tools, context management, and memory (Claude Code, Codex, OpenClaw, Hermes Agent, Pi, and QM). We hold the model and tasks fixed, grade real world state and event logs rather than self-reported replies, and report 95% task-clustered bootstrap intervals and sample sizes for every claim.
+**Which AI agent harness should you use with a frontier model, and which prompt, memory, and context patterns actually hold up under measurement?** A harness is the program wrapped around a model: its system prompt, tools, context management, and memory (Claude Code, Codex, OpenClaw, Hermes Agent, Pi, and QM). We hold the model and tasks fixed, grade real world state and event logs rather than self-reported replies, and report 95% task-clustered bootstrap intervals and sample sizes for every headline comparison.
 
 **Explore:** **[Interactive Pareto Scoreboard](https://garrytan.github.io/g-harness-evals/)** · **[Copy-Paste Recipes](docs/recipes/README.md)** · **[Harness Anatomy Teardowns](docs/harness-anatomy/README.md)** · **[Full Scoreboard](docs/scoreboard.md)** · **[All Reports](docs/reports-index.md)**
 

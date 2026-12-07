@@ -121,7 +121,7 @@ export interface SiteStudy {
   title: string;
   question: string;
   category: SiteCategory;
-  grade: 'frontier' | 'method' | 'appendix';
+  grade: 'frontier' | 'method' | 'appendix' | 'unindexed';
   status: string;
   verdict: 'KEEP' | 'FIX-METHOD' | 'CUT-CANDIDATE' | null;
   verdict_quote: string | null;
@@ -477,7 +477,8 @@ function buildContextFoldingBenchmark(root: string): SiteBenchmark {
   };
 
   const rows: SiteBenchmarkRow[] = ana.cells.map((c) => {
-    const netUsd = c.usd - c.usd_reserved;
+    // d1-analyze.ts already writes c.usd as usage.usd minus usd_reserved; do not subtract twice.
+    const netUsd = c.usd;
     const passRate = c.scored > 0 ? r4(c.passes / c.scored) : 0;
     const usdPerTrial = c.scored > 0 ? r4(netUsd / c.scored) : 0;
     const usdPerSolved = c.passes > 0 ? r4(netUsd / c.passes) : null;
@@ -658,7 +659,7 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
   };
 }
 
-function inferCategory(folder: string, text: string, grade: 'frontier' | 'method' | 'appendix'): SiteCategory {
+function inferCategory(folder: string, text: string, grade: SiteStudy['grade']): SiteCategory {
   if (grade === 'method') return 'method';
   const f = folder.toLowerCase();
   const hay = `${folder} ${text}`.toLowerCase();
@@ -686,7 +687,7 @@ function firstHeadingAndSummary(md: string): { title: string; summary: string; v
   const lines = md.split('\n');
   let title = '';
   let summary = '';
-  let verdict: SiteStudy['verdict'] = null;
+  const verdicts = new Set<NonNullable<SiteStudy['verdict']>>();
   let inconclusive = false;
   for (const raw of lines) {
     const line = raw.trim();
@@ -696,12 +697,9 @@ function firstHeadingAndSummary(md: string): { title: string; summary: string; v
     }
     if (/\b(?:planned|primary)\s+verdict\s+is\s+INCONCLUSIVE\b/i.test(line)) {
       inconclusive = true;
-      verdict = null;
     }
-    if (!inconclusive && !verdict) {
-      const vm = /^(?:\*\*)?Verdict(?: on [^:]+)?:(?:\*\*)?\s*(?:\*\*)?(KEEP|FIX-METHOD|CUT-CANDIDATE)\b/.exec(line);
-      if (vm) verdict = vm[1] as SiteStudy['verdict'];
-    }
+    const vm = /^(?:\*\*)?Verdict(?: on [^:]+)?:(?:\*\*)?\s*(?:\*\*)?(KEEP|FIX-METHOD|CUT-CANDIDATE)\b/.exec(line);
+    if (vm) verdicts.add(vm[1] as NonNullable<SiteStudy['verdict']>);
     if (
       title &&
       !summary &&
@@ -724,6 +722,7 @@ function firstHeadingAndSummary(md: string): { title: string; summary: string; v
       summary = cleaned;
     }
   }
+  const verdict: SiteStudy['verdict'] = !inconclusive && verdicts.size === 1 ? [...verdicts][0]! : null;
   return { title, summary, verdict };
 }
 
@@ -775,7 +774,7 @@ function compileStudies(root: string): SiteStudy[] {
     const relRepro = existsSync(join(root, 'docs/benchmarks', folder, 'reproduce.md'))
       ? `docs/benchmarks/${folder}/reproduce.md`
       : null;
-    const grade: SiteStudy['grade'] = /canary|dev check/i.test(parsed.title) ? 'method' : 'frontier';
+    const grade: SiteStudy['grade'] = 'unindexed';
     studies.push({
       folder,
       date: dateFromFolder(folder),
@@ -803,7 +802,8 @@ function extractCodeBlock(md: string, matchHint?: RegExp): string {
   if (!blocks.length) throw new Error('Recipe markdown has no fenced code block');
   if (matchHint) {
     const hit = blocks.find((b) => matchHint.test(b));
-    if (hit) return hit;
+    if (!hit) throw new Error(`No recipe fenced code block matched ${String(matchHint)}`);
+    return hit;
   }
   return blocks[0]!;
 }
@@ -1175,9 +1175,10 @@ function renderIndexHtml(data: SiteData): string {
           </select>
           <select id="study-grade" class="select-input" aria-label="Filter studies by grade">
             <option value="all">All grades</option>
-            <option value="frontier">Frontier only</option>
+            <option value="frontier">Frontier (indexed)</option>
             <option value="method">Method</option>
             <option value="appendix">Appendix (older models)</option>
+            <option value="unindexed">Unindexed reports</option>
           </select>
           <select id="study-verdict" class="select-input" aria-label="Filter studies by verdict">
             <option value="all">All verdicts</option>
@@ -1199,7 +1200,7 @@ function renderIndexHtml(data: SiteData): string {
         <div>
           <h3>How to read this scoreboard</h3>
           <ul class="glossary-list">
-            <li><strong>Pareto frontier:</strong> setups where no other visible setup in the same benchmark is both cheaper per solve and equal or higher on pass rate.</li>
+            <li><strong>Pareto frontier (point estimates):</strong> setups where no other visible setup in the same benchmark is both cheaper per solve and equal or higher on pass rate. The dashed curve ignores intervals; read the 95% crosshairs, Call text, and linked report for paired significance.</li>
             <li><strong>95% range [low, high]:</strong> task-clustered bootstrap interval resampled by task so a few lucky tasks cannot narrow uncertainty.</li>
             <li><strong>Rank &amp; pass-rate guard (§):</strong> same-model harnesses ranked by paired cost per solved task; rank 1 requires not trailing the model's pass-rate leader.</li>
             <li><strong>Inline corrected cost (‡):</strong> recomputed from trial records after published billing corrections so dollar figures match paired ratios.</li>
@@ -1257,7 +1258,7 @@ function renderStylesCss(): string {
   --neutral-fg: #374151;
   --shadow: 0 1px 2px rgba(17, 24, 39, 0.05), 0 4px 14px rgba(17, 24, 39, 0.04);
   --shadow-lg: 0 10px 30px rgba(17, 24, 39, 0.14);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Inter", "IBM Plex Sans", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
 
@@ -1485,13 +1486,10 @@ a:hover { text-decoration: underline; }
 .search-input { flex: 1; min-width: 220px; }
 
 .benchmark-banner {
-  background: var(--surface);
-  border-left: 3px solid var(--accent);
-  border-top: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px 16px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 13px 16px;
   margin-bottom: 14px;
   font-size: 0.9rem;
 }
@@ -2306,7 +2304,7 @@ function renderAppJs(): string {
     if (state.selectedRowId && !rows.some(function (r) { return r.id === state.selectedRowId; })) {
       state.selectedRowId = null;
     }
-    if (autoPick && !state.selectedRowId && pareto.length) {
+    if (autoPick && !state.selectedRowId && bench.has_ranks && pareto.length) {
       state.selectedRowId = pareto[pareto.length - 1].id;
     }
     renderChart(bench, rows, pareto, paretoIds);
