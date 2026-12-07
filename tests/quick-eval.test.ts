@@ -169,6 +169,33 @@ describe('quick-eval keyless --dry-run preflight', () => {
     expect(report.ok).toBe(false);
     expect(report.adapterCheck.ok).toBe(false);
   });
+
+  test('redacts inline VAR=value prefixes in --dry-run JSON and text reports', () => {
+    const canary = 'inline-secret-canary-value-99';
+    const jsonRes = runCli([
+      '--adapter',
+      `CUSTOM_TOKEN=${canary} ./does-not-exist-adapter.sh`,
+      '--dry-run',
+      '--cap',
+      '5',
+      '--json',
+    ]);
+    expect(jsonRes.status).toBe(1);
+    expect(jsonRes.stdout).not.toContain(canary);
+    const report = JSON.parse(jsonRes.stdout) as PreflightReport;
+    expect(report.adapter).toContain('CUSTOM_TOKEN=[REDACTED]');
+
+    const textRes = runCli([
+      '--adapter',
+      `CUSTOM_TOKEN=${canary} ./does-not-exist-adapter.sh`,
+      '--dry-run',
+      '--cap',
+      '5',
+    ]);
+    expect(textRes.status).toBe(1);
+    expect(textRes.stdout).not.toContain(canary);
+    expect(textRes.stdout).toContain('CUSTOM_TOKEN=[REDACTED]');
+  });
 });
 
 describe('quick-eval --mock end-to-end proxy + ledger + scorecard', () => {
@@ -198,6 +225,11 @@ describe('quick-eval --mock end-to-end proxy + ledger + scorecard', () => {
     expect(card.reconciliation.withinCap).toBe(true);
     expect(card.reconciliation.reconcileDeltaUsd).toBeLessThan(1e-5);
     expect(card.reconciliation.settledUsd).toBeGreaterThan(0);
+    expect(card.reconciliation.meteringErrors).toBe(0);
+
+    // Baseline cost-per-solve uses the paid-attempt solve rate denominator so single-task categories match exactly.
+    const contextCat = card.categories.find((c) => c.category === 'context');
+    expect(contextCat?.baselineCostPerSolveUsd).toBeCloseTo(4.38, 2);
 
     // Context budget breach detection via proxy usage log.
     const marimo = card.tasks.find((t) => t.taskId === 'marimo-team__marimo-9754');
@@ -488,6 +520,7 @@ SOLUTION
       capRefused: 0,
       failed: 0,
       undrainedRequests: 0,
+      meteringErrors: 0,
       unaccountedContextRequests: 0,
       inputTokens: 100,
       outputTokens: 50,
@@ -689,6 +722,7 @@ SOLUTION
         capRefused: 0,
         failed: 0,
         undrainedRequests: 0,
+        meteringErrors: 0,
         unaccountedContextRequests: 0,
         inputTokens: 0,
         outputTokens: 0,
@@ -718,6 +752,7 @@ SOLUTION
       capRefused: 0,
       failed: 0,
       undrainedRequests: 0,
+      meteringErrors: 0,
       unaccountedContextRequests: 0,
       inputTokens: 100,
       outputTokens: 20,
@@ -834,6 +869,7 @@ SOLUTION
         capRefused: 0,
         failed: 0,
         undrainedRequests: 0,
+        meteringErrors: 0,
         unaccountedContextRequests: 0,
         inputTokens: 100,
         outputTokens: 20,
@@ -849,5 +885,36 @@ SOLUTION
     );
     expect(oversizedGrade.passed).toBe(false);
     expect(oversizedGrade.reason).toContain('exceeds max size');
+  });
+
+  test('runs shell-mode adapters inside staged workspace and expands double-quoted placeholders cleanly', () => {
+    const tmp = makeTempDir('quick-eval-shell-cwd-');
+    const outDir = join(tmp, 'run-out');
+    const shellCmd = [
+      'test "$(pwd -P)" = "$(cd "$QUICK_EVAL_WORKSPACE" && pwd -P)"',
+      'cd "{workspace}"',
+      'test -n "$QUICK_EVAL_CALLER_CWD"',
+      'grep -q "Workspace:" "{prompt}"',
+      `printf 'export function solve() { return { taskId: "%s", status: "fixed" }; }\\n' "$QUICK_EVAL_TASK_ID" > solution.ts`,
+    ].join(' && ');
+
+    const res = runCli([
+      '--adapter',
+      shellCmd,
+      '--suite',
+      'coding',
+      '--mock',
+      '--cap',
+      '2',
+      '--out',
+      outDir,
+      '--json',
+    ]);
+    expect(res.status).toBe(0);
+    const card = JSON.parse(res.stdout) as QuickEvalScorecard;
+    expect(card.summary.passed).toBe(4);
+    expect(card.summary.totalInSuite).toBe(4);
+    expect(card.reconciliation.ledgerVerified).toBe(true);
+    expect(card.reconciliation.meteringErrors).toBe(0);
   });
 });

@@ -100,7 +100,7 @@ bun run quick-eval --adapter "python3 ./my_agent.py --dir {workspace} --prompt {
 Invocation details:
 
 - **Direct commands** (such as `./my-harness-adapter.sh` or `python3 ./my_agent.py`) resolve relative paths against your current directory, execute inside the staged task workspace, and receive `--workspace`, `--prompt`, `--task`, and `--out` flags in addition to the `QUICK_EVAL_*` environment variables.
-- **Shell commands** (commands using `{workspace}` placeholders, pipes, `&&`, or `VAR=val` prefixes) run via `sh -c` from your current directory so relative scripts work as typed while `{workspace}` and `QUICK_EVAL_WORKSPACE` point at the staged task directory.
+- **Shell commands** (commands using `{workspace}` placeholders, pipes, `&&`, or `VAR=val` prefixes) pre-resolve relative `./` script paths against your current directory and run via `sh -c` inside the staged task workspace so agent CLIs never edit your host checkout or auto-load its `.env` (`QUICK_EVAL_CALLER_CWD` preserves your original directory if needed).
 
 ### How grading works
 

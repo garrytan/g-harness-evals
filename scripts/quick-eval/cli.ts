@@ -481,18 +481,19 @@ export async function runQuickEvalCli(
   if (interruptedSignal) {
     return interruptedSignal === 'SIGINT' ? 130 : 143;
   }
-  if (capStopped || !reconciliation.withinCap) {
-    return 3;
-  }
   if (
     !reconciliation.ledgerVerified ||
     reconciliation.reconcileDeltaUsd > 1e-6 ||
-    reconciliation.undrainedRequests > 0
+    reconciliation.undrainedRequests > 0 ||
+    reconciliation.meteringErrors > 0
   ) {
     writeErr(
-      `quick-eval error: ledger reconciliation failed (verified=${reconciliation.ledgerVerified}, delta=$${reconciliation.reconcileDeltaUsd.toFixed(6)}, undrained=${reconciliation.undrainedRequests})`,
+      `quick-eval error: ledger reconciliation failed (verified=${reconciliation.ledgerVerified}, delta=$${reconciliation.reconcileDeltaUsd.toFixed(6)}, undrained=${reconciliation.undrainedRequests}, metering_errors=${reconciliation.meteringErrors})`,
     );
     return 1;
+  }
+  if (capStopped || !reconciliation.withinCap) {
+    return 3;
   }
   return 0;
 }

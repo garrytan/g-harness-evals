@@ -199,8 +199,15 @@ export function buildScorecard(options: {
   const baselinePassRate = totalInSuite > 0
     ? roundNum(suiteTasks.reduce((sum, t) => sum + t.baseline.passRate, 0) / totalInSuite, 4)
     : 0;
+  // avgUsd is cost per paid attempt; derive expected solves per paid attempt from avgUsd / costPerSolveUsd
+  // so numerator and denominator share the same paid-attempt basis even when unscored attempts exist.
+  const paidSolveProb = (t: SanityTask): number =>
+    t.baseline.costPerSolveUsd && t.baseline.costPerSolveUsd > 0
+      ? t.baseline.avgUsd / t.baseline.costPerSolveUsd
+      : t.baseline.passRate;
+
   const baselineExpectedUsd = roundNum(suiteTasks.reduce((sum, t) => sum + t.baseline.avgUsd, 0), 4);
-  const baselineExpectedSolves = suiteTasks.reduce((sum, t) => sum + t.baseline.passRate, 0);
+  const baselineExpectedSolves = suiteTasks.reduce((sum, t) => sum + paidSolveProb(t), 0);
   const baselineCostPerSolveUsd = baselineExpectedSolves > 0
     ? roundNum(baselineExpectedUsd / baselineExpectedSolves, 4)
     : null;
@@ -225,7 +232,7 @@ export function buildScorecard(options: {
       ? roundNum(catTasks.reduce((sum, t) => sum + t.baseline.passRate, 0) / catTotal, 4)
       : 0;
     const catBaseUsd = roundNum(catTasks.reduce((sum, t) => sum + t.baseline.avgUsd, 0), 4);
-    const catBaseSolves = catTasks.reduce((sum, t) => sum + t.baseline.passRate, 0);
+    const catBaseSolves = catTasks.reduce((sum, t) => sum + paidSolveProb(t), 0);
 
     return {
       category: cat,

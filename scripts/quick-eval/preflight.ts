@@ -24,6 +24,7 @@ import {
   type SuiteCostEstimate,
 } from './pack.ts';
 import { validateCanonicalModel } from './proxy-harness.ts';
+import { sanitizeAdapterLabel } from './scorecard.ts';
 
 export const QUICK_EVAL_PREFLIGHT_SCHEMA = 'quick-eval-preflight/1' as const;
 
@@ -87,8 +88,12 @@ export async function runPreflight(options: RunPreflightOptions): Promise<Prefli
       : `${pack.errors.length} pack verification error(s): ${pack.errors.slice(0, 3).join('; ')}`,
   });
 
-  // 3. Adapter command check
-  const adapterCheck = checkAdapterCommand(options.adapter, options.mock || Boolean(options.allowBuiltinAdapter));
+  // 3. Adapter command check (redact inline VAR=value prefixes in all emitted diagnostics)
+  const safeAdapterLabel = sanitizeAdapterLabel(options.adapter);
+  const rawAdapterCheck = checkAdapterCommand(options.adapter, options.mock || Boolean(options.allowBuiltinAdapter));
+  const adapterCheck: AdapterCommandCheck = rawAdapterCheck.error
+    ? { ...rawAdapterCheck, error: sanitizeAdapterLabel(rawAdapterCheck.error) }
+    : rawAdapterCheck;
   checks.push({
     name: 'adapter-command',
     ok: adapterCheck.ok,
@@ -157,7 +162,7 @@ export async function runPreflight(options: RunPreflightOptions): Promise<Prefli
     ok: checks.every((c) => c.ok),
     checkedAt: new Date().toISOString(),
     suite: options.suite,
-    adapter: options.adapter,
+    adapter: safeAdapterLabel,
     model: options.model,
     capUsd: options.capUsd,
     mock: options.mock,

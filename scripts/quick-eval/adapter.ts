@@ -145,9 +145,18 @@ export function checkAdapterCommand(adapter: string, mock: boolean): AdapterComm
     return { ok: false, kind: 'custom', resolved: null, error: `could not parse executable from --adapter "${adapter}"` };
   }
 
-  const isEnvPrefix = /^[A-Za-z_][A-Za-z0-9_]*=/.test(exe);
-  if (!isEnvPrefix && (exe.includes('/') || exe.startsWith('.'))) {
-    const abs = resolve(exe);
+  let cmdIdx = 0;
+  while (cmdIdx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[cmdIdx]!)) {
+    cmdIdx++;
+  }
+  const isEnvPrefix = cmdIdx > 0;
+  const targetExe = tokens[cmdIdx];
+  if (!targetExe) {
+    return { ok: false, kind: 'custom', resolved: null, error: 'no executable found after leading environment assignments' };
+  }
+
+  if (targetExe.includes('/') || targetExe.startsWith('.')) {
+    const abs = resolve(targetExe);
     if (!existsSync(abs)) {
       return { ok: false, kind: 'custom', resolved: null, error: `adapter executable not found: ${abs}` };
     }
@@ -156,7 +165,9 @@ export function checkAdapterCommand(adapter: string, mock: boolean): AdapterComm
     } catch {
       return { ok: false, kind: 'custom', resolved: abs, error: `adapter file is not executable (chmod +x): ${abs}` };
     }
-    return { ok: true, kind: 'custom', resolved: abs };
+    if (!usesShellFeatures && !isEnvPrefix) {
+      return { ok: true, kind: 'custom', resolved: abs };
+    }
   }
 
   if (usesShellFeatures || isEnvPrefix) {
@@ -308,6 +319,7 @@ export function prepareTaskWorkspace(
     `- Category: ${task.category}`,
     `- Title: ${task.title}`,
     `- Source benchmark: ${task.sourceBenchmark}`,
+    `- Workspace: ${workspaceDir}`,
     ...(task.contextBudgetTokens ? [`- Context budget: ${task.contextBudgetTokens} input tokens per request`] : []),
     '',
     '## Instructions',
@@ -389,6 +401,7 @@ export function buildAdapterEnv(
     QUICK_EVAL_TASK_SLUG: task.slug,
     QUICK_EVAL_CATEGORY: task.category,
     QUICK_EVAL_WORKSPACE: staged.workspaceDir,
+    QUICK_EVAL_CALLER_CWD: process.cwd(),
     QUICK_EVAL_PROMPT_FILE: staged.promptFile,
     QUICK_EVAL_TASK_FILE: staged.taskFile,
     QUICK_EVAL_OUTPUT_FILE: staged.outputFile,
@@ -679,16 +692,31 @@ async function runCustomAdapter(
     detached: process.platform !== 'win32',
   };
 
+  const replacePlaceholder = (cmd: string, name: string, envVar: string, rawVal: string): string => {
+    // Inside double quotes ("{workspace}"), expand via "$ENV_VAR" so single quotes don't become literal path chars.
+    const doubleQuoted = new RegExp(`"\\{${name}\\}"`, 'g');
+    const bare = new RegExp(`\\{${name}\\}`, 'g');
+    return cmd
+      .replace(doubleQuoted, `"$${envVar}"`)
+      .replace(bare, shellQuote(rawVal));
+  };
+
   let child: ReturnType<typeof spawn>;
   if (usesShellFeatures || isEnvPrefix) {
-    // Run shell commands from the caller's cwd so relative scripts like ./my-adapter.sh resolve
-    // identically to preflight; {workspace} and QUICK_EVAL_WORKSPACE still point at the staged task.
-    const rendered = adapterCmd
-      .replace(/\{workspace\}/g, shellQuote(staged.workspaceDir))
-      .replace(/\{prompt\}/g, shellQuote(staged.promptFile))
-      .replace(/\{task\}/g, shellQuote(staged.taskFile))
-      .replace(/\{out\}/g, shellQuote(staged.outputFile));
-    child = spawn('sh', ['-c', rendered], { ...baseSpawnOpts, cwd: callerCwd });
+    // Pre-resolve relative ./ or ../ script paths against callerCwd, then execute inside
+    // staged.workspaceDir so shell-form adapters never edit the caller's checkout or auto-load its .env.
+    let rendered = adapterCmd.replace(
+      /(^|[\s;|&(])(\.\.?(?:\/[^\s"'|&;()]+)+)/g,
+      (match, prefix: string, rel: string) => {
+        const candidate = resolve(callerCwd, rel);
+        return existsSync(candidate) ? `${prefix}${shellQuote(candidate)}` : match;
+      },
+    );
+    rendered = replacePlaceholder(rendered, 'workspace', 'QUICK_EVAL_WORKSPACE', staged.workspaceDir);
+    rendered = replacePlaceholder(rendered, 'prompt', 'QUICK_EVAL_PROMPT_FILE', staged.promptFile);
+    rendered = replacePlaceholder(rendered, 'task', 'QUICK_EVAL_TASK_FILE', staged.taskFile);
+    rendered = replacePlaceholder(rendered, 'out', 'QUICK_EVAL_OUTPUT_FILE', staged.outputFile);
+    child = spawn('sh', ['-c', rendered], { ...baseSpawnOpts, cwd: staged.workspaceDir });
   } else {
     const [rawExe, ...rawBaseArgs] = tokens;
     const resolvedExe = rawExe && (rawExe.includes('/') || rawExe.startsWith('.'))

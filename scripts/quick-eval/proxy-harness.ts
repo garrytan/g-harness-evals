@@ -48,6 +48,7 @@ export interface TaskMeterSummary {
   capRefused: number;
   failed: number;
   undrainedRequests: number;
+  meteringErrors: number;
   unaccountedContextRequests: number;
   inputTokens: number;
   outputTokens: number;
@@ -76,6 +77,7 @@ export interface LedgerReconciliation {
   totalRequests: number;
   capRefusals: number;
   undrainedRequests: number;
+  meteringErrors: number;
 }
 
 export interface MockUpstreamHandle {
@@ -420,7 +422,7 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
       captureMaxBytes: null,
       routeTexts: null,
       googleVia: null,
-      reservationWaitMs: 0,
+      reservationWaitMs: 60_000,
     },
     proxyEnv,
   );
@@ -429,6 +431,7 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
   const control = new ProxyControl(baseUrl, controlToken);
   let stopped = false;
   let totalUndrainedRequests = 0;
+  let totalMeteringErrors = 0;
 
   const readKeyLines = (key: string): UsageLine[] => {
     if (!existsSync(usageLogPath)) return [];
@@ -483,7 +486,9 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
       }
       const meter = await control.finalize(key);
       const undrainedRequests = Number(meter.undrained ?? 0);
+      const meteringErrors = Number((meter as { metering_errors?: number }).metering_errors ?? 0);
       totalUndrainedRequests += undrainedRequests;
+      totalMeteringErrors += meteringErrors;
       const lines = readKeyLines(key);
 
       let forwarded = 0;
@@ -542,6 +547,7 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
         capRefused,
         failed,
         undrainedRequests,
+        meteringErrors,
         unaccountedContextRequests,
         inputTokens,
         outputTokens,
@@ -602,6 +608,9 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
       if (totalUndrainedRequests > 0) {
         problems.push(`${totalUndrainedRequests} in-flight proxy request(s) remained undrained at finalize`);
       }
+      if (totalMeteringErrors > 0) {
+        problems.push(`${totalMeteringErrors} proxy metering error(s) fell back to reservation charging`);
+      }
 
       return {
         ledgerPath,
@@ -613,11 +622,12 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
         usageLogSumUsd,
         reconcileDeltaUsd,
         withinCap: committedUsd <= options.capUsd + 1e-6 && settledUsd <= options.capUsd + 1e-6,
-        ledgerVerified: verify.ok && totalUndrainedRequests === 0,
+        ledgerVerified: verify.ok && totalUndrainedRequests === 0 && totalMeteringErrors === 0,
         ledgerProblems: problems,
         totalRequests,
         capRefusals,
         undrainedRequests: totalUndrainedRequests,
+        meteringErrors: totalMeteringErrors,
       };
     },
   };
