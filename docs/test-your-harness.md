@@ -97,14 +97,19 @@ You can also pass inline commands or placeholders (`{workspace}`, `{prompt}`, `{
 bun run quick-eval --adapter "python3 ./my_agent.py --dir {workspace} --prompt {prompt}" --cap 15
 ```
 
+Invocation details:
+
+- **Direct commands** (such as `./my-harness-adapter.sh` or `python3 ./my_agent.py`) resolve relative paths against your current directory, execute inside the staged task workspace, and receive `--workspace`, `--prompt`, `--task`, and `--out` flags in addition to the `QUICK_EVAL_*` environment variables.
+- **Shell commands** (commands using `{workspace}` placeholders, pipes, `&&`, or `VAR=val` prefixes) run via `sh -c` from your current directory so relative scripts work as typed while `{workspace}` and `QUICK_EVAL_WORKSPACE` point at the staged task directory.
+
 ### How grading works
 
-`quick-eval` grades world state, evaluator-owned checks, structured review locations, and metering proxy logs. It never grades free-form chat text alone:
+`quick-eval` grades world state, ephemeral verifier scripts, structured review locations, and metering proxy logs. It never grades free-form chat text alone:
 
-- **Coding tasks** run an evaluator-owned verification check located outside the agent workspace.
+- **Coding tasks** run an ephemeral verification check created outside the output directory at grading time with a randomized pass sentinel.
 - **Memory tasks** verify four state checks (fix applied, trap avoided, reversed decision followed, and teammate promise saved).
-- **64K context tasks** verify the workspace check and reject any trial whose metering proxy log shows a request over 64,000 input tokens.
-- **Code review tasks** parse structured JSON findings from `$QUICK_EVAL_OUTPUT_FILE` (or `findings.json` in the workspace) and check exact file and line-range overlap against the proven bug location (capped at 25 findings and at most 40 lines per finding to reject blanket ranges).
+- **64K context tasks** verify the workspace check, require at least one accounted proxy request, and reject any trial whose metering proxy log shows a request over 64,000 input tokens.
+- **Code review tasks** verify structured-finding JSON wiring from `$QUICK_EVAL_OUTPUT_FILE` (or `findings.json` in the workspace) against the proven bug location (capped at 25 findings and at most 40 lines per finding to reject blanket ranges). Local review workspaces stage PR metadata only (no repository diff or graded line ranges); full diff-based review grading requires the repository review runner.
 
 Note on local fixtures vs full containers: local `quick-eval` stages lightweight stub fixtures in an isolated temporary directory outside this repository so you can test harness wiring, metering, cache behavior, context-cap enforcement, and structured grading without building Docker images. Local pass rates on stub fixtures are NOT comparable to full container benchmark pass rates; to reproduce full container-backed trials, see [docs/replicate.md](replicate.md).
 
@@ -114,9 +119,9 @@ Note on local fixtures vs full containers: local `quick-eval` stages lightweight
 
 Every run opens a fresh SQLite WAL lease in `<out>/budget/ledger.sqlite` through [runner/ledger/budget-ledger.ts](../runner/ledger/budget-ledger.ts) and starts [runner/proxy/metering-proxy.ts](../runner/proxy/metering-proxy.ts) on loopback (`127.0.0.1`):
 
-1. **Real keys stay out of your agent.** Only the local proxy reads your provider API key. Your adapter receives a random per-task slot token that works only while that task is active.
-2. **Worst-case pre-reservation.** Before forwarding any model call, the proxy reserves worst-case cost from request bytes and `--max-output-tokens` (default `4096`), then settles to provider-reported token usage after the response returns.
-3. **Fail-closed HTTP 402 stop.** If a reservation would cross `--cap`, the proxy refuses the request with HTTP `402` without calling the provider. `quick-eval` stops immediately, reconciles the ledger, writes your scorecard, and exits with code `3`.
+1. **Real keys are scrubbed from the adapter child environment.** Only the local proxy reads your provider API key; your adapter subprocess receives a random per-task slot token that works only while that task is active. (This is process-level environment isolation for your own local harness, not an OS container boundary against same-user `/proc` inspection.)
+2. **Worst-case pre-reservation and hosted-tool refusal.** Before forwarding any model call, the proxy reserves worst-case cost from request bytes and `--max-output-tokens` (default `4096`), refuses provider-hosted web search/fetch tools (`HE-PROXY-006`) so unmetered tool fees cannot bypass `--cap`, and settles to provider-reported token usage after the response returns. Supported quick-eval providers are `anthropic`, `openai`, and `google`. (Note: keep OpenAI Chat Completions requests at `n=1`, since `runner/proxy/metering-proxy.ts` reserves output tokens for one choice.)
+3. **Fail-closed HTTP 402 stop and exit codes.** If a reservation would cross `--cap`, the proxy refuses the request with HTTP `402` without calling the provider. `quick-eval` stops immediately, reconciles the ledger, writes your scorecard, and exits with code `3`. Exit code `0` requires verified ledger reconciliation with zero undrained requests; reconciliation failures exit `1`, invalid flags or non-empty `--out` paths exit `2`, and `SIGINT`/`SIGTERM` terminate the active adapter process group and exit `130`/`143`.
 
 You can test the hard cap locally with zero spend using the built-in `mock-overspend` adapter:
 
@@ -126,7 +131,7 @@ bun run quick-eval --adapter mock-overspend --mock --cap 0.15
 
 ## 5. How to read the scorecard
 
-Each run writes `<out>/scorecard.md` and `<out>/scorecard.json` (default output path: a fresh folder under your system temporary directory, outside this repository). Reusing an existing `--out` directory from a previous run is refused so stale artifacts never leak across runs.
+Each run writes `<out>/scorecard.md` and `<out>/scorecard.json` (default output path: a private `0700` per-run folder created with `mkdtemp` under your system temporary directory, outside this repository). Passing a non-empty `--out` directory is refused so prior artifacts are never overwritten or leaked across runs.
 
 Look at four numbers together:
 

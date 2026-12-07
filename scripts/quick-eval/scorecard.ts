@@ -48,10 +48,11 @@ export interface CategoryScorecard {
   category: QuickEvalCategory;
   label: string;
   passed: number;
+  evaluated: number;
   attempted: number;
   totalInSuite: number;
-  passRate: number;
-  passRateCi95: [number, number];
+  passRate: number | null;
+  passRateCi95: [number, number] | null;
   spendUsd: number;
   costPerSolveUsd: number | null;
   cacheHitRate: number;
@@ -75,10 +76,11 @@ export interface QuickEvalScorecard {
   capStopTaskId: string | null;
   summary: {
     passed: number;
+    evaluated: number;
     attempted: number;
     totalInSuite: number;
-    passRate: number;
-    passRateCi95: [number, number];
+    passRate: number | null;
+    passRateCi95: [number, number] | null;
     spendUsd: number;
     costPerSolveUsd: number | null;
     cacheHitRate: number;
@@ -118,15 +120,12 @@ function weightedCacheHitRate(records: readonly TaskOutcomeRecord[]): number {
   let promptDenom = 0;
   for (const rec of records) {
     const m = rec.meter;
-    if (m.cacheHitRate > 0 && m.cacheReadTokens > 0) {
-      cacheRead += m.cacheReadTokens;
-      promptDenom += m.cacheReadTokens / m.cacheHitRate;
-    } else {
-      cacheRead += m.cacheReadTokens;
-      promptDenom += m.inputTokens + m.cacheReadTokens + m.cacheWriteTokens;
-    }
+    // m.inputTokens is already the normalized total input token count (including cached tokens)
+    // produced by budget-ledger.ts usageCost().
+    cacheRead += m.cacheReadTokens;
+    promptDenom += Math.max(m.inputTokens, m.cacheReadTokens);
   }
-  return promptDenom > 0 ? roundNum(cacheRead / promptDenom, 4) : 0;
+  return promptDenom > 0 ? roundNum(Math.min(1, cacheRead / promptDenom), 4) : 0;
 }
 
 export function buildTaskOutcome(
@@ -172,11 +171,13 @@ export function buildScorecard(options: {
   capStopTaskId: string | null;
 }): QuickEvalScorecard {
   const { suiteTasks, outcomes } = options;
-  const passed = outcomes.filter((o) => o.passed).length;
+  const evaluatedOutcomes = outcomes.filter((o) => o.termination !== 'cap_exceeded');
+  const passed = evaluatedOutcomes.filter((o) => o.passed).length;
+  const evaluated = evaluatedOutcomes.length;
   const attempted = outcomes.length;
   const totalInSuite = suiteTasks.length;
-  const passRate = totalInSuite > 0 ? roundNum(passed / totalInSuite, 4) : 0;
-  const passRateCi95 = wilsonCi95(passed, totalInSuite);
+  const passRate = evaluated > 0 ? roundNum(passed / evaluated, 4) : null;
+  const passRateCi95 = evaluated > 0 ? wilsonCi95(passed, evaluated) : null;
 
   const spendUsd = roundNum(options.reconciliation.settledUsd, 6);
   const costPerSolveUsd = passed > 0 ? roundNum(spendUsd / passed, 4) : null;
@@ -199,9 +200,12 @@ export function buildScorecard(options: {
   const categories: CategoryScorecard[] = categoriesPresent.map((cat) => {
     const catTasks = suiteTasks.filter((t) => t.category === cat);
     const catOutcomes = outcomes.filter((o) => o.category === cat);
-    const catPassed = catOutcomes.filter((o) => o.passed).length;
+    const catEvaluatedOutcomes = catOutcomes.filter((o) => o.termination !== 'cap_exceeded');
+    const catPassed = catEvaluatedOutcomes.filter((o) => o.passed).length;
+    const catEvaluated = catEvaluatedOutcomes.length;
     const catTotal = catTasks.length;
-    const catRate = catTotal > 0 ? roundNum(catPassed / catTotal, 4) : 0;
+    const catRate = catEvaluated > 0 ? roundNum(catPassed / catEvaluated, 4) : null;
+    const catCi = catEvaluated > 0 ? wilsonCi95(catPassed, catEvaluated) : null;
     const catSpend = roundNum(catOutcomes.reduce((sum, o) => sum + o.meter.usd, 0), 6);
     const catBaseRate = catTotal > 0
       ? roundNum(catTasks.reduce((sum, t) => sum + t.baseline.passRate, 0) / catTotal, 4)
@@ -213,10 +217,11 @@ export function buildScorecard(options: {
       category: cat,
       label: CATEGORY_LABELS[cat],
       passed: catPassed,
+      evaluated: catEvaluated,
       attempted: catOutcomes.length,
       totalInSuite: catTotal,
       passRate: catRate,
-      passRateCi95: wilsonCi95(catPassed, catTotal),
+      passRateCi95: catCi,
       spendUsd: catSpend,
       costPerSolveUsd: catPassed > 0 ? roundNum(catSpend / catPassed, 4) : null,
       cacheHitRate: weightedCacheHitRate(catOutcomes),
@@ -241,6 +246,7 @@ export function buildScorecard(options: {
     capStopTaskId: options.capStopTaskId,
     summary: {
       passed,
+      evaluated,
       attempted,
       totalInSuite,
       passRate,
@@ -261,12 +267,22 @@ export function buildScorecard(options: {
   };
 }
 
-function fmtPct(rate: number): string {
+function fmtPct(rate: number | null): string {
+  if (rate === null) return 'n/a';
   return `${(rate * 100).toFixed(1)}%`;
 }
 
-function fmtCi(ci: [number, number]): string {
+function fmtCi(ci: [number, number] | null): string {
+  if (ci === null) return 'n/a';
   return `[${(ci[0] * 100).toFixed(1)}%, ${(ci[1] * 100).toFixed(1)}%]`;
+}
+
+function fmtPassSummary(passed: number, evaluated: number, totalInSuite: number, rate: number | null, ci: [number, number] | null): string {
+  if (evaluated === 0) {
+    return `n/a (0/${totalInSuite} evaluated)`;
+  }
+  const cov = evaluated < totalInSuite ? `, ${evaluated}/${totalInSuite} evaluated` : '';
+  return `${passed}/${evaluated} (${fmtPct(rate)} ${fmtCi(ci)}${cov})`;
 }
 
 function fmtUsd(usd: number | null, digits = 4): string {
@@ -277,10 +293,13 @@ function fmtUsd(usd: number | null, digits = 4): string {
 export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
   const s = card.summary;
   const r = card.reconciliation;
+  const summaryLine = s.evaluated > 0
+    ? `Passed **${s.passed}/${s.evaluated}** evaluated (${fmtPct(s.passRate)}, 95% CI ${fmtCi(s.passRateCi95)}; coverage ${s.evaluated}/${s.totalInSuite} planned)`
+    : `No tasks evaluated (coverage 0/${s.totalInSuite} planned)`;
   const lines: string[] = [
     `# Quick-Eval Contract-Smoke Scorecard (${card.runId})`,
     '',
-    `**Local smoke result (stub fixtures, not comparable to full container benchmarks):** Passed **${s.passed}/${s.totalInSuite}** (${fmtPct(s.passRate)}, 95% CI ${fmtCi(s.passRateCi95)}) in **${card.mode}** mode using adapter \`${card.adapter}\` and model \`${card.model}\`.`,
+    `**Local smoke result (stub fixtures, not comparable to full container benchmarks):** ${summaryLine} in **${card.mode}** mode using adapter \`${card.adapter}\` and model \`${card.model}\`.`,
     '',
     `**Metering:** Run spend ${fmtUsd(s.spendUsd, 4)} under hard cap ${fmtUsd(card.capUsd, 2)} | Local cost per solve ${fmtUsd(s.costPerSolveUsd, 4)} | Cache-hit rate ${fmtPct(s.cacheHitRate)} | Ledger verified: **${r.ledgerVerified ? 'YES' : 'NO'}**.`,
   ];
@@ -288,7 +307,7 @@ export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
   if (card.capStopped) {
     lines.push(
       '',
-      `> **Spend cap halted run cleanly:** HTTP 402 cap refusal triggered on \`${card.capStopTaskId ?? 'unknown'}\`. Attempted ${s.attempted}/${s.totalInSuite} tasks; settled spend stayed at ${fmtUsd(r.settledUsd, 4)} (cap ${fmtUsd(r.capUsd, 2)}).`,
+      `> **Spend cap halted run cleanly:** HTTP 402 cap refusal triggered on \`${card.capStopTaskId ?? 'unknown'}\`. Evaluated ${s.evaluated}/${s.totalInSuite} planned tasks (${s.attempted} attempted); settled spend stayed at ${fmtUsd(r.settledUsd, 4)} (cap ${fmtUsd(r.capUsd, 2)}).`,
     );
   }
 
@@ -296,7 +315,7 @@ export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
     '',
     '## Dimension Summary (Local Contract-Smoke vs Full-Benchmark Reference)',
     '',
-    '> Reference anchors only: local quick-eval uses lightweight stub fixtures to verify adapter wiring, metering, cache reuse, context-cap discipline, and structured output grading. Do not subtract local stub pass rates from full container benchmark baselines.',
+    '> Reference anchors only: local quick-eval uses lightweight stub fixtures to verify adapter wiring, metering, cache reuse, context-cap discipline, and structured output grading. Do not subtract local stub pass rates from full container benchmark baselines. Pass rates and Wilson 95% intervals divide by evaluated tasks only; unattempted or cap-halted tasks are reported in coverage.',
     '',
     '| Dimension | Local Smoke Pass (95% CI) | Local Spend | Local Cost / Solve | Cache-Hit Rate | Full-Benchmark Ref. Pass | Full-Benchmark Ref. Cost / Solve |',
     '|---|---:|---:|---:|---:|---:|---:|',
@@ -304,7 +323,7 @@ export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
 
   for (const cat of card.categories) {
     lines.push(
-      `| ${cat.label} | ${cat.passed}/${cat.totalInSuite} (${fmtPct(cat.passRate)} ${fmtCi(cat.passRateCi95)}) | ${fmtUsd(cat.spendUsd, 4)} | ${fmtUsd(cat.costPerSolveUsd, 4)} | ${fmtPct(cat.cacheHitRate)} | ${fmtPct(cat.baselinePassRate)} | ${fmtUsd(cat.baselineCostPerSolveUsd, 2)} |`,
+      `| ${cat.label} | ${fmtPassSummary(cat.passed, cat.evaluated, cat.totalInSuite, cat.passRate, cat.passRateCi95)} | ${fmtUsd(cat.spendUsd, 4)} | ${fmtUsd(cat.costPerSolveUsd, 4)} | ${fmtPct(cat.cacheHitRate)} | ${fmtPct(cat.baselinePassRate)} | ${fmtUsd(cat.baselineCostPerSolveUsd, 2)} |`,
     );
   }
 
@@ -338,7 +357,7 @@ export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
     `| Reconciliation delta | ${fmtUsd(r.reconcileDeltaUsd, 6)} |`,
     `| Within cap | ${r.withinCap ? 'yes' : 'NO'} |`,
     `| SQLite ledger integrity | ${r.ledgerVerified ? 'verified' : `FAILED (${r.ledgerProblems.join('; ')})`} |`,
-    `| Proxy HTTP requests | ${r.totalRequests} (${r.capRefusals} spend-cap HTTP 402 refusals) |`,
+    `| Proxy HTTP requests | ${r.totalRequests} (${r.capRefusals} spend-cap HTTP 402 refusals, ${r.undrainedRequests} undrained) |`,
     '',
     '## Honest Caveat',
     '',
@@ -354,10 +373,10 @@ export function renderTerminalSummary(card: QuickEvalScorecard, mdPath: string, 
   const r = card.reconciliation;
   const lines: string[] = [
     `quick-eval ${card.capStopped ? 'CAP-STOPPED' : 'COMPLETE'} (${card.mode} mode, local contract-smoke, run ${card.runId})`,
-    `  Local smoke:   ${s.passed}/${s.totalInSuite} (${fmtPct(s.passRate)}, 95% CI ${fmtCi(s.passRateCi95)}) | Full-benchmark ref. mean: ${fmtPct(s.baselinePassRate)} (reference only)`,
+    `  Local smoke:   ${fmtPassSummary(s.passed, s.evaluated, s.totalInSuite, s.passRate, s.passRateCi95)} | Full-benchmark ref. mean: ${fmtPct(s.baselinePassRate)} (reference only)`,
     `  Run spend:     ${fmtUsd(s.spendUsd, 4)} / ${fmtUsd(card.capUsd, 2)} cap | Local cost/solve: ${fmtUsd(s.costPerSolveUsd, 4)} (full-benchmark ref. ${fmtUsd(s.baselineCostPerSolveUsd, 2)})`,
     `  Cache-hit:     ${fmtPct(s.cacheHitRate)} across ${s.totalRequests} proxy request(s)`,
-    `  Ledger check:  verified=${r.ledgerVerified} within_cap=${r.withinCap} delta=${fmtUsd(r.reconcileDeltaUsd, 6)}`,
+    `  Ledger check:  verified=${r.ledgerVerified} within_cap=${r.withinCap} undrained=${r.undrainedRequests} delta=${fmtUsd(r.reconcileDeltaUsd, 6)}`,
   ];
   if (card.capStopped) {
     lines.push(`  Cap halt:      stopped cleanly on ${card.capStopTaskId} after spend-cap HTTP 402 from metering proxy`);

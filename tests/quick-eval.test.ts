@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import {
   MAX_REVIEW_FINDINGS,
   MAX_REVIEW_LINE_SPAN,
@@ -183,9 +183,10 @@ describe('quick-eval --mock end-to-end proxy + ledger + scorecard', () => {
     expect(card.summary.totalInSuite).toBe(10);
     expect(card.summary.attempted).toBe(10);
     expect(card.summary.passed).toBe(7);
+    expect(card.summary.evaluated).toBe(10);
     expect(card.summary.passRate).toBe(0.7);
-    expect(card.summary.passRateCi95[0]).toBeLessThan(card.summary.passRate);
-    expect(card.summary.passRateCi95[1]).toBeGreaterThan(card.summary.passRate);
+    expect(card.summary.passRateCi95![0]).toBeLessThan(card.summary.passRate!);
+    expect(card.summary.passRateCi95![1]).toBeGreaterThan(card.summary.passRate!);
     expect(card.summary.totalRequests).toBe(20);
     expect(card.summary.spendUsd).toBeGreaterThan(0);
     expect(card.summary.spendUsd).toBeLessThan(5);
@@ -275,9 +276,16 @@ describe('quick-eval fail-closed --cap enforcement', () => {
 
     const card = JSON.parse(res.stdout) as QuickEvalScorecard;
     expect(card.capStopped).toBe(true);
+    expect(card.summary.evaluated).toBe(0);
+    expect(card.summary.passRate).toBeNull();
+    expect(card.summary.passRateCi95).toBeNull();
+    expect(card.categories.every((c) => c.evaluated === 0 && c.passRate === null && c.passRateCi95 === null)).toBe(true);
     expect(card.reconciliation.settledUsd).toBe(0);
     expect(card.reconciliation.withinCap).toBe(true);
     expect(card.reconciliation.capRefusals).toBeGreaterThanOrEqual(1);
+    const md = readFileSync(join(outDir, 'scorecard.md'), 'utf8');
+    expect(md).toContain('No tasks evaluated');
+    expect(md).toContain('n/a (0/4 evaluated)');
   });
 });
 
@@ -352,7 +360,25 @@ SOLUTION
       outDir,
     ]);
     expect(reuseRes.status).toBe(2);
-    expect(reuseRes.stderr).toContain('already contains a prior quick-eval run');
+    expect(reuseRes.stderr).toContain('output directory is not empty');
+
+    // A directory containing only an existing scorecard.md must also be refused.
+    const staleCardDir = join(tmp, 'stale-card-only');
+    mkdirSync(staleCardDir, { recursive: true });
+    writeFileSync(join(staleCardDir, 'scorecard.md'), '# existing\n');
+    const staleRes = runCli([
+      '--adapter',
+      adapterScript,
+      '--suite',
+      'coding',
+      '--mock',
+      '--cap',
+      '2',
+      '--out',
+      staleCardDir,
+    ]);
+    expect(staleRes.status).toBe(2);
+    expect(staleRes.stderr).toContain('output directory is not empty');
 
     // Live mode without --mock and without provider key must fail closed with exit 2.
     const liveNoKey = runCli([
@@ -461,6 +487,8 @@ SOLUTION
       refused: 0,
       capRefused: 0,
       failed: 0,
+      undrainedRequests: 0,
+      unaccountedContextRequests: 0,
       inputTokens: 100,
       outputTokens: 50,
       cacheReadTokens: 0,
@@ -499,8 +527,254 @@ SOLUTION
     expect(sprayGrade.passed).toBe(false);
     expect(sprayGrade.reason).toContain(`max ${MAX_REVIEW_FINDINGS}`);
 
+    // pr-metadata.json must omit graded changed line ranges.
+    const prMeta = JSON.parse(readFileSync(join(staged.workspaceDir, 'pr-metadata.json'), 'utf8')) as Record<string, unknown>;
+    expect('changed' in prMeta).toBe(false);
+
+    // Malformed JSON root (null) and null array entries must fail cleanly without throwing.
+    writeFileSync(staged.outputFile, 'null\n');
+    const nullRootGrade = gradeTask(reviewTask, staged, okExec, zeroMeter);
+    expect(nullRootGrade.passed).toBe(false);
+    expect(nullRootGrade.reason).toContain('JSON object');
+
+    writeFileSync(staged.outputFile, JSON.stringify({ findings: [null, 'bad', { file: 'x.ts', lines: [1, 2] }] }));
+    const nullEntryGrade = gradeTask(reviewTask, staged, okExec, zeroMeter);
+    expect(nullEntryGrade.passed).toBe(false);
+
     // Re-staging the same output directory clears stale output.json cleanly.
     const restaged = prepareTaskWorkspace(reviewTask, tmp, REPO_ROOT);
     expect(existsSync(restaged.outputFile)).toBe(false);
+  });
+
+  test('resolves relative --adapter paths and accepts shell-form commands like cd {workspace} && ...', () => {
+    const tmp = makeTempDir('quick-eval-rel-');
+    const scriptPath = join(tmp, 'rel-adapter.sh');
+    writeFileSync(
+      scriptPath,
+      [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        'cat > "${QUICK_EVAL_WORKSPACE}/solution.ts" <<EOF',
+        'export function solve() { return { taskId: "${QUICK_EVAL_TASK_ID}", status: "fixed" }; }',
+        'EOF',
+      ].join('\n') + '\n',
+    );
+    chmodSync(scriptPath, 0o755);
+
+    const relPath = relative(REPO_ROOT, scriptPath);
+    const out1 = join(tmp, 'out-rel');
+    const res1 = runCli(['--adapter', relPath, '--suite', 'coding', '--mock', '--cap', '2', '--out', out1, '--json']);
+    expect(res1.status).toBe(0);
+    const card1 = JSON.parse(res1.stdout) as QuickEvalScorecard;
+    expect(card1.summary.passed).toBe(4);
+    expect(card1.summary.evaluated).toBe(4);
+
+    // Shell form starting with a shell builtin ('cd {workspace} && ...') must pass preflight and run.
+    const out2 = join(tmp, 'out-shell');
+    const shellCmd = `cd {workspace} && printf 'export function solve() { return { taskId: "%s", status: "fixed" }; }\n' "$QUICK_EVAL_TASK_ID" > solution.ts`;
+    const res2 = runCli(['--adapter', shellCmd, '--suite', 'coding', '--mock', '--cap', '2', '--out', out2, '--json']);
+    expect(res2.status).toBe(0);
+    const card2 = JSON.parse(res2.stdout) as QuickEvalScorecard;
+    expect(card2.summary.passed).toBe(4);
+  });
+
+  test('does not double-count Anthropic cached input tokens, requires proxy evidence on context tasks, and supports streaming + hosted-tool refusal', async () => {
+    const tmp = makeTempDir('quick-eval-meter-contract-');
+    const outDir = join(tmp, 'out');
+    const { startQuickEvalProxy } = await import('../scripts/quick-eval/proxy-harness.ts');
+
+    // Unsupported providers (e.g. xai) must be rejected upfront.
+    const badProv = runCli(['--adapter', 'mock', '--mock', '--model', 'xai:grok-4.7', '--cap', '5']);
+    expect(badProv.status).toBe(2);
+    expect(badProv.stderr).toContain('supported quick-eval provider');
+
+    const proxy = startQuickEvalProxy({
+      outDir,
+      runId: 'qe-meter-unit',
+      capUsd: 5,
+      model: 'anthropic:claude-opus-5-5',
+      mock: true,
+      maxOutputTokens: 2048,
+    });
+    try {
+      const binding = await proxy.bindTask('ctx-cache-check');
+      const headers = new Headers({ 'content-type': 'application/json', 'anthropic-version': '2023-06-01' });
+      headers.set('x-api-key', binding.token);
+
+      // 1. 45K cached Anthropic request (Turn 2 triggers 72% cache read in mock upstream):
+      // total tokens ~45K must NOT be double-counted past 64K, and cacheHitRate must stay near 0.72.
+      const bigBody = JSON.stringify({
+        model: 'claude-opus-5-5',
+        max_tokens: 512,
+        messages: [{ role: 'user', content: `Turn 2 cached prompt ${'a'.repeat(50_000)}` }],
+      });
+      const r45k = await fetch(`${binding.env.ANTHROPIC_BASE_URL}/v1/messages`, {
+        method: 'POST',
+        headers,
+        body: bigBody,
+      });
+      expect(r45k.status).toBe(200);
+
+      // 2. Streaming SSE request must settle cleanly in --mock mode.
+      const rStream = await fetch(`${binding.env.ANTHROPIC_BASE_URL}/v1/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: 'claude-opus-5-5',
+          max_tokens: 128,
+          stream: true,
+          messages: [{ role: 'user', content: 'Turn 1 stream test' }],
+        }),
+      });
+      expect(rStream.status).toBe(200);
+      expect(rStream.headers.get('content-type')).toContain('text/event-stream');
+      await rStream.text();
+
+      // 3. Hosted web search tool must be refused fail-closed with HTTP 400 (HE-PROXY-006).
+      const rHosted = await fetch(`${binding.env.ANTHROPIC_BASE_URL}/v1/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: 'claude-opus-5-5',
+          max_tokens: 128,
+          tools: [{ type: 'web_search_20250305', name: 'web_search' }],
+          messages: [{ role: 'user', content: 'search the web' }],
+        }),
+      });
+      expect(rHosted.status).toBe(400);
+      expect(await rHosted.text()).toContain('HE-PROXY-006');
+
+      // 4. Mock mode enforces the same single-model allowlist as live (wrong model refused 403).
+      const rWrongModel = await fetch(`${binding.env.OPENAI_BASE_URL}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${binding.token}` },
+        body: JSON.stringify({
+          model: 'gpt-6.2-sol',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: 'wrong provider model' }],
+        }),
+      });
+      expect(rWrongModel.status).toBe(403);
+
+      const meter = await proxy.finalizeTask(binding.slot, binding.key);
+      expect(meter.maxInputTokens).toBeGreaterThan(30_000);
+      expect(meter.maxInputTokens).toBeLessThan(64_000);
+      expect(meter.cacheHitRate).toBeGreaterThan(0.65);
+      expect(meter.undrainedRequests).toBe(0);
+      expect(meter.unaccountedContextRequests).toBe(0);
+    } finally {
+      const rec = proxy.stopAndReconcile();
+      expect(rec.ledgerVerified).toBe(true);
+      expect(rec.withinCap).toBe(true);
+    }
+
+    // Zero forwarded proxy requests on a 64K context task must fail as unverified.
+    const ctxTask = selectSuiteTasks('context')[0]!;
+    const stagedCtx = prepareTaskWorkspace(ctxTask, join(tmp, 'ctx-unverified'), REPO_ROOT);
+    writeFileSync(
+      join(stagedCtx.workspaceDir, 'solution.ts'),
+      `export function solve() { return { taskId: ${JSON.stringify(ctxTask.id)}, status: 'fixed' }; }\n`,
+    );
+    const unverifiedGrade = gradeTask(
+      ctxTask,
+      stagedCtx,
+      { exitCode: 0, timedOut: false, capExceeded: false, capMessage: null, wallMs: 5, stdout: '', stderr: '' },
+      {
+        requests: 0,
+        forwarded: 0,
+        refused: 0,
+        capRefused: 0,
+        failed: 0,
+        undrainedRequests: 0,
+        unaccountedContextRequests: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        cacheHitRate: 0,
+        maxInputTokens: 0,
+        usd: 0,
+        usdReserved: 0,
+        models: [],
+        capRefusalReason: null,
+      },
+    );
+    expect(unverifiedGrade.passed).toBe(false);
+    expect(unverifiedGrade.reason).toContain('context budget unverified');
+  });
+
+  test('verifier rejects process.exit(0) bypass in solution.ts and normal exit cleans up background descendants', () => {
+    const tmp = makeTempDir('quick-eval-verifier-');
+    const codingTask = selectSuiteTasks('coding')[0]!;
+    const staged = prepareTaskWorkspace(codingTask, tmp, REPO_ROOT);
+
+    // Candidate solution.ts calling process.exit(0) must fail because pass sentinel is never printed.
+    writeFileSync(join(staged.workspaceDir, 'solution.ts'), 'process.exit(0);\nexport function solve() { return null; }\n');
+    const bypassGrade = gradeTask(
+      codingTask,
+      staged,
+      { exitCode: 0, timedOut: false, capExceeded: false, capMessage: null, wallMs: 5, stdout: '', stderr: '' },
+      {
+        requests: 1,
+        forwarded: 1,
+        refused: 0,
+        capRefused: 0,
+        failed: 0,
+        undrainedRequests: 0,
+        unaccountedContextRequests: 0,
+        inputTokens: 100,
+        outputTokens: 20,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        cacheHitRate: 0,
+        maxInputTokens: 100,
+        usd: 0.001,
+        usdReserved: 0,
+        models: ['anthropic:claude-opus-5-5'],
+        capRefusalReason: null,
+      },
+    );
+    expect(bypassGrade.passed).toBe(false);
+    expect(bypassGrade.reason).toContain('missing pass sentinel');
+
+    // An adapter that leaves a background sleep holding stdout open and exits 0 must finish cleanly as pass (not timeout).
+    const bgOut = join(tmp, 'bg-out');
+    const bgScript = join(tmp, 'bg-adapter.sh');
+    writeFileSync(
+      bgScript,
+      [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        'sleep 60 &',
+        'cat > "${QUICK_EVAL_WORKSPACE}/solution.ts" <<EOF',
+        'export function solve() { return { taskId: "${QUICK_EVAL_TASK_ID}", status: "fixed" }; }',
+        'EOF',
+        'exit 0',
+      ].join('\n') + '\n',
+    );
+    chmodSync(bgScript, 0o755);
+
+    const started = Date.now();
+    const res = runCli([
+      '--adapter',
+      bgScript,
+      '--suite',
+      'coding',
+      '--mock',
+      '--cap',
+      '2',
+      '--timeout-ms',
+      '10000',
+      '--out',
+      bgOut,
+      '--json',
+    ]);
+    const elapsed = Date.now() - started;
+    expect(res.status).toBe(0);
+    // gstack-timing-ok: verifies background sleep 60 is terminated on adapter exit rather than stalling until 10s timeout
+    expect(elapsed).toBeLessThan(8_000);
+    const card = JSON.parse(res.stdout) as QuickEvalScorecard;
+    expect(card.summary.passed).toBe(4);
+    expect(statSync(bgOut).mode & 0o077).toBe(0);
   });
 });

@@ -30,11 +30,7 @@ import { isCapRefusal } from '../../runner/trial/proxy.ts';
 export const DEFAULT_QUICK_EVAL_MODEL = 'anthropic:claude-opus-5-5';
 export const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 
-export const MOCK_ALLOW_MODELS: readonly string[] = [
-  'anthropic:claude-opus-5-5',
-  'openai:gpt-6.2-sol',
-  'google:gemini-4-neon',
-];
+export const SUPPORTED_PROVIDERS: readonly ProviderName[] = ['anthropic', 'openai', 'google'];
 
 export interface TaskProxyBinding {
   slot: string;
@@ -49,6 +45,8 @@ export interface TaskMeterSummary {
   refused: number;
   capRefused: number;
   failed: number;
+  undrainedRequests: number;
+  unaccountedContextRequests: number;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -75,6 +73,7 @@ export interface LedgerReconciliation {
   ledgerProblems: string[];
   totalRequests: number;
   capRefusals: number;
+  undrainedRequests: number;
 }
 
 export interface MockUpstreamHandle {
@@ -151,29 +150,62 @@ export function startMockUpstream(): MockUpstreamHandle {
         outputTokens = Math.min(requestedMax, 340);
       }
 
-      // 1. Anthropic Messages API
+      const wantsStream = body.stream === true;
+      const sseResponse = (chunks: string[]) =>
+        new Response(chunks.join(''), {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+        });
+
+      // 1. Anthropic Messages API (JSON + SSE streaming)
       if (url.pathname === '/v1/messages') {
         const model = typeof body.model === 'string' ? body.model : 'claude-opus-5-5';
+        const text = JSON.stringify({ ok: true, provider: 'anthropic', turn: isWarmTurn ? 2 : 1 });
+        const usage = {
+          input_tokens: rawPromptTokens,
+          output_tokens: outputTokens,
+          cache_creation_input_tokens: cacheWriteTokens,
+          cache_read_input_tokens: cacheReadTokens,
+        };
+        if (wantsStream) {
+          return sseResponse([
+            `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id: `msg_mock_${requests}`, type: 'message', role: 'assistant', model, content: [], usage: { ...usage, output_tokens: 1 } } })}\n\n`,
+            `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })}\n\n`,
+            `event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: outputTokens } })}\n\n`,
+            `event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`,
+          ]);
+        }
         return Response.json({
           id: `msg_mock_${requests}`,
           type: 'message',
           role: 'assistant',
           model,
-          content: [{ type: 'text', text: JSON.stringify({ ok: true, provider: 'anthropic', turn: isWarmTurn ? 2 : 1 }) }],
+          content: [{ type: 'text', text }],
           stop_reason: 'end_turn',
-          usage: {
-            input_tokens: rawPromptTokens,
-            output_tokens: outputTokens,
-            cache_creation_input_tokens: cacheWriteTokens,
-            cache_read_input_tokens: cacheReadTokens,
-          },
+          usage,
         });
       }
 
-      // 2. OpenAI Chat Completions API
+      // 2. OpenAI Chat Completions API (JSON + SSE streaming)
       if (url.pathname === '/v1/chat/completions') {
         const model = typeof body.model === 'string' ? body.model : 'gpt-6.2-sol';
         const promptTotal = rawPromptTokens + cacheReadTokens;
+        const text = JSON.stringify({ ok: true, provider: 'openai', turn: isWarmTurn ? 2 : 1 });
+        const usage = {
+          prompt_tokens: promptTotal,
+          completion_tokens: outputTokens,
+          total_tokens: promptTotal + outputTokens,
+          prompt_tokens_details: {
+            cached_tokens: cacheReadTokens,
+          },
+        };
+        if (wantsStream) {
+          return sseResponse([
+            `data: ${JSON.stringify({ id: `chatcmpl_mock_${requests}`, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: null }] })}\n\n`,
+            `data: ${JSON.stringify({ id: `chatcmpl_mock_${requests}`, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage })}\n\n`,
+            'data: [DONE]\n\n',
+          ]);
+        }
         return Response.json({
           id: `chatcmpl_mock_${requests}`,
           object: 'chat.completion',
@@ -183,52 +215,54 @@ export function startMockUpstream(): MockUpstreamHandle {
               index: 0,
               message: {
                 role: 'assistant',
-                content: JSON.stringify({ ok: true, provider: 'openai', turn: isWarmTurn ? 2 : 1 }),
+                content: text,
               },
               finish_reason: 'stop',
             },
           ],
-          usage: {
-            prompt_tokens: promptTotal,
-            completion_tokens: outputTokens,
-            total_tokens: promptTotal + outputTokens,
-            prompt_tokens_details: {
-              cached_tokens: cacheReadTokens,
-            },
-          },
+          usage,
         });
       }
 
-      // 3. OpenAI Responses API
+      // 3. OpenAI Responses API (JSON + SSE streaming)
       if (url.pathname === '/v1/responses') {
         const model = typeof body.model === 'string' ? body.model : 'gpt-6.2-sol';
         const promptTotal = rawPromptTokens + cacheReadTokens;
-        return Response.json({
+        const text = JSON.stringify({ ok: true, provider: 'openai', turn: isWarmTurn ? 2 : 1 });
+        const usage = {
+          input_tokens: promptTotal,
+          output_tokens: outputTokens,
+          input_tokens_details: {
+            cached_tokens: cacheReadTokens,
+          },
+        };
+        const responseObj = {
           id: `resp_mock_${requests}`,
           object: 'response',
           model,
+          status: 'completed',
           output: [
             {
               type: 'message',
               role: 'assistant',
-              content: [{ type: 'output_text', text: JSON.stringify({ ok: true, provider: 'openai', turn: isWarmTurn ? 2 : 1 }) }],
+              content: [{ type: 'output_text', text }],
             },
           ],
-          usage: {
-            input_tokens: promptTotal,
-            output_tokens: outputTokens,
-            input_tokens_details: {
-              cached_tokens: cacheReadTokens,
-            },
-          },
-        });
+          usage,
+        };
+        if (wantsStream) {
+          return sseResponse([
+            `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: responseObj })}\n\n`,
+          ]);
+        }
+        return Response.json(responseObj);
       }
 
-      // 4. Google Gemini generateContent API
-      const geminiMatch = url.pathname.match(/^\/v1beta\/models\/([^:]+):generateContent$/);
+      // 4. Google Gemini generateContent / streamGenerateContent API
+      const geminiMatch = url.pathname.match(/^\/v1beta\/models\/([^:]+):(generateContent|streamGenerateContent)$/);
       if (geminiMatch) {
         const promptTotal = rawPromptTokens + cacheReadTokens;
-        return Response.json({
+        const payload = {
           candidates: [
             {
               content: {
@@ -244,7 +278,11 @@ export function startMockUpstream(): MockUpstreamHandle {
             totalTokenCount: promptTotal + outputTokens,
             cachedContentTokenCount: cacheReadTokens,
           },
-        });
+        };
+        if (geminiMatch[2] === 'streamGenerateContent') {
+          return sseResponse([`data: ${JSON.stringify(payload)}\n\n`]);
+        }
+        return Response.json(payload);
       }
 
       return Response.json({ error: { message: `mock upstream has no route ${url.pathname}` } }, { status: 404 });
@@ -264,7 +302,7 @@ export function resolveModelProvider(canonicalModel: string): ProviderName | nul
   const idx = canonicalModel.indexOf(':');
   if (idx <= 0) return null;
   const prov = canonicalModel.slice(0, idx) as ProviderName;
-  return prov in KEY_ENV ? prov : null;
+  return SUPPORTED_PROVIDERS.includes(prov) && prov in KEY_ENV ? prov : null;
 }
 
 export function validateCanonicalModel(canonicalModel: string): { ok: boolean; error?: string } {
@@ -272,7 +310,7 @@ export function validateCanonicalModel(canonicalModel: string): { ok: boolean; e
   if (!prov) {
     return {
       ok: false,
-      error: `model "${canonicalModel}" must include a known provider prefix (for example anthropic:claude-opus-5-5, openai:gpt-6.2-sol, or google:gemini-4-neon)`,
+      error: `model "${canonicalModel}" must use a supported quick-eval provider prefix (${SUPPORTED_PROVIDERS.join(', ')}; for example anthropic:claude-opus-5-5, openai:gpt-6.2-sol, or google:gemini-4-neon)`,
     };
   }
   const priced = canonicalLookup(canonicalModel);
@@ -323,9 +361,8 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
   const controlToken = `qectl-${randomBytes(16).toString('hex')}`;
   const maxOutputTokens = options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
 
-  const allowModels = options.mock
-    ? [...new Set([options.model, ...MOCK_ALLOW_MODELS])]
-    : [options.model];
+  // Enforce identical single-model allowlist in --mock and live runs so wrappers ignoring QUICK_EVAL_MODEL fail early.
+  const allowModels = [options.model];
 
   let mockUpstream: MockUpstreamHandle | null = null;
   let upstreamMap: Partial<Record<ProviderName, string>> = {};
@@ -373,7 +410,7 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
       ablationLog: null,
       logSections: false,
       portFile: null,
-      refuseHostedTools: false,
+      refuseHostedTools: true,
       captureBodies: null,
       captureMaxBytes: null,
       routeTexts: null,
@@ -386,6 +423,7 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
   const baseUrl = `http://127.0.0.1:${proxy.port}`;
   const control = new ProxyControl(baseUrl, controlToken);
   let stopped = false;
+  let totalUndrainedRequests = 0;
 
   const readKeyLines = (key: string): UsageLine[] => {
     if (!existsSync(usageLogPath)) return [];
@@ -439,12 +477,15 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
         // Slot may already be unbound if proxy is shutting down.
       }
       const meter = await control.finalize(key);
+      const undrainedRequests = Number(meter.undrained ?? 0);
+      totalUndrainedRequests += undrainedRequests;
       const lines = readKeyLines(key);
 
       let forwarded = 0;
       let refused = 0;
       let capRefused = 0;
       let failed = 0;
+      let unaccountedContextRequests = 0;
       let inputTokens = 0;
       let outputTokens = 0;
       let cacheReadTokens = 0;
@@ -458,20 +499,22 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
         if (line.model) models.add(`${line.provider}:${line.model}`);
         if (line.outcome === 'forwarded') {
           forwarded++;
+          // budget-ledger.ts usageCost() already normalizes input_tokens to include Anthropic
+          // cache_creation_input_tokens and cache_read_input_tokens; cache_write_1h_tokens is a
+          // subset of cache_write_tokens. Never add cached tokens on top of input_tokens again.
           const inTok = Number(line.input_tokens ?? 0);
           const outTok = Number(line.output_tokens ?? 0);
           const readTok = Number(line.cached_tokens ?? 0);
-          const writeTok = Number(line.cache_write_tokens ?? 0) + Number(line.cache_write_1h_tokens ?? 0);
-          inputTokens += inTok;
+          const writeTok = Number(line.cache_write_tokens ?? 0);
+          const totalReqInput = Math.max(inTok, readTok);
+          inputTokens += totalReqInput;
           outputTokens += outTok;
           cacheReadTokens += readTok;
           cacheWriteTokens += writeTok;
-          // Anthropic reports uncached input_tokens separately from cache_read/cache_write;
-          // OpenAI/Google report prompt_tokens including cached_tokens.
-          const totalReqInput = line.provider === 'anthropic'
-            ? inTok + readTok + writeTok
-            : Math.max(inTok, readTok);
           if (totalReqInput > maxInputTokens) maxInputTokens = totalReqInput;
+          if (line.usage_unknown || totalReqInput <= 0) {
+            unaccountedContextRequests++;
+          }
           if (line.usage_unknown) usdReserved += Number(line.actual_usd ?? 0);
         } else if (line.outcome === 'refused') {
           refused++;
@@ -485,15 +528,7 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
         }
       }
 
-      const promptDenominator = lines.reduce((sum, line) => {
-        if (line.outcome !== 'forwarded') return sum;
-        const inTok = Number(line.input_tokens ?? 0);
-        const readTok = Number(line.cached_tokens ?? 0);
-        const writeTok = Number(line.cache_write_tokens ?? 0) + Number(line.cache_write_1h_tokens ?? 0);
-        return sum + (line.provider === 'anthropic' ? inTok + readTok + writeTok : Math.max(inTok, readTok));
-      }, 0);
-
-      const cacheHitRate = promptDenominator > 0 ? cacheReadTokens / promptDenominator : 0;
+      const cacheHitRate = inputTokens > 0 ? Math.min(1, cacheReadTokens / inputTokens) : 0;
 
       return {
         requests: lines.length,
@@ -501,6 +536,8 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
         refused,
         capRefused,
         failed,
+        undrainedRequests,
+        unaccountedContextRequests,
         inputTokens,
         outputTokens,
         cacheReadTokens,
@@ -556,6 +593,11 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
       const committedUsd = status.run?.committed_usd ?? 0;
       const reconcileDeltaUsd = Math.abs(settledUsd - usageLogSumUsd);
 
+      const problems = [...verify.problems];
+      if (totalUndrainedRequests > 0) {
+        problems.push(`${totalUndrainedRequests} in-flight proxy request(s) remained undrained at finalize`);
+      }
+
       return {
         ledgerPath,
         usageLogPath,
@@ -566,10 +608,11 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
         usageLogSumUsd,
         reconcileDeltaUsd,
         withinCap: committedUsd <= options.capUsd + 1e-6 && settledUsd <= options.capUsd + 1e-6,
-        ledgerVerified: verify.ok,
-        ledgerProblems: verify.problems,
+        ledgerVerified: verify.ok && totalUndrainedRequests === 0,
+        ledgerProblems: problems,
         totalRequests,
         capRefusals,
+        undrainedRequests: totalUndrainedRequests,
       };
     },
   };

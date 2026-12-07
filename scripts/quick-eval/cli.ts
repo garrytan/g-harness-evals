@@ -9,19 +9,22 @@
  *     [--max-output-tokens <n>] [--timeout-ms <ms>] [--json]
  *
  * Exit codes:
- *   0  completed cleanly (or --list / --help / passing --dry-run)
- *   1  preflight failed or runtime error
- *   2  invalid CLI flags or fail-closed refusal (missing/non-positive --cap, unknown flag, unpriced model)
- *   3  halted cleanly by hard --cap enforcement (HTTP 402 from metering proxy; scorecard written)
+ *   0    completed cleanly with verified ledger reconciliation (or --list / --help / passing --dry-run)
+ *   1    preflight failed, runtime error, or ledger reconciliation/integrity failure
+ *   2    invalid CLI flags, output directory conflict, or fail-closed refusal (missing/non-positive --cap, unknown flag, unpriced/unsupported model)
+ *   3    halted cleanly by hard --cap enforcement (HTTP 402 from metering proxy or cap overshoot; scorecard written)
+ *   130  interrupted by SIGINT (active adapter process group terminated; partial scorecard reconciled)
+ *   143  interrupted by SIGTERM (active adapter process group terminated; partial scorecard reconciled)
  */
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   checkAdapterCommand,
   gradeTask,
+  killActiveAdapterGroups,
   prepareTaskWorkspace,
   runAdapterOnTask,
 } from './adapter.ts';
@@ -341,16 +344,20 @@ export async function runQuickEvalCli(
 
   const mode = args.mock ? 'mock' : 'live';
   const runId = makeRunId(mode);
-  const outDir = resolve(args.outDir ?? join(tmpdir(), 'g-harness-evals-quick-eval', runId));
-  if (
-    args.outDir &&
-    ['scorecard.json', 'budget/ledger.sqlite', 'workspaces', 'graders'].some((p) => existsSync(join(outDir, p)))
-  ) {
-    writeErr(`quick-eval error: output directory already contains a prior quick-eval run (${outDir}); pass a fresh --out path`);
-    return 2;
+  let outDir: string;
+  if (args.outDir) {
+    outDir = resolve(args.outDir);
+    if (existsSync(outDir) && readdirSync(outDir).length > 0) {
+      writeErr(`quick-eval error: output directory is not empty (${outDir}); pass a fresh --out path`);
+      return 2;
+    }
+    mkdirSync(outDir, { recursive: true, mode: 0o700 });
+  } else {
+    // Private 0700 per-run temp directory avoids shared-/tmp collisions and cross-user reads.
+    outDir = mkdtempSync(join(tmpdir(), 'g-harness-evals-quick-eval-'));
   }
   const logsDir = join(outDir, 'logs');
-  mkdirSync(logsDir, { recursive: true });
+  mkdirSync(logsDir, { recursive: true, mode: 0o700 });
 
   let proxy;
   try {
@@ -371,9 +378,21 @@ export async function runQuickEvalCli(
   const outcomes: TaskOutcomeRecord[] = [];
   let capStopped = false;
   let capStopTaskId: string | null = null;
+  let interruptedSignal: 'SIGINT' | 'SIGTERM' | null = null;
+  let reconciliation: ReturnType<typeof proxy.stopAndReconcile> | null = null;
+
+  const onSignal = (sig: 'SIGINT' | 'SIGTERM') => {
+    interruptedSignal = sig;
+    killActiveAdapterGroups('SIGKILL');
+  };
+  const onSigInt = () => onSignal('SIGINT');
+  const onSigTerm = () => onSignal('SIGTERM');
+  process.on('SIGINT', onSigInt);
+  process.on('SIGTERM', onSigTerm);
 
   try {
     for (const task of tasks) {
+      if (interruptedSignal) break;
       const staged = prepareTaskWorkspace(task, outDir, repoRoot);
       const binding = await proxy.bindTask(task.slug);
       let execResult;
@@ -391,6 +410,8 @@ export async function runQuickEvalCli(
       } finally {
         meter = await proxy.finalizeTask(binding.slot, binding.key);
       }
+
+      if (interruptedSignal) break;
 
       const logContent = [
         `task: ${task.id}`,
@@ -414,7 +435,10 @@ export async function runQuickEvalCli(
       }
     }
   } finally {
-    const reconciliation = proxy.stopAndReconcile();
+    process.off('SIGINT', onSigInt);
+    process.off('SIGTERM', onSigTerm);
+    killActiveAdapterGroups('SIGKILL');
+    reconciliation = proxy.stopAndReconcile();
     const scorecard = buildScorecard({
       runId,
       mode,
@@ -436,7 +460,23 @@ export async function runQuickEvalCli(
     }
   }
 
-  return capStopped ? 3 : 0;
+  if (interruptedSignal) {
+    return interruptedSignal === 'SIGINT' ? 130 : 143;
+  }
+  if (capStopped || !reconciliation.withinCap) {
+    return 3;
+  }
+  if (
+    !reconciliation.ledgerVerified ||
+    reconciliation.reconcileDeltaUsd > 1e-6 ||
+    reconciliation.undrainedRequests > 0
+  ) {
+    writeErr(
+      `quick-eval error: ledger reconciliation failed (verified=${reconciliation.ledgerVerified}, delta=$${reconciliation.reconcileDeltaUsd.toFixed(6)}, undrained=${reconciliation.undrainedRequests})`,
+    );
+    return 1;
+  }
+  return 0;
 }
 
 if (import.meta.main) {

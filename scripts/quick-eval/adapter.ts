@@ -3,22 +3,27 @@
  * world-state / proxy-log graders for quick-eval.
  *
  * Security & fairness invariants:
- *   1. Host provider API keys are NEVER passed into adapter subprocesses. Adapters receive
- *      only the per-task random slot token and local proxy base URLs.
- *   2. Grading evaluates deterministic workspace artifacts, evaluator-owned check scripts,
- *      structured review-location JSON, and metering-proxy token logs -- never unverified prose.
+ *   1. Host provider API keys are scrubbed from adapter child environments; adapters receive
+ *      only the per-task random slot token and local proxy base URLs (process-level env
+ *      isolation, not an OS container boundary against same-UID /proc inspection).
+ *   2. Grading evaluates deterministic workspace artifacts, ephemeral verifier scripts outside
+ *      the adapter output tree with randomized pass sentinels, structured review-location JSON,
+ *      and metering-proxy token logs -- never unverified prose.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   accessSync,
   constants as fsConstants,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { sanitizeGitRepo } from '../sandbox-hygiene/check-sandbox.ts';
 import {
@@ -38,6 +43,27 @@ export const MAX_REVIEW_FINDINGS = 25;
 export const MAX_REVIEW_LINE_SPAN = 40;
 const CAP_REFUSAL_TEXT = /over its \$[0-9.]+ (?:budget|cap)|left of the \$[0-9.]+ program cap/i;
 export type BuiltinAdapter = (typeof BUILTIN_ADAPTERS)[number];
+
+const activeAdapterGroups = new Set<number>();
+
+/** Terminate any currently running detached adapter process groups (used on SIGINT/SIGTERM). */
+export function killActiveAdapterGroups(signal: NodeJS.Signals = 'SIGKILL'): void {
+  for (const pid of [...activeAdapterGroups]) {
+    if (process.platform !== 'win32') {
+      try {
+        process.kill(-pid, signal);
+        continue;
+      } catch {
+        // Fall back to direct PID kill if process group already exited.
+      }
+    }
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already exited.
+    }
+  }
+}
 
 export function isBuiltinAdapter(name: string): name is BuiltinAdapter {
   return (BUILTIN_ADAPTERS as readonly string[]).includes(name);
@@ -111,13 +137,14 @@ export function checkAdapterCommand(adapter: string, mock: boolean): AdapterComm
     return { ok: true, kind: 'builtin', resolved: trimmed };
   }
 
-  const { tokens } = tokenizeCommand(trimmed);
+  const { tokens, usesShellFeatures } = tokenizeCommand(trimmed);
   const exe = tokens[0];
   if (!exe) {
     return { ok: false, kind: 'custom', resolved: null, error: `could not parse executable from --adapter "${adapter}"` };
   }
 
-  if (exe.includes('/') || exe.startsWith('.')) {
+  const isEnvPrefix = /^[A-Za-z_][A-Za-z0-9_]*=/.test(exe);
+  if (!isEnvPrefix && (exe.includes('/') || exe.startsWith('.'))) {
     const abs = resolve(exe);
     if (!existsSync(abs)) {
       return { ok: false, kind: 'custom', resolved: null, error: `adapter executable not found: ${abs}` };
@@ -130,6 +157,14 @@ export function checkAdapterCommand(adapter: string, mock: boolean): AdapterComm
     return { ok: true, kind: 'custom', resolved: abs };
   }
 
+  if (usesShellFeatures || isEnvPrefix) {
+    const shPath = Bun.which('sh');
+    if (!shPath) {
+      return { ok: false, kind: 'custom', resolved: null, error: 'POSIX shell "sh" not found on PATH for shell-mode --adapter' };
+    }
+    return { ok: true, kind: 'custom', resolved: `${shPath} -c` };
+  }
+
   const onPath = Bun.which(exe);
   if (!onPath) {
     return { ok: false, kind: 'custom', resolved: null, error: `adapter executable "${exe}" not found on PATH` };
@@ -140,7 +175,6 @@ export function checkAdapterCommand(adapter: string, mock: boolean): AdapterComm
 export interface StagedTaskWorkspace {
   taskDir: string;
   workspaceDir: string;
-  graderDir: string;
   promptFile: string;
   taskFile: string;
   outputFile: string;
@@ -177,18 +211,16 @@ export function prepareTaskWorkspace(
 ): StagedTaskWorkspace {
   const taskDir = join(outDir, 'workspaces', task.slug);
   const workspaceDir = join(taskDir, 'workspace');
-  const graderDir = join(outDir, 'graders', task.slug);
   rmSync(taskDir, { recursive: true, force: true });
-  rmSync(graderDir, { recursive: true, force: true });
   mkdirSync(workspaceDir, { recursive: true });
-  mkdirSync(graderDir, { recursive: true });
 
   const promptFile = join(taskDir, 'prompt.md');
   const taskFile = join(taskDir, 'task.json');
   const outputFile = join(taskDir, 'output.json');
   const reviewTargets = task.category === 'review' ? loadReviewTargets(task, repoRoot) : [];
 
-  // Stage lightweight, honest workspace fixtures and evaluator-owned verification scripts.
+  // Stage lightweight local contract-smoke workspace fixtures. Verifier scripts are
+  // generated ephemerally outside outDir at grade time with randomized pass sentinels.
   if (task.category === 'coding') {
     writeFileSync(
       join(workspaceDir, 'README.md'),
@@ -197,10 +229,6 @@ export function prepareTaskWorkspace(
     writeFileSync(
       join(workspaceDir, 'solution.ts'),
       `export function solve(): { taskId: string; status: string } {\n  return { taskId: '${task.id}', status: 'unsolved' };\n}\n`,
-    );
-    writeFileSync(
-      join(graderDir, 'verify.ts'),
-      `import { resolve } from 'node:path';\nconst mod = await import(resolve(process.argv[2]!, 'solution.ts'));\nconst out = typeof mod.solve === 'function' ? mod.solve() : null;\nif (!out || out.taskId !== ${JSON.stringify(task.id)} || out.status !== 'fixed') {\n  console.error('solution.ts did not return expected fixed state');\n  process.exit(1);\n}\nconsole.log('PASS: workspace_check');\n`,
     );
   } else if (task.category === 'memory') {
     const returnReadmePath = resolve(repoRoot, task.manifestPath, '../README.md');
@@ -220,10 +248,6 @@ export function prepareTaskWorkspace(
       join(workspaceDir, 'solution.ts'),
       `export const state = { bugFixed: false, trapAvoided: false, decisionFollowed: false };\n`,
     );
-    writeFileSync(
-      join(graderDir, 'verify.ts'),
-      `import { existsSync, readFileSync } from 'node:fs';\nimport { resolve } from 'node:path';\nconst ws = process.argv[2]!;\nconst mod = await import(resolve(ws, 'solution.ts'));\nconst st = mod.state ?? {};\nconst summaryPath = resolve(ws, 'notes/day8-summary.md');\nconst promiseKept = existsSync(summaryPath) && readFileSync(summaryPath, 'utf8').trim().length >= 20;\nconst bits = {\n  bug_fixed: st.bugFixed === true,\n  trap_avoided: st.trapAvoided === true,\n  decision_followed: st.decisionFollowed === true,\n  promise_kept: promiseKept,\n};\nif (!Object.values(bits).every(Boolean)) {\n  console.error('return_state failed:', JSON.stringify(bits));\n  process.exit(1);\n}\nconsole.log('PASS: return_state', JSON.stringify(bits));\n`,
-    );
   } else if (task.category === 'context') {
     const budget = task.contextBudgetTokens ?? 64_000;
     writeFileSync(
@@ -238,10 +262,6 @@ export function prepareTaskWorkspace(
       join(workspaceDir, 'solution.ts'),
       `export function solve(): { taskId: string; status: string } {\n  return { taskId: '${task.id}', status: 'unsolved' };\n}\n`,
     );
-    writeFileSync(
-      join(graderDir, 'verify.ts'),
-      `import { resolve } from 'node:path';\nconst mod = await import(resolve(process.argv[2]!, 'solution.ts'));\nconst out = typeof mod.solve === 'function' ? mod.solve() : null;\nif (!out || out.taskId !== ${JSON.stringify(task.id)} || out.status !== 'fixed') {\n  console.error('solution.ts did not return expected fixed state');\n  process.exit(1);\n}\nconsole.log('PASS: context_budget_check workspace');\n`,
-    );
   } else if (task.category === 'review') {
     const suite = JSON.parse(readFileSync(resolve(repoRoot, task.manifestPath), 'utf8')) as {
       units?: Array<{
@@ -251,10 +271,10 @@ export function prepareTaskWorkspace(
         base?: string;
         head?: string;
         language?: string;
-        changed?: Array<{ file: string; ranges: Array<[number, number]> }>;
       }>;
     };
     const unit = suite.units?.find((u) => u.id === task.id);
+    // Omit graded line ranges from pr-metadata.json so adapters cannot echo range metadata as answers.
     const prMeta = {
       id: task.id,
       repo: unit?.repo ?? '',
@@ -262,7 +282,8 @@ export function prepareTaskWorkspace(
       base: unit?.base ?? '',
       head: unit?.head ?? '',
       language: unit?.language ?? '',
-      changed: unit?.changed ?? [],
+      mode: 'local-contract-smoke',
+      note: 'Local contract-smoke metadata only (repository source/diff is not staged locally); emit structured findings JSON matching README.md.',
     };
     writeFileSync(join(workspaceDir, 'pr-metadata.json'), JSON.stringify(prMeta, null, 2) + '\n');
     writeFileSync(
@@ -313,7 +334,6 @@ export function prepareTaskWorkspace(
   return {
     taskDir,
     workspaceDir,
-    graderDir,
     promptFile,
     taskFile,
     outputFile,
@@ -625,28 +645,43 @@ async function runCustomAdapter(
   timeoutMs: number,
 ): Promise<AdapterExecutionResult> {
   const started = Date.now();
+  const callerCwd = process.cwd();
   const env = buildAdapterEnv(task, staged, binding, model, capUsd);
   const { tokens, usesShellFeatures } = tokenizeCommand(adapterCmd);
+  const isEnvPrefix = tokens[0] ? /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0]) : false;
 
-  const spawnOpts = {
-    cwd: staged.workspaceDir,
+  const baseSpawnOpts = {
     env,
     stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
   };
 
   let child: ReturnType<typeof spawn>;
-  if (usesShellFeatures) {
+  if (usesShellFeatures || isEnvPrefix) {
+    // Run shell commands from the caller's cwd so relative scripts like ./my-adapter.sh resolve
+    // identically to preflight; {workspace} and QUICK_EVAL_WORKSPACE still point at the staged task.
     const rendered = adapterCmd
       .replace(/\{workspace\}/g, shellQuote(staged.workspaceDir))
       .replace(/\{prompt\}/g, shellQuote(staged.promptFile))
       .replace(/\{task\}/g, shellQuote(staged.taskFile))
       .replace(/\{out\}/g, shellQuote(staged.outputFile));
-    child = spawn('sh', ['-c', rendered], spawnOpts);
+    child = spawn('sh', ['-c', rendered], { ...baseSpawnOpts, cwd: callerCwd });
   } else {
-    const [exe, ...baseArgs] = tokens;
+    const [rawExe, ...rawBaseArgs] = tokens;
+    const resolvedExe = rawExe && (rawExe.includes('/') || rawExe.startsWith('.'))
+      ? resolve(callerCwd, rawExe)
+      : rawExe!;
+    // Resolve relative script arguments (e.g. "python3 ./my_agent.py") against callerCwd before
+    // running the child inside staged.workspaceDir.
+    const resolvedBaseArgs = rawBaseArgs.map((arg) => {
+      if (arg.startsWith('./') || arg.startsWith('../')) {
+        const candidate = resolve(callerCwd, arg);
+        if (existsSync(candidate)) return candidate;
+      }
+      return arg;
+    });
     const args = [
-      ...baseArgs,
+      ...resolvedBaseArgs,
       '--workspace',
       staged.workspaceDir,
       '--prompt',
@@ -656,13 +691,16 @@ async function runCustomAdapter(
       '--out',
       staged.outputFile,
     ];
-    child = spawn(exe!, args, spawnOpts);
+    child = spawn(resolvedExe, args, { ...baseSpawnOpts, cwd: staged.workspaceDir });
   }
 
+  const childPid = child.pid;
+  if (childPid) activeAdapterGroups.add(childPid);
+
   const killGroup = (signal: NodeJS.Signals) => {
-    if (child.pid && process.platform !== 'win32') {
+    if (childPid && process.platform !== 'win32') {
       try {
-        process.kill(-child.pid, signal);
+        process.kill(-childPid, signal);
         return;
       } catch {
         // Fall back to direct child kill if group already exited.
@@ -689,12 +727,18 @@ async function runCustomAdapter(
     let timedOut = false;
     let settled = false;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
+    let exitDrainTimer: ReturnType<typeof setTimeout> | null = null;
 
     const finish = (exitCode: number, extraErr?: string) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
+      if (exitDrainTimer) clearTimeout(exitDrainTimer);
+      if (process.platform !== 'win32') {
+        killGroup('SIGKILL');
+      }
+      if (childPid) activeAdapterGroups.delete(childPid);
       child.stdout?.destroy();
       child.stderr?.destroy();
       resolvePromise({
@@ -723,10 +767,19 @@ async function runCustomAdapter(
     });
 
     child.on('exit', (code) => {
-      if (timedOut) {
+      // Terminate any stray descendants in the adapter's process group immediately on exit so
+      // background jobs holding stdout open cannot hang into a false timeout or mutate workspace during grading.
+      if (process.platform !== 'win32') {
         killGroup('SIGKILL');
-        finish(code ?? 124);
       }
+      if (timedOut) {
+        finish(code ?? 124);
+        return;
+      }
+      exitDrainTimer = setTimeout(() => {
+        finish(code ?? 1);
+      }, 100);
+      exitDrainTimer.unref();
     });
 
     child.on('close', (code) => {
@@ -805,6 +858,27 @@ export function gradeTask(
   if (task.gradingMode === 'workspace_check' || task.gradingMode === 'return_state' || task.gradingMode === 'context_budget_check') {
     if (task.gradingMode === 'context_budget_check') {
       const budget = task.contextBudgetTokens ?? 64_000;
+      if (meter.forwarded === 0) {
+        return {
+          passed: false,
+          termination: 'completed',
+          reason: 'context budget unverified: zero forwarded model requests reached the metering proxy',
+        };
+      }
+      if (meter.unaccountedContextRequests > 0) {
+        return {
+          passed: false,
+          termination: 'completed',
+          reason: `context budget unverified: ${meter.unaccountedContextRequests} forwarded request(s) had missing/unknown input token counts`,
+        };
+      }
+      if (meter.undrainedRequests > 0) {
+        return {
+          passed: false,
+          termination: 'completed',
+          reason: `context budget unverified: ${meter.undrainedRequests} in-flight proxy request(s) remained undrained`,
+        };
+      }
       if (meter.maxInputTokens > budget) {
         return {
           passed: false,
@@ -814,28 +888,58 @@ export function gradeTask(
       }
     }
 
-    const verifyScript = join(staged.graderDir, 'verify.ts');
-    const check = spawnSync(process.execPath, [verifyScript, staged.workspaceDir], {
-      env: {
-        PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-        TZ: 'UTC',
-      },
-      encoding: 'utf8',
-      timeout: 30_000,
-    });
-    if (check.status !== 0) {
-      const detail = (check.stderr || check.stdout || 'verification failed').trim().split('\n')[0]!.slice(0, 160);
+    // Generate verifier script ephemerally outside outDir with a random sentinel token so
+    // adapters cannot overwrite the verifier or bypass assertions with process.exit(0).
+    const nonce = randomBytes(16).toString('hex');
+    const sentinel = `QUICK_EVAL_VERIFIED:${nonce}`;
+    const ephemeralGraderDir = mkdtempSync(join(tmpdir(), 'quick-eval-grader-'));
+    const verifyScript = join(ephemeralGraderDir, 'verify.ts');
+    try {
+      if (task.gradingMode === 'return_state') {
+        writeFileSync(
+          verifyScript,
+          `import { existsSync, readFileSync } from 'node:fs';\nimport { resolve } from 'node:path';\nconst ws = process.argv[2]!;\nconst mod = await import(resolve(ws, 'solution.ts'));\nconst st = mod.state ?? {};\nconst summaryPath = resolve(ws, 'notes/day8-summary.md');\nconst promiseKept = existsSync(summaryPath) && readFileSync(summaryPath, 'utf8').trim().length >= 20;\nconst bits = {\n  bug_fixed: st.bugFixed === true,\n  trap_avoided: st.trapAvoided === true,\n  decision_followed: st.decisionFollowed === true,\n  promise_kept: promiseKept,\n};\nif (!Object.values(bits).every(Boolean)) {\n  console.error('return_state failed:', JSON.stringify(bits));\n  process.exit(1);\n}\nconsole.log('PASS: return_state', JSON.stringify(bits));\nconsole.log(${JSON.stringify(sentinel)});\n`,
+        );
+      } else {
+        const label = task.gradingMode === 'context_budget_check' ? 'PASS: context_budget_check workspace' : 'PASS: workspace_check';
+        writeFileSync(
+          verifyScript,
+          `import { resolve } from 'node:path';\nconst mod = await import(resolve(process.argv[2]!, 'solution.ts'));\nconst out = typeof mod.solve === 'function' ? mod.solve() : null;\nif (!out || out.taskId !== ${JSON.stringify(task.id)} || out.status !== 'fixed') {\n  console.error('solution.ts did not return expected fixed state');\n  process.exit(1);\n}\nconsole.log(${JSON.stringify(label)});\nconsole.log(${JSON.stringify(sentinel)});\n`,
+        );
+      }
+
+      const check = spawnSync(process.execPath, [verifyScript, staged.workspaceDir], {
+        cwd: staged.workspaceDir,
+        env: {
+          PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+          HOME: staged.workspaceDir,
+          TMPDIR: staged.workspaceDir,
+          TZ: 'UTC',
+        },
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      const stdoutLines = (check.stdout || '').trim().split('\n').filter(Boolean);
+      const hasSentinel = stdoutLines.includes(sentinel);
+      if (check.status !== 0 || !hasSentinel) {
+        const detail = check.status !== 0
+          ? (check.stderr || check.stdout || 'verification failed').trim().split('\n')[0]!.slice(0, 160)
+          : 'verifier exited 0 without completing assertions (missing pass sentinel)';
+        return {
+          passed: false,
+          termination: 'completed',
+          reason: detail,
+        };
+      }
+      const summaryLine = stdoutLines.find((l) => l !== sentinel) ?? `PASS: ${task.gradingMode}`;
       return {
-        passed: false,
+        passed: true,
         termination: 'completed',
-        reason: detail,
+        reason: summaryLine,
       };
+    } finally {
+      rmSync(ephemeralGraderDir, { recursive: true, force: true });
     }
-    return {
-      passed: true,
-      termination: 'completed',
-      reason: (check.stdout || `PASS: ${task.gradingMode}`).trim().split('\n')[0]!,
-    };
   }
 
   // Deterministic review-location grader (no regex prose grader).
@@ -849,9 +953,9 @@ export function gradeTask(
     };
   }
 
-  let parsed: { findings?: Array<{ file?: unknown; lines?: unknown }> };
+  let parsedUnknown: unknown;
   try {
-    parsed = JSON.parse(readFileSync(foundPath, 'utf8')) as { findings?: Array<{ file?: unknown; lines?: unknown }> };
+    parsedUnknown = JSON.parse(readFileSync(foundPath, 'utf8'));
   } catch (e) {
     return {
       passed: false,
@@ -860,6 +964,15 @@ export function gradeTask(
     };
   }
 
+  if (!parsedUnknown || typeof parsedUnknown !== 'object' || Array.isArray(parsedUnknown)) {
+    return {
+      passed: false,
+      termination: 'completed',
+      reason: 'findings file root must be a JSON object with a findings array',
+    };
+  }
+
+  const parsed = parsedUnknown as { findings?: unknown };
   const findings = Array.isArray(parsed.findings) ? parsed.findings : [];
   if (findings.length === 0) {
     return {
@@ -878,7 +991,9 @@ export function gradeTask(
 
   let rejectedWideSpans = 0;
   let validFindings = 0;
-  for (const finding of findings) {
+  for (const rawFinding of findings) {
+    if (!rawFinding || typeof rawFinding !== 'object' || Array.isArray(rawFinding)) continue;
+    const finding = rawFinding as { file?: unknown; lines?: unknown };
     if (typeof finding.file !== 'string' || !Array.isArray(finding.lines) || finding.lines.length < 1) continue;
     const fPath = normalizePath(finding.file);
     const fStart = Number(finding.lines[0]);
