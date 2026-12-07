@@ -77,6 +77,13 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     for (const sec of piCap.captures['opus-si01'].system_sections) {
       expect(piMd).toContain(`${sec.bytes.toLocaleString('en-US')} B / ${sec.tokens_o200k} tok`);
     }
+    const piSysBytes = Object.values(piCap.captures).map((c: any) => c.system_bytes as number);
+    expect(piMd).toContain(
+      `${Math.min(...piSysBytes).toLocaleString('en-US')} to ${Math.max(...piSysBytes).toLocaleString('en-US')} bytes`,
+    );
+    expect(piMd).toContain(
+      `| Messages | ${piCap.captures['opus-si01'].tokens_o200k.messages} (${piCap.captures['opus-si01'].messages_bytes.toLocaleString('en-US')} B) | ${piCap.captures['sol-si01'].tokens_o200k.messages} (${piCap.captures['sol-si01'].messages_bytes.toLocaleString('en-US')} B) |`,
+    );
 
     const gemCap = JSON.parse(readFileSync(join(REPO_ROOT, 'docs/harness-anatomy/captures/gemini-cli-0.68.0.json'), 'utf8'));
     const gemMd = readFileSync(join(REPO_ROOT, 'docs/harness-anatomy/gemini-cli.md'), 'utf8');

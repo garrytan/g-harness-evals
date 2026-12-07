@@ -8,7 +8,7 @@
 
 - **Smallest static prompt and tool surface of any coding harness tested.** On a 45-byte coding instruction, Pi sends 1,368 estimated tokens on Anthropic Messages (6,147 bytes) and 1,283 estimated tokens on OpenAI Responses (5,911 bytes). On the same `si-01-marrow-agrisupply-site` prompt used by the other anatomy pages, Pi sends 2,203 estimated tokens on Opus 5.5 and 2,118 on GPT-6.1 Sol, roughly 6x to 9x smaller than Codex, QM, Claude Code, OpenClaw, and Hermes Agent.
 - **Four built-in tools, no clutter.** Pi registers `read`, `bash`, `edit`, and `write` (687 estimated tokens on OpenAI Responses; 747 on Anthropic Messages with a 43-token `__pi_deferred_placeholder__` under `anthropic-beta: inline-tools-2026-09-15`).
-- **Static, cache-friendly prefix with zero side traffic.** The system prompt is 2,345 to 2,347 bytes with no timestamps, no bundled skill dump, and no deferred-tool directory. Anthropic requests place three `ephemeral` cache breakpoints; OpenAI Responses requests send a stable session `prompt_cache_key` and `store: false`. With offline flags set, Pi sends zero discovery or housekeeping calls.
+- **Static, cache-friendly prefix with zero side traffic.** The system prompt is 2,344 to 2,347 bytes with no timestamps, no bundled skill dump, and no deferred-tool directory. Anthropic requests place three `ephemeral` cache breakpoints; OpenAI Responses requests send a stable session `prompt_cache_key` and `store: false`. With offline flags set, Pi sends zero discovery or housekeeping calls.
 - **Cheapest and fastest coding harness in counted Terminal-Bench runs.** Pi ranked first on cost per solved task on both GPT-6.1 Sol ($0.23 [$0.17, $0.31]) and Claude Opus 5.5 ($0.62 [$0.35, $0.95]) in `frontier-harness-2026-11`, with the shortest median trial time on both models.
 
 ## First request (measured)
@@ -22,7 +22,7 @@ Summary record: [captures/pi-1.5.0.json](captures/pi-1.5.0.json). All token coun
 | Whole request | 2,203 (2,401 `chars/4`) | 2,118 (2,323 `chars/4`) | 9,754 body bytes on Anthropic, 9,518 on OpenAI |
 | System prompt | 542 (2,345 B) | 540 (2,344 B) | One static block: preamble (128 B / 26 tok), `<tools>` (275 B / 63 tok), `<rules>` (590 B / 124 tok), `<docs>` (1,300 B / 303 tok), `<cwd>` (49 B / 26 tok on `opus-si01`, 48 B / 24 tok on `sol-si01`) |
 | Tool schemas | 747 (3,385 B) | 687 (3,158 B) | Four coding tools: `edit` (261 tok), `read` (193), `bash` (139), `write` (110). Anthropic adds `__pi_deferred_placeholder__` (43 tok) |
-| Messages | 866 (3,744 B) | 860 (3,740 B) | One user message carrying the `si-01` prompt with zero wrapper text added by Pi |
+| Messages | 866 (3,744 B) | 860 (3,713 B) | One user message carrying the `si-01` prompt with zero wrapper text added by Pi |
 
 ### Coding baseline (45-byte instruction)
 
