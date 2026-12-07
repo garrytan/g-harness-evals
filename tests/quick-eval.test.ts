@@ -20,7 +20,7 @@ import {
 } from '../scripts/quick-eval/pack.ts';
 import type { PreflightReport } from '../scripts/quick-eval/preflight.ts';
 import { validateCanonicalModel } from '../scripts/quick-eval/proxy-harness.ts';
-import { wilsonCi95, type QuickEvalScorecard } from '../scripts/quick-eval/scorecard.ts';
+import { sanitizeAdapterLabel, wilsonCi95, type QuickEvalScorecard } from '../scripts/quick-eval/scorecard.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const CLI_PATH = resolve(REPO_ROOT, 'scripts/quick-eval/cli.ts');
@@ -45,7 +45,7 @@ function keylessEnv(extra: Record<string, string> = {}): Record<string, string> 
 }
 
 function runCli(args: string[], extraEnv: Record<string, string> = {}) {
-  return spawnSync(process.execPath, [CLI_PATH, ...args], {
+  return spawnSync(process.execPath, ['--no-env-file', CLI_PATH, ...args], {
     cwd: REPO_ROOT,
     env: keylessEnv(extraEnv),
     encoding: 'utf8',
@@ -628,7 +628,10 @@ SOLUTION
       });
       expect(rStream.status).toBe(200);
       expect(rStream.headers.get('content-type')).toContain('text/event-stream');
-      await rStream.text();
+      const sseText = await rStream.text();
+      expect(sseText).toContain('event: content_block_start');
+      expect(sseText).toContain('event: content_block_delta');
+      expect(sseText).toContain('event: content_block_stop');
 
       // 3. Hosted web search tool must be refused fail-closed with HTTP 400 (HE-PROXY-006).
       const rHosted = await fetch(`${binding.env.ANTHROPIC_BASE_URL}/v1/messages`, {
@@ -708,34 +711,41 @@ SOLUTION
     const codingTask = selectSuiteTasks('coding')[0]!;
     const staged = prepareTaskWorkspace(codingTask, tmp, REPO_ROOT);
 
+    const sampleMeter = {
+      requests: 1,
+      forwarded: 1,
+      refused: 0,
+      capRefused: 0,
+      failed: 0,
+      undrainedRequests: 0,
+      unaccountedContextRequests: 0,
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheHitRate: 0,
+      maxInputTokens: 100,
+      usd: 0.001,
+      usdReserved: 0,
+      models: ['anthropic:claude-opus-5-5'],
+      capRefusalReason: null,
+    };
+    const okExec = { exitCode: 0, timedOut: false, capExceeded: false, capMessage: null, wallMs: 5, stdout: '', stderr: '' };
+
     // Candidate solution.ts calling process.exit(0) must fail because pass sentinel is never printed.
     writeFileSync(join(staged.workspaceDir, 'solution.ts'), 'process.exit(0);\nexport function solve() { return null; }\n');
-    const bypassGrade = gradeTask(
-      codingTask,
-      staged,
-      { exitCode: 0, timedOut: false, capExceeded: false, capMessage: null, wallMs: 5, stdout: '', stderr: '' },
-      {
-        requests: 1,
-        forwarded: 1,
-        refused: 0,
-        capRefused: 0,
-        failed: 0,
-        undrainedRequests: 0,
-        unaccountedContextRequests: 0,
-        inputTokens: 100,
-        outputTokens: 20,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        cacheHitRate: 0,
-        maxInputTokens: 100,
-        usd: 0.001,
-        usdReserved: 0,
-        models: ['anthropic:claude-opus-5-5'],
-        capRefusalReason: null,
-      },
-    );
+    const bypassGrade = gradeTask(codingTask, staged, okExec, sampleMeter);
     expect(bypassGrade.passed).toBe(false);
     expect(bypassGrade.reason).toContain('missing pass sentinel');
+
+    // Candidate solution.ts monkey-patching process.exit to a no-op must STILL fail because assertions run in parent.
+    writeFileSync(
+      join(staged.workspaceDir, 'solution.ts'),
+      'process.exit = (() => {}) as unknown as typeof process.exit;\nexport function solve() { return { taskId: "wrong", status: "unsolved" }; }\n',
+    );
+    const noopExitGrade = gradeTask(codingTask, staged, okExec, sampleMeter);
+    expect(noopExitGrade.passed).toBe(false);
+    expect(noopExitGrade.reason).toContain('did not return expected fixed state');
 
     // An adapter that leaves a background sleep holding stdout open and exits 0 must finish cleanly as pass (not timeout).
     const bgOut = join(tmp, 'bg-out');
@@ -776,5 +786,68 @@ SOLUTION
     const card = JSON.parse(res.stdout) as QuickEvalScorecard;
     expect(card.summary.passed).toBe(4);
     expect(statSync(bgOut).mode & 0o077).toBe(0);
+  });
+
+  test('defaults live max-output-tokens to 128000 (4096 in mock), clamps mock requests, redacts adapter env prefixes, and rejects oversized findings', () => {
+    const liveParsed = parseQuickEvalArgs(['--adapter', './my-agent.sh', '--cap', '10']);
+    expect(liveParsed.maxOutputTokens).toBe(128_000);
+    const mockParsed = parseQuickEvalArgs(['--adapter', 'mock', '--mock', '--cap', '5']);
+    expect(mockParsed.maxOutputTokens).toBe(4096);
+
+    // Mock adapter must clamp output token requests to --max-output-tokens 128 cleanly.
+    const tmp = makeTempDir('quick-eval-clamp-');
+    const clampOut = join(tmp, 'clamp-out');
+    const clampRes = runCli([
+      '--adapter',
+      'mock',
+      '--suite',
+      'memory',
+      '--mock',
+      '--cap',
+      '2',
+      '--max-output-tokens',
+      '128',
+      '--out',
+      clampOut,
+      '--json',
+    ]);
+    expect(clampRes.status).toBe(0);
+    const clampCard = JSON.parse(clampRes.stdout) as QuickEvalScorecard;
+    expect(clampCard.summary.passed).toBe(2);
+
+    // Adapter env-prefix values must be redacted before persisting to scorecard.
+    expect(sanitizeAdapterLabel('API_TOKEN=secret123 ./run.sh --flag')).toBe('API_TOKEN=[REDACTED] ./run.sh --flag');
+    expect(sanitizeAdapterLabel('FOO="bar baz" BAR=999 agent')).toBe('FOO=[REDACTED] BAR=[REDACTED] agent');
+
+    // Oversized (> 1 MiB) findings.json must be rejected before JSON.parse.
+    const reviewTask = selectSuiteTasks('review')[0]!;
+    const stagedRev = prepareTaskWorkspace(reviewTask, join(tmp, 'oversized'), REPO_ROOT);
+    writeFileSync(stagedRev.outputFile, 'x'.repeat(1024 * 1024 + 64));
+    const oversizedGrade = gradeTask(
+      reviewTask,
+      stagedRev,
+      { exitCode: 0, timedOut: false, capExceeded: false, capMessage: null, wallMs: 5, stdout: '', stderr: '' },
+      {
+        requests: 1,
+        forwarded: 1,
+        refused: 0,
+        capRefused: 0,
+        failed: 0,
+        undrainedRequests: 0,
+        unaccountedContextRequests: 0,
+        inputTokens: 100,
+        outputTokens: 20,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        cacheHitRate: 0,
+        maxInputTokens: 100,
+        usd: 0.001,
+        usdReserved: 0,
+        models: ['anthropic:claude-opus-5-5'],
+        capRefusalReason: null,
+      },
+    );
+    expect(oversizedGrade.passed).toBe(false);
+    expect(oversizedGrade.reason).toContain('exceeds max size');
   });
 });

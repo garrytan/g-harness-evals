@@ -28,7 +28,9 @@ import {
 import { isCapRefusal } from '../../runner/trial/proxy.ts';
 
 export const DEFAULT_QUICK_EVAL_MODEL = 'anthropic:claude-opus-5-5';
-export const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
+export const DEFAULT_LIVE_MAX_OUTPUT_TOKENS = 128_000;
+export const DEFAULT_MOCK_MAX_OUTPUT_TOKENS = 4096;
+export const DEFAULT_MAX_OUTPUT_TOKENS = DEFAULT_LIVE_MAX_OUTPUT_TOKENS;
 
 export const SUPPORTED_PROVIDERS: readonly ProviderName[] = ['anthropic', 'openai', 'google'];
 
@@ -170,7 +172,9 @@ export function startMockUpstream(): MockUpstreamHandle {
         if (wantsStream) {
           return sseResponse([
             `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id: `msg_mock_${requests}`, type: 'message', role: 'assistant', model, content: [], usage: { ...usage, output_tokens: 1 } } })}\n\n`,
+            `event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\n`,
             `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })}\n\n`,
+            `event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`,
             `event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: outputTokens } })}\n\n`,
             `event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`,
           ]);
@@ -359,7 +363,8 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
   const ledgerPath = join(budgetDir, 'ledger.sqlite');
   const usageLogPath = join(options.outDir, 'proxy-usage.ndjson');
   const controlToken = `qectl-${randomBytes(16).toString('hex')}`;
-  const maxOutputTokens = options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+  const maxOutputTokens =
+    options.maxOutputTokens ?? (options.mock ? DEFAULT_MOCK_MAX_OUTPUT_TOKENS : DEFAULT_LIVE_MAX_OUTPUT_TOKENS);
 
   // Enforce identical single-model allowlist in --mock and live runs so wrappers ignoring QUICK_EVAL_MODEL fail early.
   const allowModels = [options.model];

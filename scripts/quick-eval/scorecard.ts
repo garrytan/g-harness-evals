@@ -74,6 +74,7 @@ export interface QuickEvalScorecard {
   capUsd: number;
   capStopped: boolean;
   capStopTaskId: string | null;
+  interrupted: boolean;
   summary: {
     passed: number;
     evaluated: number;
@@ -108,6 +109,14 @@ export function wilsonCi95(passes: number, total: number): [number, number] {
     Math.max(0, roundNum(center - margin, 4)),
     Math.min(1, roundNum(center + margin, 4)),
   ];
+}
+
+/** Redact inline shell VAR=value assignments from adapter commands before persisting to scorecards. */
+export function sanitizeAdapterLabel(adapter: string): string {
+  return adapter.replace(
+    /(^|[\s;|&()])([A-Za-z_][A-Za-z0-9_]*)=(?:"[^"]*"|'[^']*'|\S+)/g,
+    '$1$2=[REDACTED]',
+  );
 }
 
 function roundNum(value: number, digits = 4): number {
@@ -169,9 +178,12 @@ export function buildScorecard(options: {
   reconciliation: LedgerReconciliation;
   capStopped: boolean;
   capStopTaskId: string | null;
+  interrupted?: boolean;
 }): QuickEvalScorecard {
   const { suiteTasks, outcomes } = options;
-  const evaluatedOutcomes = outcomes.filter((o) => o.termination !== 'cap_exceeded');
+  const evaluatedOutcomes = outcomes.filter(
+    (o) => o.termination !== 'cap_exceeded' && o.termination !== 'interrupted',
+  );
   const passed = evaluatedOutcomes.filter((o) => o.passed).length;
   const evaluated = evaluatedOutcomes.length;
   const attempted = outcomes.length;
@@ -200,7 +212,9 @@ export function buildScorecard(options: {
   const categories: CategoryScorecard[] = categoriesPresent.map((cat) => {
     const catTasks = suiteTasks.filter((t) => t.category === cat);
     const catOutcomes = outcomes.filter((o) => o.category === cat);
-    const catEvaluatedOutcomes = catOutcomes.filter((o) => o.termination !== 'cap_exceeded');
+    const catEvaluatedOutcomes = catOutcomes.filter(
+      (o) => o.termination !== 'cap_exceeded' && o.termination !== 'interrupted',
+    );
     const catPassed = catEvaluatedOutcomes.filter((o) => o.passed).length;
     const catEvaluated = catEvaluatedOutcomes.length;
     const catTotal = catTasks.length;
@@ -239,11 +253,12 @@ export function buildScorecard(options: {
     fixtureScope: 'local-contract-smoke',
     baselineComparability: 'reference_only_non_comparable',
     suite: options.suite,
-    adapter: options.adapter,
+    adapter: sanitizeAdapterLabel(options.adapter),
     model: options.model,
     capUsd: options.capUsd,
     capStopped: options.capStopped,
     capStopTaskId: options.capStopTaskId,
+    interrupted: Boolean(options.interrupted),
     summary: {
       passed,
       evaluated,
@@ -303,6 +318,13 @@ export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
     '',
     `**Metering:** Run spend ${fmtUsd(s.spendUsd, 4)} under hard cap ${fmtUsd(card.capUsd, 2)} | Local cost per solve ${fmtUsd(s.costPerSolveUsd, 4)} | Cache-hit rate ${fmtPct(s.cacheHitRate)} | Ledger verified: **${r.ledgerVerified ? 'YES' : 'NO'}**.`,
   ];
+
+  if (card.interrupted) {
+    lines.push(
+      '',
+      `> **Run interrupted by signal:** Active adapter process group was terminated and partial spend reconciled (${fmtUsd(r.settledUsd, 4)} settled).`,
+    );
+  }
 
   if (card.capStopped) {
     lines.push(
@@ -372,7 +394,7 @@ export function renderTerminalSummary(card: QuickEvalScorecard, mdPath: string, 
   const s = card.summary;
   const r = card.reconciliation;
   const lines: string[] = [
-    `quick-eval ${card.capStopped ? 'CAP-STOPPED' : 'COMPLETE'} (${card.mode} mode, local contract-smoke, run ${card.runId})`,
+    `quick-eval ${card.interrupted ? 'INTERRUPTED' : card.capStopped ? 'CAP-STOPPED' : 'COMPLETE'} (${card.mode} mode, local contract-smoke, run ${card.runId})`,
     `  Local smoke:   ${fmtPassSummary(s.passed, s.evaluated, s.totalInSuite, s.passRate, s.passRateCi95)} | Full-benchmark ref. mean: ${fmtPct(s.baselinePassRate)} (reference only)`,
     `  Run spend:     ${fmtUsd(s.spendUsd, 4)} / ${fmtUsd(card.capUsd, 2)} cap | Local cost/solve: ${fmtUsd(s.costPerSolveUsd, 4)} (full-benchmark ref. ${fmtUsd(s.baselineCostPerSolveUsd, 2)})`,
     `  Cache-hit:     ${fmtPct(s.cacheHitRate)} across ${s.totalRequests} proxy request(s)`,

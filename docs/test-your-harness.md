@@ -62,7 +62,7 @@ Every task in [scripts/quick-eval/pack.ts](../scripts/quick-eval/pack.ts) comes 
 | `QUICK_EVAL_PROMPT_FILE` | Path to `prompt.md` with the task instructions |
 | `QUICK_EVAL_TASK_FILE` | Path to `task.json` with task metadata (`id`, `category`, `gradingMode`) |
 | `QUICK_EVAL_OUTPUT_FILE` | Path where review adapters write structured findings JSON (`{ "findings": [...] }`) |
-| `QUICK_EVAL_MODEL` | Canonical model ID requested via `--model` (default: `anthropic:claude-opus-5-5`) |
+| `QUICK_EVAL_MODEL` / `QUICK_EVAL_MODEL_ID` | Canonical model ID (default: `anthropic:claude-opus-5-5`) and provider-stripped ID (`claude-opus-5-5`, also exported as `ANTHROPIC_MODEL` / `OPENAI_MODEL` / `GEMINI_MODEL`) |
 | `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GEMINI_BASE_URL` | Per-task local metering proxy endpoints |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | Random per-task slot token (never your real provider key) |
 | `TZ` | Pinned to `UTC` |
@@ -79,9 +79,9 @@ cd "$QUICK_EVAL_WORKSPACE"
 PROMPT="$(cat "$QUICK_EVAL_PROMPT_FILE")"
 
 # Swap this line for your harness binary, CLAUDE.md wrapper, or MCP-enabled runner.
-# Because ANTHROPIC_BASE_URL / OPENAI_BASE_URL / GEMINI_BASE_URL are already set,
-# all provider traffic routes through the local metering proxy automatically.
-claude --print "$PROMPT"
+# Because ANTHROPIC_BASE_URL / OPENAI_BASE_URL / GEMINI_BASE_URL and the model env
+# variables are already set, all provider traffic routes through the local metering proxy.
+claude --model "$QUICK_EVAL_MODEL_ID" --print "$PROMPT"
 ```
 
 First test your wrapper with keyless preflight, then run a capped live benchmark:
@@ -120,7 +120,7 @@ Note on local fixtures vs full containers: local `quick-eval` stages lightweight
 Every run opens a fresh SQLite WAL lease in `<out>/budget/ledger.sqlite` through [runner/ledger/budget-ledger.ts](../runner/ledger/budget-ledger.ts) and starts [runner/proxy/metering-proxy.ts](../runner/proxy/metering-proxy.ts) on loopback (`127.0.0.1`):
 
 1. **Real keys are scrubbed from the adapter child environment.** Only the local proxy reads your provider API key; your adapter subprocess receives a random per-task slot token that works only while that task is active. (This is process-level environment isolation for your own local harness, not an OS container boundary against same-user `/proc` inspection.)
-2. **Worst-case pre-reservation and hosted-tool refusal.** Before forwarding any model call, the proxy reserves worst-case cost from request bytes and `--max-output-tokens` (default `4096`), refuses provider-hosted web search/fetch tools (`HE-PROXY-006`) so unmetered tool fees cannot bypass `--cap`, and settles to provider-reported token usage after the response returns. Supported quick-eval providers are `anthropic`, `openai`, and `google`. (Note: keep OpenAI Chat Completions requests at `n=1`, since `runner/proxy/metering-proxy.ts` reserves output tokens for one choice.)
+2. **Worst-case pre-reservation and hosted-tool refusal.** Before forwarding any model call, the proxy reserves worst-case cost from request bytes and `--max-output-tokens` (default `128000` in live mode to match repo harness shards and real CLI harnesses like Claude Code/Hermes, or `4096` in `--mock` mode), refuses provider-hosted web search/fetch tools (`HE-PROXY-006`) so unmetered tool fees cannot bypass `--cap`, and settles to provider-reported token usage after the response returns. Supported quick-eval providers are `anthropic`, `openai`, and `google`. (Note: keep OpenAI Chat Completions requests at `n=1`, since `runner/proxy/metering-proxy.ts` reserves output tokens for one choice.)
 3. **Fail-closed HTTP 402 stop and exit codes.** If a reservation would cross `--cap`, the proxy refuses the request with HTTP `402` without calling the provider. `quick-eval` stops immediately, reconciles the ledger, writes your scorecard, and exits with code `3`. Exit code `0` requires verified ledger reconciliation with zero undrained requests; reconciliation failures exit `1`, invalid flags or non-empty `--out` paths exit `2`, and `SIGINT`/`SIGTERM` terminate the active adapter process group and exit `130`/`143`.
 
 You can test the hard cap locally with zero spend using the built-in `mock-overspend` adapter:

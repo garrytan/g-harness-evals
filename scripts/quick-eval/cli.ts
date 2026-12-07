@@ -39,7 +39,8 @@ import {
 } from './pack.ts';
 import { formatPreflightSummary, runPreflight } from './preflight.ts';
 import {
-  DEFAULT_MAX_OUTPUT_TOKENS,
+  DEFAULT_LIVE_MAX_OUTPUT_TOKENS,
+  DEFAULT_MOCK_MAX_OUTPUT_TOKENS,
   DEFAULT_QUICK_EVAL_MODEL,
   startQuickEvalProxy,
   validateCanonicalModel,
@@ -65,7 +66,7 @@ Options:
   --dry-run                  Run keyless preflight ($0): selftest, sandbox hygiene, pack, adapter, and cost projection.
   --mock                     Run full local simulation through the real HTTP metering proxy + SQLite ledger ($0).
   --out <dir>                Output directory for scorecard.md, scorecard.json, proxy log, and ledger.
-  --max-output-tokens <n>    Per-request output token ceiling enforced by the proxy (default: ${DEFAULT_MAX_OUTPUT_TOKENS}).
+  --max-output-tokens <n>    Per-request output token ceiling enforced by the proxy (default: ${DEFAULT_LIVE_MAX_OUTPUT_TOKENS} live, ${DEFAULT_MOCK_MAX_OUTPUT_TOKENS} with --mock).
   --timeout-ms <ms>          Per-task adapter timeout in milliseconds (default: 120000).
   --json                     Print machine-readable JSON to stdout.
   --help, -h                 Show this help text.
@@ -162,7 +163,7 @@ export function parseQuickEvalArgs(argv: readonly string[]): ParsedCliArgs {
       model: DEFAULT_QUICK_EVAL_MODEL,
       mock: false,
       outDir: null,
-      maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+      maxOutputTokens: DEFAULT_LIVE_MAX_OUTPUT_TOKENS,
       timeoutMs: 120_000,
       json: flags.has('--json'),
     };
@@ -192,7 +193,7 @@ export function parseQuickEvalArgs(argv: readonly string[]): ParsedCliArgs {
       model: DEFAULT_QUICK_EVAL_MODEL,
       mock: false,
       outDir: null,
-      maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+      maxOutputTokens: DEFAULT_LIVE_MAX_OUTPUT_TOKENS,
       timeoutMs: 120_000,
       json: isJson,
     };
@@ -218,7 +219,7 @@ export function parseQuickEvalArgs(argv: readonly string[]): ParsedCliArgs {
     throw new CliUsageError(modelCheck.error!);
   }
 
-  let maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS;
+  let maxOutputTokens = isMock ? DEFAULT_MOCK_MAX_OUTPUT_TOKENS : DEFAULT_LIVE_MAX_OUTPUT_TOKENS;
   const rawMaxOut = values.get('--max-output-tokens');
   if (rawMaxOut !== undefined) {
     const parsedMax = Number(rawMaxOut);
@@ -395,9 +396,12 @@ export async function runQuickEvalCli(
       if (interruptedSignal) break;
       const staged = prepareTaskWorkspace(task, outDir, repoRoot);
       const binding = await proxy.bindTask(task.slug);
-      let execResult;
+      let execResult = null;
       let meter;
       try {
+        if (interruptedSignal) {
+          break;
+        }
         execResult = await runAdapterOnTask({
           adapter: args.adapter!,
           task,
@@ -406,12 +410,25 @@ export async function runQuickEvalCli(
           model: args.model,
           capUsd: args.capUsd!,
           timeoutMs: args.timeoutMs,
+          maxOutputTokens: args.maxOutputTokens,
         });
       } finally {
         meter = await proxy.finalizeTask(binding.slot, binding.key);
       }
 
-      if (interruptedSignal) break;
+      if (interruptedSignal) {
+        if (execResult) {
+          outcomes.push(
+            buildTaskOutcome(
+              task,
+              { passed: false, termination: 'interrupted', reason: `interrupted by ${interruptedSignal}` },
+              meter,
+              execResult.wallMs,
+            ),
+          );
+        }
+        break;
+      }
 
       const logContent = [
         `task: ${task.id}`,
@@ -451,6 +468,7 @@ export async function runQuickEvalCli(
       reconciliation,
       capStopped,
       capStopTaskId,
+      interrupted: interruptedSignal !== null,
     });
     const { mdPath, jsonPath } = writeScorecardArtifacts(outDir, scorecard);
     if (args.json) {

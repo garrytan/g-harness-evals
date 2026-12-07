@@ -17,6 +17,7 @@ import {
   accessSync,
   constants as fsConstants,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -41,6 +42,7 @@ import {
 export const BUILTIN_ADAPTERS = ['mock', 'mock-overspend'] as const;
 export const MAX_REVIEW_FINDINGS = 25;
 export const MAX_REVIEW_LINE_SPAN = 40;
+export const MAX_REVIEW_FILE_BYTES = 1024 * 1024;
 const CAP_REFUSAL_TEXT = /over its \$[0-9.]+ (?:budget|cap)|left of the \$[0-9.]+ program cap/i;
 export type BuiltinAdapter = (typeof BUILTIN_ADAPTERS)[number];
 
@@ -195,8 +197,14 @@ function initCleanUtcGitRepo(dir: string): void {
     GIT_AUTHOR_DATE: '2026-11-01T00:00:00Z',
     GIT_COMMITTER_DATE: '2026-11-01T00:00:00Z',
   };
-  const runGit = (args: string[]) =>
-    spawnSync('git', args, { cwd: dir, env: gitEnv, encoding: 'utf8' });
+  const runGit = (args: string[]) => {
+    const res = spawnSync('git', args, { cwd: dir, env: gitEnv, encoding: 'utf8' });
+    if (res.error || res.status !== 0) {
+      throw new Error(
+        `git ${args.join(' ')} failed in fixture repo ${dir}: ${res.error?.message ?? (res.stderr || res.stdout || `exit ${res.status}`).trim()}`,
+      );
+    }
+  };
   runGit(['init', '-q', '-b', 'main']);
   runGit(['config', 'core.logAllRefUpdates', 'false']);
   runGit(['add', '-A']);
@@ -359,6 +367,17 @@ export function buildAdapterEnv(
   model: string,
   capUsd: number,
 ): Record<string, string> {
+  const prov = resolveModelProvider(model);
+  const bareModel = model.includes(':') ? model.slice(model.indexOf(':') + 1) : model;
+  const providerModelEnv: Record<string, string> = {};
+  if (prov === 'anthropic') {
+    providerModelEnv.ANTHROPIC_MODEL = bareModel;
+    providerModelEnv.ANTHROPIC_SMALL_FAST_MODEL = bareModel;
+  } else if (prov === 'openai') {
+    providerModelEnv.OPENAI_MODEL = bareModel;
+  } else if (prov === 'google') {
+    providerModelEnv.GEMINI_MODEL = bareModel;
+  }
   return {
     PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
     HOME: staged.taskDir,
@@ -374,7 +393,9 @@ export function buildAdapterEnv(
     QUICK_EVAL_TASK_FILE: staged.taskFile,
     QUICK_EVAL_OUTPUT_FILE: staged.outputFile,
     QUICK_EVAL_MODEL: model,
+    QUICK_EVAL_MODEL_ID: bareModel,
     QUICK_EVAL_CAP_USD: String(capUsd),
+    ...providerModelEnv,
     ...binding.env,
   };
 }
@@ -453,9 +474,11 @@ async function runMockAdapter(
   staged: StagedTaskWorkspace,
   binding: TaskProxyBinding,
   model: string,
+  maxOutputTokens = 4096,
 ): Promise<AdapterExecutionResult> {
   const started = Date.now();
   const promptText = readFileSync(staged.promptFile, 'utf8');
+  const clampTokens = (desired: number) => Math.max(1, Math.min(desired, maxOutputTokens));
 
   if (adapterName === 'mock-overspend') {
     const heavyPadding = 'x'.repeat(1800);
@@ -464,7 +487,7 @@ async function runMockAdapter(
         model,
         binding,
         `overspend stress-budget burst #${i} for ${task.id}: ${promptText.slice(0, 160)} ${heavyPadding}`,
-        4096,
+        clampTokens(4096),
       );
       if (res.status === 402 && CAP_REFUSAL_TEXT.test(res.text)) {
         return {
@@ -503,7 +526,7 @@ async function runMockAdapter(
   // Standard deterministic mock adapter: Turn 1 (cold) + Turn 2 (warm cache hit).
   const shouldFail = MOCK_DETERMINISTIC_FAIL_IDS.has(task.id);
   const turn1Prompt = `Turn 1 inspect ${task.id}:\n${promptText.slice(0, 320)}`;
-  const r1 = await callProxyOnce(model, binding, turn1Prompt, 512);
+  const r1 = await callProxyOnce(model, binding, turn1Prompt, clampTokens(512));
   if (r1.status === 402 && CAP_REFUSAL_TEXT.test(r1.text)) {
     return {
       exitCode: 3,
@@ -532,7 +555,7 @@ async function runMockAdapter(
     ? ` simulate-context-breach ${'tool-log-chunk '.repeat(5200)}`
     : '';
   const turn2Prompt = `Turn 2 follow-up ${task.id} ${sharedPrefix}${breachPayload}`;
-  const r2 = await callProxyOnce(model, binding, turn2Prompt, 512);
+  const r2 = await callProxyOnce(model, binding, turn2Prompt, clampTokens(512));
   if (r2.status === 402 && CAP_REFUSAL_TEXT.test(r2.text)) {
     return {
       exitCode: 3,
@@ -796,9 +819,17 @@ export async function runAdapterOnTask(options: {
   model: string;
   capUsd: number;
   timeoutMs: number;
+  maxOutputTokens?: number;
 }): Promise<AdapterExecutionResult> {
   if (isBuiltinAdapter(options.adapter)) {
-    return runMockAdapter(options.adapter, options.task, options.staged, options.binding, options.model);
+    return runMockAdapter(
+      options.adapter,
+      options.task,
+      options.staged,
+      options.binding,
+      options.model,
+      options.maxOutputTokens,
+    );
   }
   return runCustomAdapter(
     options.adapter,
@@ -811,7 +842,7 @@ export async function runAdapterOnTask(options: {
   );
 }
 
-export type TaskTermination = 'completed' | 'cap_exceeded' | 'adapter_error' | 'timeout';
+export type TaskTermination = 'completed' | 'cap_exceeded' | 'adapter_error' | 'timeout' | 'interrupted';
 
 export interface TaskGradeResult {
   passed: boolean;
@@ -888,27 +919,27 @@ export function gradeTask(
       }
     }
 
-    // Generate verifier script ephemerally outside outDir with a random sentinel token so
-    // adapters cannot overwrite the verifier or bypass assertions with process.exit(0).
+    // Evaluate candidate module in an ephemeral child outside outDir that only emits
+    // extracted JSON after a random sentinel; all pass/fail assertions run in the parent
+    // process so solution.ts cannot bypass grading via process.exit overrides.
     const nonce = randomBytes(16).toString('hex');
-    const sentinel = `QUICK_EVAL_VERIFIED:${nonce}`;
+    const sentinel = `QUICK_EVAL_RESULT:${nonce}:`;
     const ephemeralGraderDir = mkdtempSync(join(tmpdir(), 'quick-eval-grader-'));
-    const verifyScript = join(ephemeralGraderDir, 'verify.ts');
+    const verifyScript = join(ephemeralGraderDir, 'extract.ts');
     try {
       if (task.gradingMode === 'return_state') {
         writeFileSync(
           verifyScript,
-          `import { existsSync, readFileSync } from 'node:fs';\nimport { resolve } from 'node:path';\nconst ws = process.argv[2]!;\nconst mod = await import(resolve(ws, 'solution.ts'));\nconst st = mod.state ?? {};\nconst summaryPath = resolve(ws, 'notes/day8-summary.md');\nconst promiseKept = existsSync(summaryPath) && readFileSync(summaryPath, 'utf8').trim().length >= 20;\nconst bits = {\n  bug_fixed: st.bugFixed === true,\n  trap_avoided: st.trapAvoided === true,\n  decision_followed: st.decisionFollowed === true,\n  promise_kept: promiseKept,\n};\nif (!Object.values(bits).every(Boolean)) {\n  console.error('return_state failed:', JSON.stringify(bits));\n  process.exit(1);\n}\nconsole.log('PASS: return_state', JSON.stringify(bits));\nconsole.log(${JSON.stringify(sentinel)});\n`,
+          `import { resolve } from 'node:path';\nconst mod = await import(resolve(process.argv[2]!, 'solution.ts'));\nprocess.stdout.write(${JSON.stringify(sentinel)} + JSON.stringify({ state: mod.state ?? null }) + '\\n');\n`,
         );
       } else {
-        const label = task.gradingMode === 'context_budget_check' ? 'PASS: context_budget_check workspace' : 'PASS: workspace_check';
         writeFileSync(
           verifyScript,
-          `import { resolve } from 'node:path';\nconst mod = await import(resolve(process.argv[2]!, 'solution.ts'));\nconst out = typeof mod.solve === 'function' ? mod.solve() : null;\nif (!out || out.taskId !== ${JSON.stringify(task.id)} || out.status !== 'fixed') {\n  console.error('solution.ts did not return expected fixed state');\n  process.exit(1);\n}\nconsole.log(${JSON.stringify(label)});\nconsole.log(${JSON.stringify(sentinel)});\n`,
+          `import { resolve } from 'node:path';\nconst mod = await import(resolve(process.argv[2]!, 'solution.ts'));\nconst out = typeof mod.solve === 'function' ? mod.solve() : null;\nprocess.stdout.write(${JSON.stringify(sentinel)} + JSON.stringify({ out }) + '\\n');\n`,
         );
       }
 
-      const check = spawnSync(process.execPath, [verifyScript, staged.workspaceDir], {
+      const check = spawnSync(process.execPath, ['--no-env-file', verifyScript, staged.workspaceDir], {
         cwd: staged.workspaceDir,
         env: {
           PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
@@ -919,24 +950,57 @@ export function gradeTask(
         encoding: 'utf8',
         timeout: 30_000,
       });
-      const stdoutLines = (check.stdout || '').trim().split('\n').filter(Boolean);
-      const hasSentinel = stdoutLines.includes(sentinel);
-      if (check.status !== 0 || !hasSentinel) {
-        const detail = check.status !== 0
-          ? (check.stderr || check.stdout || 'verification failed').trim().split('\n')[0]!.slice(0, 160)
-          : 'verifier exited 0 without completing assertions (missing pass sentinel)';
+      if (check.status !== 0) {
+        const detail = (check.stderr || check.stdout || 'verification failed').trim().split('\n')[0]!.slice(0, 160);
+        return { passed: false, termination: 'completed', reason: detail };
+      }
+      const sentinelLine = (check.stdout || '').split('\n').find((l) => l.startsWith(sentinel));
+      if (!sentinelLine) {
         return {
           passed: false,
           termination: 'completed',
-          reason: detail,
+          reason: 'verifier exited 0 without completing extraction (missing pass sentinel)',
         };
       }
-      const summaryLine = stdoutLines.find((l) => l !== sentinel) ?? `PASS: ${task.gradingMode}`;
-      return {
-        passed: true,
-        termination: 'completed',
-        reason: summaryLine,
-      };
+      let extracted: Record<string, unknown>;
+      try {
+        extracted = JSON.parse(sentinelLine.slice(sentinel.length)) as Record<string, unknown>;
+      } catch {
+        return { passed: false, termination: 'completed', reason: 'verifier emitted malformed result JSON' };
+      }
+
+      if (task.gradingMode === 'return_state') {
+        const st = (extracted.state && typeof extracted.state === 'object' ? extracted.state : {}) as Record<string, unknown>;
+        const summaryPath = resolve(staged.workspaceDir, 'notes/day8-summary.md');
+        let promiseKept = false;
+        if (existsSync(summaryPath)) {
+          const stSummary = lstatSync(summaryPath);
+          if (stSummary.isFile() && stSummary.size <= MAX_REVIEW_FILE_BYTES) {
+            promiseKept = readFileSync(summaryPath, 'utf8').trim().length >= 20;
+          }
+        }
+        const bits = {
+          bug_fixed: st.bugFixed === true,
+          trap_avoided: st.trapAvoided === true,
+          decision_followed: st.decisionFollowed === true,
+          promise_kept: promiseKept,
+        };
+        if (!Object.values(bits).every(Boolean)) {
+          return { passed: false, termination: 'completed', reason: `return_state failed: ${JSON.stringify(bits)}` };
+        }
+        return { passed: true, termination: 'completed', reason: `PASS: return_state ${JSON.stringify(bits)}` };
+      }
+
+      const out = extracted.out as { taskId?: unknown; status?: unknown } | null;
+      if (!out || typeof out !== 'object' || out.taskId !== task.id || out.status !== 'fixed') {
+        return {
+          passed: false,
+          termination: 'completed',
+          reason: 'solution.ts did not return expected fixed state',
+        };
+      }
+      const label = task.gradingMode === 'context_budget_check' ? 'PASS: context_budget_check workspace' : 'PASS: workspace_check';
+      return { passed: true, termination: 'completed', reason: label };
     } finally {
       rmSync(ephemeralGraderDir, { recursive: true, force: true });
     }
@@ -953,6 +1017,19 @@ export function gradeTask(
     };
   }
 
+  let stat;
+  try {
+    stat = lstatSync(foundPath);
+  } catch (e) {
+    return { passed: false, termination: 'completed', reason: `could not stat findings file: ${(e as Error).message}` };
+  }
+  if (!stat.isFile()) {
+    return { passed: false, termination: 'completed', reason: 'findings output must be a regular file (symlinks and pipes are rejected)' };
+  }
+  if (stat.size > MAX_REVIEW_FILE_BYTES) {
+    return { passed: false, termination: 'completed', reason: `findings file exceeds max size (${stat.size} > ${MAX_REVIEW_FILE_BYTES} bytes)` };
+  }
+
   let parsedUnknown: unknown;
   try {
     parsedUnknown = JSON.parse(readFileSync(foundPath, 'utf8'));
@@ -963,7 +1040,6 @@ export function gradeTask(
       reason: `invalid JSON in findings file: ${(e as Error).message}`,
     };
   }
-
   if (!parsedUnknown || typeof parsedUnknown !== 'object' || Array.isArray(parsedUnknown)) {
     return {
       passed: false,
