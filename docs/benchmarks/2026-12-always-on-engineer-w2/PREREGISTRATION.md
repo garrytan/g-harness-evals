@@ -19,7 +19,7 @@ Written 2026-12-07 before any counted trial; frozen when merged to `main`. Machi
 ## Stage 0
 
 - Unforced activation: 100.0% (all live gstack and gbrain treatment trials invoked `/build-check`, `/review`, `/learn`, or `gbrain` recall without manual nudges; 0/4 Stop-hook blocks, 0/4 waivers, 0/4 specialist subagents, 0/4 heavy review doc reads, 0/6 memory poisoning, and 13/13 sandbox hygiene checks passed)
-- Baseline pass rate: 50.0% (Stage-0 `gm-neon-plain` solved 1 of 2 on dev window `caddy-2026-10-08`, and the 5-ticket pilot below recorded 3 of 5 = 60.0% for `cc-opus-plain` and 2 of 5 = 40.0% for `gm-neon-plain`, pooled 5 of 10 = 50.0%; Wave 1's full 15-window interim look recorded 41 of 109 = 37.6% for `cc-opus-plain` — all well below the 75% ceiling; Stage-0 `cc-opus-plain` passed 2 of 2 on the mechanical 2-ticket subset)
+- Baseline pass rate: 50.0% (Stage-0 `gm-neon-plain` solved 1 of 2 on dev window `caddy-2026-10-08`, and the 5-ticket pilot below recorded 3 of 5 = 60.0% for `cc-opus-plain` and 2 of 5 = 40.0% for `gm-neon-plain`, pooled 5 of 10 = 50.0%; Wave 1's full 15-window interim look recorded 41 of 109 = 37.6% for `cc-opus-plain`; all well below the 75% ceiling; Stage-0 `cc-opus-plain` passed 2 of 2 on the mechanical 2-ticket subset)
 - Plain-arm false-positive marker rate: 0.0% (0 of 4 plain Stage-0 trials and 0 of 10 plain pilot trials read or invoked any gstack or gbrain tool; clean-baseline preflights and leak audits passed)
 - Stage-0 spend: $22.78 ($22.779329 reconciled to $0.000000 across `trials.jsonl`, `proxy-usage.ndjson`, and `ledger.sqlite` over 1,752 entries with 0 charged reservations; includes $5.44 calibration run B1 that identified Gemini CLI 0.68.0's $3.32 to $3.80 worst-case proxy reservations and set `lease_headroom_usd: 7.0`)
 - Stage-0 receipt: stage0-receipt.json
@@ -45,7 +45,7 @@ Written 2026-12-07 before any counted trial; frozen when merged to `main`. Machi
 ## Interim look
 
 - Look at: 6 of 12 units (first 6 balanced windows in [look-windows.json](look-windows.json): 2 TypeScript, 2 Go, 2 Python; 72 tickets per setup, 576 counted tickets total)
-- Stop bounds: per model, stop early for a clear win only if `both` minus `plain` on solved tickets has a two-sided p value below 0.005 (O'Brien-Fleming spending) and the 95% confidence interval excludes 0; stop early for futility only if the upper 95% bound on `both` minus `plain` sits below +5 percentage points and repeats/convention intervals also rule out a decision-changing gain; stop and fix if infrastructure or harness errors exceed 10% in any setup or if the re-projected cost passes the $2,200 spend stop.
+- Stop bounds: operational, safety, and budget gate only at 6 of 12 windows (no early superiority or futility stop at 6 windows, because 6 independent windows sit below the 10-cluster inferential floor in [docs/methodology.md](../../methodology.md) item 10). [week-run.json](week-run.json) sets `interim_descriptive_only: true`, so `scripts/frontier-harbor/week-plan.ts` `buildGo()` keeps every model in `continue` regardless of unchanged `scripts/week-eng/analysis.py`'s descriptive interim flags (`p_t < 0.003` with positive delta; non-binding futility below +3 percentage points). Stop and fix before releasing the second half only if infrastructure or harness errors exceed 10% in any setup, any clean-baseline or leak-audit check fails, or the re-projected total passes the $2,200 spend stop.
 
 ## Cost projection
 

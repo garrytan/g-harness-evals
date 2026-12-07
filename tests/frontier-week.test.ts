@@ -1750,4 +1750,60 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     expect(rEv.code).toBe(0);
     expect(rEv.out.trim()).toBe('ok');
   });
+
+  test('interim_descriptive_only keeps buildGo models in continue even when stop_for_win is true', () => {
+    const d = mkdtempSync(join(tmpdir(), 'week-desc-look-'));
+    try {
+      const makeWin = (id: string) => {
+        const wDir = join(d, id);
+        mkdirSync(join(wDir, 'bundles'), { recursive: true });
+        writeFileSync(join(wDir, 'Dockerfile'), 'FROM scratch\n');
+        writeFileSync(join(wDir, 'bundles', 't1.bundle'), 'b');
+        writeFileSync(join(wDir, 'window.json'), JSON.stringify({
+          schema: 'week-window/1', window: id, repo: 'o/r', language: 'go',
+          image: { recipe: 'Dockerfile', workdir: '/work/r' },
+          tickets: [{
+            k: 1, ticket_id: id + '-t01', merge_commit: 'a'.repeat(40), base_commit: 'b'.repeat(40),
+            issue: {}, pr: {}, instruction_ref: 'hi', hidden_test_files: [], f2p: ['t'],
+            p2p_cmd: 'true', p2p_baseline_ref: null, convention_checks: [], fix_adds_test: false, changelog_required: false,
+            bundle: { path: 'bundles/t1.bundle', sha256: createHash('sha256').update('b').digest('hex') },
+          }],
+        }));
+        return wDir;
+      };
+      const w1 = makeWin('win1');
+      const w2 = makeWin('win2');
+      const basePrereg = {
+        schema: 'frontier-harbor-week/1', run_id: 'desc-look-test', pin: WEEK_PIN,
+        windows: [{ id: 'win1', dir: w1 }, { id: 'win2', dir: w2 }], runs_per_window: 1,
+        cells: [{ id: 'cc-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain', lease_usd: 5 }],
+        lease_usd_per_week_run: 5, cap_usd: 10, reserve_usd: 0, all_in_stop_usd: 200,
+        agent_timeout_sec: 1800, verifier_timeout_sec: 1800,
+        shards: [{ name: 's1', week_runs: ['cc-plain/win1/r1', 'cc-plain/win2/r1'] }],
+      };
+      const pfDesc = join(d, 'prereg-desc.json');
+      writeFileSync(pfDesc, JSON.stringify({ ...basePrereg, interim_descriptive_only: true }));
+      const planDesc = loadWeekPlan(pfDesc);
+      const shaDesc = createHash('sha256').update(readFileSync(pfDesc)).digest('hex');
+      const interim = {
+        plan_sha256: shaDesc, look_windows: ['win1'], look_tickets: 1,
+        models: { 'anthropic:claude-opus-5-5': { interim: { stop_for_win: true } } },
+      };
+      const goDesc = buildGo(planDesc, interim, { meterUsd: 10, projectionUsd: 50 });
+      expect(goDesc.decisions['anthropic:claude-opus-5-5']).toBe('continue');
+
+      const pfInfer = join(d, 'prereg-infer.json');
+      writeFileSync(pfInfer, JSON.stringify(basePrereg));
+      const planInfer = loadWeekPlan(pfInfer);
+      const shaInfer = createHash('sha256').update(readFileSync(pfInfer)).digest('hex');
+      const goInfer = buildGo(planInfer, { ...interim, plan_sha256: shaInfer }, { meterUsd: 10, projectionUsd: 50 });
+      expect(goInfer.decisions['anthropic:claude-opus-5-5']).toBe('stop');
+
+      const pfBad = join(d, 'prereg-bad.json');
+      writeFileSync(pfBad, JSON.stringify({ ...basePrereg, interim_descriptive_only: 'yes' }));
+      expect(() => loadWeekPlan(pfBad)).toThrow('interim_descriptive_only must be a boolean');
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
 });

@@ -77,6 +77,9 @@ export interface WeekPrereg {
   /** The thread's all-in spend stop (model use, paid runs and VMs on every machine), which no machine can read. When set,
    *  a counted shard runs in two phases: look (the half-way week-runs) and rest, which needs a go file from the look. */
   all_in_stop_usd?: number;
+  /** When true, the half-way interim look is operational and descriptive only (e.g. fewer than 10 look windows, below the
+   *  inferential cluster floor in docs/methodology.md), so buildGo keeps every model in continue regardless of stop_for_win. */
+  interim_descriptive_only?: boolean;
 }
 export interface WeekTicket {
   k: number; ticket_id: string; merge_commit: string; base_commit: string; issue: unknown; pr: unknown; instruction_ref: string;
@@ -226,6 +229,7 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
   if (p.first_tickets !== undefined && !(Number.isInteger(p.first_tickets) && p.first_tickets >= 1)) fail('first_tickets must be a positive integer');
   if (p.run_spend_stop_usd !== undefined && !(typeof p.run_spend_stop_usd === 'number' && p.run_spend_stop_usd > 0)) fail('run_spend_stop_usd must be a positive number');
   if (p.all_in_stop_usd !== undefined && !(typeof p.all_in_stop_usd === 'number' && p.all_in_stop_usd > 0)) fail('all_in_stop_usd must be a positive number');
+  if (p.interim_descriptive_only !== undefined && typeof p.interim_descriptive_only !== 'boolean') fail('interim_descriptive_only must be a boolean');
   if (!Object.keys(windows).length) fail('no windows');
   const singles: Record<string, number[]> = {};
   for (const w of p.windows) {
@@ -394,7 +398,7 @@ export function buildGo(
   const decisions: Record<string, 'continue' | 'stop'> = {};
   for (const m of new Set(plan.prereg.cells.map((c) => c.model))) {
     const d = interim.models?.[m]?.interim ?? fail('the interim analysis has no look decision for ' + m);
-    decisions[m] = d.stop_for_win ? 'stop' : 'continue';
+    decisions[m] = plan.prereg.interim_descriptive_only ? 'continue' : (d.stop_for_win ? 'stop' : 'continue');
   }
   const lm = o.lookManifest ?? null;
   if (lm !== null) {
