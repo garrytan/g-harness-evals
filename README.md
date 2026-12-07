@@ -407,7 +407,7 @@ To check one finding from its saved data, or rerun one setup with your own key u
 - **Frontier model:** one of the newest, most capable models. Here that means Claude Opus 5.5, GPT-6.2 Sol (and GPT-6.1 Sol in earlier ranking runs), and the other frontier models in the shootout.
 - **Harness:** the program around the model (system prompt, tools, memory). Claude Code, Codex, OpenClaw, Hermes Agent, Pi and QM are harnesses. "QM (Pi loop)" is QM running with Pi as its inner engine.
 - **Terminal-Bench 2.1:** a public benchmark of coding tasks done at a command line.
-- **The model's own harness:** the harness made by the model's maker: Claude Code for Opus 5.5, Codex for GPT-6.2 Sol, GPT-6.1 Sol and GPT-6 Astra, Gemini CLI for Gemini 4 Carbon, Grok Build for Grok 4.7, and Muse Code for Muse Wonder.
+- **The model's own harness:** the harness made by the model's maker: Claude Code for Opus 5.5, Codex for GPT-6.2 Sol, GPT-6.1 Sol and GPT-6 Astra, Gemini CLI for Gemini 4 Carbon and Gemini 4 Neon, Grok Build for Grok 4.7, and Muse Code for Muse Wonder.
 - **Cell:** one setup we score, meaning one harness on one model. Each table row is a cell.
 - **Try:** one attempt at one task. A **run** is a whole experiment, with all its tries.
 - **Pass rate:** the share of tasks solved: each task's share of passing tries, averaged over tasks.
