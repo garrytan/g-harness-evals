@@ -51,7 +51,7 @@ Four measured engineering choices explain Pi's cost and speed lead across our Te
 
 1. **A 1,227- to 1,289-token fixed prefix instead of 11,000 to 20,000.** Every multi-step coding run pays for its system prompt and tool schemas on every cache write and every cache read. Keeping the fixed prefix near 1.3K estimated tokens avoids the 10x upfront tax seen on heavier harnesses.
 2. **Cache-stable framing on both wire formats.** Pi writes no clock timestamps into its system prompt, pins three `ephemeral` breakpoints on Anthropic Messages, and sends a deterministic `prompt_cache_key` on OpenAI Responses.
-3. **No unused tool or subagent orchestration overhead.** Shipping four direct tools (`read`, `bash`, `edit`, `write`) eliminates multi-thousand-token orchestration descriptions (such as Codex's 3,677-token `exec` wrapper or Hermes's 15,040-token 24-tool catalog) and keeps median latency lower on every matched model.
+3. **No unused tool or subagent orchestration overhead.** Shipping four direct tools (`read`, `bash`, `edit`, `write`) eliminates multi-thousand-token orchestration descriptions (such as Codex's 3,677-token `exec` wrapper or Hermes's 15,040-token 24-tool catalog) and keeps median latency lower across matched Opus 5.5 and GPT-6.1 Sol runs (on Gemini 4 Carbon in `frontier-shootout-2026-11`, Gemini CLI was slightly faster at 948.0 s vs Pi's 960.0 s).
 4. **Zero harness crashes on frontier Opus and Sol shootout runs.** In `frontier-shootout-2026-11`, Pi recorded 0 harness errors across 156 Opus trials and 0 across 156 Sol trials (and 1 across 156 Carbon trials, against 5 on Gemini CLI, 12 on Hermes, and 24 on OpenClaw).
 
 ## Known limits and failure modes (source and counted runs)

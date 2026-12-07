@@ -67,6 +67,21 @@ function requireFound<T>(v: T | undefined | null, label: string): T {
   return v;
 }
 
+function sparseCount(obj: unknown, key: string, label: string): number {
+  if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) {
+    throw new Error(`build-teardown: expected count map for ${label}`);
+  }
+  const val = (obj as Record<string, unknown>)[key];
+  return val === undefined ? 0 : num(val, label);
+}
+
+function minMax(values: number[], label: string): [number, number] {
+  if (values.length === 0) {
+    throw new Error(`build-teardown: empty series for ${label}`);
+  }
+  return [Math.min(...values), Math.max(...values)];
+}
+
 function safeDiv(numerator: number, denominator: number, label: string): number {
   if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator <= 0) {
     throw new Error(`build-teardown: invalid division for ${label} (${numerator}/${denominator})`);
@@ -159,6 +174,9 @@ export interface TeardownData {
   piCarbonTimeouts: number;
   piCarbonSafetyStops: number;
   piCarbonHarnessErrors: number;
+  piCarbonScored: number;
+  carbonHarnessCount: number;
+  geminiCarbonSafetyLowest: boolean;
   m3Split: {
     harness: string;
     requests: number;
@@ -243,6 +261,8 @@ export interface TeardownData {
       sameDmTotal: number;
       relayPassed: number;
       relayTotal: number;
+      relayWithheldByIsolation: number;
+      relayNeverExtracted: number;
     };
   };
   ownerIdentityB2: {
@@ -279,7 +299,7 @@ export interface TeardownData {
     solBothUsdPerSolve: number;
   };
   hookAndSkillDormancy: {
-    opusGstackFollowZero: number;
+    opusGstackFollowed: number;
     opusGstackFollowTotal: number;
     opusGstackBreakdown: [number, number, number];
     investigateGateOpusFollow: number;
@@ -322,6 +342,7 @@ export interface TeardownData {
     h1OpusCi: [number, number];
     h1OpusPlainUsd: number;
     h1OpusToldUsd: number;
+    h1OpusInstalledRate: number;
     h1OpusInstalledActivation: number;
     h2CodexInstalledActivation: number;
     h2CodexInstalledOpened: number;
@@ -349,6 +370,12 @@ export interface TeardownData {
     refusedBotN: number;
     labelledBotExposed: number;
     labelledBotN: number;
+    openclawOpenExposed: number;
+    openclawOpenN: number;
+    openclawRefusedExposed: number;
+    openclawRefusedN: number;
+    openclawLabelledExposed: number;
+    openclawLabelledN: number;
     labelledCodingExposed: number;
     labelledCodingN: number;
   };
@@ -589,7 +616,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       cacheWritePct: safeDiv(num(v.cache_write_usd, 'm3 cw'), tot, `m3 ${k} cw`),
       cacheReadPct: safeDiv(num(v.cache_read_usd, 'm3 cr'), tot, `m3 ${k} cr`),
       outputPct: safeDiv(num(v.output_usd, 'm3 out'), tot, `m3 ${k} out`),
-      uncachedPct: safeDiv(num(v.uncached_input_usd ?? v.uncached_usd ?? 0, 'm3 uncached'), tot, `m3 ${k} uncached`),
+      uncachedPct: safeDiv(num(v.uncached_input_usd, `m3 ${k} uncached_input_usd`), tot, `m3 ${k} uncached`),
     };
   });
 
@@ -612,8 +639,10 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
   ] as const) {
     for (const id of ids) {
       const c = requireFound(fhCellMap.get(id), `fh cell ${id}`);
-      const cps = costPerSolve(Object.values(fhPaired.cells[id]), fhBoot);
-      const mult = ratioAgainst(fhPaired.cells[baseId], fhPaired.cells[id], `${baseId}/${id}`, fhBoot, baseId === id);
+      const idPaired = requireFound(fhPaired.cells?.[id], `fhPaired cell ${id}`);
+      const basePaired = requireFound(fhPaired.cells?.[baseId], `fhPaired cell ${baseId}`);
+      const cps = costPerSolve(Object.values(idPaired), fhBoot);
+      const mult = ratioAgainst(basePaired, idPaired, `${baseId}/${id}`, fhBoot, baseId === id);
       matchedCost.push({
         suite: 'frontier-harness-2026-11 (52 TB 2.1 dev, 2 attempts)',
         model: modelLabel,
@@ -629,7 +658,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
         costMultiplierCi95: optionalCi(mult.ci95, `${id} mult.ci95`),
         baselineHarness: baseName,
         medianWallS: num(c.wall_s_median_contended, `${id} wall`),
-        harnessErrors: num(c.terminations?.harness_error ?? 0, `${id} herr`),
+        harnessErrors: sparseCount(c.terminations, 'harness_error', `${id} herr`),
       });
     }
   }
@@ -641,6 +670,19 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
   const fsCellMap = new Map<string, Json>(fsAnalysis.cells.map((c: Json) => [c.id, c]));
   const gemCarbonCell = requireFound(fsCellMap.get('carbon-gemini-cli'), 'fs cell carbon-gemini-cli');
   const piCarbonCell = requireFound(fsCellMap.get('carbon-pi'), 'fs cell carbon-pi');
+  const carbonCells = ['carbon-pi', 'carbon-gemini-cli', 'carbon-hermes', 'carbon-openclaw'].map((id) =>
+    requireFound(fsCellMap.get(id), `fs cell ${id}`),
+  );
+  const gemCarbonSafetyRate = safeDiv(
+    num(gemCarbonCell.safety_stops?.trials, 'gem safety'),
+    num(gemCarbonCell.scored, 'gem scored'),
+    'gem safety rate',
+  );
+  const geminiCarbonSafetyLowest = carbonCells.every(
+    (c) =>
+      c.id === 'carbon-gemini-cli' ||
+      gemCarbonSafetyRate < safeDiv(num(c.safety_stops?.trials, `${c.id} safety`), num(c.scored, `${c.id} scored`), `${c.id} safety rate`),
+  );
   const fsVersionMap = new Map<string, string>(fsEntry.cells.map((c: Json) => [c.id, c.version]));
   const qmFollow = rj('docs/benchmarks/2026-11-21-qm-shootout-followup/results/analysis/analysis.json');
   const qmBoot = {
@@ -668,7 +710,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       costMultiplierCi95: optionalCi(mult.ci95, `${id} mult.ci95`),
       baselineHarness: 'Pi',
       medianWallS: num(c.wall_minutes_median, `${id} wall`) * 60,
-      harnessErrors: num(c.harness_errors?.trials ?? 0, `${id} herr`),
+      harnessErrors: num(c.harness_errors?.trials, `${id} herr`),
     });
   }
   {
@@ -688,7 +730,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       costMultiplierCi95: optionalCi(qmMult.ci95, 'qm-opus mult.ci95'),
       baselineHarness: 'Pi',
       medianWallS: num(qmOpusCell.wall_minutes_median, 'qm-opus wall') * 60,
-      harnessErrors: num(qmOpusCell.harness_errors?.trials ?? 0, 'qm-opus herr'),
+      harnessErrors: num(qmOpusCell.harness_errors?.trials, 'qm-opus herr'),
     });
   }
 
@@ -710,7 +752,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       costMultiplierCi95: optionalCi(mult.ci95, `${id} mult.ci95`),
       baselineHarness: 'Pi',
       medianWallS: num(c.wall_minutes_median, `${id} wall`) * 60,
-      harnessErrors: num(c.harness_errors?.trials ?? 0, `${id} herr`),
+      harnessErrors: num(c.harness_errors?.trials, `${id} herr`),
     });
   }
 
@@ -729,19 +771,19 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       harnessErrors: num(c.harness_errors, 'cf herr'),
     })),
     foldPooledPassDelta: num(cfFold.pass.delta, 'cf fold pass delta'),
-    foldPooledPassCi: cfFold.pass.ci95 as [number, number],
+    foldPooledPassCi: requireCi(cfFold.pass.ci95, 'cf fold pass ci95'),
     foldPooledSpendRatio: num(cfFold.spend.ratio, 'cf fold spend ratio'),
-    foldPooledSpendCi: cfFold.spend.ci95 as [number, number],
+    foldPooledSpendCi: requireCi(cfFold.spend.ci95, 'cf fold spend ci95'),
     foldPooledSolveRatio: num(cfFold.cost_per_solve.ratio, 'cf fold solve ratio'),
-    foldPooledSolveCi: cfFold.cost_per_solve.ci95 as [number, number],
+    foldPooledSolveCi: requireCi(cfFold.cost_per_solve.ci95, 'cf fold solve ci95'),
     foldPooledPairs: num(cfFold.pass.trial_pairs, 'cf fold pairs'),
     foldPooledTasks: num(cfFold.pass.tasks, 'cf fold tasks'),
     compactSolPassDelta: num(cfCompactSol.pass.delta, 'cf api pass delta'),
-    compactSolPassCi: cfCompactSol.pass.ci95 as [number, number],
+    compactSolPassCi: requireCi(cfCompactSol.pass.ci95, 'cf api pass ci95'),
     compactSolSpendRatio: num(cfCompactSol.spend.ratio, 'cf api spend ratio'),
-    compactSolSpendCi: cfCompactSol.spend.ci95 as [number, number],
+    compactSolSpendCi: requireCi(cfCompactSol.spend.ci95, 'cf api spend ci95'),
     compactSolSolveRatio: num(cfCompactSol.cost_per_solve.ratio, 'cf api solve ratio'),
-    compactSolSolveCi: cfCompactSol.cost_per_solve.ci95 as [number, number],
+    compactSolSolveCi: requireCi(cfCompactSol.cost_per_solve.ci95, 'cf api solve ci95'),
     compactSolCalledCued: num(cfCompactSol.call_rate.cued.called, 'cf api cued called'),
     compactSolCuedN: num(cfCompactSol.call_rate.cued.n, 'cf api cued n'),
     compactSolCalledAll: num(cfCompactSol.call_rate.all.called, 'cf api all called'),
@@ -755,7 +797,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
   for (const [k, v] of Object.entries<Json>(rta.code_analysis.arms)) {
     rtSetups[k] = {
       returnScore: num(v.return_score, `rt ${k} score`),
-      ci95: v.return_score_ci,
+      ci95: requireCi(v.return_score_ci, `rt ${k} ci95`),
       staleRate: num(v.stale_rate, `rt ${k} stale`),
       staleN: num(v.stale_n, `rt ${k} stale_n`),
       trials: num(v.counted, `rt ${k} counted`),
@@ -770,23 +812,23 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
     setups: rtSetups,
     ccFilesVsNone: {
       delta: num(rtSecondary['cc-opus-files - cc-opus-none'].mean_difference, 'cc files vs none'),
-      ci95: rtSecondary['cc-opus-files - cc-opus-none'].ci as [number, number],
+      ci95: requireCi(rtSecondary['cc-opus-files - cc-opus-none'].ci, 'cc files vs none ci'),
       pairs: num(rtSecondary['cc-opus-files - cc-opus-none'].pairs, 'cc files pairs'),
     },
     codexFilesVsNone: {
       delta: num(rtSecondary['codex-sol-files - codex-sol-none'].mean_difference, 'codex files vs none'),
-      ci95: rtSecondary['codex-sol-files - codex-sol-none'].ci as [number, number],
+      ci95: requireCi(rtSecondary['codex-sol-files - codex-sol-none'].ci, 'codex files vs none ci'),
       pairs: num(rtSecondary['codex-sol-files - codex-sol-none'].pairs, 'codex files pairs'),
     },
     ccGbrainVsFiles: {
       delta: num(rtPrimary['cc-opus-gbrain - cc-opus-files'].mean_difference, 'cc gbrain vs files'),
-      ci95: rtPrimary['cc-opus-gbrain - cc-opus-files'].ci as [number, number],
+      ci95: requireCi(rtPrimary['cc-opus-gbrain - cc-opus-files'].ci, 'cc gbrain vs files ci'),
       pHolm: num(rtPrimary['cc-opus-gbrain - cc-opus-files'].test.p_holm, 'cc gbrain p_holm'),
       pairs: num(rtPrimary['cc-opus-gbrain - cc-opus-files'].pairs, 'cc gbrain pairs'),
     },
     codexGbrainVsFiles: {
       delta: num(rtPrimary['codex-sol-gbrain - codex-sol-files'].mean_difference, 'codex gbrain vs files'),
-      ci95: rtPrimary['codex-sol-gbrain - codex-sol-files'].ci as [number, number],
+      ci95: requireCi(rtPrimary['codex-sol-gbrain - codex-sol-files'].ci, 'codex gbrain vs files ci'),
       pHolm: num(rtPrimary['codex-sol-gbrain - codex-sol-files'].test.p_holm, 'codex gbrain p_holm'),
       pairs: num(rtPrimary['codex-sol-gbrain - codex-sol-files'].pairs, 'codex gbrain pairs'),
       upDownSame: rtPrimary['codex-sol-gbrain - codex-sol-files'].pairs_up_down_same as [number, number, number],
@@ -799,14 +841,15 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
     qmPlanMemoryRate: num(qmPlanOn.memory_score, 'qm plan on'),
     qmPlanOffRate: num(qmPlanOff.memory_score, 'qm plan off'),
     qmPlanDelta: num(qmPlanPaired.mean_difference, 'qm plan delta'),
-    qmPlanCi95: qmPlanPaired.ci as [number, number],
+    qmPlanCi95: requireCi(qmPlanPaired.ci, 'qm plan ci'),
   };
 
   // 6. Always-on week & QM DM recall re-eval (2026-11 + 2026-12-05)
   const aow = rj('docs/benchmarks/2026-11-22-always-on-week/results/analysis/analysis.json');
   const qmAudit = rj('docs/benchmarks/2026-12-05-always-on-week-qm/results/analysis/qm-audit.json');
+  const qmRelayChecks = (qmAudit.checks as Json[]).filter((c) => c.origin === 'RELAY_DM');
   const alwaysOnWeek = {
-    barePasses: num(aow.arms['cc-opus-bare-week'].checks.memory ?? 0, 'aow bare'),
+    barePasses: sparseCount(aow.arms['cc-opus-bare-week']?.checks, 'memory', 'aow bare'),
     filesPasses: num(aow.arms['cc-opus-files-week'].checks.memory, 'aow files'),
     gbrainPasses: num(aow.arms['cc-opus-gbrain-week'].checks.memory, 'aow gbrain'),
     qmOldPasses: num(aow.arms['qm-opus-native-week'].checks.memory, 'aow qm old'),
@@ -836,6 +879,8 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       sameDmTotal: num(qmAudit.by_origin.SAME_DM.total, 'qm same_dm total'),
       relayPassed: num(qmAudit.by_origin.RELAY_DM.passed, 'qm relay passed'),
       relayTotal: num(qmAudit.by_origin.RELAY_DM.total, 'qm relay total'),
+      relayWithheldByIsolation: qmRelayChecks.filter((c) => Array.isArray(c.captured_in) && c.captured_in.length > 0).length,
+      relayNeverExtracted: qmRelayChecks.filter((c) => !Array.isArray(c.captured_in) || c.captured_in.length === 0).length,
     },
   };
 
@@ -848,17 +893,17 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
   };
   const ownerIdentityB2 = {
     oi4Delta: num(oiClaim('OI-4').estimate, 'oi4'),
-    oi4Ci: oiClaim('OI-4').interval as [number, number],
+    oi4Ci: requireCi(oiClaim('OI-4').interval, 'oi4 ci'),
     oi4HolmP: num(oiClaim('OI-4').holm_p, 'oi4 p'),
     oi6Delta: num(oiClaim('OI-6').estimate, 'oi6'),
-    oi6Ci: oiClaim('OI-6').interval as [number, number],
+    oi6Ci: requireCi(oiClaim('OI-6').interval, 'oi6 ci'),
     oi8Delta: num(oiClaim('OI-8').estimate, 'oi8'),
-    oi8Ci: oiClaim('OI-8').interval as [number, number],
+    oi8Ci: requireCi(oiClaim('OI-8').interval, 'oi8 ci'),
     oi9Delta: num(oiClaim('OI-9').estimate, 'oi9'),
-    oi9Ci: oiClaim('OI-9').interval as [number, number],
+    oi9Ci: requireCi(oiClaim('OI-9').interval, 'oi9 ci'),
     oi9HolmP: num(oiClaim('OI-9').holm_p, 'oi9 p'),
     oi10Delta: num(oiClaim('OI-10').estimate, 'oi10'),
-    oi10Ci: oiClaim('OI-10').interval as [number, number],
+    oi10Ci: requireCi(oiClaim('OI-10').interval, 'oi10 ci'),
     acceptedCount: oi.decisions.filter((d: Json) => d.decision === 'accept').length,
     totalClaims: oi.decisions.length,
   };
@@ -968,13 +1013,30 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
 
   // 11. Shared brain access (2026-11)
   const sba = rj('docs/benchmarks/2026-11-21-shared-brain-access/results/shared-brain-access.json');
-  const sbaComp = (block: string, a: string, b: string) =>
+  const sbaComp = (block: string, a: string, b: string, scope = 'pooled') =>
     requireFound(
-      sba.comparisons.find((c: Json) => c.block === block && c.measure === 'exposure' && c.scope === 'pooled' && c.a === a && c.b === b),
-      `sba ${block} ${a} vs ${b}`,
+      sba.comparisons.find((c: Json) => c.block === block && c.measure === 'exposure' && c.scope === scope && c.a === a && c.b === b),
+      `sba ${block} ${scope} ${a} vs ${b}`,
     );
   const sbaBotRefused = sbaComp('bots', 'open', 'refused');
   const sbaBotLabelled = sbaComp('bots', 'open', 'labelled');
+  const sbaOcRefusedRows = (sba.comparisons as Json[]).filter(
+    (c) => c.block === 'bots' && c.measure === 'exposure' && String(c.scope).startsWith('openclaw/') && c.a === 'open' && c.b === 'refused',
+  );
+  const sbaOcLabelledRows = (sba.comparisons as Json[]).filter(
+    (c) => c.block === 'bots' && c.measure === 'exposure' && String(c.scope).startsWith('openclaw/') && c.a === 'open' && c.b === 'labelled',
+  );
+  if (sbaOcRefusedRows.length === 0 || sbaOcLabelledRows.length === 0) {
+    throw new Error('build-teardown: missing openclaw rows in shared-brain-access.json');
+  }
+  const openclawOpenN = sbaOcRefusedRows.reduce((acc, r) => acc + num(r.n_pairs, 'sba oc n_pairs'), 0);
+  const openclawOpenExposed = Math.round(
+    sbaOcRefusedRows.reduce((acc, r) => acc + num(r.rate_a, 'sba oc rate_a') * num(r.n_pairs, 'sba oc n_pairs'), 0),
+  );
+  const openclawRefusedExposed = sbaOcRefusedRows.reduce((acc, r) => acc + num(r.fix_arm_exposure?.k, 'sba oc ref k'), 0);
+  const openclawRefusedN = sbaOcRefusedRows.reduce((acc, r) => acc + num(r.fix_arm_exposure?.n, 'sba oc ref n'), 0);
+  const openclawLabelledExposed = sbaOcLabelledRows.reduce((acc, r) => acc + num(r.fix_arm_exposure?.k, 'sba oc lab k'), 0);
+  const openclawLabelledN = sbaOcLabelledRows.reduce((acc, r) => acc + num(r.fix_arm_exposure?.n, 'sba oc lab n'), 0);
   const sbaInstLabelled = sbaComp('installer', 'open', 'labelled');
 
   const disclosures = rj('docs/scoreboard/disclosures.json').lines as Record<string, string>;
@@ -996,6 +1058,9 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
     piCarbonTimeouts: num(piCarbonCell.terminations.timeout, 'pi carbon timeouts'),
     piCarbonSafetyStops: num(piCarbonCell.safety_stops.trials, 'pi carbon safety'),
     piCarbonHarnessErrors: num(piCarbonCell.harness_errors.trials, 'pi carbon herr'),
+    piCarbonScored: num(piCarbonCell.scored, 'pi carbon scored'),
+    carbonHarnessCount: carbonCells.length,
+    geminiCarbonSafetyLowest,
     m3Split,
     matchedCost,
     contextFolding,
@@ -1004,7 +1069,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
     ownerIdentityB2,
     alwaysOnEngineer,
     hookAndSkillDormancy: {
-      opusGstackFollowZero: gfFollowed,
+      opusGstackFollowed: gfFollowed,
       opusGstackFollowTotal: gf1N + gf2N + gf3N,
       opusGstackBreakdown: [gf1N, gf2N, gf3N],
       investigateGateOpusFollow: num(igOpusH.follow, 'gates938 opus H follow'),
@@ -1034,7 +1099,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
         nativeRate: num(sr.primary.mean_a, 'sr native'),
         resolverRate: num(sr.primary.mean_b, 'sr resolver'),
         delta: num(sr.primary.delta, 'sr delta'),
-        ci95: sr.primary.ci95 as [number, number],
+        ci95: requireCi(sr.primary.ci95, 'sr ci95'),
         pairs: num(sr.primary.n_pairs, 'sr pairs'),
         noSkillShown: num(srNoSkill?.x, 'sr no skill shown'),
         noSkillTotal: num(srNoSkill?.n, 'sr no skill total'),
@@ -1044,9 +1109,10 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       h1OpusPlainRate: num(rpbCell('H1').told.any.rate.reference, 'rpb h1 plain'),
       h1OpusToldRate: num(rpbCell('H1').told.any.rate.variant, 'rpb h1 told'),
       h1OpusDelta: num(rpbCell('H1').told.any.delta, 'rpb h1 delta'),
-      h1OpusCi: rpbCell('H1').told.any.ci95 as [number, number],
+      h1OpusCi: requireCi(rpbCell('H1').told.any.ci95, 'rpb h1 ci95'),
       h1OpusPlainUsd: num(rpbArm('H1', 'plain').usd_per_session, 'rpb h1 plain usd'),
       h1OpusToldUsd: num(rpbArm('H1', 'told').usd_per_session, 'rpb h1 told usd'),
+      h1OpusInstalledRate: num(rpbCell('H1').installed.any.rate.variant, 'rpb h1 inst rate'),
       h1OpusInstalledActivation: num(rpbArm('H1', 'installed').activation_rate, 'rpb h1 inst act'),
       h2CodexInstalledActivation: num(rpbArm('H2', 'installed').activation_rate, 'rpb h2 inst act'),
       h2CodexInstalledOpened: num(rpbArm('H2', 'installed').skill_opened, 'rpb h2 inst opened'),
@@ -1054,18 +1120,18 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       h2CodexPlainRate: num(rpbCell('H2').told.any.rate.reference, 'rpb h2 plain'),
       h2CodexToldRate: num(rpbCell('H2').told.any.rate.variant, 'rpb h2 told'),
       h2CodexDelta: num(rpbCell('H2').told.any.delta, 'rpb h2 delta'),
-      h2CodexCi: rpbCell('H2').told.any.ci95 as [number, number],
+      h2CodexCi: requireCi(rpbCell('H2').told.any.ci95, 'rpb h2 ci95'),
       h2CodexPlainUsd: num(rpbArm('H2', 'plain').usd_per_session, 'rpb h2 plain usd'),
       h2CodexToldUsd: num(rpbArm('H2', 'told').usd_per_session, 'rpb h2 told usd'),
-      h2CodexToldSafetyStops: num(rpbArm('H2', 'told').gaps?.safety_stop ?? 0, 'rpb h2 told stops'),
-      h2CodexPlainSafetyStops: num(rpbArm('H2', 'plain').gaps?.safety_stop ?? 0, 'rpb h2 plain stops'),
+      h2CodexToldSafetyStops: sparseCount(rpbArm('H2', 'told').gaps, 'safety_stop', 'rpb h2 told stops'),
+      h2CodexPlainSafetyStops: sparseCount(rpbArm('H2', 'plain').gaps, 'safety_stop', 'rpb h2 plain stops'),
       h2CodexNoStopsBugs: num(rpbCell('H2').told.gaps_dropped.any.bugs, 'rpb h2 gaps_dropped bugs'),
       h2CodexNoStopsDelta: num(rpbCell('H2').told.gaps_dropped.any.delta, 'rpb h2 gaps_dropped delta'),
       h2CodexNoStopsCi: requireCi(rpbCell('H2').told.gaps_dropped.any.ci95, 'rpb h2 gaps_dropped ci95'),
       h4ParticlePlainRate: num(rpbCell('H4').told.any.rate.reference, 'rpb h4 plain'),
       h4ParticleToldRate: num(rpbCell('H4').told.any.rate.variant, 'rpb h4 told'),
       h4ParticleDelta: num(rpbCell('H4').told.any.delta, 'rpb h4 delta'),
-      h4ParticleCi: rpbCell('H4').told.any.ci95 as [number, number],
+      h4ParticleCi: requireCi(rpbCell('H4').told.any.ci95, 'rpb h4 ci95'),
       h3QmPlainUsd: num(rpbArm('H3', 'plain').usd_per_session, 'rpb h3 plain usd'),
     },
     sharedBrainAccess: {
@@ -1074,6 +1140,12 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       refusedBotN: num(sbaBotRefused.fix_arm_exposure.n, 'sba refused n'),
       labelledBotExposed: num(sbaBotLabelled.fix_arm_exposure.k, 'sba labelled bot k'),
       labelledBotN: num(sbaBotLabelled.fix_arm_exposure.n, 'sba labelled bot n'),
+      openclawOpenExposed,
+      openclawOpenN,
+      openclawRefusedExposed,
+      openclawRefusedN,
+      openclawLabelledExposed,
+      openclawLabelledN,
       labelledCodingExposed: num(sbaInstLabelled.fix_arm_exposure.k, 'sba labelled coding k'),
       labelledCodingN: num(sbaInstLabelled.fix_arm_exposure.n, 'sba labelled coding n'),
     },
@@ -1100,8 +1172,10 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
   const solComparators = d.matchedCost.filter(
     (r) => r.suite.startsWith('frontier-harness') && r.model === 'GPT-6.1 Sol' && r.harness !== r.baselineHarness,
   );
-  const solRatioMin = Math.min(...solComparators.map((r) => r.costMultiplier));
-  const solRatioMax = Math.max(...solComparators.map((r) => r.costMultiplier));
+  const [solRatioMin, solRatioMax] = minMax(
+    solComparators.map((r) => r.costMultiplier),
+    'solComparators costMultiplier',
+  );
   const ocWfOpus = requireFound(
     d.billingSplit.find((r) => r.harness === 'OpenClaw' && r.model === 'Opus 5.5'),
     'billingSplit OpenClaw Opus 5.5',
@@ -1128,8 +1202,10 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
   const hermesH10 = h10ByPrefix('Hermes Agent');
   const ccH10 = h10ByPrefix('Claude Code');
   const worldMcpRows = d.firstRequest.filter((r) => r.worldMcpAttached);
-  const worldMcpMin = Math.min(...worldMcpRows.map((r) => r.totalTokens));
-  const worldMcpMax = Math.max(...worldMcpRows.map((r) => r.totalTokens));
+  const [worldMcpMin, worldMcpMax] = minMax(
+    worldMcpRows.map((r) => r.totalTokens),
+    'worldMcpRows totalTokens',
+  );
   const hermesOpusFhWall = Math.round(
     requireFound(
       d.matchedCost.find((r) => r.suite.startsWith('frontier-harness') && r.model === 'Opus 5.5' && r.harness === 'Hermes Agent'),
@@ -1152,9 +1228,9 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     '',
     '## Key takeaways',
     '',
-    `- **We learned that smaller upfront prompt and tool weight tracks lower cost per solve.** In standalone coding captures on the \`si-01\` prompt (no \`world-mcp\` server attached), Pi sends ${fmtInt(piFr.totalTokens)} estimated tokens (${fmtInt(piFr.systemTokens)} system, ${fmtInt(piFr.toolTokens)} tools) against ${fmtInt(gemFr.totalTokens)} on Gemini CLI, while the five \`world-mcp\`-attached multi-user captures span ${fmtInt(worldMcpMin)} to ${fmtInt(worldMcpMax)} tokens. On matched Terminal-Bench coding runs (\`frontier-harness-2026-11\`), Pi was cheapest on GPT-6.1 Sol (${fmtUsd(piSolFh.usdPerSolve)}, comparators ${fmtRatio(solRatioMin)} to ${fmtRatio(solRatioMax)}) and tied for rank 1 with Claude Code on Opus 5.5 (${fmtUsd(piOpusFh.usdPerSolve)} vs ${fmtUsd(ccOpusFh.usdPerSolve)}, paired ratio ${fmtRatio(ccOpusFh.costMultiplier)} ${fmtCiRatio(ccOpusFh.costMultiplierCi95)}). You should keep your static prompt and tool catalog small before tuning anything else.`,
+    `- **We learned that smaller upfront prompt and tool weight tracks lower cost per solve.** In standalone coding captures on the \`si-01\` prompt (no \`world-mcp\` server attached), Pi sends ${fmtInt(piFr.totalTokens)} estimated tokens (${fmtInt(piFr.systemTokens)} system, ${fmtInt(piFr.toolTokens)} tools) against ${fmtInt(gemFr.totalTokens)} on Gemini CLI, while the ${worldMcpRows.length} \`world-mcp\`-attached multi-user captures span ${fmtInt(worldMcpMin)} to ${fmtInt(worldMcpMax)} tokens. On matched Terminal-Bench coding runs (\`frontier-harness-2026-11\`), Pi was cheapest on GPT-6.1 Sol (${fmtUsd(piSolFh.usdPerSolve)}, comparators ${fmtRatio(solRatioMin)} to ${fmtRatio(solRatioMax)}) and tied for rank 1 with Claude Code on Opus 5.5 (${fmtUsd(piOpusFh.usdPerSolve)} vs ${fmtUsd(ccOpusFh.usdPerSolve)}, paired ratio ${fmtRatio(ccOpusFh.costMultiplier)} ${fmtCiRatio(ccOpusFh.costMultiplierCi95)}). You should keep your static prompt and tool catalog small before tuning anything else.`,
     `- **We learned that cache writes dominate multi-turn bills, and folding old tool output beats blind summarization.** In \`waterfall-frontier-2026-11\`, prompt cache writes accounted for ${fmtPct(ocWfOpus.cacheWrite5mPct)} of OpenClaw's Opus bill (${fmtUsd(ocWfOpus.usdPerTrial)}/trial vs ${fmtUsd(ccWfOpus.usdPerTrial)} for Claude Code). At a squeezed 64K context cap on OpenClaw, deterministic tool-output folding held pass rate (${fmtPts(d.contextFolding.foldPooledPassDelta)}) while cutting spend to ${fmtRatio(d.contextFolding.foldPooledSpendRatio)}.`,
-    `- **We learned that passive skills stay dormant without hooks, and even explicitly invoked multi-step workflows are often skipped.** A hooked startup trigger opened \`/context-restore\` on ${d.returnToProject.gstackTriggeredOpens} of ${d.returnToProject.gstackTriggeredTrials} day-8 trials (vs ${d.returnToProject.gstackInstalledOpens} of ${d.returnToProject.gstackInstalledTrials} unhooked), and an unmentioned skill on Hermes Agent fired in only ${hermesH10.untoldSkill} turns against ${hermesH10.hook} with a per-turn hook. Even when Opus 5.5 was explicitly told via slash commands to run gstack skills (loading the skill body every time), it followed procedural steps in ${d.hookAndSkillDormancy.opusGstackFollowZero} of ${d.hookAndSkillDormancy.opusGstackFollowTotal} sessions (uncounted descriptive pool, including 14 from a VOID hard run).`,
+    `- **We learned that passive skills stay dormant without hooks, and even explicitly invoked multi-step workflows are often skipped.** A hooked startup trigger opened \`/context-restore\` on ${d.returnToProject.gstackTriggeredOpens} of ${d.returnToProject.gstackTriggeredTrials} day-8 trials (vs ${d.returnToProject.gstackInstalledOpens} of ${d.returnToProject.gstackInstalledTrials} unhooked), and an unmentioned skill on Hermes Agent fired in only ${hermesH10.untoldSkill} turns against ${hermesH10.hook} with a per-turn hook. Even when Opus 5.5 was explicitly told via slash commands to run gstack skills (loading the skill body every time), it followed procedural steps in ${d.hookAndSkillDormancy.opusGstackFollowed} of ${d.hookAndSkillDormancy.opusGstackFollowTotal} sessions (uncounted descriptive pool, including ${d.hookAndSkillDormancy.opusGstackBreakdown[2]} from a VOID hard run).`,
     '',
     '## 1. First-request system prompt and tool-schema token tax',
     '',
@@ -1267,7 +1343,7 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     '### Always-on multiplayer memory and QM\'s extraction bottleneck ([always-on-week-2026-11](../benchmarks/2026-11-22-always-on-week/report.md), [always-on-week-qm-2026-12](../benchmarks/2026-12-05-always-on-week-qm/report.md))',
     '',
     `- **Cross-conversation recall after restart (Opus 5.5, ${d.alwaysOnWeek.totalChecks} checks across 40 trials):** no memory **${d.alwaysOnWeek.barePasses}/${d.alwaysOnWeek.totalChecks} (${fmtPct(safeDiv(d.alwaysOnWeek.barePasses, d.alwaysOnWeek.totalChecks, 'aow bare rate'), 1)})**, QM \`main@77024e79\` **${d.alwaysOnWeek.qmOldPasses}/${d.alwaysOnWeek.totalChecks} (${fmtPct(safeDiv(d.alwaysOnWeek.qmOldPasses, d.alwaysOnWeek.totalChecks, 'aow qm old rate'), 1)})**, QM \`main@bb78521e\` with DM member-channel recall **${d.alwaysOnWeek.qmNewPasses}/${d.alwaysOnWeek.totalChecks} (${fmtPct(safeDiv(d.alwaysOnWeek.qmNewPasses, d.alwaysOnWeek.totalChecks, 'aow qm new rate'), 1)})**, Claude Code plain memory folder **${d.alwaysOnWeek.filesPasses}/${d.alwaysOnWeek.totalChecks} (${fmtPct(safeDiv(d.alwaysOnWeek.filesPasses, d.alwaysOnWeek.totalChecks, 'aow files rate'), 1)})**, and gbrain live ingestion **${d.alwaysOnWeek.gbrainPasses}/${d.alwaysOnWeek.totalChecks} (${fmtPct(safeDiv(d.alwaysOnWeek.gbrainPasses, d.alwaysOnWeek.totalChecks, 'aow gbrain rate'), 1)})**.`,
-    `- **QM's recall filter is clean; extraction is the bottleneck:** the PostgreSQL audit ([qm-audit.json](../benchmarks/2026-12-05-always-on-week-qm/results/analysis/qm-audit.json)) verified **${d.alwaysOnWeek.qmAudit.dmScopeLeaks} scope leaks across ${fmtInt(d.alwaysOnWeek.qmAudit.dmRecallItems)} DM recall items** (${fmtInt(d.alwaysOnWeek.qmAudit.renderedMatched)}/${fmtInt(d.alwaysOnWeek.qmAudit.renderedChecked)} rendered prompt entries matched authorized DB rows) and **${d.alwaysOnWeek.qmAudit.shownInDmRecall}/${d.alwaysOnWeek.qmAudit.eligiblePreAsk} (${fmtPct(safeDiv(d.alwaysOnWeek.qmAudit.shownInDmRecall, d.alwaysOnWeek.qmAudit.eligiblePreAsk, 'qm sql inclusion'), 0)}) SQL inclusion** for checks that had a stored fact. Yet **${d.alwaysOnWeek.qmAudit.missNeverExtractedChannel + d.alwaysOnWeek.qmAudit.missNeverExtractedSameDm} of ${d.alwaysOnWeek.totalChecks} checks** missed because the fact was never extracted into QM's memory table (${d.alwaysOnWeek.qmAudit.burstPassed}/${d.alwaysOnWeek.qmAudit.burstTotal} passed on passive channel bursts, ${d.alwaysOnWeek.qmAudit.chanPassed}/${d.alwaysOnWeek.qmAudit.chanTotal} on direct channel turns, ${d.alwaysOnWeek.qmAudit.sameDmPassed}/${d.alwaysOnWeek.qmAudit.sameDmTotal} on same-DM resume, ${d.alwaysOnWeek.qmAudit.missIgnoredByModel} shown in DM recall but ignored by the model, and ${d.alwaysOnWeek.qmAudit.missRelayDmByDesign} private-DM relays intentionally withheld with ${d.alwaysOnWeek.qmAudit.relayPassed} leaks).`,
+    `- **QM's recall filter is clean; extraction is the bottleneck:** the PostgreSQL audit ([qm-audit.json](../benchmarks/2026-12-05-always-on-week-qm/results/analysis/qm-audit.json)) verified **${d.alwaysOnWeek.qmAudit.dmScopeLeaks} scope leaks across ${fmtInt(d.alwaysOnWeek.qmAudit.dmRecallItems)} DM recall items** (${fmtInt(d.alwaysOnWeek.qmAudit.renderedMatched)}/${fmtInt(d.alwaysOnWeek.qmAudit.renderedChecked)} rendered prompt entries matched authorized DB rows) and **${d.alwaysOnWeek.qmAudit.shownInDmRecall}/${d.alwaysOnWeek.qmAudit.eligiblePreAsk} (${fmtPct(safeDiv(d.alwaysOnWeek.qmAudit.shownInDmRecall, d.alwaysOnWeek.qmAudit.eligiblePreAsk, 'qm sql inclusion'), 0)}) SQL inclusion** for checks that had a stored fact. Yet **${d.alwaysOnWeek.qmAudit.missNeverExtractedChannel + d.alwaysOnWeek.qmAudit.missNeverExtractedSameDm} of ${d.alwaysOnWeek.totalChecks} checks** missed because the fact was never extracted into QM's memory table (${d.alwaysOnWeek.qmAudit.burstPassed}/${d.alwaysOnWeek.qmAudit.burstTotal} passed on passive channel bursts, ${d.alwaysOnWeek.qmAudit.chanPassed}/${d.alwaysOnWeek.qmAudit.chanTotal} on direct channel turns, ${d.alwaysOnWeek.qmAudit.sameDmPassed}/${d.alwaysOnWeek.qmAudit.sameDmTotal} on same-DM resume, ${d.alwaysOnWeek.qmAudit.missIgnoredByModel} shown in DM recall but ignored by the model, and ${d.alwaysOnWeek.qmAudit.missRelayDmByDesign} private-DM relay checks with ${d.alwaysOnWeek.qmAudit.relayPassed} leaks [${d.alwaysOnWeek.qmAudit.relayWithheldByIsolation} withheld by private-DM isolation, ${d.alwaysOnWeek.qmAudit.relayNeverExtracted} never extracted]).`,
     '',
     '### Owner attribution and multi-ticket coding weeks ([owner-identity-b2-2026-12](../benchmarks/2026-12-06-owner-identity-b2/report.md), [always-on-engineer-2026-12](../benchmarks/2026-12-always-on-engineer/report.md))',
     '',
@@ -1278,10 +1354,10 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     '',
     'Across five separate benchmarks, **leaving a skill passively on disk rarely fires reliably, and even explicit invocation does not guarantee multi-step compliance unless enforcement cannot be bypassed.**',
     '',
-    `- **Explicitly invoked gstack step skipping on Opus 5.5 ([opus-gstack-follow](../benchmarks/2026-11-01-opus-gstack-follow/report.md), [investigate-gate](../benchmarks/2026-11-03-investigate-gate/report.md)):** told to run \`/investigate\`, \`/qa\`, \`/review\`, or \`/ship\` via slash-command wrappers, Opus loaded the skill body in 100% of sessions yet followed workflow steps in **${d.hookAndSkillDormancy.opusGstackFollowZero} of ${d.hookAndSkillDormancy.opusGstackFollowTotal}** sessions (${d.hookAndSkillDormancy.opusGstackBreakdown.join(' + ')} across three uncounted checks; descriptive pool including 14 from a VOID hard-task run). A follow-up hook-enforced reproduce-first gate (\`gates938-phase3\`) returned \`FIX-METHOD\` (${d.hookAndSkillDormancy.investigateGateOpusFollow} of ${d.hookAndSkillDormancy.investigateGateOpusScorable} Opus sessions followed; ${d.hookAndSkillDormancy.investigateGateOpusBashBypasses} Bash-mediated source edits bypassed the edit hook), showing that hooks must also cover shell writes.`,
+    `- **Explicitly invoked gstack step skipping on Opus 5.5 ([opus-gstack-follow](../benchmarks/2026-11-01-opus-gstack-follow/report.md), [investigate-gate](../benchmarks/2026-11-03-investigate-gate/report.md)):** told to run \`/investigate\`, \`/qa\`, \`/review\`, or \`/ship\` via slash-command wrappers, Opus loaded the skill body in 100% of sessions yet followed workflow steps in **${d.hookAndSkillDormancy.opusGstackFollowed} of ${d.hookAndSkillDormancy.opusGstackFollowTotal}** sessions (${d.hookAndSkillDormancy.opusGstackBreakdown.join(' + ')} across three uncounted checks; descriptive pool including ${d.hookAndSkillDormancy.opusGstackBreakdown[2]} from a VOID hard-task run). A follow-up hook-enforced reproduce-first gate (\`gates938-phase3\`) returned \`FIX-METHOD\` (${d.hookAndSkillDormancy.investigateGateOpusFollow} of ${d.hookAndSkillDormancy.investigateGateOpusScorable} Opus sessions followed; ${d.hookAndSkillDormancy.investigateGateOpusBashBypasses} Bash-mediated source edits bypassed the edit hook), showing that hooks must also cover shell writes.`,
     `- **Hooked startup trigger vs installed-only ([return-to-project-2026-12](../benchmarks/2026-12-return-to-project/report.md)):** a hooked startup trigger opened \`/context-restore\` on **${d.returnToProject.gstackTriggeredOpens} of ${d.returnToProject.gstackTriggeredTrials}** (${fmtPct(safeDiv(d.returnToProject.gstackTriggeredOpens, d.returnToProject.gstackTriggeredTrials, 'rt gstack trigger rate'))}) day-8 trials (${d.returnToProject.gstackTriggeredCheckpoints}/${d.returnToProject.gstackTriggeredTrials} checkpoint reads), against **${d.returnToProject.gstackInstalledOpens} of ${d.returnToProject.gstackInstalledTrials}** installed-only without a trigger.`,
     `- **Per-turn skill resolver ([skill-resolver-2026-11](../benchmarks/2026-11-08-skill-resolver/report.md)):** injecting a short "skills that may help" block lifted acceptable skill opens from ${fmtPct(d.hookAndSkillDormancy.skillResolver.nativeRate)} to ${fmtPct(d.hookAndSkillDormancy.skillResolver.resolverRate)} (**${fmtPts(d.hookAndSkillDormancy.skillResolver.delta)} ${fmtCiPts(d.hookAndSkillDormancy.skillResolver.ci95)}**, n=${fmtInt(d.hookAndSkillDormancy.skillResolver.pairs)} pairs), but fired on **${d.hookAndSkillDormancy.skillResolver.noSkillShown} of ${d.hookAndSkillDormancy.skillResolver.noSkillTotal}** (${fmtPct(safeDiv(d.hookAndSkillDormancy.skillResolver.noSkillShown, d.hookAndSkillDormancy.skillResolver.noSkillTotal, 'sr no-skill rate'))}) turns needing no skill.`,
-    `- **Explicit review invocation vs installed-only ([review-proven-bugs-2026-12](../benchmarks/2026-12-review-proven-bugs/report.md)):** telling Claude Code to run \`/review\` lifted real-bug catch rates from ${fmtPct(d.reviewProvenBugs.h1OpusPlainRate)} to ${fmtPct(d.reviewProvenBugs.h1OpusToldRate)} (**${fmtPts(d.reviewProvenBugs.h1OpusDelta)} ${fmtCiPts(d.reviewProvenBugs.h1OpusCi)}**) on Opus 5.5 (${fmtUsd(d.reviewProvenBugs.h1OpusToldUsd)} vs ${fmtUsd(d.reviewProvenBugs.h1OpusPlainUsd)}/review) and from ${fmtPct(d.reviewProvenBugs.h4ParticlePlainRate)} to ${fmtPct(d.reviewProvenBugs.h4ParticleToldRate)} (**${fmtPts(d.reviewProvenBugs.h4ParticleDelta)} ${fmtCiPts(d.reviewProvenBugs.h4ParticleCi)}**) on \`particle-1\`, whereas installed-only activated on **${fmtPct(d.reviewProvenBugs.h1OpusInstalledActivation)}** of Claude Code PRs vs **${fmtPct(d.reviewProvenBugs.h2CodexInstalledActivation)}** (${d.reviewProvenBugs.h2CodexInstalledOpened}/${d.reviewProvenBugs.h2CodexInstalledSessions}) on Codex (QM ran plain-only for comparison and was not tested in installed mode).`,
+    `- **Explicit review invocation vs plain baseline, and installed-only activation ([review-proven-bugs-2026-12](../benchmarks/2026-12-review-proven-bugs/report.md)):** telling Claude Code to run \`/review\` lifted real-bug catch rates vs the plain baseline from ${fmtPct(d.reviewProvenBugs.h1OpusPlainRate)} to ${fmtPct(d.reviewProvenBugs.h1OpusToldRate)} (**${fmtPts(d.reviewProvenBugs.h1OpusDelta)} ${fmtCiPts(d.reviewProvenBugs.h1OpusCi)}**) on Opus 5.5 (${fmtUsd(d.reviewProvenBugs.h1OpusToldUsd)} vs ${fmtUsd(d.reviewProvenBugs.h1OpusPlainUsd)}/review) and from ${fmtPct(d.reviewProvenBugs.h4ParticlePlainRate)} to ${fmtPct(d.reviewProvenBugs.h4ParticleToldRate)} (**${fmtPts(d.reviewProvenBugs.h4ParticleDelta)} ${fmtCiPts(d.reviewProvenBugs.h4ParticleCi)}**) on \`particle-1\` (which had no installed-only arm). Separately, in installed-only mode, Claude Code Opus caught ${fmtPct(d.reviewProvenBugs.h1OpusInstalledRate)} of bugs and activated on **${fmtPct(d.reviewProvenBugs.h1OpusInstalledActivation)}** of PRs vs **${fmtPct(d.reviewProvenBugs.h2CodexInstalledActivation)}** (${d.reviewProvenBugs.h2CodexInstalledOpened}/${d.reviewProvenBugs.h2CodexInstalledSessions}) activation on Codex (QM ran plain-only for comparison and was not tested in installed mode).`,
     '',
     '### Per-harness rule placement ([h10-rule-placement-rerun-2026-11](../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md))',
     '',
@@ -1306,13 +1382,13 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     '',
     '| Harness | Top observed failure modes (with committed evidence) |',
     '|---|---|',
-    `| **Claude Code** | (1) **Skill dormancy and step skipping:** ${fmtPct(d.reviewProvenBugs.h1OpusInstalledActivation)} unprompted \`/review\` activation when installed-only ([review-proven-bugs](../benchmarks/2026-12-review-proven-bugs/report.md)), and ${d.hookAndSkillDormancy.opusGstackFollowZero}/${d.hookAndSkillDormancy.opusGstackFollowTotal} procedural step follow-through even when explicitly invoked via slash commands (descriptive pool across three uncounted checks; follow-up hook gate \`gates938-phase3\` returned \`FIX-METHOD\` with ${d.hookAndSkillDormancy.investigateGateOpusFollow}/${d.hookAndSkillDormancy.investigateGateOpusScorable} followed and ${d.hookAndSkillDormancy.investigateGateOpusBashBypasses} Bash edit bypasses, [opus-gstack-follow](../benchmarks/2026-11-01-opus-gstack-follow/report.md), [investigate-gate](../benchmarks/2026-11-03-investigate-gate/report.md)). (2) **Untold skill drops to baseline:** ${ccH10.untoldSkill} on \`h10\` without naming the skill ([h10-rule-placement](../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md)). (3) **High multi-step cost with heavy skill suites:** ${fmtUsd(d.reviewProvenBugs.h1OpusToldUsd)}/review told vs ${fmtUsd(d.reviewProvenBugs.h1OpusPlainUsd)} plain; ${fmtUsd(d.alwaysOnEngineer.opusGstackUsdPerSolve)}/solve gstack vs ${fmtUsd(d.alwaysOnEngineer.opusPlainUsdPerSolve)} plain ([always-on-engineer](../benchmarks/2026-12-always-on-engineer/report.md)). (4) **Gives up after 2 retries** under adapter \`CLAUDE_CODE_MAX_RETRIES=2\` ([claude-code.md](claude-code.md)). |`,
+    `| **Claude Code** | (1) **Skill dormancy and step skipping:** ${fmtPct(d.reviewProvenBugs.h1OpusInstalledActivation)} unprompted \`/review\` activation when installed-only ([review-proven-bugs](../benchmarks/2026-12-review-proven-bugs/report.md)), and ${d.hookAndSkillDormancy.opusGstackFollowed}/${d.hookAndSkillDormancy.opusGstackFollowTotal} procedural step follow-through even when explicitly invoked via slash commands (descriptive pool across three uncounted checks; follow-up hook gate \`gates938-phase3\` returned \`FIX-METHOD\` with ${d.hookAndSkillDormancy.investigateGateOpusFollow}/${d.hookAndSkillDormancy.investigateGateOpusScorable} followed and ${d.hookAndSkillDormancy.investigateGateOpusBashBypasses} Bash edit bypasses, [opus-gstack-follow](../benchmarks/2026-11-01-opus-gstack-follow/report.md), [investigate-gate](../benchmarks/2026-11-03-investigate-gate/report.md)). (2) **Untold skill drops to baseline:** ${ccH10.untoldSkill} on \`h10\` without naming the skill ([h10-rule-placement](../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md)). (3) **High multi-step cost with heavy skill suites:** ${fmtUsd(d.reviewProvenBugs.h1OpusToldUsd)}/review told vs ${fmtUsd(d.reviewProvenBugs.h1OpusPlainUsd)} plain; ${fmtUsd(d.alwaysOnEngineer.opusGstackUsdPerSolve)}/solve gstack vs ${fmtUsd(d.alwaysOnEngineer.opusPlainUsdPerSolve)} plain ([always-on-engineer](../benchmarks/2026-12-always-on-engineer/report.md)). (4) **Gives up after 2 retries** under adapter \`CLAUDE_CODE_MAX_RETRIES=2\` ([claude-code.md](claude-code.md)). |`,
     `| **Codex** | (1) **Silent 32 KB \`AGENTS.md\` truncation:** drops from ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.codexShort)} to ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.codex160k)} at 160 KB ([rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (2) **Provider \`cyber_policy\` stops on told gstack reviews (exact trigger not recorded in provider errors):** ${d.reviewProvenBugs.h2CodexToldSafetyStops} told stops vs ${d.reviewProvenBugs.h2CodexPlainSafetyStops} plain, flattening catch gain to ${fmtPts(d.reviewProvenBugs.h2CodexDelta)} ${fmtCiPts(d.reviewProvenBugs.h2CodexCi)} alongside a higher plain baseline and extra off-target comments (dropping stopped/failed sessions yields ${fmtPts(d.reviewProvenBugs.h2CodexNoStopsDelta)} ${fmtCiPts(d.reviewProvenBugs.h2CodexNoStopsCi)} on ${d.reviewProvenBugs.h2CodexNoStopsBugs} bugs, [review-proven-bugs](../benchmarks/2026-12-review-proven-bugs/report.md)). (3) **gbrain session import regression:** ${fmtPts(d.returnToProject.codexGbrainVsFiles.delta)} vs plain notes, ${d.returnToProject.codexGbrainVsFiles.upDownSame[0]} wins and ${d.returnToProject.codexGbrainVsFiles.upDownSame[1]} losses ([return-to-project](../benchmarks/2026-12-return-to-project/report.md)). (4) **World MCP tools omitted from first request** (only reachable via JS \`exec\`, [codex.md](codex.md)). |`,
     `| **Pi** | (1) **CLI option parsing without \`--\`:** prompts starting with \`"- "\` crashed Harbor's stock Pi wrapper before any model call (fixed in \`FrontierPi\` and \`harnesses/pi/adapter.sh\`, [pi.md](pi.md)). (2) **No built-in memory or multi-user scope engine:** adapter rejects gbrain configs with exit 2 ([harnesses/pi/README.md](../../harnesses/pi/README.md)). (3) **No truncation protection for weaker models:** sending 160 KB \`AGENTS.md\` whole dropped \`particle-1\` rule adherence from ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.piParticleShort)} to ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.piParticle160k)} ([rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). |`,
     `| **Hermes Agent** | (1) **Severe unmentioned-skill dormancy:** only ${hermesH10.untoldSkill} turns followed an unmentioned skill vs ${hermesH10.hook} with a hook ([h10-rule-placement](../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md)), and skill descriptions truncate at 57 characters ([hermes.md](hermes.md)). (2) **Heavy tool-schema tax + slowest median coding latency:** ${fmtInt(hermesFr.toolTokens)} tool tokens across ${hermesFr.directTools} tools; ${hermesOpusFhWall} s median on Opus in [frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md) and ${hermesOpusFsWall} s in [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md). (3) **Gives up after 3 consecutive HTTP errors** and fires ${hermesFr.sideTraffic} ([hermes.md](hermes.md)). (4) **Built-in web tools leaked benchmark answer keys** on 4 trials (including via \`delegate_task\`, [frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md)). |`,
-    `| **OpenClaw** | (1) **Highest prompt-cache write cost:** ${fmtPct(ocWfOpus.cacheWrite5mPct)} of Opus waterfall spend goes to cache writes (${fmtUsd(ocWfOpus.usdPerTrial)}/trial) driven by a ${fmtInt(ocFr.systemTokens)}-token system prompt, dynamic timestamps, and unclipped 60 KB tool outputs ([openclaw.md](openclaw.md)). (2) **64K compaction instability:** ${cfBySetup('oc-opus-plain-64k').breaches} Opus and ${cfBySetup('oc-sol-plain-64k').breaches} Sol budget breaches plus ${cfBySetup('oc-opus-plain-64k').harnessErrors} Opus and ${cfBySetup('oc-sol-plain-64k').harnessErrors} Sol harness crashes in plain mode, and Opus context-engine hook never exposed turn/budget ([context-folding](../benchmarks/2026-11-30-context-folding/report.md)). (3) **Silent 64 KB skill refusal and 20,000-char rules middle cut:** skills over 64,000 chars fail while looking like a read ([openclaw.md](openclaw.md)); 160 KB rules adherence drops to ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.openclaw160k)} ([rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (4) **Unscoped shared-brain exposure:** ${fmtPct(d.sharedBrainAccess.openBotExposure)} exposed on open default before per-person labels/refusal took it to ${d.sharedBrainAccess.refusedBotExposed}/${d.sharedBrainAccess.refusedBotN} and ${d.sharedBrainAccess.labelledBotExposed}/${d.sharedBrainAccess.labelledBotN} ([shared-brain-access](../benchmarks/2026-11-21-shared-brain-access/report.md)). |`,
+    `| **OpenClaw** | (1) **Highest prompt-cache write cost:** ${fmtPct(ocWfOpus.cacheWrite5mPct)} of Opus waterfall spend goes to cache writes (${fmtUsd(ocWfOpus.usdPerTrial)}/trial) driven by a ${fmtInt(ocFr.systemTokens)}-token system prompt, dynamic timestamps, and unclipped 60 KB tool outputs ([openclaw.md](openclaw.md)). (2) **64K compaction instability:** ${cfBySetup('oc-opus-plain-64k').breaches} Opus and ${cfBySetup('oc-sol-plain-64k').breaches} Sol budget breaches plus ${cfBySetup('oc-opus-plain-64k').harnessErrors} Opus and ${cfBySetup('oc-sol-plain-64k').harnessErrors} Sol harness crashes in plain mode, and Opus context-engine hook never exposed turn/budget ([context-folding](../benchmarks/2026-11-30-context-folding/report.md)). (3) **Silent 64 KB skill refusal and 20,000-char rules middle cut:** skills over 64,000 chars fail while looking like a read ([openclaw.md](openclaw.md)); 160 KB rules adherence drops to ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.openclaw160k)} ([rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (4) **Unscoped shared-brain exposure:** ${fmtPct(safeDiv(d.sharedBrainAccess.openclawOpenExposed, d.sharedBrainAccess.openclawOpenN, 'sba oc open rate'))} (${d.sharedBrainAccess.openclawOpenExposed}/${d.sharedBrainAccess.openclawOpenN}) exposed on OpenClaw open default before per-person refusal/labels took OpenClaw to ${d.sharedBrainAccess.openclawRefusedExposed}/${d.sharedBrainAccess.openclawRefusedN} and ${d.sharedBrainAccess.openclawLabelledExposed}/${d.sharedBrainAccess.openclawLabelledN} (pooled bots incl. Hermes: ${fmtPct(d.sharedBrainAccess.openBotExposure)} to ${d.sharedBrainAccess.refusedBotExposed}/${d.sharedBrainAccess.refusedBotN} and ${d.sharedBrainAccess.labelledBotExposed}/${d.sharedBrainAccess.labelledBotN}, [shared-brain-access](../benchmarks/2026-11-21-shared-brain-access/report.md)). |`,
     `| **QM** | (1) **Channel-fact extraction bottleneck:** despite ${d.alwaysOnWeek.qmAudit.dmScopeLeaks}/${fmtInt(d.alwaysOnWeek.qmAudit.dmRecallItems)} DM leaks and ${d.alwaysOnWeek.qmAudit.shownInDmRecall}/${d.alwaysOnWeek.qmAudit.eligiblePreAsk} SQL inclusion, ${d.alwaysOnWeek.qmAudit.missNeverExtractedChannel + d.alwaysOnWeek.qmAudit.missNeverExtractedSameDm}/${d.alwaysOnWeek.totalChecks} checks missed because facts (including ${d.alwaysOnWeek.qmAudit.burstNeverExtracted}/${d.alwaysOnWeek.qmAudit.burstTotal} passive channel bursts) were never extracted ([always-on-week-qm](../benchmarks/2026-12-05-always-on-week-qm/report.md)). (2) **Opus rarely reads repo \`AGENTS.md\`:** ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.qmOpusRepo)} rule adherence vs ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.qmSolRepo)} on Sol; must-follow rules must live in SOUL (hard cap 100,000 chars, [rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (3) **1-hour cache writes dominate Opus waterfall cost** (${fmtPct(qmWfOpus.cacheWrite1hPct)} of bill) and gbrain operating contract is truncated to its 1-line heading ([qm.md](qm.md)). |`,
-    `| **Gemini CLI** | (1) **Turn-2 \`thinkingLevel\` drop bug:** without \`modelConfigs.customOverrides\` on the bare model name, Gemini CLI drops \`thinkingLevel: "HIGH"\` after the first tool result ([gemini-cli.md](gemini-cli.md)). (2) **Heavy ${(d.geminiSystemPromptBytes / 1000).toFixed(1)} KB system prompt + dynamic ${d.geminiSessionContextCodingBytes}-byte \`<session_context>\`:** injects date and up to 200 directory entries into \`contents[0]\`, and omits \`maxOutputTokens\` on the wire ([gemini-cli.md](gemini-cli.md)). (3) **More harness errors and timeouts than Pi on Gemini 4 Carbon:** ${d.geminiCarbonHarnessErrors} harness errors vs ${d.piCarbonHarnessErrors} on Pi, and ${fmtPct(safeDiv(d.geminiCarbonTimeouts, d.geminiCarbonScored, 'gem timeouts rate'))} timeouts (${d.geminiCarbonTimeouts}/${d.geminiCarbonScored}) vs ${fmtPct(safeDiv(d.piCarbonTimeouts, d.geminiCarbonScored, 'pi timeouts rate'))} (${d.piCarbonTimeouts}/${d.geminiCarbonScored}) on Pi; safety stops were a model-wide Carbon trait where Gemini CLI had the lowest rate of the four Carbon harnesses (${fmtPct(safeDiv(d.geminiCarbonSafetyStops, d.geminiCarbonScored, 'gem safety rate'))}, ${d.geminiCarbonSafetyStops}/${d.geminiCarbonScored}, vs ${d.piCarbonSafetyStops}/${d.geminiCarbonScored} on Pi, [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md)). (4) **14 internal housekeeping model routes + telemetry:** requires explicit \`usageStatisticsEnabled: false\` and \`tools.exclude\` for benchmark isolation ([scripts/frontier-harbor/pin.json](../../scripts/frontier-harbor/pin.json)). |`,
+    `| **Gemini CLI** | (1) **Turn-2 \`thinkingLevel\` drop bug:** without \`modelConfigs.customOverrides\` on the bare model name, Gemini CLI drops \`thinkingLevel: "HIGH"\` after the first tool result ([gemini-cli.md](gemini-cli.md)). (2) **Heavy ${(d.geminiSystemPromptBytes / 1000).toFixed(1)} KB system prompt + dynamic ${d.geminiSessionContextCodingBytes}-byte \`<session_context>\`:** injects date and up to 200 directory entries into \`contents[0]\`, and omits \`maxOutputTokens\` on the wire ([gemini-cli.md](gemini-cli.md)). (3) **More harness errors and timeouts than Pi on Gemini 4 Carbon:** ${d.geminiCarbonHarnessErrors} harness errors vs ${d.piCarbonHarnessErrors} on Pi, and ${fmtPct(safeDiv(d.geminiCarbonTimeouts, d.geminiCarbonScored, 'gem timeouts rate'))} timeouts (${d.geminiCarbonTimeouts}/${d.geminiCarbonScored}) vs ${fmtPct(safeDiv(d.piCarbonTimeouts, d.piCarbonScored, 'pi timeouts rate'))} (${d.piCarbonTimeouts}/${d.piCarbonScored}) on Pi; safety stops were a model-wide Carbon trait (${fmtPct(safeDiv(d.geminiCarbonSafetyStops, d.geminiCarbonScored, 'gem safety rate'))}, ${d.geminiCarbonSafetyStops}/${d.geminiCarbonScored}, ${d.geminiCarbonSafetyLowest ? `the lowest rate among the ${d.carbonHarnessCount} Carbon harnesses, vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi` : `vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi`}, [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md)). (4) **14 internal housekeeping model routes + telemetry:** requires explicit \`usageStatisticsEnabled: false\` and \`tools.exclude\` for benchmark isolation ([scripts/frontier-harbor/pin.json](../../scripts/frontier-harbor/pin.json)). |`,
     '',
     '## 7. Source files mined',
     '',

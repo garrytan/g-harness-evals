@@ -66,8 +66,18 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     expect(data.alwaysOnEngineer.promptSizeHttp413Stops).toBe(1);
     expect(md).toContain('109 of 150 week-runs stopped before ticket 12');
 
-    // review-proven-bugs installed activation: H1 33.5%, H2 99.4% (163/164), H3 QM plain-only
-    expect(md).toContain('**33.5%** of Claude Code PRs vs **99.4%** (163/164) on Codex (QM ran plain-only');
+    // review-proven-bugs told vs plain catch rates and separate installed-only activation
+    expect(md).toContain('caught 25.5% of bugs and activated on **33.5%** of PRs vs **99.4%** (163/164) activation on Codex (QM ran plain-only');
+    // OpenClaw individual SBA exposure (64/120 -> 0/120) vs pooled bots (53.5% -> 0/228)
+    expect(md).toContain('53.3% (64/120) exposed on OpenClaw open default');
+    expect(md).toContain('to 0/120 and 0/120 (pooled bots incl. Hermes: 53.5% to 0/228 and 0/228');
+    // QM relay split (16 withheld by isolation, 12 never extracted)
+    expect(md).toContain('16 withheld by private-DM isolation, 12 never extracted');
+    // Pi Carbon denominator uses piCarbonScored independently of geminiCarbonScored
+    const piDenomMut = structuredClone(data);
+    piDenomMut.piCarbonScored = 100;
+    const piDenomMd = renderTeardownsMarkdown(piDenomMut);
+    expect(piDenomMd).toContain('(55/100) on Pi');
     expect(md).toContain('(matching 0 of 426 cache-writing calls');
   });
 
