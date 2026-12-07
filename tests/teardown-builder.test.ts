@@ -84,7 +84,9 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     expect(md).toContain('14/14 QM Opus');
     expect(md).toContain('12/12 Hermes Agent Carbon, 24/24 OpenClaw Carbon');
     expect(md).toContain('5 on Gemini CLI, 1 on Pi, 0 on Hermes Agent, 0 on OpenClaw');
-    expect(md).toContain('Pi and Gemini CLI tied at $1.59 per solve (1.00x [0.83x, 1.21x])');
+    expect(md).toContain('Pi and Gemini CLI tied on token-priced cost at $1.59 per solve (1.00x [0.83x, 1.21x]; metered cost including unreturned-stream reservation charges was $2.55 on Gemini CLI vs $1.90 on Pi)');
+    expect(md).toContain('missing-as-fail lower bound is **+6.6 pts [-1.3 pts, +14.5 pts]**');
+    expect(md).toContain('Hard truncation sharply degrades compliance (Codex drops by half, OpenClaw by a third)');
     // Mutating Gemini CLI safety-stop overlap dynamically updates both the footnote and Gemini CLI row
     const safetyMut = structuredClone(data);
     const gemRow = safetyMut.matchedCost.find((r) => r.model === 'Gemini 4 Carbon' && r.harness === 'Gemini CLI');
@@ -94,7 +96,7 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     const safetyMutMd = renderTeardownsMarkdown(safetyMut);
     expect(safetyMutMd).toContain('1/5 Gemini CLI Carbon');
     expect(safetyMutMd).toContain('4 on Gemini CLI, 1 on Pi');
-    expect(safetyMutMd).toContain('4 non-refusal harness errors vs 1 on Pi');
+    expect(safetyMutMd).toContain('4 `harness_error` trials with no recorded safety signal vs 1 on Pi');
     // Sol OpenAI-wire cache_write caveat and m3 inferred-cache-write assumption
     if (data.billingSplit.some((b) => b.model.includes('Sol'))) {
       expect(md).toContain('GPT-6.1 Sol*');
