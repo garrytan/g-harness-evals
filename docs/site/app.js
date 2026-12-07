@@ -492,8 +492,11 @@
       var k = state.sortKey;
       var va = a[k];
       var vb = b[k];
-      if (va === null || va === undefined) return 1;
-      if (vb === null || vb === undefined) return -1;
+      var aNil = va === null || va === undefined;
+      var bNil = vb === null || vb === undefined;
+      if (aNil && bNil) return 0;
+      if (aNil) return 1;
+      if (bNil) return -1;
       if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * state.sortDir;
       return String(va).localeCompare(String(vb)) * state.sortDir;
     });
@@ -596,8 +599,11 @@
         '<div class="impact-pill">' + escapeHtml(r.impact) + '</div>' +
         '<p class="recipe-meta"><strong>When to use:</strong> ' + escapeHtml(r.when_to_use) + ' <strong>Caveat:</strong> ' + escapeHtml(r.caveat) + '</p>' +
         '<div class="snippet-box">' +
-          '<div class="snippet-bar"><span>' + escapeHtml(r.snippet_label) + '</span><button type="button" class="copy-btn" data-recipe-idx="' + idx + '">Copy snippet</button></div>' +
-          '<pre class="snippet-pre">' + escapeHtml(r.snippet) + '</pre>' +
+          '<div class="snippet-bar"><span>' + escapeHtml(r.snippet_label) + '</span><div class="copy-actions">' +
+            '<button type="button" class="copy-btn" data-recipe-idx="' + idx + '" data-variant="primary">' + (r.alt_snippet ? 'Copy CLAUDE.md' : 'Copy snippet') + '</button>' +
+            (r.alt_snippet ? '<button type="button" class="copy-btn" data-recipe-idx="' + idx + '" data-variant="alt">Copy AGENTS.md</button>' : '') +
+          '</div></div>' +
+          '<pre class="snippet-pre">' + escapeHtml(r.snippet) + (r.alt_snippet ? '\n\n# ' + escapeHtml(r.alt_snippet_label || 'Alternate') + ':\n' + escapeHtml(r.alt_snippet) : '') + '</pre>' +
         '</div>' +
         '<div class="recipe-links">' +
           '<a href="' + escapeHtml(state.data.repo_blob_base + r.recipe_path) + '" target="_blank" rel="noopener noreferrer">Full recipe ↗</a>' +
@@ -608,8 +614,9 @@
     grid.querySelectorAll('.copy-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var idx = Number(btn.getAttribute('data-recipe-idx'));
+        var variant = btn.getAttribute('data-variant');
         var rec = state.data.recipes[idx];
-        if (rec) copyText(rec.snippet, btn);
+        if (rec) copyText(variant === 'alt' && rec.alt_snippet ? rec.alt_snippet : rec.snippet, btn);
       });
     });
   }

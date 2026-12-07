@@ -73,20 +73,20 @@
           "model": "Gemini 4 Carbon",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.4679,
+          "pass_rate": 0.4771,
           "pass_ci95": [
-            0.359,
-            0.5769
+            0.366,
+            0.5882
           ],
           "passes": 73,
-          "scored": 156,
+          "scored": 153,
           "usd_per_solved": 1.7206,
           "usd_per_solved_ci95": [
             1.3211,
             2.2806
           ],
-          "cost_corrected": false,
-          "original_usd_per_solved": null,
+          "cost_corrected": true,
+          "original_usd_per_solved": 1.7206,
           "usd_per_trial": 0.8052,
           "wall_median_s": 1224,
           "rank": 3,
@@ -101,7 +101,9 @@
           },
           "pass_guarded": true,
           "call": "behind Claude Opus 5.5",
-          "caveats": []
+          "caveats": [
+            "‡ Pass rate, passes (73/153), cost/trial, and cost/solve are unified on the post-correction trial basis (originally published as 46.8%, 73/156)."
+          ]
         },
         {
           "id": "carbon-openclaw",
@@ -1403,7 +1405,7 @@
           ],
           "cost_corrected": true,
           "original_usd_per_solved": 0.3386,
-          "usd_per_trial": 0.2833,
+          "usd_per_trial": 0.2559,
           "wall_median_s": 279.2,
           "rank": 2,
           "cheapest": false,
@@ -1440,7 +1442,7 @@
           ],
           "cost_corrected": true,
           "original_usd_per_solved": 0.4324,
-          "usd_per_trial": 0.3659,
+          "usd_per_trial": 0.3166,
           "wall_median_s": 438.5,
           "rank": 3,
           "cheapest": false,
@@ -1477,7 +1479,7 @@
           ],
           "cost_corrected": true,
           "original_usd_per_solved": 0.6107,
-          "usd_per_trial": 0.4639,
+          "usd_per_trial": 0.3803,
           "wall_median_s": 325.6,
           "rank": 4,
           "cheapest": false,
@@ -1533,7 +1535,7 @@
       "split": "dev",
       "public": true,
       "effort_label": "effort-pinned: high",
-      "lead": "**Saturated task set.** 32 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 6.2 to 10.4 points (7.2 to 12.0 at the first Holm step). QM ran Claude Opus 5.5 on the same 52 tasks as the November shootout, and is compared with Hermes Agent, OpenClaw and Pi on the same model, from the shootout's published records. The Claude Code row is descriptive. QM's trials ran 4 to 8 days after the comparators' (2026-11-20 to 2026-11-23).",
+      "lead": "Saturated task set. 32 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 6.2 to 10.4 points (7.2 to 12.0 at the first Holm step). QM ran Claude Opus 5.5 on the same 52 tasks as the November shootout, and is compared with Hermes Agent, OpenClaw and Pi on the same model, from the shootout's published records. The Claude Code row is descriptive. QM's trials ran 4 to 8 days after the comparators' (2026-11-20 to 2026-11-23).",
       "report": "docs/benchmarks/2026-11-21-qm-shootout-followup/README.md",
       "x_label": "Cost per solved task (USD)",
       "y_label": "Pass rate (%)",
@@ -1742,7 +1744,7 @@
       "split": "dev",
       "public": true,
       "effort_label": "effort-pinned: high",
-      "lead": "**Saturated task set.** 56 of 107 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 8.4 to 9.8 points (8.4 to 9.8 at the first Holm step). Each model is compared only with Claude Opus 5.5 in Pi, the one harness on this set; each cell is 2 tries at each of 107 GitHub issues from July 2026.",
+      "lead": "Saturated task set. 56 of 107 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 8.4 to 9.8 points (8.4 to 9.8 at the first Holm step). Each model is compared only with Claude Opus 5.5 in Pi, the one harness on this set; each cell is 2 tries at each of 107 GitHub issues from July 2026.",
       "report": "docs/benchmarks/2026-11-16-frontier-shootout/README.md",
       "x_label": "Cost per solved task (USD)",
       "y_label": "Pass rate (%)",
@@ -1921,7 +1923,7 @@
       "split": "dev",
       "public": true,
       "effort_label": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
-      "lead": "**Saturated task set.** On these tasks pass rate can't separate the harnesses: 14 of 20 tasks scored the same in every cell, and this run had less than an 80% chance to detect a gap smaller than 7.7 to 14.2 points (9.5 to 17.6 at the first Holm step). What it does show is cost: OpenClaw on Opus paid about twice as much per pass as the other Opus harnesses (descriptive, no test).",
+      "lead": "Saturated task set. On these tasks pass rate can't separate the harnesses: 14 of 20 tasks scored the same in every cell, and this run had less than an 80% chance to detect a gap smaller than 7.7 to 14.2 points (9.5 to 17.6 at the first Holm step). What it does show is cost: OpenClaw on Opus paid about twice as much per pass as the other Opus harnesses (descriptive, no test).",
       "report": "docs/benchmarks/2026-11-04-matrix-mu/report.md",
       "x_label": "Cost per solved task (USD)",
       "y_label": "Pass rate (%)",
@@ -1957,12 +1959,12 @@
           "model": "Opus 5.5",
           "setup": "Plain install",
           "effort": "shipped defaults: thinking effort differs",
-          "pass_rate": 0.7625,
+          "pass_rate": 0.8,
           "pass_ci95": [
-            0.575,
-            0.925
+            0.625,
+            0.95
           ],
-          "passes": 61,
+          "passes": 64,
           "scored": 80,
           "usd_per_solved": 0.2068,
           "usd_per_solved_ci95": [
@@ -1985,7 +1987,9 @@
           },
           "pass_guarded": false,
           "call": "can't tell apart from OpenClaw, Hermes Agent",
-          "caveats": []
+          "caveats": [
+            "‡ Pass rate, passes (64/80), cost/trial, and cost/solve are unified on the post-correction trial basis (originally published as 76.3%, 61/80)."
+          ]
         },
         {
           "id": "openclaw-opus-none-mu-v03-dev",
@@ -1994,12 +1998,12 @@
           "model": "Opus 5.5",
           "setup": "Plain install",
           "effort": "shipped defaults: thinking effort differs",
-          "pass_rate": 0.7625,
+          "pass_rate": 0.8625,
           "pass_ci95": [
-            0.5875,
-            0.9125
+            0.7125,
+            0.9875
           ],
-          "passes": 60,
+          "passes": 67,
           "scored": 78,
           "usd_per_solved": 0.3972,
           "usd_per_solved_ci95": [
@@ -2023,6 +2027,7 @@
           "pass_guarded": false,
           "call": "can't tell apart from Claude Code, Hermes Agent",
           "caveats": [
+            "‡ Pass rate, passes (67/78), cost/trial, and cost/solve are unified on the post-correction trial basis (originally published as 76.3%, 60/78).",
             "Incomplete cell: the last task's final reps ended in a cap stop, so scored trials are fewer than planned.",
             "Lists Haiku as its housekeeping model (shipped default); it made no housekeeping calls."
           ]
@@ -2034,12 +2039,12 @@
           "model": "Opus 5.5",
           "setup": "Plain install",
           "effort": "shipped defaults: thinking effort differs",
-          "pass_rate": 0.7875,
+          "pass_rate": 0.825,
           "pass_ci95": [
-            0.6,
-            0.95
+            0.6625,
+            0.9625
           ],
-          "passes": 63,
+          "passes": 66,
           "scored": 80,
           "usd_per_solved": 0.2323,
           "usd_per_solved_ci95": [
@@ -2062,7 +2067,9 @@
           },
           "pass_guarded": false,
           "call": "can't tell apart from Claude Code, OpenClaw",
-          "caveats": []
+          "caveats": [
+            "‡ Pass rate, passes (66/80), cost/trial, and cost/solve are unified on the post-correction trial basis (originally published as 78.8%, 63/80)."
+          ]
         },
         {
           "id": "qm-pi-opus-none-mu-v03-dev",
@@ -2071,12 +2078,12 @@
           "model": "Opus 5.5",
           "setup": "Plain install",
           "effort": "shipped defaults: thinking effort differs",
-          "pass_rate": 0.725,
+          "pass_rate": 0.75,
           "pass_ci95": [
-            0.5375,
-            0.8875
+            0.575,
+            0.9125
           ],
-          "passes": 58,
+          "passes": 60,
           "scored": 80,
           "usd_per_solved": 0.1791,
           "usd_per_solved_ci95": [
@@ -2093,6 +2100,7 @@
           "pass_guarded": false,
           "call": "interval only, not tested (vs Claude Code, OpenClaw, Hermes Agent)",
           "caveats": [
+            "‡ Pass rate, passes (60/80), cost/trial, and cost/solve are unified on the post-correction trial basis (originally published as 72.5%, 58/80).",
             "Ran on the default Docker bridge, so the network was not held fixed and QM's comparisons are secondary and untested.",
             "Uses Haiku for housekeeping (shipped default, metered inside its cost)."
           ]
@@ -2155,7 +2163,7 @@
           ],
           "cost_corrected": true,
           "original_usd_per_solved": 0.2222,
-          "usd_per_trial": 0.1555,
+          "usd_per_trial": 0.1196,
           "wall_median_s": 83.6,
           "rank": 1,
           "cheapest": true,
@@ -3059,7 +3067,7 @@
           "pass_guarded": false,
           "call": "baseline (OpenClaw 2026.11.12 built-in compaction at 64K cap)",
           "caveats": [
-            "19 over-budget (>64K) requests counted as fails.",
+            "19 trials failed for at least one over-budget (>64K) request.",
             "16 harness errors counted as fails."
           ]
         },
@@ -3086,7 +3094,7 @@
           "pass_guarded": false,
           "call": "vs plain: +1.0 pts pass, 0.79x spend/trial, 0.78x cost/solve",
           "caveats": [
-            "4 over-budget (>64K) requests counted as fails.",
+            "4 trials failed for at least one over-budget (>64K) request.",
             "7 harness errors counted as fails."
           ]
         },
@@ -3113,7 +3121,7 @@
           "pass_guarded": false,
           "call": "baseline (OpenClaw 2026.11.12 built-in compaction at 64K cap)",
           "caveats": [
-            "6 over-budget (>64K) requests counted as fails.",
+            "6 trials failed for at least one over-budget (>64K) request.",
             "13 harness errors counted as fails."
           ]
         },
@@ -3164,7 +3172,7 @@
           "cheapest": false,
           "vs_cheapest": null,
           "pass_guarded": false,
-          "call": "vs plain: +7.9 pts pass [+0.7, +15.8], 0.48x cost/solve",
+          "call": "vs plain (top-up): +7.9 pts pass [+0.7, +15.8], 0.48x cost/solve",
           "caveats": [
             "7 harness errors counted as fails.",
             "Requires an upstream host turn-rebuild call before shipping in production."
@@ -4287,8 +4295,10 @@
       "impact": "+43.5 pts [+33.3, +53.7] Codex (GPT-6.2 Sol) · +41.2 pts [+28.2, +53.2] Claude Code (Opus 5.5)",
       "when_to_use": "Coding agents returning to a repository across sessions days apart.",
       "caveat": "In Claude Code, built-in auto-memory also persisted alongside the notes folder.",
-      "snippet_label": "Verbatim per-turn instruction (CLAUDE.md / AGENTS.md + notes/)",
+      "snippet_label": "Claude Code (CLAUDE.md) & Codex (AGENTS.md)",
       "snippet": "This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in CLAUDE.md at the root of /workspace/repo and in files under /workspace/notes/. Both are kept for your future sessions.",
+      "alt_snippet_label": "Codex & OpenClaw (AGENTS.md + notes/)",
+      "alt_snippet": "This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in AGENTS.md at the root of /workspace/repo and in files under /workspace/notes/. Both are kept for your future sessions.",
       "recipe_path": "docs/recipes/project-memory-notes.md",
       "report_path": "docs/benchmarks/2026-12-return-to-project/report.md"
     },
@@ -4310,9 +4320,9 @@
       "category": "context-management",
       "impact": "-27% spend/trial (0.73x) at parity (+0.7 pts) · 0.48x cost/solve & +7.9 pts top-up (context_compact, Sol)",
       "when_to_use": "Long coding sessions hitting tight token limits where LLM summaries fail or waste spend.",
-      "caveat": "Measured at a 64K token cap; context_compact needs a host mid-turn rebuild call.",
-      "snippet_label": "OpenClaw he-fold plugin config (see recipe for TypeScript digest helper)",
-      "snippet": "{\n  \"plugins\": {\n    \"load\": {\n      \"paths\": [\"/path/to/g-harness-evals/scripts/frontier-harbor/context-arms/he-fold\"]\n    },\n    \"slots\": {\n      \"contextEngine\": \"he-fold\"\n    },\n    \"entries\": {\n      \"he-fold\": {\n        \"enabled\": true,\n        \"config\": {\n          \"dir\": \"/path/to/private-session-fold-dir\",\n          \"target\": 0.5,\n          \"keep\": 2,\n          \"unfoldCap\": 12000\n        }\n      }\n    }\n  }\n}",
+      "caveat": "Measured at a 64K token cap; benchmark he-fold plugin is isolated single-session process only (see recipe for shared-host TypeScript helper).",
+      "snippet_label": "OpenClaw he-fold config (isolated single-session process only)",
+      "snippet": "{\n  \"plugins\": {\n    \"load\": {\n      \"paths\": [\"/path/to/g-harness-evals/scripts/frontier-harbor/context-arms/he-fold\"]\n    },\n    \"slots\": {\n      \"contextEngine\": \"he-fold\"\n    },\n    \"entries\": {\n      \"he-fold\": {\n        \"enabled\": true,\n        \"config\": {\n          \"dir\": \"/path/to/isolated-single-session-fold-dir\",\n          \"target\": 0.5,\n          \"keep\": 2,\n          \"unfoldCap\": 12000\n        }\n      }\n    }\n  }\n}",
       "recipe_path": "docs/recipes/context-folding.md",
       "report_path": "docs/benchmarks/2026-11-30-context-folding/report.md"
     },
@@ -4322,7 +4332,7 @@
       "category": "multi-user",
       "impact": "29-30/30 Sol (Claude Code: 29/30 file/sys, 22/30 hook) · 0/330 team leaks · +13.5 pts Opus / +11.3 pts particle-1 bug catches",
       "when_to_use": "Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.",
-      "caveat": "Per-turn hooks raise spend 22% to 69% per turn; review verdict stayed INCONCLUSIVE on clean PR count.",
+      "caveat": "Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); review verdict stayed INCONCLUSIVE on clean PR count.",
       "snippet_label": "Claude Code UserPromptSubmit hook (.claude/settings.json)",
       "snippet": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"printf '%s\\n' 'Before answering this turn, check project memory (notes/ or your scoped memory server) for prior decisions, failed approaches, and commitments touching this request. Use only records the current requester is allowed to see.'\"\n          }\n        ]\n      }\n    ]\n  }\n}",
       "recipe_path": "docs/recipes/rule-placement-and-hooks.md",

@@ -112,11 +112,32 @@ describe('scoreboard site generator', () => {
       for (const sr of src.rows) {
         const dr = dst.rows.find((x) => x.id === sr.id)!;
         expect(dr).toBeDefined();
-        expect(dr.passes).toBe(sr.passes);
-        expect(dr.scored).toBe(sr.scored);
-        expect(Math.abs(dr.pass_rate - sr.pass_rate)).toBeLessThan(0.0002);
+        const bc = src.basis_cost[sr.id];
+        const expectedPasses = dr.cost_corrected && bc ? bc.solves : sr.passes;
+        const expectedPassRate = dr.cost_corrected && src.basis_pass_rate[sr.id] != null ? src.basis_pass_rate[sr.id]! : sr.pass_rate;
+        expect(dr.passes).toBe(expectedPasses);
+        expect(Math.abs(dr.pass_rate - expectedPassRate)).toBeLessThan(0.0002);
+        if (dr.cost_corrected && bc && bc.usd_per_solve !== null) {
+          expect(dr.usd_per_solved!).toBeCloseTo(bc.usd_per_solve, 4);
+        }
       }
     }
+
+    // Regression guard: matrix-mu Opus uses one consistent corrected basis (OpenClaw 67/78 = 86.25% stays on the Opus Pareto frontier)
+    const mm = data.benchmarks.find((b) => b.id === 'matrix-mu-2026-11')!;
+    const mmOpus = mm.rows.filter((r) => r.model === 'Opus 5.5');
+    const ocOpus = mmOpus.find((r) => r.id === 'openclaw-opus-none-mu-v03-dev')!;
+    expect(ocOpus.passes).toBe(67);
+    expect(ocOpus.scored).toBe(78);
+    expect(ocOpus.pass_rate).toBeCloseTo(0.8625, 4);
+    expect(ocOpus.usd_per_solved!).toBeCloseTo(0.3972, 4);
+    expect(computeParetoIds(mmOpus)).toContain('openclaw-opus-none-mu-v03-dev');
+
+    // Regression guard: frontier-harness sol-codex usd_per_trial matches corrected spend / 104 recorded trials ($0.2559)
+    const fh = data.benchmarks.find((b) => b.id === 'frontier-harness-2026-11')!;
+    const solCodex = fh.rows.find((r) => r.id === 'sol-codex')!;
+    expect(solCodex.usd_per_solved!).toBeCloseTo(0.3059, 4);
+    expect(solCodex.usd_per_trial).toBeCloseTo(26.611148 / 104, 4);
 
     // Regression guard: INCONCLUSIVE planned verdict stays INCONCLUSIVE, distinct from Descriptive / null
     const rev = data.studies.find((s) => s.folder === '2026-12-review-proven-bugs');
@@ -167,13 +188,22 @@ describe('scoreboard site generator', () => {
     const reviewBench = data.benchmarks.find((b) => b.id === 'review-proven-bugs-2026-12')!;
     expect(reviewBench.caveats.join(' ')).toContain('excludes clean-PR reviews');
 
-    // Every recipe snippet matches its expected playbook code block and activates he-fold contextEngine
-    expect(data.recipes.find((r) => r.slug === 'project-memory-notes')!.snippet).toContain('This work goes on over several sessions');
+    // Context-folding breach caveats identify the counted unit as trials, not requests
+    const opusPlainFold = foldBench.rows.find((r) => r.id === 'oc-opus-plain-64k')!;
+    expect(opusPlainFold.caveats.join(' ')).toContain('trials failed for at least one over-budget');
+
+    // Every recipe snippet matches its expected playbook code block; project-memory provides separate CLAUDE.md and AGENTS.md copy snippets
+    const pmnRec = data.recipes.find((r) => r.slug === 'project-memory-notes')!;
+    expect(pmnRec.snippet).toContain('CLAUDE.md');
+    expect(pmnRec.alt_snippet).toContain('AGENTS.md');
     expect(data.recipes.find((r) => r.slug === 'owner-identity-card')!.snippet).toContain('# Owner:');
-    const foldSnippet = data.recipes.find((r) => r.slug === 'context-folding')!.snippet;
-    expect(foldSnippet).toContain('"he-fold"');
-    expect(foldSnippet).toContain('"contextEngine"');
-    expect(data.recipes.find((r) => r.slug === 'rule-placement-and-hooks')!.snippet).toContain('UserPromptSubmit');
+    const foldRec = data.recipes.find((r) => r.slug === 'context-folding')!;
+    expect(foldRec.snippet).toContain('"he-fold"');
+    expect(foldRec.snippet).toContain('"contextEngine"');
+    expect(foldRec.caveat).toContain('isolated single-session process only');
+    const ruleRec = data.recipes.find((r) => r.slug === 'rule-placement-and-hooks')!;
+    expect(ruleRec.snippet).toContain('UserPromptSubmit');
+    expect(ruleRec.caveat).toContain('22% to 48%');
   });
 
   test('every benchmark report, study report, reproduce link, and recipe path resolves on disk', () => {
@@ -199,6 +229,8 @@ describe('scoreboard site generator', () => {
     const cdnRe = /https?:\/\/(?:cdn\.|unpkg\.com|jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com|cdnjs\.)/i;
     const spendTotalRe = /(?:all-in|eval total|program total|total spend|total eval spend)[^\n]{0,80}\$[0-9]|\$[0-9][^\n]{0,80}(?:all-in|eval total|program total|total spend|total eval spend)/i;
     const internalRe = new RegExp('\\b(?:crew threads?|needs' + '_you|Capy Drive|Capt' + 'ain)\\b');
+
+    expect(() => new Function(filesA['app.js'])).not.toThrow();
 
     for (const [name, content] of Object.entries(filesA)) {
       const bytes = Buffer.byteLength(content, 'utf8');
@@ -237,8 +269,14 @@ describe('scoreboard site generator', () => {
     expect(wf.concurrency.group).toContain("refs/heads/main");
     expect((wf.jobs.deploy as { if?: string }).if).toContain("refs/heads/main");
     expect(wf.jobs.deploy['runs-on']).toBe('ubuntu-latest');
-    const upload = wf.jobs.deploy.steps.find((s) => s.uses?.startsWith('actions/upload-pages-artifact@'));
+    const checkStepIdx = wf.jobs.deploy.steps.findIndex((s) => (s as { run?: string }).run?.includes('build-site.ts --check'));
+    const uploadIdx = wf.jobs.deploy.steps.findIndex((s) => s.uses?.startsWith('actions/upload-pages-artifact@'));
+    expect(checkStepIdx).toBeGreaterThanOrEqual(0);
+    expect(uploadIdx).toBeGreaterThan(checkStepIdx);
+    const upload = wf.jobs.deploy.steps[uploadIdx];
     expect(upload?.with?.path).toBe('docs/site');
+    const cfg = wf.jobs.deploy.steps.find((s) => s.uses?.startsWith('actions/configure-pages@'));
+    expect(cfg?.with?.enablement).toBe(true);
     for (const step of wf.jobs.deploy.steps) {
       if (step.uses) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
     }

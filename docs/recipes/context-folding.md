@@ -92,9 +92,9 @@ export function formatFoldDigest(id: string, toolName: string, isError: boolean,
 }
 ```
 
-### OpenClaw plugin configuration (`he-fold`)
+### OpenClaw plugin configuration (`he-fold`, single-process isolated sessions only)
 
-`he-fold` is a local plugin from this repository (`scripts/frontier-harbor/context-arms/he-fold/`), not a built-in OpenClaw engine. As in [`scripts/frontier-harbor/context_arms.py`](../../scripts/frontier-harbor/context_arms.py), your `openclaw.json` must load the plugin path, select `he-fold` in `plugins.slots.contextEngine`, and pass its entry settings (use a private per-session `dir` in any shared host):
+`he-fold` is a local benchmark plugin from this repository (`scripts/frontier-harbor/context-arms/he-fold/`), not a built-in OpenClaw engine. **Use this configuration strictly with one isolated OpenClaw process and fresh directory per session.** Because `he-fold` keeps one process-wide store and directory with no caller-session check on `unfold`, never load it into a shared multi-session gateway without first adding per-session scoping like `createSessionFoldStore` above. As in [`scripts/frontier-harbor/context_arms.py`](../../scripts/frontier-harbor/context_arms.py), `openclaw.json` must load the plugin path, select `he-fold` in `plugins.slots.contextEngine`, and pass its entry settings:
 
 ```json
 {
@@ -109,7 +109,7 @@ export function formatFoldDigest(id: string, toolName: string, isError: boolean,
       "he-fold": {
         "enabled": true,
         "config": {
-          "dir": "/path/to/private-session-fold-dir",
+          "dir": "/path/to/isolated-single-session-fold-dir",
           "target": 0.5,
           "keep": 2,
           "unfoldCap": 12000

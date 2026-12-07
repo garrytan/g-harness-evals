@@ -1,22 +1,26 @@
 #!/usr/bin/env bun
 // Deterministically compiles committed scoreboard entries, benchmark receipts, published study reports,
 // copy-paste recipes, and disclosures into the zero-backend static web scoreboard under docs/site/.
-// Every metric comes directly from committed JSON receipts; nothing is hand-typed.
+// Table rows and Pareto coordinates come directly from committed JSON receipts and paired-cost files.
 //
 // Usage:
 //   bun scripts/scoreboard/build-site.ts                    (write docs/site/)
 //   bun scripts/scoreboard/build-site.ts --check            (exit 1 when any file in docs/site/ differs)
 //   bun scripts/scoreboard/build-site.ts --out <dir>        (write to a custom directory)
-import { existsSync, mkdirSync, readFileSync, writeFileSync , readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { taskBootstrapMean } from '../../runner/stats/frontier.ts';
 import {
   benchmarkFolders,
   buildAll,
   effortFor,
+  getPath,
+  pairedCostPath,
   rankRows,
   type RankedRow,
   type Row,
   type Table,
+  type TaskCosts,
 } from './build.ts';
 import { validateReports, type ReportRow } from './schema.ts';
 
@@ -141,6 +145,8 @@ export interface SiteRecipe {
   caveat: string;
   snippet_label: string;
   snippet: string;
+  alt_snippet_label?: string;
+  alt_snippet?: string;
   recipe_path: string;
   report_path: string;
 }
@@ -218,7 +224,38 @@ const BENCHMARK_TITLES: Record<string, { title: string; short_title: string }> =
   },
 };
 
-function convertScoreboardTable(t: Table): SiteBenchmark {
+function stripInlineMd(s: string): string {
+  return cleanProse(
+    s
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/`([^`]+)`/g, '$1'),
+  );
+}
+
+function readPairedCosts(root: string, t: Table): { cells: TaskCosts; bootOpts: { seed: number; draws: number } } | null {
+  const e = t.entry;
+  if (!e.paired_cost) return null;
+  const pcPath = join(root, pairedCostPath(e.run_id));
+  if (!existsSync(pcPath)) return null;
+  const raw = JSON.parse(readFileSync(pcPath, 'utf8')) as { cells?: TaskCosts };
+  if (!raw.cells) return null;
+  const readNum = (src: { file: string; path: string }, fallback: number): number => {
+    const abs = join(root, src.file);
+    if (!existsSync(abs)) return fallback;
+    const val = getPath(JSON.parse(readFileSync(abs, 'utf8')), src.path);
+    return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+  };
+  return {
+    cells: raw.cells,
+    bootOpts: {
+      seed: readNum(e.paired_cost.seed, 42),
+      draws: readNum(e.paired_cost.draws, 10000),
+    },
+  };
+}
+
+function convertScoreboardTable(root: string, t: Table): SiteBenchmark {
   const e = t.entry;
   const category: Exclude<SiteCategory, 'method'> = e.use_case === 'codegen' ? 'coding' : 'multi-user';
   const titles = BENCHMARK_TITLES[e.run_id] ?? { title: e.task_set.label, short_title: e.run_id };
@@ -241,22 +278,54 @@ function convertScoreboardTable(t: Table): SiteBenchmark {
     }
   }
 
+  const paired = readPairedCosts(root, t);
+
   const rows: SiteBenchmarkRow[] = t.rows.map((r) => {
     const rr = rankedById.get(r.id);
     const bc = t.basis_cost[r.id];
-    const basisUsd = rr ? rr.cost : null;
-    const isCorrected = Boolean(
-      rr &&
+    const basisTasks = paired?.cells[r.id] ? Object.values(paired.cells[r.id]!) : null;
+    const basisScored = basisTasks ? basisTasks.reduce((s, x) => s + x.scored, 0) : r.scored;
+    const basisRecorded = basisTasks
+      ? basisTasks.reduce((s, x) => s + (x.outcomes ? x.outcomes.length : x.scored), 0)
+      : r.scored;
+    const basisPassRate = t.basis_pass_rate[r.id] ?? r.pass_rate;
+    const basisUsd = bc ? bc.usd_per_solve : null;
+    const basisUsdPerTrial = bc && basisRecorded > 0 ? bc.usd / basisRecorded : r.usd_per_trial;
+
+    const passesChanged = Boolean(bc && (bc.solves !== r.passes || basisScored !== r.scored || Math.abs(basisPassRate - r.pass_rate) > 1e-4));
+    const costChanged = Boolean(
+      bc &&
         ((basisUsd === null) !== (r.usd_per_solved === null) ||
-          (basisUsd !== null && r.usd_per_solved !== null && r2(basisUsd) !== r2(r.usd_per_solved))),
+          (basisUsd !== null && r.usd_per_solved !== null && r2(basisUsd) !== r2(r.usd_per_solved)) ||
+          Math.abs(basisUsdPerTrial - r.usd_per_trial) > 5e-4),
     );
-    const effectiveUsd = isCorrected ? basisUsd : r.usd_per_solved;
+    const isCorrected = passesChanged || costChanged;
+
+    const effectivePasses = isCorrected && bc ? bc.solves : r.passes;
+    const effectiveScored = isCorrected && basisTasks ? basisScored : r.scored;
+    const effectivePassRate = isCorrected ? basisPassRate : r.pass_rate;
+    let effectivePassCi: [number, number] = [r4(r.pass_ci95[0]), r4(r.pass_ci95[1])];
+    if (passesChanged && basisTasks && paired) {
+      const shares = basisTasks.filter((x) => x.scored > 0).map((x) => x.solves / x.scored);
+      const boot = taskBootstrapMean(shares, paired.bootOpts);
+      if (boot?.ci95) effectivePassCi = [r4(boot.ci95[0]), r4(boot.ci95[1])];
+    }
+
+    const effectiveUsd = isCorrected && bc ? basisUsd : r.usd_per_solved;
     const effectiveCi = isCorrected
       ? (bc?.ci95 ? ([r4(bc.ci95[0]), r4(bc.ci95[1])] as [number, number]) : null)
       : r.usd_per_solved_ci95
         ? ([r4(r.usd_per_solved_ci95[0]), r4(r.usd_per_solved_ci95[1])] as [number, number])
         : null;
+    const effectiveUsdPerTrial = isCorrected && bc ? basisUsdPerTrial : r.usd_per_trial;
     const ef = effortFor(e, r.model);
+
+    const rowCaveats = r.caveats.map(cleanProse);
+    if (passesChanged) {
+      rowCaveats.unshift(
+        `‡ Pass rate, passes (${effectivePasses}/${effectiveScored}), cost/trial, and cost/solve are unified on the post-correction trial basis (originally published as ${(r.pass_rate * 100).toFixed(1)}%, ${r.passes}/${r.scored}).`,
+      );
+    }
 
     return {
       id: r.id,
@@ -265,15 +334,15 @@ function convertScoreboardTable(t: Table): SiteBenchmark {
       model: r.model,
       setup: 'Plain install',
       effort: ef.label,
-      pass_rate: r4(r.pass_rate),
-      pass_ci95: [r4(r.pass_ci95[0]), r4(r.pass_ci95[1])],
-      passes: r.passes,
-      scored: r.scored,
+      pass_rate: r4(effectivePassRate),
+      pass_ci95: effectivePassCi,
+      passes: effectivePasses,
+      scored: effectiveScored,
       usd_per_solved: effectiveUsd === null ? null : r4(effectiveUsd),
       usd_per_solved_ci95: effectiveCi,
       cost_corrected: isCorrected,
       original_usd_per_solved: isCorrected && r.usd_per_solved !== null ? r4(r.usd_per_solved) : null,
-      usd_per_trial: r4(r.usd_per_trial),
+      usd_per_trial: r4(effectiveUsdPerTrial),
       wall_median_s: Number(r.wall_median_s.toFixed(1)),
       rank: rr?.rank ?? null,
       cheapest: rr?.cheapest ?? false,
@@ -286,7 +355,7 @@ function convertScoreboardTable(t: Table): SiteBenchmark {
         : null,
       pass_guarded: rr?.pass_guarded ?? false,
       call: cleanProse(r.call),
-      caveats: r.caveats.map(cleanProse),
+      caveats: rowCaveats,
     };
   });
 
@@ -298,7 +367,7 @@ function convertScoreboardTable(t: Table): SiteBenchmark {
     split: e.task_set.split,
     public: e.task_set.public,
     effort_label: e.effort.label,
-    lead: cleanProse(t.lead),
+    lead: stripInlineMd(t.lead),
     report: e.report,
     x_label: 'Cost per solved task (USD)',
     y_label: 'Pass rate (%)',
@@ -495,8 +564,8 @@ function buildContextFoldingBenchmark(root: string): SiteBenchmark {
     } else if (c.arm === 'api') {
       const a = ana.api_vs_plain[c.model];
       if (a?.pass && a.cost_per_solve) {
-        const d = (a.pass.delta * 100).toFixed(1);
-        call = `vs plain: ${Number(d) >= 0 ? '+' : ''}${d} pts pass [+${(a.pass.ci95[0] * 100).toFixed(1)}, +${(a.pass.ci95[1] * 100).toFixed(1)}], ${a.cost_per_solve.ratio.toFixed(2)}x cost/solve`;
+        const fmtSigned = (x: number) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}`;
+        call = `vs plain (top-up): ${fmtSigned(a.pass.delta)} pts pass [${fmtSigned(a.pass.ci95[0])}, ${fmtSigned(a.pass.ci95[1])}], ${a.cost_per_solve.ratio.toFixed(2)}x cost/solve`;
       }
     }
     return {
@@ -522,7 +591,7 @@ function buildContextFoldingBenchmark(root: string): SiteBenchmark {
       pass_guarded: false,
       call,
       caveats: [
-        ...(c.breaches > 0 ? [`${c.breaches} over-budget (>64K) requests counted as fails.`] : []),
+        ...(c.breaches > 0 ? [`${c.breaches} trials failed for at least one over-budget (>64K) request.`] : []),
         ...(c.harness_errors > 0 ? [`${c.harness_errors} harness errors counted as fails.`] : []),
         ...(c.arm === 'api'
           ? ['Requires an upstream host turn-rebuild call before shipping in production.']
@@ -825,6 +894,8 @@ function compileRecipes(root: string): SiteRecipe[] {
     caveat: string;
     snippet_label: string;
     snippet_match: RegExp;
+    alt_snippet_label?: string;
+    alt_snippet_match?: RegExp;
     recipe_path: string;
     report_path: string;
   }[] = [
@@ -835,8 +906,10 @@ function compileRecipes(root: string): SiteRecipe[] {
       impact: '+43.5 pts [+33.3, +53.7] Codex (GPT-6.2 Sol) · +41.2 pts [+28.2, +53.2] Claude Code (Opus 5.5)',
       when_to_use: 'Coding agents returning to a repository across sessions days apart.',
       caveat: 'In Claude Code, built-in auto-memory also persisted alongside the notes folder.',
-      snippet_label: 'Verbatim per-turn instruction (CLAUDE.md / AGENTS.md + notes/)',
-      snippet_match: /This work goes on over several sessions/,
+      snippet_label: 'Claude Code (CLAUDE.md) & Codex (AGENTS.md)',
+      snippet_match: /up to date in CLAUDE\.md/,
+      alt_snippet_label: 'Codex & OpenClaw (AGENTS.md + notes/)',
+      alt_snippet_match: /up to date in AGENTS\.md/,
       recipe_path: 'docs/recipes/project-memory-notes.md',
       report_path: 'docs/benchmarks/2026-12-return-to-project/report.md',
     },
@@ -858,8 +931,8 @@ function compileRecipes(root: string): SiteRecipe[] {
       category: 'context-management',
       impact: '-27% spend/trial (0.73x) at parity (+0.7 pts) · 0.48x cost/solve & +7.9 pts top-up (context_compact, Sol)',
       when_to_use: 'Long coding sessions hitting tight token limits where LLM summaries fail or waste spend.',
-      caveat: 'Measured at a 64K token cap; context_compact needs a host mid-turn rebuild call.',
-      snippet_label: 'OpenClaw he-fold plugin config (see recipe for TypeScript digest helper)',
+      caveat: 'Measured at a 64K token cap; benchmark he-fold plugin is isolated single-session process only (see recipe for shared-host TypeScript helper).',
+      snippet_label: 'OpenClaw he-fold config (isolated single-session process only)',
       snippet_match: /"he-fold"/,
       recipe_path: 'docs/recipes/context-folding.md',
       report_path: 'docs/benchmarks/2026-11-30-context-folding/report.md',
@@ -870,7 +943,7 @@ function compileRecipes(root: string): SiteRecipe[] {
       category: 'multi-user',
       impact: '29-30/30 Sol (Claude Code: 29/30 file/sys, 22/30 hook) · 0/330 team leaks · +13.5 pts Opus / +11.3 pts particle-1 bug catches',
       when_to_use: 'Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.',
-      caveat: 'Per-turn hooks raise spend 22% to 69% per turn; review verdict stayed INCONCLUSIVE on clean PR count.',
+      caveat: 'Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); review verdict stayed INCONCLUSIVE on clean PR count.',
       snippet_label: 'Claude Code UserPromptSubmit hook (.claude/settings.json)',
       snippet_match: /UserPromptSubmit/,
       recipe_path: 'docs/recipes/rule-placement-and-hooks.md',
@@ -893,6 +966,9 @@ function compileRecipes(root: string): SiteRecipe[] {
       caveat: s.caveat,
       snippet_label: s.snippet_label,
       snippet: extractCodeBlock(md, s.snippet_match),
+      ...(s.alt_snippet_label && s.alt_snippet_match
+        ? { alt_snippet_label: s.alt_snippet_label, alt_snippet: extractCodeBlock(md, s.alt_snippet_match) }
+        : {}),
       recipe_path: s.recipe_path,
       report_path: s.report_path,
     };
@@ -941,7 +1017,7 @@ export function buildSiteData(root: string): SiteData {
   ];
 
   const benchmarks: SiteBenchmark[] = [
-    ...orderedTables.map(convertScoreboardTable),
+    ...orderedTables.map((t) => convertScoreboardTable(root, t)),
     buildReturnToProjectBenchmark(root),
     buildReviewProvenBugsBenchmark(root),
     buildContextFoldingBenchmark(root),
@@ -1354,12 +1430,13 @@ a:hover { text-decoration: underline; }
 .topnav { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 0.88rem; }
 .topnav a { color: var(--text-muted); font-weight: 500; }
 .topnav a:hover { color: var(--text); text-decoration: none; }
-.repo-link {
+.topnav a.repo-link {
   padding: 4px 10px;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
-  color: var(--text) !important;
+  color: var(--text);
 }
+.copy-actions { display: flex; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -2274,8 +2351,11 @@ function renderAppJs(): string {
       var k = state.sortKey;
       var va = a[k];
       var vb = b[k];
-      if (va === null || va === undefined) return 1;
-      if (vb === null || vb === undefined) return -1;
+      var aNil = va === null || va === undefined;
+      var bNil = vb === null || vb === undefined;
+      if (aNil && bNil) return 0;
+      if (aNil) return 1;
+      if (bNil) return -1;
       if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * state.sortDir;
       return String(va).localeCompare(String(vb)) * state.sortDir;
     });
@@ -2378,8 +2458,11 @@ function renderAppJs(): string {
         '<div class="impact-pill">' + escapeHtml(r.impact) + '</div>' +
         '<p class="recipe-meta"><strong>When to use:</strong> ' + escapeHtml(r.when_to_use) + ' <strong>Caveat:</strong> ' + escapeHtml(r.caveat) + '</p>' +
         '<div class="snippet-box">' +
-          '<div class="snippet-bar"><span>' + escapeHtml(r.snippet_label) + '</span><button type="button" class="copy-btn" data-recipe-idx="' + idx + '">Copy snippet</button></div>' +
-          '<pre class="snippet-pre">' + escapeHtml(r.snippet) + '</pre>' +
+          '<div class="snippet-bar"><span>' + escapeHtml(r.snippet_label) + '</span><div class="copy-actions">' +
+            '<button type="button" class="copy-btn" data-recipe-idx="' + idx + '" data-variant="primary">' + (r.alt_snippet ? 'Copy CLAUDE.md' : 'Copy snippet') + '</button>' +
+            (r.alt_snippet ? '<button type="button" class="copy-btn" data-recipe-idx="' + idx + '" data-variant="alt">Copy AGENTS.md</button>' : '') +
+          '</div></div>' +
+          '<pre class="snippet-pre">' + escapeHtml(r.snippet) + (r.alt_snippet ? '\\n\\n# ' + escapeHtml(r.alt_snippet_label || 'Alternate') + ':\\n' + escapeHtml(r.alt_snippet) : '') + '</pre>' +
         '</div>' +
         '<div class="recipe-links">' +
           '<a href="' + escapeHtml(state.data.repo_blob_base + r.recipe_path) + '" target="_blank" rel="noopener noreferrer">Full recipe ↗</a>' +
@@ -2390,8 +2473,9 @@ function renderAppJs(): string {
     grid.querySelectorAll('.copy-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var idx = Number(btn.getAttribute('data-recipe-idx'));
+        var variant = btn.getAttribute('data-variant');
         var rec = state.data.recipes[idx];
-        if (rec) copyText(rec.snippet, btn);
+        if (rec) copyText(variant === 'alt' && rec.alt_snippet ? rec.alt_snippet : rec.snippet, btn);
       });
     });
   }

@@ -53,7 +53,7 @@ Put this in `.claude/settings.json` (or `~/.claude/settings.json`) for rules tha
 }
 ```
 
-**Cost caveat:** enforcing a per-turn tool check raised per-turn spend by **22% to 69%** on Claude Code and **26% to 48%** on the GPT-6.2 Sol harnesses, because the agent actually performed the extra tool call. Reserve per-turn hooks for rules whose value justifies that tool call.
+**Cost caveat:** per-turn hooks raised per-turn spend by **22% to 48%** across the four harnesses (1.22x Claude Code, 1.27x Codex, 1.44x OpenClaw, 1.48x Hermes), while all per-turn routes and told skills ranged from **22% to 69%** on Claude Code (peaking at 1.69x on the system prompt) and **26% to 48%** on the GPT-6.2 Sol harnesses, because the agent actually performed the extra tool call. Reserve per-turn hooks for rules whose value justifies that tool call.
 
 ---
 
