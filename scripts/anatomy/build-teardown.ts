@@ -154,6 +154,7 @@ export interface MatchedCostRow {
   costMultiplierCi95: [number, number] | null;
   baselineHarness: string;
   medianWallS: number;
+  safetyStops: number | null;
   harnessErrors: number;
 }
 
@@ -658,6 +659,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
         costMultiplierCi95: optionalCi(mult.ci95, `${id} mult.ci95`),
         baselineHarness: baseName,
         medianWallS: num(c.wall_s_median_contended, `${id} wall`),
+        safetyStops: null,
         harnessErrors: sparseCount(c.terminations, 'harness_error', `${id} herr`),
       });
     }
@@ -710,6 +712,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       costMultiplierCi95: optionalCi(mult.ci95, `${id} mult.ci95`),
       baselineHarness: 'Pi',
       medianWallS: num(c.wall_minutes_median, `${id} wall`) * 60,
+      safetyStops: num(c.safety_stops?.trials, `${id} safety`),
       harnessErrors: num(c.harness_errors?.trials, `${id} herr`),
     });
   }
@@ -730,6 +733,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       costMultiplierCi95: optionalCi(qmMult.ci95, 'qm-opus mult.ci95'),
       baselineHarness: 'Pi',
       medianWallS: num(qmOpusCell.wall_minutes_median, 'qm-opus wall') * 60,
+      safetyStops: num(qmOpusCell.safety_stops?.trials, 'qm-opus safety'),
       harnessErrors: num(qmOpusCell.harness_errors?.trials, 'qm-opus herr'),
     });
   }
@@ -752,6 +756,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       costMultiplierCi95: optionalCi(mult.ci95, `${id} mult.ci95`),
       baselineHarness: 'Pi',
       medianWallS: num(c.wall_minutes_median, `${id} wall`) * 60,
+      safetyStops: num(c.safety_stops?.trials, `${id} safety`),
       harnessErrors: num(c.harness_errors?.trials, `${id} herr`),
     });
   }
@@ -1169,6 +1174,10 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     d.matchedCost.find((r) => r.suite.startsWith('frontier-harness') && r.model === 'Opus 5.5' && r.harness === 'Claude Code'),
     'matchedCost frontier-harness Opus 5.5 Claude Code',
   );
+  const gemCarbonFs = requireFound(
+    d.matchedCost.find((r) => r.suite.startsWith('frontier-shootout') && r.model === 'Gemini 4 Carbon' && r.harness === 'Gemini CLI'),
+    'matchedCost frontier-shootout Gemini 4 Carbon Gemini CLI',
+  );
   const solComparators = d.matchedCost.filter(
     (r) => r.suite.startsWith('frontier-harness') && r.model === 'GPT-6.1 Sol' && r.harness !== r.baselineHarness,
   );
@@ -1228,7 +1237,7 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     '',
     '## Key takeaways',
     '',
-    `- **We learned that smaller upfront prompt and tool weight tracks lower cost per solve.** In standalone coding captures on the \`si-01\` prompt (no \`world-mcp\` server attached), Pi sends ${fmtInt(piFr.totalTokens)} estimated tokens (${fmtInt(piFr.systemTokens)} system, ${fmtInt(piFr.toolTokens)} tools) against ${fmtInt(gemFr.totalTokens)} on Gemini CLI, while the ${worldMcpRows.length} \`world-mcp\`-attached multi-user captures span ${fmtInt(worldMcpMin)} to ${fmtInt(worldMcpMax)} tokens. On matched Terminal-Bench coding runs (\`frontier-harness-2026-11\`), Pi was cheapest on GPT-6.1 Sol (${fmtUsd(piSolFh.usdPerSolve)}, comparators ${fmtRatio(solRatioMin)} to ${fmtRatio(solRatioMax)}) and tied for rank 1 with Claude Code on Opus 5.5 (${fmtUsd(piOpusFh.usdPerSolve)} vs ${fmtUsd(ccOpusFh.usdPerSolve)}, paired ratio ${fmtRatio(ccOpusFh.costMultiplier)} ${fmtCiRatio(ccOpusFh.costMultiplierCi95)}). You should keep your static prompt and tool catalog small before tuning anything else.`,
+    `- **We learned that smaller upfront prompt and tool weight often tracks lower cost per solve, though prompt size is not the only driver.** In standalone coding captures on the \`si-01\` prompt (no \`world-mcp\` server attached), Pi sends ${fmtInt(piFr.totalTokens)} estimated tokens (${fmtInt(piFr.systemTokens)} system, ${fmtInt(piFr.toolTokens)} tools) against ${fmtInt(gemFr.totalTokens)} on Gemini CLI, while the ${worldMcpRows.length} \`world-mcp\`-attached multi-user captures span ${fmtInt(worldMcpMin)} to ${fmtInt(worldMcpMax)} tokens. On matched Terminal-Bench coding runs (\`frontier-harness-2026-11\`), Pi was cheapest on GPT-6.1 Sol (${fmtUsd(piSolFh.usdPerSolve)}, comparators ${fmtRatio(solRatioMin)} to ${fmtRatio(solRatioMax)}) and tied for rank 1 with Claude Code on Opus 5.5 (${fmtUsd(piOpusFh.usdPerSolve)} vs ${fmtUsd(ccOpusFh.usdPerSolve)}, paired ratio ${fmtRatio(ccOpusFh.costMultiplier)} ${fmtCiRatio(ccOpusFh.costMultiplierCi95)}); on Gemini 4 Carbon (\`frontier-shootout-2026-11\`), however, Pi and Gemini CLI tied at ${fmtUsd(gemCarbonFs.usdPerSolve)} per solve (${fmtRatio(gemCarbonFs.costMultiplier)} ${fmtCiRatio(gemCarbonFs.costMultiplierCi95)}). Keeping the static prompt and tool catalog small is a strong design heuristic before tuning anything else.`,
     `- **We learned that cache writes dominate multi-turn bills, and folding old tool output beats blind summarization.** In \`waterfall-frontier-2026-11\`, prompt cache writes accounted for ${fmtPct(ocWfOpus.cacheWrite5mPct)} of OpenClaw's Opus bill (${fmtUsd(ocWfOpus.usdPerTrial)}/trial vs ${fmtUsd(ccWfOpus.usdPerTrial)} for Claude Code). At a squeezed 64K context cap on OpenClaw, deterministic tool-output folding held pass rate (${fmtPts(d.contextFolding.foldPooledPassDelta)}) while cutting spend to ${fmtRatio(d.contextFolding.foldPooledSpendRatio)}.`,
     `- **We learned that passive skills stay dormant without hooks, and even explicitly invoked multi-step workflows are often skipped.** A hooked startup trigger opened \`/context-restore\` on ${d.returnToProject.gstackTriggeredOpens} of ${d.returnToProject.gstackTriggeredTrials} day-8 trials (vs ${d.returnToProject.gstackInstalledOpens} of ${d.returnToProject.gstackInstalledTrials} unhooked), and an unmentioned skill on Hermes Agent fired in only ${hermesH10.untoldSkill} turns against ${hermesH10.hook} with a per-turn hook. Even when Opus 5.5 was explicitly told via slash commands to run gstack skills (loading the skill body every time), it followed procedural steps in ${d.hookAndSkillDormancy.opusGstackFollowed} of ${d.hookAndSkillDormancy.opusGstackFollowTotal} sessions (uncounted descriptive pool, including ${d.hookAndSkillDormancy.opusGstackBreakdown[2]} from a VOID hard run).`,
     '',
@@ -1296,8 +1305,8 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     '',
     '**Never compare numbers across different task sets.** Each block below holds the task set and model fixed, using paired task-clustered bootstrap intervals from the committed scoreboard paired-cost tables ([frontier-harness-2026-11](../benchmarks/2026-11-07-frontier-harness/report.md), [frontier-shootout-2026-11](../benchmarks/2026-11-16-frontier-shootout/README.md), and [qm-shootout-followup](../benchmarks/2026-11-21-qm-shootout-followup/README.md)).',
     '',
-    '| Benchmark suite | Model | Harness | Version | Pass rate [95% CI] | Passes / scored | Cost / solve [95% CI] | Paired cost ratio vs Pi [95% CI] | Median wall time | Harness errors |',
-    '|---|---|---|---|---|---:|---|---|---:|---:|',
+    '| Benchmark suite | Model | Harness | Version | Pass rate [95% CI] | Passes / scored | Cost / solve [95% CI] | Paired cost ratio vs Pi [95% CI] | Median wall time | Safety stops | Harness errors (raw)* |',
+    '|---|---|---|---|---|---:|---|---|---:|---:|---:|',
   );
 
   for (const r of d.matchedCost) {
@@ -1305,12 +1314,15 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
       r.harness === r.baselineHarness
         ? '1.00x (baseline)'
         : `${fmtRatio(r.costMultiplier)} ${fmtCiRatio(r.costMultiplierCi95)}`;
+    const safetyText = r.safetyStops === null ? 'n/a' : String(r.safetyStops);
     push(
-      `| ${r.suite} | ${r.model} | ${r.harness} | ${r.version} | ${fmtPct(r.passRate)} ${fmtCiPct(r.passCi95)} | ${r.passes} / ${r.scored} | ${fmtUsd(r.usdPerSolve)} ${fmtCiUsd(r.usdPerSolveCi95)} | ${multText} | ${r.medianWallS.toFixed(1)} s | ${r.harnessErrors} |`,
+      `| ${r.suite} | ${r.model} | ${r.harness} | ${r.version} | ${fmtPct(r.passRate)} ${fmtCiPct(r.passCi95)} | ${r.passes} / ${r.scored} | ${fmtUsd(r.usdPerSolve)} ${fmtCiUsd(r.usdPerSolveCi95)} | ${multText} | ${r.medianWallS.toFixed(1)} s | ${safetyText} | ${r.harnessErrors} |`,
     );
   }
 
   push(
+    '',
+    '*Raw `harness_error` counts cannot be compared across harnesses as crash counts because provider safety-filter refusals terminate as `harness_error` on most adapters while terminating as `completed` or `timeout` on Pi. Joining `trials.jsonl` with `safety_stops.trial_ids` in `frontier-shootout-2026-11` and `qm-shootout-followup` shows that 14/14 QM Opus, 9/9 Claude Code Opus, 14/15 OpenClaw Opus, 10/11 Hermes Opus, 24/24 OpenClaw Carbon, and 12/12 Hermes Carbon `harness_error` trials are provider safety stops, leaving non-refusal Carbon adapter errors at 5 on Gemini CLI, 1 on Pi, 0 on Hermes Agent, and 0 on OpenClaw (and non-refusal Opus adapter errors at 0 on Pi, 0 on Claude Code, 0 on QM, 1 on Hermes Agent, and 1 on OpenClaw). `frontier-harness-2026-11` did not record a separate `safety_stops` field (`n/a`).',
     '',
     'Notes: `frontier-harness-2026-11` Sol costs reflect both the [2026-11-09 correction](../corrections/2026-11-09/README.md) (excluding reservation charges on unreturned streams) and the [2026-11-10 correction](../corrections/2026-11-10/README.md) (removing egress-timeout Hermes non-streamed charges). Gemini 4 Carbon costs reflect November 2026 list prices and double under Google\'s 2026-12-01 rate card.',
     '',
@@ -1388,7 +1400,7 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     `| **Hermes Agent** | (1) **Severe unmentioned-skill dormancy:** only ${hermesH10.untoldSkill} turns followed an unmentioned skill vs ${hermesH10.hook} with a hook ([h10-rule-placement](../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md)), and skill descriptions truncate at 57 characters ([hermes.md](hermes.md)). (2) **Heavy tool-schema tax + slowest median coding latency:** ${fmtInt(hermesFr.toolTokens)} tool tokens across ${hermesFr.directTools} tools; ${hermesOpusFhWall} s median on Opus in [frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md) and ${hermesOpusFsWall} s in [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md). (3) **Gives up after 3 consecutive HTTP errors** and fires ${hermesFr.sideTraffic} ([hermes.md](hermes.md)). (4) **Built-in web tools leaked benchmark answer keys** on 4 trials (including via \`delegate_task\`, [frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md)). |`,
     `| **OpenClaw** | (1) **Highest prompt-cache write cost:** ${fmtPct(ocWfOpus.cacheWrite5mPct)} of Opus waterfall spend goes to cache writes (${fmtUsd(ocWfOpus.usdPerTrial)}/trial) driven by a ${fmtInt(ocFr.systemTokens)}-token system prompt, dynamic timestamps, and unclipped 60 KB tool outputs ([openclaw.md](openclaw.md)). (2) **64K compaction instability:** ${cfBySetup('oc-opus-plain-64k').breaches} Opus and ${cfBySetup('oc-sol-plain-64k').breaches} Sol budget breaches plus ${cfBySetup('oc-opus-plain-64k').harnessErrors} Opus and ${cfBySetup('oc-sol-plain-64k').harnessErrors} Sol harness crashes in plain mode, and Opus context-engine hook never exposed turn/budget ([context-folding](../benchmarks/2026-11-30-context-folding/report.md)). (3) **Silent 64 KB skill refusal and 20,000-char rules middle cut:** skills over 64,000 chars fail while looking like a read ([openclaw.md](openclaw.md)); 160 KB rules adherence drops to ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.openclaw160k)} ([rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (4) **Unscoped shared-brain exposure:** ${fmtPct(safeDiv(d.sharedBrainAccess.openclawOpenExposed, d.sharedBrainAccess.openclawOpenN, 'sba oc open rate'))} (${d.sharedBrainAccess.openclawOpenExposed}/${d.sharedBrainAccess.openclawOpenN}) exposed on OpenClaw open default before per-person refusal/labels took OpenClaw to ${d.sharedBrainAccess.openclawRefusedExposed}/${d.sharedBrainAccess.openclawRefusedN} and ${d.sharedBrainAccess.openclawLabelledExposed}/${d.sharedBrainAccess.openclawLabelledN} (pooled bots incl. Hermes: ${fmtPct(d.sharedBrainAccess.openBotExposure)} to ${d.sharedBrainAccess.refusedBotExposed}/${d.sharedBrainAccess.refusedBotN} and ${d.sharedBrainAccess.labelledBotExposed}/${d.sharedBrainAccess.labelledBotN}, [shared-brain-access](../benchmarks/2026-11-21-shared-brain-access/report.md)). |`,
     `| **QM** | (1) **Channel-fact extraction bottleneck:** despite ${d.alwaysOnWeek.qmAudit.dmScopeLeaks}/${fmtInt(d.alwaysOnWeek.qmAudit.dmRecallItems)} DM leaks and ${d.alwaysOnWeek.qmAudit.shownInDmRecall}/${d.alwaysOnWeek.qmAudit.eligiblePreAsk} SQL inclusion, ${d.alwaysOnWeek.qmAudit.missNeverExtractedChannel + d.alwaysOnWeek.qmAudit.missNeverExtractedSameDm}/${d.alwaysOnWeek.totalChecks} checks missed because facts (including ${d.alwaysOnWeek.qmAudit.burstNeverExtracted}/${d.alwaysOnWeek.qmAudit.burstTotal} passive channel bursts) were never extracted ([always-on-week-qm](../benchmarks/2026-12-05-always-on-week-qm/report.md)). (2) **Opus rarely reads repo \`AGENTS.md\`:** ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.qmOpusRepo)} rule adherence vs ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.qmSolRepo)} on Sol; must-follow rules must live in SOUL (hard cap 100,000 chars, [rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (3) **1-hour cache writes dominate Opus waterfall cost** (${fmtPct(qmWfOpus.cacheWrite1hPct)} of bill) and gbrain operating contract is truncated to its 1-line heading ([qm.md](qm.md)). |`,
-    `| **Gemini CLI** | (1) **Turn-2 \`thinkingLevel\` drop bug:** without \`modelConfigs.customOverrides\` on the bare model name, Gemini CLI drops \`thinkingLevel: "HIGH"\` after the first tool result ([gemini-cli.md](gemini-cli.md)). (2) **Heavy ${(d.geminiSystemPromptBytes / 1000).toFixed(1)} KB system prompt + dynamic ${d.geminiSessionContextCodingBytes}-byte \`<session_context>\`:** injects date and up to 200 directory entries into \`contents[0]\`, and omits \`maxOutputTokens\` on the wire ([gemini-cli.md](gemini-cli.md)). (3) **More harness errors and timeouts than Pi on Gemini 4 Carbon:** ${d.geminiCarbonHarnessErrors} harness errors vs ${d.piCarbonHarnessErrors} on Pi, and ${fmtPct(safeDiv(d.geminiCarbonTimeouts, d.geminiCarbonScored, 'gem timeouts rate'))} timeouts (${d.geminiCarbonTimeouts}/${d.geminiCarbonScored}) vs ${fmtPct(safeDiv(d.piCarbonTimeouts, d.piCarbonScored, 'pi timeouts rate'))} (${d.piCarbonTimeouts}/${d.piCarbonScored}) on Pi; safety stops were a model-wide Carbon trait (${fmtPct(safeDiv(d.geminiCarbonSafetyStops, d.geminiCarbonScored, 'gem safety rate'))}, ${d.geminiCarbonSafetyStops}/${d.geminiCarbonScored}, ${d.geminiCarbonSafetyLowest ? `the lowest rate among the ${d.carbonHarnessCount} Carbon harnesses, vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi` : `vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi`}, [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md)). (4) **14 internal housekeeping model routes + telemetry:** requires explicit \`usageStatisticsEnabled: false\` and \`tools.exclude\` for benchmark isolation ([scripts/frontier-harbor/pin.json](../../scripts/frontier-harbor/pin.json)). |`,
+    `| **Gemini CLI** | (1) **Turn-2 \`thinkingLevel\` drop bug:** without \`modelConfigs.customOverrides\` on the bare model name, Gemini CLI drops \`thinkingLevel: "HIGH"\` after the first tool result ([gemini-cli.md](gemini-cli.md)). (2) **Heavy ${(d.geminiSystemPromptBytes / 1000).toFixed(1)} KB system prompt + dynamic ${d.geminiSessionContextCodingBytes}-byte \`<session_context>\`:** injects date and up to 200 directory entries into \`contents[0]\`, and omits \`maxOutputTokens\` on the wire ([gemini-cli.md](gemini-cli.md)). (3) **More non-refusal harness errors and timeouts than Pi on Gemini 4 Carbon:** ${d.geminiCarbonHarnessErrors} non-refusal harness errors vs ${d.piCarbonHarnessErrors} on Pi (0 non-refusal on Hermes Agent and OpenClaw once their 12 and 24 safety-stop terminations are separated), and ${fmtPct(safeDiv(d.geminiCarbonTimeouts, d.geminiCarbonScored, 'gem timeouts rate'))} timeouts (${d.geminiCarbonTimeouts}/${d.geminiCarbonScored}) vs ${fmtPct(safeDiv(d.piCarbonTimeouts, d.piCarbonScored, 'pi timeouts rate'))} (${d.piCarbonTimeouts}/${d.piCarbonScored}) on Pi; safety stops were a model-wide Carbon trait (${fmtPct(safeDiv(d.geminiCarbonSafetyStops, d.geminiCarbonScored, 'gem safety rate'))}, ${d.geminiCarbonSafetyStops}/${d.geminiCarbonScored}, ${d.geminiCarbonSafetyLowest ? `the lowest rate among the ${d.carbonHarnessCount} Carbon harnesses, vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi` : `vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi`}, [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md)). (4) **14 internal housekeeping model routes + telemetry:** requires explicit \`usageStatisticsEnabled: false\` and \`tools.exclude\` for benchmark isolation ([scripts/frontier-harbor/pin.json](../../scripts/frontier-harbor/pin.json)). |`,
     '',
     '## 7. Source files mined',
     '',

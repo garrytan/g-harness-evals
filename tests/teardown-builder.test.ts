@@ -78,6 +78,11 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     piDenomMut.piCarbonScored = 100;
     const piDenomMd = renderTeardownsMarkdown(piDenomMut);
     expect(piDenomMd).toContain('(55/100) on Pi');
+    // R95 safety-stop separation column + footnote and Carbon tie in Takeaway 1
+    expect(md).toContain('| Median wall time | Safety stops | Harness errors (raw)* |');
+    expect(md).toContain('14/14 QM Opus, 9/9 Claude Code Opus');
+    expect(md).toContain('24/24 OpenClaw Carbon, and 12/12 Hermes Carbon');
+    expect(md).toContain('Pi and Gemini CLI tied at $1.59 per solve (1.00x [0.83x, 1.21x])');
     expect(md).toContain('(matching 0 of 426 cache-writing calls');
   });
 

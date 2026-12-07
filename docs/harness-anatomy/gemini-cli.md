@@ -10,7 +10,7 @@
 - **13 coding tools in benchmark config, 15 in stock defaults.** Excluding `google_web_search` (78 tok) and `web_fetch` (200 tok) removes 1,273 bytes of built-in web tool schemas from the model's tool list; network egress itself is governed separately by container and Harbor egress rules (since the shell tool remains available).
 - **Dynamic `<session_context>` precedes every turn-1 prompt.** Gemini CLI injects a 548-byte first user part on frontier coding (542 bytes on `si-01`; 539 to 560 bytes across all five captures) containing the locale-formatted date, OS, temp directory, workspace path, and up to 200 directory entries before the user's actual instruction.
 - **Thinking effort silently drops after turn 1 without a `customOverrides` patch.** Measured live in a two-turn tool loop: Harbor's `customAliases` entry puts `thinkingLevel: "HIGH"` on request 1, but Gemini CLI switches to the bare model name on request 2 and drops `thinkingLevel` unless `modelConfigs.customOverrides` pins the bare model.
-- **Tied Pi on Gemini 4 Carbon Terminal-Bench pass rate and cost, with more timeouts and harness errors.** In `frontier-shootout-2026-11`, Gemini CLI scored 57.1% [46.2%, 67.9%] at $1.59/solve (15.8 min median, 41.0% timeouts, 5 harness errors), matching Pi's 57.1% and $1.59/solve (35.3% timeouts, 1 harness error).
+- **Tied Pi on Gemini 4 Carbon Terminal-Bench pass rate and cost, with more timeouts and non-refusal adapter errors.** In `frontier-shootout-2026-11`, Gemini CLI scored 57.1% [46.2%, 67.9%] at $1.59/solve (15.8 min median, 41.0% timeouts, 5 non-refusal harness errors), matching Pi's 57.1% and $1.59/solve (35.3% timeouts, 1 non-refusal harness error).
 
 ## First request (measured)
 
@@ -57,14 +57,14 @@ Summary record: [captures/gemini-cli-0.68.0.json](captures/gemini-cli-0.68.0.jso
 
 From [frontier-shootout-2026-11](../benchmarks/2026-11-16-frontier-shootout/README.md) ([analysis.json](../benchmarks/2026-11-16-frontier-shootout/results/analysis/analysis.json)), 52 public Terminal-Bench 2.1 dev tasks x 3 attempts (156 trials per setup) on Gemini 4 Carbon at high effort:
 
-| Harness | Pass rate [95% CI] | Passes / scored | Cost per solved task [95% CI]* | Median trial time | Timeouts | Safety stops | Harness errors |
+| Harness | Pass rate [95% CI] | Passes / scored | Cost per solved task [95% CI]* | Median trial time | Timeouts | Safety stops | Harness errors (raw)** |
 |---|---|---:|---|---:|---:|---:|---:|
 | **Gemini CLI 0.68.0** | **57.1% [46.2%, 67.9%]** | 89 / 156 | **$1.59 [$1.25, $2.05]** | 15.8 min | 41.0% (64) | 7.7% (12) | 5 |
 | Pi 1.5.0 | 57.1% [45.5%, 68.6%] | 89 / 156 | $1.59 [$1.26, $2.02] | 16.0 min | 35.3% (55) | 10.9% (17) | 1 |
 | Hermes Agent v0.23.1 | 46.8% [35.9%, 57.7%] | 73 / 156 | $1.72 [$1.32, $2.28] | 20.4 min | 49.4% (77) | 8.3% (13) | 12 |
 | OpenClaw 2026.10.6 | 41.0% [29.5%, 52.6%] | 64 / 156 | $2.27 [$1.69, $3.18] | 17.3 min | 53.8% (84) | 16.7% (26) | 24 |
 
-*November 2026 list prices. At Google's 2026-12-01 2x list rate, Gemini CLI is $3.18 [$2.50, $4.10] per solved task. Safety stops on Gemini CLI were 11 `blockReason:OTHER` and 1 `finishReason:RECITATION` (0 passed).
+*November 2026 list prices. At Google's 2026-12-01 2x list rate, Gemini CLI is $3.18 [$2.50, $4.10] per solved task. Safety stops on Gemini CLI were 11 `blockReason:OTHER` and 1 `finishReason:RECITATION` (0 passed). **Raw `harness_error` counts include provider safety-filter refusals on adapters that abort on refusal: all 12 Hermes Agent and all 24 OpenClaw Carbon `harness_error` trials are safety stops (0 non-refusal adapter errors), whereas Gemini CLI's 5 and Pi's 1 are non-refusal adapter errors (Pi's 17 safety stops terminated as `completed` or `timeout`).
 
 ## Not measured
 
