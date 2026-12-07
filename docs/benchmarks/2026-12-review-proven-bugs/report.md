@@ -116,3 +116,13 @@ Verdict: **KEEP**, not a cut candidate. gstack review did no measurable harm on 
 - [results/judge-check/](results/judge-check/): the panel labels and the judge check's scores.
 - [results/execution-check/](results/execution-check/): every clean-PR blocking comment that went to the execution check, and its result.
 - [reproduce.md](reproduce.md): how to rebuild the numbers and where the raw data is.
+
+## Disclosures
+
+gstack is Garry Tan's own project.
+
+Disclosure: QM is a project of Y Combinator, which Garry Tan runs.
+
+Disclosure: Y Combinator, which Garry Tan runs, is an investor in Particle, which makes particle-1.
+
+Disclosure: OpenAI began through YC Research, which was started by Sam Altman, a former president of Y Combinator. Garry Tan runs Y Combinator.
