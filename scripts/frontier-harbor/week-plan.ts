@@ -32,7 +32,7 @@ const REPO = resolve(import.meta.dir, '../..');
 const CODE = 'HE-WEEK-001';
 export const WEEK_SCHEMA = 'frontier-harbor-week/1';
 export const WEEK_PIN = 'scripts/frontier-harbor/pin-week-eng-2026-12.json';
-export const WEEK_HOSTS = ['claude-code', 'codex', 'qm'] as const;
+export const WEEK_HOSTS = ['claude-code', 'codex', 'gemini-cli', 'qm'] as const;
 /** QM runs as shipped (yc-software/qm main at launch, the week pin's qm entry): the plain arm only, no gstack or gbrain. */
 export const QM_WEEK_ARMS: readonly WeekArm[] = ['plain'];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

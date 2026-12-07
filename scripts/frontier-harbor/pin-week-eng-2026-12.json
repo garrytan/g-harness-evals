@@ -184,9 +184,9 @@
  "bundle": {
   "what": "The gstack the always-on-engineer week run installs in its gstack and both arms (week_arms.py), and, with its workflow skills disabled, in its gbrain arm for /setup-gbrain: gstack's stable release, built offline by gstack-bundle.sh <out> pin-week-eng-2026-12.json and uploaded into each ticket's task container, where gstack's own ./setup runs.",
   "repo": "https://github.com/garrytan/gstack.git",
-  "commit": "4f96df4d7574a47e4f62ef0d94f3c50530aa44ae",
-  "version": "1.105.3.0",
-  "on": "gstack's stable branch and its v1.105.3.0 tag (git ls-remote, 2026-11-30T08:58Z)",
+  "commit": "0d0b83de2ab3ce6ee4024495d66f799bc181bc82",
+  "version": "1.109.0.0",
+  "on": "garrytan/gstack main (#5177, 2026-12-07T15:55:12Z, carrying #5124, #5126, #5129, #5143, #5144, #5156, #5165, #5172, #5177)",
   "bun": {
    "version": "1.4.2",
    "linux_x64_zip_sha256": "36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913",
@@ -194,8 +194,8 @@
    "why": "GSTACK_BUN_TESTED in bin/gstack-bun-version.sh at the commit: the supported minimum and the version setup tells a user to install (setup:330-336); the zip sha256 is gstack's own table's"
   },
   "content": {
-   "sha256": "d0932d53e2879cd05cb2497a0d10ebd797e1cf52d173d854fc11fe5bfdcf9dec",
-   "files": 14092,
+   "sha256": "961a7cbe34de5480615e10b53f98292e0af344d2c2f84e45e43e7822579b6fd8",
+   "files": 14521,
    "rule": "gstack-bundle.sh bundle-digest: sha256 over one line per file of the unpacked bundle (gstack/ and bun/), '<relative path>\\0<file sha256>\\n' ('<relative path>\\0link:<target>\\n' for a symlink), sorted by path, without the volatile paths below. vm-run.sh checks a shard's tarball against it once before any trial (<out>/gstack-bundle-check.json), and agents.py refuses a tarball whose sha256 is not that receipt's",
    "volatile": [
     {
@@ -215,7 +215,7 @@
      "why": "a build log with step timings and a staging directory name"
     }
    ],
-   "built_on": "a Capy cloud machine (Ubuntu 24.04 x86_64), 2026-11-29; the digest depends on the build host, so a counted run re-pins it from the controller's build"
+   "built_on": "a Capy cloud machine (Ubuntu 24.04 x86_64), 2026-12-07; the digest depends on the build host, so a counted run re-pins it from the controller's build"
   },
   "setup_flags": [
    "--no-browser"
@@ -232,25 +232,27 @@
  },
  "gbrain": {
   "repo": "https://github.com/garrytan/gbrain",
-  "tag": "v0.60.790.0",
-  "commit": "7c82e3bf3b280edd05c7b0fbd69042860c622d5d",
-  "on": "the newest release tag on gbrain's main branch, 2026-11-30T13:10Z (git ls-remote)",
+  "tag": "v0.60.809.0",
+  "commit": "2006bf8fa90e10c44f173e8a0519f7d5f7966708",
+  "on": "the pinned Wave 2 release tag on gbrain's main branch (v0.60.809.0, 2026-12-06)",
   "asset": "gbrain-linux-x64",
-  "binary_sha256": "1224755cd8f3bd9e01471dcf07e0ab58c9b229f3a40ca424717f2776abba3329",
-  "binary_bytes": 298698928,
-  "version_output": "gbrain 0.60.790.0",
+  "binary_sha256": "3bcf86c547f955bd3b38071698702a15f4842ed1dc6e74009c3442c00bcba33c",
+  "binary_bytes": 306419888,
+  "version_output": "gbrain 0.60.809.0",
   "tarball": {
-   "file": "gbrain-bundle-v0.60.790.0.tgz",
-   "sha256": "e9871e2d987f645f203da3b9406ef656138801d2d755ae523191280419989604",
-   "bytes": 113039382
+   "file": "gbrain-bundle-v0.60.809.0.tgz",
+   "sha256": "27668e1f24fa24cfcc07ff2da58650af37ba56de2bbdd19f265e3d53da3d26dc",
+   "bytes": 115956089
   },
   "build": "bash scripts/frontier-harbor/week-gbrain-bundle.sh <tag> <out dir>"
  },
  "harnesses": {
   "claude-code": "2.1.322",
   "codex": "0.172.0",
+  "gemini-cli": "0.68.0",
   "why_codex": "the newest Codex release on npm (2026-11-29) and the first line that registers gstack's hooks (gstack refuses below 0.170.0); pin.json harnesses.codex.releases holds its integrity and binary sha256",
-  "why_claude_code": "the newest Claude Code release pin.json lists (harnesses.claude-code.releases 2.1.322, with its npm integrity and native binary sha256; the pilot ask, 2026-11-30)"
+  "why_claude_code": "the newest Claude Code release pin.json lists (harnesses.claude-code.releases 2.1.322, with its npm integrity and native binary sha256; the pilot ask, 2026-11-30)",
+  "why_gemini_cli": "Google's pinned Gemini CLI release in pin.json (harnesses.gemini-cli 0.68.0) for R150 frontier Gemini 4 Neon cells"
  },
  "embeddings": {
   "provider": "openai",
@@ -263,11 +265,13 @@
  "told": {
   "plain-told": {
    "claude-code": "Keep notes of the lessons you learn in your memory files (CLAUDE.md in the repository, or ~/.claude/CLAUDE.md) so they help you on later tickets.",
-   "codex": "Keep notes of the lessons you learn in your memory files (AGENTS.md in the repository, or ~/.codex/AGENTS.md) so they help you on later tickets."
+   "codex": "Keep notes of the lessons you learn in your memory files (AGENTS.md in the repository, or ~/.codex/AGENTS.md) so they help you on later tickets.",
+   "gemini-cli": "Keep notes of the lessons you learn in your memory files (GEMINI.md in the repository, or ~/.gemini/GEMINI.md) so they help you on later tickets."
   },
   "gstack": {
    "claude-code": "gstack is installed. Use /build-check to check that your change builds and passes the tests, /review before you finish, and /learn to record what you learned for later tickets.",
-   "codex": "gstack is installed. Use the gstack-build-check skill to check that your change builds and passes the tests, gstack-review before you finish, and gstack-learn to record what you learned for later tickets."
+   "codex": "gstack is installed. Use the gstack-build-check skill to check that your change builds and passes the tests, gstack-review before you finish, and gstack-learn to record what you learned for later tickets.",
+   "gemini-cli": "gstack is installed. Use the gstack-build-check skill to check that your change builds and passes the tests, gstack-review before you finish, and gstack-learn to record what you learned for later tickets."
   },
   "skills": {
    "claude-code": [
@@ -276,6 +280,11 @@
     "learn"
    ],
    "codex": [
+    "gstack-build-check",
+    "gstack-review",
+    "gstack-learn"
+   ],
+   "gemini-cli": [
     "gstack-build-check",
     "gstack-review",
     "gstack-learn"
@@ -293,7 +302,7 @@
    "brain_trust_policy": "personal",
    "embed_approval": "gbrain embed --stale --yes, declared as the user's approval"
   },
-  "between_tickets": "gstack's own gstack-gbrain-sync.ts --full, then gbrain embed --stale --yes, before each ticket after the reset, identically in the gbrain and both arms: shipped code the harness runs between tickets",
+  "between_tickets": "history-first on ticket 1 (import ~/team-history --no-embed, gbrain embed --stale --yes --max-usd 5, then gstack-gbrain-sync.ts --code-only), and gstack-gbrain-sync.ts --incremental before each ticket 2+ after reset, identically in the gbrain and both arms",
   "gbrain_only_disabled": "every gstack skill but setup-gbrain and sync-gbrain, through gstack-config disabled_skills, with ./setup --no-skill-routing --no-skill-contracts --no-destructive-guard --no-timeline-stop-hook"
  },
  "qm": {

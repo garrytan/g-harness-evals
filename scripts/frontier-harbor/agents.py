@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import hashlib
 import json
 import os
@@ -117,6 +118,7 @@ class _Frontier:
         self._frontier_week_record: dict[str, Any] = {}
         self._frontier_week_env: dict[str, str] = {}
         self._frontier_week_codex: dict[str, Any] = {}
+        self._frontier_week_gemini: dict[str, Any] = {}
         model = cell_model(kwargs.get("model_name"))
         self._frontier_context = cx.resolve(self.HARNESS, context) if context is not None else None
         kwargs.update(fs.harbor_kwargs(self.HARNESS, model))
@@ -376,6 +378,10 @@ class _Frontier:
                 # Harbor's Codex run ends by deleting CODEX_HOME; in a week ticket that is the persisted ~/.codex (skills,
                 # hooks, sessions the gbrain arms ingest), so only the per-trial secrets directory goes.
                 command = command.rstrip()[: -len('"$CODEX_HOME"')].rstrip()
+            if self.HARNESS == "gemini-cli" and "find ~/.gemini/tmp -type f" in command and "-newer " not in command and "-printf " in command:
+                # ~/.gemini persists across tickets; restrict Harbor's post-run session copy to files created since this
+                # ticket's launch marker so an aborted ticket never copies an earlier ticket's trajectory.
+                command = command.replace("-printf ", f"-newer {wk.LOGS}/.launch -printf ", 1)
         return await super()._exec(environment, command, *args, **kwargs)
 
     async def _frontier_week_setup(self, environment: BaseEnvironment) -> None:
@@ -410,6 +416,10 @@ class _Frontier:
             config, _, hooks = (res.stdout or "").partition("__WEEK_SPLIT__")
             self._frontier_week_codex = wk.codex_extras(config, hooks)
             rec["codex_extras"] = {"mcp_servers": sorted(self._frontier_week_codex.get("mcp_servers", {})), "hook_trust_entries": sorted(self._frontier_week_codex.get("hooks", {}).get("state", {}))}
+        if self.HARNESS == "gemini-cli":
+            res = await environment.exec(command=f"cat {wk.GEMINI_HOME}/settings.json 2>/dev/null")
+            self._frontier_week_gemini = wk.gemini_extras(res.stdout or "", self._frontier_week_env)
+            rec["gemini_extras"] = {"mcp_servers": sorted(self._frontier_week_gemini.get("mcpServers", {}))}
 
     async def _frontier_week_launch(self, environment: BaseEnvironment) -> None:
         """Right before the agent command: the launch marker the transcript copy reads, and the smoke's injected
@@ -982,14 +992,30 @@ class FrontierCursor(_Frontier, BaseInstalledAgent):
 class FrontierGeminiCli(_Frontier, GeminiCli):
     """Harbor's GeminiCli on the proxy's google route, which reaches Google's Gemini API directly (through OpenRouter only on
     the named fallback, vm-run.sh --gemini-cli-route openrouter-fallback).
-    Harbor writes settings.json at run time; our overlay (frontier_settings.gemini_cli_settings) is merged into it."""
+    Harbor writes settings.json at run time; our overlay (frontier_settings.gemini_cli_settings) and any week-arm MCP
+    server config (_frontier_week_gemini) are merged into it."""
 
     HARNESS = "gemini-cli"
     LAUNCH = "gemini --yolo"
 
+    async def install(self, environment: BaseEnvironment) -> None:
+        if self._frontier_week is not None:
+            # Week containers pre-install @google/gemini-cli in the harness layer; egress blocks npm/nvm downloads,
+            # and Harbor's default GeminiCli.install() would also clobber persisted ~/.gemini/settings.json on t2+.
+            res = await self.exec_as_agent(environment, command="gemini --version")
+            lines = [l.strip() for l in (res.stdout or "").splitlines() if l.strip()]
+            got = lines[-1] if lines else ""
+            if self._version and got != self._version:
+                raise wk.WeekRefused("HE-WEEK-005", f"pre-installed gemini is {got!r}, not the pinned {self._version!r}")
+            return
+        await super().install(environment)
+
     def _build_settings_config(self, model: str | None = None, auth_type: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
         config, alias = super()._build_settings_config(model, auth_type)
-        return self._frontier_merge(config or {}, fs.gemini_cli_settings(self._frontier_model)), alias
+        merged = self._frontier_merge(config or {}, fs.gemini_cli_settings(self._frontier_model))
+        if self._frontier_week is not None and self._frontier_week_gemini:
+            merged = self._frontier_merge(merged, copy.deepcopy(self._frontier_week_gemini))
+        return merged, alias
 
     @staticmethod
     def _frontier_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:

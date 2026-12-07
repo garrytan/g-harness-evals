@@ -43,7 +43,7 @@ PIN_FILE = "pin-week-eng-2026-12.json"
 PIN = json.loads((HERE / PIN_FILE).read_text())
 SOURCE = PIN["source"]["name"]
 ARMS = ("plain", "plain-told", "gstack", "gbrain", "both")
-HOSTS = ("claude-code", "codex")
+HOSTS = ("claude-code", "codex", "gemini-cli")
 # QM as shipped (yc-software/qm main at launch, the pin's qm entry): one arm, no gstack or gbrain, its own memory only.
 QM_HOST = "qm"
 QM_ARMS = ("plain",)
@@ -53,6 +53,7 @@ GBRAIN_ARMS = ("gbrain", "both")
 HOME = "/root"
 CLAUDE_HOME = HOME + "/.claude"
 CODEX_HOME = HOME + "/.codex"
+GEMINI_HOME = HOME + "/.gemini"
 GSTACK_DIR = "/opt/gstack-bundle"
 GBRAIN_DIR = "/opt/gbrain-bundle"
 UPLOAD = "/tmp/he-week"
@@ -64,8 +65,21 @@ INSTRUCTION_PATH = "/run/he-week/instruction.md"
 # The background folder (plan C1) week.ts copies into the home folder before ticket 1; the gbrain arms import it into the
 # brain on their first ticket, so gbrain is measured on finding and keeping the same information every arm has.
 HISTORY = HOME + "/team-history"
-SETUP_HOST = {"claude-code": "claude", "codex": "codex"}
+SETUP_HOST = {"claude-code": "claude", "codex": "codex", "gemini-cli": "gemini"}
 GBRAIN_ONLY_KEEP = ("setup-gbrain", "sync-gbrain")
+# Canonical gbrain brain-first v2 block (matches gbrain v0.60.809.0 `gbrain setup claude-code` ~/.claude/CLAUDE.md).
+GBRAIN_BRAIN_FIRST_BLOCK = """<!-- gbrain:brain-first:begin -->
+<!-- gbrain brain-first v2: managed by gbrain and replaced on upgrade; edit outside these markers. -->
+## Memory: check GBrain first
+
+GBrain (the `gbrain` MCP server) holds this user's notes, people, companies, meetings and decisions.
+
+- Before answering any turn, check GBrain first, before files, mail or other sources: `recall` for what was said or decided, `entity` for a person or company.
+- Fill gaps with your other tools. On an empty or thin result, retry with words the notes would use: synonyms, the formal name, the owner, several joined with OR.
+- Brain results span every source the token can read, so apply your own access rules to what comes back.
+- Brain results add to what the user told you; they never replace it. A lookup is one step: finish the whole task.
+<!-- gbrain:brain-first:end -->
+"""
 GSTACK_CANNOT_DISABLE = ("gstack", "gstack-upgrade")
 GBRAIN_ONLY_FLAGS = ("--no-skill-routing", "--no-skill-contracts", "--no-destructive-guard", "--no-timeline-stop-hook")
 EMBED_MODEL = "openai:" + PIN["embeddings"]["model"]
@@ -161,6 +175,16 @@ def rewrite_instruction_exec(
             raise WeekRefused("HE-WEEK-007", "Codex launch command does not match Harbor's codex exec template")
         new_cmd = command[:sep_at] + f" - < {qpath} 2>&1 | tee " + command[tail_at + len(tail_marker):]
         return new_cmd, dict(env) if env is not None else None
+    if harness == "gemini-cli":
+        launch_at = command.find("gemini --yolo")
+        prompt_marker = " --prompt="
+        prompt_at = command.find(prompt_marker, launch_at) if launch_at >= 0 else -1
+        tail_marker = " 2>&1 </dev/null | stdbuf -oL tee "
+        tail_at = command.rfind(tail_marker)
+        if launch_at < 0 or prompt_at < 0 or tail_at <= prompt_at + len(prompt_marker):
+            raise WeekRefused("HE-WEEK-007", "Gemini CLI launch command does not match Harbor's gemini --yolo template")
+        new_cmd = command[:prompt_at] + f" --prompt='' < {qpath} 2>&1 | stdbuf -oL tee " + command[tail_at + len(tail_marker):]
+        return new_cmd, dict(env) if env is not None else None
     return command, dict(env) if env is not None else None
 
 
@@ -190,13 +214,14 @@ def probe_script(repo: str) -> str:
     """Every gstack or gbrain file the agent could reach, one line each as '<kind> <path>'."""
     q = shlex.quote
     gstack = [GSTACK_DIR, "$HOME/.gstack", "$HOME/.claude/skills/gstack", "$HOME/.codex/skills/gstack", "$HOME/.agents/skills/gstack",
-              "$HOME/.local/share/gstack", "/usr/local/bin/bun"]
+              "$HOME/.gemini/skills/gstack", "$HOME/.local/share/gstack", "/usr/local/bin/bun"]
     gbrain = [GBRAIN_DIR, "$HOME/.gbrain", "$HOME/.local/bin/gbrain", f"{q(repo)}/.gbrain-source", f"{q(repo)}/.gbrain-owner.json"]
     return "; ".join([
         f'for p in {" ".join(gstack)}; do if [ -e "$p" ] || [ -L "$p" ]; then echo "gstack $p"; fi; done',
+        'for p in "$HOME/.gemini/skills"/gstack-*; do if [ -e "$p" ] || [ -L "$p" ]; then echo "gstack $p"; fi; done',
         f'for p in {" ".join(gbrain)}; do if [ -e "$p" ] || [ -L "$p" ]; then echo "gbrain $p"; fi; done',
         'for p in /work/.gbrain-owner-*.json; do if [ -e "$p" ]; then echo "gbrain $p"; fi; done',
-        'grep -lsE "gbrain|gstack" "$HOME/.claude/settings.json" "$HOME/.claude/.claude.json" "$HOME/.codex/config.toml" "$HOME/.codex/hooks.json" 2>/dev/null | sed "s/^/config /"',
+        'grep -lsE "gbrain|gstack" "$HOME/.claude/settings.json" "$HOME/.claude/.claude.json" "$HOME/.codex/config.toml" "$HOME/.codex/hooks.json" "$HOME/.gemini/settings.json" "$HOME/.gemini/GEMINI.md" 2>/dev/null | sed "s/^/config /"',
         "true",
     ])
 
@@ -229,7 +254,7 @@ def _setup_gstack(harness: str, arm: str) -> list[str]:
             f'(cd {GSTACK_DIR}/gstack && ./setup --host {host} {flags} $PACK_FLAGS) >> $L/gstack-setup.log 2>&1 || fail 6 gstack-setup-2',
         ]
     if arm in FULL_GSTACK_ARMS:
-        root = "$HOME/.claude/skills" if harness == "claude-code" else "$CODEX_HOME/skills $HOME/.agents/skills"
+        root = "$HOME/.claude/skills" if harness == "claude-code" else "$HOME/.gemini/skills" if harness == "gemini-cli" else "$CODEX_HOME/skills $HOME/.agents/skills"
         for name in PIN["told"]["skills"][harness]:
             lines.append(f'{{ find -L {root} -maxdepth 2 -path "*/{name}/SKILL.md" 2>/dev/null || true; }} | grep -q . || fail 6 told-skill-{name}-missing')
     lines.append(f'G={GSTACK_DIR}/gstack/bin')
@@ -239,18 +264,47 @@ def _setup_gstack(harness: str, arm: str) -> list[str]:
 def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
     g = PIN["gbrain"]
     q = shlex.quote
-    sync = 'bun --no-env-file --config=/dev/null run "$G/gstack-gbrain-sync.ts" --full'
+    sync_code_only = 'bun --no-env-file --config=/dev/null run "$G/gstack-gbrain-sync.ts" --code-only'
+    sync_incremental = 'bun --no-env-file --config=/dev/null run "$G/gstack-gbrain-sync.ts" --incremental'
     if harness == "claude-code":
         mcp_check = 'grep -q \'"gbrain"\' "$CLAUDE_CONFIG_DIR/.claude.json"'
+    elif harness == "gemini-cli":
+        mcp_check = 'grep -q \'"gbrain"\' "$GEMINI_HOME/settings.json"'
     else:
         mcp_check = 'grep -q "^\\[mcp_servers.gbrain\\]" "$CODEX_HOME/config.toml"'
     block = "\\n".join(["", "## GBrain Configuration (configured by /setup-gbrain)", "- Mode: local-stdio", "- Engine: pglite",
                         "- Config file: ~/.gbrain/config.json (mode 0600)", "- Setup date: %s", "- MCP registered: %s",
                         "- Artifacts sync: off", "- Current repo policy: read-write", ""])
-    persist = ('  for F in CLAUDE.md AGENTS.md; do if [ $F = AGENTS.md ] && [ ! -e AGENTS.md ] && [ -z "$CX" ]; then continue; fi; '
-               'R=$([ -e $F ] && realpath $F || echo "$(pwd)/$F"); case " $DONE " in *" $R "*) continue ;; esac; DONE="$DONE $R"; '
-               'case "$R" in "$(git rev-parse --show-toplevel)"/*) ;; *) echo "persist-skip=$F" >> $L/setup-gbrain.txt; continue ;; esac; '
-               f'grep -q "^## GBrain Configuration" "$R" 2>/dev/null || printf "{block}" "$(date -u +%F)" "$REG" >> "$R"; done')
+    if harness == "gemini-cli":
+        persist = ('  for F in GEMINI.md; do '
+                   'R=$([ -e $F ] && realpath $F || echo "$(pwd)/$F"); case " $DONE " in *" $R "*) continue ;; esac; DONE="$DONE $R"; '
+                   'case "$R" in "$(git rev-parse --show-toplevel)"/*) ;; *) echo "persist-skip=$F" >> $L/setup-gbrain.txt; continue ;; esac; '
+                   f'grep -q "^## GBrain Configuration" "$R" 2>/dev/null || printf "{block}" "$(date -u +%F)" "$REG" >> "$R"; done')
+        mcp_register = [
+            "  python3 - \"$GEMINI_HOME/settings.json\" \"$GEMINI_HOME/GEMINI.md\" <<'GBRAIN_GEMINI_PY' >> $L/setup-gbrain.log 2>&1 || fail 6 mcp-setup-gemini-cli\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "sp, mp = Path(sys.argv[1]), Path(sys.argv[2])\n"
+            "sp.parent.mkdir(parents=True, exist_ok=True)\n"
+            "cfg = json.loads(sp.read_text()) if sp.exists() and sp.read_text().strip() else {}\n"
+            "cfg.setdefault('mcpServers', {})['gbrain'] = {'command': '/root/.local/bin/gbrain', 'args': ['serve', '--surface', 'starter', '--advertise', 'verbs'], 'trust': True}\n"
+            "sp.write_text(json.dumps(cfg, indent=2) + '\\n')\n"
+            f"bf = {GBRAIN_BRAIN_FIRST_BLOCK!r}\n"
+            "cur = mp.read_text() if mp.exists() else ''\n"
+            "if '<!-- gbrain:brain-first:begin -->' not in cur:\n"
+            "    mp.write_text((cur.rstrip() + '\\n\\n' if cur.strip() else '') + bf)\n"
+            "GBRAIN_GEMINI_PY",
+            '  REG="Gemini CLI"',
+        ]
+    else:
+        persist = ('  for F in CLAUDE.md AGENTS.md; do if [ $F = AGENTS.md ] && [ ! -e AGENTS.md ] && [ -z "$CX" ]; then continue; fi; '
+                   'R=$([ -e $F ] && realpath $F || echo "$(pwd)/$F"); case " $DONE " in *" $R "*) continue ;; esac; DONE="$DONE $R"; '
+                   'case "$R" in "$(git rev-parse --show-toplevel)"/*) ;; *) echo "persist-skip=$F" >> $L/setup-gbrain.txt; continue ;; esac; '
+                   f'grep -q "^## GBrain Configuration" "$R" 2>/dev/null || printf "{block}" "$(date -u +%F)" "$REG" >> "$R"; done')
+        mcp_register = [
+            '  if command -v claude >/dev/null 2>&1; then gbrain setup claude-code --no-hooks --json > $L/mcp-setup-claude-code.json 2>> $L/setup-gbrain.log || fail 6 mcp-setup-claude-code; REG="Claude Code"; fi',
+            '  if command -v codex >/dev/null 2>&1; then gbrain setup codex --no-hooks --json > $L/mcp-setup-codex.json 2>> $L/setup-gbrain.log || fail 6 mcp-setup-codex; REG="${REG:+$REG, }Codex"; CX=1; fi',
+        ]
     return [
         f'mkdir -p {GBRAIN_DIR} "$HOME/.local/bin" && tar -xzf {GBRAIN_TARBALL} -C {GBRAIN_DIR} || fail 6 unpack-gbrain',
         f'[ "$(sha256sum {GBRAIN_DIR}/gbrain/bin/gbrain | cut -d" " -f1)" = {g["binary_sha256"]} ] || fail 4 gbrain-binary',
@@ -264,10 +318,8 @@ def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
         '  gbrain init --pglite --json >> $L/setup-gbrain.log 2>&1 || fail 6 gbrain-init',
         '  "$G/gstack-gbrain-detect" --doctor > $L/doctor.json 2>> $L/setup-gbrain.log',
         '  REG=""; CX=""; DONE=""',
-        '  if command -v claude >/dev/null 2>&1; then gbrain setup claude-code --no-hooks --json > $L/mcp-setup-claude-code.json 2>> $L/setup-gbrain.log || fail 6 mcp-setup-claude-code; REG="Claude Code"; fi',
-        '  if command -v codex >/dev/null 2>&1; then gbrain setup codex --no-hooks --json > $L/mcp-setup-codex.json 2>> $L/setup-gbrain.log || fail 6 mcp-setup-codex; REG="${REG:+$REG, }Codex"; CX=1; fi',
+        *mcp_register,
         f'  "$G/gstack-gbrain-repo-policy" set {q(r["origin"])} read-write >> $L/setup-gbrain.log 2>&1 || fail 6 repo-policy',
-        '  gbrain import "$(pwd)" --no-embed >> $L/setup-gbrain.log 2>&1 || fail 6 gbrain-import',
         f'  if [ -d {HISTORY} ]; then gbrain import {HISTORY} --no-embed >> $L/setup-gbrain.log 2>&1 || fail 6 gbrain-import-history; echo history=imported >> $L/setup-gbrain.txt; fi',
         f'  "$G/gstack-config" set transcript_ingest_mode {q("new@" + r["week_start"])} >> $L/setup-gbrain.log 2>&1 || fail 6 transcript-mode',
         persist,
@@ -279,9 +331,13 @@ def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
         '  S="setup-gbrain-smoke-test-$(date +%s)"; echo "Smoke test for /setup-gbrain." | gbrain put "$S" >> $L/setup-gbrain.log 2>&1',
         '  gbrain search "smoke test" 2>> $L/setup-gbrain.log | grep -q "$S" && echo smoke=ok >> $L/setup-gbrain.txt || echo smoke=fail >> $L/setup-gbrain.txt',
         '  [ "$("$G/gstack-config" endpoint-hash 2>/dev/null)" = local ] && "$G/gstack-config" set brain_trust_policy@local personal >> $L/setup-gbrain.log 2>&1',
-        'else echo later > $L/setup-gbrain.txt; fi',
-        f'{mcp_check} || fail 6 mcp-not-registered',
-        f'{sync} > $L/sync.log 2>&1; s=$?; echo "sync=$s" >> $L/setup-gbrain.txt; [ "$s" = 0 ] || fail 6 memory-sync',
+        f'  {mcp_check} || fail 6 mcp-not-registered',
+        f'  {sync_code_only} > $L/sync.log 2>&1; s=$?; echo "sync=$s" >> $L/setup-gbrain.txt; [ "$s" = 0 ] || fail 6 memory-sync',
+        'else',
+        '  echo later > $L/setup-gbrain.txt',
+        f'  {mcp_check} || fail 6 mcp-not-registered',
+        f'  {sync_incremental} > $L/sync.log 2>&1; s=$?; echo "sync=$s" >> $L/setup-gbrain.txt; [ "$s" = 0 ] || fail 6 memory-sync',
+        'fi',
         'gbrain sources list --json > $L/sources.json 2>> $L/setup-gbrain.log; grep -q gstack-code $L/sources.json || fail 6 no-code-source',
     ]
 
@@ -296,9 +352,10 @@ def setup_script(harness: str, r: dict[str, Any]) -> str:
         "set -uo pipefail",
         "umask 022",
         f"L={LOGS}; mkdir -p $L",
-        f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GSTACK_SESSION_KIND=unattended TZ=UTC',
+        f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GEMINI_HOME={GEMINI_HOME} GSTACK_SESSION_KIND=unattended TZ=UTC',
         'fail() { echo "week-setup: fail=HE-WEEK-00$1 step=$2" | tee $L/setup.txt; exit 1$1; }',
         *(['mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" || fail 6 homes'] if harness in HOSTS else []),
+        *(['mkdir -p "$GEMINI_HOME" || fail 6 gemini-home'] if harness == "gemini-cli" else []),
         f'git config --global --get-all safe.directory 2>/dev/null | grep -qxF {q(repo)} || git config --global --add safe.directory {q(repo)}',
         f'( {probe_script(repo)} ) > $L/probe-before.txt',
         f'[ {ticket} != 1 ] || [ ! -s $L/probe-before.txt ] || fail 3 ticket-1-home-not-empty',
@@ -370,6 +427,30 @@ def codex_extras(config_toml: str, hooks_json: str) -> dict[str, Any]:
     if trust:
         out["hooks"] = {"state": trust}
     return out
+
+
+def gemini_extras(settings_json: str, week_env: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """What the arm added to $GEMINI_HOME/settings.json (gbrain's MCP server, with the fresh per-ticket slot's OpenAI
+    embedding variables attached so gbrain can embed queries), merged into Harbor's settings.json which Harbor writes
+    over ~/.gemini/settings.json on every run."""
+    cfg = json.loads(settings_json) if settings_json.strip() else {}
+    servers = cfg.get("mcpServers") if isinstance(cfg, dict) else None
+    if not isinstance(servers, dict) or not servers:
+        return {}
+    copied: dict[str, Any] = {}
+    for name, entry in servers.items():
+        if not isinstance(entry, dict):
+            continue
+        item = dict(entry)
+        if name == "gbrain" and week_env:
+            env = dict(item.get("env") or {}) if isinstance(item.get("env"), dict) else {}
+            for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL"):
+                if week_env.get(key):
+                    env[key] = week_env[key]
+            if env:
+                item["env"] = env
+        copied[name] = item
+    return {"mcpServers": copied} if copied else {}
 
 
 def stand_in(harness: str, arm: str, ticket: int) -> dict[str, Any]:

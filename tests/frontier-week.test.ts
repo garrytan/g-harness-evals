@@ -1626,4 +1626,128 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     expect(r.code).toBe(0);
     expect(r.out.trim()).toBe('ok');
   });
+
+  test('week_arms.py history-first embed alignment runs embed before --code-only on t1 and --incremental on t2+', () => {
+    for (const h of ['claude-code', 'codex', 'gemini-cli'] as const) {
+      for (const arm of ['gbrain', 'both'] as const) {
+        const s = sh(['python3', join(REPO, 'scripts/frontier-harbor/week_arms.py'), 'setup', h, arm, '1']);
+        expect(s.code).toBe(0);
+        expect(sh(['bash', '-n'], undefined, s.out).code).toBe(0);
+        expect(s.out).not.toContain('gbrain import "$(pwd)"');
+        const embedIdx = s.out.indexOf('gbrain embed --stale --yes');
+        const codeOnlyIdx = s.out.indexOf('gstack-gbrain-sync.ts" --code-only');
+        const incrIdx = s.out.indexOf('gstack-gbrain-sync.ts" --incremental');
+        expect(embedIdx).toBeGreaterThan(0);
+        expect(codeOnlyIdx).toBeGreaterThan(embedIdx);
+        expect(incrIdx).toBeGreaterThan(codeOnlyIdx);
+      }
+    }
+  });
+
+  test('R150 Gemini 4 Neon week-wiring: week_arms.py, week.ts, week-plan.ts, and week-pilot-evidence.py', () => {
+    // 1. week_arms.py renders valid bash for all 5 Gemini CLI arms, with MCP + GEMINI.md + --host gemini
+    for (const arm of ['plain', 'plain-told', 'gstack', 'gbrain', 'both'] as const) {
+      const s = sh(['python3', join(REPO, 'scripts/frontier-harbor/week_arms.py'), 'setup', 'gemini-cli', arm, '1']);
+      expect(s.code).toBe(0);
+      expect(sh(['bash', '-n'], undefined, s.out).code).toBe(0);
+      expect(s.out).toContain('mkdir -p "$GEMINI_HOME" || fail 6 gemini-home');
+      expect(s.out).toContain('$HOME/.gemini/skills/gstack');
+      if (arm === 'gstack' || arm === 'both') {
+        expect(s.out).toContain('./setup --host gemini');
+        expect(s.out).toContain('told-skill-gstack-build-check-missing');
+        expect(s.out).toContain('told-skill-gstack-review-missing');
+        expect(s.out).toContain('told-skill-gstack-learn-missing');
+      }
+      if (arm === 'gbrain' || arm === 'both') {
+        expect(s.out).toContain('mcp-setup-gemini-cli');
+        expect(s.out).toContain('<!-- gbrain:brain-first:begin -->');
+        expect(s.out).toContain('for F in GEMINI.md; do');
+        expect(s.out).toContain('grep -q \'"gbrain"\' "$GEMINI_HOME/settings.json"');
+      }
+    }
+
+    // 2. gemini_extras merges per-ticket OpenAI embedding env without mutating input, and rewrite_instruction_exec handles gemini --yolo
+    const py = [
+      'import json, sys; sys.path.insert(0, sys.argv[1]); import week_arms as wk',
+      'base = json.dumps({"mcpServers": {"gbrain": {"command": "/root/.local/bin/gbrain", "args": ["serve", "--surface", "starter", "--advertise", "verbs"], "trust": True}}})',
+      'ext = wk.gemini_extras(base, {"OPENAI_API_KEY": "tok-123", "OPENAI_BASE_URL": "http://172.17.0.1:8790/t1/openai/v1"})',
+      'assert ext["mcpServers"]["gbrain"]["trust"] is True',
+      'assert ext["mcpServers"]["gbrain"]["env"] == {"OPENAI_API_KEY": "tok-123", "OPENAI_BASE_URL": "http://172.17.0.1:8790/t1/openai/v1"}',
+      'assert wk.gemini_extras("{}", {"OPENAI_API_KEY": "x"}) == {}',
+      'big = "x" * 250000',
+      'gm_cmd = f"mkdir -p /logs/agent; if [ -s ~/.nvm/nvm.sh ]; then . ~/.nvm/nvm.sh; fi; gemini --yolo --model=harbor-gemini-4-neon-high --prompt=\x27{big}\x27 2>&1 </dev/null | stdbuf -oL tee /logs/agent/gemini-cli.txt"',
+      'out_cmd, out_env = wk.rewrite_instruction_exec("gemini-cli", gm_cmd, {"GEMINI_CLI_TRUST_WORKSPACE": "true"})',
+      'assert len(out_cmd) < 400 and "--prompt=\x27\x27 < /run/he-week/instruction.md 2>&1 | stdbuf -oL tee /logs/agent/gemini-cli.txt" in out_cmd',
+      'assert out_env == {"GEMINI_CLI_TRUST_WORKSPACE": "true"}',
+      'try:',
+      '    wk.rewrite_instruction_exec("gemini-cli", "gemini --yolo --model=x", {})',
+      '    raise SystemExit("expected HE-WEEK-007")',
+      'except wk.WeekRefused as e:',
+      '    assert e.code == "HE-WEEK-007"',
+      'print("ok")',
+    ].join('\n');
+    const rPy = sh(['python3', '-c', py, join(REPO, 'scripts/frontier-harbor')]);
+    expect(rPy.code).toBe(0);
+    expect(rPy.out.trim()).toBe('ok');
+
+    // 3. weekHarnessDockerfile installs @google/gemini-cli when given, MEMORY_FILES/KEPT carry GEMINI.md + .gemini/, and loadWeekPlan accepts gemini-cli
+    const df = weekHarnessDockerfile('week-window-x:abc', { 'claude-code': '2.1.322', codex: '0.172.0', 'gemini-cli': '0.68.0' });
+    expect(df).toContain('@google/gemini-cli@0.68.0');
+    const rst = resetScript({ workRoot: '/work', repo: 'r', bundle: '/b', carry: '/c', branch: 'main', base: 'a'.repeat(40), prev: null, origin: 'https://example/r.git', later: [] });
+    expect(rst).toContain('GEMINI.md');
+    expect(rst).toContain("'/.gemini/'");
+    expect(instruction({ harness: 'gemini-cli', arm: 'gstack', ticket: ticket(1), total: 2, text: 'Fix it.', feedback: null })).toContain('gstack-build-check');
+    expect(instruction({ harness: 'gemini-cli', arm: 'plain-told', ticket: ticket(1), total: 2, text: 'Fix it.', feedback: null })).toContain('GEMINI.md');
+    const gpDir = mkdtempSync(join(tmpdir(), 'wk-gemini-plan-'));
+    try {
+      const wDir = join(gpDir, 'win');
+      mkdirSync(join(wDir, 'tests/hidden'), { recursive: true });
+      writeFileSync(join(wDir, 'Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(wDir, 't1.md'), 'Fix bug\n');
+      writeFileSync(join(wDir, 'tests/test.sh'), '#!/bin/sh\n');
+      writeFileSync(join(wDir, 'tests/hidden/t.txt'), 'ok\n');
+      mkdirSync(join(wDir, 'bundles'), { recursive: true });
+      writeFileSync(join(wDir, 'bundles/b1.bundle'), 'x');
+      writeFileSync(join(wDir, 'window.json'), JSON.stringify({
+        window: 'w1', repo: 'o/r', url: 'https://example/r.git', licence: 'MIT', kind: 'Go tool', workdir: '/work/r',
+        image: { recipe: 'Dockerfile' }, install: 'true',
+        tickets: [{ k: 1, ticket_id: 'w1-t1', base_commit: 'a'.repeat(40), merge_commit: 'b'.repeat(40), instruction_ref: 't1.md', hidden_test_files: ['hidden/t.txt'], f2p: ['t1'], p2p_cmd: 'true' }],
+      }));
+      const pf = join(gpDir, 'prereg.json');
+      writeFileSync(pf, JSON.stringify({
+        schema: 'frontier-harbor-week/1', run_id: 'gm-week-test', pin: WEEK_PIN,
+        windows: [{ id: 'w1', dir: wDir }], runs_per_window: 1,
+        cells: [
+          { id: 'gm-neon-plain', harness: 'gemini-cli', model: 'google:gemini-4-neon', arm: 'plain', lease_usd: 4 },
+          { id: 'gm-neon-both', harness: 'gemini-cli', model: 'google:gemini-4-neon', arm: 'both', lease_usd: 6 },
+        ],
+        lease_usd_per_week_run: 0, cap_usd: 10, reserve_usd: 0, agent_timeout_sec: 1800, verifier_timeout_sec: 1800,
+        shards: [{ name: 's1', week_runs: ['gm-neon-plain/w1/r1', 'gm-neon-both/w1/r1'] }],
+      }));
+      const loaded = loadWeekPlan(pf);
+      expect(loaded.prereg.cells.map((c) => c.harness)).toEqual(['gemini-cli', 'gemini-cli']);
+    } finally {
+      rmSync(gpDir, { recursive: true, force: true });
+    }
+
+    // 4. week-pilot-evidence.py detects Gemini CLI activate_skill, run_shell_command, .gemini/skills/, and mcp_gbrain_*
+    const evPy = [
+      'import importlib.util, json, sys',
+      'spec = importlib.util.spec_from_file_location("wpe", sys.argv[1])',
+      'wpe = importlib.util.module_from_spec(spec); spec.loader.exec_module(wpe)',
+      'assert wpe.is_gstack_activation("activate_skill", {"name": "gstack-review"})',
+      'assert wpe.is_gstack_activation("activate_skill", {"name": "gstack-build-check"})',
+      'assert not wpe.is_gstack_activation("activate_skill", {"name": "gstack-setup-gbrain"})',
+      'assert wpe.is_gstack_activation("read_file", {"file_path": "/root/.gemini/skills/gstack-learn/SKILL.md"})',
+      'assert wpe.is_gstack_activation("run_shell_command", {"command": "cat ~/.gemini/skills/gstack-review/SKILL.md"})',
+      'assert wpe.is_gstack_activation("grep_search", {"path": "/root/.gemini/skills/gstack-review"})',
+      'assert not wpe.is_gstack_activation("run_shell_command", {"command": "ls /root/.gemini/skills/gstack-review"})',
+      'assert wpe.GBRAIN.search("mcp_gbrain_recall") and wpe.GBRAIN_CALL.search("mcp_gbrain_recall")',
+      'assert "activate_skill" in wpe._SKILL_TOOLS',
+      'print("ok")',
+    ].join('\n');
+    const rEv = sh(['python3', '-c', evPy, join(REPO, 'scripts/frontier-harbor/week-pilot-evidence.py')]);
+    expect(rEv.code).toBe(0);
+    expect(rEv.out.trim()).toBe('ok');
+  });
 });

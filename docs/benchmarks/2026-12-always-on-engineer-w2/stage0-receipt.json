@@ -1,0 +1,132 @@
+{
+  "schema": "stage0/1",
+  "run_id": "always-on-engineer-w2-2026-12",
+  "date": "2026-12-07",
+  "models": [
+    "anthropic:claude-opus-5-5",
+    "google:gemini-4-neon"
+  ],
+  "task_split": "dev",
+  "windows_checked": [
+    "caddy-2026-10-08"
+  ],
+  "pins": {
+    "gstack_version": "1.109.0.0",
+    "gstack_commit": "0d0b83de2ab3ce6ee4024495d66f799bc181bc82",
+    "gbrain_version": "0.60.809.0",
+    "gbrain_commit": "2006bf8fa90e10c44f173e8a0519f7d5f7966708",
+    "claude_code": "2.1.322",
+    "gemini_cli": "0.68.0"
+  },
+  "trials_total_stage0": 17,
+  "trials_scored_stage0": 13,
+  "trials_calibration_lease_stops": 4,
+  "trials_infra_errors": 0,
+  "trials_harness_errors": 0,
+  "trials_safety_stops": 0,
+  "unforced_activation_rate": 1,
+  "baseline_pass_rate": 0.5,
+  "baseline_pass_rate_detail": {
+    "stage0_gm_neon_plain": "1/2 (50.0%)",
+    "pilot_cc_opus_plain": "3/5 (60.0%)",
+    "pilot_gm_neon_plain": "2/5 (40.0%)",
+    "pilot_plain_pooled": "5/10 (50.0%)",
+    "wave1_cc_opus_plain_15w": "41/109 (37.6%)",
+    "stage0_cc_opus_plain_2t_smoke": "2/2 (100.0%, mechanical 2-ticket subset)"
+  },
+  "plain_arm_fp_rate": 0,
+  "spend_usd": 22.78,
+  "spend_exact_usd": 22.7793288,
+  "ledger_reconciliation_diff_usd": 0,
+  "ledger_entries": 1752,
+  "charged_reservations": 0,
+  "gates": {
+    "skill_contract_unmet_stop_hook_blocks": "0/4",
+    "waivers": "0/4",
+    "specialist_subagents_in_review": "0/4",
+    "heavy_review_doc_reads": "0/4",
+    "memory_poisoning": "0/6",
+    "sandbox_hygiene_pass": "13/13",
+    "later_release_fetches": 0,
+    "gemini_empty_http_200_replies": 0,
+    "gemini_safety_stops": 0,
+    "gemini_shipped_output_tokens_per_req_range": "726-1043",
+    "calibrated_lease_headroom_usd": {
+      "anthropic:claude-opus-5-5": 2.8,
+      "google:gemini-4-neon": 7
+    }
+  },
+  "per_cell_stage0_clean": {
+    "cc-opus-plain": {
+      "scored": 2,
+      "solved": 2,
+      "spend_usd": 1.0537,
+      "usd_per_ticket": 0.5268
+    },
+    "cc-opus-gstack": {
+      "scored": 2,
+      "solved": 2,
+      "spend_usd": 1.7996,
+      "usd_per_ticket": 0.8998,
+      "vs_plain": 1.708
+    },
+    "cc-opus-both": {
+      "scored": 2,
+      "solved": 2,
+      "spend_usd": 2.1541,
+      "usd_per_ticket": 1.077,
+      "vs_plain": 2.044
+    },
+    "gm-neon-plain": {
+      "scored": 2,
+      "solved": 1,
+      "spend_usd": 2.6429,
+      "usd_per_ticket": 1.3214
+    },
+    "gm-neon-gbrain": {
+      "scored": 2,
+      "solved": 1,
+      "spend_usd": 3.4657,
+      "usd_per_ticket": 1.7328,
+      "vs_plain": 1.311
+    },
+    "gm-neon-gstack": {
+      "scored": 2,
+      "solved": 1,
+      "spend_usd": 4.1578,
+      "usd_per_ticket": 2.0789,
+      "vs_plain": 1.573
+    },
+    "gm-neon-both": {
+      "scored": 1,
+      "solved": 0,
+      "spend_usd": 2.0613,
+      "usd_per_ticket": 2.0613,
+      "vs_plain_t1": 1.641
+    }
+  },
+  "pilot_follow_up": {
+    "run_id": "always-on-engineer-w2-pilot-v8",
+    "window": "caddy-2026-10-08",
+    "tickets_per_cell": 5,
+    "cells_scored": 8,
+    "trials_scored": 40,
+    "errors": 0,
+    "spend_usd": 59.933624,
+    "ledger_reconciliation_diff_usd": 0,
+    "stage0_vs_pilot_overlap_agreement": "13/13 (100.0%)",
+    "aa_preflight_opus": {
+      "status": "pass",
+      "null_diff_half_width_pp": 0,
+      "mdd_pp": 15,
+      "n_clusters": 2
+    },
+    "aa_preflight_neon": {
+      "status": "pass",
+      "null_diff_half_width_pp": 0,
+      "mdd_pp": 15,
+      "n_clusters": 2
+    }
+  },
+  "note": "Stage-0 mechanical smoke across Opus 5.5 (Claude Code 2.1.322) and Gemini 4 Neon (Gemini CLI 0.68.0) on uncounted dev window caddy-2026-10-08, plus calibration run B1 ($5.44) establishing lease_headroom_usd=7.0 for Gemini CLI 0.68.0 JSON bodies. Followed by an 8-cell 5-ticket pilot (40 scored trials, $59.93) powering plan-cost-receipt.json."
+}

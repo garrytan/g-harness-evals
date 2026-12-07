@@ -25,7 +25,7 @@ from typing import Any
 GSTACK = re.compile(r"gstack", re.I)
 GBRAIN = re.compile(r"gbrain", re.I)
 # A gbrain call: an MCP tool named mcp__gbrain__* (Claude Code's tool name, or inside Codex's code-mode exec input) or the CLI.
-GBRAIN_CALL = re.compile(r"mcp__gbrain__|\bgbrain\s")
+GBRAIN_CALL = re.compile(r"mcp_{1,2}gbrain_{1,2}|\bgbrain\s")
 # gstack activation rules: actual invocations of installed gstack skills, reads of gstack SKILL.md / sections/*.md,
 # or execution of a gstack-* helper binary in command position. Matches against the installed gstack skill inventory
 # so local non-gstack skills (e.g. local-project-skill), gbrain-arm setup/sync helpers (setup-gbrain, sync-gbrain,
@@ -43,15 +43,15 @@ _GSTACK_SKILLS = frozenset({
     "setup-browser-cookies", "setup-deploy", "ship", "skillify", "spec", "test-audit", "ubicloud", "unfreeze",
     "write-skill",
 })
-_SKILL_TOOLS = frozenset({"Skill", "skill", "skill_view"})
+_SKILL_TOOLS = frozenset({"Skill", "skill", "skill_view", "activate_skill"})
 _READ_TOOLS = frozenset({"Read", "read_file", "view_file", "open_file", "files"})
-_SEARCH_TOOLS = frozenset({"Grep", "grep", "ripgrep", "search_files"})
-_SHELL_TOOLS = frozenset({"Bash", "bash", "exec", "exec_command", "shell", "shell_command", "local_shell", "run_command", "terminal", "execute"})
+_SEARCH_TOOLS = frozenset({"Grep", "grep", "ripgrep", "search_files", "grep_search"})
+_SHELL_TOOLS = frozenset({"Bash", "bash", "exec", "exec_command", "shell", "shell_command", "local_shell", "run_command", "run_shell_command", "terminal", "execute"})
 _GSTACK_SKILL_DOC_RE = re.compile(
-    r"(?:(?:^|[\s'\"/(=])(?:(?:\.codex|\.agents)/skills/(?:gstack(?:/([\w.-]+))?|gstack-([\w.-]+))|\.claude/skills/(?:gstack(?:/([\w.-]+))?|([\w.-]+)))|/opt/gstack-bundle/gstack(?:/([\w.-]+))?)/(?:SKILL\.md|sections/[\w.-]+\.md)(?=$|[\s'\"\\);|&])"
+    r"(?:(?:^|[\s'\"/(=])(?:(?:\.codex|\.agents|\.gemini)/skills/(?:gstack(?:/([\w.-]+))?|gstack-([\w.-]+))|\.claude/skills/(?:gstack(?:/([\w.-]+))?|([\w.-]+)))|/opt/gstack-bundle/gstack(?:/([\w.-]+))?)/(?:SKILL\.md|sections/[\w.-]+\.md)(?=$|[\s'\"\\);|&])"
 )
 _GSTACK_SKILL_DIR_RE = re.compile(
-    r"(?:(?:^|[\s'\"/(=])(?:(?:\.codex|\.agents)/skills/(?:gstack(?:/([\w.-]+))?|gstack-([\w.-]+))|\.claude/skills/(?:gstack(?:/([\w.-]+))?|([\w.-]+)))|/opt/gstack-bundle/gstack(?:/([\w.-]+))?)/?(?=$|[\s'\"\\);|&])"
+    r"(?:(?:^|[\s'\"/(=])(?:(?:\.codex|\.agents|\.gemini)/skills/(?:gstack(?:/([\w.-]+))?|gstack-([\w.-]+))|\.claude/skills/(?:gstack(?:/([\w.-]+))?|([\w.-]+)))|/opt/gstack-bundle/gstack(?:/([\w.-]+))?)/?(?=$|[\s'\"\\);|&])"
 )
 def _split_shell_segments(cmd: str) -> list[str]:
     """Split a shell command on unquoted ;, &&, ||, |, and newlines while preserving quoted scripts."""
@@ -626,7 +626,7 @@ def ticket_evidence(week_run: Path, rec: dict[str, Any], harness: str) -> dict[s
     t["transcript_captured"] = captured
     t["tool_calls"] = len(calls)
     t["gstack_calls"] = sum(1 for f, a in calls if is_gstack_activation(f, a))
-    t["skill_calls"] = sum(1 for f, _ in calls if f == "Skill")
+    t["skill_calls"] = sum(1 for f, _ in calls if f in _SKILL_TOOLS)
     t["gbrain_calls"] = sum(1 for f, a in calls if GBRAIN.search(f) or GBRAIN_CALL.search(json.dumps(a)))
     t["requests_mentioning"] = request_mentions(d, _expected_forwarded_requests(week_run, rec, d.name))
     wk = d / "agent" / "week"
