@@ -219,6 +219,31 @@ describe('google:gemini-4-neon on the frontier Harbor path', () => {
     expect(badCodex.clean).toBe(false);
     expect(badCodex.host.found).toContain(join(codexDirty, '.codex', 'skills', 'gstack-review'));
 
+    const hermesDirty = join(tmp, `hermes-dirty-${++seq}`);
+    mkdirSync(join(hermesDirty, '.hermes', 'skills', 'gstack-ship'), { recursive: true });
+    const badHermes = runHostPreflight(hermesDirty, []);
+    expect(badHermes.clean).toBe(false);
+    expect(badHermes.host.found).toContain(join(hermesDirty, '.hermes', 'skills', 'gstack-ship'));
+
+    const agentsDirty = join(tmp, `agents-dirty-${++seq}`);
+    mkdirSync(join(agentsDirty, '.agents', 'skills', 'gstack-review'), { recursive: true });
+    const badAgents = runHostPreflight(agentsDirty, []);
+    expect(badAgents.clean).toBe(false);
+    expect(badAgents.host.found).toContain(join(agentsDirty, '.agents', 'skills', 'gstack-review'));
+
+    const stateDirty = join(tmp, `state-dirty-${++seq}`);
+    mkdirSync(join(stateDirty, '.gstack'), { recursive: true });
+    const badState = runHostPreflight(stateDirty, []);
+    expect(badState.clean).toBe(false);
+    expect(badState.host.found).toContain(join(stateDirty, '.gstack'));
+
+    const nonDirSkills = join(tmp, `nondir-skills-${++seq}`);
+    mkdirSync(join(nonDirSkills, '.claude'), { recursive: true });
+    writeFileSync(join(nonDirSkills, '.claude', 'skills'), 'not-a-directory');
+    const badNonDir = runHostPreflight(nonDirSkills, []);
+    expect(badNonDir.clean).toBe(false);
+    expect(badNonDir.host.found).toContain(join(nonDirSkills, '.claude', 'skills'));
+
     const missingOut = spawnSync('bun', [join(HERE, 'clean-arm-preflight.ts')], { env: { PATH }, encoding: 'utf8' });
     expect(missingOut.status).toBe(2);
   });

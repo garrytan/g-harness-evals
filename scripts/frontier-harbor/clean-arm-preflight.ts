@@ -7,7 +7,7 @@
  *
  *   bun scripts/frontier-harbor/clean-arm-preflight.ts --out <file.json> [--home <dir>]
  */
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 
@@ -25,19 +25,33 @@ export interface PreflightReport {
 }
 
 export function hostPreflight(home = homedir(), driveRoots = [DEFAULT_DRIVE_ROOT]): Side {
+  const skillRoots = [
+    join(home, '.claude', 'skills'),
+    join(home, '.codex', 'skills'),
+    join(home, '.hermes', 'skills'),
+    join(home, '.agents', 'skills'),
+  ];
   const checked = [...new Set([
     join(home, '.capy', 'drive'),
     ...driveRoots,
     join(home, '.local', 'share', 'gstack'),
-    join(home, '.claude', 'skills', 'gstack'),
-    join(home, '.codex', 'skills', 'gstack'),
+    join(home, '.gstack'),
+    ...skillRoots.map(d => join(d, 'gstack')),
   ])];
   const found = checked.filter(p => existsSync(p));
-  for (const skills of [join(home, '.claude', 'skills'), join(home, '.codex', 'skills')]) {
+  for (const skills of skillRoots) {
     if (!existsSync(skills)) continue;
-    for (const entry of readdirSync(skills)) {
-      const full = join(skills, entry);
-      if (GSTACK_WORD.test(entry) && !found.includes(full)) found.push(full);
+    try {
+      if (!statSync(skills).isDirectory()) {
+        if (!found.includes(skills)) found.push(skills);
+        continue;
+      }
+      for (const entry of readdirSync(skills)) {
+        const full = join(skills, entry);
+        if (GSTACK_WORD.test(entry) && !found.includes(full)) found.push(full);
+      }
+    } catch {
+      if (!found.includes(skills)) found.push(skills);
     }
   }
   return { checked, found };
