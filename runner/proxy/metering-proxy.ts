@@ -258,7 +258,10 @@ export const OPENROUTER_MAX_OUTPUT: Record<string, number> = {
 };
 /** The same output caps on the google route's native mode, by Gemini model id: Google's standard output limit, so a request
  *  that states none is sent with 65,536, not the run's larger cap, which Google would refuse. */
-export const GEMINI_MAX_OUTPUT: Record<string, number> = Object.fromEntries(Object.entries(OPENROUTER_MAX_OUTPUT).map(([m, n]) => [m.replace(/^google\//, ''), n]));
+export const GEMINI_MAX_OUTPUT: Record<string, number> = {
+  ...Object.fromEntries(Object.entries(OPENROUTER_MAX_OUTPUT).map(([m, n]) => [m.replace(/^google\//, ''), n])),
+  'gemini-4-neon': 65_536,
+};
 type Send = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 /** Anthropic's token counter. Providers do not bill it. Only a lease proxy started with --free-count-tokens (the Lane B

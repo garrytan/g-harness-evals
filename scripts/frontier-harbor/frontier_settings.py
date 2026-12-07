@@ -501,7 +501,7 @@ PI_CATALOG_ROW = {"google/gemini-4-carbon": "chat:google/gemini-4-argon", "googl
 # Pi 1.5.0's google catalog (pi-ai dist/providers/data/google.json) has no Gemini 4 Carbon or Hydrogen row; both take its Gemini 4
 # Argon row ("chat:gemini-4-argon", api google-generative-ai), the same family on the same API: its thinkingLevelMap, and no compat.
 PI_GOOGLE_ARGON_ROW = {"thinkingLevelMap": {"off": None, "minimal": None, "low": "low", "medium": "medium", "high": "high", "xhigh": None, "max": None}}
-PI_GOOGLE_MODELS = {"gemini-4-carbon": PI_GOOGLE_ARGON_ROW, "gemini-4-hydrogen": PI_GOOGLE_ARGON_ROW}
+PI_GOOGLE_MODELS = {"gemini-4-carbon": PI_GOOGLE_ARGON_ROW, "gemini-4-hydrogen": PI_GOOGLE_ARGON_ROW, "gemini-4-neon": PI_GOOGLE_ARGON_ROW}
 # Pi 1.5.0's own catalog row for Grok 4.7 on its xai provider (pi-ai dist/providers/data/xai.json, "chat:grok-4.7", api
 # openai-responses): its thinkingLevelMap and compat. Harbor's custom provider skips the catalog, so the entry carries them.
 PI_XAI_MODELS = {
