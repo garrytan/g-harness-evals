@@ -8,7 +8,7 @@
 
 ## The short version
 
-- **The harness decides what the model can see, and the harnesses decide very differently.** Same task, same model name, first request:
+- **The harness decides what the model can see, and the harnesses decide very differently.** Same `si-01` task prompt, first request (OpenClaw, Hermes, QM, Claude Code, Codex, and Harness Zero ran the full multi-user setup with the 15-tool `world-mcp` server attached; Pi and Gemini CLI ran standalone coding configs with the `si-01` prompt text only and no `world-mcp` server attached):
 
 | Harness | Tokens in the first request | System prompt | Tool schemas | Messages | Tools sent directly |
 |---|---|---|---|---|---|
@@ -18,8 +18,8 @@
 | QM v0.1.15, Claude Agent SDK engine | 24,935 | 1,391 | 19,256 | 4,288 | 29 |
 | QM main b6786d67, Pi engine (the only one) | 13,408 | 3,873 | 8,327 | 1,208 | 15, all QM's own; the 15 world tools are one line each in the system prompt, loaded through `tool_search` |
 | Claude Code 2.1.312 | 18,416 | 2,910 | 10,780 | 4,726 | 11 plus a deferred placeholder (24 more named in a message, loaded on request) |
-| Pi 1.5.0, on Opus 5.5 (local o200k_base estimate, not an Anthropic count; coding default is 1,368 tok) | 2,203 | 542 | 747 | 866 | 4 (`read`, `bash`, `edit`, `write`) plus 1 Anthropic-only deferred placeholder |
-| Gemini CLI 0.68.0, on Gemini 4 Carbon (local o200k_base estimate, not a Google count; frontier coding is 10,141 tok) | 10,974 | 6,150 | 3,564 | 1,020 | 13 coding tools (15 stock including web search/fetch); dynamic `<session_context>` in `contents[0]` |
+| Pi 1.5.0, on Opus 5.5 (local o200k_base estimate, `si-01` prompt text only, no `world-mcp` server attached; coding default is 1,368 tok) | 2,203 | 542 | 747 | 866 | 4 (`read`, `bash`, `edit`, `write`) plus 1 Anthropic-only deferred placeholder (no `world-mcp` attached; multi-user extension registers all 15 directly) |
+| Gemini CLI 0.68.0, on Gemini 4 Carbon (local o200k_base estimate, `si-01` prompt text only, no `world-mcp` server attached; frontier coding is 10,141 tok) | 10,974 | 6,150 | 3,564 | 1,020 | 13 coding tools (15 stock including web search/fetch; no `world-mcp` attached); dynamic `<session_context>` in `contents[0]` |
 | Codex 0.165.0, on GPT-6.1 Sol (local o200k_base estimate, not an OpenAI count) | 12,900 | 5,494 | 5,896 | 1,033 | 11, in one `additional_tools` item; `exec` documents 11 more inside its description; the 15 world tools are not named at all |
 | Harness Zero `zero-min` | 4,046 | 13 | 2,882 | 1,151 | 15, the world tools in full |
 | Harness Zero `zero-full` | 1,981 | 233 | 597 | 1,151 | 3 (`tool_search`, `call_tool`, `save_note`); the world tools are found through `tool_search` |

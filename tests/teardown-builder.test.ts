@@ -165,4 +165,35 @@ describe('scripts/anatomy/build-teardown.ts', () => {
       expect(text).not.toContain('Spend (internal)');
     }
   });
+
+  test('qualifies standalone si-01 tool surfaces, preserves withheld CIs, and avoids unescaped HTML tags', () => {
+    const data = collectTeardownData(REPO_ROOT);
+    const md = renderTeardownsMarkdown(data);
+
+    // Tool-surface qualification and accurate causal/follow framing
+    expect(md).toContain('no world-mcp');
+    expect(md).toContain('gates938-phase3');
+    expect(md).toContain('40 Bash');
+    expect(md).toContain('exact trigger not recorded in provider errors');
+    expect(md).toContain('+5.9 pts [+0.8 pts, +11.5 pts] on 135 bugs');
+    expect(md).not.toContain('dynamic <session_context>');
+    expect(md).toContain('dynamic `<session_context>`');
+
+    // Non-baseline row with withheld CI must not mislabel as 1.00x (baseline)
+    const mutated = structuredClone(data);
+    const nonBaseline = mutated.matchedCost.find((r) => r.harness !== r.baselineHarness)!;
+    nonBaseline.costMultiplierCi95 = null;
+    nonBaseline.usdPerSolveCi95 = null;
+    const mutatedMd = renderTeardownsMarkdown(mutated);
+    expect(mutatedMd).toContain(`${nonBaseline.costMultiplier.toFixed(2)}x [ci withheld]`);
+    expect(mutatedMd).toContain(`$${nonBaseline.usdPerSolve.toFixed(2)} [ci withheld]`);
+
+    // Escaped Mermaid tag and accurate Pi compat citations
+    const idealMd = readFileSync(join(REPO_ROOT, 'docs/harness-anatomy/ideal-harness.md'), 'utf8');
+    expect(idealMd).toContain('&lt;untrusted_context&gt;');
+    expect(idealMd).not.toContain('Tool runner with <untrusted_context>');
+    const piMd = readFileSync(join(REPO_ROOT, 'docs/harness-anatomy/pi.md'), 'utf8');
+    expect(piMd).toContain('harnesses/pi/config/models.anthropic.json');
+    expect(piMd).toContain('harnesses/pi/config/models.openai.json');
+  });
 });
