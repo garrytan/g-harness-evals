@@ -7,6 +7,7 @@ import { BudgetRun } from '../runner/ledger/budget-ledger.ts';
 import { CANONICAL_PRICING } from '../runner/pricing/model-pricing.ts';
 import { GEMINI_MAX_OUTPUT, MeteringProxy } from '../runner/proxy/metering-proxy.ts';
 import { loadPin } from '../scripts/frontier-harbor/materialize.ts';
+import { runHostPreflight } from '../scripts/frontier-harbor/clean-arm-preflight.ts';
 import { loadPlan } from '../scripts/frontier-harbor/plan.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -196,5 +197,20 @@ describe('google:gemini-4-neon on the frontier Harbor path', () => {
       proxy.stop();
       upstream.stop(true);
     }
+  });
+
+  test('clean-arm-preflight passes on a clean host and flags gstack or drive directories', () => {
+    const cleanHome = join(tmp, `clean-home-${++seq}`);
+    mkdirSync(cleanHome, { recursive: true });
+    const ok = runHostPreflight(cleanHome, []);
+    expect(ok.clean).toBe(true);
+    expect(ok.schema).toBe('harness-evals/clean-arm-preflight@1');
+    expect(ok.host.found).toEqual([]);
+
+    const dirtyHome = join(tmp, `dirty-home-${++seq}`);
+    mkdirSync(join(dirtyHome, '.local', 'share', 'gstack'), { recursive: true });
+    const bad = runHostPreflight(dirtyHome, []);
+    expect(bad.clean).toBe(false);
+    expect(bad.host.found).toContain(join(dirtyHome, '.local', 'share', 'gstack'));
   });
 });
