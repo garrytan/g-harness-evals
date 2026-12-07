@@ -54,7 +54,7 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     expect(md).toContain('| GPT-6.1 Sol | Codex | 0.165.0 | 83.7% [74.0%, 92.3%] | 87 / 104 | $0.31 [$0.23, $0.40] | 1.35x [1.14x, 1.59x] |');
     expect(md).toContain('| GPT-6.1 Sol | Hermes Agent | v2026.9.24 | 85.6% [76.9%, 93.3%] | 88 / 103 | $0.37 [$0.28, $0.50] | 1.65x [1.38x, 1.95x] |');
     expect(md).toContain('| GPT-6.1 Sol | OpenClaw | 2026.10.6 | 76.0% [64.4%, 86.5%] | 79 / 104 | $0.50 [$0.37, $0.68] | 2.18x [1.79x, 2.68x] |');
-    expect(md).toContain('| Opus 5.5 | QM | 77024e79 (follow-up) | 82.7% [73.1%, 91.0%] | 129 / 156 | $0.76 [$0.48, $1.11] | 1.40x [1.13x, 1.72x] |');
+    expect(md).toContain('| Opus 5.5 | QM | 77024e79 (follow-up, +4-8d) | 82.7% [73.1%, 91.0%] | 129 / 156 | $0.76 [$0.48, $1.11] | 1.40x [1.13x, 1.72x] |');
 
     // h10 "gbrain with no rule" arms from report-extras.json (*-gbrain-route-tool-mu-v031-dev)
     expect(data.hookAndSkillDormancy.h10HookRates.map((r) => r.noRule)).toEqual(['4/30', '0/30', '4/30', '14/30']);
@@ -71,18 +71,30 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     // OpenClaw individual SBA exposure (64/120 -> 0/120) vs pooled bots (53.5% -> 0/228)
     expect(md).toContain('53.3% (64/120) exposed on OpenClaw open default');
     expect(md).toContain('to 0/120 and 0/120 (pooled bots incl. Hermes: 53.5% to 0/228 and 0/228');
-    // QM relay split (16 withheld by isolation, 12 never extracted)
-    expect(md).toContain('16 withheld by private-DM isolation, 12 never extracted');
+    // QM relay split (16 withheld by isolation, 12 with no matching stored fact)
+    expect(md).toContain('16 withheld by private-DM isolation, 12 with no matching stored fact');
     // Pi Carbon denominator uses piCarbonScored independently of geminiCarbonScored
     const piDenomMut = structuredClone(data);
     piDenomMut.piCarbonScored = 100;
     const piDenomMd = renderTeardownsMarkdown(piDenomMut);
     expect(piDenomMd).toContain('(55/100) on Pi');
-    // R95 safety-stop separation column + footnote and Carbon tie in Takeaway 1
+    // R95 safety-stop separation column + dynamically joined footnote and Carbon tie in Takeaway 1
     expect(md).toContain('| Median wall time | Safety stops | Harness errors (raw)* |');
-    expect(md).toContain('14/14 QM Opus, 9/9 Claude Code Opus');
-    expect(md).toContain('24/24 OpenClaw Carbon, and 12/12 Hermes Carbon');
+    expect(md).toContain('9/9 Claude Code Opus');
+    expect(md).toContain('14/14 QM Opus');
+    expect(md).toContain('12/12 Hermes Agent Carbon, 24/24 OpenClaw Carbon');
+    expect(md).toContain('5 on Gemini CLI, 1 on Pi, 0 on Hermes Agent, 0 on OpenClaw');
     expect(md).toContain('Pi and Gemini CLI tied at $1.59 per solve (1.00x [0.83x, 1.21x])');
+    // Mutating Gemini CLI safety-stop overlap dynamically updates both the footnote and Gemini CLI row
+    const safetyMut = structuredClone(data);
+    const gemRow = safetyMut.matchedCost.find((r) => r.model === 'Gemini 4 Carbon' && r.harness === 'Gemini CLI');
+    expect(gemRow).toBeDefined();
+    gemRow!.harnessErrorsInSafetyStops = 1;
+    gemRow!.nonRefusalHarnessErrors = gemRow!.harnessErrors - 1;
+    const safetyMutMd = renderTeardownsMarkdown(safetyMut);
+    expect(safetyMutMd).toContain('1/5 Gemini CLI Carbon');
+    expect(safetyMutMd).toContain('4 on Gemini CLI, 1 on Pi');
+    expect(safetyMutMd).toContain('4 non-refusal harness errors vs 1 on Pi');
     // Sol OpenAI-wire cache_write caveat and m3 inferred-cache-write assumption
     if (data.billingSplit.some((b) => b.model.includes('Sol'))) {
       expect(md).toContain('GPT-6.1 Sol*');

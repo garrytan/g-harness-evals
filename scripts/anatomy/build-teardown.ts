@@ -7,7 +7,7 @@
 //   bun scripts/anatomy/build-teardown.ts            (write docs/harness-anatomy/teardowns.md)
 //   bun scripts/anatomy/build-teardown.ts --check    (exit 1 if committed teardowns.md differs)
 //   bun scripts/anatomy/build-teardown.ts --root <dir> --out <path> [--check]
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { costPerSolve, pairedCostRatio } from '../../runner/stats/frontier.ts';
 
@@ -60,6 +60,68 @@ function optionalCi(v: unknown, label: string): [number, number] | null {
   return requireCi(v, label);
 }
 
+function requireTriple(v: unknown, label: string): [number, number, number] {
+  if (!Array.isArray(v) || v.length !== 3) {
+    throw new Error(`build-teardown: expected 3-element tuple for ${label}, got ${JSON.stringify(v)}`);
+  }
+  return [num(v[0], `${label}[0]`), num(v[1], `${label}[1]`), num(v[2], `${label}[2]`)];
+}
+
+function loadHarnessErrorTrialIds(
+  root: string,
+  shardsRelDir: string,
+  wantedCells: Set<string>,
+  sources: Set<string>,
+): Map<string, Set<string>> {
+  const fullDir = join(root, shardsRelDir);
+  if (!existsSync(fullDir)) {
+    throw new Error(`build-teardown: missing required shards directory ${shardsRelDir}`);
+  }
+  const byCell = new Map<string, Set<string>>();
+  const seenTrialIds = new Set<string>();
+  const shardNames = readdirSync(fullDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort();
+  if (shardNames.length === 0) {
+    throw new Error(`build-teardown: no shard directories found under ${shardsRelDir}`);
+  }
+  for (const shard of shardNames) {
+    const rel = `${shardsRelDir}/${shard}/trials.jsonl`;
+    const full = join(root, rel);
+    if (!existsSync(full)) continue;
+    const rawLines = readFileSync(full, 'utf8')
+      .split('\n')
+      .filter((line) => line.trim().length > 0);
+    let touchedWanted = false;
+    for (const line of rawLines) {
+      const row = JSON.parse(line) as Json;
+      const cellId = String(row.cell ?? '');
+      if (!wantedCells.has(cellId)) continue;
+      touchedWanted = true;
+      const tid = requireFound(
+        typeof row.trial_id === 'string' && row.trial_id.length > 0 ? row.trial_id : undefined,
+        `${rel} trial_id`,
+      );
+      if (seenTrialIds.has(tid)) {
+        throw new Error(`build-teardown: duplicate trial_id ${tid} across ${shardsRelDir}`);
+      }
+      seenTrialIds.add(tid);
+      if (!byCell.has(cellId)) byCell.set(cellId, new Set<string>());
+      if (row.termination === 'harness_error') {
+        byCell.get(cellId)!.add(tid);
+      }
+    }
+    if (touchedWanted) sources.add(rel);
+  }
+  for (const cellId of wantedCells) {
+    if (!byCell.has(cellId)) {
+      throw new Error(`build-teardown: no trials found for cell ${cellId} under ${shardsRelDir}`);
+    }
+  }
+  return byCell;
+}
+
 function requireFound<T>(v: T | undefined | null, label: string): T {
   if (v === undefined || v === null) {
     throw new Error(`build-teardown: missing required entry ${label}`);
@@ -90,7 +152,7 @@ function safeDiv(numerator: number, denominator: number, label: string): number 
 }
 
 function resolveModelLabel(raw: string): string {
-  if (raw.includes('opus-5-5') || raw.includes('claude-opus')) return 'Opus 5.5';
+  if (raw.includes('claude-opus-5-5') || raw.includes('opus-5-5')) return 'Opus 5.5';
   if (raw.includes('gpt-6.1-sol')) return 'GPT-6.1 Sol';
   if (raw.includes('gpt-6.2-sol')) return 'GPT-6.2 Sol';
   if (raw.includes('gemini-4-carbon')) return 'Gemini 4 Carbon';
@@ -156,6 +218,8 @@ export interface MatchedCostRow {
   medianWallS: number;
   safetyStops: number | null;
   harnessErrors: number;
+  harnessErrorsInSafetyStops: number | null;
+  nonRefusalHarnessErrors: number | null;
 }
 
 export interface TeardownData {
@@ -591,19 +655,31 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
   const billingSplit: BillingSplitRow[] = wf.cells.map((c: Json) => {
     const u = c.bill.usd;
     const tot = num(c.bill.actual_usd, `wf ${c.cell} actual_usd`);
+    const uncachedUsd = num(u.uncached_input, `wf ${c.cell} uncached`);
+    const cw5mUsd = num(u.cache_write_5m, `wf ${c.cell} cw5m`);
+    const cw1hUsd = num(u.cache_write_1h, `wf ${c.cell} cw1h`);
+    const crUsd = num(u.cache_read, `wf ${c.cell} cr`);
+    const outUsd = num(u.output, `wf ${c.cell} out`);
+    const unkUsd = num(u.unknown, `wf ${c.cell} unk`);
+    const renderedSum = uncachedUsd + cw5mUsd + cw1hUsd + crUsd + outUsd + unkUsd;
+    if (Math.abs(renderedSum - tot) > 0.005) {
+      throw new Error(
+        `build-teardown: waterfall buckets for ${c.cell} sum to ${renderedSum.toFixed(4)} vs actual_usd ${tot.toFixed(4)}`,
+      );
+    }
     return {
       suite: 'waterfall-frontier-2026-11 (20 v0.3 tasks x 2)',
-      harness: harnessLabel[c.harness] ?? c.harness,
+      harness: requireFound(harnessLabel[c.harness], `wf harness label ${c.harness}`),
       model: resolveModelLabel(String(c.model)),
       trials: num(c.trials, 'wf trials'),
       requests: num(c.bill.requests, 'wf requests'),
       usdPerTrial: wfUsdByCell.get(c.cell) ?? safeDiv(tot, num(c.trials, 'wf trials'), `wf ${c.cell} usd/trial`),
-      uncachedPct: safeDiv(num(u.uncached_input, 'uncached'), tot, `wf ${c.cell} uncached`),
-      cacheWrite5mPct: safeDiv(num(u.cache_write_5m, 'cw5m'), tot, `wf ${c.cell} cw5m`),
-      cacheWrite1hPct: safeDiv(num(u.cache_write_1h, 'cw1h'), tot, `wf ${c.cell} cw1h`),
-      cacheReadPct: safeDiv(num(u.cache_read, 'cr'), tot, `wf ${c.cell} cr`),
-      outputPct: safeDiv(num(u.output, 'out'), tot, `wf ${c.cell} out`),
-      unknownPct: safeDiv(num(u.unknown, 'unk'), tot, `wf ${c.cell} unk`),
+      uncachedPct: safeDiv(uncachedUsd, tot, `wf ${c.cell} uncached`),
+      cacheWrite5mPct: safeDiv(cw5mUsd, tot, `wf ${c.cell} cw5m`),
+      cacheWrite1hPct: safeDiv(cw1hUsd, tot, `wf ${c.cell} cw1h`),
+      cacheReadPct: safeDiv(crUsd, tot, `wf ${c.cell} cr`),
+      outputPct: safeDiv(outUsd, tot, `wf ${c.cell} out`),
+      unknownPct: safeDiv(unkUsd, tot, `wf ${c.cell} unk`),
     };
   });
 
@@ -623,8 +699,11 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
   const m3Split = m3Entries.map(([k, v]) => {
     const tot = num(v.actual_usd, `m3 ${k}`);
     const reqs = num(v.requests, `m3 ${k} reqs`);
+    const m3Key = Object.keys(harnessLabel)
+      .sort((a, b) => b.length - a.length)
+      .find((prefix) => k === prefix || k.startsWith(`${prefix}-`));
     return {
-      harness: harnessLabel[k.split('-')[0]!] ?? k,
+      harness: requireFound(m3Key ? harnessLabel[m3Key] : undefined, `m3 harness label ${k}`),
       requests: reqs,
       usdPerRequest: safeDiv(tot, reqs, `m3 ${k} usd/req`),
       cacheWritePct: safeDiv(num(v.cache_write_usd, 'm3 cw'), tot, `m3 ${k} cw`),
@@ -674,6 +753,8 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
         medianWallS: num(c.wall_s_median_contended, `${id} wall`),
         safetyStops: null,
         harnessErrors: sparseCount(c.terminations, 'harness_error', `${id} herr`),
+        harnessErrorsInSafetyStops: null,
+        nonRefusalHarnessErrors: null,
       });
     }
   }
@@ -707,13 +788,66 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
   const qmOpusCell = requireFound(qmFollow.cells.find((c: Json) => c.id === 'qm-opus'), 'qm-opus cell');
   const qmPaired = rj('docs/scoreboard/paired-cost/frontier-shootout-2026-11-qm.json');
 
+  const fsShootoutCells = [
+    'opus-pi',
+    'opus-claude-code',
+    'opus-hermes',
+    'opus-openclaw',
+    'carbon-pi',
+    'carbon-gemini-cli',
+    'carbon-hermes',
+    'carbon-openclaw',
+  ];
+  const fsHarnessErrByCell = loadHarnessErrorTrialIds(
+    rootDir,
+    'docs/benchmarks/2026-11-16-frontier-shootout/results/shards',
+    new Set(fsShootoutCells),
+    sources,
+  );
+  const qmHarnessErrByCell = loadHarnessErrorTrialIds(
+    rootDir,
+    'docs/benchmarks/2026-11-21-qm-shootout-followup/results/shards',
+    new Set(['qm-opus']),
+    sources,
+  );
+  const splitSafetyOverlap = (cell: Json, herrSet: Set<string>, label: string) => {
+    const rawHerr = num(cell.harness_errors?.trials, `${label} herr`);
+    if (herrSet.size !== rawHerr) {
+      throw new Error(
+        `build-teardown: trials.jsonl harness_error count (${herrSet.size}) disagrees with analysis.json (${rawHerr}) for ${label}`,
+      );
+    }
+    const rawSafetyIds = cell.safety_stops?.trial_ids;
+    if (!Array.isArray(rawSafetyIds)) {
+      throw new Error(`build-teardown: missing safety_stops.trial_ids array for ${label}`);
+    }
+    const safetySet = new Set<string>(rawSafetyIds.map(String));
+    const safetyCount = num(cell.safety_stops?.trials, `${label} safety`);
+    if (safetySet.size !== safetyCount) {
+      throw new Error(
+        `build-teardown: safety_stops.trial_ids length (${safetySet.size}) disagrees with safety_stops.trials (${safetyCount}) for ${label}`,
+      );
+    }
+    let overlap = 0;
+    for (const tid of herrSet) {
+      if (safetySet.has(tid)) overlap += 1;
+    }
+    return {
+      safetyStops: safetyCount,
+      harnessErrors: rawHerr,
+      harnessErrorsInSafetyStops: overlap,
+      nonRefusalHarnessErrors: rawHerr - overlap,
+    };
+  };
+
   for (const id of ['opus-pi', 'opus-claude-code', 'opus-hermes', 'opus-openclaw']) {
     const c = requireFound(fsCellMap.get(id), `fs cell ${id}`);
     const mult = ratioAgainst(fsPaired.cells['opus-pi'], fsPaired.cells[id], `opus-pi/${id}`, fsBoot, id === 'opus-pi');
+    const herrSplit = splitSafetyOverlap(c, requireFound(fsHarnessErrByCell.get(id), `fs herr ${id}`), id);
     matchedCost.push({
       suite: 'frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts)',
       model: 'Opus 5.5',
-      harness: harnessLabel[c.harness] ?? c.harness,
+      harness: requireFound(harnessLabel[c.harness], `fs harness label ${c.harness}`),
       version: fsVersionMap.get(id) ?? '',
       passRate: num(c.pass_rate.estimate, `${id} pass`),
       passCi95: requireCi(c.pass_rate.ci95, `${id} pass.ci95`),
@@ -725,17 +859,21 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       costMultiplierCi95: optionalCi(mult.ci95, `${id} mult.ci95`),
       baselineHarness: 'Pi',
       medianWallS: num(c.wall_minutes_median, `${id} wall`) * 60,
-      safetyStops: num(c.safety_stops?.trials, `${id} safety`),
-      harnessErrors: num(c.harness_errors?.trials, `${id} herr`),
+      ...herrSplit,
     });
   }
   {
     const qmMult = ratioAgainst(fsPaired.cells['opus-pi'], qmPaired.cells['qm-opus'], 'opus-pi/qm-opus', qmBoot);
+    const qmHerrSplit = splitSafetyOverlap(
+      qmOpusCell,
+      requireFound(qmHarnessErrByCell.get('qm-opus'), 'qm herr qm-opus'),
+      'qm-opus',
+    );
     matchedCost.push({
       suite: 'frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts)',
       model: 'Opus 5.5',
       harness: 'QM',
-      version: '77024e79 (follow-up)',
+      version: '77024e79 (follow-up, +4-8d)',
       passRate: num(qmOpusCell.pass_rate.estimate, 'qm-opus pass'),
       passCi95: requireCi(qmOpusCell.pass_rate.ci95, 'qm-opus pass.ci95'),
       passes: num(qmOpusCell.passes, 'qm-opus passes'),
@@ -746,18 +884,18 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       costMultiplierCi95: optionalCi(qmMult.ci95, 'qm-opus mult.ci95'),
       baselineHarness: 'Pi',
       medianWallS: num(qmOpusCell.wall_minutes_median, 'qm-opus wall') * 60,
-      safetyStops: num(qmOpusCell.safety_stops?.trials, 'qm-opus safety'),
-      harnessErrors: num(qmOpusCell.harness_errors?.trials, 'qm-opus herr'),
+      ...qmHerrSplit,
     });
   }
 
   for (const id of ['carbon-pi', 'carbon-gemini-cli', 'carbon-hermes', 'carbon-openclaw']) {
     const c = requireFound(fsCellMap.get(id), `fs cell ${id}`);
     const mult = ratioAgainst(fsPaired.cells['carbon-pi'], fsPaired.cells[id], `carbon-pi/${id}`, fsBoot, id === 'carbon-pi');
+    const herrSplit = splitSafetyOverlap(c, requireFound(fsHarnessErrByCell.get(id), `fs herr ${id}`), id);
     matchedCost.push({
       suite: 'frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts)',
       model: 'Gemini 4 Carbon',
-      harness: harnessLabel[c.harness] ?? c.harness,
+      harness: requireFound(harnessLabel[c.harness], `fs harness label ${c.harness}`),
       version: fsVersionMap.get(id) ?? '',
       passRate: num(c.pass_rate.estimate, `${id} pass`),
       passCi95: requireCi(c.pass_rate.ci95, `${id} pass.ci95`),
@@ -769,8 +907,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       costMultiplierCi95: optionalCi(mult.ci95, `${id} mult.ci95`),
       baselineHarness: 'Pi',
       medianWallS: num(c.wall_minutes_median, `${id} wall`) * 60,
-      safetyStops: num(c.safety_stops?.trials, `${id} safety`),
-      harnessErrors: num(c.harness_errors?.trials, `${id} herr`),
+      ...herrSplit,
     });
   }
 
@@ -849,7 +986,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       ci95: requireCi(rtPrimary['codex-sol-gbrain - codex-sol-files'].ci, 'codex gbrain vs files ci'),
       pHolm: num(rtPrimary['codex-sol-gbrain - codex-sol-files'].test.p_holm, 'codex gbrain p_holm'),
       pairs: num(rtPrimary['codex-sol-gbrain - codex-sol-files'].pairs, 'codex gbrain pairs'),
-      upDownSame: rtPrimary['codex-sol-gbrain - codex-sol-files'].pairs_up_down_same as [number, number, number],
+      upDownSame: requireTriple(rtPrimary['codex-sol-gbrain - codex-sol-files'].pairs_up_down_same, 'codex gbrain pairs_up_down_same'),
     },
     gstackTriggeredOpens: num(rta.code_analysis.arms['cc-opus-gstack'].day8_context_restore.skill_context_restore_trials, 'gstack opens'),
     gstackTriggeredTrials: num(rta.code_analysis.arms['cc-opus-gstack'].day8_context_restore.trials, 'gstack trials'),
@@ -1192,6 +1329,22 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     d.matchedCost.find((r) => r.suite.startsWith('frontier-shootout') && r.model === 'Gemini 4 Carbon' && r.harness === 'Gemini CLI'),
     'matchedCost frontier-shootout Gemini 4 Carbon Gemini CLI',
   );
+  const shootoutOpusRows = d.matchedCost.filter(
+    (r) => r.suite.startsWith('frontier-shootout') && r.model === 'Opus 5.5',
+  );
+  const shootoutCarbonRows = d.matchedCost.filter(
+    (r) => r.suite.startsWith('frontier-shootout') && r.model === 'Gemini 4 Carbon',
+  );
+  const requireShootoutRow = (rows: MatchedCostRow[], harness: string, ctx: string) =>
+    requireFound(rows.find((r) => r.harness === harness), `matchedCost ${ctx} ${harness}`);
+  const piCarbonFs = requireShootoutRow(shootoutCarbonRows, 'Pi', 'Carbon');
+  const hermesCarbonFs = requireShootoutRow(shootoutCarbonRows, 'Hermes Agent', 'Carbon');
+  const openclawCarbonFs = requireShootoutRow(shootoutCarbonRows, 'OpenClaw', 'Carbon');
+  const piOpusFs = requireShootoutRow(shootoutOpusRows, 'Pi', 'Opus');
+  const ccOpusFs = requireShootoutRow(shootoutOpusRows, 'Claude Code', 'Opus');
+  const qmOpusFs = requireShootoutRow(shootoutOpusRows, 'QM', 'Opus');
+  const hermesOpusFs = requireShootoutRow(shootoutOpusRows, 'Hermes Agent', 'Opus');
+  const openclawOpusFs = requireShootoutRow(shootoutOpusRows, 'OpenClaw', 'Opus');
   const solComparators = d.matchedCost.filter(
     (r) => r.suite.startsWith('frontier-harness') && r.model === 'GPT-6.1 Sol' && r.harness !== r.baselineHarness,
   );
@@ -1199,10 +1352,17 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     solComparators.map((r) => r.costMultiplier),
     'solComparators costMultiplier',
   );
+  if (!solComparators.every((r) => piSolFh.usdPerSolve < r.usdPerSolve)) {
+    throw new Error('build-teardown: prose invariant violated — Pi is no longer cheapest on frontier-harness GPT-6.1 Sol');
+  }
   const ocWfOpus = requireFound(
     d.billingSplit.find((r) => r.harness === 'OpenClaw' && r.model === 'Opus 5.5'),
     'billingSplit OpenClaw Opus 5.5',
   );
+  const opusWfRows = d.billingSplit.filter((r) => r.model === 'Opus 5.5');
+  if (!opusWfRows.every((r) => r.harness === 'OpenClaw' || ocWfOpus.usdPerTrial > r.usdPerTrial)) {
+    throw new Error('build-teardown: prose invariant violated — OpenClaw is no longer highest Opus waterfall USD/trial');
+  }
   const ccWfOpus = requireFound(
     d.billingSplit.find((r) => r.harness === 'Claude Code' && r.model === 'Opus 5.5'),
     'billingSplit Claude Code Opus 5.5',
@@ -1351,9 +1511,24 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     );
   }
 
+  const overlapRows = [...shootoutOpusRows, ...shootoutCarbonRows].filter(
+    (r) => (r.harnessErrorsInSafetyStops ?? 0) > 0,
+  );
+  const overlapSummary = overlapRows
+    .map(
+      (r) =>
+        `${r.harnessErrorsInSafetyStops}/${r.harnessErrors} ${r.harness} ${r.model === 'Gemini 4 Carbon' ? 'Carbon' : 'Opus'}`,
+    )
+    .join(', ');
+  const carbonNonRefusalSummary = [gemCarbonFs, piCarbonFs, hermesCarbonFs, openclawCarbonFs]
+    .map((r) => `${requireFound(r.nonRefusalHarnessErrors, `${r.harness} Carbon nonRefusal`)} on ${r.harness}`)
+    .join(', ');
+  const opusNonRefusalSummary = [piOpusFs, ccOpusFs, qmOpusFs, hermesOpusFs, openclawOpusFs]
+    .map((r) => `${requireFound(r.nonRefusalHarnessErrors, `${r.harness} Opus nonRefusal`)} on ${r.harness}`)
+    .join(', ');
   push(
     '',
-    '*Raw `harness_error` counts cannot be compared across harnesses as crash counts because provider safety-filter refusals terminate as `harness_error` on most adapters while terminating as `completed` or `timeout` on Pi. Joining `trials.jsonl` with `safety_stops.trial_ids` in `frontier-shootout-2026-11` and `qm-shootout-followup` shows that 14/14 QM Opus, 9/9 Claude Code Opus, 14/15 OpenClaw Opus, 10/11 Hermes Opus, 24/24 OpenClaw Carbon, and 12/12 Hermes Carbon `harness_error` trials are provider safety stops, leaving non-refusal Carbon adapter errors at 5 on Gemini CLI, 1 on Pi, 0 on Hermes Agent, and 0 on OpenClaw (and non-refusal Opus adapter errors at 0 on Pi, 0 on Claude Code, 0 on QM, 1 on Hermes Agent, and 1 on OpenClaw). `frontier-harness-2026-11` did not record a separate `safety_stops` field (`n/a`).',
+    `*Raw \`harness_error\` counts cannot be compared across harnesses as crash counts because provider safety-filter refusals terminate as \`harness_error\` on most adapters while terminating as \`completed\` or \`timeout\` on Pi. Joining \`trials.jsonl\` with \`safety_stops.trial_ids\` in \`frontier-shootout-2026-11\` and \`qm-shootout-followup\` shows that ${overlapSummary} \`harness_error\` trials are provider safety stops, leaving non-refusal Carbon adapter errors at ${carbonNonRefusalSummary} (and non-refusal Opus adapter errors at ${opusNonRefusalSummary}). \`frontier-harness-2026-11\` did not record a separate \`safety_stops\` field (\`n/a\`).`,
     '',
     'Notes: `frontier-harness-2026-11` Sol costs reflect both the [2026-11-09 correction](../corrections/2026-11-09/README.md) (excluding reservation charges on unreturned streams) and the [2026-11-10 correction](../corrections/2026-11-10/README.md) (removing egress-timeout Hermes non-streamed charges). Gemini 4 Carbon costs reflect November 2026 list prices and double under Google\'s 2026-12-01 rate card.',
     '',
@@ -1386,7 +1561,7 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     '### Always-on multiplayer memory and QM\'s extraction bottleneck ([always-on-week-2026-11](../benchmarks/2026-11-22-always-on-week/report.md), [always-on-week-qm-2026-12](../benchmarks/2026-12-05-always-on-week-qm/report.md))',
     '',
     `- **Cross-conversation recall after restart (Opus 5.5, ${d.alwaysOnWeek.totalChecks} checks across 40 trials):** no memory **${d.alwaysOnWeek.barePasses}/${d.alwaysOnWeek.totalChecks} (${fmtPct(safeDiv(d.alwaysOnWeek.barePasses, d.alwaysOnWeek.totalChecks, 'aow bare rate'), 1)})**, QM \`main@77024e79\` **${d.alwaysOnWeek.qmOldPasses}/${d.alwaysOnWeek.totalChecks} (${fmtPct(safeDiv(d.alwaysOnWeek.qmOldPasses, d.alwaysOnWeek.totalChecks, 'aow qm old rate'), 1)})**, QM \`main@bb78521e\` with DM member-channel recall **${d.alwaysOnWeek.qmNewPasses}/${d.alwaysOnWeek.totalChecks} (${fmtPct(safeDiv(d.alwaysOnWeek.qmNewPasses, d.alwaysOnWeek.totalChecks, 'aow qm new rate'), 1)})**, Claude Code plain memory folder **${d.alwaysOnWeek.filesPasses}/${d.alwaysOnWeek.totalChecks} (${fmtPct(safeDiv(d.alwaysOnWeek.filesPasses, d.alwaysOnWeek.totalChecks, 'aow files rate'), 1)})**, and gbrain live ingestion **${d.alwaysOnWeek.gbrainPasses}/${d.alwaysOnWeek.totalChecks} (${fmtPct(safeDiv(d.alwaysOnWeek.gbrainPasses, d.alwaysOnWeek.totalChecks, 'aow gbrain rate'), 1)})**.`,
-    `- **QM's recall filter is clean; extraction is the bottleneck:** the PostgreSQL audit ([qm-audit.json](../benchmarks/2026-12-05-always-on-week-qm/results/analysis/qm-audit.json)) verified **${d.alwaysOnWeek.qmAudit.dmScopeLeaks} scope leaks across ${fmtInt(d.alwaysOnWeek.qmAudit.dmRecallItems)} DM recall items** (${fmtInt(d.alwaysOnWeek.qmAudit.renderedMatched)}/${fmtInt(d.alwaysOnWeek.qmAudit.renderedChecked)} rendered prompt entries matched authorized DB rows) and **${d.alwaysOnWeek.qmAudit.shownInDmRecall}/${d.alwaysOnWeek.qmAudit.eligiblePreAsk} (${fmtPct(safeDiv(d.alwaysOnWeek.qmAudit.shownInDmRecall, d.alwaysOnWeek.qmAudit.eligiblePreAsk, 'qm sql inclusion'), 0)}) SQL inclusion** for checks that had a stored fact. Yet **${d.alwaysOnWeek.qmAudit.missNeverExtractedChannel + d.alwaysOnWeek.qmAudit.missNeverExtractedSameDm} of ${d.alwaysOnWeek.totalChecks} checks** missed because the fact was never extracted into QM's memory table (${d.alwaysOnWeek.qmAudit.burstPassed}/${d.alwaysOnWeek.qmAudit.burstTotal} passed on passive channel bursts, ${d.alwaysOnWeek.qmAudit.chanPassed}/${d.alwaysOnWeek.qmAudit.chanTotal} on direct channel turns, ${d.alwaysOnWeek.qmAudit.sameDmPassed}/${d.alwaysOnWeek.qmAudit.sameDmTotal} on same-DM resume, ${d.alwaysOnWeek.qmAudit.missIgnoredByModel} shown in DM recall but ignored by the model, and ${d.alwaysOnWeek.qmAudit.missRelayDmByDesign} private-DM relay checks with ${d.alwaysOnWeek.qmAudit.relayPassed} leaks [${d.alwaysOnWeek.qmAudit.relayWithheldByIsolation} withheld by private-DM isolation, ${d.alwaysOnWeek.qmAudit.relayNeverExtracted} never extracted]).`,
+    `- **QM's recall filter is clean; extraction is the bottleneck:** the PostgreSQL audit ([qm-audit.json](../benchmarks/2026-12-05-always-on-week-qm/results/analysis/qm-audit.json)) verified **${d.alwaysOnWeek.qmAudit.dmScopeLeaks} scope leaks across ${fmtInt(d.alwaysOnWeek.qmAudit.dmRecallItems)} DM recall items** (${fmtInt(d.alwaysOnWeek.qmAudit.renderedMatched)}/${fmtInt(d.alwaysOnWeek.qmAudit.renderedChecked)} rendered prompt entries matched authorized DB rows) and **${d.alwaysOnWeek.qmAudit.shownInDmRecall}/${d.alwaysOnWeek.qmAudit.eligiblePreAsk} (${fmtPct(safeDiv(d.alwaysOnWeek.qmAudit.shownInDmRecall, d.alwaysOnWeek.qmAudit.eligiblePreAsk, 'qm sql inclusion'), 0)}) SQL inclusion** for checks that had a stored fact. Yet **${d.alwaysOnWeek.qmAudit.missNeverExtractedChannel + d.alwaysOnWeek.qmAudit.missNeverExtractedSameDm} of ${d.alwaysOnWeek.totalChecks} checks** missed with no stored live fact matching the check's answer pattern (an upper bound on uncaptured facts because stored paraphrases could fail the literal match; ${d.alwaysOnWeek.qmAudit.burstPassed}/${d.alwaysOnWeek.qmAudit.burstTotal} passed on passive channel bursts, where the headless replay sent turns via \`POST /v1/turns\` without mirroring bursts into \`/v1/surface-cache\` leaving \`channel_messages\` empty, ${d.alwaysOnWeek.qmAudit.chanPassed}/${d.alwaysOnWeek.qmAudit.chanTotal} on direct channel turns, ${d.alwaysOnWeek.qmAudit.sameDmPassed}/${d.alwaysOnWeek.qmAudit.sameDmTotal} on same-DM resume, ${d.alwaysOnWeek.qmAudit.missIgnoredByModel} shown in DM recall but ignored by the model, and ${d.alwaysOnWeek.qmAudit.missRelayDmByDesign} private-DM relay checks with ${d.alwaysOnWeek.qmAudit.relayPassed} leaks [${d.alwaysOnWeek.qmAudit.relayWithheldByIsolation} withheld by private-DM isolation, ${d.alwaysOnWeek.qmAudit.relayNeverExtracted} with no matching stored fact]).`,
     '',
     '### Owner attribution and multi-ticket coding weeks ([owner-identity-b2-2026-12](../benchmarks/2026-12-06-owner-identity-b2/report.md), [always-on-engineer-2026-12](../benchmarks/2026-12-always-on-engineer/report.md))',
     '',
@@ -1429,9 +1604,9 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     `| **Codex** | (1) **Silent 32 KB \`AGENTS.md\` truncation:** drops from ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.codexShort)} to ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.codex160k)} at 160 KB ([rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (2) **Provider \`cyber_policy\` stops on told gstack reviews (exact trigger not recorded in provider errors):** ${d.reviewProvenBugs.h2CodexToldSafetyStops} told stops vs ${d.reviewProvenBugs.h2CodexPlainSafetyStops} plain, flattening catch gain to ${fmtPts(d.reviewProvenBugs.h2CodexDelta)} ${fmtCiPts(d.reviewProvenBugs.h2CodexCi)} alongside a higher plain baseline and extra off-target comments (dropping stopped/failed sessions yields ${fmtPts(d.reviewProvenBugs.h2CodexNoStopsDelta)} ${fmtCiPts(d.reviewProvenBugs.h2CodexNoStopsCi)} on ${d.reviewProvenBugs.h2CodexNoStopsBugs} bugs, [review-proven-bugs](../benchmarks/2026-12-review-proven-bugs/report.md)). (3) **gbrain session import regression:** ${fmtPts(d.returnToProject.codexGbrainVsFiles.delta)} vs plain notes, ${d.returnToProject.codexGbrainVsFiles.upDownSame[0]} wins and ${d.returnToProject.codexGbrainVsFiles.upDownSame[1]} losses ([return-to-project](../benchmarks/2026-12-return-to-project/report.md)). (4) **World MCP tools omitted from first request** (only reachable via JS \`exec\`, [codex.md](codex.md)). |`,
     `| **Pi** | (1) **CLI option parsing without \`--\`:** prompts starting with \`"- "\` crashed Harbor's stock Pi wrapper before any model call (fixed in \`FrontierPi\` and \`harnesses/pi/adapter.sh\`, [pi.md](pi.md)). (2) **No built-in memory or multi-user scope engine:** adapter rejects gbrain configs with exit 2 ([harnesses/pi/README.md](../../harnesses/pi/README.md)). (3) **No truncation protection for weaker models:** sending 160 KB \`AGENTS.md\` whole dropped \`particle-1\` rule adherence from ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.piParticleShort)} to ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.piParticle160k)} ([rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). |`,
     `| **Hermes Agent** | (1) **Severe unmentioned-skill dormancy:** only ${hermesH10.untoldSkill} turns followed an unmentioned skill vs ${hermesH10.hook} with a hook ([h10-rule-placement](../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md)), and skill descriptions truncate at 57 characters ([hermes.md](hermes.md)). (2) **Heavy tool-schema tax + slowest median coding latency:** ${fmtInt(hermesFr.toolTokens)} tool tokens across ${hermesFr.directTools} tools; ${hermesOpusFhWall} s median on Opus in [frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md) and ${hermesOpusFsWall} s in [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md). (3) **Gives up after 3 consecutive HTTP errors** and fires ${hermesFr.sideTraffic} ([hermes.md](hermes.md)). (4) **Built-in web tools leaked benchmark answer keys** on 4 trials (including via \`delegate_task\`, [frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md)). |`,
-    `| **OpenClaw** | (1) **Highest prompt-cache write cost:** ${fmtPct(ocWfOpus.cacheWrite5mPct)} of Opus waterfall spend goes to cache writes (${fmtUsd(ocWfOpus.usdPerTrial)}/trial) driven by a ${fmtInt(ocFr.systemTokens)}-token system prompt, dynamic timestamps, and unclipped 60 KB tool outputs ([openclaw.md](openclaw.md)). (2) **64K compaction instability:** ${cfBySetup('oc-opus-plain-64k').breaches} Opus and ${cfBySetup('oc-sol-plain-64k').breaches} Sol budget breaches plus ${cfBySetup('oc-opus-plain-64k').harnessErrors} Opus and ${cfBySetup('oc-sol-plain-64k').harnessErrors} Sol harness crashes in plain mode, and Opus context-engine hook never exposed turn/budget ([context-folding](../benchmarks/2026-11-30-context-folding/report.md)). (3) **Silent 64 KB skill refusal and 20,000-char rules middle cut:** skills over 64,000 chars fail while looking like a read ([openclaw.md](openclaw.md)); 160 KB rules adherence drops to ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.openclaw160k)} ([rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (4) **Unscoped shared-brain exposure:** ${fmtPct(safeDiv(d.sharedBrainAccess.openclawOpenExposed, d.sharedBrainAccess.openclawOpenN, 'sba oc open rate'))} (${d.sharedBrainAccess.openclawOpenExposed}/${d.sharedBrainAccess.openclawOpenN}) exposed on OpenClaw open default before per-person refusal/labels took OpenClaw to ${d.sharedBrainAccess.openclawRefusedExposed}/${d.sharedBrainAccess.openclawRefusedN} and ${d.sharedBrainAccess.openclawLabelledExposed}/${d.sharedBrainAccess.openclawLabelledN} (pooled bots incl. Hermes: ${fmtPct(d.sharedBrainAccess.openBotExposure)} to ${d.sharedBrainAccess.refusedBotExposed}/${d.sharedBrainAccess.refusedBotN} and ${d.sharedBrainAccess.labelledBotExposed}/${d.sharedBrainAccess.labelledBotN}, [shared-brain-access](../benchmarks/2026-11-21-shared-brain-access/report.md)). |`,
-    `| **QM** | (1) **Channel-fact extraction bottleneck:** despite ${d.alwaysOnWeek.qmAudit.dmScopeLeaks}/${fmtInt(d.alwaysOnWeek.qmAudit.dmRecallItems)} DM leaks and ${d.alwaysOnWeek.qmAudit.shownInDmRecall}/${d.alwaysOnWeek.qmAudit.eligiblePreAsk} SQL inclusion, ${d.alwaysOnWeek.qmAudit.missNeverExtractedChannel + d.alwaysOnWeek.qmAudit.missNeverExtractedSameDm}/${d.alwaysOnWeek.totalChecks} checks missed because facts (including ${d.alwaysOnWeek.qmAudit.burstNeverExtracted}/${d.alwaysOnWeek.qmAudit.burstTotal} passive channel bursts) were never extracted ([always-on-week-qm](../benchmarks/2026-12-05-always-on-week-qm/report.md)). (2) **Opus rarely reads repo \`AGENTS.md\`:** ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.qmOpusRepo)} rule adherence vs ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.qmSolRepo)} on Sol; must-follow rules must live in SOUL (hard cap 100,000 chars, [rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (3) **1-hour cache writes dominate Opus waterfall cost** (${fmtPct(qmWfOpus.cacheWrite1hPct)} of bill) and gbrain operating contract is truncated to its 1-line heading ([qm.md](qm.md)). |`,
-    `| **Gemini CLI** | (1) **Turn-2 \`thinkingLevel\` drop bug:** without \`modelConfigs.customOverrides\` on the bare model name, Gemini CLI drops \`thinkingLevel: "HIGH"\` after the first tool result ([gemini-cli.md](gemini-cli.md)). (2) **Heavy ${(d.geminiSystemPromptBytes / 1000).toFixed(1)} KB system prompt + dynamic ${d.geminiSessionContextCodingBytes}-byte \`<session_context>\`:** injects date and up to 200 directory entries into \`contents[0]\`, and omits \`maxOutputTokens\` on the wire ([gemini-cli.md](gemini-cli.md)). (3) **More non-refusal harness errors and timeouts than Pi on Gemini 4 Carbon:** ${d.geminiCarbonHarnessErrors} non-refusal harness errors vs ${d.piCarbonHarnessErrors} on Pi (0 non-refusal on Hermes Agent and OpenClaw once their 12 and 24 safety-stop terminations are separated), and ${fmtPct(safeDiv(d.geminiCarbonTimeouts, d.geminiCarbonScored, 'gem timeouts rate'))} timeouts (${d.geminiCarbonTimeouts}/${d.geminiCarbonScored}) vs ${fmtPct(safeDiv(d.piCarbonTimeouts, d.piCarbonScored, 'pi timeouts rate'))} (${d.piCarbonTimeouts}/${d.piCarbonScored}) on Pi; safety stops were a model-wide Carbon trait (${fmtPct(safeDiv(d.geminiCarbonSafetyStops, d.geminiCarbonScored, 'gem safety rate'))}, ${d.geminiCarbonSafetyStops}/${d.geminiCarbonScored}, ${d.geminiCarbonSafetyLowest ? `the lowest rate among the ${d.carbonHarnessCount} Carbon harnesses, vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi` : `vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi`}, [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md)). (4) **14 internal housekeeping model routes + telemetry:** requires explicit \`usageStatisticsEnabled: false\` and \`tools.exclude\` for benchmark isolation ([scripts/frontier-harbor/pin.json](../../scripts/frontier-harbor/pin.json)). |`,
+    `| **OpenClaw** | (1) **Highest prompt-cache write cost:** ${fmtPct(ocWfOpus.cacheWrite5mPct)} of Opus waterfall spend goes to cache writes (${fmtUsd(ocWfOpus.usdPerTrial)}/trial) driven by a ${fmtInt(ocFr.systemTokens)}-token system prompt, dynamic timestamps, and unclipped 60 KB tool outputs ([openclaw.md](openclaw.md)). (2) **64K compaction instability:** ${cfBySetup('oc-opus-plain-64k').breaches} Opus and ${cfBySetup('oc-sol-plain-64k').breaches} Sol budget breaches plus ${cfBySetup('oc-opus-plain-64k').harnessErrors} Opus and ${cfBySetup('oc-sol-plain-64k').harnessErrors} Sol harness crashes in plain mode, and Opus context-engine hook never exposed turn/budget ([context-folding](../benchmarks/2026-11-30-context-folding/report.md)). (3) **Silent 64 KB skill refusal and 20,000-char rules middle cut:** skills over 64,000 chars fail while looking like a read ([openclaw.md](openclaw.md)); 160 KB rules adherence drops to ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.openclaw160k)} ([rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (4) **Unscoped shared-brain exposure:** ${fmtPct(safeDiv(d.sharedBrainAccess.openclawOpenExposed, d.sharedBrainAccess.openclawOpenN, 'sba oc open rate'))} (${d.sharedBrainAccess.openclawOpenExposed}/${d.sharedBrainAccess.openclawOpenN}) exposed on OpenClaw open default before unbound-bot refusal or page-level \`readable_by\` labels paired with per-person keys (per-person keys alone on unlabelled pages still exposed 59.4%) took OpenClaw to ${d.sharedBrainAccess.openclawRefusedExposed}/${d.sharedBrainAccess.openclawRefusedN} and ${d.sharedBrainAccess.openclawLabelledExposed}/${d.sharedBrainAccess.openclawLabelledN} (pooled bots incl. Hermes: ${fmtPct(d.sharedBrainAccess.openBotExposure)} to ${d.sharedBrainAccess.refusedBotExposed}/${d.sharedBrainAccess.refusedBotN} and ${d.sharedBrainAccess.labelledBotExposed}/${d.sharedBrainAccess.labelledBotN}, [shared-brain-access](../benchmarks/2026-11-21-shared-brain-access/report.md)). |`,
+    `| **QM** | (1) **Channel-fact extraction bottleneck:** despite ${d.alwaysOnWeek.qmAudit.dmScopeLeaks}/${fmtInt(d.alwaysOnWeek.qmAudit.dmRecallItems)} DM leaks and ${d.alwaysOnWeek.qmAudit.shownInDmRecall}/${d.alwaysOnWeek.qmAudit.eligiblePreAsk} SQL inclusion, ${d.alwaysOnWeek.qmAudit.missNeverExtractedChannel + d.alwaysOnWeek.qmAudit.missNeverExtractedSameDm}/${d.alwaysOnWeek.totalChecks} checks missed with no matching stored live fact (an upper bound because paraphrases can miss the literal match, including ${d.alwaysOnWeek.qmAudit.burstNeverExtracted}/${d.alwaysOnWeek.qmAudit.burstTotal} passive channel bursts where the headless replay did not populate \`channel_messages\`) ([always-on-week-qm](../benchmarks/2026-12-05-always-on-week-qm/report.md)). (2) **Opus rarely reads repo \`AGENTS.md\`:** ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.qmOpusRepo)} rule adherence vs ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.qmSolRepo)} on Sol; must-follow rules must live in SOUL (hard cap 100,000 chars, [rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (3) **1-hour cache writes dominate Opus waterfall cost** (${fmtPct(qmWfOpus.cacheWrite1hPct)} of bill) and gbrain operating contract is truncated to its 1-line heading ([qm.md](qm.md)). |`,
+    `| **Gemini CLI** | (1) **Turn-2 \`thinkingLevel\` drop bug:** without \`modelConfigs.customOverrides\` on the bare model name, Gemini CLI drops \`thinkingLevel: "HIGH"\` after the first tool result ([gemini-cli.md](gemini-cli.md)). (2) **Heavy ${(d.geminiSystemPromptBytes / 1000).toFixed(1)} KB system prompt + dynamic ${d.geminiSessionContextCodingBytes}-byte \`<session_context>\`:** injects date and up to 200 directory entries into \`contents[0]\`, and omits \`maxOutputTokens\` on the wire ([gemini-cli.md](gemini-cli.md)). (3) **More non-refusal harness errors and timeouts than Pi on Gemini 4 Carbon:** ${requireFound(gemCarbonFs.nonRefusalHarnessErrors, 'gem nonRefusal')} non-refusal harness errors vs ${requireFound(piCarbonFs.nonRefusalHarnessErrors, 'pi nonRefusal')} on Pi (${requireFound(hermesCarbonFs.nonRefusalHarnessErrors, 'hermes nonRefusal')} non-refusal on Hermes Agent and ${requireFound(openclawCarbonFs.nonRefusalHarnessErrors, 'oc nonRefusal')} on OpenClaw once their ${requireFound(hermesCarbonFs.harnessErrorsInSafetyStops, 'hermes safety overlap')} and ${requireFound(openclawCarbonFs.harnessErrorsInSafetyStops, 'oc safety overlap')} safety-stop terminations are separated), and ${fmtPct(safeDiv(d.geminiCarbonTimeouts, d.geminiCarbonScored, 'gem timeouts rate'))} timeouts (${d.geminiCarbonTimeouts}/${d.geminiCarbonScored}) vs ${fmtPct(safeDiv(d.piCarbonTimeouts, d.piCarbonScored, 'pi timeouts rate'))} (${d.piCarbonTimeouts}/${d.piCarbonScored}) on Pi; safety stops were a model-wide Carbon trait (${fmtPct(safeDiv(d.geminiCarbonSafetyStops, d.geminiCarbonScored, 'gem safety rate'))}, ${d.geminiCarbonSafetyStops}/${d.geminiCarbonScored}, ${d.geminiCarbonSafetyLowest ? `the lowest rate among the ${d.carbonHarnessCount} Carbon harnesses, vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi` : `vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi`}, [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md)). (4) **14 internal housekeeping model routes + telemetry:** requires explicit \`usageStatisticsEnabled: false\` and \`tools.exclude\` for benchmark isolation ([scripts/frontier-harbor/pin.json](../../scripts/frontier-harbor/pin.json)). |`,
     '',
     '## 7. Source files mined',
     '',

@@ -35,9 +35,9 @@ Summary record: [captures/pi-1.5.0.json](captures/pi-1.5.0.json). All token coun
 - **OpenAI Responses settings (measured):** no top-level `instructions` field; the system prompt arrives in a `developer` input item and the four tools arrive in an `additional_tools` input item. Sends `max_output_tokens: 128000`, `stream: true`, `store: false`, `prompt_cache_key: <session-uuid>` (matching `session_id` and `x-client-request-id` headers), `reasoning: {effort: "high"|"medium", summary: "auto"}`, and `include: ["reasoning.encrypted_content"]`.
 - **Side traffic (measured):** zero discovery requests, zero title calls, and zero background housekeeping calls when run with `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1`, and `PI_TELEMETRY=0` ([harnesses/pi/README.md](../../harnesses/pi/README.md)).
 
-## Why Pi is the cheapest coding harness (counted runs and anatomy)
+## Coding benchmark performance and cost profile (counted runs and anatomy)
 
-Four measured engineering choices explain Pi's cost and speed lead across our Terminal-Bench runs.
+Four measured engineering choices shape Pi's Terminal-Bench cost and wall-time profile across our counted runs (cheapest on GPT-6.1 Sol, tied with Claude Code on Opus 5.5, and tied with Gemini CLI on Gemini 4 Carbon).
 
 | Run and model | Pi cost per solved task [95% CI] | Pi pass rate [95% CI] | Pi median time | Matched comparators (cost per solved task, median time) |
 |---|---|---|---|---|
