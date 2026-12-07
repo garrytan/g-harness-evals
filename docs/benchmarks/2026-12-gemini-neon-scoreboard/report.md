@@ -6,7 +6,7 @@ We also learned that every single harness crash on Hermes Agent (9 of 9) and Ope
 
 We fixed the model (`google:gemini-4-neon`, thinking level pinned to `high` on every agent turn), the task set (52 public Terminal-Bench 2.1 development tasks, two attempts per task, 416 planned trials), and the grading rules in [the preregistration](PREREGISTRATION.md) before the run. Every harness ran as a plain install with no gstack, no gbrain, and no custom plugins.
 
-- **Settled:** Gemini 4 Neon publishes to the public harness scoreboard across Gemini CLI, Pi, Hermes Agent, and OpenClaw, with Pi ranked 1 on metered cost per solved task ($1.16 vs $1.46 for Gemini CLI, 0.79x [0.71x, 0.89x]). Pi and Hermes Agent (0 final lease-cap stops; 59 and 49 Wave-1 trials rerun under Amendment 1) clear the 15-point non-inferiority threshold under both primary scoring and worst-case bounds (Holm p <= 0.0162); OpenClaw clears on scored trials (Holm p = 0.0303) and is flagged incomplete accounting (7 lease-cap stops; worst-case Holm p = 0.1651, inconclusive).
+- **Settled:** Gemini 4 Neon publishes to the public harness scoreboard across Gemini CLI, Pi, Hermes Agent, and OpenClaw, with Pi lowest on metered cost per solved task ($1.16 vs $1.46 for Gemini CLI, 0.79x [0.71x, 0.89x]). Pi and Hermes Agent (0 final lease-cap stops; 59 and 49 Wave-1 trials rerun under Amendment 1) clear the 15-point non-inferiority threshold under both primary scoring and worst-case bounds (Holm p <= 0.0162); OpenClaw clears on scored trials (Holm p = 0.0303) and is flagged incomplete accounting (7 lease-cap stops; worst-case Holm p = 0.1651, inconclusive).
 
 ## Results at a glance
 
