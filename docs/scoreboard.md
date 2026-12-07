@@ -211,7 +211,7 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 - Hermes Agent, Gemini 4 Neon: 104 of 104 trials scored (0 lease-cap stops); safety stops 9/104 (8.7%: 8 zero-turn blockReason:OTHER, 1 mid-run SAFETY), accounting for all 9 harness errors; 80.2% pass rate on the 48 unblocked tasks
 - OpenClaw, Gemini 4 Neon: Incomplete accounting: 97 of 104 trials scored (7 rerun trials stopped at the Amendment 1 shard lease after a 4-call prompt block on dna-insert/a2; counting those 7 cap stops as fails drops OpenClaw to 66.3% [54.8%, 77.9%], -10.6 pts [-19.2, -1.9], Holm non-inferiority p=0.1651, inconclusive); safety stops 7/104 (6.7%), accounting for all 7 harness errors
 
-**Receipts:** [report](benchmarks/2026-12-gemini-neon-scoreboard/report.md) · [analysis.json](benchmarks/2026-12-gemini-neon-scoreboard/results/analysis/analysis.json) · results PR #47 · claim check: claim-check reader, Opus 5.5, round 1 (4 CRITICAL + 8 INFORMATIONAL findings fixed before merge; blind 7/7 benign contamination adjudication) on #47
+**Receipts:** [report](benchmarks/2026-12-gemini-neon-scoreboard/report.md) · [analysis.json](benchmarks/2026-12-gemini-neon-scoreboard/results/analysis/analysis.json) · results PR #47 · claim check: claim-check reader, Opus 5.5, rounds 1-2 (all CRITICAL and INFORMATIONAL findings fixed before merge; blind 7/7 benign contamination adjudication) on #47
 
 ## Personal brain
 
