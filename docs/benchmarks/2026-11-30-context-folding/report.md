@@ -81,3 +81,11 @@ Verdict on folding at a 64K budget: KEEP. Folding holds the pass rate and cuts s
 - **Unknown request size:** some trials have requests whose input size the metering proxy could not pair with a captured body. They count as no breach and are listed per run in the analysis; none of the primary runs went past the 10% limit that withholds a decision.
 - **What went wrong along the way:** [deviations.md](deviations.md).
 - **How to check the numbers:** [reproduce.md](reproduce.md).
+
+## Disclosures
+
+gbrain is Garry Tan's own project.
+
+Disclosure: OpenAI began through YC Research, which was started by Sam Altman, a former president of Y Combinator. Garry Tan runs Y Combinator.
+
+Disclosure: OpenAI is now the key benefactor of OpenClaw, and OpenClaw's creator, Peter Steinberger, works for OpenAI.

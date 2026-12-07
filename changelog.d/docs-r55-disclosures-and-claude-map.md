@@ -1,0 +1,1 @@
+- Add closing disclosure sections to the review-proven-bugs, context-folding, and always-on-week QM benchmark reports, and update CLAUDE.md to list the copy-paste recipes, interactive web scoreboard, harness teardowns, quick-eval tool, and GitHub Pages workflow alongside the rule to rebuild the web scoreboard on results pull requests.
