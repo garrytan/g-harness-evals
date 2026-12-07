@@ -922,12 +922,12 @@ SOLUTION
     expect(card.reconciliation.ledgerVerified).toBe(true);
     expect(card.reconciliation.meteringErrors).toBe(0);
 
-    // Non-command relative operands like ./README.md must stay inside staged workspace, never rewrite to callerCwd.
-    const hostReadmeBefore = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8');
+    // Non-command relative operands like ./package.json must stay inside staged workspace, never rewrite to callerCwd.
+    const hostPkgBefore = readFileSync(join(REPO_ROOT, 'package.json'), 'utf8');
     const operandOut = join(tmp, 'operand-out');
     const operandCmd = [
-      'printf "staged-only\n" > ./README.md',
-      'grep -q "staged-only" ./README.md',
+      'printf "staged-only\n" > ./package.json',
+      'grep -q "staged-only" ./package.json',
       `printf 'export function solve() { return { taskId: "%s", status: "fixed" }; }\\n' "$QUICK_EVAL_TASK_ID" > solution.ts`,
     ].join(' && ');
     const operandRes = runCli([
@@ -943,7 +943,7 @@ SOLUTION
       '--json',
     ]);
     expect(operandRes.status).toBe(0);
-    expect(readFileSync(join(REPO_ROOT, 'README.md'), 'utf8')).toBe(hostReadmeBefore);
+    expect(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).toBe(hostPkgBefore);
     const operandCard = JSON.parse(operandRes.stdout) as QuickEvalScorecard;
     expect(operandCard.summary.passed).toBe(4);
 
