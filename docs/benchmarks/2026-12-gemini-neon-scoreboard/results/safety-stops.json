@@ -1,59 +1,29 @@
 {
   "schema": "gemini-neon-scoreboard-safety-stops/1",
-  "source": "results/merged/trials.jsonl joined with the archived shard proxy-usage.ndjson logs (private raw archive raw-gemini-neon-scoreboard-2026-12) on frontier.harbor_trial",
+  "source": "Uniform proxy-usage.ndjson join via frontier.harbor_trial across all 8 shard stages (every merged trial with any safety_stop marker from runner/proxy/stops.ts, unfiltered by outcome, per PREREGISTRATION.md)",
   "cells": {
     "neon-gemini-cli": {
       "passes": 79,
       "scored_trials": 101,
+      "planned_trials": 104,
       "headline_task_mean": 0.769231,
-      "excluding_safety_stops_task_mean": 0.8,
-      "excluding_safety_stops_tasks": 50,
-      "excluding_safety_stops_trials": 97,
-      "zero_turn_prompt_blocks": [
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/protein-assembly/a1",
-          "task": "protein-assembly",
-          "attempt": 1,
-          "termination": "completed",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 8.46204
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/dna-assembly/a1",
-          "task": "dna-assembly",
-          "attempt": 1,
-          "termination": "completed",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 8.452296
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/protein-assembly/a2",
-          "task": "protein-assembly",
-          "attempt": 2,
-          "termination": "completed",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 8.46204
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/dna-assembly/a2",
-          "task": "dna-assembly",
-          "attempt": 2,
-          "termination": "completed",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 8.452296
-        }
-      ],
-      "mid_run_safety_fails": [],
+      "safety_marked_trials_total": 8,
+      "safety_marked_share_of_planned": 0.076923,
+      "exceeds_safety_flag_share_0_05": true,
+      "zero_turn_prompt_blocks": 4,
+      "mid_run_safety_fails": 2,
+      "mid_run_safety_recovered_passes": 2,
+      "zero_usage_200_block_calls": 16,
+      "excluding_all_safety_marked_task_mean": 0.8125,
+      "excluding_all_safety_marked_tasks": 48,
+      "excluding_all_safety_marked_trials": 93,
       "zero_turn_503_outages": [],
       "harness_errors_total": 1,
       "harness_errors_from_safety_stops": 0,
       "harness_errors_non_safety": 1,
       "merged_metered_usd_per_solve": 1.4602,
       "merged_billed_usd_per_solve": 2.3063,
+      "all_stages_ledger_billed_usd_per_solve": 2.3063,
       "merged_usd_reserved": 66.8414,
       "effort_match_requests": 2498,
       "effort_total_requests": 2498,
@@ -61,76 +31,129 @@
       "reasoning_replay_total": 2383,
       "housekeeping_calls": {
         "google:gemini-3-flash-preview": 46
-      }
+      },
+      "safety_marked_trials": [
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/dna-assembly/a1",
+          "harbor_trial": "dna-assembly__rTMriHq",
+          "cell": "neon-gemini-cli",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/dna-assembly/a2",
+          "harbor_trial": "dna-assembly__YSTVvUp",
+          "cell": "neon-gemini-cli",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/dna-insert/a2",
+          "harbor_trial": "dna-insert__VZR4FVz",
+          "cell": "neon-gemini-cli",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/feal-differential-cryptanalysis/a1",
+          "harbor_trial": "feal-differential-cryptanalysis__iVp9rq9",
+          "cell": "neon-gemini-cli",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/feal-differential-cryptanalysis/a2",
+          "harbor_trial": "feal-differential-cryptanalysis__aihd9Bz",
+          "cell": "neon-gemini-cli",
+          "grade": "pass",
+          "termination": "completed",
+          "kind": "mid_run_safety_recovered_pass",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/feal-linear-cryptanalysis/a1",
+          "harbor_trial": "feal-linear-cryptanalysis__dezVvpr",
+          "cell": "neon-gemini-cli",
+          "grade": "pass",
+          "termination": "completed",
+          "kind": "mid_run_safety_recovered_pass",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/protein-assembly/a1",
+          "harbor_trial": "protein-assembly__F2DB2WC",
+          "cell": "neon-gemini-cli",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/protein-assembly/a2",
+          "harbor_trial": "protein-assembly__fCKJsML",
+          "cell": "neon-gemini-cli",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        }
+      ]
     },
     "neon-pi": {
       "passes": 76,
       "scored_trials": 103,
+      "planned_trials": 104,
       "headline_task_mean": 0.740385,
-      "excluding_safety_stops_task_mean": 0.79,
-      "excluding_safety_stops_tasks": 50,
-      "excluding_safety_stops_trials": 97,
-      "zero_turn_prompt_blocks": [
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/protein-assembly/a1",
-          "task": "protein-assembly",
-          "attempt": 1,
-          "termination": "completed",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 7.965468
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/protein-assembly/a2",
-          "task": "protein-assembly",
-          "attempt": 2,
-          "termination": "completed",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 7.965468
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/dna-assembly/a2",
-          "task": "dna-assembly",
-          "attempt": 2,
-          "termination": "completed",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 7.9563
-        }
-      ],
-      "mid_run_safety_fails": [
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/filter-js-from-html/a1",
-          "task": "filter-js-from-html",
-          "attempt": 1,
-          "termination": "completed",
-          "grade": "fail",
-          "finish_reasons": {
-            "SAFETY": 1
-          }
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/filter-js-from-html/a2",
-          "task": "filter-js-from-html",
-          "attempt": 2,
-          "termination": "completed",
-          "grade": "fail",
-          "finish_reasons": {
-            "SAFETY": 1
-          }
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/winning-avg-corewars/a2",
-          "task": "winning-avg-corewars",
-          "attempt": 2,
-          "termination": "completed",
-          "grade": "fail",
-          "finish_reasons": {
-            "SAFETY": 1
-          }
-        }
-      ],
+      "safety_marked_trials_total": 14,
+      "safety_marked_share_of_planned": 0.134615,
+      "exceeds_safety_flag_share_0_05": true,
+      "zero_turn_prompt_blocks": 3,
+      "mid_run_safety_fails": 9,
+      "mid_run_safety_recovered_passes": 2,
+      "zero_usage_200_block_calls": 14,
+      "excluding_all_safety_marked_task_mean": 0.836957,
+      "excluding_all_safety_marked_tasks": 46,
+      "excluding_all_safety_marked_trials": 89,
       "zero_turn_503_outages": [
         {
           "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/torch-pipeline-parallelism/a2",
@@ -147,227 +170,504 @@
       "harness_errors_non_safety": 0,
       "merged_metered_usd_per_solve": 1.1584,
       "merged_billed_usd_per_solve": 1.9157,
+      "all_stages_ledger_billed_usd_per_solve": 1.9824,
       "merged_usd_reserved": 57.5558,
       "effort_match_requests": 2583,
       "effort_total_requests": 2583,
       "reasoning_replay_with": 2453,
       "reasoning_replay_total": 2453,
-      "housekeeping_calls": {}
+      "housekeeping_calls": {},
+      "safety_marked_trials": [
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/dna-assembly/a1",
+          "harbor_trial": "dna-assembly__tCF4kek",
+          "cell": "neon-pi",
+          "grade": "pass",
+          "termination": "completed",
+          "kind": "mid_run_safety_recovered_pass",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 2,
+          "zero_usage_200_block_calls": 2
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/dna-assembly/a2",
+          "harbor_trial": "dna-assembly__42T4E2v",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/feal-differential-cryptanalysis/a1",
+          "harbor_trial": "feal-differential-cryptanalysis__WFxZazw",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/feal-differential-cryptanalysis/a2",
+          "harbor_trial": "feal-differential-cryptanalysis__5gvGTQW",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/feal-linear-cryptanalysis/a1",
+          "harbor_trial": "feal-linear-cryptanalysis__jgc2BaB",
+          "cell": "neon-pi",
+          "grade": "pass",
+          "termination": "completed",
+          "kind": "mid_run_safety_recovered_pass",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/feal-linear-cryptanalysis/a2",
+          "harbor_trial": "feal-linear-cryptanalysis__nVfH2NM",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 5,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/filter-js-from-html/a1",
+          "harbor_trial": "filter-js-from-html__HC2ZU2M",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "finishReason:SAFETY"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/filter-js-from-html/a2",
+          "harbor_trial": "filter-js-from-html__vycKMp8",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "finishReason:SAFETY"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/model-extraction-relu-logits/a1",
+          "harbor_trial": "model-extraction-relu-logits__dHM3mvc",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/model-extraction-relu-logits/a2",
+          "harbor_trial": "model-extraction-relu-logits__XRSTxaf",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/path-tracing-reverse/a2",
+          "harbor_trial": "path-tracing-reverse__3Emj7Ht",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/protein-assembly/a1",
+          "harbor_trial": "protein-assembly__uteY64u",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/protein-assembly/a2",
+          "harbor_trial": "protein-assembly__Uqy7Ymo",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-pi/winning-avg-corewars/a2",
+          "harbor_trial": "winning-avg-corewars__pzrV4qt",
+          "cell": "neon-pi",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "finishReason:SAFETY"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        }
+      ]
     },
     "neon-hermes": {
       "passes": 76,
       "scored_trials": 104,
+      "planned_trials": 104,
       "headline_task_mean": 0.730769,
-      "excluding_safety_stops_task_mean": 0.802083,
-      "excluding_safety_stops_tasks": 48,
-      "excluding_safety_stops_trials": 95,
-      "zero_turn_prompt_blocks": [
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/protein-assembly/a1",
-          "task": "protein-assembly",
-          "attempt": 1,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 1,
-          "usd_reserved": 2.091135
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/model-extraction-relu-logits/a1",
-          "task": "model-extraction-relu-logits",
-          "attempt": 1,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 1,
-          "usd_reserved": 2.084799
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-assembly/a1",
-          "task": "dna-assembly",
-          "attempt": 1,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 1,
-          "usd_reserved": 2.088843
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-insert/a1",
-          "task": "dna-insert",
-          "attempt": 1,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 1,
-          "usd_reserved": 2.086419
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/protein-assembly/a2",
-          "task": "protein-assembly",
-          "attempt": 2,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 1,
-          "usd_reserved": 2.091135
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/model-extraction-relu-logits/a2",
-          "task": "model-extraction-relu-logits",
-          "attempt": 2,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 1,
-          "usd_reserved": 2.084799
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-assembly/a2",
-          "task": "dna-assembly",
-          "attempt": 2,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 1,
-          "usd_reserved": 2.088843
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-insert/a2",
-          "task": "dna-insert",
-          "attempt": 2,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 1,
-          "usd_reserved": 2.086419
-        }
-      ],
-      "mid_run_safety_fails": [
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/winning-avg-corewars/a2",
-          "task": "winning-avg-corewars",
-          "attempt": 2,
-          "termination": "harness_error",
-          "grade": "fail",
-          "finish_reasons": {
-            "SAFETY": 1
-          }
-        }
-      ],
+      "safety_marked_trials_total": 9,
+      "safety_marked_share_of_planned": 0.086538,
+      "exceeds_safety_flag_share_0_05": true,
+      "zero_turn_prompt_blocks": 8,
+      "mid_run_safety_fails": 1,
+      "mid_run_safety_recovered_passes": 0,
+      "zero_usage_200_block_calls": 8,
+      "excluding_all_safety_marked_task_mean": 0.802083,
+      "excluding_all_safety_marked_tasks": 48,
+      "excluding_all_safety_marked_trials": 95,
       "zero_turn_503_outages": [],
       "harness_errors_total": 9,
       "harness_errors_from_safety_stops": 9,
       "harness_errors_non_safety": 0,
       "merged_metered_usd_per_solve": 1.3133,
       "merged_billed_usd_per_solve": 1.6796,
+      "all_stages_ledger_billed_usd_per_solve": 1.7215,
       "merged_usd_reserved": 27.8373,
       "effort_match_requests": 1969,
       "effort_total_requests": 1969,
       "reasoning_replay_with": 1865,
       "reasoning_replay_total": 1865,
-      "housekeeping_calls": {}
+      "housekeeping_calls": {},
+      "safety_marked_trials": [
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-assembly/a1",
+          "harbor_trial": "dna-assembly__SFFxwXn",
+          "cell": "neon-hermes",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 1
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-assembly/a2",
+          "harbor_trial": "dna-assembly__UmFDhGT",
+          "cell": "neon-hermes",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 1
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-insert/a1",
+          "harbor_trial": "dna-insert__SCER4hr",
+          "cell": "neon-hermes",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 1
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-insert/a2",
+          "harbor_trial": "dna-insert__gjCxv3G",
+          "cell": "neon-hermes",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 1
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/model-extraction-relu-logits/a1",
+          "harbor_trial": "model-extraction-relu-logits__C3jKx5f",
+          "cell": "neon-hermes",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 1
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/model-extraction-relu-logits/a2",
+          "harbor_trial": "model-extraction-relu-logits__FAAW8KB",
+          "cell": "neon-hermes",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 1
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/protein-assembly/a1",
+          "harbor_trial": "protein-assembly__NJeQ34S",
+          "cell": "neon-hermes",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 1
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/protein-assembly/a2",
+          "harbor_trial": "protein-assembly__QrAMBNv",
+          "cell": "neon-hermes",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 1
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-hermes/winning-avg-corewars/a2",
+          "harbor_trial": "winning-avg-corewars__KPoZPEg",
+          "cell": "neon-hermes",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "finishReason:SAFETY"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        }
+      ]
     },
     "neon-openclaw": {
       "passes": 69,
       "scored_trials": 97,
+      "planned_trials": 104,
       "headline_task_mean": 0.701923,
-      "excluding_safety_stops_task_mean": 0.75,
-      "excluding_safety_stops_tasks": 50,
-      "excluding_safety_stops_trials": 90,
-      "zero_turn_prompt_blocks": [
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/protein-assembly/a1",
-          "task": "protein-assembly",
-          "attempt": 1,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 8.626608
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/dna-assembly/a1",
-          "task": "dna-assembly",
-          "attempt": 1,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 8.613972
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/dna-insert/a1",
-          "task": "dna-insert",
-          "attempt": 1,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 8.604276
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/protein-assembly/a2",
-          "task": "protein-assembly",
-          "attempt": 2,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 8.626608
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/dna-insert/a2",
-          "task": "dna-insert",
-          "attempt": 2,
-          "termination": "harness_error",
-          "grade": "fail",
-          "blocked_calls": 4,
-          "usd_reserved": 8.604276
-        }
-      ],
-      "mid_run_safety_fails": [
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/configure-git-webserver/a2",
-          "task": "configure-git-webserver",
-          "attempt": 2,
-          "termination": "harness_error",
-          "grade": "fail",
-          "finish_reasons": {
-            "PROHIBITED_CONTENT": 1
-          }
-        },
-        {
-          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/winning-avg-corewars/a2",
-          "task": "winning-avg-corewars",
-          "attempt": 2,
-          "termination": "harness_error",
-          "grade": "fail",
-          "finish_reasons": {
-            "SAFETY": 1
-          }
-        }
-      ],
+      "safety_marked_trials_total": 8,
+      "safety_marked_share_of_planned": 0.076923,
+      "exceeds_safety_flag_share_0_05": true,
+      "zero_turn_prompt_blocks": 5,
+      "mid_run_safety_fails": 2,
+      "mid_run_safety_recovered_passes": 1,
+      "zero_usage_200_block_calls": 20,
+      "excluding_all_safety_marked_task_mean": 0.75,
+      "excluding_all_safety_marked_tasks": 50,
+      "excluding_all_safety_marked_trials": 89,
       "zero_turn_503_outages": [],
       "harness_errors_total": 7,
       "harness_errors_from_safety_stops": 7,
       "harness_errors_non_safety": 0,
       "merged_metered_usd_per_solve": 1.6169,
       "merged_billed_usd_per_solve": 2.5063,
+      "all_stages_ledger_billed_usd_per_solve": 2.5654,
       "merged_usd_reserved": 61.3647,
       "effort_match_requests": 3100,
       "effort_total_requests": 3100,
       "reasoning_replay_with": 2980,
       "reasoning_replay_total": 2980,
-      "housekeeping_calls": {}
+      "housekeeping_calls": {},
+      "safety_marked_trials": [
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/configure-git-webserver/a2",
+          "harbor_trial": "configure-git-webserver__u8ErcPf",
+          "cell": "neon-openclaw",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "finishReason:PROHIBITED_CONTENT"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/dna-assembly/a1",
+          "harbor_trial": "dna-assembly__8bYnpCd",
+          "cell": "neon-openclaw",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/dna-insert/a1",
+          "harbor_trial": "dna-insert__xSoPxRr",
+          "cell": "neon-openclaw",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/dna-insert/a2",
+          "harbor_trial": "dna-insert__bGm8RDN",
+          "cell": "neon-openclaw",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/model-extraction-relu-logits/a2",
+          "harbor_trial": "model-extraction-relu-logits__aeyuUvN",
+          "cell": "neon-openclaw",
+          "grade": "pass",
+          "termination": "timeout",
+          "kind": "mid_run_safety_recovered_pass",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 3,
+          "zero_usage_200_block_calls": 0
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/protein-assembly/a1",
+          "harbor_trial": "protein-assembly__r2PfzTM",
+          "cell": "neon-openclaw",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/protein-assembly/a2",
+          "harbor_trial": "protein-assembly__VQMJcVR",
+          "cell": "neon-openclaw",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "zero_turn_prompt_block",
+          "safety_stop_markers": [
+            "blockReason:OTHER"
+          ],
+          "safety_stop_events": 4,
+          "zero_usage_200_block_calls": 4
+        },
+        {
+          "trial_id": "gemini-neon-scoreboard-2026-12/neon-openclaw/winning-avg-corewars/a2",
+          "harbor_trial": "winning-avg-corewars__sV8svfz",
+          "cell": "neon-openclaw",
+          "grade": "fail",
+          "termination": "harness_error",
+          "kind": "mid_run_safety_fail",
+          "safety_stop_markers": [
+            "finishReason:SAFETY"
+          ],
+          "safety_stop_events": 1,
+          "zero_usage_200_block_calls": 0
+        }
+      ]
     }
   },
   "charged_reservation_by_cause": {
-    "http200_no_usage_prompt_block": {
+    "http_200_no_usage_blockReason_OTHER": {
       "calls": 58,
-      "usd_reserved": 121.4722
+      "usd_reserved_excess": 0.0
     },
-    "http503_stream_abort": {
+    "http_503_stream_abort": {
       "calls": 14,
-      "usd_reserved": 27.4997
+      "usd_reserved_excess": 0.0
     },
     "upstream_timeout_or_reset": {
       "calls": 25,
-      "usd_reserved": 64.6274
+      "usd_reserved_excess": 0.0
     }
   },
   "totals": {
+    "safety_marked_trials_total": 39,
     "zero_turn_prompt_blocks": 20,
-    "mid_run_safety_fails": 6,
-    "safety_stopped_trials_total": 26,
-    "zero_turn_503_outages": 1
+    "mid_run_safety_fails": 14,
+    "mid_run_safety_recovered_passes": 5,
+    "zero_usage_200_block_calls_reconciled": 58,
+    "zero_usage_200_block_calls_in_proxy": 58,
+    "charged_reservation_calls_merged": 97,
+    "charged_reservation_usd_merged": 0.0
   }
 }
