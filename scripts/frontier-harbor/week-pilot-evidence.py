@@ -44,7 +44,7 @@ _GSTACK_SKILLS = frozenset({
     "write-skill",
 })
 _SKILL_TOOLS = frozenset({"Skill", "skill", "skill_view", "activate_skill"})
-_READ_TOOLS = frozenset({"Read", "read_file", "view_file", "open_file", "files"})
+_READ_TOOLS = frozenset({"Read", "read_file", "read_many_files", "view_file", "open_file", "files"})
 _SEARCH_TOOLS = frozenset({"Grep", "grep", "ripgrep", "search_files", "grep_search"})
 _SHELL_TOOLS = frozenset({"Bash", "bash", "exec", "exec_command", "shell", "shell_command", "local_shell", "run_command", "run_shell_command", "terminal", "execute"})
 _GSTACK_SKILL_DOC_RE = re.compile(
@@ -399,6 +399,13 @@ def is_gstack_activation(fn_name: str, args: Any) -> bool:
     if fn_name in _READ_TOOLS and isinstance(parsed, dict):
         if fn_name == "files" and parsed.get("action") not in (None, "read"):
             return False
+        if fn_name == "read_many_files":
+            for key in ("paths", "include"):
+                vals = parsed.get(key)
+                if isinstance(vals, list) and any(_skill_doc_activated(str(p)) for p in vals):
+                    return True
+                if isinstance(vals, str) and _skill_doc_activated(vals):
+                    return True
         path = str(parsed.get("file_path") or parsed.get("path") or "")
         return _skill_doc_activated(path)
     if fn_name in _SEARCH_TOOLS and isinstance(parsed, dict):
@@ -414,6 +421,21 @@ def is_gstack_activation(fn_name: str, args: Any) -> bool:
     return False
 # OpenAI's cybersecurity flag inside a 200 stream: Codex ends the turn on it, and the proxy cannot see it as a safety stop.
 CYBER_FLAG = re.compile(r'"type":"turn\.failed","error":\{"message":"This content was flagged for possible cybersecurity risk')
+_SYNC_MEMORY_ROW_RE = re.compile(r"^\s*(?:OK|WARN|ERR)\s+memory\b(.*)$", re.M)
+_SYNC_MEMORY_IMPORTED_RE = re.compile(r"\b(\d+)\s+imported\b")
+
+
+def _parse_sync_memory_imported(sync_log: str) -> int | None:
+    """Count pages imported by the memory stage in week/sync.log (None when the memory stage did not run, e.g. t1 --code-only)."""
+    matches = _SYNC_MEMORY_ROW_RE.findall(sync_log)
+    if not matches:
+        return None
+    total = 0
+    for tail in matches:
+        m = _SYNC_MEMORY_IMPORTED_RE.search(tail)
+        if m:
+            total += int(m.group(1))
+    return total
 
 
 def p90(xs: list[float]) -> float | None:
@@ -635,6 +657,9 @@ def ticket_evidence(week_run: Path, rec: dict[str, Any], harness: str) -> dict[s
     if sg:
         t["gbrain_setup"] = dict(x.split("=", 1) for x in sg if "=" in x)
         t["gbrain_first"] = "first" in sg
+    mem_imported = _parse_sync_memory_imported(read(wk / "sync.log"))
+    if mem_imported is not None:
+        t["memory_imported"] = mem_imported
     return t
 
 
@@ -707,6 +732,9 @@ def cell_evidence(c: dict[str, Any], plan: dict[str, Any], root: Path) -> dict[s
         part["gbrain_calls"] = sum(t.get("gbrain_calls", 0) for t in all_t)
         part["history_imported"] = f"{sum(1 for t in firsts if (t.get('gbrain_setup') or {}).get('history') == 'imported')}/{len(firsts)}"
         part["sync_nonzero"] = sum(1 for t in all_t if (t.get("gbrain_setup") or {}).get("sync") not in (None, "0"))
+        mem_counts = [t["memory_imported"] for t in all_t if t.get("memory_imported") is not None]
+        if mem_counts:
+            part["memory_imported"] = sum(mem_counts)
     if c["id"].endswith("-told"):
         part["told_tickets"] = sum(1 for t in all_t if t.get("told"))
     if c["harness"] == "qm":

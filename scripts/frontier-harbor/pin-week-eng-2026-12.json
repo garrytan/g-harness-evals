@@ -302,7 +302,7 @@
    "brain_trust_policy": "personal",
    "embed_approval": "gbrain embed --stale --yes, declared as the user's approval"
   },
-  "between_tickets": "history-first on ticket 1 (import ~/team-history --no-embed, gbrain embed --stale --yes --max-usd 5, then gstack-gbrain-sync.ts --code-only), and gstack-gbrain-sync.ts --incremental before each ticket 2+ after reset, identically in the gbrain and both arms",
+  "between_tickets": "history-first on ticket 1 (import ~/team-history --no-embed, gbrain embed --stale --yes --max-usd 5, then gstack-gbrain-sync.ts --code-only), and gstack-gbrain-sync.ts --incremental before each ticket 2+ after reset, using identical commands in the gbrain and both arms (at pinned gstack 0d0b83de2ab3, gstack-memory-ingest.ts walks ~/.claude/projects and ~/.codex/sessions only, so Gemini CLI gbrain/both syncs history and code memory without ~/.gemini/tmp transcript ingest)",
   "gbrain_only_disabled": "every gstack skill but setup-gbrain and sync-gbrain, through gstack-config disabled_skills, with ./setup --no-skill-routing --no-skill-contracts --no-destructive-guard --no-timeline-stop-hook"
  },
  "qm": {
