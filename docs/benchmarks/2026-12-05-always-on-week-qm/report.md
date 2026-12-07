@@ -136,3 +136,9 @@ Four findings stand out for QM's memory team:
 - Raw trial data (private): release `raw-always-on-week-qm-2026-12`, manifest sha256 `7149498a3748cc03982635ab732888f687b33da04c20de2b1d79a2fd6bc0c79c` ([reproduce.md](reproduce.md), [format](../../raw-archive.md)).
 - Committed receipts: [results/merged/trials.jsonl](results/merged/trials.jsonl), shard records under [results/shards/qm-native/](results/shards/qm-native/), and analysis outputs under [results/analysis/](results/analysis/).
 - Every headline number, paired interval, R111 part-ran table, and PostgreSQL scope audit rebuilds from the merged trial directory using `scripts/week-analysis.py` and `scripts/week-qm-compare.py` (see [reproduce.md](reproduce.md)).
+
+## Disclosures
+
+gbrain is Garry Tan's own project.
+
+Disclosure: QM is a project of Y Combinator, which Garry Tan runs.
