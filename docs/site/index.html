@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>harness-evals · Interactive Pareto Scoreboard &amp; Playbooks</title>
+  <meta name="description" content="Reproducible, receipt-backed benchmarks comparing AI agent harnesses with the model fixed: interactive Cost vs. Pass-Rate Pareto frontier, copy-paste playbooks, and all published studies." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111827'/%3E%3Cpath d='M7 23 L13 15 L19 17 L25 9' fill='none' stroke='%2310b981' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='13' cy='15' r='2.4' fill='%23f59e0b'/%3E%3Ccircle cx='25' cy='9' r='2.6' fill='%2310b981'/%3E%3C/svg%3E" />
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('he-theme'); } catch (e) {}
+      var pref = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', saved || pref);
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <a href="#top" class="brand-name">harness-evals</a>
+        <span class="brand-tag">Interactive Scoreboard</span>
+      </div>
+      <nav class="topnav" aria-label="Primary">
+        <a href="#pareto">Pareto Frontier</a>
+        <a href="#recipes">Steal Patterns</a>
+        <a href="#studies">Published Studies</a>
+        <a href="#disclosures">Methodology</a>
+        <a class="repo-link" href="https://github.com/garrytan/g-harness-evals" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme" title="Toggle light or dark theme">
+          <span id="theme-icon" aria-hidden="true"></span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <p class="eyebrow">Receipt-backed AI agent harness benchmarks · Zero backend · Deterministic build</p>
+        <h1>Which agent harness solves more for less?</h1>
+        <p class="hero-lead">
+          We hold the model and tasks fixed, grade real world state and event logs rather than self-reported replies, and report 95% task-clustered bootstrap ranges.
+          Every number below compiles directly from committed results files in <code>garrytan/g-harness-evals</code>.
+        </p>
+        <div class="kpi-strip" aria-label="Repository overview">
+          <div class="kpi-card">
+            <span class="kpi-val" id="stat-benchmarks">9</span>
+            <span class="kpi-label">Interactive benchmarks</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-val" id="stat-setups">87</span>
+            <span class="kpi-label">Scored model-harness setups</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-val" id="stat-studies">69</span>
+            <span class="kpi-label">Published reports (42 frontier)</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-val" id="stat-recipes">4</span>
+            <span class="kpi-label">Verified copy-paste recipes</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pareto" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Cost vs. Pass-Rate Pareto Frontier</h2>
+            <p class="section-sub">
+              Upper-left is better: lower cost per solved task and higher pass rate.
+              <strong>Never compare numbers across different benchmarks</strong>: switch benchmarks below to inspect each controlled run on its own scale.
+            </p>
+          </div>
+          <div class="chart-toggles" role="group" aria-label="Chart options">
+            <label class="toggle-chip"><input type="checkbox" id="toggle-frontier" checked /> Pareto line</label>
+            <label class="toggle-chip"><input type="checkbox" id="toggle-ci" checked /> 95% intervals</label>
+            <label class="toggle-chip"><input type="checkbox" id="toggle-log" /> Log cost axis</label>
+          </div>
+        </div>
+
+        <div class="controls-panel">
+          <div class="control-row">
+            <span class="control-label">Category</span>
+            <div id="category-tabs" class="pill-group" role="tablist" aria-label="Benchmark categories"></div>
+          </div>
+          <div class="control-row">
+            <span class="control-label">Benchmark</span>
+            <div id="benchmark-tabs" class="pill-group" role="tablist" aria-label="Benchmarks in category"></div>
+          </div>
+          <div class="control-row control-grid-2">
+            <div class="select-wrap">
+              <label for="model-filter" class="control-label">Model</label>
+              <select id="model-filter" class="select-input"></select>
+            </div>
+            <div class="select-wrap">
+              <label for="setup-filter" class="control-label">Harness / Setup</label>
+              <select id="setup-filter" class="select-input"></select>
+            </div>
+          </div>
+        </div>
+
+        <div id="benchmark-banner" class="benchmark-banner"></div>
+
+        <div class="chart-workspace">
+          <div class="chart-card">
+            <div class="chart-header">
+              <div id="chart-legend" class="legend"></div>
+              <span class="chart-hint">Hover or click any point to inspect 95% intervals &amp; report link</span>
+            </div>
+            <div class="svg-wrap" id="pareto-chart-wrap">
+              <svg id="pareto-svg" role="img" aria-label="Cost versus pass-rate Pareto scatter plot"></svg>
+              <div id="chart-tooltip" class="tooltip" hidden></div>
+            </div>
+          </div>
+
+          <aside class="inspector-card" id="inspector-card" aria-live="polite">
+            <div class="inspector-empty" id="inspector-empty">
+              <h3>Setup inspector</h3>
+              <p>Click any point on the Pareto plot or any row in the table below to pin its full breakdown, 95% intervals, rank notes, and source report link.</p>
+            </div>
+            <div id="inspector-body" hidden></div>
+          </aside>
+        </div>
+
+        <div id="benchmark-caveats" class="caveat-box"></div>
+
+        <div class="table-card">
+          <div class="table-head">
+            <h3>Filtered setups</h3>
+            <span id="table-count" class="muted"></span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" id="benchmark-table">
+              <thead>
+                <tr>
+                  <th data-sort="rank">Rank</th>
+                  <th data-sort="harness">Harness</th>
+                  <th data-sort="model">Model</th>
+                  <th data-sort="setup">Setup</th>
+                  <th data-sort="pass_rate" class="num">Pass rate [95% CI]</th>
+                  <th data-sort="passes" class="num">Passes / scored</th>
+                  <th data-sort="usd_per_solved" class="num">Cost / solve [95% CI]</th>
+                  <th data-sort="usd_per_trial" class="num">Cost / trial</th>
+                  <th data-sort="wall_median_s" class="num">Median time</th>
+                  <th>Verdict / call</th>
+                </tr>
+              </thead>
+              <tbody id="benchmark-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="recipes" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Steal These Patterns</h2>
+            <p class="section-sub">
+              Four copy-paste playbooks backed by replicated frontier measurements. Start here before adding heavy memory layers or unhooked skill packs.
+            </p>
+          </div>
+          <a class="btn-outline" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/recipes/README.md" target="_blank" rel="noopener noreferrer">Open docs/recipes/</a>
+        </div>
+        <div id="recipes-grid" class="recipes-grid"></div>
+      </div>
+    </section>
+
+    <section id="studies" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>All Published Studies</h2>
+            <p class="section-sub">
+              Every merged report under <code>docs/benchmarks/</code>, including losses, inconclusive runs, and method fixes. Filter by category, grade, or verdict.
+            </p>
+          </div>
+          <span id="studies-count" class="count-pill"></span>
+        </div>
+
+        <div class="study-filters">
+          <input type="search" id="study-search" class="search-input" placeholder="Search studies, questions, models, harnesses, caveats..." aria-label="Search published studies" />
+          <select id="study-category" class="select-input" aria-label="Filter studies by category">
+            <option value="all">All categories</option>
+            <option value="coding">Coding</option>
+            <option value="multi-user">Multi-user Team Chat</option>
+            <option value="memory">Memory</option>
+            <option value="code-review">Code Review</option>
+            <option value="context-management">Context Management</option>
+            <option value="method">Method &amp; Pilots</option>
+          </select>
+          <select id="study-grade" class="select-input" aria-label="Filter studies by grade">
+            <option value="all">All grades</option>
+            <option value="frontier">Frontier only</option>
+            <option value="method">Method</option>
+            <option value="appendix">Appendix (older models)</option>
+          </select>
+          <select id="study-verdict" class="select-input" aria-label="Filter studies by verdict">
+            <option value="all">All verdicts</option>
+            <option value="KEEP">KEEP</option>
+            <option value="FIX-METHOD">FIX-METHOD</option>
+            <option value="CUT-CANDIDATE">CUT-CANDIDATE</option>
+            <option value="none">Descriptive / unscored</option>
+          </select>
+        </div>
+
+        <div id="studies-list" class="studies-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="disclosures" class="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <h3>How to read this scoreboard</h3>
+          <ul class="glossary-list">
+            <li><strong>Pareto frontier:</strong> setups where no other visible setup in the same benchmark is both cheaper per solve and equal or higher on pass rate.</li>
+            <li><strong>95% range [low, high]:</strong> task-clustered bootstrap interval resampled by task so a few lucky tasks cannot narrow uncertainty.</li>
+            <li><strong>Rank &amp; pass-rate guard (§):</strong> same-model harnesses ranked by paired cost per solved task; rank 1 requires not trailing the model's pass-rate leader.</li>
+            <li><strong>Inline corrected cost (‡):</strong> recomputed from trial records after published billing corrections so dollar figures match paired ratios.</li>
+            <li><strong>Verdicts:</strong> <code>KEEP</code> helps on frontier models; <code>FIX-METHOD</code> means the test hit a named fault; <code>CUT-CANDIDATE</code> did not beat the plain baseline.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Disclosures &amp; provenance</h3>
+          <p class="footer-note">
+            Every harness runs the same tasks, graders, opening prompts, and fixed model through the same metering proxy. Weigh gstack, gbrain, QM, Hermes, OpenAI, OpenClaw, and Particle rows with the disclosures below in mind.
+          </p>
+          <ul id="disclosures-list" class="disclosures-list"></ul>
+        </div>
+      </div>
+      <div class="footer-bar">
+        <span>Generated deterministically by <code>scripts/scoreboard/build-site.ts</code></span>
+        <span>
+          <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/scoreboard.md" target="_blank" rel="noopener noreferrer">Markdown Scoreboard</a> ·
+          <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/harness-anatomy/README.md" target="_blank" rel="noopener noreferrer">Harness Anatomy</a> ·
+          <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/methodology.md" target="_blank" rel="noopener noreferrer">Methodology</a>
+        </span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

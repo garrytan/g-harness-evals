@@ -1,0 +1,185 @@
+// Tests for the zero-backend interactive Pareto web scoreboard (scripts/scoreboard/build-site.ts, docs/site/,
+// .github/workflows/pages.yml, and docs/recipes/).
+//
+// Value: protects=docs/site/ matches committed scoreboard and benchmark receipts byte-for-byte, stays deterministic
+// across builds, carries zero broken report/recipe links, zero external CDN dependencies, zero public-safety marker
+// leaks, valid Pareto frontier math, and a least-privilege Pages workflow; fails_when=docs/site/ drifts from
+// build-site.ts, a report/recipe link breaks, a CDN URL or spend-total/crew marker slips into generated files, a
+// subsection Why-null verdict overrides an INCONCLUSIVE planned verdict, or pages.yml widens permissions;
+// why_new=first static Pareto web scoreboard for garrytan/g-harness-evals; seam=scripts/scoreboard/build-site.ts CLI
+// and exported helpers on the real repository tree plus temp-dir drift checks; no_claim=live GitHub Pages hosting.
+import { afterAll, describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { buildAll } from '../scripts/scoreboard/build.ts';
+import {
+  buildSiteFiles,
+  CATEGORIES,
+  checkOrWriteSite,
+  computeParetoIds,
+  SITE_DATA_SCHEMA,
+  type SiteData,
+} from '../scripts/scoreboard/build-site.ts';
+
+const ROOT = resolve(import.meta.dir, '..');
+const SITE_DIR = join(ROOT, 'docs/site');
+const CLEAN_ENV = {
+  PATH: process.env.PATH ?? '/usr/bin:/bin',
+  HOME: tmpdir(),
+  TMPDIR: tmpdir(),
+};
+
+const tmps: string[] = [];
+afterAll(() => {
+  for (const d of tmps) rmSync(d, { recursive: true, force: true });
+});
+
+describe('scoreboard site generator', () => {
+  const filesA = buildSiteFiles(ROOT);
+  const data = JSON.parse(filesA['data.json']!) as SiteData;
+
+  test('buildSiteFiles is byte-for-byte deterministic', () => {
+    const filesB = buildSiteFiles(ROOT);
+    expect(filesB).toEqual(filesA);
+  });
+
+  test('committed docs/site/ files match build-site.ts (--check passes)', () => {
+    expect(checkOrWriteSite(ROOT, SITE_DIR, true)).toEqual({ ok: true, drifted: [] });
+    const res = spawnSync('bun', [join(ROOT, 'scripts/scoreboard/build-site.ts'), '--check'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: CLEAN_ENV,
+    });
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain('scoreboard-site: up to date');
+  });
+
+  test('--check fails and names the drifted file when a site artifact changes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-site-check-'));
+    tmps.push(dir);
+    expect(checkOrWriteSite(ROOT, dir, false).ok).toBe(false);
+    expect(checkOrWriteSite(ROOT, dir, true)).toEqual({ ok: true, drifted: [] });
+    writeFileSync(join(dir, 'data.json'), readFileSync(join(dir, 'data.json'), 'utf8') + ' ');
+    const res = spawnSync('bun', [join(ROOT, 'scripts/scoreboard/build-site.ts'), '--check', '--out', dir], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: CLEAN_ENV,
+    });
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('data.json');
+  });
+
+  test('data.json satisfies schema, covers all 5 categories, and matches buildAll scoreboard rows', () => {
+    expect(data.schema).toBe(SITE_DATA_SCHEMA);
+    expect(data.categories.map((c) => c.id)).toEqual(CATEGORIES.map((c) => c.id));
+    for (const cat of CATEGORIES) {
+      const inCat = data.benchmarks.filter((b) => b.category === cat.id);
+      expect(inCat.length).toBeGreaterThanOrEqual(1);
+      expect(inCat.every((b) => b.rows.length > 0)).toBe(true);
+    }
+    expect(data.studies.length).toBeGreaterThanOrEqual(26);
+    expect(data.recipes.length).toBe(4);
+    expect(data.stats.benchmark_count).toBe(data.benchmarks.length);
+    expect(data.stats.published_studies_count).toBe(data.studies.length);
+    expect(data.stats.recipe_count).toBe(data.recipes.length);
+
+    for (const b of data.benchmarks) {
+      for (const r of b.rows) {
+        expect(Number.isFinite(r.pass_rate)).toBe(true);
+        expect(r.pass_rate).toBeGreaterThanOrEqual(0);
+        expect(r.pass_rate).toBeLessThanOrEqual(1);
+        expect(r.passes).toBeGreaterThanOrEqual(0);
+        expect(r.passes).toBeLessThanOrEqual(r.scored);
+        expect(r.usd_per_trial).toBeGreaterThanOrEqual(0);
+        if (r.usd_per_solved !== null) expect(r.usd_per_solved).toBeGreaterThan(0);
+      }
+    }
+
+    const { tables } = buildAll(ROOT);
+    for (const runId of ['frontier-harness-2026-11', 'matrix-mu-2026-11', 'frontier-shootout-2026-11-tb']) {
+      const src = tables.find((t) => t.entry.run_id === runId)!;
+      const dst = data.benchmarks.find((b) => b.id === runId)!;
+      expect(dst.rows.length).toBe(src.rows.length);
+      for (const sr of src.rows) {
+        const dr = dst.rows.find((x) => x.id === sr.id)!;
+        expect(dr).toBeDefined();
+        expect(dr.passes).toBe(sr.passes);
+        expect(dr.scored).toBe(sr.scored);
+        expect(Math.abs(dr.pass_rate - sr.pass_rate)).toBeLessThan(0.0002);
+      }
+    }
+
+    // Regression guard: INCONCLUSIVE planned verdict must not be overwritten by a Why-null subsection
+    const rev = data.studies.find((s) => s.folder === '2026-12-review-proven-bugs');
+    expect(rev).toBeDefined();
+    expect(rev!.verdict).toBeNull();
+  });
+
+  test('every benchmark report, study report, reproduce link, and recipe path resolves on disk', () => {
+    for (const b of data.benchmarks) {
+      expect(existsSync(join(ROOT, b.report))).toBe(true);
+    }
+    for (const s of data.studies) {
+      expect(existsSync(join(ROOT, s.report))).toBe(true);
+      if (s.reproduce) expect(existsSync(join(ROOT, s.reproduce))).toBe(true);
+    }
+    for (const r of data.recipes) {
+      expect(existsSync(join(ROOT, r.recipe_path))).toBe(true);
+      expect(existsSync(join(ROOT, r.report_path))).toBe(true);
+      expect(r.snippet.length).toBeGreaterThan(20);
+    }
+    const disclosures = JSON.parse(readFileSync(join(ROOT, 'docs/scoreboard/disclosures.json'), 'utf8')) as {
+      lines: Record<string, string>;
+    };
+    expect(data.disclosures).toEqual(Object.values(disclosures.lines));
+  });
+
+  test('generated site has zero external CDN dependencies, stays under 2 MB/file, and passes style/safety guards', () => {
+    const cdnRe = /https?:\/\/(?:cdn\.|unpkg\.com|jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com|cdnjs\.)/i;
+    const spendTotalRe = /(?:all-in|eval total|program total|total spend|total eval spend)[^\n]{0,80}\$[0-9]|\$[0-9][^\n]{0,80}(?:all-in|eval total|program total|total spend|total eval spend)/i;
+    const internalRe = new RegExp('\\b(?:crew threads?|needs' + '_you|Capy Drive|Capt' + 'ain)\\b');
+
+    for (const [name, content] of Object.entries(filesA)) {
+      const bytes = Buffer.byteLength(content, 'utf8');
+      expect(bytes).toBeGreaterThan(200);
+      expect(bytes).toBeLessThan(2 * 1024 * 1024);
+      expect(cdnRe.test(content)).toBe(false);
+      expect(spendTotalRe.test(content)).toBe(false);
+      expect(internalRe.test(content)).toBe(false);
+      expect(content.includes('\u2014')).toBe(false);
+      expect(name).toMatch(/\.(json|html|css|js)$/);
+    }
+  });
+
+  test('computeParetoIds returns exact non-dominated frontier sorted by ascending cost', () => {
+    const ids = computeParetoIds([
+      { id: 'cheap-low', usd_per_solved: 0.2, pass_rate: 0.5 },
+      { id: 'dominated-1', usd_per_solved: 0.4, pass_rate: 0.5 },
+      { id: 'dominated-2', usd_per_solved: 0.6, pass_rate: 0.65 },
+      { id: 'mid-good', usd_per_solved: 0.5, pass_rate: 0.75 },
+      { id: 'expensive-best', usd_per_solved: 1.2, pass_rate: 0.9 },
+      { id: 'no-solves', usd_per_solved: null, pass_rate: 0.0 },
+      { id: 'zero-cost', usd_per_solved: 0, pass_rate: 0.95 },
+    ]);
+    expect(ids).toEqual(['cheap-low', 'mid-good', 'expensive-best']);
+  });
+
+  test('.github/workflows/pages.yml deploys docs/site with least-privilege permissions and SHA-pinned actions', () => {
+    const wfText = readFileSync(join(ROOT, '.github/workflows/pages.yml'), 'utf8');
+    const wf = Bun.YAML.parse(wfText) as {
+      permissions: Record<string, string>;
+      concurrency: { group: string; 'cancel-in-progress': boolean };
+      jobs: { deploy: { 'runs-on': string; steps: { uses?: string; with?: Record<string, unknown> }[] } };
+    };
+    expect(wf.permissions).toEqual({ contents: 'read', pages: 'write', 'id-token': 'write' });
+    expect(wf.concurrency['cancel-in-progress']).toBe(true);
+    expect(wf.jobs.deploy['runs-on']).toBe('ubuntu-latest');
+    const upload = wf.jobs.deploy.steps.find((s) => s.uses?.startsWith('actions/upload-pages-artifact@'));
+    expect(upload?.with?.path).toBe('docs/site');
+    for (const step of wf.jobs.deploy.steps) {
+      if (step.uses) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
+    }
+  });
+});

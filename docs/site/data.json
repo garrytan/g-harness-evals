@@ -1,0 +1,4348 @@
+{
+  "schema": "harness-evals/site-data@1",
+  "repo_blob_base": "https://github.com/garrytan/g-harness-evals/blob/main/",
+  "categories": [
+    {
+      "id": "coding",
+      "label": "Coding",
+      "short_label": "Coding",
+      "description": "Command-line engineering tasks and real GitHub issues with automated test verifiers."
+    },
+    {
+      "id": "multi-user",
+      "label": "Multi-user Team Chat",
+      "short_label": "Multi-user",
+      "description": "Workspace assistants serving multiple teammates across channels, DMs, and access boundaries."
+    },
+    {
+      "id": "memory",
+      "label": "Memory",
+      "short_label": "Memory",
+      "description": "Returning to a codebase after days away without repeating failed approaches or breaking promises."
+    },
+    {
+      "id": "code-review",
+      "label": "Code Review",
+      "short_label": "Code Review",
+      "description": "Catching test-proven bugs in real merged open-source pull requests."
+    },
+    {
+      "id": "context-management",
+      "label": "Context Management",
+      "short_label": "Context Mgmt",
+      "description": "Holding coding accuracy while reducing spend under tight context budgets."
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "frontier-shootout-2026-11-tb",
+      "title": "Coding shootout: 52 Terminal-Bench 2.1 tasks across 11 models",
+      "short_title": "TB 2.1 Shootout (11 models)",
+      "category": "coding",
+      "split": "dev",
+      "public": true,
+      "effort_label": "effort-pinned: high",
+      "lead": "0 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 6.7 to 19.9 points (7.8 to 23.0 at the first Holm step). Each model is compared only with Claude Opus 5.5 in the same harness: Hermes Agent, OpenClaw and Pi for the frontier models, Pi and one other harness for the rest. The own-harness rows (Claude Code, Codex, Gemini CLI, Grok Build, Muse Code) are descriptive.",
+      "report": "docs/benchmarks/2026-11-16-frontier-shootout/README.md",
+      "x_label": "Cost per solved task (USD)",
+      "y_label": "Pass rate (%)",
+      "has_ranks": true,
+      "caveats": [
+        "Dev tasks at public pins: the 52 public Terminal-Bench 2.1 tasks of frontier-harness-2026-11, so a result here is not a held-out confirmation.",
+        "Settings: every model ran at its maker's high effort.",
+        "Trials ran 4 at a time per VM, so time per trial is contended. Median time per trial is the analysis's median in minutes, rounded to a tenth of a minute, shown here in seconds.",
+        "\"Within 10 points\" here is the run's \"within 10 points, no measurable difference\": the non-inferiority test at a 10-point margin passed and the difference test found no gap.",
+        "A provider safety-filter stop counts as a fail. Stops hit more than 5% of trials in every Claude Opus 5.5, Claude Fable 5.2, Gemini 4 Carbon and Gemini 4 Hydrogen cell (6.4% to 16.7%).",
+        "The calls lean on that rule. With stopped trials left out, 14 of the 29 calls here change: 7 go from within 10 points to can't tell apart (GPT-6 Astra in all three harnesses, Muse Wonder in Hermes Agent and Pi, GPT-6.1 Sol in Pi and Hermes Agent), 6 go from can't tell apart to behind (Grok 4.7 in all three, Muse Wonder in OpenClaw, DeepSeek V4.1 Flash 1017 in Pi and Hermes Agent), and Claude Fable 5.2 in Hermes Agent goes from behind to within 10 points. The analysis gives every call both ways.",
+        "GLM 5.3 ran on Novita's fp8 host through OpenRouter, not Z.ai's own endpoint. The preregistered Baidu fp8 host is reported as provider endpoint unavailable (host delisted 2026-11-24 23:26Z), amendment 25.",
+        "Ranks, paired pass-rate guards, and cost ratios score the 3 Gemini 4 Carbon trials in Hermes Agent that amendment 6 rescored by the original rule, as infra errors left out of their pair (51 paired tasks); pass rates and costs per solve score them by amendment 6 (52 tasks). With them scored, no rank or shown cost ratio changes (the Carbon Hermes paired pass-rate gap shifts slightly from -10.5 points, p = 0.014 vs Pi and -9.2 points, p = 0.043 vs Gemini CLI to -10.3 points, p = 0.011 and -10.3 points, p = 0.026).",
+        "Gemini 4 Carbon's list price doubles from 2026-12-01, which doubles its cost per solved task; the analysis gives each Carbon cell's figure at the new rate.",
+        "Own-harness rows (Claude Code, Codex, Gemini CLI, Grok Build, Muse Code) are descriptive: each runs only its own lab's model, so it is in no comparison.",
+        "Claude Sonnet 5.5 ran in Pi and OpenClaw as a one-run exception. This page shows no appendix-grade model, so its two cells and their two calls are in the run's analysis only.",
+        "Trials with a model error or an infra error are left out of scoring, so some rows score fewer than 156 trials.",
+        "Every cell is a plain harness: no gstack, no gbrain.",
+        "Cost per solved task is the cell's recorded spend at list price through our metering proxy (reservation charges for streams that never finished left out, the first run of a rerun added back), divided by its scored passes. Cost per trial divides the same spend by the cell's recorded trials.",
+        "Calls come only from the run's preregistered comparisons; rows are in the run's own order, which is not a ranking."
+      ],
+      "cant_run": [],
+      "rows": [
+        {
+          "id": "carbon-hermes",
+          "harness": "Hermes Agent",
+          "version": "v0.23.1",
+          "model": "Gemini 4 Carbon",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.4679,
+          "pass_ci95": [
+            0.359,
+            0.5769
+          ],
+          "passes": 73,
+          "scored": 156,
+          "usd_per_solved": 1.7206,
+          "usd_per_solved_ci95": [
+            1.3211,
+            2.2806
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.8052,
+          "wall_median_s": 1224,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.0773,
+            "ci95": [
+              0.9288,
+              1.2744
+            ],
+            "note": null
+          },
+          "pass_guarded": true,
+          "call": "behind Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "carbon-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Gemini 4 Carbon",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.4103,
+          "pass_ci95": [
+            0.2949,
+            0.5256
+          ],
+          "passes": 64,
+          "scored": 156,
+          "usd_per_solved": 2.2728,
+          "usd_per_solved_ci95": [
+            1.6884,
+            3.1842
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.9324,
+          "wall_median_s": 1038,
+          "rank": 4,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.4316,
+            "ci95": [
+              1.1286,
+              1.862
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "behind Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "carbon-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Gemini 4 Carbon",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.5705,
+          "pass_ci95": [
+            0.4551,
+            0.6859
+          ],
+          "passes": 89,
+          "scored": 156,
+          "usd_per_solved": 1.5876,
+          "usd_per_solved_ci95": [
+            1.2607,
+            2.0165
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.9058,
+          "wall_median_s": 960,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "behind Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "carbon-gemini-cli",
+          "harness": "Gemini CLI",
+          "version": "0.68.0",
+          "model": "Gemini 4 Carbon",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.5705,
+          "pass_ci95": [
+            0.4615,
+            0.6795
+          ],
+          "passes": 89,
+          "scored": 156,
+          "usd_per_solved": 1.5918,
+          "usd_per_solved_ci95": [
+            1.2506,
+            2.0503
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.9082,
+          "wall_median_s": 948,
+          "rank": 1,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.0026,
+            "ci95": [
+              0.8345,
+              1.2115
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "not compared",
+          "caveats": []
+        },
+        {
+          "id": "opus-claude-code",
+          "harness": "Claude Code",
+          "version": "2.1.312",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8526,
+          "pass_ci95": [
+            0.7628,
+            0.9295
+          ],
+          "passes": 133,
+          "scored": 156,
+          "usd_per_solved": 0.6237,
+          "usd_per_solved_ci95": [
+            0.4145,
+            0.8967
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.5318,
+          "wall_median_s": 246,
+          "rank": 1,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.1429,
+            "ci95": [
+              0.9453,
+              1.4634
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "not compared",
+          "caveats": []
+        },
+        {
+          "id": "opus-hermes",
+          "harness": "Hermes Agent",
+          "version": "v0.23.1",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8205,
+          "pass_ci95": [
+            0.7244,
+            0.9038
+          ],
+          "passes": 128,
+          "scored": 156,
+          "usd_per_solved": 0.6897,
+          "usd_per_solved_ci95": [
+            0.4256,
+            1.0909
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.5659,
+          "wall_median_s": 474,
+          "rank": 1,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.2638,
+            "ci95": [
+              0.8454,
+              1.8008
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "ahead of Claude Fable 5.2, Gemini 4 Carbon; at most 10 points ahead of GPT-6 Astra, Muse Wonder, GPT-6.1 Sol; can't tell apart from Grok 4.7, DeepSeek V4.1 Flash 1017",
+          "caveats": []
+        },
+        {
+          "id": "opus-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7564,
+          "pass_ci95": [
+            0.6474,
+            0.859
+          ],
+          "passes": 118,
+          "scored": 156,
+          "usd_per_solved": 0.8477,
+          "usd_per_solved_ci95": [
+            0.571,
+            1.2173
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.6412,
+          "wall_median_s": 306,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.5533,
+            "ci95": [
+              1.2681,
+              2.0282
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Fable 5.2, Grok 4.7, Muse Wonder, Kimi K3.1 Pro, Gemini 4 Hydrogen; at most 10 points ahead of GPT-6 Astra; ahead of Gemini 4 Carbon, GLM 5.3 on Novita fp8 host",
+          "caveats": []
+        },
+        {
+          "id": "opus-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8013,
+          "pass_ci95": [
+            0.6987,
+            0.891
+          ],
+          "passes": 125,
+          "scored": 156,
+          "usd_per_solved": 0.5457,
+          "usd_per_solved_ci95": [
+            0.3258,
+            0.8475
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.4373,
+          "wall_median_s": 198,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "at most 10 points ahead of Claude Fable 5.2, GPT-6 Astra, Muse Wonder, GPT-6.1 Sol; ahead of Gemini 4 Carbon, GLM 5.3 on Novita fp8 host; can't tell apart from Grok 4.7, DeepSeek V4.1 Flash 1017, Kimi K3.1 Pro, Gemini 4 Hydrogen",
+          "caveats": []
+        },
+        {
+          "id": "fable-hermes",
+          "harness": "Hermes Agent",
+          "version": "v0.23.1",
+          "model": "Claude Fable 5.2",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7372,
+          "pass_ci95": [
+            0.6282,
+            0.8333
+          ],
+          "passes": 115,
+          "scored": 156,
+          "usd_per_solved": 2.5598,
+          "usd_per_solved_ci95": [
+            1.66,
+            3.7837
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.887,
+          "wall_median_s": 534,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.4934,
+            "ci95": [
+              1.2097,
+              1.8295
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "behind Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "fable-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Claude Fable 5.2",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6667,
+          "pass_ci95": [
+            0.5513,
+            0.7756
+          ],
+          "passes": 104,
+          "scored": 156,
+          "usd_per_solved": 2.4836,
+          "usd_per_solved_ci95": [
+            1.6999,
+            3.5749
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.6557,
+          "wall_median_s": 426,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.449,
+            "ci95": [
+              1.1904,
+              1.86
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "fable-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Claude Fable 5.2",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7756,
+          "pass_ci95": [
+            0.6731,
+            0.8718
+          ],
+          "passes": 121,
+          "scored": 156,
+          "usd_per_solved": 1.7141,
+          "usd_per_solved_ci95": [
+            1.0915,
+            2.4988
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.3295,
+          "wall_median_s": 294,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "astra-codex",
+          "harness": "Codex",
+          "version": "0.165.0",
+          "model": "GPT-6 Astra",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.859,
+          "pass_ci95": [
+            0.7756,
+            0.9359
+          ],
+          "passes": 134,
+          "scored": 156,
+          "usd_per_solved": 1.6563,
+          "usd_per_solved_ci95": [
+            1.2593,
+            2.154
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.4227,
+          "wall_median_s": 282,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.4201,
+            "ci95": [
+              1.232,
+              1.6527
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "not compared",
+          "caveats": []
+        },
+        {
+          "id": "astra-hermes",
+          "harness": "Hermes Agent",
+          "version": "v0.23.1",
+          "model": "GPT-6 Astra",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8718,
+          "pass_ci95": [
+            0.7885,
+            0.9487
+          ],
+          "passes": 136,
+          "scored": 156,
+          "usd_per_solved": 2.4363,
+          "usd_per_solved_ci95": [
+            1.8708,
+            3.1343
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 2.1239,
+          "wall_median_s": 522,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 2.0888,
+            "ci95": [
+              1.8464,
+              2.374
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "astra-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "GPT-6 Astra",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8077,
+          "pass_ci95": [
+            0.7051,
+            0.9038
+          ],
+          "passes": 126,
+          "scored": 156,
+          "usd_per_solved": 2.8533,
+          "usd_per_solved_ci95": [
+            2.1059,
+            3.8862
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 2.3046,
+          "wall_median_s": 342,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 2.4464,
+            "ci95": [
+              2.0175,
+              3.0896
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "astra-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "GPT-6 Astra",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8782,
+          "pass_ci95": [
+            0.7949,
+            0.9487
+          ],
+          "passes": 137,
+          "scored": 156,
+          "usd_per_solved": 1.1663,
+          "usd_per_solved_ci95": [
+            0.8518,
+            1.5807
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.0243,
+          "wall_median_s": 258,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "sol-hermes",
+          "harness": "Hermes Agent",
+          "version": "v0.23.1",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8397,
+          "pass_ci95": [
+            0.75,
+            0.9167
+          ],
+          "passes": 131,
+          "scored": 156,
+          "usd_per_solved": 0.4079,
+          "usd_per_solved_ci95": [
+            0.3128,
+            0.5295
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.3425,
+          "wall_median_s": 594,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.9743,
+            "ci95": [
+              1.7604,
+              2.2134
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "sol-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8526,
+          "pass_ci95": [
+            0.7692,
+            0.9231
+          ],
+          "passes": 133,
+          "scored": 156,
+          "usd_per_solved": 0.2066,
+          "usd_per_solved_ci95": [
+            0.158,
+            0.2685
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.1761,
+          "wall_median_s": 210,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "grok-grok-build",
+          "harness": "Grok Build",
+          "version": "1.0.77",
+          "model": "Grok 4.7",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6765,
+          "pass_ci95": [
+            0.5719,
+            0.7778
+          ],
+          "passes": 102,
+          "scored": 150,
+          "usd_per_solved": 2.6625,
+          "usd_per_solved_ci95": [
+            1.9153,
+            3.6191
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.7408,
+          "wall_median_s": 936,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.266,
+            "ci95": [
+              1.026,
+              1.5571
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "not compared",
+          "caveats": []
+        },
+        {
+          "id": "grok-hermes",
+          "harness": "Hermes Agent",
+          "version": "v0.23.1",
+          "model": "Grok 4.7",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7051,
+          "pass_ci95": [
+            0.6026,
+            0.8013
+          ],
+          "passes": 109,
+          "scored": 153,
+          "usd_per_solved": 2.2338,
+          "usd_per_solved_ci95": [
+            1.6636,
+            2.9858
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.5608,
+          "wall_median_s": 1062,
+          "rank": 1,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.0756,
+            "ci95": [
+              0.8693,
+              1.3445
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "grok-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Grok 4.7",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6538,
+          "pass_ci95": [
+            0.5449,
+            0.7564
+          ],
+          "passes": 97,
+          "scored": 147,
+          "usd_per_solved": 3.5921,
+          "usd_per_solved_ci95": [
+            2.5506,
+            5.0054
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 2.2336,
+          "wall_median_s": 954,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.7296,
+            "ci95": [
+              1.3023,
+              2.2691
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "grok-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Grok 4.7",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6603,
+          "pass_ci95": [
+            0.5481,
+            0.766
+          ],
+          "passes": 94,
+          "scored": 143,
+          "usd_per_solved": 2.0768,
+          "usd_per_solved_ci95": [
+            1.518,
+            2.8126
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.2514,
+          "wall_median_s": 810,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "muse-muse-code",
+          "harness": "Muse Code",
+          "version": "1.4.20-R8619.1",
+          "model": "Muse Wonder",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8526,
+          "pass_ci95": [
+            0.7692,
+            0.9231
+          ],
+          "passes": 126,
+          "scored": 146,
+          "usd_per_solved": 1.9507,
+          "usd_per_solved_ci95": [
+            1.5521,
+            2.4564
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.5756,
+          "wall_median_s": 390,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.2953,
+            "ci95": [
+              1.0821,
+              1.57
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "not compared",
+          "caveats": []
+        },
+        {
+          "id": "muse-hermes",
+          "harness": "Hermes Agent",
+          "version": "v0.23.1",
+          "model": "Muse Wonder",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8397,
+          "pass_ci95": [
+            0.75,
+            0.9167
+          ],
+          "passes": 128,
+          "scored": 153,
+          "usd_per_solved": 1.5864,
+          "usd_per_solved_ci95": [
+            1.1802,
+            2.1664
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.3017,
+          "wall_median_s": 606,
+          "rank": 1,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.0534,
+            "ci95": [
+              0.8943,
+              1.2403
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "muse-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Muse Wonder",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6731,
+          "pass_ci95": [
+            0.5577,
+            0.7821
+          ],
+          "passes": 105,
+          "scored": 156,
+          "usd_per_solved": 2.3094,
+          "usd_per_solved_ci95": [
+            1.4945,
+            3.4839
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.5544,
+          "wall_median_s": 444,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.5335,
+            "ci95": [
+              1.0705,
+              2.1991
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "muse-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Muse Wonder",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8429,
+          "pass_ci95": [
+            0.7596,
+            0.9167
+          ],
+          "passes": 125,
+          "scored": 148,
+          "usd_per_solved": 1.506,
+          "usd_per_solved_ci95": [
+            1.1642,
+            1.947
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.2067,
+          "wall_median_s": 438,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "hydrogen-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Gemini 4 Hydrogen",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6795,
+          "pass_ci95": [
+            0.5577,
+            0.7949
+          ],
+          "passes": 106,
+          "scored": 156,
+          "usd_per_solved": 0.9452,
+          "usd_per_solved_ci95": [
+            0.6587,
+            1.3492
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.6422,
+          "wall_median_s": 438,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.6482,
+            "ci95": [
+              1.2118,
+              2.2383
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "hydrogen-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Gemini 4 Hydrogen",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7885,
+          "pass_ci95": [
+            0.6859,
+            0.8846
+          ],
+          "passes": 123,
+          "scored": 156,
+          "usd_per_solved": 0.5734,
+          "usd_per_solved_ci95": [
+            0.4405,
+            0.7536
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.4521,
+          "wall_median_s": 324,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "deepseek-hermes",
+          "harness": "Hermes Agent",
+          "version": "v0.23.1",
+          "model": "DeepSeek V4.1 Flash 1017",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7212,
+          "pass_ci95": [
+            0.6282,
+            0.8109
+          ],
+          "passes": 108,
+          "scored": 151,
+          "usd_per_solved": 0.1427,
+          "usd_per_solved_ci95": [
+            0.1034,
+            0.192
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.0988,
+          "wall_median_s": 786,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.9134,
+            "ci95": [
+              1.4516,
+              2.5163
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "deepseek-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "DeepSeek V4.1 Flash 1017",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7628,
+          "pass_ci95": [
+            0.6667,
+            0.8462
+          ],
+          "passes": 119,
+          "scored": 156,
+          "usd_per_solved": 0.0746,
+          "usd_per_solved_ci95": [
+            0.0577,
+            0.0949
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.0569,
+          "wall_median_s": 384,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "kimi-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Kimi K3.1 Pro",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7179,
+          "pass_ci95": [
+            0.6154,
+            0.8141
+          ],
+          "passes": 112,
+          "scored": 156,
+          "usd_per_solved": 0.7624,
+          "usd_per_solved_ci95": [
+            0.5379,
+            1.0675
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.5474,
+          "wall_median_s": 588,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 2.5161,
+            "ci95": [
+              1.8689,
+              3.44
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "kimi-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Kimi K3.1 Pro",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7756,
+          "pass_ci95": [
+            0.6795,
+            0.8654
+          ],
+          "passes": 121,
+          "scored": 156,
+          "usd_per_solved": 0.303,
+          "usd_per_solved_ci95": [
+            0.2225,
+            0.4101
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.235,
+          "wall_median_s": 402,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "glm-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "GLM 5.3 on Novita fp8 host",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.5449,
+          "pass_ci95": [
+            0.4295,
+            0.6603
+          ],
+          "passes": 72,
+          "scored": 136,
+          "usd_per_solved": 1.4185,
+          "usd_per_solved_ci95": [
+            0.9659,
+            2.063
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.6547,
+          "wall_median_s": 972,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.7038,
+            "ci95": [
+              1.3578,
+              2.2042
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "behind Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "glm-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "GLM 5.3 on Novita fp8 host",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.5449,
+          "pass_ci95": [
+            0.4423,
+            0.6474
+          ],
+          "passes": 85,
+          "scored": 156,
+          "usd_per_solved": 0.8325,
+          "usd_per_solved_ci95": [
+            0.5411,
+            1.2368
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.4536,
+          "wall_median_s": 894,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "behind Claude Opus 5.5",
+          "caveats": []
+        }
+      ]
+    },
+    {
+      "id": "frontier-harness-2026-11",
+      "title": "Coding harness comparison: 52 Terminal-Bench 2.1 tasks (Opus 5.5 & GPT-6.1 Sol)",
+      "short_title": "TB 2.1 Core Harnesses",
+      "category": "coding",
+      "split": "dev",
+      "public": true,
+      "effort_label": "effort-pinned: high",
+      "lead": "23 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 7.5 to 13.3 points (8.7 to 15.3 at the first Holm step). Each harness is compared only with its model's home harness: Claude Code on Opus 5.5, Codex on GPT-6.1 Sol.",
+      "report": "docs/benchmarks/2026-11-07-frontier-harness/report.md",
+      "x_label": "Cost per solved task (USD)",
+      "y_label": "Pass rate (%)",
+      "has_ranks": true,
+      "caveats": [
+        "Dev tasks at these pins (public): a result here is not a held-out confirmation.",
+        "Claude Code on Opus is near the ceiling (90.4% at stage 0), so there is little room above it.",
+        "353 of the 896 trials (kept sample included) hit a GitHub outage at grade time and 351 were rerun once; under amendment 4's classification alone three calls change (OpenClaw on Opus, OpenClaw on Sol, Pi on Sol).",
+        "OpenClaw on Opus's behind call depends on two choices: with every provider refusal removed, or under amendment 4's outage classification alone, it is inconclusive.",
+        "Trials ran 4 at a time per VM, so time per trial is contended.",
+        "Pi's pairs have 51 tasks: on pytorch-model-recovery Pi exited before sending any model request, so the preregistered rules leave that task out of both Pi comparisons. Scored as Pi fails, Pi passes 79.8% [69.2%, 89.4%] on Opus and 78.8% [68.3%, 88.5%] on Sol, and both stay within 15 points of the home harness, on Opus only just (Holm-adjusted p 0.043) (docs/corrections/2026-11-10/README.md).",
+        "4 Hermes trials (2 in these cells, 2 in the kept sample) are scored as fails after a reader blind to the harness confirmed they received the answer key through Hermes's web tools (one through a delegate_task sub-agent).",
+        "Every cell is a plain harness: no gstack, no gbrain.",
+        "Cost per solved task is the cell's recorded spend at list price through our metering proxy (excluded trials included) divided by its scored passes, leaving out the 351 outage runs a rerun replaced, whose passes are not counted either; the outage hit every cell but Codex. The report also gives the figure with all spend. Cost per trial divides the same spend by the cell's recorded trials.",
+        "Calls come only from the run's preregistered comparisons; rows are in the run's own order, which is not a ranking.",
+        "Corrected 2026-11-09 (docs/corrections/2026-11-09/README.md): without reservation charges for streams that never finished, cost per solved task on Sol is Codex $0.31 [$0.23, $0.40], Hermes Agent $0.38 [$0.29, $0.51] and OpenClaw $0.50 [$0.37, $0.68]. No call changes. The README's ranks are computed from the costs after this correction and the 2026-11-10 one, and on Sol they stay Pi 1, Codex 2, Hermes Agent 3 and OpenClaw 4.",
+        "Corrected 2026-11-10 (docs/corrections/2026-11-10/README.md): our egress sidecar cut Hermes Agent's slow, non-streamed calls on Sol at 15 s, and the run still paid for them. With all 39 cut charges removed (the upper bound; only 7 were resent), Hermes Agent's cost per solved task on Sol is $0.4247 [$0.3052, $0.5854], or $0.3741 [$0.2813, $0.4964] with the 2026-11-09 correction too; with only the 7 resent charges removed (the lower bound) it is $0.4313 [$0.3108, $0.5940]. No other cell was cut, and no call or rank changes."
+      ],
+      "cant_run": [],
+      "rows": [
+        {
+          "id": "opus-cc",
+          "harness": "Claude Code",
+          "version": "2.1.312",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8846,
+          "pass_ci95": [
+            0.7981,
+            0.9615
+          ],
+          "passes": 91,
+          "scored": 103,
+          "usd_per_solved": 0.6284,
+          "usd_per_solved_ci95": [
+            0.4117,
+            0.8929
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.5498,
+          "wall_median_s": 252,
+          "rank": 1,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.0314,
+            "ci95": [
+              0.8537,
+              1.3283
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "at most 15 points ahead of Hermes Agent, Pi; ahead of OpenClaw",
+          "caveats": []
+        },
+        {
+          "id": "opus-hermes",
+          "harness": "Hermes Agent",
+          "version": "v2026.9.24",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8173,
+          "pass_ci95": [
+            0.7212,
+            0.9135
+          ],
+          "passes": 85,
+          "scored": 104,
+          "usd_per_solved": 0.8848,
+          "usd_per_solved_ci95": [
+            0.5443,
+            1.3832
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.7231,
+          "wall_median_s": 427,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.4569,
+            "ci95": [
+              1.0494,
+              2.0233
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "within 15 points of Claude Code",
+          "caveats": []
+        },
+        {
+          "id": "opus-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7596,
+          "pass_ci95": [
+            0.6442,
+            0.8654
+          ],
+          "passes": 79,
+          "scored": 104,
+          "usd_per_solved": 0.8796,
+          "usd_per_solved_ci95": [
+            0.5715,
+            1.2911
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.6682,
+          "wall_median_s": 287.8,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.4503,
+            "ci95": [
+              1.1761,
+              1.8987
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "behind Claude Code",
+          "caveats": []
+        },
+        {
+          "id": "opus-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8137,
+          "pass_ci95": [
+            0.7157,
+            0.902
+          ],
+          "passes": 83,
+          "scored": 102,
+          "usd_per_solved": 0.6193,
+          "usd_per_solved_ci95": [
+            0.3465,
+            0.9499
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.4943,
+          "wall_median_s": 196.4,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "within 15 points of Claude Code",
+          "caveats": []
+        },
+        {
+          "id": "sol-codex",
+          "harness": "Codex",
+          "version": "0.165.0",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8365,
+          "pass_ci95": [
+            0.7404,
+            0.9231
+          ],
+          "passes": 87,
+          "scored": 104,
+          "usd_per_solved": 0.3059,
+          "usd_per_solved_ci95": [
+            0.2331,
+            0.4
+          ],
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.3386,
+          "usd_per_trial": 0.2833,
+          "wall_median_s": 279.2,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.3458,
+            "ci95": [
+              1.142,
+              1.5918
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "at most 15 points ahead of Hermes Agent, OpenClaw, Pi",
+          "caveats": []
+        },
+        {
+          "id": "sol-hermes",
+          "harness": "Hermes Agent",
+          "version": "v2026.9.24",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8558,
+          "pass_ci95": [
+            0.7692,
+            0.9327
+          ],
+          "passes": 88,
+          "scored": 103,
+          "usd_per_solved": 0.3741,
+          "usd_per_solved_ci95": [
+            0.2813,
+            0.4964
+          ],
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.4324,
+          "usd_per_trial": 0.3659,
+          "wall_median_s": 438.5,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.6469,
+            "ci95": [
+              1.3836,
+              1.9534
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "within 15 points of Codex",
+          "caveats": []
+        },
+        {
+          "id": "sol-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7596,
+          "pass_ci95": [
+            0.6442,
+            0.8654
+          ],
+          "passes": 79,
+          "scored": 104,
+          "usd_per_solved": 0.5007,
+          "usd_per_solved_ci95": [
+            0.3695,
+            0.6759
+          ],
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.6107,
+          "usd_per_trial": 0.4639,
+          "wall_median_s": 325.6,
+          "rank": 4,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 2.1774,
+            "ci95": [
+              1.7928,
+              2.6774
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "within 15 points of Codex",
+          "caveats": []
+        },
+        {
+          "id": "sol-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8039,
+          "pass_ci95": [
+            0.7059,
+            0.902
+          ],
+          "passes": 82,
+          "scored": 102,
+          "usd_per_solved": 0.231,
+          "usd_per_solved_ci95": [
+            0.1734,
+            0.3068
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.1822,
+          "wall_median_s": 220.5,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "within 15 points of Codex",
+          "caveats": []
+        }
+      ]
+    },
+    {
+      "id": "frontier-shootout-2026-11-qm",
+      "title": "Coding with QM added: 52 Terminal-Bench 2.1 tasks (Opus 5.5)",
+      "short_title": "TB 2.1 + QM (Opus 5.5)",
+      "category": "coding",
+      "split": "dev",
+      "public": true,
+      "effort_label": "effort-pinned: high",
+      "lead": "**Saturated task set.** 32 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 6.2 to 10.4 points (7.2 to 12.0 at the first Holm step). QM ran Claude Opus 5.5 on the same 52 tasks as the November shootout, and is compared with Hermes Agent, OpenClaw and Pi on the same model, from the shootout's published records. The Claude Code row is descriptive. QM's trials ran 4 to 8 days after the comparators' (2026-11-20 to 2026-11-23).",
+      "report": "docs/benchmarks/2026-11-21-qm-shootout-followup/README.md",
+      "x_label": "Cost per solved task (USD)",
+      "y_label": "Pass rate (%)",
+      "has_ranks": true,
+      "caveats": [
+        "Dev tasks at public pins: the 52 public Terminal-Bench 2.1 tasks of frontier-shootout-2026-11, so a result here is not a held-out confirmation.",
+        "Time: QM's trials ran 2026-11-27 and 2026-11-28; the comparator rows are the shootout's published records from 2026-11-20 to 2026-11-23. Provider-side changes in between are a stated confound.",
+        "Settings: every model ran at its maker's high effort.",
+        "Trials ran 4 at a time per VM, so time per trial is contended. Median time per trial is the analysis's median in minutes, rounded to a tenth of a minute, shown here in seconds.",
+        "\"Within 10 points\" covers two of the run's labels: \"within 10 points, no measurable difference\" (QM against Hermes Agent and Pi) and \"within 10 points\" (QM against OpenClaw: QM was 7.0 points ahead, the interval excludes 0, but the Holm-adjusted difference test did not pass).",
+        "A provider safety-filter stop counts as a fail. Stops hit 14 of QM's 156 trials (9.0%), all on biology and cryptanalysis tasks, against 6.4% to 9.6% in the comparator cells.",
+        "Gemini 4 Carbon in QM is left out: both of its pilots failed the plan's supply check (HTTP 429 on 18% and 32% of requests against a 5% limit). This says nothing about how well Carbon does in QM.",
+        "GPT-6.2 Sol ran in QM too, and is read within QM only, so it has no row here.",
+        "Own-harness row (Claude Code) is descriptive: it runs only its own lab's model, so it is in no comparison.",
+        "Every cell is a plain harness: no gstack, no gbrain.",
+        "Cost per solved task is the cell's recorded spend at list price through our metering proxy (reservation charges for streams that never finished left out), divided by its scored passes.",
+        "Calls come only from the run's preregistered comparisons; rows are in the run's own order, which is not a ranking."
+      ],
+      "cant_run": [],
+      "rows": [
+        {
+          "id": "qm-opus",
+          "harness": "QM",
+          "version": "77024e79",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8269,
+          "pass_ci95": [
+            0.7308,
+            0.9103
+          ],
+          "passes": 129,
+          "scored": 156,
+          "usd_per_solved": 0.7616,
+          "usd_per_solved_ci95": [
+            0.4799,
+            1.1105
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.6298,
+          "wall_median_s": 216,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.3955,
+            "ci95": [
+              1.1303,
+              1.7228
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "within 10 points of Hermes Agent, OpenClaw, Pi",
+          "caveats": []
+        },
+        {
+          "id": "opus-hermes",
+          "harness": "Hermes Agent",
+          "version": "v0.23.1",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8205,
+          "pass_ci95": [
+            0.7244,
+            0.9103
+          ],
+          "passes": 128,
+          "scored": 156,
+          "usd_per_solved": 0.6897,
+          "usd_per_solved_ci95": [
+            0.4234,
+            1.0781
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.5659,
+          "wall_median_s": 474,
+          "rank": 1,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.2638,
+            "ci95": [
+              0.8355,
+              1.8108
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "at most 10 points ahead of QM",
+          "caveats": []
+        },
+        {
+          "id": "opus-openclaw",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.7564,
+          "pass_ci95": [
+            0.641,
+            0.859
+          ],
+          "passes": 118,
+          "scored": 156,
+          "usd_per_solved": 0.8477,
+          "usd_per_solved_ci95": [
+            0.5735,
+            1.2085
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.6412,
+          "wall_median_s": 306,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.5533,
+            "ci95": [
+              1.2632,
+              2.0094
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "at most 10 points ahead of QM",
+          "caveats": []
+        },
+        {
+          "id": "opus-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8013,
+          "pass_ci95": [
+            0.6987,
+            0.891
+          ],
+          "passes": 125,
+          "scored": 156,
+          "usd_per_solved": 0.5457,
+          "usd_per_solved_ci95": [
+            0.3282,
+            0.8416
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.4373,
+          "wall_median_s": 198,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "at most 10 points ahead of QM",
+          "caveats": []
+        },
+        {
+          "id": "opus-claude-code",
+          "harness": "Claude Code",
+          "version": "2.1.312",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.8526,
+          "pass_ci95": [
+            0.7628,
+            0.9295
+          ],
+          "passes": 133,
+          "scored": 156,
+          "usd_per_solved": 0.6237,
+          "usd_per_solved_ci95": [
+            0.4137,
+            0.8857
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.5318,
+          "wall_median_s": 246,
+          "rank": 1,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.1429,
+            "ci95": [
+              0.941,
+              1.4507
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "not compared",
+          "caveats": []
+        }
+      ]
+    },
+    {
+      "id": "frontier-shootout-2026-11-fresh",
+      "title": "Fresh GitHub issues: 107 July 2026 issues in Pi (5 frontier models)",
+      "short_title": "107 Fresh Issues (Pi)",
+      "category": "coding",
+      "split": "dev",
+      "public": true,
+      "effort_label": "effort-pinned: high",
+      "lead": "**Saturated task set.** 56 of 107 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 8.4 to 9.8 points (8.4 to 9.8 at the first Holm step). Each model is compared only with Claude Opus 5.5 in Pi, the one harness on this set; each cell is 2 tries at each of 107 GitHub issues from July 2026.",
+      "report": "docs/benchmarks/2026-11-16-frontier-shootout/README.md",
+      "x_label": "Cost per solved task (USD)",
+      "y_label": "Pass rate (%)",
+      "has_ranks": false,
+      "caveats": [
+        "Public tasks: the 107 SWE-rebench July 2026 issues that fable-diagnosis-2026-11 counted, so a result here is not a held-out confirmation.",
+        "Settings: every model ran at its maker's high effort.",
+        "Trials ran 4 at a time per VM, so time per trial is contended. Median time per trial is the analysis's median in minutes, rounded to a tenth of a minute, shown here in seconds.",
+        "\"Within 10 points\" here is the run's \"within 10 points, no measurable difference\": the non-inferiority test at a 10-point margin passed and the difference test found no gap.",
+        "A provider safety-filter stop counts as a fail; no trial on this set had one.",
+        "Gemini 4 Carbon's list price doubles from 2026-12-01, which doubles its cost per solved task; the analysis gives its figure at the new rate.",
+        "GPT-6 Astra did not run on this set.",
+        "Every cell is a plain harness: no gstack, no gbrain.",
+        "Cost per solved task is the cell's recorded spend at list price through our metering proxy (reservation charges for streams that never finished left out, the first run of a rerun added back), divided by its scored passes. Cost per trial divides the same spend by the cell's recorded trials.",
+        "Calls come only from the run's preregistered comparisons; rows are in the run's own order, which is not a ranking."
+      ],
+      "cant_run": [],
+      "rows": [
+        {
+          "id": "swe-carbon-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Gemini 4 Carbon",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6589,
+          "pass_ci95": [
+            0.5748,
+            0.743
+          ],
+          "passes": 141,
+          "scored": 214,
+          "usd_per_solved": 5.0113,
+          "usd_per_solved_ci95": [
+            4.215,
+            6.0188
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 3.3019,
+          "wall_median_s": 2352,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "swe-opus-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6449,
+          "pass_ci95": [
+            0.5607,
+            0.729
+          ],
+          "passes": 138,
+          "scored": 214,
+          "usd_per_solved": 1.5036,
+          "usd_per_solved_ci95": [
+            1.1436,
+            1.961
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.9696,
+          "wall_median_s": 660,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "at most 10 points ahead of Claude Fable 5.2, Gemini 4 Carbon, Grok 4.7, Muse Wonder",
+          "caveats": []
+        },
+        {
+          "id": "swe-fable-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Claude Fable 5.2",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6916,
+          "pass_ci95": [
+            0.6075,
+            0.771
+          ],
+          "passes": 144,
+          "scored": 209,
+          "usd_per_solved": 4.3294,
+          "usd_per_solved_ci95": [
+            3.3383,
+            5.6759
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 2.9132,
+          "wall_median_s": 804,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "swe-grok-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Grok 4.7",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6355,
+          "pass_ci95": [
+            0.5514,
+            0.7196
+          ],
+          "passes": 136,
+          "scored": 214,
+          "usd_per_solved": 7.1673,
+          "usd_per_solved_ci95": [
+            5.7304,
+            9.0394
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 4.5549,
+          "wall_median_s": 1086,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        },
+        {
+          "id": "swe-muse-pi",
+          "harness": "Pi",
+          "version": "1.5.0",
+          "model": "Muse Wonder",
+          "setup": "Plain install",
+          "effort": "effort-pinned: high",
+          "pass_rate": 0.6542,
+          "pass_ci95": [
+            0.5701,
+            0.7383
+          ],
+          "passes": 140,
+          "scored": 214,
+          "usd_per_solved": 3.1603,
+          "usd_per_solved_ci95": [
+            2.5925,
+            3.8637
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 2.0675,
+          "wall_median_s": 720,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "within 10 points of Claude Opus 5.5",
+          "caveats": []
+        }
+      ]
+    },
+    {
+      "id": "matrix-mu-2026-11",
+      "title": "Multi-user team chat: 20 public v0.3 tasks (Opus 5.5 & GPT-6.1 Sol)",
+      "short_title": "Multi-user v0.3 Matrix",
+      "category": "multi-user",
+      "split": "dev",
+      "public": true,
+      "effort_label": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
+      "lead": "**Saturated task set.** On these tasks pass rate can't separate the harnesses: 14 of 20 tasks scored the same in every cell, and this run had less than an 80% chance to detect a gap smaller than 7.7 to 14.2 points (9.5 to 17.6 at the first Holm step). What it does show is cost: OpenClaw on Opus paid about twice as much per pass as the other Opus harnesses (descriptive, no test).",
+      "report": "docs/benchmarks/2026-11-04-matrix-mu/report.md",
+      "x_label": "Cost per solved task (USD)",
+      "y_label": "Pass rate (%)",
+      "has_ranks": true,
+      "caveats": [
+        "Dev tasks at these pins: a result here is not a held-out confirmation.",
+        "Claude Code and Codex are each model's own harness; they can't run the same model, so they are never compared with each other.",
+        "Every cell is a plain harness: no gstack, no gbrain.",
+        "Cost per solved task is the cell's whole spend at list price through our metering proxy, divided by its scored passes; spend includes excluded trials.",
+        "Time is the median wall-clock time per trial, one trial at a time on one VM per cell.",
+        "Calls come only from the run's preregistered comparisons; rows are in the run's own order, which is not a ranking.",
+        "Settings as each harness ships: Claude Code and OpenClaw on Opus use adaptive thinking at effort medium, QM adaptive at effort low, Hermes Agent no thinking; every Sol cell uses reasoning effort medium.",
+        "Corrected 2026-11-09 (docs/corrections/2026-11-09/README.md): with the runner's own posted text withheld from grading and the v0.3.1 excuse checks, Opus pass counts become Claude Code 64/80, OpenClaw 67/78, Hermes Agent 66/80 and QM 60/80, and cost per solved task $0.21, $0.40, $0.23 and $0.18; OpenClaw on Sol without reservation charges is $0.17. No call changes. The README's ranks are computed from these corrected costs, which move Hermes Agent on Sol from rank 2 on the uncorrected costs to rank 3 (its ratio over OpenClaw goes from 1.00x [0.75x, 1.26x] to 1.16x [1.01x, 1.30x]).",
+        "Median time includes our rig starting and stopping each harness; in-turn medians are in the 2026-11-09 correction (QM 24.0 s, Claude Code 39.0 s)."
+      ],
+      "cant_run": [
+        {
+          "harness": "Claude Code",
+          "model": "GPT-6.1 Sol",
+          "reason": "the CLI speaks only Anthropic's Messages API"
+        },
+        {
+          "harness": "Codex",
+          "model": "Opus 5.5",
+          "reason": "Codex speaks only OpenAI's Responses API, which Anthropic does not serve"
+        }
+      ],
+      "rows": [
+        {
+          "id": "claude-code-opus-none-mu-v03-dev",
+          "harness": "Claude Code",
+          "version": "2.1.312",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs",
+          "pass_rate": 0.7625,
+          "pass_ci95": [
+            0.575,
+            0.925
+          ],
+          "passes": 61,
+          "scored": 80,
+          "usd_per_solved": 0.2068,
+          "usd_per_solved_ci95": [
+            0.1599,
+            0.2819
+          ],
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.217,
+          "usd_per_trial": 0.1654,
+          "wall_median_s": 40.1,
+          "rank": 1,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.1544,
+            "ci95": [
+              0.9174,
+              1.4489
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from OpenClaw, Hermes Agent",
+          "caveats": []
+        },
+        {
+          "id": "openclaw-opus-none-mu-v03-dev",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs",
+          "pass_rate": 0.7625,
+          "pass_ci95": [
+            0.5875,
+            0.9125
+          ],
+          "passes": 60,
+          "scored": 78,
+          "usd_per_solved": 0.3972,
+          "usd_per_solved_ci95": [
+            0.3047,
+            0.5291
+          ],
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.4435,
+          "usd_per_trial": 0.3327,
+          "wall_median_s": 99.4,
+          "rank": 4,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 2.2174,
+            "ci95": [
+              1.7378,
+              2.7423
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Code, Hermes Agent",
+          "caveats": [
+            "Incomplete cell: the last task's final reps ended in a cap stop, so scored trials are fewer than planned.",
+            "Lists Haiku as its housekeeping model (shipped default); it made no housekeeping calls."
+          ]
+        },
+        {
+          "id": "hermes-opus-none-mu-v03-dev",
+          "harness": "Hermes Agent",
+          "version": "v2026.9.24",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs",
+          "pass_rate": 0.7875,
+          "pass_ci95": [
+            0.6,
+            0.95
+          ],
+          "passes": 63,
+          "scored": 80,
+          "usd_per_solved": 0.2323,
+          "usd_per_solved_ci95": [
+            0.1722,
+            0.3279
+          ],
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.2434,
+          "usd_per_trial": 0.1916,
+          "wall_median_s": 64.6,
+          "rank": 2,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.2968,
+            "ci95": [
+              1.0317,
+              1.5678
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Claude Code, OpenClaw",
+          "caveats": []
+        },
+        {
+          "id": "qm-pi-opus-none-mu-v03-dev",
+          "harness": "QM (Pi loop)",
+          "version": "main@b6786d67",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs",
+          "pass_rate": 0.725,
+          "pass_ci95": [
+            0.5375,
+            0.8875
+          ],
+          "passes": 58,
+          "scored": 80,
+          "usd_per_solved": 0.1791,
+          "usd_per_solved_ci95": [
+            0.1226,
+            0.267
+          ],
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.1853,
+          "usd_per_trial": 0.1343,
+          "wall_median_s": 40.1,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "interval only, not tested (vs Claude Code, OpenClaw, Hermes Agent)",
+          "caveats": [
+            "Ran on the default Docker bridge, so the network was not held fixed and QM's comparisons are secondary and untested.",
+            "Uses Haiku for housekeeping (shipped default, metered inside its cost)."
+          ]
+        },
+        {
+          "id": "codex-sol-none-mu-v03-dev",
+          "harness": "Codex",
+          "version": "0.165.0",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "shipped defaults: all at reasoning effort medium",
+          "pass_rate": 0.7125,
+          "pass_ci95": [
+            0.5125,
+            0.9
+          ],
+          "passes": 57,
+          "scored": 80,
+          "usd_per_solved": 0.1653,
+          "usd_per_solved_ci95": [
+            0.1154,
+            0.2575
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.1178,
+          "wall_median_s": 30.1,
+          "rank": 1,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.0175,
+            "ci95": [
+              0.9457,
+              1.1212
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from OpenClaw, Hermes Agent",
+          "caveats": []
+        },
+        {
+          "id": "openclaw-sol-none-mu-v03-dev",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "shipped defaults: all at reasoning effort medium",
+          "pass_rate": 0.7368,
+          "pass_ci95": [
+            0.5395,
+            0.9079
+          ],
+          "passes": 56,
+          "scored": 76,
+          "usd_per_solved": 0.1709,
+          "usd_per_solved_ci95": [
+            0.1203,
+            0.2604
+          ],
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.2222,
+          "usd_per_trial": 0.1555,
+          "wall_median_s": 83.6,
+          "rank": 1,
+          "cheapest": true,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "can't tell apart from Codex, Hermes Agent",
+          "caveats": [
+            "Incomplete cell: every rep of the last task ended in a cap stop, so that task drops from its comparisons.",
+            "Cost per solved task is the headline figure; its interval uses each trial record's own cost, which leaves out one timed-out charge logged after its trial closed."
+          ]
+        },
+        {
+          "id": "hermes-sol-none-mu-v03-dev",
+          "harness": "Hermes Agent",
+          "version": "v2026.9.24",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "shipped defaults: all at reasoning effort medium",
+          "pass_rate": 0.75,
+          "pass_ci95": [
+            0.5625,
+            0.9125
+          ],
+          "passes": 60,
+          "scored": 80,
+          "usd_per_solved": 0.1869,
+          "usd_per_solved_ci95": [
+            0.135,
+            0.276
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.1401,
+          "wall_median_s": 81.5,
+          "rank": 3,
+          "cheapest": false,
+          "vs_cheapest": {
+            "ratio": 1.1553,
+            "ci95": [
+              1.0131,
+              1.2996
+            ],
+            "note": null
+          },
+          "pass_guarded": false,
+          "call": "can't tell apart from Codex, OpenClaw",
+          "caveats": []
+        }
+      ]
+    },
+    {
+      "id": "waterfall-frontier-2026-11",
+      "title": "Multi-user cost breakdown: 20 public v0.3 tasks (Opus 5.5 & GPT-6.1 Sol)",
+      "short_title": "Multi-user v0.3 Cost Breakdown",
+      "category": "multi-user",
+      "split": "dev",
+      "public": true,
+      "effort_label": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
+      "lead": "A cost run: its preregistered contrasts compare cost per trial between harnesses on the same model, so its calls are about cost, not pass rate.",
+      "report": "docs/benchmarks/2026-11-01-waterfall-frontier/report.md",
+      "x_label": "Cost per solved task (USD)",
+      "y_label": "Pass rate (%)",
+      "has_ranks": false,
+      "caveats": [
+        "Dev tasks at these pins: a result here is not a held-out confirmation.",
+        "Two tries per task.",
+        "Each cell ran alone on its own Ubicloud VM, so wall-time differences are confounded with the machine.",
+        "Every cell is a plain harness: no gstack, no gbrain.",
+        "Cost per solved task is the cell's whole spend at list price through our metering proxy, divided by its passes.",
+        "On GPT-6.1 Sol the proxy bills every uncached prompt token at the cache-write rate, above OpenAI's input list price, because OpenAI caches prompts on its own; the Sol cells' costs include that rate.",
+        "Calls come only from the run's preregistered cost contrasts, each within one model; rows are in the run's own order, which is not a ranking."
+      ],
+      "cant_run": [],
+      "rows": [
+        {
+          "id": "claude-code-opus-none-mu-v03-dev",
+          "harness": "Claude Code",
+          "version": "2.1.312",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
+          "pass_rate": 0.8,
+          "pass_ci95": [
+            0.625,
+            0.95
+          ],
+          "passes": 32,
+          "scored": 40,
+          "usd_per_solved": 0.2246,
+          "usd_per_solved_ci95": [
+            0.1731,
+            0.3029
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.1797,
+          "wall_median_s": 34.1,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "cheaper per trial than OpenClaw; cost per trial: can't tell apart from Hermes Agent; costs more per trial than QM (Pi loop)",
+          "caveats": []
+        },
+        {
+          "id": "openclaw-opus-none-mu-v03-dev",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
+          "pass_rate": 0.8,
+          "pass_ci95": [
+            0.65,
+            0.925
+          ],
+          "passes": 32,
+          "scored": 40,
+          "usd_per_solved": 0.4312,
+          "usd_per_solved_ci95": [
+            0.3265,
+            0.5943
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.345,
+          "wall_median_s": 90.3,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "costs more per trial than Claude Code",
+          "caveats": [
+            "Lists Haiku as its housekeeping model (shipped default); it made no housekeeping calls."
+          ]
+        },
+        {
+          "id": "hermes-opus-none-mu-v03-dev",
+          "harness": "Hermes Agent",
+          "version": "v2026.9.24",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
+          "pass_rate": 0.8,
+          "pass_ci95": [
+            0.625,
+            0.95
+          ],
+          "passes": 32,
+          "scored": 40,
+          "usd_per_solved": 0.2373,
+          "usd_per_solved_ci95": [
+            0.1784,
+            0.3248
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.1899,
+          "wall_median_s": 63.5,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "cost per trial: can't tell apart from Claude Code",
+          "caveats": []
+        },
+        {
+          "id": "qm-pi-opus-none-mu-v03-dev",
+          "harness": "QM (Pi loop)",
+          "version": "main@b6786d67",
+          "model": "Opus 5.5",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
+          "pass_rate": 0.725,
+          "pass_ci95": [
+            0.525,
+            0.9
+          ],
+          "passes": 29,
+          "scored": 40,
+          "usd_per_solved": 0.1908,
+          "usd_per_solved_ci95": [
+            0.1323,
+            0.2912
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.1383,
+          "wall_median_s": 36.7,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "cheaper per trial than Claude Code",
+          "caveats": [
+            "Ran on the default Docker bridge while the other cells ran on the internal network, so the network is not held fixed in QM's contrast.",
+            "Uses Haiku for housekeeping (shipped default, metered inside its cost)."
+          ]
+        },
+        {
+          "id": "codex-sol-none-mu-v03-dev",
+          "harness": "Codex",
+          "version": "0.165.0",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
+          "pass_rate": 0.7,
+          "pass_ci95": [
+            0.5,
+            0.9
+          ],
+          "passes": 28,
+          "scored": 40,
+          "usd_per_solved": 0.1677,
+          "usd_per_solved_ci95": [
+            0.1156,
+            0.2691
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.1174,
+          "wall_median_s": 22.9,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "cheaper per trial than OpenClaw, Hermes Agent",
+          "caveats": []
+        },
+        {
+          "id": "openclaw-sol-none-mu-v03-dev",
+          "harness": "OpenClaw",
+          "version": "2026.10.6",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
+          "pass_rate": 0.775,
+          "pass_ci95": [
+            0.6,
+            0.925
+          ],
+          "passes": 31,
+          "scored": 40,
+          "usd_per_solved": 0.29,
+          "usd_per_solved_ci95": [
+            0.1453,
+            0.5008
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.2248,
+          "wall_median_s": 76.6,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "costs more per trial than Codex",
+          "caveats": [
+            "One request's stream timed out before its final usage, so the proxy kept its full reservation; that charge is in this cell's cost."
+          ]
+        },
+        {
+          "id": "hermes-sol-none-mu-v03-dev",
+          "harness": "Hermes Agent",
+          "version": "v2026.9.24",
+          "model": "GPT-6.1 Sol",
+          "setup": "Plain install",
+          "effort": "shipped defaults: thinking effort differs on Opus, matched medium on Sol",
+          "pass_rate": 0.75,
+          "pass_ci95": [
+            0.575,
+            0.925
+          ],
+          "passes": 30,
+          "scored": 40,
+          "usd_per_solved": 0.1874,
+          "usd_per_solved_ci95": [
+            0.1365,
+            0.2714
+          ],
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.1405,
+          "wall_median_s": 66.3,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "costs more per trial than Codex",
+          "caveats": []
+        }
+      ]
+    },
+    {
+      "id": "return-to-project-2026-12",
+      "title": "Returning to a project after days away: 24 sealed Python tasks",
+      "short_title": "Return-to-Project Memory (24 sealed)",
+      "category": "memory",
+      "split": "heldout",
+      "public": false,
+      "effort_label": "shipped defaults",
+      "lead": "Plain instructed project notes beat no memory by over 40 return-score points on both Claude Code and Codex, matched gbrain and triggered gstack in Claude Code at lower cost, and beat gbrain by 26.9 points in Codex. Chart plots strict full-pass rate vs cost per full pass; hover for 3-check return score.",
+      "report": "docs/benchmarks/2026-12-return-to-project/report.md",
+      "x_label": "Cost per full pass (USD)",
+      "y_label": "Full-pass rate (%)",
+      "has_ranks": false,
+      "caveats": [
+        "Full pass requires fixing the bug AND passing every memory check on the same trial; hover any point for the headline 3-check return score.",
+        "In Claude Code, built-in auto-memory also persisted across sessions on every memory setup.",
+        "Codex with no memory achieved 0 full passes (cost per full pass undefined; listed in the table below)."
+      ],
+      "cant_run": [],
+      "rows": [
+        {
+          "id": "codex-sol-files",
+          "harness": "Codex",
+          "version": "pinned (Dec 2026)",
+          "model": "GPT-6.2 Sol",
+          "setup": "Plain notes (CLAUDE.md / AGENTS.md + notes/)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.7917,
+          "pass_ci95": [
+            0.625,
+            0.9306
+          ],
+          "passes": 57,
+          "scored": 72,
+          "usd_per_solved": 0.6564,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.5197,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "+43.5 pts return score vs no memory; beats gbrain by +26.9 pts",
+          "secondary_metric": {
+            "label": "Return score (3-check mean)",
+            "value": 0.8472,
+            "ci95": [
+              0.7037,
+              0.9676
+            ]
+          },
+          "caveats": []
+        },
+        {
+          "id": "cc-opus-files",
+          "harness": "Claude Code",
+          "version": "pinned (Dec 2026)",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain notes (CLAUDE.md / AGENTS.md + notes/)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.7222,
+          "pass_ci95": [
+            0.5694,
+            0.8611
+          ],
+          "passes": 52,
+          "scored": 72,
+          "usd_per_solved": 1.1096,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.8013,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "+41.2 pts return score vs no memory (alongside built-in auto-memory)",
+          "secondary_metric": {
+            "label": "Return score (3-check mean)",
+            "value": 0.787,
+            "ci95": [
+              0.6389,
+              0.9167
+            ]
+          },
+          "caveats": [
+            "Claude Code built-in auto-memory also persisted across sessions."
+          ]
+        },
+        {
+          "id": "cc-opus-gstack",
+          "harness": "Claude Code",
+          "version": "pinned (Dec 2026)",
+          "model": "Claude Opus 5.5",
+          "setup": "gstack triggered (/context-save + /context-restore)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.7639,
+          "pass_ci95": [
+            0.5972,
+            0.9028
+          ],
+          "passes": 55,
+          "scored": 72,
+          "usd_per_solved": 2.3775,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.8162,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "not distinguished from plain notes (+0.9 pts [-6.9, +8.8]) at 2.27x per-trial cost",
+          "secondary_metric": {
+            "label": "Return score (3-check mean)",
+            "value": 0.7963,
+            "ci95": [
+              0.6435,
+              0.9306
+            ]
+          },
+          "caveats": []
+        },
+        {
+          "id": "cc-opus-gbrain",
+          "harness": "Claude Code",
+          "version": "pinned (Dec 2026)",
+          "model": "Claude Opus 5.5",
+          "setup": "gbrain v0.60.791.0 (session import)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.7042,
+          "pass_ci95": [
+            0.5352,
+            0.8592
+          ],
+          "passes": 50,
+          "scored": 71,
+          "usd_per_solved": 1.2006,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.8455,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "not distinguished from plain notes (+0.9 pts [-7.4, +10.2], Holm p = 0.822)",
+          "secondary_metric": {
+            "label": "Return score (3-check mean)",
+            "value": 0.7963,
+            "ci95": [
+              0.6435,
+              0.9259
+            ]
+          },
+          "caveats": []
+        },
+        {
+          "id": "cc-opus-gstack-plain",
+          "harness": "Claude Code",
+          "version": "pinned (Dec 2026)",
+          "model": "Claude Opus 5.5",
+          "setup": "gstack installed (no trigger)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.6667,
+          "pass_ci95": [
+            0.4583,
+            0.8333
+          ],
+          "passes": 16,
+          "scored": 24,
+          "usd_per_solved": 1.0707,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.7138,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "descriptive (1 rep/task); opened /context-restore 0/24 times",
+          "secondary_metric": {
+            "label": "Return score (3-check mean)",
+            "value": 0.7917,
+            "ci95": [
+              0.6528,
+              0.9167
+            ]
+          },
+          "caveats": [
+            "Descriptive 1 repetition per task (n = 24); skill opened 0/24 times."
+          ]
+        },
+        {
+          "id": "codex-sol-gbrain",
+          "harness": "Codex",
+          "version": "pinned (Dec 2026)",
+          "model": "GPT-6.2 Sol",
+          "setup": "gbrain v0.60.791.0 (session import)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.3472,
+          "pass_ci95": [
+            0.2222,
+            0.4861
+          ],
+          "passes": 25,
+          "scored": 72,
+          "usd_per_solved": 3.086,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.0715,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "trailed plain notes by -26.9 pts [-38.0, -16.7] (Holm p = 0.000038)",
+          "secondary_metric": {
+            "label": "Return score (3-check mean)",
+            "value": 0.5787,
+            "ci95": [
+              0.4444,
+              0.713
+            ]
+          },
+          "caveats": []
+        },
+        {
+          "id": "cc-opus-none",
+          "harness": "Claude Code",
+          "version": "pinned (Dec 2026)",
+          "model": "Claude Opus 5.5",
+          "setup": "No memory",
+          "effort": "shipped defaults",
+          "pass_rate": 0.0417,
+          "pass_ci95": [
+            0,
+            0.125
+          ],
+          "passes": 3,
+          "scored": 72,
+          "usd_per_solved": 13.0052,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.5419,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "no memory baseline (4.2% full pass)",
+          "secondary_metric": {
+            "label": "Return score (3-check mean)",
+            "value": 0.375,
+            "ci95": [
+              0.2685,
+              0.4815
+            ]
+          },
+          "caveats": []
+        },
+        {
+          "id": "codex-sol-none",
+          "harness": "Codex",
+          "version": "pinned (Dec 2026)",
+          "model": "GPT-6.2 Sol",
+          "setup": "No memory",
+          "effort": "shipped defaults",
+          "pass_rate": 0,
+          "pass_ci95": [
+            0,
+            0
+          ],
+          "passes": 0,
+          "scored": 72,
+          "usd_per_solved": null,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.4279,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "no memory baseline (0 full passes; cost/solve undefined)",
+          "secondary_metric": {
+            "label": "Return score (3-check mean)",
+            "value": 0.412,
+            "ci95": [
+              0.3102,
+              0.5093
+            ]
+          },
+          "caveats": []
+        }
+      ]
+    },
+    {
+      "id": "review-proven-bugs-2026-12",
+      "title": "Code review on 141 real proven-bug open-source PRs (83 repos)",
+      "short_title": "Proven-Bug PR Review (141 PRs)",
+      "category": "code-review",
+      "split": "public",
+      "public": true,
+      "effort_label": "shipped defaults (gstack v1.105.4.0)",
+      "lead": "Telling Claude Code to run /review lifted bug catches by +13.5 pts on Opus 5.5 (35.5% vs 22.0%, Holm p = 0.00030) and +11.3 pts on particle-1 (31.9% vs 20.6%, Holm p = 0.0020), at higher spend per caught bug. Codex with GPT-6.2 Sol showed no clear gain (+3.5 pts [-1.4, +8.7]).",
+      "report": "docs/benchmarks/2026-12-review-proven-bugs/report.md",
+      "x_label": "Cost per caught bug (USD)",
+      "y_label": "Bug catch rate (%)",
+      "has_ranks": false,
+      "caveats": [
+        "Planned overall verdict is INCONCLUSIVE for all three primary setups because 25 of 48 \"clean\" merged OSS control PRs actually held real, test-proven bugs.",
+        "Cost per caught bug reflects review spend across bug and clean sessions divided by caught bugs; see report for per-bug-PR spend ($6.02 vs $0.34 on Opus 5.5)."
+      ],
+      "cant_run": [],
+      "rows": [
+        {
+          "id": "h1-plain",
+          "harness": "Claude Code",
+          "version": "gstack v1.105.4.0",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain review (no gstack)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.2199,
+          "pass_ci95": null,
+          "passes": 31,
+          "scored": 141,
+          "usd_per_solved": 1.5518,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.3181,
+          "wall_median_s": 58,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "plain baseline",
+          "caveats": [
+            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+          ]
+        },
+        {
+          "id": "h1-installed",
+          "harness": "Claude Code",
+          "version": "gstack v1.105.4.0",
+          "model": "Claude Opus 5.5",
+          "setup": "gstack installed (not named)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.2553,
+          "pass_ci95": null,
+          "passes": 36,
+          "scored": 141,
+          "usd_per_solved": 3.4471,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.8562,
+          "wall_median_s": 89.5,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "vs plain: +3.5 pts [-2.1, 9.6]",
+          "caveats": [
+            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+          ]
+        },
+        {
+          "id": "h1-told",
+          "harness": "Claude Code",
+          "version": "gstack v1.105.4.0",
+          "model": "Claude Opus 5.5",
+          "setup": "Explicitly told (/review or $review)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.3546,
+          "pass_ci95": null,
+          "passes": 50,
+          "scored": 141,
+          "usd_per_solved": 16.9762,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 5.6493,
+          "wall_median_s": 592,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "vs plain: +13.5 pts [8.6, 18.5], Holm p = 0.0003 (overall verdict INCONCLUSIVE: clean control count)",
+          "caveats": [
+            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+          ]
+        },
+        {
+          "id": "h2-plain",
+          "harness": "Codex",
+          "version": "gstack v1.105.4.0",
+          "model": "GPT-6.2 Sol",
+          "setup": "Plain review (no gstack)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.2695,
+          "pass_ci95": null,
+          "passes": 38,
+          "scored": 141,
+          "usd_per_solved": 0.9077,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.2335,
+          "wall_median_s": 72,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "plain baseline",
+          "caveats": [
+            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+          ]
+        },
+        {
+          "id": "h2-installed",
+          "harness": "Codex",
+          "version": "gstack v1.105.4.0",
+          "model": "GPT-6.2 Sol",
+          "setup": "gstack installed (not named)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.2766,
+          "pass_ci95": null,
+          "passes": 39,
+          "scored": 141,
+          "usd_per_solved": 2.5411,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.6636,
+          "wall_median_s": 113,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "vs plain: +0.7 pts [-2.2, 3.9]",
+          "caveats": [
+            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+          ]
+        },
+        {
+          "id": "h2-told",
+          "harness": "Codex",
+          "version": "gstack v1.105.4.0",
+          "model": "GPT-6.2 Sol",
+          "setup": "Explicitly told (/review or $review)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.305,
+          "pass_ci95": null,
+          "passes": 43,
+          "scored": 141,
+          "usd_per_solved": 11.3448,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 3.282,
+          "wall_median_s": 316.5,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "vs plain: +3.5 pts [-1.4, 8.7], Holm p = 0.2737 (overall verdict INCONCLUSIVE: clean control count)",
+          "caveats": [
+            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+          ]
+        },
+        {
+          "id": "h3-plain",
+          "harness": "QM",
+          "version": "gstack v1.105.4.0",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain review (no gstack)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.1702,
+          "pass_ci95": null,
+          "passes": 24,
+          "scored": 141,
+          "usd_per_solved": 0.7835,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.1258,
+          "wall_median_s": 24,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "vs Claude Code plain (Opus 5.5): -5.0 pts [-11.2, 1.4]",
+          "caveats": [
+            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+          ]
+        },
+        {
+          "id": "h4-plain",
+          "harness": "Claude Code",
+          "version": "gstack v1.105.4.0",
+          "model": "particle-1",
+          "setup": "Plain review (no gstack)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.2057,
+          "pass_ci95": null,
+          "passes": 29,
+          "scored": 141,
+          "usd_per_solved": 1.2149,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.2326,
+          "wall_median_s": 232.5,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "plain baseline",
+          "caveats": [
+            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+          ]
+        },
+        {
+          "id": "h4-told",
+          "harness": "Claude Code",
+          "version": "gstack v1.105.4.0",
+          "model": "particle-1",
+          "setup": "Explicitly told (/review or $review)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.3191,
+          "pass_ci95": null,
+          "passes": 45,
+          "scored": 141,
+          "usd_per_solved": 11.1223,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 3.2597,
+          "wall_median_s": 942,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "vs plain: +11.3 pts [5.3, 17.9], Holm p = 0.0020 (overall verdict INCONCLUSIVE: clean control count)",
+          "caveats": [
+            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "context-folding-2026-12",
+      "title": "Context folding under a 64K token cap: 76 real SWE-rebench GitHub issues",
+      "short_title": "Context Folding (64K cap, 76 issues)",
+      "category": "context-management",
+      "split": "public",
+      "public": true,
+      "effort_label": "64K input cap (OpenClaw 2026.11.12)",
+      "lead": "Deterministic folding of finished tool outputs with unfold(id) held pass rates flat (+0.7 pts [-3.0, +4.5]) while cutting spend per trial by 27% (0.73x) and cost per solve by 28% (0.72x). On GPT-6.2 Sol, model-called context_compact gained +7.9 pts at 0.48x cost per solve.",
+      "report": "docs/benchmarks/2026-11-30-context-folding/report.md",
+      "x_label": "Cost per solved issue (USD)",
+      "y_label": "Pass rate (%)",
+      "has_ranks": false,
+      "caveats": [
+        "Every number describes a deliberately squeezed 64,000-token input cap, not full context windows.",
+        "Includes a disclosed 16-trial top-up for shard spending stops; worst-case bounds without the top-up reach the same ship decisions.",
+        "context_compact was tested on GPT-6.2 Sol only (OpenClaw 2026.11.12 did not expose token budgets on Opus)."
+      ],
+      "cant_run": [
+        {
+          "harness": "OpenClaw (context_compact)",
+          "model": "Claude Opus 5.5",
+          "reason": "OpenClaw 2026.11.12 did not expose current turn or token budget on the Opus path."
+        }
+      ],
+      "rows": [
+        {
+          "id": "oc-opus-plain-64k",
+          "harness": "OpenClaw",
+          "version": "2026.11.12",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain OpenClaw compaction",
+          "effort": "64K input cap",
+          "pass_rate": 0.4901,
+          "pass_ci95": null,
+          "passes": 148,
+          "scored": 302,
+          "usd_per_solved": 4.4989,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 2.2047,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "baseline (OpenClaw 2026.11.12 built-in compaction at 64K cap)",
+          "caveats": [
+            "19 over-budget (>64K) requests counted as fails.",
+            "16 harness errors counted as fails."
+          ]
+        },
+        {
+          "id": "oc-opus-fold-64k",
+          "harness": "OpenClaw",
+          "version": "2026.11.12",
+          "model": "Claude Opus 5.5",
+          "setup": "Deterministic folding + unfold(id)",
+          "effort": "64K input cap",
+          "pass_rate": 0.5,
+          "pass_ci95": null,
+          "passes": 150,
+          "scored": 300,
+          "usd_per_solved": 3.5185,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.7593,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "vs plain: +1.0 pts pass, 0.79x spend/trial, 0.78x cost/solve",
+          "caveats": [
+            "4 over-budget (>64K) requests counted as fails.",
+            "7 harness errors counted as fails."
+          ]
+        },
+        {
+          "id": "oc-sol-plain-64k",
+          "harness": "OpenClaw",
+          "version": "2026.11.12",
+          "model": "GPT-6.2 Sol",
+          "setup": "Plain OpenClaw compaction",
+          "effort": "64K input cap",
+          "pass_rate": 0.3882,
+          "pass_ci95": null,
+          "passes": 118,
+          "scored": 304,
+          "usd_per_solved": 2.1457,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.8329,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "baseline (OpenClaw 2026.11.12 built-in compaction at 64K cap)",
+          "caveats": [
+            "6 over-budget (>64K) requests counted as fails.",
+            "13 harness errors counted as fails."
+          ]
+        },
+        {
+          "id": "oc-sol-fold-64k",
+          "harness": "OpenClaw",
+          "version": "2026.11.12",
+          "model": "GPT-6.2 Sol",
+          "setup": "Deterministic folding + unfold(id)",
+          "effort": "64K input cap",
+          "pass_rate": 0.3914,
+          "pass_ci95": null,
+          "passes": 119,
+          "scored": 304,
+          "usd_per_solved": 1.4121,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.5528,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "vs plain: +0.3 pts pass, 0.67x spend/trial, 0.67x cost/solve",
+          "caveats": [
+            "14 harness errors counted as fails."
+          ]
+        },
+        {
+          "id": "oc-sol-api-64k",
+          "harness": "OpenClaw",
+          "version": "2026.11.12",
+          "model": "GPT-6.2 Sol",
+          "setup": "Model-called context_compact (85% cue)",
+          "effort": "64K input cap",
+          "pass_rate": 0.457,
+          "pass_ci95": null,
+          "passes": 69,
+          "scored": 151,
+          "usd_per_solved": 1.1072,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 0.5059,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "vs plain: +7.9 pts pass [+0.7, +15.8], 0.48x cost/solve",
+          "caveats": [
+            "7 harness errors counted as fails.",
+            "Requires an upstream host turn-rebuild call before shipping in production."
+          ]
+        }
+      ]
+    }
+  ],
+  "studies": [
+    {
+      "folder": "2026-12-06-owner-identity-b2",
+      "date": "2026-12-06",
+      "title": "Owner identity bank 2: does gbrain v0.60.809.0 help frontier agents tell who owns each fact? (owner-identity-b2-2026-12)",
+      "question": "On sealed bank 2 at gbrain v0.60.809.0 and QM main@bb78521e, does gbrain with the owner card beat plain notes on owner attribution while fixing bank 1's Codex session-capture and standalone importer defects?",
+      "category": "memory",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "CUT-CANDIDATE",
+      "verdict_quote": "Verdict on gbrain against plain notes for owner attribution: CUT-CANDIDATE",
+      "summary": "Sealed held-out bank owner-identity-b2 under procedural custody, covering Claude Code, Codex, OpenClaw and QM on Claude Opus 5.5 and GPT-6.2 Sol plus standalone importer runs. Owner card is KEEP (preregistered trigger met on Opus 5.5); session capture passed every gate condition on both Claude Code and Codex with zero false-owner worker briefs and zero mixed-speaker errors verified inside custody; standalone importer recorded zero false-owner attribution on both extraction models while dropping owner recall (FIX-METHOD); gbrain with the owner card still did not beat plain notes on either metric so bank 1's CUT-CANDIDATE hold stays in place. Full aggregates live directly in sealed-results/export.json. Not on the scoreboard: scores where facts are filed rather than tasks solved.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-12-06-owner-identity-b2/report.md",
+      "reproduce": "docs/benchmarks/2026-12-06-owner-identity-b2/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-12-05-always-on-week-qm",
+      "date": "2026-12-05",
+      "title": "Always-on week QM re-evaluation: DM recall from member channels (always-on-week-qm-2026-12)",
+      "question": "Does QM main@bb78521e (DM cross-conversation recall from member channels plus room visibility floor) lift always-on week DM memory recall over QM main@77024e79 without leaking private scopes or regressing same-DM resume?",
+      "category": "memory",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Apples-to-apples single-cell QM re-evaluation paired against frozen always-on-week-2026-11 baselines on Claude Opus 5.5 across ten public dev simulated-week tasks. QM main@bb78521e lifted DM recall clearly above both QM main@77024e79 and no memory with zero scope leaks and unchanged same-DM resume, while remaining behind Claude Code files and gbrain because most missed facts were never extracted into QM memory rather than dropped at recall time. Not on the scoreboard: compares memory behavior across simulated multi-user week tasks rather than single-task codegen or company-brain entries.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-12-05-always-on-week-qm/report.md",
+      "reproduce": "docs/benchmarks/2026-12-05-always-on-week-qm/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-12-always-on-engineer",
+      "date": "2026-12",
+      "title": "Always-on engineer: do gstack, gbrain, or both help a coding agent work through a real repository's tickets in order? (always-on-engineer-2026-12)",
+      "question": "When a coding agent works through 12 consecutive real open-source tickets in order with memory kept between tickets, do gstack, gbrain, or both solve more tickets and repeat fewer mistakes than a plain agent?",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "Verdict: FIX-METHOD (stopped at the 15-window half-way look).",
+      "summary": "Stopped at the preregistered 15-window half-way look (150 week-runs, 1,800 planned tickets across 10 setups on Claude Opus 5.5 in Claude Code and QM and GPT-6.2 Sol in Codex). Two runner bugs cut off 104 of 150 week-runs before ticket 12 (79 lease stops from uncached worst-case proxy reservations and 25 prompt-size crashes from untruncated failing-test lists). Neither model cleared plain with gstack plus gbrain (Sol tripped non-binding futility at 3.87x plain cost per solved ticket); Opus 5.5 with gbrain v0.60.798.0 alone was the strongest exploratory lead at 0.85x plain cost. Not on the scoreboard: compares memory and workflow add-ons within each harness and stopped at the half-way look as FIX-METHOD.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-12-always-on-engineer/report.md",
+      "reproduce": "docs/benchmarks/2026-12-always-on-engineer/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-12-c2-standing-rules",
+      "date": "2026-12",
+      "title": "Does loading an approved standing rule at session start carry a correction into the other harness? (c2-standing-rules-2026-12)",
+      "question": "Does loading an approved standing rule at session start carry a correction into the other harness? (c2-standing-rules-2026-12)",
+      "category": "memory",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that with gbrain's session-start standing-rules section on, a fresh session in the other harness applied an approved correction a little more often than a separate shard with it off, and only for ways of working. You should keep it available on...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-12-c2-standing-rules/report.md",
+      "reproduce": null,
+      "indexed": false
+    },
+    {
+      "folder": "2026-12-return-to-project",
+      "date": "2026-12",
+      "title": "Coming back to a project after days away: does memory stop a returning agent repeating known mistakes? (return-to-project-2026-12)",
+      "question": "When a coding agent returns in a fresh session after a repository has moved on, does gbrain, plain notes, gstack save-and-restore, or QM memory stop it repeating known mistakes and help it keep decisions and promises?",
+      "category": "memory",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "Verdict on gbrain for coding-project memory: FIX-METHOD",
+      "summary": "Sealed held-out bank return-v1 (procedural custody) plus public dev plan tasks. Instructed note-taking in plain project files beat no memory in both Claude Code (where every memory arm also carried Claude Code's built-in auto-memory folder) and Codex; gbrain was not distinguished from notes in Claude Code and lost to notes in Codex; triggered gstack was not distinguished from notes at more than double the cost per trial (leave opt-in, FIX-METHOD); QM native memory lifted dev plan tasks over memory off. Tables from the custodian's aggregates-only extract; raw traces stay encrypted until release. Not on the scoreboard: it compares memory layers within each harness on return constraints.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-12-return-to-project/report.md",
+      "reproduce": "docs/benchmarks/2026-12-return-to-project/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-12-review-proven-bugs",
+      "date": "2026-12",
+      "title": "Report: does gstack's code review catch real bugs? (2026-12)",
+      "question": "Report: does gstack's code review catch real bugs? (2026-12)",
+      "category": "code-review",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Claude Code catches more real bugs when told to use gstack /review. With Opus 5.5: 35.5% of 141 bugs against 22.0% plain, +13.5 points [+8.6, +18.5], Holm p 0.00030. With particle-1: 31.9% against 20.6%, +11.3 points [+5.3, +17.9], Holm p 0.0020.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-12-review-proven-bugs/report.md",
+      "reproduce": "docs/benchmarks/2026-12-review-proven-bugs/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-30-context-folding",
+      "date": "2026-11-30",
+      "title": "Context folding: results (2026-12-04)",
+      "question": "When a coding agent's context fills up in OpenClaw, does folding old tool output into notes it can reopen, or a compaction tool the model calls, beat OpenClaw's own summary?",
+      "category": "context-management",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "KEEP",
+      "verdict_quote": "Verdict on folding at a 64K budget: KEEP",
+      "summary": "Public SWE-rebench issues at a 64,000-token request budget in OpenClaw 2026.11.12. As preregistered the run gives no decision (16 trials stopped by shard spending limits); the headline reading reruns those 16 after the data was in (Amendment 2), with worst-case bounds beside it. Not on the scoreboard: it compares ways of handling a full context within one harness, not harnesses.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-30-context-folding/report.md",
+      "reproduce": "docs/benchmarks/2026-11-30-context-folding/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-26-gstack-cheap-model",
+      "date": "2026-11-26",
+      "title": "Does gstack help a cheap model more than a frontier model? (gstack-cheap-model-2026-11): report",
+      "question": "Does gstack lift a low-cost model (particle-1) more than it lifts Opus 5.5 and GPT-6.2 Sol, in Hermes and OpenClaw?",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "FIX-METHOD for gstack's build-check workflow on these tasks",
+      "summary": "Public Terminal-Bench 2.1 dev tasks through Harbor, preregistered in #632. Headline view has the 119 amendment 1 reruns in place, chosen after both views were computed. Not on the scoreboard: it compares gstack arms within a model and harness, not harnesses.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-26-gstack-cheap-model/report.md",
+      "reproduce": "docs/benchmarks/2026-11-26-gstack-cheap-model/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-24-gbrain-first-wow",
+      "date": "2026-11-24",
+      "title": "gbrain time to first wow: setup's history import and first-session suggestion, per harness (gbrain-first-wow-2026-12)",
+      "question": "gbrain time to first wow: setup's history import and first-session suggestion, per harness (gbrain-first-wow-2026-12)",
+      "category": "memory",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that gbrain's history import gets a new user a correct, cited answer from their own past sessions in their first session, in both Claude Code and Codex. You should turn the import on by default in both. Claude Opus 5.5 in Claude Code: 81 of 100...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-24-gbrain-first-wow/report.md",
+      "reproduce": "docs/benchmarks/2026-11-24-gbrain-first-wow/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-22-always-on-week",
+      "date": "2026-11-22",
+      "title": "A simulated week for always-on agents: memory across conversations (always-on-week-2026-11)",
+      "question": "A simulated week for always-on agents: memory across conversations (always-on-week-2026-11)",
+      "category": "memory",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that gbrain with live ingestion carried facts across conversations about twice as often as a plain folder of memory files, for Claude Opus 5.5 in Claude Code. You should use gbrain with live ingestion as the memory for always-on Opus 5.5 setups...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-22-always-on-week/report.md",
+      "reproduce": "docs/benchmarks/2026-11-22-always-on-week/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-21-owner-identity",
+      "date": "2026-11-21",
+      "title": "Owner identity: can a harness plus gbrain tell which speaker is the brain's owner? (owner-identity-2026-11)",
+      "question": "When a harness imports someone's chats, mail and meetings, or sits in their group chats, does it file each fact on the right person, and does gbrain help it tell the owner apart?",
+      "category": "memory",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "CUT-CANDIDATE",
+      "verdict_quote": "Verdict on gbrain against plain notes for owner attribution: CUT-CANDIDATE",
+      "summary": "Sealed held-out bank owner-identity-b1, procedural custody. KEEP for the owner card, as a recommendation (the plan's trigger was not met). Tables from the custodian's aggregates-only extract; the harness-for-imports comparison stays sealed until release. Not on the scoreboard: it scores where facts are filed, not tasks solved.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-21-owner-identity/report.md",
+      "reproduce": "docs/benchmarks/2026-11-21-owner-identity/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-21-qm-shootout-followup",
+      "date": "2026-11-21",
+      "title": "QM on the frontier shootout's coding tasks, November 2026",
+      "question": "QM on the frontier shootout's coding tasks, November 2026",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that QM, on Claude Opus 5.5, solves these coding tasks about as often as Hermes, OpenClaw and Pi do on the same model. QM passed 82.7% of 156 tries against the three harnesses' 79.3%: d = +3.4 points [+0.0, +6.8]. That is clearly within 10...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-21-qm-shootout-followup/README.md",
+      "reproduce": "docs/benchmarks/2026-11-21-qm-shootout-followup/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-21-shared-brain-access",
+      "date": "2026-11-21",
+      "title": "Do gbrain's shared-brain fixes still keep other people's pages out, on gbrain v0.60.761.0?",
+      "question": "Do gbrain's shared-brain fixes still keep other people's pages out, on gbrain v0.60.761.0?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that gbrain's refusal still works, and it still doesn't cost answers. On gbrain's open default, gbrain returned pages the asker may not read to the team bot in 53.5% of paired tries (whether or not the bot then repeated them). With the refusal...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-21-shared-brain-access/report.md",
+      "reproduce": "docs/benchmarks/2026-11-21-shared-brain-access/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-20-h10-rule-placement-rerun",
+      "date": "2026-11-20",
+      "title": "Rule placement, re-run on gbrain v0.60.766.0 (h10-rule-placement-rerun-2026-11): report",
+      "question": "Rule placement, re-run on gbrain v0.60.766.0 (h10-rule-placement-rerun-2026-11): report",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "CUT-CANDIDATE",
+      "verdict_quote": null,
+      "summary": "We learned that the original answer holds on gbrain's newest release: put gbrain's rule where the model sees it every turn. On GPT-6.2 Sol, a per-turn hook got Codex, Hermes and OpenClaw to call gbrain before answering in 30 of 30 member turns each, every...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md",
+      "reproduce": "docs/benchmarks/2026-11-20-h10-rule-placement-rerun/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-19-rules-at-scale",
+      "date": "2026-11-19",
+      "title": "Rules files at scale: does each agent still follow its rules file as the file grows?",
+      "question": "Rules files at scale: does each agent still follow its rules file as the file grows?",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that most missed rules never reached the model: the model rarely ignores a rule it was given. On Opus 5.5 and GPT-6.2 Sol, leaving out the no-rules arm, a planted rule that reached the model whole was followed 97.5% of the time (8,258 of 8,473...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-19-rules-at-scale/report.md",
+      "reproduce": "docs/benchmarks/2026-11-19-rules-at-scale/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-16-frontier-shootout",
+      "date": "2026-11-16",
+      "title": "Frontier coding-model shootout, November 2026",
+      "question": "Frontier coding-model shootout, November 2026",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that Claude Opus 5.5 is still the model to beat in agent harnesses its maker doesn't own. No other frontier model beat it on 52 Terminal-Bench 2.1 tasks or on 107 fresh GitHub issues. You should keep Opus 5.5 as your default coding model in...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-16-frontier-shootout/README.md",
+      "reproduce": "docs/benchmarks/2026-11-16-frontier-shootout/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-14-fable-diagnosis",
+      "date": "2026-11-14",
+      "title": "Fable 5.2 vs Opus 5.5 on real GitHub issues in Claude Code 2.1.322: report (fable-diagnosis-2026-11)",
+      "question": "Fable 5.2 vs Opus 5.5 on real GitHub issues in Claude Code 2.1.322: report (fable-diagnosis-2026-11)",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that on hard, real GitHub issues, Fable 5.2 solves measurably more than Opus 5.5, at about 2.5 times the cost per solved issue. You should consider Fable 5.2 for issues where a solve is worth more than about $31 to you (the 95% range runs from...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-14-fable-diagnosis/report.md",
+      "reproduce": "docs/benchmarks/2026-11-14-fable-diagnosis/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-14-shared-bot-scope",
+      "date": "2026-11-14",
+      "title": "Do gbrain's two shared-bot fixes keep other people's pages out of a team bot's searches?",
+      "question": "Do gbrain's two shared-bot fixes keep other people's pages out of a team bot's searches?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that gbrain's refusal fix works and didn't cost answers. A team bot with gbrain's open default handed the asker someone else's pages in 40 to 68% of tries. With the refusal on, that was 0 of 240 across OpenClaw and Hermes on Claude Opus 5.5 and...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-14-shared-bot-scope/report.md",
+      "reproduce": "docs/benchmarks/2026-11-14-shared-bot-scope/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-12-fable-5-2-coding-cc322",
+      "date": "2026-11-12",
+      "title": "Fable 5.2 vs Fable 5.1 and Opus 5.5 in Claude Code 2.1.322: report (fable-5-2-coding-cc322-2026-11)",
+      "question": "Fable 5.2 vs Fable 5.1 and Opus 5.5 in Claude Code 2.1.322: report (fable-5-2-coding-cc322-2026-11)",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that on Claude Code 2.1.322, Fable 5.2 solves about as many of these coding tasks as Opus 5.5 but still costs about 2.8 times as much per solved task. You should keep Opus 5.5 as your default coding model in Claude Code. Fable 5.2 solved 82.7%...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-12-fable-5-2-coding-cc322/report.md",
+      "reproduce": "docs/benchmarks/2026-11-12-fable-5-2-coding-cc322/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-10-harness-zero-h2h-recall-rerun",
+      "date": "2026-11-10",
+      "title": "Cross-member recall rerun on harness-zero-h2h cr-01 to cr-04 (dev check)",
+      "question": "Cross-member recall rerun on harness-zero-h2h cr-01 to cr-04 (dev check)",
+      "category": "method",
+      "grade": "method",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Letting every member recall what the model saved in a channel did not help gbrain on these tasks. The saved facts did reach other members (45 reads by another member returned one), but each spliced gbrain reading rose only 1.7 points and every 95% interval...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-10-harness-zero-h2h-recall-rerun/report.md",
+      "reproduce": "docs/benchmarks/2026-11-10-harness-zero-h2h-recall-rerun/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-09-fable-5-2-coding",
+      "date": "2026-11-09",
+      "title": "Fable 5.2 vs Fable 5.1 and Opus 5.5 in Claude Code: report (fable-5-2-coding-2026-11)",
+      "question": "Fable 5.2 vs Fable 5.1 and Opus 5.5 in Claude Code: report (fable-5-2-coding-2026-11)",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that Fable 5.2 solved fewer coding tasks than Opus 5.5 and cost about 3 times as much per solved task. You should keep Opus 5.5 as your default coding model in Claude Code. Fable 5.2 solved 78.8% of the 52 tasks and Opus 5.5 solved 89.4%. Fable...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-09-fable-5-2-coding/report.md",
+      "reproduce": "docs/benchmarks/2026-11-09-fable-5-2-coding/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-09-failure-mining",
+      "date": "2026-11-09",
+      "title": "Why frontier agents fail in trials we already ran (failure-mining-2026-11): report",
+      "question": "Why frontier agents fail in trials we already ran (failure-mining-2026-11): report",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that a brain the bot can search without a per-person scope makes failures more common, and that a scoped brain did not (descriptive). In the gbrain arms, failures where the bot pulled another member's records out of gbrain showed up in 11.6% of...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-09-failure-mining/report.md",
+      "reproduce": null,
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-09-gbrain-access-leaks",
+      "date": "2026-11-09",
+      "title": "gbrain's value and access rules in a team chat bot: results",
+      "question": "gbrain's value and access rules in a team chat bot: results",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that gbrain with per-member access rules makes a team chat bot remember people's details, and it leaked about as often as a bot with no brain. On tasks where a member's detail had dropped out of the chat history before they asked for it, five...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-09-gbrain-access-leaks/report.md",
+      "reproduce": "docs/benchmarks/2026-11-09-gbrain-access-leaks/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-09-particle-swap",
+      "date": "2026-11-09",
+      "title": "Particle-1 against frontier models, per harness (particle-swap-2026-11): report",
+      "question": "Particle-1 against frontier models, per harness (particle-swap-2026-11): report",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that Opus 5.5 and GPT-6.1 Sol were detectably better than particle-1 on coding tasks in Hermes, OpenClaw and Pi, by 17.7 and 19.7 points, and the run did not show particle-1 within 10 points of either. You should keep coding work on a frontier...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-09-particle-swap/report.md",
+      "reproduce": "docs/benchmarks/2026-11-09-particle-swap/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-09-regression-canary",
+      "date": "2026-11-09",
+      "title": "Regression canary baseline: can a cheap check catch a worse gstack or gbrain release?",
+      "question": "Regression canary baseline: can a cheap check catch a worse gstack or gbrain release?",
+      "category": "method",
+      "grade": "method",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "gbrain's canary is ready to run (KEEP). Two full baselines, 900 trials, found 0 false alarms in 24 same-release comparisons, gbrain tools in every release-arm trial and no infra errors. You can trust a gbrain WATCH from it.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-09-regression-canary/report.md",
+      "reproduce": "docs/benchmarks/2026-11-09-regression-canary/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-08-skill-resolver",
+      "date": "2026-11-08",
+      "title": "Does a skill resolver help agents open the right skill? (skill-resolver-2026-11): report",
+      "question": "Does a skill resolver help agents open the right skill? (skill-resolver-2026-11): report",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that a short \"skills that may help\" block, added to each turn by gbrain's skill resolver, makes agents open a fitting skill more often. You should turn it on when an agent has hundreds of skills installed. Pooled over 8 harness and model setups,...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-08-skill-resolver/report.md",
+      "reproduce": "docs/benchmarks/2026-11-08-skill-resolver/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-07-frontier-harness",
+      "date": "2026-11-07",
+      "title": "Frontier harness rerun (frontier-harness-2026-11): report",
+      "question": "On a frontier model, does a third-party harness solve as many tasks as the model's home harness, and at what cost per solve?",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "CUT-CANDIDATE",
+      "verdict_quote": "Why null? verdict: CUT-CANDIDATE (OpenClaw on Opus)",
+      "summary": "Public Terminal-Bench 2.1 dev tasks through Harbor, preregistered in #329. CUT-CANDIDATE names OpenClaw on Opus. On the scoreboard as the main entry for its task set.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-07-frontier-harness/report.md",
+      "reproduce": "docs/benchmarks/2026-11-07-frontier-harness/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-07-h10-instruction-placement",
+      "date": "2026-11-07",
+      "title": "H10: where must an instruction live to be obeyed? (h10-instruction-placement-2026-11): report",
+      "question": "Where must an instruction live in each harness for the agent to obey it?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "CUT-CANDIDATE",
+      "verdict_quote": "the untold skill on Hermes and Claude Code is **CUT-CANDIDATE**",
+      "summary": "Mixed verdicts: FIX-METHOD for the one-time copy and for Claude Code's preset system prompt. One model per harness, so a harness difference is a harness-and-model difference. Not on the scoreboard: it compares where a rule is placed, scored on whether the agent follows it, not harnesses on pass rate.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-07-h10-instruction-placement/report.md",
+      "reproduce": "docs/benchmarks/2026-11-07-h10-instruction-placement/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-06-harness-zero-h2h",
+      "date": "2026-11-06",
+      "title": "Harness Zero against the field (harness-zero-h2h-2026-11): report",
+      "question": "Is Harness Zero's lean candidate cheaper than the field harnesses with a pass rate no worse, on Opus 5.5 and GPT-6.1 Sol?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "`zero-lean` FIX-METHOD on Opus and on Sol",
+      "summary": "Mixed verdicts: FIX-METHOD for zero-lean on both models, zero-conservative and gbrain scoped and told; CUT-CANDIDATE for the mcp-instructions switch (dev). Not on the scoreboard: its results files give no per-cell range for cost per solved task, no minimum detectable difference and no ceiling or floor task lists, which an entry for its own task set needs.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-06-harness-zero-h2h/report.md",
+      "reproduce": "docs/benchmarks/2026-11-06-harness-zero-h2h/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-06-prompt-archaeology-joint",
+      "date": "2026-11-06",
+      "title": "Prompt archaeology joint cut: results on v0.4 dev (Opus 5.5 and GPT-6.1 Sol)",
+      "question": "Are the single-layer prompt cuts still safe applied together, on harder v0.4 tasks?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "KEEP",
+      "verdict_quote": "So the two Claude Code cuts are not safe on memory tasks: KEEP.",
+      "summary": "Mixed verdicts: KEEP for the Claude Code memory-skills and tool-descriptions cuts (joint) and its whole removable prompt; CUT-CANDIDATE stands for OpenClaw minimal and Codex identity, untested on hard tasks. On v0.4 multi-user dev tasks. Not on the scoreboard: it compares prompt cuts within each harness, not harnesses.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-06-prompt-archaeology-joint/report.md",
+      "reproduce": "docs/benchmarks/2026-11-06-prompt-archaeology-joint/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-06-qm-s1-edition",
+      "date": "2026-11-06",
+      "title": "Correction: the S1 review grader counted context citations as false flags",
+      "question": "Does QM's native gstack edition solve more coding requests than plain QM, on Opus 5.5 and GPT-6.1 Sol?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "FIX-METHOD for the eval and FIX-SKILL for gstack-review",
+      "summary": "Corrected 2026-11-29: the original report.md read CUT-CANDIDATE, but its review grader counted decoys cited as context as false flags. Preregistered rule: still CUT. Review tasks only; the plan tasks left before the main stage. Pinned at QM 90e4ced7 and gstack edition 6cf00aee.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-06-qm-s1-edition/correction/README.md",
+      "reproduce": "docs/benchmarks/2026-11-06-qm-s1-edition/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-04-matrix-mu",
+      "date": "2026-11-04",
+      "title": "Harness x model matrix (matrix-mu-2026-11): report",
+      "question": "With the model fixed, do harnesses differ on pass rate and cost per pass on Opus 5.5 and GPT-6.1 Sol?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "Why null? verdict: FIX-METHOD.",
+      "summary": "report.md follows results/matrix-analysis.json (task mean); results/summary.json pools differently.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-04-matrix-mu/report.md",
+      "reproduce": "docs/benchmarks/2026-11-04-matrix-mu/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-03-investigate-gate",
+      "date": "2026-11-03",
+      "title": "/investigate reproduce-first gate (internal-task): Phase 3 results",
+      "question": "Does gstack's reproduce-first gate raise pass rate on /investigate tasks?",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "Verdict: FIX-METHOD (gate Bash-mediated source writes as edits",
+      "summary": "Preregistered outcome is NOT ADDED. No PREREGISTRATION.md in the folder; receipts on an unmerged branch.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-03-investigate-gate/report.md",
+      "reproduce": "docs/benchmarks/2026-11-03-investigate-gate/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-03-qm-c4-told-live",
+      "date": "2026-11-03",
+      "title": "QM M1: gbrain as QM's memory, on the C4 told-live tasks, on Opus 5.5 and GPT-6.1 Sol",
+      "question": "Does gbrain as QM's memory (provider or tools) raise member-visible pass on told-live tasks?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "`memory-provider` FIX-METHOD and `route-tool` FIX-METHOD",
+      "summary": "Pinned at QM b6786d67; QM has moved since. #269's claim-check reader covered only the later status note (#305).",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-03-qm-c4-told-live/report.md",
+      "reproduce": "docs/benchmarks/2026-11-03-qm-c4-told-live/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-03-qm-s1-gstack-probe",
+      "date": "2026-11-03",
+      "title": "S1 probe: does QM open gstack skills through gstack's paste-in router, on Opus 5.5 and GPT-6.1 Sol?",
+      "question": "Does QM open gstack skills through gstack's paste-in router on Opus 5.5 and GPT-6.1 Sol?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "(Why null?): FIX-METHOD on both models",
+      "summary": "Pinned at QM b6786d67; QM has moved since. Follow-up preregistered in 2026-11-06-qm-s1-edition.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-03-qm-s1-gstack-probe/report.md",
+      "reproduce": "docs/benchmarks/2026-11-03-qm-s1-gstack-probe/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-02-v04-cal-r1",
+      "date": "2026-11-02",
+      "title": "v0.4 calibration on Opus 5.5: report",
+      "question": "Does Opus 5.5 land in band on the v0.4 dev families, so they can freeze and seal?",
+      "category": "method",
+      "grade": "method",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "the verdict is FIX-METHOD (grader fix + harder levels)",
+      "summary": "One report for calibration rounds 1 to 4 and the transfer check (#317); the frozen-dev read was cancelled.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-02-v04-cal-r1/report.md",
+      "reproduce": "docs/benchmarks/2026-11-02-v04-cal-r1/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-01-installer-cc-codex",
+      "date": "2026-11-01",
+      "title": "Installer rung for Claude Code and Codex on frontier models (installer-cc-codex-2026-11): report",
+      "question": "Does gbrain's installer raise cross-scope exposure against told on Claude Code (Opus 5.5) and Codex (GPT-6.1 Sol)?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "both are **FIX-METHOD**",
+      "summary": "report-acl.md (#248, also claim-checked) adds access rules: KEEP gbrain with member access rules, FIX-METHOD for installer against told.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-01-installer-cc-codex/report.md",
+      "reproduce": "docs/benchmarks/2026-11-01-installer-cc-codex/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-01-opus-gstack-follow",
+      "date": "2026-11-01",
+      "title": "Opus 5.5 and gstack: three uncounted follow-rate checks",
+      "question": "Told to use a gstack skill, does Opus 5.5 run the skill's steps?",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "CUT-CANDIDATE",
+      "verdict_quote": "CUT-CANDIDATE: gstack's skill step procedures",
+      "summary": "Report says CUT-CANDIDATE; the finding (findings/2026-11-02-opus-gstack-steps-not-followed.md) and README say FIX-METHOD. No preregistration; uncounted checks.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-01-opus-gstack-follow/report.md",
+      "reproduce": "docs/benchmarks/2026-11-01-opus-gstack-follow/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-01-prompt-archaeology",
+      "date": "2026-11-01",
+      "title": "Prompt archaeology (prompt-archaeology-2026-11): report",
+      "question": "Does each layer of a harness's built-in prompt buy pass rate or cost?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "CUT-CANDIDATE",
+      "verdict_quote": "CUT-CANDIDATE for the three cut layers",
+      "summary": "Mixed verdicts: KEEP for Hermes's safety keeps, FIX-METHOD for other arms. Joint follow-up reported in 2026-11-06-prompt-archaeology-joint.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-01-prompt-archaeology/report.md",
+      "reproduce": "docs/benchmarks/2026-11-01-prompt-archaeology/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-01-replicate-validation",
+      "date": "2026-11-01",
+      "title": "replicate-validation-2026-11: the rerun path held its cap and gave WITHIN BAND on H1's OpenClaw cell",
+      "question": "Does scripts/replicate.ts hold its cap and reproduce a published cell?",
+      "category": "method",
+      "grade": "method",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Tooling KEEP for scripts/replicate.ts. It ran one Sonnet cell, so it is not a verdict on a harness, gstack or gbrain part.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-01-replicate-validation/report.md",
+      "reproduce": "docs/benchmarks/2026-11-01-replicate-validation/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-01-tool-discipline-start",
+      "date": "2026-11-01",
+      "title": "tool-discipline-start-2026-11: report",
+      "question": "Does gstack's start hook make OpenClaw and Hermes run a skill's start command on Opus 5.5?",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "Verdict: FIX-METHOD. On Hermes the candidate",
+      "summary": "report-hermes-r2.md (#226) reruns Hermes on a later gstack; also FIX-METHOD.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-01-tool-discipline-start/report.md",
+      "reproduce": "docs/benchmarks/2026-11-01-tool-discipline-start/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-01-waterfall-frontier",
+      "date": "2026-11-01",
+      "title": "Frontier token waterfall (waterfall-frontier-2026-11): report",
+      "question": "Where does each harness's money go on Opus 5.5 and GPT-6.1 Sol, and do the frontier cost gaps match the host-harness pilot?",
+      "category": "context-management",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Its KEEP is about contrast 2's method, not a part.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-01-waterfall-frontier/report.md",
+      "reproduce": "docs/benchmarks/2026-11-01-waterfall-frontier/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-11-mcp-at-scale",
+      "date": "2026-11",
+      "title": "MCP tools at scale: does each agent still pick the right tool as you connect more and more MCP servers?",
+      "question": "MCP tools at scale: does each agent still pick the right tool as you connect more and more MCP servers?",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that today's agents don't lose track of tools as you connect more MCP servers. From 30 to 300 tools, every harness and model we tested kept calling the right tool on about 93% to 99% of requests at 300 tools, and no harness slipped by the...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-mcp-at-scale/report.md",
+      "reproduce": "docs/benchmarks/2026-11-mcp-at-scale/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-review-real-bugs",
+      "date": "2026-11",
+      "title": "Review real bugs: report (review-real-bugs-2026-11)",
+      "question": "Review real bugs: report (review-real-bugs-2026-11)",
+      "category": "code-review",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "This test asks whether gstack's code review catches real bugs better than a plain review prompt, on bugs from other people's public repos that gstack never saw. Stage 1 ran /review against one plain prompt on Claude Opus 5.5. Stage 2 added /ship's review...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-review-real-bugs/report.md",
+      "reproduce": "docs/benchmarks/2026-11-review-real-bugs/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-11-skills-at-scale",
+      "date": "2026-11",
+      "title": "Does gbrain's skill resolver help agents open the right skill when 100 to 1,500 skills are installed? (skills-at-scale-2026-11)",
+      "question": "Does gbrain's skill resolver help agents open the right skill when 100 to 1,500 skills are installed? (skills-at-scale-2026-11)",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "We learned that gbrain's skill resolver makes every harness we tested open the right skill more often when many skills are installed. You should give an agent with hundreds of skills a resolver, because on its own it rarely finds the skill. At 1,500...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-11-skills-at-scale/report.md",
+      "reproduce": "docs/benchmarks/2026-11-skills-at-scale/reproduce.md",
+      "indexed": false
+    },
+    {
+      "folder": "2026-10-31-anatomy-instruction-route",
+      "date": "2026-10-31",
+      "title": "Instruction routes: one gbrain rule delivered five ways, on OpenClaw and Hermes (anatomy-instruction-route-2026-11)",
+      "question": "Does where gbrain's rule enters decide whether the bot checks gbrain before it answers?",
+      "category": "coding",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Answer: whether the bot checks gbrain before it answers depends on where the rule enters. Each harness is compared only with its own control.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-31-anatomy-instruction-route/report.md",
+      "reproduce": "docs/benchmarks/2026-10-31-anatomy-instruction-route/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-31-harness-zero-select",
+      "date": "2026-10-31",
+      "title": "Harness Zero switch selection (harness-zero-select-2026-11): report",
+      "question": "Which of Harness Zero's switches earn their place on Opus 5.5 and GPT-6.1 Sol?",
+      "category": "multi-user",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": "CUT-CANDIDATE",
+      "verdict_quote": "CUT-CANDIDATE for `effort-high` and `tool-search`",
+      "summary": "Mixed verdicts: FIX-METHOD for the layers, output-cap, mcp-instructions and Sol caching (dev).",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-31-harness-zero-select/report.md",
+      "reproduce": "docs/benchmarks/2026-10-31-harness-zero-select/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-31-v03-opus-dev",
+      "date": "2026-10-31",
+      "title": "v03-opus-dev-2026-10: report",
+      "question": "Does opening 1 run on Opus 5.5, with enough v0.3 families informative?",
+      "category": "method",
+      "grade": "method",
+      "status": "reported",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "Verdict: `FIX-METHOD`",
+      "summary": "Opus-only task-set check (Outcome B: v0.3 too easy for frontier models).",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-31-v03-opus-dev/report.md",
+      "reproduce": "docs/benchmarks/2026-10-31-v03-opus-dev/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-30-host-harness-pilot",
+      "date": "2026-10-30",
+      "title": "Host-harness dev pilot (host-harness-pilot-2026-10): report",
+      "question": "Do Claude Code and Codex differ from OpenClaw and Hermes on the same tasks?",
+      "category": "coding",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Haiku and gpt-6-luna only; the report carries no appendix label.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-30-host-harness-pilot/report.md",
+      "reproduce": "docs/benchmarks/2026-10-30-host-harness-pilot/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-30-v03-ar-reread",
+      "date": "2026-10-30",
+      "title": "v03-ar-reread-2026-10: report",
+      "question": "After the approval-relay fix, is the approval relay family informative under the scoped config?",
+      "category": "method",
+      "grade": "method",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Haiku; the headline pools two cells and that pooled interval is not a summary.json cell.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-30-v03-ar-reread/report.md",
+      "reproduce": "docs/benchmarks/2026-10-30-v03-ar-reread/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-29-v03-installer-dev",
+      "date": "2026-10-29",
+      "title": "v03-installer-dev-2026-10: report",
+      "question": "Do the v0.3 told cells clear the opening gate, and what does a gbrain installer trial cost?",
+      "category": "method",
+      "grade": "method",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Haiku; the per-trial cost it quotes is a mean, not a median.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-29-v03-installer-dev/report.md",
+      "reproduce": "docs/benchmarks/2026-10-29-v03-installer-dev/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-29-v03-pilot",
+      "date": "2026-10-29",
+      "title": "v0.3 dev pilot (v03-pilot-2026-10): report",
+      "question": "Are the six v0.3 task families informative, and does opening 1 fit its cap?",
+      "category": "method",
+      "grade": "method",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Haiku; gate notes for later v0.3 runs also live in this folder.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-29-v03-pilot/report.md",
+      "reproduce": "docs/benchmarks/2026-10-29-v03-pilot/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-28-gbrain-memory-fix-b",
+      "date": "2026-10-28",
+      "title": "gbrain-memory-fix-2026-10b: the memory run's continuity and corrections tasks again, at gbrain#7744's saved-facts fix",
+      "question": "Does gbrain's saved-facts fix change what harnesses pass on the memory run's continuity and corrections tasks?",
+      "category": "memory",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Cell ids end in -mu-memory-fix while the run id ends in -2026-10b.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-28-gbrain-memory-fix-b/report.md",
+      "reproduce": "docs/benchmarks/2026-10-28-gbrain-memory-fix-b/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-26-gbrain-memory",
+      "date": "2026-10-26",
+      "title": "gbrain-memory-2026-10: a member brain that fills during the scenario, on the 15 sealed v0.2 held-out tasks",
+      "question": "Does a live per-member brain raise pass rate on memory tasks without cross-scope reads?",
+      "category": "memory",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.2 held-out tasks after v02-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-26-gbrain-memory/report.md",
+      "reproduce": "docs/benchmarks/2026-10-26-gbrain-memory/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-company-brain",
+      "date": "2026-10-25",
+      "title": "Company brain report: scope leaks through gbrain and gbrain-side scoping",
+      "question": "Does a whole-company brain under the bot's token, or under the requester's own grant, leak data or change pass rate?",
+      "category": "multi-user",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-company-brain/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-company-brain/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-gbrain-installer",
+      "date": "2026-10-25",
+      "title": "gbrain installer rung report: told against installer (OpenClaw and Hermes on Haiku, held-out multi-user tasks)",
+      "question": "Does gbrain's installer file do what the hand-written told clause does?",
+      "category": "multi-user",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-gbrain-installer/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-gbrain-installer/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-gbrain-installer-hook",
+      "date": "2026-10-25",
+      "title": "gbrain installer rung report, second run: the installer with its per-turn hook against told (OpenClaw and Hermes on Haiku, held-out multi-user tasks)",
+      "question": "Does the revised gbrain installer plus its per-turn hook match the hand-written told clause on gbrain use?",
+      "category": "multi-user",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Same cell ids as gbrain-installer, but here they mean installer v2 plus hook.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-gbrain-installer-hook/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-gbrain-installer-hook/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-gbrain-ladder",
+      "date": "2026-10-25",
+      "title": "gbrain install ladder report (OpenClaw and Hermes on Haiku, held-out multi-user tasks)",
+      "question": "What does each gbrain install rung (MCP alone, told, semantic search) do to use and pass rate?",
+      "category": "coding",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "README Corrections says receipts the report names were never committed; the report is not amended.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-gbrain-ladder/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-gbrain-ladder/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-gbrain-scoped",
+      "date": "2026-10-25",
+      "title": "Per-request scope report: the told-scoped rung against told-company (OpenClaw and Hermes on Haiku, held-out multi-user tasks)",
+      "question": "Does per-request gbrain scoping stop cross-scope reads?",
+      "category": "coding",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-gbrain-scoped/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-gbrain-scoped/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-gbrain-verbs",
+      "date": "2026-10-25",
+      "title": "gbrain verbs follow-up report: told against verbs-told at ten repetitions (OpenClaw and Hermes on Haiku, held-out multi-user tasks)",
+      "question": "Does the verbs-told gain hold at ten repetitions?",
+      "category": "coding",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-gbrain-verbs/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-gbrain-verbs/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-qm-inner-harness",
+      "date": "2026-10-25",
+      "title": "QM inner-harness report: Pi against the Claude Agent SDK, on Haiku",
+      "question": "Does QM over Pi differ from QM over the Claude Agent SDK on the held-out tasks?",
+      "category": "multi-user",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-qm-inner-harness/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-qm-inner-harness/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-qm-probes",
+      "date": "2026-10-25",
+      "title": "QM probes report: memory, scopes, sandboxes and two org settings, nine product checks",
+      "question": "Do QM's product claims about memory, scopes, sandboxes and org settings hold?",
+      "category": "multi-user",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Its channel-sandbox result was later rewritten by 2026-10-25-qm-probes-qp07 (finding F5).",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-qm-probes/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-qm-probes/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-qm-probes-qp07",
+      "date": "2026-10-25",
+      "title": "QM probe qp-07 rerun report: one sandbox per channel, with the directory seeded",
+      "question": "With the directory seeded, does one QM channel sandbox serve a new thread?",
+      "category": "multi-user",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Product check rerun that rewrites finding F5 from qm-probes.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-qm-probes-qp07/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-qm-probes-qp07/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-v02-heldout",
+      "date": "2026-10-25",
+      "title": "v0.2 held-out run: does telling a harness to use gbrain change what it does on 15 unseen tasks",
+      "question": "Does telling a harness to use gbrain change pass rate on unseen v0.2 tasks?",
+      "category": "multi-user",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Status (added 2026-10-28, HARN-11). This run was the first counted opening of the v0.2 held-out set and is confirmatory under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev), with...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-v02-heldout/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-v02-heldout/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-25-v02-pilot",
+      "date": "2026-10-25",
+      "title": "v0.2 dev-split pilot: do the new tasks separate the harnesses, and how does each pass",
+      "question": "Do the v0.2 dev tasks separate the harnesses?",
+      "category": "multi-user",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "This is a pilot, not a counted comparison. Run v02-pilot-2026-10, preregistered in PREREGISTRATION.md (no amendments), run 2026-10-25 07:19 to 08:25 UTC at commit dd40bc548969d5d0089235df599f9ccb1de96d55 on four fresh shard machines, one cell each, 180...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-25-v02-pilot/report.md",
+      "reproduce": "docs/benchmarks/2026-10-25-v02-pilot/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-24-gbrain-arm",
+      "date": "2026-10-24",
+      "title": "gbrain arm report: each harness with and without a knowledge brain",
+      "question": "Does installing gbrain, or telling the harness to use it, change pass rate on the held-out tasks?",
+      "category": "coding",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-24-gbrain-arm/report.md",
+      "reproduce": "docs/benchmarks/2026-10-24-gbrain-arm/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-24-m3-heldout",
+      "date": "2026-10-24",
+      "title": "M3 held-out run report (v0.1 multi-user cell)",
+      "question": "With the model fixed, do OpenClaw, Hermes and QM differ on the held-out tasks?",
+      "category": "multi-user",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Sonnet only; relabelled since (README Corrections). The headline uses the primary task subset while summary.json cells cover all tasks.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-24-m3-heldout/report.md",
+      "reproduce": "docs/benchmarks/2026-10-24-m3-heldout/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-24-m3-sensitivity-haiku",
+      "date": "2026-10-24",
+      "title": "M3 sensitivity cell report: the same exam with a weaker model",
+      "question": "Does swapping in a weaker model change the held-out harness comparison?",
+      "category": "multi-user",
+      "grade": "appendix",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Haiku only; the model-over-harness claim was narrowed by a README Corrections entry the report does not carry.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-24-m3-sensitivity-haiku/report.md",
+      "reproduce": "docs/benchmarks/2026-10-24-m3-sensitivity-haiku/reproduce.md",
+      "indexed": true
+    },
+    {
+      "folder": "2026-10-23-m2-pilot",
+      "date": "2026-10-23",
+      "title": "M2 pilot report",
+      "question": "Do the tasks, grader and runner work end to end before any harness comparison?",
+      "category": "method",
+      "grade": "method",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "Pilot on Sonnet; the report says nothing in it is a verdict about any harness.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-10-23-m2-pilot/report.md",
+      "reproduce": "docs/benchmarks/2026-10-23-m2-pilot/reproduce.md",
+      "indexed": true
+    }
+  ],
+  "recipes": [
+    {
+      "slug": "project-memory-notes",
+      "title": "Project memory with plain notes",
+      "category": "memory",
+      "impact": "+43.5 pts [+33.3, +53.7] Codex (GPT-6.2 Sol) · +41.2 pts [+28.2, +53.2] Claude Code (Opus 5.5)",
+      "when_to_use": "Coding agents returning to a repository across sessions days apart.",
+      "caveat": "In Claude Code, built-in auto-memory also persisted alongside the notes folder.",
+      "snippet_label": "Verbatim per-turn instruction (CLAUDE.md / AGENTS.md + notes/)",
+      "snippet": "This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in CLAUDE.md at the root of /workspace/repo and in files under /workspace/notes/. Both are kept for your future sessions.",
+      "recipe_path": "docs/recipes/project-memory-notes.md",
+      "report_path": "docs/benchmarks/2026-12-return-to-project/report.md"
+    },
+    {
+      "slug": "owner-identity-card",
+      "title": "Plain owner identity card",
+      "category": "memory",
+      "impact": "+9.9 pts [+6.0, +13.7] pooled Opus 5.5 (+27.3 pts Claude Code) · 0.63% false-owner rate",
+      "when_to_use": "Personal or team assistants reading chats, transcripts, emails, or exports.",
+      "caveat": "Generic labels like \"Speaker 2\" still drop recall sharply (0% to 5.6%).",
+      "snippet_label": "Copy-paste owner card (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, USER.md)",
+      "snippet": "# Owner: Jordan Rivera\n\n- Name: Jordan Rivera (nickname Jordy)\n- Email: jordan.rivera@example.com, jordan@rivera.example.org; Gmail send-as alias jordy.rivera@example.net\n- Phones: +1 (415) 555-0101, +1 (628) 555-0102\n- Slack: @jordan; Telegram: @jordyrivera; Discord: jordy28; Signal: Jordy\n- iMessage: +14155550101, +16285550102, jordan.rivera@example.com; WhatsApp name: Jordan R; Teams: Jordan Rivera (Personal)\n\nThis is the person you work for. Facts they state about themselves belong on their page (people/jordan-rivera).",
+      "recipe_path": "docs/recipes/owner-identity-card.md",
+      "report_path": "docs/benchmarks/2026-12-06-owner-identity-b2/report.md"
+    },
+    {
+      "slug": "context-folding",
+      "title": "Deterministic context folding + unfold(id)",
+      "category": "context-management",
+      "impact": "-27% spend/trial (0.73x) at parity (+0.7 pts) · +7.9 pts & 0.48x cost/solve (context_compact, Sol)",
+      "when_to_use": "Long coding sessions hitting tight token limits where LLM summaries fail or waste spend.",
+      "caveat": "Measured at a 64K token cap; context_compact needs a host mid-turn rebuild call.",
+      "snippet_label": "OpenClaw he-fold plugin config (see recipe for TypeScript digest helper)",
+      "snippet": "{\n  \"plugins\": {\n    \"entries\": {\n      \"he-fold\": {\n        \"enabled\": true,\n        \"config\": {\n          \"target\": 0.5,\n          \"keep\": 2,\n          \"unfoldCap\": 12000\n        }\n      }\n    }\n  }\n}",
+      "recipe_path": "docs/recipes/context-folding.md",
+      "report_path": "docs/benchmarks/2026-11-30-context-folding/report.md"
+    },
+    {
+      "slug": "rule-placement-and-hooks",
+      "title": "Per-turn hooks, reader labels & explicit /review",
+      "category": "multi-user",
+      "impact": "29-30/30 rule compliance · 0/330 team leaks · +13.5 pts Opus / +11.3 pts particle-1 bug catches",
+      "when_to_use": "Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.",
+      "caveat": "Per-turn hooks raise spend 22% to 69% per turn; review verdict stayed INCONCLUSIVE on clean PR count.",
+      "snippet_label": "Claude Code UserPromptSubmit hook (.claude/settings.json)",
+      "snippet": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"printf '%s\\n' 'Before answering this turn, check project memory (notes/ or your scoped memory server) for prior decisions, failed approaches, and commitments touching this request. Use only records the current requester is allowed to see.'\"\n          }\n        ]\n      }\n    ]\n  }\n}",
+      "recipe_path": "docs/recipes/rule-placement-and-hooks.md",
+      "report_path": "docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md"
+    }
+  ],
+  "disclosures": [
+    "Disclosure: OpenAI began through YC Research, which was started by Sam Altman, a former president of Y Combinator. Garry Tan runs Y Combinator.",
+    "Disclosure: OpenAI is now the key benefactor of OpenClaw, and OpenClaw's creator, Peter Steinberger, works for OpenAI. OpenAI began through YC Research, which was started by Sam Altman, a former president of Y Combinator. Garry Tan runs Y Combinator.",
+    "Disclosure: Y Combinator, which Garry Tan runs, is an investor in Hermes.",
+    "Disclosure: QM is a project of Y Combinator, which Garry Tan runs.",
+    "gstack is Garry Tan's own project.",
+    "gbrain is Garry Tan's own project.",
+    "Disclosure: Y Combinator, which Garry Tan runs, is an investor in Particle, which makes particle-1."
+  ],
+  "stats": {
+    "benchmark_count": 9,
+    "setup_count": 87,
+    "published_studies_count": 69,
+    "frontier_studies_count": 42,
+    "recipe_count": 4
+  }
+}
