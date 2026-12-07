@@ -3,7 +3,13 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { checkAdapterCommand } from '../scripts/quick-eval/adapter.ts';
+import {
+  MAX_REVIEW_FINDINGS,
+  MAX_REVIEW_LINE_SPAN,
+  checkAdapterCommand,
+  gradeTask,
+  prepareTaskWorkspace,
+} from '../scripts/quick-eval/adapter.ts';
 import { CliUsageError, parseQuickEvalArgs } from '../scripts/quick-eval/cli.ts';
 import {
   SANITY_PACK,
@@ -203,10 +209,14 @@ describe('quick-eval --mock end-to-end proxy + ledger + scorecard', () => {
     expect(existsSync(join(outDir, 'proxy-usage.ndjson'))).toBe(true);
     expect(existsSync(join(outDir, 'budget', 'ledger.sqlite'))).toBe(true);
 
+    expect(card.fixtureScope).toBe('local-contract-smoke');
+    expect(card.baselineComparability).toBe('reference_only_non_comparable');
+
     const md = readFileSync(join(outDir, 'scorecard.md'), 'utf8');
-    expect(md).toContain('Side-by-Side Dimension Summary');
+    expect(md).toContain('Local Contract-Smoke vs Full-Benchmark Reference');
+    expect(md).toContain('not comparable to full container benchmarks');
     expect(md).toContain('Budget Ledger Reconciliation');
-    expect(md).toContain('Diagnostic smoke check only');
+    expect(md).toContain('Local contract-smoke check only');
   });
 
   test('supports OpenAI and Google Gemini canonical models through the metering proxy in --mock mode', () => {
@@ -329,6 +339,21 @@ SOLUTION
     expect(card.reconciliation.withinCap).toBe(true);
     expect(card.reconciliation.settledUsd).toBeGreaterThan(0);
 
+    // Reusing a populated --out directory must fail closed with exit 2 (prevents stale artifact bleed).
+    const reuseRes = runCli([
+      '--adapter',
+      adapterScript,
+      '--suite',
+      'coding',
+      '--mock',
+      '--cap',
+      '2',
+      '--out',
+      outDir,
+    ]);
+    expect(reuseRes.status).toBe(2);
+    expect(reuseRes.stderr).toContain('already contains a prior quick-eval run');
+
     // Live mode without --mock and without provider key must fail closed with exit 2.
     const liveNoKey = runCli([
       '--adapter',
@@ -342,5 +367,140 @@ SOLUTION
     ]);
     expect(liveNoKey.status).toBe(2);
     expect(liveNoKey.stderr).toContain('missing ANTHROPIC_API_KEY');
+  });
+
+  test('kills adapter process groups cleanly on --timeout-ms even when background jobs hold stdout open', () => {
+    const outDir = makeTempDir('quick-eval-timeout-');
+    const started = Date.now();
+    const res = runCli([
+      '--adapter',
+      "sh -c 'sleep 60 & sleep 60' {workspace}",
+      '--suite',
+      'memory',
+      '--mock',
+      '--cap',
+      '2',
+      '--timeout-ms',
+      '1000',
+      '--out',
+      outDir,
+      '--json',
+    ]);
+    const elapsedMs = Date.now() - started;
+    expect(res.status).toBe(0);
+    // gstack-timing-ok: timeout-ms bound is the contract under test (background sleep 60 must be killed well before 60s)
+    expect(elapsedMs).toBeLessThan(15_000);
+    const card = JSON.parse(res.stdout) as QuickEvalScorecard;
+    expect(card.tasks.length).toBe(2);
+    expect(card.tasks.every((t) => t.termination === 'timeout' && !t.passed)).toBe(true);
+  });
+
+  test('treats unpriced-model HTTP 402 as adapter_error rather than a spend-cap halt', () => {
+    const tmp = makeTempDir('quick-eval-unpriced-');
+    const outDir = join(tmp, 'run-out');
+    const adapterScript = join(tmp, 'unpriced-adapter.sh');
+    writeFileSync(
+      adapterScript,
+      [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        'HTTP_CODE="$(curl -sS -o /dev/null -w \'%{http_code}\' -X POST "${ANTHROPIC_BASE_URL}/v1/messages" \\',
+        '  -H "content-type: application/json" \\',
+        '  -H "x-api-key: ${ANTHROPIC_API_KEY}" \\',
+        '  -H "anthropic-version: 2023-06-01" \\',
+        '  -d \'{"model":"totally-unknown-unpriced-model","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}\')"',
+        'if [ "$HTTP_CODE" = "402" ]; then',
+        '  exit 1',
+        'fi',
+        'exit 0',
+      ].join('\n') + '\n',
+    );
+    chmodSync(adapterScript, 0o755);
+
+    const res = runCli([
+      '--adapter',
+      adapterScript,
+      '--suite',
+      'memory',
+      '--mock',
+      '--cap',
+      '5',
+      '--out',
+      outDir,
+      '--json',
+    ]);
+    expect(res.status).toBe(0);
+    const card = JSON.parse(res.stdout) as QuickEvalScorecard;
+    expect(card.capStopped).toBe(false);
+    expect(card.reconciliation.capRefusals).toBe(0);
+    expect(card.tasks.length).toBe(2);
+    expect(card.tasks.every((t) => t.termination === 'adapter_error')).toBe(true);
+  });
+
+  test('review grader rejects blanket line ranges and sprayed findings, and staging hides manifest paths', () => {
+    const tmp = makeTempDir('quick-eval-review-guard-');
+    const reviewTask = selectSuiteTasks('review')[0]!;
+    const staged = prepareTaskWorkspace(reviewTask, tmp, REPO_ROOT);
+    const promptText = readFileSync(staged.promptFile, 'utf8');
+    const taskJsonText = readFileSync(staged.taskFile, 'utf8');
+    expect(promptText).not.toContain('suite.json');
+    expect(taskJsonText).not.toContain('suite.json');
+
+    const okExec = {
+      exitCode: 0,
+      timedOut: false,
+      capExceeded: false,
+      capMessage: null,
+      wallMs: 10,
+      stdout: '',
+      stderr: '',
+    };
+    const zeroMeter = {
+      requests: 1,
+      forwarded: 1,
+      refused: 0,
+      capRefused: 0,
+      failed: 0,
+      inputTokens: 100,
+      outputTokens: 50,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheHitRate: 0,
+      maxInputTokens: 100,
+      usd: 0.01,
+      usdReserved: 0,
+      models: ['anthropic:claude-opus-5-5'],
+      capRefusalReason: null,
+    };
+
+    // Blanket line range covering the whole file must be rejected.
+    const targetFile = staged.reviewTargets[0]!.file;
+    writeFileSync(
+      staged.outputFile,
+      JSON.stringify({ findings: [{ file: targetFile, lines: [1, 999_999], blocking: true }] }),
+    );
+    const blanketGrade = gradeTask(reviewTask, staged, okExec, zeroMeter);
+    expect(blanketGrade.passed).toBe(false);
+    expect(blanketGrade.reason).toContain(`max line span of ${MAX_REVIEW_LINE_SPAN}`);
+
+    // Spraying > MAX_REVIEW_FINDINGS findings must be rejected.
+    const targetRange = staged.reviewTargets[0]!.ranges[0]!;
+    writeFileSync(
+      staged.outputFile,
+      JSON.stringify({
+        findings: Array.from({ length: MAX_REVIEW_FINDINGS + 1 }, () => ({
+          file: targetFile,
+          lines: targetRange,
+          blocking: true,
+        })),
+      }),
+    );
+    const sprayGrade = gradeTask(reviewTask, staged, okExec, zeroMeter);
+    expect(sprayGrade.passed).toBe(false);
+    expect(sprayGrade.reason).toContain(`max ${MAX_REVIEW_FINDINGS}`);
+
+    // Re-staging the same output directory clears stale output.json cleanly.
+    const restaged = prepareTaskWorkspace(reviewTask, tmp, REPO_ROOT);
+    expect(existsSync(restaged.outputFile)).toBe(false);
   });
 });

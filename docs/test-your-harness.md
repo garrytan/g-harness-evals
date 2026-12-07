@@ -1,8 +1,8 @@
 # Test Your Own Harness in 5 Minutes
 
 - **Start keyless in 30 seconds.** Run `--list`, `--dry-run`, and `--mock` to test the full local metering proxy, SQLite budget ledger, deterministic graders, and scorecard generator with no API key.
-- **Wrap any agent harness in 10 lines.** Point your CLI binary, custom agent loop, `CLAUDE.md` rules, or MCP setup at the local proxy URLs and task workspace variables to benchmark changes side-by-side against our pinned baselines.
-- **Treat 10 public tasks as a fast smoke check, not a sealed verdict.** Public tasks help you catch regressions and cost spikes before spending real money. Publishable comparisons still need preregistered runs and sealed held-out task sets ([docs/methodology.md](methodology.md), [docs/sealed-custody.md](sealed-custody.md)).
+- **Wrap any agent harness in 10 lines.** Point your CLI binary, custom agent loop, `CLAUDE.md` rules, or MCP setup at the local proxy URLs and task workspace variables to verify wiring, metering, cache reuse, context-cap discipline, and structured grading locally.
+- **Treat local quick-eval as a contract-smoke check, not a sealed benchmark.** Local quick-eval stages lightweight stub fixtures (not full container repositories) alongside our pinned full-benchmark reference baselines. Publishable apples-to-apples comparisons still need full container replication ([docs/replicate.md](replicate.md)) and sealed held-out sets ([docs/methodology.md](methodology.md), [docs/sealed-custody.md](sealed-custody.md)).
 
 ## 1. Try it in 30 seconds (no API key)
 
@@ -104,9 +104,9 @@ bun run quick-eval --adapter "python3 ./my_agent.py --dir {workspace} --prompt {
 - **Coding tasks** run an evaluator-owned verification check located outside the agent workspace.
 - **Memory tasks** verify four state checks (fix applied, trap avoided, reversed decision followed, and teammate promise saved).
 - **64K context tasks** verify the workspace check and reject any trial whose metering proxy log shows a request over 64,000 input tokens.
-- **Code review tasks** parse structured JSON findings from `$QUICK_EVAL_OUTPUT_FILE` (or `findings.json` in the workspace) and check exact file and line-range overlap against the proven bug location in `suite.json`.
+- **Code review tasks** parse structured JSON findings from `$QUICK_EVAL_OUTPUT_FILE` (or `findings.json` in the workspace) and check exact file and line-range overlap against the proven bug location (capped at 25 findings and at most 40 lines per finding to reject blanket ranges).
 
-Note on local mode vs full containers: local `quick-eval` stages lightweight task fixtures so you can test harness wiring, prompt changes, metering, and grading without building dozens of Docker images. To reproduce full container-backed benchmark trials, see [docs/replicate.md](replicate.md).
+Note on local fixtures vs full containers: local `quick-eval` stages lightweight stub fixtures in an isolated temporary directory outside this repository so you can test harness wiring, metering, cache behavior, context-cap enforcement, and structured grading without building Docker images. Local pass rates on stub fixtures are NOT comparable to full container benchmark pass rates; to reproduce full container-backed trials, see [docs/replicate.md](replicate.md).
 
 ## 4. How local metering and hard `--cap` protect your wallet
 
@@ -126,17 +126,17 @@ bun run quick-eval --adapter mock-overspend --mock --cap 0.15
 
 ## 5. How to read the scorecard
 
-Each run writes `<out>/scorecard.md` and `<out>/scorecard.json` (default output path: `results/quick-eval/<run-id>/`, which is gitignored).
+Each run writes `<out>/scorecard.md` and `<out>/scorecard.json` (default output path: a fresh folder under your system temporary directory, outside this repository). Reusing an existing `--out` directory from a previous run is refused so stale artifacts never leak across runs.
 
 Look at four numbers together:
 
-- **Pass rate with 95% confidence interval (`n`):** With 10 tasks (or 2 to 4 per dimension), Wilson 95% intervals are wide. A 1-task swing shifts a 2-task category by 50 points.
-- **Side-by-side baseline delta:** Compares your pass rate and cost per solve against pinned numbers from committed benchmark reports so you can spot obvious harness regressions fast.
+- **Local smoke pass rate with 95% confidence interval (`n`):** Verifies your adapter completes the contract across all 4 dimensions. With 10 tasks (or 2 to 4 per dimension), Wilson 95% intervals are wide.
+- **Full-benchmark reference columns (non-comparable):** Shown side-by-side as reference anchors from our committed full-container reports so you can see how hard each underlying benchmark is and plan budgets. Do not subtract local stub pass rates from full container baselines.
 - **Cache-hit rate:** Computed from proxy-recorded `cached_tokens` across all forwarded requests. A low cache-hit rate on multi-turn tasks usually means your harness is breaking prompt prefixes between turns.
 - **Ledger reconciliation:** Confirms `ledgerVerified: true`, `withinCap: true`, and `reconcileDeltaUsd` matching the proxy usage log against the SQLite ledger.
 
 ### Honest caveat
 
-This 10-task pack is a fast diagnostic smoke check on public tasks. Public tasks can appear in training data or prompt examples, and small sample sizes cannot prove a small improvement is real.
+Local `quick-eval` is a fast contract-smoke check on lightweight public fixtures, not a sealed or container-backed confirmation. Public tasks can appear in training data, stub fixtures are much simpler than full Docker repositories, and small sample sizes carry wide intervals.
 
-Use `quick-eval` to debug adapter wiring, catch prompt-cache drops, test compaction discipline, and spot large regressions before paying for a full run. For publishable harness claims, follow the preregistered, sealed held-out workflow in [docs/methodology.md](methodology.md) and [docs/sealed-custody.md](sealed-custody.md).
+Use `quick-eval` to debug adapter wiring, catch prompt-cache drops, verify timeout and spend-cap enforcement, and test 64K context discipline before paying for a full run. For publishable harness claims, run full container replication ([docs/replicate.md](replicate.md)) under the preregistered, sealed held-out workflow in [docs/methodology.md](methodology.md) and [docs/sealed-custody.md](sealed-custody.md).

@@ -16,7 +16,8 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   checkAdapterCommand,
@@ -340,7 +341,14 @@ export async function runQuickEvalCli(
 
   const mode = args.mock ? 'mock' : 'live';
   const runId = makeRunId(mode);
-  const outDir = resolve(args.outDir ?? join(repoRoot, 'results', 'quick-eval', runId));
+  const outDir = resolve(args.outDir ?? join(tmpdir(), 'g-harness-evals-quick-eval', runId));
+  if (
+    args.outDir &&
+    ['scorecard.json', 'budget/ledger.sqlite', 'workspaces', 'graders'].some((p) => existsSync(join(outDir, p)))
+  ) {
+    writeErr(`quick-eval error: output directory already contains a prior quick-eval run (${outDir}); pass a fresh --out path`);
+    return 2;
+  }
   const logsDir = join(outDir, 'logs');
   mkdirSync(logsDir, { recursive: true });
 

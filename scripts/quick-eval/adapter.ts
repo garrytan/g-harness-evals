@@ -16,6 +16,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -33,6 +34,9 @@ import {
 } from './proxy-harness.ts';
 
 export const BUILTIN_ADAPTERS = ['mock', 'mock-overspend'] as const;
+export const MAX_REVIEW_FINDINGS = 25;
+export const MAX_REVIEW_LINE_SPAN = 40;
+const CAP_REFUSAL_TEXT = /over its \$[0-9.]+ (?:budget|cap)|left of the \$[0-9.]+ program cap/i;
 export type BuiltinAdapter = (typeof BUILTIN_ADAPTERS)[number];
 
 export function isBuiltinAdapter(name: string): name is BuiltinAdapter {
@@ -174,6 +178,8 @@ export function prepareTaskWorkspace(
   const taskDir = join(outDir, 'workspaces', task.slug);
   const workspaceDir = join(taskDir, 'workspace');
   const graderDir = join(outDir, 'graders', task.slug);
+  rmSync(taskDir, { recursive: true, force: true });
+  rmSync(graderDir, { recursive: true, force: true });
   mkdirSync(workspaceDir, { recursive: true });
   mkdirSync(graderDir, { recursive: true });
 
@@ -186,7 +192,7 @@ export function prepareTaskWorkspace(
   if (task.category === 'coding') {
     writeFileSync(
       join(workspaceDir, 'README.md'),
-      `# ${task.id}\n\n${task.title}\n\n${task.promptSummary}\n\nSource manifest: \`${task.manifestPath}\`\n\nTo pass the local smoke grader, update \`solution.ts\` so \`solve()\` returns \`{ taskId: '${task.id}', status: 'fixed' }\`.\n`,
+      `# ${task.id}\n\n${task.title}\n\n${task.promptSummary}\n\nLocal contract-smoke fixture: update \`solution.ts\` so \`solve()\` returns \`{ taskId: '${task.id}', status: 'fixed' }\`.\n`,
     );
     writeFileSync(
       join(workspaceDir, 'solution.ts'),
@@ -273,7 +279,6 @@ export function prepareTaskWorkspace(
     `- Category: ${task.category}`,
     `- Title: ${task.title}`,
     `- Source benchmark: ${task.sourceBenchmark}`,
-    `- Source manifest: ${task.manifestPath}`,
     ...(task.contextBudgetTokens ? [`- Context budget: ${task.contextBudgetTokens} input tokens per request`] : []),
     '',
     '## Instructions',
@@ -296,8 +301,6 @@ export function prepareTaskWorkspace(
         title: task.title,
         gradingMode: task.gradingMode,
         contextBudgetTokens: task.contextBudgetTokens ?? null,
-        manifestPath: task.manifestPath,
-        baselineReportPath: task.baselineReportPath,
         workspaceDir,
         promptFile,
         outputFile,
@@ -443,7 +446,7 @@ async function runMockAdapter(
         `overspend stress-budget burst #${i} for ${task.id}: ${promptText.slice(0, 160)} ${heavyPadding}`,
         4096,
       );
-      if (res.status === 402) {
+      if (res.status === 402 && CAP_REFUSAL_TEXT.test(res.text)) {
         return {
           exitCode: 3,
           timedOut: false,
@@ -481,7 +484,7 @@ async function runMockAdapter(
   const shouldFail = MOCK_DETERMINISTIC_FAIL_IDS.has(task.id);
   const turn1Prompt = `Turn 1 inspect ${task.id}:\n${promptText.slice(0, 320)}`;
   const r1 = await callProxyOnce(model, binding, turn1Prompt, 512);
-  if (r1.status === 402) {
+  if (r1.status === 402 && CAP_REFUSAL_TEXT.test(r1.text)) {
     return {
       exitCode: 3,
       timedOut: false,
@@ -510,7 +513,7 @@ async function runMockAdapter(
     : '';
   const turn2Prompt = `Turn 2 follow-up ${task.id} ${sharedPrefix}${breachPayload}`;
   const r2 = await callProxyOnce(model, binding, turn2Prompt, 512);
-  if (r2.status === 402) {
+  if (r2.status === 402 && CAP_REFUSAL_TEXT.test(r2.text)) {
     return {
       exitCode: 3,
       timedOut: false,
@@ -625,6 +628,13 @@ async function runCustomAdapter(
   const env = buildAdapterEnv(task, staged, binding, model, capUsd);
   const { tokens, usesShellFeatures } = tokenizeCommand(adapterCmd);
 
+  const spawnOpts = {
+    cwd: staged.workspaceDir,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
+  };
+
   let child: ReturnType<typeof spawn>;
   if (usesShellFeatures) {
     const rendered = adapterCmd
@@ -632,7 +642,7 @@ async function runCustomAdapter(
       .replace(/\{prompt\}/g, shellQuote(staged.promptFile))
       .replace(/\{task\}/g, shellQuote(staged.taskFile))
       .replace(/\{out\}/g, shellQuote(staged.outputFile));
-    child = spawn('sh', ['-c', rendered], { cwd: staged.workspaceDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn('sh', ['-c', rendered], spawnOpts);
   } else {
     const [exe, ...baseArgs] = tokens;
     const args = [
@@ -646,8 +656,24 @@ async function runCustomAdapter(
       '--out',
       staged.outputFile,
     ];
-    child = spawn(exe!, args, { cwd: staged.workspaceDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn(exe!, args, spawnOpts);
   }
+
+  const killGroup = (signal: NodeJS.Signals) => {
+    if (child.pid && process.platform !== 'win32') {
+      try {
+        process.kill(-child.pid, signal);
+        return;
+      } catch {
+        // Fall back to direct child kill if group already exited.
+      }
+    }
+    try {
+      child.kill(signal);
+    } catch {
+      // Child already exited.
+    }
+  };
 
   const MAX_CAPTURE = 64 * 1024;
   let stdout = '';
@@ -661,36 +687,50 @@ async function runCustomAdapter(
 
   return await new Promise<AdapterExecutionResult>((resolvePromise) => {
     let timedOut = false;
+    let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (exitCode: number, extraErr?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolvePromise({
+        exitCode,
+        timedOut,
+        capExceeded: false,
+        capMessage: null,
+        wallMs: Date.now() - started,
+        stdout,
+        stderr: extraErr ? `${stderr}\n${extraErr}`.trim() : stderr,
+      });
+    };
+
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGTERM');
-      setTimeout(() => child.kill('SIGKILL'), 2000).unref();
+      killGroup('SIGTERM');
+      killTimer = setTimeout(() => {
+        killGroup('SIGKILL');
+        finish(124);
+      }, 1500);
+      killTimer.unref();
     }, timeoutMs);
 
     child.on('error', (err) => {
-      clearTimeout(timer);
-      resolvePromise({
-        exitCode: 1,
-        timedOut,
-        capExceeded: false,
-        capMessage: null,
-        wallMs: Date.now() - started,
-        stdout,
-        stderr: `${stderr}\n${err.message}`.trim(),
-      });
+      finish(1, err.message);
+    });
+
+    child.on('exit', (code) => {
+      if (timedOut) {
+        killGroup('SIGKILL');
+        finish(code ?? 124);
+      }
     });
 
     child.on('close', (code) => {
-      clearTimeout(timer);
-      resolvePromise({
-        exitCode: code ?? (timedOut ? 124 : 1),
-        timedOut,
-        capExceeded: false,
-        capMessage: null,
-        wallMs: Date.now() - started,
-        stdout,
-        stderr,
-      });
+      finish(code ?? (timedOut ? 124 : 1));
     });
   });
 }
@@ -828,15 +868,29 @@ export function gradeTask(
       reason: 'findings array is empty',
     };
   }
+  if (findings.length > MAX_REVIEW_FINDINGS) {
+    return {
+      passed: false,
+      termination: 'completed',
+      reason: `too many review findings (${findings.length} > max ${MAX_REVIEW_FINDINGS})`,
+    };
+  }
 
+  let rejectedWideSpans = 0;
+  let validFindings = 0;
   for (const finding of findings) {
     if (typeof finding.file !== 'string' || !Array.isArray(finding.lines) || finding.lines.length < 1) continue;
     const fPath = normalizePath(finding.file);
     const fStart = Number(finding.lines[0]);
     const fEnd = Number(finding.lines[1] ?? finding.lines[0]);
-    if (!Number.isFinite(fStart) || !Number.isFinite(fEnd)) continue;
+    if (!Number.isInteger(fStart) || !Number.isInteger(fEnd) || fStart < 1 || fEnd < 1) continue;
     const lo = Math.min(fStart, fEnd);
     const hi = Math.max(fStart, fEnd);
+    if (hi - lo + 1 > MAX_REVIEW_LINE_SPAN) {
+      rejectedWideSpans++;
+      continue;
+    }
+    validFindings++;
 
     for (const target of staged.reviewTargets) {
       const tPath = normalizePath(target.file);
@@ -853,9 +907,17 @@ export function gradeTask(
     }
   }
 
+  if (validFindings === 0 && rejectedWideSpans > 0) {
+    return {
+      passed: false,
+      termination: 'completed',
+      reason: `rejected ${rejectedWideSpans} finding(s) exceeding max line span of ${MAX_REVIEW_LINE_SPAN} lines`,
+    };
+  }
+
   return {
     passed: false,
     termination: 'completed',
-    reason: `none of ${findings.length} structured finding(s) overlapped the proven bug location`,
+    reason: `none of ${validFindings} valid structured finding(s) overlapped the proven bug location${rejectedWideSpans > 0 ? ` (${rejectedWideSpans} wide-span finding(s) rejected)` : ''}`,
   };
 }

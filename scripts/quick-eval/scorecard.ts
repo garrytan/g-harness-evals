@@ -3,7 +3,8 @@
  *
  * Follows repository reporting rules:
  *   - Reports pass rates with Wilson 95% intervals and n (never composites or ranks).
- *   - Compares each dimension side-by-side against pinned baseline metrics from committed reports.
+ *   - Labels local contract-smoke runs explicitly as non-comparable to full container-backed
+ *     benchmark baselines, displaying pinned baselines strictly as reference anchors.
  *   - Reconciles proxy usage logs against the SQLite budget ledger.
  *   - States clearly that 10 public tasks are a fast diagnostic smoke check, not a sealed confirmation.
  */
@@ -57,7 +58,6 @@ export interface CategoryScorecard {
   baselinePassRate: number;
   baselineAvgUsd: number;
   baselineCostPerSolveUsd: number | null;
-  passRateDeltaPts: number;
 }
 
 export interface QuickEvalScorecard {
@@ -65,6 +65,8 @@ export interface QuickEvalScorecard {
   runId: string;
   generatedAt: string;
   mode: 'mock' | 'live';
+  fixtureScope: 'local-contract-smoke';
+  baselineComparability: 'reference_only_non_comparable';
   suite: QuickEvalSuite;
   adapter: string;
   model: string;
@@ -84,7 +86,6 @@ export interface QuickEvalScorecard {
     baselinePassRate: number;
     baselineExpectedUsd: number;
     baselineCostPerSolveUsd: number | null;
-    passRateDeltaPts: number;
   };
   categories: CategoryScorecard[];
   tasks: TaskOutcomeRecord[];
@@ -117,7 +118,6 @@ function weightedCacheHitRate(records: readonly TaskOutcomeRecord[]): number {
   let promptDenom = 0;
   for (const rec of records) {
     const m = rec.meter;
-    // Recover prompt denominator from cacheHitRate when cacheReadTokens > 0, or sum input + cache.
     if (m.cacheHitRate > 0 && m.cacheReadTokens > 0) {
       cacheRead += m.cacheReadTokens;
       promptDenom += m.cacheReadTokens / m.cacheHitRate;
@@ -191,7 +191,6 @@ export function buildScorecard(options: {
   const baselineCostPerSolveUsd = baselineExpectedSolves > 0
     ? roundNum(baselineExpectedUsd / baselineExpectedSolves, 4)
     : null;
-  const passRateDeltaPts = roundNum((passRate - baselinePassRate) * 100, 1);
 
   const categoriesPresent: QuickEvalCategory[] = ['coding', 'memory', 'context', 'review'].filter(
     (cat) => suiteTasks.some((t) => t.category === cat),
@@ -224,7 +223,6 @@ export function buildScorecard(options: {
       baselinePassRate: catBaseRate,
       baselineAvgUsd: catBaseUsd,
       baselineCostPerSolveUsd: catBaseSolves > 0 ? roundNum(catBaseUsd / catBaseSolves, 4) : null,
-      passRateDeltaPts: roundNum((catRate - catBaseRate) * 100, 1),
     };
   });
 
@@ -233,6 +231,8 @@ export function buildScorecard(options: {
     runId: options.runId,
     generatedAt: new Date().toISOString(),
     mode: options.mode,
+    fixtureScope: 'local-contract-smoke',
+    baselineComparability: 'reference_only_non_comparable',
     suite: options.suite,
     adapter: options.adapter,
     model: options.model,
@@ -252,13 +252,12 @@ export function buildScorecard(options: {
       baselinePassRate,
       baselineExpectedUsd,
       baselineCostPerSolveUsd,
-      passRateDeltaPts,
     },
     categories,
     tasks: [...outcomes],
     reconciliation: options.reconciliation,
     caveat:
-      'Diagnostic smoke check only: 10 public tasks carry wide confidence intervals and are visible to models. Do not publish these numbers as a confirmed benchmark result; use preregistered runs and sealed held-out task sets for publishable comparisons.',
+      'Local contract-smoke check only (not comparable to full container benchmarks): quick-eval stages lightweight local fixtures for 10 public tasks rather than the full container-backed repositories, and 10 public tasks carry wide confidence intervals. Pinned benchmark numbers are reference anchors only; use preregistered container runs and sealed held-out task sets for publishable comparisons.',
   };
 }
 
@@ -270,10 +269,6 @@ function fmtCi(ci: [number, number]): string {
   return `[${(ci[0] * 100).toFixed(1)}%, ${(ci[1] * 100).toFixed(1)}%]`;
 }
 
-function fmtDeltaPts(pts: number): string {
-  return `${pts >= 0 ? '+' : ''}${pts.toFixed(1)} pts`;
-}
-
 function fmtUsd(usd: number | null, digits = 4): string {
   if (usd === null) return 'n/a';
   return `$${usd.toFixed(digits)}`;
@@ -283,11 +278,11 @@ export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
   const s = card.summary;
   const r = card.reconciliation;
   const lines: string[] = [
-    `# Quick-Eval Scorecard (${card.runId})`,
+    `# Quick-Eval Contract-Smoke Scorecard (${card.runId})`,
     '',
-    `**Verdict:** Passed **${s.passed}/${s.totalInSuite}** (${fmtPct(s.passRate)}, 95% CI ${fmtCi(s.passRateCi95)}; ${fmtDeltaPts(s.passRateDeltaPts)} vs pinned baseline mean ${fmtPct(s.baselinePassRate)}) in **${card.mode}** mode using adapter \`${card.adapter}\` and model \`${card.model}\`.`,
+    `**Local smoke result (stub fixtures, not comparable to full container benchmarks):** Passed **${s.passed}/${s.totalInSuite}** (${fmtPct(s.passRate)}, 95% CI ${fmtCi(s.passRateCi95)}) in **${card.mode}** mode using adapter \`${card.adapter}\` and model \`${card.model}\`.`,
     '',
-    `**Metering:** Run spend ${fmtUsd(s.spendUsd, 4)} under hard cap ${fmtUsd(card.capUsd, 2)} | Cost per solve ${fmtUsd(s.costPerSolveUsd, 4)} (baseline ${fmtUsd(s.baselineCostPerSolveUsd, 2)}) | Cache-hit rate ${fmtPct(s.cacheHitRate)} | Ledger verified: **${r.ledgerVerified ? 'YES' : 'NO'}**.`,
+    `**Metering:** Run spend ${fmtUsd(s.spendUsd, 4)} under hard cap ${fmtUsd(card.capUsd, 2)} | Local cost per solve ${fmtUsd(s.costPerSolveUsd, 4)} | Cache-hit rate ${fmtPct(s.cacheHitRate)} | Ledger verified: **${r.ledgerVerified ? 'YES' : 'NO'}**.`,
   ];
 
   if (card.capStopped) {
@@ -299,15 +294,17 @@ export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
 
   lines.push(
     '',
-    '## Side-by-Side Dimension Summary',
+    '## Dimension Summary (Local Contract-Smoke vs Full-Benchmark Reference)',
     '',
-    '| Dimension | Your Pass Rate (95% CI) | Pinned Baseline | Delta | Your Spend | Cost / Solve | Baseline Cost / Solve | Cache-Hit Rate |',
-    '|---|---:|---:|---:|---:|---:|---:|---:|',
+    '> Reference anchors only: local quick-eval uses lightweight stub fixtures to verify adapter wiring, metering, cache reuse, context-cap discipline, and structured output grading. Do not subtract local stub pass rates from full container benchmark baselines.',
+    '',
+    '| Dimension | Local Smoke Pass (95% CI) | Local Spend | Local Cost / Solve | Cache-Hit Rate | Full-Benchmark Ref. Pass | Full-Benchmark Ref. Cost / Solve |',
+    '|---|---:|---:|---:|---:|---:|---:|',
   );
 
   for (const cat of card.categories) {
     lines.push(
-      `| ${cat.label} | ${cat.passed}/${cat.totalInSuite} (${fmtPct(cat.passRate)} ${fmtCi(cat.passRateCi95)}) | ${fmtPct(cat.baselinePassRate)} | ${fmtDeltaPts(cat.passRateDeltaPts)} | ${fmtUsd(cat.spendUsd, 4)} | ${fmtUsd(cat.costPerSolveUsd, 4)} | ${fmtUsd(cat.baselineCostPerSolveUsd, 2)} | ${fmtPct(cat.cacheHitRate)} |`,
+      `| ${cat.label} | ${cat.passed}/${cat.totalInSuite} (${fmtPct(cat.passRate)} ${fmtCi(cat.passRateCi95)}) | ${fmtUsd(cat.spendUsd, 4)} | ${fmtUsd(cat.costPerSolveUsd, 4)} | ${fmtPct(cat.cacheHitRate)} | ${fmtPct(cat.baselinePassRate)} | ${fmtUsd(cat.baselineCostPerSolveUsd, 2)} |`,
     );
   }
 
@@ -315,7 +312,7 @@ export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
     '',
     '## Per-Task Breakdown',
     '',
-    '| Task ID | Dimension | Result | Termination | Spend | Cache-Hit | Baseline Pass | Baseline $/Trial | Grading Note |',
+    '| Task ID | Dimension | Local Smoke | Termination | Spend | Cache-Hit | Full-Benchmark Ref. Pass | Ref. $/Trial | Grading Note |',
     '|---|---|---|---|---:|---:|---:|---:|---|',
   );
 
@@ -341,7 +338,7 @@ export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
     `| Reconciliation delta | ${fmtUsd(r.reconcileDeltaUsd, 6)} |`,
     `| Within cap | ${r.withinCap ? 'yes' : 'NO'} |`,
     `| SQLite ledger integrity | ${r.ledgerVerified ? 'verified' : `FAILED (${r.ledgerProblems.join('; ')})`} |`,
-    `| Proxy HTTP requests | ${r.totalRequests} (${r.capRefusals} HTTP 402 cap refusals) |`,
+    `| Proxy HTTP requests | ${r.totalRequests} (${r.capRefusals} spend-cap HTTP 402 refusals) |`,
     '',
     '## Honest Caveat',
     '',
@@ -356,14 +353,14 @@ export function renderTerminalSummary(card: QuickEvalScorecard, mdPath: string, 
   const s = card.summary;
   const r = card.reconciliation;
   const lines: string[] = [
-    `quick-eval ${card.capStopped ? 'CAP-STOPPED' : 'COMPLETE'} (${card.mode} mode, run ${card.runId})`,
-    `  Pass rate:     ${s.passed}/${s.totalInSuite} (${fmtPct(s.passRate)}, 95% CI ${fmtCi(s.passRateCi95)}) | Baseline mean: ${fmtPct(s.baselinePassRate)} (${fmtDeltaPts(s.passRateDeltaPts)})`,
-    `  Run spend:     ${fmtUsd(s.spendUsd, 4)} / ${fmtUsd(card.capUsd, 2)} cap | Cost/solve: ${fmtUsd(s.costPerSolveUsd, 4)} (baseline ${fmtUsd(s.baselineCostPerSolveUsd, 2)})`,
+    `quick-eval ${card.capStopped ? 'CAP-STOPPED' : 'COMPLETE'} (${card.mode} mode, local contract-smoke, run ${card.runId})`,
+    `  Local smoke:   ${s.passed}/${s.totalInSuite} (${fmtPct(s.passRate)}, 95% CI ${fmtCi(s.passRateCi95)}) | Full-benchmark ref. mean: ${fmtPct(s.baselinePassRate)} (reference only)`,
+    `  Run spend:     ${fmtUsd(s.spendUsd, 4)} / ${fmtUsd(card.capUsd, 2)} cap | Local cost/solve: ${fmtUsd(s.costPerSolveUsd, 4)} (full-benchmark ref. ${fmtUsd(s.baselineCostPerSolveUsd, 2)})`,
     `  Cache-hit:     ${fmtPct(s.cacheHitRate)} across ${s.totalRequests} proxy request(s)`,
     `  Ledger check:  verified=${r.ledgerVerified} within_cap=${r.withinCap} delta=${fmtUsd(r.reconcileDeltaUsd, 6)}`,
   ];
   if (card.capStopped) {
-    lines.push(`  Cap halt:      stopped cleanly on ${card.capStopTaskId} after HTTP 402 from metering proxy`);
+    lines.push(`  Cap halt:      stopped cleanly on ${card.capStopTaskId} after spend-cap HTTP 402 from metering proxy`);
   }
   lines.push(
     `  Scorecard MD:  ${mdPath}`,

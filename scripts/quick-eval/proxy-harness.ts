@@ -25,6 +25,7 @@ import {
   type ProviderName,
   type UsageLine,
 } from '../../runner/proxy/metering-proxy.ts';
+import { isCapRefusal } from '../../runner/trial/proxy.ts';
 
 export const DEFAULT_QUICK_EVAL_MODEL = 'anthropic:claude-opus-5-5';
 export const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
@@ -474,7 +475,7 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
           if (line.usage_unknown) usdReserved += Number(line.actual_usd ?? 0);
         } else if (line.outcome === 'refused') {
           refused++;
-          if (line.status === 402 || /over its \$[\d.]+ (?:budget|cap)|budget/i.test(line.reason ?? '')) {
+          if (isCapRefusal(line)) {
             capRefused++;
             if (!capRefusalReason) capRefusalReason = line.reason ?? 'HTTP 402 spend cap reached';
           }
@@ -542,7 +543,7 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
             if (!line.key.startsWith(`${options.runId}:`)) continue;
             totalRequests++;
             usageLogSumUsd += Number(line.actual_usd ?? 0);
-            if (line.outcome === 'refused' && (line.status === 402 || /over its \$[\d.]+ (?:budget|cap)/i.test(line.reason ?? ''))) {
+            if (isCapRefusal(line)) {
               capRefusals++;
             }
           } catch {
