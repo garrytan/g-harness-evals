@@ -227,9 +227,11 @@ describe('quick-eval --mock end-to-end proxy + ledger + scorecard', () => {
     expect(card.reconciliation.settledUsd).toBeGreaterThan(0);
     expect(card.reconciliation.meteringErrors).toBe(0);
 
-    // Baseline cost-per-solve uses the paid-attempt solve rate denominator so single-task categories match exactly.
+    // Baseline cost-per-solve uses the paid-attempt solve rate denominator and baselineAvgUsd is per-task average.
     const contextCat = card.categories.find((c) => c.category === 'context');
     expect(contextCat?.baselineCostPerSolveUsd).toBeCloseTo(4.38, 2);
+    const codingCat = card.categories.find((c) => c.category === 'coding');
+    expect(codingCat?.baselineAvgUsd).toBeCloseTo(1.3618, 4);
 
     // Context budget breach detection via proxy usage log.
     const marimo = card.tasks.find((t) => t.taskId === 'marimo-team__marimo-9754');
@@ -850,9 +852,12 @@ SOLUTION
     const clampCard = JSON.parse(clampRes.stdout) as QuickEvalScorecard;
     expect(clampCard.summary.passed).toBe(2);
 
-    // Adapter env-prefix values must be redacted before persisting to scorecard.
+    // Adapter env-prefix values and secret-bearing CLI flags must be redacted before persisting to scorecard.
     expect(sanitizeAdapterLabel('API_TOKEN=secret123 ./run.sh --flag')).toBe('API_TOKEN=[REDACTED] ./run.sh --flag');
     expect(sanitizeAdapterLabel('FOO="bar baz" BAR=999 agent')).toBe('FOO=[REDACTED] BAR=[REDACTED] agent');
+    expect(sanitizeAdapterLabel('./run.sh --api-key placeholder-val --token=abc --password "my pw" --max-output-tokens 128000')).toBe(
+      './run.sh --api-key [REDACTED] --token=[REDACTED] --password [REDACTED] --max-output-tokens 128000',
+    );
 
     // Oversized (> 1 MiB) findings.json must be rejected before JSON.parse.
     const reviewTask = selectSuiteTasks('review')[0]!;
@@ -916,5 +921,30 @@ SOLUTION
     expect(card.summary.totalInSuite).toBe(4);
     expect(card.reconciliation.ledgerVerified).toBe(true);
     expect(card.reconciliation.meteringErrors).toBe(0);
+
+    // Non-command relative operands like ./README.md must stay inside staged workspace, never rewrite to callerCwd.
+    const hostReadmeBefore = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8');
+    const operandOut = join(tmp, 'operand-out');
+    const operandCmd = [
+      'printf "staged-only\n" > ./README.md',
+      'grep -q "staged-only" ./README.md',
+      `printf 'export function solve() { return { taskId: "%s", status: "fixed" }; }\\n' "$QUICK_EVAL_TASK_ID" > solution.ts`,
+    ].join(' && ');
+    const operandRes = runCli([
+      '--adapter',
+      operandCmd,
+      '--suite',
+      'coding',
+      '--mock',
+      '--cap',
+      '2',
+      '--out',
+      operandOut,
+      '--json',
+    ]);
+    expect(operandRes.status).toBe(0);
+    expect(readFileSync(join(REPO_ROOT, 'README.md'), 'utf8')).toBe(hostReadmeBefore);
+    const operandCard = JSON.parse(operandRes.stdout) as QuickEvalScorecard;
+    expect(operandCard.summary.passed).toBe(4);
   });
 });

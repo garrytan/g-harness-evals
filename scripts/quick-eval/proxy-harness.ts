@@ -394,7 +394,7 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
         `missing ${requiredEnv} for live model ${options.model}; set ${requiredEnv} or run with --mock / --dry-run`,
       );
     }
-    proxyEnv = { ...sourceEnv };
+    proxyEnv = { [requiredEnv]: sourceEnv[requiredEnv]! };
   }
 
   const proxy: MeteringProxy = startLeaseProxy(

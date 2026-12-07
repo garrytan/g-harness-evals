@@ -111,12 +111,17 @@ export function wilsonCi95(passes: number, total: number): [number, number] {
   ];
 }
 
-/** Redact inline shell VAR=value assignments from adapter commands before persisting to scorecards. */
+/** Redact inline shell VAR=value assignments and secret-bearing CLI flags before persisting adapter commands. */
 export function sanitizeAdapterLabel(adapter: string): string {
-  return adapter.replace(
-    /(^|[\s;|&()])([A-Za-z_][A-Za-z0-9_]*)=(?:"[^"]*"|'[^']*'|\S+)/g,
-    '$1$2=[REDACTED]',
-  );
+  return adapter
+    .replace(
+      /(^|[\s;|&()])([A-Za-z_][A-Za-z0-9_]*)=(?:"[^"]*"|'[^']*'|[^\s;|&()]+)/g,
+      '$1$2=[REDACTED]',
+    )
+    .replace(
+      /(^|[\s;|&()])(--?(?:[A-Za-z0-9_-]*[-_])?(?:token|key|secret|password|passwd|auth|bearer)(?:[-_][A-Za-z0-9_-]*)?)(=|\s+)(?:"[^"]*"|'[^']*'|(?!--)[^\s;|&()]+)/gi,
+      '$1$2$3[REDACTED]',
+    );
 }
 
 function roundNum(value: number, digits = 4): number {
@@ -247,7 +252,7 @@ export function buildScorecard(options: {
       costPerSolveUsd: catPassed > 0 ? roundNum(catSpend / catPassed, 4) : null,
       cacheHitRate: weightedCacheHitRate(catOutcomes),
       baselinePassRate: catBaseRate,
-      baselineAvgUsd: catBaseUsd,
+      baselineAvgUsd: catTotal > 0 ? roundNum(catBaseUsd / catTotal, 4) : 0,
       baselineCostPerSolveUsd: catBaseSolves > 0 ? roundNum(catBaseUsd / catBaseSolves, 4) : null,
     };
   });

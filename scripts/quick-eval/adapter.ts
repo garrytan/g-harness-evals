@@ -701,12 +701,16 @@ async function runCustomAdapter(
       .replace(bare, shellQuote(rawVal));
   };
 
+  const SCRIPT_RUNNERS = new Set([
+    'bun', 'node', 'deno', 'tsx', 'python', 'python3', 'uv', 'sh', 'bash', 'zsh', 'ruby', 'perl',
+  ]);
+
   let child: ReturnType<typeof spawn>;
   if (usesShellFeatures || isEnvPrefix) {
-    // Pre-resolve relative ./ or ../ script paths against callerCwd, then execute inside
-    // staged.workspaceDir so shell-form adapters never edit the caller's checkout or auto-load its .env.
+    // Pre-resolve ONLY the leading relative ./ or ../ adapter executable (after optional VAR=val
+    // prefixes) against callerCwd so workspace operands like ./README.md never touch the caller's checkout.
     let rendered = adapterCmd.replace(
-      /(^|[\s;|&(])(\.\.?(?:\/[^\s"'|&;()]+)+)/g,
+      /^((?:\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"'`]+))*\s*)(\.\.?(?:\/[^\s"'|&;()]+)+)(?=$|[\s;|&)])/,
       (match, prefix: string, rel: string) => {
         const candidate = resolve(callerCwd, rel);
         return existsSync(candidate) ? `${prefix}${shellQuote(candidate)}` : match;
@@ -722,12 +726,18 @@ async function runCustomAdapter(
     const resolvedExe = rawExe && (rawExe.includes('/') || rawExe.startsWith('.'))
       ? resolve(callerCwd, rawExe)
       : rawExe!;
-    // Resolve relative script arguments (e.g. "python3 ./my_agent.py") against callerCwd before
-    // running the child inside staged.workspaceDir.
+    const exeBase = rawExe ? rawExe.split('/').pop() ?? rawExe : '';
+    const isScriptRunner = SCRIPT_RUNNERS.has(exeBase);
+    // Resolve ONLY the entry script argument of a script runner (e.g. "python3 ./my_agent.py"),
+    // leaving workspace operands untouched.
+    let resolvedScriptArg = false;
     const resolvedBaseArgs = rawBaseArgs.map((arg) => {
-      if (arg.startsWith('./') || arg.startsWith('../')) {
+      if (isScriptRunner && !resolvedScriptArg && (arg.startsWith('./') || arg.startsWith('../'))) {
         const candidate = resolve(callerCwd, arg);
-        if (existsSync(candidate)) return candidate;
+        if (existsSync(candidate)) {
+          resolvedScriptArg = true;
+          return candidate;
+        }
       }
       return arg;
     });
