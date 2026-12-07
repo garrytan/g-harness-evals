@@ -1,0 +1,43 @@
+{
+  "run": "2026-12-gemini-neon-scoreboard",
+  "about": "gemini-neon-scoreboard-2026-12: four plain coding harnesses (Gemini CLI, Pi, Hermes Agent, OpenClaw) on Google Gemini 4 Neon across 52 public Terminal-Bench 2.1 tasks (primary analysis and --cost-with-replaced sensitivity).",
+  "steps": [
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-harbor/analyze.ts",
+        "--results",
+        "{run}/results/merged",
+        "--spec",
+        "{run}/analysis-spec.json",
+        "--out",
+        "{run}/results/analysis",
+        "--lookup-fails",
+        "{run}/results/lookup-fails.json"
+      ],
+      "outputs": [
+        "results/analysis/analysis.json",
+        "results/analysis/analysis.md"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-harbor/analyze.ts",
+        "--results",
+        "{run}/results/merged",
+        "--spec",
+        "{run}/analysis-spec.json",
+        "--out",
+        "{run}/results/analysis-cost-with-replaced",
+        "--lookup-fails",
+        "{run}/results/lookup-fails.json",
+        "--cost-with-replaced"
+      ],
+      "outputs": [
+        "results/analysis-cost-with-replaced/analysis.json",
+        "results/analysis-cost-with-replaced/analysis.md"
+      ]
+    }
+  ]
+}

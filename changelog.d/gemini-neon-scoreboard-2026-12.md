@@ -1,0 +1,1 @@
+- Publish counted 416-trial Gemini 4 Neon coding scoreboard across Gemini CLI, Pi, Hermes Agent, and OpenClaw, updating README rankings, docs/scoreboard.md, and live Pareto web scoreboard.

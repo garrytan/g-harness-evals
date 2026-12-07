@@ -1,0 +1,160 @@
+{
+  "schema": "harness-evals/scoreboard-entry@1",
+  "run_id": "gemini-neon-scoreboard-2026-12",
+  "report": "docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md",
+  "role": "main",
+  "results_pr": "#47",
+  "claim_check": null,
+  "task_set": {
+    "id": "terminal-bench-2.1-dev-public",
+    "label": "52 public Terminal-Bench 2.1 dev tasks",
+    "split": "dev",
+    "public": true
+  },
+  "use_case": "codegen",
+  "effort": {
+    "mode": "effort-pinned",
+    "label": "effort-pinned: high"
+  },
+  "tasks": {
+    "file": "results/analysis/analysis.json",
+    "path": "cells[id=neon-gemini-cli].pass_rate.tasks"
+  },
+  "same_everywhere": [
+    {
+      "file": "results/analysis/analysis.json",
+      "path": "tasks.passed_every_attempt_in_every_cell"
+    },
+    {
+      "file": "results/analysis/analysis.json",
+      "path": "tasks.never_passed_in_any_cell"
+    }
+  ],
+  "mdd": {
+    "file": "results/analysis/analysis.json",
+    "path": "pairs[*].power.mde"
+  },
+  "mdd_holm": {
+    "file": "results/analysis/analysis.json",
+    "path": "pairs[*].power_first_holm_step.mde"
+  },
+  "family": {
+    "file": "results/analysis/analysis.json",
+    "path": "pairs",
+    "label": "preregistered primary family, each harness against Gemini CLI on Gemini 4 Neon, Holm-adjusted across the three pairs",
+    "a": "cell",
+    "b": "home",
+    "verdict": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].verdict"
+    },
+    "words": {
+      "within-15": "within 15 points",
+      "behind": "behind",
+      "inconclusive": "can't tell apart"
+    }
+  },
+  "paired_cost": {
+    "trials": "results/merged/trials.jsonl",
+    "lookup_fails": "results/lookup-fails.json",
+    "extra_usd": [
+      "frontier.first_run_usd",
+      "-frontier.first_run_usd_reserved"
+    ],
+    "seed": {
+      "file": "results/analysis/analysis.json",
+      "path": "method.seed"
+    },
+    "draws": {
+      "file": "results/analysis/analysis.json",
+      "path": "method.draws"
+    }
+  },
+  "lead_note": "Each harness ran plain (no gstack, no gbrain) on Google Gemini 4 Neon at thinking_level=high with 100% thoughtSignature replay and is compared only with Google's own Gemini CLI.",
+  "fields": {
+    "passes": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].pass_rate.passes"
+    },
+    "scored": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].pass_rate.scored_trials"
+    },
+    "pass_rate": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].pass_rate.estimate"
+    },
+    "pass_ci95": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].pass_rate.ci95"
+    },
+    "usd_per_solved": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].cost.usd_per_solve"
+    },
+    "usd_per_solved_ci95": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].cost.ci95"
+    },
+    "usd_per_trial": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].cost.usd_total",
+      "per": {
+        "file": "results/analysis/analysis.json",
+        "path": "cells[id={cell}].trials.recorded"
+      }
+    },
+    "wall_median_s": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].wall_s_median_contended"
+    }
+  },
+  "cells": [
+    {
+      "id": "neon-gemini-cli",
+      "harness": "Gemini CLI",
+      "version": "0.68.0",
+      "model": "Gemini 4 Neon",
+      "caveats": [
+        "101 of 104 trials scored (1 pre-TTL SIGTERM infra_error, 2 continuation lease_refused after a 950K-token prompt reservation); 4 zero-turn Google prompt blocks; 46 shipped-default housekeeping calls to gemini-3-flash-preview included in cost"
+      ]
+    },
+    {
+      "id": "neon-pi",
+      "harness": "Pi",
+      "version": "1.5.0",
+      "model": "Gemini 4 Neon",
+      "caveats": [
+        "103 of 104 trials scored (1 HTTP 503 infra_error); 6 safety-stopped trials (3 zero-turn prompt blocks, 3 mid-run SAFETY); 0 harness errors"
+      ]
+    },
+    {
+      "id": "neon-hermes",
+      "harness": "Hermes Agent",
+      "version": "v0.23.1",
+      "model": "Gemini 4 Neon",
+      "caveats": [
+        "104 of 104 trials scored; all 9 harness errors were Google provider safety or prompt blocks (8 zero-turn blockReason:OTHER, 1 mid-run SAFETY); 80.2% pass rate on the 48 unblocked tasks"
+      ]
+    },
+    {
+      "id": "neon-openclaw",
+      "harness": "OpenClaw",
+      "version": "2026.10.6",
+      "model": "Gemini 4 Neon",
+      "caveats": [
+        "97 of 104 trials scored (7 rerun trials stopped at the Amendment 1 shard lease after a 4-call prompt block on dna-insert/a2); all 7 harness errors were Google provider safety or prompt blocks"
+      ]
+    }
+  ],
+  "caveats": [
+    "Public Terminal-Bench 2.1 development tasks (52 tasks, 2 attempts each, 2 concurrent trials per machine).",
+    "Metered cost per solve excludes non-token proxy reservation charges (97 zero-usage prompt-block, 503, and timeout calls); billed cost per solve including those charges is reported alongside metered cost in report.md.",
+    "Amendment 1 raised per-shard ledger leases after Wave 1 so non-token prompt-block reservations would not truncate three of four cells; sensitivity with Wave-1 replaced spend is reported in report.md.",
+    "26 trials across the four harnesses hit Google provider safety or prompt blocks (4 Gemini CLI, 6 Pi, 9 Hermes Agent, 7 OpenClaw); pass rates excluding those stops are 80.0%, 79.0%, 80.2%, and 75.0%."
+  ],
+  "disclosures": [
+    "Hermes",
+    "OpenClaw"
+  ]
+}

@@ -782,6 +782,20 @@
       "next_time": "report.md#next-time",
       "note": "Sealed held-out bank owner-identity-b2 under procedural custody, covering Claude Code, Codex, OpenClaw and QM on Claude Opus 5.5 and GPT-6.2 Sol plus standalone importer runs. Owner card is KEEP (preregistered trigger met on Opus 5.5); session capture passed every gate condition on both Claude Code and Codex with zero false-owner worker briefs and zero mixed-speaker errors verified inside custody; standalone importer recorded zero false-owner attribution on both extraction models while dropping owner recall (FIX-METHOD); gbrain with the owner card still did not beat plain notes on either metric so bank 1's CUT-CANDIDATE hold stays in place. Full aggregates live directly in sealed-results/export.json. Not on the scoreboard: scores where facts are filed rather than tasks solved.",
       "reproduce": "reproduce.md"
+    },
+    {
+      "folder": "2026-12-gemini-neon-scoreboard",
+      "report": "report.md",
+      "question": "On Google Gemini 4 Neon across 52 public Terminal-Bench 2.1 coding tasks, how do plain Pi, Hermes Agent, and OpenClaw compare with Google's own Gemini CLI on pass rate, cost per solved task, and wall time?",
+      "grade": "frontier",
+      "status": "reported",
+      "claim_check": null,
+      "superseded_by": null,
+      "verdict": null,
+      "verdict_quote": null,
+      "next_time": "report.md#next-time",
+      "note": "416 counted trials (52 public Terminal-Bench 2.1 dev tasks, 2 attempts each, effort-pinned high with 100% thinking_level=high and thoughtSignature replay across all 10,150 agent-loop calls). All three third-party harnesses cleared preregistered 15-point non-inferiority against Gemini CLI (76.9%): Pi 74.0% at 0.79x [0.71x, 0.89x] cost per solve ($1.16 vs $1.46, fastest at 589.9 s median), Hermes Agent 73.1% ($1.31, 0.90x), and OpenClaw 70.2% ($1.62, 1.11x). Separating 26 Google provider safety and prompt blocks (all 9 Hermes and all 7 OpenClaw harness errors) lifts pass rates to 80.0% Gemini CLI, 79.0% Pi, 80.2% Hermes Agent, and 75.0% OpenClaw.",
+      "reproduce": "reproduce.md"
     }
   ]
 }

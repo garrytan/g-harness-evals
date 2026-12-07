@@ -184,6 +184,34 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 
 **Receipts:** [report](benchmarks/2026-11-16-frontier-shootout/README.md) · [analysis.json](benchmarks/2026-11-16-frontier-shootout/results/analysis/analysis.json) · results PR #619 · no claim check on record
 
+### 52 public Terminal-Bench 2.1 dev tasks (gemini-neon-scoreboard-2026-12, dev, public)
+
+**Effort setting:** effort-pinned: high.
+
+**Saturated task set.** 32 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 11.6 to 13.8 points (13.3 to 16.0 at the first Holm step). Each harness ran plain (no gstack, no gbrain) on Google Gemini 4 Neon at thinking_level=high with 100% thoughtSignature replay and is compared only with Google's own Gemini CLI.
+
+- **Gemini 4 Neon:** 3 preregistered pairs: 3 within 15 points.
+
+| Harness | Version | Model | Pass rate [95% range] | Passes / scored | Cost per solved task [95% range] | Cost per trial | Median time per trial | Preregistered call |
+|---|---|---|---|---|---|---|---|---|
+| Gemini CLI | 0.68.0 | Gemini 4 Neon | 76.9% [65.4%, 87.5%] | 79 / 101 | $1.46 [$1.17, $1.81] | $1.109 | 681.9 s | at most 15 points ahead of Pi, Hermes Agent, OpenClaw |
+| Pi | 1.5.0 | Gemini 4 Neon | 74.0% [63.5%, 84.6%] | 76 / 103 | $1.16 [$0.92, $1.47] | $0.847 | 589.9 s | within 15 points of Gemini CLI |
+| Hermes Agent | v0.23.1 | Gemini 4 Neon | 73.1% [61.5%, 84.6%] | 76 / 104 | $1.31 [$1.00, $1.71] | $0.960 | 722.2 s | within 15 points of Gemini CLI |
+| OpenClaw | 2026.10.6 | Gemini 4 Neon | 70.2% [57.7%, 81.7%] | 69 / 97 | $1.62 [$1.25, $2.12] | $1.073 | 670.3 s | within 15 points of Gemini CLI |
+
+**Caveats:**
+
+- Public Terminal-Bench 2.1 development tasks (52 tasks, 2 attempts each, 2 concurrent trials per machine).
+- Metered cost per solve excludes non-token proxy reservation charges (97 zero-usage prompt-block, 503, and timeout calls); billed cost per solve including those charges is reported alongside metered cost in report.md.
+- Amendment 1 raised per-shard ledger leases after Wave 1 so non-token prompt-block reservations would not truncate three of four cells; sensitivity with Wave-1 replaced spend is reported in report.md.
+- 26 trials across the four harnesses hit Google provider safety or prompt blocks (4 Gemini CLI, 6 Pi, 9 Hermes Agent, 7 OpenClaw); pass rates excluding those stops are 80.0%, 79.0%, 80.2%, and 75.0%.
+- Gemini CLI, Gemini 4 Neon: 101 of 104 trials scored (1 pre-TTL SIGTERM infra_error, 2 continuation lease_refused after a 950K-token prompt reservation); 4 zero-turn Google prompt blocks; 46 shipped-default housekeeping calls to gemini-3-flash-preview included in cost
+- Pi, Gemini 4 Neon: 103 of 104 trials scored (1 HTTP 503 infra_error); 6 safety-stopped trials (3 zero-turn prompt blocks, 3 mid-run SAFETY); 0 harness errors
+- Hermes Agent, Gemini 4 Neon: 104 of 104 trials scored; all 9 harness errors were Google provider safety or prompt blocks (8 zero-turn blockReason:OTHER, 1 mid-run SAFETY); 80.2% pass rate on the 48 unblocked tasks
+- OpenClaw, Gemini 4 Neon: 97 of 104 trials scored (7 rerun trials stopped at the Amendment 1 shard lease after a 4-call prompt block on dna-insert/a2); all 7 harness errors were Google provider safety or prompt blocks
+
+**Receipts:** [report](benchmarks/2026-12-gemini-neon-scoreboard/report.md) · [analysis.json](benchmarks/2026-12-gemini-neon-scoreboard/results/analysis/analysis.json) · results PR #47 · no claim check on record
+
 ## Personal brain
 
 No results yet.

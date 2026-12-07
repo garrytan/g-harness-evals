@@ -182,6 +182,7 @@ const prettifyModel = (raw: string): string => {
     'anthropic:claude-opus-5-5': 'Claude Opus 5.5',
     'openai:gpt-6.2-sol': 'GPT-6.2 Sol',
     'particle:particle-1': 'particle-1',
+    'google:gemini-4-neon': 'Gemini 4 Neon',
   };
   return map[raw] ?? raw;
 };
@@ -194,11 +195,16 @@ const prettifyHarness = (raw: string): string => {
     hermes: 'Hermes Agent',
     qm: 'QM',
     pi: 'Pi',
+    'gemini-cli': 'Gemini CLI',
   };
   return map[raw] ?? raw;
 };
 
 const BENCHMARK_TITLES: Record<string, { title: string; short_title: string }> = {
+  'gemini-neon-scoreboard-2026-12': {
+    title: 'Coding harness comparison: 52 Terminal-Bench 2.1 tasks (Gemini 4 Neon)',
+    short_title: 'TB 2.1 Gemini 4 Neon',
+  },
   'frontier-shootout-2026-11-tb': {
     title: 'Coding shootout: 52 Terminal-Bench 2.1 tasks across 11 models',
     short_title: 'TB 2.1 Shootout (11 models)',
