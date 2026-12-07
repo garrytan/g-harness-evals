@@ -178,6 +178,7 @@ export interface TeardownData {
   piCarbonScored: number;
   carbonHarnessCount: number;
   geminiCarbonSafetyLowest: boolean;
+  m3Assumption: string;
   m3Split: {
     harness: string;
     requests: number;
@@ -607,7 +608,19 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
   });
 
   const m3 = rj('docs/harness-anatomy/cost/m3-heldout-2026-10.split.json');
-  const m3Split = Object.entries<Json>(m3.cells ?? m3.harnesses ?? {}).map(([k, v]) => {
+  const m3Assumption = requireFound(
+    typeof m3.assumption === 'string' && m3.assumption.trim().length > 0 ? m3.assumption.trim() : undefined,
+    'm3 assumption',
+  );
+  const m3Cells = requireFound(
+    m3.cells && typeof m3.cells === 'object' ? (m3.cells as Record<string, Json>) : undefined,
+    'm3 cells',
+  );
+  const m3Entries = Object.entries<Json>(m3Cells);
+  if (m3Entries.length === 0) {
+    throw new Error('m3 cells is empty');
+  }
+  const m3Split = m3Entries.map(([k, v]) => {
     const tot = num(v.actual_usd, `m3 ${k}`);
     const reqs = num(v.requests, `m3 ${k} reqs`);
     return {
@@ -1066,6 +1079,7 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
     piCarbonScored: num(piCarbonCell.scored, 'pi carbon scored'),
     carbonHarnessCount: carbonCells.length,
     geminiCarbonSafetyLowest,
+    m3Assumption,
     m3Split,
     matchedCost,
     contextFolding,
@@ -1263,22 +1277,38 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     '',
     'Methodology: [docs/token-waterfall/README.md](../token-waterfall/README.md). Source: [waterfall-frontier-2026-11](../benchmarks/2026-11-01-waterfall-frontier/report.md) ([waterfall.json](../benchmarks/2026-11-01-waterfall-frontier/results/waterfall.json), 20 public v0.3 multi-user tasks x 2 repetitions). Pi and Gemini CLI did not run `waterfall-frontier-2026-11` and are marked `not measured` for billing classes.',
     '',
-    '| Harness | Model | Trials | Requests | USD / trial | Uncached input | Cache write (5m) | Cache write (1h) | Cache read | Output | Unknown (reservation) |',
+    '| Harness | Model | Trials | Requests | USD / trial | Uncached input | Cache write (5m)* | Cache write (1h) | Cache read | Output | Unknown (reservation) |',
     '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
   );
 
+  const solBillingRows = d.billingSplit.filter((b) => b.model.includes('Sol'));
   for (const b of d.billingSplit) {
+    const isSol = b.model.includes('Sol');
+    const modelCell = isSol ? `${b.model}*` : b.model;
+    const cw5mCell = isSol ? `${fmtPct(b.cacheWrite5mPct)}*` : fmtPct(b.cacheWrite5mPct);
     push(
-      `| ${b.harness} | ${b.model} | ${b.trials} | ${b.requests} | ${fmtUsd(b.usdPerTrial, 3)} | ${fmtPct(b.uncachedPct)} | ${fmtPct(b.cacheWrite5mPct)} | ${fmtPct(b.cacheWrite1hPct)} | ${fmtPct(b.cacheReadPct)} | ${fmtPct(b.outputPct)} | ${fmtPct(b.unknownPct)} |`,
+      `| ${b.harness} | ${modelCell} | ${b.trials} | ${b.requests} | ${fmtUsd(b.usdPerTrial, 3)} | ${fmtPct(b.uncachedPct)} | ${cw5mCell} | ${fmtPct(b.cacheWrite1hPct)} | ${fmtPct(b.cacheReadPct)} | ${fmtPct(b.outputPct)} | ${fmtPct(b.unknownPct)} |`,
     );
   }
   push(
     '| Pi | Opus 5.5 / GPT-6.1 Sol | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured |',
     '| Gemini CLI | Gemini 4 Carbon | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured |',
+  );
+  if (solBillingRows.length > 0) {
+    const [solCwMin, solCwMax] = minMax(
+      solBillingRows.map((b) => b.cacheWrite5mPct),
+      'solBillingRows cacheWrite5mPct',
+    );
+    push(
+      '',
+      `*OpenAI Responses (\`GPT-6.1 Sol\`) caches prompts automatically and has no separate 5-minute cache-write billing class: the metering proxy books every uncached prompt token as a cache write ($2.50 per million), so the \`Cache write (5m)*\` column carries uncached prompt input on Sol rows (${fmtPct(solCwMin)} to ${fmtPct(solCwMax)} of each Sol cell's dollars, per [waterfall-frontier-2026-11](../benchmarks/2026-11-01-waterfall-frontier/report.md)) rather than Anthropic 5-minute cache writes.`,
+    );
+  }
+  push(
     '',
     'Historical held-out billing split on Sonnet ([m3-heldout-2026-10](../benchmarks/2026-10-24-m3-heldout/report.md), [split](cost/m3-heldout-2026-10.split.json), 100 trials per harness):',
     '',
-    '| Harness | Requests | USD / request | Cache writes | Cache reads | Output | Uncached input |',
+    '| Harness | Requests | USD / request | Cache writes (inferred)* | Cache reads | Output | Uncached input |',
     '|---|---:|---:|---:|---:|---:|---:|',
   );
   for (const m of d.m3Split) {
@@ -1286,6 +1316,7 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
       `| ${m.harness} | ${fmtInt(m.requests)} | ${fmtUsd(m.usdPerRequest, 4)} | ${fmtPct(m.cacheWritePct)} | ${fmtPct(m.cacheReadPct)} | ${fmtPct(m.outputPct)} | ${fmtPct(m.uncachedPct)} |`,
     );
   }
+  push('', `*Assumption from \`m3-heldout-2026-10.split.json\`: ${d.m3Assumption} (details in [docs/harness-anatomy/README.md](README.md)).`);
 
   push(
     '',

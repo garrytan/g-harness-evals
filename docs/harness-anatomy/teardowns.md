@@ -30,25 +30,29 @@ Individual harness pages: [Pi](pi.md) · [Gemini CLI](gemini-cli.md) · [Codex](
 
 Methodology: [docs/token-waterfall/README.md](../token-waterfall/README.md). Source: [waterfall-frontier-2026-11](../benchmarks/2026-11-01-waterfall-frontier/report.md) ([waterfall.json](../benchmarks/2026-11-01-waterfall-frontier/results/waterfall.json), 20 public v0.3 multi-user tasks x 2 repetitions). Pi and Gemini CLI did not run `waterfall-frontier-2026-11` and are marked `not measured` for billing classes.
 
-| Harness | Model | Trials | Requests | USD / trial | Uncached input | Cache write (5m) | Cache write (1h) | Cache read | Output | Unknown (reservation) |
+| Harness | Model | Trials | Requests | USD / trial | Uncached input | Cache write (5m)* | Cache write (1h) | Cache read | Output | Unknown (reservation) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Claude Code | Opus 5.5 | 40 | 477 | $0.180 | 0.1% | 46.1% | 0.0% | 25.6% | 28.3% | 0.0% |
 | OpenClaw | Opus 5.5 | 40 | 560 | $0.345 | 0.0% | 62.8% | 0.0% | 21.0% | 16.1% | 0.0% |
 | Hermes Agent | Opus 5.5 | 40 | 458 | $0.190 | 0.1% | 44.5% | 0.0% | 29.0% | 26.4% | 0.0% |
 | QM | Opus 5.5 | 40 | 397 | $0.138 | 0.4% | 0.2% | 63.8% | 15.1% | 20.6% | 0.0% |
-| Codex | GPT-6.1 Sol | 40 | 465 | $0.117 | 0.1% | 81.3% | 0.0% | 11.7% | 6.9% | 0.0% |
-| OpenClaw | GPT-6.1 Sol | 40 | 486 | $0.225 | 0.0% | 45.8% | 0.0% | 6.6% | 31.4% | 16.1% |
-| Hermes Agent | GPT-6.1 Sol | 40 | 668 | $0.141 | 0.1% | 76.4% | 0.0% | 16.4% | 7.1% | 0.0% |
+| Codex | GPT-6.1 Sol* | 40 | 465 | $0.117 | 0.1% | 81.3%* | 0.0% | 11.7% | 6.9% | 0.0% |
+| OpenClaw | GPT-6.1 Sol* | 40 | 486 | $0.225 | 0.0% | 45.8%* | 0.0% | 6.6% | 31.4% | 16.1% |
+| Hermes Agent | GPT-6.1 Sol* | 40 | 668 | $0.141 | 0.1% | 76.4%* | 0.0% | 16.4% | 7.1% | 0.0% |
 | Pi | Opus 5.5 / GPT-6.1 Sol | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured |
 | Gemini CLI | Gemini 4 Carbon | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured |
 
+*OpenAI Responses (`GPT-6.1 Sol`) caches prompts automatically and has no separate 5-minute cache-write billing class: the metering proxy books every uncached prompt token as a cache write ($2.50 per million), so the `Cache write (5m)*` column carries uncached prompt input on Sol rows (45.8% to 81.3% of each Sol cell's dollars, per [waterfall-frontier-2026-11](../benchmarks/2026-11-01-waterfall-frontier/report.md)) rather than Anthropic 5-minute cache writes.
+
 Historical held-out billing split on Sonnet ([m3-heldout-2026-10](../benchmarks/2026-10-24-m3-heldout/report.md), [split](cost/m3-heldout-2026-10.split.json), 100 trials per harness):
 
-| Harness | Requests | USD / request | Cache writes | Cache reads | Output | Uncached input |
+| Harness | Requests | USD / request | Cache writes (inferred)* | Cache reads | Output | Uncached input |
 |---|---:|---:|---:|---:|---:|---:|
 | OpenClaw | 909 | $0.0190 | 54.4% | 33.0% | 12.6% | 0.0% |
 | Hermes Agent | 1,056 | $0.0116 | 33.9% | 46.2% | 19.9% | 0.0% |
 | QM | 534 | $0.0114 | 49.1% | 36.9% | 13.9% | 0.0% |
+
+*Assumption from `m3-heldout-2026-10.split.json`: cache writes inferred from actual_usd at the 5-minute cache-write price (details in [docs/harness-anatomy/README.md](README.md)).
 
 ### Documented prompt-cache busters and caching mechanics
 

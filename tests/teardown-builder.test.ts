@@ -83,6 +83,13 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     expect(md).toContain('14/14 QM Opus, 9/9 Claude Code Opus');
     expect(md).toContain('24/24 OpenClaw Carbon, and 12/12 Hermes Carbon');
     expect(md).toContain('Pi and Gemini CLI tied at $1.59 per solve (1.00x [0.83x, 1.21x])');
+    // Sol OpenAI-wire cache_write caveat and m3 inferred-cache-write assumption
+    if (data.billingSplit.some((b) => b.model.includes('Sol'))) {
+      expect(md).toContain('GPT-6.1 Sol*');
+      expect(md).toContain('books every uncached prompt token as a cache write ($2.50 per million)');
+    }
+    expect(md).toContain('| Harness | Requests | USD / request | Cache writes (inferred)* |');
+    expect(md).toContain(data.m3Assumption);
     expect(md).toContain('(matching 0 of 426 cache-writing calls');
   });
 
