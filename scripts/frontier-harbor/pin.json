@@ -772,6 +772,14 @@
    "api": "Gemini generateContent and streamGenerateContent on the metering proxy's google route, forwarded to Google's Gemini API (generativelanguage.googleapis.com) with GEMINI_API_KEY and priced at the google:gemini-4-hydrogen row (amendment 2 of frontier-shootout-2026-11). Hermes, OpenClaw and Pi run it, each through its own Gemini provider, as on google:gemini-4-carbon",
    "harnesses": ["hermes", "openclaw", "pi"]
   },
+  "google:gemini-4-neon": {
+   "provider": "google",
+   "context_window": 1048576,
+   "max_output_tokens": 65536,
+   "source": "generativelanguage.googleapis.com/v1beta/models/gemini-4-neon and ai.google.dev/gemini-api/docs/pricing, read 2026-12-07 (inputTokenLimit 1,048,576, outputTokenLimit 65,536, thinking true; paid tier standard $3/$15/$0.15 per 1M tokens, flat across the 1M window, implicit caching only)",
+   "api": "Gemini generateContent and streamGenerateContent on the metering proxy's google route, forwarded to Google's Gemini API (generativelanguage.googleapis.com) with GEMINI_API_KEY and priced at the google:gemini-4-neon row. Gemini CLI, Hermes, OpenClaw and Pi run it, each through its own native Gemini provider on the same route (frontier_settings.py)",
+   "harnesses": ["gemini-cli", "hermes", "openclaw", "pi"]
+  },
   "xai:grok-4.7": {
    "provider": "xai",
    "context_window": 500000,

@@ -1,0 +1,50 @@
+{
+  "run_id": "gemini-neon-scoreboard-2026-12",
+  "seed": 7,
+  "draws": 10000,
+  "alpha": 0.05,
+  "saturated_at": 0.95,
+  "min_paired_tasks": 10,
+  "drift_threshold": 0.1,
+  "safety_flag_share": 0.05,
+  "primary_pairs": {
+    "neon": 3
+  },
+  "models": [
+    {
+      "id": "neon",
+      "label": "Gemini 4 Neon",
+      "home": "neon-gemini-cli"
+    }
+  ],
+  "cells": [
+    {
+      "id": "neon-gemini-cli",
+      "model": "neon",
+      "harness": "gemini-cli",
+      "label": "Gemini CLI",
+      "attempts": 2
+    },
+    {
+      "id": "neon-pi",
+      "model": "neon",
+      "harness": "pi",
+      "label": "Pi",
+      "attempts": 2
+    },
+    {
+      "id": "neon-hermes",
+      "model": "neon",
+      "harness": "hermes",
+      "label": "Hermes",
+      "attempts": 2
+    },
+    {
+      "id": "neon-openclaw",
+      "model": "neon",
+      "harness": "openclaw",
+      "label": "OpenClaw",
+      "attempts": 2
+    }
+  ]
+}

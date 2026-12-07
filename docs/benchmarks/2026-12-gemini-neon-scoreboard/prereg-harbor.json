@@ -1,0 +1,91 @@
+{
+  "schema": "frontier-harbor/1",
+  "run_id": "gemini-neon-scoreboard-2026-12",
+  "task_list": {
+    "file": "scripts/frontier-harbor/pin.json"
+  },
+  "shared_order_seed": "harn50-frontier-2026-11-07",
+  "cap_usd": 490,
+  "reserve_usd": 50,
+  "concurrency": 2,
+  "cells": [
+    {
+      "id": "neon-gemini-cli",
+      "model": "google:gemini-4-neon",
+      "harness": "gemini-cli",
+      "attempts": 2,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 1
+    },
+    {
+      "id": "neon-pi",
+      "model": "google:gemini-4-neon",
+      "harness": "pi",
+      "attempts": 2,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 2
+    },
+    {
+      "id": "neon-hermes",
+      "model": "google:gemini-4-neon",
+      "harness": "hermes",
+      "attempts": 2,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 3
+    },
+    {
+      "id": "neon-openclaw",
+      "model": "google:gemini-4-neon",
+      "harness": "openclaw",
+      "attempts": 2,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 4
+    }
+  ],
+  "shards": [
+    {
+      "name": "s01-gemini-cli",
+      "cells": [
+        "neon-gemini-cli"
+      ],
+      "lease_usd": 220
+    },
+    {
+      "name": "s02-pi",
+      "cells": [
+        "neon-pi"
+      ],
+      "lease_usd": 60
+    },
+    {
+      "name": "s03-hermes",
+      "cells": [
+        "neon-hermes"
+      ],
+      "lease_usd": 70
+    },
+    {
+      "name": "s04-openclaw",
+      "cells": [
+        "neon-openclaw"
+      ],
+      "lease_usd": 90
+    }
+  ]
+}

@@ -498,10 +498,10 @@ PI_ARGON_ROW = {
 PI_OPENROUTER_MODELS["google/gemini-4-carbon"] = PI_ARGON_ROW
 PI_OPENROUTER_MODELS["google/gemini-4-hydrogen"] = PI_ARGON_ROW
 PI_CATALOG_ROW = {"google/gemini-4-carbon": "chat:google/gemini-4-argon", "google/gemini-4-hydrogen": "chat:google/gemini-4-argon"}
-# Pi 1.5.0's google catalog (pi-ai dist/providers/data/google.json) has no Gemini 4 Carbon or Hydrogen row; both take its Gemini 4
+# Pi 1.5.0's google catalog (pi-ai dist/providers/data/google.json) has no Gemini 4 Carbon, Hydrogen, or Neon row; all three take its Gemini 4
 # Argon row ("chat:gemini-4-argon", api google-generative-ai), the same family on the same API: its thinkingLevelMap, and no compat.
 PI_GOOGLE_ARGON_ROW = {"thinkingLevelMap": {"off": None, "minimal": None, "low": "low", "medium": "medium", "high": "high", "xhigh": None, "max": None}}
-PI_GOOGLE_MODELS = {"gemini-4-carbon": PI_GOOGLE_ARGON_ROW, "gemini-4-hydrogen": PI_GOOGLE_ARGON_ROW}
+PI_GOOGLE_MODELS = {"gemini-4-carbon": PI_GOOGLE_ARGON_ROW, "gemini-4-hydrogen": PI_GOOGLE_ARGON_ROW, "gemini-4-neon": PI_GOOGLE_ARGON_ROW}
 # Pi 1.5.0's own catalog row for Grok 4.7 on its xai provider (pi-ai dist/providers/data/xai.json, "chat:grok-4.7", api
 # openai-responses): its thinkingLevelMap and compat. Harbor's custom provider skips the catalog, so the entry carries them.
 PI_XAI_MODELS = {
@@ -1321,7 +1321,7 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
                 differences_from_pin=[
                     "Harbor 0.24.0's stock Pi class at the Pi release our pin runs (1.5.0)",
                     "provider harbor-endpoint, a custom provider agents.py writes, on api google-generative-ai as Pi's own google provider uses, baseUrl the proxy's google route followed by /v1beta and apiKey $GEMINI_API_KEY (the per-trial token, sent as x-goog-api-key), instead of Pi's built-in google provider at Google's host (amendment 2 of frontier-shootout-2026-11)",
-                    "the model entry carries the thinkingLevelMap of Pi's Gemini 4 Argon row (pi-ai dist/providers/data/google.json, chat:gemini-4-argon), since Pi 1.5.0's google catalog has no Carbon or Hydrogen row; Pi sends a thoughtSignature back only to the same provider and model and only when it is valid base64, both true here",
+                    "the model entry carries the thinkingLevelMap of Pi's Gemini 4 Argon row (pi-ai dist/providers/data/google.json, chat:gemini-4-argon), since Pi 1.5.0's google catalog has no Carbon, Hydrogen, or Neon row; Pi sends a thoughtSignature back only to the same provider and model and only when it is valid base64, both true here",
                     "contextWindow %d and maxTokens %d (the pin.json model row); no Pi pin of ours covers Gemini" % (cw, mo),
                 ])
         if spec["provider"] == "xai":

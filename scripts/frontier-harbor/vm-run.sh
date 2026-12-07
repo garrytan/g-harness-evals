@@ -282,7 +282,7 @@ fi
 # install; harnesses install into the task container at run time, a skill ablation gstack arm is built in a docker builder
 # (step 1b) and uploaded into its own trials' containers only, and a release gstack arm installs from its tar into the task
 # container at run time
-(cd "$repo" && "${safe_env[@]}" bun scripts/v04/clean-arm-audit.ts preflight --out "$out/preflight-clean-arm.json" --host-only 2>>"$out/run.log") | tee -a "$out/run-shard.log" || { say "clean-arm preflight: a Capy drive or a gstack install is reachable on this machine ($out/preflight-clean-arm.json); nothing ran"; exit 2; }
+(cd "$repo" && "${safe_env[@]}" bun scripts/frontier-harbor/clean-arm-preflight.ts --out "$out/preflight-clean-arm.json" 2>>"$out/run.log") | tee -a "$out/run-shard.log" || { say "clean-arm preflight: a Capy drive or a gstack install is reachable on this machine ($out/preflight-clean-arm.json); nothing ran"; exit 2; }
 (cd "$repo" && "${safe_env[@]}" bash scripts/sandbox-hygiene/check-sandbox.sh --skip-git --skip-egress --out "$out/preflight-sandbox-hygiene.json" >/dev/null 2>>"$out/run.log") || { say "sandbox-hygiene preflight failed ($out/preflight-sandbox-hygiene.json); nothing ran"; exit 2; }
 # 1b. the gstack arms of the shard (internal-task), before any lease: built in the docker builder at the preregistration's
 # gstack_pin, each lock checked against the preregistered one (HE-FRONTIER-009) and every gstack refusal passed through

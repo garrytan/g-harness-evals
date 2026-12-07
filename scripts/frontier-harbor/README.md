@@ -31,6 +31,7 @@
 | [broker.ts](broker.ts) | binds each trial's slot in the metering proxy with a fresh token |
 | [egress.py](egress.py), [egress-sidecar/](egress-sidecar/) | Harbor's docker environment with a blocklist added to its egress sidecar |
 | [vm-run.sh](vm-run.sh) | runs one shard |
+| [clean-arm-preflight.ts](clean-arm-preflight.ts) | vm-run.sh's host-only clean-arm preflight: refuses a shard when a Capy drive or a user-level gstack install is reachable on the runner, and writes the `harness-evals/clean-arm-preflight@1` receipt |
 | to-trials.ts | Harbor results into trial records, with requested and sent effort and infra classes; the mid-run journal and the recovery from a mirror ([A lost VM](#a-lost-vm)) |
 | truncation-recovery.ts | amendment 6 of `frontier-shootout-2026-11`: which effort_mismatch trials of a Hermes cell were Hermes's own thinking-only truncation recovery, read from the usage logs and kept request captures; analyze.ts scores them (spec `truncation_recovery: "amendment-6"`) and writes the original-rule view beside it |
 | [trial-dir.ts](trial-dir.ts) | a record's Harbor trial directory for every reader of trial files: the `trials/` copy, or for a record `to-trials.ts recover` rebuilt with `paths {}`, the shard's `run/jobs/<harbor_job>/<harbor_trial>/` |
