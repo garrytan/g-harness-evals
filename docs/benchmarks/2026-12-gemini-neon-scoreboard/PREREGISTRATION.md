@@ -19,9 +19,10 @@ Written 2026-12-07 before any counted trial; frozen when merged to `main`. Machi
 ## Stage 0
 
 - Unforced activation: 100.0% (16 of 16 live trials executed native `google:gemini-4-neon` tool loops with `thinking_level: high` on all 179 model calls and `thoughtSignature` replay on all 163 multi-turn requests)
-- Baseline pass rate: 43.8% (7 of 16 scored trials passed on 4 non-trivial tasks: `feal-linear-cryptanalysis`, `feal-differential-cryptanalysis`, `nginx-request-logging`, and `configure-git-webserver`, well below the 75% ceiling)
+- Baseline pass rate: 43.8% (7 of 16 scored trials passed on 4 non-trivial tasks: `feal-linear-cryptanalysis`, `feal-differential-cryptanalysis`, `nginx-request-logging`, and `configure-git-webserver`, well below the 75% ceiling; 58.3%, 7 of 12, excluding 4 Google safety-filter stops)
 - Plain-arm false-positive marker rate: 0.0% (0 of 16 trials showed any external skill, drive, or hosted web-tool contamination; clean-arm and sandbox-hygiene preflights passed)
-- Stage-0 spend: $9.00 ($9.003745 reconciled to $0.000000 across `ledger.sqlite`, `proxy-usage.ndjson`, and `trials.jsonl`; 85.0% implicit cache hit rate; zero auth, container, proxy, timeout, or infrastructure errors)
+- Stage-0 spend: $9.00 ($9.003745 reconciled to $0.000000 across `ledger.sqlite`, `proxy-usage.ndjson`, and `trials.jsonl`; 85.0% implicit cache hit rate; 15 of 16 trials completed cleanly and 1 ended in an OpenClaw harness error after a `PROHIBITED_CONTENT` safety stop, with 0 infrastructure, container, auth, or timeout errors)
+- Stage-0 safety stops: 25.0% (4 of 16 trials: 3 `blockReason:OTHER` on FEAL cryptanalysis in Pi and `configure-git-webserver` in Gemini CLI, plus 1 `PROHIBITED_CONTENT` in OpenClaw). Two of the four Stage-0 tasks are cryptanalysis tasks that disproportionately trigger Google filters; if any harness exceeds 5% across the 52 counted tasks, the scoreboard flags safety-filter sensitivity and publishes both primary and safety-excluded pass rates.
 - Stage-0 receipt: stage0-receipt.json
 - Stage-0 receipt sha256: 43f29367e8cea8e68baa47570cdddf23ce58ff0a0875482174f0ccb326c1db71
 
@@ -34,7 +35,7 @@ Written 2026-12-07 before any counted trial; frozen when merged to `main`. Machi
 | neon-hermes | $70 | $7.00 |
 | neon-openclaw | $90 | $9.00 |
 
-- Part under test ran: yes (all four native-Google harnesses installed at their pinned versions, completed 4/4 keyless fake-upstream trials and 16/16 live Stage-0 trials at `thinking_level: high`, and passed deterministic container grading with 0 infrastructure faults)
+- Part under test ran: yes (all four native-Google harnesses installed at their pinned versions, passed 4/4 keyless fake-upstream trials, executed 16/16 live Stage-0 trials at `thinking_level: high` with 15 completed and 1 safety-triggered OpenClaw harness error, and graded deterministically with 0 infrastructure faults)
 - Tasks can be supplied: yes (all 52 public Terminal-Bench 2.1 tasks are pinned by tree digest `76b4a01e975d` in [scripts/frontier-harbor/pin.json](../../../scripts/frontier-harbor/pin.json) at commit `d49e28f1e4dd`, and all 4 Stage-0 tasks materialized and graded cleanly)
 
 ## Design, pins, and scoreboard plan
