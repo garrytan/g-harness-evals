@@ -87,6 +87,9 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     expect(md).toContain('Pi and Gemini CLI tied on token-priced cost at $1.59 per solve (1.00x [0.83x, 1.21x]; metered cost including unreturned-stream reservation charges was $2.55 on Gemini CLI vs $1.90 on Pi)');
     expect(md).toContain('missing-as-fail lower bound is **+6.6 pts [-1.3 pts, +14.5 pts]**');
     expect(md).toContain('Hard truncation sharply degrades compliance (Codex drops by half, OpenClaw by a third)');
+    expect(md).toContain('from 100.0% to 40.7% (matched n=18 pairs)');
+    expect(md).toContain('unbound-bot read refusal (which stopped reads while still allowing writes: 42/42');
+    expect(md).toContain('in a permitted member channel before the ask');
     // Mutating Gemini CLI safety-stop overlap dynamically updates both the footnote and Gemini CLI row
     const safetyMut = structuredClone(data);
     const gemRow = safetyMut.matchedCost.find((r) => r.model === 'Gemini 4 Carbon' && r.harness === 'Gemini CLI');
