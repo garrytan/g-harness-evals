@@ -96,11 +96,11 @@
           <div class="control-row control-grid-2">
             <div class="select-wrap">
               <label for="model-filter" class="control-label">Model</label>
-              <select id="model-filter" class="select-input"></select>
+              <select id="model-filter" class="select-input" disabled></select>
             </div>
             <div class="select-wrap">
               <label for="setup-filter" class="control-label">Harness / Setup</label>
-              <select id="setup-filter" class="select-input"></select>
+              <select id="setup-filter" class="select-input" disabled></select>
             </div>
           </div>
         </div>
@@ -139,7 +139,6 @@
             <table class="data-table" id="benchmark-table">
               <thead>
                 <tr>
-                  <th data-sort="rank">Rank</th>
                   <th data-sort="harness">Harness</th>
                   <th data-sort="model">Model</th>
                   <th data-sort="setup">Setup</th>
@@ -208,7 +207,8 @@
             <option value="KEEP">KEEP</option>
             <option value="FIX-METHOD">FIX-METHOD</option>
             <option value="CUT-CANDIDATE">CUT-CANDIDATE</option>
-            <option value="none">Descriptive / unscored</option>
+            <option value="INCONCLUSIVE">INCONCLUSIVE</option>
+            <option value="none">Descriptive / multi-verdict</option>
           </select>
         </div>
 
@@ -225,7 +225,7 @@
           <ul class="glossary-list">
             <li><strong>Pareto frontier (point estimates):</strong> setups where no other visible setup in the same benchmark is both cheaper per solve and equal or higher on pass rate. The dashed curve ignores intervals; read the 95% crosshairs, Call text, and linked report for paired significance.</li>
             <li><strong>95% range [low, high]:</strong> task-clustered bootstrap interval resampled by task so a few lucky tasks cannot narrow uncertainty.</li>
-            <li><strong>Rank &amp; pass-rate guard (§):</strong> same-model harnesses ranked by paired cost per solved task; rank 1 requires not trailing the model's pass-rate leader.</li>
+            <li><strong>Official same-model rankings:</strong> published exclusively in <a href="https://github.com/garrytan/g-harness-evals/blob/main/README.md#harness-rankings" target="_blank" rel="noopener noreferrer">README.md</a> (ranked by paired cost per solved task with a pass-rate guard on rank 1). This explorer plots intervals, costs, and point-estimate Pareto curves without adding separate ranks.</li>
             <li><strong>Inline corrected cost (‡):</strong> recomputed from trial records after published billing corrections so dollar figures match paired ratios.</li>
             <li><strong>Verdicts:</strong> <code>KEEP</code> helps on frontier models; <code>FIX-METHOD</code> means the test hit a named fault; <code>CUT-CANDIDATE</code> did not beat the plain baseline.</li>
           </ul>

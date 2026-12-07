@@ -69,6 +69,13 @@ describe('scoreboard site generator', () => {
     });
     expect(res.status).toBe(1);
     expect(res.stderr).toContain('data.json');
+
+    // Extra unexpected publishable files in docs/site must also fail --check
+    checkOrWriteSite(ROOT, dir, false);
+    writeFileSync(join(dir, 'obsolete.html'), '<h1>stale</h1>');
+    const extra = checkOrWriteSite(ROOT, dir, true);
+    expect(extra.ok).toBe(false);
+    expect(extra.drifted).toContain('unexpected:obsolete.html');
   });
 
   test('data.json satisfies schema, covers all 5 categories, and matches buildAll scoreboard rows', () => {
@@ -111,23 +118,28 @@ describe('scoreboard site generator', () => {
       }
     }
 
-    // Regression guard: INCONCLUSIVE planned verdict must not be overwritten by a Why-null subsection
+    // Regression guard: INCONCLUSIVE planned verdict stays INCONCLUSIVE, distinct from Descriptive / null
     const rev = data.studies.find((s) => s.folder === '2026-12-review-proven-bugs');
     expect(rev).toBeDefined();
-    expect(rev!.verdict).toBeNull();
+    expect(rev!.verdict).toBe('INCONCLUSIVE');
 
-    // Regression guard: unindexed folders never count as indexed frontier studies, and multi-verdict reports stay null
+    // Regression guard: unindexed folders never count as indexed frontier studies, multi-verdict stays null, dev checks stay in method
     expect(data.studies.filter((s) => !s.indexed && s.grade === 'frontier')).toEqual([]);
     expect(data.stats.frontier_studies_count).toBe(data.studies.filter((s) => s.indexed && s.grade === 'frontier').length);
     const h10 = data.studies.find((s) => s.folder === '2026-11-20-h10-rule-placement-rerun');
     expect(h10).toBeDefined();
     expect(h10!.verdict).toBeNull();
+    for (const f of ['2026-11-09-regression-canary', '2026-11-10-harness-zero-h2h-recall-rerun']) {
+      const s = data.studies.find((x) => x.folder === f)!;
+      expect(s).toBeDefined();
+      expect(s.category).toBe('method');
+    }
   });
 
   test('hand-built benchmarks match their committed analysis.json and export.json numbers exactly', () => {
     const foldAna = JSON.parse(
       readFileSync(join(ROOT, 'docs/benchmarks/2026-11-30-context-folding/results/analysis/analysis.json'), 'utf8'),
-    ) as { cells: { cell: string; scored: number; passes: number; usd: number }[] };
+    ) as { cells: { cell: string; trials: number; scored: number; passes: number; usd: number }[] };
     const foldBench = data.benchmarks.find((b) => b.id === 'context-folding-2026-12')!;
     expect(foldBench.rows.length).toBe(foldAna.cells.length);
     for (const c of foldAna.cells) {
@@ -135,26 +147,32 @@ describe('scoreboard site generator', () => {
       expect(row).toBeDefined();
       expect(row.passes).toBe(c.passes);
       expect(row.scored).toBe(c.scored);
-      expect(row.usd_per_trial).toBeCloseTo(c.usd / c.scored, 4);
+      expect(row.usd_per_trial).toBeCloseTo(c.usd / c.trials, 4);
       expect(row.usd_per_solved!).toBeCloseTo(c.usd / c.passes, 4);
     }
 
     const rtpExp = JSON.parse(
       readFileSync(join(ROOT, 'docs/benchmarks/2026-12-return-to-project/sealed-results/export.json'), 'utf8'),
-    ) as { cells: Record<string, { n: number; passes: number; usd_total: number }> };
+    ) as { cells: Record<string, { n: number; excluded: number; passes: number; usd_total: number }> };
     const rtpBench = data.benchmarks.find((b) => b.id === 'return-to-project-2026-12')!;
     for (const row of rtpBench.rows) {
       const src = rtpExp.cells[row.id]!;
       expect(src).toBeDefined();
       expect(row.passes).toBe(src.passes);
       expect(row.scored).toBe(src.n);
+      expect(row.usd_per_trial).toBeCloseTo(src.usd_total / (src.n + src.excluded), 4);
       if (src.passes > 0) expect(row.usd_per_solved!).toBeCloseTo(src.usd_total / src.passes, 4);
     }
 
-    // Every recipe snippet matches its expected playbook code block
+    const reviewBench = data.benchmarks.find((b) => b.id === 'review-proven-bugs-2026-12')!;
+    expect(reviewBench.caveats.join(' ')).toContain('excludes clean-PR reviews');
+
+    // Every recipe snippet matches its expected playbook code block and activates he-fold contextEngine
     expect(data.recipes.find((r) => r.slug === 'project-memory-notes')!.snippet).toContain('This work goes on over several sessions');
     expect(data.recipes.find((r) => r.slug === 'owner-identity-card')!.snippet).toContain('# Owner:');
-    expect(data.recipes.find((r) => r.slug === 'context-folding')!.snippet).toContain('"he-fold"');
+    const foldSnippet = data.recipes.find((r) => r.slug === 'context-folding')!.snippet;
+    expect(foldSnippet).toContain('"he-fold"');
+    expect(foldSnippet).toContain('"contextEngine"');
     expect(data.recipes.find((r) => r.slug === 'rule-placement-and-hooks')!.snippet).toContain('UserPromptSubmit');
   });
 
@@ -216,6 +234,8 @@ describe('scoreboard site generator', () => {
     };
     expect(wf.permissions).toEqual({ contents: 'read', pages: 'write', 'id-token': 'write' });
     expect(wf.concurrency['cancel-in-progress']).toBe(true);
+    expect(wf.concurrency.group).toContain("refs/heads/main");
+    expect((wf.jobs.deploy as { if?: string }).if).toContain("refs/heads/main");
     expect(wf.jobs.deploy['runs-on']).toBe('ubuntu-latest');
     const upload = wf.jobs.deploy.steps.find((s) => s.uses?.startsWith('actions/upload-pages-artifact@'));
     expect(upload?.with?.path).toBe('docs/site');

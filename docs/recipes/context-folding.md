@@ -1,8 +1,8 @@
 # Recipe: Deterministic Context Folding + `unfold(id)`
 
-**We learned that deterministically folding finished tool outputs into short, labelled digests with an `unfold(id)` tool keeps coding pass rates flat while cutting spend per trial by 27% and cost per solved issue by 28%. On GPT-6.2 Sol, adding an 85% budget warning and a model-called `context_compact` tool lifted pass rate by +7.9 percentage points and cut cost per solve roughly in half.**
+**We learned that deterministically folding finished tool outputs into short, labelled digests with an `unfold(id)` tool keeps coding pass rates flat while cutting spend per trial by 27% and cost per solved issue by 28%. On GPT-6.2 Sol, adding an 85% budget warning and a model-called `context_compact` tool cut cost per solve roughly in half (0.48x, holding under both sensitivity bounds) and lifted pass rate by +7.9 percentage points in the disclosed 16-trial top-up analysis.**
 
-Source report: [context-folding](../benchmarks/2026-11-30-context-folding/report.md) (76 scored real GitHub issues from SWE-rebench, 1,440 counted trials in OpenClaw 2026.11.12 under a 64,000-token input cap, with a disclosed 16-trial top-up; worst-case bounds without the top-up give the same ship decisions).
+Source report: [context-folding](../benchmarks/2026-11-30-context-folding/report.md) (76 scored real GitHub issues from SWE-rebench, 1,440 counted trials in OpenClaw 2026.11.12 under a 64,000-token input cap). Note: read strictly as preregistered, 16 budget-stopped trials left the run with no decision; spend reductions survived both worst-case bounds, while the Sol pass-rate gain moved from +7.9 [+0.7, +15.8] (top-up) to +6.6 [-1.3, +14.5] under the missing-as-fails bound.
 
 ## Measured impact (64K input cap)
 
@@ -33,16 +33,49 @@ Instead of asking an LLM to summarize old conversation history when the prompt a
 
 ## Copy-paste implementation snippet (any custom harness)
 
+**Isolation note:** The benchmark plugin under `scripts/frontier-harbor/context-arms/he-fold/index.js` ran inside single-session isolated containers and uses an in-process map. In any shared or multi-session agent service, always bind spilled tool outputs to a **private per-session directory** (`0o700`), enforce session ownership on `unfold`, and delete the directory when the session closes so one conversation can never read another's tool output.
+
 ```ts
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export interface FoldConfig {
-  dir: string;        // e.g. '/tmp/he-fold' or a session-scoped scratch dir
   target?: number;    // default 0.5 (shrink messages to 50% of available room)
   keepSteps?: number; // default 2 (keep tool results from the last 2 assistant tool-call steps)
   minChars?: number;  // default 600 (do not fold tiny outputs)
   unfoldCap?: number; // default 12000 (prevent a single unfold from blowing the budget again)
+}
+
+export function createSessionFoldStore(sessionId: string, baseDir = tmpdir()) {
+  const dir = mkdtempSync(join(baseDir, 'he-fold-session-'));
+  chmodSync(dir, 0o700);
+  const owned = new Set<string>();
+  let seq = 0;
+
+  return {
+    spill(ownerSessionId: string, body: string): string {
+      if (ownerSessionId !== sessionId) throw new Error('Cross-session fold write refused');
+      const id = `f${++seq}-${randomUUID().slice(0, 8)}`;
+      writeFileSync(join(dir, `${id}.txt`), body, { flag: 'wx', mode: 0o600 });
+      owned.add(id);
+      return id;
+    },
+    unfold(ownerSessionId: string, id: string, cap = 12000): string {
+      if (ownerSessionId !== sessionId || !owned.has(id)) {
+        return `No folded output has id ${JSON.stringify(id)} for this session.`;
+      }
+      const body = readFileSync(join(dir, `${id}.txt`), 'utf8');
+      return body.length > cap
+        ? `${body.slice(0, cap)}\n[unfold cut this output at ${cap} of ${body.length} chars]`
+        : body;
+    },
+    cleanup(): void {
+      owned.clear();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
 }
 
 export function formatFoldDigest(id: string, toolName: string, isError: boolean, body: string): string {
@@ -57,34 +90,26 @@ export function formatFoldDigest(id: string, toolName: string, isError: boolean,
     `. Call unfold with id "${id}" to read it in full.]`
   );
 }
-
-export function spillOutput(dir: string, id: string, body: string): void {
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${id}.txt`), body, { flag: 'wx' });
-}
-
-export function unfoldOutput(dir: string, id: string, cap = 12000): string {
-  if (!/^f\d+$/.test(id)) return `No folded output has id ${JSON.stringify(id)}.`;
-  try {
-    const body = readFileSync(join(dir, `${id}.txt`), 'utf8');
-    return body.length > cap
-      ? `${body.slice(0, cap)}\n[unfold cut this output at ${cap} of ${body.length} chars]`
-      : body;
-  } catch {
-    return `No folded output has id ${JSON.stringify(id)}.`;
-  }
-}
 ```
 
 ### OpenClaw plugin configuration (`he-fold`)
 
+`he-fold` is a local plugin from this repository (`scripts/frontier-harbor/context-arms/he-fold/`), not a built-in OpenClaw engine. As in [`scripts/frontier-harbor/context_arms.py`](../../scripts/frontier-harbor/context_arms.py), your `openclaw.json` must load the plugin path, select `he-fold` in `plugins.slots.contextEngine`, and pass its entry settings (use a private per-session `dir` in any shared host):
+
 ```json
 {
   "plugins": {
+    "load": {
+      "paths": ["/path/to/g-harness-evals/scripts/frontier-harbor/context-arms/he-fold"]
+    },
+    "slots": {
+      "contextEngine": "he-fold"
+    },
     "entries": {
       "he-fold": {
         "enabled": true,
         "config": {
+          "dir": "/path/to/private-session-fold-dir",
           "target": 0.5,
           "keep": 2,
           "unfoldCap": 12000

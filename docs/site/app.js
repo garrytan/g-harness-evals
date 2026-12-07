@@ -26,7 +26,7 @@
     showCi: true,
     logScale: false,
     selectedRowId: null,
-    sortKey: 'rank',
+    sortKey: 'usd_per_solved',
     sortDir: 1,
     studyQuery: '',
     studyCategory: 'all',
@@ -212,9 +212,6 @@
     var secLine = row.secondary_metric
       ? '<dt>' + escapeHtml(row.secondary_metric.label) + '</dt><dd>' + fmtPct(row.secondary_metric.value) + ' ' + fmtCiPct(row.secondary_metric.ci95) + '</dd>'
       : '';
-    var rankLine = row.rank !== null
-      ? '<dt>Rank (same model)</dt><dd>#' + row.rank + (row.pass_guarded ? ' (§ guarded)' : '') + '</dd>'
-      : '';
     var timeLine = row.wall_median_s !== null
       ? '<dt>Median time / try</dt><dd>' + row.wall_median_s.toFixed(1) + ' s</dd>'
       : '';
@@ -228,7 +225,6 @@
         '<dt>' + escapeHtml(bench.x_label) + '</dt><dd>' + fmtUsd(row.usd_per_solved) + (row.cost_corrected ? '‡' : '') + ' ' + fmtCiUsd(row.usd_per_solved_ci95) + '</dd>' +
         '<dt>Cost / trial</dt><dd>' + fmtUsd(row.usd_per_trial, 3) + '</dd>' +
         timeLine +
-        rankLine +
       '</dl>' +
       '<div class="tooltip-call">' + escapeHtml(row.call) + '</div>';
     tip.hidden = false;
@@ -273,7 +269,7 @@
       '<div class="insp-metrics">' +
         '<div class="insp-stat"><span class="k">Pass rate</span><span class="v">' + fmtPct(row.pass_rate) + '</span><span class="ci">' + (fmtCiPct(row.pass_ci95) || (row.passes + ' / ' + row.scored)) + '</span></div>' +
         '<div class="insp-stat"><span class="k">Cost / solve</span><span class="v">' + fmtUsd(row.usd_per_solved) + (row.cost_corrected ? '‡' : '') + '</span><span class="ci">' + (fmtCiUsd(row.usd_per_solved_ci95) || (fmtUsd(row.usd_per_trial, 3) + ' / try')) + '</span></div>' +
-        '<div class="insp-stat"><span class="k">Passes / scored</span><span class="v">' + row.passes + ' / ' + row.scored + '</span><span class="ci">' + (row.rank !== null ? 'Rank #' + row.rank : 'Unranked view') + '</span></div>' +
+        '<div class="insp-stat"><span class="k">Passes / scored</span><span class="v">' + row.passes + ' / ' + row.scored + '</span><span class="ci">' + (bench.has_ranks ? 'Ranks in README' : 'Unranked view') + '</span></div>' +
         '<div class="insp-stat"><span class="k">' + (row.secondary_metric ? escapeHtml(row.secondary_metric.label) : 'Median time') + '</span><span class="v">' +
           (row.secondary_metric ? fmtPct(row.secondary_metric.value) : (row.wall_median_s !== null ? row.wall_median_s.toFixed(1) + ' s' : 'n/a')) +
         '</span><span class="ci">' +
@@ -304,9 +300,16 @@
     });
 
     var harnesses = Array.from(new Set(rows.map(function (r) { return r.harness; })));
+    var visibleModels = new Set(rows.map(function (r) { return r.model; }));
     el('chart-legend').innerHTML = harnesses.map(function (h) {
       return '<span class="legend-item"><span class="legend-dot" style="background:' + colorFor(h) + '"></span>' + escapeHtml(h) + '</span>';
     }).join('');
+    var hint = document.querySelector('.chart-hint');
+    if (hint) {
+      hint.textContent = visibleModels.size > 1
+        ? 'Showing model-harness combinations across ' + visibleModels.size + ' models (select one model above to isolate harness effects)'
+        : 'Fixed-model harness comparison (point-estimate Pareto line; hover or click for 95% intervals)';
+    }
 
     if (!plotted.length) {
       svg.innerHTML = '<text x="' + (width / 2) + '" y="' + (height / 2) + '" text-anchor="middle" class="axis-title">No setups with positive solved cost match these filters.</text>';
@@ -499,9 +502,7 @@
     tbody.innerHTML = sorted.map(function (r) {
       var isP = paretoIds.has(r.id);
       var isSel = r.id === state.selectedRowId;
-      var rankTxt = r.rank !== null ? ('#' + r.rank + (r.pass_guarded ? '§' : '')) : '-';
       return '<tr data-rid="' + escapeHtml(r.id) + '" class="' + (isSel ? 'selected' : '') + '">' +
-        '<td class="num">' + escapeHtml(rankTxt) + '</td>' +
         '<td><span class="legend-dot" style="background:' + colorFor(r.harness) + ';margin-right:6px;"></span><strong>' + escapeHtml(r.harness) + '</strong>' + (isP ? '<span class="pareto-badge">Pareto</span>' : '') + '</td>' +
         '<td>' + escapeHtml(r.model) + '</td>' +
         '<td>' + escapeHtml(r.setup) + '</td>' +
@@ -553,32 +554,35 @@
   }
 
   function copyText(text, btn) {
-    function done() {
+    function flash(label, ok) {
       var prev = btn.textContent;
-      btn.textContent = 'Copied!';
-      btn.classList.add('copied');
+      btn.textContent = label;
+      if (ok) btn.classList.add('copied');
       setTimeout(function () {
         btn.textContent = prev;
         btn.classList.remove('copied');
-      }, 1500);
+      }, 1600);
     }
+    function done() { flash('Copied!', true); }
+    function fail() { flash('Copy failed', false); }
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done, fail); });
     } else {
-      fallbackCopy(text, done);
+      fallbackCopy(text, done, fail);
     }
   }
 
-  function fallbackCopy(text, cb) {
+  function fallbackCopy(text, onOk, onFail) {
     var ta = document.createElement('textarea');
     ta.value = text;
     ta.style.position = 'fixed';
     ta.style.opacity = '0';
     document.body.appendChild(ta);
     ta.select();
-    try { document.execCommand('copy'); } catch (e) {}
+    var ok = false;
+    try { ok = Boolean(document.execCommand('copy')); } catch (e) { ok = false; }
     document.body.removeChild(ta);
-    cb();
+    if (ok) onOk(); else onFail();
   }
 
   function renderRecipes() {
@@ -614,6 +618,7 @@
     if (v === 'KEEP') return '<span class="badge badge-keep">KEEP</span>';
     if (v === 'FIX-METHOD') return '<span class="badge badge-fix">FIX-METHOD</span>';
     if (v === 'CUT-CANDIDATE') return '<span class="badge badge-cut">CUT-CANDIDATE</span>';
+    if (v === 'INCONCLUSIVE') return '<span class="badge badge-fix">INCONCLUSIVE</span>';
     return '<span class="badge badge-neutral">Descriptive</span>';
   }
 
@@ -670,27 +675,33 @@
 
   function bindControls() {
     el('model-filter').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.model = e.target.value;
       renderChartAndTable(currentBenchmark());
     });
     el('setup-filter').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.setup = e.target.value;
       renderChartAndTable(currentBenchmark());
     });
     el('toggle-frontier').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.showFrontier = e.target.checked;
       renderChartAndTable(currentBenchmark());
     });
     el('toggle-ci').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.showCi = e.target.checked;
       renderChartAndTable(currentBenchmark());
     });
     el('toggle-log').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.logScale = e.target.checked;
       renderChartAndTable(currentBenchmark());
     });
     document.querySelectorAll('#benchmark-table th[data-sort]').forEach(function (th) {
       th.addEventListener('click', function () {
+        if (!state.data) return;
         var key = th.getAttribute('data-sort');
         if (state.sortKey === key) state.sortDir *= -1;
         else { state.sortKey = key; state.sortDir = key === 'pass_rate' ? -1 : 1; }
@@ -698,18 +709,22 @@
       });
     });
     el('study-search').addEventListener('input', function (e) {
+      if (!state.data) return;
       state.studyQuery = e.target.value;
       renderStudies();
     });
     el('study-category').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.studyCategory = e.target.value;
       renderStudies();
     });
     el('study-grade').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.studyGrade = e.target.value;
       renderStudies();
     });
     el('study-verdict').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.studyVerdict = e.target.value;
       renderStudies();
     });
@@ -732,6 +747,8 @@
     })
     .then(function (data) {
       state.data = data;
+      el('model-filter').disabled = false;
+      el('setup-filter').disabled = false;
       renderAllBenchmarkViews();
       renderRecipes();
       renderStudies();

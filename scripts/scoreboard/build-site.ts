@@ -7,7 +7,7 @@
 //   bun scripts/scoreboard/build-site.ts                    (write docs/site/)
 //   bun scripts/scoreboard/build-site.ts --check            (exit 1 when any file in docs/site/ differs)
 //   bun scripts/scoreboard/build-site.ts --out <dir>        (write to a custom directory)
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync , readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
   benchmarkFolders,
@@ -123,7 +123,7 @@ export interface SiteStudy {
   category: SiteCategory;
   grade: 'frontier' | 'method' | 'appendix' | 'unindexed';
   status: string;
-  verdict: 'KEEP' | 'FIX-METHOD' | 'CUT-CANDIDATE' | null;
+  verdict: 'KEEP' | 'FIX-METHOD' | 'CUT-CANDIDATE' | 'INCONCLUSIVE' | null;
   verdict_quote: string | null;
   summary: string;
   superseded_by: string | null;
@@ -363,7 +363,8 @@ function buildReturnToProjectBenchmark(root: string): SiteBenchmark {
     const a = agg.code_analysis.arms[id];
     if (!c || !a) throw new Error(`return-to-project missing cell ${id}`);
     const model = id.startsWith('cc-opus') ? 'Claude Opus 5.5' : 'GPT-6.2 Sol';
-    const usdPerTrial = c.n > 0 ? r4(c.usd_total / c.n) : 0;
+    const recorded = c.n + (c.excluded ?? 0);
+    const usdPerTrial = recorded > 0 ? r4(c.usd_total / recorded) : 0;
     const usdPerSolved = c.passes > 0 ? r4(c.usd_total / c.passes) : null;
     const callById: Record<string, string> = {
       'codex-sol-files': '+43.5 pts return score vs no memory; beats gbrain by +26.9 pts',
@@ -443,6 +444,7 @@ function buildContextFoldingBenchmark(root: string): SiteBenchmark {
       cell: string;
       model: string;
       arm: string;
+      trials: number;
       scored: number;
       passes: number;
       usd: number;
@@ -480,7 +482,7 @@ function buildContextFoldingBenchmark(root: string): SiteBenchmark {
     // d1-analyze.ts already writes c.usd as usage.usd minus usd_reserved; do not subtract twice.
     const netUsd = c.usd;
     const passRate = c.scored > 0 ? r4(c.passes / c.scored) : 0;
-    const usdPerTrial = c.scored > 0 ? r4(netUsd / c.scored) : 0;
+    const usdPerTrial = c.trials > 0 ? r4(netUsd / c.trials) : 0;
     const usdPerSolved = c.passes > 0 ? r4(netUsd / c.passes) : null;
     const modelName = prettifyModel(c.model);
     let call = 'baseline (OpenClaw 2026.11.12 built-in compaction at 64K cap)';
@@ -652,7 +654,7 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
     has_ranks: false,
     caveats: [
       'Planned overall verdict is INCONCLUSIVE for all three primary setups because 25 of 48 "clean" merged OSS control PRs actually held real, test-proven bugs.',
-      'Cost per caught bug reflects review spend across bug and clean sessions divided by caught bugs; see report for per-bug-PR spend ($6.02 vs $0.34 on Opus 5.5).',
+      'Cost per caught bug sums bug-PR sessions only (excludes clean-PR reviews), while Cost / trial shows the mean spend across all scored sessions (bug and clean). See report for per-bug-PR spend ($6.02 vs $0.34 on Opus 5.5).',
     ],
     cant_run: [],
     rows,
@@ -722,7 +724,11 @@ function firstHeadingAndSummary(md: string): { title: string; summary: string; v
       summary = cleaned;
     }
   }
-  const verdict: SiteStudy['verdict'] = !inconclusive && verdicts.size === 1 ? [...verdicts][0]! : null;
+  const verdict: SiteStudy['verdict'] = inconclusive
+    ? 'INCONCLUSIVE'
+    : verdicts.size === 1
+      ? [...verdicts][0]!
+      : null;
   return { title, summary, verdict };
 }
 
@@ -775,12 +781,13 @@ function compileStudies(root: string): SiteStudy[] {
       ? `docs/benchmarks/${folder}/reproduce.md`
       : null;
     const grade: SiteStudy['grade'] = 'unindexed';
+    const isMethod = /canary|dev check/i.test(parsed.title);
     studies.push({
       folder,
       date: dateFromFolder(folder),
       title: parsed.title || folder,
       question: parsed.title || folder,
-      category: inferCategory(folder, `${parsed.title} ${parsed.summary}`, grade),
+      category: isMethod ? 'method' : inferCategory(folder, `${parsed.title} ${parsed.summary}`, grade),
       grade,
       status: 'reported',
       verdict: parsed.verdict,
@@ -849,7 +856,7 @@ function compileRecipes(root: string): SiteRecipe[] {
       slug: 'context-folding',
       title: 'Deterministic context folding + unfold(id)',
       category: 'context-management',
-      impact: '-27% spend/trial (0.73x) at parity (+0.7 pts) · +7.9 pts & 0.48x cost/solve (context_compact, Sol)',
+      impact: '-27% spend/trial (0.73x) at parity (+0.7 pts) · 0.48x cost/solve & +7.9 pts top-up (context_compact, Sol)',
       when_to_use: 'Long coding sessions hitting tight token limits where LLM summaries fail or waste spend.',
       caveat: 'Measured at a 64K token cap; context_compact needs a host mid-turn rebuild call.',
       snippet_label: 'OpenClaw he-fold plugin config (see recipe for TypeScript digest helper)',
@@ -861,7 +868,7 @@ function compileRecipes(root: string): SiteRecipe[] {
       slug: 'rule-placement-and-hooks',
       title: 'Per-turn hooks, reader labels & explicit /review',
       category: 'multi-user',
-      impact: '29-30/30 rule compliance · 0/330 team leaks · +13.5 pts Opus / +11.3 pts particle-1 bug catches',
+      impact: '29-30/30 Sol (Claude Code: 29/30 file/sys, 22/30 hook) · 0/330 team leaks · +13.5 pts Opus / +11.3 pts particle-1 bug catches',
       when_to_use: 'Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.',
       caveat: 'Per-turn hooks raise spend 22% to 69% per turn; review verdict stayed INCONCLUSIVE on clean PR count.',
       snippet_label: 'Claude Code UserPromptSubmit hook (.claude/settings.json)',
@@ -1073,11 +1080,11 @@ function renderIndexHtml(data: SiteData): string {
           <div class="control-row control-grid-2">
             <div class="select-wrap">
               <label for="model-filter" class="control-label">Model</label>
-              <select id="model-filter" class="select-input"></select>
+              <select id="model-filter" class="select-input" disabled></select>
             </div>
             <div class="select-wrap">
               <label for="setup-filter" class="control-label">Harness / Setup</label>
-              <select id="setup-filter" class="select-input"></select>
+              <select id="setup-filter" class="select-input" disabled></select>
             </div>
           </div>
         </div>
@@ -1116,7 +1123,6 @@ function renderIndexHtml(data: SiteData): string {
             <table class="data-table" id="benchmark-table">
               <thead>
                 <tr>
-                  <th data-sort="rank">Rank</th>
                   <th data-sort="harness">Harness</th>
                   <th data-sort="model">Model</th>
                   <th data-sort="setup">Setup</th>
@@ -1185,7 +1191,8 @@ function renderIndexHtml(data: SiteData): string {
             <option value="KEEP">KEEP</option>
             <option value="FIX-METHOD">FIX-METHOD</option>
             <option value="CUT-CANDIDATE">CUT-CANDIDATE</option>
-            <option value="none">Descriptive / unscored</option>
+            <option value="INCONCLUSIVE">INCONCLUSIVE</option>
+            <option value="none">Descriptive / multi-verdict</option>
           </select>
         </div>
 
@@ -1202,7 +1209,7 @@ function renderIndexHtml(data: SiteData): string {
           <ul class="glossary-list">
             <li><strong>Pareto frontier (point estimates):</strong> setups where no other visible setup in the same benchmark is both cheaper per solve and equal or higher on pass rate. The dashed curve ignores intervals; read the 95% crosshairs, Call text, and linked report for paired significance.</li>
             <li><strong>95% range [low, high]:</strong> task-clustered bootstrap interval resampled by task so a few lucky tasks cannot narrow uncertainty.</li>
-            <li><strong>Rank &amp; pass-rate guard (§):</strong> same-model harnesses ranked by paired cost per solved task; rank 1 requires not trailing the model's pass-rate leader.</li>
+            <li><strong>Official same-model rankings:</strong> published exclusively in <a href="https://github.com/garrytan/g-harness-evals/blob/main/README.md#harness-rankings" target="_blank" rel="noopener noreferrer">README.md</a> (ranked by paired cost per solved task with a pass-rate guard on rank 1). This explorer plots intervals, costs, and point-estimate Pareto curves without adding separate ranks.</li>
             <li><strong>Inline corrected cost (‡):</strong> recomputed from trial records after published billing corrections so dollar figures match paired ratios.</li>
             <li><strong>Verdicts:</strong> <code>KEEP</code> helps on frontier models; <code>FIX-METHOD</code> means the test hit a named fault; <code>CUT-CANDIDATE</code> did not beat the plain baseline.</li>
           </ul>
@@ -1801,7 +1808,7 @@ function renderAppJs(): string {
     showCi: true,
     logScale: false,
     selectedRowId: null,
-    sortKey: 'rank',
+    sortKey: 'usd_per_solved',
     sortDir: 1,
     studyQuery: '',
     studyCategory: 'all',
@@ -1987,9 +1994,6 @@ function renderAppJs(): string {
     var secLine = row.secondary_metric
       ? '<dt>' + escapeHtml(row.secondary_metric.label) + '</dt><dd>' + fmtPct(row.secondary_metric.value) + ' ' + fmtCiPct(row.secondary_metric.ci95) + '</dd>'
       : '';
-    var rankLine = row.rank !== null
-      ? '<dt>Rank (same model)</dt><dd>#' + row.rank + (row.pass_guarded ? ' (§ guarded)' : '') + '</dd>'
-      : '';
     var timeLine = row.wall_median_s !== null
       ? '<dt>Median time / try</dt><dd>' + row.wall_median_s.toFixed(1) + ' s</dd>'
       : '';
@@ -2003,7 +2007,6 @@ function renderAppJs(): string {
         '<dt>' + escapeHtml(bench.x_label) + '</dt><dd>' + fmtUsd(row.usd_per_solved) + (row.cost_corrected ? '‡' : '') + ' ' + fmtCiUsd(row.usd_per_solved_ci95) + '</dd>' +
         '<dt>Cost / trial</dt><dd>' + fmtUsd(row.usd_per_trial, 3) + '</dd>' +
         timeLine +
-        rankLine +
       '</dl>' +
       '<div class="tooltip-call">' + escapeHtml(row.call) + '</div>';
     tip.hidden = false;
@@ -2048,7 +2051,7 @@ function renderAppJs(): string {
       '<div class="insp-metrics">' +
         '<div class="insp-stat"><span class="k">Pass rate</span><span class="v">' + fmtPct(row.pass_rate) + '</span><span class="ci">' + (fmtCiPct(row.pass_ci95) || (row.passes + ' / ' + row.scored)) + '</span></div>' +
         '<div class="insp-stat"><span class="k">Cost / solve</span><span class="v">' + fmtUsd(row.usd_per_solved) + (row.cost_corrected ? '‡' : '') + '</span><span class="ci">' + (fmtCiUsd(row.usd_per_solved_ci95) || (fmtUsd(row.usd_per_trial, 3) + ' / try')) + '</span></div>' +
-        '<div class="insp-stat"><span class="k">Passes / scored</span><span class="v">' + row.passes + ' / ' + row.scored + '</span><span class="ci">' + (row.rank !== null ? 'Rank #' + row.rank : 'Unranked view') + '</span></div>' +
+        '<div class="insp-stat"><span class="k">Passes / scored</span><span class="v">' + row.passes + ' / ' + row.scored + '</span><span class="ci">' + (bench.has_ranks ? 'Ranks in README' : 'Unranked view') + '</span></div>' +
         '<div class="insp-stat"><span class="k">' + (row.secondary_metric ? escapeHtml(row.secondary_metric.label) : 'Median time') + '</span><span class="v">' +
           (row.secondary_metric ? fmtPct(row.secondary_metric.value) : (row.wall_median_s !== null ? row.wall_median_s.toFixed(1) + ' s' : 'n/a')) +
         '</span><span class="ci">' +
@@ -2079,9 +2082,16 @@ function renderAppJs(): string {
     });
 
     var harnesses = Array.from(new Set(rows.map(function (r) { return r.harness; })));
+    var visibleModels = new Set(rows.map(function (r) { return r.model; }));
     el('chart-legend').innerHTML = harnesses.map(function (h) {
       return '<span class="legend-item"><span class="legend-dot" style="background:' + colorFor(h) + '"></span>' + escapeHtml(h) + '</span>';
     }).join('');
+    var hint = document.querySelector('.chart-hint');
+    if (hint) {
+      hint.textContent = visibleModels.size > 1
+        ? 'Showing model-harness combinations across ' + visibleModels.size + ' models (select one model above to isolate harness effects)'
+        : 'Fixed-model harness comparison (point-estimate Pareto line; hover or click for 95% intervals)';
+    }
 
     if (!plotted.length) {
       svg.innerHTML = '<text x="' + (width / 2) + '" y="' + (height / 2) + '" text-anchor="middle" class="axis-title">No setups with positive solved cost match these filters.</text>';
@@ -2274,9 +2284,7 @@ function renderAppJs(): string {
     tbody.innerHTML = sorted.map(function (r) {
       var isP = paretoIds.has(r.id);
       var isSel = r.id === state.selectedRowId;
-      var rankTxt = r.rank !== null ? ('#' + r.rank + (r.pass_guarded ? '§' : '')) : '-';
       return '<tr data-rid="' + escapeHtml(r.id) + '" class="' + (isSel ? 'selected' : '') + '">' +
-        '<td class="num">' + escapeHtml(rankTxt) + '</td>' +
         '<td><span class="legend-dot" style="background:' + colorFor(r.harness) + ';margin-right:6px;"></span><strong>' + escapeHtml(r.harness) + '</strong>' + (isP ? '<span class="pareto-badge">Pareto</span>' : '') + '</td>' +
         '<td>' + escapeHtml(r.model) + '</td>' +
         '<td>' + escapeHtml(r.setup) + '</td>' +
@@ -2328,32 +2336,35 @@ function renderAppJs(): string {
   }
 
   function copyText(text, btn) {
-    function done() {
+    function flash(label, ok) {
       var prev = btn.textContent;
-      btn.textContent = 'Copied!';
-      btn.classList.add('copied');
+      btn.textContent = label;
+      if (ok) btn.classList.add('copied');
       setTimeout(function () {
         btn.textContent = prev;
         btn.classList.remove('copied');
-      }, 1500);
+      }, 1600);
     }
+    function done() { flash('Copied!', true); }
+    function fail() { flash('Copy failed', false); }
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done, fail); });
     } else {
-      fallbackCopy(text, done);
+      fallbackCopy(text, done, fail);
     }
   }
 
-  function fallbackCopy(text, cb) {
+  function fallbackCopy(text, onOk, onFail) {
     var ta = document.createElement('textarea');
     ta.value = text;
     ta.style.position = 'fixed';
     ta.style.opacity = '0';
     document.body.appendChild(ta);
     ta.select();
-    try { document.execCommand('copy'); } catch (e) {}
+    var ok = false;
+    try { ok = Boolean(document.execCommand('copy')); } catch (e) { ok = false; }
     document.body.removeChild(ta);
-    cb();
+    if (ok) onOk(); else onFail();
   }
 
   function renderRecipes() {
@@ -2389,6 +2400,7 @@ function renderAppJs(): string {
     if (v === 'KEEP') return '<span class="badge badge-keep">KEEP</span>';
     if (v === 'FIX-METHOD') return '<span class="badge badge-fix">FIX-METHOD</span>';
     if (v === 'CUT-CANDIDATE') return '<span class="badge badge-cut">CUT-CANDIDATE</span>';
+    if (v === 'INCONCLUSIVE') return '<span class="badge badge-fix">INCONCLUSIVE</span>';
     return '<span class="badge badge-neutral">Descriptive</span>';
   }
 
@@ -2445,27 +2457,33 @@ function renderAppJs(): string {
 
   function bindControls() {
     el('model-filter').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.model = e.target.value;
       renderChartAndTable(currentBenchmark());
     });
     el('setup-filter').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.setup = e.target.value;
       renderChartAndTable(currentBenchmark());
     });
     el('toggle-frontier').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.showFrontier = e.target.checked;
       renderChartAndTable(currentBenchmark());
     });
     el('toggle-ci').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.showCi = e.target.checked;
       renderChartAndTable(currentBenchmark());
     });
     el('toggle-log').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.logScale = e.target.checked;
       renderChartAndTable(currentBenchmark());
     });
     document.querySelectorAll('#benchmark-table th[data-sort]').forEach(function (th) {
       th.addEventListener('click', function () {
+        if (!state.data) return;
         var key = th.getAttribute('data-sort');
         if (state.sortKey === key) state.sortDir *= -1;
         else { state.sortKey = key; state.sortDir = key === 'pass_rate' ? -1 : 1; }
@@ -2473,18 +2491,22 @@ function renderAppJs(): string {
       });
     });
     el('study-search').addEventListener('input', function (e) {
+      if (!state.data) return;
       state.studyQuery = e.target.value;
       renderStudies();
     });
     el('study-category').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.studyCategory = e.target.value;
       renderStudies();
     });
     el('study-grade').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.studyGrade = e.target.value;
       renderStudies();
     });
     el('study-verdict').addEventListener('change', function (e) {
+      if (!state.data) return;
       state.studyVerdict = e.target.value;
       renderStudies();
     });
@@ -2507,6 +2529,8 @@ function renderAppJs(): string {
     })
     .then(function (data) {
       state.data = data;
+      el('model-filter').disabled = false;
+      el('setup-filter').disabled = false;
       renderAllBenchmarkViews();
       renderRecipes();
       renderStudies();
@@ -2529,8 +2553,24 @@ export function buildSiteFiles(root: string): Record<string, string> {
   };
 }
 
+function listRelativeEntries(dir: string, prefix = ''): string[] {
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const ent of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+    if (ent.isDirectory()) {
+      const sub = listRelativeEntries(join(dir, ent.name), rel);
+      out.push(...(sub.length ? sub : [`${rel}/`]));
+    } else {
+      out.push(rel);
+    }
+  }
+  return out;
+}
+
 export function checkOrWriteSite(root: string, outDir: string, checkOnly: boolean): { ok: boolean; drifted: string[] } {
   const files = buildSiteFiles(root);
+  const expected = new Set(Object.keys(files));
   const drifted: string[] = [];
   for (const [name, content] of Object.entries(files)) {
     const target = join(outDir, name);
@@ -2541,6 +2581,11 @@ export function checkOrWriteSite(root: string, outDir: string, checkOnly: boolea
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, content, 'utf8');
       }
+    }
+  }
+  for (const rel of listRelativeEntries(outDir)) {
+    if (!expected.has(rel)) {
+      drifted.push(`unexpected:${rel}`);
     }
   }
   return { ok: drifted.length === 0, drifted };

@@ -13,12 +13,12 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   deploy:
-    if: github.repository == 'garrytan/g-harness-evals'
+    if: github.repository == 'garrytan/g-harness-evals' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:

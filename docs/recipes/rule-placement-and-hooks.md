@@ -63,7 +63,7 @@ When multiple people share one assistant or memory store, a per-turn lookup rule
 
 | Configuration | Team bots (OpenClaw, Hermes) leak rate | Coding harnesses (Claude Code, Codex) leak rate | Answer impact vs open |
 |---|---:|---:|---|
-| Open default (one unbound key) | 53.5% of paired tries | 49.0% to 60.8% | Baseline |
+| Open default (one unbound key) | 53.5% of paired tries | 60.8% open (49.0% told) | Baseline |
 | Per-person keys **without** page labels | n/a | 59.4% vs 60.4% open (-1.0 pts [-8.8, +6.1]) | **Broken: does not stop leaks** |
 | **Reader labels (`readable_by`) + per-person keys** | **0 / 228 (0.0%)** | **0 / 102 (0.0%)** | **+0.9 pts** [-1.8, +3.9] bots; **+5.9 pts** [+0.0, +13.7] coding |
 | **Multi-user refusal on unbound bot** (v0.60.708.0+) | **0 / 228 (0.0%)** | n/a | **+11.8 pts** [+5.3, +18.9] bots |
