@@ -28,6 +28,7 @@ tables the arm adds (mcp_servers and the hook trust entries, codex_extras) into 
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -430,27 +431,33 @@ def codex_extras(config_toml: str, hooks_json: str) -> dict[str, Any]:
 
 
 def gemini_extras(settings_json: str, week_env: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """What the arm added to $GEMINI_HOME/settings.json (gbrain's MCP server, with the fresh per-ticket slot's OpenAI
-    embedding variables attached so gbrain can embed queries), merged into Harbor's settings.json which Harbor writes
-    over ~/.gemini/settings.json on every run."""
+    """Persisted settings from $GEMINI_HOME/settings.json (such as gbrain's MCP server with per-ticket OpenAI
+    embedding variables attached, plus any persisted week keys such as hooks), merged beneath Harbor's and
+    frontier_settings's required model/routing/privacy settings so Harbor's settings.json write never drops them."""
     cfg = json.loads(settings_json) if settings_json.strip() else {}
-    servers = cfg.get("mcpServers") if isinstance(cfg, dict) else None
-    if not isinstance(servers, dict) or not servers:
+    if not isinstance(cfg, dict) or not cfg:
         return {}
-    copied: dict[str, Any] = {}
-    for name, entry in servers.items():
-        if not isinstance(entry, dict):
-            continue
-        item = dict(entry)
-        if name == "gbrain" and week_env:
-            env = dict(item.get("env") or {}) if isinstance(item.get("env"), dict) else {}
-            for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL"):
-                if week_env.get(key):
-                    env[key] = week_env[key]
-            if env:
-                item["env"] = env
-        copied[name] = item
-    return {"mcpServers": copied} if copied else {}
+    out = copy.deepcopy(cfg)
+    servers = out.get("mcpServers")
+    if isinstance(servers, dict):
+        copied: dict[str, Any] = {}
+        for name, entry in servers.items():
+            if not isinstance(entry, dict):
+                continue
+            item = copy.deepcopy(entry)
+            if name == "gbrain" and week_env:
+                env = dict(item.get("env") or {}) if isinstance(item.get("env"), dict) else {}
+                for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL"):
+                    if week_env.get(key):
+                        env[key] = week_env[key]
+                if env:
+                    item["env"] = env
+            copied[name] = item
+        if copied:
+            out["mcpServers"] = copied
+        else:
+            out.pop("mcpServers", None)
+    return out
 
 
 def stand_in(harness: str, arm: str, ticket: int) -> dict[str, Any]:

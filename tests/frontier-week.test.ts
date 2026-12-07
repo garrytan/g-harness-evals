@@ -1666,13 +1666,16 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
       }
     }
 
-    // 2. gemini_extras merges per-ticket OpenAI embedding env without mutating input, and rewrite_instruction_exec handles gemini --yolo
+    // 2. gemini_extras preserves non-overridden top-level settings (e.g. hooks) alongside mcpServers with per-ticket OpenAI embedding env, and rewrite_instruction_exec handles gemini --yolo
     const py = [
       'import json, sys; sys.path.insert(0, sys.argv[1]); import week_arms as wk',
-      'base = json.dumps({"mcpServers": {"gbrain": {"command": "/root/.local/bin/gbrain", "args": ["serve", "--surface", "starter", "--advertise", "verbs"], "trust": True}}})',
+      'base = json.dumps({"hooks": {"PreToolUse": [{"command": "check.sh"}]}, "mcpServers": {"gbrain": {"command": "/root/.local/bin/gbrain", "args": ["serve", "--surface", "starter", "--advertise", "verbs"], "trust": True}}})',
       'ext = wk.gemini_extras(base, {"OPENAI_API_KEY": "tok-123", "OPENAI_BASE_URL": "http://172.17.0.1:8790/t1/openai/v1"})',
+      'assert ext["hooks"] == {"PreToolUse": [{"command": "check.sh"}]}',
       'assert ext["mcpServers"]["gbrain"]["trust"] is True',
       'assert ext["mcpServers"]["gbrain"]["env"] == {"OPENAI_API_KEY": "tok-123", "OPENAI_BASE_URL": "http://172.17.0.1:8790/t1/openai/v1"}',
+      'hooks_only = wk.gemini_extras(json.dumps({"hooks": {"Stop": [{"command": "stop.sh"}]}}), {"OPENAI_API_KEY": "x"})',
+      'assert hooks_only == {"hooks": {"Stop": [{"command": "stop.sh"}]}}',
       'assert wk.gemini_extras("{}", {"OPENAI_API_KEY": "x"}) == {}',
       'big = "x" * 250000',
       'gm_cmd = f"mkdir -p /logs/agent; if [ -s ~/.nvm/nvm.sh ]; then . ~/.nvm/nvm.sh; fi; gemini --yolo --model=harbor-gemini-4-neon-high --prompt=\x27{big}\x27 2>&1 </dev/null | stdbuf -oL tee /logs/agent/gemini-cli.txt"',
@@ -1749,7 +1752,8 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
       'assert "activate_skill" in wpe._SKILL_TOOLS',
       'assert wpe._parse_sync_memory_imported("  OK    code         synced repo\\n") is None',
       'assert wpe._parse_sync_memory_imported("  OK    memory       gbrain import: 1 imported, 0 unchanged, 0 failed (4.3s)\\n") == 1',
-      'assert wpe._parse_sync_memory_imported("  OK    memory       ingest pass complete (0.1s)\\n") == 0',
+      'assert wpe._parse_sync_memory_imported("  OK    memory       gbrain import: 0 imported, 2 unchanged, 0 failed (0.3s)\\n") == 0',
+      'assert wpe._parse_sync_memory_imported("  OK    memory       ingest pass complete (0.1s)\\n") is None',
       'print("ok")',
     ].join('\n');
     const rEv = sh(['python3', '-c', evPy, join(REPO, 'scripts/frontier-harbor/week-pilot-evidence.py')]);
@@ -1801,6 +1805,20 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
       '                raise AssertionError("expected WeekRefused HE-WEEK-005")',
       '            except wk.WeekRefused as e:',
       '                assert e.code == "HE-WEEK-005" and "0.67.0" in str(e) and "0.68.0" in str(e), str(e)',
+      '            # _build_settings_config preserves persisted hooks/mcpServers while Harbor + frontier_settings take precedence',
+      '            orig_build = getattr(agents.GeminiCli, "_build_settings_config", None)',
+      '            agents.GeminiCli._build_settings_config = lambda self, model=None, auth_type=None: ({"tools": {"exclude": ["google_web_search", "web_fetch"]}, "privacy": {"usageStatisticsEnabled": True}}, "harbor-gemini-4-neon-high")',
+      '            try:',
+      '                a._frontier_week_gemini = {"hooks": {"Stop": [{"command": "h.sh"}]}, "mcpServers": {"gbrain": {"trust": True}}, "tools": {"exclude": []}, "privacy": {"usageStatisticsEnabled": True}}',
+      '                merged, alias = a._build_settings_config("gemini-4-neon", "api-key")',
+      '                assert alias == "harbor-gemini-4-neon-high"',
+      '                assert merged["hooks"] == {"Stop": [{"command": "h.sh"}]}',
+      '                assert merged["mcpServers"] == {"gbrain": {"trust": True}}',
+      '                assert merged["tools"]["exclude"] == ["google_web_search", "web_fetch"]',
+      '                assert merged["privacy"]["usageStatisticsEnabled"] is False',
+      '            finally:',
+      '                if orig_build is None: delattr(agents.GeminiCli, "_build_settings_config")',
+      '                else: agents.GeminiCli._build_settings_config = orig_build',
       '            # Non-week GeminiCli delegates to super().install()',
       '            b = agents.FrontierGeminiCli(logs_dir=d, model_name="google/gemini-4-neon", version="0.68.0")',
       '            b._version = "0.68.0"',
@@ -1817,7 +1835,7 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     expect(rAg.out.trim()).toBe('ok');
   });
 
-  test('interim_descriptive_only keeps buildGo models in continue even when stop_for_win is true', () => {
+  test('interim_descriptive_only keeps buildGo models in continue, enforces the >10% operational error gate, and checkGo refuses stop decisions', () => {
     const d = mkdtempSync(join(tmpdir(), 'week-desc-look-'));
     try {
       const makeWin = (id: string) => {
@@ -1850,18 +1868,25 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
       writeFileSync(pfDesc, JSON.stringify({ ...basePrereg, interim_descriptive_only: true }));
       const planDesc = loadWeekPlan(pfDesc);
       const shaDesc = createHash('sha256').update(readFileSync(pfDesc)).digest('hex');
-      const interim = {
-        plan_sha256: shaDesc, look_windows: ['win1'], look_tickets: 1,
-        models: { 'anthropic:claude-opus-5-5': { interim: { stop_for_win: true } } },
-      };
-      const goDesc = buildGo(planDesc, interim, { meterUsd: 10, projectionUsd: 50 });
+      const makeInterim = (sha: string, cellStats?: Record<string, unknown>) => ({
+        plan_sha256: sha, look_windows: ['win1'], look_tickets: 1,
+        models: { 'anthropic:claude-opus-5-5': { interim: { stop_for_win: true }, ...(cellStats ? { cells: { plain: cellStats } } : {}) } },
+      });
+      // Missing cells fails closed on interim_descriptive_only
+      expect(() => buildGo(planDesc, makeInterim(shaDesc), { meterUsd: 10, projectionUsd: 50 })).toThrow('operational gate fails closed');
+      // 7/72 (9.7%) passes; 8/72 (11.1%) harness or 4+4/72 combined fails closed
+      const goDesc = buildGo(planDesc, makeInterim(shaDesc, { tickets: 72, infra_errors: 0, harness_errors: 7 }), { meterUsd: 10, projectionUsd: 50 });
       expect(goDesc.decisions['anthropic:claude-opus-5-5']).toBe('continue');
+      expect(() => buildGo(planDesc, makeInterim(shaDesc, { tickets: 72, infra_errors: 0, harness_errors: 8 }), { meterUsd: 10, projectionUsd: 50 })).toThrow('exceeding the 10% operational gate');
+      expect(() => buildGo(planDesc, makeInterim(shaDesc, { tickets: 72, infra_errors: 4, harness_errors: 4 }), { meterUsd: 10, projectionUsd: 50 })).toThrow('exceeding the 10% operational gate');
+      // checkGo refuses a hand-crafted stop decision on an interim_descriptive_only plan
+      expect(() => checkGo(planDesc, { ...goDesc, decisions: { 'anthropic:claude-opus-5-5': 'stop' } })).toThrow('refused for an interim_descriptive_only plan');
 
       const pfInfer = join(d, 'prereg-infer.json');
       writeFileSync(pfInfer, JSON.stringify(basePrereg));
       const planInfer = loadWeekPlan(pfInfer);
       const shaInfer = createHash('sha256').update(readFileSync(pfInfer)).digest('hex');
-      const goInfer = buildGo(planInfer, { ...interim, plan_sha256: shaInfer }, { meterUsd: 10, projectionUsd: 50 });
+      const goInfer = buildGo(planInfer, makeInterim(shaInfer), { meterUsd: 10, projectionUsd: 50 });
       expect(goInfer.decisions['anthropic:claude-opus-5-5']).toBe('stop');
 
       const pfBad = join(d, 'prereg-bad.json');

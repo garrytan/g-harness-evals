@@ -307,7 +307,11 @@ export function checkGo(plan: WeekPlan, go: WeekGo): WeekGo {
   if (go.look_tickets !== lookTickets(plan)) fail('the look read ' + go.look_tickets + ' tickets, not the ' + lookTickets(plan) + ' of the half-way week-runs');
   if (!(typeof go.meter_usd === 'number' && go.meter_usd < stopAt)) fail('the all-in meter reads $' + go.meter_usd + ', at or past the $' + stopAt + ' stop');
   if (!(typeof go.projection_usd === 'number' && go.projection_usd <= stopAt)) fail('the re-projected total is $' + go.projection_usd + ', above the $' + stopAt + ' stop');
-  for (const m of new Set(plan.prereg.cells.map((c) => c.model))) if (go.decisions?.[m] !== 'continue' && go.decisions?.[m] !== 'stop') fail('the go file has no decision for ' + m);
+  for (const m of new Set(plan.prereg.cells.map((c) => c.model))) {
+    const dec = go.decisions?.[m];
+    if (dec !== 'continue' && dec !== 'stop') fail('the go file has no decision for ' + m);
+    if (plan.prereg.interim_descriptive_only && dec === 'stop') fail('the go file sets ' + m + ' to stop, which is refused for an interim_descriptive_only plan (no early inferential stop)');
+  }
   if (go.commit !== undefined && !(typeof go.commit === 'string' && /^[0-9a-f]{40}$/i.test(go.commit))) fail('the go file commit must be a 40-character git SHA');
   if (go.dirty !== undefined && typeof go.dirty !== 'boolean') fail('the go file dirty flag must be a boolean');
   if (go.uncounted !== undefined && go.uncounted !== null && typeof go.uncounted !== 'string') fail('the go file uncounted must be a string or null');
@@ -329,7 +333,9 @@ export interface LookManifestProvenance {
   fake_upstream?: boolean;
 }
 
-type InterimCells = Record<string, { spend_usd?: unknown } | null> | Array<{ spend_usd?: unknown } | null>;
+type InterimCellStats = { spend_usd?: unknown; tickets?: unknown; infra_errors?: unknown; harness_errors?: unknown };
+type InterimCells = Record<string, InterimCellStats | null> | Array<InterimCellStats | null>;
+const INTERIM_OPERATIONAL_MAX_ERROR_RATE = 0.10;
 
 /** The look's metered spend as the interim analysis reports it: the sum of every finite spend_usd over models[*].cells[*].
  *  With `plan`, every cell of the plan must be there with a finite, non-negative spend_usd, at models[<model>].cells[<arm>]
@@ -395,6 +401,25 @@ export function buildGo(
   if (interim.plan_sha256 !== planSha) fail('the interim analysis read another plan (' + interim.plan_sha256 + '), not ' + plan.file);
   const ids = plan.prereg.windows.map((w) => w.id);
   if (JSON.stringify(interim.look_windows) !== JSON.stringify(ids.slice(0, Math.ceil(ids.length / 2)))) fail('the interim analysis read other look windows than the first half of the plan');
+  if (plan.prereg.interim_descriptive_only) {
+    for (const cell of plan.prereg.cells) {
+      const key = cell.harness === 'qm' ? 'qm' : cell.arm;
+      const cells = interim.models?.[cell.model]?.cells;
+      const row = cells && !Array.isArray(cells) ? cells[key] : undefined;
+      const tickets = row?.tickets;
+      const infra = row?.infra_errors;
+      const harness = row?.harness_errors;
+      if (!(typeof tickets === 'number' && Number.isInteger(tickets) && tickets > 0)
+        || !(typeof infra === 'number' && Number.isInteger(infra) && infra >= 0)
+        || !(typeof harness === 'number' && Number.isInteger(harness) && harness >= 0)) {
+        fail('the interim analysis lacks finite tickets/infra_errors/harness_errors for planned cell ' + cell.id + ' (models["' + cell.model + '"].cells["' + key + '"]); operational gate fails closed');
+      }
+      const errs = infra + harness;
+      if (errs / tickets > INTERIM_OPERATIONAL_MAX_ERROR_RATE + 1e-12) {
+        fail('cell ' + cell.id + ' has ' + errs + '/' + tickets + ' (' + ((100 * errs) / tickets).toFixed(1) + '%) infra+harness errors, exceeding the 10% operational gate; stop and fix before releasing the second half');
+      }
+    }
+  }
   const decisions: Record<string, 'continue' | 'stop'> = {};
   for (const m of new Set(plan.prereg.cells.map((c) => c.model))) {
     const d = interim.models?.[m]?.interim ?? fail('the interim analysis has no look decision for ' + m);

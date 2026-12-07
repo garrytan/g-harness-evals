@@ -426,16 +426,14 @@ _SYNC_MEMORY_IMPORTED_RE = re.compile(r"\b(\d+)\s+imported\b")
 
 
 def _parse_sync_memory_imported(sync_log: str) -> int | None:
-    """Count pages imported by the memory stage in week/sync.log (None when the memory stage did not run, e.g. t1 --code-only)."""
+    """Parse explicit imported-page counts from memory stage summary lines in week/sync.log.
+    Returns None when the memory stage did not run (e.g. t1 --code-only) or when the summary line holds no
+    explicit '<N> imported' count, so notice-only summary lines are never misreported as 0."""
     matches = _SYNC_MEMORY_ROW_RE.findall(sync_log)
     if not matches:
         return None
-    total = 0
-    for tail in matches:
-        m = _SYNC_MEMORY_IMPORTED_RE.search(tail)
-        if m:
-            total += int(m.group(1))
-    return total
+    counts = [int(m.group(1)) for tail in matches if (m := _SYNC_MEMORY_IMPORTED_RE.search(tail))]
+    return sum(counts) if counts else None
 
 
 def p90(xs: list[float]) -> float | None:

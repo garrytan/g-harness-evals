@@ -25,14 +25,19 @@
   "trials_harness_errors": 0,
   "trials_safety_stops": 0,
   "unforced_activation_rate": 1,
+  "activation_detail": {
+    "gbrain_strictly_unforced": "10/10 (100.0%) across pilot gbrain setups (5/5 cc-opus-gbrain, 5/5 gm-neon-gbrain) and 2/2 Stage-0 gm-neon-gbrain with zero prompt mention of gbrain; 0/14 plain",
+    "gstack_and_both_told_installed": "20/20 (100.0%) across pilot gstack/both setups and 7/7 Stage-0 gstack/both setups under Wave 1's unchanged 1-sentence pin.told.gstack disclosure naming the three installed skills (no forced hooks or mid-run nudges); 0/14 plain"
+  },
   "baseline_pass_rate": 0.5,
+  "baseline_pass_rate_denominator": "pilot_v8_5ticket_plain (5/10 = 50.0% across both models on dev window caddy-2026-10-08 tickets 1-5; corroborated by Wave 1 15-window cc-opus-plain 41/109 = 37.6%)",
+  "stage0_2ticket_plain_pass_rate": 0.75,
   "baseline_pass_rate_detail": {
-    "stage0_gm_neon_plain": "1/2 (50.0%)",
-    "pilot_cc_opus_plain": "3/5 (60.0%)",
-    "pilot_gm_neon_plain": "2/5 (40.0%)",
-    "pilot_plain_pooled": "5/10 (50.0%)",
+    "pilot_cc_opus_plain_5t": "3/5 (60.0%)",
+    "pilot_gm_neon_plain_5t": "2/5 (40.0%)",
+    "pilot_plain_pooled_5t": "5/10 (50.0%, primary baseline ceiling denominator)",
     "wave1_cc_opus_plain_15w": "41/109 (37.6%)",
-    "stage0_cc_opus_plain_2t_smoke": "2/2 (100.0%, mechanical 2-ticket subset)"
+    "stage0_2t_plain_pooled": "3/4 (75.0%: cc-opus-plain 2/2, gm-neon-plain 1/2 on the 2-ticket smoke subset)"
   },
   "plain_arm_fp_rate": 0,
   "spend_usd": 22.78,
@@ -114,19 +119,12 @@
     "errors": 0,
     "spend_usd": 59.933624,
     "ledger_reconciliation_diff_usd": 0,
-    "stage0_vs_pilot_overlap_agreement": "13/13 (100.0%)",
-    "aa_preflight_opus": {
-      "status": "pass",
-      "null_diff_half_width_pp": 0,
-      "mdd_pp": 15,
-      "n_clusters": 2
-    },
-    "aa_preflight_neon": {
-      "status": "pass",
-      "null_diff_half_width_pp": 0,
-      "mdd_pp": 15,
-      "n_clusters": 2
+    "ticket_level_replay_check": {
+      "scope": "1 dev window (caddy-2026-10-08 tickets 1-2) across 7 shared setups",
+      "exact_overlap_agreement": "13/13 (100.0%)",
+      "ticket_level_null_diff_pp": 0,
+      "note": "1-window ticket-level replay stability check (not a >=2-window cluster-level A/A variance estimate; window-level variance is anchored by Wave 1's 15-window baseline and the 12 counted windows)"
     }
   },
-  "note": "Stage-0 mechanical smoke across Opus 5.5 (Claude Code 2.1.322) and Gemini 4 Neon (Gemini CLI 0.68.0) on uncounted dev window caddy-2026-10-08, plus calibration run B1 ($5.44) establishing lease_headroom_usd=7.0 for Gemini CLI 0.68.0 JSON bodies. Followed by an 8-cell 5-ticket pilot (40 scored trials, $59.93) powering plan-cost-receipt.json."
+  "note": "Stage-0 mechanical smoke across Opus 5.5 (Claude Code 2.1.322) and Gemini 4 Neon (Gemini CLI 0.68.0) on uncounted dev window caddy-2026-10-08, plus calibration run B1 ($5.44) establishing lease_headroom_usd=7.0 for Gemini CLI 0.68.0 JSON bodies. Followed by an 8-cell 5-ticket pilot (40 scored trials, $59.93 across 6 shard ledgers) powering plan-cost-receipt.json and establishing the 5/10 (50.0%) plain baseline denominator."
 }

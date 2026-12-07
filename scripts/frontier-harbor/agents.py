@@ -1012,9 +1012,9 @@ class FrontierGeminiCli(_Frontier, GeminiCli):
 
     def _build_settings_config(self, model: str | None = None, auth_type: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
         config, alias = super()._build_settings_config(model, auth_type)
-        merged = self._frontier_merge(config or {}, fs.gemini_cli_settings(self._frontier_model))
-        if self._frontier_week is not None and self._frontier_week_gemini:
-            merged = self._frontier_merge(merged, copy.deepcopy(self._frontier_week_gemini))
+        base: dict[str, Any] = copy.deepcopy(self._frontier_week_gemini) if (self._frontier_week is not None and self._frontier_week_gemini) else {}
+        merged = self._frontier_merge(base, copy.deepcopy(config or {}))
+        merged = self._frontier_merge(merged, fs.gemini_cli_settings(self._frontier_model))
         return merged, alias
 
     @staticmethod
