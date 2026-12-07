@@ -401,10 +401,10 @@
 
     function shortSetup(setup) {
       return String(setup || '')
-        .replace(/^Plain notes (.*)$/, 'Plain notes')
-        .replace(/^gbrain v[0-9.]+$/, 'gbrain')
-        .replace(/^gstack installed (no trigger)$/, 'gstack (no trigger)')
-        .replace(/^gstack triggered$/, 'gstack (triggered)');
+        .replace(/^Plain notes \(.*\)$/, 'Plain notes')
+        .replace(/^gbrain v[0-9.]+\b.*$/, 'gbrain')
+        .replace(/^gstack installed \(no trigger\)$/, 'gstack (no trigger)')
+        .replace(/^gstack triggered\b.*$/, 'gstack (triggered)');
     }
     var showLabels = plotted.length <= 10;
     var placedLabels = [];

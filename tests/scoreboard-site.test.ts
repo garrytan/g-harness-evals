@@ -123,7 +123,15 @@ describe('scoreboard site generator', () => {
       }
     }
 
-    // Regression guard: matrix-mu Opus uses one consistent corrected basis (OpenClaw 67/78 = 86.25% stays on the Opus Pareto frontier)
+    // Regression guard #1: frontier-shootout Carbon/Hermes preserves Amendment 6 (73/156 = 46.8%, not 73/153)
+    const fsb = data.benchmarks.find((b) => b.id === 'frontier-shootout-2026-11-tb')!;
+    const carbonHermes = fsb.rows.find((r) => r.id === 'carbon-hermes')!;
+    expect(carbonHermes.passes).toBe(73);
+    expect(carbonHermes.scored).toBe(156);
+    expect(carbonHermes.pass_rate).toBeCloseTo(0.4679, 4);
+    expect(carbonHermes.cost_corrected).toBe(false);
+
+    // Regression guard #2: matrix-mu Opus uses one consistent corrected basis with receipt seed 7
     const mm = data.benchmarks.find((b) => b.id === 'matrix-mu-2026-11')!;
     const mmOpus = mm.rows.filter((r) => r.model === 'Opus 5.5');
     const ocOpus = mmOpus.find((r) => r.id === 'openclaw-opus-none-mu-v03-dev')!;
@@ -132,12 +140,27 @@ describe('scoreboard site generator', () => {
     expect(ocOpus.pass_rate).toBeCloseTo(0.8625, 4);
     expect(ocOpus.usd_per_solved!).toBeCloseTo(0.3972, 4);
     expect(computeParetoIds(mmOpus)).toContain('openclaw-opus-none-mu-v03-dev');
+    const hermesOpus = mmOpus.find((r) => r.id === 'hermes-opus-none-mu-v03-dev')!;
+    const qmOpus = mmOpus.find((r) => r.id === 'qm-pi-opus-none-mu-v03-dev')!;
+    expect(hermesOpus.pass_ci95).toEqual([0.65, 0.9625]);
+    expect(qmOpus.pass_ci95).toEqual([0.5625, 0.9125]);
 
     // Regression guard: frontier-harness sol-codex usd_per_trial matches corrected spend / 104 recorded trials ($0.2559)
     const fh = data.benchmarks.find((b) => b.id === 'frontier-harness-2026-11')!;
     const solCodex = fh.rows.find((r) => r.id === 'sol-codex')!;
     expect(solCodex.usd_per_solved!).toBeCloseTo(0.3059, 4);
     expect(solCodex.usd_per_trial).toBeCloseTo(26.611148 / 104, 4);
+
+    // Regression guard #3: skills-at-scale retains its overall FIX-METHOD verdict and zero study summaries leak work-lane codes
+    const sas = data.studies.find((s) => s.folder === '2026-11-skills-at-scale')!;
+    expect(sas.verdict).toBe('FIX-METHOD');
+    for (const s of data.studies) {
+      expect(s.summary).not.toMatch(/\b(?:HARN|GST)-\d+\b/);
+    }
+
+    // Distinct run count accounts for the 4 reused shootout Opus comparators in frontier-shootout-2026-11-qm
+    expect(data.stats.setup_count).toBe(87);
+    expect(data.stats.distinct_setup_count).toBe(83);
 
     // Regression guard: INCONCLUSIVE planned verdict stays INCONCLUSIVE, distinct from Descriptive / null
     const rev = data.studies.find((s) => s.folder === '2026-12-review-proven-bugs');
@@ -187,15 +210,24 @@ describe('scoreboard site generator', () => {
 
     const reviewBench = data.benchmarks.find((b) => b.id === 'review-proven-bugs-2026-12')!;
     expect(reviewBench.caveats.join(' ')).toContain('excludes clean-PR reviews');
+    // Regression guard #4: review-proven-bugs cells carry their own analysis.json verdicts (H2 catch gain failed; H3 NO VERDICT)
+    const h2Told = reviewBench.rows.find((r) => r.id === 'h2-told')!;
+    expect(h2Told.call).toContain('catch-rate gain did not pass');
+    expect(h2Told.caveats.join(' ')).toContain('any-severity catch did not pass');
+    const h3Plain = reviewBench.rows.find((r) => r.id === 'h3-plain')!;
+    expect(h3Plain.call).toContain('NO VERDICT');
+    expect(h3Plain.caveats.join(' ')).toContain('NO VERDICT');
 
     // Context-folding breach caveats identify the counted unit as trials, not requests
     const opusPlainFold = foldBench.rows.find((r) => r.id === 'oc-opus-plain-64k')!;
     expect(opusPlainFold.caveats.join(' ')).toContain('trials failed for at least one over-budget');
 
-    // Every recipe snippet matches its expected playbook code block; project-memory provides separate CLAUDE.md and AGENTS.md copy snippets
+    // Every recipe snippet matches its expected playbook code block; project-memory uses repo-relative paths (no /workspace/ collision)
     const pmnRec = data.recipes.find((r) => r.slug === 'project-memory-notes')!;
-    expect(pmnRec.snippet).toContain('CLAUDE.md');
-    expect(pmnRec.alt_snippet).toContain('AGENTS.md');
+    expect(pmnRec.snippet).toContain('CLAUDE.md at the repository root');
+    expect(pmnRec.snippet).not.toContain('/workspace/');
+    expect(pmnRec.alt_snippet).toContain('AGENTS.md at the repository root');
+    expect(pmnRec.alt_snippet).not.toContain('/workspace/');
     expect(data.recipes.find((r) => r.slug === 'owner-identity-card')!.snippet).toContain('# Owner:');
     const foldRec = data.recipes.find((r) => r.slug === 'context-folding')!;
     expect(foldRec.snippet).toContain('"he-fold"');
@@ -231,6 +263,7 @@ describe('scoreboard site generator', () => {
     const internalRe = new RegExp('\\b(?:crew threads?|needs' + '_you|Capy Drive|Capt' + 'ain)\\b');
 
     expect(() => new Function(filesA['app.js'])).not.toThrow();
+    expect(filesA['app.js']).toContain('/^gstack installed \\(no trigger\\)$/');
 
     for (const [name, content] of Object.entries(filesA)) {
       const bytes = Buffer.byteLength(content, 'utf8');
@@ -257,27 +290,42 @@ describe('scoreboard site generator', () => {
     expect(ids).toEqual(['cheap-low', 'mid-good', 'expensive-best']);
   });
 
-  test('.github/workflows/pages.yml deploys docs/site with least-privilege permissions and SHA-pinned actions', () => {
+  test('.github/workflows/pages.yml splits read-only build from OIDC deploy with SHA-pinned actions', () => {
     const wfText = readFileSync(join(ROOT, '.github/workflows/pages.yml'), 'utf8');
+    type JobShape = {
+      if?: string;
+      needs?: string;
+      'runs-on': string;
+      permissions?: Record<string, string>;
+      steps: { uses?: string; run?: string; with?: Record<string, unknown> }[];
+    };
     const wf = Bun.YAML.parse(wfText) as {
       permissions: Record<string, string>;
       concurrency: { group: string; 'cancel-in-progress': boolean };
-      jobs: { deploy: { 'runs-on': string; steps: { uses?: string; with?: Record<string, unknown> }[] } };
+      jobs: { build: JobShape; deploy: JobShape };
     };
-    expect(wf.permissions).toEqual({ contents: 'read', pages: 'write', 'id-token': 'write' });
-    expect(wf.concurrency['cancel-in-progress']).toBe(true);
+    expect(wf.permissions).toEqual({ contents: 'read' });
+    expect(wf.concurrency['cancel-in-progress']).toBe(false);
     expect(wf.concurrency.group).toContain("refs/heads/main");
-    expect((wf.jobs.deploy as { if?: string }).if).toContain("refs/heads/main");
-    expect(wf.jobs.deploy['runs-on']).toBe('ubuntu-latest');
-    const checkStepIdx = wf.jobs.deploy.steps.findIndex((s) => (s as { run?: string }).run?.includes('build-site.ts --check'));
-    const uploadIdx = wf.jobs.deploy.steps.findIndex((s) => s.uses?.startsWith('actions/upload-pages-artifact@'));
+
+    expect(wf.jobs.build.permissions).toEqual({ contents: 'read' });
+    expect(wf.jobs.build.if).toContain("refs/heads/main");
+    expect(wf.jobs.build['runs-on']).toBe('ubuntu-latest');
+    const checkStepIdx = wf.jobs.build.steps.findIndex((s) => s.run?.includes('build-site.ts --check'));
+    const uploadIdx = wf.jobs.build.steps.findIndex((s) => s.uses?.startsWith('actions/upload-pages-artifact@'));
     expect(checkStepIdx).toBeGreaterThanOrEqual(0);
     expect(uploadIdx).toBeGreaterThan(checkStepIdx);
-    const upload = wf.jobs.deploy.steps[uploadIdx];
-    expect(upload?.with?.path).toBe('docs/site');
-    const cfg = wf.jobs.deploy.steps.find((s) => s.uses?.startsWith('actions/configure-pages@'));
-    expect(cfg?.with?.enablement).toBe(true);
-    for (const step of wf.jobs.deploy.steps) {
+    expect(wf.jobs.build.steps[uploadIdx]?.with?.path).toBe('docs/site');
+
+    expect(wf.jobs.deploy.needs).toBe('build');
+    expect(wf.jobs.deploy.permissions).toEqual({ pages: 'write', 'id-token': 'write' });
+    expect(wf.jobs.deploy.if).toContain("refs/heads/main");
+    expect(wf.jobs.deploy['runs-on']).toBe('ubuntu-latest');
+    expect(wf.jobs.deploy.steps.length).toBe(1);
+    expect(wf.jobs.deploy.steps[0]?.uses).toMatch(/^actions\/deploy-pages@[0-9a-f]{40}$/);
+    expect(wfText).not.toContain('enablement:');
+
+    for (const step of [...wf.jobs.build.steps, ...wf.jobs.deploy.steps]) {
       if (step.uses) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
     }
   });

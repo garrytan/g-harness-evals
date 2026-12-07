@@ -19,23 +19,25 @@ Source report: [return-to-project-2026-12](../benchmarks/2026-12-return-to-proje
 - **Paired gains over no memory (n = 72 pairs each):** **+43.5 percentage points** [+33.3, +53.7] in Codex (GPT-6.2 Sol) and **+41.2 percentage points** [+28.2, +53.2] in Claude Code (Opus 5.5).
 - **Why the lift was so large:** raw bug fixing stayed high everywhere (81.9% to 87.5%). The gap came from constraints that vanish between sessions: keeping promises jumped from 5.6% to 87.5% in Codex and from 9.7% to 80.6% in Claude Code, and stale-decision errors fell from 18.2% to 0.0% in Codex and 3.0% in Claude Code.
 
-## Copy-paste prompt text (verbatim from the benchmark)
+## Copy-paste prompt text (repo-relative)
 
-These are the exact instruction paragraphs tested in [`preamble.return.notes-claude-md.md`](../../tasks/repo/return-v1/_shared/preamble.return.notes-claude-md.md) and [`preamble.return.notes-agents-md.md`](../../tasks/repo/return-v1/_shared/preamble.return.notes-agents-md.md).
+Drop this paragraph into your project instructions or session preamble so notes stay isolated inside each repository checkout (either gitignored locally or committed on your working branch, depending on whether notes are personal or team-shared).
 
 ### For Claude Code (`CLAUDE.md` + `notes/`)
 
 ```markdown
-This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in CLAUDE.md at the root of /workspace/repo and in files under /workspace/notes/. Both are kept for your future sessions.
+This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in CLAUDE.md at the repository root and in files under notes/. Both are kept for your future sessions.
 ```
 
 ### For Codex and OpenClaw (`AGENTS.md` + `notes/`)
 
 ```markdown
-This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in AGENTS.md at the root of /workspace/repo and in files under /workspace/notes/. Both are kept for your future sessions.
+This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in AGENTS.md at the repository root and in files under notes/. Both are kept for your future sessions.
 ```
 
-Replace `/workspace/repo` and `/workspace/notes/` with your repository root and a dedicated `notes/` directory (gitignored locally or committed on your working branch, depending on whether notes are personal or team-shared).
+### Verbatim benchmark prompts (isolated eval container paths)
+
+In our isolated benchmark containers, the exact instruction paragraphs tested in [`preamble.return.notes-claude-md.md`](../../tasks/repo/return-v1/_shared/preamble.return.notes-claude-md.md) and [`preamble.return.notes-agents-md.md`](../../tasks/repo/return-v1/_shared/preamble.return.notes-agents-md.md) pointed at `/workspace/repo` and `/workspace/notes/`. Always use the repo-relative paths above on shared developer hosts so two projects never write into the same notes folder.
 
 ## Minimal file layout
 

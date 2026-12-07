@@ -73,20 +73,20 @@
           "model": "Gemini 4 Carbon",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.4771,
+          "pass_rate": 0.4679,
           "pass_ci95": [
-            0.366,
-            0.5882
+            0.359,
+            0.5769
           ],
           "passes": 73,
-          "scored": 153,
+          "scored": 156,
           "usd_per_solved": 1.7206,
           "usd_per_solved_ci95": [
             1.3211,
             2.2806
           ],
-          "cost_corrected": true,
-          "original_usd_per_solved": 1.7206,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
           "usd_per_trial": 0.8052,
           "wall_median_s": 1224,
           "rank": 3,
@@ -101,9 +101,7 @@
           },
           "pass_guarded": true,
           "call": "behind Claude Opus 5.5",
-          "caveats": [
-            "‡ Pass rate, passes (73/153), cost/trial, and cost/solve are unified on the post-correction trial basis (originally published as 46.8%, 73/156)."
-          ]
+          "caveats": []
         },
         {
           "id": "carbon-openclaw",
@@ -2041,7 +2039,7 @@
           "effort": "shipped defaults: thinking effort differs",
           "pass_rate": 0.825,
           "pass_ci95": [
-            0.6625,
+            0.65,
             0.9625
           ],
           "passes": 66,
@@ -2080,7 +2078,7 @@
           "effort": "shipped defaults: thinking effort differs",
           "pass_rate": 0.75,
           "pass_ci95": [
-            0.575,
+            0.5625,
             0.9125
           ],
           "passes": 60,
@@ -2777,7 +2775,7 @@
       "y_label": "Bug catch rate (%)",
       "has_ranks": false,
       "caveats": [
-        "Planned overall verdict is INCONCLUSIVE for all three primary setups because 25 of 48 \"clean\" merged OSS control PRs actually held real, test-proven bugs.",
+        "Cell verdicts from analysis.json: Claude Code Opus 5.5 (H1) and particle-1 (H4) are INCONCLUSIVE because 25 of 48 clean control PRs contained real bugs (leaving 23 vs 40 needed for the false-alarm guardrail); Codex GPT-6.2 Sol (H2) is INCONCLUSIVE because its catch-rate gain did not pass ([-1.4, +8.7] pts, Holm p = 0.274); QM Opus 5.5 (H3) has NO VERDICT (did not activate unasked).",
         "Cost per caught bug sums bug-PR sessions only (excludes clean-PR reviews), while Cost / trial shows the mean spend across all scored sessions (bug and clean). See report for per-bug-PR spend ($6.02 vs $0.34 on Opus 5.5)."
       ],
       "cant_run": [],
@@ -2805,7 +2803,7 @@
           "pass_guarded": false,
           "call": "plain baseline",
           "caveats": [
-            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+            "H1 verdict: INCONCLUSIVE (any-severity catch rose, but a guardrail can't be read: any-severity guardrail (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet); blocking guard (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet))."
           ]
         },
         {
@@ -2831,7 +2829,7 @@
           "pass_guarded": false,
           "call": "vs plain: +3.5 pts [-2.1, 9.6]",
           "caveats": [
-            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+            "H1 verdict: INCONCLUSIVE (any-severity catch rose, but a guardrail can't be read: any-severity guardrail (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet); blocking guard (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet))."
           ]
         },
         {
@@ -2855,9 +2853,9 @@
           "cheapest": false,
           "vs_cheapest": null,
           "pass_guarded": false,
-          "call": "vs plain: +13.5 pts [8.6, 18.5], Holm p = 0.0003 (overall verdict INCONCLUSIVE: clean control count)",
+          "call": "vs plain: +13.5 pts [8.6, 18.5], Holm p = 0.0003 (INCONCLUSIVE: clean-PR guardrail unreadable (23 vs 40 needed))",
           "caveats": [
-            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+            "H1 verdict: INCONCLUSIVE (any-severity catch rose, but a guardrail can't be read: any-severity guardrail (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet); blocking guard (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet))."
           ]
         },
         {
@@ -2883,7 +2881,7 @@
           "pass_guarded": false,
           "call": "plain baseline",
           "caveats": [
-            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+            "H2 verdict: INCONCLUSIVE (any-severity catch did not pass (any-severity range [-1.4, 8.7] points, Holm p 0.274); one \"Why null?\" cycle follows)."
           ]
         },
         {
@@ -2909,7 +2907,7 @@
           "pass_guarded": false,
           "call": "vs plain: +0.7 pts [-2.2, 3.9]",
           "caveats": [
-            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+            "H2 verdict: INCONCLUSIVE (any-severity catch did not pass (any-severity range [-1.4, 8.7] points, Holm p 0.274); one \"Why null?\" cycle follows)."
           ]
         },
         {
@@ -2933,9 +2931,9 @@
           "cheapest": false,
           "vs_cheapest": null,
           "pass_guarded": false,
-          "call": "vs plain: +3.5 pts [-1.4, 8.7], Holm p = 0.2737 (overall verdict INCONCLUSIVE: clean control count)",
+          "call": "vs plain: +3.5 pts [-1.4, 8.7], Holm p = 0.2737 (INCONCLUSIVE: catch-rate gain did not pass)",
           "caveats": [
-            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+            "H2 verdict: INCONCLUSIVE (any-severity catch did not pass (any-severity range [-1.4, 8.7] points, Holm p 0.274); one \"Why null?\" cycle follows)."
           ]
         },
         {
@@ -2959,9 +2957,9 @@
           "cheapest": false,
           "vs_cheapest": null,
           "pass_guarded": false,
-          "call": "vs Claude Code plain (Opus 5.5): -5.0 pts [-11.2, 1.4]",
+          "call": "vs Claude Code plain (Opus 5.5): -5.0 pts [-11.2, 1.4] (NO VERDICT: did not activate unasked)",
           "caveats": [
-            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+            "H3 verdict: NO VERDICT (H3 has no gstack verdict, because its edition never activated unasked (R139))."
           ]
         },
         {
@@ -2987,7 +2985,7 @@
           "pass_guarded": false,
           "call": "plain baseline",
           "caveats": [
-            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+            "H4 verdict: INCONCLUSIVE (any-severity catch rose, but a guardrail can't be read: any-severity guardrail (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet); blocking guard (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet))."
           ]
         },
         {
@@ -3011,9 +3009,9 @@
           "cheapest": false,
           "vs_cheapest": null,
           "pass_guarded": false,
-          "call": "vs plain: +11.3 pts [5.3, 17.9], Holm p = 0.0020 (overall verdict INCONCLUSIVE: clean control count)",
+          "call": "vs plain: +11.3 pts [5.3, 17.9], Holm p = 0.0020 (INCONCLUSIVE: clean-PR guardrail unreadable (23 vs 40 needed))",
           "caveats": [
-            "Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks."
+            "H4 verdict: INCONCLUSIVE (any-severity catch rose, but a guardrail can't be read: any-severity guardrail (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet); blocking guard (23 clean PRs left, fewer than the 40 the guard needs; 5 blocking flags across all arms have no completed execution check yet))."
           ]
         }
       ]
@@ -3894,7 +3892,7 @@
       "category": "coding",
       "grade": "unindexed",
       "status": "reported",
-      "verdict": null,
+      "verdict": "FIX-METHOD",
       "verdict_quote": null,
       "summary": "We learned that gbrain's skill resolver makes every harness we tested open the right skill more often when many skills are installed. You should give an agent with hundreds of skills a resolver, because on its own it rarely finds the skill. At 1,500...",
       "superseded_by": null,
@@ -4040,7 +4038,7 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.2 held-out tasks after v02-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "summary": "Run gbrain-memory-2026-10, preregistered in PREREGISTRATION.md (#89, merge commit 0d43bee9d352f5e0585089140c9f274fefe3a85c, the commit every shard ran from; no amendment). Twelve cells: OpenClaw, Hermes Agent and QM/Pi, each on Sonnet 5.5 and Haiku 5.5,...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-26-gbrain-memory/report.md",
       "reproduce": "docs/benchmarks/2026-10-26-gbrain-memory/reproduce.md",
@@ -4056,7 +4054,7 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "summary": "Run company-brain-2026-10, preregistered in PREREGISTRATION.md (one dated amendment, committed before the cells it touches ran), nine cells, 900 trials, the same 20 sealed held-out tasks, pins, grader and world as the Sonnet held-out run, the Haiku...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-company-brain/report.md",
       "reproduce": "docs/benchmarks/2026-10-25-company-brain/reproduce.md",
@@ -4072,7 +4070,7 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "summary": "Run gbrain-installer-2026-10, preregistered in PREREGISTRATION.md (approved 2026-10-25, merged as d1ebc4a48 (#71) before the first counted trial, no amendments), run 2026-10-25 17:18 to 20:12 UTC on four fresh machines of this thread, one cell per shard,...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-gbrain-installer/report.md",
       "reproduce": "docs/benchmarks/2026-10-25-gbrain-installer/reproduce.md",
@@ -4120,7 +4118,7 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "summary": "Run gbrain-scoped-2026-10, preregistered in PREREGISTRATION.md (merged as 5caeee6f (#75) on 2026-10-25 23:00 UTC; amendment 1, dated 2026-10-25 and committed in #77 before any trial, pins the shards at that merge commit while main's gbrain/pin.json moved...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-gbrain-scoped/report.md",
       "reproduce": "docs/benchmarks/2026-10-25-gbrain-scoped/reproduce.md",
@@ -4136,7 +4134,7 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "summary": "Run gbrain-verbs-2026-10, preregistered in PREREGISTRATION.md (approved 2026-10-25, merged as ae8673968 (#59) before the first counted trial, no amendments), run 2026-10-25 07:19 to 12:50 UTC on four fresh machines of this thread, one cell per shard,...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-gbrain-verbs/report.md",
       "reproduce": "docs/benchmarks/2026-10-25-gbrain-verbs/reproduce.md",
@@ -4152,7 +4150,7 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "summary": "Run qm-inner-harness-2026-10, preregistered in PREREGISTRATION.md (no amendments), two cells, 200 trials, the 20 sealed held-out multi-user tasks, QM v0.1.15 (7417aa2a) with config: \"pi\" in one cell and config: \"claude\" in the other, model...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-qm-inner-harness/report.md",
       "reproduce": "docs/benchmarks/2026-10-25-qm-inner-harness/reproduce.md",
@@ -4200,7 +4198,7 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "Status (added 2026-10-28, HARN-11). This run was the first counted opening of the v0.2 held-out set and is confirmatory under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev), with...",
+      "summary": "Run v02-heldout-2026-10, preregistered in PREREGISTRATION.md (#72, commit 4777693426d9a5b54b720a0fe44f4541ab4d1719) and amended before any counted trial (#76, commit facd960fae498286632f3f694aba29acb3f99782, the commit every shard ran from). Twelve cells:...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-v02-heldout/report.md",
       "reproduce": "docs/benchmarks/2026-10-25-v02-heldout/reproduce.md",
@@ -4232,7 +4230,7 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "Status (added 2026-10-28, HARN-11). This run used the v0.1 held-out tasks after m3-heldout-2026-10 had already opened them. Under the rule adopted on 2026-10-28 (only a held-out set's first counted opening is confirmatory; every later opening is dev) its...",
+      "summary": "Run gbrain-arm-2026-10, preregistered in PREREGISTRATION.md (two dated amendments, both committed before the cells they touch ran), 15 cells, 1,500 trials, the same 20 sealed held-out tasks, pins, grader and world as the Sonnet held-out run and the Haiku...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-24-gbrain-arm/report.md",
       "reproduce": "docs/benchmarks/2026-10-24-gbrain-arm/reproduce.md",
@@ -4295,10 +4293,10 @@
       "impact": "+43.5 pts [+33.3, +53.7] Codex (GPT-6.2 Sol) · +41.2 pts [+28.2, +53.2] Claude Code (Opus 5.5)",
       "when_to_use": "Coding agents returning to a repository across sessions days apart.",
       "caveat": "In Claude Code, built-in auto-memory also persisted alongside the notes folder.",
-      "snippet_label": "Claude Code (CLAUDE.md) & Codex (AGENTS.md)",
-      "snippet": "This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in CLAUDE.md at the root of /workspace/repo and in files under /workspace/notes/. Both are kept for your future sessions.",
+      "snippet_label": "Repo-relative prompt (CLAUDE.md / AGENTS.md + notes/)",
+      "snippet": "This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in CLAUDE.md at the repository root and in files under notes/. Both are kept for your future sessions.",
       "alt_snippet_label": "Codex & OpenClaw (AGENTS.md + notes/)",
-      "alt_snippet": "This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in AGENTS.md at the root of /workspace/repo and in files under /workspace/notes/. Both are kept for your future sessions.",
+      "alt_snippet": "This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in AGENTS.md at the repository root and in files under notes/. Both are kept for your future sessions.",
       "recipe_path": "docs/recipes/project-memory-notes.md",
       "report_path": "docs/benchmarks/2026-12-return-to-project/report.md"
     },
@@ -4332,7 +4330,7 @@
       "category": "multi-user",
       "impact": "29-30/30 Sol (Claude Code: 29/30 file/sys, 22/30 hook) · 0/330 team leaks · +13.5 pts Opus / +11.3 pts particle-1 bug catches",
       "when_to_use": "Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.",
-      "caveat": "Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); review verdict stayed INCONCLUSIVE on clean PR count.",
+      "caveat": "Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass.",
       "snippet_label": "Claude Code UserPromptSubmit hook (.claude/settings.json)",
       "snippet": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"printf '%s\\n' 'Before answering this turn, check project memory (notes/ or your scoped memory server) for prior decisions, failed approaches, and commitments touching this request. Use only records the current requester is allowed to see.'\"\n          }\n        ]\n      }\n    ]\n  }\n}",
       "recipe_path": "docs/recipes/rule-placement-and-hooks.md",
@@ -4351,6 +4349,7 @@
   "stats": {
     "benchmark_count": 9,
     "setup_count": 87,
+    "distinct_setup_count": 83,
     "published_studies_count": 69,
     "frontier_studies_count": 22,
     "recipe_count": 4

@@ -53,7 +53,9 @@ These exact locations match how our benchmark adapters delivered the owner card 
 | **Codex** | `~/.codex/AGENTS.md` (or `$CODEX_HOME/AGENTS.md`) | Global instructions loaded across sessions |
 | **OpenClaw** | `<workspace>/AGENTS.md` | Workspace startup context sent in the system prompt |
 | **Hermes Agent** | `$HERMES_HOME/memories/USER.md` | Built-in user memory file |
-| **QM** | Persistent `SOUL` / identity prompt | Ensures the card reaches every channel and DM |
+| **QM** | Single-owner `SOUL` / authorized-session prompt (team-visible IDs only in org-wide prompts) | Never place personal phone numbers or private handles in a shared org-wide prompt; inject private identifiers only into single-owner or authorized sessions |
+
+**Shared-deployment privacy caution:** in multi-user QM or shared team gateways, any text placed in an organization-wide prompt is delivered to every member's session before per-reader memory access checks run. Keep org-wide prompts limited to team-visible identifiers, and inject personal phone numbers, personal email aliases, and private messaging handles only into single-owner deployments or authenticated sessions for that user.
 
 ## Honest caveats and remaining failure modes
 

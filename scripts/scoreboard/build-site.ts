@@ -162,6 +162,7 @@ export interface SiteData {
   stats: {
     benchmark_count: number;
     setup_count: number;
+    distinct_setup_count: number;
     published_studies_count: number;
     frontier_studies_count: number;
     recipe_count: number;
@@ -237,20 +238,30 @@ function readPairedCosts(root: string, t: Table): { cells: TaskCosts; bootOpts: 
   const e = t.entry;
   if (!e.paired_cost) return null;
   const pcPath = join(root, pairedCostPath(e.run_id));
-  if (!existsSync(pcPath)) return null;
+  if (!existsSync(pcPath)) {
+    throw new Error(`${e.run_id}: missing paired-cost file ${pcPath}`);
+  }
   const raw = JSON.parse(readFileSync(pcPath, 'utf8')) as { cells?: TaskCosts };
-  if (!raw.cells) return null;
-  const readNum = (src: { file: string; path: string }, fallback: number): number => {
-    const abs = join(root, src.file);
-    if (!existsSync(abs)) return fallback;
+  if (!raw.cells) {
+    throw new Error(`${e.run_id}: paired-cost file ${pcPath} has no cells`);
+  }
+  const reportDir = dirname(e.report);
+  const readNum = (src: { file: string; path: string }, label: string): number => {
+    const abs = join(root, reportDir, src.file);
+    if (!existsSync(abs)) {
+      throw new Error(`${e.run_id}: missing ${label} file ${abs}`);
+    }
     const val = getPath(JSON.parse(readFileSync(abs, 'utf8')), src.path);
-    return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+    if (typeof val !== 'number' || !Number.isFinite(val)) {
+      throw new Error(`${e.run_id}: ${label} at ${src.file}#${src.path} is not a finite number`);
+    }
+    return val;
   };
   return {
     cells: raw.cells,
     bootOpts: {
-      seed: readNum(e.paired_cost.seed, 42),
-      draws: readNum(e.paired_cost.draws, 10000),
+      seed: readNum(e.paired_cost.seed, 'paired_cost.seed'),
+      draws: readNum(e.paired_cost.draws, 'paired_cost.draws'),
     },
   };
 }
@@ -292,18 +303,23 @@ function convertScoreboardTable(root: string, t: Table): SiteBenchmark {
     const basisUsd = bc ? bc.usd_per_solve : null;
     const basisUsdPerTrial = bc && basisRecorded > 0 ? bc.usd / basisRecorded : r.usd_per_trial;
 
-    const passesChanged = Boolean(bc && (bc.solves !== r.passes || basisScored !== r.scored || Math.abs(basisPassRate - r.pass_rate) > 1e-4));
+    const hasRegrade = Boolean(e.paired_cost?.correction?.regrade);
+    const hasCostCorrection = Boolean(e.paired_cost?.correction);
+    const passesChanged = Boolean(
+      hasRegrade && bc && (bc.solves !== r.passes || basisScored !== r.scored || Math.abs(basisPassRate - r.pass_rate) > 1e-4),
+    );
     const costChanged = Boolean(
-      bc &&
+      hasCostCorrection &&
+        bc &&
         ((basisUsd === null) !== (r.usd_per_solved === null) ||
           (basisUsd !== null && r.usd_per_solved !== null && r2(basisUsd) !== r2(r.usd_per_solved)) ||
           Math.abs(basisUsdPerTrial - r.usd_per_trial) > 5e-4),
     );
     const isCorrected = passesChanged || costChanged;
 
-    const effectivePasses = isCorrected && bc ? bc.solves : r.passes;
-    const effectiveScored = isCorrected && basisTasks ? basisScored : r.scored;
-    const effectivePassRate = isCorrected ? basisPassRate : r.pass_rate;
+    const effectivePasses = passesChanged && bc ? bc.solves : r.passes;
+    const effectiveScored = passesChanged && basisTasks ? basisScored : r.scored;
+    const effectivePassRate = passesChanged ? basisPassRate : r.pass_rate;
     let effectivePassCi: [number, number] = [r4(r.pass_ci95[0]), r4(r.pass_ci95[1])];
     if (passesChanged && basisTasks && paired) {
       const shares = basisTasks.filter((x) => x.scored > 0).map((x) => x.solves / x.scored);
@@ -645,6 +661,7 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
         usd_per_caught_bug: number | null;
         median_wall_seconds: number;
       }[];
+      verdict: { label: string; rule: string };
       told?: { any: { rate: { variant: number; reference: number }; delta: number; ci95: [number, number]; p_holm: number | null } };
       installed?: { any: { rate: { variant: number; reference: number }; delta: number; ci95: [number, number] } };
       versus?: { any: { rate: { variant: number; reference: number }; delta: number; ci95: [number, number] } };
@@ -659,6 +676,16 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
 
   const rows: SiteBenchmarkRow[] = [];
   for (const c of ana.cells) {
+    const verdictLabel = c.verdict.label;
+    const verdictRule = cleanProse(c.verdict.rule);
+    const shortReason = verdictRule.includes('catch did not pass')
+      ? 'catch-rate gain did not pass'
+      : verdictRule.includes('clean PRs left')
+        ? 'clean-PR guardrail unreadable (23 vs 40 needed)'
+        : verdictRule.includes('never activated')
+          ? 'did not activate unasked'
+          : verdictRule;
+
     for (const a of c.arms) {
       let rate: number | null = null;
       let call = 'plain baseline';
@@ -666,13 +693,13 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
         rate = c.told?.any.rate.reference ?? c.versus?.any.rate.variant ?? null;
         if (c.versus) {
           const d = (c.versus.any.delta * 100).toFixed(1);
-          call = `vs Claude Code plain (Opus 5.5): ${d} pts [${(c.versus.any.ci95[0] * 100).toFixed(1)}, ${(c.versus.any.ci95[1] * 100).toFixed(1)}]`;
+          call = `vs Claude Code plain (Opus 5.5): ${d} pts [${(c.versus.any.ci95[0] * 100).toFixed(1)}, ${(c.versus.any.ci95[1] * 100).toFixed(1)}] (${verdictLabel}: ${shortReason})`;
         }
       } else if (a.arm === 'told' && c.told) {
         rate = c.told.any.rate.variant;
         const d = (c.told.any.delta * 100).toFixed(1);
         const hp = c.told.any.p_holm !== null ? `, Holm p = ${c.told.any.p_holm.toFixed(4)}` : '';
-        call = `vs plain: ${Number(d) >= 0 ? '+' : ''}${d} pts [${(c.told.any.ci95[0] * 100).toFixed(1)}, ${(c.told.any.ci95[1] * 100).toFixed(1)}]${hp} (overall verdict INCONCLUSIVE: clean control count)`;
+        call = `vs plain: ${Number(d) >= 0 ? '+' : ''}${d} pts [${(c.told.any.ci95[0] * 100).toFixed(1)}, ${(c.told.any.ci95[1] * 100).toFixed(1)}]${hp} (${verdictLabel}: ${shortReason})`;
       } else if (a.arm === 'installed' && c.installed) {
         rate = c.installed.any.rate.variant;
         const d = (c.installed.any.delta * 100).toFixed(1);
@@ -702,7 +729,7 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
         pass_guarded: false,
         call,
         caveats: [
-          'Overall planned verdict is INCONCLUSIVE because 25 of 48 clean control PRs contained real, test-proven bugs, leaving 23 instead of 40 for false-alarm checks.',
+          `${c.cell} verdict: ${verdictLabel} (${verdictRule}).`,
         ],
       });
     }
@@ -722,7 +749,7 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
     y_label: 'Bug catch rate (%)',
     has_ranks: false,
     caveats: [
-      'Planned overall verdict is INCONCLUSIVE for all three primary setups because 25 of 48 "clean" merged OSS control PRs actually held real, test-proven bugs.',
+      'Cell verdicts from analysis.json: Claude Code Opus 5.5 (H1) and particle-1 (H4) are INCONCLUSIVE because 25 of 48 clean control PRs contained real bugs (leaving 23 vs 40 needed for the false-alarm guardrail); Codex GPT-6.2 Sol (H2) is INCONCLUSIVE because its catch-rate gain did not pass ([-1.4, +8.7] pts, Holm p = 0.274); QM Opus 5.5 (H3) has NO VERDICT (did not activate unasked).',
       'Cost per caught bug sums bug-PR sessions only (excludes clean-PR reviews), while Cost / trial shows the mean spend across all scored sessions (bug and clean). See report for per-bug-PR spend ($6.02 vs $0.34 on Opus 5.5).',
     ],
     cant_run: [],
@@ -769,7 +796,7 @@ function firstHeadingAndSummary(md: string): { title: string; summary: string; v
     if (/\b(?:planned|primary)\s+verdict\s+is\s+INCONCLUSIVE\b/i.test(line)) {
       inconclusive = true;
     }
-    const vm = /^(?:\*\*)?Verdict(?: on [^:]+)?:(?:\*\*)?\s*(?:\*\*)?(KEEP|FIX-METHOD|CUT-CANDIDATE)\b/.exec(line);
+    const vm = /^(?:\*\*)?Verdict(?:[^:]{0,60})?:(?:\*\*)?\s*(?:\*\*)?(KEEP|FIX-METHOD|CUT-CANDIDATE|INCONCLUSIVE)\b/.exec(line);
     if (vm) verdicts.add(vm[1] as NonNullable<SiteStudy['verdict']>);
     if (
       title &&
@@ -787,7 +814,8 @@ function firstHeadingAndSummary(md: string): { title: string; summary: string; v
         .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
         .replace(/`([^`]+)`/g, '$1');
       if (/(?:all-in|eval total|program total|total spend|total eval spend)/i.test(cleaned)) continue;
-      if (/\bCaptain\b/.test(cleaned)) continue;
+      if (/\bCaptain\b|\b(?:HARN|GST)-\d+\b/.test(cleaned)) continue;
+      if (/^Status\s*\(/.test(cleaned)) continue;
       cleaned = cleanProse(cleaned);
       if (cleaned.length > 260) cleaned = cleaned.slice(0, 257).replace(/\s+\S*$/, '') + '...';
       summary = cleaned;
@@ -906,10 +934,10 @@ function compileRecipes(root: string): SiteRecipe[] {
       impact: '+43.5 pts [+33.3, +53.7] Codex (GPT-6.2 Sol) · +41.2 pts [+28.2, +53.2] Claude Code (Opus 5.5)',
       when_to_use: 'Coding agents returning to a repository across sessions days apart.',
       caveat: 'In Claude Code, built-in auto-memory also persisted alongside the notes folder.',
-      snippet_label: 'Claude Code (CLAUDE.md) & Codex (AGENTS.md)',
-      snippet_match: /up to date in CLAUDE\.md/,
+      snippet_label: 'Repo-relative prompt (CLAUDE.md / AGENTS.md + notes/)',
+      snippet_match: /up to date in CLAUDE\.md at the repository root/,
       alt_snippet_label: 'Codex & OpenClaw (AGENTS.md + notes/)',
-      alt_snippet_match: /up to date in AGENTS\.md/,
+      alt_snippet_match: /up to date in AGENTS\.md at the repository root/,
       recipe_path: 'docs/recipes/project-memory-notes.md',
       report_path: 'docs/benchmarks/2026-12-return-to-project/report.md',
     },
@@ -943,7 +971,7 @@ function compileRecipes(root: string): SiteRecipe[] {
       category: 'multi-user',
       impact: '29-30/30 Sol (Claude Code: 29/30 file/sys, 22/30 hook) · 0/330 team leaks · +13.5 pts Opus / +11.3 pts particle-1 bug catches',
       when_to_use: 'Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.',
-      caveat: 'Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); review verdict stayed INCONCLUSIVE on clean PR count.',
+      caveat: 'Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass.',
       snippet_label: 'Claude Code UserPromptSubmit hook (.claude/settings.json)',
       snippet_match: /UserPromptSubmit/,
       recipe_path: 'docs/recipes/rule-placement-and-hooks.md',
@@ -1046,13 +1074,19 @@ export function buildSiteData(root: string): SiteData {
     studies,
     recipes,
     disclosures,
-    stats: {
-      benchmark_count: benchmarks.length,
-      setup_count: benchmarks.reduce((sum, b) => sum + b.rows.length, 0),
-      published_studies_count: studies.length,
-      frontier_studies_count: studies.filter((s) => s.grade === 'frontier').length,
-      recipe_count: recipes.length,
-    },
+    stats: (() => {
+      const setupCount = benchmarks.reduce((sum, b) => sum + b.rows.length, 0);
+      const tbIds = new Set(benchmarks.find((b) => b.id === 'frontier-shootout-2026-11-tb')?.rows.map((r) => r.id) ?? []);
+      const qmReused = (benchmarks.find((b) => b.id === 'frontier-shootout-2026-11-qm')?.rows ?? []).filter((r) => tbIds.has(r.id)).length;
+      return {
+        benchmark_count: benchmarks.length,
+        setup_count: setupCount,
+        distinct_setup_count: setupCount - qmReused,
+        published_studies_count: studies.length,
+        frontier_studies_count: studies.filter((s) => s.grade === 'frontier').length,
+        recipe_count: recipes.length,
+      };
+    })(),
   };
 }
 
@@ -1113,7 +1147,7 @@ function renderIndexHtml(data: SiteData): string {
           </div>
           <div class="kpi-card">
             <span class="kpi-val" id="stat-setups">${stats.setup_count}</span>
-            <span class="kpi-label">Scored model-harness setups</span>
+            <span class="kpi-label">Benchmark rows (${stats.distinct_setup_count} distinct runs)</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-val" id="stat-studies">${stats.published_studies_count}</span>
@@ -2260,10 +2294,10 @@ function renderAppJs(): string {
 
     function shortSetup(setup) {
       return String(setup || '')
-        .replace(/^Plain notes \(.*\)$/, 'Plain notes')
-        .replace(/^gbrain v[0-9.]+$/, 'gbrain')
-        .replace(/^gstack installed \(no trigger\)$/, 'gstack (no trigger)')
-        .replace(/^gstack triggered$/, 'gstack (triggered)');
+        .replace(/^Plain notes \\(.*\\)$/, 'Plain notes')
+        .replace(/^gbrain v[0-9.]+\\b.*$/, 'gbrain')
+        .replace(/^gstack installed \\(no trigger\\)$/, 'gstack (no trigger)')
+        .replace(/^gstack triggered\\b.*$/, 'gstack (triggered)');
     }
     var showLabels = plotted.length <= 10;
     var placedLabels = [];
