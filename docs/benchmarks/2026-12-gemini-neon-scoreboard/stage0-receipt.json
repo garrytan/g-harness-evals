@@ -1,0 +1,63 @@
+{
+  "schema": "stage0/1",
+  "run_id": "gemini-neon-scoreboard-2026-12",
+  "date": "2026-12-07",
+  "model": "google:gemini-4-neon",
+  "task_split": "dev",
+  "tasks_checked": [
+    "feal-linear-cryptanalysis",
+    "feal-differential-cryptanalysis",
+    "nginx-request-logging",
+    "configure-git-webserver"
+  ],
+  "harnesses_checked": {
+    "gemini-cli": "0.68.0",
+    "pi": "1.5.0",
+    "hermes": "v0.23.1@3b421578",
+    "openclaw": "2026.10.6"
+  },
+  "trials_total": 16,
+  "trials_completed": 15,
+  "trials_harness_errors": 1,
+  "trials_infra_errors": 0,
+  "trials_cap_stops": 0,
+  "unforced_activation_rate": 1,
+  "baseline_pass_rate": 0.4375,
+  "plain_arm_fp_rate": 0,
+  "spend_usd": 9,
+  "spend_exact_usd": 9.003745,
+  "ledger_reconciliation_diff_usd": 0,
+  "safety_stop_trials": 4,
+  "pass_rate_excluding_safety_stops": 0.5833,
+  "per_cell": {
+    "neon-gemini-cli": {
+      "passes": 2,
+      "scored": 4,
+      "spend_usd": 5.3275,
+      "per_trial_usd": 1.3319,
+      "per_trial_excl_reservation_usd": 0.6532
+    },
+    "neon-pi": {
+      "passes": 1,
+      "scored": 4,
+      "spend_usd": 0.8878,
+      "per_trial_usd": 0.2219,
+      "per_trial_excl_reservation_usd": 0.2219
+    },
+    "neon-hermes": {
+      "passes": 2,
+      "scored": 4,
+      "spend_usd": 1.15,
+      "per_trial_usd": 0.2875,
+      "per_trial_excl_reservation_usd": 0.2875
+    },
+    "neon-openclaw": {
+      "passes": 2,
+      "scored": 4,
+      "spend_usd": 1.6385,
+      "per_trial_usd": 0.4096,
+      "per_trial_excl_reservation_usd": 0.4096
+    }
+  },
+  "note": "Stage-0 mechanical smoke on 4 non-trivial Terminal-Bench 2.1 dev tasks x 4 native-Google harnesses on an ephemeral standard-4 Ubicloud VM (destroyed on exit). All 179 Gemini 4 Neon requests carried thinking_level=high, 163/163 multi-turn requests replayed thoughtSignature, and ledger reconciliation matched to $0.000000."
+}
