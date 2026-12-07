@@ -1,8 +1,10 @@
 # Harness anatomy
 
-**What each harness actually sends the model, byte for byte, before the model does anything.** We ran each harness against a fake model endpoint and logged every request. No real model was called. Token counts for the Anthropic captures come from Anthropic's free count_tokens endpoint ($0); Codex's are local o200k_base estimates, labelled as such.
+**What each harness actually sends the model, byte for byte, before the model does anything.** We ran each harness against a fake model endpoint and logged every request. No real model was called. Token counts for the Anthropic captures come from Anthropic's free count_tokens endpoint ($0); Pi's, Codex's, and Gemini CLI's are local o200k_base estimates, labelled as such.
 
-**Per-harness pages:** [OpenClaw](openclaw.md) · [Hermes Agent](hermes.md) · [QM](qm.md) · [Claude Code](claude-code.md) · [Codex](codex.md) · [Harness Zero](harness-zero.md). This page has the comparison, the cost split and the index of records.
+**Synthesis pages:** [Cross-harness teardowns (all 7 harnesses)](teardowns.md) · [Anatomy of the ideal agent harness](ideal-harness.md).
+
+**Per-harness pages:** [Pi](pi.md) · [Gemini CLI](gemini-cli.md) · [Codex](codex.md) · [QM](qm.md) · [OpenClaw](openclaw.md) · [Claude Code](claude-code.md) · [Hermes Agent](hermes.md) · [Harness Zero](harness-zero.md). This page has the comparison, the cost split, and the index of records.
 
 ## The short version
 
@@ -16,6 +18,8 @@
 | QM v0.1.15, Claude Agent SDK engine | 24,935 | 1,391 | 19,256 | 4,288 | 29 |
 | QM main b6786d67, Pi engine (the only one) | 13,408 | 3,873 | 8,327 | 1,208 | 15, all QM's own; the 15 world tools are one line each in the system prompt, loaded through `tool_search` |
 | Claude Code 2.1.312 | 18,416 | 2,910 | 10,780 | 4,726 | 11 plus a deferred placeholder (24 more named in a message, loaded on request) |
+| Pi 1.5.0, on Opus 5.5 (local o200k_base estimate, not an Anthropic count; coding default is 1,368 tok) | 2,203 | 542 | 747 | 866 | 4 (`read`, `bash`, `edit`, `write`) plus 1 Anthropic-only deferred placeholder |
+| Gemini CLI 0.68.0, on Gemini 4 Carbon (local o200k_base estimate, not a Google count; frontier coding is 10,141 tok) | 10,974 | 6,150 | 3,564 | 1,020 | 13 coding tools (15 stock including web search/fetch); dynamic `<session_context>` in `contents[0]` |
 | Codex 0.165.0, on GPT-6.1 Sol (local o200k_base estimate, not an OpenAI count) | 12,900 | 5,494 | 5,896 | 1,033 | 11, in one `additional_tools` item; `exec` documents 11 more inside its description; the 15 world tools are not named at all |
 | Harness Zero `zero-min` | 4,046 | 13 | 2,882 | 1,151 | 15, the world tools in full |
 | Harness Zero `zero-full` | 1,981 | 233 | 597 | 1,151 | 3 (`tool_search`, `call_tool`, `save_note`); the world tools are found through `tool_search` |
@@ -92,6 +96,13 @@ Each number links to a record below. A **record** is one capture turned into JSO
 | OpenClaw 2026.10.6, GPT-6.1 Sol | [plain](records/openclaw-sol/plain.json) | [tools](records/openclaw-sol/tools.json) | refused (asks for 128,000): [proxy log](cap-probe/anatomy-capture-openclaw-sol-cap100k-plain-20261031t205811/proxy-usage.ndjson) |
 | Hermes v2026.9.24 (one-shot), GPT-6.1 Sol | [plain](records/hermes-sol/plain.json) | [tools](records/hermes-sol/tools.json) | forwarded at 100,000 (sends no cap): [proxy log](cap-probe/anatomy-capture-hermes-sol-cap100k-plain-20261031t205907/proxy-usage.ndjson) |
 
+**Static first-request captures (2026-12-06, $0 loopback fake endpoints).** Metadata summaries outside `records/` (see [scripts/anatomy/build-teardown.ts](../../scripts/anatomy/build-teardown.ts) to rebuild [teardowns.md](teardowns.md)):
+
+| Harness and pin | Capture summary JSON | Anatomy page |
+|---|---|---|
+| Pi (`@earendil-works/pi-coding-agent@1.5.0`) | [pi-1.5.0.json](captures/pi-1.5.0.json) | [pi.md](pi.md) |
+| Gemini CLI (`@google/gemini-cli@0.68.0`) | [gemini-cli-0.68.0.json](captures/gemini-cli-0.68.0.json) | [gemini-cli.md](gemini-cli.md) |
+
 
 <details>
 <summary>How the captures were made, and what to watch for when reading them</summary>
@@ -118,6 +129,7 @@ Each number links to a record below. A **record** is one capture turned into JSO
 
 ## Changelog
 
+- 2026-12-06: added static first-request anatomy pages for Pi 1.5.0 ([pi.md](pi.md)) and Gemini CLI 0.68.0 ([gemini-cli.md](gemini-cli.md)), the deterministic cross-harness teardown page ([teardowns.md](teardowns.md), built by `scripts/anatomy/build-teardown.ts`), and the architectural synthesis ([ideal-harness.md](ideal-harness.md)).
 - 2026-11-03: added a closing Disclosures section with the line for each product the page features, word for word from the shared disclosures list, because every page that features a tested product carries its disclosure line.
 - 2026-10-31: added free count_tokens counts for the three Opus recaptures (216 calls, $0), so every frontier recapture has a token count (internal-task).
 - 2026-10-31: added Codex (its own page and a row in the first-request table), the frontier recaptures on Opus 5.5 and GPT-6.1 Sol with one model per capture, and the output-cap probe, because the harness-evals cells now run frontier models and Codex runs on the Responses API (internal-task).

@@ -1,0 +1,156 @@
+# Anatomy of the ideal agent harness
+
+An evidence-backed architectural blueprint synthesized from wire captures and controlled benchmarks across **Claude Code**, **Codex**, **Pi**, **Hermes Agent**, **OpenClaw**, **QM**, and **Gemini CLI**. Every quantitative claim below comes directly from committed public data in this repository (summarized deterministically in [teardowns.md](teardowns.md)).
+
+## Key takeaways
+
+- **We learned that stripping static prompt bloat and cache busters saves more money than switching coding heuristics.** Pi sends 2,203 estimated tokens on turn 1 (542 system, 747 tools) against 10,974 to 20,613 tokens on the heavier harnesses, and led Terminal-Bench 2.1 cost per solve on both GPT-6.1 Sol ($0.23) and Opus 5.5 ($0.62) with zero harness errors. You should keep your static system prompt under ~1,500 tokens, expose a narrow default tool set, and freeze the cached prefix across turns.
+- **We learned that simple files, deterministic output folding, and enforced hooks outperform passive prose skills and uncurated memory databases.** Plain markdown notes delivered +43.5 pts on Codex and +41.2 pts on Claude Code after days away; deterministic folding plus model-directed compaction cut OpenClaw's 64K spend to 0.48x to 0.72x per solve; and hooked triggers fired 68 of 72 times vs 0 of 24 unhooked. You should persist big tool outputs to disk, wire hooks for must-follow rules, and add a live database only when multi-user channel ingestion demands it.
+- **We learned that team safety and always-on recall are storage-layer engineering problems, not prompt-writing problems.** Enforcing per-person access keys and SQL room filters drove private-fact leaks from 53.5% down to 0 of 228 on bots and 0 of 2,781 DM recall items on QM, while QM's recall gap against live ingestion (16.7% vs 78.3%) traced directly to missing passive channel extraction (48 of 60 bursts never extracted). You should filter permissions in the database before prompt assembly and extract channel facts out of band.
+
+## Architecture at a glance
+
+```mermaid
+flowchart TB
+  subgraph StaticPrefix["1. Stable cached prefix (frozen across turns)"]
+    SYS["Lean system prompt (~500-1,500 tok)<br/>No timestamps, no directory dumps"]
+    TOOLS["4-6 core tools (read, edit, write, bash)<br/>Deferred MCP with server contract preserved"]
+    CARD["Short owner card + concise project notes<br/>No silent file truncation"]
+  end
+
+  subgraph ControlLoop["2. Turn control and context engine"]
+    HOOK["Deterministic hooks and startup triggers<br/>(abstaining router, not passive prose)"]
+    EXEC["Tool runner with <untrusted_context> wrapper<br/>Save >2 KB outputs to disk with preview"]
+    FOLD["Deterministic fold / unfold(id)<br/>+ model-callable context_compact at 85% cue"]
+    WIRE["Provider wire guard<br/>Preserve thinking config, explicit output cap, backoff"]
+  end
+
+  subgraph MemoryLayer["3. Memory and permissions (multi-user only)"]
+    ACL["Per-person ACL / SQL scope filter<br/>Enforced before prompt injection"]
+    INGEST["Out-of-band channel extractor<br/>Captures passive bursts, decisions, owners"]
+  end
+
+  StaticPrefix --> WIRE
+  HOOK --> WIRE
+  ACL --> HOOK
+  INGEST --> ACL
+  WIRE --> EXEC
+  EXEC --> FOLD
+  FOLD --> WIRE
+```
+
+## Seven principles backed by committed measurements
+
+### 1. Keep the static prompt lean, narrow the tool surface, and protect the prompt cache
+
+Prompt caching turns every unnecessary byte in the prefix into a recurring tax across multi-turn sessions. In [teardowns.md](teardowns.md), Pi sends 1,368 estimated `o200k_base` tokens on coding (2,203 on `si-01`, 4 core tools: `read`, `bash`, `edit`, `write`), compared with 10,974 on Gemini CLI (13 tools), 12,900 on Codex (11 tools), 13,408 on QM (15 tools), 18,356 on OpenClaw (14 tools + 47 named built-ins), 18,416 on Claude Code (12 tools), and 20,613 on Hermes Agent (24 tools, 15,040 tool-schema tokens).
+
+That upfront difference shows up directly on matched Terminal-Bench 2.1 runs ([frontier-harness-2026-11](../benchmarks/2026-11-07-frontier-harness/report.md), [frontier-shootout-2026-11](../benchmarks/2026-11-16-frontier-shootout/README.md)):
+
+- On **GPT-6.1 Sol**, Pi achieved $0.23 [$0.17, $0.30] per solve (220.5 s median, 0 harness errors), while Codex ran 1.32x [1.12x, 1.57x] ($0.31), Hermes Agent 1.62x [1.36x, 1.93x] ($0.37), and OpenClaw 2.17x [1.79x, 2.68x] ($0.50).
+- On **Opus 5.5**, Pi achieved $0.62 [$0.34, $0.95] per solve in `frontier-harness-2026-11` and $0.55 [$0.33, $0.85] in `frontier-shootout-2026-11` (196 to 198 s median, 0 harness errors), while OpenClaw ran 1.42x to 1.55x ($0.85 to $0.88) and QM ran 1.40x ($0.76).
+
+Eliminate known cache busters from the prefix:
+
+- **No dynamic stamps or directory listings in early blocks.** OpenClaw's per-turn timestamp prefix, 10,288-token system prompt, and unclipped 60 KB tool outputs drove 62.8% of its Opus waterfall bill into 5-minute cache writes ($0.345/trial vs $0.180 for Claude Code, [waterfall-frontier-2026-11](../benchmarks/2026-11-01-waterfall-frontier/report.md)). Gemini CLI prepends a 580-byte `<session_context>` block with the current date and up to 200 directory entries into `contents[0]` ([gemini-cli.md](gemini-cli.md)).
+- **Match cache TTL to session lifetime.** Switching QM from 5-minute cache writes to 1-hour cache writes (billed at 2x input vs 1.25x) put 63.8% of QM's Opus waterfall spend into 1-hour cache writes ([qm.md](qm.md)). Reserve 1-hour TTL for truly idle multi-hour human conversations, not tight autonomous loops.
+- **Defer secondary tools without dropping server contracts.** Keep 4 to 6 core tools on the wire and load extra MCP tools on demand, while always forwarding the MCP server's operating instructions. Among field harnesses, only Claude Code forwarded gbrain's operating instructions (+1,903 tokens), whereas OpenClaw, Hermes Agent, and QM dropped them ([claude-code.md](claude-code.md)).
+- **Eliminate wasted side calls.** QM sends 1 session-title side call per turn and Hermes Agent fired 24 refused model-discovery probes per trial ([hermes.md](hermes.md)); Pi sends zero side or discovery traffic ([pi.md](pi.md)).
+
+### 2. Start with plain markdown notes and a short owner card before adding a memory database
+
+For single-project coding across days, simple files in the workspace beat heavyweight session-import databases. In [return-to-project-2026-12](../benchmarks/2026-12-return-to-project/report.md), adding plain markdown notes (`CLAUDE.md` / `AGENTS.md` + `notes/` + a per-turn note update rule) delivered massive gains:
+
+- **Codex (GPT-6.2 Sol):** 41.2% to 84.7% (+43.5 pts [+33.3, +53.7], n=72).
+- **Claude Code (Opus 5.5):** 37.5% to 78.7% (+41.2 pts [+28.2, +53.2], n=72).
+
+Adding gbrain v0.60.791.0 session import on top did not beat plain notes in Claude Code (+0.9 pts [-7.4, +10.2], Holm p=0.822) and regressed Codex by -26.9 pts [-38.0, -16.7] (0 wins, 36 losses, 36 ties).
+
+For personal attribution, keep a concise owner identity card in the workspace. In [owner-identity-b2-2026-12](../benchmarks/2026-12-06-owner-identity-b2/report.md), only 2 of 22 claims passed: removing the short owner card cut Opus 5.5 owner recall by -9.9 pts [-13.7, -6.0] (OI-4 accepted, Holm p=0.0010), while running a standalone gbrain importer without an agent harness dropped owner recall by -62.4 pts [-77.3, -46.6] (OI-10 rejected).
+
+Bring in a live-indexed shared store only when the workload crosses separate conversations and restarts across a team. In [always-on-week-2026-11](../benchmarks/2026-11-22-always-on-week/report.md), gbrain live ingestion hit 94/120 (78.3%) cross-conversation recall against 47/120 (39.2%) for a plain memory folder and 0/120 for bare chat.
+
+### 3. Persist large tool outputs to disk and pair deterministic folding with model-directed compaction
+
+Unclipped command output destroys both context budgets and prompt-cache economics. On the 30-call growth probe, OpenClaw inlined every 60 KB tool result until requests reached 1.86 MB, whereas Claude Code saved each 58.6 KB output to a file with a 2 KB preview and grew by just 2.6 KB per call to 130.8 KB ([claude-code.md](claude-code.md), [openclaw.md](openclaw.md)).
+
+When a long session still approaches the context ceiling, blind summary compaction is fragile. On 76 scored SWE-rebench issues capped at 64,000 input tokens ([context-folding-2026-12](../benchmarks/2026-11-30-context-folding/report.md)), OpenClaw's built-in summary compaction suffered 19 Opus and 6 Sol budget breaches plus 16 Opus and 13 Sol harness errors.
+
+Two mechanisms fixed it cleanly:
+
+- **Deterministic tool-output folding (`fold` + `unfold(id)`):** kept pass rate steady (+0.7 pts [-3.0, +4.5], 602 pairs) while cutting spend to **0.73x [0.66x, 0.80x]** and cost per solved issue to **0.72x [0.63x, 0.82x]**, reducing Sol breaches from 6 to 0 and Opus breaches from 19 to 4.
+- **Model-directed compaction (`context_compact` + 85% token-budget cue):** GPT-6.2 Sol invoked the tool on **136 of 142 (95.8%)** cued trials, lifting pass rate by **+7.9 pts [+0.7, +15.8]** at **0.58x [0.48x, 0.71x]** spend and **0.48x [0.36x, 0.62x]** cost per solved issue with 0 breaches.
+
+Wire the active turn index and exact token budget into the context engine on **every** provider path. OpenClaw 2026.11.12 missed that plumbing on Opus 5.5, so 0 cued trials ever reached the model.
+
+### 4. Enforce critical rules with hooks or startup triggers, and never silently truncate rules files
+
+If a workflow step matters, do not rely on a passive skill file sitting on disk. Five independent evaluations confirmed that unhooked prose skills go dormant:
+
+- **Opus 5.5 + gstack ([opus-gstack-follow](../benchmarks/2026-11-01-opus-gstack-follow/report.md)):** skill text loaded every time, yet Opus followed workflow steps in **0 of 46** sessions.
+- **Day-8 project restore ([return-to-project-2026-12](../benchmarks/2026-12-return-to-project/report.md)):** a hooked startup trigger opened `/context-restore` on **68 of 72 (94.4%)** trials (71/72 checkpoint reads), compared with **0 of 24** installed-only.
+- **Rule placement ([h10-rule-placement-rerun-2026-11](../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md)):** per-turn hooks reached **30/30** on Codex, Hermes Agent, and OpenClaw (29/30 via system prompt or startup file on Claude Code), while unmentioned skills fell to **4/30** on Hermes Agent and **12/30 to 14/30** on Claude Code.
+- **PR review activation ([review-proven-bugs-2026-12](../benchmarks/2026-12-review-proven-bugs/report.md)):** installed-only `/review` ran on only **33.5%** of Claude Code PRs and **0%** of QM PRs unless explicitly triggered.
+
+If you add an automatic skill router, require an abstention threshold. In [skill-resolver-2026-11](../benchmarks/2026-11-08-skill-resolver/report.md), a per-turn suggestion block raised acceptable skill opens from 39.0% to 51.5% (+12.5 pts [+9.8, +15.3], n=1,639 pairs), but also fired on **483 of 483 (100%)** turns needing no skill.
+
+Never silently cut user rules or skills:
+
+- **Avoid silent length caps.** Codex truncates `AGENTS.md` past 32 KB (adherence drops from 100.0% to 49.4% at 160 KB; repaired +51.0 pts by hook or +50.2 pts by raising `project_doc_max_bytes`), OpenClaw cuts the middle past 20,000 characters (97.2% to 64.7%) and silently refuses skills over 64 KB while appearing to read them, and Hermes truncates skill descriptions at 57 characters ([rules-at-scale-2026-11](../benchmarks/2026-11-19-rules-at-scale/report.md), [openclaw.md](openclaw.md), [hermes.md](hermes.md)).
+- **Load repository rules reliably and keep them concise.** QM on Opus rarely opened repository `AGENTS.md` (10.6% followed vs 91.2% on Sol), and weaker models degrade on 160 KB files even without truncation (`particle-1` on Pi fell from 99.5% to 40.7%). Warn loudly when rules grow large instead of slicing silently.
+
+### 5. Enforce per-person access control in the storage and retrieval layer
+
+Prompt rules cannot enforce multi-user privacy once private text enters the model's context window. In [shared-brain-access-2026-11](../benchmarks/2026-11-21-shared-brain-access/report.md), an open shared brain leaked private facts on **53.5%** of bot trials. Switching to fail-closed refusal or per-person scoped credentials and source labels cut exposure to **0 of 228** on bots (both fixes) and **0 of 102** on coding agents.
+
+QM confirmed the same pattern in production-style channels ([always-on-week-qm-2026-12](../benchmarks/2026-12-05-always-on-week-qm/report.md)): enforcing room membership in SQL before building the DM recall block yielded **0 cross-member leaks across 2,781 DM recall items** (all 2,501 of 2,501 rendered prompt entries matched authorized database rows) and **0 of 28** private-DM relay leaks.
+
+### 6. Extract facts from passive team channels out of band
+
+A clean SQL filter only returns facts that actually reached the memory table. In [always-on-week-qm-2026-12](../benchmarks/2026-12-05-always-on-week-qm/report.md), QM's DM recall surfaced matching facts for **27 of 27 (100%)** eligible checks that had a stored fact, lifting overall score from 2.5% to 16.7%.
+
+Yet QM still missed **61 of 120 checks** because the fact was never extracted into memory at all, including **48 of 60** passive channel bursts where teammates discussed decisions without mentioning the bot. An always-on team harness must run out-of-band ingestion on passive channel traffic, tagged with room scope, author, and timestamp, and query that store through the Principle 5 SQL filter.
+
+### 7. Gate expensive review loops explicitly, preserve reasoning knobs across turns, and isolate untrusted outputs
+
+Deep multi-step workflows buy real quality only when triggered at the right moment:
+
+- **Budget review explicitly.** In [review-proven-bugs-2026-12](../benchmarks/2026-12-review-proven-bugs/report.md), explicitly running `/review` in Claude Code lifted real proven-bug catch rates from 22.0% to 35.5% (+13.5 pts [+8.6, +18.5], $5.65 vs $0.32/review) on Opus 5.5 and from 20.6% to 31.9% (+11.3 pts [+5.3, +17.9]) on `particle-1`. On Codex, security-worded reviews triggered 6 provider `cyber_policy` stops vs 1 plain, flattening gains to +3.5 pts [-1.4, +8.7]. Meanwhile, running heavy skill suites continuously across routine tickets drove 3.69x cost per solve on Opus ($11.91 vs $3.23) and 2.98x on Sol ($5.01 vs $1.68) in [always-on-engineer-2026-12](../benchmarks/2026-12-always-on-engineer/report.md). Run deep review on PRs and risky diffs, not every inner-loop edit.
+- **Preserve reasoning and output parameters on every turn.** Live 2-turn capture showed Gemini CLI 0.68.0 drops `thinkingLevel: "HIGH"` on turn 2 after the first tool result unless configured with `modelConfigs.customOverrides`, and omits `maxOutputTokens` on the wire ([gemini-cli.md](gemini-cli.md)). Verify multi-turn wire invariants in unit tests against a fake endpoint.
+- **Isolate untrusted outputs and lock down sandbox egress.** Wrap shell and web outputs in explicit untrusted delimiters (as Gemini CLI does with `<untrusted_context>`), disable uncontrolled web search/fetch inside sealed coding tasks (Hermes Agent's web tools leaked benchmark answer keys on 4 trials, including via `delegate_task`), and cap retries and payload sizes deterministically (`always-on-engineer-2026-12` lost 24 of 149 week-runs to untruncated failing-test payloads and 79 to over-reservation lease stops).
+
+## Component blueprint: what to adopt from each tested harness
+
+| Harness layer | Recommended design | Best measured precedent | Anti-pattern to avoid |
+|---|---|---|---|
+| **System prompt and tools** | ~500 to 1,500 static tokens, 4 to 6 core tools, deferred MCP with server contract preserved | **Pi** (2,203 est. tokens, 4 tools, 0 harness errors) + **Claude Code** (forwards MCP server contract) | **Hermes Agent** (15,040 tool tokens, 24 refused probes) and **OpenClaw** (10,288 system tokens, 62.8% cache writes) |
+| **Prompt caching** | Static prefix, explicit breakpoints, 5-minute TTL for active loops, session `prompt_cache_key` | **Pi** (3 static Anthropic breakpoints, session key, zero timestamps) | **OpenClaw** (per-turn timestamp prefix), **Gemini CLI** (dynamic `<session_context>` in `contents[0]`), **QM** (1-hour writes on short loops) |
+| **Large tool outputs and compaction** | Persist >2 KB outputs to disk + deterministic `fold`/`unfold(id)` + model-callable `context_compact` at 85% cue | **Claude Code** (58.6 KB -> 2 KB preview) + **OpenClaw context-folding prototype** (0.48x to 0.72x cost/solve) | **OpenClaw default** (1.86 MB unclipped history, 19 Opus 64K breaches) and unwired provider hooks (0 Opus cues) |
+| **Rules and skills** | Per-turn hooks / startup triggers for must-follow workflows; abstaining router; loud warning instead of silent truncation | **Codex / Hermes / OpenClaw hooks** (30/30 on `h10`), **hooked `/context-restore`** (68/72 vs 0/24) | **Passive skills** (0/46 unhooked gstack), **Codex 32 KB** / **OpenClaw 20K** silent cuts, **Hermes 57-char** descriptions |
+| **Project and personal memory** | Plain markdown `AGENTS.md` + `notes/` + short owner card; live DB only for multi-user channels | **Plain markdown notes** (+43.5 pts Codex, +41.2 pts Claude Code) + **owner card** (+9.9 pts Opus) | **Session-import DBs on single-project coding** (-26.9 pts Codex) and standalone importers without a harness (-62.4 pts recall) |
+| **Team memory and privacy** | Out-of-band passive channel ingestion + SQL-enforced per-person visibility filter before prompt injection | **gbrain live ingestion** (78.3% recall) + **QM SQL DM filter** (0/2,781 leaks, 27/27 SQL inclusion) + **scoped keys** (0/228) | **Open shared brain** (53.5% exposure) and **mention-only extraction** (48/60 passive bursts missed on QM) |
+| **Wire safety and retries** | Preserve thinking/output params across turns, `<untrusted_context>` delimiters, exponential backoff, strict sandbox egress | **Gemini CLI** (`<untrusted_context>`), **OpenClaw / QM-Pi** (survives 3 transient errors), **Pi** (explicit `--` option guard) | **Gemini CLI turn-2 thinking drop**, **2-to-3 retry give-ups** (Claude Code adapter / Hermes), **unfiltered web tools in sandboxes** |
+
+## What remains unmeasured
+
+This blueprint rests strictly on committed measurements and does not extrapolate past them:
+
+- **Waterfall billing splits for Pi and Gemini CLI:** neither harness ran `waterfall-frontier-2026-11`, so their exact cache-write vs cache-read dollar shares remain `not measured`.
+- **Context folding on Claude Code, Pi, Codex, and Gemini CLI:** `context-folding-2026-12` measured folding and `context_compact` inside OpenClaw 2026.11.12 at a 64K cap; transfer to other harness engines is not yet measured.
+- **Combined prototype validation:** no single harness currently ships all seven principles together. Testing a unified implementation end to end across coding, return-to-project, always-on multiplayer, and proven-bug review suites is the natural next experiment.
+
+## Disclosures
+
+Disclosure: OpenAI began through YC Research, which was started by Sam Altman, a former president of Y Combinator. Garry Tan runs Y Combinator.
+
+Disclosure: OpenAI is now the key benefactor of OpenClaw, and OpenClaw's creator, Peter Steinberger, works for OpenAI. OpenAI began through YC Research, which was started by Sam Altman, a former president of Y Combinator. Garry Tan runs Y Combinator.
+
+Disclosure: Y Combinator, which Garry Tan runs, is an investor in Hermes.
+
+Disclosure: QM is a project of Y Combinator, which Garry Tan runs.
+
+gstack is Garry Tan's own project.
+
+gbrain is Garry Tan's own project.
+
+Disclosure: Y Combinator, which Garry Tan runs, is an investor in Particle, which makes particle-1.
