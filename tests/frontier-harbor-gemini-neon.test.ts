@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BudgetRun } from '../runner/ledger/budget-ledger.ts';
@@ -126,7 +126,7 @@ describe('google:gemini-4-neon on the frontier Harbor path', () => {
     expect(hermes.env.GEMINI_BASE_URL).toBe('http://172.17.0.1:8790/trial-neon/google/generativelanguage.googleapis.com/v1beta');
   });
 
-  test('metering proxy injects 65536 maxOutputTokens (even under 128k proxy cap) and reconciles Neon cost to $0.000000', async () => {
+  test('metering proxy injects 65536 maxOutputTokens (even under 128k proxy cap) and reconciles Neon cost ($0.0615) to $0.000000 ledger diff', async () => {
     const dir = join(tmp, `proxy-${++seq}`);
     mkdirSync(dir, { recursive: true });
     let seenBody: any = null;
@@ -236,6 +236,37 @@ describe('google:gemini-4-neon on the frontier Harbor path', () => {
     const badState = runHostPreflight(stateDirty, []);
     expect(badState.clean).toBe(false);
     expect(badState.host.found).toContain(join(stateDirty, '.gstack'));
+
+    const openclawDirty = join(tmp, `openclaw-dirty-${++seq}`);
+    mkdirSync(join(openclawDirty, '.openclaw', 'skills', 'gstack-review'), { recursive: true });
+    const badOpenClaw = runHostPreflight(openclawDirty, []);
+    expect(badOpenClaw.clean).toBe(false);
+    expect(badOpenClaw.host.found).toContain(join(openclawDirty, '.openclaw', 'skills', 'gstack-review'));
+
+    const piDirty = join(tmp, `pi-dirty-${++seq}`);
+    mkdirSync(join(piDirty, '.pi', 'agent', 'skills', 'gstack-ship'), { recursive: true });
+    const badPi = runHostPreflight(piDirty, []);
+    expect(badPi.clean).toBe(false);
+    expect(badPi.host.found).toContain(join(piDirty, '.pi', 'agent', 'skills', 'gstack-ship'));
+
+    const homeDriveDirty = join(tmp, `home-drive-${++seq}`);
+    mkdirSync(join(homeDriveDirty, '.capy', 'drive'), { recursive: true });
+    const badHomeDrive = runHostPreflight(homeDriveDirty, []);
+    expect(badHomeDrive.clean).toBe(false);
+    expect(badHomeDrive.host.found).toContain(join(homeDriveDirty, '.capy', 'drive'));
+
+    const extDrive = join(tmp, `ext-drive-${++seq}`);
+    mkdirSync(extDrive, { recursive: true });
+    const badExtDrive = runHostPreflight(cleanHome, [extDrive]);
+    expect(badExtDrive.clean).toBe(false);
+    expect(badExtDrive.host.found).toContain(extDrive);
+
+    const danglingDirty = join(tmp, `dangling-${++seq}`);
+    mkdirSync(join(danglingDirty, '.claude', 'skills'), { recursive: true });
+    symlinkSync('/nonexistent/gstack-target', join(danglingDirty, '.claude', 'skills', 'gstack'));
+    const badDangling = runHostPreflight(danglingDirty, []);
+    expect(badDangling.clean).toBe(false);
+    expect(badDangling.host.found).toContain(join(danglingDirty, '.claude', 'skills', 'gstack'));
 
     const nonDirSkills = join(tmp, `nondir-skills-${++seq}`);
     mkdirSync(join(nonDirSkills, '.claude'), { recursive: true });

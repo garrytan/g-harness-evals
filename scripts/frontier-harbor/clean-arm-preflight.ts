@@ -7,7 +7,7 @@
  *
  *   bun scripts/frontier-harbor/clean-arm-preflight.ts --out <file.json> [--home <dir>]
  */
-import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 
@@ -24,12 +24,23 @@ export interface PreflightReport {
   clean: boolean;
 }
 
+function pathPresent(p: string): boolean {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function hostPreflight(home = homedir(), driveRoots = [DEFAULT_DRIVE_ROOT]): Side {
   const skillRoots = [
     join(home, '.claude', 'skills'),
     join(home, '.codex', 'skills'),
-    join(home, '.hermes', 'skills'),
     join(home, '.agents', 'skills'),
+    join(home, '.hermes', 'skills'),
+    join(home, '.openclaw', 'skills'),
+    join(home, '.pi', 'agent', 'skills'),
   ];
   const checked = [...new Set([
     join(home, '.capy', 'drive'),
@@ -38,9 +49,9 @@ export function hostPreflight(home = homedir(), driveRoots = [DEFAULT_DRIVE_ROOT
     join(home, '.gstack'),
     ...skillRoots.map(d => join(d, 'gstack')),
   ])];
-  const found = checked.filter(p => existsSync(p));
+  const found = checked.filter(pathPresent);
   for (const skills of skillRoots) {
-    if (!existsSync(skills)) continue;
+    if (!pathPresent(skills)) continue;
     try {
       if (!statSync(skills).isDirectory()) {
         if (!found.includes(skills)) found.push(skills);
@@ -80,7 +91,12 @@ if (import.meta.main) {
   }
   const home = arg('home') ?? homedir();
   const report = runHostPreflight(home);
-  writeFileSync(out, JSON.stringify(report, null, 2) + '\n');
+  try {
+    writeFileSync(out, JSON.stringify(report, null, 2) + '\n');
+  } catch (err) {
+    console.error(`clean-arm preflight: failed to write ${out}: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(2);
+  }
   console.log(`clean-arm preflight: ${report.clean ? 'clean' : 'NOT CLEAN'}: machine ${report.host.found.length ? report.host.found.join(', ') : 'no Capy drive, no gstack'} -> ${out}`);
   process.exit(report.clean ? 0 : 1);
 }
