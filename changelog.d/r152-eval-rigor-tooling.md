@@ -1,0 +1,1 @@
+- Add keyless eval-rigor preflight tools (`scripts/eval-rigor/selftest.ts`, `aa-preflight.ts`, `grader-lock.ts`) and fix the stale `--resume --spend-cap` recovery flag reference in `docs/methodology.md` item 11 to `--resume --lease-usd`.
