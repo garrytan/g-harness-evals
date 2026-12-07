@@ -212,5 +212,20 @@ describe('google:gemini-4-neon on the frontier Harbor path', () => {
     const bad = runHostPreflight(dirtyHome, []);
     expect(bad.clean).toBe(false);
     expect(bad.host.found).toContain(join(dirtyHome, '.local', 'share', 'gstack'));
+
+    const codexDirty = join(tmp, `codex-dirty-${++seq}`);
+    mkdirSync(join(codexDirty, '.codex', 'skills', 'gstack-review'), { recursive: true });
+    const badCodex = runHostPreflight(codexDirty, []);
+    expect(badCodex.clean).toBe(false);
+    expect(badCodex.host.found).toContain(join(codexDirty, '.codex', 'skills', 'gstack-review'));
+
+    const missingOut = spawnSync('bun', [join(HERE, 'clean-arm-preflight.ts')], { env: { PATH }, encoding: 'utf8' });
+    expect(missingOut.status).toBe(2);
+  });
+
+  test('vm-run.sh invokes public-safe clean-arm-preflight.ts and never scripts/v04/clean-arm-audit.ts', () => {
+    const vmRun = readFileSync(join(HERE, 'vm-run.sh'), 'utf8');
+    expect(vmRun).toContain('scripts/frontier-harbor/clean-arm-preflight.ts');
+    expect(vmRun).not.toContain('scripts/v04/clean-arm-audit.ts');
   });
 });

@@ -30,10 +30,11 @@ export function hostPreflight(home = homedir(), driveRoots = [DEFAULT_DRIVE_ROOT
     ...driveRoots,
     join(home, '.local', 'share', 'gstack'),
     join(home, '.claude', 'skills', 'gstack'),
+    join(home, '.codex', 'skills', 'gstack'),
   ])];
   const found = checked.filter(p => existsSync(p));
-  const skills = join(home, '.claude', 'skills');
-  if (existsSync(skills)) {
+  for (const skills of [join(home, '.claude', 'skills'), join(home, '.codex', 'skills')]) {
+    if (!existsSync(skills)) continue;
     for (const entry of readdirSync(skills)) {
       const full = join(skills, entry);
       if (GSTACK_WORD.test(entry) && !found.includes(full)) found.push(full);
@@ -49,10 +50,18 @@ export function runHostPreflight(home = homedir(), driveRoots = [DEFAULT_DRIVE_R
 
 if (import.meta.main) {
   const argv = process.argv.slice(2);
-  const arg = (name: string) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
+  const arg = (name: string) => {
+    const i = argv.indexOf(`--${name}`);
+    const v = i >= 0 ? argv[i + 1] : undefined;
+    return v && !v.startsWith('--') ? v : undefined;
+  };
   const out = arg('out');
   if (!out) {
     console.error('usage: bun scripts/frontier-harbor/clean-arm-preflight.ts --out <file.json> [--home <dir>]');
+    process.exit(2);
+  }
+  if (argv.includes('--home') && !arg('home')) {
+    console.error('--home requires a directory path');
     process.exit(2);
   }
   const home = arg('home') ?? homedir();
