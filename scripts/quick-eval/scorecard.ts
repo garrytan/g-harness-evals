@@ -1,0 +1,392 @@
+/**
+ * Scorecard computation and Markdown/JSON rendering for quick-eval.
+ *
+ * Follows repository reporting rules:
+ *   - Reports pass rates with Wilson 95% intervals and n (never composites or ranks).
+ *   - Compares each dimension side-by-side against pinned baseline metrics from committed reports.
+ *   - Reconciles proxy usage logs against the SQLite budget ledger.
+ *   - States clearly that 10 public tasks are a fast diagnostic smoke check, not a sealed confirmation.
+ */
+
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { TaskGradeResult, TaskTermination } from './adapter.ts';
+import {
+  CATEGORY_LABELS,
+  type QuickEvalCategory,
+  type QuickEvalSuite,
+  type SanityTask,
+} from './pack.ts';
+import type { LedgerReconciliation, TaskMeterSummary } from './proxy-harness.ts';
+
+export const SCORECARD_SCHEMA = 'quick-eval-scorecard/1' as const;
+
+export interface TaskOutcomeRecord {
+  taskId: string;
+  slug: string;
+  category: QuickEvalCategory;
+  title: string;
+  passed: boolean;
+  termination: TaskTermination;
+  reason: string;
+  wallMs: number;
+  meter: TaskMeterSummary;
+  baseline: {
+    scope: 'task' | 'cohort';
+    referenceLabel: string;
+    passRate: number;
+    passes: number;
+    n: number;
+    avgUsd: number;
+    costPerSolveUsd: number | null;
+    contrastLabel: string;
+  };
+}
+
+export interface CategoryScorecard {
+  category: QuickEvalCategory;
+  label: string;
+  passed: number;
+  attempted: number;
+  totalInSuite: number;
+  passRate: number;
+  passRateCi95: [number, number];
+  spendUsd: number;
+  costPerSolveUsd: number | null;
+  cacheHitRate: number;
+  baselinePassRate: number;
+  baselineAvgUsd: number;
+  baselineCostPerSolveUsd: number | null;
+  passRateDeltaPts: number;
+}
+
+export interface QuickEvalScorecard {
+  schema: typeof SCORECARD_SCHEMA;
+  runId: string;
+  generatedAt: string;
+  mode: 'mock' | 'live';
+  suite: QuickEvalSuite;
+  adapter: string;
+  model: string;
+  capUsd: number;
+  capStopped: boolean;
+  capStopTaskId: string | null;
+  summary: {
+    passed: number;
+    attempted: number;
+    totalInSuite: number;
+    passRate: number;
+    passRateCi95: [number, number];
+    spendUsd: number;
+    costPerSolveUsd: number | null;
+    cacheHitRate: number;
+    totalRequests: number;
+    baselinePassRate: number;
+    baselineExpectedUsd: number;
+    baselineCostPerSolveUsd: number | null;
+    passRateDeltaPts: number;
+  };
+  categories: CategoryScorecard[];
+  tasks: TaskOutcomeRecord[];
+  reconciliation: LedgerReconciliation;
+  caveat: string;
+}
+
+/** Wilson score 95% confidence interval for a binomial proportion (z = 1.959964). */
+export function wilsonCi95(passes: number, total: number): [number, number] {
+  if (total <= 0) return [0, 0];
+  const z = 1.959963984540054;
+  const p = passes / total;
+  const z2 = z * z;
+  const denom = 1 + z2 / total;
+  const center = (p + z2 / (2 * total)) / denom;
+  const margin = (z * Math.sqrt((p * (1 - p) + z2 / (4 * total)) / total)) / denom;
+  return [
+    Math.max(0, roundNum(center - margin, 4)),
+    Math.min(1, roundNum(center + margin, 4)),
+  ];
+}
+
+function roundNum(value: number, digits = 4): number {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+function weightedCacheHitRate(records: readonly TaskOutcomeRecord[]): number {
+  let cacheRead = 0;
+  let promptDenom = 0;
+  for (const rec of records) {
+    const m = rec.meter;
+    // Recover prompt denominator from cacheHitRate when cacheReadTokens > 0, or sum input + cache.
+    if (m.cacheHitRate > 0 && m.cacheReadTokens > 0) {
+      cacheRead += m.cacheReadTokens;
+      promptDenom += m.cacheReadTokens / m.cacheHitRate;
+    } else {
+      cacheRead += m.cacheReadTokens;
+      promptDenom += m.inputTokens + m.cacheReadTokens + m.cacheWriteTokens;
+    }
+  }
+  return promptDenom > 0 ? roundNum(cacheRead / promptDenom, 4) : 0;
+}
+
+export function buildTaskOutcome(
+  task: SanityTask,
+  grade: TaskGradeResult,
+  meter: TaskMeterSummary,
+  wallMs: number,
+): TaskOutcomeRecord {
+  return {
+    taskId: task.id,
+    slug: task.slug,
+    category: task.category,
+    title: task.title,
+    passed: grade.passed,
+    termination: grade.termination,
+    reason: grade.reason,
+    wallMs,
+    meter,
+    baseline: {
+      scope: task.baseline.scope,
+      referenceLabel: task.baseline.referenceLabel,
+      passRate: roundNum(task.baseline.passRate, 4),
+      passes: task.baseline.passes,
+      n: task.baseline.n,
+      avgUsd: roundNum(task.baseline.avgUsd, 4),
+      costPerSolveUsd: task.baseline.costPerSolveUsd === null ? null : roundNum(task.baseline.costPerSolveUsd, 4),
+      contrastLabel: task.baseline.contrastLabel,
+    },
+  };
+}
+
+export function buildScorecard(options: {
+  runId: string;
+  mode: 'mock' | 'live';
+  suite: QuickEvalSuite;
+  adapter: string;
+  model: string;
+  capUsd: number;
+  suiteTasks: readonly SanityTask[];
+  outcomes: readonly TaskOutcomeRecord[];
+  reconciliation: LedgerReconciliation;
+  capStopped: boolean;
+  capStopTaskId: string | null;
+}): QuickEvalScorecard {
+  const { suiteTasks, outcomes } = options;
+  const passed = outcomes.filter((o) => o.passed).length;
+  const attempted = outcomes.length;
+  const totalInSuite = suiteTasks.length;
+  const passRate = totalInSuite > 0 ? roundNum(passed / totalInSuite, 4) : 0;
+  const passRateCi95 = wilsonCi95(passed, totalInSuite);
+
+  const spendUsd = roundNum(options.reconciliation.settledUsd, 6);
+  const costPerSolveUsd = passed > 0 ? roundNum(spendUsd / passed, 4) : null;
+  const cacheHitRate = weightedCacheHitRate(outcomes);
+  const totalRequests = outcomes.reduce((sum, o) => sum + o.meter.requests, 0);
+
+  const baselinePassRate = totalInSuite > 0
+    ? roundNum(suiteTasks.reduce((sum, t) => sum + t.baseline.passRate, 0) / totalInSuite, 4)
+    : 0;
+  const baselineExpectedUsd = roundNum(suiteTasks.reduce((sum, t) => sum + t.baseline.avgUsd, 0), 4);
+  const baselineExpectedSolves = suiteTasks.reduce((sum, t) => sum + t.baseline.passRate, 0);
+  const baselineCostPerSolveUsd = baselineExpectedSolves > 0
+    ? roundNum(baselineExpectedUsd / baselineExpectedSolves, 4)
+    : null;
+  const passRateDeltaPts = roundNum((passRate - baselinePassRate) * 100, 1);
+
+  const categoriesPresent: QuickEvalCategory[] = ['coding', 'memory', 'context', 'review'].filter(
+    (cat) => suiteTasks.some((t) => t.category === cat),
+  ) as QuickEvalCategory[];
+
+  const categories: CategoryScorecard[] = categoriesPresent.map((cat) => {
+    const catTasks = suiteTasks.filter((t) => t.category === cat);
+    const catOutcomes = outcomes.filter((o) => o.category === cat);
+    const catPassed = catOutcomes.filter((o) => o.passed).length;
+    const catTotal = catTasks.length;
+    const catRate = catTotal > 0 ? roundNum(catPassed / catTotal, 4) : 0;
+    const catSpend = roundNum(catOutcomes.reduce((sum, o) => sum + o.meter.usd, 0), 6);
+    const catBaseRate = catTotal > 0
+      ? roundNum(catTasks.reduce((sum, t) => sum + t.baseline.passRate, 0) / catTotal, 4)
+      : 0;
+    const catBaseUsd = roundNum(catTasks.reduce((sum, t) => sum + t.baseline.avgUsd, 0), 4);
+    const catBaseSolves = catTasks.reduce((sum, t) => sum + t.baseline.passRate, 0);
+
+    return {
+      category: cat,
+      label: CATEGORY_LABELS[cat],
+      passed: catPassed,
+      attempted: catOutcomes.length,
+      totalInSuite: catTotal,
+      passRate: catRate,
+      passRateCi95: wilsonCi95(catPassed, catTotal),
+      spendUsd: catSpend,
+      costPerSolveUsd: catPassed > 0 ? roundNum(catSpend / catPassed, 4) : null,
+      cacheHitRate: weightedCacheHitRate(catOutcomes),
+      baselinePassRate: catBaseRate,
+      baselineAvgUsd: catBaseUsd,
+      baselineCostPerSolveUsd: catBaseSolves > 0 ? roundNum(catBaseUsd / catBaseSolves, 4) : null,
+      passRateDeltaPts: roundNum((catRate - catBaseRate) * 100, 1),
+    };
+  });
+
+  return {
+    schema: SCORECARD_SCHEMA,
+    runId: options.runId,
+    generatedAt: new Date().toISOString(),
+    mode: options.mode,
+    suite: options.suite,
+    adapter: options.adapter,
+    model: options.model,
+    capUsd: options.capUsd,
+    capStopped: options.capStopped,
+    capStopTaskId: options.capStopTaskId,
+    summary: {
+      passed,
+      attempted,
+      totalInSuite,
+      passRate,
+      passRateCi95,
+      spendUsd,
+      costPerSolveUsd,
+      cacheHitRate,
+      totalRequests,
+      baselinePassRate,
+      baselineExpectedUsd,
+      baselineCostPerSolveUsd,
+      passRateDeltaPts,
+    },
+    categories,
+    tasks: [...outcomes],
+    reconciliation: options.reconciliation,
+    caveat:
+      'Diagnostic smoke check only: 10 public tasks carry wide confidence intervals and are visible to models. Do not publish these numbers as a confirmed benchmark result; use preregistered runs and sealed held-out task sets for publishable comparisons.',
+  };
+}
+
+function fmtPct(rate: number): string {
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
+function fmtCi(ci: [number, number]): string {
+  return `[${(ci[0] * 100).toFixed(1)}%, ${(ci[1] * 100).toFixed(1)}%]`;
+}
+
+function fmtDeltaPts(pts: number): string {
+  return `${pts >= 0 ? '+' : ''}${pts.toFixed(1)} pts`;
+}
+
+function fmtUsd(usd: number | null, digits = 4): string {
+  if (usd === null) return 'n/a';
+  return `$${usd.toFixed(digits)}`;
+}
+
+export function renderScorecardMarkdown(card: QuickEvalScorecard): string {
+  const s = card.summary;
+  const r = card.reconciliation;
+  const lines: string[] = [
+    `# Quick-Eval Scorecard (${card.runId})`,
+    '',
+    `**Verdict:** Passed **${s.passed}/${s.totalInSuite}** (${fmtPct(s.passRate)}, 95% CI ${fmtCi(s.passRateCi95)}; ${fmtDeltaPts(s.passRateDeltaPts)} vs pinned baseline mean ${fmtPct(s.baselinePassRate)}) in **${card.mode}** mode using adapter \`${card.adapter}\` and model \`${card.model}\`.`,
+    '',
+    `**Metering:** Run spend ${fmtUsd(s.spendUsd, 4)} under hard cap ${fmtUsd(card.capUsd, 2)} | Cost per solve ${fmtUsd(s.costPerSolveUsd, 4)} (baseline ${fmtUsd(s.baselineCostPerSolveUsd, 2)}) | Cache-hit rate ${fmtPct(s.cacheHitRate)} | Ledger verified: **${r.ledgerVerified ? 'YES' : 'NO'}**.`,
+  ];
+
+  if (card.capStopped) {
+    lines.push(
+      '',
+      `> **Spend cap halted run cleanly:** HTTP 402 cap refusal triggered on \`${card.capStopTaskId ?? 'unknown'}\`. Attempted ${s.attempted}/${s.totalInSuite} tasks; settled spend stayed at ${fmtUsd(r.settledUsd, 4)} (cap ${fmtUsd(r.capUsd, 2)}).`,
+    );
+  }
+
+  lines.push(
+    '',
+    '## Side-by-Side Dimension Summary',
+    '',
+    '| Dimension | Your Pass Rate (95% CI) | Pinned Baseline | Delta | Your Spend | Cost / Solve | Baseline Cost / Solve | Cache-Hit Rate |',
+    '|---|---:|---:|---:|---:|---:|---:|---:|',
+  );
+
+  for (const cat of card.categories) {
+    lines.push(
+      `| ${cat.label} | ${cat.passed}/${cat.totalInSuite} (${fmtPct(cat.passRate)} ${fmtCi(cat.passRateCi95)}) | ${fmtPct(cat.baselinePassRate)} | ${fmtDeltaPts(cat.passRateDeltaPts)} | ${fmtUsd(cat.spendUsd, 4)} | ${fmtUsd(cat.costPerSolveUsd, 4)} | ${fmtUsd(cat.baselineCostPerSolveUsd, 2)} | ${fmtPct(cat.cacheHitRate)} |`,
+    );
+  }
+
+  lines.push(
+    '',
+    '## Per-Task Breakdown',
+    '',
+    '| Task ID | Dimension | Result | Termination | Spend | Cache-Hit | Baseline Pass | Baseline $/Trial | Grading Note |',
+    '|---|---|---|---|---:|---:|---:|---:|---|',
+  );
+
+  for (const t of card.tasks) {
+    const resultLabel = t.passed ? 'PASS' : 'FAIL';
+    const baseLabel = `${fmtPct(t.baseline.passRate)} (${t.baseline.passes}/${t.baseline.n}${t.baseline.scope === 'cohort' ? ' cohort' : ''})`;
+    const safeReason = t.reason.replace(/\|/g, '/').slice(0, 120);
+    lines.push(
+      `| \`${t.taskId}\` | ${t.category} | ${resultLabel} | ${t.termination} | ${fmtUsd(t.meter.usd, 4)} | ${fmtPct(t.meter.cacheHitRate)} | ${baseLabel} | $${t.baseline.avgUsd.toFixed(2)} | ${safeReason} |`,
+    );
+  }
+
+  lines.push(
+    '',
+    '## Budget Ledger Reconciliation',
+    '',
+    '| Check | Value |',
+    '|---|---|',
+    `| Hard cap | ${fmtUsd(r.capUsd, 2)} |`,
+    `| Settled ledger spend | ${fmtUsd(r.settledUsd, 6)} |`,
+    `| Committed ledger spend | ${fmtUsd(r.committedUsd, 6)} |`,
+    `| Proxy usage-log sum | ${fmtUsd(r.usageLogSumUsd, 6)} |`,
+    `| Reconciliation delta | ${fmtUsd(r.reconcileDeltaUsd, 6)} |`,
+    `| Within cap | ${r.withinCap ? 'yes' : 'NO'} |`,
+    `| SQLite ledger integrity | ${r.ledgerVerified ? 'verified' : `FAILED (${r.ledgerProblems.join('; ')})`} |`,
+    `| Proxy HTTP requests | ${r.totalRequests} (${r.capRefusals} HTTP 402 cap refusals) |`,
+    '',
+    '## Honest Caveat',
+    '',
+    card.caveat,
+    '',
+  );
+
+  return lines.join('\n');
+}
+
+export function renderTerminalSummary(card: QuickEvalScorecard, mdPath: string, jsonPath: string): string {
+  const s = card.summary;
+  const r = card.reconciliation;
+  const lines: string[] = [
+    `quick-eval ${card.capStopped ? 'CAP-STOPPED' : 'COMPLETE'} (${card.mode} mode, run ${card.runId})`,
+    `  Pass rate:     ${s.passed}/${s.totalInSuite} (${fmtPct(s.passRate)}, 95% CI ${fmtCi(s.passRateCi95)}) | Baseline mean: ${fmtPct(s.baselinePassRate)} (${fmtDeltaPts(s.passRateDeltaPts)})`,
+    `  Run spend:     ${fmtUsd(s.spendUsd, 4)} / ${fmtUsd(card.capUsd, 2)} cap | Cost/solve: ${fmtUsd(s.costPerSolveUsd, 4)} (baseline ${fmtUsd(s.baselineCostPerSolveUsd, 2)})`,
+    `  Cache-hit:     ${fmtPct(s.cacheHitRate)} across ${s.totalRequests} proxy request(s)`,
+    `  Ledger check:  verified=${r.ledgerVerified} within_cap=${r.withinCap} delta=${fmtUsd(r.reconcileDeltaUsd, 6)}`,
+  ];
+  if (card.capStopped) {
+    lines.push(`  Cap halt:      stopped cleanly on ${card.capStopTaskId} after HTTP 402 from metering proxy`);
+  }
+  lines.push(
+    `  Scorecard MD:  ${mdPath}`,
+    `  Scorecard JSON:${jsonPath}`,
+    `  Note:          ${card.caveat}`,
+  );
+  return lines.join('\n');
+}
+
+function atomicWrite(filePath: string, content: string): void {
+  mkdirSync(dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.tmp`;
+  writeFileSync(tmp, content);
+  renameSync(tmp, filePath);
+}
+
+export function writeScorecardArtifacts(
+  outDir: string,
+  card: QuickEvalScorecard,
+): { mdPath: string; jsonPath: string } {
+  const mdPath = join(outDir, 'scorecard.md');
+  const jsonPath = join(outDir, 'scorecard.json');
+  atomicWrite(jsonPath, JSON.stringify(card, null, 2) + '\n');
+  atomicWrite(mdPath, renderScorecardMarkdown(card));
+  return { mdPath, jsonPath };
+}

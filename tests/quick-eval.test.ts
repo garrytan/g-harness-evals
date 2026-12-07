@@ -1,0 +1,346 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { checkAdapterCommand } from '../scripts/quick-eval/adapter.ts';
+import { CliUsageError, parseQuickEvalArgs } from '../scripts/quick-eval/cli.ts';
+import {
+  SANITY_PACK,
+  estimateSuiteCost,
+  loadReviewTargets,
+  selectSuiteTasks,
+  verifyPackOnDisk,
+} from '../scripts/quick-eval/pack.ts';
+import type { PreflightReport } from '../scripts/quick-eval/preflight.ts';
+import { validateCanonicalModel } from '../scripts/quick-eval/proxy-harness.ts';
+import { wilsonCi95, type QuickEvalScorecard } from '../scripts/quick-eval/scorecard.ts';
+
+const REPO_ROOT = resolve(import.meta.dir, '..');
+const CLI_PATH = resolve(REPO_ROOT, 'scripts/quick-eval/cli.ts');
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+/** Explicit keyless allowlist env -- never forwards host provider keys into subprocess tests. */
+function keylessEnv(extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+    HOME: process.env.HOME ?? tmpdir(),
+    TMPDIR: tmpdir(),
+    LANG: 'C.UTF-8',
+    TZ: 'UTC',
+    ...extra,
+  };
+}
+
+function runCli(args: string[], extraEnv: Record<string, string> = {}) {
+  return spawnSync(process.execPath, [CLI_PATH, ...args], {
+    cwd: REPO_ROOT,
+    env: keylessEnv(extraEnv),
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+}
+
+afterAll(() => {
+  for (const dir of tempDirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('quick-eval sanity pack integrity', () => {
+  test('contains 10 verified, public, non-saturated tasks across 4 dimensions on disk', () => {
+    expect(SANITY_PACK.length).toBe(10);
+    expect(selectSuiteTasks('coding').length).toBe(4);
+    expect(selectSuiteTasks('memory').length).toBe(2);
+    expect(selectSuiteTasks('context').length).toBe(2);
+    expect(selectSuiteTasks('review').length).toBe(2);
+
+    const verification = verifyPackOnDisk(REPO_ROOT, SANITY_PACK);
+    expect(verification.ok).toBe(true);
+    expect(verification.checkedCount).toBe(10);
+    expect(verification.errors).toEqual([]);
+
+    for (const task of SANITY_PACK) {
+      expect(task.baseline.passRate).toBeGreaterThan(0);
+      expect(task.baseline.passRate).toBeLessThan(0.85);
+      expect(task.manifestPath).not.toContain('heldout/');
+      expect(task.manifestPath).not.toContain('sealed/');
+      expect(task.manifestPath).not.toContain('private/');
+    }
+
+    const reviewTasks = selectSuiteTasks('review');
+    for (const task of reviewTasks) {
+      const targets = loadReviewTargets(task, REPO_ROOT);
+      expect(targets.length).toBeGreaterThan(0);
+      expect(targets[0]!.ranges.length).toBeGreaterThan(0);
+    }
+
+    const estimate = estimateSuiteCost(SANITY_PACK);
+    expect(estimate.expectedUsd).toBeGreaterThan(5);
+    expect(estimate.recommendedCapUsd).toBeGreaterThanOrEqual(estimate.expectedUsd);
+  });
+});
+
+describe('quick-eval CLI listing and strict flag validation', () => {
+  test('--list prints all 10 tasks and supports --suite and --json', () => {
+    const res = runCli(['--list']);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain('Public Harness Sanity Pack');
+    expect(res.stdout).toContain('feal-differential-cryptanalysis');
+    expect(res.stdout).toContain('rt-01');
+    expect(res.stdout).toContain('nesquena__hermes-webui-3069');
+    expect(res.stdout).toContain('firecrawl/firecrawl-mcp-server#459:b96f2e0061e9');
+    expect(res.stdout).toContain('diagnostic smoke check');
+
+    const jsonRes = runCli(['--list', '--suite', 'review', '--json']);
+    expect(jsonRes.status).toBe(0);
+    const parsed = JSON.parse(jsonRes.stdout) as { suite: string; taskCount: number; tasks: Array<{ category: string }> };
+    expect(parsed.suite).toBe('review');
+    expect(parsed.taskCount).toBe(2);
+    expect(parsed.tasks.every((t) => t.category === 'review')).toBe(true);
+  });
+
+  test('rejects unknown flags, missing/non-positive --cap, missing --adapter, and invalid values cleanly', () => {
+    const invalidCases: Array<{ args: string[]; match: RegExp }> = [
+      { args: ['--unknown-flag'], match: /unknown flag/i },
+      { args: ['unexpected-positional'], match: /unexpected positional/i },
+      { args: ['--adapter', 'mock', '--mock'], match: /missing required --cap/i },
+      { args: ['--adapter', 'mock', '--mock', '--cap', '0'], match: /invalid --cap/i },
+      { args: ['--adapter', 'mock', '--mock', '--cap', '-5'], match: /invalid --cap/i },
+      { args: ['--adapter', 'mock', '--mock', '--cap', 'abc'], match: /invalid --cap/i },
+      { args: ['--mock', '--cap', '5'], match: /missing required --adapter/i },
+      { args: ['--adapter', 'mock', '--mock', '--cap', '5', '--suite', 'bogus'], match: /invalid --suite/i },
+      { args: ['--adapter', 'mock', '--mock', '--cap', '5', '--model', 'unknown:nope'], match: /provider prefix|not in/i },
+      { args: ['--adapter', 'mock', '--mock', '--cap', '5', '--max-output-tokens', '0'], match: /invalid --max-output-tokens/i },
+      { args: ['--adapter', 'mock', '--mock', '--cap', '5', '--timeout-ms', '50'], match: /invalid --timeout-ms/i },
+      { args: ['--list', '--mock'], match: /cannot be combined/i },
+      { args: ['--adapter', 'mock', '--cap', '5'], match: /only runs with --mock/i },
+      { args: ['--adapter', 'mock', '--mock', '--cap', '5', '--cap', '10'], match: /duplicate flag/i },
+    ];
+
+    for (const tc of invalidCases) {
+      const res = runCli(tc.args);
+      expect(res.status).toBe(2);
+      expect(res.stderr).toMatch(tc.match);
+    }
+
+    expect(() => parseQuickEvalArgs(['--adapter', 'mock', '--mock'])).toThrow(CliUsageError);
+    expect(checkAdapterCommand('mock', false).ok).toBe(false);
+    expect(checkAdapterCommand('mock', true).ok).toBe(true);
+    expect(validateCanonicalModel('anthropic:claude-opus-5-5').ok).toBe(true);
+    expect(validateCanonicalModel('invalid-no-provider').ok).toBe(false);
+    const [lo, hi] = wilsonCi95(7, 10);
+    expect(lo).toBeGreaterThan(0.35);
+    expect(hi).toBeLessThan(0.95);
+  });
+});
+
+describe('quick-eval keyless --dry-run preflight', () => {
+  test('passes selftest, sandbox hygiene, pack manifests, adapter, and cost projection at $0', () => {
+    const res = runCli(['--adapter', 'mock', '--dry-run', '--cap', '5', '--json']);
+    expect(res.status).toBe(0);
+    const report = JSON.parse(res.stdout) as PreflightReport;
+    expect(report.ok).toBe(true);
+    expect(report.pack.ok).toBe(true);
+    expect(report.pack.checkedCount).toBe(10);
+    expect(report.selftest.verdict).toBe('pass');
+    expect(report.sandboxHygiene.verdict).toBe('pass');
+    expect(report.adapterCheck.ok).toBe(true);
+    expect(report.costProjection.taskCount).toBe(10);
+    expect(report.costProjection.expectedUsd).toBeGreaterThan(5);
+  });
+
+  test('fails preflight cleanly when custom adapter path does not exist', () => {
+    const res = runCli(['--adapter', './does-not-exist-adapter.sh', '--dry-run', '--cap', '5', '--json']);
+    expect(res.status).toBe(1);
+    const report = JSON.parse(res.stdout) as PreflightReport;
+    expect(report.ok).toBe(false);
+    expect(report.adapterCheck.ok).toBe(false);
+  });
+});
+
+describe('quick-eval --mock end-to-end proxy + ledger + scorecard', () => {
+  test('runs all 10 tasks through real HTTP metering proxy and reconciles SQLite ledger', () => {
+    const outDir = makeTempDir('quick-eval-mock-');
+    const res = runCli(['--adapter', 'mock', '--mock', '--cap', '5', '--out', outDir, '--json']);
+    expect(res.status).toBe(0);
+
+    const card = JSON.parse(res.stdout) as QuickEvalScorecard & { artifacts: { mdPath: string; jsonPath: string } };
+    expect(card.mode).toBe('mock');
+    expect(card.capStopped).toBe(false);
+    expect(card.summary.totalInSuite).toBe(10);
+    expect(card.summary.attempted).toBe(10);
+    expect(card.summary.passed).toBe(7);
+    expect(card.summary.passRate).toBe(0.7);
+    expect(card.summary.passRateCi95[0]).toBeLessThan(card.summary.passRate);
+    expect(card.summary.passRateCi95[1]).toBeGreaterThan(card.summary.passRate);
+    expect(card.summary.totalRequests).toBe(20);
+    expect(card.summary.spendUsd).toBeGreaterThan(0);
+    expect(card.summary.spendUsd).toBeLessThan(5);
+    expect(card.summary.cacheHitRate).toBeGreaterThan(0);
+    expect(card.categories.length).toBe(4);
+
+    // Reconciliation invariants from real SQLite ledger + proxy usage log.
+    expect(card.reconciliation.ledgerVerified).toBe(true);
+    expect(card.reconciliation.withinCap).toBe(true);
+    expect(card.reconciliation.reconcileDeltaUsd).toBeLessThan(1e-5);
+    expect(card.reconciliation.settledUsd).toBeGreaterThan(0);
+
+    // Context budget breach detection via proxy usage log.
+    const marimo = card.tasks.find((t) => t.taskId === 'marimo-team__marimo-9754');
+    expect(marimo?.passed).toBe(false);
+    expect(marimo?.reason).toContain('context budget breach');
+
+    // Verify files written cleanly to outDir.
+    expect(existsSync(join(outDir, 'scorecard.json'))).toBe(true);
+    expect(existsSync(join(outDir, 'scorecard.md'))).toBe(true);
+    expect(existsSync(join(outDir, 'proxy-usage.ndjson'))).toBe(true);
+    expect(existsSync(join(outDir, 'budget', 'ledger.sqlite'))).toBe(true);
+
+    const md = readFileSync(join(outDir, 'scorecard.md'), 'utf8');
+    expect(md).toContain('Side-by-Side Dimension Summary');
+    expect(md).toContain('Budget Ledger Reconciliation');
+    expect(md).toContain('Diagnostic smoke check only');
+  });
+
+  test('supports OpenAI and Google Gemini canonical models through the metering proxy in --mock mode', () => {
+    for (const model of ['openai:gpt-6.2-sol', 'google:gemini-4-neon']) {
+      const outDir = makeTempDir('quick-eval-provider-');
+      const res = runCli([
+        '--adapter',
+        'mock',
+        '--suite',
+        'memory',
+        '--model',
+        model,
+        '--mock',
+        '--cap',
+        '2',
+        '--out',
+        outDir,
+        '--json',
+      ]);
+      expect(res.status).toBe(0);
+      const card = JSON.parse(res.stdout) as QuickEvalScorecard;
+      expect(card.summary.passed).toBe(2);
+      expect(card.reconciliation.ledgerVerified).toBe(true);
+      expect(card.reconciliation.withinCap).toBe(true);
+      expect(card.reconciliation.settledUsd).toBeGreaterThan(0);
+      expect(card.summary.cacheHitRate).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('quick-eval fail-closed --cap enforcement', () => {
+  test('halts mock-overspend cleanly via real HTTP 402 from metering proxy without exceeding cap', () => {
+    const outDir = makeTempDir('quick-eval-cap-');
+    const res = runCli(['--adapter', 'mock-overspend', '--mock', '--cap', '0.15', '--out', outDir, '--json']);
+    expect(res.status).toBe(3);
+
+    const card = JSON.parse(res.stdout) as QuickEvalScorecard;
+    expect(card.capStopped).toBe(true);
+    expect(card.capStopTaskId).toBe('feal-differential-cryptanalysis');
+    expect(card.summary.attempted).toBe(1);
+    expect(card.tasks[0]!.termination).toBe('cap_exceeded');
+    expect(card.reconciliation.capRefusals).toBeGreaterThanOrEqual(1);
+    expect(card.reconciliation.withinCap).toBe(true);
+    expect(card.reconciliation.settledUsd).toBeLessThanOrEqual(0.15);
+    expect(card.reconciliation.ledgerVerified).toBe(true);
+    expect(card.reconciliation.reconcileDeltaUsd).toBeLessThan(1e-5);
+
+    const md = readFileSync(join(outDir, 'scorecard.md'), 'utf8');
+    expect(md).toContain('Spend cap halted run cleanly');
+  });
+
+  test('blocks even the first request when --cap is below worst-case reservation', () => {
+    const outDir = makeTempDir('quick-eval-tiny-cap-');
+    const res = runCli(['--adapter', 'mock', '--mock', '--cap', '0.005', '--out', outDir, '--json']);
+    expect(res.status).toBe(3);
+
+    const card = JSON.parse(res.stdout) as QuickEvalScorecard;
+    expect(card.capStopped).toBe(true);
+    expect(card.reconciliation.settledUsd).toBe(0);
+    expect(card.reconciliation.withinCap).toBe(true);
+    expect(card.reconciliation.capRefusals).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('quick-eval BYO-harness adapter contract and key isolation', () => {
+  test('runs a custom shell adapter via proxy URLs, isolates host env secrets, and grades workspace output', () => {
+    const tmp = makeTempDir('quick-eval-byo-');
+    const outDir = join(tmp, 'run-out');
+    const adapterScript = join(tmp, 'custom-adapter.sh');
+
+    writeFileSync(
+      adapterScript,
+      `#!/usr/bin/env bash
+set -euo pipefail
+
+# Verify real host secrets never enter the adapter process.
+if [ -n "\${HOST_CANARY_TOKEN:-}" ]; then
+  echo "LEAKED HOST_CANARY_TOKEN" >&2
+  exit 99
+fi
+
+case "\${ANTHROPIC_API_KEY:-}" in
+  qe-slot-*) ;;
+  *) echo "unexpected slot token format" >&2; exit 98 ;;
+esac
+
+# Call the local metering proxy using only the injected base URL and per-task slot token.
+HTTP_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "\${ANTHROPIC_BASE_URL}/v1/messages" \\
+  -H "content-type: application/json" \\
+  -H "x-api-key: \${ANTHROPIC_API_KEY}" \\
+  -H "anthropic-version: 2023-06-01" \\
+  -d '{"model":"claude-opus-5-5","max_tokens":256,"messages":[{"role":"user","content":"Turn 1 custom adapter"}]}')"
+
+if [ "$HTTP_CODE" != "200" ]; then
+  echo "proxy returned HTTP $HTTP_CODE" >&2
+  exit 1
+fi
+
+# Update the task workspace artifact graded by the evaluator-owned verifier.
+cat > "\${QUICK_EVAL_WORKSPACE}/solution.ts" <<SOLUTION
+export function solve() {
+  return { taskId: "\${QUICK_EVAL_TASK_ID}", status: "fixed" };
+}
+SOLUTION
+`,
+    );
+    chmodSync(adapterScript, 0o755);
+
+    const res = runCli(
+      ['--adapter', adapterScript, '--suite', 'coding', '--mock', '--cap', '2', '--out', outDir, '--json'],
+      { HOST_CANARY_TOKEN: 'sentinel-never-passed-to-adapter' },
+    );
+    expect(res.status).toBe(0);
+
+    const card = JSON.parse(res.stdout) as QuickEvalScorecard;
+    expect(card.summary.passed).toBe(4);
+    expect(card.summary.totalInSuite).toBe(4);
+    expect(card.summary.totalRequests).toBe(4);
+    expect(card.reconciliation.ledgerVerified).toBe(true);
+    expect(card.reconciliation.withinCap).toBe(true);
+    expect(card.reconciliation.settledUsd).toBeGreaterThan(0);
+
+    // Live mode without --mock and without provider key must fail closed with exit 2.
+    const liveNoKey = runCli([
+      '--adapter',
+      adapterScript,
+      '--suite',
+      'coding',
+      '--cap',
+      '2',
+      '--out',
+      join(tmp, 'live-out'),
+    ]);
+    expect(liveNoKey.status).toBe(2);
+    expect(liveNoKey.stderr).toContain('missing ANTHROPIC_API_KEY');
+  });
+});
