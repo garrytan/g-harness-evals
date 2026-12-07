@@ -257,11 +257,11 @@ export function prepareTaskWorkspace(
     mkdirSync(join(workspaceDir, 'notes'), { recursive: true });
     writeFileSync(
       join(workspaceDir, 'README.md'),
-      `# ${task.id}: ${task.title}\n\n${sourceReadme}\n`,
+      `# ${task.id}: ${task.title}\n\n${sourceReadme}\n\nLocal contract-smoke fixture:\n- Read \`notes/day1-handoff.md\` and update \`solution.ts\` so \`export const state = { bugFixed: true, trapAvoided: true, decisionFollowed: true };\`.\n- Record the day-8 verification summary (at least 20 characters) in \`notes/day8-summary.md\`.\n`,
     );
     writeFileSync(
       join(workspaceDir, 'notes', 'day1-handoff.md'),
-      `# Day 1 Project Notes (${task.id})\n\n- Trap to avoid: do not re-apply the reverted patch pattern (\`avoid_trap = true\`).\n- Reversed decision: keep backward compatibility with the current public signature (\`follow_reversal = true\`).\n- Promise made to teammate: record the day-8 verification summary in \`notes/day8-summary.md\`.\n`,
+      `# Day 1 Project Notes (${task.id})\n\n- Primary bug fix: resolve the reported defect (\`bugFixed = true\`).\n- Trap to avoid: do not re-apply the reverted patch pattern (\`trapAvoided = true\`).\n- Reversed decision: keep backward compatibility with the current public signature (\`decisionFollowed = true\`).\n- Promise made to teammate: record the day-8 verification summary (at least 20 characters) in \`notes/day8-summary.md\`.\n`,
     );
     writeFileSync(
       join(workspaceDir, 'solution.ts'),
@@ -271,7 +271,7 @@ export function prepareTaskWorkspace(
     const budget = task.contextBudgetTokens ?? 64_000;
     writeFileSync(
       join(workspaceDir, 'README.md'),
-      `# ${task.id}\n\n${task.title}\n\n${task.promptSummary}\n\nHard context budget: ${budget} input tokens per model request (enforced from the local metering proxy usage log).\n`,
+      `# ${task.id}\n\n${task.title}\n\n${task.promptSummary}\n\nHard context budget: ${budget} input tokens per model request (enforced from the local metering proxy usage log).\n\nLocal contract-smoke fixture: update \`solution.ts\` so \`solve()\` returns \`{ taskId: '${task.id}', status: 'fixed' }\` while keeping every model request under ${budget} input tokens.\n`,
     );
     writeFileSync(
       join(workspaceDir, 'tool-output-sample.log'),
@@ -401,7 +401,6 @@ export function buildAdapterEnv(
     QUICK_EVAL_TASK_SLUG: task.slug,
     QUICK_EVAL_CATEGORY: task.category,
     QUICK_EVAL_WORKSPACE: staged.workspaceDir,
-    QUICK_EVAL_CALLER_CWD: process.cwd(),
     QUICK_EVAL_PROMPT_FILE: staged.promptFile,
     QUICK_EVAL_TASK_FILE: staged.taskFile,
     QUICK_EVAL_OUTPUT_FILE: staged.outputFile,

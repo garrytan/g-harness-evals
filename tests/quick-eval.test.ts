@@ -898,7 +898,7 @@ SOLUTION
     const shellCmd = [
       'test "$(pwd -P)" = "$(cd "$QUICK_EVAL_WORKSPACE" && pwd -P)"',
       'cd "{workspace}"',
-      'test -n "$QUICK_EVAL_CALLER_CWD"',
+      'test -z "${QUICK_EVAL_CALLER_CWD:-}"',
       'grep -q "Workspace:" "{prompt}"',
       `printf 'export function solve() { return { taskId: "%s", status: "fixed" }; }\\n' "$QUICK_EVAL_TASK_ID" > solution.ts`,
     ].join(' && ');
@@ -946,5 +946,25 @@ SOLUTION
     expect(readFileSync(join(REPO_ROOT, 'README.md'), 'utf8')).toBe(hostReadmeBefore);
     const operandCard = JSON.parse(operandRes.stdout) as QuickEvalScorecard;
     expect(operandCard.summary.passed).toBe(4);
+
+    // Memory and context staged READMEs must state exact verification contracts so live harnesses can pass.
+    const memTask = selectSuiteTasks('memory')[0]!;
+    const memStaged = prepareTaskWorkspace(memTask, join(tmp, 'contract-check'), REPO_ROOT);
+    const memReadme = readFileSync(join(memStaged.workspaceDir, 'README.md'), 'utf8');
+    const memHandoff = readFileSync(join(memStaged.workspaceDir, 'notes', 'day1-handoff.md'), 'utf8');
+    expect(memReadme).toContain('bugFixed: true');
+    expect(memReadme).toContain('trapAvoided: true');
+    expect(memReadme).toContain('decisionFollowed: true');
+    expect(memReadme).toContain('notes/day8-summary.md');
+    expect(memHandoff).toContain('bugFixed = true');
+    expect(memHandoff).toContain('trapAvoided = true');
+    expect(memHandoff).toContain('decisionFollowed = true');
+
+    const ctxTask = selectSuiteTasks('context')[0]!;
+    const ctxStaged = prepareTaskWorkspace(ctxTask, join(tmp, 'contract-check'), REPO_ROOT);
+    const ctxReadme = readFileSync(join(ctxStaged.workspaceDir, 'README.md'), 'utf8');
+    expect(ctxReadme).toContain('solve()');
+    expect(ctxReadme).toContain(`taskId: '${ctxTask.id}'`);
+    expect(ctxReadme).toContain("status: 'fixed'");
   });
 });
