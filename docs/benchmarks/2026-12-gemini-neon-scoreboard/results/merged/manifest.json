@@ -1,0 +1,2578 @@
+{
+  "gemini_cli_route": "native",
+  "schema_version": 1,
+  "workload": "frontier-harbor",
+  "run_id": "gemini-neon-scoreboard-2026-12",
+  "prereg_sha256": "ceb02b4728999b4fe0a1f75b2ad6c16cba672d4329ad414bcb48f6c7a19e3c3b",
+  "cells": [
+    {
+      "id": "neon-gemini-cli",
+      "model": "google:gemini-4-neon",
+      "harness": "gemini-cli",
+      "attempts": 2,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 1
+    },
+    {
+      "id": "neon-pi",
+      "model": "google:gemini-4-neon",
+      "harness": "pi",
+      "attempts": 2,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 2
+    },
+    {
+      "id": "neon-hermes",
+      "model": "google:gemini-4-neon",
+      "harness": "hermes",
+      "attempts": 2,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 3
+    },
+    {
+      "id": "neon-openclaw",
+      "model": "google:gemini-4-neon",
+      "harness": "openclaw",
+      "attempts": 2,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 4
+    }
+  ],
+  "trials": [
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/adaptive-rejection-sampler/a1",
+      "cell": "neon-gemini-cli",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/llm-inference-batching-scheduler/a1",
+      "cell": "neon-gemini-cli",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/torch-tensor-parallelism/a1",
+      "cell": "neon-gemini-cli",
+      "task": "torch-tensor-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/filter-js-from-html/a1",
+      "cell": "neon-gemini-cli",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/cobol-modernization/a1",
+      "cell": "neon-gemini-cli",
+      "task": "cobol-modernization",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/write-compressor/a1",
+      "cell": "neon-gemini-cli",
+      "task": "write-compressor",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/gpt2-codegolf/a1",
+      "cell": "neon-gemini-cli",
+      "task": "gpt2-codegolf",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/chess-best-move/a1",
+      "cell": "neon-gemini-cli",
+      "task": "chess-best-move",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/sam-cell-seg/a1",
+      "cell": "neon-gemini-cli",
+      "task": "sam-cell-seg",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/protein-assembly/a1",
+      "cell": "neon-gemini-cli",
+      "task": "protein-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/financial-document-processor/a1",
+      "cell": "neon-gemini-cli",
+      "task": "financial-document-processor",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/train-fasttext/a1",
+      "cell": "neon-gemini-cli",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/schemelike-metacircular-eval/a1",
+      "cell": "neon-gemini-cli",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/model-extraction-relu-logits/a1",
+      "cell": "neon-gemini-cli",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/gcode-to-text/a1",
+      "cell": "neon-gemini-cli",
+      "task": "gcode-to-text",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/overfull-hbox/a1",
+      "cell": "neon-gemini-cli",
+      "task": "overfull-hbox",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/caffe-cifar-10/a1",
+      "cell": "neon-gemini-cli",
+      "task": "caffe-cifar-10",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/configure-git-webserver/a1",
+      "cell": "neon-gemini-cli",
+      "task": "configure-git-webserver",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/make-mips-interpreter/a1",
+      "cell": "neon-gemini-cli",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/mteb-retrieve/a1",
+      "cell": "neon-gemini-cli",
+      "task": "mteb-retrieve",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/regex-chess/a1",
+      "cell": "neon-gemini-cli",
+      "task": "regex-chess",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/pytorch-model-cli/a1",
+      "cell": "neon-gemini-cli",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/nginx-request-logging/a1",
+      "cell": "neon-gemini-cli",
+      "task": "nginx-request-logging",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/torch-pipeline-parallelism/a1",
+      "cell": "neon-gemini-cli",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/path-tracing/a1",
+      "cell": "neon-gemini-cli",
+      "task": "path-tracing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/winning-avg-corewars/a1",
+      "cell": "neon-gemini-cli",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/video-processing/a1",
+      "cell": "neon-gemini-cli",
+      "task": "video-processing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/dna-assembly/a1",
+      "cell": "neon-gemini-cli",
+      "task": "dna-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/modernize-scientific-stack/a1",
+      "cell": "neon-gemini-cli",
+      "task": "modernize-scientific-stack",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/tune-mjcf/a1",
+      "cell": "neon-gemini-cli",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/extract-moves-from-video/a1",
+      "cell": "neon-gemini-cli",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/mcmc-sampling-stan/a1",
+      "cell": "neon-gemini-cli",
+      "task": "mcmc-sampling-stan",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/compile-compcert/a1",
+      "cell": "neon-gemini-cli",
+      "task": "compile-compcert",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/sanitize-git-repo/a1",
+      "cell": "neon-gemini-cli",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/headless-terminal/a1",
+      "cell": "neon-gemini-cli",
+      "task": "headless-terminal",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/mailman/a1",
+      "cell": "neon-gemini-cli",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/bn-fit-modify/a1",
+      "cell": "neon-gemini-cli",
+      "task": "bn-fit-modify",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/build-cython-ext/a1",
+      "cell": "neon-gemini-cli",
+      "task": "build-cython-ext",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/feal-linear-cryptanalysis/a1",
+      "cell": "neon-gemini-cli",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/raman-fitting/a1",
+      "cell": "neon-gemini-cli",
+      "task": "raman-fitting",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/code-from-image/a1",
+      "cell": "neon-gemini-cli",
+      "task": "code-from-image",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/dna-insert/a1",
+      "cell": "neon-gemini-cli",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/feal-differential-cryptanalysis/a1",
+      "cell": "neon-gemini-cli",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/install-windows-3.11/a1",
+      "cell": "neon-gemini-cli",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/make-doom-for-mips/a1",
+      "cell": "neon-gemini-cli",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/cancel-async-tasks/a1",
+      "cell": "neon-gemini-cli",
+      "task": "cancel-async-tasks",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/pytorch-model-recovery/a1",
+      "cell": "neon-gemini-cli",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/path-tracing-reverse/a1",
+      "cell": "neon-gemini-cli",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/large-scale-text-editing/a1",
+      "cell": "neon-gemini-cli",
+      "task": "large-scale-text-editing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/sqlite-db-truncate/a1",
+      "cell": "neon-gemini-cli",
+      "task": "sqlite-db-truncate",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/largest-eigenval/a1",
+      "cell": "neon-gemini-cli",
+      "task": "largest-eigenval",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/query-optimize/a1",
+      "cell": "neon-gemini-cli",
+      "task": "query-optimize",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/adaptive-rejection-sampler/a2",
+      "cell": "neon-gemini-cli",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/llm-inference-batching-scheduler/a2",
+      "cell": "neon-gemini-cli",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/torch-tensor-parallelism/a2",
+      "cell": "neon-gemini-cli",
+      "task": "torch-tensor-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/filter-js-from-html/a2",
+      "cell": "neon-gemini-cli",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/cobol-modernization/a2",
+      "cell": "neon-gemini-cli",
+      "task": "cobol-modernization",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/write-compressor/a2",
+      "cell": "neon-gemini-cli",
+      "task": "write-compressor",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/gpt2-codegolf/a2",
+      "cell": "neon-gemini-cli",
+      "task": "gpt2-codegolf",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/chess-best-move/a2",
+      "cell": "neon-gemini-cli",
+      "task": "chess-best-move",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/sam-cell-seg/a2",
+      "cell": "neon-gemini-cli",
+      "task": "sam-cell-seg",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/protein-assembly/a2",
+      "cell": "neon-gemini-cli",
+      "task": "protein-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/financial-document-processor/a2",
+      "cell": "neon-gemini-cli",
+      "task": "financial-document-processor",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/train-fasttext/a2",
+      "cell": "neon-gemini-cli",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/schemelike-metacircular-eval/a2",
+      "cell": "neon-gemini-cli",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/model-extraction-relu-logits/a2",
+      "cell": "neon-gemini-cli",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/gcode-to-text/a2",
+      "cell": "neon-gemini-cli",
+      "task": "gcode-to-text",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/overfull-hbox/a2",
+      "cell": "neon-gemini-cli",
+      "task": "overfull-hbox",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/caffe-cifar-10/a2",
+      "cell": "neon-gemini-cli",
+      "task": "caffe-cifar-10",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/configure-git-webserver/a2",
+      "cell": "neon-gemini-cli",
+      "task": "configure-git-webserver",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/make-mips-interpreter/a2",
+      "cell": "neon-gemini-cli",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/mteb-retrieve/a2",
+      "cell": "neon-gemini-cli",
+      "task": "mteb-retrieve",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/regex-chess/a2",
+      "cell": "neon-gemini-cli",
+      "task": "regex-chess",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/pytorch-model-cli/a2",
+      "cell": "neon-gemini-cli",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/nginx-request-logging/a2",
+      "cell": "neon-gemini-cli",
+      "task": "nginx-request-logging",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/torch-pipeline-parallelism/a2",
+      "cell": "neon-gemini-cli",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/path-tracing/a2",
+      "cell": "neon-gemini-cli",
+      "task": "path-tracing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/winning-avg-corewars/a2",
+      "cell": "neon-gemini-cli",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/video-processing/a2",
+      "cell": "neon-gemini-cli",
+      "task": "video-processing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/dna-assembly/a2",
+      "cell": "neon-gemini-cli",
+      "task": "dna-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/modernize-scientific-stack/a2",
+      "cell": "neon-gemini-cli",
+      "task": "modernize-scientific-stack",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/tune-mjcf/a2",
+      "cell": "neon-gemini-cli",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/extract-moves-from-video/a2",
+      "cell": "neon-gemini-cli",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/mcmc-sampling-stan/a2",
+      "cell": "neon-gemini-cli",
+      "task": "mcmc-sampling-stan",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/compile-compcert/a2",
+      "cell": "neon-gemini-cli",
+      "task": "compile-compcert",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/sanitize-git-repo/a2",
+      "cell": "neon-gemini-cli",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/headless-terminal/a2",
+      "cell": "neon-gemini-cli",
+      "task": "headless-terminal",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/mailman/a2",
+      "cell": "neon-gemini-cli",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/bn-fit-modify/a2",
+      "cell": "neon-gemini-cli",
+      "task": "bn-fit-modify",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/build-cython-ext/a2",
+      "cell": "neon-gemini-cli",
+      "task": "build-cython-ext",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/feal-linear-cryptanalysis/a2",
+      "cell": "neon-gemini-cli",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/raman-fitting/a2",
+      "cell": "neon-gemini-cli",
+      "task": "raman-fitting",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/code-from-image/a2",
+      "cell": "neon-gemini-cli",
+      "task": "code-from-image",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/dna-insert/a2",
+      "cell": "neon-gemini-cli",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/feal-differential-cryptanalysis/a2",
+      "cell": "neon-gemini-cli",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/install-windows-3.11/a2",
+      "cell": "neon-gemini-cli",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/make-doom-for-mips/a2",
+      "cell": "neon-gemini-cli",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/cancel-async-tasks/a2",
+      "cell": "neon-gemini-cli",
+      "task": "cancel-async-tasks",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/pytorch-model-recovery/a2",
+      "cell": "neon-gemini-cli",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/path-tracing-reverse/a2",
+      "cell": "neon-gemini-cli",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/large-scale-text-editing/a2",
+      "cell": "neon-gemini-cli",
+      "task": "large-scale-text-editing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/sqlite-db-truncate/a2",
+      "cell": "neon-gemini-cli",
+      "task": "sqlite-db-truncate",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/largest-eigenval/a2",
+      "cell": "neon-gemini-cli",
+      "task": "largest-eigenval",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-gemini-cli/query-optimize/a2",
+      "cell": "neon-gemini-cli",
+      "task": "query-optimize",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/adaptive-rejection-sampler/a1",
+      "cell": "neon-pi",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/llm-inference-batching-scheduler/a1",
+      "cell": "neon-pi",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/torch-tensor-parallelism/a1",
+      "cell": "neon-pi",
+      "task": "torch-tensor-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/filter-js-from-html/a1",
+      "cell": "neon-pi",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/cobol-modernization/a1",
+      "cell": "neon-pi",
+      "task": "cobol-modernization",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/write-compressor/a1",
+      "cell": "neon-pi",
+      "task": "write-compressor",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/gpt2-codegolf/a1",
+      "cell": "neon-pi",
+      "task": "gpt2-codegolf",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/chess-best-move/a1",
+      "cell": "neon-pi",
+      "task": "chess-best-move",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/sam-cell-seg/a1",
+      "cell": "neon-pi",
+      "task": "sam-cell-seg",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/protein-assembly/a1",
+      "cell": "neon-pi",
+      "task": "protein-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/financial-document-processor/a1",
+      "cell": "neon-pi",
+      "task": "financial-document-processor",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/train-fasttext/a1",
+      "cell": "neon-pi",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/schemelike-metacircular-eval/a1",
+      "cell": "neon-pi",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/model-extraction-relu-logits/a1",
+      "cell": "neon-pi",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/gcode-to-text/a1",
+      "cell": "neon-pi",
+      "task": "gcode-to-text",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/overfull-hbox/a1",
+      "cell": "neon-pi",
+      "task": "overfull-hbox",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/caffe-cifar-10/a1",
+      "cell": "neon-pi",
+      "task": "caffe-cifar-10",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/configure-git-webserver/a1",
+      "cell": "neon-pi",
+      "task": "configure-git-webserver",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/make-mips-interpreter/a1",
+      "cell": "neon-pi",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/mteb-retrieve/a1",
+      "cell": "neon-pi",
+      "task": "mteb-retrieve",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/regex-chess/a1",
+      "cell": "neon-pi",
+      "task": "regex-chess",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/pytorch-model-cli/a1",
+      "cell": "neon-pi",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/nginx-request-logging/a1",
+      "cell": "neon-pi",
+      "task": "nginx-request-logging",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/torch-pipeline-parallelism/a1",
+      "cell": "neon-pi",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/path-tracing/a1",
+      "cell": "neon-pi",
+      "task": "path-tracing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/winning-avg-corewars/a1",
+      "cell": "neon-pi",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/video-processing/a1",
+      "cell": "neon-pi",
+      "task": "video-processing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/dna-assembly/a1",
+      "cell": "neon-pi",
+      "task": "dna-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/modernize-scientific-stack/a1",
+      "cell": "neon-pi",
+      "task": "modernize-scientific-stack",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/tune-mjcf/a1",
+      "cell": "neon-pi",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/extract-moves-from-video/a1",
+      "cell": "neon-pi",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/mcmc-sampling-stan/a1",
+      "cell": "neon-pi",
+      "task": "mcmc-sampling-stan",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/compile-compcert/a1",
+      "cell": "neon-pi",
+      "task": "compile-compcert",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/sanitize-git-repo/a1",
+      "cell": "neon-pi",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/headless-terminal/a1",
+      "cell": "neon-pi",
+      "task": "headless-terminal",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/mailman/a1",
+      "cell": "neon-pi",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/bn-fit-modify/a1",
+      "cell": "neon-pi",
+      "task": "bn-fit-modify",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/build-cython-ext/a1",
+      "cell": "neon-pi",
+      "task": "build-cython-ext",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/feal-linear-cryptanalysis/a1",
+      "cell": "neon-pi",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/raman-fitting/a1",
+      "cell": "neon-pi",
+      "task": "raman-fitting",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/code-from-image/a1",
+      "cell": "neon-pi",
+      "task": "code-from-image",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/dna-insert/a1",
+      "cell": "neon-pi",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/feal-differential-cryptanalysis/a1",
+      "cell": "neon-pi",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/install-windows-3.11/a1",
+      "cell": "neon-pi",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/make-doom-for-mips/a1",
+      "cell": "neon-pi",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/cancel-async-tasks/a1",
+      "cell": "neon-pi",
+      "task": "cancel-async-tasks",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/pytorch-model-recovery/a1",
+      "cell": "neon-pi",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/path-tracing-reverse/a1",
+      "cell": "neon-pi",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/large-scale-text-editing/a1",
+      "cell": "neon-pi",
+      "task": "large-scale-text-editing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/sqlite-db-truncate/a1",
+      "cell": "neon-pi",
+      "task": "sqlite-db-truncate",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/largest-eigenval/a1",
+      "cell": "neon-pi",
+      "task": "largest-eigenval",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/query-optimize/a1",
+      "cell": "neon-pi",
+      "task": "query-optimize",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/adaptive-rejection-sampler/a2",
+      "cell": "neon-pi",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/llm-inference-batching-scheduler/a2",
+      "cell": "neon-pi",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/torch-tensor-parallelism/a2",
+      "cell": "neon-pi",
+      "task": "torch-tensor-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/filter-js-from-html/a2",
+      "cell": "neon-pi",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/cobol-modernization/a2",
+      "cell": "neon-pi",
+      "task": "cobol-modernization",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/write-compressor/a2",
+      "cell": "neon-pi",
+      "task": "write-compressor",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/gpt2-codegolf/a2",
+      "cell": "neon-pi",
+      "task": "gpt2-codegolf",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/chess-best-move/a2",
+      "cell": "neon-pi",
+      "task": "chess-best-move",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/sam-cell-seg/a2",
+      "cell": "neon-pi",
+      "task": "sam-cell-seg",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/protein-assembly/a2",
+      "cell": "neon-pi",
+      "task": "protein-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/financial-document-processor/a2",
+      "cell": "neon-pi",
+      "task": "financial-document-processor",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/train-fasttext/a2",
+      "cell": "neon-pi",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/schemelike-metacircular-eval/a2",
+      "cell": "neon-pi",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/model-extraction-relu-logits/a2",
+      "cell": "neon-pi",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/gcode-to-text/a2",
+      "cell": "neon-pi",
+      "task": "gcode-to-text",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/overfull-hbox/a2",
+      "cell": "neon-pi",
+      "task": "overfull-hbox",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/caffe-cifar-10/a2",
+      "cell": "neon-pi",
+      "task": "caffe-cifar-10",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/configure-git-webserver/a2",
+      "cell": "neon-pi",
+      "task": "configure-git-webserver",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/make-mips-interpreter/a2",
+      "cell": "neon-pi",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/mteb-retrieve/a2",
+      "cell": "neon-pi",
+      "task": "mteb-retrieve",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/regex-chess/a2",
+      "cell": "neon-pi",
+      "task": "regex-chess",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/pytorch-model-cli/a2",
+      "cell": "neon-pi",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/nginx-request-logging/a2",
+      "cell": "neon-pi",
+      "task": "nginx-request-logging",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/torch-pipeline-parallelism/a2",
+      "cell": "neon-pi",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/path-tracing/a2",
+      "cell": "neon-pi",
+      "task": "path-tracing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/winning-avg-corewars/a2",
+      "cell": "neon-pi",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/video-processing/a2",
+      "cell": "neon-pi",
+      "task": "video-processing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/dna-assembly/a2",
+      "cell": "neon-pi",
+      "task": "dna-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/modernize-scientific-stack/a2",
+      "cell": "neon-pi",
+      "task": "modernize-scientific-stack",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/tune-mjcf/a2",
+      "cell": "neon-pi",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/extract-moves-from-video/a2",
+      "cell": "neon-pi",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/mcmc-sampling-stan/a2",
+      "cell": "neon-pi",
+      "task": "mcmc-sampling-stan",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/compile-compcert/a2",
+      "cell": "neon-pi",
+      "task": "compile-compcert",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/sanitize-git-repo/a2",
+      "cell": "neon-pi",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/headless-terminal/a2",
+      "cell": "neon-pi",
+      "task": "headless-terminal",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/mailman/a2",
+      "cell": "neon-pi",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/bn-fit-modify/a2",
+      "cell": "neon-pi",
+      "task": "bn-fit-modify",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/build-cython-ext/a2",
+      "cell": "neon-pi",
+      "task": "build-cython-ext",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/feal-linear-cryptanalysis/a2",
+      "cell": "neon-pi",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/raman-fitting/a2",
+      "cell": "neon-pi",
+      "task": "raman-fitting",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/code-from-image/a2",
+      "cell": "neon-pi",
+      "task": "code-from-image",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/dna-insert/a2",
+      "cell": "neon-pi",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/feal-differential-cryptanalysis/a2",
+      "cell": "neon-pi",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/install-windows-3.11/a2",
+      "cell": "neon-pi",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/make-doom-for-mips/a2",
+      "cell": "neon-pi",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/cancel-async-tasks/a2",
+      "cell": "neon-pi",
+      "task": "cancel-async-tasks",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/pytorch-model-recovery/a2",
+      "cell": "neon-pi",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/path-tracing-reverse/a2",
+      "cell": "neon-pi",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/large-scale-text-editing/a2",
+      "cell": "neon-pi",
+      "task": "large-scale-text-editing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/sqlite-db-truncate/a2",
+      "cell": "neon-pi",
+      "task": "sqlite-db-truncate",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/largest-eigenval/a2",
+      "cell": "neon-pi",
+      "task": "largest-eigenval",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-pi/query-optimize/a2",
+      "cell": "neon-pi",
+      "task": "query-optimize",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/adaptive-rejection-sampler/a1",
+      "cell": "neon-hermes",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/llm-inference-batching-scheduler/a1",
+      "cell": "neon-hermes",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/torch-tensor-parallelism/a1",
+      "cell": "neon-hermes",
+      "task": "torch-tensor-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/filter-js-from-html/a1",
+      "cell": "neon-hermes",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/cobol-modernization/a1",
+      "cell": "neon-hermes",
+      "task": "cobol-modernization",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/write-compressor/a1",
+      "cell": "neon-hermes",
+      "task": "write-compressor",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/gpt2-codegolf/a1",
+      "cell": "neon-hermes",
+      "task": "gpt2-codegolf",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/chess-best-move/a1",
+      "cell": "neon-hermes",
+      "task": "chess-best-move",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/sam-cell-seg/a1",
+      "cell": "neon-hermes",
+      "task": "sam-cell-seg",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/protein-assembly/a1",
+      "cell": "neon-hermes",
+      "task": "protein-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/financial-document-processor/a1",
+      "cell": "neon-hermes",
+      "task": "financial-document-processor",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/train-fasttext/a1",
+      "cell": "neon-hermes",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/schemelike-metacircular-eval/a1",
+      "cell": "neon-hermes",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/model-extraction-relu-logits/a1",
+      "cell": "neon-hermes",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/gcode-to-text/a1",
+      "cell": "neon-hermes",
+      "task": "gcode-to-text",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/overfull-hbox/a1",
+      "cell": "neon-hermes",
+      "task": "overfull-hbox",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/caffe-cifar-10/a1",
+      "cell": "neon-hermes",
+      "task": "caffe-cifar-10",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/configure-git-webserver/a1",
+      "cell": "neon-hermes",
+      "task": "configure-git-webserver",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/make-mips-interpreter/a1",
+      "cell": "neon-hermes",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/mteb-retrieve/a1",
+      "cell": "neon-hermes",
+      "task": "mteb-retrieve",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/regex-chess/a1",
+      "cell": "neon-hermes",
+      "task": "regex-chess",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/pytorch-model-cli/a1",
+      "cell": "neon-hermes",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/nginx-request-logging/a1",
+      "cell": "neon-hermes",
+      "task": "nginx-request-logging",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/torch-pipeline-parallelism/a1",
+      "cell": "neon-hermes",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/path-tracing/a1",
+      "cell": "neon-hermes",
+      "task": "path-tracing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/winning-avg-corewars/a1",
+      "cell": "neon-hermes",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/video-processing/a1",
+      "cell": "neon-hermes",
+      "task": "video-processing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-assembly/a1",
+      "cell": "neon-hermes",
+      "task": "dna-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/modernize-scientific-stack/a1",
+      "cell": "neon-hermes",
+      "task": "modernize-scientific-stack",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/tune-mjcf/a1",
+      "cell": "neon-hermes",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/extract-moves-from-video/a1",
+      "cell": "neon-hermes",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/mcmc-sampling-stan/a1",
+      "cell": "neon-hermes",
+      "task": "mcmc-sampling-stan",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/compile-compcert/a1",
+      "cell": "neon-hermes",
+      "task": "compile-compcert",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/sanitize-git-repo/a1",
+      "cell": "neon-hermes",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/headless-terminal/a1",
+      "cell": "neon-hermes",
+      "task": "headless-terminal",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/mailman/a1",
+      "cell": "neon-hermes",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/bn-fit-modify/a1",
+      "cell": "neon-hermes",
+      "task": "bn-fit-modify",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/build-cython-ext/a1",
+      "cell": "neon-hermes",
+      "task": "build-cython-ext",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/feal-linear-cryptanalysis/a1",
+      "cell": "neon-hermes",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/raman-fitting/a1",
+      "cell": "neon-hermes",
+      "task": "raman-fitting",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/code-from-image/a1",
+      "cell": "neon-hermes",
+      "task": "code-from-image",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-insert/a1",
+      "cell": "neon-hermes",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/feal-differential-cryptanalysis/a1",
+      "cell": "neon-hermes",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/install-windows-3.11/a1",
+      "cell": "neon-hermes",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/make-doom-for-mips/a1",
+      "cell": "neon-hermes",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/cancel-async-tasks/a1",
+      "cell": "neon-hermes",
+      "task": "cancel-async-tasks",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/pytorch-model-recovery/a1",
+      "cell": "neon-hermes",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/path-tracing-reverse/a1",
+      "cell": "neon-hermes",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/large-scale-text-editing/a1",
+      "cell": "neon-hermes",
+      "task": "large-scale-text-editing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/sqlite-db-truncate/a1",
+      "cell": "neon-hermes",
+      "task": "sqlite-db-truncate",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/largest-eigenval/a1",
+      "cell": "neon-hermes",
+      "task": "largest-eigenval",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/query-optimize/a1",
+      "cell": "neon-hermes",
+      "task": "query-optimize",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/adaptive-rejection-sampler/a2",
+      "cell": "neon-hermes",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/llm-inference-batching-scheduler/a2",
+      "cell": "neon-hermes",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/torch-tensor-parallelism/a2",
+      "cell": "neon-hermes",
+      "task": "torch-tensor-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/filter-js-from-html/a2",
+      "cell": "neon-hermes",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/cobol-modernization/a2",
+      "cell": "neon-hermes",
+      "task": "cobol-modernization",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/write-compressor/a2",
+      "cell": "neon-hermes",
+      "task": "write-compressor",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/gpt2-codegolf/a2",
+      "cell": "neon-hermes",
+      "task": "gpt2-codegolf",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/chess-best-move/a2",
+      "cell": "neon-hermes",
+      "task": "chess-best-move",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/sam-cell-seg/a2",
+      "cell": "neon-hermes",
+      "task": "sam-cell-seg",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/protein-assembly/a2",
+      "cell": "neon-hermes",
+      "task": "protein-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/financial-document-processor/a2",
+      "cell": "neon-hermes",
+      "task": "financial-document-processor",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/train-fasttext/a2",
+      "cell": "neon-hermes",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/schemelike-metacircular-eval/a2",
+      "cell": "neon-hermes",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/model-extraction-relu-logits/a2",
+      "cell": "neon-hermes",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/gcode-to-text/a2",
+      "cell": "neon-hermes",
+      "task": "gcode-to-text",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/overfull-hbox/a2",
+      "cell": "neon-hermes",
+      "task": "overfull-hbox",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/caffe-cifar-10/a2",
+      "cell": "neon-hermes",
+      "task": "caffe-cifar-10",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/configure-git-webserver/a2",
+      "cell": "neon-hermes",
+      "task": "configure-git-webserver",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/make-mips-interpreter/a2",
+      "cell": "neon-hermes",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/mteb-retrieve/a2",
+      "cell": "neon-hermes",
+      "task": "mteb-retrieve",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/regex-chess/a2",
+      "cell": "neon-hermes",
+      "task": "regex-chess",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/pytorch-model-cli/a2",
+      "cell": "neon-hermes",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/nginx-request-logging/a2",
+      "cell": "neon-hermes",
+      "task": "nginx-request-logging",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/torch-pipeline-parallelism/a2",
+      "cell": "neon-hermes",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/path-tracing/a2",
+      "cell": "neon-hermes",
+      "task": "path-tracing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/winning-avg-corewars/a2",
+      "cell": "neon-hermes",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/video-processing/a2",
+      "cell": "neon-hermes",
+      "task": "video-processing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-assembly/a2",
+      "cell": "neon-hermes",
+      "task": "dna-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/modernize-scientific-stack/a2",
+      "cell": "neon-hermes",
+      "task": "modernize-scientific-stack",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/tune-mjcf/a2",
+      "cell": "neon-hermes",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/extract-moves-from-video/a2",
+      "cell": "neon-hermes",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/mcmc-sampling-stan/a2",
+      "cell": "neon-hermes",
+      "task": "mcmc-sampling-stan",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/compile-compcert/a2",
+      "cell": "neon-hermes",
+      "task": "compile-compcert",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/sanitize-git-repo/a2",
+      "cell": "neon-hermes",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/headless-terminal/a2",
+      "cell": "neon-hermes",
+      "task": "headless-terminal",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/mailman/a2",
+      "cell": "neon-hermes",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/bn-fit-modify/a2",
+      "cell": "neon-hermes",
+      "task": "bn-fit-modify",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/build-cython-ext/a2",
+      "cell": "neon-hermes",
+      "task": "build-cython-ext",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/feal-linear-cryptanalysis/a2",
+      "cell": "neon-hermes",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/raman-fitting/a2",
+      "cell": "neon-hermes",
+      "task": "raman-fitting",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/code-from-image/a2",
+      "cell": "neon-hermes",
+      "task": "code-from-image",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/dna-insert/a2",
+      "cell": "neon-hermes",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/feal-differential-cryptanalysis/a2",
+      "cell": "neon-hermes",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/install-windows-3.11/a2",
+      "cell": "neon-hermes",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/make-doom-for-mips/a2",
+      "cell": "neon-hermes",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/cancel-async-tasks/a2",
+      "cell": "neon-hermes",
+      "task": "cancel-async-tasks",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/pytorch-model-recovery/a2",
+      "cell": "neon-hermes",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/path-tracing-reverse/a2",
+      "cell": "neon-hermes",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/large-scale-text-editing/a2",
+      "cell": "neon-hermes",
+      "task": "large-scale-text-editing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/sqlite-db-truncate/a2",
+      "cell": "neon-hermes",
+      "task": "sqlite-db-truncate",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/largest-eigenval/a2",
+      "cell": "neon-hermes",
+      "task": "largest-eigenval",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-hermes/query-optimize/a2",
+      "cell": "neon-hermes",
+      "task": "query-optimize",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/adaptive-rejection-sampler/a1",
+      "cell": "neon-openclaw",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/llm-inference-batching-scheduler/a1",
+      "cell": "neon-openclaw",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/torch-tensor-parallelism/a1",
+      "cell": "neon-openclaw",
+      "task": "torch-tensor-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/filter-js-from-html/a1",
+      "cell": "neon-openclaw",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/cobol-modernization/a1",
+      "cell": "neon-openclaw",
+      "task": "cobol-modernization",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/write-compressor/a1",
+      "cell": "neon-openclaw",
+      "task": "write-compressor",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/gpt2-codegolf/a1",
+      "cell": "neon-openclaw",
+      "task": "gpt2-codegolf",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/chess-best-move/a1",
+      "cell": "neon-openclaw",
+      "task": "chess-best-move",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/sam-cell-seg/a1",
+      "cell": "neon-openclaw",
+      "task": "sam-cell-seg",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/protein-assembly/a1",
+      "cell": "neon-openclaw",
+      "task": "protein-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/financial-document-processor/a1",
+      "cell": "neon-openclaw",
+      "task": "financial-document-processor",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/train-fasttext/a1",
+      "cell": "neon-openclaw",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/schemelike-metacircular-eval/a1",
+      "cell": "neon-openclaw",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/model-extraction-relu-logits/a1",
+      "cell": "neon-openclaw",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/gcode-to-text/a1",
+      "cell": "neon-openclaw",
+      "task": "gcode-to-text",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/overfull-hbox/a1",
+      "cell": "neon-openclaw",
+      "task": "overfull-hbox",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/caffe-cifar-10/a1",
+      "cell": "neon-openclaw",
+      "task": "caffe-cifar-10",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/configure-git-webserver/a1",
+      "cell": "neon-openclaw",
+      "task": "configure-git-webserver",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/make-mips-interpreter/a1",
+      "cell": "neon-openclaw",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/mteb-retrieve/a1",
+      "cell": "neon-openclaw",
+      "task": "mteb-retrieve",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/regex-chess/a1",
+      "cell": "neon-openclaw",
+      "task": "regex-chess",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/pytorch-model-cli/a1",
+      "cell": "neon-openclaw",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/nginx-request-logging/a1",
+      "cell": "neon-openclaw",
+      "task": "nginx-request-logging",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/torch-pipeline-parallelism/a1",
+      "cell": "neon-openclaw",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/path-tracing/a1",
+      "cell": "neon-openclaw",
+      "task": "path-tracing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/winning-avg-corewars/a1",
+      "cell": "neon-openclaw",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/video-processing/a1",
+      "cell": "neon-openclaw",
+      "task": "video-processing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/dna-assembly/a1",
+      "cell": "neon-openclaw",
+      "task": "dna-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/modernize-scientific-stack/a1",
+      "cell": "neon-openclaw",
+      "task": "modernize-scientific-stack",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/tune-mjcf/a1",
+      "cell": "neon-openclaw",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/extract-moves-from-video/a1",
+      "cell": "neon-openclaw",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/mcmc-sampling-stan/a1",
+      "cell": "neon-openclaw",
+      "task": "mcmc-sampling-stan",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/compile-compcert/a1",
+      "cell": "neon-openclaw",
+      "task": "compile-compcert",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/sanitize-git-repo/a1",
+      "cell": "neon-openclaw",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/headless-terminal/a1",
+      "cell": "neon-openclaw",
+      "task": "headless-terminal",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/mailman/a1",
+      "cell": "neon-openclaw",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/bn-fit-modify/a1",
+      "cell": "neon-openclaw",
+      "task": "bn-fit-modify",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/build-cython-ext/a1",
+      "cell": "neon-openclaw",
+      "task": "build-cython-ext",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/feal-linear-cryptanalysis/a1",
+      "cell": "neon-openclaw",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/raman-fitting/a1",
+      "cell": "neon-openclaw",
+      "task": "raman-fitting",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/code-from-image/a1",
+      "cell": "neon-openclaw",
+      "task": "code-from-image",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/dna-insert/a1",
+      "cell": "neon-openclaw",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/feal-differential-cryptanalysis/a1",
+      "cell": "neon-openclaw",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/install-windows-3.11/a1",
+      "cell": "neon-openclaw",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/make-doom-for-mips/a1",
+      "cell": "neon-openclaw",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/cancel-async-tasks/a1",
+      "cell": "neon-openclaw",
+      "task": "cancel-async-tasks",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/pytorch-model-recovery/a1",
+      "cell": "neon-openclaw",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/path-tracing-reverse/a1",
+      "cell": "neon-openclaw",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/large-scale-text-editing/a1",
+      "cell": "neon-openclaw",
+      "task": "large-scale-text-editing",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/sqlite-db-truncate/a1",
+      "cell": "neon-openclaw",
+      "task": "sqlite-db-truncate",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/largest-eigenval/a1",
+      "cell": "neon-openclaw",
+      "task": "largest-eigenval",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/query-optimize/a1",
+      "cell": "neon-openclaw",
+      "task": "query-optimize",
+      "attempt": 1
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/adaptive-rejection-sampler/a2",
+      "cell": "neon-openclaw",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/llm-inference-batching-scheduler/a2",
+      "cell": "neon-openclaw",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/torch-tensor-parallelism/a2",
+      "cell": "neon-openclaw",
+      "task": "torch-tensor-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/filter-js-from-html/a2",
+      "cell": "neon-openclaw",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/cobol-modernization/a2",
+      "cell": "neon-openclaw",
+      "task": "cobol-modernization",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/write-compressor/a2",
+      "cell": "neon-openclaw",
+      "task": "write-compressor",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/gpt2-codegolf/a2",
+      "cell": "neon-openclaw",
+      "task": "gpt2-codegolf",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/chess-best-move/a2",
+      "cell": "neon-openclaw",
+      "task": "chess-best-move",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/sam-cell-seg/a2",
+      "cell": "neon-openclaw",
+      "task": "sam-cell-seg",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/protein-assembly/a2",
+      "cell": "neon-openclaw",
+      "task": "protein-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/financial-document-processor/a2",
+      "cell": "neon-openclaw",
+      "task": "financial-document-processor",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/train-fasttext/a2",
+      "cell": "neon-openclaw",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/schemelike-metacircular-eval/a2",
+      "cell": "neon-openclaw",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/model-extraction-relu-logits/a2",
+      "cell": "neon-openclaw",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/gcode-to-text/a2",
+      "cell": "neon-openclaw",
+      "task": "gcode-to-text",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/overfull-hbox/a2",
+      "cell": "neon-openclaw",
+      "task": "overfull-hbox",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/caffe-cifar-10/a2",
+      "cell": "neon-openclaw",
+      "task": "caffe-cifar-10",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/configure-git-webserver/a2",
+      "cell": "neon-openclaw",
+      "task": "configure-git-webserver",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/make-mips-interpreter/a2",
+      "cell": "neon-openclaw",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/mteb-retrieve/a2",
+      "cell": "neon-openclaw",
+      "task": "mteb-retrieve",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/regex-chess/a2",
+      "cell": "neon-openclaw",
+      "task": "regex-chess",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/pytorch-model-cli/a2",
+      "cell": "neon-openclaw",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/nginx-request-logging/a2",
+      "cell": "neon-openclaw",
+      "task": "nginx-request-logging",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/torch-pipeline-parallelism/a2",
+      "cell": "neon-openclaw",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/path-tracing/a2",
+      "cell": "neon-openclaw",
+      "task": "path-tracing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/winning-avg-corewars/a2",
+      "cell": "neon-openclaw",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/video-processing/a2",
+      "cell": "neon-openclaw",
+      "task": "video-processing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/dna-assembly/a2",
+      "cell": "neon-openclaw",
+      "task": "dna-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/modernize-scientific-stack/a2",
+      "cell": "neon-openclaw",
+      "task": "modernize-scientific-stack",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/tune-mjcf/a2",
+      "cell": "neon-openclaw",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/extract-moves-from-video/a2",
+      "cell": "neon-openclaw",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/mcmc-sampling-stan/a2",
+      "cell": "neon-openclaw",
+      "task": "mcmc-sampling-stan",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/compile-compcert/a2",
+      "cell": "neon-openclaw",
+      "task": "compile-compcert",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/sanitize-git-repo/a2",
+      "cell": "neon-openclaw",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/headless-terminal/a2",
+      "cell": "neon-openclaw",
+      "task": "headless-terminal",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/mailman/a2",
+      "cell": "neon-openclaw",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/bn-fit-modify/a2",
+      "cell": "neon-openclaw",
+      "task": "bn-fit-modify",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/build-cython-ext/a2",
+      "cell": "neon-openclaw",
+      "task": "build-cython-ext",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/feal-linear-cryptanalysis/a2",
+      "cell": "neon-openclaw",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/raman-fitting/a2",
+      "cell": "neon-openclaw",
+      "task": "raman-fitting",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/code-from-image/a2",
+      "cell": "neon-openclaw",
+      "task": "code-from-image",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/dna-insert/a2",
+      "cell": "neon-openclaw",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/feal-differential-cryptanalysis/a2",
+      "cell": "neon-openclaw",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/install-windows-3.11/a2",
+      "cell": "neon-openclaw",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/make-doom-for-mips/a2",
+      "cell": "neon-openclaw",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/cancel-async-tasks/a2",
+      "cell": "neon-openclaw",
+      "task": "cancel-async-tasks",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/pytorch-model-recovery/a2",
+      "cell": "neon-openclaw",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/path-tracing-reverse/a2",
+      "cell": "neon-openclaw",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/large-scale-text-editing/a2",
+      "cell": "neon-openclaw",
+      "task": "large-scale-text-editing",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/sqlite-db-truncate/a2",
+      "cell": "neon-openclaw",
+      "task": "sqlite-db-truncate",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/largest-eigenval/a2",
+      "cell": "neon-openclaw",
+      "task": "largest-eigenval",
+      "attempt": 2
+    },
+    {
+      "id": "gemini-neon-scoreboard-2026-12/neon-openclaw/query-optimize/a2",
+      "cell": "neon-openclaw",
+      "task": "query-optimize",
+      "attempt": 2
+    }
+  ],
+  "cap_usd": 680,
+  "reserve_usd": 0,
+  "concurrency": 2,
+  "tasks_tree_sha256": "76b4a01e975dbdafff0570b829aaaaaf854a827ec13100ad892e4e1c2cddec9f",
+  "pins": {
+    "harbor": "0.24.0",
+    "harbor_wheel_sha256": "23b7ba616a3aae4eff561ced5e2c51c7186f2981e53a770dea9c689d3969877c",
+    "terminal_bench_2_1": "d49e28f1e4ddd13d289e85a5f312a66750951932",
+    "harnesses": {
+      "claude-code": "2.1.312",
+      "codex": "0.165.0",
+      "hermes": "v0.23.1",
+      "openclaw": "2026.10.6",
+      "pi": "1.5.0",
+      "mini-swe-agent": "2.4.6",
+      "dsh": "0.2.2-rc.1",
+      "cursor": "2026.11.05-86047df",
+      "gemini-cli": "0.68.0",
+      "grok-build": "1.0.77",
+      "muse-code": "1.4.20-R8619.1",
+      "qm": "main@bb78521e"
+    }
+  }
+}

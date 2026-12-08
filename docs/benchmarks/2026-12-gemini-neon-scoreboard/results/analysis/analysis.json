@@ -1,0 +1,649 @@
+{
+ "run_id": "gemini-neon-scoreboard-2026-12",
+ "method": {
+  "estimator": "task mean (each task's mean pass over its scored attempts, then the mean over tasks); task-clustered percentile bootstrap intervals; pairs from runner/stats/paired.ts clusteredPairedDelta over per-task means of the attempts scored in both cells, Holm within model across primary pairs for the two-sided sign-flip p and for the one-sided non-inferiority p",
+  "seed": 7,
+  "draws": 10000,
+  "alpha": 0.05,
+  "ni_margin": 0.15,
+  "saturated_at": 0.95,
+  "min_paired_tasks": 10,
+  "drift_threshold": 0.1,
+  "wall_time": "median over scored trials, contended (trials of a shard may overlap)",
+  "cost": "recorded USD of every trial record of the cell (excluded ones included; a run a rerun replaced is not a record) over scored passes; metered dollars only: the dollars the proxy charged at a full reservation because a request carried no usage (usage.usd_reserved) are left out of usd_total, cost per solve and its interval, and reported as usd_reserved"
+ },
+ "verdict_rules": {
+  "home": "the model's home harness; every other cell of the model is compared with it",
+  "incomplete": "the cell or its home cell has a planned trial with no record, or the pair has fewer than min_paired_tasks (10 by default) tasks with an attempt scored in both cells: reported from what exists, no claim",
+  "descriptive": "an extension cell (descriptive in the spec, for example one attempt per task): estimate and intervals only, no test and no non-inferiority claim",
+  "behind": "a primary pair whose two-sided task-level sign-flip p, Holm-adjusted across the model's primary pairs, is at or below alpha with the cell below its home",
+  "no-room": "can't tell: no room to improve: a primary pair that is not behind and would be within-15, but fewer than min_paired_tasks of its paired tasks are ones the run can tell apart (a task every main cell passed on every attempt, or every main cell failed on every attempt, can't), or on those tasks the home cell's passes leave the cell less than 15 points to fall",
+  "within-15": "a primary pair that is not behind and whose one-sided non-inferiority p at a 15-point margin (the share of task-bootstrap draws of cell minus home at or below -15 points), Holm-adjusted across the model's primary pairs, is at or below alpha",
+  "saturated": "a primary pair that is neither behind nor within-15 and whose home cell averages at least saturated_at (95% by default) on the paired tasks, or where no paired task differs: a ceiling, not a tie",
+  "inconclusive": "every other primary pair: the data show neither that the cell is within 15 points of its home nor that it is behind"
+ },
+ "trials_planned": 416,
+ "trials_recorded": 416,
+ "trials_outside_spec": 0,
+ "trials_unstarted": 0,
+ "complete": true,
+ "lookup_fails": 0,
+ "tasks": {
+  "total": 52,
+  "passed_every_attempt_in_every_cell": [
+   "adaptive-rejection-sampler",
+   "bn-fit-modify",
+   "caffe-cifar-10",
+   "cancel-async-tasks",
+   "chess-best-move",
+   "cobol-modernization",
+   "code-from-image",
+   "compile-compcert",
+   "financial-document-processor",
+   "gpt2-codegolf",
+   "headless-terminal",
+   "large-scale-text-editing",
+   "llm-inference-batching-scheduler",
+   "mcmc-sampling-stan",
+   "modernize-scientific-stack",
+   "mteb-retrieve",
+   "path-tracing",
+   "raman-fitting",
+   "regex-chess",
+   "sam-cell-seg",
+   "schemelike-metacircular-eval",
+   "sqlite-db-truncate",
+   "torch-tensor-parallelism",
+   "video-processing",
+   "write-compressor"
+  ],
+  "never_passed_in_any_cell": [
+   "configure-git-webserver",
+   "make-doom-for-mips",
+   "protein-assembly",
+   "pytorch-model-cli",
+   "query-optimize",
+   "sanitize-git-repo",
+   "train-fasttext"
+  ]
+ },
+ "models": [
+  {
+   "id": "neon",
+   "label": "Gemini 4 Neon",
+   "home": "neon-gemini-cli",
+   "primary_cells": [
+    "neon-gemini-cli",
+    "neon-pi",
+    "neon-hermes",
+    "neon-openclaw"
+   ],
+   "noise": {
+    "rerun_flip": {
+     "estimate": 0.102564,
+     "ci95": [
+      0.05609,
+      0.155449
+     ],
+     "tasks": 52
+    },
+    "harness_flip": {
+     "estimate": 0.155449,
+     "ci95": [
+      0.097756,
+      0.217949
+     ],
+     "tasks": 52
+    },
+    "harness_minus_rerun": 0.052885
+   },
+   "drift": {
+    "cell": "neon-gemini-cli",
+    "tasks": 49,
+    "attempt_1": 0.795918,
+    "attempt_2": 0.795918,
+    "delta": 0,
+    "ci95": [
+     -0.081633,
+     0.081633
+    ],
+    "threshold": 0.1,
+    "exceeds": false
+   }
+  }
+ ],
+ "cells": [
+  {
+   "id": "neon-gemini-cli",
+   "label": "Gemini CLI",
+   "model": "neon",
+   "harness": "gemini-cli",
+   "attempts": 2,
+   "descriptive": false,
+   "trials": {
+    "planned": 104,
+    "recorded": 104,
+    "scored": 101,
+    "excluded": {
+     "model_error": 2,
+     "infra_error": 1,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 1,
+    "lookup_fails": 0,
+    "cap_stop": 2,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 79,
+    "timeout": 21,
+    "approval_stop": 0,
+    "harness_error": 1,
+    "model_error": 2,
+    "infra_error": 1,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.769231,
+    "ci95": [
+     0.653846,
+     0.875
+    ],
+    "tasks": 52,
+    "scored_trials": 101,
+    "passes": 79
+   },
+   "reliability": {
+    "k": 2,
+    "pass_hat_k": {
+     "estimate": 0.755102,
+     "ci95": [
+      0.632653,
+      0.877551
+     ],
+     "tasks": 49
+    },
+    "pass_at_k": {
+     "estimate": 0.836735,
+     "ci95": [
+      0.734694,
+      0.938776
+     ],
+     "tasks": 49
+    },
+    "tasks_with_fewer_than_k": 3
+   },
+   "rerun_flip": {
+    "estimate": 0.081633,
+    "ci95": [
+     0.020408,
+     0.163265
+    ],
+    "tasks": 49
+   },
+   "cost": {
+    "usd_total": 115.354355,
+    "usd_reserved": 66.841378,
+    "solves": 79,
+    "usd_per_solve": 1.460182,
+    "ci95": [
+     1.16925,
+     1.813246
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 681.9,
+   "verdict": "home",
+   "reason": "home harness of Gemini 4 Neon"
+  },
+  {
+   "id": "neon-pi",
+   "label": "Pi",
+   "model": "neon",
+   "harness": "pi",
+   "attempts": 2,
+   "descriptive": false,
+   "trials": {
+    "planned": 104,
+    "recorded": 104,
+    "scored": 103,
+    "excluded": {
+     "model_error": 0,
+     "infra_error": 1,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 0,
+    "lookup_fails": 0,
+    "cap_stop": 0,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 91,
+    "timeout": 12,
+    "approval_stop": 0,
+    "harness_error": 0,
+    "model_error": 0,
+    "infra_error": 1,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.740385,
+    "ci95": [
+     0.634615,
+     0.846154
+    ],
+    "tasks": 52,
+    "scored_trials": 103,
+    "passes": 76
+   },
+   "reliability": {
+    "k": 2,
+    "pass_hat_k": {
+     "estimate": 0.666667,
+     "ci95": [
+      0.529412,
+      0.784314
+     ],
+     "tasks": 51
+    },
+    "pass_at_k": {
+     "estimate": 0.803922,
+     "ci95": [
+      0.686275,
+      0.901961
+     ],
+     "tasks": 51
+    },
+    "tasks_with_fewer_than_k": 1
+   },
+   "rerun_flip": {
+    "estimate": 0.137255,
+    "ci95": [
+     0.058824,
+     0.235294
+    ],
+    "tasks": 51
+   },
+   "cost": {
+    "usd_total": 88.040281,
+    "usd_reserved": 57.555846,
+    "solves": 76,
+    "usd_per_solve": 1.158425,
+    "ci95": [
+     0.917552,
+     1.46802
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 589.9,
+   "verdict": "within-15",
+   "reason": "Holm non-inferiority p 0.01139886 <= 0.05"
+  },
+  {
+   "id": "neon-hermes",
+   "label": "Hermes",
+   "model": "neon",
+   "harness": "hermes",
+   "attempts": 2,
+   "descriptive": false,
+   "trials": {
+    "planned": 104,
+    "recorded": 104,
+    "scored": 104,
+    "excluded": {
+     "model_error": 0,
+     "infra_error": 0,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 9,
+    "lookup_fails": 0,
+    "cap_stop": 0,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 80,
+    "timeout": 15,
+    "approval_stop": 0,
+    "harness_error": 9,
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.730769,
+    "ci95": [
+     0.615385,
+     0.846154
+    ],
+    "tasks": 52,
+    "scored_trials": 104,
+    "passes": 76
+   },
+   "reliability": {
+    "k": 2,
+    "pass_hat_k": {
+     "estimate": 0.692308,
+     "ci95": [
+      0.557692,
+      0.807692
+     ],
+     "tasks": 52
+    },
+    "pass_at_k": {
+     "estimate": 0.769231,
+     "ci95": [
+      0.653846,
+      0.884615
+     ],
+     "tasks": 52
+    },
+    "tasks_with_fewer_than_k": 0
+   },
+   "rerun_flip": {
+    "estimate": 0.076923,
+    "ci95": [
+     0.019231,
+     0.153846
+    ],
+    "tasks": 52
+   },
+   "cost": {
+    "usd_total": 99.809987,
+    "usd_reserved": 27.837294,
+    "solves": 76,
+    "usd_per_solve": 1.313289,
+    "ci95": [
+     0.999441,
+     1.712479
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 722.2,
+   "verdict": "within-15",
+   "reason": "Holm non-inferiority p 0.01619838 <= 0.05"
+  },
+  {
+   "id": "neon-openclaw",
+   "label": "OpenClaw",
+   "model": "neon",
+   "harness": "openclaw",
+   "attempts": 2,
+   "descriptive": false,
+   "trials": {
+    "planned": 104,
+    "recorded": 104,
+    "scored": 97,
+    "excluded": {
+     "model_error": 7,
+     "infra_error": 0,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 7,
+    "lookup_fails": 0,
+    "cap_stop": 7,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 76,
+    "timeout": 14,
+    "approval_stop": 0,
+    "harness_error": 7,
+    "model_error": 7,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.701923,
+    "ci95": [
+     0.576923,
+     0.817308
+    ],
+    "tasks": 52,
+    "scored_trials": 97,
+    "passes": 69
+   },
+   "reliability": {
+    "k": 2,
+    "pass_hat_k": {
+     "estimate": 0.666667,
+     "ci95": [
+      0.533333,
+      0.8
+     ],
+     "tasks": 45
+    },
+    "pass_at_k": {
+     "estimate": 0.777778,
+     "ci95": [
+      0.644444,
+      0.888889
+     ],
+     "tasks": 45
+    },
+    "tasks_with_fewer_than_k": 7
+   },
+   "rerun_flip": {
+    "estimate": 0.111111,
+    "ci95": [
+     0.022222,
+     0.2
+    ],
+    "tasks": 45
+   },
+   "cost": {
+    "usd_total": 111.569122,
+    "usd_reserved": 61.364727,
+    "solves": 69,
+    "usd_per_solve": 1.616944,
+    "ci95": [
+     1.246428,
+     2.115483
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 670.3,
+   "verdict": "within-15",
+   "reason": "Holm non-inferiority p 0.03029697 <= 0.05"
+  }
+ ],
+ "pairs": [
+  {
+   "id": "neon-pi vs neon-gemini-cli",
+   "model": "neon",
+   "cell": "neon-pi",
+   "home": "neon-gemini-cli",
+   "family": "primary",
+   "tasks_paired": 52,
+   "tasks_dropped": 0,
+   "dropped": [],
+   "attempts_dropped_pairwise": 4,
+   "mean_home": 0.769231,
+   "mean_cell": 0.75,
+   "delta": -0.019231,
+   "ci95": [
+    -0.115385,
+    0.076923
+   ],
+   "lower_bound_90": -0.096154,
+   "p_two_sided": 0.85571443,
+   "p_method": "monte-carlo-sign-flip",
+   "ni_margin": 0.15,
+   "p_noninferiority": 0.00379962,
+   "tested": true,
+   "untested_reason": null,
+   "power": {
+    "alpha": 0.05,
+    "mde": 0.138494,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1385; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "power_first_holm_step": {
+    "alpha": 0.016667,
+    "mde": 0.159949,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.016666666666666666 test has 80% power for an absolute change of about 0.1599; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "harness_flip": {
+    "estimate": 0.173077,
+    "ci95": [
+     0.096154,
+     0.259615
+    ],
+    "tasks": 52
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 0.7933,
+    "ci95": [
+     0.7102,
+     0.8895
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "home_saturated": false,
+   "headroom": {
+    "tasks": 52,
+    "run_can_tell_apart": 20,
+    "both_passed": 31,
+    "both_failed": 7,
+    "room_above_a": 0.096154,
+    "room_below_a": 0.288462,
+    "room_above_b": 0.115385
+   },
+   "no_room_reason": null,
+   "holm_p": 1,
+   "holm_p_noninferiority": 0.01139886
+  },
+  {
+   "id": "neon-hermes vs neon-gemini-cli",
+   "model": "neon",
+   "cell": "neon-hermes",
+   "home": "neon-gemini-cli",
+   "family": "primary",
+   "tasks_paired": 52,
+   "tasks_dropped": 0,
+   "dropped": [],
+   "attempts_dropped_pairwise": 3,
+   "mean_home": 0.769231,
+   "mean_cell": 0.730769,
+   "delta": -0.038462,
+   "ci95": [
+    -0.125,
+    0.057692
+   ],
+   "lower_bound_90": -0.115385,
+   "p_two_sided": 0.54454555,
+   "p_method": "monte-carlo-sign-flip",
+   "ni_margin": 0.15,
+   "p_noninferiority": 0.00809919,
+   "tested": true,
+   "untested_reason": null,
+   "power": {
+    "alpha": 0.05,
+    "mde": 0.132401,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1324; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "power_first_holm_step": {
+    "alpha": 0.016667,
+    "mde": 0.152912,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.016666666666666666 test has 80% power for an absolute change of about 0.1529; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "harness_flip": {
+    "estimate": 0.153846,
+    "ci95": [
+     0.076923,
+     0.240385
+    ],
+    "tasks": 52
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 0.8994,
+    "ci95": [
+     0.7881,
+     1.0219
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "home_saturated": false,
+   "headroom": {
+    "tasks": 52,
+    "run_can_tell_apart": 20,
+    "both_passed": 32,
+    "both_failed": 8,
+    "room_above_a": 0.096154,
+    "room_below_a": 0.288462,
+    "room_above_b": 0.134615
+   },
+   "no_room_reason": null,
+   "holm_p": 1,
+   "holm_p_noninferiority": 0.01619838
+  },
+  {
+   "id": "neon-openclaw vs neon-gemini-cli",
+   "model": "neon",
+   "cell": "neon-openclaw",
+   "home": "neon-gemini-cli",
+   "family": "primary",
+   "tasks_paired": 52,
+   "tasks_dropped": 0,
+   "dropped": [],
+   "attempts_dropped_pairwise": 8,
+   "mean_home": 0.769231,
+   "mean_cell": 0.701923,
+   "delta": -0.067308,
+   "ci95": [
+    -0.153846,
+    0.009615
+   ],
+   "lower_bound_90": -0.134615,
+   "p_two_sided": 0.16578342,
+   "p_method": "monte-carlo-sign-flip",
+   "ni_margin": 0.15,
+   "p_noninferiority": 0.03029697,
+   "tested": true,
+   "untested_reason": null,
+   "power": {
+    "alpha": 0.05,
+    "mde": 0.115589,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1156; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "power_first_holm_step": {
+    "alpha": 0.016667,
+    "mde": 0.133496,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.016666666666666666 test has 80% power for an absolute change of about 0.1335; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "harness_flip": {
+    "estimate": 0.134615,
+    "ci95": [
+     0.067308,
+     0.211538
+    ],
+    "tasks": 52
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 1.1074,
+    "ci95": [
+     0.9554,
+     1.304
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "home_saturated": false,
+   "headroom": {
+    "tasks": 52,
+    "run_can_tell_apart": 20,
+    "both_passed": 32,
+    "both_failed": 9,
+    "room_above_a": 0.096154,
+    "room_below_a": 0.288462,
+    "room_above_b": 0.163462
+   },
+   "no_room_reason": null,
+   "holm_p": 0.49735026,
+   "holm_p_noninferiority": 0.03029697
+  }
+ ]
+}

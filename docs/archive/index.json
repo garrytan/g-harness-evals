@@ -3605,6 +3605,21 @@
           "covers": "the counted run (qm-native shard, 40 trials on yc-software/qm main@bb78521e) plus the 2-trial Stage-0 smoke, with controller logs, results, trial folders, harness state, metering-proxy usage logs, and QM PostgreSQL database dumps"
         }
       ]
+    },
+    "2026-12-gemini-neon-scoreboard": {
+      "status": "archived",
+      "raw": [
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-gemini-neon-scoreboard-2026-12/gemini-neon-scoreboard-2026-12.manifest.json",
+          "manifest_sha256": "440840c763f7e8b2d6dad4b6228139a4af6731fcc24ec8b2775beb142f529f0c",
+          "bytes": 1495140164,
+          "files": 20962,
+          "parts": 1,
+          "why_private": "raw transcripts and proxy captures carry harness vendors' system prompts and full provider responses, which are not ours to publish",
+          "covers": "all 8 counted shard stages (s01-gemini-cli w1/w2, s02-pi w1/r1, s03-hermes w1/r1, s04-openclaw w1/r1; 416 trials on google:gemini-4-neon across 52 Terminal-Bench 2.1 tasks), proxy captures, ATIF trajectories, grader outputs, ledgers, merged receipts, scan-verifier outputs, and contamination audit"
+        }
+      ]
     }
   },
   "other": {

@@ -105,7 +105,7 @@ describe('scoreboard site generator', () => {
     }
 
     const { tables } = buildAll(ROOT);
-    for (const runId of ['frontier-harness-2026-11', 'matrix-mu-2026-11', 'frontier-shootout-2026-11-tb']) {
+    for (const runId of ['frontier-harness-2026-11', 'gemini-neon-scoreboard-2026-12', 'matrix-mu-2026-11', 'frontier-shootout-2026-11-tb']) {
       const src = tables.find((t) => t.entry.run_id === runId)!;
       const dst = data.benchmarks.find((b) => b.id === runId)!;
       expect(dst.rows.length).toBe(src.rows.length);
@@ -159,8 +159,20 @@ describe('scoreboard site generator', () => {
     }
 
     // Distinct run count accounts for the 4 reused shootout Opus comparators in frontier-shootout-2026-11-qm
-    expect(data.stats.setup_count).toBe(87);
-    expect(data.stats.distinct_setup_count).toBe(83);
+    expect(data.stats.setup_count).toBe(91);
+    expect(data.stats.distinct_setup_count).toBe(87);
+
+    // Regression guard: gemini-neon-scoreboard-2026-12 ranks Pi #1 at $1.1584/solve with Gemini CLI on the Pareto frontier
+    const neon = data.benchmarks.find((b) => b.id === 'gemini-neon-scoreboard-2026-12')!;
+    expect(neon).toBeDefined();
+    expect(neon.rows.length).toBe(4);
+    const neonPi = neon.rows.find((r) => r.id === 'neon-pi')!;
+    const neonGc = neon.rows.find((r) => r.id === 'neon-gemini-cli')!;
+    expect(neonPi.rank).toBe(1);
+    expect(neonPi.cheapest).toBe(true);
+    expect(neonPi.usd_per_solved!).toBeCloseTo(1.1584, 4);
+    expect(neonGc.pass_rate).toBeCloseTo(0.7692, 4);
+    expect(computeParetoIds(neon.rows)).toEqual(['neon-pi', 'neon-gemini-cli']);
 
     // Regression guard: INCONCLUSIVE planned verdict stays INCONCLUSIVE, distinct from Descriptive / null
     const rev = data.studies.find((s) => s.folder === '2026-12-review-proven-bugs');
