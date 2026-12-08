@@ -21,7 +21,7 @@ Explain the task, the setting that changed the outcome, and the limit of the res
 - Plans and their review records stay in the private repository, so this copy has no plans folder.
 - `docs/benchmarks/`: preregistrations, runbooks and reports, one folder per counted run; `preregistrations.json` and `preregistrations.d/` register experiments for the order check.
 - `docs/recipes/`: copy-paste setup playbooks grounded in merged benchmark reports (`docs/recipes/README.md` is the index).
-- `docs/site/`: zero-backend static interactive Pareto scoreboard compiled from committed receipts by `scripts/scoreboard/build-site.ts` and deployed to GitHub Pages by `.github/workflows/pages.yml`.
+- `docs/site/`: zero-backend static decision guide (a pick per engineering job, then the comparison chart and table, the tests in plain English, design rules and recipes) compiled from committed receipts by `scripts/scoreboard/build-site.ts` and deployed to GitHub Pages by `.github/workflows/pages.yml`. The pick rules and plain-English wording live in `scripts/scoreboard/site-guide.ts`; the page, styles and browser script in `site-render.ts`, `site-styles.ts` and `site-app.ts`. Every figure on the page is derived from committed results, never typed in.
 - `docs/harness-anatomy/`: per-harness prompt, tool and context captures, deterministic cross-harness teardowns (`docs/harness-anatomy/teardowns.md`, built by `scripts/anatomy/build-teardown.ts`), and the evidence-backed Ideal Harness blueprint (`docs/harness-anatomy/ideal-harness.md`).
 - `findings/`: one file per public claim, each tied to receipts at a pinned commit; `findings/README.md` is the index.
 - `runner/stats/`: the statistics kit (vendored from gbrain-evals, MIT).
