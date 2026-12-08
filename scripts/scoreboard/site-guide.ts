@@ -219,10 +219,10 @@ const gapLimitShort = (b: SiteBenchmark): string => {
   const g = need(b.design.detectable_gap_pts, `${b.id}: detectable gap`);
   return `Can miss pass-rate gaps under ${g[0].toFixed(1)} to ${g[1].toFixed(1)} points`;
 };
-/** Cost per solved task with charges for blocked and timed-out calls included, in row order, from the run's caveat. */
+/** Cost per solved task with charges for blocked and timed-out calls and for replaced first attempts included (the report's all-stages ledger column), in row order, from the run's caveat. */
 function neonBilled(b: SiteBenchmark): { usd: Map<string, number>; calls: string } {
-  const c = caveat(b, /merged billed cost per solve/);
-  const list = need(/merged billed cost per solve \(([^)]+)\)/.exec(c), `${b.id}: billed cost list`)[1]!.split('/').map((x) => Number(x.replace('$', '')));
+  const c = caveat(b, /all-stages ledger billed cost per solve/);
+  const list = need(/all-stages ledger billed cost per solve[^(]*\(([^)]+)\)/.exec(c), `${b.id}: billed cost list`)[1]!.split('/').map((x) => Number(x.replace('$', '')));
   if (list.length !== b.rows.length || list.some((x) => !Number.isFinite(x))) throw new Error(`site-guide: ${b.id}: billed cost list does not match the rows`);
   return {
     usd: new Map(b.rows.map((r, i) => [r.id, list[i]!])),
@@ -314,12 +314,14 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[]): Site
   {
     const b = bench(bs, 'frontier-shootout-2026-11-tb');
     const reference = 'Claude Opus 5.5';
-    const heldUp = priced(b.rows.filter((r) => r.model === reference || /^within \d+ points of /.test(r.call)));
+    const keptUp = priced(b.rows.filter((r) => r.model !== reference && /^(within \d+ points of|ahead of) /.test(r.call)));
+    const referenceRows = priced(b.rows.filter((r) => r.model === reference));
+    const heldUp = [...referenceRows, ...keptUp];
     const pick = minBy(heldUp, (r) => r.usd_per_solved);
     const ref = need(b.rows.find((r) => r.model === reference && r.harness === pick.harness), 'lowest cost: reference row');
     const floor = minBy(priced(b.rows), (r) => r.usd_per_solved);
     const top = maxBy(b.rows, (r) => r.pass_rate);
-    const margin = need(/^within (\d+) points/.exec(pick.call), 'lowest cost: margin')[1];
+    const margin = need(b.rows.map((r) => /^within (\d+) points of /.exec(r.call)?.[1]).find((m) => m !== undefined), 'lowest cost: margin');
     out.push({
       id: 'lowest-cost',
       job: 'Lowest cost per solved task',
@@ -330,14 +332,14 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[]): Site
       kind: 'setup',
       headline: setupLabel(pick),
       pick_note: null,
-      glance: `${fmtUsd(pick.usd_per_solved)} per solved task, kept up with ${reference}`,
+      glance: pick.model === reference ? `${fmtUsd(pick.usd_per_solved)} per solved task on the reference model` : `${fmtUsd(pick.usd_per_solved)} per solved task, kept up with ${reference}`,
       limit: floor.id !== pick.id ? `The ${fmtUsd(floor.usd_per_solved)} setup (${fmtPct(floor.pass_rate)}) was not shown to keep up` : gapLimitShort(b),
       stats: [
         { label: 'Cost per solved task', value: fmtUsd(pick.usd_per_solved), detail: costDetail(pick, '') },
         { label: 'Pass rate', value: fmtPct(pick.pass_rate), detail: passDetail(pick) },
         { label: `${reference} in ${ref.harness}`, value: fmtUsd(need(ref.usd_per_solved, 'reference cost')), detail: `per solved task, ${fmtPct(ref.pass_rate)} pass rate` },
       ],
-      why: `Cheapest of the ${heldUp.length} setups whose pass rate held up against ${reference} (no more than ${margin} points lower in the same harness), out of ${b.rows.length} setups across ${new Set(b.rows.map((r) => r.model)).size} models.`,
+      why: `Cheapest of the ${keptUp.length} setups on other models whose pass rate held up against ${reference} (no more than ${margin} points lower in the same harness), and cheaper than ${pick.model === reference ? `the other ${referenceRows.length - 1}` : `all ${referenceRows.length}`} ${reference} setups, out of ${b.rows.length} setups across ${new Set(b.rows.map((r) => r.model)).size} models.`,
       alternatives: [
         ...(floor.id !== pick.id
           ? [{
@@ -412,11 +414,11 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[]): Site
         ? `${pickStop.pct.toFixed(1)}% of tries hit safety blocks; worst-case cost favours ${billedLow.harness}`
         : `Gemini's safety filter blocked a request in ${pickStop.pct.toFixed(1)}% of its tries`,
       stats: [
-        { label: 'Cost per solved task', value: fmtUsd(pick.usd_per_solved!), detail: `${costDetail(pick, '')}${costDetail(pick, '') ? '; ' : ''}${fmtUsd(billedOf(pick))} if every blocked or timed-out call is charged in full (upper bound)` },
+        { label: 'Cost per solved task', value: fmtUsd(pick.usd_per_solved!), detail: `${costDetail(pick, '')}${costDetail(pick, '') ? '; ' : ''}${fmtUsd(billedOf(pick))} if every blocked or timed-out call and every replaced first attempt is charged in full (upper bound)` },
         { label: 'Pass rate', value: fmtPct(pick.pass_rate), detail: passDetail(pick) },
         { label: 'Typical time per try', value: fmtTime(need(pick.wall_median_s, 'neon time')), detail: `median, ${Math.round(pick.wall_median_s!)} seconds` },
       ],
-      why: `Lowest cost per solved task of the ${b.rows.length} harnesses we ran on Gemini 4 Neon, and its pass rate ${lowerFirst(plainCall(pick))}. That cost counts metered token use. Our meter also set aside a full charge for ${billed.calls} calls that Gemini blocked or that timed out with no usage reported${billedFlip ? `; if every one of them is charged in full, an upper bound and not Google's bill, ${billedLow.harness} cost less` : ''}.`,
+      why: `Lowest cost per solved task of the ${b.rows.length} harnesses we ran on Gemini 4 Neon, and its pass rate ${lowerFirst(plainCall(pick))}. That cost counts metered token use. Our meter also set aside a full charge for ${billed.calls} calls that Gemini blocked or that timed out with no usage reported${billedFlip ? `; if every one of them is charged in full and replaced first attempts are added, an upper bound and not Google's bill, ${billedLow.harness} cost less` : ''}.`,
       alternatives: [
         ...(top.id !== pick.id ? [{ when: 'You want the highest pass rate measured', use: setupLabel(top), numbers: `${numbers(top)}, ${ratio(top)}`, row_id: top.id }] : []),
         ...(billedFlip
@@ -431,7 +433,7 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[]): Site
       ],
       watch_out: [
         `Gemini's safety filter blocked at least one request in ${lo.toFixed(1)}% to ${hi.toFixed(1)}% of tries on every harness (${pickStop.pct.toFixed(1)}% on ${pick.harness}). A blocked try that does not recover counts as a failed try.`,
-        `The ${fmtUsd(pick.usd_per_solved!)} is metered token use. It leaves out ${billed.calls} calls that Gemini blocked or that timed out without reporting usage, which our meter set aside at the full reserved price. Charging all of them in full is an upper bound, not Google's bill: ${b.rows.map((r) => `${fmtUsd(billedOf(r))} on ${r.harness}`).join(', ')} per solved task.`,
+        `The ${fmtUsd(pick.usd_per_solved!)} is metered token use. It leaves out ${billed.calls} calls that Gemini blocked or that timed out without reporting usage, which our meter set aside at the full reserved price. Charging all of them in full, and adding first attempts that were later rerun, is an upper bound, not Google's bill: ${b.rows.map((r) => `${fmtUsd(billedOf(r))} on ${r.harness}`).join(', ')} per solved task.`,
         designLimit(b),
       ],
       rule: 'The harness that holds rank 1 on cost per solved task for Gemini 4 Neon (no other harness on that model is clearly cheaper; see Methods).',
@@ -791,7 +793,7 @@ export function benchmarkPlain(b: SiteBenchmark): BenchmarkPlain {
         cost_label: 'Cost per solved issue',
         name: 'Coding: fresh GitHub issues',
         question: 'Do the model results hold on recent GitHub issues the models are unlikely to have seen?',
-        answer: `All ${b.rows.length} frontier models landed between ${fmtPct(lo.pass_rate)} and ${fmtPct(hi.pass_rate)}, too close to separate. Cost was not close: ${costSpan(b.rows)} per solved issue.`,
+        answer: `All ${b.rows.length} frontier models landed between ${fmtPct(lo.pass_rate)} and ${fmtPct(hi.pass_rate)}. None of the other ${b.rows.length - 1} was separated from Claude Opus 5.5 in the planned comparisons, and they were not compared with each other. Cost was not close: ${costSpan(b.rows)} per solved issue.`,
         how: sizeLine(b, 'GitHub issues from July 2026'),
         limits: gapLimit(),
       };
@@ -834,14 +836,14 @@ export function benchmarkPlain(b: SiteBenchmark): BenchmarkPlain {
         answer: `${pick.harness} was cheapest at ${fmtUsd(need(pick.usd_per_solved, 'cost'))} per solved task (${fmtPct(pick.pass_rate)} pass rate)${(() => {
           const billed = neonBilled(b);
           const low = minBy(b.rows, (r) => need(billed.usd.get(r.id), 'billed cost'));
-          return low.id !== pick.id ? ` on metered token use. If every blocked or timed-out call is charged in full, an upper bound, ${low.harness} was cheapest (${fmtUsd(billed.usd.get(low.id)!)} against ${fmtUsd(need(billed.usd.get(pick.id), 'billed cost'))})` : '';
+          return low.id !== pick.id ? ` on metered token use. If every blocked or timed-out call is charged in full and replaced first attempts are added, an upper bound, ${low.harness} was cheapest (${fmtUsd(billed.usd.get(low.id)!)} against ${fmtUsd(need(billed.usd.get(pick.id), 'billed cost'))})` : '';
         })()}. ${top.harness} had the highest pass rate, ${fmtPct(top.pass_rate)}, at ${fmtUsd(need(top.usd_per_solved, 'cost'))}.${b.rows.some((r) => /^behind /.test(r.call)) ? '' : ' No harness fell clearly behind on pass rate.'}`,
         how: sizeLine(b, 'public Terminal-Bench 2.1 coding tasks'),
         limits: [
           'Gemini\'s safety filter blocked at least one request in more than 5% of tries on every harness. A blocked try that does not recover counts as a failed try.',
           (() => {
             const billed = neonBilled(b);
-            return `Cost per solved task is metered token use. It leaves out ${billed.calls} calls that Gemini blocked or that timed out without reporting usage. Charging all of them in full is an upper bound, not Google's bill: ${b.rows.map((r) => `${fmtUsd(need(billed.usd.get(r.id), 'billed cost'))} on ${r.harness}`).join(', ')}.`;
+            return `Cost per solved task is metered token use. It leaves out ${billed.calls} calls that Gemini blocked or that timed out without reporting usage. Charging all of them in full, and adding first attempts that were later rerun, is an upper bound, not Google's bill: ${b.rows.map((r) => `${fmtUsd(need(billed.usd.get(r.id), 'billed cost'))} on ${r.harness}`).join(', ')}.`;
           })(),
           ...gapLimit(),
         ],

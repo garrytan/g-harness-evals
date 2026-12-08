@@ -1886,7 +1886,7 @@
         "cost_label": "Cost per solved issue",
         "name": "Coding: fresh GitHub issues",
         "question": "Do the model results hold on recent GitHub issues the models are unlikely to have seen?",
-        "answer": "All 5 frontier models landed between 63.6% and 69.2%, too close to separate. Cost was not close: $1.50 (Pi + Claude Opus 5.5) to $7.17 (Pi + Grok 4.7) per solved issue.",
+        "answer": "All 5 frontier models landed between 63.6% and 69.2%. None of the other 4 was separated from Claude Opus 5.5 in the planned comparisons, and they were not compared with each other. Cost was not close: $1.50 (Pi + Claude Opus 5.5) to $7.17 (Pi + Grok 4.7) per solved issue.",
         "how": "5 setups (5 models, 1 harness) on 107 GitHub issues from July 2026, November 2026.",
         "limits": [
           "These are public practice tasks, not a held-back test set. 56 of the 107 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 8.4 to 9.8 points, depending on the pair compared. A smaller gap can be real and still be missed."
@@ -2687,11 +2687,11 @@
         "cost_label": "Cost per solved task",
         "name": "Coding: Gemini 4 Neon",
         "question": "Which harness should you run Gemini 4 Neon in?",
-        "answer": "Pi was cheapest at $1.16 per solved task (74.0% pass rate) on metered token use. If every blocked or timed-out call is charged in full, an upper bound, Hermes Agent was cheapest ($1.68 against $1.92). Gemini CLI had the highest pass rate, 76.9%, at $1.46. No harness fell clearly behind on pass rate.",
+        "answer": "Pi was cheapest at $1.16 per solved task (74.0% pass rate) on metered token use. If every blocked or timed-out call is charged in full and replaced first attempts are added, an upper bound, Hermes Agent was cheapest ($1.72 against $1.98). Gemini CLI had the highest pass rate, 76.9%, at $1.46. No harness fell clearly behind on pass rate.",
         "how": "4 setups (1 model, 4 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, December 2026.",
         "limits": [
           "Gemini's safety filter blocked at least one request in more than 5% of tries on every harness. A blocked try that does not recover counts as a failed try.",
-          "Cost per solved task is metered token use. It leaves out 97 calls that Gemini blocked or that timed out without reporting usage. Charging all of them in full is an upper bound, not Google's bill: $2.31 on Gemini CLI, $1.92 on Pi, $1.68 on Hermes Agent, $2.51 on OpenClaw.",
+          "Cost per solved task is metered token use. It leaves out 97 calls that Gemini blocked or that timed out without reporting usage. Charging all of them in full, and adding first attempts that were later rerun, is an upper bound, not Google's bill: $2.31 on Gemini CLI, $1.98 on Pi, $1.72 on Hermes Agent, $2.57 on OpenClaw.",
           "These are public practice tasks, not a held-back test set. 32 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 11.6 to 13.8 points, depending on the pair compared. A smaller gap can be real and still be missed."
         ]
       },
@@ -2865,7 +2865,7 @@
       "y_label": "Full-pass rate (%)",
       "has_ranks": false,
       "caveats": [
-        "Full pass requires fixing the bug AND passing every memory check on the same trial; hover any point for the headline 3-check return score.",
+        "Full pass requires fixing the bug AND passing every memory check on the same trial; hover or select any point for the headline 3-check return score.",
         "In Claude Code, built-in auto-memory also persisted across sessions on every memory setup.",
         "Sessions were spaced on the runner's simulation clock (labelled day 1, day 3 and day 8), never real elapsed days.",
         "Codex with no memory achieved 0 full passes (cost per full pass undefined; listed in the table below)."
@@ -2898,10 +2898,10 @@
           "model": "GPT-6.2 Sol",
           "setup": "Plain notes (CLAUDE.md / AGENTS.md + notes/)",
           "effort": "shipped defaults",
-          "pass_rate": 0.7917,
+          "pass_rate": 0.791667,
           "pass_ci95": [
             0.625,
-            0.9306
+            0.930556
           ],
           "passes": 57,
           "scored": 72,
@@ -2934,10 +2934,10 @@
           },
           "secondary_metric": {
             "label": "Return score (3-check mean)",
-            "value": 0.8472,
+            "value": 0.847222,
             "ci95": [
-              0.7037,
-              0.9676
+              0.703704,
+              0.967593
             ]
           },
           "caveats": []
@@ -2949,10 +2949,10 @@
           "model": "Claude Opus 5.5",
           "setup": "Plain notes (CLAUDE.md / AGENTS.md + notes/)",
           "effort": "shipped defaults",
-          "pass_rate": 0.7222,
+          "pass_rate": 0.722222,
           "pass_ci95": [
-            0.5694,
-            0.8611
+            0.569444,
+            0.861111
           ],
           "passes": 52,
           "scored": 72,
@@ -2985,10 +2985,10 @@
           },
           "secondary_metric": {
             "label": "Return score (3-check mean)",
-            "value": 0.787,
+            "value": 0.787037,
             "ci95": [
-              0.6389,
-              0.9167
+              0.638889,
+              0.916667
             ]
           },
           "caveats": [
@@ -3002,10 +3002,10 @@
           "model": "Claude Opus 5.5",
           "setup": "gstack triggered (/context-save + /context-restore)",
           "effort": "shipped defaults",
-          "pass_rate": 0.7639,
+          "pass_rate": 0.763889,
           "pass_ci95": [
-            0.5972,
-            0.9028
+            0.597222,
+            0.902778
           ],
           "passes": 55,
           "scored": 72,
@@ -3038,10 +3038,10 @@
           },
           "secondary_metric": {
             "label": "Return score (3-check mean)",
-            "value": 0.7963,
+            "value": 0.796296,
             "ci95": [
-              0.6435,
-              0.9306
+              0.643519,
+              0.930556
             ]
           },
           "caveats": []
@@ -3053,10 +3053,10 @@
           "model": "Claude Opus 5.5",
           "setup": "gbrain v0.60.791.0 (session import)",
           "effort": "shipped defaults",
-          "pass_rate": 0.7042,
+          "pass_rate": 0.704225,
           "pass_ci95": [
-            0.5352,
-            0.8592
+            0.535211,
+            0.859155
           ],
           "passes": 50,
           "scored": 71,
@@ -3089,10 +3089,10 @@
           },
           "secondary_metric": {
             "label": "Return score (3-check mean)",
-            "value": 0.7963,
+            "value": 0.796296,
             "ci95": [
-              0.6435,
-              0.9259
+              0.643519,
+              0.925926
             ]
           },
           "caveats": []
@@ -3104,10 +3104,10 @@
           "model": "Claude Opus 5.5",
           "setup": "gstack installed (no trigger)",
           "effort": "shipped defaults",
-          "pass_rate": 0.6667,
+          "pass_rate": 0.666667,
           "pass_ci95": [
-            0.4583,
-            0.8333
+            0.458333,
+            0.833333
           ],
           "passes": 16,
           "scored": 24,
@@ -3125,10 +3125,10 @@
           "call_plain": "Shown for reference (one try per task)",
           "secondary_metric": {
             "label": "Return score (3-check mean)",
-            "value": 0.7917,
+            "value": 0.791667,
             "ci95": [
-              0.6528,
-              0.9167
+              0.652778,
+              0.916667
             ]
           },
           "caveats": [
@@ -3142,10 +3142,10 @@
           "model": "GPT-6.2 Sol",
           "setup": "gbrain v0.60.791.0 (session import)",
           "effort": "shipped defaults",
-          "pass_rate": 0.3472,
+          "pass_rate": 0.347222,
           "pass_ci95": [
-            0.2222,
-            0.4861
+            0.222222,
+            0.486111
           ],
           "passes": 25,
           "scored": 72,
@@ -3178,10 +3178,10 @@
           },
           "secondary_metric": {
             "label": "Return score (3-check mean)",
-            "value": 0.5787,
+            "value": 0.578704,
             "ci95": [
-              0.4444,
-              0.713
+              0.444444,
+              0.712963
             ]
           },
           "caveats": []
@@ -3193,7 +3193,7 @@
           "model": "Claude Opus 5.5",
           "setup": "No memory",
           "effort": "shipped defaults",
-          "pass_rate": 0.0417,
+          "pass_rate": 0.041667,
           "pass_ci95": [
             0,
             0.125
@@ -3216,8 +3216,8 @@
             "label": "Return score (3-check mean)",
             "value": 0.375,
             "ci95": [
-              0.2685,
-              0.4815
+              0.268519,
+              0.481481
             ]
           },
           "caveats": []
@@ -3250,10 +3250,10 @@
           "call_plain": "Comparison baseline",
           "secondary_metric": {
             "label": "Return score (3-check mean)",
-            "value": 0.412,
+            "value": 0.412037,
             "ci95": [
-              0.3102,
-              0.5093
+              0.310185,
+              0.509259
             ]
           },
           "caveats": []
@@ -3685,7 +3685,7 @@
           "model": "Claude Opus 5.5",
           "setup": "Plain OpenClaw compaction",
           "effort": "64K input cap",
-          "pass_rate": 0.4901,
+          "pass_rate": 0.490066,
           "pass_ci95": null,
           "passes": 148,
           "scored": 302,
@@ -3761,7 +3761,7 @@
           "model": "GPT-6.2 Sol",
           "setup": "Plain OpenClaw compaction",
           "effort": "64K input cap",
-          "pass_rate": 0.3882,
+          "pass_rate": 0.388158,
           "pass_ci95": null,
           "passes": 118,
           "scored": 304,
@@ -3789,7 +3789,7 @@
           "model": "GPT-6.2 Sol",
           "setup": "Deterministic folding + unfold(id)",
           "effort": "64K input cap",
-          "pass_rate": 0.3914,
+          "pass_rate": 0.391447,
           "pass_ci95": null,
           "passes": 119,
           "scored": 304,
@@ -3836,7 +3836,7 @@
           "model": "GPT-6.2 Sol",
           "setup": "Model-called context_compact (85% cue)",
           "effort": "64K input cap",
-          "pass_rate": 0.457,
+          "pass_rate": 0.456954,
           "pass_ci95": null,
           "passes": 69,
           "scored": 151,
@@ -5293,7 +5293,7 @@
           "detail": "per solved task, 80.1% pass rate"
         }
       ],
-      "why": "Cheapest of the 12 setups whose pass rate held up against Claude Opus 5.5 (no more than 10 points lower in the same harness), out of 33 setups across 11 models.",
+      "why": "Cheapest of the 8 setups on other models whose pass rate held up against Claude Opus 5.5 (no more than 10 points lower in the same harness), and cheaper than all 4 Claude Opus 5.5 setups, out of 33 setups across 11 models.",
       "alternatives": [
         {
           "when": "You want the lowest price and can accept a pass rate not shown to keep up with Claude Opus 5.5",
@@ -5339,7 +5339,7 @@
         {
           "label": "Cost per solved task",
           "value": "$1.16",
-          "detail": "95% range $0.92 to $1.47; $1.92 if every blocked or timed-out call is charged in full (upper bound)"
+          "detail": "95% range $0.92 to $1.47; $1.98 if every blocked or timed-out call and every replaced first attempt is charged in full (upper bound)"
         },
         {
           "label": "Pass rate",
@@ -5352,7 +5352,7 @@
           "detail": "median, 590 seconds"
         }
       ],
-      "why": "Lowest cost per solved task of the 4 harnesses we ran on Gemini 4 Neon, and its pass rate keeps up with Gemini CLI (pass rate no more than 15 points lower). That cost counts metered token use. Our meter also set aside a full charge for 97 calls that Gemini blocked or that timed out with no usage reported; if every one of them is charged in full, an upper bound and not Google's bill, Hermes Agent cost less.",
+      "why": "Lowest cost per solved task of the 4 harnesses we ran on Gemini 4 Neon, and its pass rate keeps up with Gemini CLI (pass rate no more than 15 points lower). That cost counts metered token use. Our meter also set aside a full charge for 97 calls that Gemini blocked or that timed out with no usage reported; if every one of them is charged in full and replaced first attempts are added, an upper bound and not Google's bill, Hermes Agent cost less.",
       "alternatives": [
         {
           "when": "You want the highest pass rate measured",
@@ -5363,7 +5363,7 @@
         {
           "when": "You budget for the worst case, every blocked or timed-out call charged in full",
           "use": "Hermes Agent + Gemini 4 Neon",
-          "numbers": "$1.68 per solved task at that upper bound (Pi: $1.92), 73.1% pass rate, $1.31 per solved task on metered use",
+          "numbers": "$1.72 per solved task at that upper bound (Pi: $1.98), 73.1% pass rate, $1.31 per solved task on metered use",
           "row_id": "neon-hermes"
         },
         {
@@ -5375,7 +5375,7 @@
       ],
       "watch_out": [
         "Gemini's safety filter blocked at least one request in 7.7% to 13.5% of tries on every harness (13.5% on Pi). A blocked try that does not recover counts as a failed try.",
-        "The $1.16 is metered token use. It leaves out 97 calls that Gemini blocked or that timed out without reporting usage, which our meter set aside at the full reserved price. Charging all of them in full is an upper bound, not Google's bill: $2.31 on Gemini CLI, $1.92 on Pi, $1.68 on Hermes Agent, $2.51 on OpenClaw per solved task.",
+        "The $1.16 is metered token use. It leaves out 97 calls that Gemini blocked or that timed out without reporting usage, which our meter set aside at the full reserved price. Charging all of them in full, and adding first attempts that were later rerun, is an upper bound, not Google's bill: $2.31 on Gemini CLI, $1.98 on Pi, $1.72 on Hermes Agent, $2.57 on OpenClaw per solved task.",
         "These are public practice tasks, not a held-back test set. 32 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 11.6 to 13.8 points, depending on the pair compared. A smaller gap can be real and still be missed."
       ],
       "rule": "The harness that holds rank 1 on cost per solved task for Gemini 4 Neon (no other harness on that model is clearly cheaper; see Methods).",

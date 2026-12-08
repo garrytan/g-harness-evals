@@ -112,7 +112,7 @@
             </dl>
             <div class="panel-block">
               <h3>Why</h3>
-              <p>Cheapest of the 12 setups whose pass rate held up against Claude Opus 5.5 (no more than 10 points lower in the same harness), out of 33 setups across 11 models.</p>
+              <p>Cheapest of the 8 setups on other models whose pass rate held up against Claude Opus 5.5 (no more than 10 points lower in the same harness), and cheaper than all 4 Claude Opus 5.5 setups, out of 33 setups across 11 models.</p>
             </div>
             <div class="panel-cols">
               <div class="panel-block">
@@ -153,20 +153,20 @@
             </div>
             
             <dl class="stat-row">
-              <div class="stat"><dt>Cost per solved task</dt><dd class="stat-value">$1.16</dd><dd class="stat-detail">95% range $0.92 to $1.47; $1.92 if every blocked or timed-out call is charged in full (upper bound)</dd></div>
+              <div class="stat"><dt>Cost per solved task</dt><dd class="stat-value">$1.16</dd><dd class="stat-detail">95% range $0.92 to $1.47; $1.98 if every blocked or timed-out call and every replaced first attempt is charged in full (upper bound)</dd></div>
               <div class="stat"><dt>Pass rate</dt><dd class="stat-value">74.0%</dd><dd class="stat-detail">95% range 63.5% to 84.6%, 76 of 103 tries</dd></div>
               <div class="stat"><dt>Typical time per try</dt><dd class="stat-value">9.8 min</dd><dd class="stat-detail">median, 590 seconds</dd></div>
             </dl>
             <div class="panel-block">
               <h3>Why</h3>
-              <p>Lowest cost per solved task of the 4 harnesses we ran on Gemini 4 Neon, and its pass rate keeps up with Gemini CLI (pass rate no more than 15 points lower). That cost counts metered token use. Our meter also set aside a full charge for 97 calls that Gemini blocked or that timed out with no usage reported; if every one of them is charged in full, an upper bound and not Google's bill, Hermes Agent cost less.</p>
+              <p>Lowest cost per solved task of the 4 harnesses we ran on Gemini 4 Neon, and its pass rate keeps up with Gemini CLI (pass rate no more than 15 points lower). That cost counts metered token use. Our meter also set aside a full charge for 97 calls that Gemini blocked or that timed out with no usage reported; if every one of them is charged in full and replaced first attempts are added, an upper bound and not Google's bill, Hermes Agent cost less.</p>
             </div>
             <div class="panel-cols">
               <div class="panel-block">
                 <h3>Choose something else when</h3>
                 <ul class="alt-list">
               <li class="alt"><span class="alt-when">You want the highest pass rate measured</span><a class="alt-use" href="#compare" data-jump="gemini-neon-scoreboard-2026-12" data-row="neon-gemini-cli">Gemini CLI + Gemini 4 Neon</a><span class="alt-num">76.9% pass rate, $1.46 per solved task, 1.26x the cost of Pi (95% range 1.12x to 1.41x)</span></li>
-              <li class="alt"><span class="alt-when">You budget for the worst case, every blocked or timed-out call charged in full</span><a class="alt-use" href="#compare" data-jump="gemini-neon-scoreboard-2026-12" data-row="neon-hermes">Hermes Agent + Gemini 4 Neon</a><span class="alt-num">$1.68 per solved task at that upper bound (Pi: $1.92), 73.1% pass rate, $1.31 per solved task on metered use</span></li>
+              <li class="alt"><span class="alt-when">You budget for the worst case, every blocked or timed-out call charged in full</span><a class="alt-use" href="#compare" data-jump="gemini-neon-scoreboard-2026-12" data-row="neon-hermes">Hermes Agent + Gemini 4 Neon</a><span class="alt-num">$1.72 per solved task at that upper bound (Pi: $1.98), 73.1% pass rate, $1.31 per solved task on metered use</span></li>
               <li class="alt"><span class="alt-when">Most expensive here</span><a class="alt-use" href="#compare" data-jump="gemini-neon-scoreboard-2026-12" data-row="neon-openclaw">OpenClaw + Gemini 4 Neon</a><span class="alt-num">70.2% pass rate, $1.62 per solved task, 1.40x the cost of Pi (95% range 1.18x to 1.68x). 7 of its tries stopped at a spending cap; counted as fails its pass rate is 66.3% and its verdict is inconclusive</span></li>
                 </ul>
               </div>
@@ -174,7 +174,7 @@
                 <h3>Watch out</h3>
                 <ul class="watch-list">
                   <li>Gemini's safety filter blocked at least one request in 7.7% to 13.5% of tries on every harness (13.5% on Pi). A blocked try that does not recover counts as a failed try.</li>
-                  <li>The $1.16 is metered token use. It leaves out 97 calls that Gemini blocked or that timed out without reporting usage, which our meter set aside at the full reserved price. Charging all of them in full is an upper bound, not Google's bill: $2.31 on Gemini CLI, $1.92 on Pi, $1.68 on Hermes Agent, $2.51 on OpenClaw per solved task.</li>
+                  <li>The $1.16 is metered token use. It leaves out 97 calls that Gemini blocked or that timed out without reporting usage, which our meter set aside at the full reserved price. Charging all of them in full, and adding first attempts that were later rerun, is an upper bound, not Google's bill: $2.31 on Gemini CLI, $1.98 on Pi, $1.72 on Hermes Agent, $2.57 on OpenClaw per solved task.</li>
                   <li>These are public practice tasks, not a held-back test set. 32 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 11.6 to 13.8 points, depending on the pair compared. A smaller gap can be real and still be missed.</li>
                 </ul>
               </div>
@@ -480,7 +480,7 @@
         <article class="study-card" id="study-frontier-shootout-2026-11-fresh">
           <p class="study-name">Coding: fresh GitHub issues</p>
           <h3>Do the model results hold on recent GitHub issues the models are unlikely to have seen?</h3>
-          <p class="study-answer">All 5 frontier models landed between 63.6% and 69.2%, too close to separate. Cost was not close: $1.50 (Pi + Claude Opus 5.5) to $7.17 (Pi + Grok 4.7) per solved issue.</p>
+          <p class="study-answer">All 5 frontier models landed between 63.6% and 69.2%. None of the other 4 was separated from Claude Opus 5.5 in the planned comparisons, and they were not compared with each other. Cost was not close: $1.50 (Pi + Claude Opus 5.5) to $7.17 (Pi + Grok 4.7) per solved issue.</p>
           <p class="study-how">5 setups (5 models, 1 harness) on 107 GitHub issues from July 2026, November 2026. Every harness ran at the same high reasoning effort.</p>
           <p class="study-limit"><strong>Limit:</strong> These are public practice tasks, not a held-back test set. 56 of the 107 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 8.4 to 9.8 points, depending on the pair compared. A smaller gap can be real and still be missed.</p>
           <div class="card-actions">
@@ -513,7 +513,7 @@
         <article class="study-card" id="study-gemini-neon-scoreboard-2026-12">
           <p class="study-name">Coding: Gemini 4 Neon</p>
           <h3>Which harness should you run Gemini 4 Neon in?</h3>
-          <p class="study-answer">Pi was cheapest at $1.16 per solved task (74.0% pass rate) on metered token use. If every blocked or timed-out call is charged in full, an upper bound, Hermes Agent was cheapest ($1.68 against $1.92). Gemini CLI had the highest pass rate, 76.9%, at $1.46. No harness fell clearly behind on pass rate.</p>
+          <p class="study-answer">Pi was cheapest at $1.16 per solved task (74.0% pass rate) on metered token use. If every blocked or timed-out call is charged in full and replaced first attempts are added, an upper bound, Hermes Agent was cheapest ($1.72 against $1.98). Gemini CLI had the highest pass rate, 76.9%, at $1.46. No harness fell clearly behind on pass rate.</p>
           <p class="study-how">4 setups (1 model, 4 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, December 2026. Every harness ran at the same high reasoning effort.</p>
           <p class="study-limit"><strong>Limit:</strong> Gemini's safety filter blocked at least one request in more than 5% of tries on every harness. A blocked try that does not recover counts as a failed try.</p>
           <div class="card-actions">
@@ -812,10 +812,10 @@ This is the person you work for. Facts they state about themselves belong on the
               <input type="search" id="report-search" class="text-input" placeholder="Search reports" aria-label="Search reports" />
               <select id="report-outcome" class="select-input" aria-label="Filter reports by outcome">
                 <option value="all">Any outcome</option>
-                <option value="KEEP">Worked</option>
-                <option value="CUT-CANDIDATE">Did not beat the baseline</option>
-                <option value="FIX-METHOD">Test needs fixing</option>
-                <option value="INCONCLUSIVE">Inconclusive</option>
+                <option value="KEEP">Verdict: keep</option>
+                <option value="CUT-CANDIDATE">Verdict: candidate to cut</option>
+                <option value="FIX-METHOD">Verdict: fix the test</option>
+                <option value="INCONCLUSIVE">Verdict: inconclusive</option>
                 <option value="none">No single verdict</option>
               </select>
               <span id="report-count" class="reports-count"></span>

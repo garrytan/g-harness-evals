@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { buildAll } from '../scripts/scoreboard/build.ts';
 import { buildSiteData, buildSiteFiles, type SiteBenchmark, type SiteBenchmarkRow } from '../scripts/scoreboard/build-site.ts';
-import { findJargon, fmtPct, fmtPts, fmtTime, fmtTimes, fmtUsd, plainify } from '../scripts/scoreboard/site-guide.ts';
+import { buildDecisions, findJargon, fmtPct, fmtPts, fmtTime, fmtTimes, fmtUsd, plainify } from '../scripts/scoreboard/site-guide.ts';
 import { APP_JS } from '../scripts/scoreboard/site-app.ts';
 import { renderAppJs, renderIndexHtml, renderStylesCss } from '../scripts/scoreboard/site-render.ts';
 import { STYLES_CSS } from '../scripts/scoreboard/site-styles.ts';
@@ -57,8 +57,20 @@ describe('site decision guide', () => {
     expect(decision('daily-coding').row_id).toBe(best(core.rows.filter((r) => r.rank === 1)).id);
 
     const shootout = bench('frontier-shootout-2026-11-tb');
-    const heldUp = shootout.rows.filter((r) => r.model === 'Opus 5.5' || /^within \d+ points of /.test(r.call));
-    expect(decision('lowest-cost').row_id).toBe(cheapest(heldUp).id);
+    const referenceRows = shootout.rows.filter((r) => r.model === 'Claude Opus 5.5');
+    const keptUp = shootout.rows.filter((r) => r.model !== 'Claude Opus 5.5' && /^(within \d+ points of|ahead of) /.test(r.call));
+    expect(referenceRows.length).toBeGreaterThan(0);
+    expect(decision('lowest-cost').row_id).toBe(cheapest([...referenceRows, ...keptUp]).id);
+    expect(decision('lowest-cost').why).toContain(`Cheapest of the ${priced(keptUp).length} setups on other models whose pass rate held up`);
+    expect(decision('lowest-cost').why).toContain(`all ${priced(referenceRows).length} Claude Opus 5.5 setups`);
+
+    const cheapReference = structuredClone(data.benchmarks);
+    const refRow = cheapReference.find((b) => b.id === shootout.id)!.rows.find((r) => r.model === 'Claude Opus 5.5' && typeof r.usd_per_solved === 'number')!;
+    refRow.usd_per_solved = 0.01;
+    const rerun = buildDecisions(cheapReference, data.disclosures).find((d) => d.id === 'lowest-cost')!;
+    expect(rerun.row_id).toBe(refRow.id);
+    expect(rerun.glance).toContain('on the reference model');
+    expect(rerun.why).not.toContain('all ');
 
     const neon = bench('gemini-neon-scoreboard-2026-12');
     expect(decision('gemini-neon').row_id).toBe(neon.rows.find((r) => r.rank === 1)!.id);
@@ -163,7 +175,7 @@ describe('site decision guide', () => {
       const line = report.split('\n').find((l) => l.startsWith(`| ${r.harness} (`))!;
       expect(line).toBeDefined();
       const cells = line.split('|').map((c) => c.trim());
-      const merged = /^(\$[\d.]+) \/ \$[\d.]+$/.exec(cells.find((c) => /^\$[\d.]+ \/ \$[\d.]+$/.test(c))!)![1]!;
+      const merged = /^\$[\d.]+ \/ (\$[\d.]+)$/.exec(cells.find((c) => /^\$[\d.]+ \/ \$[\d.]+$/.test(c))!)![1]!;
       expect(billedLine).toContain(`${merged} on ${r.harness}`);
       billed.set(r.id, Number(merged.slice(1)));
       const marked = /^(\d+) \(([\d.]+)%\)$/.exec(cells.find((c) => /^\d+ \([\d.]+%\)$/.test(c))!)!;
@@ -245,6 +257,49 @@ describe('site decision guide', () => {
     const qm = plainRows.find((r) => r.harness === 'QM')!;
     expect(qm.call_plain).toContain('QM ran the plain review only');
     for (const r of review.rows.filter((x) => !/^Plain review/.test(x.setup))) expect(r.version).toMatch(/^gstack v[\d.]+$/);
+  });
+
+  test('rates on hand-built tests print the way their reports print them', () => {
+    const fromSource = (v: number) => `${(v * 100).toFixed(1)}%`;
+    const ret = bench('return-to-project-2026-12');
+    const agg = JSON.parse(readFileSync(join(ROOT, 'docs/benchmarks/2026-12-return-to-project/custodian-aggregates.json'), 'utf8')) as Record<string, unknown>;
+    const found: { return_score: number; return_score_ci: [number, number] }[] = [];
+    const walk = (v: unknown): void => {
+      if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === 'object') {
+        const o = v as Record<string, unknown>;
+        if (typeof o.return_score === 'number' && Array.isArray(o.return_score_ci)) found.push(o as never);
+        Object.values(o).forEach(walk);
+      }
+    };
+    walk(agg);
+    expect(found.length).toBeGreaterThan(0);
+    const report = readFileSync(join(ROOT, ret.report), 'utf8');
+    const shown = ret.rows.filter((r) => r.secondary_metric?.ci95);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const r of shown) {
+      const src = found.find((a) => Math.abs(a.return_score - r.secondary_metric!.value) < 1e-5 && Math.abs(a.return_score_ci[0] - r.secondary_metric!.ci95![0]) < 1e-5 && Math.abs(a.return_score_ci[1] - r.secondary_metric!.ci95![1]) < 1e-5)!;
+      expect({ row: r.id, found: src !== undefined }).toEqual({ row: r.id, found: true });
+      expect(fmtPct(r.secondary_metric!.value)).toBe(fromSource(src.return_score));
+      expect(fmtPct(r.secondary_metric!.ci95![0])).toBe(fromSource(src.return_score_ci[0]));
+      expect(fmtPct(r.secondary_metric!.ci95![1])).toBe(fromSource(src.return_score_ci[1]));
+    }
+    expect(report).toContain('64.4%');
+    expect(shown.some((r) => fmtPct(r.secondary_metric!.ci95![0]) === '64.4%')).toBe(true);
+    expect(shown.some((r) => fmtPct(r.secondary_metric!.ci95![0]) === '64.3%')).toBe(false);
+  });
+
+  test('a verdict label says what the study decided, not that the tested change worked', () => {
+    const joint = data.studies.find((st) => st.folder === '2026-11-06-prompt-archaeology-joint')!;
+    expect(joint.verdict).toBe('KEEP');
+    expect(joint.verdict_quote).toContain('not safe');
+    expect(files['app.js']).toContain("'KEEP': 'Verdict: keep'");
+    expect(files['app.js']).not.toContain('Worked');
+    expect(files['index.html']).not.toContain('>Worked<');
+    const fresh = data.benchmarks.find((b) => b.id === 'frontier-shootout-2026-11-fresh')!;
+    expect(fresh.plain.answer).not.toContain('too close to separate');
+    expect(fresh.plain.answer).toContain('they were not compared with each other');
+    expect(fresh.rows.filter((r) => /^within \d+ points of Claude Opus 5\.5/.test(r.call)).length).toBe(fresh.rows.length - 1);
   });
 
   test('a cost ratio names what it is measured against', () => {

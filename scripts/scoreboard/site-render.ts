@@ -326,10 +326,10 @@ ${data.recipes.map((r) => renderRecipe(data, r)).join('\n')}
               <input type="search" id="report-search" class="text-input" placeholder="Search reports" aria-label="Search reports" />
               <select id="report-outcome" class="select-input" aria-label="Filter reports by outcome">
                 <option value="all">Any outcome</option>
-                <option value="KEEP">Worked</option>
-                <option value="CUT-CANDIDATE">Did not beat the baseline</option>
-                <option value="FIX-METHOD">Test needs fixing</option>
-                <option value="INCONCLUSIVE">Inconclusive</option>
+                <option value="KEEP">Verdict: keep</option>
+                <option value="CUT-CANDIDATE">Verdict: candidate to cut</option>
+                <option value="FIX-METHOD">Verdict: fix the test</option>
+                <option value="INCONCLUSIVE">Verdict: inconclusive</option>
                 <option value="none">No single verdict</option>
               </select>
               <span id="report-count" class="reports-count"></span>

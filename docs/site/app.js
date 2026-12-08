@@ -15,7 +15,7 @@
     'Muse Code': '#0d9488'
   };
   var SERIES_COLORS = ['#65a30d', '#6b7280', '#e11d48', '#0f766e'];
-  var OUTCOMES = { 'KEEP': 'Worked', 'CUT-CANDIDATE': 'Did not beat the baseline', 'FIX-METHOD': 'Test needs fixing', 'INCONCLUSIVE': 'Inconclusive' };
+  var OUTCOMES = { 'KEEP': 'Verdict: keep', 'CUT-CANDIDATE': 'Verdict: candidate to cut', 'FIX-METHOD': 'Verdict: fix the test', 'INCONCLUSIVE': 'Verdict: inconclusive' };
   var SVG_NS = 'http://www.w3.org/2000/svg';
 
   var state = { data: null, benchId: null, model: 'all', rowId: null, showCi: false, sortKey: 'cost', sortDir: 1, pending: null };
@@ -495,7 +495,8 @@
     var b = bench();
     tip.innerHTML = '<strong>' + esc(fullName(r)) + '</strong>' +
       esc(b.plain.score_label) + ' ' + fmtPct(r.pass_rate) + (r.pass_ci95 ? ' (' + pctRange(r.pass_ci95) + ')' : '') + '<br>' +
-      esc(b.plain.cost_label) + ' ' + fmtUsd(r.usd_per_solved) + (r.usd_per_solved_ci95 ? ' (' + usdRange(r.usd_per_solved_ci95) + ')' : '');
+      esc(b.plain.cost_label) + ' ' + fmtUsd(r.usd_per_solved) + (r.usd_per_solved_ci95 ? ' (' + usdRange(r.usd_per_solved_ci95) + ')' : '') +
+      (r.secondary_metric ? '<br>Return score ' + fmtPct(r.secondary_metric.value) + (r.secondary_metric.ci95 ? ' (' + pctRange(r.secondary_metric.ci95) + ')' : '') : '');
     tip.hidden = false;
     var wrap = el('chart-wrap');
     var scale = wrap.clientWidth / (el('chart').viewBox.baseVal.width || wrap.clientWidth);
@@ -547,7 +548,7 @@
     else stats.push({ k: 'Cost per try', v: fmtUsd(r.usd_per_trial), d: 'solved or not' });
     var notes = [];
     if (r.vs_cheapest && r.vs_cheapest.ratio) notes.push('Costs ' + fmtTimes(r.vs_cheapest.ratio) + ' the cheapest harness on this model, on the tasks both ran' + (r.vs_cheapest.ci95 ? ' (95% range ' + fmtTimes(r.vs_cheapest.ci95[0]) + ' to ' + fmtTimes(r.vs_cheapest.ci95[1]) + ')' : '') + '.');
-    else if (r.cheapest) notes.push('Cheapest harness on this model.');
+    else if (r.cheapest) notes.push('Cheapest harness on this model when each pair is compared on the tasks both ran.');
     if (typeof r.original_pass_rate === 'number') notes.push('Regraded after a published correction. First published as ' + fmtPct(r.original_pass_rate) + '.');
     if (r.cost_corrected && r.original_usd_per_solved !== null) notes.push('Cost recomputed after a published correction. First published as ' + fmtUsd(r.original_usd_per_solved) + '.');
     var raw = [r.call].concat(r.caveats);
@@ -677,7 +678,7 @@
     el('report-count').textContent = list.length + ' of ' + all.length + ' reports';
     el('report-list').innerHTML = list.map(function (s) {
       var base = state.data.repo_blob_base;
-      var tags = (s.verdict ? '<span class="tag ' + (s.verdict === 'KEEP' ? '' : 'tag-warn') + '">' + esc(OUTCOMES[s.verdict]) + '</span>' : '') +
+      var tags = (s.verdict ? '<span class="tag ' + (s.verdict === 'KEEP' ? '' : 'tag-warn') + '">' + esc(OUTCOMES[s.verdict] || s.verdict) + '</span>' : '') +
         (s.grade === 'appendix' ? '<span class="tag tag-neutral">Older models</span>' : '') +
         (s.superseded_by ? '<span class="tag tag-neutral">Replaced by a newer run</span>' : '');
       return '<article class="report-item"><div class="report-meta"><span>' + esc(s.date) + '</span>' + tags + '</div>' +

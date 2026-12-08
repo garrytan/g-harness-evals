@@ -541,8 +541,8 @@ function buildReturnToProjectBenchmark(root: string): SiteBenchmark {
       model,
       setup: setupLabels[a.memory_mode] ?? a.memory_mode,
       effort: 'shipped defaults',
-      pass_rate: r4(c.pass_rate),
-      pass_ci95: [r4(c.ci95[0]), r4(c.ci95[1])],
+      pass_rate: r6(c.pass_rate),
+      pass_ci95: [r6(c.ci95[0]), r6(c.ci95[1])],
       passes: c.passes,
       scored: c.n,
       usd_per_solved: usdPerSolved,
@@ -578,8 +578,8 @@ function buildReturnToProjectBenchmark(root: string): SiteBenchmark {
       })(),
       secondary_metric: {
         label: 'Return score (3-check mean)',
-        value: r4(a.return_score),
-        ci95: [r4(a.return_score_ci[0]), r4(a.return_score_ci[1])],
+        value: r6(a.return_score),
+        ci95: [r6(a.return_score_ci[0]), r6(a.return_score_ci[1])],
       },
       caveats:
         id === 'cc-opus-files'
@@ -604,7 +604,7 @@ function buildReturnToProjectBenchmark(root: string): SiteBenchmark {
     y_label: 'Full-pass rate (%)',
     has_ranks: false,
     caveats: [
-      'Full pass requires fixing the bug AND passing every memory check on the same trial; hover any point for the headline 3-check return score.',
+      'Full pass requires fixing the bug AND passing every memory check on the same trial; hover or select any point for the headline 3-check return score.',
       'In Claude Code, built-in auto-memory also persisted across sessions on every memory setup.',
       'Sessions were spaced on the runner\'s simulation clock (labelled day 1, day 3 and day 8), never real elapsed days.',
       'Codex with no memory achieved 0 full passes (cost per full pass undefined; listed in the table below).',
@@ -663,7 +663,7 @@ function buildContextFoldingBenchmark(root: string): SiteBenchmark {
   const rows: SiteBenchmarkRow[] = ana.cells.map((c) => {
     // d1-analyze.ts already writes c.usd as usage.usd minus usd_reserved; do not subtract twice.
     const netUsd = c.usd;
-    const passRate = c.scored > 0 ? r4(c.passes / c.scored) : 0;
+    const passRate = c.scored > 0 ? r6(c.passes / c.scored) : 0;
     const usdPerTrial = c.trials > 0 ? r4(netUsd / c.trials) : 0;
     const usdPerSolved = c.passes > 0 ? r4(netUsd / c.passes) : null;
     const modelName = prettifyModel(c.model);
@@ -866,7 +866,7 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
         model: prettifyModel(c.model),
         setup: setupNames[a.arm] ?? a.arm,
         effort: 'shipped defaults',
-        pass_rate: r4(rate),
+        pass_rate: r6(rate),
         pass_ci95: null,
         passes: Math.round(rate * ana.scope.bug_units),
         scored: ana.scope.bug_units,
