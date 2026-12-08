@@ -285,7 +285,9 @@ describe('site decision guide', () => {
 
   test('plain wording leaves run identifiers alone', () => {
     expect(plainify('Run gbrain-arm-2026-10, 15 cells, 1,500 trials')).toBe('Run gbrain-arm-2026-10, 15 setups, 1,500 tries');
-    expect(plainify('told +13.5 points, Holm p 0.00030')).not.toContain('Holm');
+    expect(plainify('told +13.5 points, Holm p 0.00030. With particle-1: +11.3, Holm p = 0.0020.'))
+      .toBe('told +13.5 points, p = 0.00030 after correcting for multiple comparisons. With particle-1: +11.3, p = 0.0020 after correcting for multiple comparisons.');
+    expect(data.studies.filter((st) => /\d\. after correcting for multiple comparisons/.test(st.summary_plain))).toEqual([]);
     expect(data.studies.some((st) => st.summary_plain.includes('gbrain-arm-2026-10'))).toBe(true);
     expect(data.studies.filter((st) => /gbrain-setup-/.test(st.summary_plain))).toEqual([]);
   });

@@ -104,7 +104,7 @@ export function plainify(s: string): string {
     .replace(/\s*\((?:[\d.]+ to [\d.]+|[\d.]+) at the first Holm step\)/g, '')
     .replace(/Holm non-inferiority p\s*=\s*/g, 'no-worse-than test p = ')
     .replace(/Holm-adjusted p\s*=?\s*/g, 'corrected p = ')
-    .replace(/,?\s*Holm p\s*=?\s*([\d.]+)/g, ', p = $1 after correcting for multiple comparisons')
+    .replace(/,?\s*Holm p\s*=?\s*(\d+(?:\.\d+)?)/g, ', p = $1 after correcting for multiple comparisons')
     .replace(/\beffort-pinned at high effort\b/g, 'with the same high reasoning effort')
     .replace(/\beffort-pinned: high\b/g, 'same high reasoning effort for every harness')
     .replace(/\bnot effort-pinned\b/g, 'not matched on reasoning effort')
