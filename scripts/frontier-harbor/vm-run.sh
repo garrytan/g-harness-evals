@@ -284,6 +284,14 @@ fi
 # container at run time
 (cd "$repo" && "${safe_env[@]}" bun scripts/frontier-harbor/clean-arm-preflight.ts --out "$out/preflight-clean-arm.json" 2>>"$out/run.log") | tee -a "$out/run-shard.log" || { say "clean-arm preflight: a Capy drive or a gstack install is reachable on this machine ($out/preflight-clean-arm.json); nothing ran"; exit 2; }
 (cd "$repo" && "${safe_env[@]}" bash scripts/sandbox-hygiene/check-sandbox.sh --skip-git --skip-egress --out "$out/preflight-sandbox-hygiene.json" >/dev/null 2>>"$out/run.log") || { say "sandbox-hygiene preflight failed ($out/preflight-sandbox-hygiene.json); nothing ran"; exit 2; }
+(cd "$repo" && "${safe_env[@]}" bun scripts/eval-rigor/selftest.ts --json --out "$out/preflight-selftest.json" >/dev/null 2>>"$out/run.log") || { say "HE-EVAL-001 eval-rigor selftest failed ($out/preflight-selftest.json); nothing ran"; exit 2; }
+if [ "$fake" -eq 0 ] && [ "$metered" -eq 1 ]; then
+  (
+    cd "$repo"
+    export "${proxy_keys[@]}" 2>/dev/null || true
+    KEEP="${proxy_keys[*]} HE_API_PREFLIGHT_MOCK_URLS" run_scrubbed bun scripts/eval-rigor/api-preflight.ts --prereg "$prereg" --shard "$name" --models "$models" --gemini-cli-route "$gemini_route" --json --out "$out/preflight-api.json" >/dev/null
+  ) 2>>"$out/run.log" || { say "HE-EVAL-002 live provider API key/quota preflight failed ($out/preflight-api.json); nothing ran"; exit 2; }
+fi
 # 1b. the gstack arms of the shard (internal-task), before any lease: built in the docker builder at the preregistration's
 # gstack_pin, each lock checked against the preregistered one (HE-FRONTIER-009) and every gstack refusal passed through
 # with its arm (HE-FRONTIER-008); agents.py installs each cell from <run>/gstack/cells/<cell>.json. A shard with no gstack

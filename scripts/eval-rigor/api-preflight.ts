@@ -1,0 +1,986 @@
+#!/usr/bin/env bun
+/**
+ * 1-call live provider API key/quota preflight (R152).
+ *
+ * Determines the required provider API keys from configured models, embeddings, and judges,
+ * sends ONE minimal live request per required provider key, and fails closed immediately on:
+ *   - missing or empty environment variable
+ *   - HTTP 401, 402 (depleted prepayment credits), 403, 429, 5xx, or other non-2xx error
+ *   - network / timeout / transport error
+ *   - empty HTTP 200 replies (zero text, zero candidates, empty content, empty embedding)
+ *
+ * Key safety (R60): NEVER logs, prints, serializes, or echoes any character or substring
+ * of any API key. Request credentials travel only in HTTP headers (never URL query strings),
+ * and provider error messages are aggressively redacted against all configured secrets.
+ *
+ * Deterministic $0 testing: supports dependency injection (fetchImpl / baseUrls) and
+ * loopback-only --base-url overrides (http://127.0.0.1:<port>, localhost, [::1]) while
+ * remaining non-bypassable in live runs.
+ *
+ * CLI:
+ *   bun scripts/eval-rigor/api-preflight.ts [--models provider:model,...] [--providers google,anthropic,...]
+ *       [--manifest <manifest.json>] [--prereg <prereg.json>] [--cells a,b] [--shard <name>]
+ *       [--gemini-cli-route native|openrouter-fallback]
+ *       [--base-url provider=http://127.0.0.1:<port>] [--timeout-ms 30000] [--json] [--out <file.json>]
+ *
+ * Exit codes:
+ *   0  all required provider probes passed (or zero live providers required)
+ *   1  one or more provider probes failed
+ *   2  invalid CLI arguments, malformed manifest/prereg, or non-loopback --base-url
+ */
+
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { z } from 'zod';
+import { KEY_ENV, OPENROUTER_MESSAGES_MODELS, UPSTREAM, type ProviderName } from '../../runner/proxy/metering-proxy.ts';
+
+export const EVAL_API_PREFLIGHT_SCHEMA = 'eval-api-preflight/1' as const;
+export const DEFAULT_API_PREFLIGHT_TIMEOUT_MS = 30_000;
+export const API_PREFLIGHT_MOCK_URLS_ENV = 'HE_API_PREFLIGHT_MOCK_URLS' as const;
+
+export const API_PREFLIGHT_PROVIDERS = [
+  'google',
+  'anthropic',
+  'openai',
+  'openrouter',
+  'xai',
+  'particle',
+  'voyage',
+] as const;
+export type ApiPreflightProvider = (typeof API_PREFLIGHT_PROVIDERS)[number];
+
+export const PROVIDER_ENV_VARS: Record<ApiPreflightProvider, string> = {
+  google: KEY_ENV.google,
+  anthropic: KEY_ENV.anthropic,
+  openai: KEY_ENV.openai,
+  openrouter: KEY_ENV.openrouter,
+  xai: KEY_ENV.xai,
+  particle: KEY_ENV.particle,
+  voyage: KEY_ENV.voyage,
+};
+
+export const DEFAULT_PROBE_MODELS: Record<ApiPreflightProvider, string> = {
+  google: 'gemini-4-neon',
+  anthropic: 'claude-opus-5-5',
+  openai: 'gpt-6.2-sol',
+  openrouter: 'anthropic/claude-opus-5-5',
+  xai: 'grok-4.7',
+  particle: 'particle-1',
+  voyage: 'voyage-3',
+};
+
+export const ApiPreflightCodeSchema = z.enum([
+  'OK',
+  'API-PREFLIGHT-MISSING-KEY',
+  'API-PREFLIGHT-AUTH-401',
+  'API-PREFLIGHT-QUOTA-402',
+  'API-PREFLIGHT-FORBIDDEN-403',
+  'API-PREFLIGHT-RATE-OR-QUOTA-429',
+  'API-PREFLIGHT-SERVER-5XX',
+  'API-PREFLIGHT-HTTP-ERROR',
+  'API-PREFLIGHT-TRANSPORT-ERROR',
+  'API-PREFLIGHT-EMPTY-200',
+]);
+export type ApiPreflightCode = z.infer<typeof ApiPreflightCodeSchema>;
+
+export const ApiPreflightProviderSchema = z.enum(API_PREFLIGHT_PROVIDERS);
+
+export const ApiPreflightProbeResultSchema = z.object({
+  provider: ApiPreflightProviderSchema,
+  env_var: z.string().min(1),
+  model: z.string().min(1),
+  kind: z.enum(['chat', 'embedding']),
+  ok: z.boolean(),
+  status: z.number().int().nullable(),
+  code: ApiPreflightCodeSchema,
+  duration_ms: z.number().nonnegative(),
+  error_summary: z.string().nullable(),
+});
+export type ApiPreflightProbeResult = z.infer<typeof ApiPreflightProbeResultSchema>;
+
+export const ApiPreflightReportSchema = z.object({
+  schema: z.literal(EVAL_API_PREFLIGHT_SCHEMA),
+  verdict: z.enum(['pass', 'fail']),
+  ok: z.boolean(),
+  checked_at: z.string(),
+  summary: z.object({
+    total: z.number().int().nonnegative(),
+    passed: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+  }),
+  probes: z.array(ApiPreflightProbeResultSchema),
+});
+export type ApiPreflightReport = z.infer<typeof ApiPreflightReportSchema>;
+
+export interface ApiPreflightTarget {
+  provider: ApiPreflightProvider;
+  env_var: string;
+  model: string;
+  kind: 'chat' | 'embedding';
+}
+
+export interface ResolveTargetsInput {
+  models?: readonly string[];
+  providers?: readonly string[];
+  manifest?: unknown;
+  prereg?: unknown;
+  cells?: readonly string[];
+  shard?: string | null;
+  geminiRoute?: 'native' | 'openrouter-fallback';
+}
+
+export interface RunApiPreflightOptions {
+  targets: readonly ApiPreflightTarget[];
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
+  baseUrls?: Partial<Record<ApiPreflightProvider, string>>;
+  timeoutMs?: number;
+}
+
+const PROBE_PROMPT = 'Reply with OK.';
+
+function isProvider(value: string): value is ApiPreflightProvider {
+  return (API_PREFLIGHT_PROVIDERS as readonly string[]).includes(value);
+}
+
+function isEmbeddingModel(provider: ApiPreflightProvider, model: string): boolean {
+  if (provider === 'voyage') return true;
+  return /(?:^|\/)text-embedding-|embedding/i.test(model);
+}
+
+function collectModelStrings(value: unknown, out: string[]): void {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed && trimmed !== 'none' && trimmed !== 'off') out.push(trimmed);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectModelStrings(item, out);
+    return;
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    if (typeof obj.model === 'string') collectModelStrings(obj.model, out);
+  }
+}
+
+function extractModelsFromDoc(
+  doc: unknown,
+  opts: { cells?: readonly string[]; shard?: string | null },
+): string[] {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return [];
+  const obj = doc as Record<string, unknown>;
+  const out: string[] = [];
+
+  // Top-level judge and embedding fields if present
+  collectModelStrings(obj.judge_model, out);
+  collectModelStrings(obj.judge, out);
+  collectModelStrings(obj.judges, out);
+  collectModelStrings(obj.embeddings, out);
+
+  // Determine cell filter from --cells and/or --shard
+  let cellFilter: Set<string> | null = opts.cells?.length ? new Set(opts.cells) : null;
+  if (opts.shard && Array.isArray(obj.shards)) {
+    const shardObj = (obj.shards as Array<Record<string, unknown>>).find((s) => s && s.name === opts.shard);
+    if (shardObj) {
+      const rawCells = shardObj.cells;
+      const shardCellList = Array.isArray(rawCells)
+        ? rawCells.map(String)
+        : typeof rawCells === 'string'
+          ? rawCells.split(',').map((s) => s.trim()).filter(Boolean)
+          : [];
+      if (shardCellList.length > 0) {
+        cellFilter = cellFilter
+          ? new Set(shardCellList.filter((id) => cellFilter!.has(id)))
+          : new Set(shardCellList);
+      }
+    }
+  }
+
+  if (Array.isArray(obj.cells)) {
+    for (const rawCell of obj.cells) {
+      if (!rawCell || typeof rawCell !== 'object') continue;
+      const cell = rawCell as Record<string, unknown>;
+      const cellId = typeof cell.id === 'string' ? cell.id : '';
+      if (cellFilter && cellId && !cellFilter.has(cellId)) continue;
+      if (cell.harness === 'scripted' || cell.harness_mode === 'scripted') continue;
+      if (cell.harness === 'cursor') continue;
+
+      collectModelStrings(cell.model, out);
+      collectModelStrings(cell.utility_models, out);
+      collectModelStrings(cell.judge_model, out);
+      collectModelStrings(cell.judge, out);
+      collectModelStrings(cell.judges, out);
+
+      const gbrain = cell.gbrain;
+      if (gbrain && typeof gbrain === 'object' && !Array.isArray(gbrain)) {
+        const g = gbrain as Record<string, unknown>;
+        collectModelStrings(g.embeddings, out);
+        if (g.llm === 'proxy') {
+          collectModelStrings(g.extraction_model, out);
+          collectModelStrings(g.llm_models, out);
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Resolves configured models/providers/manifests/preregs into ONE minimal probe target
+ * per required provider API key. Prefers a chat/completion model over an embedding model
+ * when a run configures both under the same provider key.
+ */
+export function resolveApiPreflightTargets(input: ResolveTargetsInput): ApiPreflightTarget[] {
+  const rawModels: string[] = [];
+  if (input.models) {
+    for (const m of input.models) {
+      const trimmed = m.trim();
+      if (trimmed && trimmed !== 'none' && trimmed !== 'off') rawModels.push(trimmed);
+    }
+  }
+  if (input.manifest) {
+    rawModels.push(...extractModelsFromDoc(input.manifest, { cells: input.cells, shard: input.shard }));
+  }
+  if (input.prereg) {
+    rawModels.push(...extractModelsFromDoc(input.prereg, { cells: input.cells, shard: input.shard }));
+  }
+
+  const byEnvVar = new Map<string, ApiPreflightTarget>();
+  const register = (provider: ApiPreflightProvider, model: string) => {
+    const envVar = PROVIDER_ENV_VARS[provider];
+    const kind: 'chat' | 'embedding' = isEmbeddingModel(provider, model) ? 'embedding' : 'chat';
+    const existing = byEnvVar.get(envVar);
+    if (!existing) {
+      byEnvVar.set(envVar, { provider, env_var: envVar, model, kind });
+      return;
+    }
+    // Prefer a chat completion probe over an embedding probe on the same provider key
+    if (existing.kind === 'embedding' && kind === 'chat') {
+      byEnvVar.set(envVar, { provider, env_var: envVar, model, kind });
+    }
+  };
+
+  for (let spec of rawModels) {
+    const colon = spec.indexOf(':');
+    if (colon < 1 || colon === spec.length - 1) {
+      throw new Error(`invalid model id ${JSON.stringify(spec)}: expected provider:model`);
+    }
+    let providerRaw = spec.slice(0, colon).trim().toLowerCase();
+    let model = spec.slice(colon + 1).trim();
+    if (providerRaw === 'gemini') providerRaw = 'google';
+    if (input.geminiRoute === 'openrouter-fallback' && providerRaw === 'google') {
+      providerRaw = 'openrouter';
+      model = model.startsWith('google/') ? model : `google/${model}`;
+    }
+    if (!isProvider(providerRaw)) {
+      throw new Error(`unsupported provider ${JSON.stringify(providerRaw)} in model ${JSON.stringify(spec)} (supported: ${API_PREFLIGHT_PROVIDERS.join(', ')})`);
+    }
+    register(providerRaw, model);
+  }
+
+  if (input.providers) {
+    for (const raw of input.providers) {
+      let norm = raw.trim().toLowerCase();
+      if (!norm) continue;
+      if (norm === 'gemini') norm = 'google';
+      if (!isProvider(norm)) {
+        throw new Error(`unsupported provider ${JSON.stringify(raw)} (supported: ${API_PREFLIGHT_PROVIDERS.join(', ')})`);
+      }
+      register(norm, DEFAULT_PROBE_MODELS[norm]);
+    }
+  }
+
+  return [...byEnvVar.values()];
+}
+
+// ---- Loopback-only mock URL parsing (deterministic $0 testing, non-bypassable in live runs) ------------------------
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+export function assertLoopbackUrl(rawUrl: string, label = 'base URL'): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`invalid ${label}: ${JSON.stringify(rawUrl)}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`refused ${label}: only http/https loopback URLs are allowed`);
+  }
+  if (!LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error(`refused ${label}: host ${JSON.stringify(parsed.hostname)} is not loopback (127.0.0.1, localhost, or ::1)`);
+  }
+  return rawUrl.replace(/\/+$/, '');
+}
+
+/**
+ * Parses repeatable "provider=http://127.0.0.1:<port>" specs (or comma-separated env value).
+ * Refuses any non-loopback URL fail-closed so live runs cannot redirect probes externally.
+ */
+export function parseLoopbackBaseUrls(specs: readonly string[]): Partial<Record<ApiPreflightProvider, string>> {
+  const out: Partial<Record<ApiPreflightProvider, string>> = {};
+  for (const rawEntry of specs) {
+    for (const item of rawEntry.split(',').map((s) => s.trim()).filter(Boolean)) {
+      const eq = item.indexOf('=');
+      if (eq < 1 || eq === item.length - 1) {
+        throw new Error(`invalid base URL spec ${JSON.stringify(item)}: expected provider=http://127.0.0.1:<port>`);
+      }
+      let provider = item.slice(0, eq).trim().toLowerCase();
+      if (provider === 'gemini') provider = 'google';
+      if (!isProvider(provider)) {
+        throw new Error(`unsupported provider ${JSON.stringify(provider)} in base URL spec`);
+      }
+      const url = assertLoopbackUrl(item.slice(eq + 1).trim(), `base URL for ${provider}`);
+      out[provider] = url;
+    }
+  }
+  return out;
+}
+
+export function baseUrlsFromEnv(env: Record<string, string | undefined> = process.env): Partial<Record<ApiPreflightProvider, string>> {
+  const raw = env[API_PREFLIGHT_MOCK_URLS_ENV]?.trim();
+  if (!raw) return {};
+  return parseLoopbackBaseUrls([raw]);
+}
+
+// ---- R60 zero-leak secret redaction --------------------------------------------------------------------------------
+
+const SECRET_ENV_NAME_RE = /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)$/i;
+
+function collectSecretValues(
+  env: Record<string, string | undefined>,
+  extraSecrets: readonly string[] = [],
+): string[] {
+  const set = new Set<string>();
+  const add = (v: string | undefined) => {
+    if (typeof v !== 'string') return;
+    const t = v.trim();
+    if (t.length >= 3) set.add(t);
+  };
+  for (const envName of Object.values(KEY_ENV)) add(env[envName]);
+  for (const [k, v] of Object.entries(env)) {
+    if (SECRET_ENV_NAME_RE.test(k)) add(v);
+  }
+  for (const s of extraSecrets) add(s);
+  return [...set].sort((a, b) => b.length - a.length);
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsAnySecretChunk(text: string, secrets: readonly string[]): boolean {
+  const lower = text.toLowerCase();
+  for (const secret of secrets) {
+    const sLow = secret.toLowerCase();
+    if (sLow.length <= 5) {
+      if (lower.includes(sLow)) return true;
+      continue;
+    }
+    if (lower.includes(sLow)) return true;
+    // Check prefix, suffix, and every 6-char window of the secret
+    for (let i = 0; i <= sLow.length - 6; i++) {
+      if (lower.includes(sLow.slice(i, i + 6))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Redacts every secret value, URL-encoded secret, key-shaped token, auth header fragment,
+ * masked echo (e.g. sk-...abcd), and >=6-character secret substring from provider text.
+ */
+export function redactProviderText(
+  raw: string,
+  env: Record<string, string | undefined> = {},
+  extraSecrets: readonly string[] = [],
+): string {
+  const secrets = collectSecretValues(env, extraSecrets);
+  let text = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+
+  // 1. Exact and URL-encoded secret values + prefixes/suffixes (>= 4 chars when long enough)
+  for (const secret of secrets) {
+    const encoded = encodeURIComponent(secret);
+    for (const candidate of encoded !== secret ? [secret, encoded] : [secret]) {
+      text = text.replace(new RegExp(escapeRegExp(candidate), 'gi'), '[REDACTED]');
+    }
+    if (secret.length >= 6) {
+      // Redact any >=6-char window present in text
+      for (let len = Math.min(secret.length, 32); len >= 6; len--) {
+        // Fast check on prefixes and suffixes
+        const pre = secret.slice(0, len);
+        const suf = secret.slice(-len);
+        if (text.toLowerCase().includes(pre.toLowerCase())) {
+          text = text.replace(new RegExp(escapeRegExp(pre), 'gi'), '[REDACTED]');
+        }
+        if (text.toLowerCase().includes(suf.toLowerCase())) {
+          text = text.replace(new RegExp(escapeRegExp(suf), 'gi'), '[REDACTED]');
+        }
+      }
+      // Sweep remaining internal 6-char chunks
+      for (let i = 1; i <= secret.length - 6; i++) {
+        const chunk = secret.slice(i, i + 6);
+        if (text.toLowerCase().includes(chunk.toLowerCase())) {
+          text = text.replace(new RegExp(escapeRegExp(chunk), 'gi'), '[REDACTED]');
+        }
+      }
+    }
+  }
+
+  // 2. Common credential/key patterns and masked echoes (e.g. "sk-...1234", "Bearer ...", "x-api-key: ...")
+  text = text
+    .replace(/\bBearer\s+[A-Za-z0-9_.*:+/-]{3,}/gi, 'Bearer [REDACTED]')
+    .replace(/\bBasic\s+[A-Za-z0-9_.*:+/=-]{3,}/gi, 'Basic [REDACTED]')
+    .replace(/\b(?:x-api-key|x-goog-api-key|api[_-]?key|authorization)\s*[:=]\s*\S+/gi, '[REDACTED]')
+    .replace(/[?&](?:key|api_key|token)=[^&\s]+/gi, '?key=[REDACTED]')
+    .replace(/\b(?:sk|pk|xai|gsk|rk|or)-[A-Za-z0-9_.*-]{3,}/gi, '[REDACTED]')
+    .replace(/\bAIza[A-Za-z0-9_.*-]{3,}/g, '[REDACTED]')
+    .replace(/[A-Za-z0-9_-]{2,}(?:\.{3,}|\*{2,})[A-Za-z0-9_-]{2,}/g, '[REDACTED]');
+
+  // 3. Final belt-and-suspenders guarantee: if any >=6-char secret substring survives, suppress full message
+  if (containsAnySecretChunk(text, secrets)) {
+    return '[redacted provider error]';
+  }
+
+  if (text.length > 180) {
+    text = text.slice(0, 177) + '...';
+  }
+  return text;
+}
+
+function extractRedactedErrorSummary(
+  rawBody: string,
+  env: Record<string, string | undefined>,
+  probedKey: string,
+): string | null {
+  if (!rawBody.trim()) return null;
+  const parts: string[] = [];
+  try {
+    const parsed = JSON.parse(rawBody) as unknown;
+    const root = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (root && typeof root === 'object') {
+      const r = root as Record<string, unknown>;
+      const errObj = r.error && typeof r.error === 'object' ? (r.error as Record<string, unknown>) : r;
+      if (typeof errObj.type === 'string' && errObj.type.trim()) parts.push(`type=${errObj.type.trim()}`);
+      if (typeof errObj.code === 'string' || typeof errObj.code === 'number') parts.push(`code=${String(errObj.code).trim()}`);
+      if (typeof errObj.status === 'string' && errObj.status.trim()) parts.push(`status=${errObj.status.trim()}`);
+      const msg = typeof errObj.message === 'string'
+        ? errObj.message
+        : typeof r.error === 'string'
+          ? r.error
+          : typeof r.message === 'string'
+            ? r.message
+            : '';
+      if (msg.trim()) parts.push(msg.trim());
+    }
+  } catch {
+    parts.push(rawBody.slice(0, 240));
+  }
+  const combined = parts.join(' ');
+  const redacted = redactProviderText(combined, env, probedKey ? [probedKey] : []);
+  return redacted || null;
+}
+
+// ---- Request builder & non-empty 200 verification ------------------------------------------------------------------
+
+interface BuiltProbeRequest {
+  url: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+}
+
+function isOpenAiReasoningModel(model: string): boolean {
+  return /^(?:o[1-9]|gpt-[56]|codex)/i.test(model);
+}
+
+export function buildProviderProbeRequest(
+  target: ApiPreflightTarget,
+  key: string,
+  baseUrlOverride?: string,
+): BuiltProbeRequest {
+  const baseUrl = (baseUrlOverride ?? UPSTREAM[target.provider as ProviderName]).replace(/\/+$/, '');
+  const json = { 'content-type': 'application/json' };
+  const bearer = { ...json, authorization: `Bearer ${key}` };
+  const chat = [{ role: 'user', content: PROBE_PROMPT }];
+
+  if (target.kind === 'embedding') {
+    if (target.provider === 'voyage') {
+      return {
+        url: `${baseUrl}/v1/embeddings`,
+        headers: bearer,
+        body: { model: target.model, input: ['OK'] },
+      };
+    }
+    return {
+      url: `${baseUrl}/v1/embeddings`,
+      headers: bearer,
+      body: { model: target.model, input: 'OK' },
+    };
+  }
+
+  switch (target.provider) {
+    case 'google':
+      return {
+        url: `${baseUrl}/v1beta/models/${encodeURIComponent(target.model)}:generateContent`,
+        headers: { ...json, 'x-goog-api-key': key },
+        body: {
+          contents: [{ role: 'user', parts: [{ text: PROBE_PROMPT }] }],
+          generationConfig: { maxOutputTokens: 256 },
+        },
+      };
+    case 'anthropic':
+      return {
+        url: `${baseUrl}/v1/messages`,
+        headers: { ...json, 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+        body: { model: target.model, max_tokens: 16, messages: chat },
+      };
+    case 'openai':
+      return {
+        url: `${baseUrl}/v1/responses`,
+        headers: bearer,
+        body: {
+          model: target.model,
+          input: PROBE_PROMPT,
+          max_output_tokens: 128,
+          ...(isOpenAiReasoningModel(target.model) ? { reasoning: { effort: 'low' } } : {}),
+          store: false,
+        },
+      };
+    case 'openrouter': {
+      const useMessages = Object.hasOwn(OPENROUTER_MESSAGES_MODELS, target.model);
+      return {
+        url: `${baseUrl}/v1/${useMessages ? 'messages' : 'chat/completions'}`,
+        headers: bearer,
+        body: { model: target.model, max_tokens: 16, messages: chat },
+      };
+    }
+    case 'xai':
+      return {
+        url: `${baseUrl}/v1/chat/completions`,
+        headers: bearer,
+        body: { model: target.model, max_completion_tokens: 64, messages: chat },
+      };
+    case 'particle':
+      return {
+        url: `${baseUrl}/v1/chat/completions`,
+        headers: bearer,
+        body: { model: target.model, max_tokens: 16, messages: chat },
+      };
+    case 'voyage':
+      return {
+        url: `${baseUrl}/v1/embeddings`,
+        headers: bearer,
+        body: { model: target.model, input: ['OK'] },
+      };
+  }
+}
+
+function extractChatContentText(content: unknown): string {
+  if (typeof content === 'string') return content.trim();
+  if (Array.isArray(content)) {
+    const texts: string[] = [];
+    for (const part of content) {
+      if (typeof part === 'string' && part.trim()) texts.push(part.trim());
+      else if (part && typeof part === 'object') {
+        const p = part as Record<string, unknown>;
+        if (typeof p.text === 'string' && p.text.trim()) texts.push(p.text.trim());
+      }
+    }
+    return texts.join(' ').trim();
+  }
+  return '';
+}
+
+function hasAnthropicText(body: Record<string, unknown>): boolean {
+  if (!Array.isArray(body.content)) return false;
+  return body.content.some((block) => {
+    if (!block || typeof block !== 'object') return false;
+    const b = block as Record<string, unknown>;
+    return b.type === 'text' && typeof b.text === 'string' && b.text.trim().length > 0;
+  });
+}
+
+function hasChatCompletionsText(body: Record<string, unknown>): boolean {
+  if (!Array.isArray(body.choices)) return false;
+  return body.choices.some((choice) => {
+    if (!choice || typeof choice !== 'object') return false;
+    const c = choice as Record<string, unknown>;
+    const msg = c.message && typeof c.message === 'object' ? (c.message as Record<string, unknown>) : null;
+    if (msg && extractChatContentText(msg.content).length > 0) return true;
+    if (typeof c.text === 'string' && c.text.trim().length > 0) return true;
+    return false;
+  });
+}
+
+function hasOpenAiResponsesText(body: Record<string, unknown>): boolean {
+  if (typeof body.output_text === 'string' && body.output_text.trim().length > 0) return true;
+  if (Array.isArray(body.output)) {
+    for (const item of body.output) {
+      if (!item || typeof item !== 'object') continue;
+      const it = item as Record<string, unknown>;
+      if (typeof it.text === 'string' && it.text.trim().length > 0) return true;
+      if (Array.isArray(it.content)) {
+        for (const part of it.content) {
+          if (!part || typeof part !== 'object') continue;
+          const p = part as Record<string, unknown>;
+          if ((p.type === 'output_text' || p.type === 'text') && typeof p.text === 'string' && p.text.trim().length > 0) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return hasChatCompletionsText(body);
+}
+
+/**
+ * Strictly validates that a 2xx provider response contains a non-empty completion text
+ * (or non-empty embedding vector for embedding probes) and no embedded error payload.
+ */
+export function hasNonEmptyProviderReply(
+  provider: ApiPreflightProvider,
+  kind: 'chat' | 'embedding',
+  parsedBody: unknown,
+): boolean {
+  if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) return false;
+  const body = parsedBody as Record<string, unknown>;
+  if (body.error) return false;
+
+  if (kind === 'embedding') {
+    if (!Array.isArray(body.data) || body.data.length === 0) return false;
+    const first = body.data[0];
+    if (!first || typeof first !== 'object') return false;
+    const emb = (first as Record<string, unknown>).embedding;
+    return Array.isArray(emb) && emb.length > 0 && typeof emb[0] === 'number';
+  }
+
+  switch (provider) {
+    case 'google': {
+      if (!Array.isArray(body.candidates) || body.candidates.length === 0) return false;
+      return body.candidates.some((cand) => {
+        if (!cand || typeof cand !== 'object') return false;
+        const content = (cand as Record<string, unknown>).content;
+        if (!content || typeof content !== 'object') return false;
+        const parts = (content as Record<string, unknown>).parts;
+        if (!Array.isArray(parts)) return false;
+        return parts.some((p) => {
+          if (!p || typeof p !== 'object') return false;
+          const part = p as Record<string, unknown>;
+          // Ignore thought-only parts with no actual non-thought reply text
+          if (part.thought === true) return false;
+          return typeof part.text === 'string' && part.text.trim().length > 0;
+        });
+      });
+    }
+    case 'anthropic':
+      return hasAnthropicText(body);
+    case 'openai':
+      return hasOpenAiResponsesText(body);
+    case 'openrouter':
+      return hasChatCompletionsText(body) || hasAnthropicText(body);
+    case 'xai':
+    case 'particle':
+      return hasChatCompletionsText(body) || hasOpenAiResponsesText(body);
+    case 'voyage':
+      return false;
+  }
+}
+
+function classifyHttpFailure(status: number): ApiPreflightCode {
+  if (status === 401) return 'API-PREFLIGHT-AUTH-401';
+  if (status === 402) return 'API-PREFLIGHT-QUOTA-402';
+  if (status === 403) return 'API-PREFLIGHT-FORBIDDEN-403';
+  if (status === 429) return 'API-PREFLIGHT-RATE-OR-QUOTA-429';
+  if (status >= 500) return 'API-PREFLIGHT-SERVER-5XX';
+  return 'API-PREFLIGHT-HTTP-ERROR';
+}
+
+/**
+ * Executes ONE minimal live probe per required provider key and fails closed immediately
+ * on missing env var, 401/402/403/429/5xx/4xx, transport error, or empty HTTP 200 reply.
+ */
+export async function runApiPreflight(options: RunApiPreflightOptions): Promise<ApiPreflightReport> {
+  const env = options.env ?? process.env;
+  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_API_PREFLIGHT_TIMEOUT_MS;
+  const baseUrls = options.baseUrls ?? {};
+  const probes: ApiPreflightProbeResult[] = [];
+
+  for (const target of options.targets) {
+    const t0 = performance.now();
+    const rawKey = env[target.env_var];
+    const key = typeof rawKey === 'string' ? rawKey.trim() : '';
+    if (!key) {
+      probes.push({
+        provider: target.provider,
+        env_var: target.env_var,
+        model: target.model,
+        kind: target.kind,
+        ok: false,
+        status: null,
+        code: 'API-PREFLIGHT-MISSING-KEY',
+        duration_ms: Math.max(0, Math.round(performance.now() - t0)),
+        error_summary: `missing required environment variable ${target.env_var}`,
+      });
+      continue;
+    }
+
+    const req = buildProviderProbeRequest(target, key, baseUrls[target.provider]);
+    let status: number | null = null;
+    let bodyText = '';
+
+    try {
+      const res = await fetchFn(req.url, {
+        method: 'POST',
+        headers: req.headers,
+        body: JSON.stringify(req.body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      status = res.status;
+      bodyText = await res.text();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const redacted = redactProviderText(msg, env, [key]) || 'transport error';
+      probes.push({
+        provider: target.provider,
+        env_var: target.env_var,
+        model: target.model,
+        kind: target.kind,
+        ok: false,
+        status: null,
+        code: 'API-PREFLIGHT-TRANSPORT-ERROR',
+        duration_ms: Math.max(0, Math.round(performance.now() - t0)),
+        error_summary: redacted,
+      });
+      continue;
+    }
+
+    const durationMs = Math.max(0, Math.round(performance.now() - t0));
+
+    if (status < 200 || status >= 300) {
+      const code = classifyHttpFailure(status);
+      const summary = extractRedactedErrorSummary(bodyText, env, key);
+      const fallback = status === 402
+        ? `HTTP 402 payment required / depleted credits`
+        : `HTTP ${status}`;
+      probes.push({
+        provider: target.provider,
+        env_var: target.env_var,
+        model: target.model,
+        kind: target.kind,
+        ok: false,
+        status,
+        code,
+        duration_ms: durationMs,
+        error_summary: summary ?? fallback,
+      });
+      continue;
+    }
+
+    let parsed: unknown = null;
+    try {
+      parsed = bodyText.trim() ? JSON.parse(bodyText) : null;
+    } catch {
+      parsed = null;
+    }
+
+    if (!hasNonEmptyProviderReply(target.provider, target.kind, parsed)) {
+      const errDetail = extractRedactedErrorSummary(bodyText, env, key);
+      probes.push({
+        provider: target.provider,
+        env_var: target.env_var,
+        model: target.model,
+        kind: target.kind,
+        ok: false,
+        status,
+        code: 'API-PREFLIGHT-EMPTY-200',
+        duration_ms: durationMs,
+        error_summary: errDetail
+          ? `empty or invalid HTTP ${status} reply (${errDetail})`
+          : `empty HTTP ${status} reply (zero non-empty text/candidates/content)`,
+      });
+      continue;
+    }
+
+    probes.push({
+      provider: target.provider,
+      env_var: target.env_var,
+      model: target.model,
+      kind: target.kind,
+      ok: true,
+      status,
+      code: 'OK',
+      duration_ms: durationMs,
+      error_summary: null,
+    });
+  }
+
+  const passed = probes.filter((p) => p.ok).length;
+  const failed = probes.length - passed;
+  return ApiPreflightReportSchema.parse({
+    schema: EVAL_API_PREFLIGHT_SCHEMA,
+    verdict: failed === 0 ? 'pass' : 'fail',
+    ok: failed === 0,
+    checked_at: new Date().toISOString(),
+    summary: {
+      total: probes.length,
+      passed,
+      failed,
+    },
+    probes,
+  });
+}
+
+export function formatApiPreflightSummary(report: ApiPreflightReport): string {
+  const header = `api-preflight: ${report.verdict.toUpperCase()} (${report.summary.passed}/${report.summary.total} provider keys passed)`;
+  const lines = [header];
+  for (const p of report.probes) {
+    const tag = p.ok ? 'PASS' : 'FAIL';
+    const statusStr = p.status === null ? 'no-http' : `HTTP ${p.status}`;
+    const errPart = p.error_summary ? ` — ${p.error_summary}` : '';
+    lines.push(`  [${tag}] ${p.provider} (${p.env_var}, model=${p.model}): ${statusStr} ${p.code} (${p.duration_ms}ms)${errPart}`);
+  }
+  return lines.join('\n');
+}
+
+// ---- CLI -----------------------------------------------------------------------------------------------------------
+
+function usage(): string {
+  return [
+    'Usage:',
+    '  bun scripts/eval-rigor/api-preflight.ts [--models provider:model,...] [--providers google,anthropic,openai]',
+    '      [--manifest <manifest.json>] [--prereg <prereg.json>] [--cells a,b] [--shard <name>]',
+    '      [--gemini-cli-route native|openrouter-fallback] [--base-url provider=http://127.0.0.1:<port>]',
+    '      [--timeout-ms 30000] [--json] [--out <path>]',
+  ].join('\n');
+}
+
+function parseCliArgs(argv: string[]) {
+  const singles = new Map<string, string>();
+  const models: string[] = [];
+  const providers: string[] = [];
+  const baseUrlSpecs: string[] = [];
+  const flags = new Set<string>();
+  const valueFlags = new Set([
+    '--models',
+    '--providers',
+    '--manifest',
+    '--prereg',
+    '--cells',
+    '--shard',
+    '--gemini-cli-route',
+    '--base-url',
+    '--timeout-ms',
+    '--out',
+  ]);
+  const boolFlags = new Set(['--json', '--help', '-h']);
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (boolFlags.has(a)) {
+      flags.add(a);
+    } else if (valueFlags.has(a)) {
+      const next = argv[i + 1];
+      if (next === undefined || next === '' || (next.startsWith('--') && (valueFlags.has(next) || boolFlags.has(next)))) {
+        throw new Error(`missing value for ${a}`);
+      }
+      if (a === '--models') models.push(...next.split(/[\s,]+/).filter(Boolean));
+      else if (a === '--providers') providers.push(...next.split(/[\s,]+/).filter(Boolean));
+      else if (a === '--base-url') baseUrlSpecs.push(next);
+      else singles.set(a, next);
+      i++;
+    } else {
+      throw new Error(`unknown argument: ${a}`);
+    }
+  }
+  return { singles, models, providers, baseUrlSpecs, flags };
+}
+
+function readJsonArg(path: string, flagName: string): unknown {
+  if (!existsSync(path)) {
+    throw new Error(`${flagName} file does not exist: ${path}`);
+  }
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+if (import.meta.main) {
+  (async () => {
+    const { singles, models, providers, baseUrlSpecs, flags } = parseCliArgs(process.argv.slice(2));
+    if (flags.has('--help') || flags.has('-h')) {
+      console.log(usage());
+      process.exitCode = 0;
+      return;
+    }
+
+    const timeoutRaw = singles.get('--timeout-ms');
+    const timeoutMs = timeoutRaw !== undefined ? Number(timeoutRaw) : DEFAULT_API_PREFLIGHT_TIMEOUT_MS;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new Error(`invalid --timeout-ms: ${timeoutRaw}`);
+    }
+
+    const routeRaw = singles.get('--gemini-cli-route');
+    if (routeRaw !== undefined && routeRaw !== 'native' && routeRaw !== 'openrouter-fallback') {
+      throw new Error(`invalid --gemini-cli-route: ${routeRaw} (expected native or openrouter-fallback)`);
+    }
+
+    const manifestPath = singles.get('--manifest');
+    const preregPath = singles.get('--prereg');
+    const cellsRaw = singles.get('--cells');
+    const cells = cellsRaw ? cellsRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    const shard = singles.get('--shard') ?? null;
+
+    if (!manifestPath && !preregPath && models.length === 0 && providers.length === 0) {
+      throw new Error('specify at least one of --models, --providers, --manifest, or --prereg');
+    }
+
+    const targets = resolveApiPreflightTargets({
+      models,
+      providers,
+      manifest: manifestPath ? readJsonArg(manifestPath, '--manifest') : undefined,
+      prereg: preregPath ? readJsonArg(preregPath, '--prereg') : undefined,
+      cells,
+      shard,
+      geminiRoute: routeRaw as 'native' | 'openrouter-fallback' | undefined,
+    });
+
+    const baseUrls = {
+      ...baseUrlsFromEnv(process.env),
+      ...parseLoopbackBaseUrls(baseUrlSpecs),
+    };
+
+    const report = await runApiPreflight({
+      targets,
+      env: process.env,
+      baseUrls,
+      timeoutMs,
+    });
+
+    const outPath = singles.get('--out');
+    if (outPath) {
+      const absOut = resolve(outPath);
+      mkdirSync(dirname(absOut), { recursive: true });
+      const tmpOut = join(dirname(absOut), `.${basename(absOut)}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`);
+      try {
+        writeFileSync(tmpOut, JSON.stringify(report, null, 2) + '\n');
+        renameSync(tmpOut, absOut);
+      } catch (err) {
+        try { rmSync(tmpOut, { force: true }); } catch { /* ignore cleanup error */ }
+        throw err;
+      }
+    }
+
+    if (flags.has('--json')) {
+      process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+    } else {
+      console.log(formatApiPreflightSummary(report));
+    }
+    process.exitCode = report.ok ? 0 : 1;
+  })().catch((err) => {
+    console.error(`api-preflight: ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 2;
+  });
+}

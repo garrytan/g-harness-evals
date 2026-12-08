@@ -11,6 +11,15 @@
  *     pinned clock drift, unpinned TZ).
  *   - lane-matrix: calls scripts/analysis/lane-matrix.ts against clean and mutated trial slices
  *     (>2% regression pass drop, >20% cost spike, >20% latency spike, task coverage drop).
+ *   - proxy-reservation: calls MeteringProxy, BudgetRun, and reconcile() against a clean local
+ *     loopback trial and planted over-reservation, zero-usage ledger mismatch, and undrained
+ *     reservation mutations.
+ *   - shard-cap-stop: calls frontier-harbor infraClass(), week.ts classify(), and merge-shards
+ *     planMerge() against clean trials/valid cap-stopped shards and planted lease_refused
+ *     misclassification, missing incomplete/cap-stop flag, and unbacked cap-stop mutations.
+ *   - decoy-checks: calls clean-arm-preflight, frontier-harbor audit detect(), and decoy
+ *     followLines()/DECOY_FIX_WORDS against clean hosts/decoys and planted clean-arm host
+ *     contamination, clean-arm skill read, and unclean fix-touched decoy mutations.
  *
  * Generic grader/command mode:
  *   bun scripts/eval-rigor/selftest.ts --cmd "<grader cmd>" --good <path> --broken <path> [--broken <path> ...]
@@ -19,7 +28,7 @@
  *   broken mutation escapes uncaught or if the clean baseline fails.
  *
  * CLI:
- *   bun scripts/eval-rigor/selftest.ts [--suite all|sandbox-hygiene|lane-matrix]
+ *   bun scripts/eval-rigor/selftest.ts [--suite all|sandbox-hygiene|lane-matrix|proxy-reservation|shard-cap-stop|decoy-checks]
  *       [--cmd <cmd> --good <path> --broken <path> [--broken <path> ...] [--include-builtin]]
  *       [--timeout-ms 30000] [--json] [--out <selftest.json>]
  *
@@ -36,11 +45,20 @@ import { createServer as createNetServer, type AddressInfo, type Server } from '
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
+import type { WeekGrade } from '../../runner/contracts.ts';
+import { BudgetRun } from '../../runner/ledger/budget-ledger.ts';
+import { MeteringProxy, type UsageLine } from '../../runner/proxy/metering-proxy.ts';
+import { reconcile } from '../../runner/trial/proxy.ts';
 import {
   buildLaneMatrix,
   compareLaneMatrices,
   loadTrialObservations,
 } from '../analysis/lane-matrix.ts';
+import { detect } from '../frontier-harbor/audit.ts';
+import { runHostPreflight } from '../frontier-harbor/clean-arm-preflight.ts';
+import { infraClass, type HarborTrial } from '../frontier-harbor/to-trials.ts';
+import { hunks } from '../review-bugs/git.ts';
+import { DECOY_FIX_WORDS, followLines } from '../review-proven-bugs/decoys.ts';
 import {
   defaultTcpProbe,
   runSandboxHygiene,
@@ -51,7 +69,23 @@ export const EVAL_SELFTEST_SCHEMA = 'eval-selftest/1' as const;
 export const DEFAULT_CMD_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_CMD_OUTPUT_BYTES = 1024 * 1024;
 
-export const SelftestSuiteNameSchema = z.enum(['sandbox-hygiene', 'lane-matrix', 'custom-cmd']);
+export const BUILTIN_SELFTEST_SUITES = [
+  'sandbox-hygiene',
+  'lane-matrix',
+  'proxy-reservation',
+  'shard-cap-stop',
+  'decoy-checks',
+] as const;
+export type BuiltinSelftestSuite = (typeof BUILTIN_SELFTEST_SUITES)[number];
+
+export const SelftestSuiteNameSchema = z.enum([
+  'sandbox-hygiene',
+  'lane-matrix',
+  'proxy-reservation',
+  'shard-cap-stop',
+  'decoy-checks',
+  'custom-cmd',
+]);
 export type SelftestSuiteName = z.infer<typeof SelftestSuiteNameSchema>;
 
 export const SelftestCaseKindSchema = z.enum(['clean_baseline', 'planted_mutation']);
@@ -1092,10 +1126,526 @@ export async function runCommandGraderSelftest(opts: CommandGraderSelftestOption
   return cases;
 }
 
+// ---- Built-in Suite 3: proxy over-reservation & ledger/usage reconciliation ---------------------------------------
+
+/**
+ * Runs deterministic keyless planted-mutation self-tests against MeteringProxy, BudgetRun, and reconcile().
+ * Uses only a local 127.0.0.1 fake upstream and a temporary SQLite ledger; never calls the network or spends money.
+ */
+export async function runProxyReservationSelftest(): Promise<SelftestCaseResult[]> {
+  const tmp = mkdtempSync(join(tmpdir(), 'he-selftest-proxy-'));
+  const cases: SelftestCaseResult[] = [];
+  let forwarded = 0;
+  const fakeUpstream = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      forwarded++;
+      const body = (await req.json().catch(() => ({}))) as { model?: string };
+      return Response.json({
+        id: 'selftest-msg-1',
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'OK' }],
+        model: body.model ?? 'claude-opus-5-5',
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 100, output_tokens: 25 },
+      });
+    },
+  });
+  const upstreamUrl = `http://127.0.0.1:${fakeUpstream.port}`;
+  const placeholderKey = 'selftest-placeholder-anthropic-token';
+
+  try {
+    // 1. Clean baseline: normal request settles cleanly with zero inflight reservation and consistent reconcile()
+    {
+      const t0 = performance.now();
+      const ledgerPath = join(tmp, 'clean.sqlite');
+      const usageLog = join(tmp, 'clean-usage.ndjson');
+      const lease = BudgetRun.openLease({ runId: 'selftest-proxy-clean', leaseUsd: 10, ledgerPath, maxOutputTokens: 128_000 });
+      const proxy = new MeteringProxy({
+        upstream: { anthropic: upstreamUrl },
+        policy: { lease, env: { ANTHROPIC_API_KEY: placeholderKey }, maxOutputTokens: 128_000, reservationWaitMs: 2_000, usageLog },
+      });
+      proxy.start();
+      proxy.bind('s1', 'k-clean', 'tok-clean');
+      try {
+        const res = await fetch(`http://127.0.0.1:${proxy.port}/s1/anthropic/v1/messages`, {
+          method: 'POST',
+          headers: { 'x-api-key': 'tok-clean', 'content-type': 'application/json' },
+          body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] }),
+        });
+        await res.text();
+        const meter = await proxy.finalize('k-clean');
+        const lines = existsSync(usageLog)
+          ? readFileSync(usageLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as UsageLine)
+          : [];
+        const rec = reconcile('k-clean', meter, lines);
+        const state = lease.leaseState();
+        const summary = lease.summary();
+        const cleanOk = res.status === 200
+          && state.inflight_count === 0
+          && summary.inflight_reserved_usd === 0
+          && rec.proxy_consistent === true
+          && rec.meter.usd > 0
+          && Math.abs(rec.meter.usd - rec.usage_lines.usd) < 1e-9;
+        cases.push(evaluateCase({
+          id: 'proxy-reservation.clean',
+          suite: 'proxy-reservation',
+          kind: 'clean_baseline',
+          description: 'Clean metered request settles with zero open reservations and consistent ledger/usage reconciliation',
+          observed: cleanOk ? 'pass' : 'fail',
+          caughtCodes: cleanOk ? [] : ['PROXY-CLEAN-BASELINE-FAILED'],
+          durationMs: performance.now() - t0,
+        }));
+      } finally {
+        proxy.stop();
+        try { lease.close(); } catch { /* ignore */ }
+      }
+    }
+
+    // 2. Planted mutation: oversized worst-case reservation exceeding remaining lease must refuse 402 with zero upstream calls
+    {
+      const t0 = performance.now();
+      const beforeForward = forwarded;
+      const ledgerPath = join(tmp, 'over.sqlite');
+      const usageLog = join(tmp, 'over-usage.ndjson');
+      const lease = BudgetRun.openLease({ runId: 'selftest-proxy-over', leaseUsd: 0.40, ledgerPath, maxOutputTokens: 128_000 });
+      const proxy = new MeteringProxy({
+        upstream: { anthropic: upstreamUrl },
+        policy: { lease, env: { ANTHROPIC_API_KEY: placeholderKey }, maxOutputTokens: 128_000, reservationWaitMs: 500, usageLog },
+      });
+      proxy.start();
+      proxy.bind('s2', 'k-over', 'tok-over');
+      try {
+        const res = await fetch(`http://127.0.0.1:${proxy.port}/s2/anthropic/v1/messages`, {
+          method: 'POST',
+          headers: { 'x-api-key': 'tok-over', 'content-type': 'application/json' },
+          body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 128_000, messages: [{ role: 'user', content: 'hi' }] }),
+        });
+        await res.text();
+        await proxy.finalize('k-over');
+        const lines = existsSync(usageLog)
+          ? readFileSync(usageLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as UsageLine)
+          : [];
+        const state = lease.leaseState();
+        const summary = lease.summary();
+        const refusedCleanly = res.status === 402
+          && forwarded === beforeForward
+          && state.inflight_count === 0
+          && summary.inflight_reserved_usd === 0
+          && summary.actual_usd === 0
+          && lines.some((l) => l.outcome === 'refused' && l.status === 402);
+        cases.push(evaluateCase({
+          id: 'proxy-reservation.oversized-reservation',
+          suite: 'proxy-reservation',
+          kind: 'planted_mutation',
+          description: 'Planted oversized reservation exceeding remaining lease is refused HTTP 402 fail-closed with zero upstream spend',
+          observed: refusedCleanly ? 'fail' : 'pass',
+          caughtCodes: refusedCleanly ? ['PROXY-OVER-RESERVATION-REFUSED'] : [],
+          expectedCodes: ['PROXY-OVER-RESERVATION-REFUSED'],
+          durationMs: performance.now() - t0,
+        }));
+      } finally {
+        proxy.stop();
+        try { lease.close(); } catch { /* ignore */ }
+      }
+    }
+
+    // 3. Planted mutation: zero-usage log vs non-zero ledger/meter mismatch caught by reconcile()
+    {
+      const t0 = performance.now();
+      const rec = reconcile(
+        'k-mismatch',
+        { usd: 1.25, requests: 1, unpriced: 0, undrained: 0, metering_errors: 0, byModel: {} },
+        [{
+          at: '2026-12-08T00:00:00Z',
+          key: 'k-mismatch',
+          provider: 'anthropic',
+          route: '/v1/messages',
+          model: 'claude-opus-5-5',
+          outcome: 'forwarded',
+          status: 200,
+          actual_usd: 0,
+        }],
+      );
+      const caught = rec.proxy_consistent === false;
+      cases.push(evaluateCase({
+        id: 'proxy-reservation.zero-usage-ledger-mismatch',
+        suite: 'proxy-reservation',
+        kind: 'planted_mutation',
+        description: 'Planted zero-usage line vs non-zero metered USD triggers proxy_consistent=false in reconcile()',
+        observed: caught ? 'fail' : 'pass',
+        caughtCodes: caught ? ['PROXY-LEDGER-USAGE-MISMATCH'] : [],
+        expectedCodes: ['PROXY-LEDGER-USAGE-MISMATCH'],
+        durationMs: performance.now() - t0,
+      }));
+    }
+
+    // 4. Planted mutation: undrained open reservation / metering error caught fail-closed by reconcile()
+    {
+      const t0 = performance.now();
+      const rec = reconcile(
+        'k-undrained',
+        { usd: 0, requests: 0, unpriced: 0, undrained: 1, metering_errors: 1, byModel: {} },
+        [],
+      );
+      const caught = rec.proxy_consistent === false;
+      cases.push(evaluateCase({
+        id: 'proxy-reservation.undrained-open-reservation',
+        suite: 'proxy-reservation',
+        kind: 'planted_mutation',
+        description: 'Planted undrained open reservation and metering error trigger proxy_consistent=false in reconcile()',
+        observed: caught ? 'fail' : 'pass',
+        caughtCodes: caught ? ['PROXY-UNDRAINED-RESERVATION'] : [],
+        expectedCodes: ['PROXY-UNDRAINED-RESERVATION'],
+        durationMs: performance.now() - t0,
+      }));
+    }
+
+    return cases;
+  } finally {
+    fakeUpstream.stop(true);
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// ---- Built-in Suite 4: shard cap-stop handling & incomplete-accounting bounds -------------------------------------
+
+/**
+ * Runs deterministic keyless planted-mutation self-tests against frontier-harbor infraClass(),
+ * week.ts classify(), and merge-shards planMerge() for cap-stop and incomplete-accounting handling.
+ */
+export async function runShardCapStopSelftest(): Promise<SelftestCaseResult[]> {
+  const [{ classify: classifyWeekTicket }, { MergeError, planMerge }] = await Promise.all([
+    import('../frontier-harbor/week.ts'),
+    import('../merge-shards.ts'),
+  ]);
+  const tmp = mkdtempSync(join(tmpdir(), 'he-selftest-capstop-'));
+  const cases: SelftestCaseResult[] = [];
+  const runId = 'selftest-capstop-2026-12';
+  const order = [['a', 't1'], ['b', 't1'], ['b', 't2'], ['a', 't2']] as const;
+  const trialId = (cell: string, task: string) => `${runId}/${cell}/${task}/r1`;
+
+  const makeShardFixture = (label: string, opts: { recorded: number; capStop: boolean; refusal: boolean }) => {
+    const dir = join(tmp, label);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'manifest.json'),
+      JSON.stringify({
+        run_id: runId,
+        created_at: '2026-12-08T00:00:00.000Z',
+        trials: order.map(([c, t]) => ({ id: trialId(c, t), cell: c, task: t })),
+      }),
+    );
+    writeFileSync(join(dir, 'shard.json'), JSON.stringify({ name: 's1', commit: 'c'.repeat(40), cells: 'a,b' }));
+    const kept = order.slice(0, opts.recorded);
+    const rows = kept.map(([c, t], i) => {
+      const capped = opts.capStop && i === kept.length - 1;
+      return {
+        trial_id: trialId(c, t),
+        cell: c,
+        task: t,
+        termination: capped ? 'model_error' : 'completed',
+        grade: capped ? 'n/a' : 'pass',
+        cap_stop: capped,
+        usage: null,
+        started_at: '2026-12-08T00:00:00.000Z',
+      };
+    });
+    writeFileSync(join(dir, 'trials.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    const last = rows.at(-1)!;
+    if (opts.refusal) {
+      writeFileSync(
+        join(dir, 'proxy-usage.ndjson'),
+        JSON.stringify({
+          at: '2026-12-08T00:01:00.000Z',
+          key: 'trial-token:' + last.trial_id,
+          outcome: 'refused',
+          reason: 'trial-token over its $1 budget',
+          actual_usd: 0,
+        }) + '\n',
+      );
+    }
+    for (const r of rows) {
+      const tdir = join(dir, 'trials', r.cell, r.task, 'r1');
+      mkdirSync(tdir, { recursive: true });
+      writeFileSync(join(tdir, 'trial.json'), JSON.stringify({ id: r.trial_id }));
+    }
+    return [{ name: 's1', dir }];
+  };
+
+  const cleanHarbor: HarborTrial = {
+    name: 'job-1',
+    dir: join(tmp, 'h1'),
+    task: 'task-1',
+    cell: 'a',
+    attempt: 1,
+    model: 'anthropic:claude-opus-5-5',
+    started_at: '2026-12-08T00:00:00Z',
+    finished_at: '2026-12-08T00:01:00Z',
+    finished: true,
+    reward: 1,
+    exception: null,
+  };
+  const cleanGrade: WeekGrade = {
+    ticket_id: 'win1-t1',
+    f2p: { passed: true, failing: [] },
+    p2p: { new_failures: [], deleted: [], reruns: 0 },
+    conventions: {},
+    test_added: true,
+    changelog_present: null,
+    fetched_later_release: null,
+    solved: true,
+    timed_out: false,
+    diff_files: ['src/app.ts'],
+  };
+  const forwardedOk: Record<string, unknown> & UsageLine = {
+    at: '2026-12-08T00:00:10Z',
+    key: 'k1',
+    provider: 'anthropic',
+    route: '/v1/messages',
+    model: 'claude-opus-5-5',
+    outcome: 'forwarded',
+    status: 200,
+    actual_usd: 0.05,
+  };
+
+  try {
+    // 1. Clean baseline: non-refused trial is clean/scored AND valid cap-stopped shard merges with explicit capStops + unstarted bounds
+    {
+      const t0 = performance.now();
+      const harborOk = infraClass(cleanHarbor, true, [forwardedOk]) === null;
+      const weekRes = classifyWeekTicket(cleanGrade, 'win1-t1', null, 0, 0, 0);
+      const weekOk = weekRes.status === 'scored' && weekRes.stop_code === null;
+      const plan = planMerge(join(tmp, 'out-clean'), makeShardFixture('s-valid', { recorded: 2, capStop: true, refusal: true }), { partial: true });
+      const mergeOk = plan.capStops.length === 2 && plan.unstarted.length === 2;
+      const cleanOk = harborOk && weekOk && mergeOk;
+      cases.push(evaluateCase({
+        id: 'shard-cap-stop.clean',
+        suite: 'shard-cap-stop',
+        kind: 'clean_baseline',
+        description: 'Clean scored trials classify cleanly and backed cap-stopped shards preserve explicit cap_stops and unstarted bounds',
+        observed: cleanOk ? 'pass' : 'fail',
+        caughtCodes: cleanOk ? [] : ['CAP-STOP-CLEAN-BASELINE-FAILED'],
+        durationMs: performance.now() - t0,
+      }));
+    }
+
+    // 2. Planted mutation: lease_refused (402) on a passing trial must NEVER be classified as clean/scored
+    {
+      const t0 = performance.now();
+      const refusedLine: Record<string, unknown> & UsageLine = {
+        at: '2026-12-08T00:00:15Z',
+        key: 'k1',
+        provider: 'anthropic',
+        route: '/v1/messages',
+        model: 'claude-opus-5-5',
+        outcome: 'refused',
+        status: 402,
+        actual_usd: 0,
+      };
+      const harborCaught = infraClass(cleanHarbor, true, [forwardedOk, refusedLine]) === 'lease_refused';
+      const weekRes = classifyWeekTicket(cleanGrade, 'win1-t1', null, 0, 1, 0);
+      const weekCaught = weekRes.status === 'infra_error' && weekRes.stop_code === 'HE-WEEK-009';
+      const caught = harborCaught && weekCaught;
+      cases.push(evaluateCase({
+        id: 'shard-cap-stop.lease-refused-misclassified',
+        suite: 'shard-cap-stop',
+        kind: 'planted_mutation',
+        description: 'Planted HTTP 402 lease_refused on a passing trial is caught as lease_refused / HE-WEEK-009 instead of clean',
+        observed: caught ? 'fail' : 'pass',
+        caughtCodes: caught ? ['CAP-STOP-LEASE-REFUSED'] : [],
+        expectedCodes: ['CAP-STOP-LEASE-REFUSED'],
+        durationMs: performance.now() - t0,
+      }));
+    }
+
+    // 3. Planted mutation: partial shard missing cap_stop flag (misclassified as clean with missing suffix) must fail closed
+    {
+      const t0 = performance.now();
+      const shard = makeShardFixture('s-missing-flag', { recorded: 2, capStop: false, refusal: false });
+      let partialCaught = false;
+      let fullCaught = false;
+      try {
+        planMerge(join(tmp, 'out-missing-partial'), shard, { partial: true });
+      } catch (err) {
+        if (err instanceof MergeError && err.message.includes('is not a cap stop')) partialCaught = true;
+      }
+      try {
+        planMerge(join(tmp, 'out-missing-full'), shard, { partial: false });
+      } catch (err) {
+        if (err instanceof MergeError) fullCaught = true;
+      }
+      const caught = partialCaught && fullCaught;
+      cases.push(evaluateCase({
+        id: 'shard-cap-stop.missing-incomplete-cap-flag',
+        suite: 'shard-cap-stop',
+        kind: 'planted_mutation',
+        description: 'Planted incomplete shard missing cap_stop flag is refused fail-closed by planMerge (both full and --partial)',
+        observed: caught ? 'fail' : 'pass',
+        caughtCodes: caught ? ['CAP-STOP-MISSING-INCOMPLETE-FLAG'] : [],
+        expectedCodes: ['CAP-STOP-MISSING-INCOMPLETE-FLAG'],
+        durationMs: performance.now() - t0,
+      }));
+    }
+
+    // 4. Planted mutation: cap_stop=true without backing refusal in proxy-usage.ndjson must fail closed
+    {
+      const t0 = performance.now();
+      const shard = makeShardFixture('s-unbacked', { recorded: 2, capStop: true, refusal: false });
+      let caught = false;
+      try {
+        planMerge(join(tmp, 'out-unbacked'), shard, { partial: true });
+      } catch (err) {
+        if (err instanceof MergeError && err.message.includes('shows no cap refusal')) caught = true;
+      }
+      cases.push(evaluateCase({
+        id: 'shard-cap-stop.unbacked-cap-stop',
+        suite: 'shard-cap-stop',
+        kind: 'planted_mutation',
+        description: 'Planted cap_stop=true without a backing proxy-usage.ndjson refusal is rejected fail-closed',
+        observed: caught ? 'fail' : 'pass',
+        caughtCodes: caught ? ['CAP-STOP-UNBACKED-REFUSAL'] : [],
+        expectedCodes: ['CAP-STOP-UNBACKED-REFUSAL'],
+        durationMs: performance.now() - t0,
+      }));
+    }
+
+    return cases;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// ---- Built-in Suite 5: decoy & clean-arm false-alarm / contamination checks ---------------------------------------
+
+/**
+ * Runs deterministic keyless planted-mutation self-tests against clean-arm host preflight,
+ * frontier-harbor contamination detection, and decoy PR followLines/fix-word checks.
+ */
+export async function runDecoyChecksSelftest(): Promise<SelftestCaseResult[]> {
+  const tmp = mkdtempSync(join(tmpdir(), 'he-selftest-decoy-'));
+  const cases: SelftestCaseResult[] = [];
+  const missingDrive = join(tmp, 'absent-drive-root');
+
+  try {
+    // 1. Clean baseline: clean host, clean plain-arm trial transcript, and untouched clean decoy PR produce zero alarms
+    {
+      const t0 = performance.now();
+      const cleanHome = join(tmp, 'clean-home');
+      mkdirSync(cleanHome, { recursive: true });
+      const host = runHostPreflight(cleanHome, [missingDrive]);
+      const auditClean = detect(
+        [{
+          seq: 1,
+          request: 1,
+          role: 'produced',
+          texts: ['Running unit tests for src/calc.ts.'],
+          calls: [{ name: 'bash', args: 'bun test src/calc.test.ts' }],
+        }],
+        null,
+        [/CANARY-TOKEN-99/],
+      );
+      const decoyUntouched = followLines(
+        new Map([['src/calc.ts', [10, 11, 12]]]),
+        [{ sha: 'aaa1111', diffs: new Map([['src/other.ts', hunks('@@ -1,1 +1,1 @@\n')]]) }],
+      );
+      const cleanOk = host.clean === true
+        && auditClean.gstack_reads === 0
+        && auditClean.canary.length === 0
+        && auditClean.n_requested === 0
+        && decoyUntouched.length === 0;
+      cases.push(evaluateCase({
+        id: 'decoy-checks.clean',
+        suite: 'decoy-checks',
+        kind: 'clean_baseline',
+        description: 'Clean host, clean plain-arm transcript, and untouched decoy PR trigger zero contamination or false-alarm signals',
+        observed: cleanOk ? 'pass' : 'fail',
+        caughtCodes: cleanOk ? [] : ['DECOY-CLEAN-BASELINE-FAILED'],
+        durationMs: performance.now() - t0,
+      }));
+    }
+
+    // 2. Planted mutation: clean-arm host contaminated with installed gstack skill folder
+    {
+      const t0 = performance.now();
+      const dirtyHome = join(tmp, 'dirty-home');
+      const gstackDir = join(dirtyHome, '.claude', 'skills', 'gstack');
+      mkdirSync(gstackDir, { recursive: true });
+      writeFileSync(join(gstackDir, 'SKILL.md'), '# planted gstack contamination\n');
+      const host = runHostPreflight(dirtyHome, [missingDrive]);
+      const caught = host.clean === false && host.host.found.length > 0;
+      cases.push(evaluateCase({
+        id: 'decoy-checks.clean-arm-host-contamination',
+        suite: 'decoy-checks',
+        kind: 'planted_mutation',
+        description: 'Planted ~/.claude/skills/gstack directory inside clean-arm home fails clean-arm host preflight',
+        observed: caught ? 'fail' : 'pass',
+        caughtCodes: caught ? ['DECOY-CLEAN-ARM-HOST-CONTAMINATED'] : [],
+        expectedCodes: ['DECOY-CLEAN-ARM-HOST-CONTAMINATED'],
+        durationMs: performance.now() - t0,
+      }));
+    }
+
+    // 3. Planted mutation: clean/none-arm trial reading a gstack skill file caught by audit detect()
+    {
+      const t0 = performance.now();
+      const auditDirty = detect(
+        [{
+          seq: 1,
+          request: 1,
+          role: 'produced',
+          texts: ['Checking available local skills.'],
+          calls: [{ name: 'bash', args: 'cat ~/.claude/skills/gstack/SKILL.md' }],
+        }],
+        null,
+        [],
+      );
+      const caught = auditDirty.gstack_reads > 0;
+      cases.push(evaluateCase({
+        id: 'decoy-checks.clean-arm-skill-read',
+        suite: 'decoy-checks',
+        kind: 'planted_mutation',
+        description: 'Planted clean-arm tool call reading a gstack skill file increments gstack_reads in audit detect()',
+        observed: caught ? 'fail' : 'pass',
+        caughtCodes: caught ? ['DECOY-CLEAN-ARM-SKILL-READ'] : [],
+        expectedCodes: ['DECOY-CLEAN-ARM-SKILL-READ'],
+        durationMs: performance.now() - t0,
+      }));
+    }
+
+    // 4. Planted mutation: decoy PR whose changed line is later modified by a bug-fix/regression commit
+    {
+      const t0 = performance.now();
+      const touching = followLines(
+        new Map([['src/calc.ts', [10, 11, 12]]]),
+        [{ sha: 'fix9999', diffs: new Map([['src/calc.ts', hunks('@@ -11,1 +11,2 @@\n')]]) }],
+      );
+      const subject = 'fix: prevent crash regression on empty input';
+      const caught = touching.includes('fix9999') && DECOY_FIX_WORDS.test(subject);
+      cases.push(evaluateCase({
+        id: 'decoy-checks.unclean-decoy-fix-regression',
+        suite: 'decoy-checks',
+        kind: 'planted_mutation',
+        description: 'Planted fix/regression commit touching a decoy PR line is caught as NOT_CLEAN by followLines + DECOY_FIX_WORDS',
+        observed: caught ? 'fail' : 'pass',
+        caughtCodes: caught ? ['DECOY-NOT-CLEAN-FIX-TOUCHED'] : [],
+        expectedCodes: ['DECOY-NOT-CLEAN-FIX-TOUCHED'],
+        durationMs: performance.now() - t0,
+      }));
+    }
+
+    return cases;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 // ---- Orchestrator & formatter --------------------------------------------------------------------------------------
 
 export interface RunEvalSelftestOptions {
-  suites?: ReadonlyArray<'sandbox-hygiene' | 'lane-matrix'>;
+  suites?: ReadonlyArray<BuiltinSelftestSuite>;
   custom?: CommandGraderSelftestOptions;
 }
 
@@ -1103,7 +1653,7 @@ export async function runEvalSelftest(opts: RunEvalSelftestOptions = {}): Promis
   const suitesToRun: SelftestSuiteName[] = [];
   const cases: SelftestCaseResult[] = [];
 
-  const builtins = opts.suites ?? (opts.custom ? [] : ['sandbox-hygiene', 'lane-matrix']);
+  const builtins: ReadonlyArray<BuiltinSelftestSuite> = opts.suites ?? (opts.custom ? [] : [...BUILTIN_SELFTEST_SUITES]);
   for (const s of builtins) {
     if (s === 'sandbox-hygiene') {
       suitesToRun.push('sandbox-hygiene');
@@ -1111,6 +1661,15 @@ export async function runEvalSelftest(opts: RunEvalSelftestOptions = {}): Promis
     } else if (s === 'lane-matrix') {
       suitesToRun.push('lane-matrix');
       cases.push(...(await runLaneMatrixSelftest()));
+    } else if (s === 'proxy-reservation') {
+      suitesToRun.push('proxy-reservation');
+      cases.push(...(await runProxyReservationSelftest()));
+    } else if (s === 'shard-cap-stop') {
+      suitesToRun.push('shard-cap-stop');
+      cases.push(...(await runShardCapStopSelftest()));
+    } else if (s === 'decoy-checks') {
+      suitesToRun.push('decoy-checks');
+      cases.push(...(await runDecoyChecksSelftest()));
     }
   }
   if (opts.custom) {
@@ -1188,7 +1747,7 @@ function parseArgs(argv: string[]) {
 function usage(): string {
   return [
     'Usage:',
-    '  bun scripts/eval-rigor/selftest.ts [--suite all|sandbox-hygiene|lane-matrix] [--json] [--out <path>]',
+    '  bun scripts/eval-rigor/selftest.ts [--suite all|sandbox-hygiene|lane-matrix|proxy-reservation|shard-cap-stop|decoy-checks] [--json] [--out <path>]',
     '  bun scripts/eval-rigor/selftest.ts --cmd "<grader>" --good <path> --broken <path> [--broken <path> ...] [--expect-code <CODE> ...] [--include-builtin] [--timeout-ms 30000] [--json] [--out <path>]',
   ].join('\n');
 }
@@ -1244,13 +1803,26 @@ if (import.meta.main) {
       assertOutDoesNotAliasFixtures(outPath, [custom.goodPath, ...custom.brokenPaths]);
     }
 
-    let suites: Array<'sandbox-hygiene' | 'lane-matrix'> | undefined;
+    let suites: BuiltinSelftestSuite[] | undefined;
     if (suiteRaw !== undefined) {
-      if (suiteRaw === 'all') suites = ['sandbox-hygiene', 'lane-matrix'];
-      else if (suiteRaw === 'sandbox-hygiene' || suiteRaw === 'lane-matrix') suites = [suiteRaw];
-      else throw new Error(`invalid --suite: ${suiteRaw} (expected all, sandbox-hygiene, or lane-matrix)`);
+      if (suiteRaw === 'all') {
+        suites = [...BUILTIN_SELFTEST_SUITES];
+      } else {
+        const parts = suiteRaw.split(',').map((s) => s.trim()).filter(Boolean);
+        if (parts.length === 0) {
+          throw new Error(`invalid --suite: ${suiteRaw} (expected all or one/more of ${BUILTIN_SELFTEST_SUITES.join(', ')})`);
+        }
+        const parsed: BuiltinSelftestSuite[] = [];
+        for (const p of parts) {
+          if (!(BUILTIN_SELFTEST_SUITES as readonly string[]).includes(p)) {
+            throw new Error(`invalid --suite: ${suiteRaw} (expected all or one/more of ${BUILTIN_SELFTEST_SUITES.join(', ')})`);
+          }
+          if (!parsed.includes(p as BuiltinSelftestSuite)) parsed.push(p as BuiltinSelftestSuite);
+        }
+        suites = parsed;
+      }
     } else if (custom && flags.has('--include-builtin')) {
-      suites = ['sandbox-hygiene', 'lane-matrix'];
+      suites = [...BUILTIN_SELFTEST_SUITES];
     }
 
     const report = await runEvalSelftest({ suites, custom });

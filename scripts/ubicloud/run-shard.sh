@@ -1010,6 +1010,30 @@ PY
     [ -n "$replicate_to" ] || { echo "run-shard (ubicloud): --workload qm-driver needs --replicate-to (or UBI_REPLICATE_TO): the stage ledger, which counts every launch of a stage whatever its dest, lives there" >&2; exit 2; }
     UBI_LEASE_RESERVATION=$(python3 "$here/stage_ledger.py" launch "$root" "$commit" "$prereg" "$replicate_to" "$dest" "$lease" "$resume" "${UBI_LEASE_RESERVATION:-}" ${extra[@]+"${extra[@]}"}) || exit 2
   fi
+  # R152 mandatory pre-fleet fail-closed gates BEFORE creating any Ubicloud VM:
+  #   1. Keyless planted-bug selftest ($0 API)
+  #   2. 1-call live provider API key/quota preflight (401/402/403/429/5xx/empty-200 fail closed)
+  if [ "$install_check" -eq 0 ] && [ -f "$root/package.json" ]; then
+    [ -f "$root/scripts/eval-rigor/selftest.ts" ] || { echo "run-shard (ubicloud): HE-EVAL-001 refused: $root/scripts/eval-rigor/selftest.ts is missing. Nothing was created" >&2; exit 2; }
+    [ -f "$root/scripts/eval-rigor/api-preflight.ts" ] || { echo "run-shard (ubicloud): HE-EVAL-002 refused: $root/scripts/eval-rigor/api-preflight.ts is missing. Nothing was created" >&2; exit 2; }
+    mkdir -p "$dest"
+    (cd "$root" && bun scripts/eval-rigor/selftest.ts --json --out "$dest/preflight-selftest.json" >/dev/null) || { echo "run-shard (ubicloud): HE-EVAL-001 refused: keyless planted-bug selftest failed ($dest/preflight-selftest.json). Nothing was created" >&2; exit 2; }
+    if [ "$shard_harnesses" != cursor ]; then
+      api_gemini_route=native
+      for ((ei=0; ei<${#extra[@]}; ei++)); do
+        if [ "${extra[$ei]}" = "--gemini-cli-route" ] && [ $((ei + 1)) -lt ${#extra[@]} ]; then
+          api_gemini_route=${extra[$((ei + 1))]}
+        fi
+      done
+      api_prereg=$(mktemp)
+      printf '%s' "$prereg_text" > "$api_prereg"
+      api_rc=0
+      (cd "$root" && bun scripts/eval-rigor/api-preflight.ts --prereg "$api_prereg" --cells "$cells" --gemini-cli-route "$api_gemini_route" --json --out "$dest/preflight-api.json" >/dev/null) || api_rc=$?
+      rm -f "$api_prereg"
+      [ "$api_rc" -eq 0 ] || { echo "run-shard (ubicloud): HE-EVAL-002 refused: live provider API key/quota preflight exited $api_rc ($dest/preflight-api.json). Nothing was created" >&2; exit 2; }
+    fi
+  fi
+
   log "shard $name: commit $commit, run $run_id, cells $cells, lease \$$lease, ${scratch_prereg:+scratch }preregistration $prereg, $size${location:+ in $location}, dest $dest"
 
   # 2. a clean detached checkout to sync

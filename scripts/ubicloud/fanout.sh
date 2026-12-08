@@ -531,6 +531,7 @@ for name in names or [s['name'] for s in m['shards']]:
         (pilot and not (((r.get('projection') or {}).get('inputs') or {}).get('ledgers') or [])) and 'pilot receipt counted no --ledger (pass every prior ledger, or an empty SQLite ledger for a first pilot)',
         (not pilot and r.get('mode', 'counted') != 'counted') and 'ran in mode %r, not counted (a pilot receipt cannot launch a counted fan-out)' % r.get('mode'),
         r.get('verdict') not in ('pass', 'overridden') and 'verdict %s' % r.get('verdict'),
+        (isinstance(r.get('selftest'), dict) and r['selftest'].get('verdict') != 'pass') and 'selftest verdict %r, not pass' % (r['selftest'].get('verdict'),),
         age is None and 'its time %r is unreadable' % r.get('at'),
         age is not None and age > limit and 'it is %d minutes old (limit %d)' % (age // 60, limit // 60),
         age is not None and age < -300 and 'its time %s is in the future' % r.get('at'),
@@ -570,6 +571,13 @@ PY
 launch_check || exit 2
 mapfile -t head <<<"$flat"
 commit=${head[0]} prereg=${head[1]} dest=${head[2]} size=${head[3]} options=${head[4]}
+# R152 mandatory pre-fleet keyless planted-bug selftest before any Ubicloud VM call or paid launch.
+if [ "$dry" -eq 0 ] && [ "$sweep" -eq 0 ] && [ -f "$here/../../package.json" ] && [[ " $options " != *" --install-check "* ]]; then
+  repo_root=$(cd "$here/../.." && pwd)
+  [ -f "$repo_root/scripts/eval-rigor/selftest.ts" ] || { echo "fanout: HE-EVAL-001 refused before any VM call: $repo_root/scripts/eval-rigor/selftest.ts is missing" >&2; exit 2; }
+  mkdir -p "$dest"
+  (cd "$repo_root" && bun scripts/eval-rigor/selftest.ts --json --out "$dest/preflight-selftest.json" >/dev/null) || { echo "fanout: HE-EVAL-001 refused before any VM call: keyless planted-bug selftest failed ($dest/preflight-selftest.json); nothing launched" >&2; exit 2; }
+fi
 shards=("${head[@]:5}")
 n=${#shards[@]}
 case $size in standard-2) per=2 ;; standard-4) per=4 ;; standard-8) per=8 ;; standard-16) per=16 ;; standard-30) per=30 ;; standard-60) per=60 ;; *) per=16 ;; esac

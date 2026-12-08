@@ -1246,6 +1246,26 @@ async function main(argv: string[]) {
   });
   say(c, rec.message);
   if (plan.prereg.run_spend_stop_usd !== undefined) effectiveRunSpend(runRoot, { phase: a.phase, halfWay: half, go, runSpendStopUsd: plan.prereg.run_spend_stop_usd, runId: plan.prereg.run_id });
+  {
+    const { enforcePreLaunchGates } = await import('../../runner/preflight/gates.ts');
+    const { RunnerError } = await import('../../runner/errors.ts');
+    const pyModels = 'import json,sys; sys.path.insert(0, sys.argv[1]); import frontier_settings as f, week_arms as w; out=set();\nfor h,m,arm in json.loads(sys.argv[2]): out.update(f.slot_models(h, m)); out.update(w.slot_extra_models(arm))\nprint(",".join(sorted(out)))';
+    const slotRes = sh(['python3', '-c', pyModels, HERE, JSON.stringify(wrs.map((r) => [r.cell.harness, r.cell.model, r.cell.arm]))]);
+    const extraSlotModels = slotRes.code === 0 ? slotRes.out.trim().split(',').map((s) => s.trim()).filter(Boolean) : [];
+    const shardModels = [...new Set([...wrs.map((r) => r.cell.model), ...extraSlotModels])];
+    try {
+      await enforcePreLaunchGates({
+        models: shardModels,
+        skipApiReason: a.fake ? 'fake_upstream' : undefined,
+        selftestOutPath: join(dir, 'preflight-selftest.json'),
+        apiOutPath: join(dir, 'preflight-api.json'),
+        log: (line) => say(c, line),
+      });
+    } catch (e) {
+      if (e instanceof RunnerError) stop(e.code, e.message.replace(/^HE-[A-Z0-9-]+\s+/, ''));
+      throw e;
+    }
+  }
   if (!existsSync(join(a.venv, 'bin', 'harbor'))) stop('HE-WEEK-001', 'no Harbor at ' + a.venv + '/bin/harbor (install it as vm-run.sh does, from the pinned wheel)');
   c.gw = sh(['docker', 'network', 'inspect', 'bridge', '--format', '{{(index .IPAM.Config 0).Gateway}}']).out.trim();
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(c.gw)) stop('HE-WEEK-009', 'could not read the docker bridge gateway');

@@ -1041,7 +1041,7 @@ const RUNNER_VALUE_FLAGS = new Set([
   '--manifest', '--image', '--gbrain-image', '--gbrain-commit', '--ledger', '--sandbox-repo', '--cutoff-commit',
   '--cutoff-timestamp', '--pinned-clock', '--docker-network', '--harness-mode', '--harness-env', '--capture-upstream',
   '--capture-dns', '--task-half', '--adapter', '--lease-usd', '--max-output-tokens', '--preamble', '--ready-timeout-s',
-  '--turn-grace-s',
+  '--turn-grace-s', '--api-preflight-url',
 ]);
 const RUNNER_BOOL_FLAGS = new Set([
   '--sandbox-hygiene', '--check-egress', '--cursor-offline', '--resume', '--no-lease-grow', '--stop-on-cap', '--new-lease',
@@ -1158,6 +1158,8 @@ async function main(argv: string[]): Promise<number> {
     const sealed = sealedContextFor(loaded, flag, runDir);
     if (sealed) installSealedGuard(sealed, join(runDir, 'sealed-console.log'), 'preflight');
     if (sealed) console.log(`SEALED: root and receipt match the manifest's opening (set ${sealed.set}, receipt ${sealed.receipt_sha256.slice(0, 12)}); the world probe reads ${sealedBrain(sealed) ? `world ${String(sealed.receipt.world_sha256).slice(0, 12)}` : 'the public world (a repo set has none)'}`);
+    const { enforceSelftestGate, enforceApiPreflightGate } = await import('./preflight/gates.ts');
+    await enforceSelftestGate({ outPath: join(runDir, 'preflight-selftest.json'), log: (line) => console.log(line) });
     const missing = m.cells.filter(c => c.harness !== 'scripted' && !existsSync(join('harnesses', c.harness, 'pin.json'))).map(c => c.harness);
     if (missing.length) throw new RunnerError('HE-PIN-001', `no harnesses/<name>/pin.json for: ${[...new Set(missing)].join(', ')}; fix: add the pin before any cell runs`);
     for (const c of m.cells) { checkZeroConfig(c); checkCursorCell(c); }
@@ -1223,6 +1225,17 @@ async function main(argv: string[]): Promise<number> {
       console.log(`SLOT: cell ${c.id} slot ${r!.slot} (skill ${slot.skill_name}) passes slot-check, and ${copy} matches bundle_sha256 ${slot.bundle_sha256.slice(0, 12)}`);
     }
     for (const c of m.cells.filter((c) => setWorldPath(c))) console.log(`WORLD: cell ${c.id} (task set ${taskSetName(c)}, dev) reads the set world ${setWorldPath(c)} (${sha256Of(readFileSync(setWorldPath(c)!)).slice(0, 12)}) as its trial and grading world`);
+    let apiPreflightChecked = false;
+    const runApiPreflightOnce = async () => {
+      if (apiPreflightChecked) return;
+      await enforceApiPreflightGate({
+        manifest: m,
+        baseUrlSpecs: all('--api-preflight-url'),
+        outPath: join(runDir, 'preflight-api.json'),
+        log: (line) => console.log(line),
+      });
+      apiPreflightChecked = true;
+    };
     const gbrainCells = m.cells.filter((c) => c.gbrain);
     if (gbrainCells.length) {
       const setWorld = gbrainSetWorld(gbrainCells);
@@ -1266,6 +1279,7 @@ async function main(argv: string[]): Promise<number> {
       // one search must produce a forwarded /v1/embeddings line and no degraded stamp, else the semantic cells cannot run.
       const embeddedCells = gbrainCells.filter((c) => resolveGbrain(c.gbrain!).embeddings !== 'off');
       if (embeddedCells.length) {
+        await runApiPreflightOnce();
         if (!process.env.OPENAI_API_KEY) throw new RunnerError('HE-PROXY-001', `cells ${embeddedCells.map((c) => c.id).join(', ')} have embeddings on and OPENAI_API_KEY is not set in this shell; the metering proxy needs it to forward the sidecar's embedding calls (the sidecar never sees it)`);
         const { RunProxy, isEmbeddingLine, trialToken } = await import('./trial/proxy.ts');
         const proxy = await RunProxy.start({ runId: `${m.run_id}-preflight`, runDir: join(runDir, 'preflight-proxy'), ledgerPath: flag('--ledger') ?? join(runDir, 'ledger.sqlite'), leaseUsd: 0.05, allowModels: [pin.embeddings.model], reachableFromContainers: true, newRun: true });
@@ -1415,6 +1429,7 @@ async function main(argv: string[]): Promise<number> {
       });
       console.log(`SANDBOX-HYGIENE: verdict=${report.verdict} git=${report.checks.git_history.status} clock=${report.checks.clock.status} egress=${report.checks.egress.status} receipt=${join(runDir, 'sandbox-hygiene.json')}`);
     }
+    await runApiPreflightOnce();
     console.log(`PREFLIGHT: ok run=${m.run_id} trials=${m.trials.length}`);
     return 0;
   }
@@ -1529,6 +1544,16 @@ async function main(argv: string[]): Promise<number> {
       console.log(`TASK-HALF: half ${half} runs ${onlyTasks.length} tasks`);
       writeFileSync(join(dirname(path), 'task-half.json'), JSON.stringify({ half: Number(half), tasks: onlyTasks }) + '\n');
     }
+    const { enforcePreLaunchGates } = await import('./preflight/gates.ts');
+    await enforcePreLaunchGates({
+      manifest,
+      cells,
+      skipApiReason: capture ? 'capture_mode' : undefined,
+      baseUrlSpecs: all('--api-preflight-url'),
+      selftestOutPath: join(dirname(path), 'preflight-selftest.json'),
+      apiOutPath: join(dirname(path), 'preflight-api.json'),
+      log: sealed ? sealedProgress() : (line) => console.log(line),
+    });
     const { executeRun } = await import('./trial/run.ts');
     const result = await executeRun(manifest, path, {
       ...(onlyTasks ? { tasks: onlyTasks } : {}),
