@@ -69,6 +69,8 @@ export const STAGE0_FROM = '2026-12-02';
 export const JUDGE_PER_ARM_FROM = '2026-12-02';
 /** Date R138 family-weighted majority panel weighting starts (UTC YYYY-MM-DD). */
 export const FAMILY_WEIGHTED_FROM = '2026-12-02';
+/** Date the sibling prereg-harbor.json cap_usd <= Paid budget cross-check starts (UTC YYYY-MM-DD): plans frozen earlier keep prior rules. */
+export const HARBOR_CAP_CROSSCHECK_FROM = '2026-12-08';
 
 const MIN_LABELLED_BEFORE = 40;
 const MIN_LABELLED = 100;
@@ -2797,6 +2799,30 @@ export function resultsProblems(folder: string, cwd: string, spend: boolean): Pr
   return out;
 }
 
+/**
+ * Cross-check PREREGISTRATION.md "## Eval loop" Paid budget against a sibling prereg-harbor.json's cap_usd so
+ * amendments raising the Harbor cap (especially past the $500 Interim look / Cost projection threshold) cannot drift
+ * past the Markdown header check.
+ */
+export function harborCapProblems(text: string, folder: string, cwd: string): string[] {
+  const resolved = resolveFileInFolder(cwd, folder, 'prereg-harbor.json');
+  if (resolved.kind === 'missing') return [];
+  if (resolved.kind !== 'ok') return ['sibling prereg-harbor.json is invalid or symlinked'];
+  let parsed: unknown;
+  try { parsed = JSON.parse(readFileSync(resolved.file, 'utf8')); }
+  catch { return ['sibling prereg-harbor.json is not valid JSON']; }
+  if (!isRecord(parsed)) return ['sibling prereg-harbor.json is not a JSON object'];
+  const capUsd = parsed.cap_usd;
+  if (!isFiniteNumber(capUsd) || capUsd < 0) {
+    return ['sibling prereg-harbor.json has no valid non-negative numeric cap_usd'];
+  }
+  const budget = dollars(fields(sections(text).get('eval loop') ?? []).get('paid budget'));
+  if (budget !== null && capUsd > budget + 0.005) {
+    return [`sibling prereg-harbor.json sets cap_usd $${capUsd}, above "## Eval loop" Paid budget $${budget}; update Paid budget (and any >$${INTERIM_LOOK_ABOVE_USD} Interim look / Cost projection sections) before amending above it`];
+  }
+  return [];
+}
+
 export function readGrandfathered(cwd = process.cwd()): Set<string> {
   const bytes = readFileSync(join(cwd, GRANDFATHERED_PATH));
   const sha = createHash('sha256').update(bytes).digest('hex');
@@ -2851,6 +2877,7 @@ export function checkPractices(entries: ManifestEntry[], cwd = process.cwd(), op
       ...(frozen >= COST_PROJECTION_FROM ? receiptProblems(text, folder, cwd) : []),
       ...(frozen >= STAGE0_FROM ? stage0ReceiptProblems(text, folder, cwd, frozen) : []),
       ...(frozen >= JUDGE_PER_ARM_FROM ? judgeReceiptProblems(text, folder, cwd, frozen) : []),
+      ...(frozen >= HARBOR_CAP_CROSSCHECK_FROM ? harborCapProblems(text, folder, cwd) : []),
     ];
     for (const problem of planErrs) problems.push({ id: e.id, file: e.preregistration, problem });
   }

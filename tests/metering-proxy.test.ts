@@ -6,7 +6,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { BudgetRun, closeLedgers, closeRun, ledgerStatus, priceRequest, reservationUsd } from '../runner/ledger/budget-ledger.ts';
+import { boundedInputTokens, BudgetRun, closeLedgers, closeRun, ledgerStatus, priceRequest, PROXY_INPUT_BYTES_PER_TOKEN_BOUND, reservationUsd } from '../runner/ledger/budget-ledger.ts';
 import { isWildcardHost, MeteringProxy, parseProxyArgs, PROVIDER_ERROR_NOT_BILLED, ProxyControl, sseUsage, upstreamTrouble, type LeasePolicy } from '../runner/proxy/metering-proxy.ts';
 import { trialKey, trialToken } from '../runner/trial/proxy.ts';
 
@@ -139,7 +139,7 @@ describe('lease mode forwarding', () => {
     } finally { proxy.stop(); }
   });
 
-  test('the input reservation is bounded by request bytes, not bytes over three', async () => {
+  test('the input reservation is bounded by billed request bytes over two (not bytes over three, and not 1 token/byte)', async () => {
     const lease = BudgetRun.openLease({ runId: 'lease-e', leaseUsd: 1, ledgerPath: ledgerFile() });
     let reserved = 0;
     const up = fakeUpstream(() => new Response('no usage', { status: 200 }));
@@ -148,15 +148,21 @@ describe('lease mode forwarding', () => {
       const body = chat('gpt-4.1-mini', { messages: [{ role: 'user', content: 'x'.repeat(30_000) }] });
       await post('/c/openai/v1/chat/completions', body);
       reserved = JSON.parse(readFileSync(usageLog, 'utf8').trim()).reserved_usd;
-      const ledgerBound = reservationUsd(priceRequest('https://api.openai.com/v1/chat/completions', body)!);
-      expect(reserved).toBeGreaterThan(ledgerBound * 2.5);
+      const priced = priceRequest('https://api.openai.com/v1/chat/completions', body)!;
+      const ledgerBound = reservationUsd(priced);
+      const exactBound = reservationUsd({ ...priced, inputTokens: boundedInputTokens(priced, body, JSON.stringify(body)) });
+      expect(PROXY_INPUT_BYTES_PER_TOKEN_BOUND).toBe(2);
+      expect(reserved).toBeCloseTo(exactBound, 12);
+      expect(reserved).toBeGreaterThan(ledgerBound * 1.4);
+      expect(reserved).toBeLessThan(ledgerBound * 2.0);
       expect(ledgerStatus({ ledgerPath: lease.ledgerPath, runId: 'lease-e' }).run!.committed_usd).toBeCloseTo(reserved, 12);
     } finally { proxy.stop(); }
   });
 
   test('concurrent requests cannot overspend the lease', async () => {
     const body = chat('gpt-4.1-mini', { max_completion_tokens: 1000 });
-    const one = reservationUsd({ ...priceRequest('https://api.openai.com/v1/chat/completions', body)!, inputTokens: Buffer.byteLength(JSON.stringify(body)) + 64 });
+    const priced = priceRequest('https://api.openai.com/v1/chat/completions', body)!;
+    const one = reservationUsd({ ...priced, inputTokens: boundedInputTokens(priced, body, JSON.stringify(body)) });
     const leaseUsd = one * 7.5;
     const lease = BudgetRun.openLease({ runId: 'lease-f', leaseUsd, ledgerPath: ledgerFile() });
     const up = fakeUpstream(async () => { await Bun.sleep(20); return new Response('{}', { status: 200 }); });
@@ -536,7 +542,8 @@ describe('leases survive restarts without replay', () => {
     const seen: string[] = [];
     const upstream = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async req => { seen.push(req.headers.get('authorization') ?? ''); return Response.json({ id: 'no-usage' }); } });
     const body = chat('gpt-4.1-mini', { max_completion_tokens: 1000 });
-    const one = reservationUsd({ ...priceRequest('https://api.openai.com/v1/chat/completions', body)!, inputTokens: Buffer.byteLength(JSON.stringify(body)) + 64 });
+    const priced = priceRequest('https://api.openai.com/v1/chat/completions', body)!;
+    const one = reservationUsd({ ...priced, inputTokens: boundedInputTokens(priced, body, JSON.stringify(body)) });
     const leaseUsd = (one * 2.5).toFixed(6);
     const start = async () => {
       let stderr = '';

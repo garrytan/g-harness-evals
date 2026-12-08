@@ -14,7 +14,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { BudgetRun, CHAT_PRICE_OVERRIDES, closeLedgers, priceRequest, readLedger, reservationUsd } from '../runner/ledger/budget-ledger.ts';
+import { boundedInputTokens, BudgetRun, CHAT_PRICE_OVERRIDES, closeLedgers, priceRequest, PROXY_INPUT_BYTES_PER_TOKEN_BOUND, readLedger, reservationUsd } from '../runner/ledger/budget-ledger.ts';
 import { OPUS_CONTEXT_TOKENS, PANEL_MODEL, PLACEHOLDER_CEILINGS, boundRequestBody, capInputsFromLedger, classifyTermination, leaseUsd, ledgerSummary, panelCapAllows, panelOrder, proxyReservation, rMax, readUsage, spendFromUsage, type Spend } from '../scripts/gsta-135/lease.ts';
 import { wilson } from '../scripts/gsta-135/report.ts';
 import { PROVIDER_ERROR_NOT_BILLED } from '../runner/proxy/metering-proxy.ts';
@@ -29,24 +29,26 @@ const rows = (file: string) => readFileSync(file, 'utf8').split('\n').filter(Boo
 const ledgerClose = (ledger: string, leaseId: string) => spawnSync('bun', ['runner/ledger/budget-ledger.ts', 'close', '--budget-ledger', ledger, '--budget-run-id', leaseId], { cwd: ROOT, encoding: 'utf8' });
 
 describe('R_max and the lease', () => {
-  test('R_max is the reservation the proxy itself takes for the bound body: bytes/3 + 16 estimated, bounded below by body bytes + 64, cache-write premium, pinned output', () => {
+  test('R_max is the reservation the proxy itself takes for the bound body: bytes/3 + 16 estimated, bounded below by billed bytes/2 + 64, cache-write premium, pinned output', () => {
     const body = boundRequestBody({ model: PANEL_MODEL, maxTokens: PIN });
     const price = priceRequest('https://api.anthropic.com/v1/messages', body)!;
-    const bytes = Buffer.byteLength(JSON.stringify(body));
-    const proxyBounded = { ...price, inputTokens: Math.max(price.inputTokens, bytes + 64) };
+    const raw = JSON.stringify(body);
+    const bytes = Buffer.byteLength(raw);
+    const expectedTokens = boundedInputTokens(price, body, raw);
+    const proxyBounded = { ...price, inputTokens: expectedTokens };
     const r = rMax({ model: PANEL_MODEL, maxTokens: PIN });
     expect(r.r_max_usd).toBeCloseTo(reservationUsd(proxyBounded), 6);
     expect(price.inputTokens).toBeGreaterThanOrEqual(OPUS_CONTEXT_TOKENS);
-    expect(r.inputs.bounded_input_tokens).toBe(bytes + 64);
+    expect(r.inputs.bounded_input_tokens).toBe(Math.ceil(bytes / PROXY_INPUT_BYTES_PER_TOKEN_BOUND) + 64);
     expect(r.inputs.cache_write_premium).toBe(true);
     expect(r.inputs.input_rate_per_mtok).toBe(5);
     expect(r.inputs.output_usd).toBeCloseTo(PIN * 20 / 1e6, 9);
-    expect(r.r_max_usd).toBeCloseTo((bytes + 64) * 5 / 1e6 + 2.56, 6);
+    expect(r.r_max_usd).toBeCloseTo(expectedTokens * 5 / 1e6 + 2.56, 6);
     expect(leaseUsd(1, r.r_max_usd)).toBeCloseTo(1 + r.r_max_usd, 6);
     const synthetic = { model: PANEL_MODEL, max_tokens: 1000, messages: [{ role: 'user', content: 'hello' }] };
     const p2 = priceRequest('https://api.anthropic.com/v1/messages', synthetic)!;
     expect(p2.inputTokens).toBe(Math.ceil(Buffer.byteLength('user' + 'hello') / 3) + 16);
-    expect(proxyReservation(synthetic).bounded_input_tokens).toBe(Buffer.byteLength(JSON.stringify(synthetic)) + 64);
+    expect(proxyReservation(synthetic).bounded_input_tokens).toBe(boundedInputTokens(p2, synthetic, JSON.stringify(synthetic)));
     expect(proxyReservation(synthetic).cache_write_premium).toBe(false);
   });
   test.skipIf(!existsSync(DISCOVERY))('the discovery run\'s largest reservation is below R_max and its bodies stayed under the 3 bytes per token the bound assumes', () => {

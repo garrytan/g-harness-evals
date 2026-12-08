@@ -22,6 +22,8 @@ import {
   familyWeightedMajority,
   freezeDate,
   GRANDFATHERED_PATH,
+  HARBOR_CAP_CROSSCHECK_FROM,
+  harborCapProblems,
   ipwKappa,
   JUDGE_100_FROM,
   JUDGE_PER_ARM_FROM,
@@ -1814,6 +1816,74 @@ describe('Pass 1 review regressions: multiclass guard, stratified rescored_strat
       expect(stage0ReceiptProblems(md, folder, dir, MODERN)).toEqual([
         'the Stage-0 receipt stage0.json differs from its committed HEAD copy (commit or revert working-tree edits before running the check) (R139)',
       ]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('11. sibling prereg-harbor.json cap_usd cross-check catches Paid budget drift on plans frozen >= HARBOR_CAP_CROSSCHECK_FROM', () => {
+    expect(HARBOR_CAP_CROSSCHECK_FROM).toBe('2026-12-08');
+    const dir = mkdtempSync(join(tmpdir(), 'he-reg-harbor-cap-'));
+    try {
+      const folder = 'harbor-plan';
+      mkdirSync(join(dir, folder), { recursive: true });
+      const md500 = [
+        '# Harbor Plan',
+        '',
+        '## Eval loop',
+        '- Size: counted run',
+        '- Paid budget: $500',
+        '- Model judge: none',
+        '',
+        '## What the result changes',
+        '- Ship arm A if it passes.',
+        '- Keep arm B if arm A fails.',
+        '',
+        '## Stage 0',
+        '- Stage-0 spend: $9.00',
+        '- Unforced activation: 100.0%',
+        '- Baseline pass rate: 50.0%',
+        '- Plain-arm false-positive marker rate: 0.0%',
+        '',
+        '## Pilot',
+        '| Arm | Arm budget | Pilot cap |',
+        '|---|---|---|',
+        '| a | $250 | $25 |',
+        '| b | $250 | $25 |',
+        '- Part under test ran: yes',
+        '- Tasks can be supplied: yes',
+      ].join('\n');
+      writeFileSync(join(dir, folder, 'PREREGISTRATION.md'), md500);
+
+      // No prereg-harbor.json -> passes
+      expect(harborCapProblems(md500, folder, dir)).toEqual([]);
+      expect(checkPractices([entry(folder)], dir, { spend: false, grandfathered: new Set(), frozen: () => HARBOR_CAP_CROSSCHECK_FROM }).problems).toEqual([]);
+
+      // cap_usd <= Paid budget -> passes
+      writeFileSync(join(dir, folder, 'prereg-harbor.json'), JSON.stringify({ schema: 'frontier-harbor/1', cap_usd: 490, reserve_usd: 0 }));
+      expect(harborCapProblems(md500, folder, dir)).toEqual([]);
+      writeFileSync(join(dir, folder, 'prereg-harbor.json'), JSON.stringify({ schema: 'frontier-harbor/1', cap_usd: 500, reserve_usd: 0 }));
+      expect(harborCapProblems(md500, folder, dir)).toEqual([]);
+
+      // Amendment raising cap_usd above Paid budget ($680 > $500) -> rejected on >= 2026-12-08, grandfathered on 2026-12-07
+      writeFileSync(join(dir, folder, 'prereg-harbor.json'), JSON.stringify({ schema: 'frontier-harbor/1', cap_usd: 680, reserve_usd: 0 }));
+      const errs = harborCapProblems(md500, folder, dir);
+      expect(errs).toHaveLength(1);
+      expect(errs[0]).toContain('cap_usd $680');
+      expect(errs[0]).toContain('Paid budget $500');
+      expect(checkPractices([entry(folder)], dir, { spend: false, grandfathered: new Set(), frozen: () => HARBOR_CAP_CROSSCHECK_FROM }).problems.map(p => p.problem)).toEqual(errs);
+      expect(checkPractices([entry(folder)], dir, { spend: false, grandfathered: new Set(), frozen: () => '2026-12-07' }).problems).toEqual([]);
+
+      // Malformed JSON or invalid cap_usd -> fails closed
+      writeFileSync(join(dir, folder, 'prereg-harbor.json'), '{not-json');
+      expect(harborCapProblems(md500, folder, dir)).toEqual(['sibling prereg-harbor.json is not valid JSON']);
+      writeFileSync(join(dir, folder, 'prereg-harbor.json'), JSON.stringify({ schema: 'frontier-harbor/1', cap_usd: -10 }));
+      expect(harborCapProblems(md500, folder, dir)).toEqual(['sibling prereg-harbor.json has no valid non-negative numeric cap_usd']);
+
+      // Symlinked prereg-harbor.json -> fails closed
+      const outside = join(dir, 'outside.json');
+      writeFileSync(outside, JSON.stringify({ cap_usd: 100 }));
+      rmSync(join(dir, folder, 'prereg-harbor.json'));
+      symlinkSync(outside, join(dir, folder, 'prereg-harbor.json'));
+      expect(harborCapProblems(md500, folder, dir)).toEqual(['sibling prereg-harbor.json is invalid or symlinked']);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
