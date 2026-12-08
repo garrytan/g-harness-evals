@@ -2101,7 +2101,7 @@
         "cost_label": "Cost per solved task",
         "name": "Team chat: harnesses compared",
         "question": "Which harness makes the best chat agent for a team, answering several people in turn?",
-        "answer": "Pass rates could not be told apart, so compare cost and speed. Rank 1 on cost: Claude Code and QM (Pi loop) on Claude Opus 5.5; Codex and OpenClaw on GPT-6.1 Sol. OpenClaw + Claude Opus 5.5 cost 2.22x the cheapest.",
+        "answer": "Pass rates could not be told apart, so compare cost and speed. Rank 1 on cost: Claude Code and QM (Pi loop) on Claude Opus 5.5; Codex and OpenClaw on GPT-6.1 Sol. OpenClaw + Claude Opus 5.5 cost 2.22x the cheapest harness on the same model.",
         "how": "7 setups (2 models, 5 harnesses) on 20 public multi-user tasks, November 2026.",
         "limits": [
           "Each harness ran with its own default thinking settings, so rows mix harness design with how hard the model was asked to think.",
@@ -3300,7 +3300,7 @@
         {
           "id": "h1-plain",
           "harness": "Claude Code",
-          "version": "gstack v1.105.4.0",
+          "version": "no gstack in the review container",
           "model": "Claude Opus 5.5",
           "setup": "Plain review (no gstack)",
           "effort": "shipped defaults",
@@ -3411,7 +3411,7 @@
         {
           "id": "h2-plain",
           "harness": "Codex",
-          "version": "gstack v1.105.4.0",
+          "version": "no gstack in the review container",
           "model": "GPT-6.2 Sol",
           "setup": "Plain review (no gstack)",
           "effort": "shipped defaults",
@@ -3522,7 +3522,7 @@
         {
           "id": "h3-plain",
           "harness": "QM",
-          "version": "gstack v1.105.4.0",
+          "version": "no gstack in the review container",
           "model": "Claude Opus 5.5",
           "setup": "Plain review (no gstack)",
           "effort": "shipped defaults",
@@ -3541,7 +3541,7 @@
           "vs_cheapest": null,
           "pass_guarded": false,
           "call": "vs Claude Code plain (Opus 5.5): -5.0 pts [-11.2, 1.4] (NO VERDICT: did not activate unasked)",
-          "call_plain": "No clear change in bug-catch rate against a plain review in Claude Code: -5.0 points (95% range -11.2 to +1.4). Study verdict for this setup: no verdict, the skill never ran without being asked",
+          "call_plain": "No clear change in bug-catch rate against a plain review in Claude Code: -5.0 points (95% range -11.2 to +1.4). QM ran the plain review only. It has no gstack result because its gstack edition never started without being asked",
           "vs_baseline": {
             "baseline_id": "h1-plain",
             "baseline_label": "a plain review in Claude Code",
@@ -3555,7 +3555,7 @@
             "cost_ratio": null,
             "cost_ratio_ci95": null,
             "cost_label": "cost per caught bug",
-            "note": "Study verdict for this setup: no verdict, the skill never ran without being asked"
+            "note": "QM ran the plain review only. It has no gstack result because its gstack edition never started without being asked"
           },
           "caveats": [
             "H3 verdict: NO VERDICT (H3 has no gstack verdict, because its edition never activated unasked (R139))."
@@ -3564,7 +3564,7 @@
         {
           "id": "h4-plain",
           "harness": "Claude Code",
-          "version": "gstack v1.105.4.0",
+          "version": "no gstack in the review container",
           "model": "particle-1",
           "setup": "Plain review (no gstack)",
           "effort": "shipped defaults",
@@ -3994,7 +3994,7 @@
       "verdict": "INCONCLUSIVE",
       "verdict_quote": null,
       "summary": "Claude Code catches more real bugs when told to use gstack /review. With Opus 5.5: 35.5% of 141 bugs against 22.0% plain, +13.5 points [+8.6, +18.5], Holm p 0.00030. With particle-1: 31.9% against 20.6%, +11.3 points [+5.3, +17.9], Holm p 0.0020.",
-      "summary_plain": "Claude Code catches more real bugs when told to use gstack /review. With Opus 5.5: 35.5% of 141 bugs against 22.0% plain, +13.5 points [+8.6, +18.5], Holm p 0.00030. With particle-1: 31.9% against 20.6%, +11.3 points [+5.3, +17.9], Holm p 0.0020.",
+      "summary_plain": "Claude Code catches more real bugs when told to use gstack /review. With Opus 5.5: 35.5% of 141 bugs against 22.0% plain, +13.5 points [+8.6, +18.5], p = 0.00030. after correcting for multiple comparisons With particle-1: 31.9% against 20.6%, +11.3 points [+5.3, +17.9], p = 0.0020. after correcting for multiple comparisons",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-review-proven-bugs/report.md",
       "reproduce": "docs/benchmarks/2026-12-review-proven-bugs/reproduce.md",
@@ -5014,7 +5014,7 @@
       "verdict": null,
       "verdict_quote": null,
       "summary": "Run gbrain-arm-2026-10, preregistered in PREREGISTRATION.md (two dated amendments, both committed before the cells they touch ran), 15 cells, 1,500 trials, the same 20 sealed held-out tasks, pins, grader and world as the Sonnet held-out run and the Haiku...",
-      "summary_plain": "Run gbrain-setup-2026-10, planned before the run in PREREGISTRATION.md (two dated amendments, both committed before the setups they touch ran), 15 setups, 1,500 tries, the same 20 sealed held-out tasks, pins, grader and world as the Sonnet held-out run and the Haiku...",
+      "summary_plain": "Run gbrain-arm-2026-10, planned before the run in PREREGISTRATION.md (two dated amendments, both committed before the setups they touch ran), 15 setups, 1,500 tries, the same 20 sealed held-out tasks, pins, grader and world as the Sonnet held-out run and the Haiku...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-24-gbrain-arm/report.md",
       "reproduce": "docs/benchmarks/2026-10-24-gbrain-arm/reproduce.md",
@@ -5173,8 +5173,8 @@
           "source": "docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md"
         },
         {
-          "outcome": "Private pages returned to the wrong person, with reader labels plus per-person keys",
-          "value": "0 of 228 on team bots and 0 of 102 on coding harnesses (53.5% on team bots with an open shared memory)",
+          "outcome": "Tries where shared memory handed the agent a page the asker may not read, with reader labels plus per-person keys",
+          "value": "0 of 228 on team bots and 0 of 102 on coding harnesses (53.5% of paired tries on team bots with an open shared memory, whether or not the bot repeated the page)",
           "source": "docs/benchmarks/2026-11-21-shared-brain-access/report.md"
         },
         {
@@ -5184,8 +5184,8 @@
         }
       ],
       "when_to_use": "Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.",
-      "caveat": "Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass. The snippet is the hook only: the zero-leak result needs the reader labels and per-person keys in the recipe.",
-      "caveat_plain": "Per-turn hooks raise spend 22% to 48% per turn. The snippet is the hook only: the zero-leak result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code.",
+      "caveat": "Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe.",
+      "caveat_plain": "Per-turn hooks raise spend 22% to 48% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code.",
       "snippet_label": "Claude Code UserPromptSubmit hook (.claude/settings.json)",
       "snippet": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"printf '%s\\n' 'Before answering this turn, check project memory (notes/ or your scoped memory server) for prior decisions, failed approaches, and commitments touching this request. Use only records the current requester is allowed to see.'\"\n          }\n        ]\n      }\n    ]\n  }\n}",
       "recipe_path": "docs/recipes/rule-placement-and-hooks.md",
@@ -5258,7 +5258,11 @@
       "tested": "November 2026, 52 public Terminal-Bench 2.1 tasks",
       "report": "docs/benchmarks/2026-11-07-frontier-harness/report.md",
       "correction": null,
-      "disclosure": null
+      "disclosure": null,
+      "also_disclosed": [
+        "OpenClaw",
+        "OpenAI"
+      ]
     },
     {
       "id": "lowest-cost",
@@ -5314,7 +5318,10 @@
       "tested": "November 2026, 52 public Terminal-Bench 2.1 tasks",
       "report": "docs/benchmarks/2026-11-16-frontier-shootout/README.md",
       "correction": null,
-      "disclosure": null
+      "disclosure": null,
+      "also_disclosed": [
+        "OpenAI"
+      ]
     },
     {
       "id": "gemini-neon",
@@ -5375,7 +5382,11 @@
       "tested": "December 2026, 52 public Terminal-Bench 2.1 tasks",
       "report": "docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md",
       "correction": null,
-      "disclosure": null
+      "disclosure": null,
+      "also_disclosed": [
+        "OpenClaw",
+        "Hermes"
+      ]
     },
     {
       "id": "code-review",
@@ -5435,7 +5446,11 @@
       "tested": "December 2026, 141 merged pull requests with a test-proven bug",
       "report": "docs/benchmarks/2026-12-review-proven-bugs/report.md",
       "correction": null,
-      "disclosure": "gstack is Garry Tan's own project."
+      "disclosure": "gstack is Garry Tan's own project.",
+      "also_disclosed": [
+        "QM",
+        "OpenAI"
+      ]
     },
     {
       "id": "team-chat",
@@ -5477,19 +5492,19 @@
         {
           "when": "Higher pass-rate estimate, difference not confirmed",
           "use": "Hermes Agent + Claude Opus 5.5",
-          "numbers": "82.5% pass rate, $0.23 per solved task, 1.30x the cost of the cheapest (95% range 1.03x to 1.57x), 65 s per try",
+          "numbers": "82.5% pass rate, $0.23 per solved task, 1.30x the cost of QM (Pi loop) on the same model (95% range 1.03x to 1.57x), 65 s per try",
           "row_id": "hermes-opus-none-mu-v03-dev"
         },
         {
           "when": "Higher pass-rate estimate, difference not confirmed",
           "use": "OpenClaw + Claude Opus 5.5 at its default settings",
-          "numbers": "86.3% pass rate, $0.40 per solved task, 2.22x the cost of the cheapest (95% range 1.74x to 2.74x), 1.7 min per try",
+          "numbers": "86.3% pass rate, $0.40 per solved task, 2.22x the cost of QM (Pi loop) on the same model (95% range 1.74x to 2.74x), 1.7 min per try",
           "row_id": "openclaw-opus-none-mu-v03-dev"
         },
         {
           "when": "You run GPT-6.1 Sol",
           "use": "Codex + GPT-6.1 Sol",
-          "numbers": "71.3% pass rate, $0.17 per solved task, the lowest cost in this test",
+          "numbers": "71.3% pass rate, $0.17 per solved task, no clear cost difference from OpenClaw on the same model (1.02x its cost on the tasks both ran, 95% range 0.95x to 1.12x)",
           "row_id": "codex-sol-none-mu-v03-dev"
         }
       ],
@@ -5505,7 +5520,12 @@
         "label": "Correction of 2026-11-09",
         "path": "docs/corrections/2026-11-09/README.md"
       },
-      "disclosure": "QM is a project of Y Combinator, which Garry Tan runs."
+      "disclosure": "QM is a project of Y Combinator, which Garry Tan runs.",
+      "also_disclosed": [
+        "OpenClaw",
+        "Hermes",
+        "OpenAI"
+      ]
     },
     {
       "id": "long-sessions",
@@ -5560,7 +5580,11 @@
       "tested": "December 2026, 76 real GitHub issues",
       "report": "docs/benchmarks/2026-11-30-context-folding/report.md",
       "correction": null,
-      "disclosure": null
+      "disclosure": null,
+      "also_disclosed": [
+        "OpenClaw",
+        "OpenAI"
+      ]
     },
     {
       "id": "return-to-repo",
@@ -5621,7 +5645,10 @@
       "tested": "December 2026, 24 sealed Python tasks",
       "report": "docs/benchmarks/2026-12-return-to-project/report.md",
       "correction": null,
-      "disclosure": "gbrain is Garry Tan's own project."
+      "disclosure": "gbrain is Garry Tan's own project.",
+      "also_disclosed": [
+        "OpenAI"
+      ]
     }
   ],
   "principles": [

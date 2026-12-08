@@ -49,7 +49,10 @@ export interface SiteDecision {
   report: string;
   /** A published correction that changed a number shown in this pick. */
   correction: { label: string; path: string } | null;
+  /** The disclosure line printed in full on the pick: the project the pick itself is about. */
   disclosure: string | null;
+  /** Other disclosure subjects named in the pick or its alternatives; the page links their lines. */
+  also_disclosed: string[];
 }
 
 export interface SitePrinciple {
@@ -101,7 +104,7 @@ export function plainify(s: string): string {
     .replace(/\s*\((?:[\d.]+ to [\d.]+|[\d.]+) at the first Holm step\)/g, '')
     .replace(/Holm non-inferiority p\s*=\s*/g, 'no-worse-than test p = ')
     .replace(/Holm-adjusted p\s*=?\s*/g, 'corrected p = ')
-    .replace(/,?\s*Holm p\s*=\s*([\d.]+)/g, ', p = $1 after correcting for multiple comparisons')
+    .replace(/,?\s*Holm p\s*=?\s*([\d.]+)/g, ', p = $1 after correcting for multiple comparisons')
     .replace(/\beffort-pinned at high effort\b/g, 'with the same high reasoning effort')
     .replace(/\beffort-pinned: high\b/g, 'same high reasoning effort for every harness')
     .replace(/\bnot effort-pinned\b/g, 'not matched on reasoning effort')
@@ -114,15 +117,15 @@ export function plainify(s: string): string {
     .replace(/\bin every cell\b/g, 'in every setup')
     .replace(/\bIncomplete cell\b/g, 'Incomplete setup')
     .replace(/\bCell verdicts\b/g, 'Per-setup verdicts')
-    .replace(/\bcells\b/g, 'setups')
-    .replace(/\bcell\b/g, 'setup')
-    .replace(/\bCells\b/g, 'Setups')
-    .replace(/\bCell\b/g, 'Setup')
-    .replace(/\barms\b/g, 'setups')
-    .replace(/\barm\b/g, 'setup')
-    .replace(/\btrials\b/g, 'tries')
-    .replace(/\btrial\b/g, 'try')
-    .replace(/\bTrials\b/g, 'Tries')
+    .replace(/\bcells\b(?!-)/g, 'setups')
+    .replace(/\bcell\b(?!-)/g, 'setup')
+    .replace(/\bCells\b(?!-)/g, 'Setups')
+    .replace(/\bCell\b(?!-)/g, 'Setup')
+    .replace(/\barms\b(?!-)/g, 'setups')
+    .replace(/\barm\b(?!-)/g, 'setup')
+    .replace(/\btrials\b(?!-)/g, 'tries')
+    .replace(/\btrial\b(?!-)/g, 'try')
+    .replace(/\bTrials\b(?!-)/g, 'Tries')
     .replace(/\bpts\b/g, 'points')
     .replace(/\bsafety_stop marker\b/g, 'safety-stop marker')
     .replace(/\s+/g, ' ')
@@ -231,7 +234,7 @@ const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six'];
 const RANK_RULE = 'Among the setups that share rank 1 on cost per solved task for their model (no other harness on that model is clearly cheaper; see Methods), the one with the highest pass rate.';
 
 export function buildDecisions(bs: SiteBenchmark[], disclosures: string[]): SiteDecision[] {
-  const out: SiteDecision[] = [];
+  const out: Omit<SiteDecision, 'also_disclosed'>[] = [];
 
   // 1. Daily coding: the rank-1 setup with the highest pass rate in the fixed-model harness comparison.
   {
@@ -500,6 +503,12 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[]): Site
     const cheapestSame = need(sameModel.find((r) => r.cheapest), 'team chat: cheapest on model');
     const dearest = maxBy(b.rows.filter((r) => r.vs_cheapest?.ratio), (r) => r.vs_cheapest!.ratio!);
     const otherModel = rank1.filter((r) => r.model !== pick.model);
+    const otherModelCost = (r: SiteBenchmarkRow): string => {
+      const low = need(b.rows.find((x) => x.model === r.model && x.cheapest), 'team chat: cheapest on the other model');
+      return r.vs_cheapest?.ratio
+        ? `no clear cost difference from ${low.harness} on the same model (${fmtTimes(r.vs_cheapest.ratio)} its cost on the tasks both ran${r.vs_cheapest.ci95 ? `, 95% range ${timesRange(r.vs_cheapest.ci95)}` : ''})`
+        : 'the cheapest harness on that model';
+    };
     const d = b.design;
     const noGap = b.rows.every((r) => /^(can't tell apart from|interval only)/.test(r.call));
     const quicker = sameModel.filter((r) => r.wall_median_s !== null && Math.round(r.wall_median_s) < Math.round(need(pick.wall_median_s, 'team time'))).length;
@@ -552,13 +561,13 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[]): Site
         ...higher.map((r) => ({
           when: 'Higher pass-rate estimate, difference not confirmed',
           use: `${setupLabel(r)}${r.id === dearest.id ? ' at its default settings' : ''}`,
-          numbers: `${numbers(r)}${r.vs_cheapest?.ratio ? `, ${fmtTimes(r.vs_cheapest.ratio)} the cost of the cheapest${r.vs_cheapest.ci95 ? ` (95% range ${timesRange(r.vs_cheapest.ci95)})` : ''}` : ''}, ${fmtTime(need(r.wall_median_s, 'time'))} per try`,
+          numbers: `${numbers(r)}${r.vs_cheapest?.ratio ? `, ${fmtTimes(r.vs_cheapest.ratio)} the cost of ${cheapestSame.harness} on the same model${r.vs_cheapest.ci95 ? ` (95% range ${timesRange(r.vs_cheapest.ci95)})` : ''}` : ''}, ${fmtTime(need(r.wall_median_s, 'time'))} per try`,
           row_id: r.id,
         })),
-        ...otherModel.slice(0, 1).map((r) => ({ when: `You run ${modelFull(r.model)}`, use: setupLabel(r), numbers: `${numbers(r)}${minBy(priced(b.rows), (x) => x.usd_per_solved).id === r.id ? ', the lowest cost in this test' : ''}`, row_id: r.id })),
+        ...otherModel.slice(0, 1).map((r) => ({ when: `You run ${modelFull(r.model)}`, use: setupLabel(r), numbers: `${numbers(r)}, ${otherModelCost(r)}`, row_id: r.id })),
         ...(higher.some((r) => r.id === dearest.id)
           ? []
-          : [{ when: 'Skip', use: `${setupLabel(dearest)} at its default settings`, numbers: `${fmtTimes(dearest.vs_cheapest!.ratio!)} the cost of the cheapest${dearest.vs_cheapest!.ci95 ? ` (95% range ${timesRange(dearest.vs_cheapest!.ci95)})` : ''}, ${fmtTime(need(dearest.wall_median_s, 'dearest time'))} per try`, row_id: dearest.id }]),
+          : [{ when: 'Skip', use: `${setupLabel(dearest)} at its default settings`, numbers: `${fmtTimes(dearest.vs_cheapest!.ratio!)} the cost of the cheapest harness on the same model${dearest.vs_cheapest!.ci95 ? ` (95% range ${timesRange(dearest.vs_cheapest!.ci95)})` : ''}, ${fmtTime(need(dearest.wall_median_s, 'dearest time'))} per try`, row_id: dearest.id }]),
       ],
       watch_out: [
         `Small test: ${need(d.tasks, 'tasks')} public tasks, ${need(d.same_everywhere, 'same')} of which came out the same for every setup. It could not detect pass-rate gaps smaller than ${need(d.detectable_gap_pts, 'gap')[0].toFixed(1)} to ${d.detectable_gap_pts![1].toFixed(1)} points.`,
@@ -688,7 +697,26 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[]): Site
     });
   }
 
-  return out;
+  return out.map((d) => ({ ...d, also_disclosed: alsoDisclosed(d, disclosures) }));
+}
+
+/** Who we must disclose a tie to, by the names a pick shows. The same subjects scripts/scoreboard/build.ts requires of a scoreboard run. */
+const DISCLOSURE_SUBJECTS: [RegExp, string, RegExp][] = [
+  [/openclaw/i, 'OpenClaw', /benefactor of OpenClaw/],
+  [/hermes/i, 'Hermes', /investor in Hermes/],
+  [/\bqm\b/i, 'QM', /^Disclosure: QM is/],
+  [/\bgpt|openai|codex/i, 'OpenAI', /^Disclosure: OpenAI began/],
+  [/particle/i, 'Particle', /investor in Particle/],
+  [/gstack/i, 'gstack', /^gstack is/],
+  [/gbrain/i, 'gbrain', /^gbrain is/],
+];
+
+/** The disclosure subjects named in a pick or its alternatives whose line the pick does not already print in full. */
+function alsoDisclosed(d: Omit<SiteDecision, 'also_disclosed'>, lines: string[]): string[] {
+  const named = [d.pick, d.headline, ...d.alternatives.map((a) => a.use)].join(' ; ');
+  return DISCLOSURE_SUBJECTS
+    .filter(([subject, , line]) => subject.test(named) && need(lines.find((l) => line.test(l)), `no disclosure matching ${line}`).replace(/^Disclosure:\s*/, '') !== d.disclosure)
+    .map(([, name]) => name);
 }
 
 const overlapTop = (rows: SiteBenchmarkRow[]): { top: SiteBenchmarkRow; tied: number } => {
@@ -774,7 +802,7 @@ export function benchmarkPlain(b: SiteBenchmark): BenchmarkPlain {
         ...base,
         name: 'Team chat: harnesses compared',
         question: 'Which harness makes the best chat agent for a team, answering several people in turn?',
-        answer: `Pass rates could not be told apart, so compare cost and speed. Rank 1 on cost: ${rank1ByModel(b)}. ${setupLabel(dear)} cost ${fmtTimes(dear.vs_cheapest!.ratio!)} the cheapest.`,
+        answer: `Pass rates could not be told apart, so compare cost and speed. Rank 1 on cost: ${rank1ByModel(b)}. ${setupLabel(dear)} cost ${fmtTimes(dear.vs_cheapest!.ratio!)} the cheapest harness on the same model.`,
         how: sizeLine(b, 'public multi-user tasks'),
         limits: ['Each harness ran with its own default thinking settings, so rows mix harness design with how hard the model was asked to think.', ...gapLimit()],
       };

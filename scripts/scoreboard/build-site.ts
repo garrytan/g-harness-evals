@@ -814,6 +814,9 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
           ? 'the skill never ran without being asked'
           : null;
     const verdictNote = plainReason ? `Study verdict for this setup: ${verdictLabel.toLowerCase()}, ${plainReason}` : null;
+    const versusNote = verdictRule.includes('never activated')
+      ? `${prettifyHarness(c.harness)} ran the plain review only. It has no gstack result because its gstack edition never started without being asked`
+      : verdictNote;
     const referenceCell = ana.cells.find((x) => x.harness === 'claude-code' && x.model === c.model && x.cell !== c.cell);
     const plainArm = c.arms.find((x) => x.arm === 'plain');
 
@@ -836,7 +839,7 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
           cost_ratio: costRatio,
           cost_ratio_ci95: null,
           cost_label: 'cost per caught bug',
-          note: a.arm === 'installed' ? null : verdictNote,
+          note: a.arm === 'installed' ? null : versus ? versusNote : verdictNote,
         };
       }
       if (a.arm === 'plain') {
@@ -859,7 +862,7 @@ function buildReviewProvenBugsBenchmark(root: string): SiteBenchmark {
       rows.push({
         id: `${c.cell.toLowerCase()}-${a.arm}`,
         harness: prettifyHarness(c.harness),
-        version: 'gstack v1.105.4.0',
+        version: a.arm === 'plain' ? 'no gstack in the review container' : 'gstack v1.105.4.0',
         model: prettifyModel(c.model),
         setup: setupNames[a.arm] ?? a.arm,
         effort: 'shipped defaults',
@@ -1143,12 +1146,12 @@ function compileRecipes(root: string): SiteRecipe[] {
       results: [
         { outcome: 'Rule followed with a per-turn hook, on Codex, Hermes Agent and OpenClaw with GPT-6.2 Sol', value: '30 of 30 turns each (0 to 4 of 30 with no rule)', source: 'docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md' },
         { outcome: 'The same rule in Claude Code with Claude Opus 5.5, which the snippet below is for', value: '22 of 30 with the per-turn hook, 29 of 30 in the system prompt (14 of 30 with no rule)', source: 'docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md' },
-        { outcome: 'Private pages returned to the wrong person, with reader labels plus per-person keys', value: '0 of 228 on team bots and 0 of 102 on coding harnesses (53.5% on team bots with an open shared memory)', source: 'docs/benchmarks/2026-11-21-shared-brain-access/report.md' },
+        { outcome: 'Tries where shared memory handed the agent a page the asker may not read, with reader labels plus per-person keys', value: '0 of 228 on team bots and 0 of 102 on coding harnesses (53.5% of paired tries on team bots with an open shared memory, whether or not the bot repeated the page)', source: 'docs/benchmarks/2026-11-21-shared-brain-access/report.md' },
         { outcome: 'Proven bugs caught when Claude Code is told to run /review, Claude Opus 5.5', value: '+13.5 points (95% range +8.6 to +18.5), 35.5% against 22.0%', source: 'docs/benchmarks/2026-12-review-proven-bugs/report.md' },
       ],
       when_to_use: 'Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.',
-      caveat: 'Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass. The snippet is the hook only: the zero-leak result needs the reader labels and per-person keys in the recipe.',
-      caveat_plain: 'Per-turn hooks raise spend 22% to 48% per turn. The snippet is the hook only: the zero-leak result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code.',
+      caveat: 'Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe.',
+      caveat_plain: 'Per-turn hooks raise spend 22% to 48% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code.',
       snippet_label: 'Claude Code UserPromptSubmit hook (.claude/settings.json)',
       snippet_match: /UserPromptSubmit/,
       recipe_path: 'docs/recipes/rule-placement-and-hooks.md',

@@ -13,6 +13,8 @@ const REPO = 'https://github.com/garrytan/g-harness-evals';
 const blob = (data: SiteData, path: string): string => data.repo_blob_base + path;
 const ext = 'target="_blank" rel="noopener noreferrer"';
 
+const listOf = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
 /** Disclosure lines for the page, leaving out a line whose whole text is repeated inside a longer one. */
 function disclosureItems(lines: string[]): string[] {
   const clean = lines.map((d) => d.replace(/^Disclosure:\s*/, ''));
@@ -71,7 +73,7 @@ function renderGuide(data: SiteData): string {
                 </ul>
               </div>
             </div>
-            <p class="panel-meta"><strong>Tested:</strong> ${esc(d.tested)}. <strong>How this pick is chosen:</strong> ${esc(d.rule)}${d.disclosure ? ` <strong>Conflict of interest:</strong> ${esc(d.disclosure)}` : ''}</p>
+            <p class="panel-meta"><strong>Tested:</strong> ${esc(d.tested)}. <strong>How this pick is chosen:</strong> ${esc(d.rule)}${d.disclosure || d.also_disclosed.length ? ` <strong>Conflict of interest:</strong>${d.disclosure ? ` ${esc(d.disclosure)}` : ''}${d.also_disclosed.length ? ` The authors' <a href="#conflicts">disclosed ties</a> ${d.disclosure ? 'also ' : ''}cover ${esc(listOf(d.also_disclosed))}, named on this card.` : ''}` : ''}</p>
           </div>
         </article>`;
     })
@@ -199,7 +201,7 @@ ${renderGuide(data)}
             <label class="control">
               <span class="control-label">Test</span>
               <select id="bench-select" class="select-input" aria-label="Choose a test">
-                ${data.benchmarks.map((b) => `<option value="${esc(b.id)}">${esc(b.plain.name)}</option>`).join('\n                ')}
+                ${data.benchmarks.map((b) => `<option value="${esc(b.id)}"${b.id === (data.decisions[0]?.benchmark_id ?? data.benchmarks[0]?.id) ? ' selected' : ''}>${esc(b.plain.name)}</option>`).join('\n                ')}
               </select>
             </label>
             <label class="control" id="model-control">

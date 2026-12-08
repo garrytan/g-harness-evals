@@ -18,7 +18,7 @@
   var OUTCOMES = { 'KEEP': 'Worked', 'CUT-CANDIDATE': 'Did not beat the baseline', 'FIX-METHOD': 'Test needs fixing', 'INCONCLUSIVE': 'Inconclusive' };
   var SVG_NS = 'http://www.w3.org/2000/svg';
 
-  var state = { data: null, benchId: null, model: 'all', rowId: null, showCi: false, sortKey: 'cost', sortDir: 1 };
+  var state = { data: null, benchId: null, model: 'all', rowId: null, showCi: false, sortKey: 'cost', sortDir: 1, pending: null };
 
   function el(id) { return document.getElementById(id); }
   function esc(s) {
@@ -101,8 +101,10 @@
   function initJumps() {
     document.addEventListener('click', function (ev) {
       var a = ev.target.closest ? ev.target.closest('[data-jump]') : null;
-      if (!a || !state.data) return;
-      selectBench(a.getAttribute('data-jump'), a.getAttribute('data-row'));
+      if (!a) return;
+      var want = { bench: a.getAttribute('data-jump'), row: a.getAttribute('data-row') };
+      if (!state.data) { state.pending = want; el('bench-select').value = want.bench; return; }
+      selectBench(want.bench, want.row);
     });
   }
 
@@ -114,14 +116,17 @@
       if (!code) return;
       var text = code.textContent;
       function done() { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 1500); }
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done, function () {});
-      } else {
+      function failed() { btn.textContent = 'Select and copy by hand'; setTimeout(function () { btn.textContent = 'Copy'; }, 2500); }
+      function byHand() {
         var ta = document.createElement('textarea');
         ta.value = text; document.body.appendChild(ta); ta.select();
-        try { document.execCommand('copy'); done(); } catch (e) {}
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
         document.body.removeChild(ta);
+        if (ok) done(); else failed();
       }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, byHand);
+      else byHand();
     });
   }
 
@@ -405,7 +410,7 @@
     pts.slice().sort(function (a, c) { return (callouts.indexOf(a.id) >= 0 ? 1 : 0) - (callouts.indexOf(c.id) >= 0 ? 1 : 0); }).forEach(function (r) {
       var q = pos[r.id];
       var c = svgEl('circle', {
-        cx: q.x, cy: q.y, r: radius, fill: series.color(r), tabindex: 0, role: 'button',
+        cx: q.x, cy: q.y, r: radius, fill: series.color(r), tabindex: 0, role: 'button', 'data-id': r.id,
         'class': 'pt' + (dense && callouts.indexOf(r.id) < 0 ? ' is-dim' : ''), 'aria-label': fullName(r) + ': ' + fmtPct(r.pass_rate) + ', ' + fmtUsd(r.usd_per_solved)
       });
       c.addEventListener('click', function () { selectRow(r.id); });
@@ -503,7 +508,13 @@
 
   function selectRow(id) {
     state.rowId = id;
+    var hadFocus = document.activeElement && el('chart').contains(document.activeElement);
     renderChart();
+    if (hadFocus) {
+      Array.prototype.forEach.call(el('chart').querySelectorAll('circle.pt'), function (c) {
+        if (c.getAttribute('data-id') === id && c.focus) c.focus();
+      });
+    }
     renderDetail();
     Array.prototype.forEach.call(document.querySelectorAll('#rows-body tr'), function (tr) {
       tr.classList.toggle('is-selected', tr.getAttribute('data-id') === id);
@@ -535,7 +546,7 @@
     else if (r.wall_median_s !== null) stats.push({ k: 'Typical time per try', v: fmtTime(r.wall_median_s), d: 'median, ' + Math.round(r.wall_median_s) + ' seconds' });
     else stats.push({ k: 'Cost per try', v: fmtUsd(r.usd_per_trial), d: 'solved or not' });
     var notes = [];
-    if (r.vs_cheapest && r.vs_cheapest.ratio) notes.push('Costs ' + fmtTimes(r.vs_cheapest.ratio) + ' the cheapest harness on this model' + (r.vs_cheapest.ci95 ? ' (95% range ' + fmtTimes(r.vs_cheapest.ci95[0]) + ' to ' + fmtTimes(r.vs_cheapest.ci95[1]) + ')' : '') + '.');
+    if (r.vs_cheapest && r.vs_cheapest.ratio) notes.push('Costs ' + fmtTimes(r.vs_cheapest.ratio) + ' the cheapest harness on this model, on the tasks both ran' + (r.vs_cheapest.ci95 ? ' (95% range ' + fmtTimes(r.vs_cheapest.ci95[0]) + ' to ' + fmtTimes(r.vs_cheapest.ci95[1]) + ')' : '') + '.');
     else if (r.cheapest) notes.push('Cheapest harness on this model.');
     if (typeof r.original_pass_rate === 'number') notes.push('Regraded after a published correction. First published as ' + fmtPct(r.original_pass_rate) + '.');
     if (r.cost_corrected && r.original_usd_per_solved !== null) notes.push('Cost recomputed after a published correction. First published as ' + fmtUsd(r.original_usd_per_solved) + '.');
@@ -544,7 +555,7 @@
       '<p class="detail-kicker">Selected setup</p>' +
       '<h3 class="detail-title">' + esc(r.harness + ' + ' + fullModel(r.model)) + '</h3>' +
       (tagsFor(b, r) ? '<p class="detail-tags">' + tagsFor(b, r) + '</p>' : '') +
-      '<p class="detail-sub">' + (isPlain(r) ? 'Installed as shipped, no add-ons' : esc(shortSetup(r.setup).replace(/^./, function (c) { return c.toUpperCase(); }))) + ', version ' + esc(r.version) + '</p>' +
+      '<p class="detail-sub">' + (isPlain(r) ? 'Installed as shipped, no add-ons' : esc(shortSetup(r.setup).replace(/^./, function (c) { return c.toUpperCase(); }))) + (/^no /.test(r.version) ? ', ' : ', version ') + esc(r.version) + '</p>' +
       '<dl class="detail-stats">' + stats.map(function (s) {
         return '<div class="stat"><dt>' + esc(s.k) + '</dt><dd class="stat-value">' + esc(s.v) + '</dd><dd class="stat-detail">' + esc(s.d) + '</dd></div>';
       }).join('') + '</dl>' +
@@ -568,10 +579,13 @@
     if (hasSecondary) cols.push({ key: 'secondary', label: 'Return score', sort: function (r) { return r.secondary_metric ? r.secondary_metric.value : -1; } });
     if (hasTime) cols.push({ key: 'time', label: 'Time per try', sort: function (r) { return r.wall_median_s === null ? Infinity : r.wall_median_s; } });
     cols.push({ key: 'verdict', label: 'Verdict' });
-    var sortCol = cols.filter(function (c) { return c.key === state.sortKey && c.sort; })[0] || cols[3];
+    var sortCol = cols.filter(function (c) { return c.key === state.sortKey && c.sort; })[0];
+    if (!sortCol) { sortCol = cols[3]; state.sortKey = 'cost'; state.sortDir = 1; }
     var sortSelect = el('sort-select');
     sortSelect.innerHTML = cols.filter(function (c) { return c.sort; }).map(function (c) {
-      return '<option value="' + c.key + '">' + esc(c.label) + (c.key === 'pass' || c.key === 'secondary' ? ', highest first' : ', lowest first') + '</option>';
+      var natural = c.key === 'pass' || c.key === 'secondary' ? -1 : 1;
+      var dir = c.key === sortCol.key ? state.sortDir : natural;
+      return '<option value="' + c.key + '">' + esc(c.label) + (dir < 0 ? ', highest first' : ', lowest first') + '</option>';
     }).join('');
     sortSelect.value = sortCol.key;
     rows.sort(function (a, c) { return (sortCol.sort(a) - sortCol.sort(c)) * state.sortDir || a.id.localeCompare(c.id); });
@@ -679,20 +693,31 @@
     });
     el('report-search').addEventListener('input', renderReports);
     el('report-outcome').addEventListener('change', renderReports);
+    if (el('reports').open) { done = true; renderReports(); }
   }
 
   initTheme();
   initGuide();
   initCopy();
   initJumps();
-  fetch('./data.json').then(function (res) { return res.json(); }).then(function (data) {
+  fetch('./data.json').then(function (res) {
+    if (!res.ok) throw new Error('data.json: HTTP ' + res.status);
+    return res.json();
+  }).then(function (data) {
     state.data = data;
+    state.showCi = el('toggle-ci').checked;
     initExplorer();
     initReports();
     var first = data.decisions.length ? data.decisions[0] : null;
-    selectBench(first ? first.benchmark_id : data.benchmarks[0].id, first ? first.row_id : null);
+    var want = el('bench-select').value;
+    if (!data.benchmarks.some(function (b) { return b.id === want; })) want = first ? first.benchmark_id : data.benchmarks[0].id;
+    selectBench(want, state.pending && state.pending.bench === want ? state.pending.row : null);
+    state.pending = null;
   }).catch(function (err) {
-    el('bench-summary').innerHTML = '<p>Could not load the data file. The full tables are in the repository scoreboard.</p>';
+    var note = '<p>Could not load the data file, so the chart, the table and the report list are empty. Reload the page to try again. Every pick above still links to its full report.</p>';
+    el('bench-summary').innerHTML = note;
+    el('model-control').style.display = 'none';
+    el('report-list').innerHTML = note;
     if (window.console) console.error(err);
   });
 })();

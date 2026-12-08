@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { buildAll } from '../scripts/scoreboard/build.ts';
 import { buildSiteData, buildSiteFiles, type SiteBenchmark, type SiteBenchmarkRow } from '../scripts/scoreboard/build-site.ts';
-import { findJargon, fmtPct, fmtPts, fmtTime, fmtTimes, fmtUsd } from '../scripts/scoreboard/site-guide.ts';
+import { findJargon, fmtPct, fmtPts, fmtTime, fmtTimes, fmtUsd, plainify } from '../scripts/scoreboard/site-guide.ts';
 import { APP_JS } from '../scripts/scoreboard/site-app.ts';
 import { renderAppJs, renderIndexHtml, renderStylesCss } from '../scripts/scoreboard/site-render.ts';
 import { STYLES_CSS } from '../scripts/scoreboard/site-styles.ts';
@@ -225,6 +225,69 @@ describe('site decision guide', () => {
     expect(phone).not.toMatch(/\.job-limit\s*\{[^}]*display:\s*none/);
     expect(STYLES_CSS).toContain('[data-theme="dark"]');
     expect(STYLES_CSS).not.toMatch(/https?:\/\//);
+  });
+
+  test('a figure keeps the outcome its report measured', () => {
+    const access = data.recipes.flatMap((r) => r.results).find((x) => /shared-brain-access/.test(x.source) && x.value.includes('53.5%'))!;
+    const report = readFileSync(join(ROOT, access.source), 'utf8');
+    expect(report).toContain('whether or not the bot then repeated them');
+    expect(access.outcome).toContain('handed the agent a page the asker may not read');
+    expect(access.value).toContain('whether or not the bot repeated the page');
+    expect(`${access.outcome} ${access.value}`).not.toMatch(/wrong person|leak/i);
+
+    const review = bench('review-proven-bugs-2026-12');
+    const plainRows = review.rows.filter((r) => /^Plain review/.test(r.setup));
+    expect(plainRows.length).toBeGreaterThan(0);
+    for (const r of plainRows) {
+      expect(r.version).not.toContain('gstack v');
+      expect(r.call_plain).not.toContain('never ran without being asked');
+    }
+    const qm = plainRows.find((r) => r.harness === 'QM')!;
+    expect(qm.call_plain).toContain('QM ran the plain review only');
+    for (const r of review.rows.filter((x) => !/^Plain review/.test(x.setup))) expect(r.version).toMatch(/^gstack v[\d.]+$/);
+  });
+
+  test('a cost ratio names what it is measured against', () => {
+    const team = bench('matrix-mu-2026-11');
+    const d = decision('team-chat');
+    const ratios = d.alternatives.filter((a) => /\dx /.test(a.numbers));
+    expect(ratios.length).toBeGreaterThan(0);
+    for (const a of ratios) {
+      const r = team.rows.find((x) => x.id === a.row_id)!;
+      const low = team.rows.find((x) => x.model === r.model && x.cheapest)!;
+      expect(a.numbers).toContain(fmtTimes(r.vs_cheapest!.ratio!));
+      expect(a.numbers).toMatch(new RegExp(`(${low.harness.replace(/[()]/g, '\\$&')}|the cheapest harness) on the same model`));
+      expect(a.numbers).not.toContain('lowest cost in this test');
+    }
+    expect(team.plain.answer).toContain('the cheapest harness on the same model');
+    expect(files['app.js']).toContain("the cheapest harness on this model, on the tasks both ran");
+  });
+
+  test('every tie the authors disclose is flagged on the picks that name its subject', () => {
+    const subjects: [RegExp, string, RegExp][] = [
+      [/openclaw/i, 'OpenClaw', /benefactor of OpenClaw/], [/hermes/i, 'Hermes', /investor in Hermes/], [/\bqm\b/i, 'QM', /QM is a project/],
+      [/\bgpt|openai|codex/i, 'OpenAI', /OpenAI began/], [/particle/i, 'Particle', /investor in Particle/], [/gstack/i, 'gstack', /^gstack is/], [/gbrain/i, 'gbrain', /^gbrain is/],
+    ];
+    let flagged = 0;
+    for (const d of data.decisions) {
+      const named = [d.pick, d.headline, ...d.alternatives.map((a) => a.use)].join(' ; ');
+      for (const [re, name, line] of subjects) {
+        if (!re.test(named)) continue;
+        flagged++;
+        expect({ pick: d.id, name, shown: d.also_disclosed.includes(name) || line.test(d.disclosure ?? '') }).toEqual({ pick: d.id, name, shown: true });
+      }
+      for (const name of d.also_disclosed) expect(data.disclosures.some((l) => l.includes(name))).toBe(true);
+    }
+    expect(flagged).toBeGreaterThan(7);
+    expect(files['index.html']).toContain('<a href="#conflicts">disclosed ties</a>');
+    expect(files['index.html']).toContain('id="conflicts"');
+  });
+
+  test('plain wording leaves run identifiers alone', () => {
+    expect(plainify('Run gbrain-arm-2026-10, 15 cells, 1,500 trials')).toBe('Run gbrain-arm-2026-10, 15 setups, 1,500 tries');
+    expect(plainify('told +13.5 points, Holm p 0.00030')).not.toContain('Holm');
+    expect(data.studies.some((st) => st.summary_plain.includes('gbrain-arm-2026-10'))).toBe(true);
+    expect(data.studies.filter((st) => /gbrain-setup-/.test(st.summary_plain))).toEqual([]);
   });
 
   test('text shown by default carries no research shorthand', () => {
