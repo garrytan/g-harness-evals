@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   ApiPreflightReportSchema,
@@ -2552,5 +2552,294 @@ describe('pre-launch hardening regressions', () => {
     );
     expect(rDmg.status).toBe(2);
     expect(rDmg.stderr).toContain('HE-EVAL-001');
+  }, 30_000);
+
+  test('Pass 2 verified-fix regressions: fanout-owned retries + release/sweep probe ledger, post-VM teardown, $0.04 resume join & closed-run spend, and Harbor --fake-upstream skip', () => {
+    const dir = freshDir('p2-final-4fixes');
+    const repoDir = join(dir, 'repo');
+    const fanDest = join(dir, 'fan-dest');
+    const repDir = join(dir, 'rep');
+    mkdirSync(join(repoDir, 'scripts', 'ubicloud'), { recursive: true });
+    mkdirSync(join(repoDir, 'scripts', 'eval-rigor'), { recursive: true });
+    mkdirSync(join(fanDest, 's1'), { recursive: true });
+    mkdirSync(join(fanDest, 's2'), { recursive: true });
+    mkdirSync(repDir, { recursive: true });
+    writeFileSync(join(repoDir, 'package.json'), JSON.stringify({ name: 'p2-final4-repo' }));
+    writeFileSync(join(repoDir, 'scripts', 'run-shard.sh'), '#!/usr/bin/env bash\nexit 0\n');
+    chmodSync(join(repoDir, 'scripts', 'run-shard.sh'), 0o755);
+    for (const f of ['run-shard.sh', 'fanout.sh', 'provider-keys.sh', 'stage_ledger.py']) {
+      writeFileSync(join(repoDir, 'scripts', 'ubicloud', f), readFileSync(join(ROOT, 'scripts', 'ubicloud', f), 'utf8'));
+      chmodSync(join(repoDir, 'scripts', 'ubicloud', f), 0o755);
+    }
+    writeFileSync(
+      join(repoDir, 'scripts', 'eval-rigor', 'selftest.ts'),
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "const outIdx = process.argv.indexOf('--out');",
+        "if (outIdx !== -1) writeFileSync(process.argv[outIdx + 1]!, JSON.stringify({ schema: 'eval-selftest/1', verdict: 'pass', suites: ['a','b','c','d','e'] }));",
+        "process.exit(0);",
+      ].join('\n') + '\n',
+    );
+    const probeLog = join(dir, 'probe.log');
+    writeFileSync(
+      join(repoDir, 'scripts', 'eval-rigor', 'api-preflight.ts'),
+      [
+        "import { appendFileSync } from 'node:fs';",
+        "import { Database } from 'bun:sqlite';",
+        "appendFileSync(" + JSON.stringify(probeLog) + ", process.argv.slice(2).join(' ') + '\\n');",
+        "const ledgerIdx = process.argv.indexOf('--ledger');",
+        "const maxIdx = process.argv.indexOf('--max-budget-usd');",
+        "const maxVal = maxIdx !== -1 ? Number(process.argv[maxIdx + 1]) : NaN;",
+        "if (!Number.isFinite(maxVal) || maxVal <= 0) { console.error('budget exhausted: ' + maxVal); process.exit(2); }",
+        "if (ledgerIdx !== -1 && !process.argv.includes('--join-run-id')) {",
+        "  const db = new Database(process.argv[ledgerIdx + 1]!, { create: true });",
+        "  db.exec('CREATE TABLE IF NOT EXISTS entries (actual_usd REAL, reserved_usd REAL); INSERT INTO entries VALUES (0.0100, 0.02);');",
+        "  db.close();",
+        "}",
+        "process.exit(0);",
+      ].join('\n') + '\n',
+    );
+    writeFileSync(
+      join(repoDir, 'design.json'),
+      JSON.stringify({
+        run_id: 'qm-s1-edition-2026-11-main',
+        caps_usd: { main: 20 },
+        models: ['anthropic:claude-opus-5-5', 'openai:gpt-6.1-sol'],
+        cells: [
+          { id: 'c1', harness: 'qm', model: 'anthropic:claude-opus-5-5' },
+          { id: 'c2', harness: 'qm', model: 'anthropic:claude-opus-5-5' },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(repoDir, 'harbor-prereg.json'),
+      JSON.stringify({
+        schema: 'frontier-harbor/1',
+        run_id: 'fh-fake-test',
+        cells: [{ id: 'cc-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain' }],
+        shards: [{ name: 'h1', week_runs: ['cc-plain/win/r1'] }],
+      }),
+    );
+    const git = (...args: string[]) =>
+      spawnSync('git', args, { cwd: repoDir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir } });
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+    const commit = git('rev-parse', 'HEAD').stdout.trim();
+
+    const failRunner = join(dir, 'fail-ubi.sh');
+    writeFileSync(failRunner, '#!/usr/bin/env bash\necho "no capacity" >&2\nexit 3\n');
+    chmodSync(failRunner, 0o755);
+    const k = synthToken(['mock', '-anthro-', 'p2-final4']);
+    const baseEnv = {
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      HOME: dir,
+      UBI_OWNER: 'test-owner',
+      UBICLOUD_API_KEY: synthToken(['mock', '-ubi-', 'p2-final4']),
+      ANTHROPIC_API_KEY: k,
+      OPENAI_API_KEY: synthToken(['mock', '-oai-', 'p2-final4']),
+      UBI_RUNNER: failRunner,
+    };
+
+    // (1a) Fanout-owned reservation (UBI_STAGE_CHECKED=1) stays OPEN across capacity retries 1 -> 2, and retry 2 sees reduced budget ($4.99).
+    const s1Dest = join(fanDest, 's1');
+    const s2Dest = join(fanDest, 's2');
+    const slPath = join(repDir, 'stage-ledger.jsonl');
+    const oldStamp = '2026-12-08T00:00:00Z';
+    writeFileSync(
+      slPath,
+      [
+        JSON.stringify({ run_id: 'qm-s1-edition-2026-11-main', stage: 'main', dest: s1Dest, lease_usd: 5, resume: false, reservation: 'rid-fan-1', reserved_at: oldStamp, by: 'fanout.sh' }),
+        JSON.stringify({ run_id: 'qm-s1-edition-2026-11-main', stage: 'main', dest: s2Dest, lease_usd: 5, resume: false, reservation: 'rid-fan-2', reserved_at: oldStamp, by: 'fanout.sh' }),
+      ].join('\n') + '\n',
+    );
+    mkdirSync(join(fanDest, '.controllers'), { recursive: true });
+    const makeCtl = (rid: string) => {
+      const p = join(fanDest, '.controllers', rid);
+      writeFileSync(p + '.lock', '');
+      writeFileSync(p + '.beat', String(Math.floor(Date.now() / 1000) - 3600) + '\n');
+      return { host: hostname(), boot_id: 'another-boot', lock: p + '.lock', beat: p + '.beat' };
+    };
+    writeFileSync(join(s1Dest, 'leases.jsonl'), JSON.stringify({ reservation: 'rid-fan-1', run_id: 'qm-s1-edition-2026-11-main', workload: 'qm-driver', lease_usd: 5, reserved_at: oldStamp, resume: false, by: 'fanout.sh', controller: makeCtl('rid-fan-1') }) + '\n');
+    writeFileSync(join(s2Dest, 'leases.jsonl'), JSON.stringify({ reservation: 'rid-fan-2', run_id: 'qm-s1-edition-2026-11-main', workload: 'qm-driver', lease_usd: 5, reserved_at: oldStamp, resume: false, by: 'fanout.sh', controller: makeCtl('rid-fan-2') }) + '\n');
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const r = spawnSync(
+        'bash',
+        [join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'), '--workload', 'qm-driver', '--commit', commit, '--prereg', 'design.json', '--name', 's1', '--cells', 'c1', '--lease-usd', '5', '--dest', s1Dest, '--replicate-to', repDir, '--', '--stage', 'main', '--run-id', 'qm-s1-edition-2026-11-main', '--models', 'opus'],
+        { cwd: repoDir, encoding: 'utf8', env: { ...baseEnv, UBI_STAGE_CHECKED: '1', UBI_LEASE_RESERVATION: 'rid-fan-1' } },
+      );
+      expect(r.status).toBe(3);
+    }
+    const fanProbeLines = readFileSync(probeLog, 'utf8').trim().split('\n');
+    expect(fanProbeLines[0]).toContain('--max-budget-usd 5.000000');
+    expect(fanProbeLines[1]).toContain('--max-budget-usd 4.990000');
+    // Neither leases.jsonl nor stage-ledger.jsonl was prematurely settled by run-shard.sh during fanout retries.
+    expect(readFileSync(join(s1Dest, 'leases.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
+    expect(readFileSync(slPath, 'utf8').trim().split('\n')).toHaveLength(2);
+
+    // (1b) fanout.sh --sweep-dead --release settles s1 at exact $0.02 SQLite probe spend AND refuses s2 when its probe ledger is unreadable (corrupt).
+    writeFileSync(join(s2Dest, 'preflight-api-ledger.sqlite'), 'not a valid sqlite file');
+    const manifestPath = join(dir, 'fanout-manifest.json');
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({
+        commit,
+        prereg: 'design.json',
+        dest: fanDest,
+        stage_cap_usd: 20,
+        shards: [
+          { name: 's1', cells: 'c1', lease_usd: 5, args: ['--stage', 'main', '--run-id', 'qm-s1-edition-2026-11-main'] },
+          { name: 's2', cells: 'c2', lease_usd: 5, args: ['--stage', 'main', '--run-id', 'qm-s1-edition-2026-11-main'] },
+        ],
+      }),
+    );
+    const rSweep = spawnSync(
+      'bash',
+      [join(repoDir, 'scripts', 'ubicloud', 'fanout.sh'), '--manifest', manifestPath, '--workload', 'qm-driver', '--replicate-to', repDir, '--sweep-dead', '--release'],
+      { cwd: repoDir, encoding: 'utf8', env: baseEnv },
+    );
+    expect(rSweep.status, rSweep.stderr).toBe(0);
+    expect(rSweep.stdout).toContain('pre-VM probe ledger is unreadable');
+    const s1Leases = readFileSync(join(s1Dest, 'leases.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const s2Leases = readFileSync(join(s2Dest, 'leases.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const slAfter = readFileSync(slPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(s1Leases.some((e) => e.reservation === 'rid-fan-1' && e.settled === true && Math.abs(e.settled_usd - 0.02) < 1e-6)).toBe(true);
+    expect(s1Leases.some((e) => e.reservation === 'rid-fan-1' && e.released === true)).toBe(false);
+    expect(slAfter.some((e) => e.reservation === 'rid-fan-1' && e.settled === true && Math.abs(e.settled_usd - 0.02) < 1e-6)).toBe(true);
+    // s2 corrupt probe ledger stayed fail-closed (neither released nor settled).
+    expect(s2Leases).toHaveLength(1);
+    expect(slAfter.some((e) => e.reservation === 'rid-fan-2' && (e.settled || e.released))).toBe(false);
+
+    // (1c) Live fanout.sh end-of-fanout stage_cap release settles spent probe ledger at exact $0.015 and keeps corrupt probe ledger counted fail-closed.
+    const relLane = join(dir, 'fan-rel-lane');
+    const relDest = join(dir, 'fan-rel-dest');
+    const relRep = join(dir, 'fan-rel-rep');
+    mkdirSync(relLane, { recursive: true });
+    mkdirSync(relDest, { recursive: true });
+    mkdirSync(relRep, { recursive: true });
+    for (const f of ['fanout.sh', 'prune-pending.sh', 'stage_ledger.py']) {
+      writeFileSync(join(relLane, f), readFileSync(join(ROOT, 'scripts', 'ubicloud', f), 'utf8'));
+      chmodSync(join(relLane, f), 0o755);
+    }
+    const relUbi = join(relLane, 'ubi-runner.sh');
+    writeFileSync(relUbi, '#!/usr/bin/env bash\ncase "$1" in usage) echo "total 0 0" ;; esac\n');
+    chmodSync(relUbi, 0o755);
+    const fakeRelShard = join(relLane, 'run-shard.sh');
+    writeFileSync(
+      fakeRelShard,
+      [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        'name="" dest=""',
+        'while [ $# -gt 0 ]; do case "$1" in --name) name=$2; shift 2 ;; --dest) dest=$2; shift 2 ;; *) shift ;; esac; done',
+        'if [ "$name" = "r1" ]; then',
+        '  python3 -c "import sqlite3, sys; db=sqlite3.connect(sys.argv[1]); db.execute(\'CREATE TABLE IF NOT EXISTS entries (actual_usd REAL, reserved_usd REAL)\'); db.execute(\'INSERT INTO entries VALUES (0.015, 0.02)\'); db.commit(); db.close()" "$dest/preflight-api-ledger.sqlite"',
+        'else',
+        '  printf "corrupt" > "$dest/preflight-api-ledger.sqlite"',
+        'fi',
+        'exit 3',
+      ].join('\n') + '\n',
+    );
+    chmodSync(fakeRelShard, 0o755);
+    const relManifest = join(dir, 'fan-rel-manifest.json');
+    writeFileSync(
+      relManifest,
+      JSON.stringify({
+        commit,
+        prereg: join(repoDir, 'design.json'),
+        dest: relDest,
+        stage_cap_usd: 20,
+        shards: [
+          { name: 'r1', cells: 'c1', lease_usd: 5, args: ['--stage', 'main', '--run-id', 'qm-s1-edition-2026-11-main'] },
+          { name: 'r2', cells: 'c2', lease_usd: 5, args: ['--stage', 'main', '--run-id', 'qm-s1-edition-2026-11-main'] },
+        ],
+      }),
+    );
+    const rRel = spawnSync(
+      'bash',
+      [join(relLane, 'fanout.sh'), '--manifest', relManifest, '--workload', 'qm-driver', '--replicate-to', relRep],
+      { cwd: repoDir, encoding: 'utf8', env: { ...baseEnv, UBI_RUNNER: relUbi, UBI_RUNNER_STATE: join(dir, 'rel-state'), UBI_RETRY_WAIT: '0', UBI_RETRIES: '0' } },
+    );
+    expect(rRel.status, rRel.stderr).toBe(1);
+    expect(rRel.stderr).toContain('pre-VM probe ledger is unreadable');
+    const r1Leases = readFileSync(join(relDest, 'r1', 'leases.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const r2Leases = readFileSync(join(relDest, 'r2', 'leases.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const relSl = readFileSync(join(relRep, 'stage-ledger.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(r1Leases.some((e) => e.settled === true && Math.abs(e.settled_usd - 0.015) < 1e-6)).toBe(true);
+    expect(r1Leases.some((e) => e.released === true)).toBe(false);
+    expect(relSl.some((e) => e.dest === join(relDest, 'r1') && e.settled === true && Math.abs(e.settled_usd - 0.015) < 1e-6)).toBe(true);
+    expect(r2Leases).toHaveLength(1);
+    expect(relSl.some((e) => e.dest === join(relDest, 'r2') && (e.settled || e.released))).toBe(false);
+
+    // (2) Post-VM teardown() does not call settle_unlaunched_probe.
+    const rsText = readFileSync(join(ROOT, 'scripts', 'ubicloud', 'run-shard.sh'), 'utf8');
+    const tdStart = rsText.indexOf('teardown() {');
+    const tdEnd = rsText.indexOf('\n}\n', tdStart);
+    expect(tdStart).toBeGreaterThan(-1);
+    expect(tdEnd).toBeGreaterThan(tdStart);
+    const tdBody = rsText.slice(tdStart, tdEnd);
+    expect(tdBody).toContain('[ "$launched" -eq 0 ] || settle_lease');
+    expect(tdBody).not.toContain('settle_unlaunched_probe');
+
+    // (3a) --resume with an open run having $0.04 remaining ($5.00 - $4.96) joins directly instead of shrinking vm_lease.
+    const resOpenDest = join(dir, 'dest-resume-4c');
+    mkdirSync(join(resOpenDest, 'results'), { recursive: true });
+    writeFileSync(join(resOpenDest, 'results', 'run.json'), '{}');
+    writeFileSync(join(resOpenDest, 'shard-vm.json'), JSON.stringify({ cleanup: 'done', lease_usd: 5 }));
+    const openLedg = BudgetRun.openLease({ runId: 'open-4c', leaseUsd: 5.0, ledgerPath: join(resOpenDest, 'results', 'ledger.sqlite'), runner: 'metering-proxy', newRun: true });
+    const oRes = openLedg.reserve(4.96, 'prior-work');
+    openLedg.settle(oRes, { usd: 4.96, input_tokens: 100, output_tokens: 100 });
+    openLedg.close({ finish: false });
+    closeLedgers();
+    const rJoin4c = spawnSync(
+      'bash',
+      [join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'), '--workload', 'qm-driver', '--resume', '--commit', commit, '--prereg', 'design.json', '--name', 's1', '--cells', 'c1', '--lease-usd', '5', '--dest', resOpenDest, '--replicate-to', repDir, '--', '--stage', 'main', '--run-id', 'qm-s1-edition-2026-11-main', '--models', 'opus'],
+      { cwd: repoDir, encoding: 'utf8', env: baseEnv },
+    );
+    expect(rJoin4c.status).toBe(3);
+    const join4cArgs = readFileSync(probeLog, 'utf8').trim().split('\n').at(-1)!;
+    expect(join4cArgs).toContain('--join-run-id open-4c');
+    expect(join4cArgs).toContain('--max-budget-usd 5.000000');
+
+    // (3b) --resume with 0 open runs (closed run spent all $5.00) subtracts closed-run entries spend -> --max-budget-usd 0.000000 (refused!).
+    const resClosedDest = join(dir, 'dest-resume-spent');
+    mkdirSync(join(resClosedDest, 'results'), { recursive: true });
+    writeFileSync(join(resClosedDest, 'results', 'run.json'), '{}');
+    writeFileSync(join(resClosedDest, 'shard-vm.json'), JSON.stringify({ cleanup: 'done', lease_usd: 5 }));
+    const spentLedg = BudgetRun.openLease({ runId: 'closed-spent', leaseUsd: 5.0, ledgerPath: join(resClosedDest, 'results', 'ledger.sqlite'), runner: 'metering-proxy', newRun: true });
+    const sRes = spentLedg.reserve(5.0, 'all-spent');
+    spentLedg.settle(sRes, { usd: 5.0, input_tokens: 100, output_tokens: 100 });
+    spentLedg.close({ finish: true });
+    closeLedgers();
+    const rSpent = spawnSync(
+      'bash',
+      [join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'), '--workload', 'qm-driver', '--resume', '--commit', commit, '--prereg', 'design.json', '--name', 's1', '--cells', 'c1', '--lease-usd', '5', '--dest', resClosedDest, '--replicate-to', repDir, '--', '--stage', 'main', '--run-id', 'qm-s1-edition-2026-11-main', '--models', 'opus'],
+      { cwd: repoDir, encoding: 'utf8', env: baseEnv },
+    );
+    expect(rSpent.status).toBe(2);
+    expect(rSpent.stderr).toContain('HE-EVAL-002');
+    const spentArgs = readFileSync(probeLog, 'utf8').trim().split('\n').at(-1)!;
+    expect(spentArgs).toContain('--max-budget-usd 0.000000');
+
+    // (4) Harbor --fake-upstream with --uncounted skips controller live API preflight (0 probe calls), while bare --fake-upstream still probes.
+    const beforeFakeCount = readFileSync(probeLog, 'utf8').trim().split('\n').length;
+    const rFakeUncounted = spawnSync(
+      'bash',
+      [join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'), '--workload', 'frontier-harbor', '--commit', commit, '--prereg', 'harbor-prereg.json', '--name', 'h1', '--cells', 'cc-plain', '--lease-usd', '5', '--dest', join(dir, 'dest-harbor-fake'), '--', '--fake-upstream', '--uncounted', 'dry1'],
+      { cwd: repoDir, encoding: 'utf8', env: baseEnv },
+    );
+    expect(rFakeUncounted.status).toBe(3);
+    expect(readFileSync(probeLog, 'utf8').trim().split('\n')).toHaveLength(beforeFakeCount);
+
+    const rFakeBare = spawnSync(
+      'bash',
+      [join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'), '--workload', 'frontier-harbor', '--commit', commit, '--prereg', 'harbor-prereg.json', '--name', 'h1', '--cells', 'cc-plain', '--lease-usd', '5', '--dest', join(dir, 'dest-harbor-bare'), '--', '--fake-upstream'],
+      { cwd: repoDir, encoding: 'utf8', env: baseEnv },
+    );
+    expect(rFakeBare.status).toBe(3);
+    expect(readFileSync(probeLog, 'utf8').trim().split('\n')).toHaveLength(beforeFakeCount + 1);
   }, 30_000);
 });

@@ -884,11 +884,7 @@ PY
     map_event down-failed; mirror
     return 0
   fi
-  if [ "$launched" -eq 0 ]; then
-    [ "${pre_launch_probe_ran:-0}" -eq 0 ] || settle_unlaunched_probe "pre-launch VM/bootstrap exit (rc=$rc)"
-  else
-    settle_lease
-  fi
+  [ "$launched" -eq 0 ] || settle_lease
   local created=${t_create:-$(jq1 created_epoch)} life=null minutes="" cost=""
   [ -z "$created" ] || life=$(( t_down1 - created ))
   if [ "$life" != null ] && [ -n "$rate" ]; then
@@ -1027,6 +1023,7 @@ PY
   settle_pre_vm_reservation() {
     local usd=$1 why=$2
     [ "$resume" -eq 0 ] || return 0
+    [ "${UBI_STAGE_CHECKED:-0}" != 1 ] || return 0
     [ -n "${UBI_LEASE_RESERVATION:-}" ] || return 0
     [ "$pre_vm_settled" -eq 0 ] || return 0
     pre_vm_settled=1
@@ -1080,7 +1077,7 @@ PY
   # creation / capacity refusal / sync / bootstrap failure). Unreadable SQLite refuses to settle (retains reservation).
   settle_unlaunched_probe() {
     local why=$1 after delta
-    [ "$resume" -eq 0 ] && [ -n "${UBI_LEASE_RESERVATION:-}" ] && [ "$pre_vm_settled" -eq 0 ] || return 0
+    [ "$resume" -eq 0 ] && [ "${UBI_STAGE_CHECKED:-0}" != 1 ] && [ -n "${UBI_LEASE_RESERVATION:-}" ] && [ "$pre_vm_settled" -eq 0 ] || return 0
     if after=$(read_preflight_sqlite_usd "$dest/preflight-api-ledger.sqlite" 2>/dev/null); then
       delta=$(python3 -c 'import sys; print("%.6f" % round(max(0.0, float(sys.argv[1]) - float(sys.argv[2])), 6))' "$after" "${ctl_spent_before:-0}")
       settle_pre_vm_reservation "$delta" "$why"
@@ -1167,7 +1164,19 @@ PY
   # so total spend never exceeds the shard lease. Resumes join an open run in $dest/results/ledger.sqlite directly when
   # headroom permits (uploaded to the VM below) and preserve its exact lease amount so BudgetRun.openLease stays consistent.
   vm_lease=$lease
-  if [ "$install_check" -eq 0 ] && [ "$has_repo_pkg" -eq 1 ] && [ "$shard_harnesses" != cursor ]; then
+  api_fake_harbor=0
+  if [ "$workload" = frontier-harbor ]; then
+    api_has_fake=0
+    api_has_fake_scope=0
+    for ((ei=0; ei<${#extra[@]}; ei++)); do
+      case "${extra[$ei]}" in
+        --fake-upstream) api_has_fake=1 ;;
+        --uncounted|--uncounted=*|--canary-spec|--canary-spec=*) api_has_fake_scope=1 ;;
+      esac
+    done
+    [ "$api_has_fake" -eq 1 ] && [ "$api_has_fake_scope" -eq 1 ] && api_fake_harbor=1
+  fi
+  if [ "$install_check" -eq 0 ] && [ "$api_fake_harbor" -eq 0 ] && [ "$has_repo_pkg" -eq 1 ] && [ "$shard_harnesses" != cursor ]; then
     if [ ! -f "$root/scripts/eval-rigor/api-preflight.ts" ]; then
       settle_pre_vm_reservation "0" "HE-EVAL-002 missing api-preflight.ts"
       echo "run-shard (ubicloud): HE-EVAL-002 refused: $root/scripts/eval-rigor/api-preflight.ts is missing. Nothing was created" >&2; exit 2
@@ -1251,6 +1260,9 @@ PY
     resume_joined=0
     resume_run_budget=""
     prev_recorded_lease=""
+    if [ "$resume" -eq 0 ] && [ "${UBI_STAGE_CHECKED:-0}" = 1 ]; then
+      api_max_budget=$(python3 -c 'import sys; print("%.6f" % max(0.0, round(float(sys.argv[1]) - float(sys.argv[2]), 6)))' "$lease" "$ctl_spent_before")
+    fi
     if [ "$resume" -eq 1 ]; then
       prev_recorded_lease=$(jq1 lease_usd 2>/dev/null || true)
       if [ -f "$dest/results/ledger.sqlite" ]; then
@@ -1261,17 +1273,18 @@ if os.path.exists(p + '-wal') and os.path.getsize(p + '-wal') > 0:
     sys.exit('unmerged -wal on %s' % p)
 db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(p), uri=True)
 rows = db.execute('SELECT run_id, budget_usd, committed_usd FROM runs WHERE finished_at IS NULL ORDER BY rowid DESC').fetchall()
+total_vm_committed = float(db.execute('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) FROM entries').fetchone()[0])
 db.close()
 if len(rows) == 1:
     rid, budget, committed = rows[0][0], float(rows[0][1]), float(rows[0][2])
     rem = max(0.0, budget - committed)
-    if rem >= 0.05:
+    if rem > 1e-6:
         print('join\t%s\t%.6f\t%.6f' % (rid, budget, rem))
     else:
-        avail = max(0.0, round(lease - committed - prior_ctl, 6))
+        avail = max(0.0, round(lease - total_vm_committed - prior_ctl, 6))
         print('exhausted\t%s\t%.6f\t%.6f' % (rid, budget, avail))
 else:
-    avail = max(0.0, round(lease - prior_ctl, 6))
+    avail = max(0.0, round(lease - total_vm_committed - prior_ctl, 6))
     print('none\t-\t-\t%.6f' % avail)
 PY
         ) || {
@@ -1326,7 +1339,7 @@ PY
         echo "run-shard (ubicloud): HE-EVAL-002 refused: controller preflight spend exhausted shard lease \$$lease. Nothing was created" >&2; exit 2
       }
     else
-      deduct_usd=$([ "$resume" -eq 0 ] && echo "$this_launch_ctl_spent" || echo "$ctl_spent_after")
+      deduct_usd=$([ "$resume" -eq 0 ] && [ "${UBI_STAGE_CHECKED:-0}" != 1 ] && echo "$this_launch_ctl_spent" || echo "$ctl_spent_after")
       vm_lease=$(python3 - "$lease" "$deduct_usd" <<'PY'
 import sys
 lease, ctl_spent = float(sys.argv[1]), float(sys.argv[2])

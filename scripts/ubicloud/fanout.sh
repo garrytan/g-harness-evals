@@ -188,6 +188,20 @@ def vm_state(d, at):
     if v.get('launched_at') and (not at or str(v['launched_at']) >= at): return '%s records a launch at %s, after this reservation' % (q, v['launched_at'])
     if v.get('launch_started_at') and (not at or str(v['launch_started_at']) >= at): return '%s records a launch started at %s, after this reservation' % (q, v['launch_started_at'])
     return None
+def probe_ledger_state(d):
+    """Inspect <d>/preflight-api-ledger.sqlite before releasing an unlaunched reservation so controller probe spend is never lost."""
+    lp = os.path.join(d, 'preflight-api-ledger.sqlite')
+    if not os.path.exists(lp): return 'none', 0.0
+    if os.path.exists(lp + '-wal') and os.path.getsize(lp + '-wal') > 0:
+        return 'unreadable', '%s has an unmerged -wal' % lp
+    try:
+        import sqlite3, urllib.parse
+        db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(lp), uri=True)
+        spent = float(db.execute('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) FROM entries').fetchone()[0])
+        db.close()
+        return 'spent', round(max(0.0, spent), 6)
+    except Exception as ex:
+        return 'unreadable', '%s cannot be read (%s)' % (lp, ex)
 if mode == 'release':
     dest, stamp, booked = sys.argv[6], time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), None
     if workload == 'qm-driver':
@@ -205,7 +219,15 @@ if mode == 'release':
         if why:
             print('fanout: %s may have launched under its reservation (%s), so it is not released; %s still counts it' % (name, why, p), file=sys.stderr)
             continue
-        row = {'reservation': rid, 'lease_usd': mine[0].get('lease_usd'), 'released': True, 'released_at': stamp, 'by': 'fanout.sh', 'resume': False}
+        pkind, pval = probe_ledger_state(os.path.join(dest, name))
+        if pkind == 'unreadable':
+            print('fanout: %s pre-VM probe ledger is unreadable (%s), so its reservation is not released; %s still counts it' % (name, pval, p), file=sys.stderr)
+            continue
+        if pkind == 'spent' and pval > 1e-9:
+            orig_lease = float(mine[0].get('lease_usd') or pval)
+            row = {'reservation': rid, 'lease_usd': mine[0].get('lease_usd'), 'settled': True, 'settled_usd': round(min(orig_lease, pval), 6), 'settled_at': stamp, 'reason': 'pre-launch controller API preflight spend', 'by': 'fanout.sh', 'resume': False}
+        else:
+            row = {'reservation': rid, 'lease_usd': mine[0].get('lease_usd'), 'released': True, 'released_at': stamp, 'by': 'fanout.sh', 'resume': False}
         try:
             if isinstance(booked, OSError): raise booked
             if booked is not None:
@@ -269,6 +291,8 @@ if mode == 'sweep':
             why, keep = verdict(e.get('controller') or {}) if e.get('controller') else (None, 'it names no controller')
             if not keep and e.get('workload') != workload: keep = 'it was reserved by a --workload %s fan-out, so this --workload %s sweep cannot release it in every ledger it counts in' % (e.get('workload') or '(unrecorded)', workload)
             keep = keep or vm_state(os.path.join(dest, d), e['reserved_at'])
+            pkind, pval = ('none', 0.0) if keep else probe_ledger_state(os.path.join(dest, d))
+            if not keep and pkind == 'unreadable': keep = 'pre-VM probe ledger is unreadable (%s)' % pval
             if not keep and workload == 'qm-driver':
                 if booked is None:
                     try: booked = sl.reservations(os.path.abspath(rep_to)) if rep_to else OSError('no --replicate-to')
@@ -277,7 +301,7 @@ if mode == 'sweep':
                 if isinstance(booked, OSError): keep = 'the stage ledger in %s cannot be read (%s)' % (rep_to, booked)
                 elif not b or b.get('run_id') != run_id or b.get('dest') != os.path.realpath(os.path.join(dest, d)): keep = 'the stage ledger in %s has no reservation line %s of run %s for this dest' % (rep_to, rid, run_id)
             if keep: left.append(tag + ': left counted: ' + keep); continue
-            dead.append((d, p, e, b if workload == 'qm-driver' else None, tag, why, lease))
+            dead.append((d, p, e, b if workload == 'qm-driver' else None, tag, why, lease, pval if pkind == 'spent' else 0.0))
     if quiet:
         if dead: print('%d stage-cap reservation(s), $%g, in %s belong to a fan-out that has provably ended and still count against the cap; see them with --sweep-dead and give them back with --sweep-dead --release' % (len(dead), sum(x[6] for x in dead), dest))
         sys.exit(0)
@@ -290,11 +314,14 @@ if mode == 'sweep':
                 if time.time() - t0 >= wait: sys.exit('fanout: sweep refused: another fan-out holds the stage lock %s after %gs' % (lock.name, wait))
                 time.sleep(0.5)
     stamp, failed = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 0
-    for d, p, e, b, tag, why, lease in dead:
+    for d, p, e, b, tag, why, lease, pspent in dead:
         if not release:
-            print('sweep: %s: would release: %s' % (tag, why))
+            print('sweep: %s: would %s: %s' % (tag, ('settle at $%g' % min(lease, pspent)) if pspent > 1e-9 else 'release', why))
             continue
-        row = {'reservation': e['reservation'], 'lease_usd': e.get('lease_usd'), 'released': True, 'released_at': stamp, 'by': 'fanout.sh sweep', 'reason': why, 'resume': False}
+        if pspent > 1e-9:
+            row = {'reservation': e['reservation'], 'lease_usd': e.get('lease_usd'), 'settled': True, 'settled_usd': round(min(lease, pspent), 6), 'settled_at': stamp, 'by': 'fanout.sh sweep', 'reason': why, 'resume': False}
+        else:
+            row = {'reservation': e['reservation'], 'lease_usd': e.get('lease_usd'), 'released': True, 'released_at': stamp, 'by': 'fanout.sh sweep', 'reason': why, 'resume': False}
         try:
             if b is not None: sl.append(os.path.abspath(rep_to), dict(row, run_id=b.get('run_id'), stage=b.get('stage'), dest=b.get('dest')))
             with open(p, 'a') as f: f.write(json.dumps(row) + '\n')
