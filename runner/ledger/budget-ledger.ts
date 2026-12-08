@@ -74,6 +74,7 @@ import { hostname, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { countTokens as countO200kTokens } from 'gpt-tokenizer/encoding/o200k_base';
+import { countTokens as countCl100kTokens } from 'gpt-tokenizer/encoding/cl100k_base';
 import { ANTHROPIC_CACHE_WRITE_1H_MULT, canonicalLookup, ownRow, priceOnDate, type ModelPricing } from '../pricing/model-pricing.ts';
 import { lookupEmbeddingPrice } from '../pricing/embedding-pricing.ts';
 
@@ -1483,25 +1484,40 @@ export interface RequestPrice {
   maxOutputTokens: number;
 }
 
-/** Cross-tokenizer safety multiplier applied to o200k_base token counts for proxy input reservations. */
+/** Cross-tokenizer safety multiplier applied to max(o200k_base, cl100k_base) token counts for proxy input reservations. */
 export const PROXY_BPE_SAFETY_FACTOR = 1.35;
+/**
+ * Base64-encoded encrypted thinking blobs (`thinking.signature`, `redacted_thinking.data`, `thoughtSignature`,
+ * OpenRouter `google-gemini-v1` `data`) expand raw ciphertext by 4/3 plus framing, while providers can decrypt and
+ * bill replayed thinking blocks as input tokens (Anthropic thinking-steering-and-cost; Google thought-signatures).
+ * Reserving 1 token per 4 base64 bytes (3 ciphertext bytes/token) covers decrypted reasoning tokens without 1-token-per-byte
+ * base64 blowups.
+ */
+export const SIGNATURE_BYTES_PER_TOKEN = 4;
+/** Cap on synchronous BPE tokenization per request to keep the proxy event loop responsive; tail bytes reserve at 1 token/byte. */
+const MAX_BPE_BYTES = 1_048_576;
+/** Small chunk size prevents O(N^2) BPE merge stalls on long unbroken ASCII strings. */
+const BPE_CHUNK_BYTES = 4_096;
+/** Treat special-token spellings like `<|endoftext|>` as ordinary input text instead of throwing. */
+const TOKEN_COUNT_OPTS = { disallowedSpecial: new Set<string>() };
 
 /**
- * Shallow-copy a provider request body with non-billed opaque cryptographic signature fields omitted so input-token
- * reservation bounds do not price multi-hundred-KB base64 verification blobs as prompt tokens:
- *  - Anthropic Messages (`messages[].content[]` blocks with `type === 'thinking'`): `signature`
+ * Shallow-copy a provider request body with encrypted thinking signature/ciphertext fields separated from the JSON body
+ * so base64 ciphertext is reserved at `Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN)` instead of 1 token/byte:
+ *  - Anthropic Messages (`messages[].content[]`): `thinking.signature` and `redacted_thinking.data`
  *  - Google Gemini (`contents[].parts[]` or `contents.parts[]`): `thoughtSignature` and `thought_signature`
  *  - OpenRouter translated Gemini (`messages[].reasoning_details[]` with `type === 'reasoning.encrypted'` and
  *    `format === 'google-gemini-v1'`): `data`
- * Returns the original object reference unchanged when no matching signature field is present.
+ * Returns the original object reference unchanged with `signatureBytes: 0` when no matching field is present.
  */
-export function stripUnbilledSignatures(body: unknown, provider?: string): unknown {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
+export function extractEncryptedThinking(body: unknown, provider?: string): { body: unknown; signatureBytes: number } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { body, signatureBytes: 0 };
   const b = body as Record<string, unknown>;
   const stripAnthropic = !provider || provider === 'anthropic' || provider === 'openrouter';
   const stripGemini = !provider || provider === 'gemini' || provider === 'google';
   const stripOpenRouter = !provider || provider === 'openrouter';
   let changed = false;
+  let signatureBytes = 0;
   let next: Record<string, unknown> | null = null;
   const setField = (k: string, v: unknown) => {
     if (!next) next = { ...b };
@@ -1522,7 +1538,14 @@ export function stripUnbilledSignatures(body: unknown, provider?: string): unkno
             const r = blk as Record<string, unknown>;
             if (r.type === 'thinking' && typeof r.signature === 'string') {
               contentChanged = true;
+              signatureBytes += Buffer.byteLength(r.signature);
               const { signature: _sig, ...rest } = r;
+              return rest;
+            }
+            if (r.type === 'redacted_thinking' && typeof r.data === 'string') {
+              contentChanged = true;
+              signatureBytes += Buffer.byteLength(r.data);
+              const { data: _data, ...rest } = r;
               return rest;
             }
           }
@@ -1537,6 +1560,7 @@ export function stripUnbilledSignatures(body: unknown, provider?: string): unkno
             const r = det as Record<string, unknown>;
             if (r.type === 'reasoning.encrypted' && r.format === 'google-gemini-v1' && typeof r.data === 'string') {
               detailsChanged = true;
+              signatureBytes += Buffer.byteLength(r.data);
               const { data: _data, ...rest } = r;
               return rest;
             }
@@ -1564,6 +1588,8 @@ export function stripUnbilledSignatures(body: unknown, provider?: string): unkno
           const hasSnake = typeof r.thought_signature === 'string';
           if (hasCamel || hasSnake) {
             partsChanged = true;
+            if (hasCamel) signatureBytes += Buffer.byteLength(r.thoughtSignature as string);
+            if (hasSnake) signatureBytes += Buffer.byteLength(r.thought_signature as string);
             const { thoughtSignature: _c, thought_signature: _s, ...rest } = r;
             return rest;
           }
@@ -1586,32 +1612,47 @@ export function stripUnbilledSignatures(body: unknown, provider?: string): unkno
     }
   }
 
-  return changed && next ? next : body;
+  return { body: changed && next ? next : body, signatureBytes };
 }
 
-/** Serialized request body after omitting non-billed cryptographic signature fields. */
+/** Shallow-copy a provider request body with encrypted thinking signature/ciphertext fields separated out. */
+export function stripEncryptedThinking(body: unknown, provider?: string): unknown {
+  return extractEncryptedThinking(body, provider).body;
+}
+
+/** Serialized request body after separating encrypted thinking signature/ciphertext fields. */
 export function billedRequestJson(body: unknown, rawOutBody?: string, provider?: string): string {
   if (body === undefined || body === null) return rawOutBody ?? '';
-  const stripped = stripUnbilledSignatures(body, provider);
+  const { body: stripped } = extractEncryptedThinking(body, provider);
   if (stripped === body) return rawOutBody ?? JSON.stringify(body);
   return JSON.stringify(stripped);
 }
 
-/** UTF-8 byte length of a serialized request body after omitting non-billed cryptographic signature fields. */
+/** UTF-8 byte length of a serialized request body after separating encrypted thinking signature/ciphertext fields. */
 export function billedRequestBytes(body: unknown, rawOutBody?: string, provider?: string): number {
   return Buffer.byteLength(billedRequestJson(body, rawOutBody, provider));
 }
 
-/** Conservative proxy input-token bound excluding non-billed cryptographic signatures (`thinking.signature`,
- *  `thoughtSignature`, `thought_signature`, OpenRouter `google-gemini-v1` data). Uses o200k_base tokenization with
- *  cross-tokenizer worst-case guards (1 token/byte on non-ASCII UTF-8, long identical-character runs, digits,
- *  punctuation/symbols, and isolated single letters; 1.35x BPE margin) capped at 1 token/UTF-8 byte + 64 framing
- *  tokens, so token-dense prompts (e.g. `"1+".repeat(15000)`) never under-reserve while normal prose/code avoids
- *  1-token-per-raw-byte over-reservation. */
+/**
+ * Conservative proxy input-token reservation bound. Separates encrypted thinking signatures (`thinking.signature`,
+ * `redacted_thinking.data`, `thoughtSignature`, `thought_signature`, OpenRouter `google-gemini-v1` `data`) at
+ * `1 token / 4 base64 bytes` so decrypted thinking replays stay covered without raw-byte base64 blowups, and bounds
+ * the remaining JSON payload with `max(o200k_base, cl100k_base) * 1.35` plus cross-tokenizer worst-case guards
+ * (1 token per UTF-8 byte on non-ASCII, long identical-character runs, digits, punctuation/symbols, isolated single
+ * letters, and any tail past 1 MiB) capped at `1 token / UTF-8 byte + sigTokens + 64`.
+ */
 export function boundedInputTokens(price: Pick<RequestPrice, 'inputTokens' | 'provider'>, body: unknown, rawOutBody?: string): number {
-  const raw = billedRequestJson(body, rawOutBody, price.provider);
+  const { body: stripped, signatureBytes } = body === undefined || body === null
+    ? { body, signatureBytes: 0 }
+    : extractEncryptedThinking(body, price.provider);
+  const sigTokens = Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN);
+  const raw = body === undefined || body === null
+    ? (rawOutBody ?? '')
+    : stripped === body
+      ? (rawOutBody ?? JSON.stringify(body))
+      : JSON.stringify(stripped);
   const bytes = Buffer.byteLength(raw);
-  if (bytes === 0) return Math.max(price.inputTokens, 64);
+  if (bytes === 0) return Math.max(price.inputTokens, sigTokens + 64);
 
   // 1. Replace non-ASCII runs with a single ASCII space and charge 1 token per UTF-8 byte (byte-fallback worst case).
   let extra = 0;
@@ -1657,16 +1698,25 @@ export function boundedInputTokens(price: Pick<RequestPrice, 'inputTokens' | 'pr
   if (segStart === 0) compacted = asciiOnly;
   else if (segStart < n) compacted += asciiOnly.slice(segStart);
 
-  if (crossFloor >= bytes) return Math.max(price.inputTokens, bytes + 64);
+  if (crossFloor >= bytes) return Math.max(price.inputTokens, bytes + sigTokens + 64);
 
-  // 3. Exact o200k_base BPE count in 64 KiB chunks with cross-tokenizer safety margin, capped at 1 token/UTF-8 byte.
+  // 3. Exact max(o200k_base, cl100k_base) BPE count in 4 KiB chunks up to MAX_BPE_BYTES (tail bytes charged at 1 token/byte),
+  //    treating special-token spellings as literal text and falling back to the byte bound on any tokenizer error.
+  const bpeLen = Math.min(compacted.length, MAX_BPE_BYTES);
+  const tailBytes = compacted.length - bpeLen;
   let o200k = 0;
-  const CHUNK = 65_536;
-  for (let off = 0; off < compacted.length; off += CHUNK) {
-    o200k += countO200kTokens(compacted.slice(off, off + CHUNK));
+  let cl100k = 0;
+  try {
+    for (let off = 0; off < bpeLen; off += BPE_CHUNK_BYTES) {
+      const chunk = compacted.slice(off, Math.min(off + BPE_CHUNK_BYTES, bpeLen));
+      o200k += countO200kTokens(chunk, TOKEN_COUNT_OPTS);
+      cl100k += countCl100kTokens(chunk, TOKEN_COUNT_OPTS);
+    }
+  } catch {
+    return Math.max(price.inputTokens, bytes + sigTokens + 64);
   }
-  const bpeEst = Math.ceil(o200k * PROXY_BPE_SAFETY_FACTOR) + extra;
-  const bound = Math.min(bytes, Math.max(bpeEst, crossFloor)) + 64;
+  const bpeEst = Math.ceil(Math.max(o200k, cl100k) * PROXY_BPE_SAFETY_FACTOR) + extra + tailBytes;
+  const bound = Math.min(bytes, Math.max(bpeEst, crossFloor)) + sigTokens + 64;
   return Math.max(price.inputTokens, bound);
 }
 
@@ -1719,8 +1769,9 @@ export function priceRequest(url: string, body: unknown, options: PriceOptions =
   const toolBytes = b.tools === undefined ? 0 : Buffer.byteLength(JSON.stringify(b.tools));
   const chained = typeof b.previous_response_id === 'string'
     ? options.chainContextTokens?.(b.previous_response_id) ?? UNKNOWN_CHAIN_CONTEXT_TOKENS : 0;
-  const stripped = stripUnbilledSignatures(b, provider) as Record<string, unknown>;
-  const inputTokens = Math.ceil((textBytes([stripped.system, stripped.instructions, stripped.messages, stripped.prompt, stripped.input]) + toolBytes) / 3) + 16 + chained;
+  const { body: strippedBody, signatureBytes } = extractEncryptedThinking(b, provider);
+  const stripped = strippedBody as Record<string, unknown>;
+  const inputTokens = Math.ceil((textBytes([stripped.system, stripped.instructions, stripped.messages, stripped.prompt, stripped.input]) + toolBytes) / 3) + Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN) + 16 + chained;
   const harnessRow = HARNESS_CHAT_PRICES[`${provider}:${model}`];
   // A request stating more than one limit (max_tokens beside max_completion_tokens) reserves the largest: the provider may honor either.
   const stated = [b.max_tokens, b.max_completion_tokens, b.max_output_tokens].filter((v): v is number => typeof v === 'number');
@@ -1807,8 +1858,9 @@ function priceGemini(url: string, body: unknown, now?: Date): RequestPrice | nul
   const gen = (b.generationConfig ?? b.generation_config ?? {}) as Record<string, unknown>;
   const schema = gen.responseSchema ?? gen.response_schema ?? gen.responseJsonSchema ?? gen.response_json_schema;
   const structuredBytes = [b.tools, b.toolConfig ?? b.tool_config, schema].reduce<number>((n, v) => n + (v === undefined ? 0 : Buffer.byteLength(JSON.stringify(v))), 0);
-  const stripped = stripUnbilledSignatures(b, 'gemini') as Record<string, unknown>;
-  const inputTokens = Math.ceil((textBytes([stripped.contents, stripped.systemInstruction ?? stripped.system_instruction]) + structuredBytes) / 3) + 16;
+  const { body: strippedBody, signatureBytes } = extractEncryptedThinking(b, 'gemini');
+  const stripped = strippedBody as Record<string, unknown>;
+  const inputTokens = Math.ceil((textBytes([stripped.contents, stripped.systemInstruction ?? stripped.system_instruction]) + structuredBytes) / 3) + Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN) + 16;
   const statedLimits = [gen.maxOutputTokens, gen.max_output_tokens].filter((v): v is number => typeof v === 'number');
   const limit = statedLimits.length ? Math.max(...statedLimits) : undefined;
   const thinking = ((gen.thinkingConfig ?? gen.thinking_config) as Record<string, unknown> | undefined);
@@ -1939,6 +1991,34 @@ export interface UnbilledAnswer {
 
 const GEMINI_BLOCK_REASON = /^[A-Z][A-Z0-9_]{0,39}$/;
 
+/** Fail-closed check over Gemini `usageMetadata`: returns true if any top-level or nested field (including
+ *  `promptTokensDetails` / `candidatesTokensDetails` modality entries) holds a non-zero number, non-zero numeric
+ *  token-count string, or uninterpretable structure. */
+function hasNonZeroOrInvalidUsageMetadata(u: unknown): boolean {
+  if (!u || typeof u !== 'object' || Array.isArray(u)) return true;
+  const walk = (v: unknown, key: string, depth: number): boolean => {
+    if (depth > 8) return true;
+    if (v === undefined || v === null || typeof v === 'boolean') return false;
+    if (typeof v === 'number') return !Number.isFinite(v) || v !== 0;
+    if (typeof v === 'string') {
+      if (/count|tokens?/i.test(key)) {
+        const parsed = Number(v);
+        return !Number.isFinite(parsed) || parsed !== 0;
+      }
+      return false;
+    }
+    if (Array.isArray(v)) return v.some((el) => walk(el, key, depth + 1));
+    if (typeof v === 'object') {
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+        if (walk(val, k, depth + 1)) return true;
+      }
+      return false;
+    }
+    return true;
+  };
+  return walk(u, '', 0);
+}
+
 /**
  * Whether a Google Gemini HTTP 2xx response (non-streamed JSON, JSON array, or SSE stream) is a pre-model prompt block
  * (`promptFeedback.blockReason`) with zero billed usage and no generated candidate content or error object.
@@ -1969,17 +2049,7 @@ function googlePromptBlockUnbilled(body: unknown, text: string): UnbilledAnswer 
     const r = item as Record<string, any>;
     if (r.error && typeof r.error === 'object') return null;
     const u = r.usageMetadata ?? r.usage_metadata;
-    if (u && typeof u === 'object') {
-      const counts = [
-        u.promptTokenCount, u.prompt_token_count,
-        u.toolUsePromptTokenCount, u.tool_use_prompt_token_count,
-        u.cachedContentTokenCount, u.cached_content_token_count,
-        u.candidatesTokenCount, u.candidates_token_count,
-        u.thoughtsTokenCount, u.thoughts_token_count,
-        u.totalTokenCount, u.total_token_count,
-      ];
-      if (counts.some((v) => v !== undefined && v !== null && v !== 0)) return null;
-    }
+    if (u !== undefined && u !== null && hasNonZeroOrInvalidUsageMetadata(u)) return null;
     if (Array.isArray(r.candidates)) {
       for (const c of r.candidates) {
         const parts = c?.content?.parts;
@@ -2076,16 +2146,38 @@ export function streamUsageCost(price: RequestPrice, sse: string): { usd: number
 export function geminiStreamIncomplete(text: string): string | null {
   let finished = false;
   let error: string | null = null;
+  let idx = 0;
+  let lastUsageIdx = -1;
+  let lastOutputIdx = -1;
   for (const line of text.split('\n')) {
     if (!line.startsWith('data:')) continue;
     let obj: Record<string, any>;
     try { obj = JSON.parse(line.slice(5).trim()); } catch { continue; }
     if (!obj || typeof obj !== 'object') continue;
+    idx++;
     if (obj.error && typeof obj.error === 'object') error ??= typeof obj.error.status === 'string' && /^[\w.-]{1,64}$/.test(obj.error.status) ? obj.error.status : 'of an unnamed type';
-    if ((Array.isArray(obj.candidates) && obj.candidates.some((c: { finishReason?: unknown } | null) => typeof c?.finishReason === 'string')) || typeof obj.promptFeedback?.blockReason === 'string') finished = true;
+    const u = obj.usageMetadata ?? obj.usage_metadata;
+    if (u && typeof u === 'object' && !Array.isArray(u)) lastUsageIdx = idx;
+    if (Array.isArray(obj.candidates)) {
+      let chunkHasOutput = false;
+      for (const c of obj.candidates) {
+        if (typeof c?.finishReason === 'string') {
+          finished = true;
+          chunkHasOutput = true;
+        }
+        const parts = c?.content?.parts;
+        if (Array.isArray(parts) && parts.length > 0) chunkHasOutput = true;
+      }
+      if (chunkHasOutput) lastOutputIdx = idx;
+    }
+    if (typeof obj.promptFeedback?.blockReason === 'string') finished = true;
   }
   if (error) return `stream error ${error} before final usage`;
-  return finished ? null : 'the end of the stream came before a candidate finishReason';
+  if (!finished) return 'the end of the stream came before a candidate finishReason';
+  if (lastOutputIdx >= 0 && lastUsageIdx < lastOutputIdx) {
+    return 'the terminal Gemini stream chunk added output after the last usageMetadata';
+  }
+  return null;
 }
 
 /**

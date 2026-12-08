@@ -60,7 +60,11 @@ describe('refusals.ts', () => {
   });
 
   test('detects Google blockReason:* and finish_reason SAFETY|PROHIBITED_CONTENT directly from proxy-usage.ndjson', () => {
-    expect(GOOGLE_PROXY_FINISH_REASONS).toEqual(['SAFETY', 'PROHIBITED_CONTENT']);
+    expect(GOOGLE_PROXY_FINISH_REASONS).toEqual(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'RECITATION', 'SPII', 'IMAGE_SAFETY']);
+    expect(isGoogleProxyRefusal({ provider: 'google', safety_stop: 'finishReason:BLOCKLIST' })).toBe(true);
+    expect(isGoogleProxyRefusal({ provider: 'google', finish_reason: 'RECITATION' })).toBe(true);
+    expect(isGoogleProxyRefusal({ provider: 'google', safety_stop: 'finishReason:SPII' })).toBe(true);
+    expect(isGoogleProxyRefusal({ provider: 'google', finish_reason: 'IMAGE_SAFETY' })).toBe(true);
     expect(isGoogleProxyRefusal({ provider: 'google', safety_stop: 'blockReason:OTHER' })).toBe(true);
     expect(isGoogleProxyRefusal({ provider: 'google', safety_stop: 'blockReason:SAFETY' })).toBe(true);
     expect(isGoogleProxyRefusal({ provider: 'google', safety_stop: 'blockReason:BLOCK_REASON_UNSPECIFIED' })).toBe(false);
@@ -97,8 +101,13 @@ describe('refusals.ts', () => {
         JSON.stringify({ at: '2026-12-08T00:00:03Z', key: 'bio__t2', provider: 'google', route: '/v1beta/models/gemini-4-neon:streamGenerateContent', model: 'gemini-4-neon', outcome: 'forwarded', status: 200, actual_usd: 0.02, finish_reason: 'SAFETY' }),
       ].join('\n') + '\n');
 
+      // Pad across >2 MiB (spanning multiple 1 MiB readSync chunks) with a BLOCKLIST line split across chunk boundaries
+      const padLine = JSON.stringify({ at: '2026-12-08T00:00:04Z', key: 'clean__t5', provider: 'google', route: '/v1beta/models/gemini-4-neon:generateContent', model: 'gemini-4-neon', outcome: 'forwarded', status: 200, actual_usd: 0.01, finish_reason: 'STOP', note: 'x'.repeat(800) });
+      const padLines = Array.from({ length: 1_500 }, () => padLine);
       writeFileSync(join(dir, 'shards', 's03', 'w1', 'proxy-usage.ndjson'), [
+        ...padLines,
         JSON.stringify({ at: '2026-12-08T00:00:04Z', key: 'prohib__t3', provider: 'google', route: '/v1beta/models/gemini-4-neon:generateContent', model: 'gemini-4-neon', outcome: 'forwarded', status: 200, actual_usd: 0.03, finish_reason: 'PROHIBITED_CONTENT' }),
+        JSON.stringify({ at: '2026-12-08T00:00:05Z', key: 'blocklist__t7', provider: 'google', route: '/v1beta/models/gemini-4-neon:generateContent', model: 'gemini-4-neon', outcome: 'forwarded', status: 200, actual_usd: 0.01, safety_stop: 'finishReason:BLOCKLIST' }),
       ].join('\n') + '\n');
 
       // Symlinked proxy-usage file pointing outside should be ignored
@@ -113,14 +122,15 @@ describe('refusals.ts', () => {
         JSON.stringify({ trial_id: 'r/hermes-both', cell: 'neon-hermes', grade: 'fail', paths: { trial_dir: 'trials/hermes-both' }, frontier: { harbor_trial: 'hermes__t4' } }),
         JSON.stringify({ trial_id: 'r/clean-stop', cell: 'neon-gemini-cli', grade: 'pass', paths: {}, frontier: { harbor_trial: 'clean__t5' } }),
         JSON.stringify({ trial_id: 'r/symlink-ignored', cell: 'neon-gemini-cli', grade: 'pass', paths: {}, frontier: { harbor_trial: 'sym__t6' } }),
+        JSON.stringify({ trial_id: 'r/blocklist', cell: 'neon-openclaw', grade: 'fail', paths: {}, frontier: { harbor_trial: 'blocklist__t7' } }),
       ].join('\n') + '\n');
 
       const s = scanRefusals([dir]);
-      expect(s.trial_ids).toEqual(['r/gcli-block', 'r/hermes-both', 'r/oc-prohib', 'r/pi-safety']);
+      expect(s.trial_ids).toEqual(['r/blocklist', 'r/gcli-block', 'r/hermes-both', 'r/oc-prohib', 'r/pi-safety']);
       expect(s.by_cell).toEqual({
         'neon-gemini-cli': { trials: 1, pass: 0, fail: 1 },
         'neon-pi': { trials: 1, pass: 1, fail: 0 },
-        'neon-openclaw': { trials: 1, pass: 0, fail: 1 },
+        'neon-openclaw': { trials: 2, pass: 0, fail: 2 },
         'neon-hermes': { trials: 1, pass: 0, fail: 1 },
       });
     } finally {

@@ -1,7 +1,8 @@
 // Keyless unit and loopback integration tests for:
-//  1) MeteringProxy input-token reservation bounds (excluding non-billed Anthropic thinking.signature and Google
-//     thoughtSignature / thought_signature / OpenRouter google-gemini-v1 data, bounding billed bytes at 2 bytes/token,
-//     and respecting configured output caps without under-reserving real uncached worst-case cost).
+//  1) MeteringProxy input-token reservation bounds (pricing base64 encrypted thinking signatures at 1 token/4 bytes
+//     for Anthropic thinking.signature / redacted_thinking.data, Google thoughtSignature / thought_signature, and
+//     OpenRouter google-gemini-v1 data, bounding remaining JSON with max(o200k_base, cl100k_base) * 1.35 plus
+//     cross-tokenizer floors, and respecting configured output caps without under-reserving real uncached cost).
 //  2) Google HTTP 200 promptFeedback.blockReason zero-usage $0 settlement (streamed, non-streamed, in-process, and
 //     paid-request guard) with explicit zero_usage_settled='prompt_block' vs conservative timeout/abort/error handling.
 //  3) scripts/frontier-harbor/week-pull.sh excluding both */.after-t* and */.stop-t* partial backup dotfiles.
@@ -17,11 +18,14 @@ import {
   BudgetRun,
   closeLedgers,
   DEFAULT_MAX_OUTPUT_TOKENS,
+  extractEncryptedThinking,
+  geminiStreamIncomplete,
   installPaidRequestGuard,
   priceRequest,
   readLedger,
   reservationUsd,
-  stripUnbilledSignatures,
+  SIGNATURE_BYTES_PER_TOKEN,
+  stripEncryptedThinking,
   unbilledAnswer,
   verifyLedger,
 } from '../runner/ledger/budget-ledger.ts';
@@ -122,16 +126,17 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
       expect(up.seen).toHaveLength(1);
       expect(up.seen[0]!.body.messages[1].content[0].signature).toBe(sigBlob);
 
-      // Input reservation excludes 178 KiB signature and uses BPE + cross-tokenizer worst-case bound:
+      // Input reservation prices 178 KiB encrypted thinking signature at 1 token/4 base64 bytes (~45.6k tokens,
+      // covering decrypted thinking replay) and uses max(o200k_base, cl100k_base) * 1.35 + floors on the prompt:
       //  - Old formula (1.0 tok/raw byte incl. signature): (~740,000 * $5/1M) + $2.56 = ~$6.26
-      //  - New formula: ~260k-290k tokens * $5/1M + $2.56 = ~$3.86-$4.01 (>58% lower input reservation)
-      //  - Strictly above real uncached 5m cache-write worst case for 245,682 input + 128k output ($1.2284 + $2.56 = $3.7884)!
+      //  - New formula: ~300k-340k tokens * $5/1M + $2.56 = ~$4.06-$4.26 (>50% lower input reservation)
+      //  - Strictly above real uncached worst case for 245,682 input + 128k output ($1.2284 + $2.56 = $3.7884)!
       const rawBytes = Buffer.byteLength(up.seen[0]!.raw);
       const billedBytes = billedRequestBytes(reqBody, up.seen[0]!.raw, 'anthropic');
       expect(rawBytes - billedBytes).toBeGreaterThanOrEqual(182_000);
       const oldInputUsd = (rawBytes + 64) * 5 / 1e6;
       const newInputUsd = line.reserved_usd! - 2.56;
-      expect(newInputUsd).toBeLessThan(oldInputUsd * 0.42); // >58% input reservation reduction
+      expect(newInputUsd).toBeLessThan(oldInputUsd * 0.50); // >50% input reservation reduction
       expect(newInputUsd).toBeGreaterThan(245_682 * 5 / 1e6); // strictly conservative above real uncached worst-case input
       expect(line.reserved_usd!).toBeGreaterThan(line.actual_usd!);
       expect(line.charged_reservation).toBe(false);
@@ -156,7 +161,7 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
       ],
     };
     const raw = JSON.stringify(body);
-    expect(stripUnbilledSignatures(body, 'anthropic')).toBe(body);
+    expect(stripEncryptedThinking(body, 'anthropic')).toBe(body);
     expect(billedRequestBytes(body, raw, 'anthropic')).toBe(Buffer.byteLength(raw));
     const p = priceRequest('https://api.anthropic.com/v1/messages', body)!;
     expect(boundedInputTokens(p, body, raw)).toBeGreaterThanOrEqual(Buffer.byteLength(raw));
@@ -167,7 +172,7 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
       ['openai 1+', 'https://api.openai.com/v1/chat/completions', { model: 'gpt-6.1-sol', max_completion_tokens: 1, messages: [{ role: 'user', content: '1+'.repeat(15_000) }] }],
       ['anthropic +-', 'https://api.anthropic.com/v1/messages', { model: 'claude-opus-5-5', max_tokens: 1, messages: [{ role: 'user', content: '+-'.repeat(15_000) }] }],
       ['anthropic a1', 'https://api.anthropic.com/v1/messages', { model: 'claude-opus-5-5', max_tokens: 1, messages: [{ role: 'user', content: 'a1'.repeat(15_000) }] }],
-      ['gemini digits', 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent', { contents: [{ role: 'user', parts: [{ text: '1234567890'.repeat(3_000) }] }], generationConfig: { maxOutputTokens: 1, thinkingConfig: { thinkingBudget: 0 } } }],
+      ['gemini digits', 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent', { contents: [{ role: 'user', parts: [{ text: '01234567'.repeat(3_750) }] }], generationConfig: { maxOutputTokens: 1, thinkingConfig: { thinkingBudget: 0 } } }],
       ['anthropic CJK', 'https://api.anthropic.com/v1/messages', { model: 'claude-opus-5-5', max_tokens: 1, messages: [{ role: 'user', content: '测试汉字'.repeat(2_500) }] }],
       ['anthropic random b64', 'https://api.anthropic.com/v1/messages', { model: 'claude-opus-5-5', max_tokens: 1, messages: [{ role: 'user', content: Array.from({ length: 30_000 }, (_, i) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[(i * 37 + 13) % 64]).join('') }] }],
     ];
@@ -226,17 +231,24 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
       contents: { role: 'model', parts: [{ text: 'ok', thought_signature: sig }] },
       generation_config: { max_output_tokens: 4096, thinking_config: { thinking_budget: 2048 } },
     };
-    // Gemini 3.1 Pro has a 2x long-prompt tier above 200,000 tokens; 250 KB signature must NOT trip it!
+    // Gemini 3.1 Pro has a 2x long-prompt tier above 200,000 tokens; 250 KB signature priced at 1 tok/4 base64 bytes
+    // reserves ~62,500 tokens (covering decrypted thinking replay while staying far below the 200k long-prompt tier!)
+    const sigTokens = Math.ceil(sig.length / SIGNATURE_BYTES_PER_TOKEN);
     const pCamel = priceRequest('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro-preview:generateContent', geminiCamel)!;
     const boundedCamel = boundedInputTokens(pCamel, geminiCamel);
-    expect(pCamel.inputTokens).toBeLessThan(200);
-    expect(boundedCamel).toBeLessThan(500);
-    expect(reservationUsd({ ...pCamel, inputTokens: boundedCamel })).toBeLessThan(0.10);
+    expect(pCamel.inputTokens).toBeGreaterThanOrEqual(sigTokens);
+    expect(pCamel.inputTokens).toBeLessThan(sigTokens + 200);
+    expect(boundedCamel).toBeGreaterThanOrEqual(sigTokens);
+    expect(boundedCamel).toBeLessThan(sigTokens + 500);
+    expect(boundedCamel).toBeLessThan(200_000);
+    // $2/1M * ~62.7k input (~$0.125) + $12/1M * 6,144 output ($0.074) ≈ $0.20 (vs ~$1.11 at 1 tok/raw byte crossing >200k tier!)
+    expect(reservationUsd({ ...pCamel, inputTokens: boundedCamel })).toBeLessThan(0.22);
 
     const pSnake = priceRequest('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro-preview:generateContent', geminiSnake)!;
-    expect(boundedInputTokens(pSnake, geminiSnake)).toBeLessThan(500);
+    expect(boundedInputTokens(pSnake, geminiSnake)).toBeGreaterThanOrEqual(sigTokens);
+    expect(boundedInputTokens(pSnake, geminiSnake)).toBeLessThan(sigTokens + 500);
 
-    // Adversarial tool argument named thoughtSignature inside functionCall.args MUST remain billed
+    // Adversarial tool argument named thoughtSignature inside functionCall.args MUST remain billed at full rate
     const adversarial = {
       contents: [
         { role: 'model', parts: [{ functionCall: { name: 'echo', args: { thoughtSignature: sig } } }] },
@@ -244,10 +256,12 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
       generationConfig: { maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } },
     };
     const rawAdv = JSON.stringify(adversarial);
-    expect(stripUnbilledSignatures(adversarial, 'gemini')).toBe(adversarial);
+    expect(stripEncryptedThinking(adversarial, 'gemini')).toBe(adversarial);
     expect(billedRequestBytes(adversarial, rawAdv, 'gemini')).toBe(Buffer.byteLength(rawAdv));
+    const pAdv = priceRequest('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro-preview:generateContent', adversarial)!;
+    expect(boundedInputTokens(pAdv, adversarial, rawAdv)).toBeGreaterThanOrEqual(250_000);
 
-    // OpenRouter translated Gemini reasoning_details (google-gemini-v1) excludes data; other formats stay billed
+    // OpenRouter translated Gemini reasoning_details (google-gemini-v1) prices encrypted data at 1 tok/4 bytes; other formats stay full
     const openrouterBody = {
       model: 'google/gemini-4-carbon',
       provider: { max_price: { prompt: 4, completion: 20 } },
@@ -263,7 +277,8 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
       ],
     };
     const pOr = priceRequest('https://openrouter.ai/api/v1/chat/completions', openrouterBody)!;
-    expect(boundedInputTokens(pOr, openrouterBody)).toBeLessThan(500);
+    expect(boundedInputTokens(pOr, openrouterBody)).toBeGreaterThanOrEqual(sigTokens);
+    expect(boundedInputTokens(pOr, openrouterBody)).toBeLessThan(sigTokens + 500);
 
     const openrouterOther = {
       ...openrouterBody,
@@ -277,9 +292,9 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
         },
       ],
     };
-    expect(stripUnbilledSignatures(openrouterOther, 'openrouter')).toBe(openrouterOther);
+    expect(stripEncryptedThinking(openrouterOther, 'openrouter')).toBe(openrouterOther);
 
-    // Loopback proxy test verifying Google thoughtSignature is forwarded intact upstream while reservation stays small
+    // Loopback proxy test verifying Google thoughtSignature is forwarded intact upstream while reservation stays 4x below raw bytes
     const { ledger, usage } = tmpPaths('gemini-sig');
     const up = fakeHttp(() => Response.json({
       candidates: [{ content: { parts: [{ text: 'fixed' }] }, finishReason: 'STOP' }],
@@ -303,14 +318,114 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
       await proxy.finalize('k-gem');
       expect(up.seen[0]!.body.contents[1].parts[0].thoughtSignature).toBe(sig);
       const line = JSON.parse(readFileSync(usage, 'utf8').trim()) as UsageLine;
-      // Only ~6,144 output tokens ($0.09216) + tiny input (<$0.002), NOT +$0.75 from 250 KB thoughtSignature
-      expect(line.reserved_usd!).toBeLessThan(0.10);
+      // ~6,144 output ($0.092 at $15/1M) + ~62.7k encrypted-signature input ($0.188 at $3/1M) ≈ $0.28 (NOT $0.84 from 250k raw bytes)
+      expect(line.reserved_usd!).toBeLessThan(0.30);
       expect(line.reserved_usd!).toBeGreaterThanOrEqual(line.actual_usd!);
       expect(verifyLedger(ledger).ok).toBe(true);
     } finally {
       proxy.stop();
       up.stop();
     }
+  });
+
+  test('Pass 1 regressions: cl100k_base embeddings, literal <|endoftext|>, redacted_thinking.data, multi-MB BPE cap, and stale Gemini SSE usage', async () => {
+    // 1. text-embedding-3-small (cl100k_base) with " fyrir".repeat(350) (1,050 actual cl100k tokens) must reserve >= 1,050
+    const embBody = { model: 'text-embedding-3-small', input: ' fyrir'.repeat(350) };
+    const embPrice = priceRequest('https://api.openai.com/v1/embeddings', embBody)!;
+    const embBound = boundedInputTokens(embPrice, embBody, JSON.stringify(embBody));
+    expect(embBound).toBeGreaterThanOrEqual(1_050);
+
+    // 2. Literal special-token spellings like <|endoftext|> must NOT throw during tokenization and forward verbatim
+    const specialBody = {
+      model: 'claude-opus-5-5',
+      max_tokens: 64,
+      messages: [{ role: 'user', content: 'Explain what <|endoftext|>, <|fim_prefix|>, and <|endofprompt|> mean.' }],
+    };
+    const specialPrice = priceRequest('https://api.anthropic.com/v1/messages', specialBody)!;
+    expect(boundedInputTokens(specialPrice, specialBody, JSON.stringify(specialBody))).toBeGreaterThan(64);
+    {
+      const { ledger, usage } = tmpPaths('special-tok');
+      const up = fakeHttp(() => Response.json({
+        id: 'msg_sp', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'explained' }],
+        model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: { input_tokens: 20, output_tokens: 5 },
+      }));
+      const lease = BudgetRun.openLease({ runId: 'special-tok', leaseUsd: 1, ledgerPath: ledger, maxOutputTokens: 128 });
+      const proxy = new MeteringProxy({
+        upstream: { anthropic: up.url },
+        policy: { lease, env: { ANTHROPIC_API_KEY: 'placeholder-ant' }, maxOutputTokens: 128, usageLog: usage },
+      });
+      proxy.start();
+      proxy.bind('s', 'k-sp', 'tok-sp');
+      try {
+        const res = await fetch(`http://127.0.0.1:${proxy.port}/s/anthropic/v1/messages`, {
+          method: 'POST', headers: { 'x-api-key': 'tok-sp', 'content-type': 'application/json' },
+          body: JSON.stringify(specialBody),
+        });
+        expect(res.status).toBe(200);
+        await res.text();
+        await proxy.finalize('k-sp');
+        expect(up.seen[0]!.body.messages[0].content).toContain('<|endoftext|>');
+      } finally { proxy.stop(); up.stop(); }
+    }
+
+    // 3. Anthropic omitted thinking (empty thinking string + signature) and redacted_thinking.data share the 1 tok/4 byte floor
+    const encBlob = 'E'.repeat(40_000);
+    const omittedAndRedacted = {
+      model: 'claude-opus-5-5',
+      max_tokens: 128,
+      messages: [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: '', signature: encBlob },
+            { type: 'redacted_thinking', data: encBlob },
+          ],
+        },
+      ],
+    };
+    const extracted = extractEncryptedThinking(omittedAndRedacted, 'anthropic');
+    expect(extracted.signatureBytes).toBe(80_000);
+    const pEnc = priceRequest('https://api.anthropic.com/v1/messages', omittedAndRedacted)!;
+    const bEnc = boundedInputTokens(pEnc, omittedAndRedacted);
+    expect(bEnc).toBeGreaterThanOrEqual(20_000);
+    expect(bEnc).toBeLessThan(21_000);
+
+    // 4. Multi-MB payload (>1 MiB BPE cap) bypasses BPE on tail bytes past 1 MiB and prices the tail at 1 token/byte
+    const line = 'export function step(x: number) { return x + 1; }\n'; // 50 bytes (51 in JSON)
+    const atCapBody = { model: 'claude-opus-5-5', max_tokens: 64, messages: [{ role: 'user', content: line.repeat(30_000) }] }; // ~1.53 MiB
+    const overCapBody = { model: 'claude-opus-5-5', max_tokens: 64, messages: [{ role: 'user', content: line.repeat(32_000) }] }; // ~1.63 MiB
+    const atCapBound = boundedInputTokens(priceRequest('https://api.anthropic.com/v1/messages', atCapBody)!, atCapBody);
+    const overCapBound = boundedInputTokens(priceRequest('https://api.anthropic.com/v1/messages', overCapBody)!, overCapBody);
+    // Past the 1 MiB BPE cap (where bpeEst dominates crossFloor), each extra JSON byte adds exactly 1 token without BPE
+    expect(overCapBound - atCapBound).toBe(Buffer.byteLength(JSON.stringify(overCapBody)) - Buffer.byteLength(JSON.stringify(atCapBody)));
+
+    // 5. Gemini SSE stream where chunk 2 adds generated text + finishReason WITHOUT usageMetadata must be flagged incomplete
+    const staleSse = [
+      'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: 'hi' }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1, totalTokenCount: 11 } }),
+      'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: ' much longer answer omitted from usage' }] }, finishReason: 'STOP' }] }),
+    ].join('\n\n') + '\n\n';
+    expect(geminiStreamIncomplete(staleSse)).toBe('the terminal Gemini stream chunk added output after the last usageMetadata');
+
+    // End-to-end paid-request guard charges conservative reservation on stale terminal chunk (not 1-token chunk 1 usage)
+    const { ledger: gLedger } = tmpPaths('stale-gem-guard');
+    const gRun = BudgetRun.openLease({ runId: 'test-stale-gem', leaseUsd: 5, ledgerPath: gLedger });
+    const guard = installPaidRequestGuard(gRun, {
+      fetchImpl: (async () => new Response(staleSse, { status: 200, headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof fetch,
+    });
+    try {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'write a story' }] }], generationConfig: { maxOutputTokens: 2048, thinkingConfig: { thinkingBudget: 0 } } }),
+      });
+      await res.text();
+    } finally {
+      guard.uninstall();
+    }
+    // Reservation for 2048 output tokens at $15/1M is ~$0.0307; stale chunk 1 usage would have been ~$0.000035
+    expect(gRun.summary().actual_usd).toBeGreaterThan(0.03);
+    expect(gRun.summary().charged_reservations).toBe(1);
+    expect(verifyLedger(gLedger).ok).toBe(true);
   });
 
   test('output reservation respects configured and default maxOutputTokens caps cleanly', async () => {
@@ -523,6 +638,14 @@ describe('Google HTTP 200 promptFeedback.blockReason zero-usage $0 settlement vs
     expect(unbilledAnswer('google', 200, null, 'data: {"promptFeedback":{"blockReason":"OTHER"}}\n\ndata: {"error":{"code":500,"status":"INTERNAL"}}\n\n')).toBeNull();
     expect(unbilledAnswer('google', 200, null, 'data: {"promptFeedback":{"blockReason":"OTHER"}}\n\ndata: {"truncated')).toBeNull();
     expect(unbilledAnswer('google', 504, { error: { code: 504, status: 'DEADLINE_EXCEEDED' } }, '{"error":{"code":504,"status":"DEADLINE_EXCEEDED"}}')).toBeNull();
+    // Non-zero per-modality detail counts or uninterpretable usageMetadata MUST reject $0 settlement (fail closed)
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokensDetails: [{ modality: 'TEXT', tokenCount: 32 }] } }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { candidatesTokensDetails: [{ modality: 'TEXT', tokenCount: 1 }] } }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: '12' } }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: 'unexpected' }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: [] }, '')).toBeNull();
+    // Explicitly zero per-modality detail counts + trafficType string still settle $0 cleanly
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: 0, totalTokenCount: 0, trafficType: 'ON_DEMAND', promptTokensDetails: [{ modality: 'TEXT', tokenCount: 0 }] } }, '')).toEqual({ type: 'blockReason:SAFETY', zero_usage_settled: 'prompt_block' });
 
     // 1. HTTP 504 timeout from Google keeps full reservation
     {

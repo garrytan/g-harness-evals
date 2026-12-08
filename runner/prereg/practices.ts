@@ -49,7 +49,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ManifestEntry } from './prereg.ts';
 
@@ -69,7 +69,7 @@ export const STAGE0_FROM = '2026-12-02';
 export const JUDGE_PER_ARM_FROM = '2026-12-02';
 /** Date R138 family-weighted majority panel weighting starts (UTC YYYY-MM-DD). */
 export const FAMILY_WEIGHTED_FROM = '2026-12-02';
-/** Date the sibling prereg-harbor.json cap_usd <= Paid budget cross-check starts (UTC YYYY-MM-DD): plans frozen earlier keep prior rules. */
+/** Date the sibling prereg-harbor*.json cap_usd <= Paid budget cross-check starts (UTC YYYY-MM-DD): plans frozen earlier keep prior rules. */
 export const HARBOR_CAP_CROSSCHECK_FROM = '2026-12-08';
 
 const MIN_LABELLED_BEFORE = 40;
@@ -2800,27 +2800,51 @@ export function resultsProblems(folder: string, cwd: string, spend: boolean): Pr
 }
 
 /**
- * Cross-check PREREGISTRATION.md "## Eval loop" Paid budget against a sibling prereg-harbor.json's cap_usd so
- * amendments raising the Harbor cap (especially past the $500 Interim look / Cost projection threshold) cannot drift
- * past the Markdown header check.
+ * Cross-check PREREGISTRATION.md "## Eval loop" Paid budget against every sibling `prereg-harbor*.json` file's
+ * `cap_usd` (covering base, amendment, extension, and per-shard Harbor plans) so amendments raising the Harbor cap
+ * (especially past the $500 Interim look / Cost projection threshold) cannot drift past the Markdown header check.
+ * Fails closed when any sibling Harbor JSON exists and Paid budget is missing or unparseable.
  */
 export function harborCapProblems(text: string, folder: string, cwd: string): string[] {
-  const resolved = resolveFileInFolder(cwd, folder, 'prereg-harbor.json');
-  if (resolved.kind === 'missing') return [];
-  if (resolved.kind !== 'ok') return ['sibling prereg-harbor.json is invalid or symlinked'];
-  let parsed: unknown;
-  try { parsed = JSON.parse(readFileSync(resolved.file, 'utf8')); }
-  catch { return ['sibling prereg-harbor.json is not valid JSON']; }
-  if (!isRecord(parsed)) return ['sibling prereg-harbor.json is not a JSON object'];
-  const capUsd = parsed.cap_usd;
-  if (!isFiniteNumber(capUsd) || capUsd < 0) {
-    return ['sibling prereg-harbor.json has no valid non-negative numeric cap_usd'];
+  const folderPath = resolve(cwd, folder);
+  let names: string[];
+  try {
+    names = readdirSync(folderPath).filter((n) => /^prereg-harbor(?:[-.].+)?.json$/.test(n)).sort();
+  } catch {
+    return [];
   }
+  if (!names.length) return [];
   const budget = dollars(fields(sections(text).get('eval loop') ?? []).get('paid budget'));
-  if (budget !== null && capUsd > budget + 0.005) {
-    return [`sibling prereg-harbor.json sets cap_usd $${capUsd}, above "## Eval loop" Paid budget $${budget}; update Paid budget (and any >$${INTERIM_LOOK_ABOVE_USD} Interim look / Cost projection sections) before amending above it`];
+  const problems: string[] = [];
+  if (budget === null) {
+    problems.push(`sibling ${names.join(', ')} requires a numeric "## Eval loop" Paid budget (e.g. $500) for cap_usd cross-checking`);
   }
-  return [];
+  for (const name of names) {
+    const resolved = resolveFileInFolder(cwd, folder, name);
+    if (resolved.kind !== 'ok') {
+      problems.push(`sibling ${name} is invalid or symlinked`);
+      continue;
+    }
+    let parsed: unknown;
+    try { parsed = JSON.parse(readFileSync(resolved.file, 'utf8')); }
+    catch {
+      problems.push(`sibling ${name} is not valid JSON`);
+      continue;
+    }
+    if (!isRecord(parsed)) {
+      problems.push(`sibling ${name} is not a JSON object`);
+      continue;
+    }
+    const capUsd = parsed.cap_usd;
+    if (!isFiniteNumber(capUsd) || capUsd < 0) {
+      problems.push(`sibling ${name} has no valid non-negative numeric cap_usd`);
+      continue;
+    }
+    if (budget !== null && capUsd > budget + 0.005) {
+      problems.push(`sibling ${name} sets cap_usd $${capUsd}, above "## Eval loop" Paid budget $${budget}; update Paid budget (and any >$${INTERIM_LOOK_ABOVE_USD} Interim look / Cost projection sections) before amending above it`);
+    }
+  }
+  return problems;
 }
 
 export function readGrandfathered(cwd = process.cwd()): Set<string> {

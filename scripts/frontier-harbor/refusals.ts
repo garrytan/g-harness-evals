@@ -7,15 +7,16 @@
 //   bun scripts/frontier-harbor/refusals.ts --out <list.json> <results dir> [...]
 //
 // A trial is listed when its Harbor exception.txt or any file under its agent/ directory contains one of MARKERS, OR
-// when its proxy-usage.ndjson lines record a Google prompt block (blockReason:*) or safety finish reason
-// (finish_reason / safety_stop SAFETY or PROHIBITED_CONTENT), so zero-turn prompt blocks are never missed by harness
-// log parsers. It writes { markers, trial_ids, by_cell: { <cell>: { trials, pass, fail } } } over the records of each
+// when its proxy-usage.ndjson lines record a Google prompt block (blockReason:*) or any Gemini safety finish reason
+// (GEMINI_SAFETY_FINISHES from runner/proxy/stops.ts), so zero-turn prompt blocks are never missed by harness log
+// parsers. It writes { markers, trial_ids, by_cell: { <cell>: { trials, pass, fail } } } over the records of each
 // results dir's trials.jsonl (its trial_dir/harbor copy, or Harbor's run/jobs/ directory for a record recover rebuilt,
 // trial-dir.ts), and prints counts only. A listed trial may still have passed: the harness carried on after the refused
 // request.
-import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { UsageLine } from '../../runner/proxy/metering-proxy.ts';
+import { GEMINI_SAFETY_FINISHES } from '../../runner/proxy/stops.ts';
 import type { FrontierTrialRecord } from './to-trials.ts';
 import { trialDir } from './trial-dir.ts';
 
@@ -26,11 +27,11 @@ export const MARKERS: Record<string, string> = {
   'pi': '"rawStopReason":"refusal"',
 };
 
-export const GOOGLE_PROXY_FINISH_REASONS = ['SAFETY', 'PROHIBITED_CONTENT'] as const;
+export const GOOGLE_PROXY_FINISH_REASONS = GEMINI_SAFETY_FINISHES;
 const GOOGLE_BLOCK_STOP_RE = /^blockReason:[A-Z][A-Z0-9_]{0,39}$/;
 
 const MAX_LOG_BYTES = 32 * 1024 * 1024;
-const MAX_USAGE_BYTES = 128 * 1024 * 1024;
+const USAGE_READ_CHUNK_BYTES = 1024 * 1024;
 
 function files(dir: string): string[] {
   const st = lstatSync(dir, { throwIfNoEntry: false });
@@ -83,22 +84,46 @@ export function isGoogleProxyRefusal(line: Partial<UsageLine>): boolean {
   return false;
 }
 
-/** Collect every proxy meter key (harbor trial name) in `dir` whose proxy-usage.ndjson carries a Google refusal. */
+function recordUsageLine(line: string, keys: Set<string>): void {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  let parsed: Partial<UsageLine>;
+  try { parsed = JSON.parse(trimmed) as Partial<UsageLine>; }
+  catch { return; }
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.key !== 'string' || !parsed.key) return;
+  if (!isGoogleProxyRefusal(parsed)) return;
+  keys.add(parsed.key);
+  if (parsed.key.startsWith('slot:')) keys.add(parsed.key.slice('slot:'.length));
+  if (parsed.key.startsWith('trial-token:')) keys.add(parsed.key.slice('trial-token:'.length));
+}
+
+/** Collect every proxy meter key (harbor trial name) in `dir` whose proxy-usage.ndjson carries a Google refusal.
+ *  Streams each file in fixed-size chunks so multi-hundred-MB usage logs are scanned completely without OOM or skips. */
 export function proxyRefusedKeys(dir: string): Set<string> {
   const keys = new Set<string>();
+  const buf = Buffer.allocUnsafe(USAGE_READ_CHUNK_BYTES);
   for (const p of safeUsageFiles(dir)) {
     const st = lstatSync(p, { throwIfNoEntry: false });
-    if (!st?.isFile() || st.size > MAX_USAGE_BYTES) continue;
-    const rawLines = readFileSync(p, 'utf8').split('\n').filter((l) => l.trim());
-    for (let i = 0; i < rawLines.length; i++) {
-      let parsed: Partial<UsageLine>;
-      try { parsed = JSON.parse(rawLines[i]!) as Partial<UsageLine>; }
-      catch { continue; }
-      if (!parsed || typeof parsed !== 'object' || typeof parsed.key !== 'string' || !parsed.key) continue;
-      if (!isGoogleProxyRefusal(parsed)) continue;
-      keys.add(parsed.key);
-      if (parsed.key.startsWith('slot:')) keys.add(parsed.key.slice('slot:'.length));
-      if (parsed.key.startsWith('trial-token:')) keys.add(parsed.key.slice('trial-token:'.length));
+    if (!st?.isFile()) continue;
+    const fd = openSync(p, 'r');
+    try {
+      let carry = '';
+      while (true) {
+        const n = readSync(fd, buf, 0, buf.length, null);
+        if (n === 0) break;
+        const text = carry + buf.toString('utf8', 0, n);
+        let start = 0;
+        let nl = text.indexOf('\n', start);
+        while (nl !== -1) {
+          recordUsageLine(text.slice(start, nl), keys);
+          start = nl + 1;
+          nl = text.indexOf('\n', start);
+        }
+        carry = text.slice(start);
+      }
+      if (carry) recordUsageLine(carry, keys);
+    } finally {
+      closeSync(fd);
     }
   }
   return keys;

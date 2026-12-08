@@ -177,9 +177,9 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { boundedInputTokens, BudgetExceededError, BudgetRun, DEFAULT_MAX_OUTPUT_TOKENS, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, PROXY_BPE_SAFETY_FACTOR, readBody, reservationUsd, sseIncomplete, sseUsage, stopReached, streamUsageCost, stripUnbilledSignatures, unbilledAnswer, usageCost, type BudgetAllowance, type UnbilledAnswer } from '../ledger/budget-ledger.ts';
+import { boundedInputTokens, BudgetExceededError, BudgetRun, DEFAULT_MAX_OUTPUT_TOKENS, extractEncryptedThinking, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, PROXY_BPE_SAFETY_FACTOR, readBody, reservationUsd, SIGNATURE_BYTES_PER_TOKEN, sseIncomplete, sseUsage, stopReached, streamUsageCost, stripEncryptedThinking, unbilledAnswer, usageCost, type BudgetAllowance, type UnbilledAnswer } from '../ledger/budget-ledger.ts';
 
-export { boundedInputTokens, PROXY_BPE_SAFETY_FACTOR, sseIncomplete, sseUsage, stripUnbilledSignatures };
+export { boundedInputTokens, extractEncryptedThinking, PROXY_BPE_SAFETY_FACTOR, SIGNATURE_BYTES_PER_TOKEN, sseIncomplete, sseUsage, stripEncryptedThinking };
 import { findLeaks } from './sanitize.ts';
 import type { RouteCopies } from '../contracts.ts';
 import type { AblationBinding, AblationReceipt, AblationSpec } from './ablate.ts';
@@ -1187,10 +1187,10 @@ export class MeteringProxy {
       binding.sent!++;
     }
     if (binding?.collect && body) { const list = this.collected.get(key) ?? []; list.push(structuredClone(body)); this.collected.set(key, list); }
-    // Reserve the full worst-case liability before forwarding so neither a normal high-output response nor an unknown
-    // or truncated stream can ever exceed the run lease or program cap, or undercount spend. Non-billed cryptographic
-    // signatures (thinking.signature / thoughtSignature) are excluded and billed payloads use the provider-safe BPE +
-    // cross-tokenizer worst-case bound in boundedInputTokens.
+    // Reserve conservative input + worst-case output liability before forwarding so normal high-output responses and
+    // truncated/unknown streams stay bounded inside the run lease and program cap (overshoot reconciliation still tracks
+    // any provider-reported excess). Encrypted thinking signatures are priced at 1 token/4 base64 bytes and remaining
+    // payloads use max(o200k_base, cl100k_base) * 1.35 + cross-tokenizer floors in boundedInputTokens.
     const bounded = price ? { ...price, inputTokens: boundedInputTokens(price, body, outBody) } : null;
     // internal-task: an install slot also reserves the most its declared hosted web tools can bill (hosted-tools.ts webToolAllowance).
     const reserved = bounded ? reservationUsd(bounded) + (install ? webToolAllowance(prov, body) : 0) : 0;
