@@ -75,7 +75,7 @@
 import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
 import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS } from '../../runner/proxy/metering-proxy.ts';
@@ -602,8 +602,10 @@ function runLedgerFiles(runDir: string): string[] {
   const files: string[] = [];
   const shards = join(runDir, 'shards');
   for (const s of existsSync(shards) ? readdirSync(shards).sort() : []) {
-    const f = join(shards, s, 'ledger.sqlite');
-    if (existsSync(f)) files.push(f);
+    for (const name of ['ledger.sqlite', 'preflight-api-ledger.sqlite']) {
+      const f = join(shards, s, name);
+      if (existsSync(f)) files.push(f);
+    }
   }
   const legacy = join(runDir, 'ledger.sqlite');
   if (existsSync(legacy)) files.push(legacy);
@@ -636,7 +638,8 @@ function splitRunSpend(runDir: string, halfWay?: ReadonlySet<string>, runId?: st
   for (const ledgerFile of runLedgerFiles(runDir)) {
     let ledgerTotals = new Map<string, number>();
     try {
-      ledgerTotals = readLedgerRunSpend(ledgerFile, runId ? runId + ':' : undefined);
+      const isPreflightLedger = basename(ledgerFile) === 'preflight-api-ledger.sqlite';
+      ledgerTotals = readLedgerRunSpend(ledgerFile, isPreflightLedger ? undefined : (runId ? runId + ':' : undefined));
     } catch (e) {
       stop('HE-WEEK-009', 'could not read durable spend ledger ' + ledgerFile + ': ' + ((e as Error)?.message ?? String(e)));
     }
@@ -812,6 +815,28 @@ export function harnessSafetySignals(codexEvents: string): string[] {
 }
 
 const readJson = (p: string) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } };
+
+/**
+ * Returns true if a week-run still has unpaid model tickets to execute, or false if its
+ * persisted records/trials.jsonl is already terminally stopped (incomplete) or finished
+ * (all planned tickets scored/harness_error/safety_stop, needing at most backup reconciliation).
+ */
+export function weekRunNeedsWork(runRoot: string, wr: WeekRun, plan: WeekPlan): boolean {
+  const win = plan.windows[wr.window];
+  if (!win) return true;
+  const trialsFile = join(runRoot, wr.cell.id, wr.window, 'r' + wr.run, 'records', 'trials.jsonl');
+  if (!existsSync(trialsFile)) return true;
+  let done: WeekTicketTrial[];
+  try {
+    done = readFileSync(trialsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as WeekTicketTrial);
+  } catch {
+    return true;
+  }
+  if (done.some((t) => t.status === 'incomplete')) return false;
+  const todo = wr.tickets ? win.tickets.filter((t) => wr.tickets!.includes(t.k)) : win.tickets;
+  const finalKs = new Set(done.filter((t) => t.status === 'scored' || t.status === 'harness_error' || t.status === 'safety_stop').map((t) => t.k));
+  return finalKs.size < todo.length;
+}
 
 async function weekRun(c: Ctx, wr: WeekRun) {
   const win = c.plan.windows[wr.window]!;
@@ -1139,7 +1164,7 @@ function recordedWeekRunMachine(runRoot: string, key: string): string | null {
 export function reconcileShardManifest(o: {
   manifestFile: string; runRoot: string; runId: string; shard: string; preregFile: string; preregSha: string;
   commit: string; dirty: boolean; machine: string; uncounted: string | null; fake: boolean;
-  phase: 'look' | 'rest' | null; resume: boolean; weekRuns: string[]; go?: WeekGo | null;
+  phase: 'look' | 'rest' | null; resume: boolean; weekRuns: string[]; go?: WeekGo | null; dryRun?: boolean;
 }): { action: 'start' | 'resume' | 'phase_rest'; message: string; manifest: ShardManifest } {
   for (const key of o.weekRuns) {
     const host = recordedWeekRunMachine(o.runRoot, key);
@@ -1165,7 +1190,7 @@ export function reconcileShardManifest(o: {
       phase: o.phase ?? 'all', week_runs: [...o.weekRuns],
       week_run_machines: Object.fromEntries(o.weekRuns.map((k) => [k, o.machine])),
     };
-    writeFileSync(o.manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+    if (!o.dryRun) writeFileSync(o.manifestFile, JSON.stringify(manifest, null, 2) + '\n');
     const label = o.phase === 'rest' ? 'start (phase rest)' : 'start';
     return { action: o.phase === 'rest' ? 'phase_rest' : 'start', manifest, message: label + ': shard ' + o.shard + ', ' + o.weekRuns.length + ' week-run(s), commit ' + o.commit + (o.dirty ? ' (uncommitted changes)' : '') + ', machine ' + o.machine };
   }
@@ -1188,7 +1213,7 @@ export function reconcileShardManifest(o: {
     const mergedRuns = [...new Set([...(m.week_runs ?? []), ...o.weekRuns])];
     const mergedMachines = { ...priorMachines, ...Object.fromEntries(o.weekRuns.map((k) => [k, o.machine])) };
     const manifest: ShardManifest = { ...m, rest_machine: o.machine, rest_started_at: now(), week_runs: mergedRuns, week_run_machines: mergedMachines };
-    writeFileSync(o.manifestFile, JSON.stringify(manifest, null, 2) + '\n');
+    if (!o.dryRun) writeFileSync(o.manifestFile, JSON.stringify(manifest, null, 2) + '\n');
     const moved = m.machine !== o.machine ? ' (look ran on machine ' + m.machine + ')' : '';
     return { action: 'phase_rest', manifest, message: 'phase rest: shard ' + o.shard + ', ' + o.weekRuns.length + ' disjoint week-run(s), commit ' + o.commit + ', machine ' + o.machine + moved };
   }
@@ -1239,13 +1264,65 @@ async function main(argv: string[]) {
   const manifestFile = join(dir, 'manifest.json');
   const c: Ctx = { a, plan, dir, log: join(dir, 'run.log'), commit, machine, gw: '', images: {}, tarballs: {}, fakeUrl: null, canary: null };
   const runRoot = join(a.root, plan.prereg.run_id);
+  const preregSha = sha256(readFileSync(plan.file));
+  // Validate manifest compatibility (commit/machine/resume/go) dry-run first so invalid launches never probe APIs,
+  // and failed preflight gates never leave a newly written manifest.json blocking a retry.
+  reconcileShardManifest({
+    manifestFile, runRoot, runId: plan.prereg.run_id, shard: a.shard, preregFile: plan.file,
+    preregSha, commit, dirty, machine, uncounted: a.uncounted, fake: a.fake,
+    phase: a.phase, resume: a.resume, weekRuns: wrs.map((r) => r.key), go, dryRun: true,
+  });
+  const preSpent = plan.prereg.run_spend_stop_usd !== undefined
+    ? effectiveRunSpend(runRoot, { phase: a.phase, halfWay: half, go, runSpendStopUsd: plan.prereg.run_spend_stop_usd, runId: plan.prereg.run_id })
+    : 0;
+  const haltHit = Boolean(a.halt && existsSync(a.halt));
+  const spendStopped = plan.prereg.run_spend_stop_usd !== undefined && preSpent >= plan.prereg.run_spend_stop_usd;
+  const activeWrs = haltHit || spendStopped
+    ? []
+    : wrs.filter((wr) => !(go && go.decisions[wr.cell.model] === 'stop') && weekRunNeedsWork(runRoot, wr, plan));
+  {
+    const { enforcePreLaunchGates } = await import('../../runner/preflight/gates.ts');
+    const { RunnerError } = await import('../../runner/errors.ts');
+    const skipApiReason = a.fake
+      ? 'fake_upstream' as const
+      : (haltHit || spendStopped)
+        ? 'spend_stopped' as const
+        : activeWrs.length === 0
+          ? 'no_pending_trials' as const
+          : undefined;
+    let shardModels: string[] = [];
+    if (!skipApiReason) {
+      const pyModels = 'import json,sys; sys.path.insert(0, sys.argv[1]); import frontier_settings as f, week_arms as w; out=set();\nfor h,m,arm in json.loads(sys.argv[2]): out.update(f.slot_models(h, m)); out.update(w.slot_extra_models(arm))\nprint(",".join(sorted(out)))';
+      const slotRes = sh(['python3', '-c', pyModels, HERE, JSON.stringify(activeWrs.map((r) => [r.cell.harness, r.cell.model, r.cell.arm]))]);
+      if (slotRes.code !== 0) {
+        stop('HE-EVAL-002', 'could not resolve shard slot models via frontier_settings/week_arms: ' + (slotRes.out.trim() || 'exit ' + slotRes.code));
+      }
+      const extraSlotModels = slotRes.out.trim().split(',').map((s) => s.trim()).filter(Boolean);
+      shardModels = [...new Set([...activeWrs.map((r) => r.cell.model), ...extraSlotModels])];
+    }
+    try {
+      await enforcePreLaunchGates({
+        models: shardModels,
+        skipApiReason,
+        allowMockBaseUrls: false,
+        allowEnvMockBaseUrls: false,
+        selftestOutPath: join(dir, 'preflight-selftest.json'),
+        apiOutPath: join(dir, 'preflight-api.json'),
+        ledgerPath: join(dir, 'preflight-api-ledger.sqlite'),
+        initialHeadroomUsd: 0.25,
+        log: (line) => say(c, line),
+      });
+    } catch (e) {
+      if (e instanceof RunnerError) stop(e.code, e.message.replace(/^HE-[A-Z0-9-]+\s+/, ''));
+      throw e;
+    }
+  }
   const rec = reconcileShardManifest({
     manifestFile, runRoot, runId: plan.prereg.run_id, shard: a.shard, preregFile: plan.file,
-    preregSha: sha256(readFileSync(plan.file)), commit, dirty, machine, uncounted: a.uncounted, fake: a.fake,
+    preregSha, commit, dirty, machine, uncounted: a.uncounted, fake: a.fake,
     phase: a.phase, resume: a.resume, weekRuns: wrs.map((r) => r.key), go,
   });
   say(c, rec.message);
-  if (plan.prereg.run_spend_stop_usd !== undefined) effectiveRunSpend(runRoot, { phase: a.phase, halfWay: half, go, runSpendStopUsd: plan.prereg.run_spend_stop_usd, runId: plan.prereg.run_id });
   if (!existsSync(join(a.venv, 'bin', 'harbor'))) stop('HE-WEEK-001', 'no Harbor at ' + a.venv + '/bin/harbor (install it as vm-run.sh does, from the pinned wheel)');
   c.gw = sh(['docker', 'network', 'inspect', 'bridge', '--format', '{{(index .IPAM.Config 0).Gateway}}']).out.trim();
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(c.gw)) stop('HE-WEEK-009', 'could not read the docker bridge gateway');

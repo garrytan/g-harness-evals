@@ -118,7 +118,7 @@ Only the coordinating agent decides to launch past a refusal. Add both flags:
 --override "<why this launch goes ahead>" --override-by <thread code>
 ```
 
-The run then prints `OVERRIDE:` lines, writes the override into the receipt, and appends one line to `<dest>/launch-overrides.jsonl` with who, which user and host, when, and every refusal it overrode. Both files sit in the shard's results directory, so they travel with the results.
+The run then prints `OVERRIDE:` lines, writes the override into the receipt, and appends one line to `<dest>/launch-overrides.jsonl` with who, which user and host, when, and every refusal it overrode. Both files sit in the shard's results directory, so they travel with the results. Keyless selftest failures (`HE-EVAL-001`) and live provider probe refusals (`HE-PROVIDER-00x` and OpenRouter key-limit checks) cannot be overridden.
 
 ## The plan check before freeze
 

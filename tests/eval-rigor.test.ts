@@ -16,9 +16,12 @@ import { join, resolve } from 'node:path';
 import {
   EVAL_SELFTEST_SCHEMA,
   runCommandGraderSelftest,
+  runDecoyChecksSelftest,
   runEvalSelftest,
   runLaneMatrixSelftest,
+  runProxyReservationSelftest,
   runSandboxHygieneSelftest,
+  runShardCapStopSelftest,
   SelftestReportSchema,
 } from '../scripts/eval-rigor/selftest.ts';
 import {
@@ -105,17 +108,57 @@ describe('eval-rigor selftest: built-in sandbox-hygiene and lane-matrix suites',
     expect(byId.get('lane-matrix.task-coverage-drop')?.caught_codes).toContain('REG-TASK-COVERAGE-DROP');
   });
 
-  test('CLI --json exits 0 with valid eval-selftest/1 schema and writes --out file', () => {
+  test('proxy-reservation built-in selftest passes clean ledger cycle and catches over-reservation, zero-usage mismatch, and undrained locks', async () => {
+    const cases = await runProxyReservationSelftest();
+    expect(cases.length).toBe(4);
+    for (const c of cases) {
+      expect(c.ok).toBe(true);
+    }
+    const byId = new Map(cases.map((c) => [c.id, c]));
+    expect(byId.get('proxy-reservation.clean')?.observed).toBe('pass');
+    expect(byId.get('proxy-reservation.oversized-reservation')?.caught_codes).toContain('PROXY-OVER-RESERVATION-REFUSED');
+    expect(byId.get('proxy-reservation.zero-usage-ledger-mismatch')?.caught_codes).toContain('PROXY-LEDGER-USAGE-MISMATCH');
+    expect(byId.get('proxy-reservation.undrained-open-reservation')?.caught_codes).toContain('PROXY-UNDRAINED-RESERVATION');
+  });
+
+  test('shard-cap-stop built-in selftest passes clean lease stop and catches misclassified, unflagged, and unbacked cap stops', async () => {
+    const cases = await runShardCapStopSelftest();
+    expect(cases.length).toBe(4);
+    for (const c of cases) {
+      expect(c.ok).toBe(true);
+    }
+    const byId = new Map(cases.map((c) => [c.id, c]));
+    expect(byId.get('shard-cap-stop.clean')?.observed).toBe('pass');
+    expect(byId.get('shard-cap-stop.lease-refused-misclassified')?.caught_codes).toContain('CAP-STOP-LEASE-REFUSED');
+    expect(byId.get('shard-cap-stop.missing-incomplete-cap-flag')?.caught_codes).toContain('CAP-STOP-MISSING-INCOMPLETE-FLAG');
+    expect(byId.get('shard-cap-stop.unbacked-cap-stop')?.caught_codes).toContain('CAP-STOP-UNBACKED-REFUSAL');
+  });
+
+  test('decoy-checks built-in selftest passes clean arm/decoy baselines and catches host contamination, skill reads, and modified decoys', async () => {
+    const cases = await runDecoyChecksSelftest();
+    expect(cases.length).toBe(4);
+    for (const c of cases) {
+      expect(c.ok).toBe(true);
+    }
+    const byId = new Map(cases.map((c) => [c.id, c]));
+    expect(byId.get('decoy-checks.clean')?.observed).toBe('pass');
+    expect(byId.get('decoy-checks.clean-arm-host-contamination')?.caught_codes).toContain('DECOY-CLEAN-ARM-HOST-CONTAMINATED');
+    expect(byId.get('decoy-checks.clean-arm-skill-read')?.caught_codes).toContain('DECOY-CLEAN-ARM-SKILL-READ');
+    expect(byId.get('decoy-checks.unclean-decoy-fix-regression')?.caught_codes).toContain('DECOY-NOT-CLEAN-FIX-TOUCHED');
+  });
+
+  test('CLI --json exits 0 with valid eval-selftest/1 schema across all 5 suites and writes --out file', () => {
     const outPath = join(freshDir('selftest-out'), 'selftest.json');
     const r = runBun([SELFTEST_CLI, '--json', '--out', outPath]);
     expect(r.status).toBe(0);
     const parsed = SelftestReportSchema.parse(JSON.parse(r.stdout));
     expect(parsed.schema).toBe(EVAL_SELFTEST_SCHEMA);
     expect(parsed.verdict).toBe('pass');
+    expect(parsed.suites).toEqual(['sandbox-hygiene', 'lane-matrix', 'proxy-reservation', 'shard-cap-stop', 'decoy-checks']);
     expect(parsed.summary.failed).toBe(0);
-    expect(parsed.summary.clean_baselines_passed).toBe(2);
+    expect(parsed.summary.clean_baselines_passed).toBe(5);
     expect(parsed.summary.mutations_caught).toBe(parsed.summary.mutations_total);
-    expect(parsed.summary.mutations_total).toBeGreaterThanOrEqual(10);
+    expect(parsed.summary.mutations_total).toBeGreaterThanOrEqual(19);
     const fromDisk = SelftestReportSchema.parse(JSON.parse(readFileSync(outPath, 'utf8')));
     expect(fromDisk.verdict).toBe('pass');
     expect(fromDisk.summary.total).toBe(parsed.summary.total);

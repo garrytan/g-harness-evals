@@ -150,9 +150,10 @@ for arm in plain prev new; do
   for h in $harnesses; do
     id=$(jq -r --arg h "$h" '.cells[] | select(.harness == $h) | .id' "$out/specs/$arm.prereg.json")
     log_file="$out/$arm/preflight-$h.log"
-    # Preflight checks only that PARTICLE_API_KEY is present for a Particle cell (it calls no model); T0 holds no key, so the
-    # Hermes cell gets a placeholder that no request ever carries.
-    if env PARTICLE_API_KEY=none bun runner/run.ts preflight --manifest "$out/$arm/plan/manifest.json" --cells "$id" ${gimg[@]+"${gimg[@]}"} > "$log_file" 2>&1 && grep -q '^PREFLIGHT: ok' "$log_file"; then
+    # T0 is keyless (no provider API keys exist here): pass --harness-mode scripted so preflight runs keyless selftest,
+    # adapter provenance, and gbrain sidecar probes while skipping live provider API calls (PARTICLE_API_KEY=none satisfies
+    # the structural key-routing check and is never sent over the network).
+    if env PARTICLE_API_KEY=none bun runner/run.ts preflight --harness-mode scripted --manifest "$out/$arm/plan/manifest.json" --cells "$id" ${gimg[@]+"${gimg[@]}"} > "$log_file" 2>&1 && grep -q '^PREFLIGHT: ok' "$log_file"; then
       if [ "$arm" = plain ]; then
         if grep -q '^GBRAIN:' "$log_file"; then check plain "$h" preflight 0 "preflight of $id probed a gbrain sidecar"; else check plain "$h" preflight 1 "$id: preflight ok, no gbrain sidecar"; fi
       else

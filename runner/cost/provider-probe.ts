@@ -73,23 +73,23 @@ export function probeRequest(t: ProbeTarget, key: string, at = new Date()): { ur
   const chat = [{ role: 'user', content: PROMPT }];
   switch (t.provider) {
     case 'anthropic':
-      return { url: `${UPSTREAM.anthropic}/v1/messages`, headers: { ...json, 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: { model: t.model, max_tokens: 1, messages: chat } };
+      return { url: `${UPSTREAM.anthropic}/v1/messages`, headers: { ...json, 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: { model: t.model, max_tokens: 16, messages: chat } };
     case 'openai':
       return { url: `${UPSTREAM.openai}/v1/responses`, headers: bearer, body: { model: t.model, input: PROMPT, max_output_tokens: 16, reasoning: { effort: 'low' }, store: false } };
     case 'xai':
-      return { url: `${UPSTREAM.xai}/v1/chat/completions`, headers: bearer, body: { model: t.model, messages: chat, max_completion_tokens: 1 } };
+      return { url: `${UPSTREAM.xai}/v1/chat/completions`, headers: bearer, body: { model: t.model, messages: chat, max_completion_tokens: 256 } };
     case 'google':
       return { url: `${UPSTREAM.google}/v1beta/models/${t.model}:generateContent`, headers: { ...json, 'x-goog-api-key': key },
-        body: { contents: [{ role: 'user', parts: [{ text: PROMPT }] }], generationConfig: { maxOutputTokens: 16, thinkingConfig: { thinkingBudget: 128 } } } };
+        body: { contents: [{ role: 'user', parts: [{ text: PROMPT }] }], generationConfig: { maxOutputTokens: 256, thinkingConfig: { thinkingBudget: 128 } } } };
     case 'particle':
-      return { url: `${UPSTREAM.particle}/v1/chat/completions`, headers: bearer, body: { model: t.model, messages: chat, max_tokens: 16 } };
+      return { url: `${UPSTREAM.particle}/v1/chat/completions`, headers: bearer, body: { model: t.model, messages: chat, max_tokens: 32 } };
     case 'openrouter': {
       const messages = Object.hasOwn(OPENROUTER_MESSAGES_MODELS, t.model);
       const pin = messages ? OPENROUTER_MESSAGES_MODELS[t.model] : OPENROUTER_MODELS[t.model];
       const row = canonicalLookup(`openrouter:${t.model}`);
       if (!pin || !row) throw new RunnerError('HE-BUDGET-007', `openrouter:${t.model} has no endpoint pin or price row in the metering proxy, so the shard's own calls would be refused too`);
       const price = priceOnDate(row, at);
-      return { url: `${UPSTREAM.openrouter}/v1/${messages ? 'messages' : 'chat/completions'}`, headers: bearer, body: { model: t.model, messages: chat, max_tokens: 16,
+      return { url: `${UPSTREAM.openrouter}/v1/${messages ? 'messages' : 'chat/completions'}`, headers: bearer, body: { model: t.model, messages: chat, max_tokens: t.model.startsWith('google/') ? 256 : 16,
         provider: { only: [pin.only], allow_fallbacks: false, max_price: { prompt: price.input, completion: price.output } }, ...(pin.service_tier ? { service_tier: pin.service_tier } : {}) } };
     }
   }
@@ -116,7 +116,66 @@ export function classify(status: number | null, text: string): { ok: boolean; co
   if (status >= 200 && status < 300) {
     try {
       const body = JSON.parse(text) as unknown;
-      if (body && typeof body === 'object' && !(body as { error?: unknown }).error) return { ok: true };
+      if (body && typeof body === 'object' && !Array.isArray(body)) {
+        const rec = body as Record<string, unknown>;
+        const nonEmptyStr = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+        const hasChoiceText = (arr: unknown[]) => arr.some((c) => {
+          if (!c || typeof c !== 'object') return false;
+          const ch = c as Record<string, unknown>;
+          if (nonEmptyStr(ch.text)) return true;
+          const msg = ch.message && typeof ch.message === 'object' ? (ch.message as Record<string, unknown>) : null;
+          if (!msg) return false;
+          if (nonEmptyStr(msg.content) || nonEmptyStr(msg.reasoning) || nonEmptyStr(msg.reasoning_content)) return true;
+          return Array.isArray(msg.content) && msg.content.some((p) => p && typeof p === 'object' && nonEmptyStr((p as Record<string, unknown>).text));
+        });
+        const hasContentText = (arr: unknown[]) => arr.some((b) => {
+          if (!b || typeof b !== 'object') return false;
+          const blk = b as Record<string, unknown>;
+          return nonEmptyStr(blk.text) || nonEmptyStr(blk.thinking);
+        });
+        const hasCandidateText = (arr: unknown[]) => arr.some((c) => {
+          if (!c || typeof c !== 'object') return false;
+          const content = (c as Record<string, unknown>).content;
+          if (!content || typeof content !== 'object') return false;
+          const parts = (content as Record<string, unknown>).parts;
+          return Array.isArray(parts) && parts.some((p) => p && typeof p === 'object' && nonEmptyStr((p as Record<string, unknown>).text));
+        });
+        const hasOutputText = (arr: unknown[]) => nonEmptyStr(rec.output_text) || arr.some((item) => {
+          if (!item || typeof item !== 'object') return false;
+          const it = item as Record<string, unknown>;
+          if (nonEmptyStr(it.text)) return true;
+          return Array.isArray(it.content) && it.content.some((c) => c && typeof c === 'object' && (nonEmptyStr((c as Record<string, unknown>).text) || nonEmptyStr((c as Record<string, unknown>).output_text)));
+        });
+        const emb = rec.embedding && typeof rec.embedding === 'object' ? (rec.embedding as Record<string, unknown>) : null;
+        const usage = rec.usage && typeof rec.usage === 'object' ? (rec.usage as Record<string, unknown>) : null;
+        const usageMeta = rec.usageMetadata && typeof rec.usageMetadata === 'object' ? (rec.usageMetadata as Record<string, unknown>) : null;
+        const incompleteReason =
+          rec.incomplete_details && typeof rec.incomplete_details === 'object'
+            ? (rec.incomplete_details as Record<string, unknown>).reason
+            : undefined;
+        const incompleteWithTokens =
+          rec.status === 'incomplete'
+          && Number(usage?.output_tokens ?? 0) > 0
+          && (incompleteReason === undefined || incompleteReason === 'max_output_tokens');
+        const googleMaxTokensWithUsage =
+          Array.isArray(rec.candidates)
+          && rec.candidates.some((c) => c && typeof c === 'object' && (c as Record<string, unknown>).finishReason === 'MAX_TOKENS')
+          && (Number(usageMeta?.candidatesTokenCount ?? 0) > 0 || Number(usageMeta?.thoughtsTokenCount ?? 0) > 0);
+        const chatLengthWithUsage =
+          Array.isArray(rec.choices)
+          && rec.choices.some((c) => c && typeof c === 'object' && (c as Record<string, unknown>).finish_reason === 'length')
+          && Number(usage?.completion_tokens ?? 0) > 0;
+        const hasChoices = Array.isArray(rec.choices) && (hasChoiceText(rec.choices) || chatLengthWithUsage);
+        const hasCandidates = Array.isArray(rec.candidates) && (hasCandidateText(rec.candidates) || googleMaxTokensWithUsage);
+        const hasContent = Array.isArray(rec.content) && hasContentText(rec.content);
+        const hasOutput = (Array.isArray(rec.output) && (hasOutputText(rec.output) || incompleteWithTokens)) || nonEmptyStr(rec.output_text);
+        const hasEmbedding = emb !== null && Array.isArray(emb.values) && emb.values.length > 0;
+        const hasMinimalEnvelope =
+          (rec.type === 'message' && !('content' in rec))
+          || (rec.status === 'incomplete' && nonEmptyStr(rec.id) && !('output' in rec));
+        const hasPositiveCompletion = hasChoices || hasCandidates || hasContent || hasOutput || hasEmbedding || hasMinimalEnvelope;
+        if (!rec.error && hasPositiveCompletion) return { ok: true };
+      }
     } catch { /* not a completion */ }
     return { ok: false, code: 'HE-PROVIDER-003' };
   }

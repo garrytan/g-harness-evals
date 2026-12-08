@@ -1001,6 +1001,71 @@ export function renderPlan(m: Manifest): string {
   return lines.join('\n');
 }
 
+/**
+ * Returns true if a manifest belongs to a sealed run, replication, or any registered benchmark
+ * preregistration under docs/benchmarks/ (matched by prereg_sha256 or run_id).
+ */
+export function isCountedOrSealedManifest(manifest: Pick<Manifest, 'run_id' | 'prereg_sha256' | 'sealed' | 'replication_of'>, repoRoot = '.'): boolean {
+  if (manifest.sealed || manifest.replication_of) return true;
+  const benchDir = join(repoRoot, 'docs', 'benchmarks');
+  const regFile = join(benchDir, 'preregistrations.json');
+  const regDir = join(benchDir, 'preregistrations.d');
+  // Fail closed when the preregistration registry is absent or unreadable so missing metadata never enables mocks.
+  if (!existsSync(benchDir) || !existsSync(regFile) || !existsSync(regDir)) return true;
+  const checkJsonFile = (filePath: string): boolean => {
+    try {
+      const raw = readFileSync(filePath);
+      if (manifest.prereg_sha256 && sha256Of(raw) === manifest.prereg_sha256) return true;
+      const parsed = JSON.parse(raw.toString('utf8')) as { run_id?: unknown };
+      return typeof parsed.run_id === 'string' && parsed.run_id === manifest.run_id;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    const regFiles = [
+      regFile,
+      ...readdirSync(regDir).filter((f) => f.endsWith('.json')).map((f) => join(regDir, f)),
+    ];
+    for (const rf of regFiles) {
+      const doc = JSON.parse(readFileSync(rf, 'utf8')) as {
+        experiments?: Array<{ id?: unknown; preregistration?: unknown; prereg_json?: unknown }>;
+      };
+      for (const exp of doc.experiments ?? []) {
+        if (typeof exp.id === 'string' && exp.id === manifest.run_id) return true;
+        for (const rel of [exp.preregistration, exp.prereg_json]) {
+          if (typeof rel === 'string' && rel.endsWith('.json') && checkJsonFile(join(repoRoot, rel))) return true;
+        }
+      }
+    }
+  } catch {
+    return true;
+  }
+  // Also scan committed JSON files under docs/benchmarks/<exp>/ (including rerun-*.json, design.json, prereg*.json, results/step2/*.json).
+  const walk = (dir: string, depth: number): boolean => {
+    if (depth > 3) return false;
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return false;
+    }
+    for (const name of names) {
+      if (name === 'preregistrations.d' || name === 'turns' || name === 'trials' || name === 'shards' || name === 'jobs') continue;
+      const full = join(dir, name);
+      let st;
+      try { st = statSync(full); } catch { continue; }
+      if (st.isDirectory()) {
+        if (walk(full, depth + 1)) return true;
+      } else if (name.endsWith('.json') && st.size <= 512 * 1024 && checkJsonFile(full)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return walk(benchDir, 0);
+}
+
 export function loadManifest(path: string | undefined): { manifest: Manifest; path: string } {
   if (!path || !existsSync(path)) throw new RunnerError('HE-RUN-002', 'missing or absent --manifest <results/<run-id>/manifest.json>');
   return { manifest: readJsonFile<Manifest>(path), path };
@@ -1041,10 +1106,10 @@ const RUNNER_VALUE_FLAGS = new Set([
   '--manifest', '--image', '--gbrain-image', '--gbrain-commit', '--ledger', '--sandbox-repo', '--cutoff-commit',
   '--cutoff-timestamp', '--pinned-clock', '--docker-network', '--harness-mode', '--harness-env', '--capture-upstream',
   '--capture-dns', '--task-half', '--adapter', '--lease-usd', '--max-output-tokens', '--preamble', '--ready-timeout-s',
-  '--turn-grace-s',
+  '--turn-grace-s', '--api-preflight-url',
 ]);
 const RUNNER_BOOL_FLAGS = new Set([
-  '--sandbox-hygiene', '--check-egress', '--cursor-offline', '--resume', '--no-lease-grow', '--stop-on-cap', '--new-lease',
+  '--sandbox-hygiene', '--check-egress', '--cursor-offline', '--resume', '--no-lease-grow', '--stop-on-cap', '--new-lease', '--uncounted-mock-preflight',
 ]);
 
 export function parseRunnerFlags(rest: string[], strict = false): {
@@ -1158,6 +1223,8 @@ async function main(argv: string[]): Promise<number> {
     const sealed = sealedContextFor(loaded, flag, runDir);
     if (sealed) installSealedGuard(sealed, join(runDir, 'sealed-console.log'), 'preflight');
     if (sealed) console.log(`SEALED: root and receipt match the manifest's opening (set ${sealed.set}, receipt ${sealed.receipt_sha256.slice(0, 12)}); the world probe reads ${sealedBrain(sealed) ? `world ${String(sealed.receipt.world_sha256).slice(0, 12)}` : 'the public world (a repo set has none)'}`);
+    const { enforceSelftestGate, enforceApiPreflightGate } = await import('./preflight/gates.ts');
+    await enforceSelftestGate({ outPath: join(runDir, 'preflight-selftest.json'), log: (line) => console.log(line) });
     const missing = m.cells.filter(c => c.harness !== 'scripted' && !existsSync(join('harnesses', c.harness, 'pin.json'))).map(c => c.harness);
     if (missing.length) throw new RunnerError('HE-PIN-001', `no harnesses/<name>/pin.json for: ${[...new Set(missing)].join(', ')}; fix: add the pin before any cell runs`);
     for (const c of m.cells) { checkZeroConfig(c); checkCursorCell(c); }
@@ -1223,6 +1290,27 @@ async function main(argv: string[]): Promise<number> {
       console.log(`SLOT: cell ${c.id} slot ${r!.slot} (skill ${slot.skill_name}) passes slot-check, and ${copy} matches bundle_sha256 ${slot.bundle_sha256.slice(0, 12)}`);
     }
     for (const c of m.cells.filter((c) => setWorldPath(c))) console.log(`WORLD: cell ${c.id} (task set ${taskSetName(c)}, dev) reads the set world ${setWorldPath(c)} (${sha256Of(readFileSync(setWorldPath(c)!)).slice(0, 12)}) as its trial and grading world`);
+    const isCountedOrSealed = isCountedOrSealedManifest(m);
+    const runLedger = flag('--ledger') ?? join(runDir, 'ledger.sqlite');
+    let apiPreflightChecked = false;
+    const runApiPreflightOnce = async () => {
+      if (apiPreflightChecked) return;
+      await enforceApiPreflightGate({
+        manifest: m,
+        skipReason: flag('--harness-mode') === 'scripted' ? 'scripted_mode' : undefined,
+        baseUrlSpecs: all('--api-preflight-url'),
+        allowMockBaseUrls: has('--uncounted-mock-preflight') && !isCountedOrSealed,
+        allowEnvMockBaseUrls: false,
+        outPath: join(runDir, 'preflight-api.json'),
+        ledgerPath: join(runDir, 'preflight-api-ledger.sqlite'),
+        checkBudgetLedgerPath: runLedger,
+        checkBudgetRunId: m.run_id,
+        leaseBudgetUsd: m.spend_cap_usd,
+        initialHeadroomUsd: 0.25,
+        log: (line) => console.log(line),
+      });
+      apiPreflightChecked = true;
+    };
     const gbrainCells = m.cells.filter((c) => c.gbrain);
     if (gbrainCells.length) {
       const setWorld = gbrainSetWorld(gbrainCells);
@@ -1265,7 +1353,8 @@ async function main(argv: string[]): Promise<number> {
       // Each distinct embedded configuration is probed through the metering proxy under a small lease of its own:
       // one search must produce a forwarded /v1/embeddings line and no degraded stamp, else the semantic cells cannot run.
       const embeddedCells = gbrainCells.filter((c) => resolveGbrain(c.gbrain!).embeddings !== 'off');
-      if (embeddedCells.length) {
+      if (embeddedCells.length && flag('--harness-mode') !== 'scripted') {
+        await runApiPreflightOnce();
         if (!process.env.OPENAI_API_KEY) throw new RunnerError('HE-PROXY-001', `cells ${embeddedCells.map((c) => c.id).join(', ')} have embeddings on and OPENAI_API_KEY is not set in this shell; the metering proxy needs it to forward the sidecar's embedding calls (the sidecar never sees it)`);
         const { RunProxy, isEmbeddingLine, trialToken } = await import('./trial/proxy.ts');
         const proxy = await RunProxy.start({ runId: `${m.run_id}-preflight`, runDir: join(runDir, 'preflight-proxy'), ledgerPath: flag('--ledger') ?? join(runDir, 'ledger.sqlite'), leaseUsd: 0.05, allowModels: [pin.embeddings.model], reachableFromContainers: true, newRun: true });
@@ -1415,6 +1504,7 @@ async function main(argv: string[]): Promise<number> {
       });
       console.log(`SANDBOX-HYGIENE: verdict=${report.verdict} git=${report.checks.git_history.status} clock=${report.checks.clock.status} egress=${report.checks.egress.status} receipt=${join(runDir, 'sandbox-hygiene.json')}`);
     }
+    await runApiPreflightOnce();
     console.log(`PREFLIGHT: ok run=${m.run_id} trials=${m.trials.length}`);
     return 0;
   }
@@ -1529,7 +1619,49 @@ async function main(argv: string[]): Promise<number> {
       console.log(`TASK-HALF: half ${half} runs ${onlyTasks.length} tasks`);
       writeFileSync(join(dirname(path), 'task-half.json'), JSON.stringify({ half: Number(half), tasks: onlyTasks }) + '\n');
     }
-    const { executeRun } = await import('./trial/run.ts');
+    const { executeRun, readRecords } = await import('./trial/run.ts');
+    const runDir = dirname(resolve(path));
+    const existingRecords = existsSync(join(runDir, 'trials.jsonl')) ? readRecords(runDir) : [];
+    if (!has('--resume') && existingRecords.length > 0) {
+      throw new RunnerError('HE-RUN-003', `${join(runDir, 'trials.jsonl')} already holds trials; fix: pass --resume to continue this run, or plan a new run id`);
+    }
+    const doneIds = new Set(has('--resume') ? existingRecords.map((r) => r.trial_id) : []);
+    const selectedTrials = manifest.trials.filter((t) => (!cells || cells.includes(t.cell)) && (!onlyTasks || onlyTasks.includes(t.task)));
+    const pendingTrials = selectedTrials.filter((t) => !doneIds.has(t.id));
+    const pendingCellIds = [...new Set(pendingTrials.map((t) => t.cell))];
+    const isCountedOrSealed = isCountedOrSealedManifest(manifest);
+    const runLedger = flag('--ledger') ?? join(runDir, 'ledger.sqlite');
+    const requestedLeaseUsd = has('--lease-usd') ? Number(flag('--lease-usd') ?? NaN) : undefined;
+    const effectiveLeaseBudgetUsd = requestedLeaseUsd ?? manifest.spend_cap_usd;
+    const maxOutputTokens = flag('--max-output-tokens') ? Number(flag('--max-output-tokens')) : undefined;
+    const { enforcePreLaunchGates } = await import('./preflight/gates.ts');
+    await enforcePreLaunchGates({
+      manifest,
+      cells: pendingTrials.length > 0 ? pendingCellIds : cells,
+      skipApiReason: capture
+        ? 'capture_mode'
+        : mode === 'scripted'
+          ? 'scripted_mode'
+          : pendingTrials.length === 0
+            ? 'no_pending_trials'
+            : undefined,
+      baseUrlSpecs: all('--api-preflight-url'),
+      allowMockBaseUrls: has('--uncounted-mock-preflight') && !isCountedOrSealed,
+      allowEnvMockBaseUrls: false,
+      selftestOutPath: join(runDir, 'preflight-selftest.json'),
+      apiOutPath: join(runDir, 'preflight-api.json'),
+      ledgerPath: join(runDir, 'preflight-api-ledger.sqlite'),
+      checkBudgetLedgerPath: runLedger,
+      checkBudgetRunId: manifest.run_id,
+      leaseBudgetUsd: effectiveLeaseBudgetUsd,
+      openLeaseBeforeProbe: true,
+      maxOutputTokens: maxOutputTokens ?? null,
+      allowLeaseGrow: has('--resume') && has('--lease-usd') && !has('--no-lease-grow'),
+      requestedLeaseUsd,
+      newLease: has('--new-lease'),
+      initialHeadroomUsd: 0.25,
+      log: sealed ? sealedProgress() : (line) => console.log(line),
+    });
     const result = await executeRun(manifest, path, {
       ...(onlyTasks ? { tasks: onlyTasks } : {}),
       ...(sealed ? { worldPath: sealed.worldPath, sealedRoot: sealed.root, sealedSet: sealed.set } : {}),

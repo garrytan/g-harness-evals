@@ -437,7 +437,7 @@ pull_results() {
     done
     if [ "$a" -eq 1 ]; then
       rm -f "$dest/.pull/results/$db" "$dest/.pull/results/$db-wal" "$dest/.pull/results/$db-shm"
-      case $db in ledger.sqlite|*/ledger.sqlite) ledger_stale=1 ;; esac
+      case $db in ledger.sqlite|*/ledger.sqlite|preflight-api-ledger.sqlite|*/preflight-api-ledger.sqlite) ledger_stale=1 ;; esac
       [ "$sealed" -eq 1 ] || log "WARNING: pull: the VM's results/$db-wal or -shm could not be read, so results/$db and its -wal and -shm stay as the last pull left them"
     else
       for s in -wal -shm; do [ -e "$dest/.pull/results/$db$s" ] || rm -f "$dest/results/$db$s"; done
@@ -708,16 +708,25 @@ if not launch: sys.exit('lease not settled: %s has no launch line for %s at %s' 
 if launch[-1].get('resume'): sys.exit('lease not settled: this launch was a --resume, which continues an earlier lease')
 if len(mine) > len(launch): sys.exit(0)
 if workload == 'harness' and smoke != '1': sys.exit('lease not settled: the harness smoke spends under its own ledger on the VM and shard/smoke did not come back, so what it spent is not known; the whole lease still counts')
-lease, spent, ledgers = float(launch[-1]['lease_usd']), 0.0, []
+lease, spent, ledgers, seen_ledgers = float(launch[-1]['lease_usd']), 0.0, [], set()
+candidates = []
 for sub in ([] if none == 'no' else ['results']) + ['smoke']:
-    for f in sorted(glob.glob(os.path.join(dest, sub, '**', 'ledger.sqlite'), recursive=True)):
-        if os.path.exists(f + '-wal') and os.path.getsize(f + '-wal') > 0: sys.exit('lease not settled: %s has an unmerged -wal, so its total may be short' % f)
-        try:
-            db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(f), uri=True)
-            spent += float(db.execute('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) FROM entries').fetchone()[0])
-            db.close()
-        except sqlite3.Error as e: sys.exit('lease not settled: %s cannot be read (%s)' % (f, e))
-        ledgers.append(os.path.relpath(f, dest))
+    for pat in ('ledger.sqlite', 'preflight-api-ledger.sqlite'):
+        candidates.extend(sorted(glob.glob(os.path.join(dest, sub, '**', pat), recursive=True)))
+top_preflight_ledger = os.path.join(dest, 'preflight-api-ledger.sqlite')
+if os.path.isfile(top_preflight_ledger):
+    candidates.append(top_preflight_ledger)
+for f in candidates:
+    rp = os.path.realpath(f)
+    if rp in seen_ledgers: continue
+    seen_ledgers.add(rp)
+    if os.path.exists(f + '-wal') and os.path.getsize(f + '-wal') > 0: sys.exit('lease not settled: %s has an unmerged -wal, so its total may be short' % f)
+    try:
+        db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(f), uri=True)
+        spent += float(db.execute('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) FROM entries').fetchone()[0])
+        db.close()
+    except sqlite3.Error as e: sys.exit('lease not settled: %s cannot be read (%s)' % (f, e))
+    ledgers.append(os.path.relpath(f, dest))
 usd = round(min(spent, lease), 6)
 why = 'exit %s before any record; %s' % (rc, 'metered $%g in %s' % (spent, ', '.join(ledgers)) if ledgers else ('the VM had no shard/results' if none == 'no' else 'no ledger.sqlite in results, so its lease was never opened'))
 row = {'lease_usd': lease, 'launched_at': at, 'vm': vm, 'resume': False, 'settled': True, 'settled_usd': usd, 'settled_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'reason': why, 'by': 'run-shard.sh'}
@@ -753,7 +762,7 @@ teardown() {
   fi
   if [ "$launched" -eq 1 ]; then
     log "checkpointing ledgers and copying the results tree back to $dest"
-    vssh 'for f in $(find ~/shard -name ledger.sqlite 2>/dev/null); do bun -e "const {Database}=require(\"bun:sqlite\"); const db=new Database(process.argv[1]); db.exec(\"PRAGMA wal_checkpoint(TRUNCATE)\"); db.close(); console.log(\"checkpointed\", process.argv[1])" "$f"; done' 2>>"$dest/lane.log" | stamp | tee -a "$dest/lane.log" >&2
+    vssh 'for f in $(find ~/shard \( -name ledger.sqlite -o -name preflight-api-ledger.sqlite \) 2>/dev/null); do bun -e "const {Database}=require(\"bun:sqlite\"); const db=new Database(process.argv[1]); db.exec(\"PRAGMA wal_checkpoint(TRUNCATE)\"); db.close(); console.log(\"checkpointed\", process.argv[1])" "$f"; done' 2>>"$dest/lane.log" | stamp | tee -a "$dest/lane.log" >&2
     t_pull0=$(now)
     # A pull that came back whole but could not be merged replaces <dest>/results, and the earlier local tree moves aside
     # (shard-vm.json names it), so <dest>/results is the teardown pull that --resume and merge-shards.ts expect and the VM
@@ -1004,22 +1013,357 @@ PY
       esac
     fi
   fi
+  # 2. a clean detached checkout at $commit (created BEFORE gates so selftest checks the pinned commit when present)
+  pre_launch_probe_ran=0
+  pre_vm_settled=0
+  ctl_spent_before="0"
+
+  # Helper: settle a pre-VM reservation in BOTH stage-ledger.jsonl (qm-driver) and dest/leases.jsonl (when recorded there)
+  # so fanout.sh never overwrites a metered pre-VM failure with a $0 release.
+  settle_pre_vm_reservation() {
+    local usd=$1 why=$2
+    [ "$resume" -eq 0 ] || return 0
+    [ "${UBI_STAGE_CHECKED:-0}" != 1 ] || return 0
+    [ -n "${UBI_LEASE_RESERVATION:-}" ] || return 0
+    [ "$pre_vm_settled" -eq 0 ] || return 0
+    pre_vm_settled=1
+    if [ "$workload" = qm-driver ] && [ -n "$replicate_to" ]; then
+      python3 "$here/stage_ledger.py" settle "$replicate_to" "$dest" "$UBI_LEASE_RESERVATION" "$usd" "$why" || true
+    fi
+    python3 - "$dest/leases.jsonl" "$UBI_LEASE_RESERVATION" "$usd" "$why" <<'PY' || true
+import json, os, sys, time
+p, rid, usd_s, why = sys.argv[1:5]
+if not os.path.isfile(p): sys.exit(0)
+try: rows = [json.loads(l) for l in open(p) if l.strip()]
+except (OSError, ValueError): sys.exit(0)
+mine = [e for e in rows if isinstance(e, dict) and e.get('reservation') == rid]
+if not mine or any(e.get('launched_at') or e.get('released') or e.get('settled') for e in mine): sys.exit(0)
+row = {
+    'reservation': rid,
+    'lease_usd': mine[0].get('lease_usd'),
+    'resume': False,
+    'settled': True,
+    'settled_usd': round(float(usd_s), 6),
+    'settled_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+    'reason': why,
+    'by': 'run-shard.sh',
+}
+with open(p, 'a') as f:
+    f.write(json.dumps(row) + '\n')
+PY
+  }
+
+  # Helper: read exact committed spend from a controller SQLite preflight ledger (fail-closed if unreadable or unmerged -wal).
+  read_preflight_sqlite_usd() {
+    python3 - "$1" <<'PY'
+import os, sqlite3, sys, urllib.parse
+p = sys.argv[1]
+if not os.path.isfile(p):
+    print('0')
+    sys.exit(0)
+if os.path.exists(p + '-wal') and os.path.getsize(p + '-wal') > 0:
+    sys.exit('unmerged -wal on %s' % p)
+try:
+    db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(p), uri=True)
+    spent = float(db.execute('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) FROM entries').fetchone()[0])
+    db.close()
+except sqlite3.Error as e:
+    sys.exit('unreadable %s (%s)' % (p, e))
+print('%.6f' % round(spent, 6))
+PY
+  }
+
+  # Helper: settle this launch's delta controller probe spend on pre-VM exits (before runner up creates a VM) for
+  # standalone runs; once a VM is created, launched=0 holds the reservation fail-closed so VM cost is never discarded.
+  settle_unlaunched_probe() {
+    local why=$1 after delta
+    [ "$resume" -eq 0 ] && [ "${UBI_STAGE_CHECKED:-0}" != 1 ] && [ -n "${UBI_LEASE_RESERVATION:-}" ] && [ "$pre_vm_settled" -eq 0 ] || return 0
+    if after=$(read_preflight_sqlite_usd "$dest/preflight-api-ledger.sqlite" 2>/dev/null); then
+      delta=$(python3 -c 'import sys; print("%.6f" % round(max(0.0, float(sys.argv[1]) - float(sys.argv[2])), 6))' "$after" "${ctl_spent_before:-0}")
+      settle_pre_vm_reservation "$delta" "$why"
+    else
+      echo "run-shard (ubicloud): WARNING: $dest/preflight-api-ledger.sqlite is unreadable or has an unmerged -wal; reservation $UBI_LEASE_RESERVATION is NOT settled and remains counted in full" >&2
+    fi
+  }
+
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/he-ubi-shard.XXXXXX")
+  trap 'if [ "${launched:-0}" -eq 0 ] && [ "${pre_launch_probe_ran:-0}" -eq 1 ]; then settle_unlaunched_probe "pre-launch exit before VM launch"; fi; rm -rf "$scratch"' EXIT
+  git clone -q --no-checkout "$root" "$scratch/harness-evals"
+  git -C "$scratch/harness-evals" checkout -q --detach "$commit"
+  [ -z "$(git -C "$scratch/harness-evals" status --porcelain)" ] || { echo "run-shard (ubicloud): the scratch checkout at $commit is not clean" >&2; exit 3; }
+
+  # Refuse a damaged controller checkout (missing package.json while the pinned commit has package.json) so gates never
+  # silently skip on a real repo; synthetic unit-test repos without package.json in either checkout stay unaffected.
+  has_repo_pkg=0
+  if [ -f "$root/package.json" ] || [ -f "$scratch/harness-evals/package.json" ]; then
+    has_repo_pkg=1
+    [ -f "$root/package.json" ] || { echo "run-shard (ubicloud): HE-EVAL-001 refused: controller checkout $root lacks package.json while pinned commit $commit has one. Nothing was created" >&2; exit 2; }
+  fi
+
+  # R152 mandatory pre-fleet fail-closed gate 1 (keyless planted-bug selftest, $0 API) BEFORE any stage-ledger launch
+  # or Ubicloud VM creation — runs on --install-check too because install-check still boots a billable VM.
+  # Always tests the clean detached $scratch checkout at $commit (never trusting dirty working-tree edits in $root)
+  # AND enforces the full 5-suite selftest from $root whenever an older pinned commit lacks all 5 suites.
+  if [ "$has_repo_pkg" -eq 1 ]; then
+    [ -f "$root/scripts/eval-rigor/selftest.ts" ] || { echo "run-shard (ubicloud): HE-EVAL-001 refused: $root/scripts/eval-rigor/selftest.ts is missing. Nothing was created" >&2; exit 2; }
+    mkdir -p "$dest"
+    need_root_selftest=1
+    if [ -f "$scratch/harness-evals/scripts/eval-rigor/selftest.ts" ] && [ -f "$scratch/harness-evals/package.json" ]; then
+      selftest_linked_nm=0
+      if [ ! -e "$scratch/harness-evals/node_modules" ] && [ -d "$root/node_modules" ]; then
+        ln -s "$root/node_modules" "$scratch/harness-evals/node_modules"
+        selftest_linked_nm=1
+      fi
+      selftest_rc=0
+      (cd "$scratch/harness-evals" && bun scripts/eval-rigor/selftest.ts --json --out "$dest/preflight-selftest.json" >/dev/null) || selftest_rc=$?
+      if [ "$selftest_linked_nm" -eq 1 ]; then rm -f "$scratch/harness-evals/node_modules"; fi
+      [ -z "$(git -C "$scratch/harness-evals" status --porcelain)" ] || { echo "run-shard (ubicloud): the scratch checkout at $commit became dirty during selftest" >&2; exit 3; }
+      [ "$selftest_rc" -eq 0 ] || { echo "run-shard (ubicloud): HE-EVAL-001 refused: keyless planted-bug selftest at pinned commit $commit failed ($dest/preflight-selftest.json). Nothing was created" >&2; exit 2; }
+      if python3 - "$dest/preflight-selftest.json" <<'PY'
+import json, sys
+try:
+    rep = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+suites = set(rep.get('suites') or [])
+required = {'sandbox-hygiene', 'lane-matrix', 'proxy-reservation', 'shard-cap-stop', 'decoy-checks'}
+passed = (rep.get('verdict') == 'pass') or (rep.get('ok') is True)
+sys.exit(0 if passed and required.issubset(suites) else 1)
+PY
+      then
+        need_root_selftest=0
+      else
+        cp "$dest/preflight-selftest.json" "$dest/preflight-selftest-commit.json" 2>/dev/null || true
+      fi
+    fi
+    if [ "$need_root_selftest" -eq 1 ]; then
+      selftest_rc=0
+      (cd "$root" && bun scripts/eval-rigor/selftest.ts --json --out "$dest/preflight-selftest.json" >/dev/null) || selftest_rc=$?
+      [ "$selftest_rc" -eq 0 ] || { echo "run-shard (ubicloud): HE-EVAL-001 refused: keyless 5-suite planted-bug selftest failed ($dest/preflight-selftest.json). Nothing was created" >&2; exit 2; }
+    fi
+  fi
+
   # A qm-driver launch counts against its stage's preregistered cap in <replicate-to>/stage-ledger.jsonl, whatever its dest
-  # (stage_ledger.py): a fan-out's reservation must be there for this dest, and a launch without one reserves its own.
+  # (stage_ledger.py): check and reserve BEFORE live API probes so a full stage sends zero paid probes.
   if [ "$workload" = qm-driver ]; then
     [ -n "$replicate_to" ] || { echo "run-shard (ubicloud): --workload qm-driver needs --replicate-to (or UBI_REPLICATE_TO): the stage ledger, which counts every launch of a stage whatever its dest, lives there" >&2; exit 2; }
     UBI_LEASE_RESERVATION=$(python3 "$here/stage_ledger.py" launch "$root" "$commit" "$prereg" "$replicate_to" "$dest" "$lease" "$resume" "${UBI_LEASE_RESERVATION:-}" ${extra[@]+"${extra[@]}"}) || exit 2
   fi
-  log "shard $name: commit $commit, run $run_id, cells $cells, lease \$$lease, ${scratch_prereg:+scratch }preregistration $prereg, $size${location:+ in $location}, dest $dest"
 
-  # 2. a clean detached checkout to sync
-  scratch=$(mktemp -d "${TMPDIR:-/tmp}/he-ubi-shard.XXXXXX")
-  trap 'rm -rf "$scratch"' EXIT
-  git clone -q --no-checkout "$root" "$scratch/harness-evals"
-  git -C "$scratch/harness-evals" checkout -q --detach "$commit"
-  [ -z "$(git -C "$scratch/harness-evals" status --porcelain)" ] || { echo "run-shard (ubicloud): the scratch checkout at $commit is not clean" >&2; exit 3; }
-  [ -f "$scratch/harness-evals/scripts/run-shard.sh" ] || { echo "run-shard (ubicloud): $commit has no scripts/run-shard.sh; a shard runs the preregistration commit's own script" >&2; exit 2; }
-  [ -z "$pre_smoke" ] || [ -f "$scratch/harness-evals/$pre_smoke" ] || { echo "run-shard (ubicloud): --pre-smoke $pre_smoke is not in the repository at $commit" >&2; exit 2; }
+  # Verify the pinned commit holds the launch script and --pre-smoke before any paid probe or VM call.
+  if [ ! -f "$scratch/harness-evals/scripts/run-shard.sh" ]; then
+    settle_pre_vm_reservation "0" "refused: commit lacks scripts/run-shard.sh"
+    echo "run-shard (ubicloud): $commit has no scripts/run-shard.sh; a shard runs the preregistration commit's own script" >&2; exit 2
+  fi
+  if [ -n "$pre_smoke" ] && [ ! -f "$scratch/harness-evals/$pre_smoke" ]; then
+    settle_pre_vm_reservation "0" "refused: commit lacks --pre-smoke $pre_smoke"
+    echo "run-shard (ubicloud): --pre-smoke $pre_smoke is not in the repository at $commit" >&2; exit 2
+  fi
+
+  # R152 mandatory pre-fleet fail-closed gate 2 (1-call live provider API key/quota preflight) BEFORE creating any VM.
+  # Fresh runs debit this launch's controller probe spend from the VM lease ($vm_lease = $lease - this_launch_ctl_spent)
+  # so total spend never exceeds the shard lease. Resumes join an open run in $dest/results/ledger.sqlite directly when
+  # headroom permits (uploaded to the VM below) and preserve its exact lease amount so BudgetRun.openLease stays consistent.
+  vm_lease=$lease
+  api_fake_harbor=0
+  if [ "$workload" = frontier-harbor ]; then
+    api_has_fake=0
+    api_has_fake_scope=0
+    for ((ei=0; ei<${#extra[@]}; ei++)); do
+      case "${extra[$ei]}" in
+        --fake-upstream) api_has_fake=1 ;;
+        --uncounted|--uncounted=*|--canary-spec|--canary-spec=*) api_has_fake_scope=1 ;;
+      esac
+    done
+    [ "$api_has_fake" -eq 1 ] && [ "$api_has_fake_scope" -eq 1 ] && api_fake_harbor=1
+  fi
+  if [ "$install_check" -eq 0 ] && [ "$api_fake_harbor" -eq 0 ] && [ "$has_repo_pkg" -eq 1 ] && [ "$shard_harnesses" != cursor ]; then
+    if [ ! -f "$root/scripts/eval-rigor/api-preflight.ts" ]; then
+      settle_pre_vm_reservation "0" "HE-EVAL-002 missing api-preflight.ts"
+      echo "run-shard (ubicloud): HE-EVAL-002 refused: $root/scripts/eval-rigor/api-preflight.ts is missing. Nothing was created" >&2; exit 2
+    fi
+    mkdir -p "$dest"
+    api_gemini_route=native
+    api_qm_models_raw=""
+    api_qm_stage=""
+    api_qm_run_id=""
+    for ((ei=0; ei<${#extra[@]}; ei++)); do
+      if [ "${extra[$ei]}" = "--gemini-cli-route" ] && [ $((ei + 1)) -lt ${#extra[@]} ]; then
+        api_gemini_route=${extra[$((ei + 1))]}
+      elif [ "${extra[$ei]}" = "--models" ] && [ $((ei + 1)) -lt ${#extra[@]} ]; then
+        api_qm_models_raw=${extra[$((ei + 1))]}
+      elif [[ "${extra[$ei]}" == --models=* ]]; then
+        api_qm_models_raw=${extra[$ei]#--models=}
+      elif [ "${extra[$ei]}" = "--stage" ] && [ $((ei + 1)) -lt ${#extra[@]} ]; then
+        api_qm_stage=${extra[$((ei + 1))]}
+      elif [ "${extra[$ei]}" = "--run-id" ] && [ $((ei + 1)) -lt ${#extra[@]} ]; then
+        api_qm_run_id=${extra[$((ei + 1))]}
+      fi
+    done
+    api_prereg=$(mktemp)
+    printf '%s' "$prereg_text" > "$api_prereg"
+    api_target_args=()
+    if [ "$workload" = qm-driver ] && [ -n "$api_qm_models_raw" ]; then
+      api_qm_judged=0
+      case "$api_qm_stage:$api_qm_run_id" in
+        main:qm-s1-edition-2026-11-main|forced:qm-s1-edition-2026-11-forced) api_qm_judged=1 ;;
+      esac
+      api_qm_resolved=$(python3 - "$api_qm_models_raw" "$api_prereg" "$api_qm_judged" <<'PY'
+import json, sys
+raw = [x.strip() for x in sys.argv[1].split(',') if x.strip()]
+judged = sys.argv[3] == '1'
+try: doc = json.load(open(sys.argv[2]))
+except Exception: doc = {}
+design_models = [m for m in (doc.get('models') or []) if isinstance(m, str) and ':' in m]
+alias_prefix = {'opus': 'anthropic:', 'sol': 'openai:'}
+alias_default = {'opus': 'anthropic:claude-opus-5-5', 'sol': 'openai:gpt-6.1-sol'}
+out = []
+for tok in raw:
+    if ':' in tok:
+        out.append(tok)
+    elif tok in alias_prefix:
+        matched = [m for m in design_models if m.startswith(alias_prefix[tok])]
+        out.extend(matched if matched else [alias_default[tok]])
+    else:
+        sys.exit('unknown qm-driver --models entry: %s' % tok)
+# Main/forced edition stages run BOTH pinned primary (Anthropic) and secondary (OpenAI) plan judges in vm-shard.sh.
+if judged:
+    out.extend((alias_default['opus'], alias_default['sol']))
+print(','.join(dict.fromkeys(out)))
+PY
+      ) || {
+        rm -f "$api_prereg"
+        settle_pre_vm_reservation "0" "HE-EVAL-002 invalid qm-driver --models"
+        echo "run-shard (ubicloud): HE-EVAL-002 refused: invalid qm-driver --models '$api_qm_models_raw'. Nothing was created" >&2; exit 2
+      }
+      rm -f "$api_prereg"
+      api_prereg=""
+      api_target_args=(--models "$api_qm_resolved")
+    else
+      api_target_args=(--prereg "$api_prereg")
+      if [ "$workload" != qm-driver ]; then api_target_args+=(--cells "$cells"); fi
+    fi
+
+    # Snapshot prior controller preflight spend BEFORE probing so per-launch settlement and fresh VM lease deduction
+    # account strictly for this launch's probe delta (and fail closed if the existing SQLite ledger is unreadable).
+    ctl_spent_before=$(read_preflight_sqlite_usd "$dest/preflight-api-ledger.sqlite") || {
+      [ -z "$api_prereg" ] || rm -f "$api_prereg"
+      echo "run-shard (ubicloud): HE-EVAL-002 refused: cannot read $dest/preflight-api-ledger.sqlite before API preflight. Nothing was created" >&2; exit 2
+    }
+
+    # Determine whether a --resume can join an open run directly inside $dest/results/ledger.sqlite.
+    api_ledger_args=(--ledger "$dest/preflight-api-ledger.sqlite")
+    api_max_budget=$lease
+    resume_joined=0
+    resume_run_budget=""
+    prev_recorded_lease=""
+    r_mode="none"
+    r_vm_committed="0"
+    if [ "$resume" -eq 0 ] && [ "${UBI_STAGE_CHECKED:-0}" = 1 ]; then
+      api_max_budget=$(python3 -c 'import sys; print("%.6f" % max(0.0, round(float(sys.argv[1]) - float(sys.argv[2]), 6)))' "$lease" "$ctl_spent_before")
+    fi
+    if [ "$resume" -eq 1 ]; then
+      prev_recorded_lease=$(jq1 lease_usd 2>/dev/null || true)
+      if [ -f "$dest/results/ledger.sqlite" ]; then
+        resume_info=$(python3 - "$dest/results/ledger.sqlite" "$lease" "$ctl_spent_before" "$prev_recorded_lease" <<'PY'
+import os, sqlite3, sys, urllib.parse
+p, lease, prior_ctl = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+prev = float(sys.argv[4]) if sys.argv[4] else None
+if os.path.exists(p + '-wal') and os.path.getsize(p + '-wal') > 0:
+    sys.exit('unmerged -wal on %s' % p)
+db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(p), uri=True)
+rows = db.execute('SELECT run_id, budget_usd, committed_usd FROM runs WHERE finished_at IS NULL ORDER BY rowid DESC').fetchall()
+total_vm_committed = float(db.execute('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) FROM entries').fetchone()[0])
+db.close()
+if len(rows) == 1:
+    rid, budget, committed = rows[0][0], float(rows[0][1]), float(rows[0][2])
+    rem = max(0.0, budget - committed)
+    growing = (prev is not None and lease > prev + 1e-6) or (prev is None and lease > budget + prior_ctl + 1e-4)
+    if rem > 1e-6 and not growing:
+        print('join\t%s\t%.6f\t%.6f\t%.6f' % (rid, budget, rem, total_vm_committed))
+    elif growing:
+        avail = max(0.0, round(lease - total_vm_committed - prior_ctl, 6))
+        print('grow\t%s\t%.6f\t%.6f\t%.6f' % (rid, budget, avail, total_vm_committed))
+    else:
+        avail = max(0.0, round(lease - total_vm_committed - prior_ctl, 6))
+        print('exhausted\t%s\t%.6f\t%.6f\t%.6f' % (rid, budget, avail, total_vm_committed))
+else:
+    avail = max(0.0, round(lease - total_vm_committed - prior_ctl, 6))
+    print('none\t-\t-\t%.6f\t%.6f' % (avail, total_vm_committed))
+PY
+        ) || {
+          [ -z "$api_prereg" ] || rm -f "$api_prereg"
+          echo "run-shard (ubicloud): HE-EVAL-002 refused: cannot inspect $dest/results/ledger.sqlite before resume preflight. Nothing was created" >&2; exit 2
+        }
+        IFS=$'\t' read -r r_mode r_id r_budget r_avail r_vm_committed <<< "$resume_info"
+        if [ "$r_mode" = "join" ]; then
+          api_ledger_args=(--ledger "$dest/results/ledger.sqlite" --join-run-id "$r_id")
+          api_max_budget=$r_budget
+          resume_joined=1
+          resume_run_budget=$r_budget
+        else
+          api_max_budget=$r_avail
+        fi
+      else
+        api_max_budget=$(python3 -c 'import sys; print("%.6f" % max(0.0, round(float(sys.argv[1]) - float(sys.argv[2]), 6)))' "$lease" "$ctl_spent_before")
+      fi
+    fi
+
+    pre_launch_probe_ran=1
+    api_rc=0
+    (cd "$root" && bun scripts/eval-rigor/api-preflight.ts --forbid-base-url-override ${api_target_args[@]+"${api_target_args[@]}"} --gemini-cli-route "$api_gemini_route" "${api_ledger_args[@]}" --max-budget-usd "$api_max_budget" --json --out "$dest/preflight-api.json" >/dev/null) || api_rc=$?
+    [ -z "$api_prereg" ] || rm -f "$api_prereg"
+    if [ "$api_rc" -ne 0 ]; then
+      settle_unlaunched_probe "HE-EVAL-002 api preflight exited $api_rc"
+      echo "run-shard (ubicloud): HE-EVAL-002 refused: live provider API key/quota preflight exited $api_rc ($dest/preflight-api.json). Nothing was created" >&2; exit 2
+    fi
+
+    # Deduct this launch's controller preflight spend from the VM lease on fresh launches (or cumulative ctl spend on
+    # non-joined resumes) so total spend across controller preflight + VM never exceeds the authorized shard lease $lease.
+    ctl_spent_after=$(read_preflight_sqlite_usd "$dest/preflight-api-ledger.sqlite") || {
+      echo "run-shard (ubicloud): HE-EVAL-002 refused: cannot read $dest/preflight-api-ledger.sqlite after API preflight; nothing was created" >&2; exit 2
+    }
+    this_launch_ctl_spent=$(python3 -c 'import sys; print("%.6f" % round(max(0.0, float(sys.argv[1]) - float(sys.argv[2])), 6))' "$ctl_spent_after" "$ctl_spent_before")
+    if [ "$resume_joined" -eq 1 ] && [ -n "$resume_run_budget" ]; then
+      vm_lease=$(python3 - "$lease" "$prev_recorded_lease" "$resume_run_budget" "$ctl_spent_after" <<'PY'
+import sys
+lease = float(sys.argv[1])
+prev = float(sys.argv[2]) if sys.argv[2] else None
+run_budget = float(sys.argv[3])
+ctl_spent = float(sys.argv[4])
+if (prev is not None and abs(lease - prev) <= 1e-6) or (prev is None and abs(lease - (run_budget + ctl_spent)) <= 1e-4):
+    rem = run_budget
+else:
+    rem = round(lease - ctl_spent, 6)
+if rem <= 1e-6:
+    sys.exit('controller preflight spend $%.6f exhausted shard lease $%.6f' % (ctl_spent, lease))
+print('%.6f' % rem)
+PY
+      ) || {
+        echo "run-shard (ubicloud): HE-EVAL-002 refused: controller preflight spend exhausted shard lease \$$lease. Nothing was created" >&2; exit 2
+      }
+    else
+      if [ "$resume" -eq 1 ] && [ "$r_mode" != "grow" ]; then
+        deduct_usd=$(python3 -c 'import sys; print("%.6f" % round(float(sys.argv[1]) + float(sys.argv[2]), 6))' "$r_vm_committed" "$ctl_spent_after")
+      else
+        deduct_usd=$([ "$resume" -eq 0 ] && [ "${UBI_STAGE_CHECKED:-0}" != 1 ] && echo "$this_launch_ctl_spent" || echo "$ctl_spent_after")
+      fi
+      vm_lease=$(python3 - "$lease" "$deduct_usd" <<'PY'
+import sys
+lease, ctl_spent = float(sys.argv[1]), float(sys.argv[2])
+rem = round(lease - ctl_spent, 6)
+if rem <= 1e-6:
+    sys.exit('controller preflight spend $%.6f exhausted shard lease $%.6f' % (ctl_spent, lease))
+print('%.6f' % rem)
+PY
+      ) || {
+        settle_unlaunched_probe "HE-EVAL-002 controller preflight exhausted shard lease"
+        echo "run-shard (ubicloud): HE-EVAL-002 refused: controller preflight spend (\$$deduct_usd) exhausted shard lease \$$lease. Nothing was created" >&2; exit 2
+      }
+    fi
+  fi
+
+  log "shard $name: commit $commit, run $run_id, cells $cells, lease \$$lease, ${scratch_prereg:+scratch }preregistration $prereg, $size${location:+ in $location}, dest $dest"
 
   # 3. the VM
   up_args=(-s "$size")
@@ -1033,7 +1377,7 @@ PY
   trap 'teardown; [ "$no_run" -eq 0 ] || exit 3' EXIT
   trap 'exit 130' INT TERM HUP QUIT
   location=$(sed -n 's/^LOCATION=//p' "${UBI_RUNNER_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/ubi-runner}/$vm/env" | tr -d "'" || true)
-  jset "name=\"$name\"" "vm=\"$vm\"" "size=\"$size\"" "location=\"$location\"" "owner=\"$(bash "$runner" owner)\"" "commit=\"$commit\"" "run_id=\"$run_id\"" "cells=\"$cells\"" "lease_usd=$lease" "prereg=\"$prereg\"" "scratch_prereg=$([ -n "$scratch_prereg" ] && echo true || echo false)" "sealed=$([ "$sealed" -eq 1 ] && echo true || echo false)" "workload=\"$workload\"" "install_check=$([ "$install_check" -eq 1 ] && echo true || echo false)" "created_at=\"$(date -u -d @$t_create +%Y-%m-%dT%H:%M:%SZ)\"" "created_epoch=$t_create" "ready_at=\"$(date -u -d @$t_ready +%Y-%m-%dT%H:%M:%SZ)\"" "dest=\"$dest\"" "cleanup=\"pending\"" "cleanup_reason=null"
+  jset "name=\"$name\"" "vm=\"$vm\"" "size=\"$size\"" "location=\"$location\"" "owner=\"$(bash "$runner" owner)\"" "commit=\"$commit\"" "run_id=\"$run_id\"" "cells=\"$cells\"" "lease_usd=$lease" "vm_lease_usd=$vm_lease" "prereg=\"$prereg\"" "scratch_prereg=$([ -n "$scratch_prereg" ] && echo true || echo false)" "sealed=$([ "$sealed" -eq 1 ] && echo true || echo false)" "workload=\"$workload\"" "install_check=$([ "$install_check" -eq 1 ] && echo true || echo false)" "created_at=\"$(date -u -d @$t_create +%Y-%m-%dT%H:%M:%SZ)\"" "created_epoch=$t_create" "ready_at=\"$(date -u -d @$t_ready +%Y-%m-%dT%H:%M:%SZ)\"" "dest=\"$dest\"" "cleanup=\"pending\"" "cleanup_reason=null"
   map_event created
   log "VM $vm ready in $(( t_ready - t_create ))s; $dest/shard-vm.json records it (run-shard.sh --attach --dest $dest rejoins it)"
   deadline=$(( t_start + timeout_h * 3600 ))
@@ -1118,7 +1462,7 @@ PY
   fi
 
   # 6. launch vm-shard.sh detached
-  vm_args=(--commit "$commit" --prereg "$remote_prereg" --name "$name" --cells "$cells" --lease-usd "$lease")
+  vm_args=(--commit "$commit" --prereg "$remote_prereg" --name "$name" --cells "$cells" --lease-usd "$vm_lease")
   [ -z "$smoke_lease" ] || vm_args+=(--smoke-lease-usd "$smoke_lease")
   [ -z "$smoke_concurrency" ] || vm_args+=(--smoke-concurrency "$smoke_concurrency")
   [ -z "$smoke_headroom" ] || vm_args+=(--smoke-headroom-usd "$smoke_headroom")

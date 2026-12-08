@@ -30,6 +30,7 @@ import { join, relative, resolve } from 'node:path';
 import { RunnerError } from '../runner/errors.ts';
 import { money } from '../runner/cost/projection.ts';
 import { probeTargets, runProbes, type ProbeOptions, type ProbeReport } from '../runner/cost/provider-probe.ts';
+import { runEvalSelftest, type SelftestReport } from './eval-rigor/selftest.ts';
 import { pilotArmBudgets, type PilotArmBudget } from '../runner/prereg/practices.ts';
 import { parseArgs, parseMap, planCost, positiveUsd } from './plan-cost.ts';
 
@@ -59,6 +60,8 @@ export interface PreflightOptions {
    *  args decide, and a differing flag is bad input. */
   geminiRoute?: 'native' | 'openrouter-fallback';
   probe: Omit<ProbeOptions, 'ledgerPath' | 'leaseUsd'>;
+  /** Optional dependency injection for keyless selftest in unit tests. */
+  selftestFn?: () => Promise<SelftestReport>;
 }
 
 export interface PreflightResult { exit: 0 | 3; lines: string[]; receipt: Record<string, unknown> }
@@ -243,20 +246,30 @@ export async function preflight(o: PreflightOptions): Promise<PreflightResult> {
   const models = shard.cells.flatMap(c => [byId.get(c)!.model, ...byId.get(c)!.also]).concat(o.also)
     .map(m => (via && m.startsWith('google:') ? 'openrouter:google/' + m.slice('google:'.length) : m));
   if (via) lines.push('ROUTE: --gemini-cli-route openrouter-fallback, so each google: model is checked through OpenRouter as google/<model>, the way the shard calls it');
+  const selftest = await (o.selftestFn ? o.selftestFn() : runEvalSelftest());
+  if (selftest.verdict !== 'pass') {
+    const failedCases = selftest.cases.filter((c) => !c.ok).map((c) => c.id);
+    throw new RunnerError('HE-EVAL-001', `keyless planted-bug selftest failed (${selftest.summary.failed}/${selftest.summary.total}: ${failedCases.join(', ')}); cannot override or launch until repaired`);
+  }
+  lines.push(`SELFTEST: pass (${selftest.summary.clean_baselines_passed}/${selftest.summary.clean_baselines_total} clean baselines, ${selftest.summary.mutations_caught}/${selftest.summary.mutations_total} planted mutations caught)`);
   const targets = probeTargets(models);
   mkdirSync(o.dest, { recursive: true });
   const probes: ProbeReport = await runProbes(targets, { ...o.probe, ledgerPath: join(o.dest, 'preflight-ledger.sqlite'), leaseUsd: shard.lease_usd });
+  const providerRefusals: string[] = [];
   for (const a of probes.answers) {
     lines.push(a.ok ? `PROBE: ok ${a.provider}:${a.model} status ${a.status}${a.attempts > 1 ? ' after one retry' : ''}` : `PROBE: refused ${a.reason}`);
-    if (!a.ok) refusals.push(a.reason);
+    if (!a.ok) { refusals.push(a.reason); providerRefusals.push(a.reason); }
   }
   if (probes.key_limit) {
     lines.push(`PROBE: ${probes.key_limit.ok ? 'ok' : 'refused'} ${probes.key_limit.reason}`);
-    if (!probes.key_limit.ok) refusals.push(probes.key_limit.reason);
+    if (!probes.key_limit.ok) { refusals.push(probes.key_limit.reason); providerRefusals.push(probes.key_limit.reason); }
   }
   lines.push(`PROBES: ${probes.answers.length} request target(s), spent ${money(probes.spent_usd)} under a ${money(probes.lease_usd)} lease, written to the ledger ${join(o.dest, 'preflight-ledger.sqlite')}`);
   for (const r of refusals) lines.push(`REFUSED: ${r}`);
-  const overridden = refusals.length > 0 && o.override !== null;
+  if (providerRefusals.length > 0 && o.override !== null) {
+    lines.push(`REFUSED (non-overridable): ${providerRefusals.length} provider key/quota/completion preflight refusal(s) cannot be bypassed with --override`);
+  }
+  const overridden = refusals.length > 0 && providerRefusals.length === 0 && o.override !== null;
   const at = new Date().toISOString();
   const override = overridden ? { reason: o.override!.reason, by: o.override!.by, user: userInfo().username, host: hostname(), at, refusals } : null;
   if (override) {
@@ -273,7 +286,7 @@ export async function preflight(o: PreflightOptions): Promise<PreflightResult> {
   if (line) lines.push(line);
   const verdict = refusals.length === 0 ? 'pass' : overridden ? 'overridden' : 'refused';
   lines.push(`VERDICT: ${verdict.toUpperCase()}`);
-  const receipt = { schema: 'launch-preflight/1', mode, ...(pilotArmMeta ? { pilot_arm: pilotArmMeta } : {}), ...(remainingStopUsd !== null ? { remaining_stop_usd: remainingStopUsd } : {}), at, commit, tool_commit: tool, tool_clean: toolClean, run_id: cost.plan.run_id, shard: { name: shard.name, cells: shard.cells, lease_usd: shard.lease_usd, gemini_cli_route: shard.gemini_cli_route }, verdict, refusals, override, projection: cost.receipt, probes };
+  const receipt = { schema: 'launch-preflight/1', mode, ...(pilotArmMeta ? { pilot_arm: pilotArmMeta } : {}), ...(remainingStopUsd !== null ? { remaining_stop_usd: remainingStopUsd } : {}), at, commit, tool_commit: tool, tool_clean: toolClean, run_id: cost.plan.run_id, shard: { name: shard.name, cells: shard.cells, lease_usd: shard.lease_usd, gemini_cli_route: shard.gemini_cli_route }, verdict, refusals, override, selftest: { schema: selftest.schema, verdict: selftest.verdict, summary: selftest.summary }, projection: cost.receipt, probes };
   writeFileSync(join(o.dest, 'launch-preflight.json'), JSON.stringify(receipt, null, 2) + '\n');
   lines.push(`RECEIPT: ${join(o.dest, 'launch-preflight.json')}`);
   return { exit: verdict === 'refused' ? 3 : 0, lines, receipt };
