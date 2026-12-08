@@ -7,6 +7,7 @@ import {
   ApiPreflightReportSchema,
   EVAL_API_PREFLIGHT_SCHEMA,
   MOCK_PREFLIGHT_CREDENTIAL,
+  hasNonEmptyProviderReply,
   redactProviderText,
   resolveApiPreflightTargets,
   runApiPreflight,
@@ -2397,5 +2398,159 @@ describe('pre-launch hardening regressions', () => {
     expect(stageRows2.some((row) => row.reservation === rid2 && row.settled === true)).toBe(false);
     const localRows2 = readFileSync(join(destDir2, 'leases.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     expect(localRows2.some((row) => row.reservation === rid2 && row.settled === true)).toBe(false);
+  }, 30_000);
+
+  test('Pass 2 verified-fix regressions: truncated reasoning in api-preflight, closed embedding-preflight lease, verdict:pass 5-suite check, damaged controller guard, QM judged-stage OpenAI probe, VM-create-fail delta settlement, and --resume 0-open-run tab parsing', async () => {
+    const dir = freshDir('p2-fix7');
+
+    // 1. hasNonEmptyProviderReply accepts truncated reasoning replies with positive provider-reported token usage and rejects empty/metadata-only replies.
+    expect(hasNonEmptyProviderReply('google', 'chat', { candidates: [{ finishReason: 'MAX_TOKENS', content: { role: 'model' } }], usageMetadata: { thoughtsTokenCount: 128 } })).toBe(true);
+    expect(hasNonEmptyProviderReply('openai', 'chat', { status: 'incomplete', output: [], usage: { output_tokens: 16 } })).toBe(true);
+    expect(hasNonEmptyProviderReply('xai', 'chat', { choices: [{ finish_reason: 'length', message: { content: '' } }], usage: { completion_tokens: 32 } })).toBe(true);
+    expect(hasNonEmptyProviderReply('google', 'chat', { candidates: [{ finishReason: 'MAX_TOKENS' }], usageMetadata: { thoughtsTokenCount: 0 } })).toBe(false);
+    expect(hasNonEmptyProviderReply('anthropic', 'chat', { type: 'message' })).toBe(false);
+    expect(hasNonEmptyProviderReply('openai', 'chat', { id: 'resp_1', status: 'incomplete' })).toBe(false);
+
+    // 2. gates.ts openingNewLeaseRun allows fresh funded run without --new-lease after a closed $0.05 embedding-preflight lease.
+    const embLedger = join(dir, 'emb-prior.sqlite');
+    const priorPreflight = BudgetRun.openLease({ runId: 'funded-run-preflight', leaseUsd: 0.05, ledgerPath: embLedger, runner: 'metering-proxy', newRun: true });
+    priorPreflight.close({ finish: true });
+    const k = synthToken(['mock', '-anthro-', 'p2-emb']);
+    const gateRep = await enforceApiPreflightGate({
+      models: ['anthropic:claude-opus-5-5'],
+      env: { ANTHROPIC_API_KEY: k },
+      checkBudgetLedgerPath: embLedger,
+      checkBudgetRunId: 'funded-run',
+      leaseBudgetUsd: 5,
+      openLeaseBeforeProbe: true,
+      fetchImpl: (async () => Response.json({ content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 8, output_tokens: 2 } })) as unknown as typeof fetch,
+    });
+    expect(gateRep.ok).toBe(true);
+    const embSt = ledgerStatus({ ledgerPath: embLedger, runId: 'funded-run' });
+    expect(embSt.run?.budget_usd).toBe(5);
+    expect(embSt.run?.committed_usd).toBeGreaterThan(0);
+
+    // 3. run-shard.sh: verdict:pass 5-suite skip, QM judged-stage OpenAI probe, VM-create-fail per-launch delta settlement, --resume 0-open-run tab parsing, and damaged controller refusal.
+    const repoDir = join(dir, 'repo');
+    const destDir = join(dir, 'dest');
+    const repDir = join(dir, 'rep');
+    mkdirSync(join(repoDir, 'scripts', 'ubicloud'), { recursive: true });
+    mkdirSync(join(repoDir, 'scripts', 'eval-rigor'), { recursive: true });
+    mkdirSync(destDir, { recursive: true });
+    mkdirSync(repDir, { recursive: true });
+    writeFileSync(join(repoDir, 'package.json'), JSON.stringify({ name: 'p2-fix7-repo' }));
+    writeFileSync(join(repoDir, 'scripts', 'run-shard.sh'), '#!/usr/bin/env bash\nexit 0\n');
+    chmodSync(join(repoDir, 'scripts', 'run-shard.sh'), 0o755);
+    for (const f of ['run-shard.sh', 'provider-keys.sh', 'stage_ledger.py']) {
+      writeFileSync(join(repoDir, 'scripts', 'ubicloud', f), readFileSync(join(ROOT, 'scripts', 'ubicloud', f), 'utf8'));
+      chmodSync(join(repoDir, 'scripts', 'ubicloud', f), 0o755);
+    }
+    const stLog = join(dir, 'st.log');
+    writeFileSync(
+      join(repoDir, 'scripts', 'eval-rigor', 'selftest.ts'),
+      [
+        "import { appendFileSync, writeFileSync } from 'node:fs';",
+        "const outIdx = process.argv.indexOf('--out');",
+        "appendFileSync(" + JSON.stringify(stLog) + ", process.cwd() + '\\n');",
+        "if (outIdx !== -1) writeFileSync(process.argv[outIdx + 1]!, JSON.stringify({ schema: 'eval-selftest/1', verdict: 'pass', suites: ['a','b','c','d','e'] }));",
+        "process.exit(0);",
+      ].join('\n') + '\n',
+    );
+    const probeLog = join(dir, 'probe.log');
+    writeFileSync(
+      join(repoDir, 'scripts', 'eval-rigor', 'api-preflight.ts'),
+      [
+        "import { appendFileSync, writeFileSync } from 'node:fs';",
+        "import { Database } from 'bun:sqlite';",
+        "appendFileSync(" + JSON.stringify(probeLog) + ", process.argv.slice(2).join(' ') + '\\n');",
+        "const ledgerIdx = process.argv.indexOf('--ledger');",
+        "const maxIdx = process.argv.indexOf('--max-budget-usd');",
+        "const maxVal = maxIdx !== -1 ? Number(process.argv[maxIdx + 1]) : NaN;",
+        "if (!Number.isFinite(maxVal) || maxVal <= 0) { console.error('bad max-budget-usd'); process.exit(2); }",
+        "if (ledgerIdx !== -1) {",
+        "  const db = new Database(process.argv[ledgerIdx + 1]!, { create: true });",
+        "  db.exec('CREATE TABLE IF NOT EXISTS entries (actual_usd REAL, reserved_usd REAL); INSERT INTO entries VALUES (0.0100, 0.02);');",
+        "  db.close();",
+        "}",
+        "process.exit(0);",
+      ].join('\n') + '\n',
+    );
+    writeFileSync(
+      join(repoDir, 'design.json'),
+      JSON.stringify({
+        run_id: 'qm-s1-edition-2026-11-main',
+        caps_usd: { main: 20 },
+        models: ['anthropic:claude-opus-5-5', 'openai:gpt-6.1-sol'],
+        cells: [{ id: 'c1', harness: 'qm', model: 'anthropic:claude-opus-5-5' }],
+      }),
+    );
+    const git = (...args: string[]) =>
+      spawnSync('git', args, { cwd: repoDir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir } });
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+    const commit = git('rev-parse', 'HEAD').stdout.trim();
+
+    // Fake VM runner fails VM creation (capacity refusal, exit 3).
+    const failRunner = join(dir, 'fail-ubi.sh');
+    writeFileSync(failRunner, '#!/usr/bin/env bash\necho "no capacity" >&2\nexit 3\n');
+    chmodSync(failRunner, 0o755);
+
+    // Attempt 1 & Attempt 2 into SAME destDir (with reservations res1 & res2): each spends $0.01 delta, VM up fails -> each settles at $0.01 (NOT $0 and NOT $0.02 cumulative!).
+    for (const rid of ['res-delta-1', 'res-delta-2']) {
+      const slPath = join(repDir, 'stage-ledger.jsonl');
+      const llPath = join(destDir, 'leases.jsonl');
+      writeFileSync(slPath, (existsSync(slPath) ? readFileSync(slPath, 'utf8') : '') + JSON.stringify({ run_id: 'qm-s1-edition-2026-11-main', stage: 'main', dest: destDir, lease_usd: 5, resume: false, reservation: rid, reserved_at: '2026-12-08T00:00:00Z', by: 'fanout.sh' }) + '\n');
+      writeFileSync(llPath, (existsSync(llPath) ? readFileSync(llPath, 'utf8') : '') + JSON.stringify({ reservation: rid, lease_usd: 5, reserved_at: '2026-12-08T00:00:00Z', resume: false, by: 'fanout.sh' }) + '\n');
+      const r = spawnSync(
+        'bash',
+        [join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'), '--workload', 'qm-driver', '--commit', commit, '--prereg', 'design.json', '--name', 's1', '--cells', 'c1', '--lease-usd', '5', '--dest', destDir, '--replicate-to', repDir, '--', '--stage', 'main', '--run-id', 'qm-s1-edition-2026-11-main', '--models', 'opus'],
+        { cwd: repoDir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, UBI_OWNER: 'test-owner', UBI_LEASE_RESERVATION: rid, UBICLOUD_API_KEY: synthToken(['mock', '-ubi-', 'p2']), ANTHROPIC_API_KEY: k, OPENAI_API_KEY: synthToken(['mock', '-oai-', 'p2']), UBI_RUNNER: failRunner } },
+      );
+      expect(r.status).toBe(3);
+    }
+    // verdict:pass 5-suite ran ONCE per attempt (2 lines total, never double-running $root).
+    expect(readFileSync(stLog, 'utf8').trim().split('\n')).toHaveLength(2);
+    // Judged QM stage probed BOTH Anthropic AND OpenAI secondary judge despite --models opus.
+    const firstProbeArgs = readFileSync(probeLog, 'utf8').trim().split('\n')[0]!;
+    expect(firstProbeArgs).toContain('anthropic:claude-opus-5-5');
+    expect(firstProbeArgs).toContain('openai:gpt-6.1-sol');
+    // Both reservations settled at EXACT $0.01 delta each (never $0 refund, never $0.02 cumulative over-count).
+    const slRows = readFileSync(join(repDir, 'stage-ledger.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const llRows = readFileSync(join(destDir, 'leases.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    for (const rid of ['res-delta-1', 'res-delta-2']) {
+      expect(slRows.some((x) => x.reservation === rid && x.settled === true && Math.abs(x.settled_usd - 0.01) < 1e-6)).toBe(true);
+      expect(llRows.some((x) => x.reservation === rid && x.settled === true && Math.abs(x.settled_usd - 0.01) < 1e-6)).toBe(true);
+    }
+
+    // --resume with results/ledger.sqlite having 0 open runs parses none\t-\t-\t<avail> cleanly (no tab-collapse empty --max-budget-usd).
+    const resDest = join(dir, 'dest-resume');
+    mkdirSync(join(resDest, 'results'), { recursive: true });
+    writeFileSync(join(resDest, 'results', 'run.json'), '{}');
+    writeFileSync(join(resDest, 'shard-vm.json'), JSON.stringify({ cleanup: 'done', lease_usd: 5 }));
+    const closedLedg = BudgetRun.openLease({ runId: 'closed-pre', leaseUsd: 0.05, ledgerPath: join(resDest, 'results', 'ledger.sqlite'), runner: 'metering-proxy', newRun: true });
+    closedLedg.close({ finish: true });
+    closeLedgers();
+    const rResume = spawnSync(
+      'bash',
+      [join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'), '--workload', 'qm-driver', '--resume', '--commit', commit, '--prereg', 'design.json', '--name', 's1', '--cells', 'c1', '--lease-usd', '5', '--dest', resDest, '--replicate-to', repDir, '--', '--stage', 'main', '--run-id', 'qm-s1-edition-2026-11-main', '--models', 'opus'],
+      { cwd: repoDir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, UBI_OWNER: 'test-owner', UBICLOUD_API_KEY: synthToken(['mock', '-ubi-', 'p2']), ANTHROPIC_API_KEY: k, OPENAI_API_KEY: synthToken(['mock', '-oai-', 'p2']), UBI_RUNNER: failRunner } },
+    );
+    // Reached VM up (exit 3), NOT api-preflight arg failure (exit 2), and passed --max-budget-usd 5.000000.
+    expect(rResume.status).toBe(3);
+    const resumeProbeArgs = readFileSync(probeLog, 'utf8').trim().split('\n').at(-1)!;
+    expect(resumeProbeArgs).toContain('--max-budget-usd 5.000000');
+
+    // Damaged controller checkout (missing $root/package.json while pinned commit has package.json) fails closed with HE-EVAL-001 before VM creation.
+    rmSync(join(repoDir, 'package.json'));
+    const rDmg = spawnSync(
+      'bash',
+      [join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'), '--workload', 'qm-driver', '--commit', commit, '--prereg', 'design.json', '--name', 's1', '--cells', 'c1', '--lease-usd', '5', '--dest', join(dir, 'dest-dmg'), '--replicate-to', repDir, '--', '--stage', 'main'],
+      { cwd: repoDir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, UBI_OWNER: 'test-owner', UBICLOUD_API_KEY: synthToken(['mock', '-ubi-', 'p2']), ANTHROPIC_API_KEY: k, UBI_RUNNER: failRunner } },
+    );
+    expect(rDmg.status).toBe(2);
+    expect(rDmg.stderr).toContain('HE-EVAL-001');
   }, 30_000);
 });

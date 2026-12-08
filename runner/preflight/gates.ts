@@ -240,7 +240,7 @@ export async function enforceApiPreflightGate(opts: ApiPreflightGateOptions): Pr
         );
       }
       const progRemaining = st.totals.program_cap_usd === null ? null : (st.totals.remaining_usd ?? 0);
-      const openingNewLeaseRun = Boolean(!st.run && opts.newLease && opts.openLeaseBeforeProbe && opts.checkBudgetRunId && opts.leaseBudgetUsd !== undefined);
+      const openingNewLeaseRun = Boolean(!st.run && opts.openLeaseBeforeProbe && opts.checkBudgetRunId && opts.leaseBudgetUsd !== undefined);
       if (!openingNewLeaseRun && progRemaining !== null && progRemaining + 1e-9 < Math.max(estimatedReservationUsd, 1e-9)) {
         throw new RunnerError(
           'HE-EVAL-002',

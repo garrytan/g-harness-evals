@@ -878,9 +878,22 @@ export function hasNonEmptyProviderReply(
     return Array.isArray(emb) && emb.length > 0 && typeof emb[0] === 'number';
   }
 
+  const usage = body.usage && typeof body.usage === 'object' ? (body.usage as Record<string, unknown>) : null;
+  const usageMeta = body.usageMetadata && typeof body.usageMetadata === 'object' ? (body.usageMetadata as Record<string, unknown>) : null;
+  const incompleteWithTokens = body.status === 'incomplete' && Number(usage?.output_tokens ?? 0) > 0;
+  const chatLengthWithUsage =
+    Array.isArray(body.choices)
+    && body.choices.some((c) => c && typeof c === 'object' && (c as Record<string, unknown>).finish_reason === 'length')
+    && Number(usage?.completion_tokens ?? 0) > 0;
+  const googleMaxTokensWithUsage =
+    Array.isArray(body.candidates)
+    && body.candidates.some((c) => c && typeof c === 'object' && (c as Record<string, unknown>).finishReason === 'MAX_TOKENS')
+    && (Number(usageMeta?.candidatesTokenCount ?? 0) > 0 || Number(usageMeta?.thoughtsTokenCount ?? 0) > 0);
+
   switch (provider) {
     case 'google': {
       if (!Array.isArray(body.candidates) || body.candidates.length === 0) return false;
+      if (googleMaxTokensWithUsage) return true;
       return body.candidates.some((cand) => {
         if (!cand || typeof cand !== 'object') return false;
         const content = (cand as Record<string, unknown>).content;
@@ -899,12 +912,12 @@ export function hasNonEmptyProviderReply(
     case 'anthropic':
       return hasAnthropicText(body);
     case 'openai':
-      return hasOpenAiResponsesText(body);
+      return hasOpenAiResponsesText(body) || incompleteWithTokens || chatLengthWithUsage;
     case 'openrouter':
-      return hasChatCompletionsText(body) || hasAnthropicText(body);
+      return hasChatCompletionsText(body) || hasAnthropicText(body) || chatLengthWithUsage;
     case 'xai':
     case 'particle':
-      return hasChatCompletionsText(body) || hasOpenAiResponsesText(body);
+      return hasChatCompletionsText(body) || hasOpenAiResponsesText(body) || chatLengthWithUsage || incompleteWithTokens;
     case 'voyage':
       return false;
   }
