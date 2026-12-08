@@ -1310,7 +1310,7 @@
         "cost_label": "Cost per solved task",
         "name": "Coding: harnesses on a fixed model",
         "question": "With the model held fixed, which harness solves more for less?",
-        "answer": "Rank 1 on cost per solved task: Claude Code and Pi on Claude Opus 5.5; Pi on GPT-6.1 Sol. OpenClaw + Claude Opus 5.5 fell clearly behind on pass rate.",
+        "answer": "Lowest cost per solved task (none clearly cheaper on the same model): Claude Code and Pi on Claude Opus 5.5; Pi on GPT-6.1 Sol. OpenClaw + Claude Opus 5.5 fell clearly behind on pass rate.",
         "how": "8 setups (2 models, 5 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, November 2026.",
         "limits": [
           "These are public practice tasks, not a held-back test set. 23 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 7.5 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed."
@@ -2101,7 +2101,7 @@
         "cost_label": "Cost per solved task",
         "name": "Team chat: harnesses compared",
         "question": "Which harness makes the best chat agent for a team, answering several people in turn?",
-        "answer": "Pass rates could not be told apart, so compare cost and speed. Rank 1 on cost: Claude Code and QM (Pi loop) on Claude Opus 5.5; Codex and OpenClaw on GPT-6.1 Sol. OpenClaw + Claude Opus 5.5 cost 2.22x the cheapest harness on the same model.",
+        "answer": "Pass rates could not be told apart, so compare cost and speed. Lowest cost per solved task (none clearly cheaper on the same model): Claude Code and QM (Pi loop) on Claude Opus 5.5; Codex and OpenClaw on GPT-6.1 Sol. OpenClaw + Claude Opus 5.5 cost 2.22x the cheapest harness on the same model.",
         "how": "7 setups (2 models, 5 harnesses) on 20 public multi-user tasks, November 2026.",
         "limits": [
           "Each harness ran with its own default thinking settings, so rows mix harness design with how hard the model was asked to think.",
@@ -2731,7 +2731,7 @@
           },
           "pass_guarded": false,
           "call": "at most 15 points ahead of Pi, Hermes Agent, OpenClaw",
-          "call_plain": "Pi, Hermes Agent and OpenClaw each stay within 15 points of it",
+          "call_plain": "Pi, Hermes Agent and OpenClaw each stay within 15 points of it on scored tries (OpenClaw is inconclusive if its 7 spending-cap stops count as fails)",
           "caveats": [
             "Incomplete accounting: 101 of 104 trials scored (1 pre-TTL SIGTERM infra_error, 2 continuation lease_refused cap stops after Amendment 1 lowered the lease from $220 to $200; worst-case bound unchanged at 76.9%); safety-marked trials 8/104 (7.7%, 4 zero-turn + 4 mid-run; 81.2% on 48 unblocked tasks); 46 shipped-default housekeeping calls to gemini-3-flash-preview included in cost"
           ]
@@ -2844,7 +2844,7 @@
           },
           "pass_guarded": false,
           "call": "within 15 points of Gemini CLI",
-          "call_plain": "Keeps up with Gemini CLI (pass rate no more than 15 points lower)",
+          "call_plain": "Keeps up with Gemini CLI on scored tries (pass rate no more than 15 points lower); 7 of 104 tries hit the spending cap, and counting them as fails drops it to 66.3% and makes the verdict inconclusive (no-worse-than test p = 0.1651)",
           "caveats": [
             "Incomplete accounting: 97 of 104 trials scored (55/104 Wave-1 trials rerun under Amendment 1; 7 rerun trials stopped at the shard lease after a 4-call prompt block on dna-insert/a2; counting those 7 cap stops as fails drops OpenClaw to 66.3% [54.8%, 77.9%], -10.6 pts [-19.2, -1.9], Holm non-inferiority p=0.1651, inconclusive); safety-marked trials 8/104 (7.7%, 5 zero-turn + 2 mid-run fails + 1 recovered pass; 75.0% on 50 unblocked tasks), accounting for all 7 harness errors"
           ]
@@ -2879,11 +2879,11 @@
       },
       "plain": {
         "settings": "Each harness ran at its own default settings",
-        "score_label": "Full-pass rate",
+        "score_label": "Pooled full-pass rate",
         "cost_label": "Cost per full pass",
         "name": "Memory: returning to a repo",
         "question": "What helps a coding agent pick up a repository again after days away?",
-        "answer": "Plain Markdown notes. Codex + GPT-6.2 Sol went from 0.0% full passes with no memory to 79.2% with notes. A memory database did not beat the notes in either harness.",
+        "answer": "Keep plain Markdown project notes. Codex + GPT-6.2 Sol went from 0.0% full passes with no memory to 79.2% with notes. A memory database did not beat the notes in either harness.",
         "how": "8 setups (2 models, 2 harnesses) on 24 sealed Python tasks, December 2026.",
         "limits": [
           "Small sealed test: 24 tasks, so the ranges are wide.",
@@ -3558,7 +3558,7 @@
             "note": "QM ran the plain review only. It has no gstack result because its gstack edition never started without being asked"
           },
           "caveats": [
-            "H3 verdict: NO VERDICT (H3 has no gstack verdict, because its edition never activated unasked (R139))."
+            "H3 verdict: NO VERDICT (H3 has no gstack verdict, because its edition never activated unasked)."
           ]
         },
         {
@@ -3665,7 +3665,7 @@
       },
       "plain": {
         "settings": "Input deliberately capped at 64,000 tokens",
-        "score_label": "Pass rate",
+        "score_label": "Pooled pass rate",
         "cost_label": "Cost per solved issue",
         "name": "Context: long sessions under a cap",
         "question": "When the context window is tight, what keeps a coding agent solving issues without wasting money?",
@@ -5254,7 +5254,7 @@
         "Cost per solved task leaves out 351 runs that hit a GitHub outage and were rerun. The report also gives the figure with all spend.",
         "Measured in November 2026 on Claude Opus 5.5 and GPT-6.1 Sol, every harness installed as it ships, with no add-ons, at the same high reasoning effort."
       ],
-      "rule": "Among the setups that share rank 1 on cost per solved task for their model (no other harness on that model is clearly cheaper; see Methods), the one with the highest pass rate.",
+      "rule": "Among the setups on each model not clearly behind on pass rate that no other harness clearly undercuts on cost per solved task (see Methods), the one with the highest pass rate.",
       "tested": "November 2026, 52 public Terminal-Bench 2.1 tasks",
       "report": "docs/benchmarks/2026-11-07-frontier-harness/report.md",
       "correction": null,
@@ -5378,7 +5378,7 @@
         "The $1.16 is metered token use. It leaves out 97 calls that Gemini blocked or that timed out without reporting usage, which our meter set aside at the full reserved price. Charging all of them in full, and adding first attempts that were later rerun, is an upper bound, not Google's bill: $2.31 on Gemini CLI, $1.98 on Pi, $1.72 on Hermes Agent, $2.57 on OpenClaw per solved task.",
         "These are public practice tasks, not a held-back test set. 32 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 11.6 to 13.8 points, depending on the pair compared. A smaller gap can be real and still be missed."
       ],
-      "rule": "The harness that holds rank 1 on cost per solved task for Gemini 4 Neon (no other harness on that model is clearly cheaper; see Methods).",
+      "rule": "The harness on Gemini 4 Neon not clearly behind on pass rate that no other harness clearly undercuts on cost per solved task (see Methods).",
       "tested": "December 2026, 52 public Terminal-Bench 2.1 tasks",
       "report": "docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md",
       "correction": null,
@@ -5513,7 +5513,7 @@
         "Each harness ran with its own default thinking settings, so these rows mix harness design with how hard the model was asked to think.",
         "No harness keeps one person's private notes out of another person's answer by itself. That takes access rules in the memory store: see the rule on private notes under \"What makes a great harness\"."
       ],
-      "rule": "Among the setups that share rank 1 on cost per solved task for their model (no other harness on that model is clearly cheaper; see Methods), the one with the highest pass rate.",
+      "rule": "Among the setups on each model not clearly behind on pass rate that no other harness clearly undercuts on cost per solved task (see Methods), the one with the highest pass rate.",
       "tested": "November 2026, 20 public multi-user tasks",
       "report": "docs/benchmarks/2026-11-04-matrix-mu/report.md",
       "correction": {
@@ -5546,7 +5546,7 @@
           "detail": "built-in compaction: $2.16 (0.67x, 95% range 0.53x to 0.82x)"
         },
         {
-          "label": "Pass rate",
+          "label": "Pooled pass rate",
           "value": "39.1%",
           "detail": "119 of 304 tries; built-in compaction: 38.8%"
         },
@@ -5561,13 +5561,13 @@
         {
           "when": "You run Claude Opus 5.5",
           "use": "OpenClaw + Claude Opus 5.5, same rule-based folding",
-          "numbers": "0.78x the cost per solved issue of built-in compaction (95% range 0.65x to 0.93x), 49.9% pass rate against 48.9% on the same issues",
+          "numbers": "0.78x the cost per solved issue of built-in compaction (95% range 0.65x to 0.93x), 49.9% per-task mean pass rate against 48.9% on the same issues",
           "row_id": "oc-opus-fold-64k"
         },
         {
           "when": "Your harness can rebuild the current turn on demand",
           "use": "OpenClaw + GPT-6.2 Sol, with a compaction tool the model calls when warned its context is nearly full",
-          "numbers": "0.48x the cost per solved issue of built-in compaction (95% range 0.36x to 0.62x), 46.1% pass rate against 38.2% on the same issues (+7.9 points, 95% range +0.7 to +15.8)",
+          "numbers": "0.48x the cost per solved issue of built-in compaction (95% range 0.36x to 0.62x), 46.1% per-task mean pass rate against 38.2% on the same issues (+7.9 points, 95% range +0.7 to +15.8)",
           "row_id": "oc-sol-api-64k"
         }
       ],
@@ -5602,12 +5602,12 @@
         {
           "label": "Return score with notes",
           "value": "84.7%",
-          "detail": "share of three memory checks passed, counted only when the bug is also fixed; 95% range 70.4% to 96.8%; no memory: 41.2%"
+          "detail": "per-task mean of three memory checks passed, counted only when the bug is also fixed; 95% range 70.4% to 96.8%; no memory: 41.2%"
         },
         {
           "label": "Full passes with notes",
           "value": "79.2%",
-          "detail": "57 of 72 tries; no memory: 0 of 72"
+          "detail": "57 of 72 tries, pooled; no memory: 0 of 72"
         },
         {
           "label": "Cost per full pass",
@@ -5615,7 +5615,7 @@
           "detail": "lowest of the setups tested"
         }
       ],
-      "why": "Telling the agent to record decisions, failed approaches and open work in plain Markdown files is what made the difference when it came back days later. A full pass means it fixed the bug and passed every memory check on the same try. The return score is the share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.",
+      "why": "Telling the agent to record decisions, failed approaches and open work in plain Markdown files is what made the difference when it came back days later. A full pass means it fixed the bug and passed every memory check on the same try. The return score is the per-task mean share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.",
       "alternatives": [
         {
           "when": "You use Claude Code",
@@ -5679,7 +5679,7 @@
     {
       "n": 4,
       "plain": "If a rule must be followed, repeat it on every message with a hook or load it at startup, and never let a rules file be cut off silently",
-      "plain_why": "A skill that is only installed, with nothing telling the agent to use it, went unused or made no clear difference in our tests.",
+      "plain_why": "On Hermes Agent (13.3%) and Claude Code, an installed skill with nothing telling the agent to use it went largely unused or made no clear difference, even though Codex (100%) and OpenClaw (90.0%) followed it in our rule-placement test.",
       "title": "Enforce critical rules with hooks or startup triggers, and never silently truncate rules files",
       "why": "If a workflow step matters, do not rely on a passive skill file sitting on disk, and do not assume explicit slash-command invocation guarantees multi-step compliance without airtight enforcement.",
       "anchor": "4-enforce-critical-rules-with-hooks-or-startup-triggers-and-never-silently-truncate-rules-files"

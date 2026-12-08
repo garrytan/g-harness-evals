@@ -47,11 +47,13 @@ class FakeEl {
   querySelector(): FakeEl | null { return null; }
   contains() { return false; }
   closest() { return null; }
+  scrolled = 0;
   focus() {}
+  scrollIntoView() { this.scrolled++; }
   getBBox() { return { x: 0, y: 0, width: this.textContent.length * 6, height: 12 }; }
 }
 
-function page() {
+function page(opts?: { hash?: string }) {
   const els = new Map<string, FakeEl>();
   const el = (id: string): FakeEl => {
     if (!els.has(id)) { const e = new FakeEl(); e.id = id; e.parentNode = new FakeEl(); els.set(id, e); }
@@ -59,6 +61,9 @@ function page() {
   };
   const doc = new FakeEl();
   const win = new FakeEl();
+  const location = { hash: opts?.hash ?? '' };
+  const replaced: string[] = [];
+  const history = { replaceState(_s: unknown, _t: string, url: string) { replaced.push(url); location.hash = url; } };
   const document = Object.assign(doc, {
     getElementById: el,
     documentElement: new FakeEl(),
@@ -67,7 +72,7 @@ function page() {
     createElement: () => new FakeEl(),
     createElementNS: () => new FakeEl(),
   });
-  const window = Object.assign(win, { matchMedia: () => ({ matches: true }), console: {} });
+  const window = Object.assign(win, { matchMedia: () => ({ matches: true }), console: {}, location, history });
   let release!: (ok: boolean) => void;
   const gate = new Promise<boolean>((r) => { release = r; });
   const fetch = () => gate.then((ok) => ({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(structuredClone(data)) }));
@@ -84,7 +89,8 @@ function page() {
     if (row) a.attrs['data-row'] = row;
     document.fire('click', { target: { closest: (sel: string) => (sel === '[data-jump]' ? a : null) } });
   };
-  return { el, settle, jump, first };
+  const setHash = (h: string) => { location.hash = h; window.fire('hashchange'); };
+  return { el, settle, jump, setHash, location, replaced, first };
 }
 
 const costs = (html: string): number[] => [...html.matchAll(/<td class="num"[^>]*data-label="Cost[^"]*"[^>]*>\s*(?:<[^>]+>)*\$([\d.]+)/g)].map((m) => Number(m[1]));
@@ -150,5 +156,87 @@ describe('site browser script', () => {
     expect(p.el('bench-summary').innerHTML).toContain('Could not load the data file');
     expect(p.el('report-list').innerHTML).toContain('Could not load the data file');
     expect(p.el('model-control').style.display).toBe('none');
+  });
+
+  test('opening a #compare=<suiteId> deep link selects that test and row and scrolls compare into view', async () => {
+    const p1 = page({ hash: '#compare=gemini-neon-scoreboard-2026-12' });
+    await p1.settle();
+    expect(p1.el('bench-select').value).toBe('gemini-neon-scoreboard-2026-12');
+    expect(selectedRow(p1.el('rows-body').innerHTML)).toBe('neon-pi');
+    expect(p1.el('compare').scrolled).toBeGreaterThan(0);
+
+    const p2 = page({ hash: '#compare=gemini-neon-scoreboard-2026-12&row=neon-openclaw' });
+    await p2.settle();
+    expect(p2.el('bench-select').value).toBe('gemini-neon-scoreboard-2026-12');
+    expect(selectedRow(p2.el('rows-body').innerHTML)).toBe('neon-openclaw');
+    expect(p2.el('detail').innerHTML).toContain('7 of 104 tries hit the spending cap');
+
+    p2.setHash('#compare=context-folding-2026-12&row=oc-sol-api-64k');
+    expect(p2.el('bench-select').value).toBe('context-folding-2026-12');
+    expect(selectedRow(p2.el('rows-body').innerHTML)).toBe('oc-sol-api-64k');
+    expect(p2.el('detail').innerHTML).toContain('45.7%');
+    expect(p2.el('detail').innerHTML).toContain('69 of 151 tries; paired per-task mean 46.1% vs 38.2%');
+    expect(p2.el('table-note').textContent).toContain('pooled pass rate');
+    expect(p2.el('chart-caption').textContent).toContain('pooled pass rate');
+
+    p2.setHash('#compare=return-to-project-2026-12&row=cc-opus-gbrain');
+    expect(p2.el('bench-select').value).toBe('return-to-project-2026-12');
+    expect(selectedRow(p2.el('rows-body').innerHTML)).toBe('cc-opus-gbrain');
+    expect(p2.el('table-note').textContent).toContain('Full-pass rate is pooled across scored tries; return score and paired verdicts use per-task means.');
+    expect(p2.el('chart-caption').textContent).toContain('Points plot pooled full-pass rate');
+    expect(p2.el('detail').innerHTML).toContain('per-task mean');
+
+    // Changing the Test dropdown before data.json resolves beats an initial #compare= hash and syncs the URL hash
+    const pre = page({ hash: '#compare=gemini-neon-scoreboard-2026-12&row=neon-openclaw' });
+    pre.el('bench-select').value = 'return-to-project-2026-12';
+    pre.el('bench-select').fire('change', { target: { value: 'return-to-project-2026-12' } });
+    await pre.settle();
+    expect(pre.el('bench-select').value).toBe('return-to-project-2026-12');
+    expect(pre.location.hash).toStartWith('#compare=return-to-project-2026-12&row=');
+
+    // Selecting a new test after load updates the URL hash so a reload restores the current view
+    pre.el('bench-select').fire('change', { target: { value: 'context-folding-2026-12' } });
+    expect(pre.location.hash).toStartWith('#compare=context-folding-2026-12&row=');
+    const reloaded = page({ hash: pre.location.hash });
+    await reloaded.settle();
+    expect(reloaded.el('bench-select').value).toBe('context-folding-2026-12');
+
+    // Narrowing #model-filter syncs the replacement row into the URL hash so reload restores the displayed setup
+    const mf = page({ hash: '#compare=frontier-shootout-2026-11-tb&row=sol-pi' });
+    await mf.settle();
+    expect(selectedRow(mf.el('rows-body').innerHTML)).toBe('sol-pi');
+    const opusModel = data.benchmarks.find((b) => b.id === 'frontier-shootout-2026-11-tb')!.rows.find((r) => r.id === 'opus-pi')!.model;
+    mf.el('model-filter').fire('change', { target: { value: opusModel } });
+    const nextRow = selectedRow(mf.el('rows-body').innerHTML)!;
+    expect(nextRow).not.toBe('sol-pi');
+    expect(mf.location.hash).toBe(`#compare=frontier-shootout-2026-11-tb&row=${encodeURIComponent(nextRow)}`);
+    const mfReload = page({ hash: mf.location.hash });
+    await mfReload.settle();
+    expect(selectedRow(mfReload.el('rows-body').innerHTML)).toBe(nextRow);
+
+    // Following a [data-jump] link does not call replaceState (so the browser's anchor navigation preserves Back history)
+    const nav = page();
+    await nav.settle();
+    nav.replaced.length = 0;
+    nav.jump('gemini-neon-scoreboard-2026-12', 'neon-openclaw');
+    expect(nav.el('bench-select').value).toBe('gemini-neon-scoreboard-2026-12');
+    expect(selectedRow(nav.el('rows-body').innerHTML)).toBe('neon-openclaw');
+    expect(nav.replaced).toEqual([]);
+
+    const bad = page({ hash: '#compare=does-not-exist' });
+    await bad.settle();
+    expect(bad.el('bench-select').value).toBe(bad.first);
+  });
+
+  test('cost badges use Lowest cost per solve rather than Rank 1 tags', async () => {
+    const p = page({ hash: '#compare=gemini-neon-scoreboard-2026-12&row=neon-pi' });
+    await p.settle();
+    expect(p.el('detail').innerHTML).toContain('Lowest cost per solve');
+    expect(p.el('detail').innerHTML).not.toMatch(/Rank 1/i);
+    expect(p.el('rows-body').innerHTML).not.toMatch(/Rank 1/i);
+
+    p.setHash('#compare=frontier-harness-2026-11&row=opus-cc');
+    expect(p.el('detail').innerHTML).toContain('Lowest cost per solve (shared)');
+    expect(p.el('detail').innerHTML).not.toMatch(/Rank 1/i);
   });
 });

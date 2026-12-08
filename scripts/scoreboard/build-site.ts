@@ -27,6 +27,9 @@ import {
   benchmarkPlain,
   buildDecisions,
   buildPrinciples,
+  fmtPct,
+  fmtPts,
+  fmtTimes,
   plainCall,
   plainify,
   testedMonth,
@@ -218,8 +221,9 @@ export interface SiteData {
 
 const r4 = (n: number): number => Math.round(n * 10000) / 10000;
 const r2 = (n: number): number => Math.round(n * 100) / 100;
+const stripInternalRuleCodes = (s: string): string => s.replace(/\s*\(R\d{2,}\)/g, '');
 const cleanProse = (s: string): string =>
-  s
+  stripInternalRuleCodes(s)
     .replace(/\s*\u2014\s*/g, ': ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -1072,6 +1076,122 @@ function extractCodeBlock(md: string, matchHint?: RegExp): string {
 }
 
 function compileRecipes(root: string): SiteRecipe[] {
+  const must = <T>(v: T | undefined | null, what: string): T => {
+    if (v === undefined || v === null) throw new Error(`compileRecipes: missing ${what}`);
+    return v;
+  };
+  const mustNum = (v: number | undefined | null, what: string): number => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`compileRecipes: ${what} is not a finite number`);
+    return v;
+  };
+  const readJson = <T>(rel: string): T => JSON.parse(readFileSync(join(root, rel), 'utf8')) as T;
+
+  // 1. project-memory-notes (2026-12-return-to-project)
+  const rtpAgg = readJson<{
+    code_analysis: { secondary: Record<string, { mean_difference: number; ci: [number, number] }> };
+  }>('docs/benchmarks/2026-12-return-to-project/custodian-aggregates.json');
+  const rtpCodex = must(rtpAgg.code_analysis.secondary['codex-sol-files - codex-sol-none'], 'rtp codex notes contrast');
+  const rtpCc = must(rtpAgg.code_analysis.secondary['cc-opus-files - cc-opus-none'], 'rtp claude-code notes contrast');
+
+  // 2. owner-identity-card (2026-12-06-owner-identity-b2)
+  const oiExp = readJson<{
+    decisions: { claim: string; estimate: number; interval: [number, number] }[];
+    owner_identity: {
+      cells: { cell: string; owner_recall: { rate: number | null } }[];
+      arms: { arm: string; false_owner: { num: number; den: number; rate: number | null; ci95: [number, number] } }[];
+      hard_cases: { scope: string; hard_case: string; owner_recall: { rate: number | null } }[];
+    };
+  }>('docs/benchmarks/2026-12-06-owner-identity-b2/sealed-results/export.json');
+  const oi4 = must(oiExp.decisions.find((d) => d.claim === 'OI-4'), 'owner-identity OI-4');
+  // OI-4 is reported as B - G (without minus with card); negate to report G - B (lift with the card).
+  const oi4Lift = -mustNum(oi4.estimate, 'owner-identity OI-4 estimate');
+  const oi4Ci: [number, number] = [-mustNum(oi4.interval[1], 'owner-identity OI-4 ci high'), -mustNum(oi4.interval[0], 'owner-identity OI-4 ci low')];
+  const oiCcNoCard = mustNum(oiExp.owner_identity.cells.find((c) => c.cell === 'cc-opus-b')?.owner_recall?.rate, 'owner-identity cc-opus-b recall rate');
+  const oiCcCard = mustNum(oiExp.owner_identity.cells.find((c) => c.cell === 'cc-opus-g')?.owner_recall?.rate, 'owner-identity cc-opus-g recall rate');
+  const oiNotesFalseOwnerRaw = must(oiExp.owner_identity.arms.find((a) => a.arm === 'N'), 'owner-identity arm N').false_owner;
+  const oiNotesFalseOwner = {
+    num: mustNum(oiNotesFalseOwnerRaw.num, 'owner-identity arm N false_owner num'),
+    den: mustNum(oiNotesFalseOwnerRaw.den, 'owner-identity arm N false_owner den'),
+    rate: mustNum(oiNotesFalseOwnerRaw.rate, 'owner-identity arm N false_owner rate'),
+    ci95: [
+      mustNum(oiNotesFalseOwnerRaw.ci95[0], 'owner-identity arm N false_owner ci low'),
+      mustNum(oiNotesFalseOwnerRaw.ci95[1], 'owner-identity arm N false_owner ci high'),
+    ] as [number, number],
+  };
+  const genericRates = oiExp.owner_identity.hard_cases
+    .filter((h) => h.hard_case === 'owner_under_generic_label' && (h.scope === 'G' || h.scope === 'N') && typeof h.owner_recall.rate === 'number')
+    .map((h) => h.owner_recall.rate as number);
+  if (!genericRates.length) throw new Error('compileRecipes: missing owner_under_generic_label rates');
+  const genericLo = Math.min(...genericRates);
+  const genericHi = Math.max(...genericRates);
+  const fmtGenericPct = (v: number): string => (v === 0 ? '0%' : fmtPct(v));
+
+  // 3. context-folding (2026-11-30-context-folding)
+  const foldAna = readJson<{
+    fold_vs_plain: {
+      pooled: {
+        spend: { ratio: number; ci95: [number, number] };
+        pass: { delta: number; ci95: [number, number] };
+      };
+    };
+    api_vs_plain: Record<string, { cost_per_solve: { ratio: number; ci95: [number, number] } | null }>;
+  }>('docs/benchmarks/2026-11-30-context-folding/results/analysis/analysis.json');
+  const foldSpend = foldAna.fold_vs_plain.pooled.spend;
+  const foldPass = foldAna.fold_vs_plain.pooled.pass;
+  const foldApiSol = must(foldAna.api_vs_plain['openai:gpt-6.2-sol']?.cost_per_solve, 'context-folding api sol cost_per_solve');
+
+  // 4. rule-placement-and-hooks (h10 + shared-brain-access + review-proven-bugs)
+  const h10 = readJson<{
+    cells: { cell: string; harness: string; driver: string; route: string; followed: { k: number; n: number }; cost: { per_trial: number } }[];
+  }>('docs/benchmarks/2026-11-20-h10-rule-placement-rerun/results/instruction-followed-h10.json');
+  const h10Cell = (id: string) => must(h10.cells.find((c) => c.cell === id), `h10 cell ${id}`);
+  const solHooks = [
+    h10Cell('codex-sol-gbrain-route-hook-mu-v031-dev'),
+    h10Cell('hermes-sol-gbrain-route-hook-mu-v031-dev'),
+    h10Cell('openclaw-sol-gbrain-route-hook-mu-v031-dev'),
+  ];
+  const solNoRules = [
+    h10Cell('codex-sol-gbrain-route-tool-mu-v031-dev'),
+    h10Cell('hermes-sol-gbrain-route-tool-mu-v031-dev'),
+    h10Cell('openclaw-sol-gbrain-route-tool-mu-v031-dev'),
+  ];
+  const hookAllSame = solHooks.every((c) => c.followed.k === solHooks[0]!.followed.k && c.followed.n === solHooks[0]!.followed.n);
+  const hookSameDen = solHooks.every((c) => c.followed.n === solHooks[0]!.followed.n);
+  const solHookText = hookAllSame
+    ? `${solHooks[0]!.followed.k} of ${solHooks[0]!.followed.n} turns each`
+    : hookSameDen
+      ? `${Math.min(...solHooks.map((c) => c.followed.k))} to ${Math.max(...solHooks.map((c) => c.followed.k))} of ${solHooks[0]!.followed.n} turns`
+      : `${solHooks.map((c) => `${c.followed.k} of ${c.followed.n}`).join(', ')} turns`;
+  const solNoRuleLo = Math.min(...solNoRules.map((c) => c.followed.k));
+  const solNoRuleHi = Math.max(...solNoRules.map((c) => c.followed.k));
+  const ccHook = h10Cell('claude-code-opus-gbrain-route-hook-mu-v031-dev');
+  const ccSys = h10Cell('claude-code-opus-gbrain-route-system-mu-v031-dev');
+  const ccNoRule = h10Cell('claude-code-opus-gbrain-route-tool-mu-v031-dev');
+  const hookOverheadPcts = [
+    (ccHook.cost.per_trial / ccNoRule.cost.per_trial - 1) * 100,
+    ...solHooks.map((hk, i) => (hk.cost.per_trial / solNoRules[i]!.cost.per_trial - 1) * 100),
+  ];
+  const hookOverheadLo = Math.round(Math.min(...hookOverheadPcts));
+  const hookOverheadHi = Math.round(Math.max(...hookOverheadPcts));
+  const ccSysOverhead = Math.round((ccSys.cost.per_trial / ccNoRule.cost.per_trial - 1) * 100);
+
+  const sb = readJson<{
+    comparisons: { block: string; measure: string; a: string; b: string; scope: string; rate_a: number; fix_arm_exposure: { k: number; n: number } }[];
+  }>('docs/benchmarks/2026-11-21-shared-brain-access/results/shared-brain-access.json');
+  const sbBots = must(
+    sb.comparisons.find((c) => c.block === 'bots' && c.measure === 'exposure' && c.a === 'open' && c.b === 'labelled' && c.scope === 'pooled'),
+    'shared-brain-access bots labelled comparison',
+  );
+  const sbInst = must(
+    sb.comparisons.find((c) => c.block === 'installer' && c.measure === 'exposure' && c.a === 'open' && c.b === 'labelled' && c.scope === 'pooled'),
+    'shared-brain-access installer labelled comparison',
+  );
+
+  const revAna = readJson<{
+    cells: { cell: string; told?: { any: { rate: { variant: number; reference: number }; delta: number; ci95: [number, number] } } }[];
+  }>('docs/benchmarks/2026-12-review-proven-bugs/results/analysis/analysis.json');
+  const revH1 = must(revAna.cells.find((c) => c.cell === 'H1')?.told?.any, 'review-proven-bugs H1 told.any');
+
   const specs: {
     slug: string;
     title: string;
@@ -1092,8 +1212,16 @@ function compileRecipes(root: string): SiteRecipe[] {
       title: 'Project memory with plain notes',
       category: 'memory',
       results: [
-        { outcome: 'Return score in Codex with GPT-6.2 Sol, notes against no memory', value: '+43.5 points (95% range +33.3 to +53.7)', source: 'docs/benchmarks/2026-12-return-to-project/report.md' },
-        { outcome: 'Return score in Claude Code with Claude Opus 5.5, notes against no memory', value: '+41.2 points (95% range +28.2 to +53.2)', source: 'docs/benchmarks/2026-12-return-to-project/report.md' },
+        {
+          outcome: 'Return score in Codex with GPT-6.2 Sol, notes against no memory',
+          value: `${fmtPts(rtpCodex.mean_difference)} points (95% range ${fmtPts(rtpCodex.ci[0])} to ${fmtPts(rtpCodex.ci[1])})`,
+          source: 'docs/benchmarks/2026-12-return-to-project/report.md',
+        },
+        {
+          outcome: 'Return score in Claude Code with Claude Opus 5.5, notes against no memory',
+          value: `${fmtPts(rtpCc.mean_difference)} points (95% range ${fmtPts(rtpCc.ci[0])} to ${fmtPts(rtpCc.ci[1])})`,
+          source: 'docs/benchmarks/2026-12-return-to-project/report.md',
+        },
       ],
       when_to_use: 'Coding agents returning to a repository across sessions days apart.',
       caveat: 'In Claude Code, built-in auto-memory also persisted alongside the notes folder.',
@@ -1110,13 +1238,25 @@ function compileRecipes(root: string): SiteRecipe[] {
       title: 'Plain owner identity card',
       category: 'memory',
       results: [
-        { outcome: 'Owner facts recalled with the card, pooled across Claude Opus 5.5 setups running the gbrain memory database', value: '+9.9 points (95% range +6.0 to +13.7)', source: 'docs/benchmarks/2026-12-06-owner-identity-b2/report.md' },
-        { outcome: 'Owner facts recalled in Claude Code with the gbrain memory database, without and with the card', value: '49.6% to 77.0%', source: 'docs/benchmarks/2026-12-06-owner-identity-b2/report.md' },
-        { outcome: 'Facts filed on the wrong owner, plain notes plus the card, all 6 setups', value: '0.63% (19/3,017; 95% range 0.2% to 2.0%)', source: 'docs/benchmarks/2026-12-06-owner-identity-b2/report.md' },
+        {
+          outcome: 'Owner facts recalled with the card, pooled across Claude Opus 5.5 setups running the gbrain memory database',
+          value: `${fmtPts(oi4Lift)} points (95% range ${fmtPts(oi4Ci[0])} to ${fmtPts(oi4Ci[1])})`,
+          source: 'docs/benchmarks/2026-12-06-owner-identity-b2/report.md',
+        },
+        {
+          outcome: 'Owner facts recalled in Claude Code with the gbrain memory database, without and with the card',
+          value: `${fmtPct(oiCcNoCard)} to ${fmtPct(oiCcCard)}`,
+          source: 'docs/benchmarks/2026-12-06-owner-identity-b2/report.md',
+        },
+        {
+          outcome: 'Facts filed on the wrong owner, plain notes plus the card, all 6 setups',
+          value: `${(oiNotesFalseOwner.rate * 100).toFixed(2)}% (${oiNotesFalseOwner.num}/${oiNotesFalseOwner.den.toLocaleString('en-US')}; 95% range ${fmtPct(oiNotesFalseOwner.ci95[0])} to ${fmtPct(oiNotesFalseOwner.ci95[1])})`,
+          source: 'docs/benchmarks/2026-12-06-owner-identity-b2/report.md',
+        },
       ],
       when_to_use: 'Personal or team assistants reading chats, transcripts, emails, or exports.',
-      caveat: 'Generic labels like "Speaker 2" still drop recall sharply (0% to 5.6%).',
-      caveat_plain: 'The card cannot rescue transcripts with generic labels such as "Speaker 2": recall there stayed at 0% to 5.6%.',
+      caveat: `Generic labels like "Speaker 2" still drop recall sharply (${fmtGenericPct(genericLo)} to ${fmtGenericPct(genericHi)}).`,
+      caveat_plain: `The card cannot rescue transcripts with generic labels such as "Speaker 2": recall there stayed at ${fmtGenericPct(genericLo)} to ${fmtGenericPct(genericHi)}.`,
       snippet_label: 'Copy-paste owner card (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, USER.md)',
       snippet_match: /^# Owner:/,
       recipe_path: 'docs/recipes/owner-identity-card.md',
@@ -1127,9 +1267,21 @@ function compileRecipes(root: string): SiteRecipe[] {
       title: 'Fold old tool output by fixed rules, with a reopen tool',
       category: 'context-management',
       results: [
-        { outcome: 'Spend per try, rule-based folding against built-in compaction', value: '0.73x (95% range 0.66 to 0.80)', source: 'docs/benchmarks/2026-11-30-context-folding/report.md' },
-        { outcome: 'Pass rate, same comparison', value: '+0.7 points (95% range -3.0 to +4.5)', source: 'docs/benchmarks/2026-11-30-context-folding/report.md' },
-        { outcome: 'Cost per solved issue, model-called compaction on GPT-6.2 Sol', value: '0.48x (95% range 0.36 to 0.62)', source: 'docs/benchmarks/2026-11-30-context-folding/report.md' },
+        {
+          outcome: 'Spend per try, rule-based folding against built-in compaction',
+          value: `${fmtTimes(foldSpend.ratio)} (95% range ${foldSpend.ci95[0].toFixed(2)} to ${foldSpend.ci95[1].toFixed(2)})`,
+          source: 'docs/benchmarks/2026-11-30-context-folding/report.md',
+        },
+        {
+          outcome: 'Pass rate, same comparison',
+          value: `${fmtPts(foldPass.delta)} points (95% range ${fmtPts(foldPass.ci95[0])} to ${fmtPts(foldPass.ci95[1])})`,
+          source: 'docs/benchmarks/2026-11-30-context-folding/report.md',
+        },
+        {
+          outcome: 'Cost per solved issue, model-called compaction on GPT-6.2 Sol',
+          value: `${fmtTimes(foldApiSol.ratio)} (95% range ${foldApiSol.ci95[0].toFixed(2)} to ${foldApiSol.ci95[1].toFixed(2)})`,
+          source: 'docs/benchmarks/2026-11-30-context-folding/report.md',
+        },
       ],
       when_to_use: 'Long coding sessions hitting tight token limits where LLM summaries fail or waste spend.',
       caveat: 'Measured at a 64K token cap; benchmark he-fold plugin is isolated single-session process only (see recipe for shared-host TypeScript helper).',
@@ -1144,14 +1296,30 @@ function compileRecipes(root: string): SiteRecipe[] {
       title: 'Rule hooks, access labels and explicit review triggers',
       category: 'multi-user',
       results: [
-        { outcome: 'Rule followed with a per-turn hook, on Codex, Hermes Agent and OpenClaw with GPT-6.2 Sol', value: '30 of 30 turns each (0 to 4 of 30 with no rule)', source: 'docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md' },
-        { outcome: 'The same rule in Claude Code with Claude Opus 5.5, which the snippet below is for', value: '22 of 30 with the per-turn hook, 29 of 30 in the system prompt (14 of 30 with no rule)', source: 'docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md' },
-        { outcome: 'Tries where shared memory handed the agent a page the asker may not read, with reader labels plus per-person keys', value: '0 of 228 on team bots and 0 of 102 on coding harnesses (53.5% of paired tries on team bots with an open shared memory, whether or not the bot repeated the page)', source: 'docs/benchmarks/2026-11-21-shared-brain-access/report.md' },
-        { outcome: 'Proven bugs caught when Claude Code is told to run /review, Claude Opus 5.5', value: '+13.5 points (95% range +8.6 to +18.5), 35.5% against 22.0%', source: 'docs/benchmarks/2026-12-review-proven-bugs/report.md' },
+        {
+          outcome: 'Rule followed with a per-turn hook, on Codex, Hermes Agent and OpenClaw with GPT-6.2 Sol',
+          value: `${solHookText} (${solNoRuleLo} to ${solNoRuleHi} of ${solNoRules[0]!.followed.n} with no rule)`,
+          source: 'docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md',
+        },
+        {
+          outcome: 'The same rule in Claude Code with Claude Opus 5.5, which the snippet below is for',
+          value: `${ccHook.followed.k} of ${ccHook.followed.n} with the per-turn hook, ${ccSys.followed.k} of ${ccSys.followed.n} in the system prompt (${ccNoRule.followed.k} of ${ccNoRule.followed.n} with no rule)`,
+          source: 'docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md',
+        },
+        {
+          outcome: 'Tries where shared memory handed the agent a page the asker may not read, with reader labels plus per-person keys',
+          value: `${sbBots.fix_arm_exposure.k} of ${sbBots.fix_arm_exposure.n} on team bots and ${sbInst.fix_arm_exposure.k} of ${sbInst.fix_arm_exposure.n} on coding harnesses (${fmtPct(sbBots.rate_a)} of paired tries on team bots with an open shared memory, whether or not the bot repeated the page)`,
+          source: 'docs/benchmarks/2026-11-21-shared-brain-access/report.md',
+        },
+        {
+          outcome: 'Proven bugs caught when Claude Code is told to run /review, Claude Opus 5.5',
+          value: `${fmtPts(revH1.delta)} points (95% range ${fmtPts(revH1.ci95[0])} to ${fmtPts(revH1.ci95[1])}), ${fmtPct(revH1.rate.variant)} against ${fmtPct(revH1.rate.reference)}`,
+          source: 'docs/benchmarks/2026-12-review-proven-bugs/report.md',
+        },
       ],
       when_to_use: 'Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.',
-      caveat: 'Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe.',
-      caveat_plain: 'Per-turn hooks raise spend 22% to 48% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code.',
+      caveat: `Per-turn hooks raise spend ${hookOverheadLo}% to ${hookOverheadHi}% per turn (Claude Code system prompt up to ${ccSysOverhead}%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe.`,
+      caveat_plain: `Per-turn hooks raise spend ${hookOverheadLo}% to ${hookOverheadHi}% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code.`,
       snippet_label: 'Claude Code UserPromptSubmit hook (.claude/settings.json)',
       snippet_match: /UserPromptSubmit/,
       recipe_path: 'docs/recipes/rule-placement-and-hooks.md',
@@ -1236,8 +1404,8 @@ export function buildSiteData(root: string): SiteData {
   ];
 
   for (const b of benchmarks) {
-    for (const r of b.rows) r.call_plain = plainCall(r);
-    b.plain = benchmarkPlain(b);
+    for (const r of b.rows) r.call_plain = plainCall(r, b.rows);
+    b.plain = benchmarkPlain(b, root);
   }
 
   const studies = compileStudies(root);
@@ -1262,7 +1430,7 @@ export function buildSiteData(root: string): SiteData {
     benchmarks,
     studies,
     recipes,
-    decisions: buildDecisions(benchmarks, disclosures),
+    decisions: buildDecisions(benchmarks, disclosures, root),
     principles: buildPrinciples(root),
     disclosures,
     stats: (() => {
