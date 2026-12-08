@@ -36,6 +36,7 @@ import { z } from 'zod';
 import {
   BudgetExceededError,
   BudgetRun,
+  closeLedgers,
   initLedger,
   installPaidRequestGuard,
   ledgerPaths,
@@ -63,6 +64,7 @@ const OPENROUTER_PINS: Record<string, OpenRouterPin> = {
 export const EVAL_API_PREFLIGHT_SCHEMA = 'eval-api-preflight/1' as const;
 export const DEFAULT_API_PREFLIGHT_TIMEOUT_MS = 30_000;
 export const API_PREFLIGHT_MOCK_URLS_ENV = 'HE_API_PREFLIGHT_MOCK_URLS' as const;
+export const MOCK_PREFLIGHT_CREDENTIAL = 'mock-loopback-preflight-token' as const;
 
 export const API_PREFLIGHT_PROVIDERS = [
   'google',
@@ -274,9 +276,15 @@ function extractModelsFromDoc(
         ? rawCells.split(',').map((s) => s.trim()).filter(Boolean)
         : [];
     if (shardCellList.length > 0) {
-      cellFilter = cellFilter
-        ? new Set(shardCellList.filter((id) => cellFilter!.has(id)))
-        : new Set(shardCellList);
+      if (cellFilter) {
+        const intersected = shardCellList.filter((id) => cellFilter!.has(id));
+        if (intersected.length === 0) {
+          throw new Error(`selected --shard ${opts.shard} and --cells (${[...cellFilter].join(', ')}) share 0 cells`);
+        }
+        cellFilter = new Set(intersected);
+      } else {
+        cellFilter = new Set(shardCellList);
+      }
     }
   }
 
@@ -295,7 +303,12 @@ function extractModelsFromDoc(
       if (cell.harness === 'scripted' || cell.harness_mode === 'scripted') continue;
       if (cell.harness === 'cursor') continue;
 
-      collectModelStrings(cell.model, out);
+      const primaryModels: string[] = [];
+      collectModelStrings(cell.model, primaryModels);
+      if (primaryModels.length === 0) {
+        throw new Error(`selected live cell ${cellId || '(unnamed)'} is missing a resolvable primary model; refusing to skip API preflight`);
+      }
+      out.push(...primaryModels);
       collectModelStrings(cell.utility_models, out);
       collectModelStrings(cell.judge_model, out);
       collectModelStrings(cell.judge, out);
@@ -984,7 +997,8 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
 
     let req: BuiltProbeRequest;
     try {
-      req = buildProviderProbeRequest(target, key, baseUrls[target.provider], now);
+      const requestKey = isMockOverride ? MOCK_PREFLIGHT_CREDENTIAL : key;
+      req = buildProviderProbeRequest(target, requestKey, baseUrls[target.provider], now);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       results[i] = {
@@ -1070,11 +1084,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
 
     const rawLedgerTarget = options.ledgerPath
       ? resolve(options.ledgerPath)
-      : resolve(
-          'results',
-          '.api-preflight',
-          `preflight-api-ledger-${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(4).toString('hex')}.sqlite`,
-        );
+      : resolve('results', '.api-preflight', 'preflight-api-ledger.sqlite');
     mkdirSync(dirname(rawLedgerTarget), { recursive: true });
     const chosenLedgerPath = ledgerPaths(rawLedgerTarget).ledger;
     durableLedgerPath = chosenLedgerPath;
@@ -1344,7 +1354,7 @@ function usage(): string {
     '  bun scripts/eval-rigor/api-preflight.ts [--models provider:model,...] [--providers google,anthropic,openai]',
     '      [--manifest <manifest.json>] [--prereg <prereg.json>] [--cells a,b] [--shard <name>]',
     '      [--gemini-cli-route native|openrouter-fallback] [--base-url provider=http://127.0.0.1:<port>]',
-    '      [--ledger <preflight-api-ledger.sqlite>] [--max-budget-usd <usd>] [--timeout-ms 30000] [--json] [--out <path>]',
+    '      [--ledger <preflight-api-ledger.sqlite>] [--join-run-id <runId>] [--max-budget-usd <usd>] [--timeout-ms 30000] [--json] [--out <path>]',
   ].join('\n');
 }
 
@@ -1364,6 +1374,7 @@ function parseCliArgs(argv: string[]) {
     '--gemini-cli-route',
     '--base-url',
     '--ledger',
+    '--join-run-id',
     '--max-budget-usd',
     '--timeout-ms',
     '--out',
@@ -1455,6 +1466,7 @@ if (import.meta.main) {
     };
 
     const outPath = singles.get('--out');
+    const joinRunId = singles.get('--join-run-id');
     const ledgerPath = singles.get('--ledger') ?? (outPath ? join(dirname(resolve(outPath)), 'preflight-api-ledger.sqlite') : undefined);
 
     if (outPath) {
@@ -1465,10 +1477,15 @@ if (import.meta.main) {
         }
       };
       const outCanon = canonical(outPath);
+      const lp = ledgerPath ? ledgerPaths(resolve(ledgerPath)) : null;
       const protectedInputs: Array<[string, string | undefined]> = [
         ['--manifest', manifestPath],
         ['--prereg', preregPath],
-        ['--ledger', ledgerPath ? ledgerPaths(resolve(ledgerPath)).ledger : undefined],
+        ['--ledger', ledgerPath ? resolve(ledgerPath) : undefined],
+        ['--ledger (.sqlite)', lp?.ledger],
+        ['--ledger (.json legacy)', lp?.legacy],
+        ['--ledger (-wal)', lp ? `${lp.ledger}-wal` : undefined],
+        ['--ledger (-shm)', lp ? `${lp.ledger}-shm` : undefined],
       ];
       for (const [label, inputPath] of protectedInputs) {
         if (inputPath && canonical(inputPath) === outCanon) {
@@ -1482,6 +1499,7 @@ if (import.meta.main) {
       env: process.env,
       baseUrls,
       ledgerPath,
+      joinRunId,
       maxBudgetUsd,
       timeoutMs,
     });
@@ -1507,5 +1525,7 @@ if (import.meta.main) {
   })().catch((err) => {
     console.error(`api-preflight: ${err instanceof Error ? err.message : String(err)}`);
     process.exitCode = 2;
+  }).finally(() => {
+    closeLedgers();
   });
 }
