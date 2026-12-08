@@ -89,7 +89,7 @@ export function probeRequest(t: ProbeTarget, key: string, at = new Date()): { ur
       const row = canonicalLookup(`openrouter:${t.model}`);
       if (!pin || !row) throw new RunnerError('HE-BUDGET-007', `openrouter:${t.model} has no endpoint pin or price row in the metering proxy, so the shard's own calls would be refused too`);
       const price = priceOnDate(row, at);
-      return { url: `${UPSTREAM.openrouter}/v1/${messages ? 'messages' : 'chat/completions'}`, headers: bearer, body: { model: t.model, messages: chat, max_tokens: 256,
+      return { url: `${UPSTREAM.openrouter}/v1/${messages ? 'messages' : 'chat/completions'}`, headers: bearer, body: { model: t.model, messages: chat, max_tokens: t.model.startsWith('google/') ? 256 : 16,
         provider: { only: [pin.only], allow_fallbacks: false, max_price: { prompt: price.input, completion: price.output } }, ...(pin.service_tier ? { service_tier: pin.service_tier } : {}) } };
     }
   }
