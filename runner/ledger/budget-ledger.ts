@@ -1641,25 +1641,22 @@ export function billedRequestBytes(body: unknown, rawOutBody?: string, provider?
  * (1 token per UTF-8 byte on non-ASCII, long identical-character runs, digits, punctuation/symbols, isolated single
  * letters, and any tail past 1 MiB) capped at `1 token / UTF-8 byte + sigTokens + 64`.
  */
-export function boundedInputTokens(price: Pick<RequestPrice, 'inputTokens' | 'provider'>, body: unknown, rawOutBody?: string): number {
-  const { body: stripped, signatureBytes } = body === undefined || body === null
-    ? { body, signatureBytes: 0 }
-    : extractEncryptedThinking(body, price.provider);
-  const sigTokens = Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN);
-  const raw = body === undefined || body === null
-    ? (rawOutBody ?? '')
-    : stripped === body
-      ? (rawOutBody ?? JSON.stringify(body))
-      : JSON.stringify(stripped);
+function boundedStringTokens(raw: string): number {
   const bytes = Buffer.byteLength(raw);
-  if (bytes === 0) return Math.max(price.inputTokens, sigTokens + 64);
+  if (bytes === 0) return 0;
 
-  // 1. Replace non-ASCII runs with a single ASCII space and charge 1 token per UTF-8 byte (byte-fallback worst case).
+  // 1. Replace non-ASCII runs and long opaque base64/token blobs (>=256 unbroken ASCII base64/identifier chars, e.g.
+  //    inline images or screenshots) at 1 token/byte so image-heavy requests skip slow BPE passes and stay conservative.
   let extra = 0;
-  const asciiOnly = raw.replace(/[^\x00-\x7f]+/g, (m) => {
-    extra += Buffer.byteLength(m);
-    return ' ';
-  });
+  const asciiOnly = raw
+    .replace(/[^\x00-\x7f]+/g, (m) => {
+      extra += Buffer.byteLength(m);
+      return ' ';
+    })
+    .replace(/[A-Za-z0-9+/=_-]{256,}/g, (m) => {
+      extra += m.length;
+      return ' ';
+    });
 
   // 2. Collapse long identical-character runs (>=16 ASCII bytes) at 1 token/byte (prevents cross-tokenizer run
   //    compression under-reservation and BPE merge slowdowns) while tallying the symbol/digit/single-letter floor.
@@ -1698,7 +1695,7 @@ export function boundedInputTokens(price: Pick<RequestPrice, 'inputTokens' | 'pr
   if (segStart === 0) compacted = asciiOnly;
   else if (segStart < n) compacted += asciiOnly.slice(segStart);
 
-  if (crossFloor >= bytes) return Math.max(price.inputTokens, bytes + sigTokens + 64);
+  if (crossFloor >= bytes) return bytes;
 
   // 3. Exact max(o200k_base, cl100k_base) BPE count in 4 KiB chunks up to MAX_BPE_BYTES (tail bytes charged at 1 token/byte),
   //    treating special-token spellings as literal text and falling back to the byte bound on any tokenizer error.
@@ -1713,10 +1710,32 @@ export function boundedInputTokens(price: Pick<RequestPrice, 'inputTokens' | 'pr
       cl100k += countCl100kTokens(chunk, TOKEN_COUNT_OPTS);
     }
   } catch {
-    return Math.max(price.inputTokens, bytes + sigTokens + 64);
+    return bytes;
   }
   const bpeEst = Math.ceil(Math.max(o200k, cl100k) * PROXY_BPE_SAFETY_FACTOR) + extra + tailBytes;
-  const bound = Math.min(bytes, Math.max(bpeEst, crossFloor)) + sigTokens + 64;
+  return Math.min(bytes, Math.max(bpeEst, crossFloor));
+}
+
+export function boundedInputTokens(price: Pick<RequestPrice, 'inputTokens' | 'provider'> & { kind?: RequestPrice['kind'] }, body: unknown, rawOutBody?: string): number {
+  const { body: stripped, signatureBytes } = body === undefined || body === null
+    ? { body, signatureBytes: 0 }
+    : extractEncryptedThinking(body, price.provider);
+  const sigTokens = Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN);
+  const raw = body === undefined || body === null
+    ? (rawOutBody ?? '')
+    : stripped === body
+      ? (rawOutBody ?? JSON.stringify(body))
+      : JSON.stringify(stripped);
+  let bound = boundedStringTokens(raw) + sigTokens + 64;
+  // Rerank endpoints (e.g. Voyage rerank) bill the query once per document, so bound query separately * documents.length.
+  if (price.kind === 'rerank' && body && typeof body === 'object' && !Array.isArray(body)) {
+    const b = body as Record<string, unknown>;
+    const docs = Array.isArray(b.documents) ? b.documents : [];
+    const queryRaw = b.query === undefined ? '' : typeof b.query === 'string' ? b.query : JSON.stringify(b.query);
+    const docsRaw = docs.length ? JSON.stringify(docs) : '';
+    const rerankBound = boundedStringTokens(queryRaw) * Math.max(1, docs.length) + boundedStringTokens(docsRaw) + sigTokens + 64;
+    if (rerankBound > bound) bound = rerankBound;
+  }
   return Math.max(price.inputTokens, bound);
 }
 
@@ -1998,17 +2017,21 @@ function hasNonZeroOrInvalidUsageMetadata(u: unknown): boolean {
   if (!u || typeof u !== 'object' || Array.isArray(u)) return true;
   const walk = (v: unknown, key: string, depth: number): boolean => {
     if (depth > 8) return true;
-    if (v === undefined || v === null || typeof v === 'boolean') return false;
+    const isCountKey = /count|tokens?/i.test(key);
+    if (v === undefined) return false;
+    if (v === null) return isCountKey;
+    if (typeof v === 'boolean') return true;
     if (typeof v === 'number') return !Number.isFinite(v) || v !== 0;
     if (typeof v === 'string') {
-      if (/count|tokens?/i.test(key)) {
+      if (isCountKey) {
         const parsed = Number(v);
         return !Number.isFinite(parsed) || parsed !== 0;
       }
       return false;
     }
-    if (Array.isArray(v)) return v.some((el) => walk(el, key, depth + 1));
+    if (Array.isArray(v)) return v.some((el) => walk(el, '', depth + 1));
     if (typeof v === 'object') {
+      if (isCountKey && !/details$/i.test(key)) return true;
       for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
         if (walk(val, k, depth + 1)) return true;
       }
@@ -2156,7 +2179,7 @@ export function geminiStreamIncomplete(text: string): string | null {
     if (!obj || typeof obj !== 'object') continue;
     idx++;
     if (obj.error && typeof obj.error === 'object') error ??= typeof obj.error.status === 'string' && /^[\w.-]{1,64}$/.test(obj.error.status) ? obj.error.status : 'of an unnamed type';
-    const u = obj.usageMetadata ?? obj.usage_metadata;
+    const u = obj.usageMetadata;
     if (u && typeof u === 'object' && !Array.isArray(u)) lastUsageIdx = idx;
     if (Array.isArray(obj.candidates)) {
       let chunkHasOutput = false;

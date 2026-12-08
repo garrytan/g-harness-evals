@@ -399,12 +399,34 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
     // Past the 1 MiB BPE cap (where bpeEst dominates crossFloor), each extra JSON byte adds exactly 1 token without BPE
     expect(overCapBound - atCapBound).toBe(Buffer.byteLength(JSON.stringify(overCapBody)) - Buffer.byteLength(JSON.stringify(atCapBody)));
 
-    // 5. Gemini SSE stream where chunk 2 adds generated text + finishReason WITHOUT usageMetadata must be flagged incomplete
+    // 4b. Voyage rerank bills query once per document: dense query * documents.length must never under-reserve
+    const rerankBody = { model: 'rerank-2.5', query: 'a '.repeat(500), documents: ['short doc one', 'short doc two'] };
+    const rerankPrice = priceRequest('https://api.voyageai.com/v1/rerank', rerankBody)!;
+    const rerankBound = boundedInputTokens(rerankPrice, rerankBody, JSON.stringify(rerankBody));
+    expect(rerankBound).toBeGreaterThanOrEqual(1_050);
+
+    // 4c. Large inline base64 image payloads (>=256 unbroken base64 chars) reserve at 1 token/byte without BPE slowdown
+    const fakeImg = Array.from({ length: 120_000 }, (_, i) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[(i * 29 + 7) % 64]).join('');
+    const imgBody = {
+      model: 'claude-opus-5-5',
+      max_tokens: 64,
+      messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: fakeImg } }] }],
+    };
+    const imgBound = boundedInputTokens(priceRequest('https://api.anthropic.com/v1/messages', imgBody)!, imgBody);
+    expect(imgBound).toBeGreaterThanOrEqual(120_000);
+
+    // 5. Gemini SSE stream where chunk 2 adds generated text + finishReason WITHOUT camelCase usageMetadata (including
+    //    unpriceable snake_case usage_metadata) must be flagged incomplete so stale chunk 1 usage is never settled
     const staleSse = [
       'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: 'hi' }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1, totalTokenCount: 11 } }),
       'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: ' much longer answer omitted from usage' }] }, finishReason: 'STOP' }] }),
     ].join('\n\n') + '\n\n';
     expect(geminiStreamIncomplete(staleSse)).toBe('the terminal Gemini stream chunk added output after the last usageMetadata');
+    const snakeTerminalSse = [
+      'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: 'hi' }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1, totalTokenCount: 11 } }),
+      'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: ' 200 more tokens' }] }, finishReason: 'STOP' }], usage_metadata: { prompt_token_count: 10, candidates_token_count: 200 } }),
+    ].join('\n\n') + '\n\n';
+    expect(geminiStreamIncomplete(snakeTerminalSse)).toBe('the terminal Gemini stream chunk added output after the last usageMetadata');
 
     // End-to-end paid-request guard charges conservative reservation on stale terminal chunk (not 1-token chunk 1 usage)
     const { ledger: gLedger } = tmpPaths('stale-gem-guard');
@@ -644,6 +666,9 @@ describe('Google HTTP 200 promptFeedback.blockReason zero-usage $0 settlement vs
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: '12' } }, '')).toBeNull();
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: 'unexpected' }, '')).toBeNull();
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: [] }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: true } }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: null } }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: false } }, '')).toBeNull();
     // Explicitly zero per-modality detail counts + trafficType string still settle $0 cleanly
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: 0, totalTokenCount: 0, trafficType: 'ON_DEMAND', promptTokensDetails: [{ modality: 'TEXT', tokenCount: 0 }] } }, '')).toEqual({ type: 'blockReason:SAFETY', zero_usage_settled: 'prompt_block' });
 

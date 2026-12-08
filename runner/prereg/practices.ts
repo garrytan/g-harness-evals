@@ -2809,7 +2809,7 @@ export function harborCapProblems(text: string, folder: string, cwd: string): st
   const folderPath = resolve(cwd, folder);
   let names: string[];
   try {
-    names = readdirSync(folderPath).filter((n) => /^prereg-harbor(?:[-.].+)?.json$/.test(n)).sort();
+    names = readdirSync(folderPath).filter((n) => /^prereg-harbor(?:[-.].+)?\.json$/.test(n)).sort();
   } catch {
     return [];
   }
