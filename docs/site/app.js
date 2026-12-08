@@ -1,767 +1,724 @@
-// harness-evals interactive Pareto scoreboard & study explorer (zero external dependencies)
+// harness-evals: job selector, comparison chart and table, report browser (zero external dependencies)
 (function () {
   'use strict';
 
-  var PALETTE = {
-    'Claude Code': '#2563eb',
-    'Codex': '#059669',
-    'OpenClaw': '#d97706',
-    'Hermes Agent': '#7c3aed',
+  var HARNESS_COLORS = {
+    'Claude Code': '#c2410c',
+    'Codex': '#2563eb',
     'Pi': '#db2777',
+    'Hermes Agent': '#7c3aed',
+    'OpenClaw': '#b7860b',
     'QM': '#0891b2',
     'QM (Pi loop)': '#0891b2',
-    'Gemini CLI': '#ea580c',
-    'Grok Build': '#4f46e5',
-    'Muse Code': '#65a30d',
+    'Gemini CLI': '#16a34a',
+    'Grok Build': '#64748b',
+    'Muse Code': '#0d9488'
   };
-  var FALLBACK_COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777', '#0891b2', '#ea580c', '#4f46e5'];
+  var SERIES_COLORS = ['#65a30d', '#6b7280', '#e11d48', '#0f766e'];
+  var OUTCOMES = { 'KEEP': 'Verdict: keep', 'CUT-CANDIDATE': 'Verdict: candidate to cut', 'FIX-METHOD': 'Verdict: fix the test', 'INCONCLUSIVE': 'Verdict: inconclusive' };
+  var SVG_NS = 'http://www.w3.org/2000/svg';
 
-  var state = {
-    data: null,
-    category: 'coding',
-    benchmarkId: null,
-    model: 'all',
-    setup: 'all',
-    showFrontier: true,
-    showCi: true,
-    logScale: false,
-    selectedRowId: null,
-    sortKey: 'usd_per_solved',
-    sortDir: 1,
-    studyQuery: '',
-    studyCategory: 'all',
-    studyGrade: 'all',
-    studyVerdict: 'all',
-  };
+  var state = { data: null, benchId: null, model: 'all', rowId: null, showCi: false, sortKey: 'cost', sortDir: 1, pending: null };
 
   function el(id) { return document.getElementById(id); }
-
-  function escapeHtml(s) {
-    return String(s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
-
   function fmtPct(v) { return (v * 100).toFixed(1) + '%'; }
-  function fmtUsd(v, digits) {
-    if (v === null || v === undefined || !isFinite(v)) return 'n/a';
-    var d = digits !== undefined ? digits : (v < 0.1 ? 3 : 2);
-    return '$' + v.toFixed(d);
+  function fmtUsd(v) {
+    if (v === null || v === undefined || !isFinite(v)) return 'none';
+    return '$' + v.toFixed(v < 0.1 ? 3 : 2);
   }
-  function fmtCiPct(ci) { return ci ? '[' + fmtPct(ci[0]) + ', ' + fmtPct(ci[1]) + ']' : ''; }
-  function fmtCiUsd(ci) { return ci ? '[' + fmtUsd(ci[0]) + ', ' + fmtUsd(ci[1]) + ']' : ''; }
+  function fmtTimes(v) { return v.toFixed(2) + 'x'; }
+  function fmtTime(s) { return s < 90 ? Math.round(s) + ' s' : (s / 60).toFixed(1) + ' min'; }
+  function pctRange(ci) { return fmtPct(ci[0]) + ' to ' + fmtPct(ci[1]); }
+  function usdRange(ci) { return fmtUsd(ci[0]) + ' to ' + fmtUsd(ci[1]); }
+  function uniq(xs) { return xs.filter(function (x, i) { return xs.indexOf(x) === i; }); }
+  function isWide() { return window.matchMedia('(min-width: 861px)').matches; }
 
+  function fullModel(m) { return m === 'Opus 5.5' ? 'Claude Opus 5.5' : m; }
   function shortModel(m) {
-    var map = {
-      'Claude Opus 5.5': 'Opus 5.5',
-      'Claude Fable 5.2': 'Fable 5.2',
-      'GPT-6 Astra': 'GPT-6 Astra',
-      'GPT-6.1 Sol': 'Sol 6.1',
-      'GPT-6.2 Sol': 'Sol 6.2',
-      'Gemini 4 Carbon': 'Carbon',
-      'Gemini 4 Hydrogen': 'Hydrogen',
-      'DeepSeek V4.1 Flash 1017': 'DeepSeek V4.1',
-      'Kimi K3.1 Pro': 'Kimi K3.1',
-      'GLM 5.3 on Novita fp8 host': 'GLM 5.3',
-      'Grok 4.7': 'Grok 4.7',
-      'Muse Wonder': 'Muse Wonder',
-      'particle-1': 'particle-1',
-    };
-    return map[m] || m;
+    return fullModel(m)
+      .replace(/^Claude /, '')
+      .replace(/^DeepSeek V4\.1 Flash 1017$/, 'DeepSeek V4.1 Flash')
+      .replace(/^GLM 5\.3 on Novita fp8 host$/, 'GLM 5.3');
   }
-
-  function colorFor(harness) {
-    if (PALETTE[harness]) return PALETTE[harness];
-    var h = 0;
-    for (var i = 0; i < harness.length; i++) h = (h * 31 + harness.charCodeAt(i)) >>> 0;
-    return FALLBACK_COLORS[h % FALLBACK_COLORS.length];
+  function shortSetup(s) {
+    return s
+      .replace(/^Plain install$/, 'plain install')
+      .replace(/^No memory$/, 'no memory')
+      .replace(/^Plain notes \(.*\)$/, 'plain notes')
+      .replace(/^gbrain v[\d.]+ \(session import\)$/, 'gbrain memory database')
+      .replace(/^gstack triggered \(.*\)$/, 'gstack save and restore')
+      .replace(/^gstack installed \(no trigger\)$/, 'gstack installed, never triggered')
+      .replace(/^Plain review \(no gstack\)$/, 'plain review')
+      .replace(/^gstack installed \(not named\)$/, 'review skill installed only')
+      .replace(/^Explicitly told \(.*\)$/, 'told to run /review')
+      .replace(/^Plain OpenClaw compaction$/, 'built-in compaction')
+      .replace(/^Deterministic folding \+ unfold\(id\)$/, 'rule-based folding')
+      .replace(/^Model-called context_compact \(.*\)$/, 'model-called compaction');
   }
+  function isPlain(r) { return r.setup === 'Plain install'; }
+  function fullName(r) { return r.harness + ' + ' + fullModel(r.model) + (isPlain(r) ? '' : ', ' + shortSetup(r.setup)); }
 
-  function computePareto(rows) {
-    var valid = rows.filter(function (r) {
-      return typeof r.usd_per_solved === 'number' && isFinite(r.usd_per_solved) && r.usd_per_solved > 0 && isFinite(r.pass_rate);
+  /* ---------- theme ---------- */
+  function initTheme() {
+    var btn = el('theme-toggle');
+    var icon = el('theme-icon');
+    function sync() { icon.textContent = document.documentElement.getAttribute('data-theme') === 'dark' ? '\u2600' : '\u263E'; }
+    sync();
+    btn.addEventListener('click', function () {
+      var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      try { localStorage.setItem('he-theme', next); } catch (e) {}
+      sync();
+      if (state.data) renderChart();
     });
+  }
+
+  /* ---------- decision guide ---------- */
+  function initGuide() {
+    var jobs = Array.prototype.slice.call(document.querySelectorAll('.job'));
+    function syncAria() {
+      jobs.forEach(function (j) {
+        var on = isWide() ? j.classList.contains('is-active') : j.classList.contains('is-open');
+        j.querySelector('.job-tab').setAttribute('aria-expanded', on ? 'true' : 'false');
+      });
+    }
+    jobs.forEach(function (job) {
+      job.querySelector('.job-tab').addEventListener('click', function () {
+        var wasOpen = job.classList.contains('is-open');
+        jobs.forEach(function (j) { j.classList.remove('is-active'); j.classList.remove('is-open'); });
+        job.classList.add('is-active');
+        if (!wasOpen) job.classList.add('is-open');
+        syncAria();
+      });
+    });
+    syncAria();
+    window.addEventListener('resize', syncAria);
+  }
+
+  function initJumps() {
+    document.addEventListener('click', function (ev) {
+      var a = ev.target.closest ? ev.target.closest('[data-jump]') : null;
+      if (!a) return;
+      var want = { bench: a.getAttribute('data-jump'), row: a.getAttribute('data-row') };
+      if (!state.data) { state.pending = want; el('bench-select').value = want.bench; return; }
+      selectBench(want.bench, want.row);
+    });
+  }
+
+  function initCopy() {
+    document.addEventListener('click', function (ev) {
+      var btn = ev.target.closest ? ev.target.closest('.copy-btn') : null;
+      if (!btn) return;
+      var code = el(btn.getAttribute('data-copy'));
+      if (!code) return;
+      var text = code.textContent;
+      function done() { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 1500); }
+      function failed() { btn.textContent = 'Select and copy by hand'; setTimeout(function () { btn.textContent = 'Copy'; }, 2500); }
+      function byHand() {
+        var ta = document.createElement('textarea');
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        document.body.removeChild(ta);
+        if (ok) done(); else failed();
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, byHand);
+      else byHand();
+    });
+  }
+
+  /* ---------- comparison explorer ---------- */
+  function bench() { return state.data.benchmarks.filter(function (b) { return b.id === state.benchId; })[0]; }
+  function decisionsFor(b) { return state.data.decisions.filter(function (d) { return d.benchmark_id === b.id; }); }
+  function visibleRows(b) {
+    return b.rows.filter(function (r) { return state.model === 'all' || r.model === state.model; });
+  }
+  function plotted(rows) {
+    return rows.filter(function (r) { return typeof r.usd_per_solved === 'number' && isFinite(r.usd_per_solved) && r.usd_per_solved > 0; });
+  }
+  function defaultRowId(b) {
+    var d = decisionsFor(b)[0];
+    if (d) return d.row_id;
+    var ranked = b.rows.filter(function (r) { return r.rank === 1 && r.cheapest; })[0];
+    if (ranked) return ranked.id;
+    return b.rows.slice().sort(function (a, c) { return c.pass_rate - a.pass_rate; })[0].id;
+  }
+  function selectBench(id, rowId) {
+    var b = state.data.benchmarks.filter(function (x) { return x.id === id; })[0];
+    if (!b) return;
+    state.benchId = id;
+    state.model = 'all';
+    state.rowId = rowId && b.rows.some(function (r) { return r.id === rowId; }) ? rowId : defaultRowId(b);
+    renderExplorer();
+  }
+  function computePareto(rows) {
+    var valid = plotted(rows);
     var front = valid.filter(function (p) {
       return !valid.some(function (q) {
         return q.id !== p.id && q.usd_per_solved <= p.usd_per_solved && q.pass_rate >= p.pass_rate &&
           (q.usd_per_solved < p.usd_per_solved || q.pass_rate > p.pass_rate);
       });
     });
-    front.sort(function (a, b) { return a.usd_per_solved - b.usd_per_solved || b.pass_rate - a.pass_rate; });
+    front.sort(function (a, c) { return a.usd_per_solved - c.usd_per_solved || c.pass_rate - a.pass_rate; });
     return front;
   }
-
-  function initTheme() {
-    var btn = el('theme-toggle');
-    var icon = el('theme-icon');
-    function syncIcon() {
-      var dark = document.documentElement.getAttribute('data-theme') === 'dark';
-      icon.textContent = dark ? '☀' : '☾';
+  function seriesFor(b) {
+    var allPlain = b.rows.every(isPlain);
+    var models = uniq(b.rows.map(function (r) { return r.model; }));
+    if (allPlain) {
+      return {
+        key: function (r) { return r.harness; },
+        label: function (r) { return models.length > 1 ? r.harness + ', ' + shortModel(r.model) : r.harness; },
+        color: function (r) { return HARNESS_COLORS[r.harness] || '#64748b'; },
+        keys: uniq(b.rows.map(function (r) { return r.harness; }))
+      };
     }
-    syncIcon();
-    btn.addEventListener('click', function () {
-      var cur = document.documentElement.getAttribute('data-theme');
-      var next = cur === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
-      try { localStorage.setItem('he-theme', next); } catch (e) {}
-      syncIcon();
+    var keyOf = function (r) { return r.harness + ' + ' + shortModel(r.model); };
+    var keys = uniq(b.rows.map(keyOf));
+    var colors = {};
+    var used = [];
+    keys.forEach(function (k) {
+      var harness = b.rows.filter(function (r) { return keyOf(r) === k; })[0].harness;
+      var c = HARNESS_COLORS[harness];
+      if (!c || used.indexOf(c) >= 0) c = SERIES_COLORS.filter(function (x) { return used.indexOf(x) < 0; })[0] || '#64748b';
+      colors[k] = c;
+      used.push(c);
     });
+    return {
+      key: keyOf,
+      label: function (r) { return shortSetup(r.setup); },
+      color: function (r) { return colors[keyOf(r)]; },
+      keys: keys
+    };
   }
 
-  function currentBenchmark() {
-    var list = state.data.benchmarks.filter(function (b) { return b.category === state.category; });
-    var found = list.find(function (b) { return b.id === state.benchmarkId; });
-    return found || list[0] || state.data.benchmarks[0];
-  }
-
-  function filteredRows(bench) {
-    return bench.rows.filter(function (r) {
-      if (state.model !== 'all' && r.model !== state.model) return false;
-      if (state.setup !== 'all' && (r.harness + ' · ' + r.setup) !== state.setup && r.harness !== state.setup) return false;
-      return true;
-    });
-  }
-
-  function renderCategoryTabs() {
-    var wrap = el('category-tabs');
-    wrap.innerHTML = state.data.categories.map(function (c) {
-      var active = c.id === state.category ? ' active' : '';
-      return '<button type="button" role="tab" aria-selected="' + (c.id === state.category) + '" class="pill' + active + '" data-cat="' + escapeHtml(c.id) + '">' + escapeHtml(c.label) + '</button>';
+  function renderExplorer() {
+    var b = bench();
+    el('bench-select').value = b.id;
+    var models = uniq(b.rows.map(function (r) { return r.model; }));
+    var mf = el('model-filter');
+    mf.innerHTML = '<option value="all">All ' + models.length + ' models</option>' + models.map(function (m) {
+      return '<option value="' + esc(m) + '">' + esc(fullModel(m)) + '</option>';
     }).join('');
-    wrap.querySelectorAll('button').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        state.category = btn.getAttribute('data-cat');
-        var first = state.data.benchmarks.find(function (b) { return b.category === state.category; });
-        state.benchmarkId = first ? first.id : null;
-        state.model = 'all';
-        state.setup = 'all';
-        state.selectedRowId = null;
-        renderAllBenchmarkViews();
-      });
-    });
+    mf.value = state.model;
+    el('model-control').style.display = models.length > 1 ? '' : 'none';
+    var reportUrl = state.data.repo_blob_base + b.report;
+    el('bench-summary').innerHTML =
+      '<h3>' + esc(b.plain.question) + '</h3>' +
+      '<p>' + esc(b.plain.answer) + '</p>' +
+      '<p class="summary-how">' + esc(b.plain.how) + ' ' + esc(b.plain.settings) + '. <a href="' + esc(reportUrl) + '" target="_blank" rel="noopener noreferrer">Full report</a></p>';
+    renderChart();
+    renderDetail();
+    renderTable();
+    renderFinePrint();
   }
 
-  function renderBenchmarkTabs() {
-    var list = state.data.benchmarks.filter(function (b) { return b.category === state.category; });
-    var bench = currentBenchmark();
-    state.benchmarkId = bench.id;
-    var wrap = el('benchmark-tabs');
-    wrap.innerHTML = list.map(function (b) {
-      var active = b.id === bench.id ? ' active' : '';
-      return '<button type="button" role="tab" aria-selected="' + (b.id === bench.id) + '" class="pill' + active + '" data-bid="' + escapeHtml(b.id) + '">' + escapeHtml(b.short_title) + '</button>';
-    }).join('');
-    wrap.querySelectorAll('button').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        state.benchmarkId = btn.getAttribute('data-bid');
-        state.model = 'all';
-        state.setup = 'all';
-        state.selectedRowId = null;
-        renderAllBenchmarkViews();
-      });
-    });
+  function niceStep(span, target) {
+    var raw = span / target;
+    var pow = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
+    var f = raw / pow;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * pow;
+  }
+  function svgEl(name, attrs, text) {
+    var n = document.createElementNS(SVG_NS, name);
+    for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, attrs[k]);
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  function hit(a, b, pad) {
+    return a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
   }
 
-  function renderFilterSelects(bench) {
-    var models = Array.from(new Set(bench.rows.map(function (r) { return r.model; })));
-    var setups = Array.from(new Set(bench.rows.map(function (r) {
-      return r.setup === 'Plain install' ? r.harness : (r.harness + ' · ' + r.setup);
-    })));
-    var mSel = el('model-filter');
-    mSel.innerHTML = '<option value="all">All models (' + models.length + ')</option>' +
-      models.map(function (m) { return '<option value="' + escapeHtml(m) + '">' + escapeHtml(m) + '</option>'; }).join('');
-    mSel.value = models.includes(state.model) ? state.model : 'all';
-    state.model = mSel.value;
-
-    var sSel = el('setup-filter');
-    sSel.innerHTML = '<option value="all">All setups (' + setups.length + ')</option>' +
-      setups.map(function (s) { return '<option value="' + escapeHtml(s) + '">' + escapeHtml(s) + '</option>'; }).join('');
-    sSel.value = setups.includes(state.setup) ? state.setup : 'all';
-    state.setup = sSel.value;
-  }
-
-  function renderBannerAndCaveats(bench) {
-    var reportUrl = state.data.repo_blob_base + bench.report;
-    el('benchmark-banner').innerHTML =
-      '<div class="benchmark-banner-top">' +
-        '<h3>' + escapeHtml(bench.title) + '</h3>' +
-        '<div class="meta-pills">' +
-          '<span class="meta-pill">' + escapeHtml(bench.effort_label) + '</span>' +
-          '<span class="meta-pill">' + escapeHtml(bench.split + (bench.public ? ' · public' : ' · sealed')) + '</span>' +
-          '<a class="meta-pill" href="' + escapeHtml(reportUrl) + '" target="_blank" rel="noopener noreferrer">Full report ↗</a>' +
-        '</div>' +
-      '</div>' +
-      '<p>' + escapeHtml(bench.lead) + '</p>';
-
-    var cavs = bench.caveats.slice();
-    if (bench.cant_run && bench.cant_run.length) {
-      cavs.push('Could not run: ' + bench.cant_run.map(function (c) {
-        return c.harness + ' on ' + c.model + ' (' + c.reason + ')';
-      }).join('; ') + '.');
-    }
-    el('benchmark-caveats').innerHTML = cavs.length
-      ? '<strong>Benchmark caveats:</strong><ul>' + cavs.map(function (c) { return '<li>' + escapeHtml(c) + '</li>'; }).join('') + '</ul>'
-      : '';
-  }
-
-  function showTooltip(row, bench, isPareto, evt) {
-    var tip = el('chart-tooltip');
-    var wrap = el('pareto-chart-wrap');
-    var rect = wrap.getBoundingClientRect();
-    var secLine = row.secondary_metric
-      ? '<dt>' + escapeHtml(row.secondary_metric.label) + '</dt><dd>' + fmtPct(row.secondary_metric.value) + ' ' + fmtCiPct(row.secondary_metric.ci95) + '</dd>'
-      : '';
-    var timeLine = row.wall_median_s !== null
-      ? '<dt>Median time / try</dt><dd>' + row.wall_median_s.toFixed(1) + ' s</dd>'
-      : '';
-    tip.innerHTML =
-      '<div class="tooltip-title">' + escapeHtml(row.harness) + (isPareto ? ' <span class="pareto-badge">Pareto</span>' : '') + '</div>' +
-      '<div class="tooltip-sub">' + escapeHtml(row.model + ' · ' + row.setup) + '</div>' +
-      '<dl class="tooltip-grid">' +
-        '<dt>' + escapeHtml(bench.y_label) + '</dt><dd>' + fmtPct(row.pass_rate) + ' ' + fmtCiPct(row.pass_ci95) + '</dd>' +
-        secLine +
-        '<dt>Passes / scored</dt><dd>' + row.passes + ' / ' + row.scored + '</dd>' +
-        '<dt>' + escapeHtml(bench.x_label) + '</dt><dd>' + fmtUsd(row.usd_per_solved) + (row.cost_corrected ? '‡' : '') + ' ' + fmtCiUsd(row.usd_per_solved_ci95) + '</dd>' +
-        '<dt>Cost / trial</dt><dd>' + fmtUsd(row.usd_per_trial, 3) + '</dd>' +
-        timeLine +
-      '</dl>' +
-      '<div class="tooltip-call">' + escapeHtml(row.call) + '</div>';
-    tip.hidden = false;
-    var x = evt.clientX - rect.left + 14;
-    var y = evt.clientY - rect.top - 12;
-    if (x + 315 > rect.width) x = Math.max(8, evt.clientX - rect.left - 320);
-    if (y + tip.offsetHeight > rect.height) y = Math.max(8, rect.height - tip.offsetHeight - 8);
-    if (y < 6) y = 6;
-    tip.style.left = x + 'px';
-    tip.style.top = y + 'px';
-  }
-
-  function hideTooltip() { el('chart-tooltip').hidden = true; }
-
-  function renderInspector(bench, rows, paretoIds) {
-    var empty = el('inspector-empty');
-    var body = el('inspector-body');
-    var row = rows.find(function (r) { return r.id === state.selectedRowId; });
-    if (!row) {
-      empty.hidden = false;
-      body.hidden = true;
-      return;
-    }
-    empty.hidden = true;
-    body.hidden = false;
-    var isPareto = paretoIds.has(row.id);
-    var reportUrl = state.data.repo_blob_base + bench.report;
-    var extra = [];
-    if (row.cost_corrected && row.original_usd_per_solved !== null) {
-      extra.push('‡ Inline corrected cost from trial records (originally published as ' + fmtUsd(row.original_usd_per_solved) + ').');
-    }
-    if (row.pass_guarded) {
-      extra.push('§ Held out of rank 1 because pass rate trails the model leader on paired tasks.');
-    }
-    var allCavs = extra.concat(row.caveats || []);
-    body.innerHTML =
-      '<div class="insp-head">' +
-        '<h3>' + escapeHtml(row.harness) + (isPareto ? '<span class="pareto-badge">Pareto</span>' : '') + '</h3>' +
-        '<span class="meta-pill">' + escapeHtml(row.version) + '</span>' +
-      '</div>' +
-      '<div class="insp-model">' + escapeHtml(row.model + ' · ' + row.setup + ' · ' + row.effort) + '</div>' +
-      '<div class="insp-metrics">' +
-        '<div class="insp-stat"><span class="k">Pass rate</span><span class="v">' + fmtPct(row.pass_rate) + '</span><span class="ci">' + (fmtCiPct(row.pass_ci95) || (row.passes + ' / ' + row.scored)) + '</span></div>' +
-        '<div class="insp-stat"><span class="k">Cost / solve</span><span class="v">' + fmtUsd(row.usd_per_solved) + (row.cost_corrected ? '‡' : '') + '</span><span class="ci">' + (fmtCiUsd(row.usd_per_solved_ci95) || (fmtUsd(row.usd_per_trial, 3) + ' / try')) + '</span></div>' +
-        '<div class="insp-stat"><span class="k">Passes / scored</span><span class="v">' + row.passes + ' / ' + row.scored + '</span><span class="ci">' + (bench.has_ranks ? 'Ranks in README' : 'Unranked view') + '</span></div>' +
-        '<div class="insp-stat"><span class="k">' + (row.secondary_metric ? escapeHtml(row.secondary_metric.label) : 'Median time') + '</span><span class="v">' +
-          (row.secondary_metric ? fmtPct(row.secondary_metric.value) : (row.wall_median_s !== null ? row.wall_median_s.toFixed(1) + ' s' : 'n/a')) +
-        '</span><span class="ci">' +
-          (row.secondary_metric ? fmtCiPct(row.secondary_metric.ci95) : (row.vs_cheapest && row.vs_cheapest.ratio ? row.vs_cheapest.ratio.toFixed(2) + 'x cheapest' : (row.cheapest ? 'cheapest on model' : ''))) +
-        '</span></div>' +
-      '</div>' +
-      '<p class="insp-note"><strong>Call:</strong> ' + escapeHtml(row.call) + '</p>' +
-      (allCavs.length ? '<ul class="insp-caveats">' + allCavs.map(function (c) { return '<li>' + escapeHtml(c) + '</li>'; }).join('') + '</ul>' : '') +
-      '<div class="insp-actions">' +
-        '<a class="btn-outline" href="' + escapeHtml(reportUrl) + '" target="_blank" rel="noopener noreferrer">Open report ↗</a>' +
-        '<button type="button" class="btn-outline" id="clear-insp">Clear</button>' +
-      '</div>';
-    el('clear-insp').addEventListener('click', function () {
-      state.selectedRowId = null;
-      renderChartAndTable(bench);
-    });
-  }
-
-  function renderChart(bench, rows, pareto, paretoIds) {
-    var svg = el('pareto-svg');
-    var wrap = el('pareto-chart-wrap');
-    var width = Math.max(320, Math.floor(wrap.clientWidth || 760));
-    var height = width < 560 ? 340 : 410;
-    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
-
-    var plotted = rows.filter(function (r) {
-      return typeof r.usd_per_solved === 'number' && isFinite(r.usd_per_solved) && r.usd_per_solved > 0;
-    });
-
-    var harnesses = Array.from(new Set(rows.map(function (r) { return r.harness; })));
-    var visibleModels = new Set(rows.map(function (r) { return r.model; }));
-    el('chart-legend').innerHTML = harnesses.map(function (h) {
-      return '<span class="legend-item"><span class="legend-dot" style="background:' + colorFor(h) + '"></span>' + escapeHtml(h) + '</span>';
-    }).join('');
-    var hint = document.querySelector('.chart-hint');
-    if (hint) {
-      hint.textContent = visibleModels.size > 1
-        ? 'Showing model-harness combinations across ' + visibleModels.size + ' models (select one model above to isolate harness effects)'
-        : 'Fixed-model harness comparison (point-estimate Pareto line; hover or click for 95% intervals)';
-    }
-
-    if (!plotted.length) {
-      svg.innerHTML = '<text x="' + (width / 2) + '" y="' + (height / 2) + '" text-anchor="middle" class="axis-title">No setups with positive solved cost match these filters.</text>';
-      return;
-    }
-
-    var pad = { top: 24, right: 26, bottom: 48, left: 56 };
+  function renderChart() {
+    var b = bench();
+    var svg = el('chart');
+    var wrap = el('chart-wrap');
+    var rows = visibleRows(b);
+    var pts = plotted(rows);
+    var series = seriesFor(b);
+    var width = Math.max(300, Math.floor(wrap.clientWidth || 760));
+    var narrow = width < 520;
+    var height = narrow ? 330 : 440;
+    var pad = { top: 12, right: 24, bottom: 50, left: narrow ? 56 : 62 };
     var pw = width - pad.left - pad.right;
     var ph = height - pad.top - pad.bottom;
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    el('chart-tip').hidden = true;
 
-    var xs = plotted.map(function (r) { return r.usd_per_solved; });
-    var ys = plotted.map(function (r) { return r.pass_rate; });
-    if (state.showCi) {
-      plotted.forEach(function (r) {
-        if (r.usd_per_solved_ci95 && r.usd_per_solved_ci95[0] > 0) {
-          xs.push(r.usd_per_solved_ci95[0], r.usd_per_solved_ci95[1]);
-        }
-        if (r.pass_ci95) ys.push(r.pass_ci95[0], r.pass_ci95[1]);
-      });
-    }
+    var paired = pts.some(function (r) { return r.vs_baseline && pts.some(function (o) { return o.id === r.vs_baseline.baseline_id; }); });
+    var shownKeys = uniq(rows.map(series.key));
+    el('chart-legend').innerHTML = series.keys.filter(function (k) { return shownKeys.indexOf(k) >= 0; }).map(function (k) {
+      var sample = rows.filter(function (r) { return series.key(r) === k; })[0];
+      return '<span class="legend-item"><span class="legend-dot" style="background:' + series.color(sample) + '"></span>' + esc(k) + '</span>';
+    }).join('') + (paired
+      ? '<span class="legend-item"><span class="legend-arrow" aria-hidden="true">&rarr;</span>From the baseline to each variant</span>'
+      : '<span class="legend-item"><span class="legend-line"></span>Cheapest at each ' + esc(b.plain.score_label.toLowerCase()) + '</span>');
 
-    var xMinRaw = Math.min.apply(null, xs);
-    var xMaxRaw = Math.max.apply(null, xs);
-    var yMinRaw = Math.min.apply(null, ys);
-    var yMaxRaw = Math.max.apply(null, ys);
+    var missing = rows.filter(function (r) { return pts.indexOf(r) < 0; });
+    var hasCi = rows.some(function (r) { return r.pass_ci95 || r.usd_per_solved_ci95; });
+    el('toggle-ci').parentNode.style.display = hasCi ? '' : 'none';
+    var captionHead = (hasCi ? 'Select a point for its 95% ranges and verdict.' : 'Select a point for its numbers and verdict. This test reports 95% ranges on the differences, shown in each verdict.') +
+      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? ' Points show each setup\'s result on all its tries. Verdicts compare the issues both setups completed, so a stated gap can differ a little from the distance between two points.' : '');
+    var captionTail = missing.length ? ' Not on the chart: ' + missing.map(fullName).join('; ') + ' (nothing solved, so no cost per solved task).' : '';
+    el('chart-caption').textContent = captionHead + captionTail;
 
-    var xMin, xMax, sx;
-    if (state.logScale) {
-      xMin = Math.max(0.01, xMinRaw * 0.82);
-      xMax = Math.max(xMin * 1.5, xMaxRaw * 1.18);
-      var lMin = Math.log10(xMin);
-      var lMax = Math.log10(xMax);
-      sx = function (v) { return pad.left + ((Math.log10(Math.max(xMin, v)) - lMin) / (lMax - lMin)) * pw; };
-    } else {
-      xMin = Math.max(0, xMinRaw - (xMaxRaw - xMinRaw) * 0.12);
-      if (xMin < xMaxRaw * 0.12) xMin = 0;
-      xMax = xMaxRaw + Math.max(0.05, (xMaxRaw - xMin) * 0.12);
-      sx = function (v) { return pad.left + ((v - xMin) / (xMax - xMin)) * pw; };
-    }
-
-    var yMin = Math.max(0, Math.floor((yMinRaw - 0.06) * 10) / 10);
-    var yMax = Math.min(1, Math.ceil((yMaxRaw + 0.05) * 10) / 10);
-    if (yMax - yMin < 0.15) { yMin = Math.max(0, yMin - 0.1); yMax = Math.min(1, yMax + 0.1); }
-    var sy = function (v) { return pad.top + ph - ((v - yMin) / (yMax - yMin)) * ph; };
-
-    var parts = [];
-    var ySteps = 5;
-    for (var yi = 0; yi <= ySteps; yi++) {
-      var yv = yMin + ((yMax - yMin) * yi) / ySteps;
-      var py = sy(yv);
-      parts.push('<line class="grid-line" x1="' + pad.left + '" x2="' + (pad.left + pw) + '" y1="' + py + '" y2="' + py + '" />');
-      parts.push('<text class="axis-text" x="' + (pad.left - 8) + '" y="' + (py + 4) + '" text-anchor="end">' + Math.round(yv * 100) + '%</text>');
-    }
-    var xSteps = 5;
-    var tickDigits = xMax < 0.5 ? 3 : 2;
-    for (var xi = 0; xi <= xSteps; xi++) {
-      var xv = state.logScale
-        ? Math.pow(10, Math.log10(xMin) + ((Math.log10(xMax) - Math.log10(xMin)) * xi) / xSteps)
-        : xMin + ((xMax - xMin) * xi) / xSteps;
-      var px = sx(xv);
-      parts.push('<line class="grid-line" x1="' + px + '" x2="' + px + '" y1="' + pad.top + '" y2="' + (pad.top + ph) + '" />');
-      parts.push('<text class="axis-text" x="' + px + '" y="' + (pad.top + ph + 18) + '" text-anchor="middle">' + fmtUsd(xv, tickDigits) + '</text>');
-    }
-
-    parts.push('<line class="axis-line" x1="' + pad.left + '" x2="' + (pad.left + pw) + '" y1="' + (pad.top + ph) + '" y2="' + (pad.top + ph) + '" />');
-    parts.push('<line class="axis-line" x1="' + pad.left + '" x2="' + pad.left + '" y1="' + pad.top + '" y2="' + (pad.top + ph) + '" />');
-    parts.push('<text class="axis-title" x="' + (pad.left + pw / 2) + '" y="' + (height - 8) + '" text-anchor="middle">' + escapeHtml(bench.x_label + (state.logScale ? ' (log scale)' : '')) + '</text>');
-    parts.push('<text class="axis-title" transform="rotate(-90)" x="' + (-(pad.top + ph / 2)) + '" y="16" text-anchor="middle">' + escapeHtml(bench.y_label) + '</text>');
-    parts.push('<text class="axis-text" x="' + (pad.left + 8) + '" y="' + (pad.top + 14) + '" text-anchor="start">↖ Better (cheaper &amp; higher pass)</text>');
-
-    if (state.showFrontier && pareto.length > 1) {
-      var poly = pareto.map(function (r) { return sx(r.usd_per_solved).toFixed(1) + ',' + sy(r.pass_rate).toFixed(1); }).join(' ');
-      parts.push('<polyline class="pareto-line" points="' + poly + '" />');
-    }
-
-    if (state.showCi) {
-      plotted.forEach(function (r) {
-        var col = colorFor(r.harness);
-        var cx = sx(r.usd_per_solved);
-        var cy = sy(r.pass_rate);
-        if (r.usd_per_solved_ci95 && r.usd_per_solved_ci95[0] > 0) {
-          parts.push('<line class="ci-bar" stroke="' + col + '" x1="' + sx(r.usd_per_solved_ci95[0]) + '" x2="' + sx(r.usd_per_solved_ci95[1]) + '" y1="' + cy + '" y2="' + cy + '" />');
-        }
-        if (r.pass_ci95) {
-          parts.push('<line class="ci-bar" stroke="' + col + '" x1="' + cx + '" x2="' + cx + '" y1="' + sy(r.pass_ci95[0]) + '" y2="' + sy(r.pass_ci95[1]) + '" />');
-        }
-      });
-    }
-
-    function shortSetup(setup) {
-      return String(setup || '')
-        .replace(/^Plain notes \(.*\)$/, 'Plain notes')
-        .replace(/^gbrain v[0-9.]+\b.*$/, 'gbrain')
-        .replace(/^gstack installed \(no trigger\)$/, 'gstack (no trigger)')
-        .replace(/^gstack triggered\b.*$/, 'gstack (triggered)');
-    }
-    var showLabels = plotted.length <= 10;
-    var placedLabels = [];
-    var labelParts = [];
-    var orderedPoints = plotted.slice().sort(function (a, b) {
-      return sy(a.pass_rate) - sy(b.pass_rate) || sx(a.usd_per_solved) - sx(b.usd_per_solved);
-    });
-    orderedPoints.forEach(function (r) {
-      var cx = sx(r.usd_per_solved);
-      var cy = sy(r.pass_rate);
-      var col = colorFor(r.harness);
-      var isP = paretoIds.has(r.id);
-      var isSel = r.id === state.selectedRowId;
-      var wantLabel = showLabels || isP || isSel;
-      if (wantLabel) {
-        var labelText = r.setup === 'Plain install'
-          ? (r.harness + (state.model === 'all' ? ' (' + shortModel(r.model) + ')' : ''))
-          : (r.harness + ' · ' + shortSetup(r.setup));
-        if (labelText.length > 34) labelText = labelText.slice(0, 32) + '...';
-        var estW = labelText.length * 6.4;
-        var anchor = 'start';
-        var lx = cx + 11;
-        var ly = cy + 4;
-        if (isP && !showLabels) {
-          // Place Pareto frontier labels above the frontier envelope where no points sit.
-          lx = cx;
-          ly = Math.max(pad.top + 26, cy - 14);
-          if (cx - estW / 2 < pad.left + 4) { anchor = 'start'; lx = Math.max(pad.left + 4, cx - 4); }
-          else if (cx + estW / 2 > pad.left + pw - 4) { anchor = 'end'; lx = Math.min(pad.left + pw - 4, cx + 4); }
-          else { anchor = 'middle'; }
-        } else if (cx + 11 + estW > pad.left + pw - 4) {
-          anchor = 'end';
-          lx = cx - 11;
-        }
-        var boxLeft = anchor === 'start' ? lx : (anchor === 'end' ? lx - estW : lx - estW / 2);
-        var boxRight = boxLeft + estW;
-        for (var tries = 0; tries < 8; tries++) {
-          var hit = placedLabels.some(function (prev) {
-            return !(boxRight + 6 < prev.left || boxLeft - 6 > prev.right) && Math.abs(prev.y - ly) < 16;
-          });
-          if (!hit) break;
-          ly += (isP && !showLabels ? -16 : 16);
-          if (ly < pad.top + 16) ly = cy + 18 + tries * 14;
-          if (ly > pad.top + ph - 6) ly = Math.max(pad.top + 16, cy - 14 - tries * 14);
-        }
-        placedLabels.push({ left: boxLeft, right: boxRight, y: ly });
-        var anchorAttr = anchor === 'start' ? '' : ' text-anchor="' + anchor + '"';
-        labelParts.push('<text class="point-label" style="pointer-events:none" x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '"' + anchorAttr + '>' + escapeHtml(labelText) + '</text>');
-      }
-      parts.push(
-        '<g class="point-group' + (isSel ? ' selected' : '') + '" data-rid="' + escapeHtml(r.id) + '" tabindex="0" role="button" aria-label="' + escapeHtml(r.harness + ' ' + r.model + ' ' + fmtPct(r.pass_rate) + ' at ' + fmtUsd(r.usd_per_solved)) + '">' +
-          '<circle class="point-hit" cx="' + cx + '" cy="' + cy + '" r="13" fill="transparent" />' +
-          (isP ? '<circle class="point-halo" cx="' + cx + '" cy="' + cy + '" r="10" />' : '') +
-          '<circle class="point-core" cx="' + cx + '" cy="' + cy + '" r="' + (isSel ? 7.5 : 6) + '" fill="' + col + '" stroke="#ffffff" stroke-width="1.5" />' +
-        '</g>'
-      );
-    });
-    parts.push.apply(parts, labelParts);
-
-    svg.innerHTML = parts.join('');
-    var rowById = new Map(plotted.map(function (r) { return [r.id, r]; }));
-    svg.querySelectorAll('.point-group').forEach(function (g) {
-      var rid = g.getAttribute('data-rid');
-      var row = rowById.get(rid);
-      if (!row) return;
-      g.addEventListener('mouseenter', function (ev) { showTooltip(row, bench, paretoIds.has(rid), ev); });
-      g.addEventListener('mousemove', function (ev) { showTooltip(row, bench, paretoIds.has(rid), ev); });
-      g.addEventListener('mouseleave', hideTooltip);
-      g.addEventListener('click', function () {
-        state.selectedRowId = state.selectedRowId === rid ? null : rid;
-        renderChartAndTable(bench);
-      });
-      g.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Enter' || ev.key === ' ') {
-          ev.preventDefault();
-          state.selectedRowId = state.selectedRowId === rid ? null : rid;
-          renderChartAndTable(bench);
-        }
-      });
-    });
-  }
-
-  function renderTable(bench, rows, paretoIds) {
-    var sorted = rows.slice().sort(function (a, b) {
-      var k = state.sortKey;
-      var va = a[k];
-      var vb = b[k];
-      var aNil = va === null || va === undefined;
-      var bNil = vb === null || vb === undefined;
-      if (aNil && bNil) return 0;
-      if (aNil) return 1;
-      if (bNil) return -1;
-      if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * state.sortDir;
-      return String(va).localeCompare(String(vb)) * state.sortDir;
-    });
-    el('table-count').textContent = sorted.length + ' setup' + (sorted.length === 1 ? '' : 's') + ' (' + paretoIds.size + ' on Pareto frontier)';
-    var tbody = el('benchmark-tbody');
-    tbody.innerHTML = sorted.map(function (r) {
-      var isP = paretoIds.has(r.id);
-      var isSel = r.id === state.selectedRowId;
-      return '<tr data-rid="' + escapeHtml(r.id) + '" class="' + (isSel ? 'selected' : '') + '">' +
-        '<td><span class="legend-dot" style="background:' + colorFor(r.harness) + ';margin-right:6px;"></span><strong>' + escapeHtml(r.harness) + '</strong>' + (isP ? '<span class="pareto-badge">Pareto</span>' : '') + '</td>' +
-        '<td>' + escapeHtml(r.model) + '</td>' +
-        '<td>' + escapeHtml(r.setup) + '</td>' +
-        '<td class="num">' + fmtPct(r.pass_rate) + (r.pass_ci95 ? ' <span class="muted">' + fmtCiPct(r.pass_ci95) + '</span>' : '') + '</td>' +
-        '<td class="num">' + r.passes + ' / ' + r.scored + '</td>' +
-        '<td class="num">' + (r.usd_per_solved !== null ? fmtUsd(r.usd_per_solved) + (r.cost_corrected ? '‡' : '') : 'no solves') + (r.usd_per_solved_ci95 ? ' <span class="muted">' + fmtCiUsd(r.usd_per_solved_ci95) + '</span>' : '') + '</td>' +
-        '<td class="num">' + fmtUsd(r.usd_per_trial, 3) + '</td>' +
-        '<td class="num">' + (r.wall_median_s !== null ? r.wall_median_s.toFixed(1) + ' s' : 'n/a') + '</td>' +
-        '<td>' + escapeHtml(r.call) + '</td>' +
-      '</tr>';
-    }).join('');
-    tbody.querySelectorAll('tr').forEach(function (tr) {
-      tr.addEventListener('click', function () {
-        var rid = tr.getAttribute('data-rid');
-        state.selectedRowId = state.selectedRowId === rid ? null : rid;
-        renderChartAndTable(bench);
-      });
-    });
-  }
-
-  function renderChartAndTable(bench, autoPick) {
-    var rows = filteredRows(bench);
-    var pareto = computePareto(rows);
-    var paretoIds = new Set(pareto.map(function (r) { return r.id; }));
-    if (state.selectedRowId && !rows.some(function (r) { return r.id === state.selectedRowId; })) {
-      state.selectedRowId = null;
-    }
-    if (autoPick && !state.selectedRowId && bench.has_ranks && pareto.length) {
-      state.selectedRowId = pareto[pareto.length - 1].id;
-    }
-    renderChart(bench, rows, pareto, paretoIds);
-    renderInspector(bench, rows, paretoIds);
-    renderTable(bench, rows, paretoIds);
-  }
-
-  function renderAllBenchmarkViews() {
-    var bench = currentBenchmark();
-    var validCosts = bench.rows
-      .map(function (r) { return r.usd_per_solved; })
-      .filter(function (v) { return typeof v === 'number' && isFinite(v) && v > 0; });
-    var spread = validCosts.length >= 2 ? (Math.max.apply(null, validCosts) / Math.min.apply(null, validCosts)) : 1;
-    state.logScale = spread > 12;
-    el('toggle-log').checked = state.logScale;
-    renderCategoryTabs();
-    renderBenchmarkTabs();
-    renderFilterSelects(bench);
-    renderBannerAndCaveats(bench);
-    renderChartAndTable(bench, true);
-  }
-
-  function copyText(text, btn) {
-    function flash(label, ok) {
-      var prev = btn.textContent;
-      btn.textContent = label;
-      if (ok) btn.classList.add('copied');
-      setTimeout(function () {
-        btn.textContent = prev;
-        btn.classList.remove('copied');
-      }, 1600);
-    }
-    function done() { flash('Copied!', true); }
-    function fail() { flash('Copy failed', false); }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done, fail); });
-    } else {
-      fallbackCopy(text, done, fail);
-    }
-  }
-
-  function fallbackCopy(text, onOk, onFail) {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    var ok = false;
-    try { ok = Boolean(document.execCommand('copy')); } catch (e) { ok = false; }
-    document.body.removeChild(ta);
-    if (ok) onOk(); else onFail();
-  }
-
-  function renderRecipes() {
-    var grid = el('recipes-grid');
-    grid.innerHTML = state.data.recipes.map(function (r, idx) {
-      return '<article class="recipe-card">' +
-        '<div class="recipe-head">' +
-          '<h3>' + escapeHtml(r.title) + '</h3>' +
-          '<span class="meta-pill">' + escapeHtml(r.category) + '</span>' +
-        '</div>' +
-        '<div class="impact-pill">' + escapeHtml(r.impact) + '</div>' +
-        '<p class="recipe-meta"><strong>When to use:</strong> ' + escapeHtml(r.when_to_use) + ' <strong>Caveat:</strong> ' + escapeHtml(r.caveat) + '</p>' +
-        '<div class="snippet-box">' +
-          '<div class="snippet-bar"><span>' + escapeHtml(r.snippet_label) + '</span><div class="copy-actions">' +
-            '<button type="button" class="copy-btn" data-recipe-idx="' + idx + '" data-variant="primary">' + (r.alt_snippet ? 'Copy CLAUDE.md' : 'Copy snippet') + '</button>' +
-            (r.alt_snippet ? '<button type="button" class="copy-btn" data-recipe-idx="' + idx + '" data-variant="alt">Copy AGENTS.md</button>' : '') +
-          '</div></div>' +
-          '<pre class="snippet-pre">' + escapeHtml(r.snippet) + (r.alt_snippet ? '\n\n# ' + escapeHtml(r.alt_snippet_label || 'Alternate') + ':\n' + escapeHtml(r.alt_snippet) : '') + '</pre>' +
-        '</div>' +
-        '<div class="recipe-links">' +
-          '<a href="' + escapeHtml(state.data.repo_blob_base + r.recipe_path) + '" target="_blank" rel="noopener noreferrer">Full recipe ↗</a>' +
-          '<a href="' + escapeHtml(state.data.repo_blob_base + r.report_path) + '" target="_blank" rel="noopener noreferrer">Source report ↗</a>' +
-        '</div>' +
-      '</article>';
-    }).join('');
-    grid.querySelectorAll('.copy-btn').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var idx = Number(btn.getAttribute('data-recipe-idx'));
-        var variant = btn.getAttribute('data-variant');
-        var rec = state.data.recipes[idx];
-        if (rec) copyText(variant === 'alt' && rec.alt_snippet ? rec.alt_snippet : rec.snippet, btn);
-      });
-    });
-  }
-
-  function verdictBadge(v) {
-    if (v === 'KEEP') return '<span class="badge badge-keep">KEEP</span>';
-    if (v === 'FIX-METHOD') return '<span class="badge badge-fix">FIX-METHOD</span>';
-    if (v === 'CUT-CANDIDATE') return '<span class="badge badge-cut">CUT-CANDIDATE</span>';
-    if (v === 'INCONCLUSIVE') return '<span class="badge badge-fix">INCONCLUSIVE</span>';
-    return '<span class="badge badge-neutral">Descriptive</span>';
-  }
-
-  function renderStudies() {
-    var q = state.studyQuery.trim().toLowerCase();
-    var hits = state.data.studies.filter(function (s) {
-      if (state.studyCategory !== 'all' && s.category !== state.studyCategory) return false;
-      if (state.studyGrade !== 'all' && s.grade !== state.studyGrade) return false;
-      if (state.studyVerdict === 'none' && s.verdict !== null) return false;
-      if (state.studyVerdict !== 'all' && state.studyVerdict !== 'none' && s.verdict !== state.studyVerdict) return false;
-      if (q) {
-        var hay = (s.folder + ' ' + s.title + ' ' + s.question + ' ' + s.summary + ' ' + (s.verdict || '')).toLowerCase();
-        if (hay.indexOf(q) === -1) return false;
-      }
-      return true;
-    });
-    el('studies-count').textContent = hits.length + ' of ' + state.data.studies.length + ' studies';
-    var list = el('studies-list');
-    if (!hits.length) {
-      list.innerHTML = '<p class="muted">No studies match these filters.</p>';
+    if (!pts.length) {
+      svg.appendChild(svgEl('text', { x: width / 2, y: height / 2, 'text-anchor': 'middle', 'class': 'axis-title' }, 'No setup here has a cost per solved task to plot.'));
       return;
     }
-    list.innerHTML = hits.map(function (s) {
-      var repUrl = state.data.repo_blob_base + s.report;
-      var reproLink = s.reproduce
-        ? '<a href="' + escapeHtml(state.data.repo_blob_base + s.reproduce) + '" target="_blank" rel="noopener noreferrer">Reproduce ↗</a>'
-        : '';
-      var sup = s.superseded_by ? '<span class="muted">Superseded by <code>' + escapeHtml(s.superseded_by) + '</code></span>' : '';
-      return '<article class="study-card">' +
-        '<div class="study-top">' +
-          '<span class="study-date">' + escapeHtml(s.date + ' · ' + s.folder) + '</span>' +
-          '<div class="badge-row">' +
-            '<span class="badge badge-neutral">' + escapeHtml(s.grade) + '</span>' +
-            '<span class="badge badge-neutral">' + escapeHtml(s.category) + '</span>' +
-            verdictBadge(s.verdict) +
-          '</div>' +
-        '</div>' +
-        '<h3 class="study-title"><a href="' + escapeHtml(repUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(s.question) + '</a></h3>' +
-        '<p class="study-summary">' + escapeHtml(s.summary) + '</p>' +
-        '<div class="study-foot">' +
-          '<a href="' + escapeHtml(repUrl) + '" target="_blank" rel="noopener noreferrer">Read report ↗</a>' +
-          reproLink +
-          sup +
-        '</div>' +
-      '</article>';
-    }).join('');
-  }
 
-  function renderDisclosures() {
-    el('disclosures-list').innerHTML = state.data.disclosures.map(function (line) {
-      return '<li>' + escapeHtml(line) + '</li>';
-    }).join('');
-  }
-
-  function bindControls() {
-    el('model-filter').addEventListener('change', function (e) {
-      if (!state.data) return;
-      state.model = e.target.value;
-      renderChartAndTable(currentBenchmark());
+    var selected = pts.filter(function (r) { return r.id === state.rowId; })[0] || null;
+    var ciRows = state.showCi ? pts : (selected ? [selected] : []);
+    var xs = pts.map(function (r) { return r.usd_per_solved; });
+    var ys = pts.map(function (r) { return r.pass_rate; });
+    ciRows.forEach(function (r) {
+      if (r.usd_per_solved_ci95 && r.usd_per_solved_ci95[0] > 0) { xs.push(r.usd_per_solved_ci95[0]); xs.push(r.usd_per_solved_ci95[1]); }
+      if (r.pass_ci95) { ys.push(r.pass_ci95[0]); ys.push(r.pass_ci95[1]); }
     });
-    el('setup-filter').addEventListener('change', function (e) {
-      if (!state.data) return;
-      state.setup = e.target.value;
-      renderChartAndTable(currentBenchmark());
-    });
-    el('toggle-frontier').addEventListener('change', function (e) {
-      if (!state.data) return;
-      state.showFrontier = e.target.checked;
-      renderChartAndTable(currentBenchmark());
-    });
-    el('toggle-ci').addEventListener('change', function (e) {
-      if (!state.data) return;
-      state.showCi = e.target.checked;
-      renderChartAndTable(currentBenchmark());
-    });
-    el('toggle-log').addEventListener('change', function (e) {
-      if (!state.data) return;
-      state.logScale = e.target.checked;
-      renderChartAndTable(currentBenchmark());
-    });
-    document.querySelectorAll('#benchmark-table th[data-sort]').forEach(function (th) {
-      th.addEventListener('click', function () {
-        if (!state.data) return;
-        var key = th.getAttribute('data-sort');
-        if (state.sortKey === key) state.sortDir *= -1;
-        else { state.sortKey = key; state.sortDir = key === 'pass_rate' ? -1 : 1; }
-        renderChartAndTable(currentBenchmark());
+    var xMin = Math.min.apply(null, xs), xMax = Math.max.apply(null, xs);
+    var useLog = xMax / xMin >= 6;
+    var x0, x1, xTicks = [];
+    if (useLog) {
+      x0 = xMin / 1.3; x1 = xMax * 1.3;
+      var p0 = Math.floor(Math.log(x0) / Math.LN10), p1 = Math.ceil(Math.log(x1) / Math.LN10);
+      for (var p = p0; p <= p1; p++) [1, 2, 5].forEach(function (m) {
+        var v = m * Math.pow(10, p);
+        if (v >= x0 && v <= x1) xTicks.push(v);
       });
+    }
+    if (!useLog || xTicks.length < 3) {
+      useLog = false;
+      var spanX = (xMax - xMin) || xMax || 1;
+      var stepX = niceStep(spanX * 1.3, narrow ? 4 : 6);
+      x0 = Math.max(0, Math.floor((xMin - spanX * 0.12) / stepX) * stepX);
+      x1 = Math.ceil((xMax + spanX * 0.12) / stepX) * stepX;
+      xTicks = [];
+      for (var tv = x0; tv <= x1 + stepX / 1000; tv += stepX) xTicks.push(Math.round(tv * 1e6) / 1e6);
+    }
+    var yMin = Math.min.apply(null, ys), yMax = Math.max.apply(null, ys);
+    var stepY = niceStep(Math.max(0.1, (yMax - yMin) * 1.3), 6);
+    if (stepY < 0.05) stepY = 0.05;
+    var y0 = Math.max(0, Math.floor((yMin - 0.03) / stepY) * stepY);
+    var y1 = Math.min(1, Math.ceil((yMax + 0.03) / stepY) * stepY);
+    if (y1 - y0 < stepY * 2) y0 = Math.max(0, y1 - stepY * 2);
+    function sx(v) {
+      var t = useLog ? (Math.log(v) - Math.log(x0)) / (Math.log(x1) - Math.log(x0)) : (v - x0) / (x1 - x0);
+      return pad.left + Math.max(0, Math.min(1, t)) * pw;
+    }
+    function sy(v) { return pad.top + (1 - (Math.max(y0, Math.min(y1, v)) - y0) / (y1 - y0)) * ph; }
+    var linDecimals = x1 >= 20 ? 0 : 2;
+    function tickUsd(v) {
+      if (useLog) return '$' + (v < 0.1 ? v.toFixed(3).replace(/0$/, '') : v < 1 ? v.toFixed(2) : v.toFixed(0));
+      return '$' + v.toFixed(linDecimals);
+    }
+
+    var g = svgEl('g', {});
+    svg.appendChild(g);
+    for (var yv = y0; yv <= y1 + stepY / 1000; yv += stepY) {
+      var yy = sy(yv);
+      g.appendChild(svgEl('line', { x1: pad.left, x2: pad.left + pw, y1: yy, y2: yy, 'class': 'grid-line' }));
+      g.appendChild(svgEl('text', { x: pad.left - 8, y: yy + 4, 'text-anchor': 'end', 'class': 'tick-text' }, Math.round(yv * 100) + '%'));
+    }
+    var lastTickRight = -Infinity;
+    xTicks.forEach(function (v) {
+      var xx = sx(v);
+      g.appendChild(svgEl('line', { x1: xx, x2: xx, y1: pad.top, y2: pad.top + ph, 'class': 'grid-line' }));
+      var label = tickUsd(v);
+      var half = label.length * 3.4;
+      if (xx - half < lastTickRight + 6) return;
+      lastTickRight = xx + half;
+      g.appendChild(svgEl('text', { x: xx, y: pad.top + ph + 19, 'text-anchor': 'middle', 'class': 'tick-text' }, label));
     });
-    el('study-search').addEventListener('input', function (e) {
-      if (!state.data) return;
-      state.studyQuery = e.target.value;
-      renderStudies();
+    g.appendChild(svgEl('line', { x1: pad.left, x2: pad.left + pw, y1: pad.top + ph, y2: pad.top + ph, 'class': 'axis-line' }));
+    g.appendChild(svgEl('line', { x1: pad.left, x2: pad.left, y1: pad.top, y2: pad.top + ph, 'class': 'axis-line' }));
+    g.appendChild(svgEl('text', { x: pad.left + pw / 2, y: height - 8, 'text-anchor': 'middle', 'class': 'axis-title' },
+      b.plain.cost_label + ' (lower is better' + (useLog ? ', log scale' : '') + ')'));
+    g.appendChild(svgEl('text', { x: 13, y: pad.top + ph / 2, 'text-anchor': 'middle', 'class': 'axis-title', transform: 'rotate(-90 13 ' + (pad.top + ph / 2) + ')' },
+      b.plain.score_label + ' (higher is better)'));
+
+    var pos = {};
+    pts.forEach(function (r) { pos[r.id] = { x: sx(r.usd_per_solved), y: sy(r.pass_rate) }; });
+    var frontier = computePareto(pts);
+    var obstacles = [];
+    function blockSegment(ax, ay, bx, by) {
+      var n = Math.max(1, Math.ceil(Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)) / 6));
+      for (var i = 0; i <= n; i++) obstacles.push({ x: ax + (bx - ax) * i / n - 1.5, y: ay + (by - ay) * i / n - 1.5, w: 3, h: 3 });
+    }
+    if (!paired && frontier.length > 1) {
+      g.appendChild(svgEl('polyline', { points: frontier.map(function (r) { return pos[r.id].x.toFixed(1) + ',' + pos[r.id].y.toFixed(1); }).join(' '), 'class': 'frontier-line' }));
+      for (var fi = 1; fi < frontier.length; fi++) blockSegment(pos[frontier[fi - 1].id].x, pos[frontier[fi - 1].id].y, pos[frontier[fi].id].x, pos[frontier[fi].id].y);
+    }
+    if (paired) {
+      var defs = svgEl('defs', {});
+      g.appendChild(defs);
+      pts.forEach(function (r, i) {
+        var v = r.vs_baseline;
+        if (!v || !pos[v.baseline_id]) return;
+        var a = pos[v.baseline_id], q = pos[r.id];
+        var len = Math.sqrt((q.x - a.x) * (q.x - a.x) + (q.y - a.y) * (q.y - a.y));
+        if (len < 22) return;
+        var ux = (q.x - a.x) / len, uy = (q.y - a.y) / len;
+        var marker = svgEl('marker', { id: 'arrow-' + i, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
+        marker.appendChild(svgEl('path', { d: 'M0 0.5 L7.5 4 L0 7.5 z', fill: series.color(r) }));
+        defs.appendChild(marker);
+        var x1p = a.x + ux * 9, y1p = a.y + uy * 9, x2p = q.x - ux * 10, y2p = q.y - uy * 10;
+        g.appendChild(svgEl('line', { x1: x1p, y1: y1p, x2: x2p, y2: y2p, 'class': 'pair-line', stroke: series.color(r), 'marker-end': 'url(#arrow-' + i + ')' }));
+        blockSegment(x1p, y1p, x2p, y2p);
+      });
+    }
+
+    ciRows.forEach(function (r) {
+      var c = series.color(r), q = pos[r.id];
+      if (r.usd_per_solved_ci95 && r.usd_per_solved_ci95[0] > 0) {
+        var xa = sx(r.usd_per_solved_ci95[0]), xb = sx(r.usd_per_solved_ci95[1]);
+        g.appendChild(svgEl('line', { x1: xa, x2: xb, y1: q.y, y2: q.y, stroke: c, 'class': 'ci-line' }));
+        obstacles.push({ x: xa, y: q.y - 1, w: xb - xa, h: 2 });
+      }
+      if (r.pass_ci95) {
+        var ya = sy(r.pass_ci95[1]), yb = sy(r.pass_ci95[0]);
+        g.appendChild(svgEl('line', { x1: q.x, x2: q.x, y1: ya, y2: yb, stroke: c, 'class': 'ci-line' }));
+        obstacles.push({ x: q.x - 1, y: ya, w: 2, h: yb - ya });
+      }
     });
-    el('study-category').addEventListener('change', function (e) {
-      if (!state.data) return;
-      state.studyCategory = e.target.value;
-      renderStudies();
+
+    var dense = pts.length > 12;
+    var radius = dense ? 5 : 6.5;
+    var picks = [];
+    decisionsFor(b).forEach(function (d) {
+      picks.push(d.row_id);
+      d.alternatives.forEach(function (a) { if (a.row_id) picks.push(a.row_id); });
     });
-    el('study-grade').addEventListener('change', function (e) {
-      if (!state.data) return;
-      state.studyGrade = e.target.value;
-      renderStudies();
+    var frontierIds = frontier.map(function (r) { return r.id; });
+    var callouts;
+    var bestByModel = [];
+    if (!dense) callouts = pts.map(function (r) { return r.id; });
+    else {
+      bestByModel = dense ? uniq(pts.map(function (r) { return r.model; })).map(function (m) {
+        return pts.filter(function (r) { return r.model === m; }).reduce(function (a, r) { return r.pass_rate > a.pass_rate ? r : a; });
+      }).sort(function (a, c) { return c.pass_rate - a.pass_rate; }).map(function (r) { return r.id; }) : [];
+      callouts = uniq((selected ? [selected.id] : []).concat(picks.slice(0, narrow ? 1 : picks.length), bestByModel, frontierIds)).filter(function (id) { return pos[id]; });
+    }
+    if (narrow && dense) callouts = callouts.slice(0, 9);
+    var order = uniq((selected ? [selected.id] : []).concat(picks, frontierIds, callouts)).filter(function (id) { return callouts.indexOf(id) >= 0; });
+
+    var layer = svgEl('g', {});
+    svg.appendChild(layer);
+    pts.slice().sort(function (a, c) { return (callouts.indexOf(a.id) >= 0 ? 1 : 0) - (callouts.indexOf(c.id) >= 0 ? 1 : 0); }).forEach(function (r) {
+      var q = pos[r.id];
+      var c = svgEl('circle', {
+        cx: q.x, cy: q.y, r: radius, fill: series.color(r), tabindex: 0, role: 'button', 'data-id': r.id,
+        'class': 'pt' + (dense && callouts.indexOf(r.id) < 0 ? ' is-dim' : ''), 'aria-label': fullName(r) + ': ' + fmtPct(r.pass_rate) + ', ' + fmtUsd(r.usd_per_solved)
+      });
+      c.addEventListener('click', function () { selectRow(r.id); });
+      c.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectRow(r.id); } });
+      c.addEventListener('pointerenter', function () { showTip(r, q); });
+      c.addEventListener('pointerleave', function () { el('chart-tip').hidden = true; });
+      c.addEventListener('focus', function () { showTip(r, q); });
+      c.addEventListener('blur', function () { el('chart-tip').hidden = true; });
+      layer.appendChild(c);
     });
-    el('study-verdict').addEventListener('change', function (e) {
-      if (!state.data) return;
-      state.studyVerdict = e.target.value;
-      renderStudies();
+    if (selected) layer.appendChild(svgEl('circle', { cx: pos[selected.id].x, cy: pos[selected.id].y, r: radius + 4, 'class': 'pt-ring' }));
+
+    var markRects = pts.map(function (r) { return { id: r.id, x: pos[r.id].x - radius, y: pos[r.id].y - radius, w: radius * 2, h: radius * 2 }; });
+    var placed = [];
+    var labelled = [];
+    var bounds = { x0: pad.left + 3, x1: width - 3, y0: 3, y1: pad.top + ph - 3 };
+    var gaps = [5, 12, 22, 34, 50, 68];
+    function leaderFor(q, rect) {
+      var tx = Math.max(rect.x, Math.min(q.x, rect.x + rect.w));
+      var ty = Math.max(rect.y, Math.min(q.y, rect.y + rect.h));
+      var len = Math.sqrt((tx - q.x) * (tx - q.x) + (ty - q.y) * (ty - q.y)) || 1;
+      return { x1: q.x + (tx - q.x) * (radius + 1) / len, y1: q.y + (ty - q.y) * (radius + 1) / len, x2: tx, y2: ty, len: len };
+    }
+    order.forEach(function (id) {
+      var r = pts.filter(function (x) { return x.id === id; })[0];
+      var q = pos[id];
+      var text = svgEl('text', { 'class': 'pt-label', x: 0, y: 0 }, series.label(r));
+      if (paired) text.setAttribute('style', 'fill: color-mix(in srgb, ' + series.color(r) + ' 62%, var(--ink))');
+      layer.appendChild(text);
+      var box = text.getBBox();
+      var w = box.width, h = 15;
+      var found = null;
+      for (var gi = 0; gi < gaps.length && !found; gi++) {
+        var d = radius + gaps[gi], k = d * 0.72;
+        var cands = [
+          { x: q.x + d, y: q.y - h / 2 }, { x: q.x - d - w, y: q.y - h / 2 },
+          { x: q.x - w / 2, y: q.y - d - h }, { x: q.x - w / 2, y: q.y + d },
+          { x: q.x + k, y: q.y - k - h }, { x: q.x - k - w, y: q.y - k - h },
+          { x: q.x + k, y: q.y + k }, { x: q.x - k - w, y: q.y + k }
+        ];
+        for (var ci = 0; ci < cands.length && !found; ci++) {
+          var rect = { x: cands[ci].x, y: cands[ci].y, w: w, h: h };
+          if (rect.x < bounds.x0 || rect.x + w > bounds.x1 || rect.y < bounds.y0 || rect.y + h > bounds.y1) continue;
+          var clash = placed.some(function (o) { return hit(rect, o, 3); }) ||
+            markRects.some(function (o) { return o.id !== id && hit(rect, o, 3); }) ||
+            obstacles.some(function (o) { return hit(rect, o, 2); });
+          var lead = null;
+          if (!clash && gi >= 1) {
+            lead = leaderFor(q, rect);
+            var steps = Math.max(2, Math.ceil(lead.len / 5));
+            for (var li = 1; li < steps && !clash; li++) {
+              var dot = { x: lead.x1 + (lead.x2 - lead.x1) * li / steps - 1, y: lead.y1 + (lead.y2 - lead.y1) * li / steps - 1, w: 2, h: 2 };
+              clash = placed.some(function (o) { return hit(dot, o, 1); }) || markRects.some(function (o) { return o.id !== id && hit(dot, o, 1); });
+            }
+          }
+          if (!clash) found = { rect: rect, lead: lead };
+        }
+      }
+      if (!found) { layer.removeChild(text); return; }
+      text.setAttribute('x', found.rect.x.toFixed(1));
+      text.setAttribute('y', (found.rect.y + h - 3.5).toFixed(1));
+      placed.push(found.rect);
+      labelled.push(id);
+      if (found.lead) {
+        var l = found.lead;
+        layer.insertBefore(svgEl('line', { x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, 'class': 'pt-leader' }), layer.firstChild);
+        blockSegment(l.x1, l.y1, l.x2, l.y2);
+      }
     });
-    var resizeTimer = null;
+    if (dense) {
+      var bestLabelled = bestByModel.filter(function (id) { return labelled.indexOf(id) >= 0; }).length;
+      el('chart-caption').textContent = captionHead +
+        (bestLabelled === bestByModel.length && bestLabelled > 1 ? ' Labels mark the highest pass rate for each model, and colours show the harness.'
+          : bestLabelled > 1 ? ' Labels mark the highest pass rate for ' + bestLabelled + ' of ' + bestByModel.length + ' models (the rest sit too close together to label), and colours show the harness.'
+          : ' Colours show the harness.') +
+        ' Tap or click any point for its name and numbers, or use the Model menu to see one model at a time.' + captionTail;
+    }
+  }
+
+  function showTip(r, q) {
+    var tip = el('chart-tip');
+    var b = bench();
+    tip.innerHTML = '<strong>' + esc(fullName(r)) + '</strong>' +
+      esc(b.plain.score_label) + ' ' + fmtPct(r.pass_rate) + (r.pass_ci95 ? ' (' + pctRange(r.pass_ci95) + ')' : '') + '<br>' +
+      esc(b.plain.cost_label) + ' ' + fmtUsd(r.usd_per_solved) + (r.usd_per_solved_ci95 ? ' (' + usdRange(r.usd_per_solved_ci95) + ')' : '') +
+      (r.secondary_metric ? '<br>Return score ' + fmtPct(r.secondary_metric.value) + (r.secondary_metric.ci95 ? ' (' + pctRange(r.secondary_metric.ci95) + ')' : '') : '');
+    tip.hidden = false;
+    var wrap = el('chart-wrap');
+    var scale = wrap.clientWidth / (el('chart').viewBox.baseVal.width || wrap.clientWidth);
+    var left = q.x * scale + 12, top = q.y * scale + 12;
+    if (left + tip.offsetWidth > wrap.clientWidth) left = Math.max(0, q.x * scale - tip.offsetWidth - 12);
+    if (top + tip.offsetHeight > wrap.clientHeight) top = Math.max(0, q.y * scale - tip.offsetHeight - 12);
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  }
+
+  function selectRow(id) {
+    state.rowId = id;
+    var hadFocus = document.activeElement && el('chart').contains(document.activeElement);
+    renderChart();
+    if (hadFocus) {
+      Array.prototype.forEach.call(el('chart').querySelectorAll('circle.pt'), function (c) {
+        if (c.getAttribute('data-id') === id && c.focus) c.focus();
+      });
+    }
+    renderDetail();
+    Array.prototype.forEach.call(document.querySelectorAll('#rows-body tr'), function (tr) {
+      tr.classList.toggle('is-selected', tr.getAttribute('data-id') === id);
+    });
+  }
+
+  function tagsFor(b, r) {
+    var tags = [];
+    decisionsFor(b).forEach(function (d) { if (d.row_id === r.id) tags.push('<span class="tag tag-pick">Our pick: ' + esc(d.job) + '</span>'); });
+    if (r.rank === 1) {
+      var sharers = b.rows.filter(function (x) { return x.model === r.model && x.rank === 1; }).length;
+      tags.push('<span class="tag">' + (sharers > 1 ? 'Shares rank 1 on cost' : 'Rank 1 on cost') + '</span>');
+    }
+    return tags.join(' ');
+  }
+
+  function renderDetail() {
+    var b = bench();
+    var r = b.rows.filter(function (x) { return x.id === state.rowId; })[0];
+    var box = el('detail');
+    if (!r) { box.innerHTML = '<p class="detail-kicker">Select a point or a row to see its details.</p>'; return; }
+    var baseRow = r.vs_baseline ? b.rows.filter(function (x) { return x.id === r.vs_baseline.baseline_id; })[0] : null;
+    var stats = [
+      { k: b.plain.score_label, v: fmtPct(r.pass_rate), d: (r.pass_ci95 ? '95% range ' + pctRange(r.pass_ci95) : (baseRow ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtPct(baseRow.pass_rate) : '')) },
+      { k: b.plain.cost_label, v: fmtUsd(r.usd_per_solved), d: (r.usd_per_solved_ci95 ? '95% range ' + usdRange(r.usd_per_solved_ci95) : (r.usd_per_solved === null ? 'nothing solved' : (baseRow && baseRow.usd_per_solved !== null ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtUsd(baseRow.usd_per_solved) : (typeof r.usd_per_trial === 'number' ? fmtUsd(r.usd_per_trial) + ' per try' : '')))) },
+      { k: b.plain.score_label === 'Proven bugs caught' ? 'Caught' : b.plain.score_label === 'Full-pass rate' ? 'Full passes' : 'Solved', v: r.passes + ' of ' + r.scored, d: b.plain.score_label === 'Proven bugs caught' ? 'pull requests with a proven bug' : 'tries' }
+    ];
+    if (r.secondary_metric) stats.push({ k: 'Return score', v: fmtPct(r.secondary_metric.value), d: (r.secondary_metric.ci95 ? '95% range ' + pctRange(r.secondary_metric.ci95) : '') });
+    else if (r.wall_median_s !== null) stats.push({ k: 'Typical time per try', v: fmtTime(r.wall_median_s), d: 'median, ' + Math.round(r.wall_median_s) + ' seconds' });
+    else stats.push({ k: 'Cost per try', v: fmtUsd(r.usd_per_trial), d: 'solved or not' });
+    var notes = [];
+    if (r.vs_cheapest && r.vs_cheapest.ratio) notes.push('Costs ' + fmtTimes(r.vs_cheapest.ratio) + ' the cheapest harness on this model, on the tasks both ran' + (r.vs_cheapest.ci95 ? ' (95% range ' + fmtTimes(r.vs_cheapest.ci95[0]) + ' to ' + fmtTimes(r.vs_cheapest.ci95[1]) + ')' : '') + '.');
+    else if (r.cheapest) notes.push('Cheapest harness on this model when each pair is compared on the tasks both ran.');
+    if (typeof r.original_pass_rate === 'number') notes.push('Regraded after a published correction. First published as ' + fmtPct(r.original_pass_rate) + '.');
+    if (r.cost_corrected && r.original_usd_per_solved !== null) notes.push('Cost recomputed after a published correction. First published as ' + fmtUsd(r.original_usd_per_solved) + '.');
+    var raw = [r.call].concat(r.caveats);
+    box.innerHTML =
+      '<p class="detail-kicker">Selected setup</p>' +
+      '<h3 class="detail-title">' + esc(r.harness + ' + ' + fullModel(r.model)) + '</h3>' +
+      (tagsFor(b, r) ? '<p class="detail-tags">' + tagsFor(b, r) + '</p>' : '') +
+      '<p class="detail-sub">' + (isPlain(r) ? 'Installed as shipped, no add-ons' : esc(shortSetup(r.setup).replace(/^./, function (c) { return c.toUpperCase(); }))) + (/^no /.test(r.version) ? ', ' : ', version ') + esc(r.version) + '</p>' +
+      '<dl class="detail-stats">' + stats.map(function (s) {
+        return '<div class="stat"><dt>' + esc(s.k) + '</dt><dd class="stat-value">' + esc(s.v) + '</dd><dd class="stat-detail">' + esc(s.d) + '</dd></div>';
+      }).join('') + '</dl>' +
+      '<p class="detail-verdict"><strong>Verdict:</strong> ' + esc(r.call_plain) + '.</p>' +
+      notes.map(function (n) { return '<p class="detail-verdict">' + esc(n) + '</p>'; }).join('') +
+      '<details><summary>Exact wording and notes from the report (' + raw.length + ')</summary><ul class="raw-list">' +
+        raw.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul></details>';
+  }
+
+  function renderTable() {
+    var b = bench();
+    var rows = visibleRows(b).slice();
+    var hasTime = rows.some(function (r) { return r.wall_median_s !== null; });
+    var hasSecondary = rows.some(function (r) { return r.secondary_metric; });
+    var cols = [
+      { key: 'setup', label: 'Setup' },
+      { key: 'pass', label: b.plain.score_label, sort: function (r) { return r.pass_rate; } },
+      { key: 'solved', label: 'Solved / tries' },
+      { key: 'cost', label: b.plain.cost_label, sort: function (r) { return r.usd_per_solved === null ? Infinity : r.usd_per_solved; } }
+    ];
+    if (hasSecondary) cols.push({ key: 'secondary', label: 'Return score', sort: function (r) { return r.secondary_metric ? r.secondary_metric.value : -1; } });
+    if (hasTime) cols.push({ key: 'time', label: 'Time per try', sort: function (r) { return r.wall_median_s === null ? Infinity : r.wall_median_s; } });
+    cols.push({ key: 'verdict', label: 'Verdict' });
+    var sortCol = cols.filter(function (c) { return c.key === state.sortKey && c.sort; })[0];
+    if (!sortCol) { sortCol = cols[3]; state.sortKey = 'cost'; state.sortDir = 1; }
+    var sortSelect = el('sort-select');
+    sortSelect.innerHTML = cols.filter(function (c) { return c.sort; }).map(function (c) {
+      var natural = c.key === 'pass' || c.key === 'secondary' ? -1 : 1;
+      var dir = c.key === sortCol.key ? state.sortDir : natural;
+      return '<option value="' + c.key + '">' + esc(c.label) + (dir < 0 ? ', highest first' : ', lowest first') + '</option>';
+    }).join('');
+    sortSelect.value = sortCol.key;
+    rows.sort(function (a, c) { return (sortCol.sort(a) - sortCol.sort(c)) * state.sortDir || a.id.localeCompare(c.id); });
+    el('rows-head').innerHTML = cols.map(function (c) {
+      if (!c.sort) return '<th scope="col">' + esc(c.label) + '</th>';
+      var on = c.key === sortCol.key;
+      return '<th scope="col" aria-sort="' + (on ? (state.sortDir > 0 ? 'ascending' : 'descending') : 'none') + '"><button type="button" data-sort="' + c.key + '">' + esc(c.label) + (on ? (state.sortDir > 0 ? ' \u2191' : ' \u2193') : '') + '</button></th>';
+    }).join('');
+    var series = seriesFor(b);
+    var starred = false;
+    el('rows-body').innerHTML = rows.map(function (r) {
+      var corrected = typeof r.original_pass_rate === 'number' || r.cost_corrected;
+      if (corrected) starred = true;
+      var cells = cols.map(function (c) {
+        if (c.key === 'setup') {
+          return '<td class="cell-setup"><span class="setup-name"><span class="legend-dot" style="background:' + series.color(r) + '"></span>' + esc(r.harness + ' + ' + fullModel(r.model)) + ' ' + tagsFor(b, r) + '</span>' +
+            (isPlain(r) ? '' : '<span class="setup-sub">' + esc(shortSetup(r.setup)) + '</span>') + '</td>';
+        }
+        if (c.key === 'pass') return '<td class="num" data-label="' + esc(c.label) + '"><span>' + fmtPct(r.pass_rate) + (typeof r.original_pass_rate === 'number' ? '*' : '') + (r.pass_ci95 ? '<span class="range">' + pctRange(r.pass_ci95) + '</span>' : '') + '</span></td>';
+        if (c.key === 'solved') return '<td class="num" data-label="' + esc(c.label) + '">' + r.passes + ' of ' + r.scored + '</td>';
+        if (c.key === 'cost') return '<td class="num" data-label="' + esc(c.label) + '"><span>' + fmtUsd(r.usd_per_solved) + (r.cost_corrected ? '*' : '') + (r.usd_per_solved_ci95 ? '<span class="range">' + usdRange(r.usd_per_solved_ci95) + '</span>' : '') + '</span></td>';
+        if (c.key === 'secondary') return '<td class="num" data-label="' + esc(c.label) + '">' + (r.secondary_metric ? fmtPct(r.secondary_metric.value) : '') + '</td>';
+        if (c.key === 'time') return '<td class="num" data-label="' + esc(c.label) + '">' + (r.wall_median_s === null ? '' : fmtTime(r.wall_median_s)) + '</td>';
+        return '<td class="cell-verdict" data-label="Verdict">' + esc(r.call_plain) + '</td>';
+      }).join('');
+      return '<tr data-id="' + esc(r.id) + '" tabindex="0"' + (r.id === state.rowId ? ' class="is-selected"' : '') + '>' + cells + '</tr>';
+    }).join('');
+    el('table-note').textContent = (rows.some(function (r) { return r.pass_ci95 || r.usd_per_solved_ci95; }) ? 'The smaller figures under a value are its 95% range. ' : '') +
+      (rows.some(function (r) { return r.scored > 0 && fmtPct(r.pass_rate) !== fmtPct(r.passes / r.scored); }) ? 'Pass rate averages each task\'s share of passing tries, so it can differ slightly from solved divided by tries. ' : '') +
+      (starred ? '* Recomputed after a published correction. Select the row to see the first published figure.' : '');
+  }
+
+  function renderFinePrint() {
+    var b = bench();
+    var items = b.caveats.concat(b.cant_run.map(function (c) { return 'Could not run ' + c.harness + ' on ' + c.model + ': ' + c.reason + '.'; }));
+    el('fine-print').open = false;
+    el('fine-print-summary').textContent = 'Statistics and caveats for this test, exact wording (' + (items.length + 1) + ')';
+    el('fine-print-body').innerHTML = '<p>' + esc(b.title) + '. Settings: ' + esc(b.effort_label) + '. ' + esc(b.lead) + '</p>' +
+      '<ul class="raw-list">' + items.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>';
+  }
+
+  function initExplorer() {
+    el('bench-select').addEventListener('change', function (ev) { selectBench(ev.target.value, null); });
+    el('model-filter').addEventListener('change', function (ev) {
+      state.model = ev.target.value;
+      var rows = visibleRows(bench());
+      if (!rows.some(function (r) { return r.id === state.rowId; })) {
+        state.rowId = (rows.filter(function (r) { return r.rank === 1 && r.cheapest; })[0] || rows[0]).id;
+      }
+      renderChart(); renderDetail(); renderTable();
+    });
+    el('toggle-ci').addEventListener('change', function (ev) { state.showCi = ev.target.checked; renderChart(); });
+    el('sort-select').addEventListener('change', function (ev) {
+      state.sortKey = ev.target.value;
+      state.sortDir = state.sortKey === 'pass' || state.sortKey === 'secondary' ? -1 : 1;
+      renderTable();
+    });
+    el('rows-head').addEventListener('click', function (ev) {
+      var btn = ev.target.closest ? ev.target.closest('[data-sort]') : null;
+      if (!btn) return;
+      var key = btn.getAttribute('data-sort');
+      if (state.sortKey === key) state.sortDir = -state.sortDir;
+      else { state.sortKey = key; state.sortDir = key === 'pass' || key === 'secondary' ? -1 : 1; }
+      renderTable();
+    });
+    function pickRow(ev) {
+      var tr = ev.target.closest ? ev.target.closest('tr[data-id]') : null;
+      if (tr) selectRow(tr.getAttribute('data-id'));
+    }
+    el('rows-body').addEventListener('click', pickRow);
+    el('rows-body').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') pickRow(ev); });
+    var timer = null;
     window.addEventListener('resize', function () {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(function () {
-        if (state.data) renderChartAndTable(currentBenchmark());
-      }, 120);
+      clearTimeout(timer);
+      timer = setTimeout(renderChart, 120);
     });
+  }
+
+  /* ---------- report browser ---------- */
+  function renderReports() {
+    var q = el('report-search').value.trim().toLowerCase();
+    var outcome = el('report-outcome').value;
+    var all = state.data.studies;
+    var list = all.filter(function (s) {
+      if (outcome !== 'all' && (s.verdict || 'none') !== outcome) return false;
+      if (!q) return true;
+      return (s.title + ' ' + s.question + ' ' + s.summary_plain + ' ' + s.folder).toLowerCase().indexOf(q) >= 0;
+    });
+    el('report-count').textContent = list.length + ' of ' + all.length + ' reports';
+    el('report-list').innerHTML = list.map(function (s) {
+      var base = state.data.repo_blob_base;
+      var tags = (s.verdict ? '<span class="tag ' + (s.verdict === 'KEEP' ? '' : 'tag-warn') + '">' + esc(OUTCOMES[s.verdict] || s.verdict) + '</span>' : '') +
+        (s.grade === 'appendix' ? '<span class="tag tag-neutral">Older models</span>' : '') +
+        (s.superseded_by ? '<span class="tag tag-neutral">Replaced by a newer run</span>' : '');
+      return '<article class="report-item"><div class="report-meta"><span>' + esc(s.date) + '</span>' + tags + '</div>' +
+        '<h4>' + esc(s.title) + '</h4><p>' + esc(s.summary_plain) + '</p>' +
+        '<div class="report-meta"><a href="' + esc(base + s.report) + '" target="_blank" rel="noopener noreferrer">Report</a>' +
+        (s.reproduce ? '<a href="' + esc(base + s.reproduce) + '" target="_blank" rel="noopener noreferrer">How to reproduce</a>' : '') + '</div></article>';
+    }).join('');
+  }
+  function initReports() {
+    var done = false;
+    el('reports').addEventListener('toggle', function () {
+      if (el('reports').open && !done) { done = true; renderReports(); }
+    });
+    el('report-search').addEventListener('input', renderReports);
+    el('report-outcome').addEventListener('change', renderReports);
+    if (el('reports').open) { done = true; renderReports(); }
   }
 
   initTheme();
-  bindControls();
-
-  fetch('./data.json')
-    .then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status + ' loading data.json');
-      return r.json();
-    })
-    .then(function (data) {
-      state.data = data;
-      el('model-filter').disabled = false;
-      el('setup-filter').disabled = false;
-      renderAllBenchmarkViews();
-      renderRecipes();
-      renderStudies();
-      renderDisclosures();
-    })
-    .catch(function (err) {
-      el('benchmark-banner').innerHTML = '<strong>Could not load scoreboard data:</strong> ' + escapeHtml(err.message);
-    });
+  initGuide();
+  initCopy();
+  initJumps();
+  fetch('./data.json').then(function (res) {
+    if (!res.ok) throw new Error('data.json: HTTP ' + res.status);
+    return res.json();
+  }).then(function (data) {
+    state.data = data;
+    state.showCi = el('toggle-ci').checked;
+    initExplorer();
+    initReports();
+    var first = data.decisions.length ? data.decisions[0] : null;
+    var want = el('bench-select').value;
+    if (!data.benchmarks.some(function (b) { return b.id === want; })) want = first ? first.benchmark_id : data.benchmarks[0].id;
+    selectBench(want, state.pending && state.pending.bench === want ? state.pending.row : null);
+    state.pending = null;
+  }).catch(function (err) {
+    var note = '<p>Could not load the data file, so the chart, the table and the report list are empty. Reload the page to try again. Every pick above still links to its full report.</p>';
+    el('bench-summary').innerHTML = note;
+    el('model-control').style.display = 'none';
+    el('report-list').innerHTML = note;
+    if (window.console) console.error(err);
+  });
 })();

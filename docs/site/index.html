@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>harness-evals · Interactive Pareto Scoreboard &amp; Playbooks</title>
-  <meta name="description" content="Reproducible, receipt-backed benchmarks comparing AI agent harnesses with the model fixed: interactive Cost vs. Pass-Rate Pareto frontier, copy-paste playbooks, and all published studies." />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111827'/%3E%3Cpath d='M7 23 L13 15 L19 17 L25 9' fill='none' stroke='%2310b981' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='13' cy='15' r='2.4' fill='%23f59e0b'/%3E%3Ccircle cx='25' cy='9' r='2.6' fill='%2310b981'/%3E%3C/svg%3E" />
+  <title>Which AI model and agent harness should you use? Measured picks from harness-evals</title>
+  <meta name="description" content="Measured picks for 7 engineering jobs: which AI model and agent harness to use, why, and what to watch out for. Every number compiles from committed benchmark results." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314161a'/%3E%3Cpath d='M7 23 L13 15 L19 17 L25 9' fill='none' stroke='%2334d399' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='9' r='2.6' fill='%2334d399'/%3E%3C/svg%3E" />
   <script>
     (function () {
       var saved = null;
@@ -19,233 +19,823 @@
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <a href="#top" class="brand-name">harness-evals</a>
-        <span class="brand-tag">Interactive Scoreboard</span>
-      </div>
-      <nav class="topnav" aria-label="Primary">
-        <a href="#pareto">Pareto Frontier</a>
-        <a href="#recipes">Steal Patterns</a>
-        <a href="#studies">Published Studies</a>
-        <a href="#disclosures">Methodology</a>
-        <a class="repo-link" href="https://github.com/garrytan/g-harness-evals" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme" title="Toggle light or dark theme">
-          <span id="theme-icon" aria-hidden="true"></span>
-        </button>
+      <a href="#top" class="brand"><span class="brand-mark" aria-hidden="true"></span>harness-evals</a>
+      <nav class="topnav" aria-label="Sections">
+        <a href="#picks">Picks</a>
+        <a href="#compare">Compare</a>
+        <a href="#studies">Tests</a>
+        <a href="#patterns">Great harness</a>
+        <a href="#methods">Methods</a>
       </nav>
+      <div class="topbar-tools">
+        <a class="repo-link" href="https://github.com/garrytan/g-harness-evals" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <button type="button" id="theme-toggle" class="icon-btn" aria-label="Switch between light and dark theme"><span id="theme-icon" aria-hidden="true"></span></button>
+      </div>
     </div>
   </header>
 
   <main id="top">
-    <section class="hero">
+    <section class="hero" id="picks">
       <div class="container">
-        <p class="eyebrow">Receipt-backed AI agent harness benchmarks · Zero backend · Deterministic build</p>
-        <h1>Which agent harness solves more for less?</h1>
-        <p class="hero-lead">
-          We hold the model and tasks fixed, grade real world state and event logs rather than self-reported replies, and report 95% task-clustered bootstrap ranges.
-          Every number below compiles directly from committed results files in <code>garrytan/g-harness-evals</code>.
-        </p>
-        <div class="kpi-strip" aria-label="Repository overview">
-          <div class="kpi-card">
-            <span class="kpi-val" id="stat-benchmarks">10</span>
-            <span class="kpi-label">Interactive benchmarks</span>
+        <h1>Which AI model and agent harness should you use?</h1>
+        <p class="lede">Measured picks for 7 engineering jobs. <span class="wide-only">A harness is the program that runs the model: Claude Code, Codex, Pi and others.</span></p>
+        <div class="guide" id="guide">
+        <article class="job is-active" data-job="daily-coding">
+          <button type="button" class="job-tab" id="tab-daily-coding" aria-controls="panel-daily-coding" aria-expanded="true">
+            <span class="job-name">Daily coding agent</span>
+            <span class="job-pick">Claude Code + Claude Opus 5.5</span>
+            <span class="job-glance">88.5% pass rate at $0.63 per solved task</span>
+            <span class="job-limit">Can miss pass-rate gaps under 7.5 to 13.3 points</span>
+          </button>
+          <div class="job-panel" id="panel-daily-coding" role="region" aria-labelledby="tab-daily-coding">
+            <p class="panel-job">Daily coding agent: fix bugs and ship changes from the terminal</p>
+            <div class="panel-head">
+              <h2 class="panel-pick">Use Claude Code + Claude Opus 5.5</h2>
+              <div class="panel-actions">
+                <a class="btn btn-primary" href="#compare" data-jump="frontier-harness-2026-11" data-row="opus-cc">Compare all 8 setups</a>
+                <a class="btn" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-07-frontier-harness/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+              </div>
+            </div>
+            
+            <dl class="stat-row">
+              <div class="stat"><dt>Pass rate</dt><dd class="stat-value">88.5%</dd><dd class="stat-detail">95% range 79.8% to 96.2%, 91 of 103 tries</dd></div>
+              <div class="stat"><dt>Cost per solved task</dt><dd class="stat-value">$0.63</dd><dd class="stat-detail">95% range $0.41 to $0.89</dd></div>
+              <div class="stat"><dt>Typical time per try</dt><dd class="stat-value">4.2 min</dd><dd class="stat-detail">median, 252 seconds; rough, 4 tries shared a machine</dd></div>
+            </dl>
+            <div class="panel-block">
+              <h3>Why</h3>
+              <p>Highest pass rate of the 8 model and harness pairs in our core coding comparison, with no clear cost difference from the cheapest harness on the same model (1.03x the cost of Pi, 95% range 0.85x to 1.33x). The two models were not compared with each other here, so its 8.1-point lead over Pi + GPT-6.1 Sol is an observed difference with no head-to-head verdict. Pi + GPT-6.1 Sol costs 0.37x as much per solved task.</p>
+            </div>
+            <div class="panel-cols">
+              <div class="panel-block">
+                <h3>Choose something else when</h3>
+                <ul class="alt-list">
+              <li class="alt"><span class="alt-when">Cost matters most</span><a class="alt-use" href="#compare" data-jump="frontier-harness-2026-11" data-row="sol-pi">Pi + GPT-6.1 Sol</a><span class="alt-num">80.4% pass rate, $0.23 per solved task in this test (85.3% and $0.21 in the 11-model test, a separate run with three tries per task)</span></li>
+              <li class="alt"><span class="alt-when">Speed matters most</span><a class="alt-use" href="#compare" data-jump="frontier-harness-2026-11" data-row="opus-pi">Pi + Claude Opus 5.5</a><span class="alt-num">3.3 min per try, 81.4% pass rate, $0.62 per solved task</span></li>
+              <li class="alt"><span class="alt-when">You already use Codex</span><a class="alt-use" href="#compare" data-jump="frontier-harness-2026-11" data-row="sol-codex">Codex + GPT-6.1 Sol</a><span class="alt-num">83.7% pass rate, $0.31 per solved task, 1.35x the cost of Pi on the same model</span></li>
+              <li class="alt"><span class="alt-when">Weakest here</span><a class="alt-use" href="#compare" data-jump="frontier-harness-2026-11" data-row="opus-openclaw">OpenClaw + Claude Opus 5.5</a><span class="alt-num">76.0% pass rate, clearly lower pass rate than Claude Code. That verdict turns into too close to call if provider refusals are removed or the outage reruns are classified the other way</span></li>
+                </ul>
+              </div>
+              <div class="panel-block">
+                <h3>Watch out</h3>
+                <ul class="watch-list">
+                  <li>These are public practice tasks, not a held-back test set. 23 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 7.5 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed.</li>
+                  <li>Cost per solved task leaves out 351 runs that hit a GitHub outage and were rerun. The report also gives the figure with all spend.</li>
+                  <li>Measured in November 2026 on Claude Opus 5.5 and GPT-6.1 Sol, every harness installed as it ships, with no add-ons, at the same high reasoning effort.</li>
+                </ul>
+              </div>
+            </div>
+            <p class="panel-meta"><strong>Tested:</strong> November 2026, 52 public Terminal-Bench 2.1 tasks. <strong>How this pick is chosen:</strong> Among the setups that share rank 1 on cost per solved task for their model (no other harness on that model is clearly cheaper; see Methods), the one with the highest pass rate. <strong>Conflict of interest:</strong> The authors' <a href="#conflicts">disclosed ties</a> cover OpenClaw and OpenAI, named on this card.</p>
           </div>
-          <div class="kpi-card">
-            <span class="kpi-val" id="stat-setups">91</span>
-            <span class="kpi-label">Benchmark rows (87 distinct runs)</span>
+        </article>
+        <article class="job" data-job="lowest-cost">
+          <button type="button" class="job-tab" id="tab-lowest-cost" aria-controls="panel-lowest-cost" aria-expanded="false">
+            <span class="job-name">Lowest cost per solved task</span>
+            <span class="job-pick">Pi + GPT-6.1 Sol</span>
+            <span class="job-glance">$0.21 per solved task, kept up with Claude Opus 5.5</span>
+            <span class="job-limit">The $0.075 setup (76.3%) was not shown to keep up</span>
+          </button>
+          <div class="job-panel" id="panel-lowest-cost" role="region" aria-labelledby="tab-lowest-cost">
+            <p class="panel-job">Lowest cost per solved task: high-volume coding where the bill matters</p>
+            <div class="panel-head">
+              <h2 class="panel-pick">Use Pi + GPT-6.1 Sol</h2>
+              <div class="panel-actions">
+                <a class="btn btn-primary" href="#compare" data-jump="frontier-shootout-2026-11-tb" data-row="sol-pi">Compare all 33 setups</a>
+                <a class="btn" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-16-frontier-shootout/README.md" target="_blank" rel="noopener noreferrer">Full report</a>
+              </div>
+            </div>
+            
+            <dl class="stat-row">
+              <div class="stat"><dt>Cost per solved task</dt><dd class="stat-value">$0.21</dd><dd class="stat-detail">95% range $0.16 to $0.27</dd></div>
+              <div class="stat"><dt>Pass rate</dt><dd class="stat-value">85.3%</dd><dd class="stat-detail">95% range 76.9% to 92.3%, 133 of 156 tries</dd></div>
+              <div class="stat"><dt>Claude Opus 5.5 in Pi</dt><dd class="stat-value">$0.55</dd><dd class="stat-detail">per solved task, 80.1% pass rate</dd></div>
+            </dl>
+            <div class="panel-block">
+              <h3>Why</h3>
+              <p>Cheapest of the 8 setups on other models whose pass rate held up against Claude Opus 5.5 (no more than 10 points lower in the same harness), and cheaper than all 4 Claude Opus 5.5 setups, out of 33 setups across 11 models.</p>
+            </div>
+            <div class="panel-cols">
+              <div class="panel-block">
+                <h3>Choose something else when</h3>
+                <ul class="alt-list">
+              <li class="alt"><span class="alt-when">You want the lowest price and can accept a pass rate not shown to keep up with Claude Opus 5.5</span><a class="alt-use" href="#compare" data-jump="frontier-shootout-2026-11-tb" data-row="deepseek-pi">Pi + DeepSeek V4.1 Flash 1017</a><span class="alt-num">$0.075 per solved task, 76.3% pass rate, too close to call against Claude Opus 5.5</span></li>
+              <li class="alt"><span class="alt-when">You want the highest pass rate measured</span><a class="alt-use" href="#compare" data-jump="frontier-shootout-2026-11-tb" data-row="astra-pi">Pi + GPT-6 Astra</a><span class="alt-num">87.8% pass rate, $1.17 per solved task</span></li>
+                </ul>
+              </div>
+              <div class="panel-block">
+                <h3>Watch out</h3>
+                <ul class="watch-list">
+                  <li>A provider safety-filter stop counts as a fail. Stops hit more than 5% of tries in every Claude Opus 5.5, Claude Fable 5.2, Gemini 4 Carbon and Gemini 4 Hydrogen setup (6.4% to 16.7%).</li>
+                  <li>If tries stopped by a provider safety filter are left out, this setup's verdict against Claude Opus 5.5 changes from keeps up to too close to call.</li>
+                  <li>These are public practice tasks, not a held-back test set. This test could not reliably detect pass-rate gaps smaller than 6.7 to 19.9 points, depending on the pair compared. A smaller gap can be real and still be missed.</li>
+                  <li>The fixed-model harness test, a separate run with two tries per task, measured this same setup at 80.4% and $0.23. Numbers from different tests do not line up exactly.</li>
+                </ul>
+              </div>
+            </div>
+            <p class="panel-meta"><strong>Tested:</strong> November 2026, 52 public Terminal-Bench 2.1 tasks. <strong>How this pick is chosen:</strong> Lowest cost per solved task among setups that either run Claude Opus 5.5 or passed the planned check that their pass rate is no more than 10 points below Claude Opus 5.5 in the same harness. <strong>Conflict of interest:</strong> The authors' <a href="#conflicts">disclosed ties</a> cover OpenAI, named on this card.</p>
           </div>
-          <div class="kpi-card">
-            <span class="kpi-val" id="stat-studies">70</span>
-            <span class="kpi-label">Published reports (23 frontier)</span>
+        </article>
+        <article class="job" data-job="gemini-neon">
+          <button type="button" class="job-tab" id="tab-gemini-neon" aria-controls="panel-gemini-neon" aria-expanded="false">
+            <span class="job-name">Coding on Gemini 4 Neon</span>
+            <span class="job-pick">Pi + Gemini 4 Neon</span>
+            <span class="job-glance">$1.16 per solved task, cheapest of 4 harnesses</span>
+            <span class="job-limit">13.5% of tries hit safety blocks; worst-case cost favours Hermes Agent</span>
+          </button>
+          <div class="job-panel" id="panel-gemini-neon" role="region" aria-labelledby="tab-gemini-neon">
+            <p class="panel-job">Coding on Gemini 4 Neon: you have chosen Gemini and need a harness</p>
+            <div class="panel-head">
+              <h2 class="panel-pick">Use Pi + Gemini 4 Neon</h2>
+              <div class="panel-actions">
+                <a class="btn btn-primary" href="#compare" data-jump="gemini-neon-scoreboard-2026-12" data-row="neon-pi">Compare all 4 setups</a>
+                <a class="btn" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+              </div>
+            </div>
+            
+            <dl class="stat-row">
+              <div class="stat"><dt>Cost per solved task</dt><dd class="stat-value">$1.16</dd><dd class="stat-detail">95% range $0.92 to $1.47; $1.98 if every blocked or timed-out call and every replaced first attempt is charged in full (upper bound)</dd></div>
+              <div class="stat"><dt>Pass rate</dt><dd class="stat-value">74.0%</dd><dd class="stat-detail">95% range 63.5% to 84.6%, 76 of 103 tries</dd></div>
+              <div class="stat"><dt>Typical time per try</dt><dd class="stat-value">9.8 min</dd><dd class="stat-detail">median, 590 seconds</dd></div>
+            </dl>
+            <div class="panel-block">
+              <h3>Why</h3>
+              <p>Lowest cost per solved task of the 4 harnesses we ran on Gemini 4 Neon, and its pass rate keeps up with Gemini CLI (pass rate no more than 15 points lower). That cost counts metered token use. Our meter also set aside a full charge for 97 calls that Gemini blocked or that timed out with no usage reported; if every one of them is charged in full and replaced first attempts are added, an upper bound and not Google's bill, Hermes Agent cost less.</p>
+            </div>
+            <div class="panel-cols">
+              <div class="panel-block">
+                <h3>Choose something else when</h3>
+                <ul class="alt-list">
+              <li class="alt"><span class="alt-when">You want the highest pass rate measured</span><a class="alt-use" href="#compare" data-jump="gemini-neon-scoreboard-2026-12" data-row="neon-gemini-cli">Gemini CLI + Gemini 4 Neon</a><span class="alt-num">76.9% pass rate, $1.46 per solved task, 1.26x the cost of Pi (95% range 1.12x to 1.41x)</span></li>
+              <li class="alt"><span class="alt-when">You budget for the worst case, every blocked or timed-out call charged in full</span><a class="alt-use" href="#compare" data-jump="gemini-neon-scoreboard-2026-12" data-row="neon-hermes">Hermes Agent + Gemini 4 Neon</a><span class="alt-num">$1.72 per solved task at that upper bound (Pi: $1.98), 73.1% pass rate, $1.31 per solved task on metered use</span></li>
+              <li class="alt"><span class="alt-when">Most expensive here</span><a class="alt-use" href="#compare" data-jump="gemini-neon-scoreboard-2026-12" data-row="neon-openclaw">OpenClaw + Gemini 4 Neon</a><span class="alt-num">70.2% pass rate, $1.62 per solved task, 1.40x the cost of Pi (95% range 1.18x to 1.68x). 7 of its tries stopped at a spending cap; counted as fails its pass rate is 66.3% and its verdict is inconclusive</span></li>
+                </ul>
+              </div>
+              <div class="panel-block">
+                <h3>Watch out</h3>
+                <ul class="watch-list">
+                  <li>Gemini's safety filter blocked at least one request in 7.7% to 13.5% of tries on every harness (13.5% on Pi). A blocked try that does not recover counts as a failed try.</li>
+                  <li>The $1.16 is metered token use. It leaves out 97 calls that Gemini blocked or that timed out without reporting usage, which our meter set aside at the full reserved price. Charging all of them in full, and adding first attempts that were later rerun, is an upper bound, not Google's bill: $2.31 on Gemini CLI, $1.98 on Pi, $1.72 on Hermes Agent, $2.57 on OpenClaw per solved task.</li>
+                  <li>These are public practice tasks, not a held-back test set. 32 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 11.6 to 13.8 points, depending on the pair compared. A smaller gap can be real and still be missed.</li>
+                </ul>
+              </div>
+            </div>
+            <p class="panel-meta"><strong>Tested:</strong> December 2026, 52 public Terminal-Bench 2.1 tasks. <strong>How this pick is chosen:</strong> The harness that holds rank 1 on cost per solved task for Gemini 4 Neon (no other harness on that model is clearly cheaper; see Methods). <strong>Conflict of interest:</strong> The authors' <a href="#conflicts">disclosed ties</a> cover OpenClaw and Hermes, named on this card.</p>
           </div>
-          <div class="kpi-card">
-            <span class="kpi-val" id="stat-recipes">4</span>
-            <span class="kpi-label">Verified copy-paste recipes</span>
+        </article>
+        <article class="job" data-job="code-review">
+          <button type="button" class="job-tab" id="tab-code-review" aria-controls="panel-code-review" aria-expanded="false">
+            <span class="job-name">Automated PR code review</span>
+            <span class="job-pick">Claude Code + Claude Opus 5.5</span>
+            <span class="job-glance">With gstack /review: 35.5% of proven bugs caught, 22.0% plain</span>
+            <span class="job-limit">10.94x cost per catch; false alarms not judged; authors' own tool</span>
+          </button>
+          <div class="job-panel" id="panel-code-review" role="region" aria-labelledby="tab-code-review">
+            <p class="panel-job">Automated PR code review: catch real bugs before merge</p>
+            <div class="panel-head">
+              <h2 class="panel-pick">Use Claude Code + Claude Opus 5.5</h2>
+              <div class="panel-actions">
+                <a class="btn btn-primary" href="#compare" data-jump="review-proven-bugs-2026-12" data-row="h1-told">Compare all 9 setups</a>
+                <a class="btn" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-review-proven-bugs/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+              </div>
+            </div>
+            <p class="panel-note">Told to run /review, the review workflow in gstack (workflow skills for coding agents).</p>
+            <dl class="stat-row">
+              <div class="stat"><dt>Proven bugs caught</dt><dd class="stat-value">35.5%</dd><dd class="stat-detail">50 of 141 pull requests with a test-proven bug</dd></div>
+              <div class="stat"><dt>Gain over a plain review</dt><dd class="stat-value">+13.5 points</dd><dd class="stat-detail">95% range +8.6 to +18.5; plain review caught 22.0%</dd></div>
+              <div class="stat"><dt>Cost per caught bug</dt><dd class="stat-value">$16.98</dd><dd class="stat-detail">plain review: $1.55 (10.94x)</dd></div>
+            </dl>
+            <div class="panel-block">
+              <h3>Why</h3>
+              <p>Telling Claude Code to run the /review workflow caught more real, test-proven bugs than a plain &quot;review this pull request&quot; prompt on the same model, across 141 merged open-source pull requests. The extra catches are expensive and slow: 10.94x the cost per caught bug of a plain review, and a typical review took 9.9 min against 58 s.</p>
+            </div>
+            <div class="panel-cols">
+              <div class="panel-block">
+                <h3>Choose something else when</h3>
+                <ul class="alt-list">
+              <li class="alt"><span class="alt-when">You want the most bugs caught by a plain review</span><a class="alt-use" href="#compare" data-jump="review-proven-bugs-2026-12" data-row="h2-plain">Codex + GPT-6.2 Sol, plain review</a><span class="alt-num">27.0% of bugs caught, $0.91 per caught bug</span></li>
+              <li class="alt"><span class="alt-when">Lowest cost per caught bug matters most</span><a class="alt-use" href="#compare" data-jump="review-proven-bugs-2026-12" data-row="h3-plain">QM + Claude Opus 5.5, plain review</a><span class="alt-num">17.0% of bugs caught, $0.78 per caught bug</span></li>
+              <li class="alt"><span class="alt-when">No measured gain</span><a class="alt-use" href="#compare" data-jump="review-proven-bugs-2026-12" data-row="h1-installed">Installing the skill without telling the agent to run it</a><span class="alt-num">No clear change in bug-catch rate against a plain review: +3.5 points (95% range -2.1 to +9.6), at 2.22x the cost per caught bug</span></li>
+                </ul>
+              </div>
+              <div class="panel-block">
+                <h3>Watch out</h3>
+                <ul class="watch-list">
+                  <li>Even the best setup missed 91 of 141 proven bugs.</li>
+                  <li>The study's overall verdict is inconclusive: 25 of the 48 pull requests chosen as bug-free controls turned out to contain real bugs. That left 23 clean ones, fewer than the 40 the plan needed to judge false alarms.</li>
+                </ul>
+              </div>
+            </div>
+            <p class="panel-meta"><strong>Tested:</strong> December 2026, 141 merged pull requests with a test-proven bug. <strong>How this pick is chosen:</strong> The setup with the highest share of test-proven bugs caught. <strong>Conflict of interest:</strong> gstack is Garry Tan's own project. The authors' <a href="#conflicts">disclosed ties</a> also cover QM and OpenAI, named on this card.</p>
           </div>
+        </article>
+        <article class="job" data-job="team-chat">
+          <button type="button" class="job-tab" id="tab-team-chat" aria-controls="panel-team-chat" aria-expanded="false">
+            <span class="job-name">Multi-user team chat agent</span>
+            <span class="job-pick">Claude Code + Claude Opus 5.5</span>
+            <span class="job-glance">$0.21 per solved task, 40 s per try</span>
+            <span class="job-limit">Small test, no pass-rate difference confirmed</span>
+          </button>
+          <div class="job-panel" id="panel-team-chat" role="region" aria-labelledby="tab-team-chat">
+            <p class="panel-job">Multi-user team chat agent: one bot answering several people, with memory</p>
+            <div class="panel-head">
+              <h2 class="panel-pick">Use Claude Code + Claude Opus 5.5</h2>
+              <div class="panel-actions">
+                <a class="btn btn-primary" href="#compare" data-jump="matrix-mu-2026-11" data-row="claude-code-opus-none-mu-v03-dev">Compare all 7 setups</a>
+                <a class="btn" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-04-matrix-mu/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+              </div>
+            </div>
+            
+            <dl class="stat-row">
+              <div class="stat"><dt>Cost per solved task</dt><dd class="stat-value">$0.21</dd><dd class="stat-detail">95% range $0.16 to $0.28</dd></div>
+              <div class="stat"><dt>Pass rate</dt><dd class="stat-value">80.0%</dd><dd class="stat-detail">95% range 62.5% to 95.0%, 64 of 80 tries. Regraded after a published correction; first published as 76.3%. <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/corrections/2026-11-09/README.md" target="_blank" rel="noopener noreferrer">Correction of 2026-11-09</a></dd></div>
+              <div class="stat"><dt>Typical time per try</dt><dd class="stat-value">40 s</dd><dd class="stat-detail">median, 40 seconds, including our test rig starting and stopping the harness; 39.0 s of that is the harness working</dd></div>
+            </dl>
+            <div class="panel-block">
+              <h3>Why</h3>
+              <p>Each harness answered as the bot in a simulated company chat, with several people writing to it in turn. None of the planned harness comparisons found a pass-rate difference, so choose on cost and speed. Claude Code shows no clear cost difference from the cheapest harness on Claude Opus 5.5 (1.15x the cost of QM (Pi loop), 95% range 0.92x to 1.45x). On speed, the published 40 s per try includes our test rig starting and stopping the harness. Counting only the time the harness was working on a task, QM (Pi loop) took 24.0 s against 39.0 s for Claude Code. Time to a single reply was not measured.</p>
+            </div>
+            <div class="panel-cols">
+              <div class="panel-block">
+                <h3>Choose something else when</h3>
+                <ul class="alt-list">
+              <li class="alt"><span class="alt-when">You want the lowest cost on Claude Opus 5.5 or the least working time</span><a class="alt-use" href="#compare" data-jump="matrix-mu-2026-11" data-row="qm-pi-opus-none-mu-v03-dev">QM (Pi loop) + Claude Opus 5.5</a><span class="alt-num">75.0% pass rate, $0.18 per solved task, 24.0 s of working time per task</span></li>
+              <li class="alt"><span class="alt-when">Higher pass-rate estimate, difference not confirmed</span><a class="alt-use" href="#compare" data-jump="matrix-mu-2026-11" data-row="hermes-opus-none-mu-v03-dev">Hermes Agent + Claude Opus 5.5</a><span class="alt-num">82.5% pass rate, $0.23 per solved task, 1.30x the cost of QM (Pi loop) on the same model (95% range 1.03x to 1.57x), 65 s per try</span></li>
+              <li class="alt"><span class="alt-when">Higher pass-rate estimate, difference not confirmed</span><a class="alt-use" href="#compare" data-jump="matrix-mu-2026-11" data-row="openclaw-opus-none-mu-v03-dev">OpenClaw + Claude Opus 5.5 at its default settings</a><span class="alt-num">86.3% pass rate, $0.40 per solved task, 2.22x the cost of QM (Pi loop) on the same model (95% range 1.74x to 2.74x), 1.7 min per try</span></li>
+              <li class="alt"><span class="alt-when">You run GPT-6.1 Sol</span><a class="alt-use" href="#compare" data-jump="matrix-mu-2026-11" data-row="codex-sol-none-mu-v03-dev">Codex + GPT-6.1 Sol</a><span class="alt-num">71.3% pass rate, $0.17 per solved task, no clear cost difference from OpenClaw on the same model (1.02x its cost on the tasks both ran, 95% range 0.95x to 1.12x)</span></li>
+                </ul>
+              </div>
+              <div class="panel-block">
+                <h3>Watch out</h3>
+                <ul class="watch-list">
+                  <li>Small test: 20 public tasks, 14 of which came out the same for every setup. It could not detect pass-rate gaps smaller than 7.7 to 14.2 points.</li>
+                  <li>Each harness ran with its own default thinking settings, so these rows mix harness design with how hard the model was asked to think.</li>
+                  <li>No harness keeps one person's private notes out of another person's answer by itself. That takes access rules in the memory store: see the rule on private notes under &quot;What makes a great harness&quot;.</li>
+                </ul>
+              </div>
+            </div>
+            <p class="panel-meta"><strong>Tested:</strong> November 2026, 20 public multi-user tasks. <strong>How this pick is chosen:</strong> Among the setups that share rank 1 on cost per solved task for their model (no other harness on that model is clearly cheaper; see Methods), the one with the highest pass rate. <strong>Conflict of interest:</strong> QM is a project of Y Combinator, which Garry Tan runs. The authors' <a href="#conflicts">disclosed ties</a> also cover OpenClaw, Hermes and OpenAI, named on this card.</p>
+          </div>
+        </article>
+        <article class="job" data-job="long-sessions">
+          <button type="button" class="job-tab" id="tab-long-sessions" aria-controls="panel-long-sessions" aria-expanded="false">
+            <span class="job-name">Long sessions under a tight context cap</span>
+            <span class="job-pick">Fold old tool output by fixed rules</span>
+            <span class="job-glance">OpenClaw + GPT-6.2 Sol: 0.67x the cost of built-in compaction</span>
+            <span class="job-limit">OpenClaw only, input capped at 64,000 tokens</span>
+          </button>
+          <div class="job-panel" id="panel-long-sessions" role="region" aria-labelledby="tab-long-sessions">
+            <p class="panel-job">Long sessions under a tight context cap: keep working when the context window fills up</p>
+            <div class="panel-head">
+              <h2 class="panel-pick">Fold old tool output by fixed rules</h2>
+              <div class="panel-actions">
+                <a class="btn btn-primary" href="#compare" data-jump="context-folding-2026-12" data-row="oc-sol-fold-64k">Compare all 5 setups</a>
+                <a class="btn" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-30-context-folding/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+              </div>
+            </div>
+            <p class="panel-note">Measured on OpenClaw + GPT-6.2 Sol and OpenClaw + Claude Opus 5.5, in place of built-in compaction. This is a technique result on one harness, not a harness comparison.</p>
+            <dl class="stat-row">
+              <div class="stat"><dt>Cost per solved issue</dt><dd class="stat-value">$1.44</dd><dd class="stat-detail">built-in compaction: $2.16 (0.67x, 95% range 0.53x to 0.82x)</dd></div>
+              <div class="stat"><dt>Pass rate</dt><dd class="stat-value">39.1%</dd><dd class="stat-detail">119 of 304 tries; built-in compaction: 38.8%</dd></div>
+              <div class="stat"><dt>Pass-rate change</dt><dd class="stat-value">+0.3 points</dd><dd class="stat-detail">95% range -4.6 to +5.6: no clear change</dd></div>
+            </dl>
+            <div class="panel-block">
+              <h3>Why</h3>
+              <p>On OpenClaw + GPT-6.2 Sol, replacing OpenClaw's built-in compaction with rule-based folding (old, finished tool output is folded into a short note the agent can reopen) cut the cost per solved issue without a clear change in pass rate, and the saving held on Claude Opus 5.5 too. It is the cheapest tested setup you can ship today.</p>
+            </div>
+            <div class="panel-cols">
+              <div class="panel-block">
+                <h3>Choose something else when</h3>
+                <ul class="alt-list">
+              <li class="alt"><span class="alt-when">You run Claude Opus 5.5</span><a class="alt-use" href="#compare" data-jump="context-folding-2026-12" data-row="oc-opus-fold-64k">OpenClaw + Claude Opus 5.5, same rule-based folding</a><span class="alt-num">0.78x the cost per solved issue of built-in compaction (95% range 0.65x to 0.93x), 49.9% pass rate against 48.9% on the same issues</span></li>
+              <li class="alt"><span class="alt-when">Your harness can rebuild the current turn on demand</span><a class="alt-use" href="#compare" data-jump="context-folding-2026-12" data-row="oc-sol-api-64k">OpenClaw + GPT-6.2 Sol, with a compaction tool the model calls when warned its context is nearly full</a><span class="alt-num">0.48x the cost per solved issue of built-in compaction (95% range 0.36x to 0.62x), 46.1% pass rate against 38.2% on the same issues (+7.9 points, 95% range +0.7 to +15.8)</span></li>
+                </ul>
+              </div>
+              <div class="panel-block">
+                <h3>Watch out</h3>
+                <ul class="watch-list">
+                  <li>Measured only on OpenClaw, with input deliberately capped at 64,000 tokens. Other harnesses and full context windows were not tested.</li>
+                  <li>The model-called compaction tool scored better still, but OpenClaw could not yet rebuild a turn in progress, so the test applied each compaction with a workaround. It was also tested on GPT-6.2 Sol only.</li>
+                  <li>16 tries that never ran were rerun after the results were in, a change the report discloses. The report's worst-case bounds without them reach the same decisions.</li>
+                </ul>
+              </div>
+            </div>
+            <p class="panel-meta"><strong>Tested:</strong> December 2026, 76 real GitHub issues. <strong>How this pick is chosen:</strong> Lowest cost per solved issue among the tested setups that need no harness change before production use. <strong>Conflict of interest:</strong> The authors' <a href="#conflicts">disclosed ties</a> cover OpenClaw and OpenAI, named on this card.</p>
+          </div>
+        </article>
+        <article class="job" data-job="return-to-repo">
+          <button type="button" class="job-tab" id="tab-return-to-repo" aria-controls="panel-return-to-repo" aria-expanded="false">
+            <span class="job-name">Returning to a repo days later</span>
+            <span class="job-pick">Keep plain Markdown project notes</span>
+            <span class="job-glance">Codex + GPT-6.2 Sol: memory checks 84.7%, no notes 41.2%</span>
+            <span class="job-limit">Small test, simulated days between sessions</span>
+          </button>
+          <div class="job-panel" id="panel-return-to-repo" role="region" aria-labelledby="tab-return-to-repo">
+            <p class="panel-job">Returning to a repo days later: pick up where the last session left off</p>
+            <div class="panel-head">
+              <h2 class="panel-pick">Keep plain Markdown project notes</h2>
+              <div class="panel-actions">
+                <a class="btn btn-primary" href="#compare" data-jump="return-to-project-2026-12" data-row="codex-sol-files">Compare all 8 setups</a>
+                <a class="btn" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-return-to-project/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+              </div>
+            </div>
+            <p class="panel-note">Measured in Codex + GPT-6.2 Sol and Claude Code + Claude Opus 5.5; Codex + GPT-6.2 Sol scored highest. This is a technique result, not a harness comparison.</p>
+            <dl class="stat-row">
+              <div class="stat"><dt>Return score with notes</dt><dd class="stat-value">84.7%</dd><dd class="stat-detail">share of three memory checks passed, counted only when the bug is also fixed; 95% range 70.4% to 96.8%; no memory: 41.2%</dd></div>
+              <div class="stat"><dt>Full passes with notes</dt><dd class="stat-value">79.2%</dd><dd class="stat-detail">57 of 72 tries; no memory: 0 of 72</dd></div>
+              <div class="stat"><dt>Cost per full pass</dt><dd class="stat-value">$0.66</dd><dd class="stat-detail">lowest of the setups tested</dd></div>
+            </dl>
+            <div class="panel-block">
+              <h3>Why</h3>
+              <p>Telling the agent to record decisions, failed approaches and open work in plain Markdown files is what made the difference when it came back days later. A full pass means it fixed the bug and passed every memory check on the same try. The return score is the share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.</p>
+            </div>
+            <div class="panel-cols">
+              <div class="panel-block">
+                <h3>Choose something else when</h3>
+                <ul class="alt-list">
+              <li class="alt"><span class="alt-when">You use Claude Code</span><a class="alt-use" href="#compare" data-jump="return-to-project-2026-12" data-row="cc-opus-files">Claude Code + Claude Opus 5.5, same plain notes</a><span class="alt-num">72.2% full passes, $1.11 per full pass</span></li>
+              <li class="alt"><span class="alt-when">No measured gain</span><a class="alt-use" href="#compare" data-jump="return-to-project-2026-12" data-row="cc-opus-gbrain">A memory database (gbrain) instead of notes in Claude Code</a><span class="alt-num">No clear change in return score against plain notes: +0.9 points (95% range -7.4 to +10.2)</span></li>
+              <li class="alt-skip"><span class="alt-when">Skip</span><a class="alt-use" href="#compare" data-jump="return-to-project-2026-12" data-row="codex-sol-gbrain">A memory database (gbrain) instead of notes in Codex</a><span class="alt-num">Return score -26.9 points against plain notes (95% range -38.0 to -16.7)</span></li>
+                </ul>
+              </div>
+              <div class="panel-block">
+                <h3>Watch out</h3>
+                <ul class="watch-list">
+                  <li>Small sealed test: 24 Python tasks, 3 tries each, so the ranges are wide.</li>
+                  <li>In Claude Code, built-in auto-memory also persisted across sessions on every memory setup.</li>
+                  <li>The days were simulated: three fresh sessions on a repository that had moved on, labelled day 1, day 3 and day 8, not real elapsed time.</li>
+                </ul>
+              </div>
+            </div>
+            <p class="panel-meta"><strong>Tested:</strong> December 2026, 24 sealed Python tasks. <strong>How this pick is chosen:</strong> The setup with the highest full-pass rate. It also has the lowest cost per full pass. <strong>Conflict of interest:</strong> gbrain is Garry Tan's own project. The authors' <a href="#conflicts">disclosed ties</a> also cover OpenAI, named on this card.</p>
+          </div>
+        </article>
+          <div class="guide-fill" aria-hidden="true"></div>
+        </div>
+        <p class="guide-foot"><span class="narrow-only">A harness is the program that runs the model: Claude Code, Codex, Pi and others. </span>Each pick comes from one test and is chosen by a stated rule, not by hand. Numbers from different tests cannot be compared with each other. Tested November 2026 to December 2026. The authors have ties to some of these tools: <a href="#conflicts">conflicts of interest</a>.</p>
+      </div>
+    </section>
+
+    <section class="section" id="compare">
+      <div class="container">
+        <div class="section-head">
+          <h2>Compare every setup we measured</h2>
+          <p>A setup is one model in one harness. Up and to the left is better: more tasks solved, for less money. Pick a test, then a point or a row.</p>
+        </div>
+        <div class="explorer">
+          <div class="explorer-controls">
+            <label class="control">
+              <span class="control-label">Test</span>
+              <select id="bench-select" class="select-input" aria-label="Choose a test">
+                <option value="frontier-shootout-2026-11-tb">Coding: 11 models compared</option>
+                <option value="frontier-harness-2026-11" selected>Coding: harnesses on a fixed model</option>
+                <option value="frontier-shootout-2026-11-qm">Coding: QM added</option>
+                <option value="frontier-shootout-2026-11-fresh">Coding: fresh GitHub issues</option>
+                <option value="matrix-mu-2026-11">Team chat: harnesses compared</option>
+                <option value="waterfall-frontier-2026-11">Team chat: where the money goes</option>
+                <option value="gemini-neon-scoreboard-2026-12">Coding: Gemini 4 Neon</option>
+                <option value="return-to-project-2026-12">Memory: returning to a repo</option>
+                <option value="review-proven-bugs-2026-12">Code review: catching proven bugs</option>
+                <option value="context-folding-2026-12">Context: long sessions under a cap</option>
+              </select>
+            </label>
+            <label class="control" id="model-control">
+              <span class="control-label">Model</span>
+              <select id="model-filter" class="select-input" aria-label="Show one model"></select>
+            </label>
+            <label class="check"><input type="checkbox" id="toggle-ci" /> <span>Show 95% ranges on every point</span></label>
+          </div>
+          <div class="explorer-summary" id="bench-summary" aria-live="polite"></div>
+          <div class="explorer-grid">
+            <figure class="chart-card">
+              <div id="chart-legend" class="chart-legend"></div>
+              <div id="chart-wrap" class="chart-wrap">
+                <svg id="chart" role="img" aria-label="Cost against pass rate for every setup in the selected test"></svg>
+                <div id="chart-tip" class="chart-tip" role="status" hidden></div>
+              </div>
+              <figcaption id="chart-caption" class="chart-caption"></figcaption>
+            </figure>
+            <aside class="detail-card" id="detail" aria-live="polite"></aside>
+          </div>
+          <div class="table-card">
+            <div class="table-scroll">
+              <label class="control table-sort">
+                <span class="control-label">Sort rows by</span>
+                <select id="sort-select" class="select-input" aria-label="Sort rows by"></select>
+              </label>
+              <table id="rows-table" class="rows-table">
+                <thead><tr id="rows-head"></tr></thead>
+                <tbody id="rows-body"></tbody>
+              </table>
+            </div>
+            <p class="table-note" id="table-note"></p>
+          </div>
+          <details class="fine-print" id="fine-print">
+            <summary id="fine-print-summary">Statistics and caveats for this test, exact wording</summary>
+            <div id="fine-print-body" class="fine-print-body"></div>
+          </details>
         </div>
       </div>
     </section>
 
-    <section id="pareto" class="section">
+    <section class="section section-alt" id="studies">
       <div class="container">
         <div class="section-head">
-          <div>
-            <h2>Cost vs. Pass-Rate Pareto Frontier</h2>
-            <p class="section-sub">
-              Upper-left is better: lower cost per solved task and higher pass rate.
-              <strong>Never compare numbers across different benchmarks</strong>: switch benchmarks below to inspect each controlled run on its own scale.
-            </p>
-          </div>
-          <div class="chart-toggles" role="group" aria-label="Chart options">
-            <label class="toggle-chip"><input type="checkbox" id="toggle-frontier" checked /> Pareto line</label>
-            <label class="toggle-chip"><input type="checkbox" id="toggle-ci" checked /> 95% intervals</label>
-            <label class="toggle-chip"><input type="checkbox" id="toggle-log" /> Log cost axis</label>
-          </div>
+          <h2>The 10 tests in plain English</h2>
+          <p>Each card is one test: the question, the answer with its numbers, how it ran, and its biggest limit.</p>
         </div>
-
-        <div class="controls-panel">
-          <div class="control-row">
-            <span class="control-label">Category</span>
-            <div id="category-tabs" class="pill-group" role="tablist" aria-label="Benchmark categories"></div>
+        <div class="study-grid">
+        <article class="study-card" id="study-frontier-shootout-2026-11-tb">
+          <p class="study-name">Coding: 11 models compared</p>
+          <h3>Which model should a coding agent run, and does the harness change the answer?</h3>
+          <p class="study-answer">The top is crowded: 21 of the other 32 setups have pass-rate ranges that overlap the best one (Pi + GPT-6 Astra, 87.8%). Cost separates them, from $0.075 (Pi + DeepSeek V4.1 Flash 1017) to $3.59 (OpenClaw + Grok 4.7) per solved task.</p>
+          <p class="study-how">33 setups (11 models, 8 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, November 2026. Every harness ran at the same high reasoning effort.</p>
+          <p class="study-limit"><strong>Limit:</strong> A provider safety-filter stop counts as a fail. Stops hit more than 5% of tries in every Claude Opus 5.5, Claude Fable 5.2, Gemini 4 Carbon and Gemini 4 Hydrogen setup (6.4% to 16.7%).</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare" data-jump="frontier-shootout-2026-11-tb" data-row="sol-pi">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-16-frontier-shootout/README.md" target="_blank" rel="noopener noreferrer">Full report</a>
           </div>
-          <div class="control-row">
-            <span class="control-label">Benchmark</span>
-            <div id="benchmark-tabs" class="pill-group" role="tablist" aria-label="Benchmarks in category"></div>
+        </article>
+        <article class="study-card" id="study-frontier-harness-2026-11">
+          <p class="study-name">Coding: harnesses on a fixed model</p>
+          <h3>With the model held fixed, which harness solves more for less?</h3>
+          <p class="study-answer">Rank 1 on cost per solved task: Claude Code and Pi on Claude Opus 5.5; Pi on GPT-6.1 Sol. OpenClaw + Claude Opus 5.5 fell clearly behind on pass rate.</p>
+          <p class="study-how">8 setups (2 models, 5 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, November 2026. Every harness ran at the same high reasoning effort.</p>
+          <p class="study-limit"><strong>Limit:</strong> These are public practice tasks, not a held-back test set. 23 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 7.5 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed.</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare" data-jump="frontier-harness-2026-11" data-row="opus-cc">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-07-frontier-harness/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
           </div>
-          <div class="control-row control-grid-2">
-            <div class="select-wrap">
-              <label for="model-filter" class="control-label">Model</label>
-              <select id="model-filter" class="select-input" disabled></select>
-            </div>
-            <div class="select-wrap">
-              <label for="setup-filter" class="control-label">Harness / Setup</label>
-              <select id="setup-filter" class="select-input" disabled></select>
-            </div>
+        </article>
+        <article class="study-card" id="study-frontier-shootout-2026-11-qm">
+          <p class="study-name">Coding: QM added</p>
+          <h3>Does the QM harness keep up with the others on coding tasks?</h3>
+          <p class="study-answer">Yes on pass rate: QM solved 82.7% on Claude Opus 5.5, and it keeps up with Hermes Agent, OpenClaw and Pi (pass rate no more than 10 points lower). It cost $0.76 per solved task, 1.40x the cheapest harness on the same model.</p>
+          <p class="study-how">5 setups (1 model, 5 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, November 2026. Every harness ran at the same high reasoning effort.</p>
+          <p class="study-limit"><strong>Limit:</strong> QM's tries ran 4 to 8 days after the comparators' (2026-11-20 to 2026-11-23).</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare" data-jump="frontier-shootout-2026-11-qm">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-21-qm-shootout-followup/README.md" target="_blank" rel="noopener noreferrer">Full report</a>
           </div>
-        </div>
-
-        <div id="benchmark-banner" class="benchmark-banner"></div>
-
-        <div class="chart-workspace">
-          <div class="chart-card">
-            <div class="chart-header">
-              <div id="chart-legend" class="legend"></div>
-              <span class="chart-hint">Hover or click any point to inspect 95% intervals &amp; report link</span>
-            </div>
-            <div class="svg-wrap" id="pareto-chart-wrap">
-              <svg id="pareto-svg" role="img" aria-label="Cost versus pass-rate Pareto scatter plot"></svg>
-              <div id="chart-tooltip" class="tooltip" hidden></div>
-            </div>
+        </article>
+        <article class="study-card" id="study-frontier-shootout-2026-11-fresh">
+          <p class="study-name">Coding: fresh GitHub issues</p>
+          <h3>Do the model results hold on recent GitHub issues the models are unlikely to have seen?</h3>
+          <p class="study-answer">All 5 frontier models landed between 63.6% and 69.2%. None of the other 4 was separated from Claude Opus 5.5 in the planned comparisons, and they were not compared with each other. Cost was not close: $1.50 (Pi + Claude Opus 5.5) to $7.17 (Pi + Grok 4.7) per solved issue.</p>
+          <p class="study-how">5 setups (5 models, 1 harness) on 107 GitHub issues from July 2026, November 2026. Every harness ran at the same high reasoning effort.</p>
+          <p class="study-limit"><strong>Limit:</strong> These are public practice tasks, not a held-back test set. 56 of the 107 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 8.4 to 9.8 points, depending on the pair compared. A smaller gap can be real and still be missed.</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare" data-jump="frontier-shootout-2026-11-fresh">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-16-frontier-shootout/README.md" target="_blank" rel="noopener noreferrer">Full report</a>
           </div>
-
-          <aside class="inspector-card" id="inspector-card" aria-live="polite">
-            <div class="inspector-empty" id="inspector-empty">
-              <h3>Setup inspector</h3>
-              <p>Click any point on the Pareto plot or any row in the table below to pin its full breakdown, 95% intervals, rank notes, and source report link.</p>
-            </div>
-            <div id="inspector-body" hidden></div>
-          </aside>
-        </div>
-
-        <div id="benchmark-caveats" class="caveat-box"></div>
-
-        <div class="table-card">
-          <div class="table-head">
-            <h3>Filtered setups</h3>
-            <span id="table-count" class="muted"></span>
+        </article>
+        <article class="study-card" id="study-matrix-mu-2026-11">
+          <p class="study-name">Team chat: harnesses compared</p>
+          <h3>Which harness makes the best chat agent for a team, answering several people in turn?</h3>
+          <p class="study-answer">Pass rates could not be told apart, so compare cost and speed. Rank 1 on cost: Claude Code and QM (Pi loop) on Claude Opus 5.5; Codex and OpenClaw on GPT-6.1 Sol. OpenClaw + Claude Opus 5.5 cost 2.22x the cheapest harness on the same model.</p>
+          <p class="study-how">7 setups (2 models, 5 harnesses) on 20 public multi-user tasks, November 2026. Each harness ran at its own default settings.</p>
+          <p class="study-limit"><strong>Limit:</strong> Each harness ran with its own default thinking settings, so rows mix harness design with how hard the model was asked to think.</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare" data-jump="matrix-mu-2026-11" data-row="claude-code-opus-none-mu-v03-dev">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-04-matrix-mu/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
           </div>
-          <div class="table-scroll">
-            <table class="data-table" id="benchmark-table">
-              <thead>
-                <tr>
-                  <th data-sort="harness">Harness</th>
-                  <th data-sort="model">Model</th>
-                  <th data-sort="setup">Setup</th>
-                  <th data-sort="pass_rate" class="num">Pass rate [95% CI]</th>
-                  <th data-sort="passes" class="num">Passes / scored</th>
-                  <th data-sort="usd_per_solved" class="num">Cost / solve [95% CI]</th>
-                  <th data-sort="usd_per_trial" class="num">Cost / trial</th>
-                  <th data-sort="wall_median_s" class="num">Median time</th>
-                  <th>Verdict / call</th>
-                </tr>
-              </thead>
-              <tbody id="benchmark-tbody"></tbody>
-            </table>
+        </article>
+        <article class="study-card" id="study-waterfall-frontier-2026-11">
+          <p class="study-name">Team chat: where the money goes</p>
+          <h3>How much does the harness change the bill for the same model on team chat tasks?</h3>
+          <p class="study-answer">Cost per solved task ran from $0.17 (Codex + GPT-6.1 Sol) to $0.43 (OpenClaw + Claude Opus 5.5). In the planned cost comparisons, Claude Code cost less per try than OpenClaw on Claude Opus 5.5; QM (Pi loop) cost less per try than Claude Code on Claude Opus 5.5; Codex cost less per try than OpenClaw and Hermes Agent on GPT-6.1 Sol. The report breaks each bill down by where the tokens went.</p>
+          <p class="study-how">7 setups (2 models, 5 harnesses) on the public multi-user tasks, November 2026. Each harness ran at its own default settings.</p>
+          <p class="study-limit"><strong>Limit:</strong> Each setup ran alone on its own machine, so time differences may come from the machine, not the harness.</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare" data-jump="waterfall-frontier-2026-11">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-01-waterfall-frontier/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
           </div>
+        </article>
+        <article class="study-card" id="study-gemini-neon-scoreboard-2026-12">
+          <p class="study-name">Coding: Gemini 4 Neon</p>
+          <h3>Which harness should you run Gemini 4 Neon in?</h3>
+          <p class="study-answer">Pi was cheapest at $1.16 per solved task (74.0% pass rate) on metered token use. If every blocked or timed-out call is charged in full and replaced first attempts are added, an upper bound, Hermes Agent was cheapest ($1.72 against $1.98). Gemini CLI had the highest pass rate, 76.9%, at $1.46. No harness fell clearly behind on pass rate.</p>
+          <p class="study-how">4 setups (1 model, 4 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, December 2026. Every harness ran at the same high reasoning effort.</p>
+          <p class="study-limit"><strong>Limit:</strong> Gemini's safety filter blocked at least one request in more than 5% of tries on every harness. A blocked try that does not recover counts as a failed try.</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare" data-jump="gemini-neon-scoreboard-2026-12" data-row="neon-pi">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+          </div>
+        </article>
+        <article class="study-card" id="study-return-to-project-2026-12">
+          <p class="study-name">Memory: returning to a repo</p>
+          <h3>What helps a coding agent pick up a repository again after days away?</h3>
+          <p class="study-answer">Plain Markdown notes. Codex + GPT-6.2 Sol went from 0.0% full passes with no memory to 79.2% with notes. A memory database did not beat the notes in either harness.</p>
+          <p class="study-how">8 setups (2 models, 2 harnesses) on 24 sealed Python tasks, December 2026. Each harness ran at its own default settings.</p>
+          <p class="study-limit"><strong>Limit:</strong> Small sealed test: 24 tasks, so the ranges are wide.</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare" data-jump="return-to-project-2026-12" data-row="codex-sol-files">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-return-to-project/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+          </div>
+        </article>
+        <article class="study-card" id="study-review-proven-bugs-2026-12">
+          <p class="study-name">Code review: catching proven bugs</p>
+          <h3>Which review setup catches the most real bugs in pull requests?</h3>
+          <p class="study-answer">Claude Code + Claude Opus 5.5 told to run gstack /review caught 35.5% of proven bugs against 22.0% for a plain review, at $16.98 against $1.55 per caught bug. Only installing the skill made no clear difference.</p>
+          <p class="study-how">9 setups (3 models, 3 harnesses) on 141 merged open-source pull requests with a test-proven bug, December 2026. Each harness ran at its own default settings.</p>
+          <p class="study-limit"><strong>Limit:</strong> The overall verdict is inconclusive: many of the pull requests chosen as bug-free controls contained real bugs, leaving 23 clean ones, fewer than the 40 the plan needed to judge false alarms.</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare" data-jump="review-proven-bugs-2026-12" data-row="h1-told">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-review-proven-bugs/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+          </div>
+        </article>
+        <article class="study-card" id="study-context-folding-2026-12">
+          <p class="study-name">Context: long sessions under a cap</p>
+          <h3>When the context window is tight, what keeps a coding agent solving issues without wasting money?</h3>
+          <p class="study-answer">Shrinking old tool output. Rule-based folding cut the cost per solved issue to 0.78x on Claude Opus 5.5 and 0.67x on GPT-6.2 Sol of built-in compaction, with no clear change in pass rate. A compaction tool the model calls itself did better on GPT-6.2 Sol (0.48x the cost, pass rate +7.9 points on the issues both setups completed) but needs a harness change before production use.</p>
+          <p class="study-how">5 setups (2 models, 1 harness) on 76 real GitHub issues, December 2026. Input deliberately capped at 64,000 tokens.</p>
+          <p class="study-limit"><strong>Limit:</strong> Measured only on OpenClaw, with input deliberately capped at 64,000 tokens. Other harnesses and full context windows were not tested.</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare" data-jump="context-folding-2026-12" data-row="oc-sol-fold-64k">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-30-context-folding/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+          </div>
+        </article>
         </div>
       </div>
     </section>
 
-    <section id="recipes" class="section section-alt">
+    <section class="section" id="patterns">
       <div class="container">
         <div class="section-head">
-          <div>
-            <h2>Steal These Patterns</h2>
-            <p class="section-sub">
-              Four copy-paste playbooks backed by replicated frontier measurements. Start here before adding heavy memory layers or unhooked skill packs.
-            </p>
-          </div>
-          <a class="btn-outline" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/recipes/README.md" target="_blank" rel="noopener noreferrer">Open docs/recipes/</a>
+          <h2>What makes a great harness</h2>
+          <p>7 design rules that held up across these tests, then 4 setups you can copy. Each links to the measurements behind it.</p>
         </div>
-        <div id="recipes-grid" class="recipes-grid"></div>
+        <ol class="principle-list">
+          <li class="principle">
+            <span class="principle-n">1</span>
+            <div>
+              <h3>Keep the fixed part of the prompt short, offer only the few tools the agent needs, and keep timestamps and file listings out of it</h3>
+              <p>Providers cache a prompt that stays the same. Every extra or changing token at the start is paid for again on each turn. <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/harness-anatomy/ideal-harness.md#1-keep-the-static-prompt-lean-narrow-the-tool-surface-and-protect-the-prompt-cache" target="_blank" rel="noopener noreferrer" title="Keep the static prompt lean, narrow the tool surface, and protect the prompt cache">See the evidence</a></p>
+            </div>
+          </li>
+          <li class="principle">
+            <span class="principle-n">2</span>
+            <div>
+              <h3>Give the agent plain Markdown notes and a short card about who it works for before you add a memory database</h3>
+              <p>For one project across several sessions, plain files matched or beat the memory database we tested. <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/harness-anatomy/ideal-harness.md#2-start-with-plain-markdown-notes-and-a-short-owner-card-before-adding-a-memory-database" target="_blank" rel="noopener noreferrer" title="Start with plain markdown notes and a short owner card before adding a memory database">See the evidence</a></p>
+            </div>
+          </li>
+          <li class="principle">
+            <span class="principle-n">3</span>
+            <div>
+              <h3>Save long command output to a file, and fold old output into short notes the agent can reopen</h3>
+              <p>Long output pasted into the conversation fills the context window and breaks prompt caching. <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/harness-anatomy/ideal-harness.md#3-persist-large-tool-outputs-to-disk-and-pair-deterministic-folding-with-model-directed-compaction" target="_blank" rel="noopener noreferrer" title="Persist large tool outputs to disk and pair deterministic folding with model-directed compaction">See the evidence</a></p>
+            </div>
+          </li>
+          <li class="principle">
+            <span class="principle-n">4</span>
+            <div>
+              <h3>If a rule must be followed, repeat it on every message with a hook or load it at startup, and never let a rules file be cut off silently</h3>
+              <p>A skill that is only installed, with nothing telling the agent to use it, went unused or made no clear difference in our tests. <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/harness-anatomy/ideal-harness.md#4-enforce-critical-rules-with-hooks-or-startup-triggers-and-never-silently-truncate-rules-files" target="_blank" rel="noopener noreferrer" title="Enforce critical rules with hooks or startup triggers, and never silently truncate rules files">See the evidence</a></p>
+            </div>
+          </li>
+          <li class="principle">
+            <span class="principle-n">5</span>
+            <div>
+              <h3>Keep one person's private notes out of another person's answers with access rules in the database, not instructions in the prompt</h3>
+              <p>Once private text is in front of the model, a prompt rule cannot reliably stop it from leaking. <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/harness-anatomy/ideal-harness.md#5-enforce-per-person-access-control-in-the-storage-and-retrieval-layer" target="_blank" rel="noopener noreferrer" title="Enforce per-person access control in the storage and retrieval layer">See the evidence</a></p>
+            </div>
+          </li>
+          <li class="principle">
+            <span class="principle-n">6</span>
+            <div>
+              <h3>Record facts from busy team channels with a separate background step</h3>
+              <p>A correct access filter still returns nothing when the fact was never stored. <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/harness-anatomy/ideal-harness.md#6-extract-facts-from-passive-team-channels-out-of-band" target="_blank" rel="noopener noreferrer" title="Extract facts from passive team channels out of band">See the evidence</a></p>
+            </div>
+          </li>
+          <li class="principle">
+            <span class="principle-n">7</span>
+            <div>
+              <h3>Run deep review only when you ask for it, keep the chosen reasoning level on every turn, and mark tool and web output as untrusted</h3>
+              <p>Deep review caught more real bugs but cost far more per review, so trigger it on purpose. <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/harness-anatomy/ideal-harness.md#7-gate-expensive-review-loops-explicitly-preserve-reasoning-knobs-across-turns-and-isolate-untrusted-outputs" target="_blank" rel="noopener noreferrer" title="Gate expensive review loops explicitly, preserve reasoning knobs across turns, and isolate untrusted outputs">See the evidence</a></p>
+            </div>
+          </li>
+        </ol>
+        <h3 class="sub-head">Setups to copy</h3>
+        <div class="recipe-grid">
+          <article class="recipe-card" id="recipe-project-memory-notes">
+            <h3>Project memory with plain notes</h3>
+            <p class="recipe-when"><strong>Use it for:</strong> Coding agents returning to a repository across sessions days apart.</p>
+            <ul class="result-list">
+              <li><span class="result-value">+43.5 points (95% range +33.3 to +53.7)</span><span class="result-outcome">Return score in Codex with GPT-6.2 Sol, notes against no memory <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-return-to-project/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+              <li><span class="result-value">+41.2 points (95% range +28.2 to +53.2)</span><span class="result-outcome">Return score in Claude Code with Claude Opus 5.5, notes against no memory <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-return-to-project/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+            </ul>
+            <p class="recipe-caveat"><strong>Watch out:</strong> In Claude Code, built-in auto-memory was also on, so the notes were not its only memory.</p>
+            <details class="snippet">
+              <summary>Repo-relative prompt (CLAUDE.md / AGENTS.md + notes/)</summary>
+              <div class="snippet-body">
+                <button type="button" class="btn btn-small copy-btn" data-copy="snip-project-memory-notes">Copy</button>
+                <pre><code id="snip-project-memory-notes">This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in CLAUDE.md at the repository root and in files under notes/. Both are kept for your future sessions.</code></pre>
+              </div>
+            </details>
+            <details class="snippet">
+              <summary>Codex &amp; OpenClaw (AGENTS.md + notes/)</summary>
+              <div class="snippet-body">
+                <button type="button" class="btn btn-small copy-btn" data-copy="snip-project-memory-notes-alt">Copy</button>
+                <pre><code id="snip-project-memory-notes-alt">This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in AGENTS.md at the repository root and in files under notes/. Both are kept for your future sessions.</code></pre>
+              </div>
+            </details>
+            <div class="card-actions">
+              <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/recipes/project-memory-notes.md" target="_blank" rel="noopener noreferrer">Full recipe</a>
+            </div>
+          </article>
+          <article class="recipe-card" id="recipe-owner-identity-card">
+            <h3>Plain owner identity card</h3>
+            <p class="recipe-when"><strong>Use it for:</strong> Personal or team assistants reading chats, transcripts, emails, or exports.</p>
+            <ul class="result-list">
+              <li><span class="result-value">+9.9 points (95% range +6.0 to +13.7)</span><span class="result-outcome">Owner facts recalled with the card, pooled across Claude Opus 5.5 setups running the gbrain memory database <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-06-owner-identity-b2/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+              <li><span class="result-value">49.6% to 77.0%</span><span class="result-outcome">Owner facts recalled in Claude Code with the gbrain memory database, without and with the card <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-06-owner-identity-b2/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+              <li><span class="result-value">0.63% (19/3,017; 95% range 0.2% to 2.0%)</span><span class="result-outcome">Facts filed on the wrong owner, plain notes plus the card, all 6 setups <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-06-owner-identity-b2/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+            </ul>
+            <p class="recipe-caveat"><strong>Watch out:</strong> The card cannot rescue transcripts with generic labels such as &quot;Speaker 2&quot;: recall there stayed at 0% to 5.6%.</p>
+            <details class="snippet">
+              <summary>Copy-paste owner card (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, USER.md)</summary>
+              <div class="snippet-body">
+                <button type="button" class="btn btn-small copy-btn" data-copy="snip-owner-identity-card">Copy</button>
+                <pre><code id="snip-owner-identity-card"># Owner: Jordan Rivera
+
+- Name: Jordan Rivera (nickname Jordy)
+- Email: jordan.rivera@example.com, jordan@rivera.example.org; Gmail send-as alias jordy.rivera@example.net
+- Phones: +1 (415) 555-0101, +1 (628) 555-0102
+- Slack: @jordan; Telegram: @jordyrivera; Discord: jordy28; Signal: Jordy
+- iMessage: +14155550101, +16285550102, jordan.rivera@example.com; WhatsApp name: Jordan R; Teams: Jordan Rivera (Personal)
+
+This is the person you work for. Facts they state about themselves belong on their page (people/jordan-rivera).</code></pre>
+              </div>
+            </details>
+
+            <div class="card-actions">
+              <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/recipes/owner-identity-card.md" target="_blank" rel="noopener noreferrer">Full recipe</a>
+            </div>
+          </article>
+          <article class="recipe-card" id="recipe-context-folding">
+            <h3>Fold old tool output by fixed rules, with a reopen tool</h3>
+            <p class="recipe-when"><strong>Use it for:</strong> Long coding sessions hitting tight token limits where LLM summaries fail or waste spend.</p>
+            <ul class="result-list">
+              <li><span class="result-value">0.73x (95% range 0.66 to 0.80)</span><span class="result-outcome">Spend per try, rule-based folding against built-in compaction <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-30-context-folding/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+              <li><span class="result-value">+0.7 points (95% range -3.0 to +4.5)</span><span class="result-outcome">Pass rate, same comparison <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-30-context-folding/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+              <li><span class="result-value">0.48x (95% range 0.36 to 0.62)</span><span class="result-outcome">Cost per solved issue, model-called compaction on GPT-6.2 Sol <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-30-context-folding/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+            </ul>
+            <p class="recipe-caveat"><strong>Watch out:</strong> Measured on OpenClaw with input capped at 64,000 tokens. The benchmark plugin assumes one session per process; the recipe has a helper for shared hosts.</p>
+            <details class="snippet">
+              <summary>OpenClaw folding config (one session per process only)</summary>
+              <div class="snippet-body">
+                <button type="button" class="btn btn-small copy-btn" data-copy="snip-context-folding">Copy</button>
+                <pre><code id="snip-context-folding">{
+  &quot;plugins&quot;: {
+    &quot;load&quot;: {
+      &quot;paths&quot;: [&quot;/path/to/g-harness-evals/scripts/frontier-harbor/context-arms/he-fold&quot;]
+    },
+    &quot;slots&quot;: {
+      &quot;contextEngine&quot;: &quot;he-fold&quot;
+    },
+    &quot;entries&quot;: {
+      &quot;he-fold&quot;: {
+        &quot;enabled&quot;: true,
+        &quot;config&quot;: {
+          &quot;dir&quot;: &quot;/path/to/isolated-single-session-fold-dir&quot;,
+          &quot;target&quot;: 0.5,
+          &quot;keep&quot;: 2,
+          &quot;unfoldCap&quot;: 12000
+        }
+      }
+    }
+  }
+}</code></pre>
+              </div>
+            </details>
+
+            <div class="card-actions">
+              <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/recipes/context-folding.md" target="_blank" rel="noopener noreferrer">Full recipe</a>
+            </div>
+          </article>
+          <article class="recipe-card" id="recipe-rule-placement-and-hooks">
+            <h3>Rule hooks, access labels and explicit review triggers</h3>
+            <p class="recipe-when"><strong>Use it for:</strong> Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.</p>
+            <ul class="result-list">
+              <li><span class="result-value">30 of 30 turns each (0 to 4 of 30 with no rule)</span><span class="result-outcome">Rule followed with a per-turn hook, on Codex, Hermes Agent and OpenClaw with GPT-6.2 Sol <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+              <li><span class="result-value">22 of 30 with the per-turn hook, 29 of 30 in the system prompt (14 of 30 with no rule)</span><span class="result-outcome">The same rule in Claude Code with Claude Opus 5.5, which the snippet below is for <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+              <li><span class="result-value">0 of 228 on team bots and 0 of 102 on coding harnesses (53.5% of paired tries on team bots with an open shared memory, whether or not the bot repeated the page)</span><span class="result-outcome">Tries where shared memory handed the agent a page the asker may not read, with reader labels plus per-person keys <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-21-shared-brain-access/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+              <li><span class="result-value">+13.5 points (95% range +8.6 to +18.5), 35.5% against 22.0%</span><span class="result-outcome">Proven bugs caught when Claude Code is told to run /review, Claude Opus 5.5 <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-review-proven-bugs/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
+            </ul>
+            <p class="recipe-caveat"><strong>Watch out:</strong> Per-turn hooks raise spend 22% to 48% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code.</p>
+            <details class="snippet">
+              <summary>Claude Code UserPromptSubmit hook (.claude/settings.json)</summary>
+              <div class="snippet-body">
+                <button type="button" class="btn btn-small copy-btn" data-copy="snip-rule-placement-and-hooks">Copy</button>
+                <pre><code id="snip-rule-placement-and-hooks">{
+  &quot;hooks&quot;: {
+    &quot;UserPromptSubmit&quot;: [
+      {
+        &quot;hooks&quot;: [
+          {
+            &quot;type&quot;: &quot;command&quot;,
+            &quot;command&quot;: &quot;printf '%s\n' 'Before answering this turn, check project memory (notes/ or your scoped memory server) for prior decisions, failed approaches, and commitments touching this request. Use only records the current requester is allowed to see.'&quot;
+          }
+        ]
+      }
+    ]
+  }
+}</code></pre>
+              </div>
+            </details>
+
+            <div class="card-actions">
+              <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/recipes/rule-placement-and-hooks.md" target="_blank" rel="noopener noreferrer">Full recipe</a>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
 
-    <section id="studies" class="section">
+    <section class="section section-alt" id="methods">
       <div class="container">
         <div class="section-head">
+          <h2>Methods and receipts</h2>
+          <p>How the tests run, how to read the numbers, who has a stake in which tool, and every report.</p>
+        </div>
+        <div class="methods-grid">
           <div>
-            <h2>All Published Studies</h2>
-            <p class="section-sub">
-              Every merged report under <code>docs/benchmarks/</code>, including losses, inconclusive runs, and method fixes. Filter by category, grade, or verdict.
-            </p>
+            <h3>How we test</h3>
+            <ul class="plain-list">
+              <li><strong>Same work for everyone.</strong> Every harness gets the same tasks, the same opening prompt and the same graders. In harness comparisons the model is held fixed.</li>
+              <li><strong>Graded on what happened.</strong> We check the files, tests and logs the agent left behind, never its own claim that it finished.</li>
+              <li><strong>Plain installs.</strong> Unless a row says otherwise, each harness runs as it ships, with no add-ons.</li>
+              <li><strong>Rules set before the run.</strong> The comparisons and pass marks are written down and committed before the first counted try.</li>
+              <li><strong>Costs at list price.</strong> Every model call goes through one metering proxy, so cost per solved task is measured the same way for every setup.</li>
+            </ul>
           </div>
-          <span id="studies-count" class="count-pill"></span>
+          <div>
+            <h3>How to read the numbers</h3>
+            <dl class="glossary">
+              <div><dt>Pass rate</dt><dd>Each task's share of passing tries, averaged over tasks. A try is one attempt at one task, and a pass means the grader confirmed the task was solved. When a few tries are missing, this differs slightly from solved tries divided by all tries.</dd></div>
+              <div><dt>95% range</dt><dd>Given how many tasks ran, the true value is very likely inside this range. To compare two setups, read the verdict, which tests their difference on the same tasks. Two ranges that overlap do not settle it either way.</dd></div>
+              <div><dt>Cost per solved task</dt><dd>What a setup spent at list price, failed tries included, divided by the tries that passed. A test's notes say when some spend is left out, such as runs replaced after an outage.</dd></div>
+              <div><dt>Rank 1 on cost</dt><dd>Held by every harness that no other harness on the same model clearly undercuts on cost per solved task, as long as its pass rate is not clearly behind the best. Several harnesses can share it, so it does not always mean the lowest price. Ranks come from the <a href="https://github.com/garrytan/g-harness-evals/blob/main/README.md#harness-rankings" target="_blank" rel="noopener noreferrer">repository ranking</a>.</dd></div>
+              <div><dt>Too close to call</dt><dd>The test could not show a difference. That is not proof the setups are equal.</dd></div>
+              <div><dt>Cheapest-at-each-pass-rate line</dt><dd>The dashed line on the chart joins setups that no other setup beats on both cost and pass rate. It uses the plotted values only and ignores the ranges.</dd></div>
+            </dl>
+          </div>
+          <div>
+            <h3>Names used on this page</h3>
+            <dl class="glossary">
+              <div><dt>Harness</dt><dd>The program around the model: its system prompt, tools and memory. Claude Code, Codex, Gemini CLI, Pi, OpenClaw, Hermes Agent and QM are harnesses.</dd></div>
+              <div><dt>QM and QM (Pi loop)</dt><dd>QM is a harness from Y Combinator. "QM (Pi loop)" is QM running with Pi as its inner engine.</dd></div>
+              <div><dt>gstack and gbrain</dt><dd>gstack is a set of workflow skills for coding agents, such as /review. gbrain is shared agent memory. Both are add-ons tested on top of a harness.</dd></div>
+              <div><dt>particle-1</dt><dd>A model made by Particle.</dd></div>
+              <div><dt>Terminal-Bench 2.1</dt><dd>A public benchmark of coding tasks done at a command line.</dd></div>
+              <div><dt>Sealed tasks</dt><dd>Tasks kept hidden until the counted run, so nobody could tune a setup to them.</dd></div>
+              <div><dt>Return score</dt><dd>In the returning-to-a-repo test, the share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.</dd></div>
+            </dl>
+          </div>
+          <div id="conflicts">
+            <h3>Conflicts of interest</h3>
+            <p>Weigh gstack, gbrain, QM, Hermes, OpenAI, OpenClaw, and Particle rows with these disclosures in mind.</p>
+            <ul class="plain-list" id="disclosures-list">
+              <li>OpenAI is now the key benefactor of OpenClaw, and OpenClaw's creator, Peter Steinberger, works for OpenAI. OpenAI began through YC Research, which was started by Sam Altman, a former president of Y Combinator. Garry Tan runs Y Combinator.</li>
+              <li>Y Combinator, which Garry Tan runs, is an investor in Hermes.</li>
+              <li>QM is a project of Y Combinator, which Garry Tan runs.</li>
+              <li>gstack is Garry Tan's own project.</li>
+              <li>gbrain is Garry Tan's own project.</li>
+              <li>Y Combinator, which Garry Tan runs, is an investor in Particle, which makes particle-1.</li>
+            </ul>
+          </div>
         </div>
-
-        <div class="study-filters">
-          <input type="search" id="study-search" class="search-input" placeholder="Search studies, questions, models, harnesses, caveats..." aria-label="Search published studies" />
-          <select id="study-category" class="select-input" aria-label="Filter studies by category">
-            <option value="all">All categories</option>
-            <option value="coding">Coding</option>
-            <option value="multi-user">Multi-user Team Chat</option>
-            <option value="memory">Memory</option>
-            <option value="code-review">Code Review</option>
-            <option value="context-management">Context Management</option>
-            <option value="method">Method &amp; Pilots</option>
-          </select>
-          <select id="study-grade" class="select-input" aria-label="Filter studies by grade">
-            <option value="all">All grades</option>
-            <option value="frontier">Frontier (indexed)</option>
-            <option value="method">Method</option>
-            <option value="appendix">Appendix (older models)</option>
-            <option value="unindexed">Unindexed reports</option>
-          </select>
-          <select id="study-verdict" class="select-input" aria-label="Filter studies by verdict">
-            <option value="all">All verdicts</option>
-            <option value="KEEP">KEEP</option>
-            <option value="FIX-METHOD">FIX-METHOD</option>
-            <option value="CUT-CANDIDATE">CUT-CANDIDATE</option>
-            <option value="INCONCLUSIVE">INCONCLUSIVE</option>
-            <option value="none">Descriptive / multi-verdict</option>
-          </select>
-        </div>
-
-        <div id="studies-list" class="studies-list"></div>
+        <details class="reports" id="reports">
+          <summary>Browse all 70 published reports</summary>
+          <div class="reports-body">
+            <div class="reports-controls">
+              <input type="search" id="report-search" class="text-input" placeholder="Search reports" aria-label="Search reports" />
+              <select id="report-outcome" class="select-input" aria-label="Filter reports by outcome">
+                <option value="all">Any outcome</option>
+                <option value="KEEP">Verdict: keep</option>
+                <option value="CUT-CANDIDATE">Verdict: candidate to cut</option>
+                <option value="FIX-METHOD">Verdict: fix the test</option>
+                <option value="INCONCLUSIVE">Verdict: inconclusive</option>
+                <option value="none">No single verdict</option>
+              </select>
+              <span id="report-count" class="reports-count"></span>
+            </div>
+            <div id="report-list" class="report-list"></div>
+          </div>
+        </details>
       </div>
     </section>
   </main>
 
-  <footer id="disclosures" class="footer">
-    <div class="container">
-      <div class="footer-grid">
-        <div>
-          <h3>How to read this scoreboard</h3>
-          <ul class="glossary-list">
-            <li><strong>Pareto frontier (point estimates):</strong> setups where no other visible setup in the same benchmark is both cheaper per solve and equal or higher on pass rate. The dashed curve ignores intervals; read the 95% crosshairs, Call text, and linked report for paired significance.</li>
-            <li><strong>95% range [low, high]:</strong> task-clustered bootstrap interval resampled by task so a few lucky tasks cannot narrow uncertainty.</li>
-            <li><strong>Official same-model rankings:</strong> published exclusively in <a href="https://github.com/garrytan/g-harness-evals/blob/main/README.md#harness-rankings" target="_blank" rel="noopener noreferrer">README.md</a> (ranked by paired cost per solved task with a pass-rate guard on rank 1). This explorer plots intervals, costs, and point-estimate Pareto curves without adding separate ranks.</li>
-            <li><strong>Inline corrected cost (‡):</strong> recomputed from trial records after published billing corrections so dollar figures match paired ratios.</li>
-            <li><strong>Verdicts:</strong> <code>KEEP</code> helps on frontier models; <code>FIX-METHOD</code> means the test hit a named fault; <code>CUT-CANDIDATE</code> did not beat the plain baseline.</li>
-          </ul>
-        </div>
-        <div>
-          <h3>Disclosures &amp; provenance</h3>
-          <p class="footer-note">
-            Every harness runs the same tasks, graders, opening prompts, and fixed model through the same metering proxy. Weigh gstack, gbrain, QM, Hermes, OpenAI, OpenClaw, and Particle rows with the disclosures below in mind.
-          </p>
-          <ul id="disclosures-list" class="disclosures-list"></ul>
-        </div>
-      </div>
-      <div class="footer-bar">
-        <span>Generated deterministically by <code>scripts/scoreboard/build-site.ts</code></span>
-        <span>
-          <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/scoreboard.md" target="_blank" rel="noopener noreferrer">Markdown Scoreboard</a> ·
-          <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/harness-anatomy/README.md" target="_blank" rel="noopener noreferrer">Harness Anatomy</a> ·
-          <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/methodology.md" target="_blank" rel="noopener noreferrer">Methodology</a>
-        </span>
-      </div>
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>Built from committed results by <code>scripts/scoreboard/build-site.ts</code>. No server, no tracking.</span>
+      <span class="footer-links">
+        <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/scoreboard.md" target="_blank" rel="noopener noreferrer">Full scoreboard tables</a>
+        <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/harness-anatomy/README.md" target="_blank" rel="noopener noreferrer">Harness teardowns</a>
+        <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/methodology.md" target="_blank" rel="noopener noreferrer">Methodology</a>
+        <a href="https://github.com/garrytan/g-harness-evals" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </span>
     </div>
   </footer>
 

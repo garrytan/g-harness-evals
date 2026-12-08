@@ -1,0 +1,154 @@
+// Tests for the browser script of the static site (scripts/scoreboard/site-app.ts, shipped as docs/site/app.js), run
+// against a small stand-in for the page.
+//
+// Value: protects=a reader's choice made while data.json is still loading (a Compare link, the test selector, the
+// 95% range box, an opened report list) is what the page shows once the data arrives, a sort column the next test
+// lacks falls back to cost with the cheapest first, and a failed data load says so in the comparison and in the
+// report list; fails_when=the load handler overwrites the chosen test, drops the requested row, ignores the ticked
+// box, leaves an open report list empty, keeps a descending direction on the cost fallback, or fails silently;
+// why_new=review of the redesigned page found each of these in a real browser; seam=APP_JS evaluated with stand-in
+// window, document and fetch objects on the data buildSiteData returns; no_claim=layout, focus order, or anything a
+// real browser draws.
+import { describe, expect, test } from 'bun:test';
+import { resolve } from 'node:path';
+import { buildSiteData } from '../scripts/scoreboard/build-site.ts';
+import { APP_JS } from '../scripts/scoreboard/site-app.ts';
+
+const data = buildSiteData(resolve(import.meta.dir, '..'));
+
+type Listener = (ev: unknown) => void;
+
+class FakeEl {
+  id = '';
+  value = '';
+  innerHTML = '';
+  textContent = '';
+  hidden = false;
+  open = false;
+  checked = false;
+  clientWidth = 760;
+  clientHeight = 440;
+  offsetWidth = 120;
+  style: Record<string, string> = {};
+  attrs: Record<string, string> = {};
+  kids: FakeEl[] = [];
+  parentNode: FakeEl | null = null;
+  listeners: Record<string, Listener[]> = {};
+  classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
+  get firstChild(): FakeEl | null { return this.kids[0] ?? null; }
+  setAttribute(k: string, v: unknown) { this.attrs[k] = String(v); }
+  getAttribute(k: string): string | null { return k in this.attrs ? this.attrs[k]! : null; }
+  appendChild(c: FakeEl) { c.parentNode = this; this.kids.push(c); return c; }
+  insertBefore(c: FakeEl) { c.parentNode = this; this.kids.unshift(c); return c; }
+  removeChild(c: FakeEl) { this.kids = this.kids.filter((k) => k !== c); return c; }
+  addEventListener(type: string, fn: Listener) { (this.listeners[type] ??= []).push(fn); }
+  fire(type: string, ev: unknown = {}) { for (const fn of this.listeners[type] ?? []) fn(ev); }
+  querySelectorAll(): FakeEl[] { return []; }
+  querySelector(): FakeEl | null { return null; }
+  contains() { return false; }
+  closest() { return null; }
+  focus() {}
+  getBBox() { return { x: 0, y: 0, width: this.textContent.length * 6, height: 12 }; }
+}
+
+function page() {
+  const els = new Map<string, FakeEl>();
+  const el = (id: string): FakeEl => {
+    if (!els.has(id)) { const e = new FakeEl(); e.id = id; e.parentNode = new FakeEl(); els.set(id, e); }
+    return els.get(id)!;
+  };
+  const doc = new FakeEl();
+  const win = new FakeEl();
+  const document = Object.assign(doc, {
+    getElementById: el,
+    documentElement: new FakeEl(),
+    body: new FakeEl(),
+    activeElement: null,
+    createElement: () => new FakeEl(),
+    createElementNS: () => new FakeEl(),
+  });
+  const window = Object.assign(win, { matchMedia: () => ({ matches: true }), console: {} });
+  let release!: (ok: boolean) => void;
+  const gate = new Promise<boolean>((r) => { release = r; });
+  const fetch = () => gate.then((ok) => ({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(structuredClone(data)) }));
+  const first = data.decisions[0]!.benchmark_id;
+  el('bench-select').value = first;
+  el('report-outcome').value = 'all';
+  new Function('window', 'document', 'navigator', 'localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'console', APP_JS)(
+    window, document, {}, { getItem: () => null, setItem() {} }, fetch, () => 0, () => {}, { error() {} },
+  );
+  const settle = async (ok = true) => { release(ok); for (let i = 0; i < 5; i++) await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); };
+  const jump = (bench: string, row: string | null) => {
+    const a = new FakeEl();
+    a.attrs['data-jump'] = bench;
+    if (row) a.attrs['data-row'] = row;
+    document.fire('click', { target: { closest: (sel: string) => (sel === '[data-jump]' ? a : null) } });
+  };
+  return { el, settle, jump, first };
+}
+
+const costs = (html: string): number[] => [...html.matchAll(/<td class="num"[^>]*data-label="Cost[^"]*"[^>]*>\s*(?:<[^>]+>)*\$([\d.]+)/g)].map((m) => Number(m[1]));
+const selectedRow = (html: string): string | null => /<tr data-id="([^"]+)"[^>]*class="is-selected"/.exec(html)?.[1] ?? null;
+
+describe('site browser script', () => {
+  test('with nothing chosen, the first pick and its test open', async () => {
+    const p = page();
+    await p.settle();
+    expect(p.el('bench-select').value).toBe(p.first);
+    expect(selectedRow(p.el('rows-body').innerHTML)).toBe(data.decisions[0]!.row_id);
+  });
+
+  test('a Compare link clicked before the data arrives opens its test and row afterwards', async () => {
+    const d = data.decisions.find((x) => x.benchmark_id !== data.decisions[0]!.benchmark_id)!;
+    const p = page();
+    p.jump(d.benchmark_id, d.row_id);
+    await p.settle();
+    expect(p.el('bench-select').value).toBe(d.benchmark_id);
+    expect(selectedRow(p.el('rows-body').innerHTML)).toBe(d.row_id);
+    expect(p.el('bench-summary').innerHTML).toContain(data.benchmarks.find((b) => b.id === d.benchmark_id)!.plain.question.replace(/&/g, '&amp;').replace(/"/g, '&quot;'));
+  });
+
+  test('a test chosen and a 95% range box ticked before the data arrives are both kept', async () => {
+    const other = data.benchmarks.find((b) => b.id !== data.decisions[0]!.benchmark_id)!;
+    const plain = page();
+    await plain.settle();
+    const p = page();
+    p.el('bench-select').value = other.id;
+    p.el('toggle-ci').checked = true;
+    await p.settle();
+    expect(p.el('bench-select').value).toBe(other.id);
+    const ranges = (pg: ReturnType<typeof page>) => { pg.el('bench-select').fire('change', { target: { value: other.id } }); return pg.el('chart').kids.flatMap((g) => [g, ...g.kids]).filter((k) => /ci/.test(k.attrs['class'] ?? '')).length; };
+    expect(ranges(p)).toBeGreaterThan(ranges(plain));
+  });
+
+  test('a sort column the next test lacks falls back to cost, cheapest first', async () => {
+    const withReturn = data.benchmarks.find((b) => b.rows.some((r) => r.secondary_metric))!;
+    const without = data.benchmarks.find((b) => !b.rows.some((r) => r.secondary_metric) && b.rows.filter((r) => typeof r.usd_per_solved === 'number').length > 3)!;
+    const p = page();
+    await p.settle();
+    p.el('bench-select').fire('change', { target: { value: withReturn.id } });
+    p.el('sort-select').fire('change', { target: { value: 'secondary' } });
+    p.el('bench-select').fire('change', { target: { value: without.id } });
+    const shown = costs(p.el('rows-body').innerHTML);
+    expect(shown.length).toBeGreaterThan(3);
+    expect(shown).toEqual([...shown].sort((a, b) => a - b));
+    expect(p.el('sort-select').value).toBe('cost');
+    expect(p.el('sort-select').innerHTML).toContain(', lowest first');
+  });
+
+  test('a report list opened before the data arrives fills in afterwards', async () => {
+    const p = page();
+    p.el('reports').open = true;
+    await p.settle();
+    expect(p.el('report-count').textContent).toBe(`${data.studies.length} of ${data.studies.length} reports`);
+    expect(p.el('report-list').innerHTML).toContain('report-item');
+  });
+
+  test('a failed data load says so in the comparison and in the report list', async () => {
+    const p = page();
+    await p.settle(false);
+    expect(p.el('bench-summary').innerHTML).toContain('Could not load the data file');
+    expect(p.el('report-list').innerHTML).toContain('Could not load the data file');
+    expect(p.el('model-control').style.display).toBe('none');
+  });
+});
