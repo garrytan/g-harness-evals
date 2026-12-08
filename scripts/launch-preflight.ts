@@ -255,17 +255,21 @@ export async function preflight(o: PreflightOptions): Promise<PreflightResult> {
   const targets = probeTargets(models);
   mkdirSync(o.dest, { recursive: true });
   const probes: ProbeReport = await runProbes(targets, { ...o.probe, ledgerPath: join(o.dest, 'preflight-ledger.sqlite'), leaseUsd: shard.lease_usd });
+  const providerRefusals: string[] = [];
   for (const a of probes.answers) {
     lines.push(a.ok ? `PROBE: ok ${a.provider}:${a.model} status ${a.status}${a.attempts > 1 ? ' after one retry' : ''}` : `PROBE: refused ${a.reason}`);
-    if (!a.ok) refusals.push(a.reason);
+    if (!a.ok) { refusals.push(a.reason); providerRefusals.push(a.reason); }
   }
   if (probes.key_limit) {
     lines.push(`PROBE: ${probes.key_limit.ok ? 'ok' : 'refused'} ${probes.key_limit.reason}`);
-    if (!probes.key_limit.ok) refusals.push(probes.key_limit.reason);
+    if (!probes.key_limit.ok) { refusals.push(probes.key_limit.reason); providerRefusals.push(probes.key_limit.reason); }
   }
   lines.push(`PROBES: ${probes.answers.length} request target(s), spent ${money(probes.spent_usd)} under a ${money(probes.lease_usd)} lease, written to the ledger ${join(o.dest, 'preflight-ledger.sqlite')}`);
   for (const r of refusals) lines.push(`REFUSED: ${r}`);
-  const overridden = refusals.length > 0 && o.override !== null;
+  if (providerRefusals.length > 0 && o.override !== null) {
+    lines.push(`REFUSED (non-overridable): ${providerRefusals.length} provider key/quota/completion preflight refusal(s) cannot be bypassed with --override`);
+  }
+  const overridden = refusals.length > 0 && providerRefusals.length === 0 && o.override !== null;
   const at = new Date().toISOString();
   const override = overridden ? { reason: o.override!.reason, by: o.override!.by, user: userInfo().username, host: hostname(), at, refusals } : null;
   if (override) {

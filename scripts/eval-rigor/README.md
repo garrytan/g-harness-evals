@@ -45,8 +45,9 @@ Resolves every required provider key from the selected manifest, preregistration
 - The environment variable is present and non-empty.
 - The live provider endpoint returns HTTP 200 (any 401/402/403/429/5xx/4xx or transport error fails closed immediately).
 - The HTTP 200 payload contains non-empty assistant text or a non-empty embedding vector (empty HTTP 200 replies fail closed).
-- Every live probe against real provider endpoints is reserved and settled through `BudgetRun` and `installPaidRequestGuard` into a preflight SQLite ledger (`preflight-api-ledger.sqlite`), and OpenRouter probes enforce the metering proxy's pinned endpoint, `service_tier`, `max_price`, and returned `provider` checks.
-- Zero secret characters appear in stdout, stderr, or JSON output (exact keys, URL-encoded keys, provider key patterns, masked echoes, and any 6+ character secret substring are redacted).
+- Every live probe against real provider endpoints is reserved and settled through `BudgetRun` and `installPaidRequestGuard` into a durable SQLite ledger (`preflight-api-ledger.sqlite` or `results/.api-preflight/`) without ever raising an existing ledger's `program_cap_usd`, reporting `committed_usd`, `measured_usd`, and `usage_unknown_usd` separately. OpenRouter probes enforce the metering proxy's pinned endpoint, `service_tier`, `max_price`, and returned `provider` checks, and Google embedding targets probe native `:embedContent`.
+- Live launch entrypoints forbid mock URL overrides (`--forbid-base-url-override`, ignoring ambient `HE_API_PREFLIGHT_MOCK_URLS`) and fail closed on unrecognized preregistration schemas; standalone `--out` refuses to alias input or ledger paths.
+- Zero secret characters appear in stdout, stderr, or JSON output: error summaries record only short safe provider error identifiers (`type`/`code`/`status`) and never persist raw provider error prose.
 
 ```bash
 # Probe required provider keys for a preregistration shard

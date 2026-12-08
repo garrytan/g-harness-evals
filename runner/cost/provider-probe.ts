@@ -116,7 +116,14 @@ export function classify(status: number | null, text: string): { ok: boolean; co
   if (status >= 200 && status < 300) {
     try {
       const body = JSON.parse(text) as unknown;
-      if (body && typeof body === 'object' && !(body as { error?: unknown }).error) return { ok: true };
+      if (body && typeof body === 'object' && !Array.isArray(body)) {
+        const rec = body as Record<string, unknown>;
+        const emptyArrayField =
+          (Array.isArray(rec.choices) && rec.choices.length === 0) ||
+          (Array.isArray(rec.candidates) && rec.candidates.length === 0) ||
+          (Array.isArray(rec.content) && rec.content.length === 0);
+        if (Object.keys(rec).length > 0 && !rec.error && !emptyArrayField) return { ok: true };
+      }
     } catch { /* not a completion */ }
     return { ok: false, code: 'HE-PROVIDER-003' };
   }

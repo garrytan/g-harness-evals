@@ -30,8 +30,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import {
@@ -43,7 +42,6 @@ import {
   ledgerStatus,
   priceRequest,
   reservationUsd,
-  setProgramCap,
 } from '../../runner/ledger/budget-ledger.ts';
 import { canonicalLookup, priceOnDate } from '../../runner/pricing/model-pricing.ts';
 import {
@@ -103,6 +101,7 @@ export const ApiPreflightCodeSchema = z.enum([
   'API-PREFLIGHT-ENDPOINT-PIN',
   'API-PREFLIGHT-ENDPOINT-MISMATCH',
   'API-PREFLIGHT-UNMETERED',
+  'API-PREFLIGHT-BUDGET-EXCEEDED',
   'API-PREFLIGHT-AUTH-401',
   'API-PREFLIGHT-QUOTA-402',
   'API-PREFLIGHT-FORBIDDEN-403',
@@ -121,6 +120,7 @@ export const ApiPreflightProbeResultSchema = z.object({
   env_var: z.string().min(1),
   model: z.string().min(1),
   kind: z.enum(['chat', 'embedding']),
+  base_url_override: z.boolean(),
   ok: z.boolean(),
   status: z.number().int().nullable(),
   code: ApiPreflightCodeSchema,
@@ -134,9 +134,14 @@ export const ApiPreflightReportSchema = z.object({
   verdict: z.enum(['pass', 'fail']),
   ok: z.boolean(),
   checked_at: z.string(),
+  mocked: z.boolean(),
+  skipped_reason: z.string().nullable(),
   ledger: z.object({
     path: z.string().nullable(),
     lease_usd: z.number().nonnegative(),
+    committed_usd: z.number().nonnegative(),
+    measured_usd: z.number().nonnegative(),
+    usage_unknown_usd: z.number().nonnegative(),
     spent_usd: z.number().nonnegative(),
   }),
   summary: z.object({
@@ -171,6 +176,8 @@ export interface RunApiPreflightOptions {
   fetchImpl?: typeof fetch;
   baseUrls?: Partial<Record<ApiPreflightProvider, string>>;
   ledgerPath?: string;
+  /** Extra headroom above single-pass reservation when creating a brand-new probe ledger (never raises an existing cap). */
+  initialHeadroomUsd?: number;
   now?: Date;
   timeoutMs?: number;
 }
@@ -186,10 +193,24 @@ function isEmbeddingModel(provider: ApiPreflightProvider, model: string): boolea
   return /(?:^|\/)text-embedding-|embedding/i.test(model);
 }
 
+function inferBareModelId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes(':')) return trimmed;
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('/')) return `openrouter:${trimmed}`;
+  if (lower.startsWith('claude-')) return `anthropic:${trimmed}`;
+  if (lower.startsWith('gemini-')) return `google:${trimmed}`;
+  if (lower.startsWith('grok-')) return `xai:${trimmed}`;
+  if (lower.startsWith('particle-')) return `particle:${trimmed}`;
+  if (lower.startsWith('voyage-')) return `voyage:${trimmed}`;
+  if (/^(?:gpt-|o[1-9]|codex|text-embedding-)/.test(lower)) return `openai:${trimmed}`;
+  return trimmed;
+}
+
 function collectModelStrings(value: unknown, out: string[]): void {
   if (typeof value === 'string') {
     const trimmed = value.trim();
-    if (trimmed && trimmed !== 'none' && trimmed !== 'off') out.push(trimmed);
+    if (trimmed && trimmed !== 'none' && trimmed !== 'off') out.push(inferBareModelId(trimmed));
     return;
   }
   if (Array.isArray(value)) {
@@ -199,6 +220,9 @@ function collectModelStrings(value: unknown, out: string[]): void {
   if (value && typeof value === 'object') {
     const obj = value as Record<string, unknown>;
     if (typeof obj.model === 'string') collectModelStrings(obj.model, out);
+    if (obj.models !== undefined) collectModelStrings(obj.models, out);
+    if (obj.panel !== undefined) collectModelStrings(obj.panel, out);
+    if (obj.judges !== undefined) collectModelStrings(obj.judges, out);
   }
 }
 
@@ -206,41 +230,64 @@ function extractModelsFromDoc(
   doc: unknown,
   opts: { cells?: readonly string[]; shard?: string | null },
 ): string[] {
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return [];
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw new Error('manifest/prereg document must be a JSON object');
+  }
   const obj = doc as Record<string, unknown>;
   const out: string[] = [];
 
-  // Top-level judge and embedding fields if present
+  // Top-level utility, judge, and embedding fields if present
+  collectModelStrings(obj.utility_models, out);
   collectModelStrings(obj.judge_model, out);
   collectModelStrings(obj.judge, out);
   collectModelStrings(obj.judges, out);
   collectModelStrings(obj.embeddings, out);
+  if (obj.gbrain && typeof obj.gbrain === 'object' && !Array.isArray(obj.gbrain)) {
+    const g = obj.gbrain as Record<string, unknown>;
+    collectModelStrings(g.embeddings, out);
+    collectModelStrings(g.extraction_model, out);
+    collectModelStrings(g.llm_models, out);
+  }
 
   // Determine cell filter from --cells and/or --shard
   let cellFilter: Set<string> | null = opts.cells?.length ? new Set(opts.cells) : null;
-  if (opts.shard && Array.isArray(obj.shards)) {
+  if (opts.shard) {
+    if (!Array.isArray(obj.shards)) {
+      throw new Error(`--shard ${JSON.stringify(opts.shard)} requested, but document defines no shards array`);
+    }
     const shardObj = (obj.shards as Array<Record<string, unknown>>).find((s) => s && s.name === opts.shard);
-    if (shardObj) {
-      const rawCells = shardObj.cells;
-      const shardCellList = Array.isArray(rawCells)
-        ? rawCells.map(String)
-        : typeof rawCells === 'string'
-          ? rawCells.split(',').map((s) => s.trim()).filter(Boolean)
-          : [];
-      if (shardCellList.length > 0) {
-        cellFilter = cellFilter
-          ? new Set(shardCellList.filter((id) => cellFilter!.has(id)))
-          : new Set(shardCellList);
-      }
+    if (!shardObj) {
+      throw new Error(`--shard ${JSON.stringify(opts.shard)} not found in document shards`);
+    }
+    const rawCells = shardObj.cells ?? shardObj.week_runs;
+    const shardCellList = Array.isArray(rawCells)
+      ? rawCells.map((x) => {
+          const s = String(x).trim();
+          // frontier-harbor-week/1 shards list week_runs as "<cell>/<window>/r<n>"
+          return shardObj.week_runs && s.includes('/') ? s.slice(0, s.indexOf('/')) : s;
+        }).filter(Boolean)
+      : typeof rawCells === 'string'
+        ? rawCells.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+    if (shardCellList.length > 0) {
+      cellFilter = cellFilter
+        ? new Set(shardCellList.filter((id) => cellFilter!.has(id)))
+        : new Set(shardCellList);
     }
   }
 
-  if (Array.isArray(obj.cells)) {
-    for (const rawCell of obj.cells) {
+  const hasCellsArray = Array.isArray(obj.cells);
+  const hasModelsArray = Array.isArray(obj.models);
+  const hasModelsMap = !hasModelsArray && obj.models !== null && typeof obj.models === 'object';
+
+  if (hasCellsArray) {
+    let matchedCells = 0;
+    for (const rawCell of obj.cells as unknown[]) {
       if (!rawCell || typeof rawCell !== 'object') continue;
       const cell = rawCell as Record<string, unknown>;
       const cellId = typeof cell.id === 'string' ? cell.id : '';
-      if (cellFilter && cellId && !cellFilter.has(cellId)) continue;
+      if (cellFilter && (!cellId || !cellFilter.has(cellId))) continue;
+      matchedCells++;
       if (cell.harness === 'scripted' || cell.harness_mode === 'scripted') continue;
       if (cell.harness === 'cursor') continue;
 
@@ -260,6 +307,48 @@ function extractModelsFromDoc(
         }
       }
     }
+    if (cellFilter && cellFilter.size > 0 && matchedCells === 0) {
+      throw new Error(`selected cells (${[...cellFilter].join(', ')}) matched 0 cells in document`);
+    }
+  } else if (hasModelsArray) {
+    // Support gstack-laneb/1 and similar schemas declaring top-level models: [{ id }] + shard cell names "<modelId>.<arm>".
+    const selectedPrefixes = cellFilter
+      ? new Set([...cellFilter].map((c) => (c.includes('.') ? c.slice(0, c.indexOf('.')) : c)))
+      : null;
+    let matchedModels = 0;
+    for (const rawModel of obj.models as unknown[]) {
+      const id = typeof rawModel === 'string'
+        ? rawModel.trim()
+        : rawModel && typeof rawModel === 'object' && typeof (rawModel as Record<string, unknown>).id === 'string'
+          ? ((rawModel as Record<string, unknown>).id as string).trim()
+          : '';
+      if (!id) continue;
+      if (selectedPrefixes && !selectedPrefixes.has(id)) continue;
+      matchedModels++;
+      out.push(inferBareModelId(id));
+    }
+    if (selectedPrefixes && selectedPrefixes.size > 0 && matchedModels === 0) {
+      throw new Error(`selected cells (${[...cellFilter!].join(', ')}) matched 0 models in document`);
+    }
+  } else if (hasModelsMap) {
+    const selectedPrefixes = cellFilter
+      ? new Set([...cellFilter].map((c) => (c.includes('.') ? c.slice(0, c.indexOf('.')) : c)))
+      : null;
+    let matchedModels = 0;
+    for (const [alias, rawVal] of Object.entries(obj.models as Record<string, unknown>)) {
+      if (selectedPrefixes && !selectedPrefixes.has(alias)) continue;
+      if (typeof rawVal === 'string' && rawVal.trim()) {
+        matchedModels++;
+        out.push(inferBareModelId(rawVal.trim()));
+      }
+    }
+    if (selectedPrefixes && selectedPrefixes.size > 0 && matchedModels === 0) {
+      throw new Error(`selected cells (${[...cellFilter!].join(', ')}) matched 0 models in document`);
+    }
+  } else if (out.length === 0) {
+    throw new Error(
+      `unrecognized preregistration/manifest schema (${typeof obj.schema === 'string' ? obj.schema : 'no schema'}): expected cells or models array`,
+    );
   }
 
   return out;
@@ -489,12 +578,31 @@ export function redactProviderText(
   return text;
 }
 
+const SAFE_ERROR_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
+
+function isSafeErrorToken(value: unknown, secrets: readonly string[]): value is string {
+  if (typeof value !== 'string') return false;
+  const v = value.trim();
+  if (!SAFE_ERROR_TOKEN.test(v)) return false;
+  const vLow = v.toLowerCase();
+  for (const s of secrets) {
+    const sLow = s.toLowerCase();
+    if (vLow.includes(sLow) || (vLow.length >= 4 && sLow.includes(vLow))) return false;
+  }
+  return true;
+}
+
+/**
+ * R60 zero-leak error summary: emits ONLY short safe provider identifiers (error.type, error.code,
+ * error.status) that carry zero secret substrings (>=4 chars), never raw provider message prose.
+ */
 function extractRedactedErrorSummary(
   rawBody: string,
   env: Record<string, string | undefined>,
   probedKey: string,
 ): string | null {
   if (!rawBody.trim()) return null;
+  const secrets = collectSecretValues(env, probedKey ? [probedKey] : []);
   const parts: string[] = [];
   try {
     const parsed = JSON.parse(rawBody) as unknown;
@@ -502,24 +610,15 @@ function extractRedactedErrorSummary(
     if (root && typeof root === 'object') {
       const r = root as Record<string, unknown>;
       const errObj = r.error && typeof r.error === 'object' ? (r.error as Record<string, unknown>) : r;
-      if (typeof errObj.type === 'string' && errObj.type.trim()) parts.push(`type=${errObj.type.trim()}`);
-      if (typeof errObj.code === 'string' || typeof errObj.code === 'number') parts.push(`code=${String(errObj.code).trim()}`);
-      if (typeof errObj.status === 'string' && errObj.status.trim()) parts.push(`status=${errObj.status.trim()}`);
-      const msg = typeof errObj.message === 'string'
-        ? errObj.message
-        : typeof r.error === 'string'
-          ? r.error
-          : typeof r.message === 'string'
-            ? r.message
-            : '';
-      if (msg.trim()) parts.push(msg.trim());
+      if (isSafeErrorToken(errObj.type, secrets)) parts.push(`type=${errObj.type.trim()}`);
+      if (typeof errObj.code === 'number') parts.push(`code=${errObj.code}`);
+      else if (isSafeErrorToken(errObj.code, secrets)) parts.push(`code=${errObj.code.trim()}`);
+      if (isSafeErrorToken(errObj.status, secrets)) parts.push(`status=${errObj.status.trim()}`);
     }
   } catch {
-    parts.push(rawBody.slice(0, 240));
+    return null;
   }
-  const combined = parts.join(' ');
-  const redacted = redactProviderText(combined, env, probedKey ? [probedKey] : []);
-  return redacted || null;
+  return parts.length > 0 ? parts.join(' ') : null;
 }
 
 // ---- Request builder & non-empty 200 verification ------------------------------------------------------------------
@@ -547,6 +646,16 @@ export function buildProviderProbeRequest(
   const chat = [{ role: 'user', content: PROBE_PROMPT }];
 
   if (target.kind === 'embedding') {
+    if (target.provider === 'google') {
+      return {
+        url: `${baseUrl}/v1beta/models/${encodeURIComponent(target.model)}:embedContent`,
+        headers: { ...json, 'x-goog-api-key': key },
+        body: {
+          model: target.model.startsWith('models/') ? target.model : `models/${target.model}`,
+          content: { parts: [{ text: 'OK' }] },
+        },
+      };
+    }
     if (target.provider === 'voyage') {
       return {
         url: `${baseUrl}/v1/embeddings`,
@@ -568,7 +677,7 @@ export function buildProviderProbeRequest(
         headers: { ...json, 'x-goog-api-key': key },
         body: {
           contents: [{ role: 'user', parts: [{ text: PROBE_PROMPT }] }],
-          generationConfig: { maxOutputTokens: 256 },
+          generationConfig: { maxOutputTokens: 256, thinkingConfig: { thinkingBudget: 128 } },
         },
       };
     case 'anthropic':
@@ -604,7 +713,7 @@ export function buildProviderProbeRequest(
         headers: bearer,
         body: {
           model: target.model,
-          max_tokens: 16,
+          max_tokens: 256,
           messages: chat,
           provider: {
             only: [pin.only],
@@ -620,7 +729,7 @@ export function buildProviderProbeRequest(
       return {
         url: `${baseUrl}/v1/chat/completions`,
         headers: bearer,
-        body: { model: target.model, max_completion_tokens: 64, messages: chat },
+        body: { model: target.model, max_completion_tokens: 256, messages: chat },
       };
     case 'particle':
       return {
@@ -737,6 +846,11 @@ export function hasNonEmptyProviderReply(
   if (body.error) return false;
 
   if (kind === 'embedding') {
+    if (provider === 'google') {
+      const embObj = body.embedding && typeof body.embedding === 'object' ? (body.embedding as Record<string, unknown>) : null;
+      const values = embObj?.values;
+      return Array.isArray(values) && values.length > 0 && typeof values[0] === 'number';
+    }
     if (!Array.isArray(body.data) || body.data.length === 0) return false;
     const first = body.data[0];
     if (!first || typeof first !== 'object') return false;
@@ -796,12 +910,20 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
   const baseUrls = options.baseUrls ?? {};
   const now = options.now ?? new Date();
 
+  // Validate EVERY programmatic baseUrl override fail-closed as loopback BEFORE touching any credential or fetch.
+  for (const [prov, overrideUrl] of Object.entries(baseUrls)) {
+    if (overrideUrl !== undefined) {
+      assertLoopbackUrl(overrideUrl, `baseUrls.${prov}`);
+    }
+  }
+
   type PlannedProbe = {
     index: number;
     target: ApiPreflightTarget;
     key: string;
     req: BuiltProbeRequest;
     metered: boolean;
+    baseUrlOverride: boolean;
   };
 
   const results: Array<ApiPreflightProbeResult | null> = Array.from({ length: options.targets.length }, () => null);
@@ -810,6 +932,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
 
   for (let i = 0; i < options.targets.length; i++) {
     const target = options.targets[i]!;
+    const isMockOverride = Boolean(baseUrls[target.provider]);
     const rawKey = env[target.env_var];
     const key = typeof rawKey === 'string' ? rawKey.trim() : '';
     if (!key) {
@@ -818,6 +941,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
         env_var: target.env_var,
         model: target.model,
         kind: target.kind,
+        base_url_override: isMockOverride,
         ok: false,
         status: null,
         code: 'API-PREFLIGHT-MISSING-KEY',
@@ -837,6 +961,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
         env_var: target.env_var,
         model: target.model,
         kind: target.kind,
+        base_url_override: isMockOverride,
         ok: false,
         status: null,
         code: 'API-PREFLIGHT-ENDPOINT-PIN',
@@ -846,7 +971,6 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
       continue;
     }
 
-    const isMockOverride = Boolean(baseUrls[target.provider]);
     if (!isMockOverride) {
       try {
         const priced = priceRequest(req.url, req.body, { now });
@@ -856,6 +980,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
             env_var: target.env_var,
             model: target.model,
             kind: target.kind,
+            base_url_override: false,
             ok: false,
             status: null,
             code: 'API-PREFLIGHT-UNMETERED',
@@ -864,7 +989,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
           };
           continue;
         }
-        leaseUsd += 2 * reservationUsd(priced);
+        leaseUsd += reservationUsd(priced);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         results[i] = {
@@ -872,6 +997,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
           env_var: target.env_var,
           model: target.model,
           kind: target.kind,
+          base_url_override: false,
           ok: false,
           status: null,
           code: 'API-PREFLIGHT-UNMETERED',
@@ -882,51 +1008,78 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
       }
     }
 
-    planned.push({ index: i, target, key, req, metered: !isMockOverride });
+    planned.push({ index: i, target, key, req, metered: !isMockOverride, baseUrlOverride: isMockOverride });
   }
 
-  // Every paid request against real provider endpoints is reserved and settled through BudgetRun + installPaidRequestGuard.
+  // Every paid request against real provider endpoints is reserved and settled through BudgetRun + installPaidRequestGuard
+  // inside a durable SQLite ledger, NEVER raising an existing ledger's authorized program_cap_usd.
   const hasMeteredProbes = planned.some((p) => p.metered);
   let effectiveLease = 0;
-  let spentUsd = 0;
+  let committedUsd = 0;
+  let measuredUsd = 0;
+  let usageUnknownUsd = 0;
   let durableLedgerPath: string | null = null;
-  let tempLedgerDir: string | null = null;
   let budgetRun: BudgetRun | null = null;
   let guard: { uninstall(): void } | null = null;
+  let budgetBlockedReason: string | null = null;
 
   if (hasMeteredProbes) {
-    effectiveLease = Math.ceil(leaseUsd * 100) / 100 + 0.01;
-    let chosenLedgerPath: string;
-    if (options.ledgerPath) {
-      const absLedger = resolve(options.ledgerPath);
-      mkdirSync(dirname(absLedger), { recursive: true });
-      chosenLedgerPath = ledgerPaths(absLedger).ledger;
-      durableLedgerPath = chosenLedgerPath;
-    } else {
-      tempLedgerDir = mkdtempSync(join(tmpdir(), 'he-api-preflight-ledger-'));
-      chosenLedgerPath = ledgerPaths(join(tempLedgerDir, 'preflight-api-ledger.sqlite')).ledger;
-    }
+    effectiveLease = Number((Math.ceil(leaseUsd * 100) / 100 + 0.02).toFixed(2));
+    const rawLedgerTarget = options.ledgerPath
+      ? resolve(options.ledgerPath)
+      : resolve(
+          'results',
+          '.api-preflight',
+          `preflight-api-ledger-${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(4).toString('hex')}.sqlite`,
+        );
+    mkdirSync(dirname(rawLedgerTarget), { recursive: true });
+    const chosenLedgerPath = ledgerPaths(rawLedgerTarget).ledger;
+    durableLedgerPath = chosenLedgerPath;
 
     if (!existsSync(chosenLedgerPath)) {
-      initLedger({ ledgerPath: chosenLedgerPath, programCapUsd: effectiveLease, reason: 'api-preflight 1-call provider probes' });
+      const headroom = options.initialHeadroomUsd !== undefined && Number.isFinite(options.initialHeadroomUsd) && options.initialHeadroomUsd > 0
+        ? options.initialHeadroomUsd
+        : 0;
+      const initCap = Number((effectiveLease + headroom).toFixed(2));
+      initLedger({ ledgerPath: chosenLedgerPath, programCapUsd: initCap, reason: 'api-preflight 1-call provider probes' });
     } else {
       const status = ledgerStatus({ ledgerPath: chosenLedgerPath });
       const committed = status.totals.committed_usd;
-      if ((status.totals.program_cap_usd ?? 0) - committed < effectiveLease) {
-        setProgramCap({
-          ledgerPath: chosenLedgerPath,
-          programCapUsd: Math.ceil((committed + effectiveLease) * 100) / 100,
-          reason: 'api-preflight 1-call provider probes: room for one more probe pass',
-        });
+      const cap = status.totals.program_cap_usd ?? 0;
+      const remaining = cap - committed;
+      if (remaining < effectiveLease) {
+        budgetBlockedReason = `ledger ${chosenLedgerPath} has $${Math.max(0, remaining).toFixed(4)} remaining under program cap $${cap.toFixed(2)}, below probe reservation $${effectiveLease.toFixed(2)}; refusing without raising cap`;
       }
     }
 
-    budgetRun = BudgetRun.open({ runner: 'api-preflight', budgetUsd: effectiveLease, ledgerPath: chosenLedgerPath });
-    guard = installPaidRequestGuard(budgetRun, options.fetchImpl ? { fetchImpl: options.fetchImpl } : {});
+    if (!budgetBlockedReason) {
+      budgetRun = BudgetRun.open({
+        runner: 'api-preflight',
+        budgetUsd: effectiveLease,
+        ledgerPath: chosenLedgerPath,
+      });
+      guard = installPaidRequestGuard(budgetRun, options.fetchImpl ? { fetchImpl: options.fetchImpl } : {});
+    }
   }
 
   try {
-    for (const { index, target, key, req, metered } of planned) {
+    for (const { index, target, key, req, metered, baseUrlOverride } of planned) {
+      if (metered && budgetBlockedReason) {
+        results[index] = {
+          provider: target.provider,
+          env_var: target.env_var,
+          model: target.model,
+          kind: target.kind,
+          base_url_override: false,
+          ok: false,
+          status: null,
+          code: 'API-PREFLIGHT-BUDGET-EXCEEDED',
+          duration_ms: 0,
+          error_summary: budgetBlockedReason,
+        };
+        continue;
+      }
+
       const t0 = performance.now();
       let status: number | null = null;
       let bodyText = '';
@@ -937,6 +1090,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
           method: 'POST',
           headers: req.headers,
           body: JSON.stringify(req.body),
+          redirect: 'error',
           signal: AbortSignal.timeout(timeoutMs),
         });
         status = res.status;
@@ -950,9 +1104,10 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
           env_var: target.env_var,
           model: target.model,
           kind: target.kind,
+          base_url_override: baseUrlOverride,
           ok: false,
           status: null,
-          code: isBudget ? 'API-PREFLIGHT-UNMETERED' : 'API-PREFLIGHT-TRANSPORT-ERROR',
+          code: isBudget ? 'API-PREFLIGHT-BUDGET-EXCEEDED' : 'API-PREFLIGHT-TRANSPORT-ERROR',
           duration_ms: Math.max(0, Math.round(performance.now() - t0)),
           error_summary: redacted,
         };
@@ -972,6 +1127,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
           env_var: target.env_var,
           model: target.model,
           kind: target.kind,
+          base_url_override: baseUrlOverride,
           ok: false,
           status,
           code,
@@ -995,6 +1151,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
           env_var: target.env_var,
           model: target.model,
           kind: target.kind,
+          base_url_override: baseUrlOverride,
           ok: false,
           status,
           code: 'API-PREFLIGHT-EMPTY-200',
@@ -1014,6 +1171,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
             env_var: target.env_var,
             model: target.model,
             kind: target.kind,
+            base_url_override: baseUrlOverride,
             ok: false,
             status,
             code: 'API-PREFLIGHT-ENDPOINT-MISMATCH',
@@ -1029,6 +1187,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
         env_var: target.env_var,
         model: target.model,
         kind: target.kind,
+        base_url_override: baseUrlOverride,
         ok: true,
         status,
         code: 'OK',
@@ -1039,25 +1198,31 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
   } finally {
     guard?.uninstall();
     if (budgetRun) {
-      spentUsd = budgetRun.close().actual_usd;
-    }
-    if (tempLedgerDir) {
-      try { rmSync(tempLedgerDir, { recursive: true, force: true }); } catch { /* ignore cleanup error */ }
+      const closed = budgetRun.close();
+      committedUsd = closed.actual_usd;
+      measuredUsd = closed.measured_usd;
+      usageUnknownUsd = closed.usage_unknown_usd;
     }
   }
 
   const probes = results.filter((p): p is ApiPreflightProbeResult => p !== null);
   const passed = probes.filter((p) => p.ok).length;
   const failed = probes.length - passed;
+  const mocked = probes.some((p) => p.base_url_override);
   return ApiPreflightReportSchema.parse({
     schema: EVAL_API_PREFLIGHT_SCHEMA,
     verdict: failed === 0 ? 'pass' : 'fail',
     ok: failed === 0,
     checked_at: new Date().toISOString(),
+    mocked,
+    skipped_reason: null,
     ledger: {
       path: durableLedgerPath,
       lease_usd: effectiveLease,
-      spent_usd: spentUsd,
+      committed_usd: committedUsd,
+      measured_usd: measuredUsd,
+      usage_unknown_usd: usageUnknownUsd,
+      spent_usd: measuredUsd,
     },
     summary: {
       total: probes.length,
@@ -1111,7 +1276,7 @@ function parseCliArgs(argv: string[]) {
     '--timeout-ms',
     '--out',
   ]);
-  const boolFlags = new Set(['--json', '--help', '-h']);
+  const boolFlags = new Set(['--json', '--forbid-base-url-override', '--help', '-h']);
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -1181,6 +1346,11 @@ if (import.meta.main) {
       geminiRoute: routeRaw as 'native' | 'openrouter-fallback' | undefined,
     });
 
+    const forbidOverrides = flags.has('--forbid-base-url-override');
+    if (forbidOverrides && (baseUrlSpecs.length > 0 || (process.env[API_PREFLIGHT_MOCK_URLS_ENV] ?? '').trim().length > 0)) {
+      throw new Error(`--forbid-base-url-override is active: refusing --base-url or ${API_PREFLIGHT_MOCK_URLS_ENV} on a live launch`);
+    }
+
     const baseUrls = {
       ...baseUrlsFromEnv(process.env),
       ...parseLoopbackBaseUrls(baseUrlSpecs),
@@ -1188,6 +1358,26 @@ if (import.meta.main) {
 
     const outPath = singles.get('--out');
     const ledgerPath = singles.get('--ledger') ?? (outPath ? join(dirname(resolve(outPath)), 'preflight-api-ledger.sqlite') : undefined);
+
+    if (outPath) {
+      const canonical = (p: string): string => {
+        const abs = resolve(p);
+        try { return realpathSync(abs); } catch {
+          try { return join(realpathSync(dirname(abs)), basename(abs)); } catch { return abs; }
+        }
+      };
+      const outCanon = canonical(outPath);
+      const protectedInputs: Array<[string, string | undefined]> = [
+        ['--manifest', manifestPath],
+        ['--prereg', preregPath],
+        ['--ledger', ledgerPath ? ledgerPaths(resolve(ledgerPath)).ledger : undefined],
+      ];
+      for (const [label, inputPath] of protectedInputs) {
+        if (inputPath && canonical(inputPath) === outCanon) {
+          throw new Error(`--out ${outPath} aliases ${label} (${inputPath}); refusing to overwrite input or ledger`);
+        }
+      }
+    }
 
     const report = await runApiPreflight({
       targets,

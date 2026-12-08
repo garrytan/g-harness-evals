@@ -291,13 +291,12 @@ describe('a preregistration with a Particle-1 cell', () => {
       const { prereg: p, sha256 } = loadPrereg(writePrereg(prereg([{ ...processCell, model: 'anthropic:claude-opus-5-5' }])));
       const dir = mkdtempSync(join(tmp, 'run-'));
       writeFileSync(join(dir, 'manifest.json'), JSON.stringify(buildManifest(p, sha256)));
-      const proc = Bun.spawn([process.execPath, 'runner/run.ts', 'preflight', '--manifest', join(dir, 'manifest.json')], {
+      const proc = Bun.spawn([process.execPath, 'runner/run.ts', 'preflight', '--manifest', join(dir, 'manifest.json'), '--api-preflight-url', `anthropic=http://127.0.0.1:${mockAnthropic.port}`], {
         cwd: ROOT,
         env: {
           PATH: process.env.PATH ?? '/usr/bin:/bin',
           HOME: dir,
           ANTHROPIC_API_KEY: ['mock', '-anthro-', 'particle-test'].join(''),
-          HE_API_PREFLIGHT_MOCK_URLS: `anthropic=http://127.0.0.1:${mockAnthropic.port}`,
         },
         stdout: 'pipe',
         stderr: 'pipe',

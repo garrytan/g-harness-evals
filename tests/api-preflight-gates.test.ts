@@ -18,8 +18,10 @@ import {
   enforceSelftestGate,
 } from '../runner/preflight/gates.ts';
 import { RunnerError } from '../runner/errors.ts';
-import { BudgetRun, closeLedgers } from '../runner/ledger/budget-ledger.ts';
+import { BudgetRun, closeLedgers, initLedger, ledgerStatus } from '../runner/ledger/budget-ledger.ts';
+import { classify as classifyProviderProbe } from '../runner/cost/provider-probe.ts';
 import { preflight as runLaunchPreflight } from '../scripts/launch-preflight.ts';
+import { runSpend } from '../scripts/frontier-harbor/week.ts';
 import { WEEK_PIN } from '../scripts/frontier-harbor/week-plan.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -409,8 +411,11 @@ describe('api-preflight: mock-server HTTP status, empty-200, transport, and R60 
       const tail = secret.slice(-16);
       expect(combined).not.toContain(tail.slice(0, 8));
       expect(combined).not.toContain(tail.slice(8));
+      expect(combined).not.toContain(secret.slice(-4));
     }
-    expect(combined).toContain('[REDACTED]');
+    // Raw provider message prose is never persisted in receipts or CLI output (R60 zero-leak).
+    expect(combined).not.toContain('Rejected token');
+    expect(combined).toContain('HTTP 401');
     const direct = redactProviderText(
       `bad token ${secretOpenai} prefix=${secretOpenai.slice(0, 14)}`,
       { OPENAI_API_KEY: secretOpenai },
@@ -671,11 +676,18 @@ describe('end-to-end fail-closed gate enforcement across runner, launch-prefligh
               model: 'anthropic:claude-opus-5-5',
               gbrain: false,
               gstack: false,
-              tasks: [],
+              tasks: ['t1'],
               repetitions: 1,
             },
           ],
-          trials: [],
+          trials: [
+            {
+              id: 'gate-test-run/live-cell/t1/r1',
+              cell: 'live-cell',
+              task: 't1',
+              repetition: 1,
+            },
+          ],
         }),
       );
 
@@ -1102,9 +1114,11 @@ describe('end-to-end fail-closed gate enforcement across runner, launch-prefligh
     expect(r.stderr).not.toContain('HE-WEEK-001');
     expect(existsSync(join(outDir, 'wk-gate-test', 'shards', 's1', 'preflight-selftest.json'))).toBe(true);
     expect(existsSync(join(outDir, 'wk-gate-test', 'shards', 's1', 'preflight-api.json'))).toBe(true);
+    // Failed preflight must NOT write manifest.json so retries are never locked behind --resume.
+    expect(existsSync(join(outDir, 'wk-gate-test', 'shards', 's1', 'manifest.json'))).toBe(false);
   });
 
-  test('scripts/frontier-harbor/vm-run.sh wires both selftest.ts and api-preflight.ts fail-closed before launching Harbor', () => {
+  test('scripts/frontier-harbor/vm-run.sh forbids mock URL overrides and enforces selftest + api-preflight before Harbor', () => {
     const vmRun = readFileSync(join(ROOT, 'scripts', 'frontier-harbor', 'vm-run.sh'), 'utf8');
     const selftestIdx = vmRun.indexOf('bun scripts/eval-rigor/selftest.ts');
     const apiIdx = vmRun.indexOf('bun scripts/eval-rigor/api-preflight.ts');
@@ -1112,9 +1126,553 @@ describe('end-to-end fail-closed gate enforcement across runner, launch-prefligh
     expect(selftestIdx).toBeGreaterThan(-1);
     expect(apiIdx).toBeGreaterThan(selftestIdx);
     expect(harborIdx).toBeGreaterThan(apiIdx);
+    expect(vmRun).toContain('--forbid-base-url-override');
+    expect(vmRun).not.toContain('HE_API_PREFLIGHT_MOCK_URLS');
     expect(vmRun).toContain('HE-EVAL-001');
     expect(vmRun).toContain('HE-EVAL-002');
     expect(vmRun).not.toContain('--skip-api-preflight');
     expect(vmRun).not.toContain('--skip-selftest');
+  });
+
+  test('scripts/canary/gbrain/t0.sh passes --harness-mode scripted so keyless T0 canary runs selftest without probing live APIs', () => {
+    const t0Sh = readFileSync(join(ROOT, 'scripts', 'canary', 'gbrain', 't0.sh'), 'utf8');
+    expect(t0Sh).toContain('bun runner/run.ts preflight --harness-mode scripted');
+  });
+});
+
+// ====================================================================================================================
+// 5. Hardening regression suite (ledger caps, loopback safety, schemas, settle_lease, week stops, provider-probe)
+// ====================================================================================================================
+
+describe('pre-launch hardening regressions', () => {
+  test('an exhausted --ledger retains its program cap and sends zero fetch calls (API-PREFLIGHT-BUDGET-EXCEEDED)', async () => {
+    const dir = freshDir('exhausted-ledger');
+    const ledgerPath = join(dir, 'capped.sqlite');
+    initLedger({ ledgerPath, programCapUsd: 0.01, reason: 'tiny cap test' });
+    const spentRun = BudgetRun.open({ runner: 'prior-run', budgetUsd: 0.01, ledgerPath });
+    const resId = spentRun.reserve(0.01, 'exhaust');
+    spentRun.settle(resId, { usd: 0.01, input_tokens: 1, output_tokens: 1 });
+    spentRun.close();
+
+    let fetched = 0;
+    const report = await runApiPreflight({
+      targets: resolveApiPreflightTargets({ models: ['anthropic:claude-opus-5-5'] }),
+      env: { ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'cap-exhausted-01']) },
+      ledgerPath,
+      fetchImpl: (async () => {
+        fetched++;
+        return Response.json({ content: [{ type: 'text', text: 'ok' }] });
+      }) as unknown as typeof fetch,
+    });
+    expect(report.verdict).toBe('fail');
+    expect(report.probes[0]!.code).toBe('API-PREFLIGHT-BUDGET-EXCEEDED');
+    expect(fetched).toBe(0);
+    expect(ledgerStatus({ ledgerPath }).totals.program_cap_usd).toBeCloseTo(0.01, 6);
+  });
+
+  test('programmatic non-loopback baseUrls override fails closed BEFORE fetch', async () => {
+    let fetched = 0;
+    await expect(
+      runApiPreflight({
+        targets: resolveApiPreflightTargets({ models: ['openai:gpt-6.2-sol'] }),
+        env: { OPENAI_API_KEY: synthToken(['mock', '-openai-', 'remote-override-01']) },
+        baseUrls: { openai: 'https://api.openai.com' },
+        fetchImpl: (async () => {
+          fetched++;
+          return Response.json({ output_text: 'ok' });
+        }) as unknown as typeof fetch,
+      }),
+    ).rejects.toThrow(/loopback/);
+    expect(fetched).toBe(0);
+  });
+
+  test('transport failure separates measured_usd ($0) from usage_unknown_usd and committed_usd (> $0)', async () => {
+    const dir = freshDir('transport-ledger');
+    const ledgerPath = join(dir, 'transport.sqlite');
+    const report = await runApiPreflight({
+      targets: resolveApiPreflightTargets({ models: ['anthropic:claude-opus-5-5'] }),
+      env: { ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'transport-fail-01']) },
+      ledgerPath,
+      fetchImpl: (async () => {
+        throw new Error('ECONNRESET synthetic');
+      }) as unknown as typeof fetch,
+    });
+    expect(report.verdict).toBe('fail');
+    expect(report.probes[0]!.code).toBe('API-PREFLIGHT-TRANSPORT-ERROR');
+    expect(report.mocked).toBe(false);
+    expect(report.ledger.measured_usd).toBe(0);
+    expect(report.ledger.spent_usd).toBe(0);
+    expect(report.ledger.usage_unknown_usd).toBeGreaterThan(0);
+    expect(report.ledger.committed_usd).toBeCloseTo(report.ledger.usage_unknown_usd, 10);
+  });
+
+  test('standalone live probe without ledgerPath retains a readable durable SQLite ledger on disk', async () => {
+    let retainedPath: string | null = null;
+    try {
+      const report = await runApiPreflight({
+        targets: resolveApiPreflightTargets({ models: ['anthropic:claude-opus-5-5'] }),
+        env: { ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'durable-standalone-01']) },
+        fetchImpl: (async () =>
+          Response.json({
+            type: 'message',
+            content: [{ type: 'text', text: 'ok' }],
+            usage: { input_tokens: 10, output_tokens: 2 },
+          })) as unknown as typeof fetch,
+      });
+      expect(report.verdict).toBe('pass');
+      expect(report.mocked).toBe(false);
+      expect(report.ledger.path).toBeTruthy();
+      retainedPath = report.ledger.path;
+      expect(existsSync(retainedPath!)).toBe(true);
+      expect(ledgerStatus({ ledgerPath: retainedPath! }).totals.requests).toBe(1);
+    } finally {
+      closeLedgers();
+      if (retainedPath) {
+        for (const ext of ['', '-wal', '-shm']) rmSync(retainedPath + ext, { force: true });
+      }
+    }
+  });
+
+  test('gstack-laneb/1 schema resolves shard models (including committed prereg-native.json), judge objects resolve judge keys, and unrecognized schemas fail closed', () => {
+    const realLaneb = JSON.parse(
+      readFileSync(join(ROOT, 'docs', 'benchmarks', '2026-10-30-gstack-native-pilot', 'prereg-native.json'), 'utf8'),
+    );
+    const realOpus = resolveApiPreflightTargets({ prereg: realLaneb, shard: 'opus' });
+    expect(realOpus.map((t) => `${t.provider}:${t.model}`)).toEqual(['anthropic:claude-opus-5-5']);
+
+    const lanebMap = {
+      schema: 'gstack-laneb/1',
+      run_id: 'laneb-test',
+      models: { opus: 'anthropic:claude-opus-5-5', neon: 'google:gemini-4-neon' },
+      shards: [
+        { name: 'opus', cells: ['opus.none', 'opus.full'] },
+        { name: 'neon', cells: ['neon.none'] },
+      ],
+    };
+    expect(resolveApiPreflightTargets({ prereg: lanebMap, shard: 'opus' }).map((t) => `${t.provider}:${t.model}`)).toEqual([
+      'anthropic:claude-opus-5-5',
+    ]);
+    expect(resolveApiPreflightTargets({ prereg: lanebMap, cells: ['neon.none'] }).map((t) => `${t.provider}:${t.model}`)).toEqual([
+      'google:gemini-4-neon',
+    ]);
+
+    const judgeTargets = resolveApiPreflightTargets({
+      prereg: {
+        schema_version: 1,
+        cells: [{ id: 'c1', harness: 'scripted', harness_mode: 'scripted', model: 'anthropic:claude-opus-5-5' }],
+        judge: { provider: 'openai', model: 'gpt-6.2-sol' },
+      },
+    });
+    expect(judgeTargets.map((t) => `${t.provider}:${t.model}`)).toEqual(['openai:gpt-6.2-sol']);
+
+    expect(() => resolveApiPreflightTargets({ prereg: { schema: 'unknown-future/9', foo: 'bar' } })).toThrow(
+      /unrecognized preregistration\/manifest schema/,
+    );
+  });
+
+  test('Google embedding-only target uses native :embedContent route, prices cleanly in ledger, and validates values array', async () => {
+    let seenUrl = '';
+    let seenBody: Record<string, unknown> = {};
+    const dir = freshDir('google-embed');
+    const report = await runApiPreflight({
+      targets: resolveApiPreflightTargets({ models: ['google:gemini-embedding-001'] }),
+      env: { GEMINI_API_KEY: synthToken(['mock', '-google-', 'embed-test-01']) },
+      ledgerPath: join(dir, 'embed.sqlite'),
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        seenUrl = String(input);
+        seenBody = JSON.parse(String(init?.body ?? '{}'));
+        return Response.json({ embedding: { values: [0.1, 0.2, 0.3] } });
+      }) as unknown as typeof fetch,
+    });
+    expect(report.verdict).toBe('pass');
+    expect(seenUrl).toContain('/v1beta/models/gemini-embedding-001:embedContent');
+    expect(seenBody.model).toBe('models/gemini-embedding-001');
+    expect(report.probes[0]!.kind).toBe('embedding');
+  });
+
+  test('CLI rejects --out aliasing input/ledger and refuses mock overrides under --forbid-base-url-override', () => {
+    const dir = freshDir('cli-guards');
+    const preregPath = join(dir, 'prereg.json');
+    writeFileSync(
+      preregPath,
+      JSON.stringify({ schema_version: 1, cells: [{ id: 'c1', model: 'openai:gpt-6.2-sol' }] }),
+    );
+    const original = readFileSync(preregPath, 'utf8');
+
+    const aliasRes = runBun([API_CLI, '--prereg', preregPath, '--out', preregPath]);
+    expect(aliasRes.status).toBe(2);
+    expect(aliasRes.stderr).toContain('aliases --prereg');
+    expect(readFileSync(preregPath, 'utf8')).toBe(original);
+
+    const forbidFlag = runBun([
+      API_CLI,
+      '--forbid-base-url-override',
+      '--models',
+      'openai:gpt-6.2-sol',
+      '--base-url',
+      'openai=http://127.0.0.1:9',
+    ]);
+    expect(forbidFlag.status).toBe(2);
+    expect(forbidFlag.stderr).toContain('--forbid-base-url-override');
+
+    const forbidEnv = runBun([API_CLI, '--forbid-base-url-override', '--models', 'openai:gpt-6.2-sol'], {
+      HE_API_PREFLIGHT_MOCK_URLS: 'openai=http://127.0.0.1:9',
+    });
+    expect(forbidEnv.status).toBe(2);
+    expect(forbidEnv.stderr).toContain('--forbid-base-url-override');
+  });
+
+  test('runner/run.ts skips live probes on completed --resume, refuses duplicate fresh run before probing, refuses exhausted --ledger, and ignores ambient HE_API_PREFLIGHT_MOCK_URLS', async () => {
+    const dir = freshDir('runner-hardening');
+    const manifestPath = join(dir, 'manifest.json');
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({
+        schema_version: 2,
+        run_id: 'hardening-run',
+        created_at: '2026-12-08T00:00:00Z',
+        prereg_path: 'preregistrations/test.yaml',
+        prereg_sha256: 'a'.repeat(64),
+        git_commit: 'b'.repeat(40),
+        spend_cap_usd: 5,
+        cells: [
+          {
+            id: 'live-cell',
+            harness: 'claude-code',
+            harness_mode: 'live',
+            model: 'anthropic:claude-opus-5-5',
+            gbrain: false,
+            gstack: false,
+            tasks: ['t1'],
+            repetitions: 1,
+          },
+        ],
+        trials: [{ id: 'hardening-run/live-cell/t1/r1', cell: 'live-cell', task: 't1', repetition: 1 }],
+      }),
+    );
+
+    const amb = await runBunAsync(
+      [RUN_CLI, 'preflight', '--manifest', manifestPath],
+      {
+        ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'ambient-01']),
+        HE_API_PREFLIGHT_MOCK_URLS: 'anthropic=http://127.0.0.1:9',
+      },
+    );
+    expect(amb.status).not.toBe(0);
+    expect(amb.stderr).toContain('HE-RUN-002');
+    expect(amb.stderr).toContain('HE_API_PREFLIGHT_MOCK_URLS');
+
+    const exhaustedLedger = join(dir, 'exhausted.sqlite');
+    initLedger({ ledgerPath: exhaustedLedger, programCapUsd: 0.01, reason: 'exhausted run test' });
+    const spent = BudgetRun.open({ runner: 'prior', budgetUsd: 0.01, ledgerPath: exhaustedLedger });
+    const rid = spent.reserve(0.01, 'exhaust');
+    spent.settle(rid, { usd: 0.01, input_tokens: 1, output_tokens: 1 });
+    spent.close();
+
+    const exh = await runBunAsync(
+      [RUN_CLI, 'run', '--manifest', manifestPath, '--ledger', exhaustedLedger, '--lease-usd', '1'],
+      { ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'exhausted-run-01']) },
+    );
+    expect(exh.status).not.toBe(0);
+    expect(exh.stderr).toContain('HE-EVAL-002');
+    expect(exh.stderr).toContain('exhausted');
+
+    writeFileSync(
+      join(dir, 'trials.jsonl'),
+      JSON.stringify({ trial_id: 'hardening-run/live-cell/t1/r1', cell: 'live-cell', termination: 'completed' }) + '\n',
+    );
+    const dup = await runBunAsync([RUN_CLI, 'run', '--manifest', manifestPath]);
+    expect(dup.status).not.toBe(0);
+    expect(dup.stderr).toContain('HE-RUN-003');
+    expect(dup.stderr).not.toContain('HE-EVAL-002');
+
+    const resumed = await runBunAsync([RUN_CLI, 'run', '--manifest', manifestPath, '--resume']);
+    expect(resumed.status).toBe(0);
+    expect(resumed.stdout).toContain('PREFLIGHT: api-preflight skipped (no_pending_trials)');
+    const apiReceipt = ApiPreflightReportSchema.parse(JSON.parse(readFileSync(join(dir, 'preflight-api.json'), 'utf8')));
+    expect(apiReceipt.skipped_reason).toBe('no_pending_trials');
+    expect(apiReceipt.probes).toHaveLength(0);
+  });
+
+  test('scripts/frontier-harbor/week.ts skips live probes when run_spend_stop_usd is met and runSpend counts preflight-api-ledger.sqlite', () => {
+    const dir = freshDir('week-halt');
+    const winDir = join(dir, 'win');
+    const outDir = join(dir, 'out');
+    mkdirSync(join(winDir, 'bundles'), { recursive: true });
+    mkdirSync(join(winDir, 'environment'), { recursive: true });
+    mkdirSync(join(winDir, 'tickets'), { recursive: true });
+    mkdirSync(join(winDir, 'tests', 'hidden'), { recursive: true });
+    writeFileSync(join(winDir, 'environment', 'Dockerfile'), 'FROM scratch\n');
+    writeFileSync(join(winDir, 'bundles', 'b1.bundle'), '');
+    writeFileSync(join(winDir, 'tickets', 't1.md'), 'Fix ticket 1.\n');
+    writeFileSync(join(winDir, 'tests', 'test.sh'), '#!/usr/bin/env bash\nexit 0\n');
+    writeFileSync(join(winDir, 'tests', 'hidden', 'h1.py'), '');
+    writeFileSync(
+      join(winDir, 'window.json'),
+      JSON.stringify({
+        window: 'win',
+        repo: 'repo',
+        url: 'https://example.com/r.git',
+        licence: 'MIT',
+        kind: 'test',
+        workdir: '/work/repo',
+        image: { recipe: 'environment/Dockerfile' },
+        install: 'true',
+        tickets: [
+          {
+            k: 1,
+            ticket_id: 'win-t1',
+            base_commit: 'f'.repeat(40),
+            merge_commit: '1'.repeat(40),
+            bundle: 'bundles/b1.bundle',
+            instruction_ref: 'tickets/t1.md',
+            hidden_test_files: ['hidden/h1.py'],
+            f2p: ['t::x'],
+            p2p_cmd: 'pytest',
+          },
+        ],
+      }),
+    );
+    const preregPath = join(dir, 'prereg.json');
+    writeFileSync(
+      preregPath,
+      JSON.stringify({
+        schema: 'frontier-harbor-week/1',
+        run_id: 'wk-stop-test',
+        pin: WEEK_PIN,
+        windows: [{ id: 'win', dir: winDir }],
+        runs_per_window: 1,
+        cells: [{ id: 'cc-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain' }],
+        lease_usd_per_week_run: 10,
+        cap_usd: 100,
+        reserve_usd: 10,
+        run_spend_stop_usd: 0.05,
+        agent_timeout_sec: 3600,
+        verifier_timeout_sec: 900,
+        shards: [{ name: 's1', week_runs: ['cc-plain/win/r1'] }],
+      }),
+    );
+
+    const shardDir = join(outDir, 'wk-stop-test', 'shards', 's1');
+    mkdirSync(shardDir, { recursive: true });
+    const preLedger = join(shardDir, 'preflight-api-ledger.sqlite');
+    initLedger({ ledgerPath: preLedger, programCapUsd: 1, reason: 'week preflight spend test' });
+    const r0 = BudgetRun.open({ runner: 'api-preflight', budgetUsd: 0.5, ledgerPath: preLedger });
+    const id0 = r0.reserve(0.06, 'anthropic:claude-opus-5-5 chat');
+    r0.settle(id0, { usd: 0.06, input_tokens: 10, output_tokens: 10 });
+    r0.close();
+
+    expect(runSpend(join(outDir, 'wk-stop-test'), 'wk-stop-test')).toBeCloseTo(0.06, 6);
+
+    const res = runBun([
+      WEEK_CLI,
+      'run',
+      '--prereg',
+      preregPath,
+      '--shard',
+      's1',
+      '--root',
+      outDir,
+      '--harbor-venv',
+      join(dir, 'no-such-venv'),
+      '--uncounted',
+      'stop-test',
+    ]);
+    expect(res.stderr).not.toContain('HE-EVAL-002');
+    expect(res.stderr).toContain('HE-WEEK-001');
+    const apiReceipt = ApiPreflightReportSchema.parse(
+      JSON.parse(readFileSync(join(shardDir, 'preflight-api.json'), 'utf8')),
+    );
+    expect(apiReceipt.skipped_reason).toBe('spend_stopped');
+    expect(apiReceipt.probes).toHaveLength(0);
+  });
+
+  test('scripts/ubicloud/run-shard.sh standalone qm-driver gate failure writes 0 rows to stage-ledger.jsonl', () => {
+    const dir = freshDir('ubi-qm-stage');
+    const repoDir = join(dir, 'repo');
+    const destDir = join(dir, 'dest');
+    const repDir = join(dir, 'rep');
+    mkdirSync(join(repoDir, 'scripts', 'ubicloud'), { recursive: true });
+    mkdirSync(join(repoDir, 'scripts', 'eval-rigor'), { recursive: true });
+    mkdirSync(destDir, { recursive: true });
+    mkdirSync(repDir, { recursive: true });
+
+    writeFileSync(join(repoDir, 'package.json'), JSON.stringify({ name: 'test-qm-stage' }));
+    for (const f of ['run-shard.sh', 'provider-keys.sh', 'stage_ledger.py']) {
+      writeFileSync(join(repoDir, 'scripts', 'ubicloud', f), readFileSync(join(ROOT, 'scripts', 'ubicloud', f), 'utf8'));
+      chmodSync(join(repoDir, 'scripts', 'ubicloud', f), 0o755);
+    }
+    writeFileSync(join(repoDir, 'scripts', 'eval-rigor', 'selftest.ts'), 'process.exit(0);\n');
+    writeFileSync(join(repoDir, 'scripts', 'eval-rigor', 'api-preflight.ts'), 'process.exit(1);\n');
+
+    const preregRel = 'prereg.json';
+    writeFileSync(
+      join(repoDir, preregRel),
+      JSON.stringify({
+        run_id: 'qm-stage-gate-test',
+        caps_usd: { main: 10 },
+        cells: [{ id: 'c1', harness: 'qm', model: 'anthropic:claude-opus-5-5' }],
+      }),
+    );
+
+    const git = (...args: string[]) =>
+      spawnSync('git', args, {
+        cwd: repoDir,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir },
+      });
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+    const commit = git('rev-parse', 'HEAD').stdout.trim();
+
+    const fakeRunner = join(dir, 'fake-ubi.sh');
+    writeFileSync(fakeRunner, '#!/usr/bin/env bash\necho "$*" >> ' + JSON.stringify(join(dir, 'vm-calls.log')) + '\nexit 0\n');
+    chmodSync(fakeRunner, 0o755);
+
+    const r = spawnSync(
+      'bash',
+      [
+        join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'),
+        '--workload',
+        'qm-driver',
+        '--commit',
+        commit,
+        '--prereg',
+        preregRel,
+        '--name',
+        's1',
+        '--cells',
+        'c1',
+        '--lease-usd',
+        '5',
+        '--dest',
+        destDir,
+        '--replicate-to',
+        repDir,
+        '--',
+        '--stage',
+        'main',
+      ],
+      {
+        cwd: repoDir,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          HOME: dir,
+          UBI_OWNER: 'test-owner',
+          UBICLOUD_API_KEY: synthToken(['mock', '-ubi-', 'qm-01']),
+          ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'qm-01']),
+          UBI_RUNNER: fakeRunner,
+        },
+      },
+    );
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('HE-EVAL-002');
+    expect(existsSync(join(repDir, 'stage-ledger.jsonl'))).toBe(false);
+    expect(existsSync(join(dir, 'vm-calls.log'))).toBe(false);
+  });
+
+  test('provider-probe classify rejects empty {} / [] / empty choices 200 replies, and launch-preflight refuses --override on provider probe failures', async () => {
+    expect(classifyProviderProbe(200, '{}')).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+    expect(classifyProviderProbe(200, '[]')).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+    expect(classifyProviderProbe(200, JSON.stringify({ choices: [] }))).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+    expect(classifyProviderProbe(200, JSON.stringify({ candidates: [] }))).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+    expect(classifyProviderProbe(200, JSON.stringify({ content: [] }))).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+
+    const dir = freshDir('lp-no-override-provider');
+    const folder = join(dir, 'plan');
+    const pilot = join(dir, 'pilot');
+    const dest = join(dir, 'dest');
+    mkdirSync(folder, { recursive: true });
+    mkdirSync(pilot, { recursive: true });
+    mkdirSync(dest, { recursive: true });
+    writeFileSync(
+      join(folder, 'prereg-harbor-s0.json'),
+      JSON.stringify({
+        schema: 'frontier-harbor/1',
+        run_id: 'lp-no-override',
+        concurrency: 1,
+        cells: [{ id: 'claude', model: 'anthropic:claude-opus-5-5', attempts: 1, tasks: { from: 0, to: 10 } }],
+        shards: [{ name: 's0', cells: ['claude'], lease_usd: 50 }],
+      }),
+    );
+    writeFileSync(join(folder, 'PREREGISTRATION.md'), '## Cost projection\n\n- Spend stop: $1000\n');
+    writeFileSync(
+      join(pilot, 'trials.jsonl'),
+      Array.from({ length: 5 }, (_, i) =>
+        JSON.stringify({ cell: 'claude', termination: 'completed', wall_ms: 1000, usage: { usd: 0.1 }, trial_id: 'claude/' + i }),
+      ).join('\n') + '\n',
+    );
+    const ledger = join(dir, 'pilot.sqlite');
+    const lease = BudgetRun.openLease({ runId: 'pilot', leaseUsd: 100, ledgerPath: ledger });
+    lease.settle(lease.reserve(1, 'anthropic:claude-opus-5-5 chat'), { usd: 0.5, input_tokens: 1, output_tokens: 1 });
+
+    const r = await runLaunchPreflight({
+      folder,
+      manifest: null,
+      shard: null,
+      cells: ['claude'],
+      leaseUsd: 50,
+      dest,
+      ledgers: [ledger],
+      pilot: [pilot],
+      results: [],
+      planFiles: [],
+      map: {},
+      stop: null,
+      own: null,
+      also: [],
+      override: { reason: 'attempt to waive 401 provider failure', by: 'coordinator-1' },
+      probe: {
+        env: { ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'override-refused-01']) },
+        fetchImpl: (async () => new Response(JSON.stringify({ error: { type: 'authentication_error' } }), { status: 401 })) as unknown as typeof fetch,
+        sleep: async () => {},
+      },
+    });
+    expect(r.exit).toBe(3);
+    expect(r.receipt.verdict).toBe('refused');
+    expect(r.lines.join('\n')).toContain('non-overridable');
+  });
+
+  test('scripts/ubicloud/run-shard.sh settle_lease counts controller and VM preflight-api-ledger.sqlite deduplicated by realpath', () => {
+    const runShardSrc = readFileSync(join(ROOT, 'scripts', 'ubicloud', 'run-shard.sh'), 'utf8');
+    const pyStart = runShardSrc.indexOf('out=$(python3 - "$dest" "$vm"');
+    expect(pyStart).toBeGreaterThan(-1);
+    const heredocStart = runShardSrc.indexOf("<<'PY'\n", pyStart);
+    const heredocEnd = runShardSrc.indexOf('\nPY\n', heredocStart);
+    expect(heredocStart).toBeGreaterThan(-1);
+    expect(heredocEnd).toBeGreaterThan(heredocStart);
+    const settlePy = runShardSrc.slice(heredocStart + 7, heredocEnd);
+
+    const dest = freshDir('settle-preflight');
+    mkdirSync(join(dest, 'results'), { recursive: true });
+    mkdirSync(join(dest, 'smoke'), { recursive: true });
+    writeFileSync(
+      join(dest, 'leases.jsonl'),
+      JSON.stringify({ lease_usd: 10, launched_at: '2026-12-08T00:00:00Z', vm: 'vm-settle-1', resume: false }) + '\n',
+    );
+    const addSpend = (ledgerPath: string, usd: number) => {
+      initLedger({ ledgerPath, programCapUsd: 1, reason: 'settle test' });
+      const r = BudgetRun.open({ runner: 'api-preflight', budgetUsd: 0.5, ledgerPath });
+      const id = r.reserve(usd, 'anthropic:claude-opus-5-5 chat');
+      r.settle(id, { usd, input_tokens: 10, output_tokens: 5 });
+      r.close();
+    };
+    addSpend(join(dest, 'preflight-api-ledger.sqlite'), 0.012);
+    addSpend(join(dest, 'results', 'preflight-api-ledger.sqlite'), 0.015);
+    closeLedgers();
+
+    const r = spawnSync('python3', ['-c', settlePy, dest, 'vm-settle-1', '2026-12-08T00:00:00Z', 'yes', '2', 'frontier-harbor', '0'], {
+      encoding: 'utf8',
+    });
+    expect(r.status).toBe(0);
+    const [usdStr] = r.stdout.trim().split('\x1f');
+    expect(Number(usdStr)).toBeCloseTo(0.027, 6);
+    const rows = readFileSync(join(dest, 'leases.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(rows.at(-1).settled).toBe(true);
+    expect(rows.at(-1).settled_usd).toBeCloseTo(0.027, 6);
   });
 });

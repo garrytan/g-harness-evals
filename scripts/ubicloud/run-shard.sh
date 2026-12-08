@@ -708,16 +708,25 @@ if not launch: sys.exit('lease not settled: %s has no launch line for %s at %s' 
 if launch[-1].get('resume'): sys.exit('lease not settled: this launch was a --resume, which continues an earlier lease')
 if len(mine) > len(launch): sys.exit(0)
 if workload == 'harness' and smoke != '1': sys.exit('lease not settled: the harness smoke spends under its own ledger on the VM and shard/smoke did not come back, so what it spent is not known; the whole lease still counts')
-lease, spent, ledgers = float(launch[-1]['lease_usd']), 0.0, []
+lease, spent, ledgers, seen_ledgers = float(launch[-1]['lease_usd']), 0.0, [], set()
+candidates = []
 for sub in ([] if none == 'no' else ['results']) + ['smoke']:
-    for f in sorted(glob.glob(os.path.join(dest, sub, '**', 'ledger.sqlite'), recursive=True)):
-        if os.path.exists(f + '-wal') and os.path.getsize(f + '-wal') > 0: sys.exit('lease not settled: %s has an unmerged -wal, so its total may be short' % f)
-        try:
-            db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(f), uri=True)
-            spent += float(db.execute('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) FROM entries').fetchone()[0])
-            db.close()
-        except sqlite3.Error as e: sys.exit('lease not settled: %s cannot be read (%s)' % (f, e))
-        ledgers.append(os.path.relpath(f, dest))
+    for pat in ('ledger.sqlite', 'preflight-api-ledger.sqlite'):
+        candidates.extend(sorted(glob.glob(os.path.join(dest, sub, '**', pat), recursive=True)))
+top_preflight_ledger = os.path.join(dest, 'preflight-api-ledger.sqlite')
+if os.path.isfile(top_preflight_ledger):
+    candidates.append(top_preflight_ledger)
+for f in candidates:
+    rp = os.path.realpath(f)
+    if rp in seen_ledgers: continue
+    seen_ledgers.add(rp)
+    if os.path.exists(f + '-wal') and os.path.getsize(f + '-wal') > 0: sys.exit('lease not settled: %s has an unmerged -wal, so its total may be short' % f)
+    try:
+        db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(f), uri=True)
+        spent += float(db.execute('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) FROM entries').fetchone()[0])
+        db.close()
+    except sqlite3.Error as e: sys.exit('lease not settled: %s cannot be read (%s)' % (f, e))
+    ledgers.append(os.path.relpath(f, dest))
 usd = round(min(spent, lease), 6)
 why = 'exit %s before any record; %s' % (rc, 'metered $%g in %s' % (spent, ', '.join(ledgers)) if ledgers else ('the VM had no shard/results' if none == 'no' else 'no ledger.sqlite in results, so its lease was never opened'))
 row = {'lease_usd': lease, 'launched_at': at, 'vm': vm, 'resume': False, 'settled': True, 'settled_usd': usd, 'settled_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'reason': why, 'by': 'run-shard.sh'}
@@ -1004,15 +1013,9 @@ PY
       esac
     fi
   fi
-  # A qm-driver launch counts against its stage's preregistered cap in <replicate-to>/stage-ledger.jsonl, whatever its dest
-  # (stage_ledger.py): a fan-out's reservation must be there for this dest, and a launch without one reserves its own.
-  if [ "$workload" = qm-driver ]; then
-    [ -n "$replicate_to" ] || { echo "run-shard (ubicloud): --workload qm-driver needs --replicate-to (or UBI_REPLICATE_TO): the stage ledger, which counts every launch of a stage whatever its dest, lives there" >&2; exit 2; }
-    UBI_LEASE_RESERVATION=$(python3 "$here/stage_ledger.py" launch "$root" "$commit" "$prereg" "$replicate_to" "$dest" "$lease" "$resume" "${UBI_LEASE_RESERVATION:-}" ${extra[@]+"${extra[@]}"}) || exit 2
-  fi
-  # R152 mandatory pre-fleet fail-closed gates BEFORE creating any Ubicloud VM:
+  # R152 mandatory pre-fleet fail-closed gates BEFORE recording a stage-ledger launch or creating any Ubicloud VM:
   #   1. Keyless planted-bug selftest ($0 API)
-  #   2. 1-call live provider API key/quota preflight (401/402/403/429/5xx/empty-200 fail closed)
+  #   2. 1-call live provider API key/quota preflight (401/402/403/429/5xx/empty-200 fail closed; mock URLs forbidden)
   if [ "$install_check" -eq 0 ] && [ -f "$root/package.json" ]; then
     [ -f "$root/scripts/eval-rigor/selftest.ts" ] || { echo "run-shard (ubicloud): HE-EVAL-001 refused: $root/scripts/eval-rigor/selftest.ts is missing. Nothing was created" >&2; exit 2; }
     [ -f "$root/scripts/eval-rigor/api-preflight.ts" ] || { echo "run-shard (ubicloud): HE-EVAL-002 refused: $root/scripts/eval-rigor/api-preflight.ts is missing. Nothing was created" >&2; exit 2; }
@@ -1028,10 +1031,16 @@ PY
       api_prereg=$(mktemp)
       printf '%s' "$prereg_text" > "$api_prereg"
       api_rc=0
-      (cd "$root" && bun scripts/eval-rigor/api-preflight.ts --prereg "$api_prereg" --cells "$cells" --gemini-cli-route "$api_gemini_route" --json --out "$dest/preflight-api.json" >/dev/null) || api_rc=$?
+      (cd "$root" && bun scripts/eval-rigor/api-preflight.ts --forbid-base-url-override --prereg "$api_prereg" --cells "$cells" --gemini-cli-route "$api_gemini_route" --json --out "$dest/preflight-api.json" >/dev/null) || api_rc=$?
       rm -f "$api_prereg"
       [ "$api_rc" -eq 0 ] || { echo "run-shard (ubicloud): HE-EVAL-002 refused: live provider API key/quota preflight exited $api_rc ($dest/preflight-api.json). Nothing was created" >&2; exit 2; }
     fi
+  fi
+  # A qm-driver launch counts against its stage's preregistered cap in <replicate-to>/stage-ledger.jsonl, whatever its dest
+  # (stage_ledger.py): a fan-out's reservation must be there for this dest, and a launch without one reserves its own.
+  if [ "$workload" = qm-driver ]; then
+    [ -n "$replicate_to" ] || { echo "run-shard (ubicloud): --workload qm-driver needs --replicate-to (or UBI_REPLICATE_TO): the stage ledger, which counts every launch of a stage whatever its dest, lives there" >&2; exit 2; }
+    UBI_LEASE_RESERVATION=$(python3 "$here/stage_ledger.py" launch "$root" "$commit" "$prereg" "$replicate_to" "$dest" "$lease" "$resume" "${UBI_LEASE_RESERVATION:-}" ${extra[@]+"${extra[@]}"}) || exit 2
   fi
 
   log "shard $name: commit $commit, run $run_id, cells $cells, lease \$$lease, ${scratch_prereg:+scratch }preregistration $prereg, $size${location:+ in $location}, dest $dest"

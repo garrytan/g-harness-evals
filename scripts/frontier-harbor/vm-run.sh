@@ -289,7 +289,7 @@ if [ "$fake" -eq 0 ] && [ "$metered" -eq 1 ]; then
   (
     cd "$repo"
     export "${proxy_keys[@]}" 2>/dev/null || true
-    KEEP="${proxy_keys[*]} HE_API_PREFLIGHT_MOCK_URLS" run_scrubbed bun scripts/eval-rigor/api-preflight.ts --prereg "$prereg" --shard "$name" --models "$models" --gemini-cli-route "$gemini_route" --json --out "$out/preflight-api.json" >/dev/null
+    KEEP="${proxy_keys[*]}" run_scrubbed bun scripts/eval-rigor/api-preflight.ts --forbid-base-url-override --prereg "$prereg" --shard "$name" --models "$models" --gemini-cli-route "$gemini_route" --json --out "$out/preflight-api.json" >/dev/null
   ) 2>>"$out/run.log" || { say "HE-EVAL-002 live provider API key/quota preflight failed ($out/preflight-api.json); nothing ran"; exit 2; }
 fi
 # 1b. the gstack arms of the shard (internal-task), before any lease: built in the docker builder at the preregistration's

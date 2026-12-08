@@ -1225,6 +1225,8 @@ async function main(argv: string[]): Promise<number> {
       console.log(`SLOT: cell ${c.id} slot ${r!.slot} (skill ${slot.skill_name}) passes slot-check, and ${copy} matches bundle_sha256 ${slot.bundle_sha256.slice(0, 12)}`);
     }
     for (const c of m.cells.filter((c) => setWorldPath(c))) console.log(`WORLD: cell ${c.id} (task set ${taskSetName(c)}, dev) reads the set world ${setWorldPath(c)} (${sha256Of(readFileSync(setWorldPath(c)!)).slice(0, 12)}) as its trial and grading world`);
+    const isCountedOrSealed = Boolean(m.sealed || m.replication_of || existsSync(join('experiments', m.run_id, 'prereg.json')));
+    const runLedger = flag('--ledger') ?? join(runDir, 'ledger.sqlite');
     let apiPreflightChecked = false;
     const runApiPreflightOnce = async () => {
       if (apiPreflightChecked) return;
@@ -1232,8 +1234,13 @@ async function main(argv: string[]): Promise<number> {
         manifest: m,
         skipReason: flag('--harness-mode') === 'scripted' ? 'scripted_mode' : undefined,
         baseUrlSpecs: all('--api-preflight-url'),
+        allowMockBaseUrls: !isCountedOrSealed,
+        allowEnvMockBaseUrls: false,
         outPath: join(runDir, 'preflight-api.json'),
-        ledgerPath: join(runDir, 'preflight-api-ledger.sqlite'),
+        ledgerPath: join(dirname(resolve(runLedger)), 'preflight-api-ledger.sqlite'),
+        checkBudgetLedgerPath: runLedger,
+        checkBudgetRunId: m.run_id,
+        initialHeadroomUsd: 0.25,
         log: (line) => console.log(line),
       });
       apiPreflightChecked = true;
@@ -1546,18 +1553,41 @@ async function main(argv: string[]): Promise<number> {
       console.log(`TASK-HALF: half ${half} runs ${onlyTasks.length} tasks`);
       writeFileSync(join(dirname(path), 'task-half.json'), JSON.stringify({ half: Number(half), tasks: onlyTasks }) + '\n');
     }
+    const { executeRun, readRecords } = await import('./trial/run.ts');
+    const runDir = dirname(resolve(path));
+    const existingRecords = existsSync(join(runDir, 'trials.jsonl')) ? readRecords(runDir) : [];
+    if (!has('--resume') && existingRecords.length > 0) {
+      throw new RunnerError('HE-RUN-003', `${join(runDir, 'trials.jsonl')} already holds trials; fix: pass --resume to continue this run, or plan a new run id`);
+    }
+    const doneIds = new Set(has('--resume') ? existingRecords.map((r) => r.trial_id) : []);
+    const selectedTrials = manifest.trials.filter((t) => (!cells || cells.includes(t.cell)) && (!onlyTasks || onlyTasks.includes(t.task)));
+    const pendingTrials = selectedTrials.filter((t) => !doneIds.has(t.id));
+    const pendingCellIds = [...new Set(pendingTrials.map((t) => t.cell))];
+    const isCountedOrSealed = Boolean(manifest.sealed || manifest.replication_of || existsSync(join('experiments', manifest.run_id, 'prereg.json')));
+    const runLedger = flag('--ledger') ?? join(runDir, 'ledger.sqlite');
     const { enforcePreLaunchGates } = await import('./preflight/gates.ts');
     await enforcePreLaunchGates({
       manifest,
-      cells,
-      skipApiReason: capture ? 'capture_mode' : mode === 'scripted' ? 'scripted_mode' : undefined,
+      cells: pendingTrials.length > 0 ? pendingCellIds : cells,
+      skipApiReason: capture
+        ? 'capture_mode'
+        : mode === 'scripted'
+          ? 'scripted_mode'
+          : pendingTrials.length === 0
+            ? 'no_pending_trials'
+            : undefined,
       baseUrlSpecs: all('--api-preflight-url'),
-      selftestOutPath: join(dirname(path), 'preflight-selftest.json'),
-      apiOutPath: join(dirname(path), 'preflight-api.json'),
-      ledgerPath: join(dirname(path), 'preflight-api-ledger.sqlite'),
+      allowMockBaseUrls: !isCountedOrSealed,
+      allowEnvMockBaseUrls: false,
+      selftestOutPath: join(runDir, 'preflight-selftest.json'),
+      apiOutPath: join(runDir, 'preflight-api.json'),
+      ledgerPath: join(dirname(resolve(runLedger)), 'preflight-api-ledger.sqlite'),
+      checkBudgetLedgerPath: runLedger,
+      checkBudgetRunId: manifest.run_id,
+      allowLeaseGrow: has('--resume') && !has('--no-lease-grow'),
+      initialHeadroomUsd: 0.25,
       log: sealed ? sealedProgress() : (line) => console.log(line),
     });
-    const { executeRun } = await import('./trial/run.ts');
     const result = await executeRun(manifest, path, {
       ...(onlyTasks ? { tasks: onlyTasks } : {}),
       ...(sealed ? { worldPath: sealed.worldPath, sealedRoot: sealed.root, sealedSet: sealed.set } : {}),
