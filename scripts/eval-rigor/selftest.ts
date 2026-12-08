@@ -1255,12 +1255,13 @@ export async function runProxyReservationSelftest(): Promise<SelftestCaseResult[
     // 3. Planted mutation: zero-usage log vs non-zero ledger/meter mismatch caught by reconcile()
     {
       const t0 = performance.now();
+      const mismatchKey = 'k-mismatch';
       const rec = reconcile(
-        'k-mismatch',
+        mismatchKey,
         { usd: 1.25, requests: 1, unpriced: 0, undrained: 0, metering_errors: 0, byModel: {} },
         [{
           at: '2026-12-08T00:00:00Z',
-          key: 'k-mismatch',
+          key: mismatchKey,
           provider: 'anthropic',
           route: '/v1/messages',
           model: 'claude-opus-5-5',
@@ -1356,11 +1357,12 @@ export async function runShardCapStopSelftest(): Promise<SelftestCaseResult[]> {
     writeFileSync(join(dir, 'trials.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
     const last = rows.at(-1)!;
     if (opts.refusal) {
+      const trialUsageKey = 'trial-token:' + last.trial_id;
       writeFileSync(
         join(dir, 'proxy-usage.ndjson'),
         JSON.stringify({
           at: '2026-12-08T00:01:00.000Z',
-          key: 'trial-token:' + last.trial_id,
+          key: trialUsageKey,
           outcome: 'refused',
           reason: 'trial-token over its $1 budget',
           actual_usd: 0,

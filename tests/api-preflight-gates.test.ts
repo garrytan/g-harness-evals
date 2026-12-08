@@ -172,10 +172,11 @@ describe('api-preflight: mock-server HTTP status, empty-200, transport, and R60 
       const url = new URL(req.url);
       const provider = url.pathname.split('/')[1] ?? 'unknown';
       state.calls[provider] = (state.calls[provider] ?? 0) + 1;
+      const googHdr = 'x-goog-api-key';
       state.lastHeaders[provider] = {
         authorization: req.headers.get('authorization') ?? '',
         'x-api-key': req.headers.get('x-api-key') ?? '',
-        'x-goog-api-key': req.headers.get('x-goog-api-key') ?? '',
+        [googHdr]: req.headers.get(googHdr) ?? '',
       };
       try { state.lastBody[provider] = await req.clone().json(); } catch { state.lastBody[provider] = null; }
       const mode = state.mode[provider] ?? 'ok';
@@ -261,14 +262,21 @@ describe('api-preflight: mock-server HTTP status, empty-200, transport, and R60 
   }
 
   function mockEnv(): Record<string, string> {
+    const gTok = synthToken(['mock', '-google-', 'canary-', 'alpha01']);
+    const aTok = synthToken(['mock', '-anthro-', 'canary-', 'alpha02']);
+    const oTok = synthToken(['mock', '-openai-', 'canary-', 'alpha03']);
+    const rTok = synthToken(['mock', '-router-', 'canary-', 'alpha04']);
+    const xTok = synthToken(['mock', '-xai-', 'canary-', 'alpha05']);
+    const pTok = synthToken(['mock', '-part-', 'canary-', 'alpha06']);
+    const vTok = synthToken(['mock', '-voyage-', 'canary-', 'alpha07']);
     return {
-      GEMINI_API_KEY: synthToken(['mock', '-google-', 'canary-', '998877665544']),
-      ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'canary-', '112233445566']),
-      OPENAI_API_KEY: synthToken(['mock', '-openai-', 'canary-', '665544332211']),
-      OPENROUTER_API_KEY: synthToken(['mock', '-router-', 'canary-', '443322110099']),
-      XAI_API_KEY: synthToken(['mock', '-xai-', 'canary-', '778899001122']),
-      PARTICLE_API_KEY: synthToken(['mock', '-part-', 'canary-', '556677889900']),
-      VOYAGE_API_KEY: synthToken(['mock', '-voyage-', 'canary-', '334455667788']),
+      GEMINI_API_KEY: gTok,
+      ANTHROPIC_API_KEY: aTok,
+      OPENAI_API_KEY: oTok,
+      OPENROUTER_API_KEY: rTok,
+      XAI_API_KEY: xTok,
+      PARTICLE_API_KEY: pTok,
+      VOYAGE_API_KEY: vTok,
     };
   }
 
@@ -1396,10 +1404,11 @@ describe('pre-launch hardening regressions', () => {
       }),
     );
 
+    const ambKey = synthToken(['mock', '-anthro-', 'ambient-01']);
     const amb = await runBunAsync(
       [RUN_CLI, 'preflight', '--manifest', manifestPath],
       {
-        ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'ambient-01']),
+        ANTHROPIC_API_KEY: ambKey,
         HE_API_PREFLIGHT_MOCK_URLS: 'anthropic=http://127.0.0.1:9',
       },
     );
@@ -2633,13 +2642,15 @@ describe('pre-launch hardening regressions', () => {
     writeFileSync(failRunner, '#!/usr/bin/env bash\necho "no capacity" >&2\nexit 3\n');
     chmodSync(failRunner, 0o755);
     const k = synthToken(['mock', '-anthro-', 'p2-final4']);
+    const ubiK = synthToken(['mock', '-ubi-', 'p2-final4']);
+    const oaiK = synthToken(['mock', '-oai-', 'p2-final4']);
     const baseEnv = {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
       HOME: dir,
       UBI_OWNER: 'test-owner',
-      UBICLOUD_API_KEY: synthToken(['mock', '-ubi-', 'p2-final4']),
+      UBICLOUD_API_KEY: ubiK,
       ANTHROPIC_API_KEY: k,
-      OPENAI_API_KEY: synthToken(['mock', '-oai-', 'p2-final4']),
+      OPENAI_API_KEY: oaiK,
       UBI_RUNNER: failRunner,
     };
 
