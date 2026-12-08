@@ -2029,7 +2029,11 @@ function hasNonZeroOrInvalidUsageMetadata(u: unknown): boolean {
       }
       return false;
     }
-    if (Array.isArray(v)) return v.some((el) => walk(el, '', depth + 1));
+    if (Array.isArray(v)) {
+      if (isCountKey && !/details$/i.test(key)) return true;
+      const expectObj = /details$/i.test(key);
+      return v.some((el) => (expectObj && (!el || typeof el !== 'object' || Array.isArray(el))) || walk(el, '', depth + 1));
+    }
     if (typeof v === 'object') {
       if (isCountKey && !/details$/i.test(key)) return true;
       for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
@@ -2167,11 +2171,13 @@ export function streamUsageCost(price: RequestPrice, sse: string): { usd: number
  * blocked, promptFeedback.blockReason); a chunk holding an `error` object is named by the error's status.
  */
 export function geminiStreamIncomplete(text: string): string | null {
-  let finished = false;
+  let promptBlocked = false;
   let error: string | null = null;
   let idx = 0;
   let lastUsageIdx = -1;
   let lastOutputIdx = -1;
+  const seenCandidates = new Set<number>();
+  const finishedCandidates = new Set<number>();
   for (const line of text.split('\n')) {
     if (!line.startsWith('data:')) continue;
     let obj: Record<string, any>;
@@ -2183,9 +2189,12 @@ export function geminiStreamIncomplete(text: string): string | null {
     if (u && typeof u === 'object' && !Array.isArray(u)) lastUsageIdx = idx;
     if (Array.isArray(obj.candidates)) {
       let chunkHasOutput = false;
-      for (const c of obj.candidates) {
+      for (let ci = 0; ci < obj.candidates.length; ci++) {
+        const c = obj.candidates[ci];
+        const candIdx = typeof c?.index === 'number' && Number.isInteger(c.index) && c.index >= 0 ? c.index : ci;
+        seenCandidates.add(candIdx);
         if (typeof c?.finishReason === 'string') {
-          finished = true;
+          finishedCandidates.add(candIdx);
           chunkHasOutput = true;
         }
         const parts = c?.content?.parts;
@@ -2193,10 +2202,11 @@ export function geminiStreamIncomplete(text: string): string | null {
       }
       if (chunkHasOutput) lastOutputIdx = idx;
     }
-    if (typeof obj.promptFeedback?.blockReason === 'string') finished = true;
+    if (typeof obj.promptFeedback?.blockReason === 'string') promptBlocked = true;
   }
   if (error) return `stream error ${error} before final usage`;
-  if (!finished) return 'the end of the stream came before a candidate finishReason';
+  const allCandidatesFinished = seenCandidates.size > 0 && [...seenCandidates].every((k) => finishedCandidates.has(k));
+  if (!allCandidatesFinished && !promptBlocked) return 'the end of the stream came before a candidate finishReason';
   if (lastOutputIdx >= 0 && lastUsageIdx < lastOutputIdx) {
     return 'the terminal Gemini stream chunk added output after the last usageMetadata';
   }

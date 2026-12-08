@@ -427,6 +427,12 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
       'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: ' 200 more tokens' }] }, finishReason: 'STOP' }], usage_metadata: { prompt_token_count: 10, candidates_token_count: 200 } }),
     ].join('\n\n') + '\n\n';
     expect(geminiStreamIncomplete(snakeTerminalSse)).toBe('the terminal Gemini stream chunk added output after the last usageMetadata');
+    // Multi-candidate Gemini stream where candidate 0 finished but candidate 1 emitted partial text without finishReason
+    const multiCandIncomplete = [
+      'data: ' + JSON.stringify({ candidates: [{ index: 0, content: { parts: [{ text: 'done' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 4 } }),
+      'data: ' + JSON.stringify({ candidates: [{ index: 1, content: { parts: [{ text: 'partial' }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 9 } }),
+    ].join('\n\n') + '\n\n';
+    expect(geminiStreamIncomplete(multiCandIncomplete)).toBe('the end of the stream came before a candidate finishReason');
 
     // End-to-end paid-request guard charges conservative reservation on stale terminal chunk (not 1-token chunk 1 usage)
     const { ledger: gLedger } = tmpPaths('stale-gem-guard');
@@ -669,6 +675,9 @@ describe('Google HTTP 200 promptFeedback.blockReason zero-usage $0 settlement vs
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: true } }, '')).toBeNull();
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: null } }, '')).toBeNull();
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: false } }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { totalTokenCount: ['27'] } }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: [null] } }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokensDetails: ['malformed'] } }, '')).toBeNull();
     // Explicitly zero per-modality detail counts + trafficType string still settle $0 cleanly
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: 0, totalTokenCount: 0, trafficType: 'ON_DEMAND', promptTokensDetails: [{ modality: 'TEXT', tokenCount: 0 }] } }, '')).toEqual({ type: 'blockReason:SAFETY', zero_usage_settled: 'prompt_block' });
 

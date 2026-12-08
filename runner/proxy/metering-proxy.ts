@@ -1021,7 +1021,7 @@ export class MeteringProxy {
       let cost: ReturnType<typeof usageCost> = null;
       try { cost = streamed ? (google ? streamUsageCost(price, text) : usageCost(price, { usage: sseUsage(text) })) : usageCost(price, JSON.parse(text)); } catch { cost = null; }
       // A stream that ended before its final usage is charged the larger of its reservation and the partial usage it reported, as the paid-request guard does.
-      const unfinished = streamed && cost !== null && (google ? geminiStreamIncomplete(text) : sseIncomplete(text)) !== null;
+      const unfinished = streamed && cost !== null && (Boolean(error) || (google ? geminiStreamIncomplete(text) : sseIncomplete(text)) !== null);
       // An answer the provider does not bill (a 4xx, a listed 5xx, an OpenAI pre-output stream refusal/overload, or a zero-usage Google prompt block) settles at $0, as in lease mode and the paid-request guard.
       if (!cost && !error && unbilledAnswer(prov, res.status, jsonOrNull(text), text)) cost = NOTHING_USED;
       const usd = !cost ? reservationUsd(price) : unfinished ? Math.max(reservationUsd(price), cost.usd) : cost.usd;

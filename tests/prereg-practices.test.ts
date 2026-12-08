@@ -1881,12 +1881,15 @@ describe('Pass 1 review regressions: multiclass guard, stratified rescored_strat
       // Suffixed amendment/shard Harbor plans (prereg-harbor-a1.json, prereg-harbor-s01.json) are also checked
       writeFileSync(join(dir, folder, 'prereg-harbor.json'), JSON.stringify({ schema: 'frontier-harbor/1', cap_usd: 500, reserve_usd: 0 }));
       writeFileSync(join(dir, folder, 'prereg-harbor-a1.json'), JSON.stringify({ schema: 'frontier-harbor/1', cap_usd: 680, reserve_usd: 0 }));
-      // Non-json filenames like prereg-harbor-x_json must NOT match the escaped .json regex
+      // Underscore suffixes like prereg-harbor_shard1.json MUST also match, while non-.json files do not
+      writeFileSync(join(dir, folder, 'prereg-harbor_shard1.json'), JSON.stringify({ schema: 'frontier-harbor/1', cap_usd: 710, reserve_usd: 0 }));
       writeFileSync(join(dir, folder, 'prereg-harbor-x_json'), '{not-json');
       const suffixedErrs = harborCapProblems(md500, folder, dir);
-      expect(suffixedErrs).toHaveLength(1);
+      expect(suffixedErrs).toHaveLength(2);
       expect(suffixedErrs[0]).toContain('sibling prereg-harbor-a1.json sets cap_usd $680');
+      expect(suffixedErrs[1]).toContain('sibling prereg-harbor_shard1.json sets cap_usd $710');
       rmSync(join(dir, folder, 'prereg-harbor-a1.json'));
+      rmSync(join(dir, folder, 'prereg-harbor_shard1.json'));
       rmSync(join(dir, folder, 'prereg-harbor-x_json'));
 
       // Missing or unparseable Paid budget (e.g. "$2k") fails closed when any sibling prereg-harbor*.json exists

@@ -15,6 +15,7 @@
 // request.
 import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import type { UsageLine } from '../../runner/proxy/metering-proxy.ts';
 import { GEMINI_SAFETY_FINISHES } from '../../runner/proxy/stops.ts';
 import type { FrontierTrialRecord } from './to-trials.ts';
@@ -107,11 +108,12 @@ export function proxyRefusedKeys(dir: string): Set<string> {
     if (!st?.isFile()) continue;
     const fd = openSync(p, 'r');
     try {
+      const decoder = new StringDecoder('utf8');
       let carry = '';
       while (true) {
         const n = readSync(fd, buf, 0, buf.length, null);
         if (n === 0) break;
-        const text = carry + buf.toString('utf8', 0, n);
+        const text = carry + decoder.write(buf.subarray(0, n));
         let start = 0;
         let nl = text.indexOf('\n', start);
         while (nl !== -1) {
@@ -121,6 +123,7 @@ export function proxyRefusedKeys(dir: string): Set<string> {
         }
         carry = text.slice(start);
       }
+      carry += decoder.end();
       if (carry) recordUsageLine(carry, keys);
     } finally {
       closeSync(fd);
