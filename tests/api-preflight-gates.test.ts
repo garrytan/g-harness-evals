@@ -877,6 +877,8 @@ describe('end-to-end fail-closed gate enforcement across runner, launch-prefligh
       }),
     );
 
+    writeFileSync(join(repoDir, 'scripts', 'run-shard.sh'), '#!/usr/bin/env bash\nexit 0\n');
+    chmodSync(join(repoDir, 'scripts', 'run-shard.sh'), 0o755);
     const selftestStub = join(repoDir, 'scripts', 'eval-rigor', 'selftest.ts');
     writeFileSync(selftestStub, 'process.exit(1);\n');
     writeFileSync(join(repoDir, 'scripts', 'eval-rigor', 'api-preflight.ts'), 'process.exit(0);\n');
@@ -1487,7 +1489,7 @@ describe('pre-launch hardening regressions', () => {
     expect(apiReceipt.probes).toHaveLength(0);
   });
 
-  test('scripts/ubicloud/run-shard.sh standalone qm-driver gate failure writes 0 rows to stage-ledger.jsonl', () => {
+  test('scripts/ubicloud/run-shard.sh standalone qm-driver settles stage reservation on HE-EVAL-002 and refuses full stage before probing', () => {
     const dir = freshDir('ubi-qm-stage');
     const repoDir = join(dir, 'repo');
     const destDir = join(dir, 'dest');
@@ -1498,12 +1500,18 @@ describe('pre-launch hardening regressions', () => {
     mkdirSync(repDir, { recursive: true });
 
     writeFileSync(join(repoDir, 'package.json'), JSON.stringify({ name: 'test-qm-stage' }));
+    writeFileSync(join(repoDir, 'scripts', 'run-shard.sh'), '#!/usr/bin/env bash\nexit 0\n');
+    chmodSync(join(repoDir, 'scripts', 'run-shard.sh'), 0o755);
     for (const f of ['run-shard.sh', 'provider-keys.sh', 'stage_ledger.py']) {
       writeFileSync(join(repoDir, 'scripts', 'ubicloud', f), readFileSync(join(ROOT, 'scripts', 'ubicloud', f), 'utf8'));
       chmodSync(join(repoDir, 'scripts', 'ubicloud', f), 0o755);
     }
+    const probeCalledLog = join(dir, 'probe-called.log');
     writeFileSync(join(repoDir, 'scripts', 'eval-rigor', 'selftest.ts'), 'process.exit(0);\n');
-    writeFileSync(join(repoDir, 'scripts', 'eval-rigor', 'api-preflight.ts'), 'process.exit(1);\n');
+    writeFileSync(
+      join(repoDir, 'scripts', 'eval-rigor', 'api-preflight.ts'),
+      `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(probeCalledLog)}, process.argv.slice(2).join(' ') + '\\n');\nprocess.exit(1);\n`,
+    );
 
     const preregRel = 'prereg.json';
     writeFileSync(
@@ -1571,8 +1579,102 @@ describe('pre-launch hardening regressions', () => {
     );
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('HE-EVAL-002');
-    expect(existsSync(join(repDir, 'stage-ledger.jsonl'))).toBe(false);
     expect(existsSync(join(dir, 'vm-calls.log'))).toBe(false);
+    // Stage reservation was immediately settled to $0 probe spend so zero lease leaked, and no --cells was passed for qm-driver.
+    const rows = readFileSync(join(repDir, 'stage-ledger.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(rows.some((row) => row.reservation && !row.settled)).toBe(true);
+    expect(rows.some((row) => row.settled === true && row.settled_usd === 0)).toBe(true);
+    const probeArgs = readFileSync(probeCalledLog, 'utf8').trim();
+    expect(probeArgs).not.toContain('--cells');
+
+    // A full stage refuses in stage_ledger.py BEFORE running api-preflight.ts (0 extra probe calls).
+    const beforeCalls = readFileSync(probeCalledLog, 'utf8').trim().split('\n').length;
+    const rOverCap = spawnSync(
+      'bash',
+      [
+        join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'),
+        '--workload',
+        'qm-driver',
+        '--commit',
+        commit,
+        '--prereg',
+        preregRel,
+        '--name',
+        's2',
+        '--cells',
+        'c1',
+        '--lease-usd',
+        '15',
+        '--dest',
+        join(dir, 'dest2'),
+        '--replicate-to',
+        repDir,
+        '--' ,
+        '--stage',
+        'main',
+        '--models',
+        'opus',
+      ],
+      {
+        cwd: repoDir,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          HOME: dir,
+          UBI_OWNER: 'test-owner',
+          UBICLOUD_API_KEY: synthToken(['mock', '-ubi-', 'qm-01']),
+          ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'qm-01']),
+          UBI_RUNNER: fakeRunner,
+        },
+      },
+    );
+    expect(rOverCap.status).toBe(2);
+    expect(readFileSync(probeCalledLog, 'utf8').trim().split('\n').length).toBe(beforeCalls);
+
+    // When --models opus is passed in extra[], api-preflight receives --models anthropic:claude-opus-5-5 without --prereg.
+    const rOpusOnly = spawnSync(
+      'bash',
+      [
+        join(repoDir, 'scripts', 'ubicloud', 'run-shard.sh'),
+        '--workload',
+        'qm-driver',
+        '--commit',
+        commit,
+        '--prereg',
+        preregRel,
+        '--name',
+        's3',
+        '--cells',
+        'c1',
+        '--lease-usd',
+        '2',
+        '--dest',
+        join(dir, 'dest3'),
+        '--replicate-to',
+        repDir,
+        '--',
+        '--stage',
+        'main',
+        '--models',
+        'opus',
+      ],
+      {
+        cwd: repoDir,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          HOME: dir,
+          UBI_OWNER: 'test-owner',
+          UBICLOUD_API_KEY: synthToken(['mock', '-ubi-', 'qm-01']),
+          ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'qm-01']),
+          UBI_RUNNER: fakeRunner,
+        },
+      },
+    );
+    expect(rOpusOnly.status).toBe(2);
+    const lastProbeLine = readFileSync(probeCalledLog, 'utf8').trim().split('\n').at(-1)!;
+    expect(lastProbeLine).toContain('--models anthropic:claude-opus-5-5');
+    expect(lastProbeLine).not.toContain('--prereg');
   });
 
   test('provider-probe classify rejects empty {} / [] / empty choices 200 replies, and launch-preflight refuses --override on provider probe failures', async () => {
@@ -1703,5 +1805,149 @@ describe('pre-launch hardening regressions', () => {
     );
     const qmTargets = resolveApiPreflightTargets({ prereg: qmDesign });
     expect(qmTargets.map((t) => t.provider).sort()).toEqual(['anthropic', 'openai']);
+  });
+
+  test('Pass 2 money, counted-run, sanitizer, empty-200, receipt-preservation, and terminal week-run regressions', async () => {
+    const dir = freshDir('p2-regressions');
+
+    // 1. Sub-reservation balance refuses via both .sqlite and .json ledger aliases with 0 network calls;
+    //    sufficient open run joins and debits the authorizing ledger directly.
+    const authLedger = join(dir, 'auth-ledger.sqlite');
+    const authJsonAlias = join(dir, 'auth-ledger.json');
+    const tinyRun = BudgetRun.openLease({ runId: 'tiny-run', leaseUsd: 0.0001, ledgerPath: authLedger });
+    tinyRun.close({ finish: false });
+    let fetchCalls = 0;
+    const countingFetch = (async () => {
+      fetchCalls++;
+      return Response.json({ type: 'message', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 10, output_tokens: 2 } });
+    }) as unknown as typeof fetch;
+    const anthroEnv = { ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'p2-ledger-01']) };
+    for (const aliasPath of [authLedger, authJsonAlias]) {
+      await expect(
+        enforceApiPreflightGate({
+          models: ['anthropic:claude-opus-5-5'],
+          env: anthroEnv,
+          checkBudgetLedgerPath: aliasPath,
+          checkBudgetRunId: 'tiny-run',
+          outPath: join(dir, 'tiny-out.json'),
+          fetchImpl: countingFetch,
+        }),
+      ).rejects.toThrow(/HE-EVAL-002/);
+    }
+    expect(fetchCalls).toBe(0);
+
+    // Exhausted run lease with allowLeaseGrow=true STILL refuses unless requestedLeaseUsd > budget_usd fits cap.
+    await expect(
+      enforceApiPreflightGate({
+        models: ['anthropic:claude-opus-5-5'],
+        env: anthroEnv,
+        checkBudgetLedgerPath: authLedger,
+        checkBudgetRunId: 'tiny-run',
+        allowLeaseGrow: true,
+        outPath: join(dir, 'tiny-grow-out.json'),
+        fetchImpl: countingFetch,
+      }),
+    ).rejects.toThrow(/HE-EVAL-002/);
+    expect(fetchCalls).toBe(0);
+
+    // Sufficient open run joins and debits the authorizing ledger directly (no sibling preflight-api-ledger.sqlite created).
+    const okLedger = join(dir, 'ok-run', 'ledger.sqlite');
+    mkdirSync(join(dir, 'ok-run'), { recursive: true });
+    const okRun = BudgetRun.openLease({ runId: 'ok-run-1', leaseUsd: 1.0, ledgerPath: okLedger });
+    okRun.close({ finish: false });
+    const joinedReport = await enforceApiPreflightGate({
+      models: ['anthropic:claude-opus-5-5'],
+      env: anthroEnv,
+      checkBudgetLedgerPath: okLedger,
+      checkBudgetRunId: 'ok-run-1',
+      outPath: join(dir, 'ok-run', 'preflight-api.json'),
+      fetchImpl: countingFetch,
+    });
+    expect(joinedReport.ok).toBe(true);
+    expect(joinedReport.ledger.path).toBe(okLedger);
+    expect(existsSync(join(dir, 'ok-run', 'preflight-api-ledger.sqlite'))).toBe(false);
+    expect(ledgerStatus({ ledgerPath: okLedger, runId: 'ok-run-1' }).run?.finished_at).toBeNull();
+    expect(ledgerStatus({ ledgerPath: okLedger, runId: 'ok-run-1' }).run?.committed_usd).toBeGreaterThan(0);
+
+    // 2. Preserving existing live preflight-api.json when skipping on completed resume (no_pending_trials).
+    const skipRes = await enforceApiPreflightGate({
+      models: ['anthropic:claude-opus-5-5'],
+      skipReason: 'no_pending_trials',
+      outPath: join(dir, 'ok-run', 'preflight-api.json'),
+    });
+    expect(skipRes.skipped_reason).toBe('no_pending_trials');
+    const persisted = JSON.parse(readFileSync(join(dir, 'ok-run', 'preflight-api.json'), 'utf8'));
+    expect(persisted.skipped_reason).toBeNull();
+    expect(persisted.probes.length).toBe(1);
+
+    // 3. Registered counted preregistration detection under docs/benchmarks/*/prereg.json.
+    const { isCountedOrSealedManifest } = await import('../runner/run.ts');
+    expect(isCountedOrSealedManifest({ run_id: 'm0-smoke-2026-10', prereg_sha256: '0'.repeat(64) }, ROOT)).toBe(true);
+    expect(isCountedOrSealedManifest({ run_id: 'unregistered-test-run-xyz', prereg_sha256: '0'.repeat(64) }, ROOT)).toBe(false);
+
+    // 4. Error token embedding a secret fragment is stripped (zero secret chunks persisted).
+    const secretKey = synthToken(['mock', '-tok-', 'FRAGVALUE99887766']);
+    const fakeKeyTok = synthToken(['sk', '-mock', '-leak']);
+    const fragFetch = (async () =>
+      new Response(
+        JSON.stringify({ error: { type: 'err_FRAGVALUE9988', code: fakeKeyTok, status: 'INVALID_ARGUMENT' } }),
+        { status: 401, headers: { 'content-type': 'application/json' } },
+      )) as unknown as typeof fetch;
+    const fragRep = await runApiPreflight({
+      targets: resolveApiPreflightTargets({ models: ['anthropic:claude-opus-5-5'] }),
+      env: { ANTHROPIC_API_KEY: secretKey },
+      ledgerPath: join(dir, 'frag-ledger.sqlite'),
+      fetchImpl: fragFetch,
+    });
+    expect(fragRep.ok).toBe(false);
+    const fragJson = JSON.stringify(fragRep);
+    expect(fragJson).not.toContain('FRAGVALUE');
+    expect(fragJson).not.toContain(fakeKeyTok);
+    expect(fragRep.probes[0]!.error_summary).toContain('status=INVALID_ARGUMENT');
+
+    // 5. provider-probe classify rejects empty Responses output: [] and empty chat/anthropic/google content.
+    expect(classifyProviderProbe(200, JSON.stringify({ id: 'resp_1', status: 'completed', output: [] }))).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+    expect(classifyProviderProbe(200, JSON.stringify({ choices: [{ message: { content: '' } }] }))).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+    expect(classifyProviderProbe(200, JSON.stringify({ content: [{ type: 'text', text: '   ' }] }))).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+    expect(classifyProviderProbe(200, JSON.stringify({ candidates: [{ content: { parts: [] } }] }))).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+
+    // 6. Exhausted standalone ledger refusal carries user-approval qualifier before set-cap hint.
+    const capLedger = join(dir, 'cap-hint.sqlite');
+    initLedger({ ledgerPath: capLedger, programCapUsd: 0.01, reason: 'tiny cap' });
+    const capRep = await runApiPreflight({
+      targets: resolveApiPreflightTargets({ models: ['anthropic:claude-opus-5-5'] }),
+      env: anthroEnv,
+      ledgerPath: capLedger,
+      fetchImpl: countingFetch,
+    });
+    expect(capRep.ok).toBe(false);
+    expect(capRep.probes[0]!.code).toBe('API-PREFLIGHT-BUDGET-EXCEEDED');
+    expect(capRep.probes[0]!.error_summary).toContain('only after the user approves the new cap');
+
+    // 7. weekRunNeedsWork excludes already-finished and terminally incomplete week-runs.
+    const { weekRunNeedsWork } = await import('../scripts/frontier-harbor/week.ts');
+    const wkRoot = join(dir, 'wk-root');
+    const dummyPlan = {
+      windows: { w1: { tickets: [{ k: 1 }, { k: 2 }] } },
+    } as unknown as Parameters<typeof weekRunNeedsWork>[2];
+    const mkWr = (id: string) => ({ key: `${id}/w1/r1`, cell: { id }, window: 'w1', run: 1 }) as unknown as Parameters<typeof weekRunNeedsWork>[1];
+    expect(weekRunNeedsWork(wkRoot, mkWr('pending'), dummyPlan)).toBe(true);
+    const doneDir = join(wkRoot, 'finished', 'w1', 'r1', 'records');
+    mkdirSync(doneDir, { recursive: true });
+    writeFileSync(join(doneDir, 'trials.jsonl'), '{"k":1,"status":"scored"}\n{"k":2,"status":"scored"}\n');
+    expect(weekRunNeedsWork(wkRoot, mkWr('finished'), dummyPlan)).toBe(false);
+    const incDir = join(wkRoot, 'stopped', 'w1', 'r1', 'records');
+    mkdirSync(incDir, { recursive: true });
+    writeFileSync(join(incDir, 'trials.jsonl'), '{"k":1,"status":"incomplete"}\n');
+    expect(weekRunNeedsWork(wkRoot, mkWr('stopped'), dummyPlan)).toBe(false);
+
+    // 8. run-shard.sh tracks ledger_stale and wal_checkpoint for preflight-api-ledger.sqlite,
+    //    and vm-run.sh bounds preflight with --max-budget-usd and deducts preflight spend from proxy_lease.
+    const runShardSrc = readFileSync(join(ROOT, 'scripts', 'ubicloud', 'run-shard.sh'), 'utf8');
+    expect(runShardSrc).toContain('preflight-api-ledger.sqlite|*/preflight-api-ledger.sqlite) ledger_stale=1');
+    expect(runShardSrc).toContain('-name preflight-api-ledger.sqlite');
+    const vmRunSrc = readFileSync(join(ROOT, 'scripts', 'frontier-harbor', 'vm-run.sh'), 'utf8');
+    expect(vmRunSrc).toContain('--max-budget-usd "$lease"');
+    expect(vmRunSrc).toContain('--lease-usd "$proxy_lease"');
   });
 });

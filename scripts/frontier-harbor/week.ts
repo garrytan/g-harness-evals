@@ -816,6 +816,28 @@ export function harnessSafetySignals(codexEvents: string): string[] {
 
 const readJson = (p: string) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } };
 
+/**
+ * Returns true if a week-run still has unpaid model tickets to execute, or false if its
+ * persisted records/trials.jsonl is already terminally stopped (incomplete) or finished
+ * (all planned tickets scored/harness_error/safety_stop, needing at most backup reconciliation).
+ */
+export function weekRunNeedsWork(runRoot: string, wr: WeekRun, plan: WeekPlan): boolean {
+  const win = plan.windows[wr.window];
+  if (!win) return true;
+  const trialsFile = join(runRoot, wr.cell.id, wr.window, 'r' + wr.run, 'records', 'trials.jsonl');
+  if (!existsSync(trialsFile)) return true;
+  let done: WeekTicketTrial[];
+  try {
+    done = readFileSync(trialsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as WeekTicketTrial);
+  } catch {
+    return true;
+  }
+  if (done.some((t) => t.status === 'incomplete')) return false;
+  const todo = wr.tickets ? win.tickets.filter((t) => wr.tickets!.includes(t.k)) : win.tickets;
+  const finalKs = new Set(done.filter((t) => t.status === 'scored' || t.status === 'harness_error' || t.status === 'safety_stop').map((t) => t.k));
+  return finalKs.size < todo.length;
+}
+
 async function weekRun(c: Ctx, wr: WeekRun) {
   const win = c.plan.windows[wr.window]!;
   const isQm = wr.cell.harness === 'qm';
@@ -1255,7 +1277,9 @@ async function main(argv: string[]) {
     : 0;
   const haltHit = Boolean(a.halt && existsSync(a.halt));
   const spendStopped = plan.prereg.run_spend_stop_usd !== undefined && preSpent >= plan.prereg.run_spend_stop_usd;
-  const activeWrs = haltHit || spendStopped ? [] : wrs.filter((wr) => !(go && go.decisions[wr.cell.model] === 'stop'));
+  const activeWrs = haltHit || spendStopped
+    ? []
+    : wrs.filter((wr) => !(go && go.decisions[wr.cell.model] === 'stop') && weekRunNeedsWork(runRoot, wr, plan));
   {
     const { enforcePreLaunchGates } = await import('../../runner/preflight/gates.ts');
     const { RunnerError } = await import('../../runner/errors.ts');

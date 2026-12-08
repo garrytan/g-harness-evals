@@ -118,11 +118,47 @@ export function classify(status: number | null, text: string): { ok: boolean; co
       const body = JSON.parse(text) as unknown;
       if (body && typeof body === 'object' && !Array.isArray(body)) {
         const rec = body as Record<string, unknown>;
-        const emptyArrayField =
-          (Array.isArray(rec.choices) && rec.choices.length === 0) ||
-          (Array.isArray(rec.candidates) && rec.candidates.length === 0) ||
-          (Array.isArray(rec.content) && rec.content.length === 0);
-        if (Object.keys(rec).length > 0 && !rec.error && !emptyArrayField) return { ok: true };
+        const nonEmptyStr = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+        const hasChoiceText = (arr: unknown[]) => arr.some((c) => {
+          if (!c || typeof c !== 'object') return false;
+          const ch = c as Record<string, unknown>;
+          if (nonEmptyStr(ch.text)) return true;
+          const msg = ch.message && typeof ch.message === 'object' ? (ch.message as Record<string, unknown>) : null;
+          if (!msg) return false;
+          if (nonEmptyStr(msg.content) || nonEmptyStr(msg.reasoning) || nonEmptyStr(msg.reasoning_content)) return true;
+          return Array.isArray(msg.content) && msg.content.some((p) => p && typeof p === 'object' && nonEmptyStr((p as Record<string, unknown>).text));
+        });
+        const hasContentText = (arr: unknown[]) => arr.some((b) => {
+          if (!b || typeof b !== 'object') return false;
+          const blk = b as Record<string, unknown>;
+          return nonEmptyStr(blk.text) || nonEmptyStr(blk.thinking);
+        });
+        const hasCandidateText = (arr: unknown[]) => arr.some((c) => {
+          if (!c || typeof c !== 'object') return false;
+          const content = (c as Record<string, unknown>).content;
+          if (!content || typeof content !== 'object') return false;
+          const parts = (content as Record<string, unknown>).parts;
+          return Array.isArray(parts) && parts.some((p) => p && typeof p === 'object' && nonEmptyStr((p as Record<string, unknown>).text));
+        });
+        const hasOutputText = (arr: unknown[]) => nonEmptyStr(rec.output_text) || arr.some((item) => {
+          if (!item || typeof item !== 'object') return false;
+          const it = item as Record<string, unknown>;
+          if (nonEmptyStr(it.text)) return true;
+          return Array.isArray(it.content) && it.content.some((c) => c && typeof c === 'object' && (nonEmptyStr((c as Record<string, unknown>).text) || nonEmptyStr((c as Record<string, unknown>).output_text)));
+        });
+        const emb = rec.embedding && typeof rec.embedding === 'object' ? (rec.embedding as Record<string, unknown>) : null;
+        const incompleteWithTokens =
+          rec.status === 'incomplete'
+          && rec.usage != null
+          && typeof rec.usage === 'object'
+          && Number((rec.usage as Record<string, unknown>).output_tokens ?? 0) > 0;
+        const emptyPayload =
+          (Array.isArray(rec.choices) && !hasChoiceText(rec.choices)) ||
+          (Array.isArray(rec.candidates) && !hasCandidateText(rec.candidates)) ||
+          (Array.isArray(rec.content) && !hasContentText(rec.content)) ||
+          (Array.isArray(rec.output) && !hasOutputText(rec.output) && !incompleteWithTokens) ||
+          (emb !== null && Array.isArray(emb.values) && emb.values.length === 0);
+        if (Object.keys(rec).length > 0 && !rec.error && !emptyPayload) return { ok: true };
       }
     } catch { /* not a completion */ }
     return { ok: false, code: 'HE-PROVIDER-003' };

@@ -437,7 +437,7 @@ pull_results() {
     done
     if [ "$a" -eq 1 ]; then
       rm -f "$dest/.pull/results/$db" "$dest/.pull/results/$db-wal" "$dest/.pull/results/$db-shm"
-      case $db in ledger.sqlite|*/ledger.sqlite) ledger_stale=1 ;; esac
+      case $db in ledger.sqlite|*/ledger.sqlite|preflight-api-ledger.sqlite|*/preflight-api-ledger.sqlite) ledger_stale=1 ;; esac
       [ "$sealed" -eq 1 ] || log "WARNING: pull: the VM's results/$db-wal or -shm could not be read, so results/$db and its -wal and -shm stay as the last pull left them"
     else
       for s in -wal -shm; do [ -e "$dest/.pull/results/$db$s" ] || rm -f "$dest/results/$db$s"; done
@@ -762,7 +762,7 @@ teardown() {
   fi
   if [ "$launched" -eq 1 ]; then
     log "checkpointing ledgers and copying the results tree back to $dest"
-    vssh 'for f in $(find ~/shard -name ledger.sqlite 2>/dev/null); do bun -e "const {Database}=require(\"bun:sqlite\"); const db=new Database(process.argv[1]); db.exec(\"PRAGMA wal_checkpoint(TRUNCATE)\"); db.close(); console.log(\"checkpointed\", process.argv[1])" "$f"; done' 2>>"$dest/lane.log" | stamp | tee -a "$dest/lane.log" >&2
+    vssh 'for f in $(find ~/shard \( -name ledger.sqlite -o -name preflight-api-ledger.sqlite \) 2>/dev/null); do bun -e "const {Database}=require(\"bun:sqlite\"); const db=new Database(process.argv[1]); db.exec(\"PRAGMA wal_checkpoint(TRUNCATE)\"); db.close(); console.log(\"checkpointed\", process.argv[1])" "$f"; done' 2>>"$dest/lane.log" | stamp | tee -a "$dest/lane.log" >&2
     t_pull0=$(now)
     # A pull that came back whole but could not be merged replaces <dest>/results, and the earlier local tree moves aside
     # (shard-vm.json names it), so <dest>/results is the teardown pull that --resume and merge-shards.ts expect and the VM
@@ -1013,48 +1013,121 @@ PY
       esac
     fi
   fi
-  # R152 mandatory pre-fleet fail-closed gates BEFORE recording a stage-ledger launch or creating any Ubicloud VM:
-  #   1. Keyless planted-bug selftest ($0 API)
-  #   2. 1-call live provider API key/quota preflight (401/402/403/429/5xx/empty-200 fail closed; mock URLs forbidden)
-  if [ "$install_check" -eq 0 ] && [ -f "$root/package.json" ]; then
-    [ -f "$root/scripts/eval-rigor/selftest.ts" ] || { echo "run-shard (ubicloud): HE-EVAL-001 refused: $root/scripts/eval-rigor/selftest.ts is missing. Nothing was created" >&2; exit 2; }
-    [ -f "$root/scripts/eval-rigor/api-preflight.ts" ] || { echo "run-shard (ubicloud): HE-EVAL-002 refused: $root/scripts/eval-rigor/api-preflight.ts is missing. Nothing was created" >&2; exit 2; }
-    mkdir -p "$dest"
-    (cd "$root" && bun scripts/eval-rigor/selftest.ts --json --out "$dest/preflight-selftest.json" >/dev/null) || { echo "run-shard (ubicloud): HE-EVAL-001 refused: keyless planted-bug selftest failed ($dest/preflight-selftest.json). Nothing was created" >&2; exit 2; }
-    if [ "$shard_harnesses" != cursor ]; then
-      api_gemini_route=native
-      for ((ei=0; ei<${#extra[@]}; ei++)); do
-        if [ "${extra[$ei]}" = "--gemini-cli-route" ] && [ $((ei + 1)) -lt ${#extra[@]} ]; then
-          api_gemini_route=${extra[$((ei + 1))]}
-        fi
-      done
-      api_prereg=$(mktemp)
-      printf '%s' "$prereg_text" > "$api_prereg"
-      api_cell_args=()
-      if [ "$workload" != qm-driver ]; then api_cell_args=(--cells "$cells"); fi
-      api_rc=0
-      (cd "$root" && bun scripts/eval-rigor/api-preflight.ts --forbid-base-url-override --prereg "$api_prereg" "${api_cell_args[@]}" --gemini-cli-route "$api_gemini_route" --json --out "$dest/preflight-api.json" >/dev/null) || api_rc=$?
-      rm -f "$api_prereg"
-      [ "$api_rc" -eq 0 ] || { echo "run-shard (ubicloud): HE-EVAL-002 refused: live provider API key/quota preflight exited $api_rc ($dest/preflight-api.json). Nothing was created" >&2; exit 2; }
-    fi
-  fi
-  # A qm-driver launch counts against its stage's preregistered cap in <replicate-to>/stage-ledger.jsonl, whatever its dest
-  # (stage_ledger.py): a fan-out's reservation must be there for this dest, and a launch without one reserves its own.
-  if [ "$workload" = qm-driver ]; then
-    [ -n "$replicate_to" ] || { echo "run-shard (ubicloud): --workload qm-driver needs --replicate-to (or UBI_REPLICATE_TO): the stage ledger, which counts every launch of a stage whatever its dest, lives there" >&2; exit 2; }
-    UBI_LEASE_RESERVATION=$(python3 "$here/stage_ledger.py" launch "$root" "$commit" "$prereg" "$replicate_to" "$dest" "$lease" "$resume" "${UBI_LEASE_RESERVATION:-}" ${extra[@]+"${extra[@]}"}) || exit 2
-  fi
-
-  log "shard $name: commit $commit, run $run_id, cells $cells, lease \$$lease, ${scratch_prereg:+scratch }preregistration $prereg, $size${location:+ in $location}, dest $dest"
-
-  # 2. a clean detached checkout to sync
+  # 2. a clean detached checkout at $commit (created BEFORE gates so selftest checks the pinned commit when present)
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/he-ubi-shard.XXXXXX")
   trap 'rm -rf "$scratch"' EXIT
   git clone -q --no-checkout "$root" "$scratch/harness-evals"
   git -C "$scratch/harness-evals" checkout -q --detach "$commit"
   [ -z "$(git -C "$scratch/harness-evals" status --porcelain)" ] || { echo "run-shard (ubicloud): the scratch checkout at $commit is not clean" >&2; exit 3; }
-  [ -f "$scratch/harness-evals/scripts/run-shard.sh" ] || { echo "run-shard (ubicloud): $commit has no scripts/run-shard.sh; a shard runs the preregistration commit's own script" >&2; exit 2; }
-  [ -z "$pre_smoke" ] || [ -f "$scratch/harness-evals/$pre_smoke" ] || { echo "run-shard (ubicloud): --pre-smoke $pre_smoke is not in the repository at $commit" >&2; exit 2; }
+
+  # R152 mandatory pre-fleet fail-closed gate 1 (keyless planted-bug selftest, $0 API) BEFORE any stage-ledger launch
+  # or Ubicloud VM creation — runs on --install-check too because install-check still boots a billable VM.
+  if [ -f "$root/package.json" ]; then
+    [ -f "$root/scripts/eval-rigor/selftest.ts" ] || { echo "run-shard (ubicloud): HE-EVAL-001 refused: $root/scripts/eval-rigor/selftest.ts is missing. Nothing was created" >&2; exit 2; }
+    mkdir -p "$dest"
+    selftest_dir=$root
+    selftest_linked_nm=0
+    root_head=$(git -C "$root" rev-parse HEAD 2>/dev/null || true)
+    if [ "$commit" != "$root_head" ] && [ -f "$scratch/harness-evals/scripts/eval-rigor/selftest.ts" ] && [ -f "$scratch/harness-evals/package.json" ]; then
+      selftest_dir="$scratch/harness-evals"
+      if [ ! -e "$selftest_dir/node_modules" ] && [ -d "$root/node_modules" ]; then
+        ln -s "$root/node_modules" "$selftest_dir/node_modules"
+        selftest_linked_nm=1
+      fi
+    fi
+    selftest_rc=0
+    (cd "$selftest_dir" && bun scripts/eval-rigor/selftest.ts --json --out "$dest/preflight-selftest.json" >/dev/null) || selftest_rc=$?
+    if [ "$selftest_linked_nm" -eq 1 ]; then rm -f "$selftest_dir/node_modules"; fi
+    [ -z "$(git -C "$scratch/harness-evals" status --porcelain)" ] || { echo "run-shard (ubicloud): the scratch checkout at $commit became dirty during selftest" >&2; exit 3; }
+    [ "$selftest_rc" -eq 0 ] || { echo "run-shard (ubicloud): HE-EVAL-001 refused: keyless planted-bug selftest failed ($dest/preflight-selftest.json). Nothing was created" >&2; exit 2; }
+  fi
+
+  # A qm-driver launch counts against its stage's preregistered cap in <replicate-to>/stage-ledger.jsonl, whatever its dest
+  # (stage_ledger.py): check and reserve BEFORE live API probes so a full stage sends zero paid probes.
+  if [ "$workload" = qm-driver ]; then
+    [ -n "$replicate_to" ] || { echo "run-shard (ubicloud): --workload qm-driver needs --replicate-to (or UBI_REPLICATE_TO): the stage ledger, which counts every launch of a stage whatever its dest, lives there" >&2; exit 2; }
+    UBI_LEASE_RESERVATION=$(python3 "$here/stage_ledger.py" launch "$root" "$commit" "$prereg" "$replicate_to" "$dest" "$lease" "$resume" "${UBI_LEASE_RESERVATION:-}" ${extra[@]+"${extra[@]}"}) || exit 2
+  fi
+
+  # Verify the pinned commit holds the launch script and --pre-smoke before any paid probe or VM call.
+  if [ ! -f "$scratch/harness-evals/scripts/run-shard.sh" ]; then
+    [ "$workload" != qm-driver ] || [ -z "${UBI_LEASE_RESERVATION:-}" ] || python3 "$here/stage_ledger.py" settle "$replicate_to" "$dest" "$UBI_LEASE_RESERVATION" "0" "refused: commit lacks scripts/run-shard.sh" || true
+    echo "run-shard (ubicloud): $commit has no scripts/run-shard.sh; a shard runs the preregistration commit's own script" >&2; exit 2
+  fi
+  if [ -n "$pre_smoke" ] && [ ! -f "$scratch/harness-evals/$pre_smoke" ]; then
+    [ "$workload" != qm-driver ] || [ -z "${UBI_LEASE_RESERVATION:-}" ] || python3 "$here/stage_ledger.py" settle "$replicate_to" "$dest" "$UBI_LEASE_RESERVATION" "0" "refused: commit lacks --pre-smoke $pre_smoke" || true
+    echo "run-shard (ubicloud): --pre-smoke $pre_smoke is not in the repository at $commit" >&2; exit 2
+  fi
+
+  # R152 mandatory pre-fleet fail-closed gate 2 (1-call live provider API key/quota preflight) BEFORE creating any VM.
+  if [ "$install_check" -eq 0 ] && [ -f "$root/package.json" ] && [ "$shard_harnesses" != cursor ]; then
+    if [ ! -f "$root/scripts/eval-rigor/api-preflight.ts" ]; then
+      [ "$workload" != qm-driver ] || [ -z "${UBI_LEASE_RESERVATION:-}" ] || python3 "$here/stage_ledger.py" settle "$replicate_to" "$dest" "$UBI_LEASE_RESERVATION" "0" "HE-EVAL-002 missing api-preflight.ts" || true
+      echo "run-shard (ubicloud): HE-EVAL-002 refused: $root/scripts/eval-rigor/api-preflight.ts is missing. Nothing was created" >&2; exit 2
+    fi
+    mkdir -p "$dest"
+    api_gemini_route=native
+    api_qm_models_raw=""
+    for ((ei=0; ei<${#extra[@]}; ei++)); do
+      if [ "${extra[$ei]}" = "--gemini-cli-route" ] && [ $((ei + 1)) -lt ${#extra[@]} ]; then
+        api_gemini_route=${extra[$((ei + 1))]}
+      elif [ "${extra[$ei]}" = "--models" ] && [ $((ei + 1)) -lt ${#extra[@]} ]; then
+        api_qm_models_raw=${extra[$((ei + 1))]}
+      elif [[ "${extra[$ei]}" == --models=* ]]; then
+        api_qm_models_raw=${extra[$ei]#--models=}
+      fi
+    done
+    api_prereg=""
+    api_target_args=()
+    if [ "$workload" = qm-driver ] && [ -n "$api_qm_models_raw" ]; then
+      api_qm_resolved=$(printf '%s' "$prereg_text" | python3 - "$api_qm_models_raw" <<'PY'
+import json, sys
+raw = [x.strip() for x in sys.argv[1].split(',') if x.strip()]
+try: doc = json.load(sys.stdin)
+except Exception: doc = {}
+design_models = [m for m in (doc.get('models') or []) if isinstance(m, str) and ':' in m]
+alias_prefix = {'opus': 'anthropic:', 'sol': 'openai:'}
+alias_default = {'opus': 'anthropic:claude-opus-5-5', 'sol': 'openai:gpt-6.1-sol'}
+out = []
+for tok in raw:
+    if ':' in tok:
+        out.append(tok)
+    elif tok in alias_prefix:
+        matched = [m for m in design_models if m.startswith(alias_prefix[tok])]
+        out.extend(matched if matched else [alias_default[tok]])
+    else:
+        sys.exit('unknown qm-driver --models entry: %s' % tok)
+print(','.join(dict.fromkeys(out)))
+PY
+      ) || {
+        [ -z "${UBI_LEASE_RESERVATION:-}" ] || python3 "$here/stage_ledger.py" settle "$replicate_to" "$dest" "$UBI_LEASE_RESERVATION" "0" "HE-EVAL-002 invalid qm-driver --models" || true
+        echo "run-shard (ubicloud): HE-EVAL-002 refused: invalid qm-driver --models '$api_qm_models_raw'. Nothing was created" >&2; exit 2
+      }
+      api_target_args=(--models "$api_qm_resolved")
+    else
+      api_prereg=$(mktemp)
+      printf '%s' "$prereg_text" > "$api_prereg"
+      api_target_args=(--prereg "$api_prereg")
+      if [ "$workload" != qm-driver ]; then api_target_args+=(--cells "$cells"); fi
+    fi
+    api_rc=0
+    (cd "$root" && bun scripts/eval-rigor/api-preflight.ts --forbid-base-url-override ${api_target_args[@]+"${api_target_args[@]}"} --gemini-cli-route "$api_gemini_route" --max-budget-usd "$lease" --json --out "$dest/preflight-api.json" >/dev/null) || api_rc=$?
+    [ -z "$api_prereg" ] || rm -f "$api_prereg"
+    if [ "$api_rc" -ne 0 ]; then
+      if [ "$workload" = qm-driver ] && [ -n "${UBI_LEASE_RESERVATION:-}" ]; then
+        api_spent=$(python3 - "$dest/preflight-api.json" <<'PY' 2>/dev/null || echo 0
+import json, sys
+rep = json.load(open(sys.argv[1]))
+print(round(float((rep.get('ledger') or {}).get('committed_usd') or 0.0), 6))
+PY
+        )
+        python3 "$here/stage_ledger.py" settle "$replicate_to" "$dest" "$UBI_LEASE_RESERVATION" "$api_spent" "HE-EVAL-002 api preflight exited $api_rc" || true
+      fi
+      echo "run-shard (ubicloud): HE-EVAL-002 refused: live provider API key/quota preflight exited $api_rc ($dest/preflight-api.json). Nothing was created" >&2; exit 2
+    fi
+  fi
+
+  log "shard $name: commit $commit, run $run_id, cells $cells, lease \$$lease, ${scratch_prereg:+scratch }preregistration $prereg, $size${location:+ in $location}, dest $dest"
 
   # 3. the VM
   up_args=(-s "$size")

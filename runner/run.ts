@@ -1001,6 +1001,43 @@ export function renderPlan(m: Manifest): string {
   return lines.join('\n');
 }
 
+/**
+ * Returns true if a manifest belongs to a sealed run, replication, or any registered benchmark
+ * preregistration under docs/benchmarks/ (matched by prereg_sha256 or run_id).
+ */
+export function isCountedOrSealedManifest(manifest: Pick<Manifest, 'run_id' | 'prereg_sha256' | 'sealed' | 'replication_of'>, repoRoot = '.'): boolean {
+  if (manifest.sealed || manifest.replication_of) return true;
+  const benchDir = join(repoRoot, 'docs', 'benchmarks');
+  if (!existsSync(benchDir)) return false;
+  let entries: string[];
+  try {
+    entries = readdirSync(benchDir);
+  } catch {
+    return false;
+  }
+  for (const dirName of entries) {
+    const sub = join(benchDir, dirName);
+    let files: string[];
+    try {
+      if (!statSync(sub).isDirectory()) continue;
+      files = readdirSync(sub).filter((f) => f === 'design.json' || (f.startsWith('prereg') && f.endsWith('.json')));
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      try {
+        const raw = readFileSync(join(sub, file));
+        if (manifest.prereg_sha256 && sha256Of(raw) === manifest.prereg_sha256) return true;
+        const parsed = JSON.parse(raw.toString('utf8')) as { run_id?: unknown };
+        if (typeof parsed.run_id === 'string' && parsed.run_id === manifest.run_id) return true;
+      } catch {
+        // Ignore unreadable or non-JSON files
+      }
+    }
+  }
+  return false;
+}
+
 export function loadManifest(path: string | undefined): { manifest: Manifest; path: string } {
   if (!path || !existsSync(path)) throw new RunnerError('HE-RUN-002', 'missing or absent --manifest <results/<run-id>/manifest.json>');
   return { manifest: readJsonFile<Manifest>(path), path };
@@ -1225,7 +1262,7 @@ async function main(argv: string[]): Promise<number> {
       console.log(`SLOT: cell ${c.id} slot ${r!.slot} (skill ${slot.skill_name}) passes slot-check, and ${copy} matches bundle_sha256 ${slot.bundle_sha256.slice(0, 12)}`);
     }
     for (const c of m.cells.filter((c) => setWorldPath(c))) console.log(`WORLD: cell ${c.id} (task set ${taskSetName(c)}, dev) reads the set world ${setWorldPath(c)} (${sha256Of(readFileSync(setWorldPath(c)!)).slice(0, 12)}) as its trial and grading world`);
-    const isCountedOrSealed = Boolean(m.sealed || m.replication_of || existsSync(join('experiments', m.run_id, 'prereg.json')));
+    const isCountedOrSealed = isCountedOrSealedManifest(m);
     const runLedger = flag('--ledger') ?? join(runDir, 'ledger.sqlite');
     let apiPreflightChecked = false;
     const runApiPreflightOnce = async () => {
@@ -1237,7 +1274,7 @@ async function main(argv: string[]): Promise<number> {
         allowMockBaseUrls: !isCountedOrSealed,
         allowEnvMockBaseUrls: false,
         outPath: join(runDir, 'preflight-api.json'),
-        ledgerPath: join(dirname(resolve(runLedger)), 'preflight-api-ledger.sqlite'),
+        ledgerPath: join(runDir, 'preflight-api-ledger.sqlite'),
         checkBudgetLedgerPath: runLedger,
         checkBudgetRunId: m.run_id,
         initialHeadroomUsd: 0.25,
@@ -1563,8 +1600,9 @@ async function main(argv: string[]): Promise<number> {
     const selectedTrials = manifest.trials.filter((t) => (!cells || cells.includes(t.cell)) && (!onlyTasks || onlyTasks.includes(t.task)));
     const pendingTrials = selectedTrials.filter((t) => !doneIds.has(t.id));
     const pendingCellIds = [...new Set(pendingTrials.map((t) => t.cell))];
-    const isCountedOrSealed = Boolean(manifest.sealed || manifest.replication_of || existsSync(join('experiments', manifest.run_id, 'prereg.json')));
+    const isCountedOrSealed = isCountedOrSealedManifest(manifest);
     const runLedger = flag('--ledger') ?? join(runDir, 'ledger.sqlite');
+    const requestedLeaseUsd = has('--lease-usd') ? Number(flag('--lease-usd') ?? NaN) : undefined;
     const { enforcePreLaunchGates } = await import('./preflight/gates.ts');
     await enforcePreLaunchGates({
       manifest,
@@ -1581,10 +1619,12 @@ async function main(argv: string[]): Promise<number> {
       allowEnvMockBaseUrls: false,
       selftestOutPath: join(runDir, 'preflight-selftest.json'),
       apiOutPath: join(runDir, 'preflight-api.json'),
-      ledgerPath: join(dirname(resolve(runLedger)), 'preflight-api-ledger.sqlite'),
+      ledgerPath: join(runDir, 'preflight-api-ledger.sqlite'),
       checkBudgetLedgerPath: runLedger,
       checkBudgetRunId: manifest.run_id,
-      allowLeaseGrow: has('--resume') && !has('--no-lease-grow'),
+      allowLeaseGrow: has('--resume') && has('--lease-usd') && !has('--no-lease-grow'),
+      requestedLeaseUsd,
+      newLease: has('--new-lease'),
       initialHeadroomUsd: 0.25,
       log: sealed ? sealedProgress() : (line) => console.log(line),
     });

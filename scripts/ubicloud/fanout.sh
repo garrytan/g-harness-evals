@@ -571,8 +571,8 @@ PY
 launch_check || exit 2
 mapfile -t head <<<"$flat"
 commit=${head[0]} prereg=${head[1]} dest=${head[2]} size=${head[3]} options=${head[4]}
-# R152 mandatory pre-fleet keyless planted-bug selftest before any Ubicloud VM call or paid launch.
-if [ "$dry" -eq 0 ] && [ "$sweep" -eq 0 ] && [ -f "$here/../../package.json" ] && [[ " $options " != *" --install-check "* ]]; then
+# R152 mandatory pre-fleet keyless planted-bug selftest before any Ubicloud VM call (including --install-check).
+if [ "$dry" -eq 0 ] && [ "$sweep" -eq 0 ] && [ -f "$here/../../package.json" ]; then
   repo_root=$(cd "$here/../.." && pwd)
   [ -f "$repo_root/scripts/eval-rigor/selftest.ts" ] || { echo "fanout: HE-EVAL-001 refused before any VM call: $repo_root/scripts/eval-rigor/selftest.ts is missing" >&2; exit 2; }
   mkdir -p "$dest"

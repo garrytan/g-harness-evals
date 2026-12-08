@@ -8,13 +8,14 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { RunnerError } from '../errors.ts';
-import { ledgerStatus } from '../ledger/budget-ledger.ts';
+import { ledgerPaths, ledgerStatus, readLedger } from '../ledger/budget-ledger.ts';
 import {
   API_PREFLIGHT_MOCK_URLS_ENV,
   baseUrlsFromEnv,
+  estimateApiPreflightReservationUsd,
   EVAL_API_PREFLIGHT_SCHEMA,
   parseLoopbackBaseUrls,
   resolveApiPreflightTargets,
@@ -62,10 +63,13 @@ export interface ApiPreflightGateOptions extends ResolveTargetsInput {
   allowEnvMockBaseUrls?: boolean;
   fetchImpl?: typeof fetch;
   ledgerPath?: string;
-  /** Optional existing run/program ledger checked fail-closed BEFORE any probe is sent (never mutated). */
+  /** Optional existing run/program ledger checked fail-closed BEFORE any probe is sent (joined directly when open). */
   checkBudgetLedgerPath?: string;
   checkBudgetRunId?: string;
   allowLeaseGrow?: boolean;
+  requestedLeaseUsd?: number;
+  newLease?: boolean;
+  maxBudgetUsd?: number;
   /** Extra headroom above single-pass reservation when creating a brand-new probe ledger (never raises an existing cap). */
   initialHeadroomUsd?: number;
   timeoutMs?: number;
@@ -100,6 +104,23 @@ export async function enforceSelftestGate(opts: SelftestGateOptions = {}): Promi
   return report;
 }
 
+function hasPassingLiveReceipt(outPath: string): boolean {
+  if (!existsSync(outPath)) return false;
+  try {
+    const raw = JSON.parse(readFileSync(outPath, 'utf8')) as Record<string, unknown>;
+    return (
+      raw.schema === EVAL_API_PREFLIGHT_SCHEMA
+      && raw.ok === true
+      && raw.verdict === 'pass'
+      && raw.skipped_reason === null
+      && Array.isArray(raw.probes)
+      && raw.probes.length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function enforceApiPreflightGate(opts: ApiPreflightGateOptions): Promise<ApiPreflightReport> {
   if (opts.skipReason) {
     const skippedReport: ApiPreflightReport = {
@@ -113,8 +134,9 @@ export async function enforceApiPreflightGate(opts: ApiPreflightGateOptions): Pr
       summary: { total: 0, passed: 0, failed: 0 },
       probes: [],
     };
-    if (opts.outPath) writeJsonAtomic(opts.outPath, skippedReport);
-    opts.log?.(`PREFLIGHT: api-preflight skipped (${opts.skipReason})`);
+    const preservePrior = Boolean(opts.outPath && hasPassingLiveReceipt(opts.outPath));
+    if (opts.outPath && !preservePrior) writeJsonAtomic(opts.outPath, skippedReport);
+    opts.log?.(`PREFLIGHT: api-preflight skipped (${opts.skipReason}${preservePrior ? '; preserved prior live receipt' : ''})`);
     return skippedReport;
   }
 
@@ -180,39 +202,97 @@ export async function enforceApiPreflightGate(opts: ApiPreflightGateOptions): Pr
     }
   }
 
-  // Check the run's existing ledger (when present and probes are live/unmocked) BEFORE sending any paid probe.
+  // Check the run's existing ledger (resolving .json/.sqlite aliases canonically) BEFORE sending any paid probe,
+  // and debit the authorizing open run directly when present so probe spend stays inside the authorized run and cap.
   const hasLiveTarget = targets.some((t) => !baseUrls[t.provider]);
-  if (hasLiveTarget && opts.checkBudgetLedgerPath && existsSync(opts.checkBudgetLedgerPath)) {
-    let st;
-    try {
-      st = ledgerStatus({ ledgerPath: opts.checkBudgetLedgerPath, runId: opts.checkBudgetRunId });
-    } catch (err) {
-      throw new RunnerError(
-        'HE-EVAL-002',
-        `cannot read run ledger ${opts.checkBudgetLedgerPath} before live API preflight: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    if (st.totals.program_cap_usd !== null && (st.totals.remaining_usd ?? 0) <= 1e-9) {
-      throw new RunnerError(
-        'HE-EVAL-002',
-        `run ledger ${opts.checkBudgetLedgerPath} is exhausted ($${st.totals.committed_usd.toFixed(4)} committed of $${st.totals.program_cap_usd.toFixed(2)} program cap); refusing paid API preflight`,
-      );
-    }
-    if (st.run && st.run.remaining_usd <= 1e-9 && !opts.allowLeaseGrow) {
-      throw new RunnerError(
-        'HE-EVAL-002',
-        `run lease ${st.run.run_id} in ${opts.checkBudgetLedgerPath} is exhausted ($${st.run.committed_usd.toFixed(4)} of $${st.run.budget_usd.toFixed(2)}); refusing paid API preflight`,
-      );
+  const estimatedReservationUsd = hasLiveTarget ? estimateApiPreflightReservationUsd(targets, { baseUrls }) : 0;
+  let probeLedgerPath = opts.ledgerPath ?? (opts.outPath ? join(dirname(resolve(opts.outPath)), 'preflight-api-ledger.sqlite') : undefined);
+  let probeJoinRunId: string | undefined;
+  let probeMaxBudgetUsd: number | undefined = opts.maxBudgetUsd;
+
+  if (hasLiveTarget && opts.checkBudgetLedgerPath) {
+    const canonPaths = ledgerPaths(opts.checkBudgetLedgerPath);
+    const budgetLedgerExists = existsSync(canonPaths.ledger) || existsSync(canonPaths.legacy);
+    if (budgetLedgerExists) {
+      let st;
+      try {
+        st = ledgerStatus({ ledgerPath: canonPaths.ledger, runId: opts.checkBudgetRunId });
+      } catch (err) {
+        throw new RunnerError(
+          'HE-EVAL-002',
+          `cannot read run ledger ${canonPaths.ledger} before live API preflight: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      const progRemaining = st.totals.program_cap_usd === null ? null : (st.totals.remaining_usd ?? 0);
+      if (progRemaining !== null && progRemaining + 1e-9 < Math.max(estimatedReservationUsd, 1e-9)) {
+        throw new RunnerError(
+          'HE-EVAL-002',
+          `run ledger ${canonPaths.ledger} has $${Math.max(0, progRemaining).toFixed(4)} remaining under program cap $${st.totals.program_cap_usd!.toFixed(2)}, below probe reservation $${estimatedReservationUsd.toFixed(4)}; refusing paid API preflight`,
+        );
+      }
+      if (st.run) {
+        if (st.run.finished_at !== null && !opts.newLease) {
+          throw new RunnerError(
+            'HE-EVAL-002',
+            `run lease ${st.run.run_id} in ${canonPaths.ledger} was closed at ${st.run.finished_at}; refusing paid API preflight`,
+          );
+        }
+        if (st.run.finished_at === null) {
+          if (st.run.remaining_usd + 1e-9 < Math.max(estimatedReservationUsd, 1e-9)) {
+            const reqLease = opts.requestedLeaseUsd;
+            let growAuthorized = false;
+            if (
+              opts.allowLeaseGrow
+              && reqLease !== undefined
+              && Number.isFinite(reqLease)
+              && reqLease > st.run.budget_usd + 1e-9
+              && (reqLease - st.run.committed_usd) + 1e-9 >= Math.max(estimatedReservationUsd, 1e-9)
+            ) {
+              if (st.totals.program_cap_usd === null) {
+                growAuthorized = true;
+              } else {
+                const snap = readLedger(canonPaths.ledger);
+                const committedByRun = new Map<string, number>();
+                for (const entry of snap.entries) {
+                  committedByRun.set(entry.run_id, (committedByRun.get(entry.run_id) ?? 0) + (entry.actual_usd ?? entry.reserved_usd));
+                }
+                const otherAllocated = snap.runs
+                  .filter((r) => r.run_id !== st.run!.run_id)
+                  .reduce((s, r) => s + Math.max(r.budget_usd, committedByRun.get(r.run_id) ?? 0), 0);
+                const otherCommitted = Math.max(0, st.totals.committed_usd - st.run.committed_usd);
+                const otherReserved = Math.max(otherAllocated, otherCommitted);
+                growAuthorized = reqLease + otherReserved <= st.totals.program_cap_usd + 1e-9;
+              }
+            }
+            if (!growAuthorized) {
+              throw new RunnerError(
+                'HE-EVAL-002',
+                `run lease ${st.run.run_id} in ${canonPaths.ledger} has $${Math.max(0, st.run.remaining_usd).toFixed(4)} remaining ($${st.run.committed_usd.toFixed(4)} of $${st.run.budget_usd.toFixed(2)}), below probe reservation $${estimatedReservationUsd.toFixed(4)}; refusing paid API preflight`,
+              );
+            }
+            if (progRemaining !== null) {
+              probeMaxBudgetUsd = Math.min(probeMaxBudgetUsd ?? Infinity, progRemaining);
+            }
+          } else if (existsSync(canonPaths.ledger)) {
+            // Join the authorizing open run directly so probe reservations and charges debit its lease and cap.
+            probeLedgerPath = canonPaths.ledger;
+            probeJoinRunId = st.run.run_id;
+          }
+        }
+      } else if (progRemaining !== null) {
+        probeMaxBudgetUsd = Math.min(probeMaxBudgetUsd ?? Infinity, progRemaining);
+      }
     }
   }
 
-  const ledgerPath = opts.ledgerPath ?? (opts.outPath ? join(dirname(resolve(opts.outPath)), 'preflight-api-ledger.sqlite') : undefined);
   const report = await (opts.apiPreflightFn ?? runApiPreflight)({
     targets,
     env,
     baseUrls,
     fetchImpl: opts.fetchImpl,
-    ledgerPath,
+    ledgerPath: probeLedgerPath,
+    joinRunId: probeJoinRunId,
+    maxBudgetUsd: probeMaxBudgetUsd,
     initialHeadroomUsd: opts.initialHeadroomUsd,
     timeoutMs: opts.timeoutMs,
   });
