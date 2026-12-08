@@ -340,13 +340,13 @@
             </div>
             <p class="panel-note">Measured in Codex + GPT-6.2 Sol and Claude Code + Claude Opus 5.5; Codex + GPT-6.2 Sol scored highest. This is a technique result, not a harness comparison.</p>
             <dl class="stat-row">
-              <div class="stat"><dt>Return score with notes</dt><dd class="stat-value">84.7%</dd><dd class="stat-detail">share of three memory checks passed, counted only when the bug is also fixed; 95% range 70.4% to 96.8%; no memory: 41.2%</dd></div>
-              <div class="stat"><dt>Full passes with notes</dt><dd class="stat-value">79.2%</dd><dd class="stat-detail">57 of 72 tries; no memory: 0 of 72</dd></div>
+              <div class="stat"><dt>Return score with notes</dt><dd class="stat-value">84.7%</dd><dd class="stat-detail">per-task mean of three memory checks passed, counted only when the bug is also fixed; 95% range 70.4% to 96.8%; no memory: 41.2%</dd></div>
+              <div class="stat"><dt>Full passes with notes</dt><dd class="stat-value">79.2%</dd><dd class="stat-detail">57 of 72 tries, pooled; no memory: 0 of 72</dd></div>
               <div class="stat"><dt>Cost per full pass</dt><dd class="stat-value">$0.66</dd><dd class="stat-detail">lowest of the setups tested</dd></div>
             </dl>
             <div class="panel-block">
               <h3>Why</h3>
-              <p>Telling the agent to record decisions, failed approaches and open work in plain Markdown files is what made the difference when it came back days later. A full pass means it fixed the bug and passed every memory check on the same try. The return score is the share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.</p>
+              <p>Telling the agent to record decisions, failed approaches and open work in plain Markdown files is what made the difference when it came back days later. A full pass means it fixed the bug and passed every memory check on the same try. The return score is the per-task mean share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.</p>
             </div>
             <div class="panel-cols">
               <div class="panel-block">
@@ -772,7 +772,7 @@ This is the person you work for. Facts they state about themselves belong on the
           <div>
             <h3>How to read the numbers</h3>
             <dl class="glossary">
-              <div><dt>Pass rate</dt><dd>On scoreboard tables and paired comparisons, each task's share of passing tries, averaged over tasks (per-task mean). A try is one attempt at one task, and a pass means the grader confirmed the task was solved. On the context-folding chart and table, pass rate is pooled (solved tries divided by all scored tries); when a few tries are missing, the pooled rate and the per-task mean differ slightly (for example, 45.7% pooled from 69 of 151 tries on the chart versus 46.1% per-task mean on the card).</dd></div>
+              <div><dt>Pass rate</dt><dd>On scoreboard tables and paired comparisons, each task's share of passing tries, averaged over tasks (per-task mean). A try is one attempt at one task, and a pass means the grader confirmed the task was solved. Two tables pool solved tries across all scored tries instead: context folding (for example, 45.7% pooled from 69 of 151 tries on the chart versus 46.1% per-task mean on the card) and returning to a project's full-pass rate (for example, 70.4% from 50 of 71 tries on Claude Code, while its return score and paired differences remain per-task means). When a few tries are missing, pooled rates and per-task means differ slightly.</dd></div>
               <div><dt>95% range</dt><dd>Given how many tasks ran, the true value is very likely inside this range. To compare two setups, read the verdict, which tests their difference on the same tasks. Two ranges that overlap do not settle it either way.</dd></div>
               <div><dt>Cost per solved task</dt><dd>What a setup spent at list price, failed tries included, divided by the tries that passed. A test's notes say when some spend is left out, such as runs replaced after an outage.</dd></div>
               <div><dt>Lowest cost per solve</dt><dd>Shown on every harness whose pass rate is not clearly behind the best on its model and that no other harness on the same model clearly undercuts on paired cost per solved task. Several harnesses can share it ("shared"), so it does not always mean the single lowest point estimate. Formal harness ranks live in the <a href="https://github.com/garrytan/g-harness-evals/blob/main/README.md#harness-rankings" target="_blank" rel="noopener noreferrer">README harness rankings</a>.</dd></div>

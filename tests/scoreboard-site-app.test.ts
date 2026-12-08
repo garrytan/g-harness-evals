@@ -177,6 +177,20 @@ describe('site browser script', () => {
     expect(p2.el('table-note').textContent).toContain('pooled pass rate');
     expect(p2.el('chart-caption').textContent).toContain('pooled pass rate');
 
+    p2.setHash('#compare=return-to-project-2026-12&row=cc-opus-gbrain');
+    expect(p2.el('bench-select').value).toBe('return-to-project-2026-12');
+    expect(selectedRow(p2.el('rows-body').innerHTML)).toBe('cc-opus-gbrain');
+    expect(p2.el('table-note').textContent).toContain('Full-pass rate is pooled across scored tries; return score and paired verdicts use per-task means.');
+    expect(p2.el('chart-caption').textContent).toContain('Points plot pooled full-pass rate');
+    expect(p2.el('detail').innerHTML).toContain('per-task mean');
+
+    // Changing the Test dropdown before data.json resolves beats an initial #compare= hash
+    const pre = page({ hash: '#compare=gemini-neon-scoreboard-2026-12' });
+    pre.el('bench-select').value = 'return-to-project-2026-12';
+    pre.el('bench-select').fire('change', { target: { value: 'return-to-project-2026-12' } });
+    await pre.settle();
+    expect(pre.el('bench-select').value).toBe('return-to-project-2026-12');
+
     const bad = page({ hash: '#compare=does-not-exist' });
     await bad.settle();
     expect(bad.el('bench-select').value).toBe(bad.first);

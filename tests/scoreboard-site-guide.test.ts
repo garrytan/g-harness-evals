@@ -520,7 +520,21 @@ describe('site decision guide', () => {
     expect(rtpGbrainCard.stats.map((s) => s.label)).toContain('Full passes with gbrain');
     expect(rtpGbrainCard.why).not.toContain('plain Markdown files');
     expect(rtpGbrainCard.alternatives.some((a) => a.row_id === 'cc-opus-gbrain')).toBe(false);
+    expect(rtpGbrainCard.alternatives.filter((a) => a.row_id === 'codex-sol-gbrain').length).toBe(1);
+    expect(rtpGbrainCard.alternatives.every((a) => !a.use.includes('instead of gbrain'))).toBe(true);
     expect(benchmarkPlain(rtpBench, ROOT).answer).toStartWith('Use a memory database (gbrain).');
+
+    const returnGstackWin = structuredClone(data.benchmarks);
+    const rtpGstackBench = returnGstackWin.find((b) => b.id === 'return-to-project-2026-12')!;
+    rtpGstackBench.rows.find((r) => r.id === 'cc-opus-gstack')!.pass_rate = 0.95;
+    const rtpGstackCard = buildDecisions(returnGstackWin, data.disclosures, ROOT).find((d) => d.id === 'return-to-repo')!;
+    const dbAlt = rtpGstackCard.alternatives.find((a) => a.row_id === 'codex-sol-gbrain')!;
+    expect(dbAlt.use).toBe('A memory database (gbrain) instead of notes in Codex');
+
+    // Return-to-project full-pass table is also labeled pooled while return score & paired diffs remain per-task means
+    const rtpLive = bench('return-to-project-2026-12');
+    expect(rtpLive.plain.score_label).toBe('Pooled full-pass rate');
+    expect(files['index.html']!).toContain('70.4% from 50 of 71 tries on Claude Code, while its return score and paired differences remain per-task means');
 
     // 6. Gemini 4 Neon all-stages billed costs map by setup id from analysis-cost-with-replaced/analysis.json, not row position
     const reversedNeon = structuredClone(data.benchmarks);

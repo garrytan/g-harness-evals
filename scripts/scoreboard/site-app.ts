@@ -123,6 +123,10 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     }
   }
   function initJumps() {
+    el('bench-select').addEventListener('change', function (ev) {
+      if (!state.data) { state.pending = { bench: ev.target.value, row: null }; return; }
+      selectBench(ev.target.value, null);
+    });
     document.addEventListener('click', function (ev) {
       var a = ev.target.closest ? ev.target.closest('[data-jump]') : null;
       if (!a) return;
@@ -288,7 +292,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     var hasCi = rows.some(function (r) { return r.pass_ci95 || r.usd_per_solved_ci95; });
     el('toggle-ci').parentNode.style.display = hasCi ? '' : 'none';
     var captionHead = (hasCi ? 'Select a point for its 95% ranges and verdict.' : 'Select a point for its numbers and verdict. This test reports 95% ranges on the differences, shown in each verdict.') +
-      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? ' Points plot pooled pass rate (solved tries divided by all scored tries). Verdicts and the decision card use the per-task mean on the issues both setups completed, so a paired rate or gap can differ slightly when a few tries are missing.' : '');
+      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? ' Points plot pooled pass rate (solved tries divided by all scored tries). Verdicts and the decision card use the per-task mean on the issues both setups completed, so a paired rate or gap can differ slightly when a few tries are missing.' : /pooled full-pass rate/i.test(b.plain.score_label) ? ' Points plot pooled full-pass rate (full passes divided by all scored tries). Return score and paired differences use per-task means.' : '');
     var captionTail = missing.length ? ' Not on the chart: ' + missing.map(fullName).join('; ') + ' (nothing solved, so no cost per solved task).' : '';
     el('chart-caption').textContent = captionHead + captionTail;
 
@@ -567,9 +571,9 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     var stats = [
       { k: b.plain.score_label, v: fmtPct(r.pass_rate), d: (r.pass_ci95 ? '95% range ' + pctRange(r.pass_ci95) : (r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number' && typeof r.vs_baseline.paired_baseline_rate === 'number' ? r.passes + ' of ' + r.scored + ' tries; paired per-task mean ' + fmtPct(r.vs_baseline.paired_rate) + ' vs ' + fmtPct(r.vs_baseline.paired_baseline_rate) : (baseRow ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtPct(baseRow.pass_rate) : ''))) },
       { k: b.plain.cost_label, v: fmtUsd(r.usd_per_solved), d: (r.usd_per_solved_ci95 ? '95% range ' + usdRange(r.usd_per_solved_ci95) : (r.usd_per_solved === null ? 'nothing solved' : (baseRow && baseRow.usd_per_solved !== null ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtUsd(baseRow.usd_per_solved) : (typeof r.usd_per_trial === 'number' ? fmtUsd(r.usd_per_trial) + ' per try' : '')))) },
-      { k: b.plain.score_label === 'Proven bugs caught' ? 'Caught' : b.plain.score_label === 'Full-pass rate' ? 'Full passes' : 'Solved', v: r.passes + ' of ' + r.scored, d: b.plain.score_label === 'Proven bugs caught' ? 'pull requests with a proven bug' : 'tries' }
+      { k: b.plain.score_label === 'Proven bugs caught' ? 'Caught' : /full-pass rate$/i.test(b.plain.score_label) ? 'Full passes' : 'Solved', v: r.passes + ' of ' + r.scored, d: b.plain.score_label === 'Proven bugs caught' ? 'pull requests with a proven bug' : 'tries' }
     ];
-    if (r.secondary_metric) stats.push({ k: 'Return score', v: fmtPct(r.secondary_metric.value), d: (r.secondary_metric.ci95 ? '95% range ' + pctRange(r.secondary_metric.ci95) : '') });
+    if (r.secondary_metric) stats.push({ k: 'Return score', v: fmtPct(r.secondary_metric.value), d: 'per-task mean' + (r.secondary_metric.ci95 ? '; 95% range ' + pctRange(r.secondary_metric.ci95) : '') });
     else if (r.wall_median_s !== null) stats.push({ k: 'Typical time per try', v: fmtTime(r.wall_median_s), d: 'median, ' + Math.round(r.wall_median_s) + ' seconds' });
     else stats.push({ k: 'Cost per try', v: fmtUsd(r.usd_per_trial), d: 'solved or not' });
     var notes = [];
@@ -641,7 +645,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
       return '<tr data-id="' + esc(r.id) + '" tabindex="0"' + (r.id === state.rowId ? ' class="is-selected"' : '') + '>' + cells + '</tr>';
     }).join('');
     el('table-note').textContent = (rows.some(function (r) { return r.pass_ci95 || r.usd_per_solved_ci95; }) ? 'The smaller figures under a value are its 95% range. ' : '') +
-      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? 'Chart and table show pooled pass rate (solved divided by scored tries); paired verdicts and the decision card use per-task means across the issues both setups completed. ' : rows.some(function (r) { return r.scored > 0 && fmtPct(r.pass_rate) !== fmtPct(r.passes / r.scored); }) ? 'Pass rate averages each task\'s share of passing tries, so it can differ slightly from solved divided by tries. ' : '') +
+      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? 'Chart and table show pooled pass rate (solved divided by scored tries); paired verdicts and the decision card use per-task means across the issues both setups completed. ' : /pooled full-pass rate/i.test(b.plain.score_label) ? 'Full-pass rate is pooled across scored tries; return score and paired verdicts use per-task means. ' : rows.some(function (r) { return r.scored > 0 && fmtPct(r.pass_rate) !== fmtPct(r.passes / r.scored); }) ? 'Pass rate averages each task\'s share of passing tries, so it can differ slightly from solved divided by tries. ' : '') +
       (starred ? '* Recomputed after a published correction. Select the row to see the first published figure.' : '');
   }
 
@@ -655,7 +659,6 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
   }
 
   function initExplorer() {
-    el('bench-select').addEventListener('change', function (ev) { selectBench(ev.target.value, null); });
     el('model-filter').addEventListener('change', function (ev) {
       state.model = ev.target.value;
       var rows = visibleRows(bench());

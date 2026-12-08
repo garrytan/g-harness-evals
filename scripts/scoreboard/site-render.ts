@@ -18,13 +18,21 @@ const compareHref = (benchId: string, rowId?: string | null): string =>
 
 function passRateGlossary(data: SiteData): string {
   const fold = data.benchmarks.find((b) => b.id === 'context-folding-2026-12');
-  const example = fold?.rows
+  const foldEx = fold?.rows
     .filter((r) => typeof r.vs_baseline?.paired_rate === 'number' && fmtPct(r.pass_rate) !== fmtPct(r.vs_baseline.paired_rate))
     .sort((a, c) => Math.abs(c.pass_rate - c.vs_baseline!.paired_rate!) - Math.abs(a.pass_rate - a.vs_baseline!.paired_rate!))[0];
-  const exText = example
-    ? ` (for example, ${fmtPct(example.pass_rate)} pooled from ${example.passes} of ${example.scored} tries on the chart versus ${fmtPct(example.vs_baseline!.paired_rate!)} per-task mean on the card)`
+  const ret = data.benchmarks.find((b) => b.id === 'return-to-project-2026-12');
+  const retTasks = ret?.design.tasks;
+  const retEx = (typeof retTasks === 'number' && retTasks > 0
+    ? ret?.rows.find((r) => r.scored % retTasks !== 0)
+    : undefined) ?? ret?.rows[0];
+  const foldText = foldEx
+    ? ` (for example, ${fmtPct(foldEx.pass_rate)} pooled from ${foldEx.passes} of ${foldEx.scored} tries on the chart versus ${fmtPct(foldEx.vs_baseline!.paired_rate!)} per-task mean on the card)`
     : '';
-  return `On scoreboard tables and paired comparisons, each task's share of passing tries, averaged over tasks (per-task mean). A try is one attempt at one task, and a pass means the grader confirmed the task was solved. On the context-folding chart and table, pass rate is pooled (solved tries divided by all scored tries); when a few tries are missing, the pooled rate and the per-task mean differ slightly${exText}.`;
+  const retText = retEx
+    ? ` (for example, ${fmtPct(retEx.pass_rate)} from ${retEx.passes} of ${retEx.scored} tries on ${retEx.harness}, while its return score and paired differences remain per-task means)`
+    : ' (while its return score and paired differences remain per-task means)';
+  return `On scoreboard tables and paired comparisons, each task's share of passing tries, averaged over tasks (per-task mean). A try is one attempt at one task, and a pass means the grader confirmed the task was solved. Two tables pool solved tries across all scored tries instead: context folding${foldText} and returning to a project's full-pass rate${retText}. When a few tries are missing, pooled rates and per-task means differ slightly.`;
 }
 
 const listOf = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);

@@ -2879,7 +2879,7 @@
       },
       "plain": {
         "settings": "Each harness ran at its own default settings",
-        "score_label": "Full-pass rate",
+        "score_label": "Pooled full-pass rate",
         "cost_label": "Cost per full pass",
         "name": "Memory: returning to a repo",
         "question": "What helps a coding agent pick up a repository again after days away?",
@@ -5602,12 +5602,12 @@
         {
           "label": "Return score with notes",
           "value": "84.7%",
-          "detail": "share of three memory checks passed, counted only when the bug is also fixed; 95% range 70.4% to 96.8%; no memory: 41.2%"
+          "detail": "per-task mean of three memory checks passed, counted only when the bug is also fixed; 95% range 70.4% to 96.8%; no memory: 41.2%"
         },
         {
           "label": "Full passes with notes",
           "value": "79.2%",
-          "detail": "57 of 72 tries; no memory: 0 of 72"
+          "detail": "57 of 72 tries, pooled; no memory: 0 of 72"
         },
         {
           "label": "Cost per full pass",
@@ -5615,7 +5615,7 @@
           "detail": "lowest of the setups tested"
         }
       ],
-      "why": "Telling the agent to record decisions, failed approaches and open work in plain Markdown files is what made the difference when it came back days later. A full pass means it fixed the bug and passed every memory check on the same try. The return score is the share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.",
+      "why": "Telling the agent to record decisions, failed approaches and open work in plain Markdown files is what made the difference when it came back days later. A full pass means it fixed the bug and passed every memory check on the same try. The return score is the per-task mean share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.",
       "alternatives": [
         {
           "when": "You use Claude Code",

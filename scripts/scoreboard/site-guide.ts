@@ -824,7 +824,7 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[], root 
     const none = need(b.rows.find((r) => r.harness === pick.harness && r.model === pick.model && r.setup === 'No memory'), 'return: no-memory row');
     const sameSetup = b.rows.filter((r) => r.setup === pick.setup && r.id !== pick.id);
     const plainNotesRows = b.rows.filter((r) => /^Plain notes/.test(r.setup) && r.id !== pick.id);
-    const db = b.rows.filter((r) => /^gbrain/.test(r.setup) && r.id !== pick.id && r.vs_baseline);
+    const db = b.rows.filter((r) => /^gbrain/.test(r.setup) && r.setup !== pick.setup && r.id !== pick.id && r.vs_baseline);
     const cheapestToo = minBy(priced(b.rows), (r) => r.usd_per_solved).id === pick.id;
     const score = pick.secondary_metric;
     const noneScore = none.secondary_metric;
@@ -852,23 +852,30 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[], root 
       limit: 'Small test, simulated days between sessions',
       stats: [
         ...(score
-          ? [{ label: `Return score ${meta.withLabel}`, value: fmtPct(score.value), detail: `share of three memory checks passed, counted only when the bug is also fixed${score.ci95 ? `; 95% range ${pctRange(score.ci95)}` : ''}${noneScore && compareNone ? `; no memory: ${fmtPct(noneScore.value)}` : ''}` }]
+          ? [{ label: `Return score ${meta.withLabel}`, value: fmtPct(score.value), detail: `per-task mean of three memory checks passed, counted only when the bug is also fixed${score.ci95 ? `; 95% range ${pctRange(score.ci95)}` : ''}${noneScore && compareNone ? `; no memory: ${fmtPct(noneScore.value)}` : ''}` }]
           : []),
-        { label: `Full passes ${meta.withLabel}`, value: fmtPct(pick.pass_rate), detail: `${pick.passes} of ${pick.scored} tries${compareNone ? `; no memory: ${none.passes} of ${none.scored}` : ''}` },
+        { label: `Full passes ${meta.withLabel}`, value: fmtPct(pick.pass_rate), detail: `${pick.passes} of ${pick.scored} tries, pooled${compareNone ? `; no memory: ${none.passes} of ${none.scored}` : ''}` },
         { label: 'Cost per full pass', value: pick.usd_per_solved !== null ? fmtUsd(pick.usd_per_solved) : 'none', detail: cheapestToo ? 'lowest of the setups tested' : costDetail(pick, '') },
       ],
-      why: `${meta.whyLead} A full pass means it fixed the bug and passed every memory check on the same try. The return score is the share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.`,
+      why: `${meta.whyLead} A full pass means it fixed the bug and passed every memory check on the same try. The return score is the per-task mean share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.`,
       alternatives: [
         ...sameSetup.map((r) => ({ when: `You use ${r.harness}`, use: `${setupLabel(r)}, same ${meta.short}`, numbers: numbers(r, 'per full pass', 'full passes'), row_id: r.id })),
         ...(!meta.isNotes
           ? plainNotesRows.map((r) => ({ when: `You want plain Markdown notes in ${r.harness}`, use: `${setupLabel(r)}, plain notes`, numbers: numbers(r, 'per full pass', 'full passes'), row_id: r.id }))
           : []),
-        ...db.map((r) => ({
-          when: r.vs_baseline!.ci95 && r.vs_baseline!.ci95[1] < 0 ? 'Skip' : 'No measured gain',
-          use: `A memory database (gbrain) instead of ${meta.isNotes ? 'notes' : meta.short} in ${r.harness}`,
-          numbers: plainCall(r),
-          row_id: r.id,
-        })),
+        ...db.map((r) => {
+          const baseRow = b.rows.find((x) => x.id === r.vs_baseline?.baseline_id);
+          const baseMeta = baseRow ? returnSetupMeta(baseRow.setup) : null;
+          const baseLabel = baseMeta
+            ? (baseMeta.isNotes ? 'notes' : baseMeta.short)
+            : r.vs_baseline!.baseline_label;
+          return {
+            when: r.vs_baseline!.ci95 && r.vs_baseline!.ci95[1] < 0 ? 'Skip' : 'No measured gain',
+            use: `A memory database (gbrain) instead of ${baseLabel} in ${r.harness}`,
+            numbers: plainCall(r),
+            row_id: r.id,
+          };
+        }),
       ],
       watch_out: [
         `Small sealed test: ${need(b.design.tasks, 'tasks')} Python tasks, ${Math.round(pick.scored / b.design.tasks!)} tries each, so the ranges are wide.`,
@@ -1046,7 +1053,7 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
         : `${meta.headline}. ${setupLabel(pick)} reached ${fmtPct(pick.pass_rate)} full passes.`;
       return {
         ...base,
-        score_label: 'Full-pass rate',
+        score_label: 'Pooled full-pass rate',
         cost_label: 'Cost per full pass',
         name: 'Memory: returning to a repo',
         question: 'What helps a coding agent pick up a repository again after days away?',
