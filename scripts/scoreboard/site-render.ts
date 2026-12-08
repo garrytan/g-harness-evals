@@ -29,8 +29,11 @@ function passRateGlossary(data: SiteData): string {
   const foldText = foldEx
     ? ` (for example, ${fmtPct(foldEx.pass_rate)} pooled from ${foldEx.passes} of ${foldEx.scored} tries on the chart versus ${fmtPct(foldEx.vs_baseline!.paired_rate!)} per-task mean on the card)`
     : '';
+  const retSetup = retEx
+    ? retEx.setup.replace(/^gbrain .*/, 'gbrain').replace(/^Plain notes.*/, 'plain notes').replace(/^gstack .*/, 'gstack')
+    : '';
   const retText = retEx
-    ? ` (for example, ${fmtPct(retEx.pass_rate)} from ${retEx.passes} of ${retEx.scored} tries on ${retEx.harness}, while its return score and paired differences remain per-task means)`
+    ? ` (for example, ${fmtPct(retEx.pass_rate)} from ${retEx.passes} of ${retEx.scored} tries on ${retEx.harness} (${retSetup}), while its return score and paired differences remain per-task means)`
     : ' (while its return score and paired differences remain per-task means)';
   return `On scoreboard tables and paired comparisons, each task's share of passing tries, averaged over tasks (per-task mean). A try is one attempt at one task, and a pass means the grader confirmed the task was solved. Two tables pool solved tries across all scored tries instead: context folding${foldText} and returning to a project's full-pass rate${retText}. When a few tries are missing, pooled rates and per-task means differ slightly.`;
 }

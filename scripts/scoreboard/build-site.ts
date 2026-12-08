@@ -221,7 +221,7 @@ export interface SiteData {
 
 const r4 = (n: number): number => Math.round(n * 10000) / 10000;
 const r2 = (n: number): number => Math.round(n * 100) / 100;
-const stripInternalRuleCodes = (s: string): string => s.replace(/\s*\(R\d+\)/g, '');
+const stripInternalRuleCodes = (s: string): string => s.replace(/\s*\(R\d{2,}\)/g, '');
 const cleanProse = (s: string): string =>
   stripInternalRuleCodes(s)
     .replace(/\s*\u2014\s*/g, ': ')
@@ -1080,6 +1080,10 @@ function compileRecipes(root: string): SiteRecipe[] {
     if (v === undefined || v === null) throw new Error(`compileRecipes: missing ${what}`);
     return v;
   };
+  const mustNum = (v: number | undefined | null, what: string): number => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`compileRecipes: ${what} is not a finite number`);
+    return v;
+  };
   const readJson = <T>(rel: string): T => JSON.parse(readFileSync(join(root, rel), 'utf8')) as T;
 
   // 1. project-memory-notes (2026-12-return-to-project)
@@ -1093,18 +1097,27 @@ function compileRecipes(root: string): SiteRecipe[] {
   const oiExp = readJson<{
     decisions: { claim: string; estimate: number; interval: [number, number] }[];
     owner_identity: {
-      cells: { cell: string; owner_recall: { rate: number } }[];
-      arms: { arm: string; false_owner: { num: number; den: number; rate: number; ci95: [number, number] } }[];
+      cells: { cell: string; owner_recall: { rate: number | null } }[];
+      arms: { arm: string; false_owner: { num: number; den: number; rate: number | null; ci95: [number, number] } }[];
       hard_cases: { scope: string; hard_case: string; owner_recall: { rate: number | null } }[];
     };
   }>('docs/benchmarks/2026-12-06-owner-identity-b2/sealed-results/export.json');
   const oi4 = must(oiExp.decisions.find((d) => d.claim === 'OI-4'), 'owner-identity OI-4');
   // OI-4 is reported as B - G (without minus with card); negate to report G - B (lift with the card).
-  const oi4Lift = -oi4.estimate;
-  const oi4Ci: [number, number] = [-oi4.interval[1], -oi4.interval[0]];
-  const oiCcNoCard = must(oiExp.owner_identity.cells.find((c) => c.cell === 'cc-opus-b'), 'owner-identity cc-opus-b').owner_recall.rate;
-  const oiCcCard = must(oiExp.owner_identity.cells.find((c) => c.cell === 'cc-opus-g'), 'owner-identity cc-opus-g').owner_recall.rate;
-  const oiNotesFalseOwner = must(oiExp.owner_identity.arms.find((a) => a.arm === 'N'), 'owner-identity arm N').false_owner;
+  const oi4Lift = -mustNum(oi4.estimate, 'owner-identity OI-4 estimate');
+  const oi4Ci: [number, number] = [-mustNum(oi4.interval[1], 'owner-identity OI-4 ci high'), -mustNum(oi4.interval[0], 'owner-identity OI-4 ci low')];
+  const oiCcNoCard = mustNum(oiExp.owner_identity.cells.find((c) => c.cell === 'cc-opus-b')?.owner_recall?.rate, 'owner-identity cc-opus-b recall rate');
+  const oiCcCard = mustNum(oiExp.owner_identity.cells.find((c) => c.cell === 'cc-opus-g')?.owner_recall?.rate, 'owner-identity cc-opus-g recall rate');
+  const oiNotesFalseOwnerRaw = must(oiExp.owner_identity.arms.find((a) => a.arm === 'N'), 'owner-identity arm N').false_owner;
+  const oiNotesFalseOwner = {
+    num: mustNum(oiNotesFalseOwnerRaw.num, 'owner-identity arm N false_owner num'),
+    den: mustNum(oiNotesFalseOwnerRaw.den, 'owner-identity arm N false_owner den'),
+    rate: mustNum(oiNotesFalseOwnerRaw.rate, 'owner-identity arm N false_owner rate'),
+    ci95: [
+      mustNum(oiNotesFalseOwnerRaw.ci95[0], 'owner-identity arm N false_owner ci low'),
+      mustNum(oiNotesFalseOwnerRaw.ci95[1], 'owner-identity arm N false_owner ci high'),
+    ] as [number, number],
+  };
   const genericRates = oiExp.owner_identity.hard_cases
     .filter((h) => h.hard_case === 'owner_under_generic_label' && (h.scope === 'G' || h.scope === 'N') && typeof h.owner_recall.rate === 'number')
     .map((h) => h.owner_recall.rate as number);
@@ -1143,9 +1156,12 @@ function compileRecipes(root: string): SiteRecipe[] {
     h10Cell('openclaw-sol-gbrain-route-tool-mu-v031-dev'),
   ];
   const hookAllSame = solHooks.every((c) => c.followed.k === solHooks[0]!.followed.k && c.followed.n === solHooks[0]!.followed.n);
+  const hookSameDen = solHooks.every((c) => c.followed.n === solHooks[0]!.followed.n);
   const solHookText = hookAllSame
     ? `${solHooks[0]!.followed.k} of ${solHooks[0]!.followed.n} turns each`
-    : `${Math.min(...solHooks.map((c) => c.followed.k))} to ${Math.max(...solHooks.map((c) => c.followed.k))} of ${solHooks[0]!.followed.n} turns`;
+    : hookSameDen
+      ? `${Math.min(...solHooks.map((c) => c.followed.k))} to ${Math.max(...solHooks.map((c) => c.followed.k))} of ${solHooks[0]!.followed.n} turns`
+      : `${solHooks.map((c) => `${c.followed.k} of ${c.followed.n}`).join(', ')} turns`;
   const solNoRuleLo = Math.min(...solNoRules.map((c) => c.followed.k));
   const solNoRuleHi = Math.max(...solNoRules.map((c) => c.followed.k));
   const ccHook = h10Cell('claude-code-opus-gbrain-route-hook-mu-v031-dev');

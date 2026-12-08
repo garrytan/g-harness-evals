@@ -153,9 +153,13 @@ function plainClause(c: string): string {
 
 function capStopInconclusive(r: SiteBenchmarkRow): { stops: string; total: string; rate: string; p: string } | null {
   const text = r.caveats.join(' ');
+  if (!/\bcap stops?\b/i.test(text)) return null;
   const total = /of (\d+) trials scored/.exec(text);
   const m = /counting those (\d+) cap stops as fails drops [A-Za-z0-9 ()-]+ to ([\d.]+)%[^;]*?Holm non-inferiority p\s*=\s*([\d.]+),\s*inconclusive/i.exec(text);
-  if (!total || !m) return null;
+  if (!total || !m) {
+    if (/inconclusive/i.test(text)) throw new Error(`site-guide: ${r.id} mentions inconclusive cap stops but caveat wording did not match parser`);
+    return null;
+  }
   return { total: total[1]!, stops: m[1]!, rate: m[2]!, p: m[3]! };
 }
 
@@ -181,7 +185,7 @@ export function plainCall(r: SiteBenchmarkRow, peers?: SiteBenchmarkRow[]): stri
     out += `; ${cap.stops} of ${cap.total} tries hit the spending cap, and counting them as fails drops it to ${cap.rate}% and makes the verdict inconclusive (no-worse-than test p = ${cap.p})`;
   } else if (peers && /^at most \d+ points ahead of /.test(r.call)) {
     const flagged = peers
-      .filter((o) => o.id !== r.id && r.call.includes(o.harness))
+      .filter((o) => o.id !== r.id && new RegExp(`\\b${o.harness.replace(/[.*+?^$()|[\]\\]/g, '\\$&')}\\b`).test(r.call))
       .map((o) => ({ harness: o.harness, cap: capStopInconclusive(o) }))
       .filter((x): x is { harness: string; cap: NonNullable<ReturnType<typeof capStopInconclusive>> } => x.cap !== null);
     if (flagged.length) {
@@ -1044,7 +1048,11 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
       const pick = maxBy(b.rows, (r) => r.pass_rate);
       const meta = returnSetupMeta(pick.setup);
       const none = need(b.rows.find((r) => r.harness === pick.harness && r.model === pick.model && r.setup === 'No memory'), 'none row');
-      const dbBeatNotes = b.rows.some((r) => /^gbrain/.test(r.setup) && r.vs_baseline?.ci95 && r.vs_baseline.ci95[0] > 0);
+      const dbBeatNotes = b.rows.some((r) => {
+        if (!/^gbrain/.test(r.setup) || !r.vs_baseline?.ci95 || r.vs_baseline.ci95[0] <= 0) return false;
+        const base = b.rows.find((x) => x.id === r.vs_baseline!.baseline_id);
+        return base ? returnSetupMeta(base.setup).isNotes : false;
+      });
       const dbSummary = dbBeatNotes
         ? ' A memory database beat plain notes in at least one harness.'
         : ' A memory database did not beat the notes in either harness.';

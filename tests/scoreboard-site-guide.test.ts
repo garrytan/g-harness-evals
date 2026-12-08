@@ -534,7 +534,7 @@ describe('site decision guide', () => {
     // Return-to-project full-pass table is also labeled pooled while return score & paired diffs remain per-task means
     const rtpLive = bench('return-to-project-2026-12');
     expect(rtpLive.plain.score_label).toBe('Pooled full-pass rate');
-    expect(files['index.html']!).toContain('70.4% from 50 of 71 tries on Claude Code, while its return score and paired differences remain per-task means');
+    expect(files['index.html']!).toContain('70.4% from 50 of 71 tries on Claude Code (gbrain), while its return score and paired differences remain per-task means');
 
     // 6. Gemini 4 Neon all-stages billed costs map by setup id from analysis-cost-with-replaced/analysis.json, not row position
     const reversedNeon = structuredClone(data.benchmarks);

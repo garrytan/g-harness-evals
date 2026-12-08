@@ -62,6 +62,7 @@ function page(opts?: { hash?: string }) {
   const doc = new FakeEl();
   const win = new FakeEl();
   const location = { hash: opts?.hash ?? '' };
+  const history = { replaceState(_s: unknown, _t: string, url: string) { location.hash = url; } };
   const document = Object.assign(doc, {
     getElementById: el,
     documentElement: new FakeEl(),
@@ -70,7 +71,7 @@ function page(opts?: { hash?: string }) {
     createElement: () => new FakeEl(),
     createElementNS: () => new FakeEl(),
   });
-  const window = Object.assign(win, { matchMedia: () => ({ matches: true }), console: {}, location });
+  const window = Object.assign(win, { matchMedia: () => ({ matches: true }), console: {}, location, history });
   let release!: (ok: boolean) => void;
   const gate = new Promise<boolean>((r) => { release = r; });
   const fetch = () => gate.then((ok) => ({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(structuredClone(data)) }));
@@ -88,7 +89,7 @@ function page(opts?: { hash?: string }) {
     document.fire('click', { target: { closest: (sel: string) => (sel === '[data-jump]' ? a : null) } });
   };
   const setHash = (h: string) => { location.hash = h; window.fire('hashchange'); };
-  return { el, settle, jump, setHash, first };
+  return { el, settle, jump, setHash, location, first };
 }
 
 const costs = (html: string): number[] => [...html.matchAll(/<td class="num"[^>]*data-label="Cost[^"]*"[^>]*>\s*(?:<[^>]+>)*\$([\d.]+)/g)].map((m) => Number(m[1]));
@@ -184,12 +185,20 @@ describe('site browser script', () => {
     expect(p2.el('chart-caption').textContent).toContain('Points plot pooled full-pass rate');
     expect(p2.el('detail').innerHTML).toContain('per-task mean');
 
-    // Changing the Test dropdown before data.json resolves beats an initial #compare= hash
-    const pre = page({ hash: '#compare=gemini-neon-scoreboard-2026-12' });
+    // Changing the Test dropdown before data.json resolves beats an initial #compare= hash and syncs the URL hash
+    const pre = page({ hash: '#compare=gemini-neon-scoreboard-2026-12&row=neon-openclaw' });
     pre.el('bench-select').value = 'return-to-project-2026-12';
     pre.el('bench-select').fire('change', { target: { value: 'return-to-project-2026-12' } });
     await pre.settle();
     expect(pre.el('bench-select').value).toBe('return-to-project-2026-12');
+    expect(pre.location.hash).toStartWith('#compare=return-to-project-2026-12&row=');
+
+    // Selecting a new test after load updates the URL hash so a reload restores the current view
+    pre.el('bench-select').fire('change', { target: { value: 'context-folding-2026-12' } });
+    expect(pre.location.hash).toStartWith('#compare=context-folding-2026-12&row=');
+    const reloaded = page({ hash: pre.location.hash });
+    await reloaded.settle();
+    expect(reloaded.el('bench-select').value).toBe('context-folding-2026-12');
 
     const bad = page({ hash: '#compare=does-not-exist' });
     await bad.settle();
