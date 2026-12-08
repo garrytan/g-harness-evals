@@ -1626,4 +1626,274 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     expect(r.code).toBe(0);
     expect(r.out.trim()).toBe('ok');
   });
+
+  test('week_arms.py history-first embed alignment runs embed before --code-only on t1 and --incremental on t2+', () => {
+    for (const h of ['claude-code', 'codex', 'gemini-cli'] as const) {
+      for (const arm of ['gbrain', 'both'] as const) {
+        const s = sh(['python3', join(REPO, 'scripts/frontier-harbor/week_arms.py'), 'setup', h, arm, '1']);
+        expect(s.code).toBe(0);
+        expect(sh(['bash', '-n'], undefined, s.out).code).toBe(0);
+        expect(s.out).not.toContain('gbrain import "$(pwd)"');
+        const embedIdx = s.out.indexOf('gbrain embed --stale --yes');
+        const codeOnlyIdx = s.out.indexOf('gstack-gbrain-sync.ts" --code-only');
+        const incrIdx = s.out.indexOf('gstack-gbrain-sync.ts" --incremental');
+        expect(embedIdx).toBeGreaterThan(0);
+        expect(codeOnlyIdx).toBeGreaterThan(embedIdx);
+        expect(incrIdx).toBeGreaterThan(codeOnlyIdx);
+      }
+    }
+  });
+
+  test('R150 Gemini 4 Neon week-wiring: week_arms.py, week.ts, week-plan.ts, and week-pilot-evidence.py', () => {
+    // 1. week_arms.py renders valid bash for all 5 Gemini CLI arms, with MCP + GEMINI.md + --host gemini
+    for (const arm of ['plain', 'plain-told', 'gstack', 'gbrain', 'both'] as const) {
+      const s = sh(['python3', join(REPO, 'scripts/frontier-harbor/week_arms.py'), 'setup', 'gemini-cli', arm, '1']);
+      expect(s.code).toBe(0);
+      expect(sh(['bash', '-n'], undefined, s.out).code).toBe(0);
+      expect(s.out).toContain('mkdir -p "$GEMINI_HOME" || fail 6 gemini-home');
+      expect(s.out).toContain('$HOME/.gemini/skills/gstack');
+      if (arm === 'gstack' || arm === 'both') {
+        expect(s.out).toContain('./setup --host gemini');
+        expect(s.out).toContain('told-skill-gstack-build-check-missing');
+        expect(s.out).toContain('told-skill-gstack-review-missing');
+        expect(s.out).toContain('told-skill-gstack-learn-missing');
+      }
+      if (arm === 'gbrain' || arm === 'both') {
+        expect(s.out).toContain('mcp-setup-gemini-cli');
+        expect(s.out).toContain('<!-- gbrain:brain-first:begin -->');
+        expect(s.out).toContain('for F in GEMINI.md; do');
+        expect(s.out).toContain('grep -q \'"gbrain"\' "$GEMINI_HOME/settings.json"');
+      }
+    }
+
+    // 2. gemini_extras preserves non-overridden top-level settings (e.g. hooks) alongside mcpServers with per-ticket OpenAI embedding env, and rewrite_instruction_exec handles gemini --yolo
+    const py = [
+      'import json, sys; sys.path.insert(0, sys.argv[1]); import week_arms as wk',
+      'base = json.dumps({"hooks": {"PreToolUse": [{"command": "check.sh"}]}, "mcpServers": {"gbrain": {"command": "/root/.local/bin/gbrain", "args": ["serve", "--surface", "starter", "--advertise", "verbs"], "trust": True}}})',
+      'ext = wk.gemini_extras(base, {"OPENAI_API_KEY": "tok-123", "OPENAI_BASE_URL": "http://172.17.0.1:8790/t1/openai/v1"})',
+      'assert ext["hooks"] == {"PreToolUse": [{"command": "check.sh"}]}',
+      'assert ext["mcpServers"]["gbrain"]["trust"] is True',
+      'assert ext["mcpServers"]["gbrain"]["env"] == {"OPENAI_API_KEY": "tok-123", "OPENAI_BASE_URL": "http://172.17.0.1:8790/t1/openai/v1"}',
+      'hooks_only = wk.gemini_extras(json.dumps({"hooks": {"Stop": [{"command": "stop.sh"}]}}), {"OPENAI_API_KEY": "x"})',
+      'assert hooks_only == {"hooks": {"Stop": [{"command": "stop.sh"}]}}',
+      'assert wk.gemini_extras("{}", {"OPENAI_API_KEY": "x"}) == {}',
+      'big = "x" * 250000',
+      'gm_cmd = f"mkdir -p /logs/agent; if [ -s ~/.nvm/nvm.sh ]; then . ~/.nvm/nvm.sh; fi; gemini --yolo --model=harbor-gemini-4-neon-high --prompt=\x27{big}\x27 2>&1 </dev/null | stdbuf -oL tee /logs/agent/gemini-cli.txt"',
+      'out_cmd, out_env = wk.rewrite_instruction_exec("gemini-cli", gm_cmd, {"GEMINI_CLI_TRUST_WORKSPACE": "true"})',
+      'assert len(out_cmd) < 400 and "--prompt=\x27\x27 < /run/he-week/instruction.md 2>&1 | stdbuf -oL tee /logs/agent/gemini-cli.txt" in out_cmd',
+      'assert out_env == {"GEMINI_CLI_TRUST_WORKSPACE": "true"}',
+      'try:',
+      '    wk.rewrite_instruction_exec("gemini-cli", "gemini --yolo --model=x", {})',
+      '    raise SystemExit("expected HE-WEEK-007")',
+      'except wk.WeekRefused as e:',
+      '    assert e.code == "HE-WEEK-007"',
+      'print("ok")',
+    ].join('\n');
+    const rPy = sh(['python3', '-c', py, join(REPO, 'scripts/frontier-harbor')]);
+    expect(rPy.code).toBe(0);
+    expect(rPy.out.trim()).toBe('ok');
+
+    // 3. weekHarnessDockerfile installs @google/gemini-cli when given, MEMORY_FILES/KEPT carry GEMINI.md + .gemini/, and loadWeekPlan accepts gemini-cli
+    const df = weekHarnessDockerfile('week-window-x:abc', { 'claude-code': '2.1.322', codex: '0.172.0', 'gemini-cli': '0.68.0' });
+    expect(df).toContain('@google/gemini-cli@0.68.0');
+    const rst = resetScript({ workRoot: '/work', repo: 'r', bundle: '/b', carry: '/c', branch: 'main', base: 'a'.repeat(40), prev: null, origin: 'https://example/r.git', later: [] });
+    expect(rst).toContain('GEMINI.md');
+    expect(rst).toContain("'/.gemini/'");
+    expect(instruction({ harness: 'gemini-cli', arm: 'gstack', ticket: ticket(1), total: 2, text: 'Fix it.', feedback: null })).toContain('gstack-build-check');
+    expect(instruction({ harness: 'gemini-cli', arm: 'plain-told', ticket: ticket(1), total: 2, text: 'Fix it.', feedback: null })).toContain('GEMINI.md');
+    const gpDir = mkdtempSync(join(tmpdir(), 'wk-gemini-plan-'));
+    try {
+      const wDir = join(gpDir, 'win');
+      mkdirSync(join(wDir, 'tests/hidden'), { recursive: true });
+      writeFileSync(join(wDir, 'Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(wDir, 't1.md'), 'Fix bug\n');
+      writeFileSync(join(wDir, 'tests/test.sh'), '#!/bin/sh\n');
+      writeFileSync(join(wDir, 'tests/hidden/t.txt'), 'ok\n');
+      mkdirSync(join(wDir, 'bundles'), { recursive: true });
+      writeFileSync(join(wDir, 'bundles/b1.bundle'), 'x');
+      writeFileSync(join(wDir, 'window.json'), JSON.stringify({
+        window: 'w1', repo: 'o/r', url: 'https://example/r.git', licence: 'MIT', kind: 'Go tool', workdir: '/work/r',
+        image: { recipe: 'Dockerfile' }, install: 'true',
+        tickets: [{ k: 1, ticket_id: 'w1-t1', base_commit: 'a'.repeat(40), merge_commit: 'b'.repeat(40), instruction_ref: 't1.md', hidden_test_files: ['hidden/t.txt'], f2p: ['t1'], p2p_cmd: 'true' }],
+      }));
+      const pf = join(gpDir, 'prereg.json');
+      writeFileSync(pf, JSON.stringify({
+        schema: 'frontier-harbor-week/1', run_id: 'gm-week-test', pin: WEEK_PIN,
+        windows: [{ id: 'w1', dir: wDir }], runs_per_window: 1,
+        cells: [
+          { id: 'gm-neon-plain', harness: 'gemini-cli', model: 'google:gemini-4-neon', arm: 'plain', lease_usd: 4 },
+          { id: 'gm-neon-both', harness: 'gemini-cli', model: 'google:gemini-4-neon', arm: 'both', lease_usd: 6 },
+        ],
+        lease_usd_per_week_run: 0, cap_usd: 10, reserve_usd: 0, agent_timeout_sec: 1800, verifier_timeout_sec: 1800,
+        shards: [{ name: 's1', week_runs: ['gm-neon-plain/w1/r1', 'gm-neon-both/w1/r1'] }],
+      }));
+      const loaded = loadWeekPlan(pf);
+      expect(loaded.prereg.cells.map((c) => c.harness)).toEqual(['gemini-cli', 'gemini-cli']);
+    } finally {
+      rmSync(gpDir, { recursive: true, force: true });
+    }
+
+    // 4. week-pilot-evidence.py detects Gemini CLI activate_skill, run_shell_command, .gemini/skills/, and mcp_gbrain_*
+    const evPy = [
+      'import importlib.util, json, sys',
+      'spec = importlib.util.spec_from_file_location("wpe", sys.argv[1])',
+      'wpe = importlib.util.module_from_spec(spec); spec.loader.exec_module(wpe)',
+      'assert wpe.is_gstack_activation("activate_skill", {"name": "gstack-review"})',
+      'assert wpe.is_gstack_activation("activate_skill", {"name": "gstack-build-check"})',
+      'assert not wpe.is_gstack_activation("activate_skill", {"name": "gstack-setup-gbrain"})',
+      'assert wpe.is_gstack_activation("read_file", {"file_path": "/root/.gemini/skills/gstack-learn/SKILL.md"})',
+      'assert wpe.is_gstack_activation("read_many_files", {"paths": ["README.md", "/root/.gemini/skills/gstack-review/SKILL.md"]})',
+      'assert wpe.is_gstack_activation("read_many_files", {"include": ["/root/.gemini/skills/gstack-learn/sections/rubric.md"]})',
+      'assert not wpe.is_gstack_activation("read_many_files", {"paths": ["README.md", "/root/.gemini/skills/gstack-setup-gbrain/SKILL.md"]})',
+      'assert wpe.is_gstack_activation("run_shell_command", {"command": "cat ~/.gemini/skills/gstack-review/SKILL.md"})',
+      'assert wpe.is_gstack_activation("grep_search", {"path": "/root/.gemini/skills/gstack-review"})',
+      'assert not wpe.is_gstack_activation("run_shell_command", {"command": "ls /root/.gemini/skills/gstack-review"})',
+      'assert wpe.GBRAIN.search("mcp_gbrain_recall") and wpe.GBRAIN_CALL.search("mcp_gbrain_recall")',
+      'assert "activate_skill" in wpe._SKILL_TOOLS',
+      'assert wpe._parse_sync_memory_imported("  OK    code         synced repo\\n") is None',
+      'assert wpe._parse_sync_memory_imported("  OK    memory       gbrain import: 1 imported, 0 unchanged, 0 failed (4.3s)\\n") == 1',
+      'assert wpe._parse_sync_memory_imported("  OK    memory       gbrain import: 0 imported, 2 unchanged, 0 failed (0.3s)\\n") == 0',
+      'assert wpe._parse_sync_memory_imported("  OK    memory       ingest pass complete (0.1s)\\n") is None',
+      'print("ok")',
+    ].join('\n');
+    const rEv = sh(['python3', '-c', evPy, join(REPO, 'scripts/frontier-harbor/week-pilot-evidence.py')]);
+    expect(rEv.code).toBe(0);
+    expect(rEv.out.trim()).toBe('ok');
+
+    // 5. FrontierGeminiCli week guards: _exec scopes session copy with -newer once, and install() enforces pinned version (HE-WEEK-005)
+    const agentsPy = [
+      'import asyncio, sys, tempfile, types',
+      'sys.path.insert(0, sys.argv[1])',
+      'sys.path.insert(0, sys.argv[2])',
+      'import agents, week_arms as wk',
+      'class FakeEnv:',
+      '    def __init__(self, version_out="0.68.0"):',
+      '        self.cmds = []',
+      '        self.version_out = version_out',
+      '    async def exec(self, command, **kw):',
+      '        self.cmds.append(command)',
+      '        out = self.version_out if command == "gemini --version" else ""',
+      '        return types.SimpleNamespace(return_code=0, stdout=out, stderr="")',
+      'async def main():',
+      '    with tempfile.TemporaryDirectory() as d:',
+      '        week = {"arm": "plain", "ticket": 1, "repo": "/work/r", "origin": "https://example/r.git", "week_start": "2026-12-07T00:00:00Z"}',
+      '        a = agents.FrontierGeminiCli(logs_dir=d, model_name="google/gemini-4-neon", version="0.68.0", week=week)',
+      '        a._version = "0.68.0"',
+      '        env = FakeEnv("warning: deprecation\\n0.68.0\\n")',
+      '        # _exec adds -newer <LOGS>/.launch before -printf exactly once, and leaves already-scoped or unrelated commands alone',
+      `        find_cmd = "find ~/.gemini/tmp -type f -printf '%T@ %p\\n' | sort -n | tail -1"`,
+      '        await a._exec(env, find_cmd)',
+      '        assert len(env.cmds) == 1',
+      '        assert env.cmds[0].count(f"-newer {wk.LOGS}/.launch -printf ") == 1, env.cmds[0]',
+      `        scoped_cmd = f"find ~/.gemini/tmp -type f -newer {wk.LOGS}/.launch -printf '%T@ %p\\n'"`,
+      '        await a._exec(env, scoped_cmd)',
+      '        assert env.cmds[1] == scoped_cmd, env.cmds[1]',
+      '        await a._exec(env, "echo hello")',
+      '        assert env.cmds[2] == "echo hello"',
+      '        # install() accepts matching version (last non-empty line) without calling super().install()',
+      '        super_called = []',
+      '        orig_install = getattr(agents.GeminiCli, "install", None)',
+      '        async def spy_install(self, e): super_called.append(True)',
+      '        agents.GeminiCli.install = spy_install',
+      '        try:',
+      '            await a.install(env)',
+      '            assert not super_called, "week install() should not invoke super().install()"',
+      '            assert env.cmds[-1] == "gemini --version"',
+      '            bad_env = FakeEnv("warning: deprecation\\n0.67.0\\n")',
+      '            try:',
+      '                await a.install(bad_env)',
+      '                raise AssertionError("expected WeekRefused HE-WEEK-005")',
+      '            except wk.WeekRefused as e:',
+      '                assert e.code == "HE-WEEK-005" and "0.67.0" in str(e) and "0.68.0" in str(e), str(e)',
+      '            # _build_settings_config preserves persisted hooks/mcpServers while Harbor + frontier_settings take precedence',
+      '            orig_build = getattr(agents.GeminiCli, "_build_settings_config", None)',
+      '            agents.GeminiCli._build_settings_config = lambda self, model=None, auth_type=None: ({"tools": {"exclude": ["google_web_search", "web_fetch"]}, "privacy": {"usageStatisticsEnabled": True}}, "harbor-gemini-4-neon-high")',
+      '            try:',
+      '                a._frontier_week_gemini = {"hooks": {"Stop": [{"command": "h.sh"}]}, "mcpServers": {"gbrain": {"trust": True}}, "tools": {"exclude": []}, "privacy": {"usageStatisticsEnabled": True}}',
+      '                merged, alias = a._build_settings_config("gemini-4-neon", "api-key")',
+      '                assert alias == "harbor-gemini-4-neon-high"',
+      '                assert merged["hooks"] == {"Stop": [{"command": "h.sh"}]}',
+      '                assert merged["mcpServers"] == {"gbrain": {"trust": True}}',
+      '                assert merged["tools"]["exclude"] == ["google_web_search", "web_fetch"]',
+      '                assert merged["privacy"]["usageStatisticsEnabled"] is False',
+      '            finally:',
+      '                if orig_build is None: delattr(agents.GeminiCli, "_build_settings_config")',
+      '                else: agents.GeminiCli._build_settings_config = orig_build',
+      '            # Non-week GeminiCli delegates to super().install()',
+      '            b = agents.FrontierGeminiCli(logs_dir=d, model_name="google/gemini-4-neon", version="0.68.0")',
+      '            b._version = "0.68.0"',
+      '            await b.install(env)',
+      '            assert super_called == [True]',
+      '        finally:',
+      '            if orig_install is None: delattr(agents.GeminiCli, "install")',
+      '            else: agents.GeminiCli.install = orig_install',
+      'asyncio.run(main())',
+      'print("ok")',
+    ].join('\n');
+    const rAg = sh(['python3', '-c', agentsPy, join(REPO, 'tests/fixtures/frontier-delivery/stub'), join(REPO, 'scripts/frontier-harbor')]);
+    expect(rAg.code).toBe(0);
+    expect(rAg.out.trim()).toBe('ok');
+  });
+
+  test('interim_descriptive_only keeps buildGo models in continue, enforces the >10% operational error gate, and checkGo refuses stop decisions', () => {
+    const d = mkdtempSync(join(tmpdir(), 'week-desc-look-'));
+    try {
+      const makeWin = (id: string) => {
+        const wDir = join(d, id);
+        mkdirSync(join(wDir, 'tests/hidden'), { recursive: true });
+        mkdirSync(join(wDir, 'bundles'), { recursive: true });
+        writeFileSync(join(wDir, 'Dockerfile'), 'FROM scratch\n');
+        writeFileSync(join(wDir, 't1.md'), 'Fix bug\n');
+        writeFileSync(join(wDir, 'tests/test.sh'), '#!/bin/sh\n');
+        writeFileSync(join(wDir, 'tests/hidden/t.txt'), 'ok\n');
+        writeFileSync(join(wDir, 'bundles/b1.bundle'), 'x');
+        writeFileSync(join(wDir, 'window.json'), JSON.stringify({
+          window: id, repo: 'o/r', url: 'https://example/r.git', licence: 'MIT', kind: 'Go tool', workdir: '/work/r',
+          image: { recipe: 'Dockerfile' }, install: 'true',
+          tickets: [{ k: 1, ticket_id: id + '-t1', base_commit: 'a'.repeat(40), merge_commit: 'b'.repeat(40), instruction_ref: 't1.md', hidden_test_files: ['hidden/t.txt'], f2p: ['t1'], p2p_cmd: 'true' }],
+        }));
+        return wDir;
+      };
+      const w1 = makeWin('win1');
+      const w2 = makeWin('win2');
+      const basePrereg = {
+        schema: 'frontier-harbor-week/1', run_id: 'desc-look-test', pin: WEEK_PIN,
+        windows: [{ id: 'win1', dir: w1 }, { id: 'win2', dir: w2 }], runs_per_window: 1,
+        cells: [{ id: 'cc-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain', lease_usd: 5 }],
+        lease_usd_per_week_run: 5, cap_usd: 10, reserve_usd: 0, all_in_stop_usd: 200,
+        agent_timeout_sec: 1800, verifier_timeout_sec: 1800,
+        shards: [{ name: 's1', week_runs: ['cc-plain/win1/r1', 'cc-plain/win2/r1'] }],
+      };
+      const pfDesc = join(d, 'prereg-desc.json');
+      writeFileSync(pfDesc, JSON.stringify({ ...basePrereg, interim_descriptive_only: true }));
+      const planDesc = loadWeekPlan(pfDesc);
+      const shaDesc = createHash('sha256').update(readFileSync(pfDesc)).digest('hex');
+      const makeInterim = (sha: string, cellStats?: Record<string, unknown>) => ({
+        plan_sha256: sha, look_windows: ['win1'], look_tickets: 1,
+        models: { 'anthropic:claude-opus-5-5': { interim: { stop_for_win: true }, ...(cellStats ? { cells: { plain: cellStats } } : {}) } },
+      });
+      // Missing cells fails closed on interim_descriptive_only
+      expect(() => buildGo(planDesc, makeInterim(shaDesc), { meterUsd: 10, projectionUsd: 50 })).toThrow('operational gate fails closed');
+      // 7/72 (9.7%) passes; 8/72 (11.1%) harness or 4+4/72 combined fails closed
+      const goDesc = buildGo(planDesc, makeInterim(shaDesc, { tickets: 72, infra_errors: 0, harness_errors: 7 }), { meterUsd: 10, projectionUsd: 50 });
+      expect(goDesc.decisions['anthropic:claude-opus-5-5']).toBe('continue');
+      expect(() => buildGo(planDesc, makeInterim(shaDesc, { tickets: 72, infra_errors: 0, harness_errors: 8 }), { meterUsd: 10, projectionUsd: 50 })).toThrow('exceeding the 10% operational gate');
+      expect(() => buildGo(planDesc, makeInterim(shaDesc, { tickets: 72, infra_errors: 4, harness_errors: 4 }), { meterUsd: 10, projectionUsd: 50 })).toThrow('exceeding the 10% operational gate');
+      // checkGo refuses a hand-crafted stop decision on an interim_descriptive_only plan
+      expect(() => checkGo(planDesc, { ...goDesc, decisions: { 'anthropic:claude-opus-5-5': 'stop' } })).toThrow('refused for an interim_descriptive_only plan');
+
+      const pfInfer = join(d, 'prereg-infer.json');
+      writeFileSync(pfInfer, JSON.stringify(basePrereg));
+      const planInfer = loadWeekPlan(pfInfer);
+      const shaInfer = createHash('sha256').update(readFileSync(pfInfer)).digest('hex');
+      const goInfer = buildGo(planInfer, makeInterim(shaInfer), { meterUsd: 10, projectionUsd: 50 });
+      expect(goInfer.decisions['anthropic:claude-opus-5-5']).toBe('stop');
+
+      const pfBad = join(d, 'prereg-bad.json');
+      writeFileSync(pfBad, JSON.stringify({ ...basePrereg, interim_descriptive_only: 'yes' }));
+      expect(() => loadWeekPlan(pfBad)).toThrow('interim_descriptive_only must be a boolean');
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
 });

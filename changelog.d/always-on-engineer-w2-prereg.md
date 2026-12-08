@@ -1,0 +1,1 @@
+- Add Gemini 4 Neon week-eval wiring in Gemini CLI, pin gstack v1.109.0.0 and gbrain v0.60.809.0, and preregister the 12-window always-on-engineer Wave 2 benchmark (`always-on-engineer-w2-2026-12`).

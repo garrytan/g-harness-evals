@@ -84,9 +84,9 @@ import { checkGo, leaseOf, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, t
 const HERE = import.meta.dir;
 const REPO = resolve(HERE, '../..');
 export const PIN = JSON.parse(readFileSync(join(REPO, WEEK_PIN), 'utf8'));
-const CLASSES = { 'claude-code': 'FrontierClaudeCode', codex: 'FrontierCodex', qm: 'FrontierQmWeek' } as const;
-export const MEMORY_FILES = ['CLAUDE.md', 'AGENTS.md', 'CLAUDE.local.md'];
-export const KEPT = ['.gbrain-owner.json', '.gbrain-source', 'learnings/', 'CLAUDE.md', 'AGENTS.md', 'CLAUDE.local.md', '.claude/', '.codex/'];
+const CLASSES = { 'claude-code': 'FrontierClaudeCode', codex: 'FrontierCodex', 'gemini-cli': 'FrontierGeminiCli', qm: 'FrontierQmWeek' } as const;
+export const MEMORY_FILES = ['CLAUDE.md', 'AGENTS.md', 'CLAUDE.local.md', 'GEMINI.md'];
+export const KEPT = ['.gbrain-owner.json', '.gbrain-source', 'learnings/', 'CLAUDE.md', 'AGENTS.md', 'CLAUDE.local.md', 'GEMINI.md', '.claude/', '.codex/', '.gemini/'];
 const GSTACK_ARMS: WeekArm[] = ['gstack', 'gbrain', 'both'];
 const GBRAIN_ARMS: WeekArm[] = ['gbrain', 'both'];
 const FULL_GSTACK_ARMS: WeekArm[] = ['gstack', 'both'];
@@ -341,8 +341,10 @@ function helper(c: Ctx, image: string, mounts: string[][], script: string, timeo
   return docker(c, ['run', '--rm', '--network', 'none', '--user', '0', ...v, image, 'bash', '-c', script], timeoutMs);
 }
 
-export function weekHarnessDockerfile(windowImage: string, harnesses: { 'claude-code': string; codex: string }): string {
-  return 'FROM ' + windowImage + '\nENV TZ=UTC\nRUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@' + harnesses['claude-code'] + ' @openai/codex@' + harnesses.codex + ' && npm cache clean --force\n'
+export function weekHarnessDockerfile(windowImage: string, harnesses: { 'claude-code': string; codex: string; 'gemini-cli'?: string }): string {
+  const pkgs = ['@anthropic-ai/claude-code@' + harnesses['claude-code'], '@openai/codex@' + harnesses.codex,
+    ...(harnesses['gemini-cli'] ? ['@google/gemini-cli@' + harnesses['gemini-cli']] : [])];
+  return 'FROM ' + windowImage + '\nENV TZ=UTC\nRUN npm install -g --no-audit --no-fund ' + pkgs.join(' ') + ' && npm cache clean --force\n'
     + 'RUN command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends jq && rm -rf /var/lib/apt/lists/*; }\n';
 }
 
@@ -366,14 +368,16 @@ function buildImages(c: Ctx, win: WeekWindow) {
     if (docker(c, ['build', '-q', '-t', window, '-f', recipe, resolve(recipe, '..')], 3_600_000).code !== 0) stop('HE-WEEK-005', 'the window image ' + window + ' did not build (run.log)');
   }
   const h = PIN.harnesses;
-  const harness = 'week-harness-' + win.window.toLowerCase() + ':' + tag + '-cc' + h['claude-code'] + '-cx' + h.codex + '-jq-utc';
+  const gmTag = h['gemini-cli'] ? '-gm' + h['gemini-cli'] : '';
+  const harness = 'week-harness-' + win.window.toLowerCase() + ':' + tag + '-cc' + h['claude-code'] + '-cx' + h.codex + gmTag + '-jq-utc';
   if (docker(c, ['image', 'inspect', harness]).code !== 0) {
     say(c, 'building the harness layer ' + harness);
     const df = weekHarnessDockerfile(window, h);
     const r = sh(['docker', 'build', '-q', '-t', harness, '-'], { input: df, log: c.log, timeoutMs: 1_800_000 });
     if (r.code !== 0) stop('HE-WEEK-005', 'the harness layer ' + harness + ' did not build (run.log)');
   }
-  const probe = docker(c, ['run', '--rm', '--network', 'none', harness, 'bash', '-c', 'for b in node npm git bash jq claude codex; do command -v $b >/dev/null || echo missing-$b; done']);
+  const bins = ['node', 'npm', 'git', 'bash', 'jq', 'claude', 'codex', ...(h['gemini-cli'] ? ['gemini'] : [])].join(' ');
+  const probe = docker(c, ['run', '--rm', '--network', 'none', harness, 'bash', '-c', 'for b in ' + bins + '; do command -v $b >/dev/null || echo missing-$b; done']);
   if (probe.out.includes('missing-')) stop('HE-WEEK-005', 'the harness image ' + harness + ' lacks ' + probe.out.trim().replaceAll('\n', ', ') + ' (the window image needs node, npm, git and bash; the harness layer adds jq, which the gbrain helpers of gstack need)');
   c.images[win.window] = { window, harness };
 }

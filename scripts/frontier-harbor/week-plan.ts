@@ -32,7 +32,7 @@ const REPO = resolve(import.meta.dir, '../..');
 const CODE = 'HE-WEEK-001';
 export const WEEK_SCHEMA = 'frontier-harbor-week/1';
 export const WEEK_PIN = 'scripts/frontier-harbor/pin-week-eng-2026-12.json';
-export const WEEK_HOSTS = ['claude-code', 'codex', 'qm'] as const;
+export const WEEK_HOSTS = ['claude-code', 'codex', 'gemini-cli', 'qm'] as const;
 /** QM runs as shipped (yc-software/qm main at launch, the week pin's qm entry): the plain arm only, no gstack or gbrain. */
 export const QM_WEEK_ARMS: readonly WeekArm[] = ['plain'];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -77,6 +77,9 @@ export interface WeekPrereg {
   /** The thread's all-in spend stop (model use, paid runs and VMs on every machine), which no machine can read. When set,
    *  a counted shard runs in two phases: look (the half-way week-runs) and rest, which needs a go file from the look. */
   all_in_stop_usd?: number;
+  /** When true, the half-way interim look is operational and descriptive only (e.g. fewer than 10 look windows, below the
+   *  inferential cluster floor in docs/methodology.md), so buildGo keeps every model in continue regardless of stop_for_win. */
+  interim_descriptive_only?: boolean;
 }
 export interface WeekTicket {
   k: number; ticket_id: string; merge_commit: string; base_commit: string; issue: unknown; pr: unknown; instruction_ref: string;
@@ -226,6 +229,7 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
   if (p.first_tickets !== undefined && !(Number.isInteger(p.first_tickets) && p.first_tickets >= 1)) fail('first_tickets must be a positive integer');
   if (p.run_spend_stop_usd !== undefined && !(typeof p.run_spend_stop_usd === 'number' && p.run_spend_stop_usd > 0)) fail('run_spend_stop_usd must be a positive number');
   if (p.all_in_stop_usd !== undefined && !(typeof p.all_in_stop_usd === 'number' && p.all_in_stop_usd > 0)) fail('all_in_stop_usd must be a positive number');
+  if (p.interim_descriptive_only !== undefined && typeof p.interim_descriptive_only !== 'boolean') fail('interim_descriptive_only must be a boolean');
   if (!Object.keys(windows).length) fail('no windows');
   const singles: Record<string, number[]> = {};
   for (const w of p.windows) {
@@ -303,7 +307,11 @@ export function checkGo(plan: WeekPlan, go: WeekGo): WeekGo {
   if (go.look_tickets !== lookTickets(plan)) fail('the look read ' + go.look_tickets + ' tickets, not the ' + lookTickets(plan) + ' of the half-way week-runs');
   if (!(typeof go.meter_usd === 'number' && go.meter_usd < stopAt)) fail('the all-in meter reads $' + go.meter_usd + ', at or past the $' + stopAt + ' stop');
   if (!(typeof go.projection_usd === 'number' && go.projection_usd <= stopAt)) fail('the re-projected total is $' + go.projection_usd + ', above the $' + stopAt + ' stop');
-  for (const m of new Set(plan.prereg.cells.map((c) => c.model))) if (go.decisions?.[m] !== 'continue' && go.decisions?.[m] !== 'stop') fail('the go file has no decision for ' + m);
+  for (const m of new Set(plan.prereg.cells.map((c) => c.model))) {
+    const dec = go.decisions?.[m];
+    if (dec !== 'continue' && dec !== 'stop') fail('the go file has no decision for ' + m);
+    if (plan.prereg.interim_descriptive_only && dec === 'stop') fail('the go file sets ' + m + ' to stop, which is refused for an interim_descriptive_only plan (no early inferential stop)');
+  }
   if (go.commit !== undefined && !(typeof go.commit === 'string' && /^[0-9a-f]{40}$/i.test(go.commit))) fail('the go file commit must be a 40-character git SHA');
   if (go.dirty !== undefined && typeof go.dirty !== 'boolean') fail('the go file dirty flag must be a boolean');
   if (go.uncounted !== undefined && go.uncounted !== null && typeof go.uncounted !== 'string') fail('the go file uncounted must be a string or null');
@@ -325,7 +333,9 @@ export interface LookManifestProvenance {
   fake_upstream?: boolean;
 }
 
-type InterimCells = Record<string, { spend_usd?: unknown } | null> | Array<{ spend_usd?: unknown } | null>;
+type InterimCellStats = { spend_usd?: unknown; tickets?: unknown; infra_errors?: unknown; harness_errors?: unknown };
+type InterimCells = Record<string, InterimCellStats | null> | Array<InterimCellStats | null>;
+const INTERIM_OPERATIONAL_MAX_ERROR_RATE = 0.10;
 
 /** The look's metered spend as the interim analysis reports it: the sum of every finite spend_usd over models[*].cells[*].
  *  With `plan`, every cell of the plan must be there with a finite, non-negative spend_usd, at models[<model>].cells[<arm>]
@@ -391,10 +401,29 @@ export function buildGo(
   if (interim.plan_sha256 !== planSha) fail('the interim analysis read another plan (' + interim.plan_sha256 + '), not ' + plan.file);
   const ids = plan.prereg.windows.map((w) => w.id);
   if (JSON.stringify(interim.look_windows) !== JSON.stringify(ids.slice(0, Math.ceil(ids.length / 2)))) fail('the interim analysis read other look windows than the first half of the plan');
+  if (plan.prereg.interim_descriptive_only) {
+    for (const cell of plan.prereg.cells) {
+      const key = cell.harness === 'qm' ? 'qm' : cell.arm;
+      const cells = interim.models?.[cell.model]?.cells;
+      const row = cells && !Array.isArray(cells) ? cells[key] : undefined;
+      const tickets = row?.tickets;
+      const infra = row?.infra_errors;
+      const harness = row?.harness_errors;
+      if (!(typeof tickets === 'number' && Number.isInteger(tickets) && tickets > 0)
+        || !(typeof infra === 'number' && Number.isInteger(infra) && infra >= 0)
+        || !(typeof harness === 'number' && Number.isInteger(harness) && harness >= 0)) {
+        fail('the interim analysis lacks finite tickets/infra_errors/harness_errors for planned cell ' + cell.id + ' (models["' + cell.model + '"].cells["' + key + '"]); operational gate fails closed');
+      }
+      const errs = infra + harness;
+      if (errs / tickets > INTERIM_OPERATIONAL_MAX_ERROR_RATE + 1e-12) {
+        fail('cell ' + cell.id + ' has ' + errs + '/' + tickets + ' (' + ((100 * errs) / tickets).toFixed(1) + '%) infra+harness errors, exceeding the 10% operational gate; stop and fix before releasing the second half');
+      }
+    }
+  }
   const decisions: Record<string, 'continue' | 'stop'> = {};
   for (const m of new Set(plan.prereg.cells.map((c) => c.model))) {
     const d = interim.models?.[m]?.interim ?? fail('the interim analysis has no look decision for ' + m);
-    decisions[m] = d.stop_for_win ? 'stop' : 'continue';
+    decisions[m] = plan.prereg.interim_descriptive_only ? 'continue' : (d.stop_for_win ? 'stop' : 'continue');
   }
   const lm = o.lookManifest ?? null;
   if (lm !== null) {

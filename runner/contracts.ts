@@ -981,7 +981,7 @@ export interface WeekTicketTrial {
   /** <cell>/<window>/r<n>. */
   week_run: string;
   cell: string;
-  harness: 'claude-code' | 'codex' | 'qm';
+  harness: 'claude-code' | 'codex' | 'gemini-cli' | 'qm';
   /** provider:name, as in pin.json models. */
   model: string;
   arm: WeekArm;
