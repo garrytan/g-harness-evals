@@ -219,15 +219,19 @@ if mode == 'release':
         if why:
             print('fanout: %s may have launched under its reservation (%s), so it is not released; %s still counts it' % (name, why, p), file=sys.stderr)
             continue
-        pkind, pval = probe_ledger_state(os.path.join(dest, name))
-        if pkind == 'unreadable':
-            print('fanout: %s pre-VM probe ledger is unreadable (%s), so its reservation is not released; %s still counts it' % (name, pval, p), file=sys.stderr)
-            continue
-        if pkind == 'spent' and pval > 1e-9:
-            orig_lease = float(mine[0].get('lease_usd') or pval)
-            row = {'reservation': rid, 'lease_usd': mine[0].get('lease_usd'), 'settled': True, 'settled_usd': round(min(orig_lease, pval), 6), 'settled_at': stamp, 'reason': 'pre-launch controller API preflight spend', 'by': 'fanout.sh', 'resume': False}
-        else:
+        if mine[0].get('resume'):
             row = {'reservation': rid, 'lease_usd': mine[0].get('lease_usd'), 'released': True, 'released_at': stamp, 'by': 'fanout.sh', 'resume': False}
+        else:
+            pkind, pval = probe_ledger_state(os.path.join(dest, name))
+            if pkind == 'unreadable':
+                print('fanout: %s pre-VM probe ledger is unreadable (%s), so its reservation is not released; %s still counts it' % (name, pval, p), file=sys.stderr)
+                continue
+            pdelta = round(max(0.0, pval - float(mine[0].get('probe_spent_before') or 0.0)), 6) if pkind == 'spent' else 0.0
+            if pdelta > 1e-9:
+                orig_lease = float(mine[0].get('lease_usd') or pdelta)
+                row = {'reservation': rid, 'lease_usd': mine[0].get('lease_usd'), 'settled': True, 'settled_usd': round(min(orig_lease, pdelta), 6), 'settled_at': stamp, 'reason': 'pre-launch controller API preflight spend', 'by': 'fanout.sh', 'resume': False}
+            else:
+                row = {'reservation': rid, 'lease_usd': mine[0].get('lease_usd'), 'released': True, 'released_at': stamp, 'by': 'fanout.sh', 'resume': False}
         try:
             if isinstance(booked, OSError): raise booked
             if booked is not None:
@@ -291,8 +295,9 @@ if mode == 'sweep':
             why, keep = verdict(e.get('controller') or {}) if e.get('controller') else (None, 'it names no controller')
             if not keep and e.get('workload') != workload: keep = 'it was reserved by a --workload %s fan-out, so this --workload %s sweep cannot release it in every ledger it counts in' % (e.get('workload') or '(unrecorded)', workload)
             keep = keep or vm_state(os.path.join(dest, d), e['reserved_at'])
-            pkind, pval = ('none', 0.0) if keep else probe_ledger_state(os.path.join(dest, d))
+            pkind, pval = ('none', 0.0) if (keep or e.get('resume')) else probe_ledger_state(os.path.join(dest, d))
             if not keep and pkind == 'unreadable': keep = 'pre-VM probe ledger is unreadable (%s)' % pval
+            pdelta = round(max(0.0, pval - float(e.get('probe_spent_before') or 0.0)), 6) if pkind == 'spent' else 0.0
             if not keep and workload == 'qm-driver':
                 if booked is None:
                     try: booked = sl.reservations(os.path.abspath(rep_to)) if rep_to else OSError('no --replicate-to')
@@ -301,7 +306,7 @@ if mode == 'sweep':
                 if isinstance(booked, OSError): keep = 'the stage ledger in %s cannot be read (%s)' % (rep_to, booked)
                 elif not b or b.get('run_id') != run_id or b.get('dest') != os.path.realpath(os.path.join(dest, d)): keep = 'the stage ledger in %s has no reservation line %s of run %s for this dest' % (rep_to, rid, run_id)
             if keep: left.append(tag + ': left counted: ' + keep); continue
-            dead.append((d, p, e, b if workload == 'qm-driver' else None, tag, why, lease, pval if pkind == 'spent' else 0.0))
+            dead.append((d, p, e, b if workload == 'qm-driver' else None, tag, why, lease, pdelta))
     if quiet:
         if dead: print('%d stage-cap reservation(s), $%g, in %s belong to a fan-out that has provably ended and still count against the cap; see them with --sweep-dead and give them back with --sweep-dead --release' % (len(dead), sum(x[6] for x in dead), dest))
         sys.exit(0)
@@ -447,8 +452,10 @@ if mode == 'reserve' and not resume:
     for s in shards:
         rid = '%s-%d-%s' % (stamp, os.getpid(), s['name'])
         os.makedirs(os.path.join(dest, s['name']), exist_ok=True)
+        pk0, pv0 = probe_ledger_state(os.path.join(dest, s['name']))
+        pbefore = pv0 if pk0 == 'spent' else 0.0
         with open(os.path.join(dest, s['name'], 'leases.jsonl'), 'a') as f:
-            f.write(json.dumps({'reservation': rid, 'lease_usd': s['lease_usd'], 'reserved_at': stamp, 'by': 'fanout.sh', 'resume': False, **mark}) + '\n')
+            f.write(json.dumps({'reservation': rid, 'lease_usd': s['lease_usd'], 'reserved_at': stamp, 'by': 'fanout.sh', 'resume': False, 'probe_spent_before': pbefore, **mark}) + '\n')
         if workload == 'qm-driver':
             sl.append(rep, {'run_id': design['run_id'], 'stage': stage, 'dest': os.path.realpath(os.path.join(dest, s['name'])), 'lease_usd': s['lease_usd'], 'resume': False, 'reservation': rid, 'reserved_at': stamp, 'by': 'fanout.sh', **({'controller': controller} if controller else {})})
         print(s['name'] + '\t' + rid)
@@ -559,6 +566,7 @@ for name in names or [s['name'] for s in m['shards']]:
         (not pilot and r.get('mode', 'counted') != 'counted') and 'ran in mode %r, not counted (a pilot receipt cannot launch a counted fan-out)' % r.get('mode'),
         r.get('verdict') not in ('pass', 'overridden') and 'verdict %s' % r.get('verdict'),
         (isinstance(r.get('selftest'), dict) and r['selftest'].get('verdict') != 'pass') and 'selftest verdict %r, not pass' % (r['selftest'].get('verdict'),),
+        (isinstance(r.get('probes'), dict) and (((r['probes'].get('key_limit') or {}).get('ok') is False) or any(isinstance(a, dict) and a.get('ok') is False for a in (r['probes'].get('answers') or [])))) and 'provider/key_limit probe failed (non-overridable)',
         age is None and 'its time %r is unreadable' % r.get('at'),
         age is not None and age > limit and 'it is %d minutes old (limit %d)' % (age // 60, limit // 60),
         age is not None and age < -300 and 'its time %s is in the future' % r.get('at'),

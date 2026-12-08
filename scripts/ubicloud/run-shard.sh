@@ -1073,8 +1073,8 @@ print('%.6f' % round(spent, 6))
 PY
   }
 
-  # Helper: settle this launch's delta controller probe spend whenever the script exits before VM launch (including VM
-  # creation / capacity refusal / sync / bootstrap failure). Unreadable SQLite refuses to settle (retains reservation).
+  # Helper: settle this launch's delta controller probe spend on pre-VM exits (before runner up creates a VM) for
+  # standalone runs; once a VM is created, launched=0 holds the reservation fail-closed so VM cost is never discarded.
   settle_unlaunched_probe() {
     local why=$1 after delta
     [ "$resume" -eq 0 ] && [ "${UBI_STAGE_CHECKED:-0}" != 1 ] && [ -n "${UBI_LEASE_RESERVATION:-}" ] && [ "$pre_vm_settled" -eq 0 ] || return 0
@@ -1125,9 +1125,10 @@ try:
     rep = json.load(open(sys.argv[1]))
 except Exception:
     sys.exit(1)
-suites = rep.get('suites') or []
+suites = set(rep.get('suites') or [])
+required = {'sandbox-hygiene', 'lane-matrix', 'proxy-reservation', 'shard-cap-stop', 'decoy-checks'}
 passed = (rep.get('verdict') == 'pass') or (rep.get('ok') is True)
-sys.exit(0 if passed and len(suites) >= 5 else 1)
+sys.exit(0 if passed and required.issubset(suites) else 1)
 PY
       then
         need_root_selftest=0
@@ -1225,13 +1226,9 @@ for tok in raw:
         out.extend(matched if matched else [alias_default[tok]])
     else:
         sys.exit('unknown qm-driver --models entry: %s' % tok)
-# Main/forced edition stages run BOTH primary (Anthropic) and secondary (OpenAI) plan judges in vm-shard.sh.
+# Main/forced edition stages run BOTH pinned primary (Anthropic) and secondary (OpenAI) plan judges in vm-shard.sh.
 if judged:
-    for alias in ('opus', 'sol'):
-        pref = alias_prefix[alias]
-        if not any(m.startswith(pref) for m in out):
-            matched = [m for m in design_models if m.startswith(pref)]
-            out.extend(matched if matched else [alias_default[alias]])
+    out.extend((alias_default['opus'], alias_default['sol']))
 print(','.join(dict.fromkeys(out)))
 PY
       ) || {
@@ -1260,15 +1257,18 @@ PY
     resume_joined=0
     resume_run_budget=""
     prev_recorded_lease=""
+    r_mode="none"
+    r_vm_committed="0"
     if [ "$resume" -eq 0 ] && [ "${UBI_STAGE_CHECKED:-0}" = 1 ]; then
       api_max_budget=$(python3 -c 'import sys; print("%.6f" % max(0.0, round(float(sys.argv[1]) - float(sys.argv[2]), 6)))' "$lease" "$ctl_spent_before")
     fi
     if [ "$resume" -eq 1 ]; then
       prev_recorded_lease=$(jq1 lease_usd 2>/dev/null || true)
       if [ -f "$dest/results/ledger.sqlite" ]; then
-        resume_info=$(python3 - "$dest/results/ledger.sqlite" "$lease" "$ctl_spent_before" <<'PY'
+        resume_info=$(python3 - "$dest/results/ledger.sqlite" "$lease" "$ctl_spent_before" "$prev_recorded_lease" <<'PY'
 import os, sqlite3, sys, urllib.parse
 p, lease, prior_ctl = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+prev = float(sys.argv[4]) if sys.argv[4] else None
 if os.path.exists(p + '-wal') and os.path.getsize(p + '-wal') > 0:
     sys.exit('unmerged -wal on %s' % p)
 db = sqlite3.connect('file:%s?mode=ro' % urllib.parse.quote(p), uri=True)
@@ -1278,20 +1278,24 @@ db.close()
 if len(rows) == 1:
     rid, budget, committed = rows[0][0], float(rows[0][1]), float(rows[0][2])
     rem = max(0.0, budget - committed)
-    if rem > 1e-6:
-        print('join\t%s\t%.6f\t%.6f' % (rid, budget, rem))
+    growing = (prev is not None and lease > prev + 1e-6) or (prev is None and lease > budget + prior_ctl + 1e-4)
+    if rem > 1e-6 and not growing:
+        print('join\t%s\t%.6f\t%.6f\t%.6f' % (rid, budget, rem, total_vm_committed))
+    elif growing:
+        avail = max(0.0, round(lease - total_vm_committed - prior_ctl, 6))
+        print('grow\t%s\t%.6f\t%.6f\t%.6f' % (rid, budget, avail, total_vm_committed))
     else:
         avail = max(0.0, round(lease - total_vm_committed - prior_ctl, 6))
-        print('exhausted\t%s\t%.6f\t%.6f' % (rid, budget, avail))
+        print('exhausted\t%s\t%.6f\t%.6f\t%.6f' % (rid, budget, avail, total_vm_committed))
 else:
     avail = max(0.0, round(lease - total_vm_committed - prior_ctl, 6))
-    print('none\t-\t-\t%.6f' % avail)
+    print('none\t-\t-\t%.6f\t%.6f' % (avail, total_vm_committed))
 PY
         ) || {
           [ -z "$api_prereg" ] || rm -f "$api_prereg"
           echo "run-shard (ubicloud): HE-EVAL-002 refused: cannot inspect $dest/results/ledger.sqlite before resume preflight. Nothing was created" >&2; exit 2
         }
-        IFS=$'\t' read -r r_mode r_id r_budget r_avail <<< "$resume_info"
+        IFS=$'\t' read -r r_mode r_id r_budget r_avail r_vm_committed <<< "$resume_info"
         if [ "$r_mode" = "join" ]; then
           api_ledger_args=(--ledger "$dest/results/ledger.sqlite" --join-run-id "$r_id")
           api_max_budget=$r_budget
@@ -1339,7 +1343,11 @@ PY
         echo "run-shard (ubicloud): HE-EVAL-002 refused: controller preflight spend exhausted shard lease \$$lease. Nothing was created" >&2; exit 2
       }
     else
-      deduct_usd=$([ "$resume" -eq 0 ] && [ "${UBI_STAGE_CHECKED:-0}" != 1 ] && echo "$this_launch_ctl_spent" || echo "$ctl_spent_after")
+      if [ "$resume" -eq 1 ] && [ "$r_mode" != "grow" ]; then
+        deduct_usd=$(python3 -c 'import sys; print("%.6f" % round(float(sys.argv[1]) + float(sys.argv[2]), 6))' "$r_vm_committed" "$ctl_spent_after")
+      else
+        deduct_usd=$([ "$resume" -eq 0 ] && [ "${UBI_STAGE_CHECKED:-0}" != 1 ] && echo "$this_launch_ctl_spent" || echo "$ctl_spent_after")
+      fi
       vm_lease=$(python3 - "$lease" "$deduct_usd" <<'PY'
 import sys
 lease, ctl_spent = float(sys.argv[1]), float(sys.argv[2])

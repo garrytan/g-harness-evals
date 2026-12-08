@@ -149,7 +149,14 @@ export function classify(status: number | null, text: string): { ok: boolean; co
         const emb = rec.embedding && typeof rec.embedding === 'object' ? (rec.embedding as Record<string, unknown>) : null;
         const usage = rec.usage && typeof rec.usage === 'object' ? (rec.usage as Record<string, unknown>) : null;
         const usageMeta = rec.usageMetadata && typeof rec.usageMetadata === 'object' ? (rec.usageMetadata as Record<string, unknown>) : null;
-        const incompleteWithTokens = rec.status === 'incomplete' && Number(usage?.output_tokens ?? 0) > 0;
+        const incompleteReason =
+          rec.incomplete_details && typeof rec.incomplete_details === 'object'
+            ? (rec.incomplete_details as Record<string, unknown>).reason
+            : undefined;
+        const incompleteWithTokens =
+          rec.status === 'incomplete'
+          && Number(usage?.output_tokens ?? 0) > 0
+          && (incompleteReason === undefined || incompleteReason === 'max_output_tokens');
         const googleMaxTokensWithUsage =
           Array.isArray(rec.candidates)
           && rec.candidates.some((c) => c && typeof c === 'object' && (c as Record<string, unknown>).finishReason === 'MAX_TOKENS')

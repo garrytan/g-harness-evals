@@ -880,7 +880,14 @@ export function hasNonEmptyProviderReply(
 
   const usage = body.usage && typeof body.usage === 'object' ? (body.usage as Record<string, unknown>) : null;
   const usageMeta = body.usageMetadata && typeof body.usageMetadata === 'object' ? (body.usageMetadata as Record<string, unknown>) : null;
-  const incompleteWithTokens = body.status === 'incomplete' && Number(usage?.output_tokens ?? 0) > 0;
+  const incompleteReason =
+    body.incomplete_details && typeof body.incomplete_details === 'object'
+      ? (body.incomplete_details as Record<string, unknown>).reason
+      : undefined;
+  const incompleteWithTokens =
+    body.status === 'incomplete'
+    && Number(usage?.output_tokens ?? 0) > 0
+    && (incompleteReason === undefined || incompleteReason === 'max_output_tokens');
   const chatLengthWithUsage =
     Array.isArray(body.choices)
     && body.choices.some((c) => c && typeof c === 'object' && (c as Record<string, unknown>).finish_reason === 'length')
