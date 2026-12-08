@@ -258,7 +258,7 @@ describe('a preregistration with a Particle-1 cell', () => {
     throw new Error('an unpriced Particle id was not refused');
   });
 
-  test('preflight and run require PARTICLE_API_KEY for a cell that calls Particle, and preflight does not for one that does not', () => {
+  test('preflight and run require PARTICLE_API_KEY for a cell that calls Particle, and preflight does not for one that does not', async () => {
     const preflight = (cell: Prereg['cells'][number], env: Record<string, string>, cmd: string[] = ['preflight']) => {
       const { prereg: p, sha256 } = loadPrereg(writePrereg(prereg([cell])));
       const dir = mkdtempSync(join(tmp, 'run-'));
@@ -279,7 +279,34 @@ describe('a preregistration with a Particle-1 cell', () => {
       expect(set.out).toContain('HE-PIN-003 cells p (_fake) call Particle, but their harness pin declares no Particle transport');
       expect(set.out).not.toContain(KEY);
     }
-    const anthropic = preflight({ ...processCell, model: 'anthropic:claude-opus-5-5' }, {});
+    const mockAnthropic = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch() {
+        return Response.json({ content: [{ type: 'text', text: 'ok' }] });
+      },
+    });
+    let anthropic: { code: number | null; out: string };
+    try {
+      const { prereg: p, sha256 } = loadPrereg(writePrereg(prereg([{ ...processCell, model: 'anthropic:claude-opus-5-5' }])));
+      const dir = mkdtempSync(join(tmp, 'run-'));
+      writeFileSync(join(dir, 'manifest.json'), JSON.stringify(buildManifest(p, sha256)));
+      const proc = Bun.spawn([process.execPath, 'runner/run.ts', 'preflight', '--manifest', join(dir, 'manifest.json')], {
+        cwd: ROOT,
+        env: {
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          HOME: dir,
+          ANTHROPIC_API_KEY: ['mock', '-anthro-', 'particle-test'].join(''),
+          HE_API_PREFLIGHT_MOCK_URLS: `anthropic=http://127.0.0.1:${mockAnthropic.port}`,
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [code, stdout, stderr] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+      anthropic = { code, out: stdout + stderr };
+    } finally {
+      mockAnthropic.stop(true);
+    }
     expect(anthropic.out).toContain('PREFLIGHT: ok run=particle-test');
     expect(anthropic.out).not.toContain('PARTICLE_API_KEY');
     // A scripted cell plays a script and calls no model, so it needs no key whatever model it names.

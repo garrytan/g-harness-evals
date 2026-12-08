@@ -48,8 +48,10 @@ export interface ApiPreflightGateOptions extends ResolveTargetsInput {
   baseUrls?: Partial<Record<ApiPreflightProvider, string>>;
   baseUrlSpecs?: readonly string[];
   fetchImpl?: typeof fetch;
+  ledgerPath?: string;
   timeoutMs?: number;
   outPath?: string;
+  skipReason?: 'capture_mode' | 'fake_upstream' | 'scripted_mode';
   apiPreflightFn?: (opts: RunApiPreflightOptions) => Promise<ApiPreflightReport>;
   log?: (line: string) => void;
 }
@@ -58,7 +60,7 @@ export interface PreLaunchGatesOptions extends ApiPreflightGateOptions {
   selftestOutPath?: string;
   apiOutPath?: string;
   selftestFn?: () => Promise<SelftestReport>;
-  skipApiReason?: 'capture_mode' | 'fake_upstream';
+  skipApiReason?: 'capture_mode' | 'fake_upstream' | 'scripted_mode';
 }
 
 export async function enforceSelftestGate(opts: SelftestGateOptions = {}): Promise<SelftestReport> {
@@ -80,6 +82,21 @@ export async function enforceSelftestGate(opts: SelftestGateOptions = {}): Promi
 }
 
 export async function enforceApiPreflightGate(opts: ApiPreflightGateOptions): Promise<ApiPreflightReport> {
+  if (opts.skipReason) {
+    const skippedReport: ApiPreflightReport = {
+      schema: EVAL_API_PREFLIGHT_SCHEMA,
+      verdict: 'pass',
+      ok: true,
+      checked_at: new Date().toISOString(),
+      ledger: { path: null, lease_usd: 0, spent_usd: 0 },
+      summary: { total: 0, passed: 0, failed: 0 },
+      probes: [],
+    };
+    if (opts.outPath) writeJsonAtomic(opts.outPath, skippedReport);
+    opts.log?.(`PREFLIGHT: api-preflight skipped (${opts.skipReason})`);
+    return skippedReport;
+  }
+
   const env = opts.env ?? process.env;
   let targets;
   try {
@@ -102,6 +119,7 @@ export async function enforceApiPreflightGate(opts: ApiPreflightGateOptions): Pr
       verdict: 'pass',
       ok: true,
       checked_at: new Date().toISOString(),
+      ledger: { path: null, lease_usd: 0, spent_usd: 0 },
       summary: { total: 0, passed: 0, failed: 0 },
       probes: [],
     };
@@ -121,11 +139,13 @@ export async function enforceApiPreflightGate(opts: ApiPreflightGateOptions): Pr
     throw new RunnerError('HE-RUN-002', err instanceof Error ? err.message : String(err));
   }
 
+  const ledgerPath = opts.ledgerPath ?? (opts.outPath ? join(dirname(resolve(opts.outPath)), 'preflight-api-ledger.sqlite') : undefined);
   const report = await (opts.apiPreflightFn ?? runApiPreflight)({
     targets,
     env,
     baseUrls,
     fetchImpl: opts.fetchImpl,
+    ledgerPath,
     timeoutMs: opts.timeoutMs,
   });
 

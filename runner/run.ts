@@ -1230,8 +1230,10 @@ async function main(argv: string[]): Promise<number> {
       if (apiPreflightChecked) return;
       await enforceApiPreflightGate({
         manifest: m,
+        skipReason: flag('--harness-mode') === 'scripted' ? 'scripted_mode' : undefined,
         baseUrlSpecs: all('--api-preflight-url'),
         outPath: join(runDir, 'preflight-api.json'),
+        ledgerPath: join(runDir, 'preflight-api-ledger.sqlite'),
         log: (line) => console.log(line),
       });
       apiPreflightChecked = true;
@@ -1548,10 +1550,11 @@ async function main(argv: string[]): Promise<number> {
     await enforcePreLaunchGates({
       manifest,
       cells,
-      skipApiReason: capture ? 'capture_mode' : undefined,
+      skipApiReason: capture ? 'capture_mode' : mode === 'scripted' ? 'scripted_mode' : undefined,
       baseUrlSpecs: all('--api-preflight-url'),
       selftestOutPath: join(dirname(path), 'preflight-selftest.json'),
       apiOutPath: join(dirname(path), 'preflight-api.json'),
+      ledgerPath: join(dirname(path), 'preflight-api-ledger.sqlite'),
       log: sealed ? sealedProgress() : (line) => console.log(line),
     });
     const { executeRun } = await import('./trial/run.ts');

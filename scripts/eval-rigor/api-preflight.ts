@@ -30,10 +30,37 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
-import { KEY_ENV, OPENROUTER_MESSAGES_MODELS, UPSTREAM, type ProviderName } from '../../runner/proxy/metering-proxy.ts';
+import {
+  BudgetExceededError,
+  BudgetRun,
+  initLedger,
+  installPaidRequestGuard,
+  ledgerPaths,
+  ledgerStatus,
+  priceRequest,
+  reservationUsd,
+  setProgramCap,
+} from '../../runner/ledger/budget-ledger.ts';
+import { canonicalLookup, priceOnDate } from '../../runner/pricing/model-pricing.ts';
+import {
+  GEMINI_HOUSEKEEPING_MODELS,
+  KEY_ENV,
+  OPENROUTER_MESSAGES_MODELS,
+  OPENROUTER_MODELS,
+  UPSTREAM,
+  type OpenRouterPin,
+  type ProviderName,
+} from '../../runner/proxy/metering-proxy.ts';
+
+const OPENROUTER_PINS: Record<string, OpenRouterPin> = {
+  ...OPENROUTER_MODELS,
+  ...GEMINI_HOUSEKEEPING_MODELS,
+  ...OPENROUTER_MESSAGES_MODELS,
+};
 
 export const EVAL_API_PREFLIGHT_SCHEMA = 'eval-api-preflight/1' as const;
 export const DEFAULT_API_PREFLIGHT_TIMEOUT_MS = 30_000;
@@ -64,15 +91,18 @@ export const DEFAULT_PROBE_MODELS: Record<ApiPreflightProvider, string> = {
   google: 'gemini-4-neon',
   anthropic: 'claude-opus-5-5',
   openai: 'gpt-6.2-sol',
-  openrouter: 'anthropic/claude-opus-5-5',
+  openrouter: 'google/gemini-4-carbon',
   xai: 'grok-4.7',
   particle: 'particle-1',
-  voyage: 'voyage-3',
+  voyage: 'voyage-3-lite',
 };
 
 export const ApiPreflightCodeSchema = z.enum([
   'OK',
   'API-PREFLIGHT-MISSING-KEY',
+  'API-PREFLIGHT-ENDPOINT-PIN',
+  'API-PREFLIGHT-ENDPOINT-MISMATCH',
+  'API-PREFLIGHT-UNMETERED',
   'API-PREFLIGHT-AUTH-401',
   'API-PREFLIGHT-QUOTA-402',
   'API-PREFLIGHT-FORBIDDEN-403',
@@ -104,6 +134,11 @@ export const ApiPreflightReportSchema = z.object({
   verdict: z.enum(['pass', 'fail']),
   ok: z.boolean(),
   checked_at: z.string(),
+  ledger: z.object({
+    path: z.string().nullable(),
+    lease_usd: z.number().nonnegative(),
+    spent_usd: z.number().nonnegative(),
+  }),
   summary: z.object({
     total: z.number().int().nonnegative(),
     passed: z.number().int().nonnegative(),
@@ -135,6 +170,8 @@ export interface RunApiPreflightOptions {
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
   baseUrls?: Partial<Record<ApiPreflightProvider, string>>;
+  ledgerPath?: string;
+  now?: Date;
   timeoutMs?: number;
 }
 
@@ -487,10 +524,11 @@ function extractRedactedErrorSummary(
 
 // ---- Request builder & non-empty 200 verification ------------------------------------------------------------------
 
-interface BuiltProbeRequest {
+export interface BuiltProbeRequest {
   url: string;
   headers: Record<string, string>;
   body: Record<string, unknown>;
+  openrouterPin?: OpenRouterPin;
 }
 
 function isOpenAiReasoningModel(model: string): boolean {
@@ -501,6 +539,7 @@ export function buildProviderProbeRequest(
   target: ApiPreflightTarget,
   key: string,
   baseUrlOverride?: string,
+  at = new Date(),
 ): BuiltProbeRequest {
   const baseUrl = (baseUrlOverride ?? UPSTREAM[target.provider as ProviderName]).replace(/\/+$/, '');
   const json = { 'content-type': 'application/json' };
@@ -552,10 +591,29 @@ export function buildProviderProbeRequest(
       };
     case 'openrouter': {
       const useMessages = Object.hasOwn(OPENROUTER_MESSAGES_MODELS, target.model);
+      const pin = OPENROUTER_PINS[target.model];
+      const row = canonicalLookup(`openrouter:${target.model}`);
+      if (!pin || !row) {
+        throw new Error(
+          `openrouter:${target.model} has no pinned endpoint or price row in the metering proxy, so benchmark calls would be refused too`,
+        );
+      }
+      const price = priceOnDate(row, at);
       return {
         url: `${baseUrl}/v1/${useMessages ? 'messages' : 'chat/completions'}`,
         headers: bearer,
-        body: { model: target.model, max_tokens: 16, messages: chat },
+        body: {
+          model: target.model,
+          max_tokens: 16,
+          messages: chat,
+          provider: {
+            only: [pin.only],
+            allow_fallbacks: false,
+            max_price: { prompt: price.input, completion: price.output },
+          },
+          ...(pin.service_tier ? { service_tier: pin.service_tier } : {}),
+        },
+        openrouterPin: pin,
       };
     }
     case 'xai':
@@ -577,6 +635,34 @@ export function buildProviderProbeRequest(
         body: { model: target.model, input: ['OK'] },
       };
   }
+}
+
+/**
+ * Validates that an OpenRouter 2xx reply was served by the pinned backend and service tier,
+ * matching the metering proxy's served_elsewhere contract (HE-PROXY-009).
+ */
+export function openrouterEndpointProblem(parsedBody: unknown, pin: OpenRouterPin): string | null {
+  if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) return null;
+  const top = parsedBody as Record<string, unknown>;
+  const nested = top.response ?? top.message;
+  const r = nested && typeof nested === 'object' && !Array.isArray(nested)
+    ? (nested as Record<string, unknown>)
+    : top;
+  const servedProvider = typeof r.provider === 'string' && r.provider.trim() ? r.provider.trim() : undefined;
+  const servedTier = typeof r.service_tier === 'string' && r.service_tier.trim() ? r.service_tier.trim() : undefined;
+  const hasUsage = !!r.usage && typeof r.usage === 'object';
+  const offTier = !!pin.service_tier && servedTier !== undefined && servedTier !== 'default' && servedTier !== 'standard';
+  const wrongProvider = servedProvider !== pin.served && (servedProvider !== undefined || hasUsage);
+  if (!wrongProvider && !offTier) return null;
+  const got = [
+    servedProvider ? `provider=${servedProvider}` : 'provider=unnamed',
+    servedTier ? `service_tier=${servedTier}` : null,
+  ].filter(Boolean).join(', ');
+  const want = [
+    `provider=${pin.served}`,
+    pin.service_tier ? `service_tier=${pin.service_tier}` : null,
+  ].filter(Boolean).join(', ');
+  return `OpenRouter answered from ${got}, not pinned ${want}`;
 }
 
 function extractChatContentText(content: unknown): string {
@@ -705,17 +791,29 @@ function classifyHttpFailure(status: number): ApiPreflightCode {
  */
 export async function runApiPreflight(options: RunApiPreflightOptions): Promise<ApiPreflightReport> {
   const env = options.env ?? process.env;
-  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const rawFetch = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_API_PREFLIGHT_TIMEOUT_MS;
   const baseUrls = options.baseUrls ?? {};
-  const probes: ApiPreflightProbeResult[] = [];
+  const now = options.now ?? new Date();
 
-  for (const target of options.targets) {
-    const t0 = performance.now();
+  type PlannedProbe = {
+    index: number;
+    target: ApiPreflightTarget;
+    key: string;
+    req: BuiltProbeRequest;
+    metered: boolean;
+  };
+
+  const results: Array<ApiPreflightProbeResult | null> = Array.from({ length: options.targets.length }, () => null);
+  const planned: PlannedProbe[] = [];
+  let leaseUsd = 0;
+
+  for (let i = 0; i < options.targets.length; i++) {
+    const target = options.targets[i]!;
     const rawKey = env[target.env_var];
     const key = typeof rawKey === 'string' ? rawKey.trim() : '';
     if (!key) {
-      probes.push({
+      results[i] = {
         provider: target.provider,
         env_var: target.env_var,
         model: target.model,
@@ -723,102 +821,232 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
         ok: false,
         status: null,
         code: 'API-PREFLIGHT-MISSING-KEY',
-        duration_ms: Math.max(0, Math.round(performance.now() - t0)),
+        duration_ms: 0,
         error_summary: `missing required environment variable ${target.env_var}`,
-      });
+      };
       continue;
     }
 
-    const req = buildProviderProbeRequest(target, key, baseUrls[target.provider]);
-    let status: number | null = null;
-    let bodyText = '';
-
+    let req: BuiltProbeRequest;
     try {
-      const res = await fetchFn(req.url, {
-        method: 'POST',
-        headers: req.headers,
-        body: JSON.stringify(req.body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      status = res.status;
-      bodyText = await res.text();
+      req = buildProviderProbeRequest(target, key, baseUrls[target.provider], now);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const redacted = redactProviderText(msg, env, [key]) || 'transport error';
-      probes.push({
+      results[i] = {
         provider: target.provider,
         env_var: target.env_var,
         model: target.model,
         kind: target.kind,
         ok: false,
         status: null,
-        code: 'API-PREFLIGHT-TRANSPORT-ERROR',
-        duration_ms: Math.max(0, Math.round(performance.now() - t0)),
-        error_summary: redacted,
-      });
+        code: 'API-PREFLIGHT-ENDPOINT-PIN',
+        duration_ms: 0,
+        error_summary: redactProviderText(msg, env, [key]) || 'unpinned OpenRouter model',
+      };
       continue;
     }
 
-    const durationMs = Math.max(0, Math.round(performance.now() - t0));
-
-    if (status < 200 || status >= 300) {
-      const code = classifyHttpFailure(status);
-      const summary = extractRedactedErrorSummary(bodyText, env, key);
-      const fallback = status === 402
-        ? `HTTP 402 payment required / depleted credits`
-        : `HTTP ${status}`;
-      probes.push({
-        provider: target.provider,
-        env_var: target.env_var,
-        model: target.model,
-        kind: target.kind,
-        ok: false,
-        status,
-        code,
-        duration_ms: durationMs,
-        error_summary: summary ?? fallback,
-      });
-      continue;
+    const isMockOverride = Boolean(baseUrls[target.provider]);
+    if (!isMockOverride) {
+      try {
+        const priced = priceRequest(req.url, req.body, { now });
+        if (!priced) {
+          results[i] = {
+            provider: target.provider,
+            env_var: target.env_var,
+            model: target.model,
+            kind: target.kind,
+            ok: false,
+            status: null,
+            code: 'API-PREFLIGHT-UNMETERED',
+            duration_ms: 0,
+            error_summary: `ledger does not meter ${new URL(req.url).hostname}; refusing unmetered paid request`,
+          };
+          continue;
+        }
+        leaseUsd += 2 * reservationUsd(priced);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        results[i] = {
+          provider: target.provider,
+          env_var: target.env_var,
+          model: target.model,
+          kind: target.kind,
+          ok: false,
+          status: null,
+          code: 'API-PREFLIGHT-UNMETERED',
+          duration_ms: 0,
+          error_summary: redactProviderText(msg, env, [key]) || 'cannot price paid probe in ledger',
+        };
+        continue;
+      }
     }
 
-    let parsed: unknown = null;
-    try {
-      parsed = bodyText.trim() ? JSON.parse(bodyText) : null;
-    } catch {
-      parsed = null;
-    }
-
-    if (!hasNonEmptyProviderReply(target.provider, target.kind, parsed)) {
-      const errDetail = extractRedactedErrorSummary(bodyText, env, key);
-      probes.push({
-        provider: target.provider,
-        env_var: target.env_var,
-        model: target.model,
-        kind: target.kind,
-        ok: false,
-        status,
-        code: 'API-PREFLIGHT-EMPTY-200',
-        duration_ms: durationMs,
-        error_summary: errDetail
-          ? `empty or invalid HTTP ${status} reply (${errDetail})`
-          : `empty HTTP ${status} reply (zero non-empty text/candidates/content)`,
-      });
-      continue;
-    }
-
-    probes.push({
-      provider: target.provider,
-      env_var: target.env_var,
-      model: target.model,
-      kind: target.kind,
-      ok: true,
-      status,
-      code: 'OK',
-      duration_ms: durationMs,
-      error_summary: null,
-    });
+    planned.push({ index: i, target, key, req, metered: !isMockOverride });
   }
 
+  // Every paid request against real provider endpoints is reserved and settled through BudgetRun + installPaidRequestGuard.
+  const hasMeteredProbes = planned.some((p) => p.metered);
+  let effectiveLease = 0;
+  let spentUsd = 0;
+  let durableLedgerPath: string | null = null;
+  let tempLedgerDir: string | null = null;
+  let budgetRun: BudgetRun | null = null;
+  let guard: { uninstall(): void } | null = null;
+
+  if (hasMeteredProbes) {
+    effectiveLease = Math.ceil(leaseUsd * 100) / 100 + 0.01;
+    let chosenLedgerPath: string;
+    if (options.ledgerPath) {
+      const absLedger = resolve(options.ledgerPath);
+      mkdirSync(dirname(absLedger), { recursive: true });
+      chosenLedgerPath = ledgerPaths(absLedger).ledger;
+      durableLedgerPath = chosenLedgerPath;
+    } else {
+      tempLedgerDir = mkdtempSync(join(tmpdir(), 'he-api-preflight-ledger-'));
+      chosenLedgerPath = ledgerPaths(join(tempLedgerDir, 'preflight-api-ledger.sqlite')).ledger;
+    }
+
+    if (!existsSync(chosenLedgerPath)) {
+      initLedger({ ledgerPath: chosenLedgerPath, programCapUsd: effectiveLease, reason: 'api-preflight 1-call provider probes' });
+    } else {
+      const status = ledgerStatus({ ledgerPath: chosenLedgerPath });
+      const committed = status.totals.committed_usd;
+      if ((status.totals.program_cap_usd ?? 0) - committed < effectiveLease) {
+        setProgramCap({
+          ledgerPath: chosenLedgerPath,
+          programCapUsd: Math.ceil((committed + effectiveLease) * 100) / 100,
+          reason: 'api-preflight 1-call provider probes: room for one more probe pass',
+        });
+      }
+    }
+
+    budgetRun = BudgetRun.open({ runner: 'api-preflight', budgetUsd: effectiveLease, ledgerPath: chosenLedgerPath });
+    guard = installPaidRequestGuard(budgetRun, options.fetchImpl ? { fetchImpl: options.fetchImpl } : {});
+  }
+
+  try {
+    for (const { index, target, key, req, metered } of planned) {
+      const t0 = performance.now();
+      let status: number | null = null;
+      let bodyText = '';
+
+      try {
+        const send = metered ? globalThis.fetch : rawFetch;
+        const res = await send(req.url, {
+          method: 'POST',
+          headers: req.headers,
+          body: JSON.stringify(req.body),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        status = res.status;
+        bodyText = await res.text();
+      } catch (err) {
+        const isBudget = err instanceof BudgetExceededError;
+        const msg = err instanceof Error ? err.message : String(err);
+        const redacted = redactProviderText(msg, env, [key]) || (isBudget ? 'ledger budget refusal' : 'transport error');
+        results[index] = {
+          provider: target.provider,
+          env_var: target.env_var,
+          model: target.model,
+          kind: target.kind,
+          ok: false,
+          status: null,
+          code: isBudget ? 'API-PREFLIGHT-UNMETERED' : 'API-PREFLIGHT-TRANSPORT-ERROR',
+          duration_ms: Math.max(0, Math.round(performance.now() - t0)),
+          error_summary: redacted,
+        };
+        continue;
+      }
+
+      const durationMs = Math.max(0, Math.round(performance.now() - t0));
+
+      if (status < 200 || status >= 300) {
+        const code = classifyHttpFailure(status);
+        const summary = extractRedactedErrorSummary(bodyText, env, key);
+        const fallback = status === 402
+          ? 'HTTP 402 payment required / depleted credits'
+          : `HTTP ${status}`;
+        results[index] = {
+          provider: target.provider,
+          env_var: target.env_var,
+          model: target.model,
+          kind: target.kind,
+          ok: false,
+          status,
+          code,
+          duration_ms: durationMs,
+          error_summary: summary ?? fallback,
+        };
+        continue;
+      }
+
+      let parsed: unknown = null;
+      try {
+        parsed = bodyText.trim() ? JSON.parse(bodyText) : null;
+      } catch {
+        parsed = null;
+      }
+
+      if (!hasNonEmptyProviderReply(target.provider, target.kind, parsed)) {
+        const errDetail = extractRedactedErrorSummary(bodyText, env, key);
+        results[index] = {
+          provider: target.provider,
+          env_var: target.env_var,
+          model: target.model,
+          kind: target.kind,
+          ok: false,
+          status,
+          code: 'API-PREFLIGHT-EMPTY-200',
+          duration_ms: durationMs,
+          error_summary: errDetail
+            ? `empty or invalid HTTP ${status} reply (${errDetail})`
+            : `empty HTTP ${status} reply (zero non-empty text/candidates/content)`,
+        };
+        continue;
+      }
+
+      if (target.provider === 'openrouter' && req.openrouterPin) {
+        const pinProblem = openrouterEndpointProblem(parsed, req.openrouterPin);
+        if (pinProblem) {
+          results[index] = {
+            provider: target.provider,
+            env_var: target.env_var,
+            model: target.model,
+            kind: target.kind,
+            ok: false,
+            status,
+            code: 'API-PREFLIGHT-ENDPOINT-MISMATCH',
+            duration_ms: durationMs,
+            error_summary: redactProviderText(pinProblem, env, [key]),
+          };
+          continue;
+        }
+      }
+
+      results[index] = {
+        provider: target.provider,
+        env_var: target.env_var,
+        model: target.model,
+        kind: target.kind,
+        ok: true,
+        status,
+        code: 'OK',
+        duration_ms: durationMs,
+        error_summary: null,
+      };
+    }
+  } finally {
+    guard?.uninstall();
+    if (budgetRun) {
+      spentUsd = budgetRun.close().actual_usd;
+    }
+    if (tempLedgerDir) {
+      try { rmSync(tempLedgerDir, { recursive: true, force: true }); } catch { /* ignore cleanup error */ }
+    }
+  }
+
+  const probes = results.filter((p): p is ApiPreflightProbeResult => p !== null);
   const passed = probes.filter((p) => p.ok).length;
   const failed = probes.length - passed;
   return ApiPreflightReportSchema.parse({
@@ -826,6 +1054,11 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
     verdict: failed === 0 ? 'pass' : 'fail',
     ok: failed === 0,
     checked_at: new Date().toISOString(),
+    ledger: {
+      path: durableLedgerPath,
+      lease_usd: effectiveLease,
+      spent_usd: spentUsd,
+    },
     summary: {
       total: probes.length,
       passed,
@@ -855,7 +1088,7 @@ function usage(): string {
     '  bun scripts/eval-rigor/api-preflight.ts [--models provider:model,...] [--providers google,anthropic,openai]',
     '      [--manifest <manifest.json>] [--prereg <prereg.json>] [--cells a,b] [--shard <name>]',
     '      [--gemini-cli-route native|openrouter-fallback] [--base-url provider=http://127.0.0.1:<port>]',
-    '      [--timeout-ms 30000] [--json] [--out <path>]',
+    '      [--ledger <preflight-api-ledger.sqlite>] [--timeout-ms 30000] [--json] [--out <path>]',
   ].join('\n');
 }
 
@@ -874,6 +1107,7 @@ function parseCliArgs(argv: string[]) {
     '--shard',
     '--gemini-cli-route',
     '--base-url',
+    '--ledger',
     '--timeout-ms',
     '--out',
   ]);
@@ -952,14 +1186,16 @@ if (import.meta.main) {
       ...parseLoopbackBaseUrls(baseUrlSpecs),
     };
 
+    const outPath = singles.get('--out');
+    const ledgerPath = singles.get('--ledger') ?? (outPath ? join(dirname(resolve(outPath)), 'preflight-api-ledger.sqlite') : undefined);
+
     const report = await runApiPreflight({
       targets,
       env: process.env,
       baseUrls,
+      ledgerPath,
       timeoutMs,
     });
-
-    const outPath = singles.get('--out');
     if (outPath) {
       const absOut = resolve(outPath);
       mkdirSync(dirname(absOut), { recursive: true });

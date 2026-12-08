@@ -45,6 +45,7 @@ Resolves every required provider key from the selected manifest, preregistration
 - The environment variable is present and non-empty.
 - The live provider endpoint returns HTTP 200 (any 401/402/403/429/5xx/4xx or transport error fails closed immediately).
 - The HTTP 200 payload contains non-empty assistant text or a non-empty embedding vector (empty HTTP 200 replies fail closed).
+- Every live probe against real provider endpoints is reserved and settled through `BudgetRun` and `installPaidRequestGuard` into a preflight SQLite ledger (`preflight-api-ledger.sqlite`), and OpenRouter probes enforce the metering proxy's pinned endpoint, `service_tier`, `max_price`, and returned `provider` checks.
 - Zero secret characters appear in stdout, stderr, or JSON output (exact keys, URL-encoded keys, provider key patterns, masked echoes, and any 6+ character secret substring are redacted).
 
 ```bash

@@ -149,9 +149,14 @@ describe('api-preflight: target resolution and deduplication', () => {
 
 describe('api-preflight: mock-server HTTP status, empty-200, transport, and R60 zero-leak tests', () => {
   type MockMode = 'ok' | '401' | '402' | '403' | '429' | '500' | 'empty200' | 'echo_secret_401';
-  const state: { mode: Record<string, MockMode>; calls: Record<string, number> } = {
+  const state: {
+    mode: Record<string, MockMode | 'wrong_or_provider' | 'wrong_or_tier'>;
+    calls: Record<string, number>;
+    lastBody: Record<string, unknown>;
+  } = {
     mode: {},
     calls: {},
+    lastBody: {},
   };
 
   const server = Bun.serve({
@@ -161,6 +166,7 @@ describe('api-preflight: mock-server HTTP status, empty-200, transport, and R60 
       const url = new URL(req.url);
       const provider = url.pathname.split('/')[1] ?? 'unknown';
       state.calls[provider] = (state.calls[provider] ?? 0) + 1;
+      try { state.lastBody[provider] = await req.clone().json(); } catch { state.lastBody[provider] = null; }
       const mode = state.mode[provider] ?? 'ok';
 
       if (mode === 'echo_secret_401') {
@@ -206,6 +212,24 @@ describe('api-preflight: mock-server HTTP status, empty-200, transport, and R60 
       if (provider === 'voyage') {
         return Response.json({ data: [{ embedding: [0.5, -0.5] }] });
       }
+      if (provider === 'openrouter') {
+        if (mode === 'wrong_or_provider') {
+          return Response.json({ provider: 'Google Vertex', service_tier: 'default', choices: [{ message: { content: 'ok' } }] });
+        }
+        if (mode === 'wrong_or_tier') {
+          return Response.json({ provider: 'Google AI Studio', service_tier: 'flex', choices: [{ message: { content: 'ok' } }] });
+        }
+        const reqBody = (state.lastBody.openrouter ?? {}) as { model?: string };
+        const served = reqBody.model === 'deepseek/deepseek-v4.1-flash-1017'
+          ? 'DeepSeek'
+          : reqBody.model === 'particle-ai/particle-1'
+            ? 'Particle AI'
+            : 'Google AI Studio';
+        if (url.pathname.endsWith('/v1/messages')) {
+          return Response.json({ provider: served, content: [{ type: 'text', text: 'ok' }] });
+        }
+        return Response.json({ provider: served, service_tier: 'default', choices: [{ message: { content: 'ok' } }] });
+      }
       return Response.json({ choices: [{ message: { content: 'ok' } }] });
     },
   });
@@ -247,7 +271,7 @@ describe('api-preflight: mock-server HTTP status, empty-200, transport, and R60 
         'google:gemini-2.5-flash',
         'anthropic:claude-opus-5-5',
         'openai:gpt-6.2-sol',
-        'openrouter:deepseek/deepseek-v4',
+        'openrouter:deepseek/deepseek-v4.1-flash-1017',
         'xai:grok-4.7',
         'particle:particle-1',
         'voyage:voyage-3-lite',
@@ -299,7 +323,7 @@ describe('api-preflight: mock-server HTTP status, empty-200, transport, and R60 
             'google:gemini-4-neon',
             'anthropic:claude-opus-5-5',
             'openai:gpt-6.2-sol',
-            'openrouter:google/gemini-4-neon',
+            'openrouter:google/gemini-4-carbon',
           ],
         }),
         env: mockEnv(),
@@ -393,6 +417,89 @@ describe('api-preflight: mock-server HTTP status, empty-200, transport, and R60 
     );
     expect(direct).not.toContain('MockLeak');
     expect(direct).toContain('[REDACTED]');
+  });
+
+  test('OpenRouter probe enforces endpoint pin, max_price, service_tier, and rejects unpinned or off-endpoint responses', async () => {
+    state.mode = {};
+    state.calls = {};
+    state.lastBody = {};
+    const env = mockEnv();
+
+    // 1. Pinned OpenRouter model sends provider.only, allow_fallbacks: false, max_price, service_tier
+    const okRep = await runApiPreflight({
+      targets: resolveApiPreflightTargets({ models: ['openrouter:google/gemini-4-carbon'] }),
+      env,
+      baseUrls: baseUrls(),
+    });
+    expect(okRep.verdict).toBe('pass');
+    const sent = state.lastBody.openrouter as Record<string, unknown>;
+    expect(sent.service_tier).toBe('default');
+    const prov = sent.provider as { only?: string[]; allow_fallbacks?: boolean; max_price?: { prompt?: number; completion?: number } };
+    expect(prov.only).toEqual(['google-ai-studio']);
+    expect(prov.allow_fallbacks).toBe(false);
+    expect(typeof prov.max_price?.prompt).toBe('number');
+    expect(typeof prov.max_price?.completion).toBe('number');
+
+    // 2. Unpinned OpenRouter model fails closed with 0 HTTP calls
+    state.calls = {};
+    const unpinned = await runApiPreflight({
+      targets: resolveApiPreflightTargets({ models: ['openrouter:unpinned/fake-model'] }),
+      env,
+      baseUrls: baseUrls(),
+    });
+    expect(unpinned.verdict).toBe('fail');
+    expect(unpinned.probes[0]!.code).toBe('API-PREFLIGHT-ENDPOINT-PIN');
+    expect(state.calls.openrouter ?? 0).toBe(0);
+
+    // 3. OpenRouter HTTP 200 served from wrong backend or wrong tier fails closed
+    state.mode = { openrouter: 'wrong_or_provider' };
+    const wrongProv = await runApiPreflight({
+      targets: resolveApiPreflightTargets({ models: ['openrouter:google/gemini-4-carbon'] }),
+      env,
+      baseUrls: baseUrls(),
+    });
+    expect(wrongProv.verdict).toBe('fail');
+    expect(wrongProv.probes[0]!.code).toBe('API-PREFLIGHT-ENDPOINT-MISMATCH');
+
+    state.mode = { openrouter: 'wrong_or_tier' };
+    const wrongTier = await runApiPreflight({
+      targets: resolveApiPreflightTargets({ models: ['openrouter:google/gemini-4-carbon'] }),
+      env,
+      baseUrls: baseUrls(),
+    });
+    expect(wrongTier.verdict).toBe('fail');
+    expect(wrongTier.probes[0]!.code).toBe('API-PREFLIGHT-ENDPOINT-MISMATCH');
+  });
+
+  test('paid live-URL probes reserve and settle spend through BudgetRun + installPaidRequestGuard into SQLite ledger', async () => {
+    const ledgerDir = freshDir('metered-ledger');
+    const ledgerPath = join(ledgerDir, 'preflight-api-ledger.sqlite');
+    const report = await runApiPreflight({
+      targets: resolveApiPreflightTargets({ models: ['anthropic:claude-opus-5-5', 'openrouter:google/gemini-4-carbon'] }),
+      env: mockEnv(),
+      ledgerPath,
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('anthropic.com')) {
+          return Response.json({
+            type: 'message',
+            content: [{ type: 'text', text: 'ok' }],
+            usage: { input_tokens: 12, output_tokens: 2 },
+          });
+        }
+        return Response.json({
+          provider: 'Google AI Studio',
+          service_tier: 'default',
+          choices: [{ message: { content: 'ok' } }],
+          usage: { prompt_tokens: 12, completion_tokens: 2 },
+        });
+      }) as unknown as typeof fetch,
+    });
+    expect(report.verdict).toBe('pass');
+    expect(report.ledger.path).toBe(ledgerPath);
+    expect(report.ledger.lease_usd).toBeGreaterThan(0);
+    expect(report.ledger.spent_usd).toBeGreaterThan(0);
+    expect(existsSync(ledgerPath)).toBe(true);
   });
 
   test('CLI rejects non-loopback --base-url and rejects any unknown/skip flags fail-closed (exit 2)', () => {
@@ -601,6 +708,35 @@ describe('end-to-end fail-closed gate enforcement across runner, launch-prefligh
       expect(run.status).not.toBe(0);
       expect(run.stderr).toContain('HE-EVAL-002');
       expect(existsSync(join(dir, 'trials.jsonl'))).toBe(false);
+
+      // --harness-mode scripted overrides a live-cell manifest: selftest still runs, live API probe is skipped (no HE-EVAL-002)
+      const preScripted = await runBunAsync([
+        RUN_CLI,
+        'preflight',
+        '--manifest',
+        manifestPath,
+        '--harness-mode',
+        'scripted',
+      ]);
+      expect(preScripted.stderr).not.toContain('HE-EVAL-002');
+      expect(preScripted.stdout).toContain('PREFLIGHT: selftest pass');
+      expect(preScripted.stdout).toContain('PREFLIGHT: api-preflight skipped (scripted_mode)');
+
+      const runScripted = await runBunAsync([
+        RUN_CLI,
+        'run',
+        '--manifest',
+        manifestPath,
+        '--harness-mode',
+        'scripted',
+        '--ledger',
+        ledgerPath,
+        '--lease-usd',
+        '1',
+      ]);
+      expect(runScripted.stderr).not.toContain('HE-EVAL-002');
+      expect(runScripted.stdout).toContain('PREFLIGHT: selftest pass');
+      expect(runScripted.stdout).toContain('PREFLIGHT: api-preflight skipped (scripted_mode)');
     } finally {
       mock402.stop(true);
     }
