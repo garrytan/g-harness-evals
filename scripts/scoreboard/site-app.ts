@@ -130,7 +130,6 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     if (!state.data) { state.pending = want; el('bench-select').value = want.bench; scrollToCompare(); return; }
     if (state.data.benchmarks.some(function (b) { return b.id === want.bench; })) {
       selectBench(want.bench, want.row);
-      syncCompareHash(state.benchId, state.rowId);
       scrollToCompare();
     }
   }
@@ -152,7 +151,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     window.addEventListener('hashchange', function () {
       var want = parseCompareHash(window.location ? window.location.hash : '');
       if (!want) return;
-      if (state.data && want.bench === state.benchId && (!want.row || want.row === state.rowId)) return;
+      if (state.data && want.bench === state.benchId && state.model === 'all' && (!want.row || want.row === state.rowId)) return;
       applyCompareTarget(want);
     });
   }
@@ -682,8 +681,9 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     el('model-filter').addEventListener('change', function (ev) {
       state.model = ev.target.value;
       var rows = visibleRows(bench());
-      if (!rows.some(function (r) { return r.id === state.rowId; })) {
+      if (rows.length && !rows.some(function (r) { return r.id === state.rowId; })) {
         state.rowId = (rows.filter(function (r) { return r.rank === 1 && r.cheapest; })[0] || rows[0]).id;
+        syncCompareHash(state.benchId, state.rowId);
       }
       renderChart(); renderDetail(); renderTable();
     });

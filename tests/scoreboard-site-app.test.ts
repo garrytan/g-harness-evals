@@ -62,7 +62,8 @@ function page(opts?: { hash?: string }) {
   const doc = new FakeEl();
   const win = new FakeEl();
   const location = { hash: opts?.hash ?? '' };
-  const history = { replaceState(_s: unknown, _t: string, url: string) { location.hash = url; } };
+  const replaced: string[] = [];
+  const history = { replaceState(_s: unknown, _t: string, url: string) { replaced.push(url); location.hash = url; } };
   const document = Object.assign(doc, {
     getElementById: el,
     documentElement: new FakeEl(),
@@ -89,7 +90,7 @@ function page(opts?: { hash?: string }) {
     document.fire('click', { target: { closest: (sel: string) => (sel === '[data-jump]' ? a : null) } });
   };
   const setHash = (h: string) => { location.hash = h; window.fire('hashchange'); };
-  return { el, settle, jump, setHash, location, first };
+  return { el, settle, jump, setHash, location, replaced, first };
 }
 
 const costs = (html: string): number[] => [...html.matchAll(/<td class="num"[^>]*data-label="Cost[^"]*"[^>]*>\s*(?:<[^>]+>)*\$([\d.]+)/g)].map((m) => Number(m[1]));
@@ -199,6 +200,28 @@ describe('site browser script', () => {
     const reloaded = page({ hash: pre.location.hash });
     await reloaded.settle();
     expect(reloaded.el('bench-select').value).toBe('context-folding-2026-12');
+
+    // Narrowing #model-filter syncs the replacement row into the URL hash so reload restores the displayed setup
+    const mf = page({ hash: '#compare=frontier-shootout-2026-11-tb&row=sol-pi' });
+    await mf.settle();
+    expect(selectedRow(mf.el('rows-body').innerHTML)).toBe('sol-pi');
+    const opusModel = data.benchmarks.find((b) => b.id === 'frontier-shootout-2026-11-tb')!.rows.find((r) => r.id === 'opus-pi')!.model;
+    mf.el('model-filter').fire('change', { target: { value: opusModel } });
+    const nextRow = selectedRow(mf.el('rows-body').innerHTML)!;
+    expect(nextRow).not.toBe('sol-pi');
+    expect(mf.location.hash).toBe(`#compare=frontier-shootout-2026-11-tb&row=${encodeURIComponent(nextRow)}`);
+    const mfReload = page({ hash: mf.location.hash });
+    await mfReload.settle();
+    expect(selectedRow(mfReload.el('rows-body').innerHTML)).toBe(nextRow);
+
+    // Following a [data-jump] link does not call replaceState (so the browser's anchor navigation preserves Back history)
+    const nav = page();
+    await nav.settle();
+    nav.replaced.length = 0;
+    nav.jump('gemini-neon-scoreboard-2026-12', 'neon-openclaw');
+    expect(nav.el('bench-select').value).toBe('gemini-neon-scoreboard-2026-12');
+    expect(selectedRow(nav.el('rows-body').innerHTML)).toBe('neon-openclaw');
+    expect(nav.replaced).toEqual([]);
 
     const bad = page({ hash: '#compare=does-not-exist' });
     await bad.settle();
