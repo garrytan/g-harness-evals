@@ -3620,6 +3620,21 @@
           "covers": "all 8 counted shard stages (s01-gemini-cli w1/w2, s02-pi w1/r1, s03-hermes w1/r1, s04-openclaw w1/r1; 416 trials on google:gemini-4-neon across 52 Terminal-Bench 2.1 tasks), proxy captures, ATIF trajectories, grader outputs, ledgers, merged receipts, scan-verifier outputs, and contamination audit"
         }
       ]
+    },
+    "2026-12-always-on-engineer-w2": {
+      "status": "archived",
+      "raw": [
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-always-on-engineer-w2-2026-12/always-on-engineer-w2-2026-12.manifest.json",
+          "manifest_sha256": "991ff903ad0c4a77afba149fcca3d6d5274f0d6efb44c136884999c8dd197c72",
+          "bytes": 243529514,
+          "files": 23241,
+          "parts": 1,
+          "why_private": "raw transcripts and proxy captures carry harness vendors' system prompts, third-party upstream issue text, and shard billing ledgers, which are not ours to publish",
+          "covers": "the counted 6-window half-way look for always-on-engineer-w2-2026-12 (stopped at Half 1, FIX-METHOD): all 16 counted shard folders (8 Opus + 8 recovery Gemini 4 Neon) plus 8 pre-outage Gemini 4 Neon shard folders (3 kept clean quic-go windows and 21 outage-replaced records), all 48 counted extracted week-run record trees (ATIF trajectories, wire-captured proxy requests, sandbox-hygiene checks, grader outputs, setup logs), merged Half 1 analyses, release-fetch audit, and VM/recovery provenance"
+        }
+      ]
     }
   },
   "other": {

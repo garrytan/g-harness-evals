@@ -1,0 +1,11 @@
+{
+  "run": "2026-12-always-on-engineer-w2",
+  "about": "Always-on engineer Wave 2 6-window half-way look (stopped at Half 1, verdict FIX-METHOD): official interim analysis (scripts/week-eng/analysis.py --look-windows), exploratory 6-window secondary/sensitivity analysis, and look-diagnostics.json over 48 week-runs across 8 setups (Claude Opus 5.5 in Claude Code and Gemini 4 Neon in Gemini CLI).",
+  "steps": [],
+  "not_rebuilt": [
+    {
+      "what": "The official 6-window half-way look analysis (results/interim/analysis.json, results/interim/analysis.md), the exploratory 6-window analysis (results/exploratory/analysis.json, results/exploratory/analysis.md), and the stop/reconciliation/hygiene/activation summary (results/look-diagnostics.json)",
+      "reason": "Rebuilding requires the 8.5 MB merged trials.jsonl (sha256 25e5ca1d994068db4bd504cabd7ab788494344933a29795d6062d7c583c1dc58), release-fetch.json (sha256 3dc3366e69d06335686b615463398101e0ee27d9fae12a180fc5899a0c943a43), the 48 extracted week-run record trees (ATIF trajectories, wire-captured proxy requests, sandbox-hygiene records, 24 shard ledger.sqlite databases), and tasks/week-eng/ metadata, all archived in private release raw-always-on-engineer-w2-2026-12 (manifest sha256 991ff903ad0c4a77afba149fcca3d6d5274f0d6efb44c136884999c8dd197c72). reproduce.md gives the exact commands."
+    }
+  ]
+}

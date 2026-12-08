@@ -796,6 +796,20 @@
       "next_time": "report.md#next-time",
       "note": "416 counted trials (52 public Terminal-Bench 2.1 dev tasks, 2 attempts each, effort-pinned high: 10,150/10,150 thinking_level=high calls and 9,681/9,681 thoughtSignature replay calls). Pi (74.0%, $1.16, 0.79x [0.71x, 0.89x] cost per solve vs Gemini CLI $1.46, 589.9 s median) and Hermes Agent (73.1%, $1.31, 0.90x) cleared preregistered 15-point non-inferiority against Gemini CLI (76.9%, flagged incomplete accounting with 2 lease-cap stops; worst-case unchanged at 76.9%) under both primary scoring and worst-case bounds; OpenClaw (70.2%, $1.62, 1.11x) cleared on scored trials but is flagged incomplete accounting (7 lease-cap stops; worst-case 66.3%, inconclusive). Separating all 39 trials with any provider safety_stop marker (7.7%/13.5%/8.7%/7.7%, all four above 5%, covering all 9 Hermes and all 7 OpenClaw harness errors and reconciling all 58/58 prompt-block calls) gives 81.2% Gemini CLI, 83.7% Pi, 80.2% Hermes Agent, and 75.0% OpenClaw on each harness's remaining unblocked tasks (48/46/48/50).",
       "reproduce": "reproduce.md"
+    },
+    {
+      "folder": "2026-12-always-on-engineer-w2",
+      "report": "report.md",
+      "question": "After Wave 1 stopped with null solve lift and high cost overhead, do gstack v1.109.0.0 and gbrain v0.60.809.0 help Claude Opus 5.5 (Claude Code) and Gemini 4 Neon (Gemini CLI) solve more sequential real-repository tickets, repeat fewer mistakes, or cut convention failures at a practical cost?",
+      "grade": "frontier",
+      "status": "reported",
+      "claim_check": null,
+      "superseded_by": null,
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "Verdict: FIX-METHOD (stopped at the 6-window half-way look; descriptive only).",
+      "next_time": "report.md#next-time",
+      "note": "Stopped at the 6-window half-way look (48 week-runs, 576 planned tickets, 383 scored-eligible, 177 incomplete, 16 memorisation-probe excluded across 8 setups on Claude Opus 5.5 in Claude Code and Gemini 4 Neon in Gemini CLI; descriptive only, below the 10-cluster inference floor). Wave 2 eliminated Wave 1's prompt-size crashes (0 of 48 vs 25 of 150) and gbrain setup/sync failures (0 of 48 vs 5 of 150), with 0 safety stops, 0 later-release fetches, and 426 of 426 sandbox hygiene passes. Claude Opus 5.5 still stopped on lease limits in 23 of 24 week-runs (only 1 of 24 finished all 12 tickets), and strict outage-inclusive accounting after a mid-run Google AI Studio credit outage tripped the preregistered budget stop. Descriptively at 6 windows, Opus 5.5 with gbrain v0.60.809.0 alone again led (+4.3 points paired, 95% range -7.0 to +15.9, at 0.86x plain cost per solved ticket, $2.45 vs $2.84), while plain Gemini 4 Neon solved 50.0% ($4.46 per solved ticket) and none of gbrain (50.0%, 1.24x cost), gstack (48.0%, 1.87x cost), or both (49.1%, 1.73x cost) beat plain. Not on the scoreboard: compares memory and workflow add-ons within each harness and stopped at Half 1 as FIX-METHOD.",
+      "reproduce": "reproduce.md"
     }
   ]
 }
