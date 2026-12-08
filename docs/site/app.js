@@ -98,13 +98,59 @@
     window.addEventListener('resize', syncAria);
   }
 
+  function parseCompareHash(hash) {
+    if (!hash) return null;
+    var m = /^#compare=([^&]+)(?:&row=([^&]+))?$/.exec(hash);
+    if (!m) return null;
+    try {
+      return { bench: decodeURIComponent(m[1]), row: m[2] ? decodeURIComponent(m[2]) : null };
+    } catch (e) {
+      return null;
+    }
+  }
+  function compareHash(benchId, rowId) {
+    return '#compare=' + encodeURIComponent(benchId) + (rowId ? '&row=' + encodeURIComponent(rowId) : '');
+  }
+  function syncCompareHash(benchId, rowId) {
+    if (!benchId) return;
+    var next = compareHash(benchId, rowId);
+    if (window.location && window.location.hash === next) return;
+    if (window.history && window.history.replaceState) {
+      try { window.history.replaceState(null, '', next); } catch (e) { if (window.console && console.warn) console.warn(e); }
+    }
+  }
+  function scrollToCompare() {
+    var cmp = el('compare');
+    if (cmp && cmp.scrollIntoView) cmp.scrollIntoView();
+  }
+  function applyCompareTarget(want) {
+    if (!want || !want.bench) return;
+    if (!state.data) { state.pending = want; el('bench-select').value = want.bench; scrollToCompare(); return; }
+    if (state.data.benchmarks.some(function (b) { return b.id === want.bench; })) {
+      selectBench(want.bench, want.row);
+      scrollToCompare();
+    }
+  }
   function initJumps() {
+    el('bench-select').addEventListener('change', function (ev) {
+      if (!state.data) {
+        state.pending = { bench: ev.target.value, row: null };
+        if (window.location && /^#compare=/.test(window.location.hash || '')) syncCompareHash(ev.target.value, null);
+        return;
+      }
+      selectBench(ev.target.value, null);
+      syncCompareHash(state.benchId, state.rowId);
+    });
     document.addEventListener('click', function (ev) {
       var a = ev.target.closest ? ev.target.closest('[data-jump]') : null;
       if (!a) return;
-      var want = { bench: a.getAttribute('data-jump'), row: a.getAttribute('data-row') };
-      if (!state.data) { state.pending = want; el('bench-select').value = want.bench; return; }
-      selectBench(want.bench, want.row);
+      applyCompareTarget({ bench: a.getAttribute('data-jump'), row: a.getAttribute('data-row') });
+    });
+    window.addEventListener('hashchange', function () {
+      var want = parseCompareHash(window.location ? window.location.hash : '');
+      if (!want) return;
+      if (state.data && want.bench === state.benchId && state.model === 'all' && (!want.row || want.row === state.rowId)) return;
+      applyCompareTarget(want);
     });
   }
 
@@ -262,7 +308,7 @@
     var hasCi = rows.some(function (r) { return r.pass_ci95 || r.usd_per_solved_ci95; });
     el('toggle-ci').parentNode.style.display = hasCi ? '' : 'none';
     var captionHead = (hasCi ? 'Select a point for its 95% ranges and verdict.' : 'Select a point for its numbers and verdict. This test reports 95% ranges on the differences, shown in each verdict.') +
-      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? ' Points show each setup\'s result on all its tries. Verdicts compare the issues both setups completed, so a stated gap can differ a little from the distance between two points.' : '');
+      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? ' Points plot pooled pass rate (solved tries divided by all scored tries). Paired verdicts and the decision card\'s paired comparisons use the per-task mean on the issues both setups completed, so a paired rate or gap can differ slightly from the pooled headline when a few tries are missing.' : /pooled full-pass rate/i.test(b.plain.score_label) ? ' Points plot pooled full-pass rate (full passes divided by all scored tries). Return score and paired differences use per-task means.' : '');
     var captionTail = missing.length ? ' Not on the chart: ' + missing.map(fullName).join('; ') + ' (nothing solved, so no cost per solved task).' : '';
     el('chart-caption').textContent = captionHead + captionTail;
 
@@ -413,8 +459,8 @@
         cx: q.x, cy: q.y, r: radius, fill: series.color(r), tabindex: 0, role: 'button', 'data-id': r.id,
         'class': 'pt' + (dense && callouts.indexOf(r.id) < 0 ? ' is-dim' : ''), 'aria-label': fullName(r) + ': ' + fmtPct(r.pass_rate) + ', ' + fmtUsd(r.usd_per_solved)
       });
-      c.addEventListener('click', function () { selectRow(r.id); });
-      c.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectRow(r.id); } });
+      c.addEventListener('click', function () { selectRow(r.id, true); });
+      c.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectRow(r.id, true); } });
       c.addEventListener('pointerenter', function () { showTip(r, q); });
       c.addEventListener('pointerleave', function () { el('chart-tip').hidden = true; });
       c.addEventListener('focus', function () { showTip(r, q); });
@@ -507,8 +553,9 @@
     tip.style.top = top + 'px';
   }
 
-  function selectRow(id) {
+  function selectRow(id, syncUrl) {
     state.rowId = id;
+    if (syncUrl) syncCompareHash(state.benchId, state.rowId);
     var hadFocus = document.activeElement && el('chart').contains(document.activeElement);
     renderChart();
     if (hadFocus) {
@@ -527,7 +574,7 @@
     decisionsFor(b).forEach(function (d) { if (d.row_id === r.id) tags.push('<span class="tag tag-pick">Our pick: ' + esc(d.job) + '</span>'); });
     if (r.rank === 1) {
       var sharers = b.rows.filter(function (x) { return x.model === r.model && x.rank === 1; }).length;
-      tags.push('<span class="tag">' + (sharers > 1 ? 'Shares rank 1 on cost' : 'Rank 1 on cost') + '</span>');
+      tags.push('<span class="tag">' + (sharers > 1 ? 'Lowest cost per solve (shared)' : 'Lowest cost per solve') + '</span>');
     }
     return tags.join(' ');
   }
@@ -539,11 +586,11 @@
     if (!r) { box.innerHTML = '<p class="detail-kicker">Select a point or a row to see its details.</p>'; return; }
     var baseRow = r.vs_baseline ? b.rows.filter(function (x) { return x.id === r.vs_baseline.baseline_id; })[0] : null;
     var stats = [
-      { k: b.plain.score_label, v: fmtPct(r.pass_rate), d: (r.pass_ci95 ? '95% range ' + pctRange(r.pass_ci95) : (baseRow ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtPct(baseRow.pass_rate) : '')) },
+      { k: b.plain.score_label, v: fmtPct(r.pass_rate), d: (r.pass_ci95 ? '95% range ' + pctRange(r.pass_ci95) : (r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number' && typeof r.vs_baseline.paired_baseline_rate === 'number' ? r.passes + ' of ' + r.scored + ' tries; paired per-task mean ' + fmtPct(r.vs_baseline.paired_rate) + ' vs ' + fmtPct(r.vs_baseline.paired_baseline_rate) : (baseRow ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtPct(baseRow.pass_rate) : ''))) },
       { k: b.plain.cost_label, v: fmtUsd(r.usd_per_solved), d: (r.usd_per_solved_ci95 ? '95% range ' + usdRange(r.usd_per_solved_ci95) : (r.usd_per_solved === null ? 'nothing solved' : (baseRow && baseRow.usd_per_solved !== null ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtUsd(baseRow.usd_per_solved) : (typeof r.usd_per_trial === 'number' ? fmtUsd(r.usd_per_trial) + ' per try' : '')))) },
-      { k: b.plain.score_label === 'Proven bugs caught' ? 'Caught' : b.plain.score_label === 'Full-pass rate' ? 'Full passes' : 'Solved', v: r.passes + ' of ' + r.scored, d: b.plain.score_label === 'Proven bugs caught' ? 'pull requests with a proven bug' : 'tries' }
+      { k: b.plain.score_label === 'Proven bugs caught' ? 'Caught' : /full-pass rate$/i.test(b.plain.score_label) ? 'Full passes' : 'Solved', v: r.passes + ' of ' + r.scored, d: b.plain.score_label === 'Proven bugs caught' ? 'pull requests with a proven bug' : 'tries' }
     ];
-    if (r.secondary_metric) stats.push({ k: 'Return score', v: fmtPct(r.secondary_metric.value), d: (r.secondary_metric.ci95 ? '95% range ' + pctRange(r.secondary_metric.ci95) : '') });
+    if (r.secondary_metric) stats.push({ k: 'Return score', v: fmtPct(r.secondary_metric.value), d: 'per-task mean' + (r.secondary_metric.ci95 ? '; 95% range ' + pctRange(r.secondary_metric.ci95) : '') });
     else if (r.wall_median_s !== null) stats.push({ k: 'Typical time per try', v: fmtTime(r.wall_median_s), d: 'median, ' + Math.round(r.wall_median_s) + ' seconds' });
     else stats.push({ k: 'Cost per try', v: fmtUsd(r.usd_per_trial), d: 'solved or not' });
     var notes = [];
@@ -615,7 +662,7 @@
       return '<tr data-id="' + esc(r.id) + '" tabindex="0"' + (r.id === state.rowId ? ' class="is-selected"' : '') + '>' + cells + '</tr>';
     }).join('');
     el('table-note').textContent = (rows.some(function (r) { return r.pass_ci95 || r.usd_per_solved_ci95; }) ? 'The smaller figures under a value are its 95% range. ' : '') +
-      (rows.some(function (r) { return r.scored > 0 && fmtPct(r.pass_rate) !== fmtPct(r.passes / r.scored); }) ? 'Pass rate averages each task\'s share of passing tries, so it can differ slightly from solved divided by tries. ' : '') +
+      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? 'Chart, table and the card\'s headline stat show pooled pass rate (solved divided by scored tries); paired verdicts and the card\'s paired comparisons use per-task means across the issues both setups completed. ' : /pooled full-pass rate/i.test(b.plain.score_label) ? 'Full-pass rate is pooled across scored tries; return score and paired verdicts use per-task means. ' : rows.some(function (r) { return r.scored > 0 && fmtPct(r.pass_rate) !== fmtPct(r.passes / r.scored); }) ? 'Pass rate averages each task\'s share of passing tries, so it can differ slightly from solved divided by tries. ' : '') +
       (starred ? '* Recomputed after a published correction. Select the row to see the first published figure.' : '');
   }
 
@@ -629,12 +676,12 @@
   }
 
   function initExplorer() {
-    el('bench-select').addEventListener('change', function (ev) { selectBench(ev.target.value, null); });
     el('model-filter').addEventListener('change', function (ev) {
       state.model = ev.target.value;
       var rows = visibleRows(bench());
-      if (!rows.some(function (r) { return r.id === state.rowId; })) {
+      if (rows.length && !rows.some(function (r) { return r.id === state.rowId; })) {
         state.rowId = (rows.filter(function (r) { return r.rank === 1 && r.cheapest; })[0] || rows[0]).id;
+        syncCompareHash(state.benchId, state.rowId);
       }
       renderChart(); renderDetail(); renderTable();
     });
@@ -654,7 +701,7 @@
     });
     function pickRow(ev) {
       var tr = ev.target.closest ? ev.target.closest('tr[data-id]') : null;
-      if (tr) selectRow(tr.getAttribute('data-id'));
+      if (tr) selectRow(tr.getAttribute('data-id'), true);
     }
     el('rows-body').addEventListener('click', pickRow);
     el('rows-body').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') pickRow(ev); });
@@ -710,10 +757,16 @@
     initExplorer();
     initReports();
     var first = data.decisions.length ? data.decisions[0] : null;
-    var want = el('bench-select').value;
-    if (!data.benchmarks.some(function (b) { return b.id === want; })) want = first ? first.benchmark_id : data.benchmarks[0].id;
-    selectBench(want, state.pending && state.pending.bench === want ? state.pending.row : null);
+    var hasBench = function (id) { return !!id && data.benchmarks.some(function (b) { return b.id === id; }); };
+    var hashWant = parseCompareHash(window.location ? window.location.hash : '');
+    var pending = state.pending && hasBench(state.pending.bench) ? state.pending : null;
+    var fromHash = !pending && hashWant && hasBench(hashWant.bench) ? hashWant : null;
+    var want = pending ? pending.bench : fromHash ? fromHash.bench : el('bench-select').value;
+    if (!hasBench(want)) want = first ? first.benchmark_id : data.benchmarks[0].id;
+    selectBench(want, pending ? pending.row : fromHash ? fromHash.row : null);
     state.pending = null;
+    if (fromHash || (window.location && /^#compare=/.test(window.location.hash || ''))) syncCompareHash(state.benchId, state.rowId);
+    if (fromHash) scrollToCompare();
   }).catch(function (err) {
     var note = '<p>Could not load the data file, so the chart, the table and the report list are empty. Reload the page to try again. Every pick above still links to its full report.</p>';
     el('bench-summary').innerHTML = note;

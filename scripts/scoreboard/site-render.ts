@@ -5,6 +5,7 @@
 // table (from data.json), copy buttons, the report browser and the theme switch.
 import type { SiteBenchmark, SiteData, SiteRecipe } from './build-site.ts';
 import { APP_JS } from './site-app.ts';
+import { fmtPct } from './site-guide.ts';
 import { STYLES_CSS } from './site-styles.ts';
 
 const esc = (s: string): string =>
@@ -12,6 +13,30 @@ const esc = (s: string): string =>
 const REPO = 'https://github.com/garrytan/g-harness-evals';
 const blob = (data: SiteData, path: string): string => data.repo_blob_base + path;
 const ext = 'target="_blank" rel="noopener noreferrer"';
+const compareHref = (benchId: string, rowId?: string | null): string =>
+  `#compare=${encodeURIComponent(benchId)}${rowId ? `&row=${encodeURIComponent(rowId)}` : ''}`;
+
+function passRateGlossary(data: SiteData): string {
+  const fold = data.benchmarks.find((b) => b.id === 'context-folding-2026-12');
+  const foldEx = fold?.rows
+    .filter((r) => typeof r.vs_baseline?.paired_rate === 'number' && fmtPct(r.pass_rate) !== fmtPct(r.vs_baseline.paired_rate))
+    .sort((a, c) => Math.abs(c.pass_rate - c.vs_baseline!.paired_rate!) - Math.abs(a.pass_rate - a.vs_baseline!.paired_rate!))[0];
+  const ret = data.benchmarks.find((b) => b.id === 'return-to-project-2026-12');
+  const retTasks = ret?.design.tasks;
+  const retEx = (typeof retTasks === 'number' && retTasks > 0
+    ? ret?.rows.find((r) => r.scored % retTasks !== 0)
+    : undefined) ?? ret?.rows[0];
+  const foldText = foldEx
+    ? ` (for example, ${fmtPct(foldEx.pass_rate)} pooled from ${foldEx.passes} of ${foldEx.scored} tries on the chart versus ${fmtPct(foldEx.vs_baseline!.paired_rate!)} per-task mean on the card)`
+    : '';
+  const retSetup = retEx
+    ? retEx.setup.replace(/^gbrain .*/, 'gbrain').replace(/^Plain notes.*/, 'plain notes').replace(/^gstack .*/, 'gstack')
+    : '';
+  const retText = retEx
+    ? ` (for example, ${fmtPct(retEx.pass_rate)} from ${retEx.passes} of ${retEx.scored} tries on ${retEx.harness} (${retSetup}), while its return score and paired differences remain per-task means)`
+    : ' (while its return score and paired differences remain per-task means)';
+  return `On scoreboard tables and paired comparisons, each task's share of passing tries, averaged over tasks (per-task mean). A try is one attempt at one task, and a pass means the grader confirmed the task was solved. Two tables pool solved tries across all scored tries instead: context folding${foldText} and returning to a project's full-pass rate${retText}. When a few tries are missing, pooled rates and per-task means differ slightly.`;
+}
 
 const listOf = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
@@ -30,7 +55,7 @@ function renderGuide(data: SiteData): string {
         .map((a) => {
           const skip = a.when === 'Skip';
           const use = a.row_id
-            ? `<a class="alt-use" href="#compare" data-jump="${esc(d.benchmark_id)}" data-row="${esc(a.row_id)}">${esc(a.use)}</a>`
+            ? `<a class="alt-use" href="${esc(compareHref(d.benchmark_id, a.row_id))}" data-jump="${esc(d.benchmark_id)}" data-row="${esc(a.row_id)}">${esc(a.use)}</a>`
             : `<span class="alt-use">${esc(a.use)}</span>`;
           return `<li class="${skip ? 'alt-skip' : 'alt'}"><span class="alt-when">${esc(a.when)}</span>${use}<span class="alt-num">${esc(a.numbers)}</span></li>`;
         })
@@ -47,7 +72,7 @@ function renderGuide(data: SiteData): string {
             <div class="panel-head">
               <h2 class="panel-pick">${d.kind === 'setup' ? `Use ${esc(d.pick)}` : esc(d.headline)}</h2>
               <div class="panel-actions">
-                <a class="btn btn-primary" href="#compare" data-jump="${esc(d.benchmark_id)}" data-row="${esc(d.row_id)}">Compare all ${b.rows.length} setups</a>
+                <a class="btn btn-primary" href="${esc(compareHref(d.benchmark_id, d.row_id))}" data-jump="${esc(d.benchmark_id)}" data-row="${esc(d.row_id)}">Compare all ${b.rows.length} setups</a>
                 <a class="btn" href="${esc(blob(data, d.report))}" ${ext}>Full report</a>
               </div>
             </div>
@@ -91,7 +116,7 @@ function renderStudyCards(data: SiteData): string {
           <p class="study-how">${esc(b.plain.how)} ${esc(b.plain.settings)}.</p>
           ${b.plain.limits.length ? `<p class="study-limit"><strong>Limit:</strong> ${esc(b.plain.limits[0]!)}</p>` : ''}
           <div class="card-actions">
-            <a class="btn btn-small" href="#compare" data-jump="${esc(b.id)}"${job ? ` data-row="${esc(job.row_id)}"` : ''}>See the chart and table</a>
+            <a class="btn btn-small" href="${esc(compareHref(b.id, job?.row_id))}" data-jump="${esc(b.id)}"${job ? ` data-row="${esc(job.row_id)}"` : ''}>See the chart and table</a>
             <a class="btn btn-small" href="${esc(blob(data, b.report))}" ${ext}>Full report</a>
           </div>
         </article>`;
@@ -291,10 +316,10 @@ ${data.recipes.map((r) => renderRecipe(data, r)).join('\n')}
           <div>
             <h3>How to read the numbers</h3>
             <dl class="glossary">
-              <div><dt>Pass rate</dt><dd>Each task's share of passing tries, averaged over tasks. A try is one attempt at one task, and a pass means the grader confirmed the task was solved. When a few tries are missing, this differs slightly from solved tries divided by all tries.</dd></div>
+              <div><dt>Pass rate</dt><dd>${esc(passRateGlossary(data))}</dd></div>
               <div><dt>95% range</dt><dd>Given how many tasks ran, the true value is very likely inside this range. To compare two setups, read the verdict, which tests their difference on the same tasks. Two ranges that overlap do not settle it either way.</dd></div>
               <div><dt>Cost per solved task</dt><dd>What a setup spent at list price, failed tries included, divided by the tries that passed. A test's notes say when some spend is left out, such as runs replaced after an outage.</dd></div>
-              <div><dt>Rank 1 on cost</dt><dd>Held by every harness that no other harness on the same model clearly undercuts on cost per solved task, as long as its pass rate is not clearly behind the best. Several harnesses can share it, so it does not always mean the lowest price. Ranks come from the <a href="${esc(blob(data, 'README.md'))}#harness-rankings" ${ext}>repository ranking</a>.</dd></div>
+              <div><dt>Lowest cost per solve</dt><dd>Shown on every harness whose pass rate is not clearly behind the best on its model and that no other harness on the same model clearly undercuts on paired cost per solved task. Several harnesses can share it ("shared"), so it does not always mean the single lowest point estimate. Formal harness ranks live in the <a href="${esc(blob(data, 'README.md'))}#harness-rankings" ${ext}>README harness rankings</a>.</dd></div>
               <div><dt>Too close to call</dt><dd>The test could not show a difference. That is not proof the setups are equal.</dd></div>
               <div><dt>Cheapest-at-each-pass-rate line</dt><dd>The dashed line on the chart joins setups that no other setup beats on both cost and pass rate. It uses the plotted values only and ignores the ranges.</dd></div>
             </dl>
