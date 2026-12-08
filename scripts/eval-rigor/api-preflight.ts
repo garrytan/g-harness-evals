@@ -1037,9 +1037,9 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
     durableLedgerPath = chosenLedgerPath;
 
     if (!existsSync(chosenLedgerPath)) {
-      const headroom = options.initialHeadroomUsd !== undefined && Number.isFinite(options.initialHeadroomUsd) && options.initialHeadroomUsd > 0
+      const headroom = options.initialHeadroomUsd !== undefined && Number.isFinite(options.initialHeadroomUsd) && options.initialHeadroomUsd >= 0
         ? options.initialHeadroomUsd
-        : 0;
+        : 0.5;
       const initCap = Number((effectiveLease + headroom).toFixed(2));
       initLedger({ ledgerPath: chosenLedgerPath, programCapUsd: initCap, reason: 'api-preflight 1-call provider probes' });
     } else {
@@ -1048,7 +1048,8 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
       const cap = status.totals.program_cap_usd ?? 0;
       const remaining = cap - committed;
       if (remaining < effectiveLease) {
-        budgetBlockedReason = `ledger ${chosenLedgerPath} has $${Math.max(0, remaining).toFixed(4)} remaining under program cap $${cap.toFixed(2)}, below probe reservation $${effectiveLease.toFixed(2)}; refusing without raising cap`;
+        const neededCap = Number((committed + effectiveLease + 0.5).toFixed(2));
+        budgetBlockedReason = `ledger ${chosenLedgerPath} has $${Math.max(0, remaining).toFixed(4)} remaining under program cap $${cap.toFixed(2)}, below probe reservation $${effectiveLease.toFixed(2)}; refusing without raising cap (fix: bun runner/ledger/budget-ledger.ts set-cap --budget-ledger ${chosenLedgerPath} --program-cap-usd ${neededCap.toFixed(2)} --reason "raise preflight probe cap")`;
       }
     }
 

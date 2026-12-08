@@ -1030,8 +1030,10 @@ PY
       done
       api_prereg=$(mktemp)
       printf '%s' "$prereg_text" > "$api_prereg"
+      api_cell_args=()
+      if [ "$workload" != qm-driver ]; then api_cell_args=(--cells "$cells"); fi
       api_rc=0
-      (cd "$root" && bun scripts/eval-rigor/api-preflight.ts --forbid-base-url-override --prereg "$api_prereg" --cells "$cells" --gemini-cli-route "$api_gemini_route" --json --out "$dest/preflight-api.json" >/dev/null) || api_rc=$?
+      (cd "$root" && bun scripts/eval-rigor/api-preflight.ts --forbid-base-url-override --prereg "$api_prereg" "${api_cell_args[@]}" --gemini-cli-route "$api_gemini_route" --json --out "$dest/preflight-api.json" >/dev/null) || api_rc=$?
       rm -f "$api_prereg"
       [ "$api_rc" -eq 0 ] || { echo "run-shard (ubicloud): HE-EVAL-002 refused: live provider API key/quota preflight exited $api_rc ($dest/preflight-api.json). Nothing was created" >&2; exit 2; }
     fi

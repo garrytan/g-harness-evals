@@ -1675,4 +1675,33 @@ describe('pre-launch hardening regressions', () => {
     expect(rows.at(-1).settled).toBe(true);
     expect(rows.at(-1).settled_usd).toBeCloseTo(0.027, 6);
   });
+
+  test('repeated live preflight passes into the same --out ledger succeed across --resume / --stage without raising program_cap_usd, and qm-driver design.json resolves models cleanly', async () => {
+    const dir = freshDir('repeat-resume-ledger');
+    const ledgerPath = join(dir, 'preflight-api-ledger.sqlite');
+    const fakeAnthropic = (async () =>
+      Response.json({
+        type: 'message',
+        content: [{ type: 'text', text: 'ok' }],
+        usage: { input_tokens: 10, output_tokens: 2 },
+      })) as unknown as typeof fetch;
+    const targets = resolveApiPreflightTargets({ models: ['anthropic:claude-opus-5-5'] });
+    const env = { ANTHROPIC_API_KEY: synthToken(['mock', '-anthro-', 'repeat-resume-01']) };
+
+    const pass1 = await runApiPreflight({ targets, env, ledgerPath, fetchImpl: fakeAnthropic });
+    expect(pass1.verdict).toBe('pass');
+    const capAfterPass1 = ledgerStatus({ ledgerPath }).totals.program_cap_usd;
+    expect(capAfterPass1).toBeGreaterThan(pass1.ledger.lease_usd);
+
+    const pass2 = await runApiPreflight({ targets, env, ledgerPath, fetchImpl: fakeAnthropic });
+    expect(pass2.verdict).toBe('pass');
+    expect(ledgerStatus({ ledgerPath }).totals.program_cap_usd).toBe(capAfterPass1);
+    expect(ledgerStatus({ ledgerPath }).totals.requests).toBe(2);
+
+    const qmDesign = JSON.parse(
+      readFileSync(join(ROOT, 'docs', 'benchmarks', '2026-11-06-qm-s1-edition', 'design.json'), 'utf8'),
+    );
+    const qmTargets = resolveApiPreflightTargets({ prereg: qmDesign });
+    expect(qmTargets.map((t) => t.provider).sort()).toEqual(['anthropic', 'openai']);
+  });
 });
