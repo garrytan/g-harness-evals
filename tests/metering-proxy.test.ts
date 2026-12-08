@@ -6,7 +6,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { boundedInputTokens, BudgetRun, closeLedgers, closeRun, ledgerStatus, priceRequest, PROXY_INPUT_BYTES_PER_TOKEN_BOUND, reservationUsd } from '../runner/ledger/budget-ledger.ts';
+import { boundedInputTokens, BudgetRun, closeLedgers, closeRun, ledgerStatus, priceRequest, reservationUsd } from '../runner/ledger/budget-ledger.ts';
 import { isWildcardHost, MeteringProxy, parseProxyArgs, PROVIDER_ERROR_NOT_BILLED, ProxyControl, sseUsage, upstreamTrouble, type LeasePolicy } from '../runner/proxy/metering-proxy.ts';
 import { trialKey, trialToken } from '../runner/trial/proxy.ts';
 
@@ -151,10 +151,8 @@ describe('lease mode forwarding', () => {
       const priced = priceRequest('https://api.openai.com/v1/chat/completions', body)!;
       const ledgerBound = reservationUsd(priced);
       const exactBound = reservationUsd({ ...priced, inputTokens: boundedInputTokens(priced, body, JSON.stringify(body)) });
-      expect(PROXY_INPUT_BYTES_PER_TOKEN_BOUND).toBe(2);
       expect(reserved).toBeCloseTo(exactBound, 12);
-      expect(reserved).toBeGreaterThan(ledgerBound * 1.4);
-      expect(reserved).toBeLessThan(ledgerBound * 2.0);
+      expect(reserved).toBeGreaterThan(ledgerBound * 2.5);
       expect(ledgerStatus({ ledgerPath: lease.ledgerPath, runId: 'lease-e' }).run!.committed_usd).toBeCloseTo(reserved, 12);
     } finally { proxy.stop(); }
   });

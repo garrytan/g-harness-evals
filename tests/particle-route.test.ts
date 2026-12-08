@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { BudgetRun, chatPrice, closeLedgers, ledgerStatus, priceRequest, PROXY_INPUT_BYTES_PER_TOKEN_BOUND, reservationUsd } from '../runner/ledger/budget-ledger.ts';
+import { boundedInputTokens, BudgetRun, chatPrice, closeLedgers, ledgerStatus, priceRequest, reservationUsd } from '../runner/ledger/budget-ledger.ts';
 import { canonicalLookup } from '../runner/pricing/model-pricing.ts';
 import { MeteringProxy, parseProxyArgs, UPSTREAM, type LeasePolicy, type UsageLine } from '../runner/proxy/metering-proxy.ts';
 import { buildManifest, loadPrereg, particleCellsWithoutRoute, RunnerError, type Prereg } from '../runner/run.ts';
@@ -124,8 +124,9 @@ describe('Particle-1 through the metering proxy in lease mode', () => {
       const [cut, stated, refused] = t.usage();
       expect(cut).toMatchObject({ output_tokens: 16, charged_reservation: false });
       expect(cut!.actual_usd).toBeCloseTo(particleUsd(40, 32, 16), 12);
-      const bytes = Buffer.byteLength(JSON.stringify(chat({ max_completion_tokens: 2048 })));
-      expect(stated!.reserved_usd).toBeCloseTo(((Math.ceil(bytes / PROXY_INPUT_BYTES_PER_TOKEN_BOUND) + 64) * 0.25 + 2048 * 1) / 1e6, 12);
+      const statedBody = chat({ max_completion_tokens: 2048 });
+      const statedPrice = priceRequest('https://api.particle.ai/v1/chat/completions', statedBody)!;
+      expect(stated!.reserved_usd).toBeCloseTo((boundedInputTokens(statedPrice, statedBody) * 0.25 + 2048 * 1) / 1e6, 12);
       expect(refused).toMatchObject({ outcome: 'refused', status: 400 });
     } finally { t.proxy.stop(); }
   });
@@ -137,7 +138,8 @@ describe('Particle-1 through the metering proxy in lease mode', () => {
       expect((await t.post(ROUTE, body)).status).toBe(200);
       expect(t.seen().map(s => [s.max_tokens, s.max_completion_tokens])).toEqual([[1, 2048]]);
       const [line] = t.usage();
-      expect(line!.reserved_usd).toBeCloseTo(((Math.ceil(Buffer.byteLength(JSON.stringify(body)) / PROXY_INPUT_BYTES_PER_TOKEN_BOUND) + 64) * 0.25 + 2048 * 1) / 1e6, 12);
+      const p0 = priceRequest('https://api.particle.ai/v1/chat/completions', body)!;
+      expect(line!.reserved_usd).toBeCloseTo((boundedInputTokens(p0, body) * 0.25 + 2048 * 1) / 1e6, 12);
       expect(priceRequest('https://api.openai.com/v1/chat/completions', { model: 'gpt-6-luna', messages: [], max_completion_tokens: 10, max_tokens: 500 })!.maxOutputTokens).toBe(500);
       expect(priceRequest('https://api.anthropic.com/v1/messages', { model: 'claude-opus-5-5', messages: [], max_tokens: 700 })!.maxOutputTokens).toBe(700);
     } finally { t.proxy.stop(); }
@@ -150,7 +152,9 @@ describe('Particle-1 through the metering proxy in lease mode', () => {
       expect((await t.post(ROUTE, body)).status).toBe(200);
       expect(t.seen().map(s => [s.max_tokens, s.max_completion_tokens])).toEqual([[null, 64]]);
       const [line] = t.usage();
-      expect(line!.reserved_usd).toBeCloseTo(((Math.ceil(Buffer.byteLength(JSON.stringify({ ...body, max_completion_tokens: 64 })) / PROXY_INPUT_BYTES_PER_TOKEN_BOUND) + 64) * 0.25 + 64 * 1) / 1e6, 12);
+      const withCap = { ...body, max_completion_tokens: 64 };
+      const pCap = priceRequest('https://api.particle.ai/v1/chat/completions', withCap)!;
+      expect(line!.reserved_usd).toBeCloseTo((boundedInputTokens(pCap, withCap) * 0.25 + 64 * 1) / 1e6, 12);
       expect(line!.output_tokens).toBe(25);
       expect(line!.actual_usd!).toBeLessThan(line!.reserved_usd!);
       // A zero, negative or fractional limit would shrink the reservation without bounding the output, so it is refused.

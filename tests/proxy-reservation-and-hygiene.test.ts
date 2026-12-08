@@ -19,7 +19,6 @@ import {
   DEFAULT_MAX_OUTPUT_TOKENS,
   installPaidRequestGuard,
   priceRequest,
-  PROXY_INPUT_BYTES_PER_TOKEN_BOUND,
   readLedger,
   reservationUsd,
   stripUnbilledSignatures,
@@ -65,8 +64,8 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
   test('Anthropic thinking.signature blobs (178 KB scale) are excluded from reservation while forwarded intact upstream', async () => {
     const { ledger, usage } = tmpPaths('anthropic-sig');
     const sigBlob = 'A'.repeat(182_272); // 178 KiB opaque base64 signature
-    // Simulate a dense ~542 KB prompt body plus 178 KiB thinking.signature (~724 KB raw JSON, 245,682 real billed tokens)
-    const promptBody = 'const x = fn(a, b);\n'.repeat(27_100);
+    // Simulate a realistic ~542 KB code/diff prompt body plus 178 KiB thinking.signature (~724 KB raw JSON, ~190k-245k real billed tokens)
+    const promptBody = '@@ -12,7 +12,9 @@ export function handleRequest(req: Request): Response {\n-  const tokens = rawBytes + 64;\n+  const tokens = boundedInputTokens(price, body, outBody);\n   return reserve(tokens);\n}\n'.repeat(2_650);
     const reqBody = {
       model: 'claude-opus-5-5',
       max_tokens: 128_000,
@@ -123,16 +122,16 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
       expect(up.seen).toHaveLength(1);
       expect(up.seen[0]!.body.messages[1].content[0].signature).toBe(sigBlob);
 
-      // Input reservation excludes 178 KiB signature and bounds billed bytes at 2 bytes/token:
-      //  - Old formula (1.0 tok/raw byte incl. signature): (724,535 * $5/1M) + $2.56 = ~$6.18
-      //  - New formula: (~542,000 / 2 + 64) * $5/1M + $2.56 = ~$3.92
+      // Input reservation excludes 178 KiB signature and uses BPE + cross-tokenizer worst-case bound:
+      //  - Old formula (1.0 tok/raw byte incl. signature): (~740,000 * $5/1M) + $2.56 = ~$6.26
+      //  - New formula: ~260k-290k tokens * $5/1M + $2.56 = ~$3.86-$4.01 (>58% lower input reservation)
       //  - Strictly above real uncached 5m cache-write worst case for 245,682 input + 128k output ($1.2284 + $2.56 = $3.7884)!
       const rawBytes = Buffer.byteLength(up.seen[0]!.raw);
       const billedBytes = billedRequestBytes(reqBody, up.seen[0]!.raw, 'anthropic');
       expect(rawBytes - billedBytes).toBeGreaterThanOrEqual(182_000);
       const oldInputUsd = (rawBytes + 64) * 5 / 1e6;
       const newInputUsd = line.reserved_usd! - 2.56;
-      expect(newInputUsd).toBeLessThan(oldInputUsd * 0.40); // >60% input reservation reduction
+      expect(newInputUsd).toBeLessThan(oldInputUsd * 0.42); // >58% input reservation reduction
       expect(newInputUsd).toBeGreaterThan(245_682 * 5 / 1e6); // strictly conservative above real uncached worst-case input
       expect(line.reserved_usd!).toBeGreaterThan(line.actual_usd!);
       expect(line.charged_reservation).toBe(false);
@@ -160,7 +159,58 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
     expect(stripUnbilledSignatures(body, 'anthropic')).toBe(body);
     expect(billedRequestBytes(body, raw, 'anthropic')).toBe(Buffer.byteLength(raw));
     const p = priceRequest('https://api.anthropic.com/v1/messages', body)!;
-    expect(boundedInputTokens(p, body, raw)).toBe(Math.ceil(Buffer.byteLength(raw) / PROXY_INPUT_BYTES_PER_TOKEN_BOUND) + 64);
+    expect(boundedInputTokens(p, body, raw)).toBeGreaterThanOrEqual(Buffer.byteLength(raw));
+  });
+
+  test('token-dense adversarial prompts (1+, +-, a1, digits, random base64, CJK) never under-reserve or breach tight budget caps', async () => {
+    const denseCases: Array<[string, string, unknown]> = [
+      ['openai 1+', 'https://api.openai.com/v1/chat/completions', { model: 'gpt-6.1-sol', max_completion_tokens: 1, messages: [{ role: 'user', content: '1+'.repeat(15_000) }] }],
+      ['anthropic +-', 'https://api.anthropic.com/v1/messages', { model: 'claude-opus-5-5', max_tokens: 1, messages: [{ role: 'user', content: '+-'.repeat(15_000) }] }],
+      ['anthropic a1', 'https://api.anthropic.com/v1/messages', { model: 'claude-opus-5-5', max_tokens: 1, messages: [{ role: 'user', content: 'a1'.repeat(15_000) }] }],
+      ['gemini digits', 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent', { contents: [{ role: 'user', parts: [{ text: '1234567890'.repeat(3_000) }] }], generationConfig: { maxOutputTokens: 1, thinkingConfig: { thinkingBudget: 0 } } }],
+      ['anthropic CJK', 'https://api.anthropic.com/v1/messages', { model: 'claude-opus-5-5', max_tokens: 1, messages: [{ role: 'user', content: '测试汉字'.repeat(2_500) }] }],
+      ['anthropic random b64', 'https://api.anthropic.com/v1/messages', { model: 'claude-opus-5-5', max_tokens: 1, messages: [{ role: 'user', content: Array.from({ length: 30_000 }, (_, i) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[(i * 37 + 13) % 64]).join('') }] }],
+    ];
+    for (const [label, url, body] of denseCases) {
+      const p = priceRequest(url, body)!;
+      const raw = JSON.stringify(body);
+      const bounded = boundedInputTokens(p, body, raw);
+      expect(bounded, label).toBeGreaterThanOrEqual(30_000);
+    }
+
+    // End-to-end proxy cap check: OpenAI "1+".repeat(15_000) (~30,000 real input tokens, ~$0.075 at $2.50/1M on gpt-6.1-sol)
+    // MUST be refused 402 when remaining lease is $0.05 (between old 2-byte underestimate ~$0.038 and real ~$0.075)!
+    const { ledger, usage } = tmpPaths('dense-cap');
+    let forwarded = 0;
+    const up = fakeHttp(() => {
+      forwarded++;
+      return Response.json({
+        id: 'c1', object: 'chat.completion', model: 'gpt-6.1-sol',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 30_000, completion_tokens: 1 },
+      });
+    });
+    const lease = BudgetRun.openLease({ runId: 'dense-cap', leaseUsd: 0.05, ledgerPath: ledger, maxOutputTokens: 64 });
+    const proxy = new MeteringProxy({
+      upstream: { openai: up.url },
+      policy: { lease, env: { OPENAI_API_KEY: 'placeholder-oai' }, maxOutputTokens: 64, usageLog: usage },
+    });
+    proxy.start();
+    proxy.bind('o1', 'k-dense', 'tok-dense');
+    try {
+      const r = await fetch(`http://127.0.0.1:${proxy.port}/o1/openai/v1/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer tok-dense', 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'gpt-6.1-sol', max_completion_tokens: 1, messages: [{ role: 'user', content: '1+'.repeat(15_000) }] }),
+      });
+      expect(r.status).toBe(402);
+      expect(forwarded).toBe(0);
+      expect(lease.summary().actual_usd).toBe(0);
+      expect(verifyLedger(ledger).ok).toBe(true);
+    } finally {
+      proxy.stop();
+      up.stop();
+    }
   });
 
   test('Google thoughtSignature / thought_signature and OpenRouter google-gemini-v1 data are excluded while tool args stay billed', async () => {

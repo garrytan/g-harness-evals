@@ -73,6 +73,7 @@ import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, re
 import { hostname, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Database } from 'bun:sqlite';
+import { countTokens as countO200kTokens } from 'gpt-tokenizer/encoding/o200k_base';
 import { ANTHROPIC_CACHE_WRITE_1H_MULT, canonicalLookup, ownRow, priceOnDate, type ModelPricing } from '../pricing/model-pricing.ts';
 import { lookupEmbeddingPrice } from '../pricing/embedding-pricing.ts';
 
@@ -1482,9 +1483,8 @@ export interface RequestPrice {
   maxOutputTokens: number;
 }
 
-/** Conservative bytes-per-token bound used by the metering proxy on billed JSON bytes (0.5 tokens/byte):
- *  strictly bounds dense code/JSON prompts (empirically ~2.0-3.0 JSON bytes/token) without 1.0 tok/byte blowups. */
-export const PROXY_INPUT_BYTES_PER_TOKEN_BOUND = 2;
+/** Cross-tokenizer safety multiplier applied to o200k_base token counts for proxy input reservations. */
+export const PROXY_BPE_SAFETY_FACTOR = 1.35;
 
 /**
  * Shallow-copy a provider request body with non-billed opaque cryptographic signature fields omitted so input-token
@@ -1589,20 +1589,85 @@ export function stripUnbilledSignatures(body: unknown, provider?: string): unkno
   return changed && next ? next : body;
 }
 
-/** UTF-8 byte length of a serialized request body after omitting non-billed cryptographic signature fields. */
-export function billedRequestBytes(body: unknown, rawOutBody?: string, provider?: string): number {
-  if (body === undefined || body === null) return Buffer.byteLength(rawOutBody ?? '');
+/** Serialized request body after omitting non-billed cryptographic signature fields. */
+export function billedRequestJson(body: unknown, rawOutBody?: string, provider?: string): string {
+  if (body === undefined || body === null) return rawOutBody ?? '';
   const stripped = stripUnbilledSignatures(body, provider);
-  if (stripped === body) return Buffer.byteLength(rawOutBody ?? JSON.stringify(body));
-  return Buffer.byteLength(JSON.stringify(stripped));
+  if (stripped === body) return rawOutBody ?? JSON.stringify(body);
+  return JSON.stringify(stripped);
 }
 
-/** Conservative proxy input-token bound: at least `price.inputTokens`, and at least 1 token per
- *  PROXY_INPUT_BYTES_PER_TOKEN_BOUND billed JSON bytes plus 64 framing tokens, excluding non-billed cryptographic
- *  signatures (`thinking.signature`, `thoughtSignature`, `thought_signature`, OpenRouter `google-gemini-v1` data). */
+/** UTF-8 byte length of a serialized request body after omitting non-billed cryptographic signature fields. */
+export function billedRequestBytes(body: unknown, rawOutBody?: string, provider?: string): number {
+  return Buffer.byteLength(billedRequestJson(body, rawOutBody, provider));
+}
+
+/** Conservative proxy input-token bound excluding non-billed cryptographic signatures (`thinking.signature`,
+ *  `thoughtSignature`, `thought_signature`, OpenRouter `google-gemini-v1` data). Uses o200k_base tokenization with
+ *  cross-tokenizer worst-case guards (1 token/byte on non-ASCII UTF-8, long identical-character runs, digits,
+ *  punctuation/symbols, and isolated single letters; 1.35x BPE margin) capped at 1 token/UTF-8 byte + 64 framing
+ *  tokens, so token-dense prompts (e.g. `"1+".repeat(15000)`) never under-reserve while normal prose/code avoids
+ *  1-token-per-raw-byte over-reservation. */
 export function boundedInputTokens(price: Pick<RequestPrice, 'inputTokens' | 'provider'>, body: unknown, rawOutBody?: string): number {
-  const bytes = billedRequestBytes(body, rawOutBody, price.provider);
-  return Math.max(price.inputTokens, Math.ceil(bytes / PROXY_INPUT_BYTES_PER_TOKEN_BOUND) + 64);
+  const raw = billedRequestJson(body, rawOutBody, price.provider);
+  const bytes = Buffer.byteLength(raw);
+  if (bytes === 0) return Math.max(price.inputTokens, 64);
+
+  // 1. Replace non-ASCII runs with a single ASCII space and charge 1 token per UTF-8 byte (byte-fallback worst case).
+  let extra = 0;
+  const asciiOnly = raw.replace(/[^\x00-\x7f]+/g, (m) => {
+    extra += Buffer.byteLength(m);
+    return ' ';
+  });
+
+  // 2. Collapse long identical-character runs (>=16 ASCII bytes) at 1 token/byte (prevents cross-tokenizer run
+  //    compression under-reservation and BPE merge slowdowns) while tallying the symbol/digit/single-letter floor.
+  let compacted = '';
+  let segStart = 0;
+  let crossFloor = extra;
+  let letterRun = 0;
+  const flushLetters = () => {
+    if (letterRun > 0) {
+      crossFloor += letterRun === 1 ? 1 : Math.ceil(letterRun / 3);
+      letterRun = 0;
+    }
+  };
+  const n = asciiOnly.length;
+  let i = 0;
+  while (i < n) {
+    const ch = asciiOnly.charCodeAt(i);
+    let j = i + 1;
+    while (j < n && asciiOnly.charCodeAt(j) === ch) j++;
+    const run = j - i;
+    if (run >= 16) {
+      flushLetters();
+      compacted += asciiOnly.slice(segStart, i) + ' ';
+      extra += run;
+      crossFloor += run;
+      segStart = j;
+    } else if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)) {
+      letterRun += run;
+    } else {
+      flushLetters();
+      if (ch !== 32 && ch !== 9 && ch !== 10 && ch !== 13) crossFloor += run;
+    }
+    i = j;
+  }
+  flushLetters();
+  if (segStart === 0) compacted = asciiOnly;
+  else if (segStart < n) compacted += asciiOnly.slice(segStart);
+
+  if (crossFloor >= bytes) return Math.max(price.inputTokens, bytes + 64);
+
+  // 3. Exact o200k_base BPE count in 64 KiB chunks with cross-tokenizer safety margin, capped at 1 token/UTF-8 byte.
+  let o200k = 0;
+  const CHUNK = 65_536;
+  for (let off = 0; off < compacted.length; off += CHUNK) {
+    o200k += countO200kTokens(compacted.slice(off, off + CHUNK));
+  }
+  const bpeEst = Math.ceil(o200k * PROXY_BPE_SAFETY_FACTOR) + extra;
+  const bound = Math.min(bytes, Math.max(bpeEst, crossFloor)) + 64;
+  return Math.max(price.inputTokens, bound);
 }
 
 function textBytes(value: unknown): number {

@@ -14,7 +14,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { boundedInputTokens, BudgetRun, CHAT_PRICE_OVERRIDES, closeLedgers, priceRequest, PROXY_INPUT_BYTES_PER_TOKEN_BOUND, readLedger, reservationUsd } from '../runner/ledger/budget-ledger.ts';
+import { boundedInputTokens, BudgetRun, CHAT_PRICE_OVERRIDES, closeLedgers, priceRequest, readLedger, reservationUsd } from '../runner/ledger/budget-ledger.ts';
 import { OPUS_CONTEXT_TOKENS, PANEL_MODEL, PLACEHOLDER_CEILINGS, boundRequestBody, capInputsFromLedger, classifyTermination, leaseUsd, ledgerSummary, panelCapAllows, panelOrder, proxyReservation, rMax, readUsage, spendFromUsage, type Spend } from '../scripts/gsta-135/lease.ts';
 import { wilson } from '../scripts/gsta-135/report.ts';
 import { PROVIDER_ERROR_NOT_BILLED } from '../runner/proxy/metering-proxy.ts';
@@ -39,7 +39,8 @@ describe('R_max and the lease', () => {
     const r = rMax({ model: PANEL_MODEL, maxTokens: PIN });
     expect(r.r_max_usd).toBeCloseTo(reservationUsd(proxyBounded), 6);
     expect(price.inputTokens).toBeGreaterThanOrEqual(OPUS_CONTEXT_TOKENS);
-    expect(r.inputs.bounded_input_tokens).toBe(Math.ceil(bytes / PROXY_INPUT_BYTES_PER_TOKEN_BOUND) + 64);
+    expect(r.inputs.bounded_input_tokens).toBe(expectedTokens);
+    expect(r.inputs.bounded_input_tokens).toBeGreaterThan(OPUS_CONTEXT_TOKENS * 3);
     expect(r.inputs.cache_write_premium).toBe(true);
     expect(r.inputs.input_rate_per_mtok).toBe(5);
     expect(r.inputs.output_usd).toBeCloseTo(PIN * 20 / 1e6, 9);

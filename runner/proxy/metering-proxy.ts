@@ -177,9 +177,9 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { boundedInputTokens, BudgetExceededError, BudgetRun, DEFAULT_MAX_OUTPUT_TOKENS, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, PROXY_INPUT_BYTES_PER_TOKEN_BOUND, readBody, reservationUsd, sseIncomplete, sseUsage, stopReached, streamUsageCost, stripUnbilledSignatures, unbilledAnswer, usageCost, type BudgetAllowance, type UnbilledAnswer } from '../ledger/budget-ledger.ts';
+import { boundedInputTokens, BudgetExceededError, BudgetRun, DEFAULT_MAX_OUTPUT_TOKENS, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, PROXY_BPE_SAFETY_FACTOR, readBody, reservationUsd, sseIncomplete, sseUsage, stopReached, streamUsageCost, stripUnbilledSignatures, unbilledAnswer, usageCost, type BudgetAllowance, type UnbilledAnswer } from '../ledger/budget-ledger.ts';
 
-export { boundedInputTokens, PROXY_INPUT_BYTES_PER_TOKEN_BOUND, sseIncomplete, sseUsage, stripUnbilledSignatures };
+export { boundedInputTokens, PROXY_BPE_SAFETY_FACTOR, sseIncomplete, sseUsage, stripUnbilledSignatures };
 import { findLeaks } from './sanitize.ts';
 import type { RouteCopies } from '../contracts.ts';
 import type { AblationBinding, AblationReceipt, AblationSpec } from './ablate.ts';
@@ -253,14 +253,15 @@ export const MUSE_CODE_CATALOG = { data: [{ id: 'meta/muse-wonder' }] };
  * the translation does not carry long-decode continuations (gemini-openrouter.ts), so a request is held to 65,536.
  */
 export const OPENROUTER_MAX_OUTPUT: Record<string, number> = {
-  'google/gemini-4-carbon': 65_536, 'google/gemini-4-hydrogen': 65_536, 'google/gemini-4-neon': 65_536,
+  'google/gemini-4-carbon': 65_536, 'google/gemini-4-hydrogen': 65_536,
   'google/gemini-3-flash-preview': 65_536, 'google/gemini-3.1-pro-preview-customtools': 65_536,
 };
 /** The same output caps on the google route's native mode, by Gemini model id: Google's standard output limit, so a request
  *  that states none is sent with 65,536, not the run's larger cap, which Google would refuse. */
-export const GEMINI_MAX_OUTPUT: Record<string, number> = Object.fromEntries(
-  Object.entries(OPENROUTER_MAX_OUTPUT).map(([m, n]) => [m.replace(/^google\//, ''), n]),
-);
+export const GEMINI_MAX_OUTPUT: Record<string, number> = {
+  ...Object.fromEntries(Object.entries(OPENROUTER_MAX_OUTPUT).map(([m, n]) => [m.replace(/^google\//, ''), n])),
+  'gemini-4-neon': 65_536,
+};
 type Send = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 /** Anthropic's token counter. Providers do not bill it. Only a lease proxy started with --free-count-tokens (the Lane B
@@ -1188,7 +1189,8 @@ export class MeteringProxy {
     if (binding?.collect && body) { const list = this.collected.get(key) ?? []; list.push(structuredClone(body)); this.collected.set(key, list); }
     // Reserve the full worst-case liability before forwarding so neither a normal high-output response nor an unknown
     // or truncated stream can ever exceed the run lease or program cap, or undercount spend. Non-billed cryptographic
-    // signatures (thinking.signature / thoughtSignature) are excluded and billed bytes are bounded at 2 bytes/token.
+    // signatures (thinking.signature / thoughtSignature) are excluded and billed payloads use the provider-safe BPE +
+    // cross-tokenizer worst-case bound in boundedInputTokens.
     const bounded = price ? { ...price, inputTokens: boundedInputTokens(price, body, outBody) } : null;
     // internal-task: an install slot also reserves the most its declared hosted web tools can bill (hosted-tools.ts webToolAllowance).
     const reserved = bounded ? reservationUsd(bounded) + (install ? webToolAllowance(prov, body) : 0) : 0;
