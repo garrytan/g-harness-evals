@@ -229,6 +229,7 @@ describe('scoreboard site generator', () => {
     const h3Plain = reviewBench.rows.find((r) => r.id === 'h3-plain')!;
     expect(h3Plain.call).toContain('NO VERDICT');
     expect(h3Plain.caveats.join(' ')).toContain('NO VERDICT');
+    expect(h3Plain.caveats.join(' ')).not.toContain('R139');
 
     // Context-folding breach caveats identify the counted unit as trials, not requests
     const opusPlainFold = foldBench.rows.find((r) => r.id === 'oc-opus-plain-64k')!;
@@ -284,6 +285,7 @@ describe('scoreboard site generator', () => {
       expect(cdnRe.test(content)).toBe(false);
       expect(spendTotalRe.test(content)).toBe(false);
       expect(internalRe.test(content)).toBe(false);
+      expect(/\(R\d+\)/.test(content)).toBe(false);
       expect(content.includes('\u2014')).toBe(false);
       expect(name).toMatch(/\.(json|html|css|js)$/);
     }

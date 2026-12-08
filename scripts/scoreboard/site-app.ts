@@ -100,13 +100,37 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     window.addEventListener('resize', syncAria);
   }
 
+  function parseCompareHash(hash) {
+    if (!hash) return null;
+    var m = /^#compare=([^&]+)(?:&row=([^&]+))?$/.exec(hash);
+    if (!m) return null;
+    try {
+      return { bench: decodeURIComponent(m[1]), row: m[2] ? decodeURIComponent(m[2]) : null };
+    } catch (e) {
+      return null;
+    }
+  }
+  function scrollToCompare() {
+    var cmp = el('compare');
+    if (cmp && cmp.scrollIntoView) cmp.scrollIntoView();
+  }
+  function applyCompareTarget(want) {
+    if (!want || !want.bench) return;
+    if (!state.data) { state.pending = want; el('bench-select').value = want.bench; scrollToCompare(); return; }
+    if (state.data.benchmarks.some(function (b) { return b.id === want.bench; })) {
+      selectBench(want.bench, want.row);
+      scrollToCompare();
+    }
+  }
   function initJumps() {
     document.addEventListener('click', function (ev) {
       var a = ev.target.closest ? ev.target.closest('[data-jump]') : null;
       if (!a) return;
-      var want = { bench: a.getAttribute('data-jump'), row: a.getAttribute('data-row') };
-      if (!state.data) { state.pending = want; el('bench-select').value = want.bench; return; }
-      selectBench(want.bench, want.row);
+      applyCompareTarget({ bench: a.getAttribute('data-jump'), row: a.getAttribute('data-row') });
+    });
+    window.addEventListener('hashchange', function () {
+      var want = parseCompareHash(window.location ? window.location.hash : '');
+      if (want) applyCompareTarget(want);
     });
   }
 
@@ -264,7 +288,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     var hasCi = rows.some(function (r) { return r.pass_ci95 || r.usd_per_solved_ci95; });
     el('toggle-ci').parentNode.style.display = hasCi ? '' : 'none';
     var captionHead = (hasCi ? 'Select a point for its 95% ranges and verdict.' : 'Select a point for its numbers and verdict. This test reports 95% ranges on the differences, shown in each verdict.') +
-      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? ' Points show each setup\'s result on all its tries. Verdicts compare the issues both setups completed, so a stated gap can differ a little from the distance between two points.' : '');
+      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? ' Points plot pooled pass rate (solved tries divided by all scored tries). Verdicts and the decision card use the per-task mean on the issues both setups completed, so a paired rate or gap can differ slightly when a few tries are missing.' : '');
     var captionTail = missing.length ? ' Not on the chart: ' + missing.map(fullName).join('; ') + ' (nothing solved, so no cost per solved task).' : '';
     el('chart-caption').textContent = captionHead + captionTail;
 
@@ -529,7 +553,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     decisionsFor(b).forEach(function (d) { if (d.row_id === r.id) tags.push('<span class="tag tag-pick">Our pick: ' + esc(d.job) + '</span>'); });
     if (r.rank === 1) {
       var sharers = b.rows.filter(function (x) { return x.model === r.model && x.rank === 1; }).length;
-      tags.push('<span class="tag">' + (sharers > 1 ? 'Shares rank 1 on cost' : 'Rank 1 on cost') + '</span>');
+      tags.push('<span class="tag">' + (sharers > 1 ? 'Lowest cost per solve (shared)' : 'Lowest cost per solve') + '</span>');
     }
     return tags.join(' ');
   }
@@ -541,7 +565,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     if (!r) { box.innerHTML = '<p class="detail-kicker">Select a point or a row to see its details.</p>'; return; }
     var baseRow = r.vs_baseline ? b.rows.filter(function (x) { return x.id === r.vs_baseline.baseline_id; })[0] : null;
     var stats = [
-      { k: b.plain.score_label, v: fmtPct(r.pass_rate), d: (r.pass_ci95 ? '95% range ' + pctRange(r.pass_ci95) : (baseRow ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtPct(baseRow.pass_rate) : '')) },
+      { k: b.plain.score_label, v: fmtPct(r.pass_rate), d: (r.pass_ci95 ? '95% range ' + pctRange(r.pass_ci95) : (r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number' && typeof r.vs_baseline.paired_baseline_rate === 'number' ? r.passes + ' of ' + r.scored + ' tries; paired per-task mean ' + fmtPct(r.vs_baseline.paired_rate) + ' vs ' + fmtPct(r.vs_baseline.paired_baseline_rate) : (baseRow ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtPct(baseRow.pass_rate) : ''))) },
       { k: b.plain.cost_label, v: fmtUsd(r.usd_per_solved), d: (r.usd_per_solved_ci95 ? '95% range ' + usdRange(r.usd_per_solved_ci95) : (r.usd_per_solved === null ? 'nothing solved' : (baseRow && baseRow.usd_per_solved !== null ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtUsd(baseRow.usd_per_solved) : (typeof r.usd_per_trial === 'number' ? fmtUsd(r.usd_per_trial) + ' per try' : '')))) },
       { k: b.plain.score_label === 'Proven bugs caught' ? 'Caught' : b.plain.score_label === 'Full-pass rate' ? 'Full passes' : 'Solved', v: r.passes + ' of ' + r.scored, d: b.plain.score_label === 'Proven bugs caught' ? 'pull requests with a proven bug' : 'tries' }
     ];
@@ -617,7 +641,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
       return '<tr data-id="' + esc(r.id) + '" tabindex="0"' + (r.id === state.rowId ? ' class="is-selected"' : '') + '>' + cells + '</tr>';
     }).join('');
     el('table-note').textContent = (rows.some(function (r) { return r.pass_ci95 || r.usd_per_solved_ci95; }) ? 'The smaller figures under a value are its 95% range. ' : '') +
-      (rows.some(function (r) { return r.scored > 0 && fmtPct(r.pass_rate) !== fmtPct(r.passes / r.scored); }) ? 'Pass rate averages each task\'s share of passing tries, so it can differ slightly from solved divided by tries. ' : '') +
+      (rows.some(function (r) { return r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number'; }) ? 'Chart and table show pooled pass rate (solved divided by scored tries); paired verdicts and the decision card use per-task means across the issues both setups completed. ' : rows.some(function (r) { return r.scored > 0 && fmtPct(r.pass_rate) !== fmtPct(r.passes / r.scored); }) ? 'Pass rate averages each task\'s share of passing tries, so it can differ slightly from solved divided by tries. ' : '') +
       (starred ? '* Recomputed after a published correction. Select the row to see the first published figure.' : '');
   }
 
@@ -712,10 +736,15 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     initExplorer();
     initReports();
     var first = data.decisions.length ? data.decisions[0] : null;
-    var want = el('bench-select').value;
-    if (!data.benchmarks.some(function (b) { return b.id === want; })) want = first ? first.benchmark_id : data.benchmarks[0].id;
-    selectBench(want, state.pending && state.pending.bench === want ? state.pending.row : null);
+    var hasBench = function (id) { return !!id && data.benchmarks.some(function (b) { return b.id === id; }); };
+    var hashWant = parseCompareHash(window.location ? window.location.hash : '');
+    var pending = state.pending && hasBench(state.pending.bench) ? state.pending : null;
+    var fromHash = !pending && hashWant && hasBench(hashWant.bench) ? hashWant : null;
+    var want = pending ? pending.bench : fromHash ? fromHash.bench : el('bench-select').value;
+    if (!hasBench(want)) want = first ? first.benchmark_id : data.benchmarks[0].id;
+    selectBench(want, pending ? pending.row : fromHash ? fromHash.row : null);
     state.pending = null;
+    if (fromHash) scrollToCompare();
   }).catch(function (err) {
     var note = '<p>Could not load the data file, so the chart, the table and the report list are empty. Reload the page to try again. Every pick above still links to its full report.</p>';
     el('bench-summary').innerHTML = note;

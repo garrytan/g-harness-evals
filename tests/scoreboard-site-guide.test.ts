@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { buildAll } from '../scripts/scoreboard/build.ts';
 import { buildSiteData, buildSiteFiles, type SiteBenchmark, type SiteBenchmarkRow } from '../scripts/scoreboard/build-site.ts';
-import { buildDecisions, findJargon, fmtPct, fmtPts, fmtTime, fmtTimes, fmtUsd, plainify } from '../scripts/scoreboard/site-guide.ts';
+import { benchmarkPlain, buildDecisions, findJargon, fmtPct, fmtPts, fmtTime, fmtTimes, fmtUsd, plainify } from '../scripts/scoreboard/site-guide.ts';
 import { APP_JS } from '../scripts/scoreboard/site-app.ts';
 import { renderAppJs, renderIndexHtml, renderStylesCss } from '../scripts/scoreboard/site-render.ts';
 import { STYLES_CSS } from '../scripts/scoreboard/site-styles.ts';
@@ -152,16 +152,108 @@ describe('site decision guide', () => {
     expect(checked).toBeGreaterThan(50);
   });
 
-  test('recipe result figures appear in the report they cite', () => {
+  test('recipe result figures match exact metric identity and sign from committed receipts', () => {
+    const readJson = <T>(rel: string): T => JSON.parse(readFileSync(join(ROOT, rel), 'utf8')) as T;
+    const recipeBySlug = (slug: string) => data.recipes.find((r) => r.slug === slug)!;
+
+    // 1. project-memory-notes: exact signed return-score deltas and CIs from custodian-aggregates.json
+    const rtp = readJson<{ code_analysis: { secondary: Record<string, { mean_difference: number; ci: [number, number] }> } }>(
+      'docs/benchmarks/2026-12-return-to-project/custodian-aggregates.json',
+    );
+    const rtpCodex = rtp.code_analysis.secondary['codex-sol-files - codex-sol-none']!;
+    const rtpCc = rtp.code_analysis.secondary['cc-opus-files - cc-opus-none']!;
+    expect(recipeBySlug('project-memory-notes').results.map((x) => x.value)).toEqual([
+      `${fmtPts(rtpCodex.mean_difference)} points (95% range ${fmtPts(rtpCodex.ci[0])} to ${fmtPts(rtpCodex.ci[1])})`,
+      `${fmtPts(rtpCc.mean_difference)} points (95% range ${fmtPts(rtpCc.ci[0])} to ${fmtPts(rtpCc.ci[1])})`,
+    ]);
+
+    // 2. owner-identity-card: OI-4 negated from B - G to G - B (+lift), Claude Code recall, Arm N false-owner, generic-label caveat
+    const oi = readJson<{
+      decisions: { claim: string; estimate: number; interval: [number, number] }[];
+      owner_identity: {
+        cells: { cell: string; owner_recall: { rate: number } }[];
+        arms: { arm: string; false_owner: { num: number; den: number; rate: number; ci95: [number, number] } }[];
+        hard_cases: { scope: string; hard_case: string; owner_recall: { rate: number | null } }[];
+      };
+    }>('docs/benchmarks/2026-12-06-owner-identity-b2/sealed-results/export.json');
+    const oi4 = oi.decisions.find((d) => d.claim === 'OI-4')!;
+    expect(oi4.estimate).toBeLessThan(0);
+    const oiCcB = oi.owner_identity.cells.find((c) => c.cell === 'cc-opus-b')!.owner_recall.rate;
+    const oiCcG = oi.owner_identity.cells.find((c) => c.cell === 'cc-opus-g')!.owner_recall.rate;
+    const oiArmN = oi.owner_identity.arms.find((a) => a.arm === 'N')!.false_owner;
+    const oiRecipe = recipeBySlug('owner-identity-card');
+    expect(oiRecipe.results.map((x) => x.value)).toEqual([
+      `${fmtPts(-oi4.estimate)} points (95% range ${fmtPts(-oi4.interval[1])} to ${fmtPts(-oi4.interval[0])})`,
+      `${fmtPct(oiCcB)} to ${fmtPct(oiCcG)}`,
+      `${(oiArmN.rate * 100).toFixed(2)}% (${oiArmN.num}/${oiArmN.den.toLocaleString('en-US')}; 95% range ${fmtPct(oiArmN.ci95[0])} to ${fmtPct(oiArmN.ci95[1])})`,
+    ]);
+    const genericRates = oi.owner_identity.hard_cases
+      .filter((h) => h.hard_case === 'owner_under_generic_label' && (h.scope === 'G' || h.scope === 'N') && typeof h.owner_recall.rate === 'number')
+      .map((h) => h.owner_recall.rate as number);
+    expect(oiRecipe.caveat_plain).toContain(`${Math.min(...genericRates) === 0 ? '0%' : fmtPct(Math.min(...genericRates))} to ${fmtPct(Math.max(...genericRates))}`);
+
+    // 3. context-folding: pooled spend ratio, signed pass delta (with negative lower bound), and GPT-6.2 Sol api cost ratio
+    const fold = readJson<{
+      fold_vs_plain: { pooled: { spend: { ratio: number; ci95: [number, number] }; pass: { delta: number; ci95: [number, number] } } };
+      api_vs_plain: Record<string, { cost_per_solve: { ratio: number; ci95: [number, number] } }>;
+    }>('docs/benchmarks/2026-11-30-context-folding/results/analysis/analysis.json');
+    const foldSpend = fold.fold_vs_plain.pooled.spend;
+    const foldPass = fold.fold_vs_plain.pooled.pass;
+    const foldApiSol = fold.api_vs_plain['openai:gpt-6.2-sol']!.cost_per_solve;
+    expect(recipeBySlug('context-folding').results.map((x) => x.value)).toEqual([
+      `${fmtTimes(foldSpend.ratio)} (95% range ${foldSpend.ci95[0].toFixed(2)} to ${foldSpend.ci95[1].toFixed(2)})`,
+      `${fmtPts(foldPass.delta)} points (95% range ${fmtPts(foldPass.ci95[0])} to ${fmtPts(foldPass.ci95[1])})`,
+      `${fmtTimes(foldApiSol.ratio)} (95% range ${foldApiSol.ci95[0].toFixed(2)} to ${foldApiSol.ci95[1].toFixed(2)})`,
+    ]);
+
+    // 4. rule-placement-and-hooks: H10 turn counts & overhead, shared-brain-access exposure, review-proven-bugs H1 told
+    const h10 = readJson<{ cells: { cell: string; followed: { k: number; n: number }; cost: { per_trial: number } }[] }>(
+      'docs/benchmarks/2026-11-20-h10-rule-placement-rerun/results/instruction-followed-h10.json',
+    );
+    const cell = (id: string) => h10.cells.find((c) => c.cell === id)!;
+    const sb = readJson<{
+      comparisons: { block: string; measure: string; a: string; b: string; scope: string; rate_a: number; fix_arm_exposure: { k: number; n: number } }[];
+    }>('docs/benchmarks/2026-11-21-shared-brain-access/results/shared-brain-access.json');
+    const sbBots = sb.comparisons.find((c) => c.block === 'bots' && c.measure === 'exposure' && c.a === 'open' && c.b === 'labelled' && c.scope === 'pooled')!;
+    const sbInst = sb.comparisons.find((c) => c.block === 'installer' && c.measure === 'exposure' && c.a === 'open' && c.b === 'labelled' && c.scope === 'pooled')!;
+    const rev = readJson<{ cells: { cell: string; told?: { any: { rate: { variant: number; reference: number }; delta: number; ci95: [number, number] } } }[] }>(
+      'docs/benchmarks/2026-12-review-proven-bugs/results/analysis/analysis.json',
+    );
+    const revH1 = rev.cells.find((c) => c.cell === 'H1')!.told!.any;
+    const hookRec = recipeBySlug('rule-placement-and-hooks');
+    const ccHook = cell('claude-code-opus-gbrain-route-hook-mu-v031-dev');
+    const ccSys = cell('claude-code-opus-gbrain-route-system-mu-v031-dev');
+    const ccTool = cell('claude-code-opus-gbrain-route-tool-mu-v031-dev');
+    expect(hookRec.results.map((x) => x.value)).toEqual([
+      '30 of 30 turns each (0 to 4 of 30 with no rule)',
+      `${ccHook.followed.k} of ${ccHook.followed.n} with the per-turn hook, ${ccSys.followed.k} of ${ccSys.followed.n} in the system prompt (${ccTool.followed.k} of ${ccTool.followed.n} with no rule)`,
+      `${sbBots.fix_arm_exposure.k} of ${sbBots.fix_arm_exposure.n} on team bots and ${sbInst.fix_arm_exposure.k} of ${sbInst.fix_arm_exposure.n} on coding harnesses (${fmtPct(sbBots.rate_a)} of paired tries on team bots with an open shared memory, whether or not the bot repeated the page)`,
+      `${fmtPts(revH1.delta)} points (95% range ${fmtPts(revH1.ci95[0])} to ${fmtPts(revH1.ci95[1])}), ${fmtPct(revH1.rate.variant)} against ${fmtPct(revH1.rate.reference)}`,
+    ]);
+
+    // Every recipe result also matches its cited report with direction and sign intact (not bare unsigned substrings)
+    let checked = 0;
     for (const r of data.recipes) {
       expect(r.results.length).toBeGreaterThan(0);
       for (const res of r.results) {
         const src = readFileSync(join(ROOT, res.source), 'utf8').replace(/,(?=\d{3})/g, '');
-        const tokens = res.value.replace(/,(?=\d{3})/g, '').match(/\d+(?:\.\d+)?/g) ?? [];
-        const missing = tokens.filter((t) => t !== '95' && !new RegExp(`(^|[^\\d.])${t.replace('.', '\\.')}(?![\\d]|\\.\\d)`).test(src));
-        expect({ recipe: r.slug, value: res.value, missing }).toEqual({ recipe: r.slug, value: res.value, missing: [] });
+        const signedTokens = res.value.replace(/,(?=\d{3})/g, '').match(/[+-]\d+(?:\.\d+)?/g) ?? [];
+        for (const st of signedTokens) {
+          // OI-4 prose writes "lifts owner recall by 9.9 percentage points (95% range +6.0 to +13.7 points; OI-4 B minus G = -9.9"
+          const oiLiftPhrase = r.slug === 'owner-identity-card' && st === '+9.9'
+            && src.includes('lifts owner recall by 9.9 percentage points')
+            && src.includes('OI-4 B minus G = -9.9');
+          expect({ recipe: r.slug, value: res.value, token: st, found: oiLiftPhrase || src.includes(st) }).toEqual({
+            recipe: r.slug,
+            value: res.value,
+            token: st,
+            found: true,
+          });
+        }
+        checked++;
       }
     }
+    expect(checked).toBe(12);
   });
 
   test('figures parsed from benchmark notes match the tables they summarise', () => {
@@ -368,5 +460,96 @@ describe('site decision guide', () => {
     expect(findJargon(shown)).toEqual([]);
     expect(html).toContain('Which AI model and agent harness should you use?');
     for (const d of data.decisions) expect(shown).toContain(d.headline.replace(/&/g, '&amp;'));
+  });
+
+  test('follow-up precision, robustness, deep-link, and rank-tag guards hold', () => {
+    // 1. Principle 4 names Hermes Agent (13.3%) and Claude Code without overgeneralizing past Codex (100%) and OpenClaw (90.0%)
+    const p4 = data.principles.find((p) => p.n === 4)!;
+    expect(p4.plain_why).toContain('Hermes Agent (13.3%)');
+    expect(p4.plain_why).toContain('Claude Code');
+    expect(p4.plain_why).toContain('Codex (100%)');
+    expect(p4.plain_why).toContain('OpenClaw (90.0%)');
+
+    // 2. Context-folding labels both estimators (45.7% pooled 69/151 on chart/table vs 46.1% per-task mean on card & Methods)
+    const folding = bench('context-folding-2026-12');
+    expect(folding.plain.score_label).toBe('Pooled pass rate');
+    const longSessions = decision('long-sessions');
+    expect(longSessions.stats.some((s) => s.label === 'Pooled pass rate')).toBe(true);
+    expect(longSessions.alternatives.some((a) => a.row_id === 'oc-sol-api-64k' && a.numbers.includes('46.1% per-task mean pass rate'))).toBe(true);
+    expect(files['index.html']!).toContain('45.7% pooled from 69 of 151 tries on the chart versus 46.1% per-task mean on the card');
+
+    // 3. Gemini 4 Neon table verdict for OpenClaw carries its spending-cap inconclusive caveat (matching the decision card)
+    const neon = bench('gemini-neon-scoreboard-2026-12');
+    const neonOpenClaw = neon.rows.find((r) => r.id === 'neon-openclaw')!;
+    const neonGeminiCli = neon.rows.find((r) => r.id === 'neon-gemini-cli')!;
+    expect(neonOpenClaw.call_plain).toContain('7 of 104 tries hit the spending cap');
+    expect(neonOpenClaw.call_plain).toContain('66.3%');
+    expect(neonOpenClaw.call_plain).toContain('inconclusive');
+    expect(neonOpenClaw.call_plain).toContain('0.1651');
+    expect(findJargon(neonOpenClaw.call_plain)).toEqual([]);
+    expect(neonGeminiCli.call_plain).toContain('OpenClaw is inconclusive if its 7 spending-cap stops count as fails');
+
+    // 5. Code-review and return-to-repo cards & plain summaries derive wording from the selected winning row
+    const reviewPlainWin = structuredClone(data.benchmarks);
+    const revBench1 = reviewPlainWin.find((b) => b.id === 'review-proven-bugs-2026-12')!;
+    revBench1.rows.find((r) => r.id === 'h1-plain')!.pass_rate = 0.95;
+    const revPlainCard = buildDecisions(reviewPlainWin, data.disclosures, ROOT).find((d) => d.id === 'code-review')!;
+    expect(revPlainCard.row_id).toBe('h1-plain');
+    expect(revPlainCard.pick_note).toContain('plain review');
+    expect(revPlainCard.glance).toStartWith('Plain review:');
+    expect(revPlainCard.why).not.toContain('Telling ');
+    expect(revPlainCard.disclosure).toBeNull();
+    expect(benchmarkPlain(revBench1, ROOT).answer).toContain('with a plain review caught');
+
+    const reviewCodexWin = structuredClone(data.benchmarks);
+    const revBench2 = reviewCodexWin.find((b) => b.id === 'review-proven-bugs-2026-12')!;
+    revBench2.rows.find((r) => r.id === 'h2-told')!.pass_rate = 0.95;
+    const revCodexCard = buildDecisions(reviewCodexWin, data.disclosures, ROOT).find((d) => d.id === 'code-review')!;
+    expect(revCodexCard.row_id).toBe('h2-told');
+    expect(revCodexCard.pick_note).toContain('$review');
+    expect(revCodexCard.glance).toContain('$review');
+    expect(benchmarkPlain(revBench2, ROOT).answer).toContain('$review');
+
+    const returnGbrainWin = structuredClone(data.benchmarks);
+    const rtpBench = returnGbrainWin.find((b) => b.id === 'return-to-project-2026-12')!;
+    rtpBench.rows.find((r) => r.id === 'cc-opus-gbrain')!.pass_rate = 0.95;
+    const rtpGbrainCard = buildDecisions(returnGbrainWin, data.disclosures, ROOT).find((d) => d.id === 'return-to-repo')!;
+    expect(rtpGbrainCard.row_id).toBe('cc-opus-gbrain');
+    expect(rtpGbrainCard.headline).toBe('Use a memory database (gbrain)');
+    expect(rtpGbrainCard.stats.map((s) => s.label)).toContain('Return score with gbrain');
+    expect(rtpGbrainCard.stats.map((s) => s.label)).toContain('Full passes with gbrain');
+    expect(rtpGbrainCard.why).not.toContain('plain Markdown files');
+    expect(rtpGbrainCard.alternatives.some((a) => a.row_id === 'cc-opus-gbrain')).toBe(false);
+    expect(benchmarkPlain(rtpBench, ROOT).answer).toStartWith('Use a memory database (gbrain).');
+
+    // 6. Gemini 4 Neon all-stages billed costs map by setup id from analysis-cost-with-replaced/analysis.json, not row position
+    const reversedNeon = structuredClone(data.benchmarks);
+    const neonCopy = reversedNeon.find((b) => b.id === 'gemini-neon-scoreboard-2026-12')!;
+    neonCopy.rows.reverse();
+    const neonReversedCard = buildDecisions(reversedNeon, data.disclosures, ROOT).find((d) => d.id === 'gemini-neon')!;
+    const reversedBilledLine = neonReversedCard.watch_out.find((w) => /upper bound, not Google's bill/.test(w))!;
+    expect(reversedBilledLine).toContain('$2.31 on Gemini CLI');
+    expect(reversedBilledLine).toContain('$1.98 on Pi');
+    expect(reversedBilledLine).toContain('$1.72 on Hermes Agent');
+    expect(reversedBilledLine).toContain('$2.57 on OpenClaw');
+    expect(benchmarkPlain(neonCopy, ROOT).limits.join(' ')).toContain('$1.72 on Hermes Agent');
+
+    // 7. Every [data-jump] link carries a #compare=<suiteId> deep link instead of bare #compare
+    const html = files['index.html']!;
+    const jumpLinks = [...html.matchAll(/<a[^>]*data-jump="([^"]+)"[^>]*>/g)];
+    expect(jumpLinks.length).toBeGreaterThanOrEqual(data.benchmarks.length + data.decisions.length);
+    for (const m of jumpLinks) {
+      expect(m[0]).not.toContain('href="#compare"');
+      expect(m[0]).toContain(`href="#compare=${encodeURIComponent(m[1]!)}`);
+    }
+
+    // 9. Site replaces formal "Rank 1 on cost" wording with plain "Lowest cost per solve" while linking README rankings in Methods
+    expect(html).not.toMatch(/Rank 1 on cost|Shares rank 1 on cost/i);
+    expect(files['app.js']!).not.toMatch(/Rank 1 on cost|Shares rank 1 on cost/i);
+    expect(files['app.js']!).toContain('Lowest cost per solve');
+    expect(files['app.js']!).toContain('Lowest cost per solve (shared)');
+    expect(html).toContain('README.md#harness-rankings');
+    for (const d of data.decisions) expect(d.rule).not.toMatch(/\brank 1\b/i);
+    for (const b of data.benchmarks) expect(b.plain.answer).not.toMatch(/\brank 1\b/i);
   });
 });

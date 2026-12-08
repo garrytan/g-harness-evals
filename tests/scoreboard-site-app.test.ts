@@ -47,11 +47,13 @@ class FakeEl {
   querySelector(): FakeEl | null { return null; }
   contains() { return false; }
   closest() { return null; }
+  scrolled = 0;
   focus() {}
+  scrollIntoView() { this.scrolled++; }
   getBBox() { return { x: 0, y: 0, width: this.textContent.length * 6, height: 12 }; }
 }
 
-function page() {
+function page(opts?: { hash?: string }) {
   const els = new Map<string, FakeEl>();
   const el = (id: string): FakeEl => {
     if (!els.has(id)) { const e = new FakeEl(); e.id = id; e.parentNode = new FakeEl(); els.set(id, e); }
@@ -59,6 +61,7 @@ function page() {
   };
   const doc = new FakeEl();
   const win = new FakeEl();
+  const location = { hash: opts?.hash ?? '' };
   const document = Object.assign(doc, {
     getElementById: el,
     documentElement: new FakeEl(),
@@ -67,7 +70,7 @@ function page() {
     createElement: () => new FakeEl(),
     createElementNS: () => new FakeEl(),
   });
-  const window = Object.assign(win, { matchMedia: () => ({ matches: true }), console: {} });
+  const window = Object.assign(win, { matchMedia: () => ({ matches: true }), console: {}, location });
   let release!: (ok: boolean) => void;
   const gate = new Promise<boolean>((r) => { release = r; });
   const fetch = () => gate.then((ok) => ({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(structuredClone(data)) }));
@@ -84,7 +87,8 @@ function page() {
     if (row) a.attrs['data-row'] = row;
     document.fire('click', { target: { closest: (sel: string) => (sel === '[data-jump]' ? a : null) } });
   };
-  return { el, settle, jump, first };
+  const setHash = (h: string) => { location.hash = h; window.fire('hashchange'); };
+  return { el, settle, jump, setHash, first };
 }
 
 const costs = (html: string): number[] => [...html.matchAll(/<td class="num"[^>]*data-label="Cost[^"]*"[^>]*>\s*(?:<[^>]+>)*\$([\d.]+)/g)].map((m) => Number(m[1]));
@@ -150,5 +154,43 @@ describe('site browser script', () => {
     expect(p.el('bench-summary').innerHTML).toContain('Could not load the data file');
     expect(p.el('report-list').innerHTML).toContain('Could not load the data file');
     expect(p.el('model-control').style.display).toBe('none');
+  });
+
+  test('opening a #compare=<suiteId> deep link selects that test and row and scrolls compare into view', async () => {
+    const p1 = page({ hash: '#compare=gemini-neon-scoreboard-2026-12' });
+    await p1.settle();
+    expect(p1.el('bench-select').value).toBe('gemini-neon-scoreboard-2026-12');
+    expect(selectedRow(p1.el('rows-body').innerHTML)).toBe('neon-pi');
+    expect(p1.el('compare').scrolled).toBeGreaterThan(0);
+
+    const p2 = page({ hash: '#compare=gemini-neon-scoreboard-2026-12&row=neon-openclaw' });
+    await p2.settle();
+    expect(p2.el('bench-select').value).toBe('gemini-neon-scoreboard-2026-12');
+    expect(selectedRow(p2.el('rows-body').innerHTML)).toBe('neon-openclaw');
+    expect(p2.el('detail').innerHTML).toContain('7 of 104 tries hit the spending cap');
+
+    p2.setHash('#compare=context-folding-2026-12&row=oc-sol-api-64k');
+    expect(p2.el('bench-select').value).toBe('context-folding-2026-12');
+    expect(selectedRow(p2.el('rows-body').innerHTML)).toBe('oc-sol-api-64k');
+    expect(p2.el('detail').innerHTML).toContain('45.7%');
+    expect(p2.el('detail').innerHTML).toContain('69 of 151 tries; paired per-task mean 46.1% vs 38.2%');
+    expect(p2.el('table-note').textContent).toContain('pooled pass rate');
+    expect(p2.el('chart-caption').textContent).toContain('pooled pass rate');
+
+    const bad = page({ hash: '#compare=does-not-exist' });
+    await bad.settle();
+    expect(bad.el('bench-select').value).toBe(bad.first);
+  });
+
+  test('cost badges use Lowest cost per solve rather than Rank 1 tags', async () => {
+    const p = page({ hash: '#compare=gemini-neon-scoreboard-2026-12&row=neon-pi' });
+    await p.settle();
+    expect(p.el('detail').innerHTML).toContain('Lowest cost per solve');
+    expect(p.el('detail').innerHTML).not.toMatch(/Rank 1/i);
+    expect(p.el('rows-body').innerHTML).not.toMatch(/Rank 1/i);
+
+    p.setHash('#compare=frontier-harness-2026-11&row=opus-cc');
+    expect(p.el('detail').innerHTML).toContain('Lowest cost per solve (shared)');
+    expect(p.el('detail').innerHTML).not.toMatch(/Rank 1/i);
   });
 });
