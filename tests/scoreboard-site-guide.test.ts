@@ -17,6 +17,9 @@ import { join, resolve } from 'node:path';
 import { buildAll } from '../scripts/scoreboard/build.ts';
 import { buildSiteData, buildSiteFiles, type SiteBenchmark, type SiteBenchmarkRow } from '../scripts/scoreboard/build-site.ts';
 import { findJargon, fmtPct, fmtPts, fmtTime, fmtTimes, fmtUsd } from '../scripts/scoreboard/site-guide.ts';
+import { APP_JS } from '../scripts/scoreboard/site-app.ts';
+import { renderAppJs, renderIndexHtml, renderStylesCss } from '../scripts/scoreboard/site-render.ts';
+import { STYLES_CSS } from '../scripts/scoreboard/site-styles.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const data = buildSiteData(ROOT);
@@ -194,6 +197,34 @@ describe('site decision guide', () => {
     const top = best(shootout.rows);
     const others = shootout.rows.filter((r) => r.id !== top.id && (r.pass_ci95 ? r.pass_ci95[1] : r.pass_rate) >= (top.pass_ci95 ? top.pass_ci95[0] : top.pass_rate)).length;
     expect(shootout.plain.answer).toContain(`${others} of the other ${shootout.rows.length - 1} setups`);
+  });
+
+  test('the page, its styles and its browser script are the modules the build writes', () => {
+    expect(files['index.html']).toBe(renderIndexHtml(data));
+    expect(files['styles.css']).toBe(renderStylesCss());
+    expect(files['app.js']).toBe(renderAppJs());
+    expect(files['app.js']!).toContain(APP_JS.trim().slice(0, 200));
+    expect(files['styles.css']!).toContain(STYLES_CSS.trim().slice(0, 200));
+    expect(() => new Function(APP_JS)).not.toThrow();
+
+    const html = files['index.html']!;
+    const text = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    for (const d of data.decisions) {
+      const tab = html.slice(html.indexOf(`id="tab-${d.id}"`), html.indexOf(`id="panel-${d.id}"`));
+      expect(tab).toContain(`<span class="job-name">${text(d.job)}</span>`);
+      expect(tab).toContain(`<span class="job-limit">${text(d.limit)}</span>`);
+      expect(html).toContain(`id="panel-${d.id}"`);
+    }
+    const lookedUp = [...new Set([...APP_JS.matchAll(/\bel\('([a-z0-9-]+)'\)/g)].map((m) => m[1]!))];
+    expect(lookedUp).toContain('sort-select');
+    expect(lookedUp.length).toBeGreaterThan(10);
+    expect(lookedUp.filter((id) => !html.includes(`id="${id}"`))).toEqual([]);
+
+    const phone = STYLES_CSS.slice(STYLES_CSS.indexOf('@media (max-width: 860px)'));
+    expect(phone.length).toBeGreaterThan(200);
+    expect(phone).not.toMatch(/\.job-limit\s*\{[^}]*display:\s*none/);
+    expect(STYLES_CSS).toContain('[data-theme="dark"]');
+    expect(STYLES_CSS).not.toMatch(/https?:\/\//);
   });
 
   test('text shown by default carries no research shorthand', () => {
