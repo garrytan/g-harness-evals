@@ -9,7 +9,7 @@
 # Each round pulls the shard folder through ubi-runner.sh pull --since-mark, so only files changed since the last round
 # travel: the packed backup tarballs week.ts writes after every scored ticket (backup/<week-run>/after-t<k>.tgz, each one
 # week-run's work/, home/, records/ and, for QM, qm-state/), backup/index.jsonl, run.log, trials.jsonl, manifest.json and
-# the ledger. A tarball still being written (.after-t<k>.tgz) is skipped. Then every tarball index.jsonl names is checked
+# the ledger. A tarball still being written (.after-t<k>.tgz or .stop-t<k>.tgz) is skipped. Then every tarball index.jsonl names is checked
 # against its size and sha256; a good one is added to <dest>/verified.jsonl, a bad one is pulled again by name. The VM keeps
 # only the last two tarballs per week-run; the controller keeps every one, so a lost VM loses at most the running ticket.
 # With --keep N the controller deletes verified tarballs beyond the newest N of each week-run (a tarball holds the whole
@@ -83,7 +83,7 @@ while :; do
   finished=0 stopfile=0 pulled=1
   grep -q " done: phase=$phase " "$local_shard/run.log" 2>/dev/null && finished=1
   [ -e "$dest/STOP" ] && stopfile=1
-  ubi pull "$vm" "$shard" "$dest" --since-mark "$mark" --exclude '*/.after-t*' >> "$dest/week-pull.log" 2>&1 || { pulled=0; log "pull exited $?; trying again next round"; }
+  ubi pull "$vm" "$shard" "$dest" --since-mark "$mark" --exclude '*/.after-t*' --exclude '*/.stop-t*' >> "$dest/week-pull.log" 2>&1 || { pulled=0; log "pull exited $?; trying again next round"; }
   vout=$(verify) || { pulled=0; log "the backup index did not parse; trying again next round"; }
   for f in $vout; do
     ubi pull "$vm" "$shard/backup/$f" "$local_shard/backup/$(dirname "$f")" >> "$dest/week-pull.log" 2>&1 || true

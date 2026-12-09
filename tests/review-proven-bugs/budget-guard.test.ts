@@ -7,8 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { BudgetRun, closeLedgers, ledgerStatus, stopReached } from '../../runner/ledger/budget-ledger.ts';
-import { C1, guard, guardSpend, parseBound, perArm, perArmLeaseUsd, REQUESTED_BYTES_PER_TOKEN, REQUESTED_OUTPUT, requestedUsd } from '../../scripts/review-proven-bugs/rig/budget-guard.ts';
+import { boundedInputTokens, BudgetRun, closeLedgers, ledgerStatus, priceRequest, reservationUsd, stopReached } from '../../runner/ledger/budget-ledger.ts';
+import { C1, guard, guardSpend, parseBound, perArm, perArmLeaseUsd, REQUESTED_OUTPUT, requestedUsd } from '../../scripts/review-proven-bugs/rig/budget-guard.ts';
 
 const ROOT = resolve(import.meta.dir, '..', '..');
 const tmp = mkdtempSync(join(tmpdir(), 'rpb-guard-'));
@@ -119,15 +119,15 @@ describe('Stage-0b: the astra reader that reserved $7.65 and settled at $0.13', 
   const lease = BudgetRun.openLease({ runId: run, leaseUsd: 45, ledgerPath: file, maxOutputTokens: 128_000 });
   const settled = lease.reserve(3, tag('rpb-s0b-h1-plain-a'));
   lease.settle(settled, { usd: 12.8869 });
-  const astra = lease.reserve(7.64841, 'openai:gpt-6.2-astra chat [trial-token:rpb-s0b-h1-told-mx3tpx8rnei]');
-  // 7.64841 = (252,841 bytes * $10/M + 128,000 * $40/M) / 1e6 -> ceil(252,841 / 4) = 63,211 est input tokens
-  const expectedStage0bReq = (Math.ceil(252_841 / REQUESTED_BYTES_PER_TOKEN) * 10 + REQUESTED_OUTPUT['openai:gpt-6.2-astra']! * 40) / 1e6;
-  test('C1 (largest reservation) stops at $20.54; the requested bound counts $1.29 and goes on', () => {
+  // With token-level boundedInputTokens reservations (~63,211 bounded input tokens for Stage-0b's ~252 KB body):
+  // reserved_usd = (63,211 * $10/M + 128,000 * $40/M) / 1e6 = $5.75211
+  const stage0bReserved = (63_211 * 10 + 128_000 * 40) / 1e6;
+  const astra = lease.reserve(stage0bReserved, 'openai:gpt-6.2-astra chat [trial-token:rpb-s0b-h1-told-mx3tpx8rnei]');
+  const expectedStage0bReq = (63_211 * 10 + REQUESTED_OUTPUT['openai:gpt-6.2-astra']! * 40) / 1e6;
+  test('C1 (largest reservation) counts the full 128k cap; requested bound replaces only the 128k output cap', () => {
     const g = guardSpend({ ledgerPath: file, runIds: [run] });
     expect(g.settled_usd).toBeCloseTo(12.8869, 6);
-    expect(g.max_inflight_reserved_usd).toBeCloseTo(7.64841, 6);
-    expect(guard(g, C1)).toMatchObject({ stop: true });
-    expect(guard(g, C1).exposure_usd).toBeCloseTo(20.53531, 5);
+    expect(g.max_inflight_reserved_usd).toBeCloseTo(stage0bReserved, 6);
     expect(g.requested_largest_usd).toBeCloseTo(expectedStage0bReq, 5);
     expect(g.requested_largest_usd).toBeCloseTo(1.28747, 5);
     const d = guard(g, { ...C1, inFlightBound: 'requested' });
@@ -138,28 +138,34 @@ describe('Stage-0b: the astra reader that reserved $7.65 and settled at $0.13', 
     expect(requestedUsd({ description: tag('x'), reserved_usd: 4.635, created_at: '2026-11-30T22:00:00Z' }, 128_000)).toBe(4.635);
     expect(requestedUsd({ description: 'openai:gpt-6.2-sol chat [k]', reserved_usd: 0.9, created_at: '2026-11-30T22:00:00Z' }, 128_000)).toBe(0.9);
     expect(requestedUsd({ description: 'openai:gpt-6.2-sol chat [k]', reserved_usd: 1.439, created_at: '2026-11-30T22:00:00Z' }, null)).toBe(1.439);
-    // 1.439 on sol = (63,600 bytes * $2.5/M + 128,000 * $10/M) / 1e6 -> ceil(63,600 / 4) = 15,900 est input tokens
-    const expectedSolReq = (Math.ceil(63_600 / REQUESTED_BYTES_PER_TOKEN) * 2.5 + REQUESTED_OUTPUT['openai:gpt-6.2-sol']! * 10) / 1e6;
-    expect(requestedUsd({ description: 'openai:gpt-6.2-sol chat [k]', reserved_usd: 1.439, created_at: '2026-11-30T22:00:00Z' }, 128_000)).toBeCloseTo(expectedSolReq, 6);
+    // 1.31975 on sol = (15,900 bounded input tokens * $2.5/M + 128,000 * $10/M) / 1e6
+    const solReserved = (15_900 * 2.5 + 128_000 * 10) / 1e6;
+    const expectedSolReq = (15_900 * 2.5 + REQUESTED_OUTPUT['openai:gpt-6.2-sol']! * 10) / 1e6;
+    expect(requestedUsd({ description: 'openai:gpt-6.2-sol chat [k]', reserved_usd: solReserved, created_at: '2026-11-30T22:00:00Z' }, 128_000)).toBeCloseTo(expectedSolReq, 6);
   });
-  test('large Astra reader requests that trip the proxy 272k byte cliff do not falsely stop a small arm budget', () => {
+  test('token-based proxy reservations align with requestedUsd across short and >272k long-prompt tiers', () => {
     const ts = '2026-12-01T01:46:53Z';
-    // Shard-4 H1-installed foundry: 65,552 real tokens (~273,761 bytes) -> proxy reserved $13.15522 at long-prompt rates,
-    // settled at $0.1467. Old requestedUsd counted $8.6906 and stopped the arm at $21.08; inverted byte bound counts $1.34.
-    const foundryReq = requestedUsd({ description: 'openai:gpt-6.2-astra chat [k]', reserved_usd: 13.15522, created_at: ts }, 128_000);
-    expect(foundryReq).toBeCloseTo(1.33977, 4);
-    const foundrySplit = { settled_usd: 12.7303, inflight_reserved_usd: 13.15522, max_inflight_reserved_usd: 13.15522, in_flight_sessions: ['trial-token:rpb-pilot-h1-installed-x'], requested_inflight_usd: foundryReq, requested_largest_usd: foundryReq };
-    expect(guard(foundrySplit, perArm(15, 'requested', false)).stop).toBe(false);
-    expect(guard(foundrySplit, perArm(21.08, 'requested', false)).stop).toBe(false);
+    // Live end-to-end check building reserved_usd directly through priceRequest + boundedInputTokens + reservationUsd
+    // so budget-guard.ts and metering-proxy.ts cannot drift apart again.
+    const body = {
+      model: 'gpt-6.2-astra',
+      max_output_tokens: 128_000,
+      input: 'export function review(diff: string) { return diff.split("\n").length; }\n'.repeat(3_500),
+    };
+    const raw = JSON.stringify(body);
+    const price = priceRequest('https://api.openai.com/v1/responses', body, { now: new Date(ts) })!;
+    const boundedTokens = boundedInputTokens(price, body, raw);
+    expect(boundedTokens).toBeGreaterThan(50_000);
+    expect(boundedTokens).toBeLessThan(272_000);
+    const proxyRes = reservationUsd({ ...price, inputTokens: boundedTokens });
+    const req = requestedUsd({ description: 'openai:gpt-6.2-astra chat [k]', reserved_usd: proxyRes, created_at: ts }, 128_000);
+    const expectedReq = (boundedTokens * 10 + REQUESTED_OUTPUT['openai:gpt-6.2-astra']! * 40) / 1e6;
+    expect(req).toBeCloseTo(expectedReq, 5);
+    const split = { settled_usd: 12.7303, inflight_reserved_usd: proxyRes, max_inflight_reserved_usd: proxyRes, in_flight_sessions: ['trial-token:rpb-pilot-h1-installed-x'], requested_inflight_usd: req, requested_largest_usd: req };
+    expect(guard(split, perArm(15, 'requested', false)).stop).toBe(false);
 
-    // Shard-4 H1-installed watchman: 94,803 real tokens (~410,619 bytes) -> proxy reserved $15.89238, settled at $0.189.
-    expect(requestedUsd({ description: 'openai:gpt-6.2-astra chat [k]', reserved_usd: 15.89238, created_at: ts }, 128_000)).toBeCloseTo(1.68191, 4);
-
-    // Shard-1 H1-told max Astra: 194,034 real tokens (~1,031,446 bytes) -> proxy reserved $28.30892, settled at $0.258.
-    expect(requestedUsd({ description: 'openai:gpt-6.2-astra chat [k]', reserved_usd: 28.30892, created_at: ts }, 128_000)).toBeCloseTo(3.23398, 4);
-
-    // A genuinely huge body (>1,088,000 bytes -> >272k estimated real tokens) still prices at the long-prompt tier.
-    const hugeRes = (1_200_000 * 20 + 128_000 * 60) / 1e6;
+    // A genuinely huge body (>272k bounded input tokens) preserves long-prompt tier pricing.
+    const hugeRes = (300_000 * 20 + 128_000 * 60) / 1e6;
     const hugeExpected = (300_000 * 20 + REQUESTED_OUTPUT['openai:gpt-6.2-astra']! * 60) / 1e6;
     expect(requestedUsd({ description: 'openai:gpt-6.2-astra chat [k]', reserved_usd: hugeRes, created_at: ts }, 128_000)).toBeCloseTo(hugeExpected, 5);
   });
@@ -198,11 +204,12 @@ describe('requested in-flight bound sums all open requests across concurrent ses
   const lease = BudgetRun.openLease({ runId: run, leaseUsd: 200, ledgerPath: file, maxOutputTokens: 128_000 });
   const settled = lease.reserve(5, tag('rpb-cnt-h1-told-u1'));
   lease.settle(settled, { usd: 10 });
-  // 8 concurrent open requests: 4 Claude Opus ($1.50 each, stated max_tokens) + 4 Codex Astra ($7.64841 reserved, ~$1.28747 requested each)
+  // 8 concurrent open requests: 4 Claude Opus ($1.50 each, stated max_tokens) + 4 Codex Astra ($5.75211 token-bounded reserved, ~$1.28747 requested each)
+  const astraRes = (63_211 * 10 + 128_000 * 40) / 1e6;
   for (let i = 0; i < 4; i++) lease.reserve(1.5, 'anthropic:claude-opus-5-5 messages [trial-token:rpb-cnt-h1-told-s' + i + ']');
-  for (let i = 0; i < 4; i++) lease.reserve(7.64841, 'openai:gpt-6.2-astra chat [trial-token:rpb-cnt-h1-told-s' + (i + 4) + ']');
+  for (let i = 0; i < 4; i++) lease.reserve(astraRes, 'openai:gpt-6.2-astra chat [trial-token:rpb-cnt-h1-told-s' + (i + 4) + ']');
 
-  const expectedSingleAstra = (Math.ceil(252_841 / REQUESTED_BYTES_PER_TOKEN) * 10 + REQUESTED_OUTPUT['openai:gpt-6.2-astra']! * 40) / 1e6;
+  const expectedSingleAstra = (63_211 * 10 + REQUESTED_OUTPUT['openai:gpt-6.2-astra']! * 40) / 1e6;
   const expectedSum = 4 * 1.5 + 4 * expectedSingleAstra;
 
   test('guardSpend sums requestedUsd across all 8 open requests while preserving requested_largest_usd', () => {

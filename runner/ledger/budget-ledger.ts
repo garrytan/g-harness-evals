@@ -73,6 +73,8 @@ import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, re
 import { hostname, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Database } from 'bun:sqlite';
+import { countTokens as countO200kTokens } from 'gpt-tokenizer/encoding/o200k_base';
+import { countTokens as countCl100kTokens } from 'gpt-tokenizer/encoding/cl100k_base';
 import { ANTHROPIC_CACHE_WRITE_1H_MULT, canonicalLookup, ownRow, priceOnDate, type ModelPricing } from '../pricing/model-pricing.ts';
 import { lookupEmbeddingPrice } from '../pricing/embedding-pricing.ts';
 
@@ -1482,6 +1484,318 @@ export interface RequestPrice {
   maxOutputTokens: number;
 }
 
+/** Cross-tokenizer safety multiplier applied to max(o200k_base, cl100k_base) token counts for proxy input reservations. */
+export const PROXY_BPE_SAFETY_FACTOR = 1.35;
+/**
+ * Base64-encoded encrypted thinking blobs (`thinking.signature`, `redacted_thinking.data`, `thoughtSignature`,
+ * OpenRouter `google-gemini-v1` `data`) expand raw ciphertext by 4/3 plus framing, while providers can decrypt and
+ * bill replayed thinking blocks as input tokens (Anthropic thinking-steering-and-cost; Google thought-signatures).
+ * Reserving 1 token per 4 base64 bytes (3 ciphertext bytes/token) covers decrypted reasoning tokens without 1-token-per-byte
+ * base64 blowups.
+ */
+export const SIGNATURE_BYTES_PER_TOKEN = 4;
+/** Cap on synchronous BPE tokenization per request to keep the proxy event loop responsive; tail bytes reserve at 1 token/byte. */
+const MAX_BPE_BYTES = 1_048_576;
+/** Small chunk size prevents O(N^2) BPE merge stalls on long unbroken ASCII strings. */
+const BPE_CHUNK_BYTES = 4_096;
+/** Treat special-token spellings like `<|endoftext|>` as ordinary input text instead of throwing. */
+const TOKEN_COUNT_OPTS = { disallowedSpecial: new Set<string>() };
+/** Minimum input tokens billed per inline image (Gemini bills a fixed 258 tokens for images <= 384x384 regardless of byte length). */
+export const INLINE_IMAGE_MIN_TOKENS = 258;
+
+/**
+ * Shallow-copy a provider request body with encrypted thinking signature/ciphertext fields separated from the JSON body
+ * so base64 ciphertext is reserved at `Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN)` instead of 1 token/byte:
+ *  - Anthropic Messages (`messages[].content[]`): `thinking.signature` and `redacted_thinking.data`
+ *  - Google Gemini (`contents[].parts[]` or `contents.parts[]`): `thoughtSignature` and `thought_signature`
+ *  - OpenRouter translated Gemini (`messages[].reasoning_details[]` with `type === 'reasoning.encrypted'` and
+ *    `format === 'google-gemini-v1'`): `data`
+ * Returns the original object reference unchanged with `signatureBytes: 0` when no matching field is present.
+ */
+export function extractEncryptedThinking(body: unknown, provider?: string): { body: unknown; signatureBytes: number } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { body, signatureBytes: 0 };
+  const b = body as Record<string, unknown>;
+  const stripAnthropic = !provider || provider === 'anthropic' || provider === 'openrouter';
+  const stripGemini = !provider || provider === 'gemini' || provider === 'google';
+  const stripOpenRouter = !provider || provider === 'openrouter';
+  let changed = false;
+  let signatureBytes = 0;
+  let next: Record<string, unknown> | null = null;
+  const setField = (k: string, v: unknown) => {
+    if (!next) next = { ...b };
+    next[k] = v;
+    changed = true;
+  };
+
+  if ((stripAnthropic || stripOpenRouter) && Array.isArray(b.messages)) {
+    let messagesChanged = false;
+    const mappedMessages = b.messages.map((msg) => {
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return msg;
+      const m = msg as Record<string, unknown>;
+      let msgCopy: Record<string, unknown> | null = null;
+      if (stripAnthropic && Array.isArray(m.content)) {
+        let contentChanged = false;
+        const mappedContent = m.content.map((blk) => {
+          if (blk && typeof blk === 'object' && !Array.isArray(blk)) {
+            const r = blk as Record<string, unknown>;
+            if (r.type === 'thinking' && typeof r.signature === 'string') {
+              contentChanged = true;
+              signatureBytes += Buffer.byteLength(r.signature);
+              const { signature: _sig, ...rest } = r;
+              return rest;
+            }
+            if (r.type === 'redacted_thinking' && typeof r.data === 'string') {
+              contentChanged = true;
+              signatureBytes += Buffer.byteLength(r.data);
+              const { data: _data, ...rest } = r;
+              return rest;
+            }
+          }
+          return blk;
+        });
+        if (contentChanged) msgCopy = { ...m, content: mappedContent };
+      }
+      if (stripOpenRouter && Array.isArray(m.reasoning_details)) {
+        let detailsChanged = false;
+        const mappedDetails = m.reasoning_details.map((det) => {
+          if (det && typeof det === 'object' && !Array.isArray(det)) {
+            const r = det as Record<string, unknown>;
+            if (r.type === 'reasoning.encrypted' && r.format === 'google-gemini-v1' && typeof r.data === 'string') {
+              detailsChanged = true;
+              signatureBytes += Buffer.byteLength(r.data);
+              const { data: _data, ...rest } = r;
+              return rest;
+            }
+          }
+          return det;
+        });
+        if (detailsChanged) msgCopy = { ...(msgCopy ?? m), reasoning_details: mappedDetails };
+      }
+      if (msgCopy) { messagesChanged = true; return msgCopy; }
+      return msg;
+    });
+    if (messagesChanged) setField('messages', mappedMessages);
+  }
+
+  if (stripGemini && b.contents !== undefined) {
+    const stripContent = (c: unknown): { value: unknown; changed: boolean } => {
+      if (!c || typeof c !== 'object' || Array.isArray(c)) return { value: c, changed: false };
+      const obj = c as Record<string, unknown>;
+      if (!Array.isArray(obj.parts)) return { value: c, changed: false };
+      let partsChanged = false;
+      const mappedParts = obj.parts.map((part) => {
+        if (part && typeof part === 'object' && !Array.isArray(part)) {
+          const r = part as Record<string, unknown>;
+          const hasCamel = typeof r.thoughtSignature === 'string';
+          const hasSnake = typeof r.thought_signature === 'string';
+          if (hasCamel || hasSnake) {
+            partsChanged = true;
+            if (hasCamel) signatureBytes += Buffer.byteLength(r.thoughtSignature as string);
+            if (hasSnake) signatureBytes += Buffer.byteLength(r.thought_signature as string);
+            const { thoughtSignature: _c, thought_signature: _s, ...rest } = r;
+            return rest;
+          }
+        }
+        return part;
+      });
+      return partsChanged ? { value: { ...obj, parts: mappedParts }, changed: true } : { value: c, changed: false };
+    };
+    if (Array.isArray(b.contents)) {
+      let contentsChanged = false;
+      const mappedContents = b.contents.map((c) => {
+        const res = stripContent(c);
+        if (res.changed) contentsChanged = true;
+        return res.value;
+      });
+      if (contentsChanged) setField('contents', mappedContents);
+    } else {
+      const res = stripContent(b.contents);
+      if (res.changed) setField('contents', res.value);
+    }
+  }
+
+  return { body: changed && next ? next : body, signatureBytes };
+}
+
+/** Shallow-copy a provider request body with encrypted thinking signature/ciphertext fields separated out. */
+export function stripEncryptedThinking(body: unknown, provider?: string): unknown {
+  return extractEncryptedThinking(body, provider).body;
+}
+
+/** Serialized request body after separating encrypted thinking signature/ciphertext fields. */
+export function billedRequestJson(body: unknown, rawOutBody?: string, provider?: string): string {
+  if (body === undefined || body === null) return rawOutBody ?? '';
+  const { body: stripped } = extractEncryptedThinking(body, provider);
+  if (stripped === body) return rawOutBody ?? JSON.stringify(body);
+  return JSON.stringify(stripped);
+}
+
+/** UTF-8 byte length of a serialized request body after separating encrypted thinking signature/ciphertext fields. */
+export function billedRequestBytes(body: unknown, rawOutBody?: string, provider?: string): number {
+  return Buffer.byteLength(billedRequestJson(body, rawOutBody, provider));
+}
+
+/**
+ * Conservative proxy input-token reservation bound. Separates encrypted thinking signatures (`thinking.signature`,
+ * `redacted_thinking.data`, `thoughtSignature`, `thought_signature`, OpenRouter `google-gemini-v1` `data`) at
+ * `1 token / 4 base64 bytes` so decrypted thinking replays stay covered without raw-byte base64 blowups, and bounds
+ * the remaining JSON payload with `max(o200k_base, cl100k_base) * 1.35` plus cross-tokenizer worst-case guards
+ * (1 token per UTF-8 byte on non-ASCII, long identical-character runs, digits, punctuation/symbols, isolated single
+ * letters, and any tail past 1 MiB) capped at `1 token / UTF-8 byte + sigTokens + 64`.
+ */
+function boundedStringTokens(raw: string): number {
+  const bytes = Buffer.byteLength(raw);
+  if (bytes === 0) return 0;
+
+  // 1. Replace non-ASCII runs and long opaque base64/token blobs (>=256 unbroken ASCII base64/identifier chars, e.g.
+  //    inline images or screenshots) at 1 token/byte so image-heavy requests skip slow BPE passes and stay conservative.
+  let extra = 0;
+  const asciiOnly = raw
+    .replace(/[^\x00-\x7f]+/g, (m) => {
+      extra += Buffer.byteLength(m);
+      return ' ';
+    })
+    .replace(/[A-Za-z0-9+/=_-]{256,}/g, (m) => {
+      extra += m.length;
+      return ' ';
+    });
+
+  // 2. Collapse long identical-character runs (>=16 ASCII bytes) at 1 token/byte (prevents cross-tokenizer run
+  //    compression under-reservation and BPE merge slowdowns) while tallying the symbol/digit/single-letter floor.
+  let compacted = '';
+  let segStart = 0;
+  let crossFloor = extra;
+  let letterRun = 0;
+  const flushLetters = () => {
+    if (letterRun > 0) {
+      crossFloor += letterRun === 1 ? 1 : Math.ceil(letterRun / 3);
+      letterRun = 0;
+    }
+  };
+  const n = asciiOnly.length;
+  let i = 0;
+  while (i < n) {
+    const ch = asciiOnly.charCodeAt(i);
+    let j = i + 1;
+    while (j < n && asciiOnly.charCodeAt(j) === ch) j++;
+    const run = j - i;
+    if (run >= 16) {
+      flushLetters();
+      compacted += asciiOnly.slice(segStart, i) + ' ';
+      extra += run;
+      crossFloor += run;
+      segStart = j;
+    } else if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122)) {
+      letterRun += run;
+    } else {
+      flushLetters();
+      if (ch !== 32 && ch !== 9 && ch !== 10 && ch !== 13) crossFloor += run;
+    }
+    i = j;
+  }
+  flushLetters();
+  if (segStart === 0) compacted = asciiOnly;
+  else if (segStart < n) compacted += asciiOnly.slice(segStart);
+
+  if (crossFloor >= bytes) return bytes;
+
+  // 3. Exact max(o200k_base, cl100k_base) BPE count in 4 KiB chunks up to MAX_BPE_BYTES (tail bytes charged at 1 token/byte),
+  //    treating special-token spellings as literal text and falling back to the byte bound on any tokenizer error.
+  const bpeLen = Math.min(compacted.length, MAX_BPE_BYTES);
+  const tailBytes = compacted.length - bpeLen;
+  let o200k = 0;
+  let cl100k = 0;
+  try {
+    for (let off = 0; off < bpeLen; off += BPE_CHUNK_BYTES) {
+      const chunk = compacted.slice(off, Math.min(off + BPE_CHUNK_BYTES, bpeLen));
+      o200k += countO200kTokens(chunk, TOKEN_COUNT_OPTS);
+      cl100k += countCl100kTokens(chunk, TOKEN_COUNT_OPTS);
+    }
+  } catch {
+    return bytes;
+  }
+  const bpeEst = Math.ceil(Math.max(o200k, cl100k) * PROXY_BPE_SAFETY_FACTOR) + extra + tailBytes;
+  return Math.min(bytes, Math.max(bpeEst, crossFloor));
+}
+
+/** Extra per-image token floor for small inline images (<258 base64 bytes, or remote image_url) whose provider
+ *  fixed-dimension image cost (e.g. 258 tokens on Gemini) exceeds their serialized base64 length. Large images
+ *  (>=258 base64 bytes) already reserve >=258 tokens via the >=256-byte base64 1-token/byte rule. */
+function inlineImageExtraTokens(body: unknown): number {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 0;
+  const b = body as Record<string, unknown>;
+  let extra = 0;
+  const addImage = (data: unknown) => {
+    const len = typeof data === 'string' ? Buffer.byteLength(data) : 0;
+    if (len < 256) extra += INLINE_IMAGE_MIN_TOKENS;
+    else if (len < INLINE_IMAGE_MIN_TOKENS) extra += INLINE_IMAGE_MIN_TOKENS - len;
+  };
+  const scanParts = (parts: unknown) => {
+    if (!Array.isArray(parts)) return;
+    for (const part of parts) {
+      if (!part || typeof part !== 'object' || Array.isArray(part)) continue;
+      const p = part as Record<string, unknown>;
+      const inline = p.inlineData ?? p.inline_data;
+      if (inline && typeof inline === 'object' && !Array.isArray(inline)) {
+        addImage((inline as Record<string, unknown>).data);
+      }
+      if (p.type === 'image') {
+        const src = p.source;
+        addImage(src && typeof src === 'object' && !Array.isArray(src) ? (src as Record<string, unknown>).data : undefined);
+      } else if (p.type === 'image_url' || p.type === 'input_image') {
+        const url = typeof p.image_url === 'string'
+          ? p.image_url
+          : p.image_url && typeof p.image_url === 'object' && !Array.isArray(p.image_url)
+            ? (p.image_url as Record<string, unknown>).url
+            : undefined;
+        addImage(typeof url === 'string' && url.startsWith('data:') ? url.slice(url.indexOf(',') + 1) : undefined);
+      }
+    }
+  };
+  if (Array.isArray(b.contents)) {
+    for (const c of b.contents) {
+      if (c && typeof c === 'object' && !Array.isArray(c)) scanParts((c as Record<string, unknown>).parts);
+    }
+  } else if (b.contents && typeof b.contents === 'object') {
+    scanParts((b.contents as Record<string, unknown>).parts);
+  }
+  if (Array.isArray(b.messages)) {
+    for (const m of b.messages) {
+      if (m && typeof m === 'object' && !Array.isArray(m)) scanParts((m as Record<string, unknown>).content);
+    }
+  }
+  if (Array.isArray(b.input)) {
+    for (const item of b.input) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) scanParts((item as Record<string, unknown>).content);
+    }
+  }
+  return extra;
+}
+
+export function boundedInputTokens(price: Pick<RequestPrice, 'inputTokens' | 'provider'> & { kind?: RequestPrice['kind'] }, body: unknown, rawOutBody?: string): number {
+  const { body: stripped, signatureBytes } = body === undefined || body === null
+    ? { body, signatureBytes: 0 }
+    : extractEncryptedThinking(body, price.provider);
+  const sigTokens = Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN);
+  const imageExtra = inlineImageExtraTokens(body);
+  const raw = body === undefined || body === null
+    ? (rawOutBody ?? '')
+    : stripped === body
+      ? (rawOutBody ?? JSON.stringify(body))
+      : JSON.stringify(stripped);
+  let bound = boundedStringTokens(raw) + sigTokens + imageExtra + 64;
+  // Rerank endpoints (e.g. Voyage rerank) bill the query once per document, so bound query separately * documents.length.
+  if (price.kind === 'rerank' && body && typeof body === 'object' && !Array.isArray(body)) {
+    const b = body as Record<string, unknown>;
+    const docs = Array.isArray(b.documents) ? b.documents : [];
+    const queryRaw = b.query === undefined ? '' : typeof b.query === 'string' ? b.query : JSON.stringify(b.query);
+    const docsRaw = docs.length ? JSON.stringify(docs) : '';
+    const rerankBound = boundedStringTokens(queryRaw) * Math.max(1, docs.length) + boundedStringTokens(docsRaw) + sigTokens + 64;
+    if (rerankBound > bound) bound = rerankBound;
+  }
+  return Math.max(price.inputTokens, bound);
+}
+
 function textBytes(value: unknown): number {
   if (typeof value === 'string') return Buffer.byteLength(value);
   if (Array.isArray(value)) return sum(value.map(textBytes));
@@ -1531,7 +1845,9 @@ export function priceRequest(url: string, body: unknown, options: PriceOptions =
   const toolBytes = b.tools === undefined ? 0 : Buffer.byteLength(JSON.stringify(b.tools));
   const chained = typeof b.previous_response_id === 'string'
     ? options.chainContextTokens?.(b.previous_response_id) ?? UNKNOWN_CHAIN_CONTEXT_TOKENS : 0;
-  const inputTokens = Math.ceil((textBytes([b.system, b.instructions, b.messages, b.prompt, b.input]) + toolBytes) / 3) + 16 + chained;
+  const { body: strippedBody, signatureBytes } = extractEncryptedThinking(b, provider);
+  const stripped = strippedBody as Record<string, unknown>;
+  const inputTokens = Math.ceil((textBytes([stripped.system, stripped.instructions, stripped.messages, stripped.prompt, stripped.input]) + toolBytes) / 3) + Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN) + 16 + chained;
   const harnessRow = HARNESS_CHAT_PRICES[`${provider}:${model}`];
   // A request stating more than one limit (max_tokens beside max_completion_tokens) reserves the largest: the provider may honor either.
   const stated = [b.max_tokens, b.max_completion_tokens, b.max_output_tokens].filter((v): v is number => typeof v === 'number');
@@ -1618,8 +1934,11 @@ function priceGemini(url: string, body: unknown, now?: Date): RequestPrice | nul
   const gen = (b.generationConfig ?? b.generation_config ?? {}) as Record<string, unknown>;
   const schema = gen.responseSchema ?? gen.response_schema ?? gen.responseJsonSchema ?? gen.response_json_schema;
   const structuredBytes = [b.tools, b.toolConfig ?? b.tool_config, schema].reduce<number>((n, v) => n + (v === undefined ? 0 : Buffer.byteLength(JSON.stringify(v))), 0);
-  const inputTokens = Math.ceil((textBytes([b.contents, b.systemInstruction ?? b.system_instruction]) + structuredBytes) / 3) + 16;
-  const limit = gen.maxOutputTokens ?? gen.max_output_tokens;
+  const { body: strippedBody, signatureBytes } = extractEncryptedThinking(b, 'gemini');
+  const stripped = strippedBody as Record<string, unknown>;
+  const inputTokens = Math.ceil((textBytes([stripped.contents, stripped.systemInstruction ?? stripped.system_instruction]) + structuredBytes) / 3) + Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN) + 16;
+  const statedLimits = [gen.maxOutputTokens, gen.max_output_tokens].filter((v): v is number => typeof v === 'number');
+  const limit = statedLimits.length ? Math.max(...statedLimits) : undefined;
   const thinking = ((gen.thinkingConfig ?? gen.thinking_config) as Record<string, unknown> | undefined);
   const thinkingBudget = thinking?.thinkingBudget ?? thinking?.thinking_budget;
   const ceiling = row?.max_output ?? GEMINI_THINKING_CEILING;
@@ -1739,8 +2058,104 @@ function openaiStreamUnbilled(text: string): { type: string; code: string } | nu
  * - An OpenAI stream that answered 200 and then failed before any output or usage with an in-stream refusal or
  *   server_is_overloaded, the same answers as a 400 and a 503 above (openaiStreamUnbilled); `code` names its HE-PROXY code.
  */
-export function unbilledAnswer(provider: string, status: number, body: unknown, text: string): { type?: string; code?: string } | null {
-  if (status >= 200 && status < 300) return provider === 'openai' ? openaiStreamUnbilled(text) : null;
+export interface UnbilledAnswer {
+  type?: string;
+  code?: string;
+  /** Explicit zero-usage settlement classification written to proxy-usage.ndjson when set. */
+  zero_usage_settled?: 'prompt_block';
+}
+
+const GEMINI_BLOCK_REASON = /^[A-Z][A-Z0-9_]{0,39}$/;
+
+/** Fail-closed check over Gemini `usageMetadata`: returns true if any top-level or nested field (including
+ *  `promptTokensDetails` / `candidatesTokensDetails` modality entries) holds a non-zero number, non-zero numeric
+ *  token-count string, or uninterpretable structure. */
+function hasNonZeroOrInvalidUsageMetadata(u: unknown): boolean {
+  if (!u || typeof u !== 'object' || Array.isArray(u)) return true;
+  const walk = (v: unknown, key: string, depth: number): boolean => {
+    if (depth > 8) return true;
+    const isCountKey = /count|tokens?/i.test(key);
+    if (v === undefined) return false;
+    if (v === null) return isCountKey;
+    if (typeof v === 'boolean') return true;
+    if (typeof v === 'number') return !Number.isFinite(v) || v !== 0;
+    if (typeof v === 'string') {
+      if (isCountKey) {
+        if (!v.trim()) return true;
+        const parsed = Number(v);
+        return !Number.isFinite(parsed) || parsed !== 0;
+      }
+      return false;
+    }
+    if (Array.isArray(v)) {
+      if (isCountKey && !/details$/i.test(key)) return true;
+      const expectObj = /details$/i.test(key);
+      return v.some((el) => (expectObj && (!el || typeof el !== 'object' || Array.isArray(el))) || walk(el, '', depth + 1));
+    }
+    if (typeof v === 'object') {
+      if (isCountKey && !/details$/i.test(key)) return true;
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+        if (walk(val, k, depth + 1)) return true;
+      }
+      return false;
+    }
+    return true;
+  };
+  return walk(u, '', 0);
+}
+
+/**
+ * Whether a Google Gemini HTTP 2xx response (non-streamed JSON, JSON array, or SSE stream) is a pre-model prompt block
+ * (`promptFeedback.blockReason`) with zero billed usage and no generated candidate content or error object.
+ * Fails closed (returns null, keeping the full worst-case reservation) on any non-zero usageMetadata token count,
+ * candidate content parts, error payload, missing/unspecified blockReason, or unparseable SSE event.
+ */
+function googlePromptBlockUnbilled(body: unknown, text: string): UnbilledAnswer | null {
+  let objects: unknown[];
+  if (body !== null && body !== undefined && typeof body === 'object') {
+    objects = Array.isArray(body) ? body : [body];
+  } else {
+    const parsed: unknown[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      let obj: unknown;
+      try { obj = JSON.parse(data); } catch { return null; }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+      parsed.push(obj);
+    }
+    objects = parsed;
+  }
+  if (!objects.length) return null;
+  let blockReason: string | null = null;
+  for (const item of objects) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const r = item as Record<string, any>;
+    if (r.error && typeof r.error === 'object') return null;
+    const u = r.usageMetadata ?? r.usage_metadata;
+    if (u !== undefined && u !== null && hasNonZeroOrInvalidUsageMetadata(u)) return null;
+    if (Array.isArray(r.candidates)) {
+      for (const c of r.candidates) {
+        const parts = c?.content?.parts;
+        if (Array.isArray(parts) && parts.length > 0) return null;
+      }
+    }
+    const block = r.promptFeedback?.blockReason ?? r.prompt_feedback?.block_reason;
+    if (typeof block === 'string' && GEMINI_BLOCK_REASON.test(block) && block !== 'BLOCK_REASON_UNSPECIFIED') {
+      blockReason ??= block;
+    }
+  }
+  if (!blockReason) return null;
+  return { type: `blockReason:${blockReason}`, zero_usage_settled: 'prompt_block' };
+}
+
+export function unbilledAnswer(provider: string, status: number, body: unknown, text: string): UnbilledAnswer | null {
+  if (status >= 200 && status < 300) {
+    if (provider === 'openai') return openaiStreamUnbilled(text);
+    if (provider === 'google' || provider === 'gemini') return googlePromptBlockUnbilled(body, text);
+    return null;
+  }
   if (status >= 400 && status < 500) return {};
   if (status < 500) return null;
   const e = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>).error : undefined;
@@ -1814,18 +2229,46 @@ export function streamUsageCost(price: RequestPrice, sse: string): { usd: number
  * blocked, promptFeedback.blockReason); a chunk holding an `error` object is named by the error's status.
  */
 export function geminiStreamIncomplete(text: string): string | null {
-  let finished = false;
+  let promptBlocked = false;
   let error: string | null = null;
+  let idx = 0;
+  let lastUsageIdx = -1;
+  let lastOutputIdx = -1;
+  const seenCandidates = new Set<number>();
+  const finishedCandidates = new Set<number>();
   for (const line of text.split('\n')) {
     if (!line.startsWith('data:')) continue;
     let obj: Record<string, any>;
     try { obj = JSON.parse(line.slice(5).trim()); } catch { continue; }
     if (!obj || typeof obj !== 'object') continue;
+    idx++;
     if (obj.error && typeof obj.error === 'object') error ??= typeof obj.error.status === 'string' && /^[\w.-]{1,64}$/.test(obj.error.status) ? obj.error.status : 'of an unnamed type';
-    if ((Array.isArray(obj.candidates) && obj.candidates.some((c: { finishReason?: unknown } | null) => typeof c?.finishReason === 'string')) || typeof obj.promptFeedback?.blockReason === 'string') finished = true;
+    const u = obj.usageMetadata;
+    if (u && typeof u === 'object' && !Array.isArray(u)) lastUsageIdx = idx;
+    if (Array.isArray(obj.candidates)) {
+      let chunkHasOutput = false;
+      for (let ci = 0; ci < obj.candidates.length; ci++) {
+        const c = obj.candidates[ci];
+        const candIdx = typeof c?.index === 'number' && Number.isInteger(c.index) && c.index >= 0 ? c.index : ci;
+        seenCandidates.add(candIdx);
+        if (typeof c?.finishReason === 'string') {
+          finishedCandidates.add(candIdx);
+          chunkHasOutput = true;
+        }
+        const parts = c?.content?.parts;
+        if (Array.isArray(parts) && parts.length > 0) chunkHasOutput = true;
+      }
+      if (chunkHasOutput) lastOutputIdx = idx;
+    }
+    if (typeof obj.promptFeedback?.blockReason === 'string') promptBlocked = true;
   }
   if (error) return `stream error ${error} before final usage`;
-  return finished ? null : 'the end of the stream came before a candidate finishReason';
+  const allCandidatesFinished = seenCandidates.size > 0 && [...seenCandidates].every((k) => finishedCandidates.has(k));
+  if (!allCandidatesFinished && !promptBlocked) return 'the end of the stream came before a candidate finishReason';
+  if (lastOutputIdx >= 0 && lastUsageIdx < lastOutputIdx) {
+    return 'the terminal Gemini stream chunk added output after the last usageMetadata';
+  }
+  return null;
 }
 
 /**
@@ -1987,10 +2430,11 @@ export function installPaidRequestGuard(run: BudgetRun, options: { fetchImpl?: t
     const rejected = !error && unbilledAnswer(price.provider, response.status, parsed, text) ? { usd: 0, input_tokens: 0, output_tokens: 0 } : null;
     if ((response.headers.get('content-type') ?? '').includes('event-stream')) {
       // A streamed response is read to its end (the caller still gets the whole stream) and settled from its usage events; one that ended before its final usage is charged the larger of its reservation and the partial usage it reported.
-      const usage = sseUsage(text);
-      const cost = usage ? usageCost(price, { usage }) : null;
+      const gemini = price.provider === 'gemini';
+      const cost = gemini ? streamUsageCost(price, text) : (() => { const usage = sseUsage(text); return usage ? usageCost(price, { usage }) : null; })();
       if (!cost) return rejected;
-      return error || sseIncomplete(text) ? { ...cost, unfinished: true } : cost;
+      const incomplete = gemini ? geminiStreamIncomplete(text) : sseIncomplete(text);
+      return error || incomplete ? { ...cost, unfinished: true } : cost;
     }
     if (error || parsed === null) return rejected;
     const cost = usageCost(price, parsed) ?? rejected;

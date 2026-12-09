@@ -177,9 +177,9 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { BudgetExceededError, BudgetRun, DEFAULT_MAX_OUTPUT_TOKENS, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, readBody, reservationUsd, sseIncomplete, sseUsage, stopReached, streamUsageCost, unbilledAnswer, usageCost, type BudgetAllowance } from '../ledger/budget-ledger.ts';
+import { boundedInputTokens, BudgetExceededError, BudgetRun, DEFAULT_MAX_OUTPUT_TOKENS, extractEncryptedThinking, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, PROXY_BPE_SAFETY_FACTOR, readBody, reservationUsd, SIGNATURE_BYTES_PER_TOKEN, sseIncomplete, sseUsage, stopReached, streamUsageCost, stripEncryptedThinking, unbilledAnswer, usageCost, type BudgetAllowance, type UnbilledAnswer } from '../ledger/budget-ledger.ts';
 
-export { sseIncomplete, sseUsage };
+export { boundedInputTokens, extractEncryptedThinking, PROXY_BPE_SAFETY_FACTOR, SIGNATURE_BYTES_PER_TOKEN, sseIncomplete, sseUsage, stripEncryptedThinking };
 import { findLeaks } from './sanitize.ts';
 import type { RouteCopies } from '../contracts.ts';
 import type { AblationBinding, AblationReceipt, AblationSpec } from './ablate.ts';
@@ -460,6 +460,9 @@ export interface UsageLine {
   /** internal-task, on a forwarded generation line of an install slot: the provider-hosted web tool calls the response reported and
    *  their fees, which are part of actual_usd (hosted-tools.ts webToolUse). */
   web_search_calls?: number; web_search_usd?: number; web_fetch_calls?: number; web_fetch_usd?: number;
+  /** Explicit zero-usage settlement classification when a non-billed HTTP 2xx prompt block (Google promptFeedback.blockReason
+   *  with zero billed tokens) settles at $0 instead of charging the worst-case reservation. */
+  zero_usage_settled?: 'prompt_block';
 }
 
 /** internal-task: what an install-slot request is, by method and route. `probe` is a harness's startup probe of what serves its base
@@ -516,9 +519,12 @@ const NO_EXTRAS = { cache_write_tokens: 0, cache_write_1h_tokens: 0, reasoning_t
  *  answers qualify, with each provider's docs, is in runner/ledger/budget-ledger.ts `unbilledAnswer`. */
 export const PROVIDER_ERROR_NOT_BILLED = 'a provider error envelope that is not billed, settled at $0';
 const NOTHING_USED = { usd: 0, input_tokens: 0, output_tokens: 0 };
-const unbilledReason = (status: number, type?: string, code?: string) => (!type ? undefined
-  : code ? `${code} HTTP ${status} stream error ${type} before any output or usage: ${PROVIDER_ERROR_NOT_BILLED} (docs/errors.md)`
-  : `HTTP ${status} ${type}: ${PROVIDER_ERROR_NOT_BILLED}`);
+const unbilledReason = (status: number, u: UnbilledAnswer) => {
+  if (u.zero_usage_settled === 'prompt_block') return `HTTP ${status} prompt_block (${u.type ?? 'blockReason'}): Google blocked the prompt with zero billed usage, settled at $0`;
+  if (!u.type) return undefined;
+  return u.code ? `${u.code} HTTP ${status} stream error ${u.type} before any output or usage: ${PROVIDER_ERROR_NOT_BILLED} (docs/errors.md)`
+    : `HTTP ${status} ${u.type}: ${PROVIDER_ERROR_NOT_BILLED}`;
+};
 
 /** Cache-read tokens a provider reported (Anthropic cache_read_input_tokens, OpenAI prompt/input_tokens_details.cached_tokens,
  *  Gemini usageMetadata cachedContentTokenCount), for the usage line. */
@@ -1011,11 +1017,12 @@ export class MeteringProxy {
     }
     if (price) {
       const streamed = (res.headers.get('content-type') ?? '').includes('event-stream');
+      const google = prov === 'google';
       let cost: ReturnType<typeof usageCost> = null;
-      try { cost = streamed ? usageCost(price, { usage: sseUsage(text) }) : usageCost(price, JSON.parse(text)); } catch { cost = null; }
+      try { cost = streamed ? (google ? streamUsageCost(price, text) : usageCost(price, { usage: sseUsage(text) })) : usageCost(price, JSON.parse(text)); } catch { cost = null; }
       // A stream that ended before its final usage is charged the larger of its reservation and the partial usage it reported, as the paid-request guard does.
-      const unfinished = streamed && cost !== null && sseIncomplete(text) !== null;
-      // An error answer the provider does not bill (a 413, a prompt over the context window, an overloaded 529) settles at $0, as in lease mode and the paid-request guard.
+      const unfinished = streamed && cost !== null && (Boolean(error) || (google ? geminiStreamIncomplete(text) : sseIncomplete(text)) !== null);
+      // An answer the provider does not bill (a 4xx, a listed 5xx, an OpenAI pre-output stream refusal/overload, or a zero-usage Google prompt block) settles at $0, as in lease mode and the paid-request guard.
       if (!cost && !error && unbilledAnswer(prov, res.status, jsonOrNull(text), text)) cost = NOTHING_USED;
       const usd = !cost ? reservationUsd(price) : unfinished ? Math.max(reservationUsd(price), cost.usd) : cost.usd;
       this.charge(key, prov, price.model, usd, !cost || unfinished);
@@ -1180,9 +1187,11 @@ export class MeteringProxy {
       binding.sent!++;
     }
     if (binding?.collect && body) { const list = this.collected.get(key) ?? []; list.push(structuredClone(body)); this.collected.set(key, list); }
-    // Reserve the full worst-case liability before forwarding so neither a normal high-output response nor an unknown
-    // or truncated stream can ever exceed the run lease or program cap, or undercount spend.
-    const bounded = price ? { ...price, inputTokens: Math.max(price.inputTokens, Buffer.byteLength(outBody ?? '') + 64) } : null;
+    // Reserve conservative input + worst-case output liability before forwarding so normal high-output responses and
+    // truncated/unknown streams stay bounded inside the run lease and program cap (overshoot reconciliation still tracks
+    // any provider-reported excess). Encrypted thinking signatures are priced at 1 token/4 base64 bytes and remaining
+    // payloads use max(o200k_base, cl100k_base) * 1.35 + cross-tokenizer floors in boundedInputTokens.
+    const bounded = price ? { ...price, inputTokens: boundedInputTokens(price, body, outBody) } : null;
     // internal-task: an install slot also reserves the most its declared hosted web tools can bill (hosted-tools.ts webToolAllowance).
     const reserved = bounded ? reservationUsd(bounded) + (install ? webToolAllowance(prov, body) : 0) : 0;
     const waitMs = p.reservationWaitMs ?? 0;
@@ -1398,7 +1407,10 @@ export class MeteringProxy {
             const cost = !bounded ? null : google ? streamUsageCost(bounded, text) : u ? usageCost(bounded, { usage: u }) : null;
             const unbilled = bounded && !cost && !error ? unbilledAnswer(upProv, res.status, jsonOrNull(text), text) : null;
             if (unbilled) {
-              settle(NOTHING_USED, res.status, true, text, undefined, unbilledReason(res.status, unbilled.type, unbilled.code), false, answerFacts(text));
+              settle(NOTHING_USED, res.status, true, text, undefined, unbilledReason(res.status, unbilled), false, {
+                ...answerFacts(text),
+                ...(unbilled.zero_usage_settled ? { zero_usage_settled: unbilled.zero_usage_settled } : {}),
+              });
               return;
             }
             const unfinished = error ? `the stream failed before its final usage: ${error.message.slice(0, 200)}` : google ? geminiStreamIncomplete(text) : sseIncomplete(text);
@@ -1428,10 +1440,13 @@ export class MeteringProxy {
       const unbilled = !cost && bounded ? unbilledAnswer(upProv, res.status, parsedBody, text) : null;
       if (unbilled) {
         cost = NOTHING_USED;
-        reason = unbilledReason(res.status, unbilled.type, unbilled.code);
+        reason = unbilledReason(res.status, unbilled);
       } else if (!cost && bounded) reason = 'the response carried no usage';
       const rawUsage = prov === 'google' && !via ? parsedBody?.usageMetadata : parsedBody?.usage;
-      settle(cost, res.status, false, parsedBody, cachedTokens(rawUsage), reason, false, answerFacts(text));
+      settle(cost, res.status, false, parsedBody, cachedTokens(rawUsage), reason, false, {
+        ...answerFacts(text),
+        ...(unbilled?.zero_usage_settled ? { zero_usage_settled: unbilled.zero_usage_settled } : {}),
+      });
       if (!translated) return new Response(text, { status: res.status, headers: out });
       out.set('content-type', 'application/json');
       const answer = res.ok && parsedBody ? fromChat(parsedBody as Record<string, any>, model ?? '', translated.includeThoughts, this.signatures) : geminiError(res.ok ? 502 : res.status, text);

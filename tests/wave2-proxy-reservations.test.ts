@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BudgetRun, ledgerStatus, priceRequest, readLedgerKeySpend, reservationUsd } from '../runner/ledger/budget-ledger.ts';
+import { boundedInputTokens, BudgetRun, ledgerStatus, priceRequest, readLedgerKeySpend, reservationUsd } from '../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS, MeteringProxy, parseProxyArgs, startLeaseProxy } from '../runner/proxy/metering-proxy.ts';
 import { reconcile } from '../runner/trial/proxy.ts';
 
@@ -73,7 +73,7 @@ describe('MeteringProxy hard caps, near-cap wait serialization, and metering-err
     const bodyObj = { model: 'claude-opus-5-5', max_tokens: 128_000, stream: true, messages: [{ role: 'user', content: 'hello' }] };
     const rawJson = JSON.stringify(bodyObj);
     const p = priceRequest('https://api.anthropic.com/v1/messages', bodyObj)!;
-    const expectedWorst = reservationUsd({ ...p, inputTokens: Math.max(p.inputTokens, Buffer.byteLength(rawJson) + 64) });
+    const expectedWorst = reservationUsd({ ...p, inputTokens: boundedInputTokens(p, bodyObj, rawJson) });
     expect(expectedWorst).toBeGreaterThan(2.5);
 
     // 1. Truncated SSE stream (message_start only, no message_delta / message_stop): must charge full worst-case reservation.
@@ -134,7 +134,7 @@ describe('MeteringProxy hard caps, near-cap wait serialization, and metering-err
     const bodyObj = { model: 'claude-opus-5-5', max_tokens: 64_000, messages: [{ role: 'user', content: 'hi' }] };
     const rawJson = JSON.stringify(bodyObj);
     const p = priceRequest('https://api.anthropic.com/v1/messages', bodyObj)!;
-    const oneWorst = reservationUsd({ ...p, inputTokens: Math.max(p.inputTokens, Buffer.byteLength(rawJson) + 64) });
+    const oneWorst = reservationUsd({ ...p, inputTokens: boundedInputTokens(p, bodyObj, rawJson) });
     // Lease fits 1.4x a single worst-case reservation (~$1.80): 3 concurrent requests cannot run simultaneously,
     // so calls 2 and 3 must wait for earlier settlements (~$0.002 actual each) and all 3 succeed without 402.
     const up = fakeServer(async (_req, body) => {
@@ -342,7 +342,7 @@ describe('MeteringProxy hard caps, near-cap wait serialization, and metering-err
     const bodyObj = { model: 'claude-opus-5-5', max_tokens: 64_000, messages: [{ role: 'user', content: 'hi' }] };
     const rawJson = JSON.stringify(bodyObj);
     const p = priceRequest('https://api.anthropic.com/v1/messages', bodyObj)!;
-    const oneWorst = reservationUsd({ ...p, inputTokens: Math.max(p.inputTokens, Buffer.byteLength(rawJson) + 64) });
+    const oneWorst = reservationUsd({ ...p, inputTokens: boundedInputTokens(p, bodyObj, rawJson) });
     const up = fakeServer(async (_req, body) => {
       await Bun.sleep(80);
       return Response.json({
@@ -414,7 +414,7 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
     const { ledger, usage } = tmpLedger('abort-wait');
     const bodyObj = { model: 'claude-opus-5-5', max_tokens: 64_000, messages: [{ role: 'user', content: 'hi' }] };
     const p = priceRequest('https://api.anthropic.com/v1/messages', bodyObj)!;
-    const oneWorst = reservationUsd({ ...p, inputTokens: Math.max(p.inputTokens, Buffer.byteLength(JSON.stringify(bodyObj)) + 64) });
+    const oneWorst = reservationUsd({ ...p, inputTokens: boundedInputTokens(p, bodyObj, JSON.stringify(bodyObj)) });
     let forwarded = 0;
     let notifyFirst: () => void = () => {};
     let releaseFirst: () => void = () => {};
@@ -585,7 +585,7 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
     const up = fakeServer((_req, body) => { forwarded++; return anthropicJson(body.model, forwarded === 1 ? 50_000 : 5); });
     const body = { model: 'claude-opus-5-5', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] };
     const priced = priceRequest('https://api.anthropic.com/v1/messages', body)!;
-    const oneReserved = reservationUsd({ ...priced, inputTokens: Math.max(priced.inputTokens, Buffer.byteLength(JSON.stringify(body)) + 64) });
+    const oneReserved = reservationUsd({ ...priced, inputTokens: boundedInputTokens(priced, body, JSON.stringify(body)) });
     const t = tmpLedger('unpersisted-overshoot');
     // The lease holds three such reservations, so SQLite alone (one open reservation) would admit request 2.
     const budget = oneReserved * 3;
@@ -669,7 +669,7 @@ describe('MeteringProxy client aborts, overshoot-preserving settlement fallback,
     const up = fakeServer((_req, body) => { forwarded++; return anthropicJson(body.model, 5); });
     const body = { model: 'claude-opus-5-5', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] };
     const priced = priceRequest('https://api.anthropic.com/v1/messages', body)!;
-    const oneReserved = reservationUsd({ ...priced, inputTokens: Math.max(priced.inputTokens, Buffer.byteLength(JSON.stringify(body)) + 64) });
+    const oneReserved = reservationUsd({ ...priced, inputTokens: boundedInputTokens(priced, body, JSON.stringify(body)) });
     try {
       // 1. Another request holds a reservation that leaves no room. reserve() refuses; that reservation then settles at a
       //    fraction of its hold before the proxy reads the lease state, which shows room and nothing in flight.

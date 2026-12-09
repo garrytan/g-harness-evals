@@ -40,7 +40,7 @@
  * overlap and classified infra:reservation_refused, never ceiling:lease.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { priceRequest, readLedger, reservationUsd, type LedgerEntry } from '../../runner/ledger/budget-ledger.ts';
+import { boundedInputTokens, priceRequest, readLedger, reservationUsd, type LedgerEntry } from '../../runner/ledger/budget-ledger.ts';
 import { PROVIDER_ERROR_NOT_BILLED } from '../../runner/proxy/metering-proxy.ts';
 
 export const PANEL_MODEL = 'claude-opus-5-5';
@@ -67,8 +67,9 @@ export function boundRequestBody(o: BoundRequest): Record<string, unknown> {
 export function proxyReservation(body: Record<string, unknown>) {
   const price = priceRequest(ANTHROPIC_MESSAGES, body);
   if (!price) throw new Error('the proxy would not price this request');
-  const bodyBytes = Buffer.byteLength(JSON.stringify(body));
-  const bounded = { ...price, inputTokens: Math.max(price.inputTokens, bodyBytes + 64) };
+  const raw = JSON.stringify(body);
+  const bodyBytes = Buffer.byteLength(raw);
+  const bounded = { ...price, inputTokens: boundedInputTokens(price, body, raw) };
   const rates = bounded.long && bounded.inputTokens > bounded.long.above_input_tokens ? bounded.long : bounded;
   const inputRate = bounded.cacheWritePremium ? Math.max(rates.input, rates.cache_write ?? 0) : rates.input;
   return {
