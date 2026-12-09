@@ -25,7 +25,13 @@ describe('scoreboard', () => {
     const readme = readFileSync(join(root, 'README.md'), 'utf8');
     expect(() => assertNoReadmeRanks(readme)).not.toThrow();
     expect(() => assertNoReadmeRanks(readme + '\n| Rank | Harness |\n|---|---|\n| 1 | Pi |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\nRank | Harness\n---|---\n1 | Pi\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n  | **Rank** | Harness |\n  |---|---|\n  | 1 | Pi |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n| Harness | Rank |\n|---|---|\n| Pi | 1 |\n')).toThrow(/Rank table is not allowed in README\.md/);
     expect(() => assertNoReadmeRanks(readme + '\n<!-- ranking:test:m -->\n')).toThrow(/ranking markers moved to docs\/rankings\.md/);
+    expect(() => renderRankings(rankings + '\nRank | Harness\n---|---\n1 | Pi\n', tables)).toThrow(/a Rank table outside the generated ranking markers/);
+    expect(page).not.toContain('Rank (README only)');
+    expect(page).toContain('Rank (docs/rankings.md only)');
   });
 
   const readmeText = readFileSync(join(root, 'docs/rankings.md'), 'utf8');

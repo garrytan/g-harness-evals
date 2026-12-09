@@ -526,7 +526,7 @@ export function renderPage(tables: Table[], disclosures: Record<string, string>)
     '- **Interval only, not tested:** the run reports a range for this pair but its preregistration made no test of it.',
     '- **Cheaper per trial / costs more per trial:** the run\'s preregistered cost contrast has a 95% range wholly below or wholly above zero. **Cost per trial: can\'t tell apart:** that range includes zero.',
     '- **Cost per solved task:** what the cell spent at list price, metered by our proxy, divided by its passes. **Cost per trial** is the same spend divided by the trials recorded.',
-    '- **Rank (README only):** compares harnesses on the same model and task set by cost per solved task, with a pass-rate non-inferiority guard on rank 1. A harness can hold rank 1 only if it is not clearly behind the model\'s pass-rate leader on the tasks both scored (either the 95% paired task-bootstrap range of its pass-rate gap against the leader includes 0 or the paired clustered sign-flip test has p >= 0.05). An eligible harness that no other eligible harness clearly undercuts on cost per solved task (95% paired cost-ratio range wholly below 1) holds rank 1. Any other harness keeps 1 plus the number of harnesses that cost clearly less, except a harness clearly behind the pass-rate leader that would otherwise hold rank 1 is held behind the rank 1 harnesses (1 plus the number of rank 1 harnesses, marked §). Harnesses can share a rank, and ranks can skip (1, 1, 3). Costs come from each trial record after any published correction (2026-11-09, and 2026-11-10 for frontier-harness-2026-11); the README displays corrected dollar figures inline marked with ‡ and puts the originally published figure in the note below. Each README table header also states whether model effort was pinned across harnesses (effort-pinned) or left at shipped defaults. These ranges are descriptive, not a preregistered test.',
+    '- **Rank (docs/rankings.md only):** compares harnesses on the same model and task set by cost per solved task, with a pass-rate non-inferiority guard on rank 1. A harness can hold rank 1 only if it is not clearly behind the model\'s pass-rate leader on the tasks both scored (either the 95% paired task-bootstrap range of its pass-rate gap against the leader includes 0 or the paired clustered sign-flip test has p >= 0.05). An eligible harness that no other eligible harness clearly undercuts on cost per solved task (95% paired cost-ratio range wholly below 1) holds rank 1. Any other harness keeps 1 plus the number of harnesses that cost clearly less, except a harness clearly behind the pass-rate leader that would otherwise hold rank 1 is held behind the rank 1 harnesses (1 plus the number of rank 1 harnesses, marked §). Harnesses can share a rank, and ranks can skip (1, 1, 3). Costs come from each trial record after any published correction (2026-11-09, and 2026-11-10 for frontier-harness-2026-11); docs/rankings.md displays corrected dollar figures inline marked with ‡ and puts the originally published figure in the note below. Each rankings table header also states whether model effort was pinned across harnesses (effort-pinned) or left at shipped defaults. These ranges are descriptive, not a preregistered test.',
     '- **Cost vs the cheapest (docs/rankings.md only):** a harness\'s cost per solved task divided by that of the cheapest harness on the same model, over the tasks both scored, with the same paired 95% range. The cheapest is the harness no other undercuts on the tasks both scored.',
     '- **Median time per trial:** wall-clock time from start to finish of one trial.',
     '- **Saturated task set:** half or more of the tasks scored the same in every cell, so the tasks, not the harness, decide most of the score.',
@@ -578,7 +578,7 @@ export function renderRankingBlock(t: Table, model: string, from = 'docs'): stri
   if (!rows.length) throw new Error(`${t.entry.run_id} has no cells on ${model}`);
   const ranked = rankRows(rows, t.pairs, (r) => t.basis[r.id] ?? null, t.pass_pairs, (r) => t.basis_pass_rate[r.id] ?? r.pass_rate);
   const effort = effortFor(t.entry, model);
-  const rel = (p: string) => (from ? relative(from, p) : p);
+  const rel = (p: string) => (!from || /^(?:https?:\/\/|#)/.test(p) ? p : relative(from, p));
   const out = [rankingStart(t.entry.run_id, model), `**${model} (${effort.label})**`, ...(effort.detail ? ['', effort.detail] : []), '', '| Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |', '|---|---|---|---|---|---|'];
   for (const r of ranked) {
     const rankMark = `${behindOf(r.row).length ? '†' : ''}${r.pass_guarded ? '§' : ''}`;
@@ -598,12 +598,25 @@ export function renderRankingBlock(t: Table, model: string, from = 'docs'): stri
   return out.join('\n');
 }
 
+const TABLE_SEP = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+
+/** True when line i is a Markdown table header carrying a Rank column (with or without outer pipes, markup, or indent). */
+export function isRankTableHeader(lines: readonly string[], i: number): boolean {
+  const line = lines[i]!;
+  if (!line.includes('|')) return false;
+  const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.replace(/[*_`]/g, '').trim());
+  const hasRank = cells.some((c) => /^rank$/i.test(c));
+  if (!hasRank) return false;
+  const next = lines[i + 1] ?? '';
+  return /^\s*\|\s*[*_`]*rank[*_`]*\s*\|/i.test(line) || TABLE_SEP.test(next);
+}
+
 /** Rejects hand-written Rank tables or stray ranking markers in README.md; computed rankings live in docs/rankings.md. */
 export function assertNoReadmeRanks(readme: string): void {
   const lines = readme.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (/^\|\s*Rank\s*\|/.test(line)) {
+    if (isRankTableHeader(lines, i)) {
       throw new Error(`README.md line ${i + 1}: a Rank table is not allowed in README.md; computed rankings live in docs/rankings.md via scripts/scoreboard/build.ts`);
     }
     if (line.includes('<!-- ranking:')) {
@@ -623,7 +636,7 @@ export function renderRankings(current: string, tables: Table[]): string {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (!line.includes('<!-- ranking:')) {
-      if (/^\|\s*Rank\s*\|/.test(line)) throw new Error(`docs/rankings.md line ${i + 1}: a Rank table outside the generated ranking markers; rank is computed by scripts/scoreboard/build.ts`);
+      if (isRankTableHeader(lines, i)) throw new Error(`docs/rankings.md line ${i + 1}: a Rank table outside the generated ranking markers; rank is computed by scripts/scoreboard/build.ts`);
       out.push(line);
       continue;
     }
