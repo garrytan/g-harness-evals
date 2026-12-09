@@ -54,13 +54,13 @@ A report whose run compares harnesses on one task set adds an entry under docs/s
 - per comparison: the two cells, delta, 95% range, Holm-adjusted p, tested, and a verdict field using the glossary's call words;
 - per run: the task count, the ceiling and floor task lists, how many tasks can tell the arms apart, and the MDD per comparison.
 
-A run on a task set that already has a main entry adds a `"role": "other"` entry instead. It shows under that table as "Same tasks, other runs", and the README leaves it out.
+A run on a task set that already has a main entry adds a `"role": "other"` entry instead. It shows under that table as "Same tasks, other runs", and `docs/rankings.md` leaves it out.
 
 Every new run folder also gets a row in docs/scoreboard/reports.json. Until it has one, the [reports index](reports-index.md) lists it as not yet indexed.
 
-A main entry also needs `paired_cost`: the run's trial records file and the analysis file's seed and draw count. The README's rank and "Cost vs the cheapest" column come from it. After adding or changing an entry, run `bun scripts/scoreboard/paired-cost.ts` before `build.ts`: it turns the trial records into a per-task cost table under `docs/scoreboard/paired-cost/`, and `build.ts` reads that table. When a published correction changes a run's grades or costs, name it in `paired_cost.correction`, and the table is built from the corrected records. The public copy leaves some runs' trial records out, and the table lets it build the same ranks without them.
+A main entry also needs `paired_cost`: the run's trial records file and the analysis file's seed and draw count. The ranks and "Cost vs the cheapest" column in `docs/rankings.md` come from it. After adding or changing an entry, run `bun scripts/scoreboard/paired-cost.ts` before `build.ts`: it turns the trial records into a per-task cost table under `docs/scoreboard/paired-cost/`, and `build.ts` reads that table. When a published correction changes a run's grades or costs, name it in `paired_cost.correction`, and the table is built from the corrected records. The public copy leaves some runs' trial records out, and the table lets it build the same ranks without them.
 
-Run `bun scripts/scoreboard/build.ts` and commit the regenerated pages and README ranking tables in the same PR. Each main entry gets one README table per model, between `<!-- ranking:... -->` markers, and `--check` fails if one is missing or edited by hand.
+Run `bun scripts/scoreboard/build.ts` and commit the regenerated pages (`docs/scoreboard.md`, `docs/rankings.md`, and `docs/reports-index.md`) in the same PR. Each main entry gets one generated table per model with more than one cell in `docs/rankings.md`, between `<!-- ranking:... -->` markers, and `--check` fails if one is missing, edited by hand, or placed in `README.md`.
 
 Every reported run also gets a rebuild recipe, scripts/verify/runs/<folder>.json, in the same PR ([verify.md](verify.md#recipes)). A test fails without one, and `bun run verify --run <folder>` must print MATCH or KNOWN.
 

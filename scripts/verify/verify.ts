@@ -405,7 +405,7 @@ export async function checkScoreboard(root: string, log: (s: string) => void, st
   const { buildAll } = (await import(join(root, 'scripts/scoreboard/build.ts'))) as typeof import('../scoreboard/build.ts');
   const failures: string[] = [];
   const built = buildAll(root);
-  for (const [file, want] of [['README.md', built.readme], ['docs/scoreboard.md', built.page]] as const) {
+  for (const [file, want] of [['docs/rankings.md', built.rankings], ['docs/scoreboard.md', built.page]] as const) {
     const published = readFileSync(join(root, file), 'utf8');
     if (published === want) continue;
     const { differences, added: blocks } = compareText(published, want);

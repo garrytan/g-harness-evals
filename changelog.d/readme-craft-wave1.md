@@ -1,0 +1,2 @@
+- Rewrites `README.md` into a 116-line front door leading with top-3 verified findings, the interactive Pareto scoreboard, a 5-minute `bun run quick-eval` walkthrough with observed output, honest limits, and disclosures.
+- Moves all 17 generated harness ranking tables and per-harness notes into `docs/rankings.md`, updating `scripts/scoreboard/build.ts`, `scripts/verify/verify.ts`, `tests/scoreboard.test.ts`, `tests/readme-settings.test.ts`, `CLAUDE.md`, `AGENTS.md`, and `docs/report-standard.md` while rejecting hand-written rank tables in `README.md`.

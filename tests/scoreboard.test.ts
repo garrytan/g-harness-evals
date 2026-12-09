@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-  benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, effortFor, getPath, loadEntries, modelLines, pairedPassDeltas, passDeltaOf, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderReadme, renderReportsIndex, sameEverywhere, usd, withoutUnindexed,
+  assertNoReadmeRanks, benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, effortFor, getPath, loadEntries, modelLines, pairedPassDeltas, passDeltaOf, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderRankings, renderReadme, renderReportsIndex, sameEverywhere, usd, withoutUnindexed,
   RANKING_END, type Comparison, type PairPassDelta, type PairRatio, type Row,
 } from '../scripts/scoreboard/build.ts';
 import { NO_RESULTS } from '../scripts/scoreboard/build.ts';
@@ -13,15 +13,38 @@ const root = join(import.meta.dir, '..');
 const readJson = readResults(root) as (p: string) => any;
 
 describe('scoreboard', () => {
-  const { page, readme, reportsIndex, tables } = buildAll(root);
+  const { page, rankings, reportsIndex, tables } = buildAll(root);
 
-  test('docs/scoreboard.md, docs/reports-index.md and any README block match the committed data (run bun scripts/scoreboard/build.ts)', () => {
+  test('docs/scoreboard.md, docs/reports-index.md and docs/rankings.md blocks match the committed data (run bun scripts/scoreboard/build.ts)', () => {
     expect(readFileSync(join(root, 'docs/scoreboard.md'), 'utf8')).toBe(page);
-    expect(readFileSync(join(root, 'README.md'), 'utf8')).toBe(readme);
+    expect(readFileSync(join(root, 'docs/rankings.md'), 'utf8')).toBe(rankings);
     expect(withoutUnindexed(readFileSync(join(root, 'docs/reports-index.md'), 'utf8'))).toBe(withoutUnindexed(reportsIndex));
   });
 
-  const readmeText = readFileSync(join(root, 'README.md'), 'utf8');
+  test('README.md carries no hand-written Rank tables or stray ranking markers', () => {
+    const readme = readFileSync(join(root, 'README.md'), 'utf8');
+    expect(() => assertNoReadmeRanks(readme)).not.toThrow();
+    expect(() => assertNoReadmeRanks(readme + '\n| Rank | Harness |\n|---|---|\n| 1 | Pi |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\nRank | Harness\n---|---\n1 | Pi\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n  | **Rank** | Harness |\n  |---|---|\n  | 1 | Pi |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n| Harness | Rank |\n|---|---|\n| Pi | 1 |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n| Harness | Rank |\n|-|-|\n| Pi | 1 |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\nRank | Harness\n:-|-:\n1 | Pi\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n| [Rank](#how) | Harness |\n|---|---|\n| 1 | Pi |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n```md\n| Rank | Harness |\n|---|---|\n```\n')).not.toThrow();
+    expect(() => assertNoReadmeRanks(readme + '\n```inline```\n| Rank | Harness |\n|---|---|\n| 1 | Pi |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n<!-- ranking:test:m -->\n')).toThrow(/ranking markers moved to docs\/rankings\.md/);
+    const withAbs = structuredClone(tables.find((x) => x.entry.run_id === 'frontier-harness-2026-11')!);
+    withAbs.entry.paired_cost!.correction = { label: 'fix', link: 'https://example.com/fix', cut: { label: 'cut', link: '#cut' } };
+    const absBlock = renderRankingBlock(withAbs, 'GPT-6.1 Sol', 'docs');
+    expect(absBlock).toContain('[fix](https://example.com/fix)');
+    expect(absBlock).toContain('[cut](#cut)');
+    expect(() => renderRankings(rankings + '\nRank | Harness\n---|---\n1 | Pi\n', tables)).toThrow(/a Rank table outside the generated ranking markers/);
+    expect(page).not.toContain('Rank (README only)');
+    expect(page).toContain('Rank (docs/rankings.md only)');
+  });
+
+  const readmeText = readFileSync(join(root, 'docs/rankings.md'), 'utf8');
   const blocks = () => [...readmeText.matchAll(/<!-- ranking:([a-z0-9-]+):([^():]+?) \(generated[^\n]*-->\n([\s\S]*?)<!-- ranking:end -->/g)];
 
   test("each README ranking row's effort header, pass, cost (inline corrected when marked ‡) and time cells match its scoreboard data", () => {
@@ -509,8 +532,8 @@ const waterfall = () => tables.find((x) => x.entry.run_id === 'waterfall-frontie
     expect(t.entry.role).toBe('other');
     expect(page.indexOf('### Same tasks, other runs')).toBeGreaterThan(page.indexOf('## 20 public v0.3 multi-user dev tasks'));
     expect(page).toContain(`**Receipts, ${t.entry.run_id}:**`);
-    expect(readme).not.toContain(t.entry.run_id);
-    expect(() => renderReadme(`${readme}\n${rankingStart(t.entry.run_id, 'Opus 5.5')}\n${RANKING_END}\n`, tables)).toThrow(/not a main scoreboard entry/);
+    expect(rankings).not.toContain(t.entry.run_id);
+    expect(() => renderRankings(`${rankings}\n${rankingStart(t.entry.run_id, 'Opus 5.5')}\n${RANKING_END}\n`, tables)).toThrow(/not a main scoreboard entry/);
   });
 
   test('an other entry with no main entry on its task set is refused', () => {
