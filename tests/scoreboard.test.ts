@@ -32,6 +32,7 @@ describe('scoreboard', () => {
     expect(() => assertNoReadmeRanks(readme + '\nRank | Harness\n:-|-:\n1 | Pi\n')).toThrow(/Rank table is not allowed in README\.md/);
     expect(() => assertNoReadmeRanks(readme + '\n| [Rank](#how) | Harness |\n|---|---|\n| 1 | Pi |\n')).toThrow(/Rank table is not allowed in README\.md/);
     expect(() => assertNoReadmeRanks(readme + '\n```md\n| Rank | Harness |\n|---|---|\n```\n')).not.toThrow();
+    expect(() => assertNoReadmeRanks(readme + '\n```inline```\n| Rank | Harness |\n|---|---|\n| 1 | Pi |\n')).toThrow(/Rank table is not allowed in README\.md/);
     expect(() => assertNoReadmeRanks(readme + '\n<!-- ranking:test:m -->\n')).toThrow(/ranking markers moved to docs\/rankings\.md/);
     const withAbs = structuredClone(tables.find((x) => x.entry.run_id === 'frontier-harness-2026-11')!);
     withAbs.entry.paired_cost!.correction = { label: 'fix', link: 'https://example.com/fix', cut: { label: 'cut', link: '#cut' } };

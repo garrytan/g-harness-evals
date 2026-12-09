@@ -599,7 +599,7 @@ export function renderRankingBlock(t: Table, model: string, from = 'docs'): stri
 }
 
 const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
-const FENCE_OPEN = /^\s*(`{3,}|~{3,})/;
+const FENCE_OPEN = /^\s*(`{3,}(?=[^`]*$)|~{3,})/;
 
 function normalizeHeaderCell(cell: string): string {
   return cell
