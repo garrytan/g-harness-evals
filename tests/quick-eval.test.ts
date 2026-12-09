@@ -996,6 +996,13 @@ SOLUTION
     expect(resolveShellLeadingPaths('"/path/with spaces/python3" ./my_agent.ts --dir {workspace}', tmp)).toBe(
       `"/path/with spaces/python3" '${runnerScript}' --dir {workspace}`,
     );
+    const parenDir = join(tmp, 'dir (1)');
+    mkdirSync(parenDir, { recursive: true });
+    const parenExe = join(parenDir, 'run.sh');
+    writeFileSync(parenExe, '#!/bin/sh\nexit 0\n');
+    expect(resolveShellLeadingPaths('"./dir (1)/run.sh" --dir {workspace}', tmp)).toBe(
+      `'${parenExe}' --dir {workspace}`,
+    );
     // Flags before a relative operand or non-runner leading commands must NEVER rewrite workspace paths.
     expect(resolveShellLeadingPaths('python3 -c ./package.json && true', tmp)).toBe('python3 -c ./package.json && true');
     expect(resolveShellLeadingPaths('sh -c ./package.json', tmp)).toBe('sh -c ./package.json');
@@ -1070,8 +1077,14 @@ SOLUTION
     expect(sanitizeAdapterLabel("node run.js --note don't --token 'abc123'")).toBe("node run.js --note don't --token [REDACTED]");
     expect(sanitizeAdapterLabel("API_KEY='unclosed secret value")).toBe('API_KEY=[REDACTED]');
     expect(sanitizeAdapterLabel('curl -H "Authorization: Bearer unclosed')).toBe('curl -H [REDACTED]');
-    // Unquoted attached -H<Header>:<val> is redacted while non-header -Host flags stay intact.
+    // Unquoted and quoted attached -H<Header>:<val> are redacted while -Host=host:port stays intact.
     expect(sanitizeAdapterLabel('curl -HX-Api-Key:abc123 -Host example.com')).toBe('curl -H [REDACTED] -Host example.com');
+    expect(sanitizeAdapterLabel('curl -HAuthorization:"Bearer sk-live-xyz" https://x')).toBe('curl -H [REDACTED] https://x');
+    expect(sanitizeAdapterLabel('cmd -Host=example.com:8080')).toBe('cmd -Host=example.com:8080');
+    // Quoted secret/header flags with separate values are classified via decoded argv flags.
+    expect(sanitizeAdapterLabel('curl "-H" "Authorization: Bearer sk-123" "--token" secret123 https://x')).toBe(
+      'curl "-H" [REDACTED] "--token" [REDACTED] https://x',
+    );
     // Composite concatenated quoted shell words containing secrets fail closed to [REDACTED].
     expect(sanitizeAdapterLabel("sh -c 'curl --token secret'\" && echo done\"")).toBe('sh -c [REDACTED]');
     expect(sanitizeAdapterLabel("sh -c 'curl --token'' secret'")).toBe('sh -c [REDACTED]');

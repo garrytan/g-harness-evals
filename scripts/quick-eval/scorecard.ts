@@ -113,6 +113,7 @@ export function wilsonCi95(passes: number, total: number): [number, number] {
 
 const SECRET_FLAG_RE =
   /^--?(?:[A-Za-z0-9_-]*[-_])?(?:token|key|secret|password|passwd|auth|bearer)(?:[-_][A-Za-z0-9_-]*)?$/i;
+const ATTACHED_HEADER_RE = /^-H[A-Za-z0-9_-]+:/;
 
 function isHeaderFlag(flag: string): boolean {
   return flag === '-H' || /^--(?:[A-Za-z0-9_-]*[-_])?headers?$/i.test(flag);
@@ -134,10 +135,11 @@ function findClosingQuote(input: string, quoteStart: number): number {
 
 function isSecretAssignmentOrFlagPrefix(prefix: string): boolean {
   if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(prefix)) return true;
-  if (prefix === '-H') return true;
-  const eqIdx = prefix.indexOf('=');
+  const decoded = decodeShellWord(prefix);
+  if (decoded === '-H' || ATTACHED_HEADER_RE.test(decoded)) return true;
+  const eqIdx = decoded.indexOf('=');
   if (eqIdx > 0) {
-    const flag = prefix.slice(0, eqIdx);
+    const flag = decoded.slice(0, eqIdx);
     if (isHeaderFlag(flag) || SECRET_FLAG_RE.test(flag)) return true;
   }
   return false;
@@ -253,15 +255,20 @@ export function sanitizeAdapterLabel(adapter: string): string {
       continue;
     }
 
-    if (word.length > 2 && word.startsWith('-H') && (word[2] === '"' || word[2] === "'" || word.includes(':'))) {
+    const decodedWord = decodeShellWord(word);
+
+    if (
+      (word.length > 2 && word.startsWith('-H') && (word[2] === '"' || word[2] === "'")) ||
+      ATTACHED_HEADER_RE.test(decodedWord)
+    ) {
       out += '-H [REDACTED]';
       i = end;
       continue;
     }
 
-    const eqIdx = word.indexOf('=');
+    const eqIdx = decodedWord.indexOf('=');
     if (eqIdx > 0) {
-      const flag = word.slice(0, eqIdx);
+      const flag = decodedWord.slice(0, eqIdx);
       if (isHeaderFlag(flag) || SECRET_FLAG_RE.test(flag)) {
         out += `${flag}=[REDACTED]`;
         i = end;
@@ -269,14 +276,14 @@ export function sanitizeAdapterLabel(adapter: string): string {
       }
     }
 
-    if (isHeaderFlag(word) || SECRET_FLAG_RE.test(word)) {
+    if (isHeaderFlag(decodedWord) || SECRET_FLAG_RE.test(decodedWord)) {
       const wsMatch = /^\s+/.exec(adapter.slice(end));
       if (wsMatch) {
         const valStart = end + wsMatch[0].length;
         if (valStart < adapter.length && !/[\s;|&()]/.test(adapter[valStart]!)) {
           const valEnd = readShellWord(adapter, valStart, true);
           const valWord = adapter.slice(valStart, valEnd);
-          if (!valWord.startsWith('--')) {
+          if (!decodeShellWord(valWord).startsWith('--')) {
             out += `${word}${wsMatch[0]}[REDACTED]`;
             i = valEnd;
             continue;
@@ -296,8 +303,7 @@ export function sanitizeAdapterLabel(adapter: string): string {
     }
 
     if ((word[0] === '"' || word[0] === "'") && word.length >= 2) {
-      const decoded = decodeShellWord(word);
-      if (decoded.length < word.length && sanitizeAdapterLabel(decoded) !== decoded) {
+      if (decodedWord.length < word.length && sanitizeAdapterLabel(decodedWord) !== decodedWord) {
         out += '[REDACTED]';
         i = end;
         continue;

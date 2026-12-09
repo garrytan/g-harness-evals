@@ -689,7 +689,7 @@ export function resolveShellLeadingPaths(cmd: string, callerCwd: string): string
   const rawExeToken = exeMatch[0]!;
   const rawExe = exeMatch[1] ?? exeMatch[2] ?? exeMatch[3]!;
   let resolvedExe = rawExeToken;
-  if (/^\.\.?(?:\/[^|&;<>()]+)+$/.test(rawExe)) {
+  if (/^\.\.?\/.+/.test(rawExe)) {
     const exeCandidate = resolve(callerCwd, rawExe);
     if (existsSync(exeCandidate)) resolvedExe = shellQuote(exeCandidate);
   }
