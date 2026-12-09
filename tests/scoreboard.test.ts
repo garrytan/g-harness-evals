@@ -28,7 +28,16 @@ describe('scoreboard', () => {
     expect(() => assertNoReadmeRanks(readme + '\nRank | Harness\n---|---\n1 | Pi\n')).toThrow(/Rank table is not allowed in README\.md/);
     expect(() => assertNoReadmeRanks(readme + '\n  | **Rank** | Harness |\n  |---|---|\n  | 1 | Pi |\n')).toThrow(/Rank table is not allowed in README\.md/);
     expect(() => assertNoReadmeRanks(readme + '\n| Harness | Rank |\n|---|---|\n| Pi | 1 |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n| Harness | Rank |\n|-|-|\n| Pi | 1 |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\nRank | Harness\n:-|-:\n1 | Pi\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n| [Rank](#how) | Harness |\n|---|---|\n| 1 | Pi |\n')).toThrow(/Rank table is not allowed in README\.md/);
+    expect(() => assertNoReadmeRanks(readme + '\n```md\n| Rank | Harness |\n|---|---|\n```\n')).not.toThrow();
     expect(() => assertNoReadmeRanks(readme + '\n<!-- ranking:test:m -->\n')).toThrow(/ranking markers moved to docs\/rankings\.md/);
+    const withAbs = structuredClone(tables.find((x) => x.entry.run_id === 'frontier-harness-2026-11')!);
+    withAbs.entry.paired_cost!.correction = { label: 'fix', link: 'https://example.com/fix', cut: { label: 'cut', link: '#cut' } };
+    const absBlock = renderRankingBlock(withAbs, 'GPT-6.1 Sol', 'docs');
+    expect(absBlock).toContain('[fix](https://example.com/fix)');
+    expect(absBlock).toContain('[cut](#cut)');
     expect(() => renderRankings(rankings + '\nRank | Harness\n---|---\n1 | Pi\n', tables)).toThrow(/a Rank table outside the generated ranking markers/);
     expect(page).not.toContain('Rank (README only)');
     expect(page).toContain('Rank (docs/rankings.md only)');

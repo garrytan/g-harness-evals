@@ -598,24 +598,41 @@ export function renderRankingBlock(t: Table, model: string, from = 'docs'): stri
   return out.join('\n');
 }
 
-const TABLE_SEP = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
+const FENCE_OPEN = /^\s*(`{3,}|~{3,})/;
 
-/** True when line i is a Markdown table header carrying a Rank column (with or without outer pipes, markup, or indent). */
+function normalizeHeaderCell(cell: string): string {
+  return cell
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/[*_~`\\]/g, '')
+    .trim();
+}
+
+/** True when line i is a Markdown table header carrying a Rank column (with or without outer pipes, links, markup, or indent). */
 export function isRankTableHeader(lines: readonly string[], i: number): boolean {
   const line = lines[i]!;
   if (!line.includes('|')) return false;
-  const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.replace(/[*_`]/g, '').trim());
-  const hasRank = cells.some((c) => /^rank$/i.test(c));
-  if (!hasRank) return false;
+  const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(normalizeHeaderCell);
+  if (!cells.some((c) => /^rank$/i.test(c))) return false;
   const next = lines[i + 1] ?? '';
-  return /^\s*\|\s*[*_`]*rank[*_`]*\s*\|/i.test(line) || TABLE_SEP.test(next);
+  return TABLE_SEP.test(next) || (/^\s*\|/.test(line) && /^rank$/i.test(cells[0] ?? ''));
 }
 
 /** Rejects hand-written Rank tables or stray ranking markers in README.md; computed rankings live in docs/rankings.md. */
 export function assertNoReadmeRanks(readme: string): void {
   const lines = readme.split('\n');
+  let fence: string | null = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
+    const m = FENCE_OPEN.exec(line);
+    if (m) {
+      const marker = m[1]!;
+      if (!fence) fence = marker[0]!.repeat(marker.length);
+      else if (line.trim().startsWith(fence) && line.trim().replace(new RegExp(`^${fence[0]}+`), '').trim() === '') fence = null;
+      continue;
+    }
+    if (fence) continue;
     if (isRankTableHeader(lines, i)) {
       throw new Error(`README.md line ${i + 1}: a Rank table is not allowed in README.md; computed rankings live in docs/rankings.md via scripts/scoreboard/build.ts`);
     }
