@@ -3,9 +3,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
+import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
-import { buildGo, checkGo, goFlags, interimMeteredUsd, leaseOf, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan } from '../scripts/frontier-harbor/week-plan.ts';
+import { applyWave3LeaseDefaults, buildGo, checkGo, defaultWeekCellLease, goFlags, interimMeteredUsd, leaseOf, leaseSizingWarnings, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WAVE3_DEFAULT_WEEK_TICKETS, WAVE3_WEEK_LEASE_DEFAULTS, WEEK_PIN, type WeekGo, type WeekPlan } from '../scripts/frontier-harbor/week-plan.ts';
 import { BudgetRun, readLedgerKeySpend } from '../runner/ledger/budget-ledger.ts';
 import { MeteringProxy } from '../runner/proxy/metering-proxy.ts';
 import type { WeekGrade } from '../runner/contracts.ts';
@@ -1895,5 +1895,205 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) and Opus lease sizing', () => {
+  test('weekAgentKwarg and parseWeekArgs wire offline=true, bounded timeout_sec, and uncounted-only unpinned gstack bundles', () => {
+    const cc = weekAgentKwarg({
+      harness: 'claude-code', arm: 'gstack', ticket: 1, repo: '/work/r', origin: 'https://example/r.git',
+      weekStart: '2026-12-09T00:00:00Z', agentTimeoutSec: 1200,
+      gstackTarball: { path: '/tmp/g.tgz', sha256: 'a'.repeat(64), commit: 'b'.repeat(40) },
+    });
+    expect(cc).toEqual({
+      arm: 'gstack', ticket: 1, repo: '/work/r', origin: 'https://example/r.git', week_start: '2026-12-09T00:00:00Z',
+      offline: true, instruction_path: WEEK_INSTRUCTION_PATH, timeout_sec: 1200,
+      gstack_tarball: { path: '/tmp/g.tgz', sha256: 'a'.repeat(64), commit: 'b'.repeat(40) },
+    });
+
+    const gm = weekAgentKwarg({
+      harness: 'gemini-cli', arm: 'plain', ticket: 2, repo: '/work/r', origin: 'https://example/r.git',
+      weekStart: '2026-12-09T00:00:00Z', agentTimeoutSec: 1800,
+    });
+    expect(gm).toEqual({
+      arm: 'plain', ticket: 2, repo: '/work/r', origin: 'https://example/r.git', week_start: '2026-12-09T00:00:00Z',
+      offline: true, instruction_path: WEEK_INSTRUCTION_PATH, timeout_sec: 1800,
+    });
+
+    const qm = weekAgentKwarg({
+      harness: 'qm', arm: 'plain', ticket: 1, repo: '/work/r', origin: 'https://example/r.git',
+      weekStart: '2026-12-09T00:00:00Z', agentTimeoutSec: 1200,
+      qm: { state: '/tmp/qm', thread: 'week-qm-1' },
+    });
+    expect(qm.offline).toBe(true);
+    expect('timeout_sec' in qm).toBe(false);
+    expect(qm.qm?.turn_timeout_sec).toBe(1200);
+
+    // --allow-unpinned-gstack-bundle is refused on counted runs (HE-WEEK-001) and allowed with --uncounted
+    expect(() => parseWeekArgs(['--prereg', 'p.json', '--shard', 's1', '--root', '/tmp/r', '--allow-unpinned-gstack-bundle'])).toThrow('HE-WEEK-001');
+    const parsed = parseWeekArgs(['--prereg', 'p.json', '--shard', 's1', '--root', '/tmp/r', '--uncounted', 'stage0', '--allow-unpinned-gstack-bundle']);
+    expect(parsed.allowUnpinnedGstack).toBe(true);
+    expect(parsed.uncounted).toBe('stage0');
+  });
+
+  test('week_arms.py and agents.py export GSTACK_OFFLINE=1 and GSTACK_DEADLINE_EPOCH at launch for Claude Code, Codex, and Gemini CLI', () => {
+    const py = [
+      'import asyncio, json, re, subprocess, sys, tempfile, time, types',
+      'sys.path.insert(0, sys.argv[1])',
+      'sys.path.insert(0, sys.argv[2])',
+      'import agents, week_arms as wk',
+      '# 1. setup_script exports GSTACK_OFFLINE=1 on all hosts/arms and verifies custom gstack_tarball commit when supplied',
+      'custom_sha = "8a99643b8f6a8daab5589216865671c8d699d6bc"',
+      'for h in ("claude-code", "codex", "gemini-cli"):',
+      '    w = wk.resolve(h, {"arm": "gstack", "ticket": 1, "repo": "/work/r", "origin": "https://example/r.git", "week_start": "2026-12-09T00:00:00Z", "offline": True, "timeout_sec": 1200, "gstack_tarball": {"path": "/tmp/g.tgz", "sha256": "0" * 64, "commit": custom_sha}})',
+      '    assert w["offline"] is True and w["timeout_sec"] == 1200 and w["gstack_tarball"]["commit"] == custom_sha',
+      '    assert wk.container_env(w) == {"GSTACK_OFFLINE": "1"}',
+      '    script = wk.setup_script(h, w)',
+      '    assert "GSTACK_OFFLINE=1" in script and custom_sha in script',
+      '    assert subprocess.run(["bash", "-n"], input=script, text=True).returncode == 0',
+      'assert wk.container_env({"offline": False}) == {}',
+      '# Validation rejects bad timeout_sec, offline, and gstack_tarball.commit',
+      'for bad in [{"timeout_sec": 0}, {"timeout_sec": -10}, {"timeout_sec": True}, {"timeout_sec": "1200"}, {"offline": "yes"}]:',
+      '    try:',
+      '        wk.resolve("claude-code", {"arm": "plain", "ticket": 1, "repo": "/work/r", "origin": "https://example/r.git", "week_start": "2026-12-09T00:00:00Z", **bad})',
+      '        raise AssertionError(f"expected refusal for {bad}")',
+      '    except wk.WeekRefused as e:',
+      '        assert e.code == "HE-WEEK-001"',
+      'try:',
+      '    wk.resolve("claude-code", {"arm": "gstack", "ticket": 1, "repo": "/work/r", "origin": "https://example/r.git", "week_start": "2026-12-09T00:00:00Z", "gstack_tarball": {"path": "/tmp/g.tgz", "sha256": "0" * 64, "commit": "not-a-sha"}})',
+      '    raise AssertionError("expected refusal for bad commit")',
+      'except wk.WeekRefused as e:',
+      '    assert e.code == "HE-WEEK-004"',
+      '# 2. wrap_launch_exec prepends exact GSTACK_OFFLINE=1 + GSTACK_DEADLINE_EPOCH shell export, is idempotent, and actually evaluates in sh & bash',
+      'base_cmd = "cat /run/he-week/instruction.md | claude --verbose --output-format=stream-json --print"',
+      'wrapped, wenv = wk.wrap_launch_exec(base_cmd, {"CLAUDE_CONFIG_DIR": "/root/.claude"}, {"offline": True, "timeout_sec": 1200})',
+      'assert wrapped.startswith("export GSTACK_OFFLINE=1 GSTACK_DEADLINE_EPOCH=$(( $(date +%s) + 1200 )); "), wrapped',
+      'assert wenv == {"CLAUDE_CONFIG_DIR": "/root/.claude", "GSTACK_OFFLINE": "1"}',
+      'wrapped2, wenv2 = wk.wrap_launch_exec(wrapped, wenv, {"offline": True, "timeout_sec": 1200})',
+      'assert wrapped2 == wrapped and wenv2 == wenv',
+      '# Prompt text mentioning GSTACK_OFFLINE= or GSTACK_DEADLINE_EPOCH= does not suppress leading export',
+      'tricky, _ = wk.wrap_launch_exec("echo GSTACK_OFFLINE=0 GSTACK_DEADLINE_EPOCH=1 | claude", {}, {"offline": True, "timeout_sec": 900})',
+      'assert tricky.startswith("export GSTACK_OFFLINE=1 GSTACK_DEADLINE_EPOCH=$(( $(date +%s) + 900 )); "), tricky',
+      '# Live execution in both sh and bash verifies exported values reach child processes and match gstack epoch regex',
+      'for shell in ("sh", "bash"):',
+      '    probe_cmd, _ = wk.wrap_launch_exec("sh -c \x27printf \\"%s %s\\" \\"$GSTACK_OFFLINE\\" \\"$GSTACK_DEADLINE_EPOCH\\"\x27", None, {"offline": True, "timeout_sec": 1200})',
+      '    t0 = int(time.time())',
+      '    res = subprocess.run([shell, "-c", probe_cmd], capture_output=True, text=True, check=True)',
+      '    t1 = int(time.time())',
+      '    off, ep = res.stdout.strip().split(" ")',
+      '    assert off == "1" and re.fullmatch(r"[1-9][0-9]{8,10}", ep), res.stdout',
+      '    assert t0 + 1200 - 1 <= int(ep) <= t1 + 1200 + 2, (t0, t1, ep)',
+      '# 3. agents.py _exec wraps launch commands across FrontierClaudeCode, FrontierCodex, and FrontierGeminiCli without wrapping non-launch commands',
+      'class FakeEnv:',
+      '    def __init__(self): self.calls = []',
+      '    async def exec(self, command, **kw):',
+      '        self.calls.append((command, kw.get("env")))',
+      '        out = "ok" if "[ -r " in command else ""',
+      '        return types.SimpleNamespace(return_code=0, stdout=out, stderr="")',
+      'async def main():',
+      '    with tempfile.TemporaryDirectory() as d:',
+      '        v = "harbor_claude_code_instruction_0123456789abcdef0123456789abcdef"',
+      '        ev = v.upper()',
+      '        cases = [',
+      '            (agents.FrontierClaudeCode, "anthropic/claude-opus-5-5", "2.1.322", f\x27export PATH="$HOME/.local/bin:$PATH"; {v}="${ev}"; unset {ev}; printf "%s" "${v}" | claude --verbose --output-format=stream-json --print 2>&1 | tee /logs/agent/claude-code.txt\x27, {"CLAUDE_CONFIG_DIR": "/logs/agent/sessions", ev: "Fix bug"}),',
+      '            (agents.FrontierCodex, "openai/gpt-6.2-sol", "0.172.0", "codex exec --json -- \x27Fix bug\x27 2>&1 </dev/null | tee /logs/agent/codex.txt", {"CODEX_HOME": "/root/.codex"}),',
+      '            (agents.FrontierGeminiCli, "google/gemini-4-neon", "0.68.0", "mkdir -p /logs/agent; gemini --yolo --model=harbor-gemini-4-neon-high --prompt=\x27Fix bug\x27 2>&1 </dev/null | stdbuf -oL tee /logs/agent/gemini-cli.txt", {"GEMINI_CLI_TRUST_WORKSPACE": "true"}),',
+      '        ]',
+      '        for cls, model_name, ver, launch_cmd, launch_env in cases:',
+      '            week = {"arm": "gstack", "ticket": 1, "repo": "/work/r", "origin": "https://example/r.git", "week_start": "2026-12-09T00:00:00Z", "offline": True, "timeout_sec": 1200, "instruction_path": "/run/he-week/instruction.md", "gstack_tarball": {"path": "/tmp/g.tgz", "sha256": "0" * 64}}',
+      '            a = cls(logs_dir=d, model_name=model_name, version=ver, week=week)',
+      '            env = FakeEnv()',
+      '            await a._exec(env, "echo non-launch")',
+      '            assert env.calls[-1][0] == "echo non-launch"',
+      '            await a._exec(env, launch_cmd, env=launch_env)',
+      '            final_cmd, final_env = env.calls[-1]',
+      '            assert final_cmd.startswith("export GSTACK_OFFLINE=1 GSTACK_DEADLINE_EPOCH=$(( $(date +%s) + 1200 )); "), (cls.__name__, final_cmd)',
+      '            assert final_env is not None and final_env.get("GSTACK_OFFLINE") == "1", (cls.__name__, final_env)',
+      '            assert "/run/he-week/instruction.md" in final_cmd, (cls.__name__, final_cmd)',
+      'asyncio.run(main())',
+      'print("ok")',
+    ].join('\n');
+    const r = sh(['python3', '-c', py, join(REPO, 'tests/fixtures/frontier-delivery/stub'), join(REPO, 'scripts/frontier-harbor')]);
+    expect(r.code).toBe(0);
+    expect(r.out.trim()).toBe('ok');
+  });
+
+  test('Wave 3 Opus and Neon week-run lease sizing helpers prevent premature 12-ticket truncation and flag Wave 2 undersizing', () => {
+    expect(WAVE3_DEFAULT_WEEK_TICKETS).toBe(12);
+    expect(WAVE3_WEEK_LEASE_DEFAULTS['anthropic:claude-opus-5-5']!.plain).toEqual({ lease_usd: 20, lease_headroom_usd: 6 });
+
+    // Full 12-ticket Opus defaults cover 12-ticket spend + post-#53 $2.56 max_tokens floor + bounded input headroom
+    expect(defaultWeekCellLease('anthropic:claude-opus-5-5', 'plain')).toEqual({ lease_usd: 20, lease_headroom_usd: 6, total_lease_usd: 26 });
+    expect(defaultWeekCellLease('anthropic:claude-opus-5-5', 'gbrain')).toEqual({ lease_usd: 20, lease_headroom_usd: 6, total_lease_usd: 26 });
+    expect(defaultWeekCellLease('anthropic:claude-opus-5-5', 'gstack')).toEqual({ lease_usd: 26, lease_headroom_usd: 6, total_lease_usd: 32 });
+    expect(defaultWeekCellLease('anthropic:claude-opus-5-5', 'both')).toEqual({ lease_usd: 28, lease_headroom_usd: 6, total_lease_usd: 34 });
+    expect(defaultWeekCellLease('google:gemini-4-neon', 'gstack')).toEqual({ lease_usd: 36, lease_headroom_usd: 5, total_lease_usd: 41 });
+
+    // Shorter windows (e.g. 2-ticket Stage-0) scale base lease_usd linearly while keeping full single-request headroom unscaled
+    expect(defaultWeekCellLease('anthropic:claude-opus-5-5', 'plain', 2)).toEqual({ lease_usd: 3.34, lease_headroom_usd: 6, total_lease_usd: 9.34 });
+    expect(defaultWeekCellLease('anthropic:claude-opus-5-5', 'gstack', 2)).toEqual({ lease_usd: 4.34, lease_headroom_usd: 6, total_lease_usd: 10.34 });
+    expect(defaultWeekCellLease('google:gemini-4-neon', 'plain', 2)).toEqual({ lease_usd: 5, lease_headroom_usd: 5, total_lease_usd: 10 });
+    expect(defaultWeekCellLease('unknown:model', 'plain', 12)).toBeNull();
+    expect(() => defaultWeekCellLease('anthropic:claude-opus-5-5', 'plain', 0)).toThrow('HE-WEEK-001');
+    expect(() => defaultWeekCellLease('anthropic:claude-opus-5-5', 'plain', 1.5)).toThrow('HE-WEEK-001');
+
+    // applyWave3LeaseDefaults fills missing fields without overwriting explicit cell values
+    const filled = applyWave3LeaseDefaults({ id: 'cc-opus-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain' });
+    expect(filled).toMatchObject({ lease_usd: 20, lease_headroom_usd: 6 });
+    const preserved = applyWave3LeaseDefaults({ id: 'cc-opus-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain', lease_usd: 24 });
+    expect(preserved).toMatchObject({ lease_usd: 24, lease_headroom_usd: 6 });
+
+    // leaseSizingWarnings flags Wave 2 Opus undersizing ($9.50 base / $2.80 headroom) and stays clean on Wave 3 defaults
+    const d = makeTmp('week-lease-w3-');
+    const wDir = join(d, 'win12');
+    mkdirSync(join(wDir, 'tests/hidden'), { recursive: true });
+    mkdirSync(join(wDir, 'bundles'), { recursive: true });
+    writeFileSync(join(wDir, 'Dockerfile'), 'FROM scratch\n');
+    writeFileSync(join(wDir, 'tests/test.sh'), '#!/bin/sh\n');
+    writeFileSync(join(wDir, 'tests/hidden/t.txt'), 'ok\n');
+    const tickets = Array.from({ length: 12 }, (_, idx) => {
+      const k = idx + 1;
+      const tName = 't' + String(k).padStart(2, '0');
+      writeFileSync(join(wDir, tName + '.md'), 'Fix ' + k + '\n');
+      writeFileSync(join(wDir, 'bundles/b' + k + '.bundle'), 'x');
+      return {
+        k, ticket_id: 'win12-' + tName, base_commit: String(k).padStart(40, 'a'), merge_commit: String(k).padStart(40, 'b'),
+        instruction_ref: tName + '.md', hidden_test_files: ['hidden/t.txt'], f2p: ['t' + k], p2p_cmd: 'true',
+      };
+    });
+    writeFileSync(join(wDir, 'window.json'), JSON.stringify({
+      window: 'win12', repo: 'o/r', url: 'https://example/r.git', licence: 'MIT', kind: 'Go tool', workdir: '/work/r',
+      image: { recipe: 'Dockerfile' }, install: 'true', tickets,
+    }));
+    const w2File = join(d, 'w2-undersized.json');
+    writeFileSync(w2File, JSON.stringify({
+      schema: 'frontier-harbor-week/1', run_id: 'w2-check', pin: WEEK_PIN,
+      windows: [{ id: 'win12', dir: wDir }], runs_per_window: 1,
+      cells: [{ id: 'cc-opus-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain', lease_usd: 9.5, lease_headroom_usd: 2.8 }],
+      lease_usd_per_week_run: 9.5, cap_usd: 20, reserve_usd: 0, agent_timeout_sec: 1200, verifier_timeout_sec: 900,
+      shards: [{ name: 's1', week_runs: ['cc-opus-plain/win12/r1'] }],
+    }));
+    const w2Warnings = leaseSizingWarnings(loadWeekPlan(w2File));
+    expect(w2Warnings.length).toBe(2);
+    expect(w2Warnings[0]).toContain('lease_headroom_usd $2.80');
+    expect(w2Warnings[1]).toContain('base lease_usd $9.50');
+
+    const w3Cell = applyWave3LeaseDefaults({ id: 'cc-opus-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain' as const });
+    const w3File = join(d, 'w3-sized.json');
+    writeFileSync(w3File, JSON.stringify({
+      schema: 'frontier-harbor-week/1', run_id: 'w3-check', pin: WEEK_PIN,
+      windows: [{ id: 'win12', dir: wDir }], runs_per_window: 1,
+      cells: [w3Cell],
+      lease_usd_per_week_run: 20, cap_usd: 30, reserve_usd: 0, agent_timeout_sec: 1200, verifier_timeout_sec: 900,
+      shards: [{ name: 's1', week_runs: ['cc-opus-plain/win12/r1'] }],
+    }));
+    const w3Plan = loadWeekPlan(w3File);
+    expect(leaseOf(w3Plan.prereg, w3Cell)).toBe(26);
+    expect(spendStopOf(w3Plan.prereg, w3Cell)).toBe(20);
+    expect(leaseSizingWarnings(w3Plan)).toEqual([]);
+
+    const cliSize = sh([process.execPath, join(REPO, 'scripts/frontier-harbor/week-plan.ts'), 'size', '--tickets', '12']);
+    expect(cliSize.code).toBe(0);
+    expect(cliSize.out).toContain('anthropic:claude-opus-5-5 plain (12t): lease_usd=$20.00 lease_headroom_usd=$6.00 total=$26.00');
   });
 });

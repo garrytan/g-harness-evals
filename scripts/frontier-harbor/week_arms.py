@@ -130,6 +130,15 @@ def resolve(harness: str, week: dict[str, Any]) -> dict[str, Any]:
                 if not isinstance(q[k], int) or q[k] < 0:
                     raise WeekRefused("HE-WEEK-001", f"qm {k} must be a whole number of seconds, not {q[k]!r}")
                 out["qm"][k] = q[k]
+    offline = week.get("offline", True)
+    if not isinstance(offline, bool):
+        raise WeekRefused("HE-WEEK-001", f"week offline must be a boolean, not {offline!r}")
+    out["offline"] = offline
+    timeout_sec = week.get("timeout_sec")
+    if timeout_sec is not None:
+        if isinstance(timeout_sec, bool) or not isinstance(timeout_sec, int) or timeout_sec < 1:
+            raise WeekRefused("HE-WEEK-001", f"week timeout_sec must be a positive integer, not {timeout_sec!r}")
+        out["timeout_sec"] = timeout_sec
     if arm in GSTACK_ARMS:
         out["gstack_tarball"] = _tarball(week, "gstack_tarball", None)
     if arm in GBRAIN_ARMS:
@@ -189,13 +198,52 @@ def rewrite_instruction_exec(
     return command, dict(env) if env is not None else None
 
 
+def container_env(week: Mapping[str, Any]) -> dict[str, str]:
+    """Static container environment variables for an always-on-engineer week ticket (GSTACK_OFFLINE=1 when offline)."""
+    return {"GSTACK_OFFLINE": "1"} if week.get("offline", True) else {}
+
+
+def wrap_launch_exec(
+    command: str,
+    env: Mapping[str, str] | None,
+    week: Mapping[str, Any],
+) -> tuple[str, dict[str, str] | None]:
+    """Export the Wave 3 container contract (GSTACK_OFFLINE=1 and GSTACK_DEADLINE_EPOCH matching the ticket timeout)
+    right when the agent launches inside the container, after setup has finished."""
+    offline = week.get("offline", True)
+    if not isinstance(offline, bool):
+        raise WeekRefused("HE-WEEK-001", f"week offline must be a boolean, not {offline!r}")
+    timeout_sec = week.get("timeout_sec")
+    if timeout_sec is not None and (isinstance(timeout_sec, bool) or not isinstance(timeout_sec, int) or timeout_sec < 1):
+        raise WeekRefused("HE-WEEK-001", f"week timeout_sec must be a positive integer, not {timeout_sec!r}")
+    out_env = dict(env) if env is not None else None
+    exports: list[str] = []
+    lead = command.split(";", 1)[0]
+    has_lead_export = lead.lstrip().startswith("export ")
+    if offline:
+        out_env = {**(out_env or {}), "GSTACK_OFFLINE": "1"}
+        if not (has_lead_export and re.search(r"\bGSTACK_OFFLINE=", lead)):
+            exports.append("GSTACK_OFFLINE=1")
+    if timeout_sec is not None and not (has_lead_export and re.search(r"\bGSTACK_DEADLINE_EPOCH=", lead)):
+        exports.append(f"GSTACK_DEADLINE_EPOCH=$(( $(date +%s) + {timeout_sec} ))")
+    if exports:
+        command = f"export {' '.join(exports)}; {command}"
+    return command, out_env
+
+
 def _tarball(week: dict[str, Any], key: str, want: str | None) -> dict[str, str]:
     t = week.get(key)
     if not isinstance(t, dict) or not t.get("path") or not t.get("sha256"):
         raise WeekRefused("HE-WEEK-004", f"week arm {week.get('arm')} needs {key}: {{path, sha256}} (week.ts checks the tarball once per run)")
     if want is not None and t["sha256"] != want:
         raise WeekRefused("HE-WEEK-004", f"{key} {t['path']} is {t['sha256']}, not the pin's {want}")
-    return {"path": str(t["path"]), "sha256": str(t["sha256"])}
+    out = {"path": str(t["path"]), "sha256": str(t["sha256"])}
+    if key == "gstack_tarball" and t.get("commit") is not None:
+        commit = t["commit"]
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise WeekRefused("HE-WEEK-004", f"{key} commit must be a 40-char lowercase hex sha, not {commit!r}")
+        out["commit"] = commit
+    return out
 
 
 def told(harness: str, arm: str) -> str | None:
@@ -227,8 +275,9 @@ def probe_script(repo: str) -> str:
     ])
 
 
-def _setup_gstack(harness: str, arm: str) -> list[str]:
+def _setup_gstack(harness: str, arm: str, gstack_commit: str | None = None) -> list[str]:
     b = PIN["bundle"]
+    commit = gstack_commit or b["commit"]
     host = SETUP_HOST[harness]
     pack_args = (
         "--pack gbrain" if arm == "gbrain"
@@ -239,7 +288,7 @@ def _setup_gstack(harness: str, arm: str) -> list[str]:
     config = " ".join(f"{k}={v}" for k, v in b["config"].items())
     lines = [
         f'mkdir -p {GSTACK_DIR} && tar -xzf {GSTACK_TARBALL} -C {GSTACK_DIR} || fail 6 unpack-gstack',
-        f'[ "$(cat {GSTACK_DIR}/gstack/.git/HEAD 2>/dev/null)" = {b["commit"]} ] || fail 4 gstack-commit',
+        f'[ "$(cat {GSTACK_DIR}/gstack/.git/HEAD 2>/dev/null)" = {commit} ] || fail 4 gstack-commit',
         f'ln -sf {GSTACK_DIR}/bun/bin/bun /usr/local/bin/bun && ln -sf {GSTACK_DIR}/bun/bin/bunx /usr/local/bin/bunx || fail 6 link-bun',
         f'export PATH="{GSTACK_DIR}/bun/bin:$HOME/.local/bin:$PATH"',
         f'for kv in {config}; do {GSTACK_DIR}/gstack/bin/gstack-config set "${{kv%%=*}}" "${{kv#*=}}" >> $L/gstack-setup.log 2>&1 || fail 6 gstack-config; done',
@@ -349,11 +398,12 @@ def setup_script(harness: str, r: dict[str, Any]) -> str:
     arm, ticket, repo = r["arm"], r["ticket"], r["repo"]
     q = shlex.quote
     clean = {"plain": "gstack|gbrain|config", "plain-told": "gstack|gbrain|config", "gstack": "gbrain", "gbrain": "", "both": ""}[arm]
+    offline_export = " GSTACK_OFFLINE=1" if r.get("offline", True) else ""
     lines = [
         "set -uo pipefail",
         "umask 022",
         f"L={LOGS}; mkdir -p $L",
-        f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GEMINI_HOME={GEMINI_HOME} GSTACK_SESSION_KIND=unattended TZ=UTC',
+        f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GEMINI_HOME={GEMINI_HOME} GSTACK_SESSION_KIND=unattended{offline_export} TZ=UTC',
         'fail() { echo "week-setup: fail=HE-WEEK-00$1 step=$2" | tee $L/setup.txt; exit 1$1; }',
         *(['mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" || fail 6 homes'] if harness in HOSTS else []),
         *(['mkdir -p "$GEMINI_HOME" || fail 6 gemini-home'] if harness == "gemini-cli" else []),
@@ -364,7 +414,7 @@ def setup_script(harness: str, r: dict[str, Any]) -> str:
     if clean:
         lines.append(f'grep -E "^({clean}) " $L/probe-before.txt > $L/contamination.txt && fail 3 contaminated')
     if arm in GSTACK_ARMS:
-        lines += _setup_gstack(harness, arm)
+        lines += _setup_gstack(harness, arm, r["gstack_tarball"].get("commit"))
     if harness == "codex" and arm in FULL_GSTACK_ARMS:
         lines.append('GSTACK_HOOKS_FORMAT=codex "$G/gstack-settings-hook" trust-status > $L/codex-trust-before.txt 2>&1 || true')
     if arm in GBRAIN_ARMS:
@@ -461,9 +511,11 @@ def gemini_extras(settings_json: str, week_env: Mapping[str, str] | None = None)
 
 
 def stand_in(harness: str, arm: str, ticket: int) -> dict[str, Any]:
-    week: dict[str, Any] = {"arm": arm, "ticket": ticket, "repo": "/work/repo", "origin": "https://github.com/example/repo.git", "week_start": "2026-12-01T00:00:00Z"}
+    week: dict[str, Any] = {"arm": arm, "ticket": ticket, "repo": "/work/repo", "origin": "https://github.com/example/repo.git", "week_start": "2026-12-01T00:00:00Z", "offline": True}
     if harness == QM_HOST:
         week["qm"] = {"state": "/tmp/qm-state", "thread": "week-qm-plain-w-r1"}
+    else:
+        week["timeout_sec"] = 1200
     if arm in GSTACK_ARMS:
         week["gstack_tarball"] = {"path": "/tmp/gstack.tgz", "sha256": "0" * 64}
     if arm in GBRAIN_ARMS:
