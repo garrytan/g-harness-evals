@@ -993,6 +993,9 @@ SOLUTION
     expect(resolveShellLeadingPaths('FOO=1 /usr/bin/python3 "./my agent.py" ./package.json && true', tmp)).toBe(
       `FOO=1 /usr/bin/python3 '${spacedScript}' ./package.json && true`,
     );
+    expect(resolveShellLeadingPaths('"/path/with spaces/python3" ./my_agent.ts --dir {workspace}', tmp)).toBe(
+      `"/path/with spaces/python3" '${runnerScript}' --dir {workspace}`,
+    );
     // Flags before a relative operand or non-runner leading commands must NEVER rewrite workspace paths.
     expect(resolveShellLeadingPaths('python3 -c ./package.json && true', tmp)).toBe('python3 -c ./package.json && true');
     expect(resolveShellLeadingPaths('sh -c ./package.json', tmp)).toBe('sh -c ./package.json');
@@ -1067,6 +1070,14 @@ SOLUTION
     expect(sanitizeAdapterLabel("node run.js --note don't --token 'abc123'")).toBe("node run.js --note don't --token [REDACTED]");
     expect(sanitizeAdapterLabel("API_KEY='unclosed secret value")).toBe('API_KEY=[REDACTED]');
     expect(sanitizeAdapterLabel('curl -H "Authorization: Bearer unclosed')).toBe('curl -H [REDACTED]');
+    // Unquoted attached -H<Header>:<val> is redacted while non-header -Host flags stay intact.
+    expect(sanitizeAdapterLabel('curl -HX-Api-Key:abc123 -Host example.com')).toBe('curl -H [REDACTED] -Host example.com');
+    // Composite concatenated quoted shell words containing secrets fail closed to [REDACTED].
+    expect(sanitizeAdapterLabel("sh -c 'curl --token secret'\" && echo done\"")).toBe('sh -c [REDACTED]');
+    expect(sanitizeAdapterLabel("sh -c 'curl --token'' secret'")).toBe('sh -c [REDACTED]');
+    expect(sanitizeAdapterLabel("sh -c 'curl --token '\"secret\"")).toBe('sh -c [REDACTED]');
+    expect(sanitizeAdapterLabel("sh -c 'echo don'\\''t; API_KEY=secret'")).toBe('sh -c [REDACTED]');
+    expect(sanitizeAdapterLabel('echo "hello "\'world\'')).toBe('echo "hello "\'world\'');
 
     // Verify --dry-run JSON output persists redacted -H / --header values cleanly.
     const dryRes = runCli([

@@ -145,6 +145,7 @@ function isSecretAssignmentOrFlagPrefix(prefix: string): boolean {
 
 function readShellWord(input: string, start: number, consumeUnclosedQuote = false): number {
   let i = start;
+  const startedWithQuote = input[start] === '"' || input[start] === "'";
   while (i < input.length) {
     const ch = input[i]!;
     if (ch === '\\' && i + 1 < input.length) {
@@ -153,9 +154,9 @@ function readShellWord(input: string, start: number, consumeUnclosedQuote = fals
     }
     if (ch === '"' || ch === "'") {
       const isSecretPrefix = isSecretAssignmentOrFlagPrefix(input.slice(start, i));
-      // Only quotes at word start or after a secret prefix may span separators; mid-word apostrophes
-      // like "don't" stay literal so they can never pair with a later quoted secret.
-      if (!consumeUnclosedQuote && i > start && !isSecretPrefix) {
+      // Only quotes inside a quote-started word or after a secret prefix may span separators;
+      // mid-word apostrophes like "don't" stay literal so they never pair with a later quoted secret.
+      if (!consumeUnclosedQuote && !startedWithQuote && i > start && !isSecretPrefix) {
         i++;
         continue;
       }
@@ -192,6 +193,41 @@ function isSingleQuotedSpan(word: string): boolean {
   return false;
 }
 
+function decodeShellWord(word: string): string {
+  let out = '';
+  let i = 0;
+  while (i < word.length) {
+    const ch = word[i]!;
+    if (ch === "'" || ch === '"') {
+      const closeIdx = findClosingQuote(word, i);
+      if (closeIdx >= 0) {
+        if (ch === "'") {
+          out += word.slice(i + 1, closeIdx);
+        } else {
+          for (let j = i + 1; j < closeIdx; j++) {
+            if (word[j] === '\\' && j + 1 < closeIdx && '"\\$`'.includes(word[j + 1]!)) {
+              out += word[j + 1]!;
+              j++;
+            } else {
+              out += word[j]!;
+            }
+          }
+        }
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    if (ch === '\\' && i + 1 < word.length) {
+      out += word[i + 1]!;
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 /**
  * Quote-aware single-pass redactor for inline shell VAR=value assignments and secret-bearing CLI
  * flags (including -H/--header) before persisting adapter commands.
@@ -217,7 +253,7 @@ export function sanitizeAdapterLabel(adapter: string): string {
       continue;
     }
 
-    if (word.length > 2 && word.startsWith('-H') && (word[2] === '"' || word[2] === "'")) {
+    if (word.length > 2 && word.startsWith('-H') && (word[2] === '"' || word[2] === "'" || word.includes(':'))) {
       out += '-H [REDACTED]';
       i = end;
       continue;
@@ -257,6 +293,15 @@ export function sanitizeAdapterLabel(adapter: string): string {
       out += `${q}${sanitizeAdapterLabel(word.slice(1, -1))}${q}`;
       i = end;
       continue;
+    }
+
+    if ((word[0] === '"' || word[0] === "'") && word.length >= 2) {
+      const decoded = decodeShellWord(word);
+      if (decoded.length < word.length && sanitizeAdapterLabel(decoded) !== decoded) {
+        out += '[REDACTED]';
+        i = end;
+        continue;
+      }
     }
 
     out += word;

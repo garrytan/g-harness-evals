@@ -683,17 +683,18 @@ export function resolveShellLeadingPaths(cmd: string, callerCwd: string): string
   const envPrefixMatch = /^(?:\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"'`]+))*\s*/.exec(cmd);
   const prefix = envPrefixMatch ? envPrefixMatch[0] : '';
   const rest = cmd.slice(prefix.length);
-  const exeMatch = /^([^\s"'|&;<>()]+)(?=$|[\s;|&<>()])/.exec(rest);
+  const exeMatch = /^(?:([^\s"'|&;<>()]+)|"([^"$`\\]+)"|'([^']+)')(?=$|[\s;|&<>()])/.exec(rest);
   if (!exeMatch) return cmd;
 
-  const rawExe = exeMatch[1]!;
-  let resolvedExe = rawExe;
-  if (/^\.\.?(?:\/[^\s"'|&;<>()]+)+$/.test(rawExe)) {
+  const rawExeToken = exeMatch[0]!;
+  const rawExe = exeMatch[1] ?? exeMatch[2] ?? exeMatch[3]!;
+  let resolvedExe = rawExeToken;
+  if (/^\.\.?(?:\/[^|&;<>()]+)+$/.test(rawExe)) {
     const exeCandidate = resolve(callerCwd, rawExe);
     if (existsSync(exeCandidate)) resolvedExe = shellQuote(exeCandidate);
   }
 
-  let afterExe = rest.slice(rawExe.length);
+  let afterExe = rest.slice(rawExeToken.length);
   const exeBase = rawExe.split('/').pop() ?? rawExe;
   if (SCRIPT_RUNNERS.has(exeBase)) {
     const scriptMatch = /^(\s+)(?:(\.\.?(?:\/[^\s"'|&;<>()]+)+)|"(\.\.?(?:\/[^"$`\\]+)+)"|'(\.\.?(?:\/[^']+)+)')(?=$|[\s;|&<>()])/.exec(
