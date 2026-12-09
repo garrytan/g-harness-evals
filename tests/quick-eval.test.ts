@@ -1048,6 +1048,17 @@ SOLUTION
     expect(sanitizeAdapterLabel('API_TOKEN=topsecret curl -H "Cookie: sid=1" --token="t=2"')).toBe(
       'API_TOKEN=[REDACTED] curl -H [REDACTED] --token=[REDACTED]',
     );
+    // Quoted assignments containing -H/--header flags must remain completely opaque (never split the quote).
+    expect(sanitizeAdapterLabel("ADAPTER_CMD='curl https://user:secret@host -H X-Foo:bar' ./wrapper")).toBe(
+      'ADAPTER_CMD=[REDACTED] ./wrapper',
+    );
+    expect(sanitizeAdapterLabel('ADAPTER_CMD="curl https://user:secret@host --header X-Foo:bar" ./wrapper')).toBe(
+      'ADAPTER_CMD=[REDACTED] ./wrapper',
+    );
+    // Standalone quoted shell command strings still have inner assignments and headers redacted.
+    expect(sanitizeAdapterLabel("sh -c \"API_KEY=secret curl -H 'Authorization: Bearer tok' https://api.example.com\"")).toBe(
+      'sh -c "API_KEY=[REDACTED] curl -H [REDACTED] https://api.example.com"',
+    );
 
     // Verify --dry-run JSON output persists redacted -H / --header values cleanly.
     const dryRes = runCli([

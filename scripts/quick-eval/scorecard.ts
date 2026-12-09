@@ -111,21 +111,134 @@ export function wilsonCi95(passes: number, total: number): [number, number] {
   ];
 }
 
-/** Redact inline shell VAR=value assignments and secret-bearing CLI flags (including -H/--header) before persisting adapter commands. */
+const SECRET_FLAG_RE =
+  /^--?(?:[A-Za-z0-9_-]*[-_])?(?:token|key|secret|password|passwd|auth|bearer)(?:[-_][A-Za-z0-9_-]*)?$/i;
+
+function isHeaderFlag(flag: string): boolean {
+  return flag === '-H' || /^--(?:[A-Za-z0-9_-]*[-_])?headers?$/i.test(flag);
+}
+
+function readShellWord(input: string, start: number): number {
+  let i = start;
+  let quote: '"' | "'" | null = null;
+  while (i < input.length) {
+    const ch = input[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      i++;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < input.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < input.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      i++;
+      continue;
+    }
+    if (/[\s;|&()]/.test(ch)) break;
+    i++;
+  }
+  return i;
+}
+
+function isSingleQuotedSpan(word: string): boolean {
+  if (word.length < 2) return false;
+  const q = word[0];
+  if (q !== '"' && q !== "'") return false;
+  let i = 1;
+  while (i < word.length) {
+    if (q === '"' && word[i] === '\\' && i + 1 < word.length) {
+      i += 2;
+      continue;
+    }
+    if (word[i] === q) return i === word.length - 1;
+    i++;
+  }
+  return false;
+}
+
+/**
+ * Quote-aware single-pass redactor for inline shell VAR=value assignments and secret-bearing CLI
+ * flags (including -H/--header) before persisting adapter commands.
+ */
 export function sanitizeAdapterLabel(adapter: string): string {
-  return adapter
-    .replace(
-      /(^|[\s;|&()])(-H|--(?:[A-Za-z0-9_-]*[-_])?[Hh][Ee][Aa][Dd][Ee][Rr][Ss]?)(?:(=|\s+)(?:"(?:\\.|[^"\\])*"|'[^']*'|(?!--)[^\s;|&()]+)|(?:"(?:\\.|[^"\\])*"|'[^']*'))/g,
-      (_match, lead: string, flag: string, sep?: string) => `${lead}${flag}${sep ?? ' '}[REDACTED]`,
-    )
-    .replace(
-      /(^|[\s;|&()])(--?(?:[A-Za-z0-9_-]*[-_])?(?:token|key|secret|password|passwd|auth|bearer)(?:[-_][A-Za-z0-9_-]*)?)(=|\s+)(?:"(?:\\.|[^"\\])*"|'[^']*'|(?!--)[^\s;|&()]+)/gi,
-      '$1$2$3[REDACTED]',
-    )
-    .replace(
-      /(^|[\s;|&()])([A-Za-z_][A-Za-z0-9_]*)=(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&()]+)/g,
-      '$1$2=[REDACTED]',
-    );
+  let out = '';
+  let i = 0;
+  while (i < adapter.length) {
+    const ch = adapter[i]!;
+    if (/[\s;|&()]/.test(ch)) {
+      out += ch;
+      i++;
+      continue;
+    }
+
+    const end = readShellWord(adapter, i);
+    const word = adapter.slice(i, end);
+
+    const envMatch = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(word);
+    if (envMatch) {
+      out += `${envMatch[1]}=[REDACTED]`;
+      i = end;
+      continue;
+    }
+
+    if (word.length > 2 && word.startsWith('-H') && (word[2] === '"' || word[2] === "'")) {
+      out += '-H [REDACTED]';
+      i = end;
+      continue;
+    }
+
+    const eqIdx = word.indexOf('=');
+    if (eqIdx > 0) {
+      const flag = word.slice(0, eqIdx);
+      if (isHeaderFlag(flag) || SECRET_FLAG_RE.test(flag)) {
+        out += `${flag}=[REDACTED]`;
+        i = end;
+        continue;
+      }
+    }
+
+    if (isHeaderFlag(word) || SECRET_FLAG_RE.test(word)) {
+      const wsMatch = /^\s+/.exec(adapter.slice(end));
+      if (wsMatch) {
+        const valStart = end + wsMatch[0].length;
+        if (valStart < adapter.length && !/[\s;|&()]/.test(adapter[valStart]!)) {
+          const valEnd = readShellWord(adapter, valStart);
+          const valWord = adapter.slice(valStart, valEnd);
+          if (!valWord.startsWith('--')) {
+            out += `${word}${wsMatch[0]}[REDACTED]`;
+            i = valEnd;
+            continue;
+          }
+        }
+      }
+      out += word;
+      i = end;
+      continue;
+    }
+
+    if (isSingleQuotedSpan(word)) {
+      const q = word[0]!;
+      out += `${q}${sanitizeAdapterLabel(word.slice(1, -1))}${q}`;
+      i = end;
+      continue;
+    }
+
+    out += word;
+    i = end;
+  }
+  return out;
 }
 
 function roundNum(value: number, digits = 4): number {
