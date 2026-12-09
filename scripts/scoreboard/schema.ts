@@ -145,6 +145,8 @@ export const VERDICT_WORDS = ['KEEP', 'FIX-METHOD', 'CUT-CANDIDATE'] as const;
 export interface ReportRow {
   folder: string;
   report: string | null;
+  /** Optional follow-up or companion Markdown reports in the same run folder. */
+  also?: string[];
   question: string;
   grade: 'frontier' | 'method' | 'appendix';
   status: string;
@@ -169,6 +171,7 @@ export function validateReports(doc: unknown, where: string): ReportRow[] {
     if (r.verdict !== null && !VERDICT_WORDS.includes(r.verdict)) errors.push(`${where}: ${r.folder}: verdict must be KEEP, FIX-METHOD, CUT-CANDIDATE or null`);
     if ((r.verdict === null) !== (r.verdict_quote === null)) errors.push(`${where}: ${r.folder}: a verdict needs its verdict_quote, and a quote needs its verdict`);
     if (r.verdict_quote !== null && !r.report) errors.push(`${where}: ${r.folder}: verdict_quote needs a report`);
+    if (r.also !== undefined && (!Array.isArray(r.also) || r.also.some((f) => typeof f !== 'string' || f.includes('..') || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.md$/.test(f)))) errors.push(`${where}: ${r.folder}: also must be a list of .md file names in the run folder`);
     if (r.reproduce !== undefined && (typeof r.reproduce !== 'string' || !/^[a-z0-9-]+\.md$/.test(r.reproduce))) errors.push(`${where}: ${r.folder}: reproduce must be a .md file name in the run folder`);
     if (r.next_time !== undefined && (typeof r.next_time !== 'string' || !/^[\w.-]+\.md(#[\w-]+)?$/.test(r.next_time))) errors.push(`${where}: ${r.folder}: next_time must name a Markdown file in the run folder, optionally with an anchor`);
   }

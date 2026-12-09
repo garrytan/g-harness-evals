@@ -670,6 +670,74 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+const SCRIPT_RUNNERS = new Set([
+  'bun', 'node', 'deno', 'tsx', 'python', 'python3', 'uv', 'sh', 'bash', 'zsh', 'ruby', 'perl',
+]);
+
+/**
+ * Pre-resolve ONLY a leading relative ./ or ../ executable (after optional VAR=val prefixes)
+ * and, when the leading executable is a known script runner, its immediate first relative script
+ * operand against callerCwd so later workspace operands like ./package.json stay staged-relative.
+ */
+export function resolveShellLeadingPaths(cmd: string, callerCwd: string): string {
+  const envPrefixMatch = /^(?:\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"'`]+))*\s*/.exec(cmd);
+  const prefix = envPrefixMatch ? envPrefixMatch[0] : '';
+  const rest = cmd.slice(prefix.length);
+  const exeMatch = /^([^\s"'|&;<>()]+)(?=$|[\s;|&<>()])/.exec(rest);
+  if (!exeMatch) return cmd;
+
+  const rawExe = exeMatch[1]!;
+  let resolvedExe = rawExe;
+  if (/^\.\.?(?:\/[^\s"'|&;<>()]+)+$/.test(rawExe)) {
+    const exeCandidate = resolve(callerCwd, rawExe);
+    if (existsSync(exeCandidate)) resolvedExe = shellQuote(exeCandidate);
+  }
+
+  let afterExe = rest.slice(rawExe.length);
+  const exeBase = rawExe.split('/').pop() ?? rawExe;
+  if (SCRIPT_RUNNERS.has(exeBase)) {
+    const scriptMatch = /^(\s+)(?:(\.\.?(?:\/[^\s"'|&;<>()]+)+)|"(\.\.?(?:\/[^"$`\\]+)+)"|'(\.\.?(?:\/[^']+)+)')(?=$|[\s;|&<>()])/.exec(
+      afterExe,
+    );
+    if (scriptMatch) {
+      const ws = scriptMatch[1]!;
+      const rel = scriptMatch[2] ?? scriptMatch[3] ?? scriptMatch[4]!;
+      const candidate = resolve(callerCwd, rel);
+      if (existsSync(candidate)) {
+        afterExe = `${ws}${shellQuote(candidate)}${afterExe.slice(scriptMatch[0].length)}`;
+      }
+    }
+  }
+
+  return `${prefix}${resolvedExe}${afterExe}`;
+}
+
+/**
+ * Resolve direct-mode adapter executable and, for known script runners, strictly the entry-script
+ * operand (index === 0) against callerCwd while leaving flags and workspace operands untouched.
+ */
+export function resolveDirectAdapterArgs(
+  rawExe: string,
+  rawBaseArgs: readonly string[],
+  callerCwd: string,
+): { resolvedExe: string; resolvedBaseArgs: string[] } {
+  const resolvedExe = rawExe && (rawExe.includes('/') || rawExe.startsWith('.'))
+    ? resolve(callerCwd, rawExe)
+    : rawExe;
+  const exeBase = rawExe ? rawExe.split('/').pop() ?? rawExe : '';
+  const isScriptRunner = SCRIPT_RUNNERS.has(exeBase);
+  const resolvedBaseArgs = rawBaseArgs.map((arg, index) => {
+    if (index === 0 && isScriptRunner && (arg.startsWith('./') || arg.startsWith('../'))) {
+      const candidate = resolve(callerCwd, arg);
+      if (existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return arg;
+  });
+  return { resolvedExe, resolvedBaseArgs };
+}
+
 async function runCustomAdapter(
   adapterCmd: string,
   task: SanityTask,
@@ -700,21 +768,9 @@ async function runCustomAdapter(
       .replace(bare, shellQuote(rawVal));
   };
 
-  const SCRIPT_RUNNERS = new Set([
-    'bun', 'node', 'deno', 'tsx', 'python', 'python3', 'uv', 'sh', 'bash', 'zsh', 'ruby', 'perl',
-  ]);
-
   let child: ReturnType<typeof spawn>;
   if (usesShellFeatures || isEnvPrefix) {
-    // Pre-resolve ONLY the leading relative ./ or ../ adapter executable (after optional VAR=val
-    // prefixes) against callerCwd so workspace operands like ./README.md never touch the caller's checkout.
-    let rendered = adapterCmd.replace(
-      /^((?:\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"'`]+))*\s*)(\.\.?(?:\/[^\s"'|&;()]+)+)(?=$|[\s;|&)])/,
-      (match, prefix: string, rel: string) => {
-        const candidate = resolve(callerCwd, rel);
-        return existsSync(candidate) ? `${prefix}${shellQuote(candidate)}` : match;
-      },
-    );
+    let rendered = resolveShellLeadingPaths(adapterCmd, callerCwd);
     rendered = replacePlaceholder(rendered, 'workspace', 'QUICK_EVAL_WORKSPACE', staged.workspaceDir);
     rendered = replacePlaceholder(rendered, 'prompt', 'QUICK_EVAL_PROMPT_FILE', staged.promptFile);
     rendered = replacePlaceholder(rendered, 'task', 'QUICK_EVAL_TASK_FILE', staged.taskFile);
@@ -722,24 +778,7 @@ async function runCustomAdapter(
     child = spawn('sh', ['-c', rendered], { ...baseSpawnOpts, cwd: staged.workspaceDir });
   } else {
     const [rawExe, ...rawBaseArgs] = tokens;
-    const resolvedExe = rawExe && (rawExe.includes('/') || rawExe.startsWith('.'))
-      ? resolve(callerCwd, rawExe)
-      : rawExe!;
-    const exeBase = rawExe ? rawExe.split('/').pop() ?? rawExe : '';
-    const isScriptRunner = SCRIPT_RUNNERS.has(exeBase);
-    // Resolve ONLY the entry script argument of a script runner (e.g. "python3 ./my_agent.py"),
-    // leaving workspace operands untouched.
-    let resolvedScriptArg = false;
-    const resolvedBaseArgs = rawBaseArgs.map((arg) => {
-      if (isScriptRunner && !resolvedScriptArg && (arg.startsWith('./') || arg.startsWith('../'))) {
-        const candidate = resolve(callerCwd, arg);
-        if (existsSync(candidate)) {
-          resolvedScriptArg = true;
-          return candidate;
-        }
-      }
-      return arg;
-    });
+    const { resolvedExe, resolvedBaseArgs } = resolveDirectAdapterArgs(rawExe!, rawBaseArgs, callerCwd);
     const args = [
       ...resolvedBaseArgs,
       '--workspace',

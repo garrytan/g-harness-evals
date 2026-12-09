@@ -37,7 +37,7 @@ Instead of asking an LLM to summarize old conversation history when the prompt a
 
 ```ts
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, fstatSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -66,10 +66,25 @@ export function createSessionFoldStore(sessionId: string, baseDir = tmpdir()) {
       if (ownerSessionId !== sessionId || !owned.has(id)) {
         return `No folded output has id ${JSON.stringify(id)} for this session.`;
       }
-      const body = readFileSync(join(dir, `${id}.txt`), 'utf8');
-      return body.length > cap
-        ? `${body.slice(0, cap)}\n[unfold cut this output at ${cap} of ${body.length} chars]`
-        : body;
+      const limit = Number.isFinite(cap) ? Math.max(0, Math.floor(cap)) : 12000;
+      const fd = openSync(join(dir, `${id}.txt`), 'r');
+      try {
+        const totalBytes = fstatSync(fd).size;
+        const maxBytes = Math.min(totalBytes, limit * 4 + 4);
+        const buf = Buffer.allocUnsafe(maxBytes);
+        let offset = 0;
+        while (offset < maxBytes) {
+          const n = readSync(fd, buf, offset, maxBytes - offset, offset);
+          if (n === 0) break;
+          offset += n;
+        }
+        const body = buf.subarray(0, offset).toString('utf8');
+        return body.length > limit || offset < totalBytes
+          ? `${body.slice(0, limit)}\n[unfold cut this output at ${limit} chars (${totalBytes} bytes total)]`
+          : body;
+      } finally {
+        closeSync(fd);
+      }
     },
     cleanup(): void {
       owned.clear();

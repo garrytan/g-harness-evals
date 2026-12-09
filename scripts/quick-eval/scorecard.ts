@@ -111,16 +111,20 @@ export function wilsonCi95(passes: number, total: number): [number, number] {
   ];
 }
 
-/** Redact inline shell VAR=value assignments and secret-bearing CLI flags before persisting adapter commands. */
+/** Redact inline shell VAR=value assignments and secret-bearing CLI flags (including -H/--header) before persisting adapter commands. */
 export function sanitizeAdapterLabel(adapter: string): string {
   return adapter
     .replace(
-      /(^|[\s;|&()])([A-Za-z_][A-Za-z0-9_]*)=(?:"[^"]*"|'[^']*'|[^\s;|&()]+)/g,
-      '$1$2=[REDACTED]',
+      /(^|[\s;|&()])(-H|--(?:[A-Za-z0-9_-]*[-_])?[Hh][Ee][Aa][Dd][Ee][Rr][Ss]?)(?:(=|\s+)(?:"(?:\\.|[^"\\])*"|'[^']*'|(?!--)[^\s;|&()]+)|(?:"(?:\\.|[^"\\])*"|'[^']*'))/g,
+      (_match, lead: string, flag: string, sep?: string) => `${lead}${flag}${sep ?? ' '}[REDACTED]`,
     )
     .replace(
-      /(^|[\s;|&()])(--?(?:[A-Za-z0-9_-]*[-_])?(?:token|key|secret|password|passwd|auth|bearer)(?:[-_][A-Za-z0-9_-]*)?)(=|\s+)(?:"[^"]*"|'[^']*'|(?!--)[^\s;|&()]+)/gi,
+      /(^|[\s;|&()])(--?(?:[A-Za-z0-9_-]*[-_])?(?:token|key|secret|password|passwd|auth|bearer)(?:[-_][A-Za-z0-9_-]*)?)(=|\s+)(?:"(?:\\.|[^"\\])*"|'[^']*'|(?!--)[^\s;|&()]+)/gi,
       '$1$2$3[REDACTED]',
+    )
+    .replace(
+      /(^|[\s;|&()])([A-Za-z_][A-Za-z0-9_]*)=(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&()]+)/g,
+      '$1$2=[REDACTED]',
     );
 }
 

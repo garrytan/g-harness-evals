@@ -28,6 +28,16 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.3
+      - name: Refuse stale main commit before build
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          REMOTE_LINE="$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main)"
+          HEAD_SHA="${REMOTE_LINE%%[[:space:]]*}"
+          if [ -z "$HEAD_SHA" ] || [ "$HEAD_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Refusing stale Pages run: workflow SHA ${EXPECTED_SHA} != current main ${HEAD_SHA:-<unknown>}"
+            exit 1
+          fi
       - name: Verify committed site matches receipts before upload
         run: bun install --frozen-lockfile && bun scripts/scoreboard/build-site.ts --check
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
@@ -46,5 +56,15 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Refuse stale main commit before deploy
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          REMOTE_LINE="$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main)"
+          HEAD_SHA="${REMOTE_LINE%%[[:space:]]*}"
+          if [ -z "$HEAD_SHA" ] || [ "$HEAD_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Refusing stale Pages deploy: workflow SHA ${EXPECTED_SHA} != current main ${HEAD_SHA:-<unknown>}"
+            exit 1
+          fi
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

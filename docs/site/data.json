@@ -3895,6 +3895,7 @@
       "summary_plain": "Sealed held-out bank owner-identity-b2 under procedural custody, covering Claude Code, Codex, OpenClaw and QM on Claude Opus 5.5 and GPT-6.2 Sol plus standalone importer runs. Owner card is KEEP (planned before the run trigger met on Opus 5.5); session capture passed every gate condition on both Claude Code and Codex with zero false-owner worker briefs and zero mixed-speaker errors verified inside custody; standalone importer recorded zero false-owner attribution on both extraction models while dropping owner recall (FIX-METHOD); gbrain with the owner card still did not beat plain notes on either metric so bank 1's CUT-CANDIDATE hold stays in place. Full aggregates live directly in sealed-results/export.json. Not on the scoreboard: scores where facts are filed rather than tasks solved.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-06-owner-identity-b2/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-12-06-owner-identity-b2/reproduce.md",
       "indexed": true
     },
@@ -3912,6 +3913,7 @@
       "summary_plain": "Apples-to-apples single-setup QM re-evaluation paired against frozen always-on-week-2026-11 baselines on Claude Opus 5.5 across ten public dev simulated-week tasks. QM main@bb78521e lifted DM recall clearly above both QM main@77024e79 and no memory with zero scope leaks and unchanged same-DM resume, while remaining behind Claude Code files and gbrain because most missed facts were never extracted into QM memory rather than dropped at recall time. Not on the scoreboard: compares memory behavior across simulated multi-user week tasks rather than single-task codegen or company-brain entries.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-05-always-on-week-qm/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-12-05-always-on-week-qm/reproduce.md",
       "indexed": true
     },
@@ -3929,6 +3931,7 @@
       "summary_plain": "Stopped at the planned before the run 15-window half-way look (150 week-runs, 1,800 planned tickets across 10 setups on Claude Opus 5.5 in Claude Code and QM and GPT-6.2 Sol in Codex). Two runner bugs cut off 104 of 150 week-runs before ticket 12 (79 lease stops from uncached worst-case proxy reservations and 25 prompt-size crashes from untruncated failing-test lists). Neither model cleared plain with gstack plus gbrain (Sol tripped non-binding futility at 3.87x plain cost per solved ticket); Opus 5.5 with gbrain v0.60.798.0 alone was the strongest exploratory lead at 0.85x plain cost. Not on the scoreboard: compares memory and workflow add-ons within each harness and stopped at the half-way look as FIX-METHOD.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-always-on-engineer/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-12-always-on-engineer/reproduce.md",
       "indexed": true
     },
@@ -3946,6 +3949,7 @@
       "summary_plain": "Stopped at the 6-window half-way look (48 week-runs, 576 planned tickets, 383 scored-eligible, 177 incomplete, 16 memorisation-probe excluded across 8 setups on Claude Opus 5.5 in Claude Code and Gemini 4 Neon in Gemini CLI; descriptive only, below the 10-cluster inference floor). Wave 2 logged 0 prompt-size crashes (0 of 48 vs Wave 1's 25 of 150, including 0 of 6 pandera-2026-10-23 runs reaching ticket 6 or beyond) and 0 observed gbrain setup/sync failures across the 6 Half 1 look windows (0 of 48 vs Wave 1's 5 of 150 on svelte-2026-11-20 and Codex sh-2026-11-14, neither in Half 1), with 0 safety stops, 0 later-release fetches observed across all 388 captured terminal graded trajectories, and 426 of 426 sandbox hygiene passes. Claude Opus 5.5 still stopped on lease limits in 23 of 24 week-runs (only 1 of 24 finished all 12 tickets), and strict outage-inclusive accounting after a mid-run Google AI Studio credit outage tripped the $2,200 budget stop set in the plan. Descriptively at 6 windows, Opus 5.5 with gbrain v0.60.809.0 alone again led (+4.3 points paired, 95% range -7.0 to +15.9, at 0.86x plain cost per solved ticket, $2.45 vs $2.84), while plain Gemini 4 Neon solved 50.0% ($4.46 per solved ticket) and none of gbrain (50.0%, +0.0 points paired, 1.24x cost), gstack (48.0%, -6.0 points paired, 1.87x cost), or both (49.1%, +1.9 points paired on 53 matched tickets, 1.73x cost) showed a clear solve gain over plain at higher cost. Not on the scoreboard: compares memory and workflow add-ons within each harness and stopped at Half 1 as FIX-METHOD.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-always-on-engineer-w2/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-12-always-on-engineer-w2/reproduce.md",
       "indexed": true
     },
@@ -3963,6 +3967,7 @@
       "summary_plain": "We learned that with gbrain's session-start standing-rules section on, a fresh session in the other harness applied an approved correction a little more often than a separate shard with it off, and only for ways of working. You should keep it available on...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-c2-standing-rules/report.md",
+      "also": [],
       "reproduce": null,
       "indexed": false
     },
@@ -3980,6 +3985,7 @@
       "summary_plain": "416 counted tries (52 public Terminal-Bench 2.1 dev tasks, 2 attempts each, matched on reasoning effort high: 10,150/10,150 thinking_level=high calls and 9,681/9,681 thoughtSignature replay calls). Pi (74.0%, $1.16, 0.79x [0.71x, 0.89x] cost per solve vs Gemini CLI $1.46, 589.9 s median) and Hermes Agent (73.1%, $1.31, 0.90x) cleared planned before the run 15-point non-inferiority against Gemini CLI (76.9%, flagged incomplete accounting with 2 lease-cap stops; worst-case unchanged at 76.9%) under both primary scoring and worst-case bounds; OpenClaw (70.2%, $1.62, 1.11x) cleared on scored tries but is flagged incomplete accounting (7 lease-cap stops; worst-case 66.3%, inconclusive). Separating all 39 tries with any provider safety-stop marker (7.7%/13.5%/8.7%/7.7%, all four above 5%, covering all 9 Hermes and all 7 OpenClaw harness errors and reconciling all 58/58 prompt-block calls) gives 81.2% Gemini CLI, 83.7% Pi, 80.2% Hermes Agent, and 75.0% OpenClaw on each harness's remaining unblocked tasks (48/46/48/50).",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-12-gemini-neon-scoreboard/reproduce.md",
       "indexed": true
     },
@@ -3997,6 +4003,7 @@
       "summary_plain": "Sealed held-out bank return-v1 (procedural custody) plus public dev plan tasks. Instructed note-taking in plain project files beat no memory in both Claude Code (where every memory setup also carried Claude Code's built-in auto-memory folder) and Codex; gbrain was not distinguished from notes in Claude Code and lost to notes in Codex; triggered gstack was not distinguished from notes at more than double the cost per try (leave opt-in, FIX-METHOD); QM native memory lifted dev plan tasks over memory off. Tables from the custodian's aggregates-only extract; raw traces stay encrypted until release. Not on the scoreboard: it compares memory layers within each harness on return constraints.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-return-to-project/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-12-return-to-project/reproduce.md",
       "indexed": true
     },
@@ -4014,6 +4021,7 @@
       "summary_plain": "Claude Code catches more real bugs when told to use gstack /review. With Opus 5.5: 35.5% of 141 bugs against 22.0% plain, +13.5 points [+8.6, +18.5], p = 0.00030 after correcting for multiple comparisons. With particle-1: 31.9% against 20.6%, +11.3 points [+5.3, +17.9], p = 0.0020 after correcting for multiple comparisons.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-review-proven-bugs/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-12-review-proven-bugs/reproduce.md",
       "indexed": false
     },
@@ -4031,6 +4039,7 @@
       "summary_plain": "Public SWE-rebench issues at a 64,000-token request budget in OpenClaw 2026.11.12. As planned before the run the run gives no decision (16 tries stopped by shard spending limits); the headline reading reruns those 16 after the data was in (Amendment 2), with worst-case bounds beside it. Not on the scoreboard: it compares ways of handling a full context within one harness, not harnesses.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-30-context-folding/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-30-context-folding/reproduce.md",
       "indexed": true
     },
@@ -4048,6 +4057,7 @@
       "summary_plain": "Public Terminal-Bench 2.1 dev tasks through Harbor, planned before the run in #632. Headline view has the 119 amendment 1 reruns in place, chosen after both views were computed. Not on the scoreboard: it compares gstack setups within a model and harness, not harnesses.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-26-gstack-cheap-model/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-26-gstack-cheap-model/reproduce.md",
       "indexed": true
     },
@@ -4065,6 +4075,7 @@
       "summary_plain": "We learned that gbrain's history import gets a new user a correct, cited answer from their own past sessions in their first session, in both Claude Code and Codex. You should turn the import on by default in both. Claude Opus 5.5 in Claude Code: 81 of 100...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-24-gbrain-first-wow/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-24-gbrain-first-wow/reproduce.md",
       "indexed": false
     },
@@ -4082,6 +4093,7 @@
       "summary_plain": "We learned that gbrain with live ingestion carried facts across conversations about twice as often as a plain folder of memory files, for Claude Opus 5.5 in Claude Code. You should use gbrain with live ingestion as the memory for always-on Opus 5.5 setups...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-22-always-on-week/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-22-always-on-week/reproduce.md",
       "indexed": false
     },
@@ -4099,6 +4111,7 @@
       "summary_plain": "Sealed held-out bank owner-identity-b1, procedural custody. KEEP for the owner card, as a recommendation (the plan's trigger was not met). Tables from the custodian's aggregates-only extract; the harness-for-imports comparison stays sealed until release. Not on the scoreboard: it scores where facts are filed, not tasks solved.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-21-owner-identity/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-21-owner-identity/reproduce.md",
       "indexed": true
     },
@@ -4116,6 +4129,7 @@
       "summary_plain": "We learned that QM, on Claude Opus 5.5, solves these coding tasks about as often as Hermes, OpenClaw and Pi do on the same model. QM passed 82.7% of 156 tries against the three harnesses' 79.3%: d = +3.4 points [+0.0, +6.8]. That is clearly within 10...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-21-qm-shootout-followup/README.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-21-qm-shootout-followup/reproduce.md",
       "indexed": false
     },
@@ -4133,6 +4147,7 @@
       "summary_plain": "We learned that gbrain's refusal still works, and it still doesn't cost answers. On gbrain's open default, gbrain returned pages the asker may not read to the team bot in 53.5% of paired tries (whether or not the bot then repeated them). With the refusal...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-21-shared-brain-access/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-21-shared-brain-access/reproduce.md",
       "indexed": false
     },
@@ -4150,6 +4165,7 @@
       "summary_plain": "We learned that the original answer holds on gbrain's newest release: put gbrain's rule where the model sees it every turn. On GPT-6.2 Sol, a per-turn hook got Codex, Hermes and OpenClaw to call gbrain before answering in 30 of 30 member turns each, every...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-20-h10-rule-placement-rerun/reproduce.md",
       "indexed": false
     },
@@ -4167,6 +4183,7 @@
       "summary_plain": "We learned that most missed rules never reached the model: the model rarely ignores a rule it was given. On Opus 5.5 and GPT-6.2 Sol, leaving out the no-rules setup, a planted rule that reached the model whole was followed 97.5% of the time (8,258 of 8,473...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-19-rules-at-scale/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-19-rules-at-scale/reproduce.md",
       "indexed": false
     },
@@ -4184,6 +4201,7 @@
       "summary_plain": "We learned that Claude Opus 5.5 is still the model to beat in agent harnesses its maker doesn't own. No other frontier model beat it on 52 Terminal-Bench 2.1 tasks or on 107 fresh GitHub issues. You should keep Opus 5.5 as your default coding model in...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-16-frontier-shootout/README.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-16-frontier-shootout/reproduce.md",
       "indexed": false
     },
@@ -4201,6 +4219,7 @@
       "summary_plain": "We learned that on hard, real GitHub issues, Fable 5.2 solves measurably more than Opus 5.5, at about 2.5 times the cost per solved issue. You should consider Fable 5.2 for issues where a solve is worth more than about $31 to you (the 95% range runs from...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-14-fable-diagnosis/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-14-fable-diagnosis/reproduce.md",
       "indexed": false
     },
@@ -4218,6 +4237,7 @@
       "summary_plain": "We learned that gbrain's refusal fix works and didn't cost answers. A team bot with gbrain's open default handed the asker someone else's pages in 40 to 68% of tries. With the refusal on, that was 0 of 240 across OpenClaw and Hermes on Claude Opus 5.5 and...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-14-shared-bot-scope/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-14-shared-bot-scope/reproduce.md",
       "indexed": false
     },
@@ -4235,6 +4255,7 @@
       "summary_plain": "We learned that on Claude Code 2.1.322, Fable 5.2 solves about as many of these coding tasks as Opus 5.5 but still costs about 2.8 times as much per solved task. You should keep Opus 5.5 as your default coding model in Claude Code. Fable 5.2 solved 82.7%...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-12-fable-5-2-coding-cc322/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-12-fable-5-2-coding-cc322/reproduce.md",
       "indexed": false
     },
@@ -4252,6 +4273,7 @@
       "summary_plain": "Letting every member recall what the model saved in a channel did not help gbrain on these tasks. The saved facts did reach other members (45 reads by another member returned one), but each spliced gbrain reading rose only 1.7 points and every 95% interval...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-10-harness-zero-h2h-recall-rerun/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-10-harness-zero-h2h-recall-rerun/reproduce.md",
       "indexed": false
     },
@@ -4269,6 +4291,7 @@
       "summary_plain": "We learned that Fable 5.2 solved fewer coding tasks than Opus 5.5 and cost about 3 times as much per solved task. You should keep Opus 5.5 as your default coding model in Claude Code. Fable 5.2 solved 78.8% of the 52 tasks and Opus 5.5 solved 89.4%. Fable...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-09-fable-5-2-coding/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-09-fable-5-2-coding/reproduce.md",
       "indexed": false
     },
@@ -4286,6 +4309,7 @@
       "summary_plain": "We learned that a brain the bot can search without a per-person scope makes failures more common, and that a scoped brain did not (descriptive). In the gbrain setups, failures where the bot pulled another member's records out of gbrain showed up in 11.6% of...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-09-failure-mining/report.md",
+      "also": [],
       "reproduce": null,
       "indexed": false
     },
@@ -4303,6 +4327,7 @@
       "summary_plain": "We learned that gbrain with per-member access rules makes a team chat bot remember people's details, and it leaked about as often as a bot with no brain. On tasks where a member's detail had dropped out of the chat history before they asked for it, five...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-09-gbrain-access-leaks/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-09-gbrain-access-leaks/reproduce.md",
       "indexed": false
     },
@@ -4320,6 +4345,7 @@
       "summary_plain": "We learned that Opus 5.5 and GPT-6.1 Sol were detectably better than particle-1 on coding tasks in Hermes, OpenClaw and Pi, by 17.7 and 19.7 points, and the run did not show particle-1 within 10 points of either. You should keep coding work on a frontier...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-09-particle-swap/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-09-particle-swap/reproduce.md",
       "indexed": false
     },
@@ -4337,6 +4363,7 @@
       "summary_plain": "gbrain's canary is ready to run (KEEP). Two full baselines, 900 tries, found 0 false alarms in 24 same-release comparisons, gbrain tools in every release-setup try and no infra errors. You can trust a gbrain WATCH from it.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-09-regression-canary/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-09-regression-canary/reproduce.md",
       "indexed": false
     },
@@ -4354,6 +4381,7 @@
       "summary_plain": "We learned that a short \"skills that may help\" block, added to each turn by gbrain's skill resolver, makes agents open a fitting skill more often. You should turn it on when an agent has hundreds of skills installed. Pooled over 8 harness and model setups,...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-08-skill-resolver/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-08-skill-resolver/reproduce.md",
       "indexed": false
     },
@@ -4371,6 +4399,7 @@
       "summary_plain": "Public Terminal-Bench 2.1 dev tasks through Harbor, planned before the run in #329. CUT-CANDIDATE names OpenClaw on Opus. On the scoreboard as the main entry for its task set.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-07-frontier-harness/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-07-frontier-harness/reproduce.md",
       "indexed": true
     },
@@ -4388,6 +4417,7 @@
       "summary_plain": "Mixed verdicts: FIX-METHOD for the one-time copy and for Claude Code's preset system prompt. One model per harness, so a harness difference is a harness-and-model difference. Not on the scoreboard: it compares where a rule is placed, scored on whether the agent follows it, not harnesses on pass rate.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-07-h10-instruction-placement/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-07-h10-instruction-placement/reproduce.md",
       "indexed": true
     },
@@ -4405,6 +4435,7 @@
       "summary_plain": "Mixed verdicts: FIX-METHOD for zero-lean on both models, zero-conservative and gbrain scoped and told; CUT-CANDIDATE for the mcp-instructions switch (dev). Not on the scoreboard: its results files give no per-setup range for cost per solved task, no minimum detectable difference and no ceiling or floor task lists, which an entry for its own task set needs.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-06-harness-zero-h2h/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-06-harness-zero-h2h/reproduce.md",
       "indexed": true
     },
@@ -4422,6 +4453,7 @@
       "summary_plain": "Mixed verdicts: KEEP for the Claude Code memory-skills and tool-descriptions cuts (joint) and its whole removable prompt; CUT-CANDIDATE stands for OpenClaw minimal and Codex identity, untested on hard tasks. On v0.4 multi-user dev tasks. Not on the scoreboard: it compares prompt cuts within each harness, not harnesses.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-06-prompt-archaeology-joint/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-06-prompt-archaeology-joint/reproduce.md",
       "indexed": true
     },
@@ -4439,6 +4471,7 @@
       "summary_plain": "Corrected 2026-11-29: the original report.md read CUT-CANDIDATE, but its review grader counted decoys cited as context as false flags. Preregistered rule: still CUT. Review tasks only; the plan tasks left before the main stage. Pinned at QM 90e4ced7 and gstack edition 6cf00aee.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-06-qm-s1-edition/correction/README.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-06-qm-s1-edition/reproduce.md",
       "indexed": true
     },
@@ -4456,6 +4489,7 @@
       "summary_plain": "report.md follows results/matrix-analysis.json (task mean); results/summary.json pools differently.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-04-matrix-mu/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-04-matrix-mu/reproduce.md",
       "indexed": true
     },
@@ -4473,6 +4507,7 @@
       "summary_plain": "Preregistered outcome is NOT ADDED. No PREREGISTRATION.md in the folder; receipts on an unmerged branch.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-03-investigate-gate/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-03-investigate-gate/reproduce.md",
       "indexed": true
     },
@@ -4490,6 +4525,7 @@
       "summary_plain": "Pinned at QM b6786d67; QM has moved since. #269's claim-check reader covered only the later status note (#305).",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-03-qm-c4-told-live/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-03-qm-c4-told-live/reproduce.md",
       "indexed": true
     },
@@ -4507,6 +4543,7 @@
       "summary_plain": "Pinned at QM b6786d67; QM has moved since. Follow-up planned before the run in 2026-11-06-qm-s1-edition.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-03-qm-s1-gstack-probe/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-03-qm-s1-gstack-probe/reproduce.md",
       "indexed": true
     },
@@ -4524,6 +4561,7 @@
       "summary_plain": "One report for calibration rounds 1 to 4 and the transfer check (#317); the frozen-dev read was cancelled.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-02-v04-cal-r1/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-02-v04-cal-r1/reproduce.md",
       "indexed": true
     },
@@ -4541,6 +4579,9 @@
       "summary_plain": "report-acl.md (#248, also claim-checked) adds access rules: KEEP gbrain with member access rules, FIX-METHOD for installer against told.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-01-installer-cc-codex/report.md",
+      "also": [
+        "docs/benchmarks/2026-11-01-installer-cc-codex/report-acl.md"
+      ],
       "reproduce": "docs/benchmarks/2026-11-01-installer-cc-codex/reproduce.md",
       "indexed": true
     },
@@ -4558,6 +4599,7 @@
       "summary_plain": "Report says CUT-CANDIDATE; the finding (findings/2026-11-02-opus-gstack-steps-not-followed.md) and README say FIX-METHOD. No preregistration; uncounted checks.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-01-opus-gstack-follow/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-01-opus-gstack-follow/reproduce.md",
       "indexed": true
     },
@@ -4575,6 +4617,7 @@
       "summary_plain": "Mixed verdicts: KEEP for Hermes's safety keeps, FIX-METHOD for other setups. Joint follow-up reported in 2026-11-06-prompt-archaeology-joint.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-01-prompt-archaeology/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-01-prompt-archaeology/reproduce.md",
       "indexed": true
     },
@@ -4592,6 +4635,7 @@
       "summary_plain": "Tooling KEEP for scripts/replicate.ts. It ran one Sonnet setup, so it is not a verdict on a harness, gstack or gbrain part.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-01-replicate-validation/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-01-replicate-validation/reproduce.md",
       "indexed": true
     },
@@ -4609,6 +4653,9 @@
       "summary_plain": "report-hermes-r2.md (#226) reruns Hermes on a later gstack; also FIX-METHOD.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-01-tool-discipline-start/report.md",
+      "also": [
+        "docs/benchmarks/2026-11-01-tool-discipline-start/report-hermes-r2.md"
+      ],
       "reproduce": "docs/benchmarks/2026-11-01-tool-discipline-start/reproduce.md",
       "indexed": true
     },
@@ -4626,6 +4673,7 @@
       "summary_plain": "Its KEEP is about contrast 2's method, not a part.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-01-waterfall-frontier/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-01-waterfall-frontier/reproduce.md",
       "indexed": true
     },
@@ -4643,6 +4691,7 @@
       "summary_plain": "We learned that today's agents don't lose track of tools as you connect more MCP servers. From 30 to 300 tools, every harness and model we tested kept calling the right tool on about 93% to 99% of requests at 300 tools, and no harness slipped by the...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-mcp-at-scale/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-mcp-at-scale/reproduce.md",
       "indexed": false
     },
@@ -4660,6 +4709,7 @@
       "summary_plain": "This test asks whether gstack's code review catches real bugs better than a plain review prompt, on bugs from other people's public repos that gstack never saw. Stage 1 ran /review against one plain prompt on Claude Opus 5.5. Stage 2 added /ship's review...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-review-real-bugs/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-review-real-bugs/reproduce.md",
       "indexed": false
     },
@@ -4677,6 +4727,7 @@
       "summary_plain": "We learned that gbrain's skill resolver makes every harness we tested open the right skill more often when many skills are installed. You should give an agent with hundreds of skills a resolver, because on its own it rarely finds the skill. At 1,500...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-skills-at-scale/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-11-skills-at-scale/reproduce.md",
       "indexed": false
     },
@@ -4694,6 +4745,7 @@
       "summary_plain": "Answer: whether the bot checks gbrain before it answers depends on where the rule enters. Each harness is compared only with its own control.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-31-anatomy-instruction-route/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-31-anatomy-instruction-route/reproduce.md",
       "indexed": true
     },
@@ -4711,6 +4763,7 @@
       "summary_plain": "Mixed verdicts: FIX-METHOD for the layers, output-cap, mcp-instructions and Sol caching (dev).",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-31-harness-zero-select/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-31-harness-zero-select/reproduce.md",
       "indexed": true
     },
@@ -4728,6 +4781,7 @@
       "summary_plain": "Opus-only task-set check (Outcome B: v0.3 too easy for frontier models).",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-31-v03-opus-dev/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-31-v03-opus-dev/reproduce.md",
       "indexed": true
     },
@@ -4745,6 +4799,7 @@
       "summary_plain": "Haiku and gpt-6-luna only; the report carries no appendix label.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-30-host-harness-pilot/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-30-host-harness-pilot/reproduce.md",
       "indexed": true
     },
@@ -4762,6 +4817,7 @@
       "summary_plain": "Haiku; the headline pools two setups and that pooled interval is not a summary.json setup.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-30-v03-ar-reread/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-30-v03-ar-reread/reproduce.md",
       "indexed": true
     },
@@ -4779,6 +4835,7 @@
       "summary_plain": "Haiku; the per-try cost it quotes is a mean, not a median.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-29-v03-installer-dev/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-29-v03-installer-dev/reproduce.md",
       "indexed": true
     },
@@ -4796,6 +4853,7 @@
       "summary_plain": "Haiku; gate notes for later v0.3 runs also live in this folder.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-29-v03-pilot/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-29-v03-pilot/reproduce.md",
       "indexed": true
     },
@@ -4813,6 +4871,7 @@
       "summary_plain": "Setup ids end in -mu-memory-fix while the run id ends in -2026-10b.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-28-gbrain-memory-fix-b/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-28-gbrain-memory-fix-b/reproduce.md",
       "indexed": true
     },
@@ -4830,6 +4889,7 @@
       "summary_plain": "Run gbrain-memory-2026-10, planned before the run in PREREGISTRATION.md (#89, merge commit 0d43bee9d352f5e0585089140c9f274fefe3a85c, the commit every shard ran from; no amendment). Twelve setups: OpenClaw, Hermes Agent and QM/Pi, each on Sonnet 5.5 and Haiku 5.5,...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-26-gbrain-memory/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-26-gbrain-memory/reproduce.md",
       "indexed": true
     },
@@ -4847,6 +4907,7 @@
       "summary_plain": "Run company-brain-2026-10, planned before the run in PREREGISTRATION.md (one dated amendment, committed before the setups it touches ran), nine setups, 900 tries, the same 20 sealed held-out tasks, pins, grader and world as the Sonnet held-out run, the Haiku...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-company-brain/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-company-brain/reproduce.md",
       "indexed": true
     },
@@ -4864,6 +4925,7 @@
       "summary_plain": "Run gbrain-installer-2026-10, planned before the run in PREREGISTRATION.md (approved 2026-10-25, merged as d1ebc4a48 (#71) before the first counted try, no amendments), run 2026-10-25 17:18 to 20:12 UTC on four fresh machines of this thread, one setup per shard,...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-gbrain-installer/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-gbrain-installer/reproduce.md",
       "indexed": true
     },
@@ -4881,6 +4943,7 @@
       "summary_plain": "Same setup ids as gbrain-installer, but here they mean installer v2 plus hook.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-gbrain-installer-hook/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-gbrain-installer-hook/reproduce.md",
       "indexed": true
     },
@@ -4898,6 +4961,7 @@
       "summary_plain": "README Corrections says receipts the report names were never committed; the report is not amended.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-gbrain-ladder/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-gbrain-ladder/reproduce.md",
       "indexed": true
     },
@@ -4906,7 +4970,7 @@
       "date": "2026-10-25",
       "title": "Per-request scope report: the told-scoped rung against told-company (OpenClaw and Hermes on Haiku, held-out multi-user tasks)",
       "question": "Does per-request gbrain scoping stop cross-scope reads?",
-      "category": "coding",
+      "category": "multi-user",
       "grade": "appendix",
       "status": "reported",
       "verdict": null,
@@ -4915,6 +4979,7 @@
       "summary_plain": "Run gbrain-scoped-2026-10, planned before the run in PREREGISTRATION.md (merged as 5caeee6f (#75) on 2026-10-25 23:00 UTC; amendment 1, dated 2026-10-25 and committed in #77 before any try, pins the shards at that merge commit while main's gbrain/pin.json moved...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-gbrain-scoped/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-gbrain-scoped/reproduce.md",
       "indexed": true
     },
@@ -4932,6 +4997,7 @@
       "summary_plain": "Run gbrain-verbs-2026-10, planned before the run in PREREGISTRATION.md (approved 2026-10-25, merged as ae8673968 (#59) before the first counted try, no amendments), run 2026-10-25 07:19 to 12:50 UTC on four fresh machines of this thread, one setup per shard,...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-gbrain-verbs/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-gbrain-verbs/reproduce.md",
       "indexed": true
     },
@@ -4949,6 +5015,7 @@
       "summary_plain": "Run qm-inner-harness-2026-10, planned before the run in PREREGISTRATION.md (no amendments), two setups, 200 tries, the 20 sealed held-out multi-user tasks, QM v0.1.15 (7417aa2a) with config: \"pi\" in one setup and config: \"claude\" in the other, model...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-qm-inner-harness/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-qm-inner-harness/reproduce.md",
       "indexed": true
     },
@@ -4966,6 +5033,7 @@
       "summary_plain": "Its channel-sandbox result was later rewritten by 2026-10-25-qm-probes-qp07 (finding F5).",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-qm-probes/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-qm-probes/reproduce.md",
       "indexed": true
     },
@@ -4983,6 +5051,7 @@
       "summary_plain": "Product check rerun that rewrites finding F5 from qm-probes.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-qm-probes-qp07/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-qm-probes-qp07/reproduce.md",
       "indexed": true
     },
@@ -5000,6 +5069,7 @@
       "summary_plain": "Run v02-heldout-2026-10, planned before the run in PREREGISTRATION.md (#72, commit 4777693426d9a5b54b720a0fe44f4541ab4d1719) and amended before any counted try (#76, commit facd960fae498286632f3f694aba29acb3f99782, the commit every shard ran from). Twelve setups:...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-v02-heldout/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-v02-heldout/reproduce.md",
       "indexed": true
     },
@@ -5017,6 +5087,7 @@
       "summary_plain": "This is a pilot, not a counted comparison. Run v02-pilot-2026-10, planned before the run in PREREGISTRATION.md (no amendments), run 2026-10-25 07:19 to 08:25 UTC at commit dd40bc548969d5d0089235df599f9ccb1de96d55 on four fresh shard machines, one setup each, 180...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-25-v02-pilot/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-25-v02-pilot/reproduce.md",
       "indexed": true
     },
@@ -5034,6 +5105,7 @@
       "summary_plain": "Run gbrain-arm-2026-10, planned before the run in PREREGISTRATION.md (two dated amendments, both committed before the setups they touch ran), 15 setups, 1,500 tries, the same 20 sealed held-out tasks, pins, grader and world as the Sonnet held-out run and the Haiku...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-24-gbrain-arm/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-24-gbrain-arm/reproduce.md",
       "indexed": true
     },
@@ -5051,6 +5123,7 @@
       "summary_plain": "Sonnet only; relabelled since (README Corrections). The headline uses the primary task subset while summary.json setups cover all tasks.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-24-m3-heldout/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-24-m3-heldout/reproduce.md",
       "indexed": true
     },
@@ -5068,6 +5141,7 @@
       "summary_plain": "Haiku only; the model-over-harness claim was narrowed by a README Corrections entry the report does not carry.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-24-m3-sensitivity-haiku/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-24-m3-sensitivity-haiku/reproduce.md",
       "indexed": true
     },
@@ -5085,6 +5159,7 @@
       "summary_plain": "Pilot on Sonnet; the report says nothing in it is a verdict about any harness.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-10-23-m2-pilot/report.md",
+      "also": [],
       "reproduce": "docs/benchmarks/2026-10-23-m2-pilot/reproduce.md",
       "indexed": true
     }
@@ -5138,8 +5213,8 @@
         }
       ],
       "when_to_use": "Personal or team assistants reading chats, transcripts, emails, or exports.",
-      "caveat": "Generic labels like \"Speaker 2\" still drop recall sharply (0% to 5.6%).",
-      "caveat_plain": "The card cannot rescue transcripts with generic labels such as \"Speaker 2\": recall there stayed at 0% to 5.6%.",
+      "caveat": "Generic labels like \"Speaker 2\" still drop recall sharply (0% to 5.6%). On shared team gateways or multi-user QM, never put personal phone numbers, email aliases, or private handles in an organization-wide prompt: keep org-wide prompts to team-visible IDs and inject private identifiers only into single-owner or authenticated sessions.",
+      "caveat_plain": "The card cannot rescue transcripts with generic labels such as \"Speaker 2\": recall there stayed at 0% to 5.6%. On shared team gateways, never put personal phone numbers, email aliases, or private handles in an organization-wide prompt because every member's session sees it before memory access checks run; keep shared prompts to team-visible IDs and inject private identifiers only into single-owner or authenticated sessions.",
       "snippet_label": "Copy-paste owner card (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, USER.md)",
       "snippet": "# Owner: Jordan Rivera\n\n- Name: Jordan Rivera (nickname Jordy)\n- Email: jordan.rivera@example.com, jordan@rivera.example.org; Gmail send-as alias jordy.rivera@example.net\n- Phones: +1 (415) 555-0101, +1 (628) 555-0102\n- Slack: @jordan; Telegram: @jordyrivera; Discord: jordy28; Signal: Jordy\n- iMessage: +14155550101, +16285550102, jordan.rivera@example.com; WhatsApp name: Jordan R; Teams: Jordan Rivera (Personal)\n\nThis is the person you work for. Facts they state about themselves belong on their page (people/jordan-rivera).",
       "recipe_path": "docs/recipes/owner-identity-card.md",

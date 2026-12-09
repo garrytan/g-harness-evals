@@ -179,6 +179,7 @@ export interface SiteStudy {
   summary_plain: string;
   superseded_by: string | null;
   report: string;
+  also: string[];
   reproduce: string | null;
   indexed: boolean;
 }
@@ -928,7 +929,7 @@ function inferCategory(folder: string, text: string, grade: SiteStudy['grade']):
   if (/review|proven-bugs/.test(f)) return 'code-review';
   if (/context-folding|waterfall|token/.test(f)) return 'context-management';
   if (/return-to-project|owner-identity|always-on-week|memory|first-wow|standing-rules|recall/.test(f)) return 'memory';
-  if (/matrix-mu|shared-brain|shared-bot|access-leaks|company-brain|multi-user|rule-placement|instruction-placement|v03|v02|m3-|harness-zero|installer|prompt-archaeology|qm-/.test(f)) {
+  if (/matrix-mu|shared-brain|shared-bot|access-leaks|company-brain|multi-user|gbrain-scoped|rule-placement|instruction-placement|v03|v02|m3-|harness-zero|installer|prompt-archaeology|qm-/.test(f)) {
     return 'multi-user';
   }
   if (/review|proven-bugs/.test(hay)) return 'code-review';
@@ -1020,6 +1021,7 @@ function compileStudies(root: string): SiteStudy[] {
       summary_plain: plainify(cleanProse(r.note ?? parsed.summary ?? r.question)),
       superseded_by: r.superseded_by,
       report: relReport,
+      also: (r.also ?? []).map((f) => `docs/benchmarks/${r.folder}/${f}`),
       reproduce: relRepro,
       indexed: true,
     });
@@ -1055,6 +1057,7 @@ function compileStudies(root: string): SiteStudy[] {
       summary_plain: plainify(parsed.summary || 'Published benchmark report under docs/benchmarks/.'),
       superseded_by: null,
       report: relReport,
+      also: [],
       reproduce: relRepro,
       indexed: false,
     });
@@ -1255,8 +1258,8 @@ function compileRecipes(root: string): SiteRecipe[] {
         },
       ],
       when_to_use: 'Personal or team assistants reading chats, transcripts, emails, or exports.',
-      caveat: `Generic labels like "Speaker 2" still drop recall sharply (${fmtGenericPct(genericLo)} to ${fmtGenericPct(genericHi)}).`,
-      caveat_plain: `The card cannot rescue transcripts with generic labels such as "Speaker 2": recall there stayed at ${fmtGenericPct(genericLo)} to ${fmtGenericPct(genericHi)}.`,
+      caveat: `Generic labels like "Speaker 2" still drop recall sharply (${fmtGenericPct(genericLo)} to ${fmtGenericPct(genericHi)}). On shared team gateways or multi-user QM, never put personal phone numbers, email aliases, or private handles in an organization-wide prompt: keep org-wide prompts to team-visible IDs and inject private identifiers only into single-owner or authenticated sessions.`,
+      caveat_plain: `The card cannot rescue transcripts with generic labels such as "Speaker 2": recall there stayed at ${fmtGenericPct(genericLo)} to ${fmtGenericPct(genericHi)}. On shared team gateways, never put personal phone numbers, email aliases, or private handles in an organization-wide prompt because every member's session sees it before memory access checks run; keep shared prompts to team-visible IDs and inject private identifiers only into single-owner or authenticated sessions.`,
       snippet_label: 'Copy-paste owner card (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, USER.md)',
       snippet_match: /^# Owner:/,
       recipe_path: 'docs/recipes/owner-identity-card.md',
@@ -1420,6 +1423,9 @@ export function buildSiteData(root: string): SiteData {
   }
   for (const s of studies) {
     if (!existsSync(join(root, s.report))) throw new Error(`Broken study report link: ${s.report}`);
+    for (const a of s.also) {
+      if (!existsSync(join(root, a))) throw new Error(`Broken follow-up report link: ${a}`);
+    }
     if (s.reproduce && !existsSync(join(root, s.reproduce))) throw new Error(`Broken reproduce link: ${s.reproduce}`);
   }
 
