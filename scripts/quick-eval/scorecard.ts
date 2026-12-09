@@ -111,17 +111,215 @@ export function wilsonCi95(passes: number, total: number): [number, number] {
   ];
 }
 
-/** Redact inline shell VAR=value assignments and secret-bearing CLI flags before persisting adapter commands. */
+const SECRET_FLAG_RE =
+  /^--?(?:[A-Za-z0-9_-]*[-_])?(?:token|key|secret|password|passwd|auth|bearer)(?:[-_][A-Za-z0-9_-]*)?$/i;
+const ATTACHED_HEADER_RE = /^-H[^=\s]+:/;
+
+function isHeaderFlag(flag: string): boolean {
+  return flag === '-H' || /^--(?:[A-Za-z0-9_-]*[-_])?headers?$/i.test(flag);
+}
+
+function findClosingQuote(input: string, quoteStart: number): number {
+  const q = input[quoteStart]!;
+  let i = quoteStart + 1;
+  while (i < input.length) {
+    if (q === '"' && input[i] === '\\' && i + 1 < input.length) {
+      i += 2;
+      continue;
+    }
+    if (input[i] === q) return i;
+    i++;
+  }
+  return -1;
+}
+
+function isSecretAssignmentOrFlagPrefix(prefix: string): boolean {
+  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(prefix)) return true;
+  const decoded = decodeShellWord(prefix);
+  if (decoded === '-H' || ATTACHED_HEADER_RE.test(decoded)) return true;
+  const eqIdx = decoded.indexOf('=');
+  if (eqIdx > 0) {
+    const flag = decoded.slice(0, eqIdx);
+    if (isHeaderFlag(flag) || SECRET_FLAG_RE.test(flag)) return true;
+  }
+  return false;
+}
+
+function readShellWord(input: string, start: number, consumeUnclosedQuote = false): number {
+  let i = start;
+  const startedWithQuote = input[start] === '"' || input[start] === "'";
+  while (i < input.length) {
+    const ch = input[i]!;
+    if (ch === '\\' && i + 1 < input.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const isSecretPrefix = isSecretAssignmentOrFlagPrefix(input.slice(start, i));
+      // Only quotes inside a quote-started word or after a secret prefix may span separators;
+      // mid-word apostrophes like "don't" stay literal so they never pair with a later quoted secret.
+      if (!consumeUnclosedQuote && !startedWithQuote && i > start && !isSecretPrefix) {
+        i++;
+        continue;
+      }
+      const closeIdx = findClosingQuote(input, i);
+      if (closeIdx >= 0) {
+        i = closeIdx + 1;
+        continue;
+      }
+      if (consumeUnclosedQuote || isSecretPrefix) {
+        return input.length;
+      }
+      i++;
+      continue;
+    }
+    if (/[\s;|&()]/.test(ch)) break;
+    i++;
+  }
+  return i;
+}
+
+function isSingleQuotedSpan(word: string): boolean {
+  if (word.length < 2) return false;
+  const q = word[0];
+  if (q !== '"' && q !== "'") return false;
+  let i = 1;
+  while (i < word.length) {
+    if (q === '"' && word[i] === '\\' && i + 1 < word.length) {
+      i += 2;
+      continue;
+    }
+    if (word[i] === q) return i === word.length - 1;
+    i++;
+  }
+  return false;
+}
+
+function decodeShellWord(word: string): string {
+  let out = '';
+  let i = 0;
+  while (i < word.length) {
+    const ch = word[i]!;
+    if (ch === "'" || ch === '"') {
+      const closeIdx = findClosingQuote(word, i);
+      if (closeIdx >= 0) {
+        if (ch === "'") {
+          out += word.slice(i + 1, closeIdx);
+        } else {
+          for (let j = i + 1; j < closeIdx; j++) {
+            if (word[j] === '\\' && j + 1 < closeIdx && '"\\$`'.includes(word[j + 1]!)) {
+              out += word[j + 1]!;
+              j++;
+            } else {
+              out += word[j]!;
+            }
+          }
+        }
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    if (ch === '\\' && i + 1 < word.length) {
+      out += word[i + 1]!;
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Quote-aware single-pass redactor for inline shell VAR=value assignments and secret-bearing CLI
+ * flags (including -H/--header) before persisting adapter commands.
+ */
 export function sanitizeAdapterLabel(adapter: string): string {
-  return adapter
-    .replace(
-      /(^|[\s;|&()])([A-Za-z_][A-Za-z0-9_]*)=(?:"[^"]*"|'[^']*'|[^\s;|&()]+)/g,
-      '$1$2=[REDACTED]',
-    )
-    .replace(
-      /(^|[\s;|&()])(--?(?:[A-Za-z0-9_-]*[-_])?(?:token|key|secret|password|passwd|auth|bearer)(?:[-_][A-Za-z0-9_-]*)?)(=|\s+)(?:"[^"]*"|'[^']*'|(?!--)[^\s;|&()]+)/gi,
-      '$1$2$3[REDACTED]',
-    );
+  let out = '';
+  let i = 0;
+  while (i < adapter.length) {
+    const ch = adapter[i]!;
+    if (/[\s;|&()]/.test(ch)) {
+      out += ch;
+      i++;
+      continue;
+    }
+
+    const end = readShellWord(adapter, i);
+    const word = adapter.slice(i, end);
+
+    const envMatch = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(word);
+    if (envMatch) {
+      out += `${envMatch[1]}=[REDACTED]`;
+      i = end;
+      continue;
+    }
+
+    const decodedWord = decodeShellWord(word);
+
+    if (
+      (word.length > 2 && word.startsWith('-H') && (word[2] === '"' || word[2] === "'")) ||
+      ATTACHED_HEADER_RE.test(decodedWord)
+    ) {
+      out += '-H [REDACTED]';
+      i = end;
+      continue;
+    }
+
+    const eqIdx = decodedWord.indexOf('=');
+    if (eqIdx > 0) {
+      const flag = decodedWord.slice(0, eqIdx);
+      if (isHeaderFlag(flag) || SECRET_FLAG_RE.test(flag)) {
+        out += `${flag}=[REDACTED]`;
+        i = end;
+        continue;
+      }
+    }
+
+    if (isHeaderFlag(decodedWord) || SECRET_FLAG_RE.test(decodedWord)) {
+      const wsMatch = /^\s+/.exec(adapter.slice(end));
+      if (wsMatch) {
+        const valStart = end + wsMatch[0].length;
+        if (valStart < adapter.length && !/[\s;|&()]/.test(adapter[valStart]!)) {
+          const valEnd = readShellWord(adapter, valStart, true);
+          const valWord = adapter.slice(valStart, valEnd);
+          const isQuotedVal = valWord.startsWith('"') || valWord.startsWith("'");
+          if (isQuotedVal || !decodeShellWord(valWord).startsWith('--')) {
+            out += `${word}${wsMatch[0]}[REDACTED]`;
+            i = valEnd;
+            continue;
+          }
+        }
+      }
+      out += word;
+      i = end;
+      continue;
+    }
+
+    if (isSingleQuotedSpan(word)) {
+      const q = word[0]!;
+      if (q === '"') {
+        const cleaned = sanitizeAdapterLabel(decodedWord);
+        out += cleaned !== decodedWord ? JSON.stringify(cleaned) : word;
+      } else {
+        out += `${q}${sanitizeAdapterLabel(word.slice(1, -1))}${q}`;
+      }
+      i = end;
+      continue;
+    }
+
+    if ((word[0] === '"' || word[0] === "'") && word.length >= 2) {
+      if (decodedWord.length < word.length && sanitizeAdapterLabel(decodedWord) !== decodedWord) {
+        out += '[REDACTED]';
+        i = end;
+        continue;
+      }
+    }
+
+    out += word;
+    i = end;
+  }
+  return out;
 }
 
 function roundNum(value: number, digits = 4): number {

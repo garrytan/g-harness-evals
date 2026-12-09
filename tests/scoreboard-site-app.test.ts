@@ -142,12 +142,22 @@ describe('site browser script', () => {
     expect(p.el('sort-select').innerHTML).toContain(', lowest first');
   });
 
-  test('a report list opened before the data arrives fills in afterwards', async () => {
+  test('a report list opened before the data arrives fills in afterwards and links reports.json also follow-ups', async () => {
     const p = page();
     p.el('reports').open = true;
     await p.settle();
     expect(p.el('report-count').textContent).toBe(`${data.studies.length} of ${data.studies.length} reports`);
     expect(p.el('report-list').innerHTML).toContain('report-item');
+    expect(p.el('report-list').innerHTML).toContain('docs/benchmarks/2026-11-01-installer-cc-codex/report-acl.md');
+    expect(p.el('report-list').innerHTML).toContain('Follow-up: report-acl');
+    expect(p.el('report-list').innerHTML).toContain('docs/benchmarks/2026-11-01-tool-discipline-start/report-hermes-r2.md');
+    expect(p.el('report-list').innerHTML).toContain('Follow-up: report-hermes-r2');
+
+    // Searching by follow-up filename matches its parent study row
+    p.el('report-search').value = 'report-acl';
+    p.el('report-search').fire('input');
+    expect(p.el('report-count').textContent).toBe(`1 of ${data.studies.length} reports`);
+    expect(p.el('report-list').innerHTML).toContain('2026-11-01-installer-cc-codex/report-acl.md');
   });
 
   test('a failed data load says so in the comparison and in the report list', async () => {

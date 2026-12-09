@@ -651,7 +651,7 @@
               <li><span class="result-value">49.6% to 77.0%</span><span class="result-outcome">Owner facts recalled in Claude Code with the gbrain memory database, without and with the card <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-06-owner-identity-b2/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
               <li><span class="result-value">0.63% (19/3,017; 95% range 0.2% to 2.0%)</span><span class="result-outcome">Facts filed on the wrong owner, plain notes plus the card, all 6 setups <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-06-owner-identity-b2/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
             </ul>
-            <p class="recipe-caveat"><strong>Watch out:</strong> The card cannot rescue transcripts with generic labels such as &quot;Speaker 2&quot;: recall there stayed at 0% to 5.6%.</p>
+            <p class="recipe-caveat"><strong>Watch out:</strong> The card cannot rescue transcripts with generic labels such as &quot;Speaker 2&quot;: recall there stayed at 0% to 5.6%. On shared team gateways, never put personal phone numbers, email aliases, or private handles in an organization-wide prompt because every member's session sees it before memory access checks run; keep shared prompts to team-visible IDs and inject private identifiers only into single-owner or authenticated sessions.</p>
             <details class="snippet">
               <summary>Copy-paste owner card (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, USER.md)</summary>
               <div class="snippet-body">

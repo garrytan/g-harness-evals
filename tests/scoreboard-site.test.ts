@@ -241,7 +241,38 @@ describe('scoreboard site generator', () => {
     expect(pmnRec.snippet).not.toContain('/workspace/');
     expect(pmnRec.alt_snippet).toContain('AGENTS.md at the repository root');
     expect(pmnRec.alt_snippet).not.toContain('/workspace/');
-    expect(data.recipes.find((r) => r.slug === 'owner-identity-card')!.snippet).toContain('# Owner:');
+    const oiRec = data.recipes.find((r) => r.slug === 'owner-identity-card')!;
+    expect(oiRec.snippet).toContain('# Owner:');
+    expect(oiRec.caveat).toContain('shared team gateways');
+    expect(oiRec.caveat_plain).toContain('shared team gateways');
+    expect(oiRec.caveat_plain).toContain('organization-wide prompt');
+
+    // Regression check: plain review-proven-bugs rows never show a gstack version pill; installed/told rows do
+    for (const r of reviewBench.rows) {
+      if (r.id.endsWith('-plain')) {
+        expect(r.version).not.toContain('gstack v1.105.4.0');
+      } else {
+        expect(r.version).toBe('gstack v1.105.4.0');
+      }
+    }
+
+    // 2026-10-25-gbrain-scoped categorizes under multi-user, and reports.json 'also' follow-ups surface on SiteStudy
+    const gbrainScoped = data.studies.find((s) => s.folder === '2026-10-25-gbrain-scoped')!;
+    expect(gbrainScoped.category).toBe('multi-user');
+    const installerStudy = data.studies.find((s) => s.folder === '2026-11-01-installer-cc-codex')!;
+    expect(installerStudy.also).toEqual(['docs/benchmarks/2026-11-01-installer-cc-codex/report-acl.md']);
+    const startStudy = data.studies.find((s) => s.folder === '2026-11-01-tool-discipline-start')!;
+    expect(startStudy.also).toEqual(['docs/benchmarks/2026-11-01-tool-discipline-start/report-hermes-r2.md']);
+
+    // Recipe docs preserve grace-period / requester_scope_required note and bounded readSync snippet
+    const ruleDoc = readFileSync(join(ROOT, 'docs/recipes/rule-placement-and-hooks.md'), 'utf8');
+    expect(ruleDoc).toContain('access.serves_since');
+    expect(ruleDoc).toContain('14-day');
+    expect(ruleDoc).toContain('requester_scope_required');
+    const foldDoc = readFileSync(join(ROOT, 'docs/recipes/context-folding.md'), 'utf8');
+    expect(foldDoc).toContain('readSync(');
+    expect(foldDoc).not.toContain('readFileSync(');
+
     const foldRec = data.recipes.find((r) => r.slug === 'context-folding')!;
     expect(foldRec.snippet).toContain('"he-fold"');
     expect(foldRec.snippet).toContain('"contextEngine"');
@@ -257,6 +288,7 @@ describe('scoreboard site generator', () => {
     }
     for (const s of data.studies) {
       expect(existsSync(join(ROOT, s.report))).toBe(true);
+      for (const a of s.also) expect(existsSync(join(ROOT, a))).toBe(true);
       if (s.reproduce) expect(existsSync(join(ROOT, s.reproduce))).toBe(true);
     }
     for (const r of data.recipes) {
@@ -311,7 +343,7 @@ describe('scoreboard site generator', () => {
       needs?: string;
       'runs-on': string;
       permissions?: Record<string, string>;
-      steps: { uses?: string; run?: string; with?: Record<string, unknown> }[];
+      steps: { uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> }[];
     };
     const wf = Bun.YAML.parse(wfText) as {
       permissions: Record<string, string>;
@@ -325,9 +357,13 @@ describe('scoreboard site generator', () => {
     expect(wf.jobs.build.permissions).toEqual({ contents: 'read' });
     expect(wf.jobs.build.if).toContain("refs/heads/main");
     expect(wf.jobs.build['runs-on']).toBe('ubuntu-latest');
+    const buildGuardIdx = wf.jobs.build.steps.findIndex((s) => s.run?.includes('git ls-remote') && s.run?.includes('refs/heads/main'));
     const checkStepIdx = wf.jobs.build.steps.findIndex((s) => s.run?.includes('build-site.ts --check'));
     const uploadIdx = wf.jobs.build.steps.findIndex((s) => s.uses?.startsWith('actions/upload-pages-artifact@'));
-    expect(checkStepIdx).toBeGreaterThanOrEqual(0);
+    expect(buildGuardIdx).toBeGreaterThanOrEqual(0);
+    expect(wf.jobs.build.steps[buildGuardIdx]?.env?.EXPECTED_SHA).toBe('${{ github.sha }}');
+    expect(wf.jobs.build.steps[buildGuardIdx]?.run).not.toContain('${{');
+    expect(checkStepIdx).toBeGreaterThan(buildGuardIdx);
     expect(uploadIdx).toBeGreaterThan(checkStepIdx);
     expect(wf.jobs.build.steps[uploadIdx]?.with?.path).toBe('docs/site');
 
@@ -335,8 +371,14 @@ describe('scoreboard site generator', () => {
     expect(wf.jobs.deploy.permissions).toEqual({ pages: 'write', 'id-token': 'write' });
     expect(wf.jobs.deploy.if).toContain("refs/heads/main");
     expect(wf.jobs.deploy['runs-on']).toBe('ubuntu-latest');
-    expect(wf.jobs.deploy.steps.length).toBe(1);
-    expect(wf.jobs.deploy.steps[0]?.uses).toMatch(/^actions\/deploy-pages@[0-9a-f]{40}$/);
+    expect(wf.jobs.deploy.steps.length).toBe(2);
+    expect(wf.jobs.deploy.steps[0]?.uses).toBeUndefined();
+    expect(wf.jobs.deploy.steps[0]?.env?.EXPECTED_SHA).toBe('${{ github.sha }}');
+    expect(wf.jobs.deploy.steps[0]?.run).toContain('git ls-remote');
+    expect(wf.jobs.deploy.steps[0]?.run).toContain('refs/heads/main');
+    expect(wf.jobs.deploy.steps[0]?.run).not.toContain('${{');
+    expect(wf.jobs.deploy.steps[0]?.run).not.toContain('bun');
+    expect(wf.jobs.deploy.steps[1]?.uses).toMatch(/^actions\/deploy-pages@[0-9a-f]{40}$/);
     expect(wfText).not.toContain('enablement:');
 
     for (const step of [...wf.jobs.build.steps, ...wf.jobs.deploy.steps]) {

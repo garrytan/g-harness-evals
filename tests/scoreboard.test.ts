@@ -646,6 +646,8 @@ describe('reports index', () => {
     expect(page).toContain('| [2026-10-24-m3-heldout](benchmarks/2026-10-24-m3-heldout/report.md) ([reproduce](benchmarks/2026-10-24-m3-heldout/reproduce.md)) |');
     const m3 = doc.reports.find((r) => r.folder === '2026-10-24-m3-heldout')!;
     expect(() => validateReports({ ...doc, reports: [{ ...m3, reproduce: '../x.md' }] }, 'fixture')).toThrow(/reproduce must be a \.md file name in the run folder/);
+    expect(() => validateReports({ ...doc, reports: [{ ...m3, also: ['../escape.md'] }] }, 'fixture')).toThrow(/also must be a list of \.md file names in the run folder/);
+    expect(() => validateReports({ ...doc, reports: [{ ...m3, also: ['not-markdown.txt'] }] }, 'fixture')).toThrow(/also must be a list of \.md file names in the run folder/);
     expect(existsSync(join(root, 'docs/benchmarks', m3.folder, m3.reproduce!))).toBe(true);
   });
 

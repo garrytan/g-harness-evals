@@ -722,7 +722,8 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     var list = all.filter(function (s) {
       if (outcome !== 'all' && (s.verdict || 'none') !== outcome) return false;
       if (!q) return true;
-      return (s.title + ' ' + s.question + ' ' + s.summary_plain + ' ' + s.folder).toLowerCase().indexOf(q) >= 0;
+      var alsoText = s.also && s.also.length ? ' ' + s.also.join(' ') : '';
+      return (s.title + ' ' + s.question + ' ' + s.summary_plain + ' ' + s.folder + alsoText).toLowerCase().indexOf(q) >= 0;
     });
     el('report-count').textContent = list.length + ' of ' + all.length + ' reports';
     el('report-list').innerHTML = list.map(function (s) {
@@ -730,9 +731,14 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
       var tags = (s.verdict ? '<span class="tag ' + (s.verdict === 'KEEP' ? '' : 'tag-warn') + '">' + esc(OUTCOMES[s.verdict] || s.verdict) + '</span>' : '') +
         (s.grade === 'appendix' ? '<span class="tag tag-neutral">Older models</span>' : '') +
         (s.superseded_by ? '<span class="tag tag-neutral">Replaced by a newer run</span>' : '');
+      var followUps = (s.also || []).map(function (p) {
+        var name = (p.split('/').pop() || p).replace(/\.md$/, '');
+        return '<a href="' + esc(base + p) + '" target="_blank" rel="noopener noreferrer">Follow-up: ' + esc(name) + '</a>';
+      }).join('');
       return '<article class="report-item"><div class="report-meta"><span>' + esc(s.date) + '</span>' + tags + '</div>' +
         '<h4>' + esc(s.title) + '</h4><p>' + esc(s.summary_plain) + '</p>' +
         '<div class="report-meta"><a href="' + esc(base + s.report) + '" target="_blank" rel="noopener noreferrer">Report</a>' +
+        followUps +
         (s.reproduce ? '<a href="' + esc(base + s.reproduce) + '" target="_blank" rel="noopener noreferrer">How to reproduce</a>' : '') + '</div></article>';
     }).join('');
   }

@@ -9,6 +9,8 @@ import {
   checkAdapterCommand,
   gradeTask,
   prepareTaskWorkspace,
+  resolveDirectAdapterArgs,
+  resolveShellLeadingPaths,
 } from '../scripts/quick-eval/adapter.ts';
 import { CliUsageError, parseQuickEvalArgs } from '../scripts/quick-eval/cli.ts';
 import {
@@ -966,5 +968,172 @@ SOLUTION
     expect(ctxReadme).toContain('solve()');
     expect(ctxReadme).toContain(`taskId: '${ctxTask.id}'`);
     expect(ctxReadme).toContain("status: 'fixed'");
+  });
+
+  test('resolves shell-mode SCRIPT_RUNNERS entry script, restricts direct-mode script rewrite to index 0, and redacts -H/--header flags', () => {
+    const tmp = makeTempDir('quick-eval-polish-');
+    const runnerScript = join(tmp, 'my_agent.ts');
+    writeFileSync(
+      runnerScript,
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "const taskId = process.env.QUICK_EVAL_TASK_ID ?? 'unknown';",
+        "writeFileSync('solution.ts', `export function solve() { return { taskId: ${JSON.stringify(taskId)}, status: 'fixed' }; }\\n`);",
+      ].join('\n') + '\n',
+    );
+    const spacedScript = join(tmp, 'my agent.py');
+    writeFileSync(spacedScript, 'print("ok")\n');
+    const decoyPkg = join(tmp, 'package.json');
+    writeFileSync(decoyPkg, '{"caller": true}\n');
+
+    // 1. Shell-mode SCRIPT_RUNNERS entry-script resolution (matching docs/test-your-harness.md).
+    expect(resolveShellLeadingPaths('bun ./my_agent.ts --dir {workspace} --prompt {prompt}', tmp)).toBe(
+      `bun '${runnerScript}' --dir {workspace} --prompt {prompt}`,
+    );
+    expect(resolveShellLeadingPaths('FOO=1 /usr/bin/python3 "./my agent.py" ./package.json && true', tmp)).toBe(
+      `FOO=1 /usr/bin/python3 '${spacedScript}' ./package.json && true`,
+    );
+    expect(resolveShellLeadingPaths('"/path/with spaces/python3" ./my_agent.ts --dir {workspace}', tmp)).toBe(
+      `"/path/with spaces/python3" '${runnerScript}' --dir {workspace}`,
+    );
+    const parenDir = join(tmp, 'dir (1)');
+    mkdirSync(parenDir, { recursive: true });
+    const parenExe = join(parenDir, 'run.sh');
+    writeFileSync(parenExe, '#!/bin/sh\nexit 0\n');
+    expect(resolveShellLeadingPaths('"./dir (1)/run.sh" --dir {workspace}', tmp)).toBe(
+      `'${parenExe}' --dir {workspace}`,
+    );
+    // Flags before a relative operand or non-runner leading commands must NEVER rewrite workspace paths.
+    expect(resolveShellLeadingPaths('python3 -c ./package.json && true', tmp)).toBe('python3 -c ./package.json && true');
+    expect(resolveShellLeadingPaths('sh -c ./package.json', tmp)).toBe('sh -c ./package.json');
+    expect(resolveShellLeadingPaths('cd {workspace} && bun ./my_agent.ts', tmp)).toBe(
+      'cd {workspace} && bun ./my_agent.ts',
+    );
+    expect(resolveShellLeadingPaths('bun ./missing_script.ts --dir {workspace}', tmp)).toBe(
+      'bun ./missing_script.ts --dir {workspace}',
+    );
+
+    // End-to-end shell-mode execution with SCRIPT_RUNNERS + relative ./script path from callerCwd.
+    const shellOut = join(tmp, 'shell-runner-out');
+    const relScript = relative(REPO_ROOT, runnerScript);
+    const relFromRepo = relScript.startsWith('.') ? relScript : `./${relScript}`;
+    const shellRun = runCli([
+      '--adapter',
+      `bun ${relFromRepo} --dir {workspace} --prompt {prompt}`,
+      '--suite',
+      'coding',
+      '--mock',
+      '--cap',
+      '2',
+      '--out',
+      shellOut,
+      '--json',
+    ]);
+    expect(shellRun.status).toBe(0);
+    const shellCard = JSON.parse(shellRun.stdout) as QuickEvalScorecard;
+    expect(shellCard.summary.passed).toBe(4);
+
+    // 2. Direct-mode SCRIPT_RUNNERS resolves strictly the single entry-script operand (supporting
+    // runner subcommands like bun/deno/uv run and known interpreter switches like python3 -u) while
+    // leaving inline-code flags (-c/-e), unknown flag operands, and script arguments untouched.
+    const directScript = resolveDirectAdapterArgs('python3', ['./my_agent.ts', '--file', './package.json'], tmp);
+    expect(directScript.resolvedExe).toBe('python3');
+    expect(directScript.resolvedBaseArgs).toEqual([runnerScript, '--file', './package.json']);
+
+    const directSwitch = resolveDirectAdapterArgs('python3', ['-u', './my_agent.ts', '--file', './package.json'], tmp);
+    expect(directSwitch.resolvedBaseArgs).toEqual(['-u', runnerScript, '--file', './package.json']);
+
+    const directBunRun = resolveDirectAdapterArgs('bun', ['run', './my_agent.ts', './package.json'], tmp);
+    expect(directBunRun.resolvedBaseArgs).toEqual(['run', runnerScript, './package.json']);
+
+    const directDenoRun = resolveDirectAdapterArgs('deno', ['run', '--allow-all', './my_agent.ts', './package.json'], tmp);
+    expect(directDenoRun.resolvedBaseArgs).toEqual(['run', '--allow-all', runnerScript, './package.json']);
+
+    const directNodeImport = resolveDirectAdapterArgs('node', ['--import', 'tsx', './my_agent.ts', './package.json'], tmp);
+    expect(directNodeImport.resolvedBaseArgs).toEqual(['--import', 'tsx', runnerScript, './package.json']);
+
+    const directMissingEntry = resolveDirectAdapterArgs('python3', ['./missing.py', './package.json'], tmp);
+    expect(directMissingEntry.resolvedBaseArgs).toEqual(['./missing.py', './package.json']);
+
+    const directUnknownFlag = resolveDirectAdapterArgs('python3', ['--unknown-flag', './package.json'], tmp);
+    expect(directUnknownFlag.resolvedBaseArgs).toEqual(['--unknown-flag', './package.json']);
+
+    const directShC = resolveDirectAdapterArgs('sh', ['-c', './package.json'], tmp);
+    expect(directShC.resolvedBaseArgs).toEqual(['-c', './package.json']);
+
+    const directPyC = resolveDirectAdapterArgs('python3', ['-c', './package.json'], tmp);
+    expect(directPyC.resolvedBaseArgs).toEqual(['-c', './package.json']);
+
+    // 3. -H / --header redaction in sanitizeAdapterLabel (preserving lowercase -h and non-secret flags).
+    expect(
+      sanitizeAdapterLabel(
+        'curl -H "Authorization: Bearer sk-123" -H \'x-api-key: secret\' --header="Cookie: session=abc123" --header X-Custom:val -h --max-output-tokens 128000 https://api.example.com',
+      ),
+    ).toBe(
+      'curl -H [REDACTED] -H [REDACTED] --header=[REDACTED] --header [REDACTED] -h --max-output-tokens 128000 https://api.example.com',
+    );
+    expect(sanitizeAdapterLabel('curl -H"Authorization: Bearer tok" --http-header "X-Key: a=b" -H --verbose')).toBe(
+      'curl -H [REDACTED] --http-header [REDACTED] -H --verbose',
+    );
+    expect(sanitizeAdapterLabel('API_TOKEN=topsecret curl -H "Cookie: sid=1" --token="t=2"')).toBe(
+      'API_TOKEN=[REDACTED] curl -H [REDACTED] --token=[REDACTED]',
+    );
+    // Quoted assignments containing -H/--header flags must remain completely opaque (never split the quote).
+    expect(sanitizeAdapterLabel("ADAPTER_CMD='curl https://api.example.com --token=hidden -H X-Foo:bar' ./wrapper")).toBe(
+      'ADAPTER_CMD=[REDACTED] ./wrapper',
+    );
+    expect(sanitizeAdapterLabel('ADAPTER_CMD="curl https://api.example.com --header X-Foo:bar" ./wrapper')).toBe(
+      'ADAPTER_CMD=[REDACTED] ./wrapper',
+    );
+    // Standalone quoted shell command strings (including backslash-escaped inner double quotes) still redact cleanly.
+    expect(sanitizeAdapterLabel("sh -c \"API_KEY=secret curl -H 'Authorization: Bearer tok' https://api.example.com\"")).toBe(
+      'sh -c "API_KEY=[REDACTED] curl -H [REDACTED] https://api.example.com"',
+    );
+    expect(sanitizeAdapterLabel('sh -c "FOO=\\"AAA BBB\\" ./run"')).toBe('sh -c "FOO=[REDACTED] ./run"');
+    expect(sanitizeAdapterLabel('sh -c "curl -H \\"Authorization: Bearer secret\\""')).toBe('sh -c "curl -H [REDACTED]"');
+    // Quoted secret values starting with -- still redact, while unquoted flags like --verbose stay intact.
+    expect(sanitizeAdapterLabel('agent --password "--secret-val" --token \'--tok\' -H --verbose')).toBe(
+      'agent --password [REDACTED] --token [REDACTED] -H --verbose',
+    );
+    // Unbalanced quotes in non-secret words must not blind redaction of later flags/assignments,
+    // while unclosed quotes inside a secret assignment or header value fail closed.
+    expect(sanitizeAdapterLabel("echo don't; API_KEY=abc123")).toBe("echo don't; API_KEY=[REDACTED]");
+    expect(sanitizeAdapterLabel("echo don't; API_KEY='abc123'")).toBe("echo don't; API_KEY=[REDACTED]");
+    expect(sanitizeAdapterLabel("node run.js --note don't --token abc123")).toBe("node run.js --note don't --token [REDACTED]");
+    expect(sanitizeAdapterLabel("node run.js --note don't --token 'abc123'")).toBe("node run.js --note don't --token [REDACTED]");
+    expect(sanitizeAdapterLabel("API_KEY='unclosed secret value")).toBe('API_KEY=[REDACTED]');
+    expect(sanitizeAdapterLabel('curl -H "Authorization: Bearer unclosed')).toBe('curl -H [REDACTED]');
+    // Unquoted and quoted attached -H<Header>:<val> are redacted while -Host=host:port stays intact.
+    expect(sanitizeAdapterLabel('curl -HX-Api-Key:abc123 -Host example.com')).toBe('curl -H [REDACTED] -Host example.com');
+    expect(sanitizeAdapterLabel('curl -HAuthorization:"Bearer sk-live-xyz" https://x')).toBe('curl -H [REDACTED] https://x');
+    expect(sanitizeAdapterLabel('curl -HX.Api:secret123 -HX+Token:abc https://x')).toBe('curl -H [REDACTED] -H [REDACTED] https://x');
+    expect(sanitizeAdapterLabel('cmd -Host=example.com:8080')).toBe('cmd -Host=example.com:8080');
+    // Quoted secret/header flags with separate values are classified via decoded argv flags.
+    expect(sanitizeAdapterLabel('curl "-H" "Authorization: Bearer sk-123" "--token" secret123 https://x')).toBe(
+      'curl "-H" [REDACTED] "--token" [REDACTED] https://x',
+    );
+    // Composite concatenated quoted shell words containing secrets fail closed to [REDACTED].
+    expect(sanitizeAdapterLabel("sh -c 'curl --token secret'\" && echo done\"")).toBe('sh -c [REDACTED]');
+    expect(sanitizeAdapterLabel("sh -c 'curl --token'' secret'")).toBe('sh -c [REDACTED]');
+    expect(sanitizeAdapterLabel("sh -c 'curl --token '\"secret\"")).toBe('sh -c [REDACTED]');
+    expect(sanitizeAdapterLabel("sh -c 'echo don'\\''t; API_KEY=secret'")).toBe('sh -c [REDACTED]');
+    expect(sanitizeAdapterLabel('echo "hello "\'world\'')).toBe('echo "hello "\'world\'');
+
+    // Verify --dry-run JSON output persists redacted -H / --header values cleanly.
+    const dryRes = runCli([
+      '--adapter',
+      'sh -c "echo ok" -H "Authorization: Bearer supersecret" --header="X-Api-Key: secret2"',
+      '--suite',
+      'coding',
+      '--dry-run',
+      '--cap',
+      '2',
+      '--json',
+    ]);
+    expect(dryRes.status).toBe(0);
+    expect(dryRes.stdout).not.toContain('supersecret');
+    expect(dryRes.stdout).not.toContain('secret2');
+    expect(dryRes.stdout).toContain('-H [REDACTED]');
+    expect(dryRes.stdout).toContain('--header=[REDACTED]');
   });
 });

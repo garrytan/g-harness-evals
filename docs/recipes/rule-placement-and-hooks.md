@@ -82,7 +82,7 @@ readable_by:
 ---
 ```
 
-If a team bot connects with one shared key and cannot impersonate individual requesters, keep multi-user refusal enabled so unbound reads fail closed rather than leaking private pages.
+If a team bot connects with one shared key and cannot impersonate individual requesters, keep multi-user refusal enabled so unbound reads fail closed with `requester_scope_required` rather than leaking private pages. Note that gbrain applies a 14-day migration grace period tracked by `access.serves_since` after marking a brain to serve several people; during that window unbound tokens are still allowed unless you backdate `access.serves_since` past 14 days (the benchmark set it 15 days back) to enforce refusal immediately.
 
 ---
 
