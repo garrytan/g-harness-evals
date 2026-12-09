@@ -415,6 +415,16 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
     const imgBound = boundedInputTokens(priceRequest('https://api.anthropic.com/v1/messages', imgBody)!, imgBody);
     expect(imgBound).toBeGreaterThanOrEqual(120_000);
 
+    // 4d. Small inline images (ten 32x32 PNGs at 244 base64 chars each) reserve >= 2,580 Gemini image tokens
+    const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAACXBIWXMAAAsTAAALEwEAmpwYAAAA' + 'A'.repeat(168);
+    expect(tinyPng.length).toBe(244);
+    const tinyGemBody = {
+      contents: [{ role: 'user', parts: Array.from({ length: 10 }, () => ({ inlineData: { mimeType: 'image/png', data: tinyPng } })) }],
+      generationConfig: { maxOutputTokens: 1, thinkingConfig: { thinkingBudget: 0 } },
+    };
+    const tinyGemPrice = priceRequest('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', tinyGemBody)!;
+    expect(boundedInputTokens(tinyGemPrice, tinyGemBody)).toBeGreaterThanOrEqual(2_580);
+
     // 5. Gemini SSE stream where chunk 2 adds generated text + finishReason WITHOUT camelCase usageMetadata (including
     //    unpriceable snake_case usage_metadata) must be flagged incomplete so stale chunk 1 usage is never settled
     const staleSse = [
@@ -670,6 +680,8 @@ describe('Google HTTP 200 promptFeedback.blockReason zero-usage $0 settlement vs
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokensDetails: [{ modality: 'TEXT', tokenCount: 32 }] } }, '')).toBeNull();
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { candidatesTokensDetails: [{ modality: 'TEXT', tokenCount: 1 }] } }, '')).toBeNull();
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: '12' } }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: ' ' } }, '')).toBeNull();
+    expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: '' } }, '')).toBeNull();
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: 'unexpected' }, '')).toBeNull();
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: [] }, '')).toBeNull();
     expect(unbilledAnswer('google', 200, { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: true } }, '')).toBeNull();

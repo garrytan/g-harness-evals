@@ -49,18 +49,10 @@ export type InFlightBound = number | 'largest' | 'all' | 'requested';
  *  writes more bills up to (its output - 16,384) x the output rate above what the guard counted. */
 export const REQUESTED_OUTPUT: Readonly<Record<string, number>> = { 'openai:gpt-6.2-sol': 16_384, 'openai:gpt-6.2-astra': 16_384 };
 
-/** Conservative bytes-per-input-token ratio for Codex CLI JSON request bodies on REQUESTED_OUTPUT routes. The metering
- *  proxy reserves 1 JSON byte as 1 input token (metering-proxy.ts Buffer.byteLength + 64), which inflates input by ~4.6x
- *  and falsely trips OpenAI's 272k long-prompt cliff at ~65k real tokens ($13.15-$28.31 reserved vs $0.05-$0.38 actual).
- *  Across all 3,411 pilot Codex requests (602 gpt-6.2-astra, 2,809 gpt-6.2-sol), empirical bytes/token ranged from 3.90
- *  to 5.67 (median 4.62), 0 crossed 272k real tokens, and pricing ceil(bytes / 4) + 16,384 output stays >= 2.4x above
- *  actual spend on every request while still charging long-prompt rates when estimated real input exceeds 272k tokens. */
-export const REQUESTED_BYTES_PER_TOKEN = 4;
-
 /** One open reservation sized by what its request actually asks for. On a REQUESTED_OUTPUT route whose reservation holds
- *  the lease's whole output cap, we invert metering-proxy.ts's byte-level reservationUsd to recover body bytes, estimate
- *  real input tokens at REQUESTED_BYTES_PER_TOKEN, select short vs long-prompt rates on those estimated input tokens, and
- *  price the output share at the route's bound. Anything else keeps its reservation (its own stated limit or small cap). */
+ *  the lease's whole output cap, metering-proxy.ts reserves `boundedInputTokens` directly in tokens (not raw bytes), so
+ *  we invert `reservationUsd` to recover those bounded input tokens, select short vs long-prompt rates on them, and price
+ *  only the output share at the route's bound. Anything else keeps its reservation (its own stated limit or small cap). */
 export function requestedUsd(e: Pick<LedgerEntry, 'description' | 'reserved_usd' | 'created_at'>, capTokens: number | null): number {
   const model = /^\S+/.exec(e.description)?.[0] ?? '';
   const bound = REQUESTED_OUTPUT[model];
@@ -71,19 +63,19 @@ export function requestedUsd(e: Pick<LedgerEntry, 'description' | 'reserved_usd'
   const shortOut = rates.output;
   if (!(shortIn > 0)) return e.reserved_usd;
   const lp = rates.long_prompt;
-  let bodyBytes: number;
+  let reservedInputTokens: number;
   if (lp) {
     const longIn = Math.max(lp.cache_write ?? 0, lp.input);
     const longOut = lp.output;
     const longFloor = (lp.threshold_tokens * longIn + capTokens * longOut) / 1e6;
-    if (longIn > 0 && e.reserved_usd > longFloor) bodyBytes = (e.reserved_usd * 1e6 - capTokens * longOut) / longIn;
-    else if (e.reserved_usd >= (capTokens * shortOut) / 1e6) bodyBytes = (e.reserved_usd * 1e6 - capTokens * shortOut) / shortIn;
+    if (longIn > 0 && e.reserved_usd > longFloor) reservedInputTokens = (e.reserved_usd * 1e6 - capTokens * longOut) / longIn;
+    else if (e.reserved_usd >= (capTokens * shortOut) / 1e6) reservedInputTokens = (e.reserved_usd * 1e6 - capTokens * shortOut) / shortIn;
     else return e.reserved_usd;
   } else {
     if (e.reserved_usd < (capTokens * shortOut) / 1e6) return e.reserved_usd;
-    bodyBytes = (e.reserved_usd * 1e6 - capTokens * shortOut) / shortIn;
+    reservedInputTokens = (e.reserved_usd * 1e6 - capTokens * shortOut) / shortIn;
   }
-  const estInputTokens = Math.ceil(Math.max(0, bodyBytes) / REQUESTED_BYTES_PER_TOKEN);
+  const estInputTokens = Math.ceil(Math.max(0, reservedInputTokens));
   const useLong = !!lp && estInputTokens > lp.threshold_tokens;
   const effIn = useLong ? Math.max(lp!.cache_write ?? 0, lp!.input) : shortIn;
   const effOut = useLong ? lp!.output : shortOut;

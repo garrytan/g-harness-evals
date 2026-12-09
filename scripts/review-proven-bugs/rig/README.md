@@ -168,10 +168,9 @@ worst case can't stop a counted run partway:
   request's own output limit when it states one, and Claude Code always does (Anthropic's API requires `max_tokens`). So
   a reservation is kept as it is, except on a `REQUESTED_OUTPUT` route (the Codex CLI models, `gpt-6.2-sol` and
   `gpt-6.2-astra`). On those routes, when the reservation holds the lease's whole cap, `requestedUsd` inverts the proxy's
-  byte-level reservation (1 JSON byte = 1 token, which trips OpenAI's 272k long-prompt cliff at ~65k real tokens) to
-  recover body bytes, estimates real input tokens at `REQUESTED_BYTES_PER_TOKEN = 4` (empirical min 3.90 across 3,411
-  pilot Codex requests), chooses short vs long-prompt rates on those estimated input tokens, and prices output at
-  16,384 tokens. The proxy and the ledger are unchanged and still reserve the full cap.
+  token-level `boundedInputTokens` reservation to recover bounded input tokens directly (no extra byte-to-token
+  division), keeps short vs long-prompt rates on those bounded input tokens, and prices output at 16,384 tokens.
+  The proxy and the ledger still reserve the full output cap.
 - `--mode per-arm --arm-budget-usd <n> --in-flight-bound <usd|requested> [--told]`: one lease per arm, sized to that
   arm's budget. The guard stops only on the arm's billed spend plus the stated per-arm in-flight bound, read on the
   arm's own run id. `perArmLeaseUsd` sets the proxy's lease cap above the budget by the arm's concurrent worst-case

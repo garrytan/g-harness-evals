@@ -1500,6 +1500,8 @@ const MAX_BPE_BYTES = 1_048_576;
 const BPE_CHUNK_BYTES = 4_096;
 /** Treat special-token spellings like `<|endoftext|>` as ordinary input text instead of throwing. */
 const TOKEN_COUNT_OPTS = { disallowedSpecial: new Set<string>() };
+/** Minimum input tokens billed per inline image (Gemini bills a fixed 258 tokens for images <= 384x384 regardless of byte length). */
+export const INLINE_IMAGE_MIN_TOKENS = 258;
 
 /**
  * Shallow-copy a provider request body with encrypted thinking signature/ciphertext fields separated from the JSON body
@@ -1716,17 +1718,72 @@ function boundedStringTokens(raw: string): number {
   return Math.min(bytes, Math.max(bpeEst, crossFloor));
 }
 
+/** Extra per-image token floor for small inline images (<258 base64 bytes, or remote image_url) whose provider
+ *  fixed-dimension image cost (e.g. 258 tokens on Gemini) exceeds their serialized base64 length. Large images
+ *  (>=258 base64 bytes) already reserve >=258 tokens via the >=256-byte base64 1-token/byte rule. */
+function inlineImageExtraTokens(body: unknown): number {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 0;
+  const b = body as Record<string, unknown>;
+  let extra = 0;
+  const addImage = (data: unknown) => {
+    const len = typeof data === 'string' ? Buffer.byteLength(data) : 0;
+    if (len < 256) extra += INLINE_IMAGE_MIN_TOKENS;
+    else if (len < INLINE_IMAGE_MIN_TOKENS) extra += INLINE_IMAGE_MIN_TOKENS - len;
+  };
+  const scanParts = (parts: unknown) => {
+    if (!Array.isArray(parts)) return;
+    for (const part of parts) {
+      if (!part || typeof part !== 'object' || Array.isArray(part)) continue;
+      const p = part as Record<string, unknown>;
+      const inline = p.inlineData ?? p.inline_data;
+      if (inline && typeof inline === 'object' && !Array.isArray(inline)) {
+        addImage((inline as Record<string, unknown>).data);
+      }
+      if (p.type === 'image') {
+        const src = p.source;
+        addImage(src && typeof src === 'object' && !Array.isArray(src) ? (src as Record<string, unknown>).data : undefined);
+      } else if (p.type === 'image_url' || p.type === 'input_image') {
+        const url = typeof p.image_url === 'string'
+          ? p.image_url
+          : p.image_url && typeof p.image_url === 'object' && !Array.isArray(p.image_url)
+            ? (p.image_url as Record<string, unknown>).url
+            : undefined;
+        addImage(typeof url === 'string' && url.startsWith('data:') ? url.slice(url.indexOf(',') + 1) : undefined);
+      }
+    }
+  };
+  if (Array.isArray(b.contents)) {
+    for (const c of b.contents) {
+      if (c && typeof c === 'object' && !Array.isArray(c)) scanParts((c as Record<string, unknown>).parts);
+    }
+  } else if (b.contents && typeof b.contents === 'object') {
+    scanParts((b.contents as Record<string, unknown>).parts);
+  }
+  if (Array.isArray(b.messages)) {
+    for (const m of b.messages) {
+      if (m && typeof m === 'object' && !Array.isArray(m)) scanParts((m as Record<string, unknown>).content);
+    }
+  }
+  if (Array.isArray(b.input)) {
+    for (const item of b.input) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) scanParts((item as Record<string, unknown>).content);
+    }
+  }
+  return extra;
+}
+
 export function boundedInputTokens(price: Pick<RequestPrice, 'inputTokens' | 'provider'> & { kind?: RequestPrice['kind'] }, body: unknown, rawOutBody?: string): number {
   const { body: stripped, signatureBytes } = body === undefined || body === null
     ? { body, signatureBytes: 0 }
     : extractEncryptedThinking(body, price.provider);
   const sigTokens = Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN);
+  const imageExtra = inlineImageExtraTokens(body);
   const raw = body === undefined || body === null
     ? (rawOutBody ?? '')
     : stripped === body
       ? (rawOutBody ?? JSON.stringify(body))
       : JSON.stringify(stripped);
-  let bound = boundedStringTokens(raw) + sigTokens + 64;
+  let bound = boundedStringTokens(raw) + sigTokens + imageExtra + 64;
   // Rerank endpoints (e.g. Voyage rerank) bill the query once per document, so bound query separately * documents.length.
   if (price.kind === 'rerank' && body && typeof body === 'object' && !Array.isArray(body)) {
     const b = body as Record<string, unknown>;
@@ -2024,6 +2081,7 @@ function hasNonZeroOrInvalidUsageMetadata(u: unknown): boolean {
     if (typeof v === 'number') return !Number.isFinite(v) || v !== 0;
     if (typeof v === 'string') {
       if (isCountKey) {
+        if (!v.trim()) return true;
         const parsed = Number(v);
         return !Number.isFinite(parsed) || parsed !== 0;
       }

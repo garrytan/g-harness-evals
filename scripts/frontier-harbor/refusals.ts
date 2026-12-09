@@ -68,19 +68,21 @@ function safeUsageFiles(root: string): string[] {
   return out.sort();
 }
 
-/** Whether a proxy-usage.ndjson line records a Google prompt block (blockReason:*) or safety finish reason
- *  (SAFETY or PROHIBITED_CONTENT). */
+/** Whether a proxy-usage.ndjson line records a Google prompt block (blockReason:*), Gemini safety finish reason
+ *  (GEMINI_SAFETY_FINISHES), or translated OpenRouter content_filter stop (--google-via openrouter). */
 export function isGoogleProxyRefusal(line: Partial<UsageLine>): boolean {
   if (line.provider !== undefined && line.provider !== 'google') return false;
   if (line.zero_usage_settled === 'prompt_block') return true;
   if (typeof line.safety_stop === 'string') {
     if (GOOGLE_BLOCK_STOP_RE.test(line.safety_stop) && line.safety_stop !== 'blockReason:BLOCK_REASON_UNSPECIFIED') return true;
+    if (line.safety_stop === 'finish_reason:content_filter') return true;
     for (const f of GOOGLE_PROXY_FINISH_REASONS) {
       if (line.safety_stop === `finishReason:${f}`) return true;
     }
   }
-  if (typeof line.finish_reason === 'string' && (GOOGLE_PROXY_FINISH_REASONS as readonly string[]).includes(line.finish_reason)) {
-    return true;
+  if (typeof line.finish_reason === 'string') {
+    if (line.finish_reason === 'content_filter') return true;
+    if ((GOOGLE_PROXY_FINISH_REASONS as readonly string[]).includes(line.finish_reason)) return true;
   }
   return false;
 }

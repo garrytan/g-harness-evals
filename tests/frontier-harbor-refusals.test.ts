@@ -65,6 +65,9 @@ describe('refusals.ts', () => {
     expect(isGoogleProxyRefusal({ provider: 'google', finish_reason: 'RECITATION' })).toBe(true);
     expect(isGoogleProxyRefusal({ provider: 'google', safety_stop: 'finishReason:SPII' })).toBe(true);
     expect(isGoogleProxyRefusal({ provider: 'google', finish_reason: 'IMAGE_SAFETY' })).toBe(true);
+    // --google-via openrouter logs provider: 'google' with upstream OpenRouter content_filter stop spelling
+    expect(isGoogleProxyRefusal({ provider: 'google', finish_reason: 'content_filter' })).toBe(true);
+    expect(isGoogleProxyRefusal({ provider: 'google', safety_stop: 'finish_reason:content_filter' })).toBe(true);
     expect(isGoogleProxyRefusal({ provider: 'google', safety_stop: 'blockReason:OTHER' })).toBe(true);
     expect(isGoogleProxyRefusal({ provider: 'google', safety_stop: 'blockReason:SAFETY' })).toBe(true);
     expect(isGoogleProxyRefusal({ provider: 'google', safety_stop: 'blockReason:BLOCK_REASON_UNSPECIFIED' })).toBe(false);
