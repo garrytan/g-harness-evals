@@ -118,31 +118,49 @@ function isHeaderFlag(flag: string): boolean {
   return flag === '-H' || /^--(?:[A-Za-z0-9_-]*[-_])?headers?$/i.test(flag);
 }
 
-function readShellWord(input: string, start: number): number {
+function findClosingQuote(input: string, quoteStart: number): number {
+  const q = input[quoteStart]!;
+  let i = quoteStart + 1;
+  while (i < input.length) {
+    if (q === '"' && input[i] === '\\' && i + 1 < input.length) {
+      i += 2;
+      continue;
+    }
+    if (input[i] === q) return i;
+    i++;
+  }
+  return -1;
+}
+
+function isSecretAssignmentOrFlagPrefix(prefix: string): boolean {
+  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(prefix)) return true;
+  if (prefix === '-H') return true;
+  const eqIdx = prefix.indexOf('=');
+  if (eqIdx > 0) {
+    const flag = prefix.slice(0, eqIdx);
+    if (isHeaderFlag(flag) || SECRET_FLAG_RE.test(flag)) return true;
+  }
+  return false;
+}
+
+function readShellWord(input: string, start: number, consumeUnclosedQuote = false): number {
   let i = start;
-  let quote: '"' | "'" | null = null;
   while (i < input.length) {
     const ch = input[i]!;
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-      i++;
-      continue;
-    }
-    if (quote === '"') {
-      if (ch === '\\' && i + 1 < input.length) {
-        i += 2;
-        continue;
-      }
-      if (ch === '"') quote = null;
-      i++;
-      continue;
-    }
     if (ch === '\\' && i + 1 < input.length) {
       i += 2;
       continue;
     }
     if (ch === '"' || ch === "'") {
-      quote = ch;
+      const closeIdx = findClosingQuote(input, i);
+      if (closeIdx >= 0) {
+        i = closeIdx + 1;
+        continue;
+      }
+      if (consumeUnclosedQuote || isSecretAssignmentOrFlagPrefix(input.slice(start, i))) {
+        return input.length;
+      }
+      // Unclosed quote in a non-secret word (e.g. "don't"): treat it as a literal char so later secrets still redact.
       i++;
       continue;
     }
@@ -214,7 +232,7 @@ export function sanitizeAdapterLabel(adapter: string): string {
       if (wsMatch) {
         const valStart = end + wsMatch[0].length;
         if (valStart < adapter.length && !/[\s;|&()]/.test(adapter[valStart]!)) {
-          const valEnd = readShellWord(adapter, valStart);
+          const valEnd = readShellWord(adapter, valStart, true);
           const valWord = adapter.slice(valStart, valEnd);
           if (!valWord.startsWith('--')) {
             out += `${word}${wsMatch[0]}[REDACTED]`;

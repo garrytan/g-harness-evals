@@ -1049,16 +1049,22 @@ SOLUTION
       'API_TOKEN=[REDACTED] curl -H [REDACTED] --token=[REDACTED]',
     );
     // Quoted assignments containing -H/--header flags must remain completely opaque (never split the quote).
-    expect(sanitizeAdapterLabel("ADAPTER_CMD='curl https://user:secret@host -H X-Foo:bar' ./wrapper")).toBe(
+    expect(sanitizeAdapterLabel("ADAPTER_CMD='curl https://api.example.com --token=hidden -H X-Foo:bar' ./wrapper")).toBe(
       'ADAPTER_CMD=[REDACTED] ./wrapper',
     );
-    expect(sanitizeAdapterLabel('ADAPTER_CMD="curl https://user:secret@host --header X-Foo:bar" ./wrapper')).toBe(
+    expect(sanitizeAdapterLabel('ADAPTER_CMD="curl https://api.example.com --header X-Foo:bar" ./wrapper')).toBe(
       'ADAPTER_CMD=[REDACTED] ./wrapper',
     );
     // Standalone quoted shell command strings still have inner assignments and headers redacted.
     expect(sanitizeAdapterLabel("sh -c \"API_KEY=secret curl -H 'Authorization: Bearer tok' https://api.example.com\"")).toBe(
       'sh -c "API_KEY=[REDACTED] curl -H [REDACTED] https://api.example.com"',
     );
+    // Unbalanced quotes in non-secret words must not blind redaction of later flags/assignments,
+    // while unclosed quotes inside a secret assignment or header value fail closed.
+    expect(sanitizeAdapterLabel("echo don't; API_KEY=abc123")).toBe("echo don't; API_KEY=[REDACTED]");
+    expect(sanitizeAdapterLabel("node run.js --note don't --token abc123")).toBe("node run.js --note don't --token [REDACTED]");
+    expect(sanitizeAdapterLabel("API_KEY='unclosed secret value")).toBe('API_KEY=[REDACTED]');
+    expect(sanitizeAdapterLabel('curl -H "Authorization: Bearer unclosed')).toBe('curl -H [REDACTED]');
 
     // Verify --dry-run JSON output persists redacted -H / --header values cleanly.
     const dryRes = runCli([
