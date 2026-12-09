@@ -1062,7 +1062,9 @@ SOLUTION
     // Unbalanced quotes in non-secret words must not blind redaction of later flags/assignments,
     // while unclosed quotes inside a secret assignment or header value fail closed.
     expect(sanitizeAdapterLabel("echo don't; API_KEY=abc123")).toBe("echo don't; API_KEY=[REDACTED]");
+    expect(sanitizeAdapterLabel("echo don't; API_KEY='abc123'")).toBe("echo don't; API_KEY=[REDACTED]");
     expect(sanitizeAdapterLabel("node run.js --note don't --token abc123")).toBe("node run.js --note don't --token [REDACTED]");
+    expect(sanitizeAdapterLabel("node run.js --note don't --token 'abc123'")).toBe("node run.js --note don't --token [REDACTED]");
     expect(sanitizeAdapterLabel("API_KEY='unclosed secret value")).toBe('API_KEY=[REDACTED]');
     expect(sanitizeAdapterLabel('curl -H "Authorization: Bearer unclosed')).toBe('curl -H [REDACTED]');
 

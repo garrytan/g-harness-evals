@@ -152,15 +152,21 @@ function readShellWord(input: string, start: number, consumeUnclosedQuote = fals
       continue;
     }
     if (ch === '"' || ch === "'") {
+      const isSecretPrefix = isSecretAssignmentOrFlagPrefix(input.slice(start, i));
+      // Only quotes at word start or after a secret prefix may span separators; mid-word apostrophes
+      // like "don't" stay literal so they can never pair with a later quoted secret.
+      if (!consumeUnclosedQuote && i > start && !isSecretPrefix) {
+        i++;
+        continue;
+      }
       const closeIdx = findClosingQuote(input, i);
       if (closeIdx >= 0) {
         i = closeIdx + 1;
         continue;
       }
-      if (consumeUnclosedQuote || isSecretAssignmentOrFlagPrefix(input.slice(start, i))) {
+      if (consumeUnclosedQuote || isSecretPrefix) {
         return input.length;
       }
-      // Unclosed quote in a non-secret word (e.g. "don't"): treat it as a literal char so later secrets still redact.
       i++;
       continue;
     }
