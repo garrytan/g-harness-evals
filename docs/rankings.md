@@ -384,7 +384,7 @@ The full list is in [docs/glossary.md](glossary.md).
 
 ## Disclosures
 
-The repository and the evaluation are run by Garry Tan. gbrain-evals, which supplies the simulated company the multi-user tasks take place in, is his project too. Every harness ran the same tasks, grading scripts, opening instructions and model through the same metering proxy, and every try's records are in the repository so anyone can regrade them. Still weigh the gstack, gbrain and QM rows with the lines below in mind.
+The repository and the evaluation are run by Garry Tan. gbrain-evals, which supplies the simulated company the multi-user tasks take place in, is his project too. Every harness ran the same tasks, grading scripts, opening instructions and model through the same metering proxy. Public receipts let you verify published numbers; raw trial archives and sealed task inputs are not public by default ([raw-archive.md](raw-archive.md)). Still weigh the gstack, gbrain and QM rows with the lines below in mind.
 
 gstack is Garry Tan's own project.
 
