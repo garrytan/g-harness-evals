@@ -160,6 +160,8 @@ class _Frontier:
         slot = await asyncio.to_thread(bind_slot, self._frontier_broker, self.frontier_trial, self.HARNESS, self._frontier_model, self._frontier_cell, self._frontier_attempt, job, extra)
         self._frontier_url = slot["base_url"]
         self._extra_env.update(fs.container_env(self.HARNESS, self._frontier_model, slot["base_url"], slot["token"], self._frontier_gstack, self._frontier_context))
+        if self._frontier_week is not None:
+            self._extra_env.update(wk.container_env(self._frontier_week))
         if extra:
             self._frontier_week_env = {"OPENAI_API_KEY": slot["token"], "OPENAI_BASE_URL": slot["base_url"].rstrip("/").rsplit("/", 1)[0] + "/openai/v1"}
             self._extra_env.update(self._frontier_week_env)
@@ -368,10 +370,15 @@ class _Frontier:
             env = kwargs.get("env")
             if env and "CLAUDE_CONFIG_DIR" in env:
                 kwargs["env"] = {**env, "CLAUDE_CONFIG_DIR": wk.CLAUDE_HOME}
-            if not self._frontier_launched and self.LAUNCH and self.LAUNCH in command:
+            is_launch = bool(self.LAUNCH and self.LAUNCH in command)
+            if not self._frontier_launched and is_launch:
                 await self._frontier_week_launch(environment)
-            if self._frontier_week.get("instruction_path") and self.LAUNCH and self.LAUNCH in command:
+            if self._frontier_week.get("instruction_path") and is_launch:
                 command, new_env = wk.rewrite_instruction_exec(self.HARNESS, command, kwargs.get("env"), self._frontier_week["instruction_path"])
+                if new_env is not None:
+                    kwargs["env"] = new_env
+            if is_launch:
+                command, new_env = wk.wrap_launch_exec(command, kwargs.get("env"), self._frontier_week)
                 if new_env is not None:
                     kwargs["env"] = new_env
             if self.HARNESS == "codex" and command.startswith("rm -rf ") and command.rstrip().endswith('"$CODEX_HOME"'):
@@ -390,7 +397,11 @@ class _Frontier:
         config.toml kept for Harbor's effective config. A failure stops the trial before any model call."""
         w = self._frontier_week
         rec = self._frontier_week_record
-        rec.update({"arm": w["arm"], "ticket": w["ticket"], "told": wk.told(self.HARNESS, w["arm"])})
+        rec.update({
+            "arm": w["arm"], "ticket": w["ticket"], "told": wk.told(self.HARNESS, w["arm"]), "offline": w["offline"],
+            **({"timeout_sec": w["timeout_sec"]} if "timeout_sec" in w else {}),
+            **({"gstack_commit": w["gstack_tarball"].get("commit") or wk.PIN["bundle"]["commit"]} if "gstack_tarball" in w else {}),
+        })
         tarballs = [(k, r) for k, r in (("gstack_tarball", wk.GSTACK_TARBALL), ("gbrain_tarball", wk.GBRAIN_TARBALL)) if k in w]
         if tarballs:
             await self.exec_as_root(environment, command=f"mkdir -p {wk.UPLOAD} && chmod 1777 {wk.UPLOAD}")

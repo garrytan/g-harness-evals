@@ -5,7 +5,7 @@
 //
 //   bun scripts/frontier-harbor/week.ts run --prereg <prereg.json> --shard <name> --root <dir>
 //       [--fake-upstream --uncounted <reason>] [--resume] [--inject-infra-error <week-run>:<k>]
-//       [--gstack-bundle <tgz>] [--gbrain-bundle <tgz>] [--backup-dir <dir>] [--port-base <n>] [--harbor-venv <dir>]
+//       [--gstack-bundle <tgz> [--allow-unpinned-gstack-bundle]] [--gbrain-bundle <tgz>] [--backup-dir <dir>] [--port-base <n>] [--harbor-venv <dir>]
 //       [--cache <dir>] [--phase look|rest [--go <go.json>]] [--halt-file <path>]
 //
 // A plan with all_in_stop_usd runs each counted shard in two phases. --phase look runs only the shard's half-way
@@ -320,11 +320,11 @@ export function classify(grade: unknown, ticketId: string, exception: string | n
 // --------------------------------------------------------------------------------------------------------------- run
 
 interface Args { prereg: string; shard: string; root: string; fake: boolean; uncounted: string | null; resume: boolean; inject: string | null;
-  gstackBundle: string | null; gbrainBundle: string | null; backupDir: string | null; portBase: number; venv: string; cache: string | null;
+  gstackBundle: string | null; allowUnpinnedGstack: boolean; gbrainBundle: string | null; backupDir: string | null; portBase: number; venv: string; cache: string | null;
   phase: 'look' | 'rest' | null; go: string | null; halt: string | null }
 
 interface Ctx { a: Args; plan: WeekPlan; dir: string; log: string; commit: string; machine: string; gw: string; images: Record<string, { window: string; harness: string; qm?: string }>;
-  tarballs: { gstack?: { path: string; sha256: string }; gbrain?: { path: string; sha256: string } }; fakeUrl: string | null; canary: string | null }
+  tarballs: { gstack?: { path: string; sha256: string; commit?: string }; gbrain?: { path: string; sha256: string } }; fakeUrl: string | null; canary: string | null }
 
 function say(c: { log: string }, m: string) {
   const line = now() + ' ' + m;
@@ -418,6 +418,21 @@ function buildQm(c: Ctx, win: WeekWindow) {
   say(c, 'qm: QM ' + commit + ' (committed ' + PIN.qm.commit_date + '), task image ' + image + ' (' + v + '), ' + pg);
 }
 
+export function resolveGstackBundle(
+  check: { commit: string; content_sha256: string; tarball_sha256: string },
+  pin: { commit: string; content: { sha256: string } },
+  opts: { path: string; allowUnpinned: boolean; uncounted: string | null; prior?: { commit: string; content_sha256: string } | null },
+): { path: string; sha256: string; commit?: string } {
+  const pinMatches = check.content_sha256 === pin.content.sha256 && check.commit === pin.commit;
+  if (!pinMatches && !(opts.allowUnpinned && opts.uncounted)) {
+    stop('HE-WEEK-004', 'the gstack bundle ' + opts.path + ' is commit ' + check.commit + ' with content digest ' + check.content_sha256 + ', not the week pin\'s ' + pin.commit + ' ' + pin.content.sha256);
+  }
+  if (opts.prior && (opts.prior.commit !== check.commit || opts.prior.content_sha256 !== check.content_sha256)) {
+    stop('HE-WEEK-002', 'this shard already accepted gstack bundle commit ' + opts.prior.commit + ' (' + opts.prior.content_sha256 + '); refusing to resume with ' + check.commit + ' (' + check.content_sha256 + ')');
+  }
+  return { path: opts.path, sha256: check.tarball_sha256, ...(pinMatches ? {} : { commit: check.commit }) };
+}
+
 function checkBundles(c: Ctx) {
   const arms = new Set(shardWeekRuns(c.plan, c.a.shard).map((r) => r.cell.arm));
   const wantG = [...arms].some((a) => GSTACK_ARMS.includes(a));
@@ -430,9 +445,22 @@ function checkBundles(c: Ctx) {
     const r = sh(['python3', '-c', py, HERE, path], { timeoutMs: 1_800_000 });
     if (r.code !== 0) stop('HE-WEEK-004', 'the gstack bundle check failed: ' + r.out.trim().slice(-400));
     const check = JSON.parse(r.out.trim().split('\n').pop()!);
-    writeFileSync(join(c.dir, 'gstack-bundle-check.json'), JSON.stringify(check, null, 2) + '\n');
-    if (check.content_sha256 !== PIN.bundle.content.sha256 || check.commit !== PIN.bundle.commit) stop('HE-WEEK-004', 'the gstack bundle ' + path + ' is commit ' + check.commit + ' with content digest ' + check.content_sha256 + ', not the week pin\'s ' + PIN.bundle.commit + ' ' + PIN.bundle.content.sha256);
-    c.tarballs.gstack = { path, sha256: check.tarball_sha256 };
+    const checkPath = join(c.dir, 'gstack-bundle-check.json');
+    let prior: { commit: string; content_sha256: string } | null = null;
+    if (existsSync(checkPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(checkPath, 'utf8'));
+        if (typeof parsed?.commit !== 'string' || typeof parsed?.content_sha256 !== 'string') {
+          stop('HE-WEEK-002', 'existing gstack-bundle-check.json is missing commit or content_sha256');
+        }
+        prior = { commit: parsed.commit, content_sha256: parsed.content_sha256 };
+      } catch (e) {
+        if (e instanceof WeekStop) throw e;
+        stop('HE-WEEK-002', 'could not read existing gstack-bundle-check.json: ' + ((e as Error)?.message ?? String(e)));
+      }
+    }
+    c.tarballs.gstack = resolveGstackBundle(check, PIN.bundle, { path, allowUnpinned: c.a.allowUnpinnedGstack, uncounted: c.a.uncounted, prior });
+    writeFileSync(checkPath, JSON.stringify(check, null, 2) + '\n');
   }
   if (c.a.gbrainBundle) {
     const path = resolve(c.a.gbrainBundle);
@@ -469,6 +497,38 @@ export function weekMounts(o: { work: string; home: string; instructionFile?: st
     { type: 'bind', source: o.home, target: '/root' },
     ...(o.instructionFile ? [{ type: 'bind' as const, source: o.instructionFile, target: WEEK_INSTRUCTION_PATH, read_only: true }] : []),
   ];
+}
+
+/** Build the per-ticket week kwarg passed to Harbor's frontier agent classes, wiring offline=true and the ticket's
+ *  bounded agent timeout_sec so agents.py/week_arms.py export GSTACK_OFFLINE=1 and GSTACK_DEADLINE_EPOCH at launch. */
+export function weekAgentKwarg(o: {
+  harness: WeekRun['cell']['harness'];
+  arm: WeekArm;
+  ticket: number;
+  repo: string;
+  origin: string;
+  weekStart: string;
+  agentTimeoutSec: number;
+  injectFailure?: boolean;
+  qm?: { state: string; thread: string; memoryWaitSec?: number };
+  gstackTarball?: { path: string; sha256: string; commit?: string };
+  gbrainTarball?: { path: string; sha256: string };
+}) {
+  if (!Number.isInteger(o.agentTimeoutSec) || o.agentTimeoutSec < 0) stop('HE-WEEK-001', 'agent_timeout_sec must be a non-negative integer, not ' + o.agentTimeoutSec);
+  const isQm = o.harness === 'qm';
+  return {
+    arm: o.arm,
+    ticket: o.ticket,
+    repo: o.repo,
+    origin: o.origin,
+    week_start: o.weekStart,
+    offline: true,
+    ...(o.injectFailure ? { inject_failure: true } : {}),
+    ...(!isQm ? { instruction_path: WEEK_INSTRUCTION_PATH, ...(o.agentTimeoutSec > 0 ? { timeout_sec: o.agentTimeoutSec } : {}) } : {}),
+    ...(isQm && o.qm ? { qm: { state: o.qm.state, thread: o.qm.thread, turn_timeout_sec: o.agentTimeoutSec, memory_wait_sec: o.qm.memoryWaitSec ?? QM_MEMORY_WAIT_SEC } } : {}),
+    ...(GSTACK_ARMS.includes(o.arm) && o.gstackTarball ? { gstack_tarball: o.gstackTarball } : {}),
+    ...(GBRAIN_ARMS.includes(o.arm) && o.gbrainTarball ? { gbrain_tarball: o.gbrainTarball } : {}),
+  };
 }
 
 interface Services { proxy: ReturnType<typeof Bun.spawn>; broker: ReturnType<typeof Bun.spawn>; token: string; proxyUrl: string; brokerUrl: string; usage: string; ledger: string; leaseRun: string }
@@ -1066,10 +1126,12 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
 
   const [provider, model] = wr.cell.model.split(':') as [string, string];
   const inject = c.a.inject === wr.key + ':' + t.k && attempt === 1;
-  const week = { arm: wr.cell.arm, ticket: t.k, repo: win.workdir, origin: win.url, week_start: o.weekStart, ...(inject ? { inject_failure: true } : {}),
-    ...(!isQm ? { instruction_path: WEEK_INSTRUCTION_PATH } : {}),
-    ...(isQm ? { qm: { state: join(o.base, 'qm-state'), thread: 'week-' + wr.key.replaceAll('/', '-'), turn_timeout_sec: c.plan.prereg.agent_timeout_sec, memory_wait_sec: QM_MEMORY_WAIT_SEC } } : {}),
-    ...(GSTACK_ARMS.includes(wr.cell.arm) ? { gstack_tarball: c.tarballs.gstack } : {}), ...(GBRAIN_ARMS.includes(wr.cell.arm) ? { gbrain_tarball: c.tarballs.gbrain } : {}) };
+  const week = weekAgentKwarg({
+    harness: wr.cell.harness, arm: wr.cell.arm, ticket: t.k, repo: win.workdir, origin: win.url, weekStart: o.weekStart,
+    agentTimeoutSec: c.plan.prereg.agent_timeout_sec, injectFailure: inject,
+    qm: isQm ? { state: join(o.base, 'qm-state'), thread: 'week-' + wr.key.replaceAll('/', '-'), memoryWaitSec: QM_MEMORY_WAIT_SEC } : undefined,
+    gstackTarball: c.tarballs.gstack, gbrainTarball: c.tarballs.gbrain,
+  });
   const config = {
     job_name: job, jobs_dir: join(records, 'jobs'), n_attempts: 1, n_concurrent_trials: 1, quiet: true, retry: { max_retries: 0 },
     environment: { import_path: 'egress:WeekDockerEnvironment', delete: true, mounts: weekMounts({ work: o.work, home: o.home, instructionFile: isQm ? null : instrFile }),
@@ -1229,17 +1291,18 @@ export function reconcileShardManifest(o: {
   return { action: 'resume', manifest: m, message: 'resume: loaded commit ' + o.commit + ' on machine ' + o.machine };
 }
 
-function parse(argv: string[]): Args {
+export function parseWeekArgs(argv: string[]): Args {
   const flag = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] ?? stop('HE-WEEK-001', n + ' needs a value') : null);
   const need = (n: string) => flag(n) ?? stop('HE-WEEK-001', 'run needs ' + n);
   const a: Args = { prereg: need('--prereg'), shard: need('--shard'), root: resolve(need('--root')), fake: argv.includes('--fake-upstream'), uncounted: flag('--uncounted'), resume: argv.includes('--resume'),
-    inject: flag('--inject-infra-error'), gstackBundle: flag('--gstack-bundle'), gbrainBundle: flag('--gbrain-bundle'), backupDir: flag('--backup-dir'), portBase: Number(flag('--port-base') ?? 8790),
+    inject: flag('--inject-infra-error'), gstackBundle: flag('--gstack-bundle'), allowUnpinnedGstack: argv.includes('--allow-unpinned-gstack-bundle'), gbrainBundle: flag('--gbrain-bundle'), backupDir: flag('--backup-dir'), portBase: Number(flag('--port-base') ?? 8790),
     venv: resolve(flag('--harbor-venv') ?? process.env.FRONTIER_HARBOR_VENV ?? join(homedir(), '.frontier-harbor/venv')), cache: flag('--cache') ? resolve(flag('--cache')!) : null,
     phase: flag('--phase') as Args['phase'], go: flag('--go'), halt: flag('--halt-file') };
   if (a.phase !== null && a.phase !== 'look' && a.phase !== 'rest') stop('HE-WEEK-001', '--phase is look or rest');
   if ((a.phase === 'rest') !== (a.go !== null)) stop('HE-WEEK-001', '--go goes with --phase rest, and --phase rest needs --go');
   if (a.fake && !a.uncounted) stop('HE-WEEK-001', '--fake-upstream is for an --uncounted check only');
   if (a.inject && !a.uncounted) stop('HE-WEEK-001', '--inject-infra-error is for an --uncounted check only');
+  if (a.allowUnpinnedGstack && !a.uncounted) stop('HE-WEEK-001', '--allow-unpinned-gstack-bundle is for an --uncounted check only');
   if (!Number.isInteger(a.portBase) || a.portBase < 1024) stop('HE-WEEK-001', '--port-base must be a port number');
   return a;
 }
@@ -1247,7 +1310,7 @@ function parse(argv: string[]): Args {
 async function main(argv: string[]) {
   const [cmd, ...rest] = argv;
   if (cmd !== 'run') stop('HE-WEEK-001', 'usage: week.ts run --prereg <prereg.json> --shard <name> --root <dir> [...] (header of week.ts)');
-  const a = parse(rest);
+  const a = parseWeekArgs(rest);
   const plan = loadWeekPlan(a.prereg, a.cache);
   if (plan.prereg.all_in_stop_usd !== undefined && !a.uncounted && a.phase === null) stop('HE-WEEK-001', 'this plan has a half-way look: run --phase look, then --phase rest with the go file');
   if (plan.prereg.all_in_stop_usd !== undefined && !a.uncounted && a.halt === null) stop('HE-WEEK-001', 'a counted shard of a plan with an all-in stop needs --halt-file, where the controller writes the stop');

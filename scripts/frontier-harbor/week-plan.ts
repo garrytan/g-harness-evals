@@ -216,7 +216,8 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
   }
   if (!ids.size) fail('no cells');
   if (!Number.isInteger(p.runs_per_window) || p.runs_per_window < 1) fail('runs_per_window must be a positive integer');
-  for (const k of ['lease_usd_per_week_run', 'cap_usd', 'reserve_usd', 'agent_timeout_sec', 'verifier_timeout_sec'] as const) if (!(typeof p[k] === 'number' && p[k] >= 0)) fail(k + ' must be a number');
+  for (const k of ['lease_usd_per_week_run', 'cap_usd', 'reserve_usd'] as const) if (!(typeof p[k] === 'number' && p[k] >= 0)) fail(k + ' must be a number');
+  for (const k of ['agent_timeout_sec', 'verifier_timeout_sec'] as const) if (!(Number.isInteger(p[k]) && p[k] >= 0)) fail(k + ' must be a non-negative integer');
   if (p.lease_headroom_usd !== undefined && !(typeof p.lease_headroom_usd === 'number' && p.lease_headroom_usd >= 0)) fail('lease_headroom_usd must be a non-negative number');
   const windows: Record<string, WeekWindow> = {};
   for (const w of p.windows ?? []) {
@@ -262,6 +263,89 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
     if (c.max_cell_usd !== undefined && total > c.max_cell_usd + 1e-9) fail('cell ' + c.id + ': its leases ($' + total.toFixed(2) + ') pass its ceiling $' + c.max_cell_usd);
   }
   return { prereg: p, file, windows, weekRuns, halfWay: weekRuns.filter((x) => p.windows.findIndex((w) => w.id === x.window) < p.windows.length / 2).map((x) => x.key) };
+}
+
+export const WAVE3_DEFAULT_WEEK_TICKETS = 12;
+
+export interface WeekCellLeaseDefault {
+  /** Base 12-ticket week spend budget (also the between-ticket spend_stop_usd when headroom is added). */
+  lease_usd: number;
+  /** Single-request proxy reservation headroom calibrated post-#53 (token-aware estimator, unscaled by ticket count). */
+  lease_headroom_usd: number;
+}
+
+/** Wave 3 per-week-run lease defaults for full 12-ticket windows after PR #53 fixed encrypted-thinking over-reservations.
+ *  Opus 5.5 is calibrated from Wave 2 + #53 ($2.56 per-call reservation at max_tokens=128k plus ~$1.0-$1.7 bounded input
+ *  tokens at 150k-250k context), so $6.00 headroom and $20-$28 base leases avoid Wave 2's premature truncation ($2.80 headroom /
+ *  $8.75-$9.50 base). Gemini 4 Neon values are initial Wave 3 pre-Stage-0 sizing estimates pending Stage-0 calibration. */
+export const WAVE3_WEEK_LEASE_DEFAULTS: Readonly<Record<string, Readonly<Record<WeekArm, WeekCellLeaseDefault>>>> = {
+  'anthropic:claude-opus-5-5': {
+    plain: { lease_usd: 20, lease_headroom_usd: 6 },
+    'plain-told': { lease_usd: 20, lease_headroom_usd: 6 },
+    gbrain: { lease_usd: 20, lease_headroom_usd: 6 },
+    gstack: { lease_usd: 26, lease_headroom_usd: 6 },
+    both: { lease_usd: 28, lease_headroom_usd: 6 },
+  },
+  'google:gemini-4-neon': {
+    plain: { lease_usd: 30, lease_headroom_usd: 5 },
+    'plain-told': { lease_usd: 30, lease_headroom_usd: 5 },
+    gbrain: { lease_usd: 32, lease_headroom_usd: 5 },
+    gstack: { lease_usd: 36, lease_headroom_usd: 5 },
+    both: { lease_usd: 38, lease_headroom_usd: 5 },
+  },
+};
+
+const roundCentsUp = (usd: number) => Math.ceil(usd * 100 - 1e-9) / 100;
+
+/** Wave 3 lease sizing for one week-run of (model, arm) over `tickets` tickets (default 12).
+ *  Scales base lease_usd linearly with ticket count while preserving full single-request lease_headroom_usd. */
+export function defaultWeekCellLease(
+  model: string,
+  arm: WeekArm,
+  tickets = WAVE3_DEFAULT_WEEK_TICKETS,
+): { lease_usd: number; lease_headroom_usd: number; total_lease_usd: number } | null {
+  if (!Number.isInteger(tickets) || tickets < 1) fail('tickets must be a positive integer, not ' + tickets);
+  const row = WAVE3_WEEK_LEASE_DEFAULTS[model]?.[arm];
+  if (!row) return null;
+  const lease_usd = tickets === WAVE3_DEFAULT_WEEK_TICKETS
+    ? row.lease_usd
+    : roundCentsUp(row.lease_usd * (tickets / WAVE3_DEFAULT_WEEK_TICKETS));
+  const lease_headroom_usd = row.lease_headroom_usd;
+  return { lease_usd, lease_headroom_usd, total_lease_usd: Math.round((lease_usd + lease_headroom_usd) * 100) / 100 };
+}
+
+/** Populate missing lease_usd and/or lease_headroom_usd on a cell using Wave 3 defaults without overriding explicit values. */
+export function applyWave3LeaseDefaults<T extends WeekCell>(cell: T, tickets = WAVE3_DEFAULT_WEEK_TICKETS): T {
+  const rec = defaultWeekCellLease(cell.model, cell.arm, tickets);
+  if (!rec) return { ...cell };
+  return {
+    ...cell,
+    lease_usd: cell.lease_usd ?? rec.lease_usd,
+    lease_headroom_usd: cell.lease_headroom_usd ?? rec.lease_headroom_usd,
+  };
+}
+
+/** Advisory checks flagging week-plan cells whose lease_usd or lease_headroom_usd falls below the Wave 3 defaults
+ *  for their window ticket count (e.g., Wave 2's $2.80 Opus headroom or $8.75-$9.50 12-ticket plain/gbrain leases). */
+export function leaseSizingWarnings(plan: WeekPlan): string[] {
+  const p = plan.prereg;
+  const out: string[] = [];
+  for (const c of p.cells) {
+    const cellRuns = plan.weekRuns.filter((x) => x.cell.id === c.id);
+    if (!cellRuns.length) continue;
+    const maxTickets = Math.max(...cellRuns.map((x) => x.tickets?.length ?? plan.windows[x.window]!.tickets.length));
+    const rec = defaultWeekCellLease(c.model, c.arm, maxTickets);
+    if (!rec) continue;
+    const base = c.lease_usd ?? p.lease_usd_per_week_run;
+    const headroom = c.lease_headroom_usd ?? p.lease_headroom_usd ?? 0;
+    if (headroom + 1e-9 < rec.lease_headroom_usd) {
+      out.push('cell ' + c.id + ': lease_headroom_usd $' + headroom.toFixed(2) + ' is below the Wave 3 post-#53 default $' + rec.lease_headroom_usd.toFixed(2) + ' for ' + c.model);
+    }
+    if (base + 1e-9 < rec.lease_usd) {
+      out.push('cell ' + c.id + ': base lease_usd $' + base.toFixed(2) + ' is below the Wave 3 ' + maxTickets + '-ticket default $' + rec.lease_usd.toFixed(2) + ' for ' + c.model + ' (' + c.arm + ')');
+    }
+  }
+  return out;
 }
 
 /** The lease of one week-run of a cell: the cell's own lease_usd (else the plan's lease_usd_per_week_run) plus any
@@ -463,6 +547,21 @@ if (import.meta.main) {
   const [cmd, ...argv] = process.argv.slice(2);
   const flag = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
   try {
+    if (cmd === 'size') {
+      let tickets = WAVE3_DEFAULT_WEEK_TICKETS;
+      if (argv.includes('--tickets')) {
+        const raw = flag('--tickets');
+        if (!raw || raw.startsWith('--')) fail('size --tickets needs a positive integer');
+        tickets = Number(raw);
+      }
+      for (const [model, arms] of Object.entries(WAVE3_WEEK_LEASE_DEFAULTS)) {
+        for (const arm of Object.keys(arms) as WeekArm[]) {
+          const s = defaultWeekCellLease(model, arm, tickets)!;
+          console.log(model + ' ' + arm + ' (' + tickets + 't): lease_usd=$' + s.lease_usd.toFixed(2) + ' lease_headroom_usd=$' + s.lease_headroom_usd.toFixed(2) + ' total=$' + s.total_lease_usd.toFixed(2));
+        }
+      }
+      process.exit(0);
+    }
     const plan = loadWeekPlan(flag('--prereg') ?? fail(cmd + ' needs --prereg'), flag('--cache') ?? null);
     if (cmd === 'go') {
       const interim = JSON.parse(readFileSync(flag('--interim') ?? fail('go needs --interim <results>/interim/analysis.json'), 'utf8'));
@@ -486,6 +585,7 @@ if (import.meta.main) {
         for (const w of Object.values(plan.windows)) console.log('window ' + w.window + ': ' + w.tickets.length + ' ticket(s), ' + w.repo + ' (' + w.licence + ')' + (w.history_dir ? ', background folder ' + w.history_dir : ''));
         for (const c of p.cells) console.log('cell ' + c.id + ': ' + plan.weekRuns.filter((x) => x.cell.id === c.id).length + ' week-run(s) at $' + leaseOf(p, c) + (c.max_cell_usd ? ', ceiling $' + c.max_cell_usd : ''));
         console.log('half-way look: ' + plan.halfWay.length + ' week-run(s), the first half of the windows in plan order in every cell');
+        for (const w of leaseSizingWarnings(plan)) console.log('lease-warning: ' + w);
       }
     } else fail('unknown command ' + cmd);
   } catch (e) {
