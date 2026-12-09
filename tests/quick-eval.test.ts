@@ -1080,6 +1080,7 @@ SOLUTION
     // Unquoted and quoted attached -H<Header>:<val> are redacted while -Host=host:port stays intact.
     expect(sanitizeAdapterLabel('curl -HX-Api-Key:abc123 -Host example.com')).toBe('curl -H [REDACTED] -Host example.com');
     expect(sanitizeAdapterLabel('curl -HAuthorization:"Bearer sk-live-xyz" https://x')).toBe('curl -H [REDACTED] https://x');
+    expect(sanitizeAdapterLabel('curl -HX.Api:secret123 -HX+Token:abc https://x')).toBe('curl -H [REDACTED] -H [REDACTED] https://x');
     expect(sanitizeAdapterLabel('cmd -Host=example.com:8080')).toBe('cmd -Host=example.com:8080');
     // Quoted secret/header flags with separate values are classified via decoded argv flags.
     expect(sanitizeAdapterLabel('curl "-H" "Authorization: Bearer sk-123" "--token" secret123 https://x')).toBe(

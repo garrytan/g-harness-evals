@@ -113,7 +113,7 @@ export function wilsonCi95(passes: number, total: number): [number, number] {
 
 const SECRET_FLAG_RE =
   /^--?(?:[A-Za-z0-9_-]*[-_])?(?:token|key|secret|password|passwd|auth|bearer)(?:[-_][A-Za-z0-9_-]*)?$/i;
-const ATTACHED_HEADER_RE = /^-H[A-Za-z0-9_-]+:/;
+const ATTACHED_HEADER_RE = /^-H[^=\s]+:/;
 
 function isHeaderFlag(flag: string): boolean {
   return flag === '-H' || /^--(?:[A-Za-z0-9_-]*[-_])?headers?$/i.test(flag);
