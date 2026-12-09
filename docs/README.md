@@ -6,8 +6,9 @@ harness-evals v0.0.12. The index of this directory: one line per page, saying wh
 
 New to this repository? Read these first:
 
-- [../README.md](../README.md): what we tested, the harness rankings and what we found.
-- [scoreboard.md](scoreboard.md): the full results tables behind the README's rankings, with every caveat.
+- [../README.md](../README.md): what we tested and what we found, with links to the harness rankings.
+- [rankings.md](rankings.md): the harness rankings, one generated table per task set and model.
+- [scoreboard.md](scoreboard.md): the full results tables behind the harness rankings, with every caveat.
 - [../findings/README.md](../findings/README.md): short pages, one per lesson, each with its evidence.
 - [glossary.md](glossary.md): plain meanings for the words our reports use.
 - [replicate.md](replicate.md): how to check a finding yourself, for free or with your own API key.
@@ -105,13 +106,14 @@ Everything below is the full list, including one folder per run. Codes like inte
 - [publishing-checklist.md](publishing-checklist.md): what was audited before the repository can be made public (`bun scripts/publish-audit.ts`), how to run it again, the merge record, and what the owner still decides.
 - [owner-identity.md](owner-identity.md): how an owner-identity trial is scored: the owner, person and unattributed surfaces, the false-owner and owner-recall numbers, the store dump, the facts drain before grading and the pilot audit helper.
 - [qm-findings.md](qm-findings.md): product observations about QM v0.1.15 from the source read, the smokes, the inner-harness run and the probe suite, each with its trials and smallest reproduction.
+- [rankings.md](rankings.md): the harness rankings: one table per main scoreboard entry and model with more than one cell, ranking harnesses on the same model by cost per solved task with a pass-rate guard on rank 1, plus what we learned about each harness, the gstack and gbrain summary, the words the tables use and the disclosures. `scripts/scoreboard/build.ts` writes each table between `<!-- ranking:... -->` markers; do not edit the tables by hand.
 - [receipts-manifest.json](receipts-manifest.json): the machine-readable receipts list, one entry per counted run with its preregistration commits and hashed artifacts (generated 2026-10-26 beside this index).
 - [report-v0.1.md](report-v0.1.md): the one-page account of the v0.1 multi-user cell: finding, limits, interests, tables with intervals, taxonomy and spend, with every number copied from a named receipt.
 - [report-standard.md](report-standard.md): how every new report is written: the TL;DR block at the top, the metric names, the interval rule, feeding the scoreboard and the reports index, the required Next time section, and disclosures last. [report-template.md](report-template.md) is the skeleton to copy.
 - [next-time.md](next-time.md): the Next time sections of published runs that have no row in the reports index yet.
 - [reports-index.md](reports-index.md): every run folder, one table per grade (frontier, method, appendix), with its question, status, claim check, verdict, a link to its Next time section and what supersedes it. `scripts/scoreboard/build.ts` generates it from [scoreboard/reports.json](scoreboard/reports.json); it holds no result numbers.
 - [repo-tasks.md](repo-tasks.md): the repository task format (fix, review, qa and ship tasks graded by hidden checks on the container), its acceptance rules, the gstack-native-v1 set's public dev split and sealed held-out split, and the gstack-delivery-v1 set's public review and ship dev split.
-- [scoreboard.md](scoreboard.md): "Which harness should I use?": grouped under three use cases (codegen, personal brain, company brain), with one generated section per task set inside each, a "can't run" line for harness and model pairs that can't run, and each harness and model's pass rate, cost per solved task, cost per trial and median time per trial, the run's preregistered calls, caveats, receipts and disclosures, plus a "Same tasks, other runs" table for later runs on the same task set. `scripts/scoreboard/build.ts` writes it (and the README's ranking tables, each between `<!-- ranking:... -->` markers, with a rank computed from the runs' paired cost ratios) from [scoreboard/entries/](scoreboard/entries/matrix-mu-2026-11.json); do not edit it by hand.
+- [scoreboard.md](scoreboard.md): "Which harness should I use?": grouped under three use cases (codegen, personal brain, company brain), with one generated section per task set inside each, a "can't run" line for harness and model pairs that can't run, and each harness and model's pass rate, cost per solved task, cost per trial and median time per trial, the run's preregistered calls, caveats, receipts and disclosures, plus a "Same tasks, other runs" table for later runs on the same task set. `scripts/scoreboard/build.ts` writes it (and the ranking tables in [rankings.md](rankings.md), each between `<!-- ranking:... -->` markers, with a rank computed from the runs' paired cost ratios) from [scoreboard/entries/](scoreboard/entries/matrix-mu-2026-11.json); do not edit it by hand.
 - [shared-rig.md](shared-rig.md): where the canonical copy of each shared rig part lives (stats kit, price table, metering proxy, per-trial usage, trial bundle, fan-out), for the repositories that vendor them.
 - [tasks.md](tasks.md): the multi-user task format: families, the access model, the predicate library, oracles and the mutation contract, task sets (v0.1, v0.2, the generated v0.3 and v0.4 sets, the company-v2, personal-v2, company-v2-l5 and personal-v2x sets, the QM probes) and how a cell selects one.
 - [replicate.md](replicate.md): how to check a finding from its trial bundle with `scripts/replicate.ts`: the two free checks (`--reanalyze`, `--estimate-only`), a paid rerun of one cell under a hard `--max-usd` cap, the replication band and its coverage evidence under [replicate/](replicate/band-coverage-m3-heldout-openclaw.json), verdicts, exit codes and limits.
@@ -127,6 +129,10 @@ Everything below is the full list, including one folder per run. Codes like inte
 - [verify.md](verify.md): `bun run verify`, which rebuilds every published run's analysis files from its committed receipts and fails when a published value differs: what it checks and does not check, how to read its output, the per-run recipes under `scripts/verify/runs/`, and how it keeps keys and receipts safe.
 
 ## Changelog
+
+### 2026-12-09: rankings.md listed
+
+The Start here list and the pages list gain a line for rankings.md, and the README and scoreboard.md lines now point at it for the ranking tables. Why: the generated ranking tables moved from the README to docs/rankings.md.
 
 ### 2026-12-08: always-on-engineer-w2-2026-12 reported
 

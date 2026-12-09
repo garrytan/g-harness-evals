@@ -4,7 +4,7 @@
 
 ```sh
 bun install --frozen-lockfile
-bun run verify                                 # every published run, then the README and scoreboard page (a few minutes)
+bun run verify                                 # every published run, then the rankings and scoreboard pages (a few minutes)
 bun run verify --run 2026-11-04-matrix-mu      # one run
 bun run verify --fetch-archives                # also download archived trials/ into scratch and rebuild from them
 bun run verify --fetch-archives --offline      # rebuild archived trials/ using only the local archive cache
@@ -17,7 +17,7 @@ bun run verify --list                          # what each run rebuilds, and wha
 - **Analysis files** are what our scripts computed from them: `summary.json`, `comparisons*.json`, `analysis.json` and the tables in them. Reports and the README quote these.
 - For each run, verify reruns that run's own scripts (as they are today) on its receipts, in a scratch copy, and compares the result with the committed analysis file, value by value.
 - **Every value counts, both ways.** A published value that is missing from the rebuild, or differs, is a mismatch. So is a value, or a block of lines, that the rebuild has and the published file doesn't, unless the recipe lists it under `rebuild_only` with the reason. That is usually a field or table a script gained after the run was published. So a published file that lost rows, or was emptied, fails.
-- Then it rebuilds the README's rankings block and `docs/scoreboard.md` from those analysis files and compares them too. Each README row is printed with the status of the run it comes from.
+- Then it rebuilds the ranking tables in `docs/rankings.md` and `docs/scoreboard.md` from those analysis files and compares them too. Each ranking row is printed with the status of the run it comes from.
 - Last, it rebuilds `docs/receipts-manifest.json` and confirms the receipts themselves still match the hashes, trial counts and cell counts recorded when they were committed.
 
 ## What it does not check

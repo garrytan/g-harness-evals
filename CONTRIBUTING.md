@@ -66,7 +66,7 @@ bun scripts/seal-heldout.ts --check
 **Start with `bun run verify`.** It reruns every published run's analysis scripts on the receipts committed under its results/ folder, in a scratch copy, and fails if any value differs from the published file. It calls no model and needs no key. CI runs it on every pull request. [docs/verify.md](docs/verify.md) explains the output and what it does not check.
 
 ```sh
-bun run verify                                    # every published run, then the README and scoreboard page
+bun run verify                                    # every published run, then the rankings and scoreboard pages
 bun run verify --run 2026-11-04-matrix-mu         # one run
 ```
 

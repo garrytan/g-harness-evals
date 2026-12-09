@@ -54,7 +54,7 @@ A report whose run compares harnesses on one task set adds an entry under docs/s
 - per comparison: the two cells, delta, 95% range, Holm-adjusted p, tested, and a verdict field using the glossary's call words;
 - per run: the task count, the ceiling and floor task lists, how many tasks can tell the arms apart, and the MDD per comparison.
 
-A run on a task set that already has a main entry adds a `"role": "other"` entry instead. It shows under that table as "Same tasks, other runs", and the README leaves it out.
+A run on a task set that already has a main entry adds a `"role": "other"` entry instead. It shows under that table as "Same tasks, other runs", and `docs/rankings.md` leaves it out.
 
 Every new run folder also gets a row in docs/scoreboard/reports.json. Until it has one, the [reports index](reports-index.md) lists it as not yet indexed.
 
