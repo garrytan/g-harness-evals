@@ -713,9 +713,66 @@ export function resolveShellLeadingPaths(cmd: string, callerCwd: string): string
   return `${prefix}${resolvedExe}${afterExe}`;
 }
 
+const RUN_SUBCOMMAND_RUNNERS = new Set(['bun', 'deno', 'uv']);
+const RUNNER_BOOL_FLAGS: Record<string, Set<string>> = {
+  python: new Set(['-u', '-B', '-E', '-I', '-O', '-OO', '-s', '-S', '-v', '-q', '-i', '-x']),
+  python3: new Set(['-u', '-B', '-E', '-I', '-O', '-OO', '-s', '-S', '-v', '-q', '-i', '-x']),
+  node: new Set(['--no-warnings', '--experimental-strip-types', '--watch', '--test']),
+  bun: new Set(['--hot', '--watch', '--smol', '--prefer-offline', '--silent', '--bun']),
+  deno: new Set(['-A', '--allow-all', '--allow-read', '--allow-write', '--allow-net', '--allow-env', '--allow-run', '--no-check', '--quiet', '-q']),
+  tsx: new Set(['--watch', '--no-cache']),
+  uv: new Set(['--frozen', '--offline', '--no-sync', '--quiet', '-q']),
+  sh: new Set(['-e', '-u', '-x', '-f', '-n', '-v']),
+  bash: new Set(['-e', '-u', '-x', '-f', '-n', '-v']),
+  zsh: new Set(['-e', '-u', '-x', '-f', '-n', '-v']),
+  ruby: new Set(['-w', '-W', '-v', '-d']),
+  perl: new Set(['-w', '-W', '-T', '-s']),
+};
+const RUNNER_VALUE_FLAGS: Record<string, Set<string>> = {
+  python: new Set(['-W', '-X']),
+  python3: new Set(['-W', '-X']),
+  node: new Set(['--import', '-r', '--require', '--conditions', '--env-file']),
+  bun: new Set(['--preload', '-r', '--conditions', '--env-file', '--cwd']),
+  tsx: new Set(['--import', '-r', '--tsconfig']),
+  uv: new Set(['--python', '-p', '--with', '--project', '--directory']),
+};
+const INLINE_CODE_FLAGS = new Set(['-c', '-m', '--eval', '--print']);
+
+function findEntryScriptIndex(exeBase: string, args: readonly string[]): number {
+  let i = 0;
+  if (i < args.length && args[i] === 'run' && RUN_SUBCOMMAND_RUNNERS.has(exeBase)) {
+    i++;
+  }
+  const boolFlags = RUNNER_BOOL_FLAGS[exeBase];
+  const valueFlags = RUNNER_VALUE_FLAGS[exeBase];
+  const isShell = exeBase === 'sh' || exeBase === 'bash' || exeBase === 'zsh';
+  while (i < args.length) {
+    const arg = args[i]!;
+    if (arg === '--') return i + 1 < args.length ? i + 1 : -1;
+    if (!arg.startsWith('-')) return i;
+    if (INLINE_CODE_FLAGS.has(arg) || (!isShell && (arg === '-e' || arg === '-p'))) return -1;
+    if (arg.includes('=')) {
+      i++;
+      continue;
+    }
+    if (boolFlags?.has(arg)) {
+      i++;
+      continue;
+    }
+    if (valueFlags?.has(arg)) {
+      i += 2;
+      continue;
+    }
+    // Unknown runner flag: fail safe rather than rewriting a flag operand.
+    return -1;
+  }
+  return -1;
+}
+
 /**
- * Resolve direct-mode adapter executable and, for known script runners, strictly the entry-script
- * operand (index === 0) against callerCwd while leaving flags and workspace operands untouched.
+ * Resolve direct-mode adapter executable and, for known script runners, strictly the single
+ * entry-script operand (after optional 'run' subcommand or known interpreter switches) against
+ * callerCwd while leaving script flags and workspace operands untouched.
  */
 export function resolveDirectAdapterArgs(
   rawExe: string,
@@ -727,8 +784,9 @@ export function resolveDirectAdapterArgs(
     : rawExe;
   const exeBase = rawExe ? rawExe.split('/').pop() ?? rawExe : '';
   const isScriptRunner = SCRIPT_RUNNERS.has(exeBase);
+  const entryIdx = isScriptRunner ? findEntryScriptIndex(exeBase, rawBaseArgs) : -1;
   const resolvedBaseArgs = rawBaseArgs.map((arg, index) => {
-    if (index === 0 && isScriptRunner && (arg.startsWith('./') || arg.startsWith('../'))) {
+    if (index === entryIdx && (arg.startsWith('./') || arg.startsWith('../'))) {
       const candidate = resolve(callerCwd, arg);
       if (existsSync(candidate)) {
         return candidate;

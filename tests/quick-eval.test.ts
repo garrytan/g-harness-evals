@@ -1033,16 +1033,36 @@ SOLUTION
     const shellCard = JSON.parse(shellRun.stdout) as QuickEvalScorecard;
     expect(shellCard.summary.passed).toBe(4);
 
-    // 2. Direct-mode SCRIPT_RUNNERS resolution is strictly restricted to index === 0.
+    // 2. Direct-mode SCRIPT_RUNNERS resolves strictly the single entry-script operand (supporting
+    // runner subcommands like bun/deno/uv run and known interpreter switches like python3 -u) while
+    // leaving inline-code flags (-c/-e), unknown flag operands, and script arguments untouched.
     const directScript = resolveDirectAdapterArgs('python3', ['./my_agent.ts', '--file', './package.json'], tmp);
     expect(directScript.resolvedExe).toBe('python3');
     expect(directScript.resolvedBaseArgs).toEqual([runnerScript, '--file', './package.json']);
 
-    const directFlagFirst = resolveDirectAdapterArgs('python3', ['-u', './package.json'], tmp);
-    expect(directFlagFirst.resolvedBaseArgs).toEqual(['-u', './package.json']);
+    const directSwitch = resolveDirectAdapterArgs('python3', ['-u', './my_agent.ts', '--file', './package.json'], tmp);
+    expect(directSwitch.resolvedBaseArgs).toEqual(['-u', runnerScript, '--file', './package.json']);
+
+    const directBunRun = resolveDirectAdapterArgs('bun', ['run', './my_agent.ts', './package.json'], tmp);
+    expect(directBunRun.resolvedBaseArgs).toEqual(['run', runnerScript, './package.json']);
+
+    const directDenoRun = resolveDirectAdapterArgs('deno', ['run', '--allow-all', './my_agent.ts', './package.json'], tmp);
+    expect(directDenoRun.resolvedBaseArgs).toEqual(['run', '--allow-all', runnerScript, './package.json']);
+
+    const directNodeImport = resolveDirectAdapterArgs('node', ['--import', 'tsx', './my_agent.ts', './package.json'], tmp);
+    expect(directNodeImport.resolvedBaseArgs).toEqual(['--import', 'tsx', runnerScript, './package.json']);
+
+    const directMissingEntry = resolveDirectAdapterArgs('python3', ['./missing.py', './package.json'], tmp);
+    expect(directMissingEntry.resolvedBaseArgs).toEqual(['./missing.py', './package.json']);
+
+    const directUnknownFlag = resolveDirectAdapterArgs('python3', ['--unknown-flag', './package.json'], tmp);
+    expect(directUnknownFlag.resolvedBaseArgs).toEqual(['--unknown-flag', './package.json']);
 
     const directShC = resolveDirectAdapterArgs('sh', ['-c', './package.json'], tmp);
     expect(directShC.resolvedBaseArgs).toEqual(['-c', './package.json']);
+
+    const directPyC = resolveDirectAdapterArgs('python3', ['-c', './package.json'], tmp);
+    expect(directPyC.resolvedBaseArgs).toEqual(['-c', './package.json']);
 
     // 3. -H / --header redaction in sanitizeAdapterLabel (preserving lowercase -h and non-secret flags).
     expect(
@@ -1065,9 +1085,15 @@ SOLUTION
     expect(sanitizeAdapterLabel('ADAPTER_CMD="curl https://api.example.com --header X-Foo:bar" ./wrapper')).toBe(
       'ADAPTER_CMD=[REDACTED] ./wrapper',
     );
-    // Standalone quoted shell command strings still have inner assignments and headers redacted.
+    // Standalone quoted shell command strings (including backslash-escaped inner double quotes) still redact cleanly.
     expect(sanitizeAdapterLabel("sh -c \"API_KEY=secret curl -H 'Authorization: Bearer tok' https://api.example.com\"")).toBe(
       'sh -c "API_KEY=[REDACTED] curl -H [REDACTED] https://api.example.com"',
+    );
+    expect(sanitizeAdapterLabel('sh -c "FOO=\\"AAA BBB\\" ./run"')).toBe('sh -c "FOO=[REDACTED] ./run"');
+    expect(sanitizeAdapterLabel('sh -c "curl -H \\"Authorization: Bearer secret\\""')).toBe('sh -c "curl -H [REDACTED]"');
+    // Quoted secret values starting with -- still redact, while unquoted flags like --verbose stay intact.
+    expect(sanitizeAdapterLabel('agent --password "--secret-val" --token \'--tok\' -H --verbose')).toBe(
+      'agent --password [REDACTED] --token [REDACTED] -H --verbose',
     );
     // Unbalanced quotes in non-secret words must not blind redaction of later flags/assignments,
     // while unclosed quotes inside a secret assignment or header value fail closed.

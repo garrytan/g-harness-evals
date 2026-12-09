@@ -283,7 +283,8 @@ export function sanitizeAdapterLabel(adapter: string): string {
         if (valStart < adapter.length && !/[\s;|&()]/.test(adapter[valStart]!)) {
           const valEnd = readShellWord(adapter, valStart, true);
           const valWord = adapter.slice(valStart, valEnd);
-          if (!decodeShellWord(valWord).startsWith('--')) {
+          const isQuotedVal = valWord.startsWith('"') || valWord.startsWith("'");
+          if (isQuotedVal || !decodeShellWord(valWord).startsWith('--')) {
             out += `${word}${wsMatch[0]}[REDACTED]`;
             i = valEnd;
             continue;
@@ -297,7 +298,12 @@ export function sanitizeAdapterLabel(adapter: string): string {
 
     if (isSingleQuotedSpan(word)) {
       const q = word[0]!;
-      out += `${q}${sanitizeAdapterLabel(word.slice(1, -1))}${q}`;
+      if (q === '"') {
+        const cleaned = sanitizeAdapterLabel(decodedWord);
+        out += cleaned !== decodedWord ? JSON.stringify(cleaned) : word;
+      } else {
+        out += `${q}${sanitizeAdapterLabel(word.slice(1, -1))}${q}`;
+      }
       i = end;
       continue;
     }
