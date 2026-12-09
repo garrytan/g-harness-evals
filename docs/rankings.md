@@ -399,3 +399,7 @@ Disclosure: OpenAI began through YC Research, which was started by Sam Altman, a
 Disclosure: OpenAI is now the key benefactor of OpenClaw, and OpenClaw's creator, Peter Steinberger, works for OpenAI.
 
 Disclosure: Y Combinator, which Garry Tan runs, is an investor in Particle, which makes particle-1.
+
+## Changelog
+
+- **2026-12-09:** Created `docs/rankings.md` by relocating the 17 receipt-generated harness ranking tables, per-harness notes, `gstack` and `gbrain` summary, and glossary excerpt from `README.md` so the root README stays a concise front door while `scripts/scoreboard/build.ts` continues to generate and verify every ranking table.
