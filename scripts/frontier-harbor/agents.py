@@ -397,7 +397,11 @@ class _Frontier:
         config.toml kept for Harbor's effective config. A failure stops the trial before any model call."""
         w = self._frontier_week
         rec = self._frontier_week_record
-        rec.update({"arm": w["arm"], "ticket": w["ticket"], "told": wk.told(self.HARNESS, w["arm"]), "offline": w["offline"], **({"timeout_sec": w["timeout_sec"]} if "timeout_sec" in w else {})})
+        rec.update({
+            "arm": w["arm"], "ticket": w["ticket"], "told": wk.told(self.HARNESS, w["arm"]), "offline": w["offline"],
+            **({"timeout_sec": w["timeout_sec"]} if "timeout_sec" in w else {}),
+            **({"gstack_commit": w["gstack_tarball"].get("commit") or wk.PIN["bundle"]["commit"]} if "gstack_tarball" in w else {}),
+        })
         tarballs = [(k, r) for k, r in (("gstack_tarball", wk.GSTACK_TARBALL), ("gbrain_tarball", wk.GBRAIN_TARBALL)) if k in w]
         if tarballs:
             await self.exec_as_root(environment, command=f"mkdir -p {wk.UPLOAD} && chmod 1777 {wk.UPLOAD}")

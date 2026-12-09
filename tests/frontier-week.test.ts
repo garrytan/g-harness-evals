@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
+import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveGstackBundle, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
 import { applyWave3LeaseDefaults, buildGo, checkGo, defaultWeekCellLease, goFlags, interimMeteredUsd, leaseOf, leaseSizingWarnings, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WAVE3_DEFAULT_WEEK_TICKETS, WAVE3_WEEK_LEASE_DEFAULTS, WEEK_PIN, type WeekGo, type WeekPlan } from '../scripts/frontier-harbor/week-plan.ts';
 import { BudgetRun, readLedgerKeySpend } from '../runner/ledger/budget-ledger.ts';
@@ -2095,5 +2095,50 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
     const cliSize = sh([process.execPath, join(REPO, 'scripts/frontier-harbor/week-plan.ts'), 'size', '--tickets', '12']);
     expect(cliSize.code).toBe(0);
     expect(cliSize.out).toContain('anthropic:claude-opus-5-5 plain (12t): lease_usd=$20.00 lease_headroom_usd=$6.00 total=$26.00');
+
+    const cliSizeMissing = sh([process.execPath, join(REPO, 'scripts/frontier-harbor/week-plan.ts'), 'size', '--tickets']);
+    expect(cliSizeMissing.code).toBe(2);
+    expect(cliSizeMissing.out).toContain('size --tickets needs a positive integer');
+
+    const fracFile = join(d, 'w3-frac-timeout.json');
+    writeFileSync(fracFile, JSON.stringify({
+      schema: 'frontier-harbor-week/1', run_id: 'w3-frac', pin: WEEK_PIN,
+      windows: [{ id: 'win12', dir: wDir }], runs_per_window: 1,
+      cells: [w3Cell],
+      lease_usd_per_week_run: 20, cap_usd: 30, reserve_usd: 0, agent_timeout_sec: 120.5, verifier_timeout_sec: 900,
+      shards: [{ name: 's1', week_runs: ['cc-opus-plain/win12/r1'] }],
+    }));
+    expect(() => loadWeekPlan(fracFile)).toThrow('agent_timeout_sec must be a non-negative integer');
+    expect(() => weekAgentKwarg({
+      harness: 'claude-code', arm: 'plain', ticket: 1, repo: '/work/r', origin: 'https://example/r.git',
+      weekStart: '2026-10-27T00:00:00Z', agentTimeoutSec: 120.5,
+    })).toThrow('HE-WEEK-001');
+  });
+
+  test('resolveGstackBundle enforces pin gate and blocks mid-shard bundle swaps on resume', () => {
+    const pin = { commit: 'a'.repeat(40), content: { sha256: 'c'.repeat(64) } };
+    const pinnedCheck = { commit: pin.commit, content_sha256: pin.content.sha256, tarball_sha256: 'e'.repeat(64) };
+    const unpinnedCheck = { commit: 'b'.repeat(40), content_sha256: 'd'.repeat(64), tarball_sha256: 'f'.repeat(64) };
+
+    const acceptedPinned = resolveGstackBundle(pinnedCheck, pin, { path: '/g.tgz', allowUnpinned: false, uncounted: null });
+    expect(acceptedPinned).toEqual({ path: '/g.tgz', sha256: 'e'.repeat(64) });
+    expect('commit' in acceptedPinned).toBe(false);
+
+    expect(() => resolveGstackBundle(unpinnedCheck, pin, { path: '/g.tgz', allowUnpinned: false, uncounted: null })).toThrow('HE-WEEK-004');
+    expect(() => resolveGstackBundle(unpinnedCheck, pin, { path: '/g.tgz', allowUnpinned: false, uncounted: 'stage0' })).toThrow('HE-WEEK-004');
+    expect(() => resolveGstackBundle(unpinnedCheck, pin, { path: '/g.tgz', allowUnpinned: true, uncounted: null })).toThrow('HE-WEEK-004');
+
+    const acceptedUnpinned = resolveGstackBundle(unpinnedCheck, pin, { path: '/g.tgz', allowUnpinned: true, uncounted: 'stage0' });
+    expect(acceptedUnpinned).toEqual({ path: '/g.tgz', sha256: 'f'.repeat(64), commit: 'b'.repeat(40) });
+
+    expect(resolveGstackBundle(unpinnedCheck, pin, {
+      path: '/g.tgz', allowUnpinned: true, uncounted: 'stage0',
+      prior: { commit: unpinnedCheck.commit, content_sha256: unpinnedCheck.content_sha256 },
+    })).toEqual({ path: '/g.tgz', sha256: 'f'.repeat(64), commit: 'b'.repeat(40) });
+
+    expect(() => resolveGstackBundle(unpinnedCheck, pin, {
+      path: '/g.tgz', allowUnpinned: true, uncounted: 'stage0',
+      prior: { commit: pin.commit, content_sha256: pin.content.sha256 },
+    })).toThrow('HE-WEEK-002');
   });
 });

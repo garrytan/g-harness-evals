@@ -5,7 +5,7 @@
 //
 //   bun scripts/frontier-harbor/week.ts run --prereg <prereg.json> --shard <name> --root <dir>
 //       [--fake-upstream --uncounted <reason>] [--resume] [--inject-infra-error <week-run>:<k>]
-//       [--gstack-bundle <tgz>] [--gbrain-bundle <tgz>] [--backup-dir <dir>] [--port-base <n>] [--harbor-venv <dir>]
+//       [--gstack-bundle <tgz> [--allow-unpinned-gstack-bundle]] [--gbrain-bundle <tgz>] [--backup-dir <dir>] [--port-base <n>] [--harbor-venv <dir>]
 //       [--cache <dir>] [--phase look|rest [--go <go.json>]] [--halt-file <path>]
 //
 // A plan with all_in_stop_usd runs each counted shard in two phases. --phase look runs only the shard's half-way
@@ -418,6 +418,21 @@ function buildQm(c: Ctx, win: WeekWindow) {
   say(c, 'qm: QM ' + commit + ' (committed ' + PIN.qm.commit_date + '), task image ' + image + ' (' + v + '), ' + pg);
 }
 
+export function resolveGstackBundle(
+  check: { commit: string; content_sha256: string; tarball_sha256: string },
+  pin: { commit: string; content: { sha256: string } },
+  opts: { path: string; allowUnpinned: boolean; uncounted: string | null; prior?: { commit: string; content_sha256: string } | null },
+): { path: string; sha256: string; commit?: string } {
+  const pinMatches = check.content_sha256 === pin.content.sha256 && check.commit === pin.commit;
+  if (!pinMatches && !(opts.allowUnpinned && opts.uncounted)) {
+    stop('HE-WEEK-004', 'the gstack bundle ' + opts.path + ' is commit ' + check.commit + ' with content digest ' + check.content_sha256 + ', not the week pin\'s ' + pin.commit + ' ' + pin.content.sha256);
+  }
+  if (opts.prior && (opts.prior.commit !== check.commit || opts.prior.content_sha256 !== check.content_sha256)) {
+    stop('HE-WEEK-002', 'this shard already accepted gstack bundle commit ' + opts.prior.commit + ' (' + opts.prior.content_sha256 + '); refusing to resume with ' + check.commit + ' (' + check.content_sha256 + ')');
+  }
+  return { path: opts.path, sha256: check.tarball_sha256, ...(pinMatches ? {} : { commit: check.commit }) };
+}
+
 function checkBundles(c: Ctx) {
   const arms = new Set(shardWeekRuns(c.plan, c.a.shard).map((r) => r.cell.arm));
   const wantG = [...arms].some((a) => GSTACK_ARMS.includes(a));
@@ -430,10 +445,22 @@ function checkBundles(c: Ctx) {
     const r = sh(['python3', '-c', py, HERE, path], { timeoutMs: 1_800_000 });
     if (r.code !== 0) stop('HE-WEEK-004', 'the gstack bundle check failed: ' + r.out.trim().slice(-400));
     const check = JSON.parse(r.out.trim().split('\n').pop()!);
-    writeFileSync(join(c.dir, 'gstack-bundle-check.json'), JSON.stringify(check, null, 2) + '\n');
-    const pinMatches = check.content_sha256 === PIN.bundle.content.sha256 && check.commit === PIN.bundle.commit;
-    if (!pinMatches && !(c.a.allowUnpinnedGstack && c.a.uncounted)) stop('HE-WEEK-004', 'the gstack bundle ' + path + ' is commit ' + check.commit + ' with content digest ' + check.content_sha256 + ', not the week pin\'s ' + PIN.bundle.commit + ' ' + PIN.bundle.content.sha256);
-    c.tarballs.gstack = { path, sha256: check.tarball_sha256, ...(pinMatches ? {} : { commit: check.commit }) };
+    const checkPath = join(c.dir, 'gstack-bundle-check.json');
+    let prior: { commit: string; content_sha256: string } | null = null;
+    if (existsSync(checkPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(checkPath, 'utf8'));
+        if (typeof parsed?.commit !== 'string' || typeof parsed?.content_sha256 !== 'string') {
+          stop('HE-WEEK-002', 'existing gstack-bundle-check.json is missing commit or content_sha256');
+        }
+        prior = { commit: parsed.commit, content_sha256: parsed.content_sha256 };
+      } catch (e) {
+        if (e instanceof WeekStop) throw e;
+        stop('HE-WEEK-002', 'could not read existing gstack-bundle-check.json: ' + ((e as Error)?.message ?? String(e)));
+      }
+    }
+    c.tarballs.gstack = resolveGstackBundle(check, PIN.bundle, { path, allowUnpinned: c.a.allowUnpinnedGstack, uncounted: c.a.uncounted, prior });
+    writeFileSync(checkPath, JSON.stringify(check, null, 2) + '\n');
   }
   if (c.a.gbrainBundle) {
     const path = resolve(c.a.gbrainBundle);
@@ -487,6 +514,7 @@ export function weekAgentKwarg(o: {
   gstackTarball?: { path: string; sha256: string; commit?: string };
   gbrainTarball?: { path: string; sha256: string };
 }) {
+  if (!Number.isInteger(o.agentTimeoutSec) || o.agentTimeoutSec < 0) stop('HE-WEEK-001', 'agent_timeout_sec must be a non-negative integer, not ' + o.agentTimeoutSec);
   const isQm = o.harness === 'qm';
   return {
     arm: o.arm,

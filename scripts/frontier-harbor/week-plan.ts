@@ -216,7 +216,8 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
   }
   if (!ids.size) fail('no cells');
   if (!Number.isInteger(p.runs_per_window) || p.runs_per_window < 1) fail('runs_per_window must be a positive integer');
-  for (const k of ['lease_usd_per_week_run', 'cap_usd', 'reserve_usd', 'agent_timeout_sec', 'verifier_timeout_sec'] as const) if (!(typeof p[k] === 'number' && p[k] >= 0)) fail(k + ' must be a number');
+  for (const k of ['lease_usd_per_week_run', 'cap_usd', 'reserve_usd'] as const) if (!(typeof p[k] === 'number' && p[k] >= 0)) fail(k + ' must be a number');
+  for (const k of ['agent_timeout_sec', 'verifier_timeout_sec'] as const) if (!(Number.isInteger(p[k]) && p[k] >= 0)) fail(k + ' must be a non-negative integer');
   if (p.lease_headroom_usd !== undefined && !(typeof p.lease_headroom_usd === 'number' && p.lease_headroom_usd >= 0)) fail('lease_headroom_usd must be a non-negative number');
   const windows: Record<string, WeekWindow> = {};
   for (const w of p.windows ?? []) {
@@ -274,8 +275,9 @@ export interface WeekCellLeaseDefault {
 }
 
 /** Wave 3 per-week-run lease defaults for full 12-ticket windows after PR #53 fixed encrypted-thinking over-reservations.
- *  Opus 5.5 still reserves $2.56 per call for max_tokens=128k plus bounded input tokens (~$1.0-$1.7 at 150k-250k context),
- *  so $6.00 headroom and $20-$28 base leases avoid Wave 2's premature countdown truncation ($2.80 headroom / $8.75-$9.50 base). */
+ *  Opus 5.5 is calibrated from Wave 2 + #53 ($2.56 per-call reservation at max_tokens=128k plus ~$1.0-$1.7 bounded input
+ *  tokens at 150k-250k context), so $6.00 headroom and $20-$28 base leases avoid Wave 2's premature truncation ($2.80 headroom /
+ *  $8.75-$9.50 base). Gemini 4 Neon values are initial Wave 3 pre-Stage-0 sizing estimates pending Stage-0 calibration. */
 export const WAVE3_WEEK_LEASE_DEFAULTS: Readonly<Record<string, Readonly<Record<WeekArm, WeekCellLeaseDefault>>>> = {
   'anthropic:claude-opus-5-5': {
     plain: { lease_usd: 20, lease_headroom_usd: 6 },
@@ -546,7 +548,12 @@ if (import.meta.main) {
   const flag = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
   try {
     if (cmd === 'size') {
-      const tickets = flag('--tickets') ? Number(flag('--tickets')) : WAVE3_DEFAULT_WEEK_TICKETS;
+      let tickets = WAVE3_DEFAULT_WEEK_TICKETS;
+      if (argv.includes('--tickets')) {
+        const raw = flag('--tickets');
+        if (!raw || raw.startsWith('--')) fail('size --tickets needs a positive integer');
+        tickets = Number(raw);
+      }
       for (const [model, arms] of Object.entries(WAVE3_WEEK_LEASE_DEFAULTS)) {
         for (const arm of Object.keys(arms) as WeekArm[]) {
           const s = defaultWeekCellLease(model, arm, tickets)!;
