@@ -396,6 +396,10 @@ def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
         'else',
         '  echo later > $L/setup-gbrain.txt',
         f'  {mcp_check} || fail 6 mcp-not-registered',
+        '  ARCHIVE_HELP=$(gbrain transcripts archive --help 2>/dev/null || true)',
+        '  case "$ARCHIVE_HELP" in *--embed*--quiet-minutes*|*--quiet-minutes*--embed*) '
+        'gbrain transcripts archive run --embed --quiet-minutes 0 > $L/gbrain-archive-before.log 2>&1; a=$?; echo "archive=$a" >> $L/setup-gbrain.txt; [ "$a" = 0 ] || fail 6 gbrain-archive ;; '
+        '*) echo "archive=skipped" >> $L/setup-gbrain.txt ;; esac',
         f'  {sync_incremental} > $L/sync.log 2>&1; s=$?; echo "sync=$s" >> $L/setup-gbrain.txt; [ "$s" = 0 ] || fail 6 memory-sync',
         'fi',
         'gbrain sources list --json > $L/sources.json 2>> $L/setup-gbrain.log; grep -q gstack-code $L/sources.json || fail 6 no-code-source',
@@ -413,7 +417,7 @@ def setup_script(harness: str, r: dict[str, Any]) -> str:
         "set -uo pipefail",
         "umask 022",
         f"L={LOGS}; mkdir -p $L",
-        f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GEMINI_HOME={GEMINI_HOME} GSTACK_SESSION_KIND=unattended{offline_export} TZ=UTC',
+        f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GEMINI_HOME={GEMINI_HOME} GEMINI_CONFIG_DIR={GEMINI_HOME} GSTACK_SESSION_KIND=unattended{offline_export} TZ=UTC',
         'fail() { echo "week-setup: fail=HE-WEEK-00$1 step=$2" | tee $L/setup.txt; exit 1$1; }',
         *(['mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" || fail 6 homes'] if harness in HOSTS else []),
         *(['mkdir -p "$GEMINI_HOME" || fail 6 gemini-home'] if harness == "gemini-cli" else []),

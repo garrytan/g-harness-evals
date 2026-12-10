@@ -2165,13 +2165,15 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
       '# 2. Live execution test of collect_script retry on pglite_busy and unsupported-flags skip',
       'with tempfile.TemporaryDirectory() as td:',
       '  td_p = Path(td)',
-      '  for mode in ("retry-ok", "old-binary"):',
+      '  for mode in ("retry-ok", "busy-exhausted", "old-binary"):',
       '    home = td_p / mode / "home"; logs = td_p / mode / "logs"; repo = td_p / mode / "repo"',
       '    (home / ".local/bin").mkdir(parents=True); logs.mkdir(parents=True); repo.mkdir(parents=True)',
       '    calls_file = td_p / mode / "calls.txt"',
       '    gbin = home / ".local/bin/gbrain"',
       '    if mode == "retry-ok":',
       '      gbin.write_text(Path(sys.argv[3]).read_text().replace("__CALLS__", str(calls_file)))',
+      '    elif mode == "busy-exhausted":',
+      '      gbin.write_text(Path(sys.argv[5]).read_text().replace("__CALLS__", str(calls_file)))',
       '    else:',
       '      gbin.write_text(Path(sys.argv[4]).read_text().replace("__CALLS__", str(calls_file)))',
       '    gbin.chmod(0o755)',
@@ -2187,9 +2189,20 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
       '      assert "embedded 1 page(s), 4 chunk(s) key=tok-1 url=http://127.0.0.1:9999/openai/v1" in arch_log, arch_log',
       '      assert "archive_exit=0" in arch_log, arch_log',
       '      assert "Embedded: 4" in stats_txt, stats_txt',
+      '    elif mode == "busy-exhausted":',
+      '      assert calls_file.read_text().count("transcripts archive run") == 3, calls_file.read_text()',
+      '      assert "archive_exit=1" in arch_log, arch_log',
+      '      assert "Embedded: 0" in stats_txt, stats_txt',
       '    else:',
       '      assert "archive_skipped=unsupported_flags" in arch_log, arch_log',
       '      assert "Embedded: 0" in stats_txt, stats_txt',
+      '# 2b. Pre-ticket setup on k>=2 enforces fail-closed gbrain archive recovery before launching the next ticket',
+      'for h in ("claude-code", "codex", "gemini-cli"):',
+      '  s2 = wk.setup_script(h, wk.stand_in(h, "gbrain", 2))',
+      '  assert "gbrain transcripts archive run --embed --quiet-minutes 0 > $L/gbrain-archive-before.log 2>&1" in s2, h',
+      '  assert "fail 6 gbrain-archive" in s2, h',
+      '  assert "GEMINI_CONFIG_DIR=/root/.gemini" in s2, h',
+      '  assert subprocess.run(["bash", "-n"], input=s2, text=True).returncode == 0, h',
       '# 3. agents.py _frontier_week_collect forwards _frontier_week_env, uses 300s timeout on gbrain arms, and records gbrain_archive',
       'class FakeEnv:',
       '  def __init__(self): self.calls = []',
@@ -2240,7 +2253,15 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
       'if [ "$1 $2 $3" = "transcripts archive --help" ]; then echo "gbrain transcripts archive run [--dry-run]"; exit 0; fi',
       'if [ "$1" = "stats" ]; then echo "Embedded: 0"; exit 0; fi',
     ].join('\n') + '\n');
-    const r = sh(['python3', '-c', py, join(REPO, 'tests/fixtures/frontier-delivery/stub'), join(REPO, 'scripts/frontier-harbor'), retryStub, oldStub]);
+    const busyStub = join(stubDir, 'gbrain-busy.sh');
+    writeFileSync(busyStub, [
+      '#!/usr/bin/env bash',
+      'echo "$*" >> "__CALLS__"',
+      'if [ "$1 $2 $3" = "transcripts archive --help" ]; then echo "gbrain transcripts archive run [--embed] [--quiet-minutes N]"; exit 0; fi',
+      'if [ "$1 $2 $3" = "transcripts archive run" ]; then echo "error: pglite_busy"; exit 1; fi',
+      'if [ "$1" = "stats" ]; then echo "Embedded: 0"; exit 0; fi',
+    ].join('\n') + '\n');
+    const r = sh(['python3', '-c', py, join(REPO, 'tests/fixtures/frontier-delivery/stub'), join(REPO, 'scripts/frontier-harbor'), retryStub, oldStub, busyStub]);
     expect(r.code, r.out).toBe(0);
     expect(r.out.trim()).toBe('ok');
   });
