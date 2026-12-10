@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aggregateExposureEvents, ExposureRecorder, readExposureLog } from '../scripts/ideal-harness/exposure.ts';
@@ -29,6 +29,7 @@ import {
   buildContainerRuntimeMounts,
   buildFullGraderDockerArgs,
   buildPiModelsJson,
+  classifyTrialStatus,
   computeInteractionDiagnostic,
   runStage0Ablation,
   wilsonInterval,
@@ -456,14 +457,65 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
     }
   });
 
-  test('runStage0Ablation refuses a non-empty output directory', async () => {
+  test('runStage0Ablation refuses non-empty outDir and duplicate planned trial IDs before lease open', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-ideal-nonempty-'));
+    const dupDir = mkdtempSync(join(tmpdir(), 'he-ideal-dup-'));
     try {
       writeFileSync(join(dir, 'existing.txt'), 'prior run');
       await expect(runStage0Ablation({ outDir: dir, mock: true, capUsd: 1 })).rejects.toThrow(/non-empty output directory/i);
+      await expect(
+        runStage0Ablation({
+          outDir: dupDir,
+          mock: true,
+          capUsd: 1,
+          models: ['anthropic:claude-opus-5-5', 'anthropic:claude-opus-5-5'],
+          arms: ['plain'],
+          taskIds: ['t1-billing-cron-gate'],
+        }),
+      ).rejects.toThrow(/Duplicate planned trial ID/i);
+      expect(existsSync(join(dupDir, 'budget', 'ledger.sqlite'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(dupDir, { recursive: true, force: true });
+    }
+  });
+
+  test('readExposureLog refuses symlinks and files over byte cap', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-exp-sec-'));
+    try {
+      const target = join(dir, 'secret.txt');
+      const link = join(dir, 'exposure.jsonl');
+      writeFileSync(target, '{"kind":"notes_read"}\n');
+      symlinkSync(target, link);
+      expect(() => readExposureLog(link)).toThrow(/non-regular or symlink/i);
+
+      const big = join(dir, 'big.jsonl');
+      writeFileSync(big, 'x'.repeat(256));
+      expect(() => readExposureLog(big, 64)).toThrow(/byte cap/i);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('classifyTrialStatus marks zero-exit error/aborted stop_reason as error and cap-truncated <2 session trials as cap_stopped', () => {
+    const okSess = (n: 1 | 2) => ({ session: n, session_id: `s${n}`, exit_code: 0, timed_out: false, wall_ms: 100, stop_reason: 'stop', error_detail: null });
+    expect(classifyTrialStatus({ sessions: [okSess(1), okSess(2)], capRefused: 0, capTruncated: false })).toBe('ok');
+    expect(
+      classifyTrialStatus({
+        sessions: [okSess(1), { ...okSess(2), stop_reason: 'error' }],
+        capRefused: 0,
+        capTruncated: false,
+      }),
+    ).toBe('error');
+    expect(
+      classifyTrialStatus({
+        sessions: [okSess(1), { ...okSess(2), stop_reason: 'aborted' }],
+        capRefused: 0,
+        capTruncated: false,
+      }),
+    ).toBe('error');
+    expect(classifyTrialStatus({ sessions: [okSess(1)], capRefused: 0, capTruncated: true })).toBe('cap_stopped');
+    expect(classifyTrialStatus({ sessions: [okSess(1)], capRefused: 0, capTruncated: false })).toBe('error');
   });
 
   test('FakePiHost supports full-stack toggle verification cleanly and ignores failed note reads', async () => {

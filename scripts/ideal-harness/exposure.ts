@@ -5,7 +5,7 @@
  *   folding_triggered, unfold_called, gskills_resolved, notes_read, lean_review_ran
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type {
   ExposureEvent,
@@ -57,9 +57,40 @@ export class ExposureRecorder {
   }
 }
 
-export function readExposureLog(logPath: string): ExposureEvent[] {
-  if (!existsSync(logPath)) return [];
-  const raw = readFileSync(logPath, 'utf8');
+export const MAX_EXPOSURE_LOG_BYTES = 4 * 1024 * 1024;
+
+export function readExposureLog(logPath: string, maxBytes = MAX_EXPOSURE_LOG_BYTES): ExposureEvent[] {
+  let lst;
+  try {
+    lst = lstatSync(logPath);
+  } catch (err: any) {
+    if (err?.code === 'ENOENT') return [];
+    throw err;
+  }
+  if (lst.isSymbolicLink() || !lst.isFile()) {
+    throw new Error(`Refusing to read non-regular or symlink exposure log: ${logPath}`);
+  }
+  if (lst.size > maxBytes) {
+    throw new Error(`Exposure log exceeds ${maxBytes} byte cap (${lst.size} bytes): ${logPath}`);
+  }
+  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  const fd = openSync(logPath, openFlags);
+  let raw = '';
+  try {
+    const fst = fstatSync(fd);
+    if (!fst.isFile()) throw new Error(`Refusing to read non-regular exposure log: ${logPath}`);
+    if (fst.size > maxBytes) throw new Error(`Exposure log exceeds ${maxBytes} byte cap (${fst.size} bytes): ${logPath}`);
+    const buf = Buffer.allocUnsafe(fst.size);
+    let offset = 0;
+    while (offset < fst.size) {
+      const n = readSync(fd, buf, offset, fst.size - offset, offset);
+      if (n <= 0) break;
+      offset += n;
+    }
+    raw = buf.subarray(0, offset).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
   const out: ExposureEvent[] = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;

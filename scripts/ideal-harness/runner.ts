@@ -177,6 +177,7 @@ export interface Stage0RunSummary {
   stage0_gates: {
     evaluated: boolean;
     evaluation_gaps: string[];
+    preflight_ran: boolean;
     plain_headroom_pass: boolean;
     plain_pooled_solve_rate: number | null;
     exposure_pass: boolean;
@@ -199,6 +200,31 @@ export function wilsonInterval(k: number, n: number, z = 1.959963984540054): [nu
   ];
 }
 
+export function classifyTrialStatus(input: {
+  sessions: readonly SessionRunResult[];
+  expectedSessions?: number;
+  capRefused: number;
+  capTruncated: boolean;
+  trialError?: string;
+  mock?: boolean;
+}): Stage0TrialRecord['status'] {
+  const expected = input.expectedSessions ?? 2;
+  if (input.capTruncated || input.capRefused > 0 || (input.sessions.length === 0 && !input.trialError)) {
+    return 'cap_stopped';
+  }
+  const hasSessionFailure =
+    input.sessions.length < expected ||
+    input.sessions.some(
+      (s) =>
+        s.timed_out ||
+        s.exit_code !== 0 ||
+        s.stop_reason === 'error' ||
+        s.stop_reason === 'aborted' ||
+        (!input.mock && s.stop_reason === null),
+    );
+  return input.trialError || hasSessionFailure ? 'error' : 'ok';
+}
+
 export function aggregateArmTrials(
   model: string,
   arm: ArmPresetName,
@@ -207,10 +233,8 @@ export function aggregateArmTrials(
   const n = trials.length;
   const capStops = trials.filter((t) => t.status === 'cap_stopped' || t.usage.cap_refused > 0).length;
   const errors = trials.filter((t) => t.status === 'error' && t.usage.cap_refused === 0).length;
-  // Exclude cap-stopped runs and unobserved infrastructure/worker/grader errors (zero sessions or runner error) from solve_rate.
-  const counted = trials.filter(
-    (t) => t.status !== 'cap_stopped' && t.usage.cap_refused === 0 && t.sessions.length > 0 && !t.error,
-  );
+  // Count only completed 'ok' trials in solve_rate (never cap_stopped or error trials).
+  const counted = trials.filter((t) => t.status === 'ok' && t.usage.cap_refused === 0 && !t.error);
   const nCounted = counted.length;
   const nOk = counted.filter((t) => t.status === 'ok').length;
   const solved = counted.filter((t) => t.grade.passed).length;
@@ -283,8 +307,8 @@ export function computeInteractionDiagnostic(
       ? Number((full.solve_rate - expectedAdditive).toFixed(4))
       : null;
 
-  // Group collisions strictly by (model, task_id) so pooled diagnostics never drop a second model.
-  const countedTrials = trials.filter((t) => t.status !== 'cap_stopped' && t.usage.cap_refused === 0);
+  // Group collisions strictly by (model, task_id) using the same observed 'ok' predicate as solve_rate.
+  const countedTrials = trials.filter((t) => t.status === 'ok' && t.usage.cap_refused === 0 && !t.error);
   const modelNames = [...new Set(countedTrials.map((t) => t.model))].sort();
   const taskIds = [...new Set(countedTrials.map((t) => t.task_id))].sort();
   const collisionTasks: InteractionDiagnostic['collision_tasks'] = [];
@@ -771,6 +795,31 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     if (!canonicalLookup(m)) throw new Error(`Model ${m} is not priced in runner/pricing/model-pricing.ts`);
   }
 
+  interface JobItem {
+    model: string;
+    arm: ArmPresetName;
+    task: IdealTaskSpec;
+    trialId: string;
+    index: number;
+  }
+  const jobs: JobItem[] = [];
+  const seenTrialIds = new Set<string>();
+  let jobIdx = 0;
+  for (const model of models) {
+    const modelSlug = model.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+    for (const arm of arms) {
+      if (!(arm in ARM_PRESETS)) throw new Error(`Unknown arm preset: ${arm}`);
+      for (const task of tasks) {
+        const trialId = `${modelSlug}__${arm}__${task.id}`;
+        if (seenTrialIds.has(trialId)) {
+          throw new Error(`Duplicate planned trial ID: ${trialId} (remove duplicate models/arms/tasks)`);
+        }
+        seenTrialIds.add(trialId);
+        jobs.push({ model, arm, task, trialId, index: jobIdx++ });
+      }
+    }
+  }
+
   if (existsSync(options.outDir) && readdirSync(options.outDir).length > 0) {
     throw new Error(`Refusing to run into non-empty output directory: ${options.outDir}`);
   }
@@ -895,22 +944,6 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     return out;
   };
 
-  interface JobItem {
-    model: string;
-    arm: ArmPresetName;
-    task: IdealTaskSpec;
-    index: number;
-  }
-  const jobs: JobItem[] = [];
-  let jobIdx = 0;
-  for (const model of models) {
-    for (const arm of arms) {
-      for (const task of tasks) {
-        jobs.push({ model, arm, task, index: jobIdx++ });
-      }
-    }
-  }
-
   const trials: Stage0TrialRecord[] = new Array(jobs.length);
   let cursor = 0;
   let globalCapStopped = false;
@@ -919,8 +952,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     const t0 = Date.now();
     const flags = { ...ARM_PRESETS[job.arm] };
     const armLabel = flagsToArmLabel(flags);
-    const modelSlug = job.model.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
-    const trialId = `${modelSlug}__${job.arm}__${job.task.id}`;
+    const trialId = job.trialId;
     const trialDir = join(options.outDir, 'trials', trialId);
     const wsDir = join(trialDir, 'workspace');
     const stateDir = join(trialDir, 'state');
@@ -943,10 +975,14 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     const sessions: SessionRunResult[] = [];
     const sessionExposureFiles: string[] = [];
     let trialError: string | undefined;
+    let capTruncated = false;
 
     try {
       for (const sessionNum of [1, 2] as const) {
-        if (globalCapStopped) break;
+        if (globalCapStopped) {
+          capTruncated = true;
+          break;
+        }
         // Completely isolated Pi home, sessions dir, fold store, and exposure log per session:
         // Session 2 only sees /workspace and physically cannot access Session 1's transcript.
         const sessionStateDir = join(stateDir, `s${sessionNum}`);
@@ -1031,18 +1067,25 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       };
     }
 
-    const events = sessionExposureFiles.flatMap((f) => readExposureLog(f));
+    let events: ReturnType<typeof readExposureLog> = [];
+    try {
+      events = sessionExposureFiles.flatMap((f) => readExposureLog(f));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      trialError = trialError ? `${trialError}; exposure: ${msg}` : `exposure: ${msg}`;
+    }
     const exposureFileHost = join(stateDir, 'exposure.jsonl');
     writeFileSync(exposureFileHost, events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''), 'utf8');
     const exposure = aggregateExposureEvents(events, flags);
     const usage = summarizeUsageLines(readUsageForKey(proxyKey));
-    const hasSessionFailure = sessions.some((s) => s.timed_out || s.exit_code !== 0);
-    const status: Stage0TrialRecord['status'] =
-      sessions.length === 0 || usage.cap_refused > 0
-        ? 'cap_stopped'
-        : trialError || hasSessionFailure
-          ? 'error'
-          : 'ok';
+    const status = classifyTrialStatus({
+      sessions,
+      expectedSessions: 2,
+      capRefused: usage.cap_refused,
+      capTruncated,
+      trialError,
+      mock,
+    });
 
     const record: Stage0TrialRecord = {
       trial_id: trialId,
@@ -1206,6 +1249,9 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     return true;
   });
 
+  const preflightRan = !mock && !options.skipPreflight;
+  const reconciledExact = ledgerVerify.ok && diffUsd === 0;
+
   const summary: Stage0RunSummary = {
     run_id: runId,
     started_at: startedAt,
@@ -1222,7 +1268,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       ledger_committed_usd: ledgerCommittedUsd,
       preflight_usd: Number(preflightUsd.toFixed(6)),
       diff_usd: diffUsd,
-      reconciled_exact: ledgerVerify.ok && diffUsd <= 1e-5,
+      reconciled_exact: reconciledExact,
     },
     arm_aggregates: armAggregates,
     pooled_aggregates: pooledAggregates,
@@ -1230,12 +1276,14 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     stage0_gates: {
       evaluated,
       evaluation_gaps: evaluationGaps,
+      preflight_ran: preflightRan,
       plain_headroom_pass: plainHeadroomPass,
       plain_pooled_solve_rate: plainRate,
       exposure_pass: exposurePass,
       exposure_details: exposureDetails,
       zero_cross_contamination: zeroCrossContamination,
-      ready_for_prereg: evaluated && plainHeadroomPass && exposurePass && zeroCrossContamination,
+      ready_for_prereg:
+        evaluated && plainHeadroomPass && exposurePass && zeroCrossContamination && reconciledExact && preflightRan,
     },
     trials: completedTrials,
   };
