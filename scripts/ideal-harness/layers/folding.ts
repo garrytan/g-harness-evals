@@ -1,0 +1,402 @@
+/**
+ * Layer 1 (--folding): Deterministic tool-output folding + unfold(id) + 85% budget warning
+ * + model-called context_compact(summary, keep_recent).
+ *
+ * Grounded in docs/recipes/context-folding.md and scripts/frontier-harbor/context-arms/{he-fold,he-ctxapi}:
+ * - Zero LLM calls for folding.
+ * - Per-session 0o700 private fold directory with strict session ownership on spill/unfold.
+ * - Keeps the last keepSteps assistant tool-call steps whole.
+ * - Never registers tools, directories, or hooks when flags.folding === false.
+ */
+
+import { randomUUID } from 'node:crypto';
+import {
+  chmodSync,
+  closeSync,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ExposureRecorder } from '../exposure.ts';
+import type { FoldingLayerConfig, IdealHarnessConfig, PiExtensionLike } from '../types.ts';
+
+export interface AgentMessageLike {
+  role: string;
+  content: string | Array<{ type: string; text?: string; id?: string; [k: string]: unknown }>;
+  toolCallId?: string;
+  toolName?: string;
+  isError?: boolean;
+  [k: string]: unknown;
+}
+
+export interface SessionFoldStore {
+  readonly sessionId: string;
+  readonly dir: string;
+  spill(ownerSessionId: string, body: string): string;
+  unfold(ownerSessionId: string, id: string, cap?: number): { found: boolean; text: string; totalChars: number };
+  has(id: string): boolean;
+  cleanup(): void;
+}
+
+const VALID_FOLD_ID = /^f\d+-[0-9a-f]{8}$/;
+
+export function createSessionFoldStore(sessionId: string, baseDir = tmpdir()): SessionFoldStore {
+  const dir = mkdtempSync(join(baseDir, 'he-ideal-fold-'));
+  chmodSync(dir, 0o700);
+  const owned = new Set<string>();
+  let seq = 0;
+
+  return {
+    sessionId,
+    dir,
+    spill(ownerSessionId: string, body: string): string {
+      if (ownerSessionId !== sessionId) {
+        throw new Error('Cross-session fold write refused');
+      }
+      const id = 'f' + (++seq) + '-' + randomUUID().slice(0, 8);
+      writeFileSync(join(dir, id + '.txt'), body, { flag: 'wx', mode: 0o600 });
+      owned.add(id);
+      return id;
+    },
+    unfold(ownerSessionId: string, id: string, cap = 12_000): { found: boolean; text: string; totalChars: number } {
+      if (ownerSessionId !== sessionId || !VALID_FOLD_ID.test(id) || !owned.has(id)) {
+        return {
+          found: false,
+          text: 'No folded output has id ' + JSON.stringify(id) + ' for this session.',
+          totalChars: 0,
+        };
+      }
+      const limit = Number.isFinite(cap) ? Math.max(0, Math.floor(cap)) : 12_000;
+      const fd = openSync(join(dir, id + '.txt'), 'r');
+      try {
+        const totalBytes = fstatSync(fd).size;
+        const maxBytes = Math.min(totalBytes, limit * 4 + 16);
+        const buf = Buffer.alloc(maxBytes);
+        const bytesRead = maxBytes > 0 ? readSync(fd, buf, 0, maxBytes, 0) : 0;
+        let text = buf.subarray(0, bytesRead).toString('utf8');
+        let truncated = totalBytes > bytesRead;
+        if (text.length > limit) {
+          text = text.slice(0, limit);
+          truncated = true;
+        }
+        const suffix = truncated
+          ? '\n[unfold cut this output at ' + limit + ' chars of ' + totalBytes + ' bytes]'
+          : '';
+        return { found: true, text: text + suffix, totalChars: text.length };
+      } finally {
+        closeSync(fd);
+      }
+    },
+    has(id: string): boolean {
+      return owned.has(id);
+    },
+    cleanup(): void {
+      owned.clear();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+export function messageTextBody(m: AgentMessageLike): string {
+  if (typeof m.content === 'string') return m.content;
+  if (!Array.isArray(m.content)) return '';
+  return m.content
+    .map((c) => (c && c.type === 'text' && typeof c.text === 'string' ? c.text : '[' + (c?.type ?? 'block') + ']'))
+    .join('\n');
+}
+
+export function estimateMessageTokens(messages: readonly AgentMessageLike[]): number {
+  let chars = 0;
+  for (const m of messages) {
+    if (typeof m.content === 'string') chars += m.content.length;
+    else chars += JSON.stringify(m.content ?? '').length;
+  }
+  return Math.ceil(chars / 4);
+}
+
+export function formatFoldDigest(id: string, toolName: string, isError: boolean, body: string): string {
+  const lines = body.split('\n');
+  const first = lines[0]?.slice(0, 160) ?? '';
+  const last = lines.length > 1 ? (lines[lines.length - 1]?.slice(-160) ?? '') : '';
+  return (
+    '[folded ' + id + ': output of ' + (toolName || 'tool') + (isError ? ' (error)' : '') + ', ' +
+    body.length + ' chars, ' + lines.length + ' lines. ' +
+    'First line: ' + JSON.stringify(first) +
+    (last ? '. Last line: ' + JSON.stringify(last) : '') +
+    '. Call unfold with id "' + id + '" to read it in full.]'
+  );
+}
+
+function recentToolCallIds(messages: readonly AgentMessageLike[], keepSteps: number): Set<string> {
+  if (keepSteps <= 0) return new Set();
+  const steps = messages.filter(
+    (m) => m.role === 'assistant' && Array.isArray(m.content) && m.content.some((c) => c?.type === 'toolCall'),
+  );
+  const kept = new Set<string>();
+  for (const step of steps.slice(-keepSteps)) {
+    if (!Array.isArray(step.content)) continue;
+    for (const block of step.content) {
+      if (block?.type === 'toolCall' && typeof block.id === 'string') {
+        kept.add(block.id);
+      }
+    }
+  }
+  return kept;
+}
+
+export class FoldingController {
+  readonly store: SessionFoldStore;
+  private readonly folded = new Map<string, { id: string; digest: string }>();
+  private readonly compacted = new Map<string, string>();
+  private stagedCompact: { summary: string; keepRecent: number; callId: string } | null = null;
+  private cueing = false;
+  private lastUsedTokens = 0;
+
+  constructor(
+    readonly sessionId: string,
+    readonly cfg: FoldingLayerConfig,
+    private readonly recorder: ExposureRecorder,
+  ) {
+    this.store = createSessionFoldStore(sessionId, cfg.baseDir);
+  }
+
+  get isCueing(): boolean {
+    return this.cueing;
+  }
+
+  get usedTokens(): number {
+    return this.lastUsedTokens;
+  }
+
+  private applyExisting(messages: readonly AgentMessageLike[]): AgentMessageLike[] {
+    return messages.map((m) => {
+      if (m.role !== 'toolResult' || typeof m.toolCallId !== 'string') return m;
+      const comp = this.compacted.get(m.toolCallId);
+      if (comp !== undefined) {
+        return { ...m, content: [{ type: 'text', text: comp }] };
+      }
+      const f = this.folded.get(m.toolCallId);
+      if (f !== undefined) {
+        return { ...m, content: [{ type: 'text', text: f.digest }] };
+      }
+      return m;
+    });
+  }
+
+  transformContext(messages: readonly AgentMessageLike[]): AgentMessageLike[] {
+    let working = this.applyExisting(messages);
+
+    if (this.stagedCompact) {
+      const { summary, keepRecent, callId } = this.stagedCompact;
+      const beforeCompact = estimateMessageTokens(working);
+      const openResults = working.filter(
+        (m) =>
+          m.role === 'toolResult' &&
+          typeof m.toolCallId === 'string' &&
+          m.toolCallId !== callId &&
+          !this.compacted.has(m.toolCallId),
+      );
+      const drop = openResults.slice(0, Math.max(0, openResults.length - keepRecent));
+      drop.forEach((m, idx) => {
+        if (typeof m.toolCallId !== 'string') return;
+        const replacement =
+          idx === 0
+            ? '[context_compact: your summary of the cleared tool outputs]\n' + summary
+            : '[cleared by context_compact]';
+        this.compacted.set(m.toolCallId, replacement);
+      });
+      working = this.applyExisting(messages);
+      const afterCompact = estimateMessageTokens(working);
+      this.recorder.record('context_compact_applied', 'folding', {
+        cleared_now: drop.length,
+        cleared_total: this.compacted.size,
+        keep_recent: keepRecent,
+        tokens_before: beforeCompact,
+        tokens_after: afterCompact,
+      });
+      this.stagedCompact = null;
+    }
+
+    const msgTokensBefore = estimateMessageTokens(working);
+    const totalBefore = msgTokensBefore + this.cfg.overheadTokens;
+    const triggerAt = Math.floor(this.cfg.budgetTokens * this.cfg.triggerRatio);
+    const room = Math.max(1_000, this.cfg.budgetTokens - this.cfg.overheadTokens);
+    const targetMsgTokens = Math.floor(room * this.cfg.targetRatio);
+
+    if (totalBefore > triggerAt && msgTokensBefore > targetMsgTokens) {
+      const keepIds = recentToolCallIds(messages, this.cfg.keepSteps);
+      let foldedNow = 0;
+      let runningTokens = msgTokensBefore;
+
+      for (const m of messages) {
+        if (runningTokens <= targetMsgTokens) break;
+        if (m.role !== 'toolResult' || typeof m.toolCallId !== 'string') continue;
+        if (this.folded.has(m.toolCallId) || this.compacted.has(m.toolCallId) || keepIds.has(m.toolCallId)) {
+          continue;
+        }
+        if (m.toolName === 'unfold' || m.toolName === 'context_compact') continue;
+        const body = messageTextBody(m);
+        if (body.length < this.cfg.minChars) continue;
+        const id = this.store.spill(this.sessionId, body);
+        const digest = formatFoldDigest(id, String(m.toolName ?? 'tool'), Boolean(m.isError), body);
+        this.folded.set(m.toolCallId, { id, digest });
+        foldedNow += 1;
+        runningTokens -= Math.max(0, Math.floor((body.length - digest.length) / 4));
+      }
+
+      if (foldedNow > 0) {
+        working = this.applyExisting(messages);
+        const msgTokensAfter = estimateMessageTokens(working);
+        this.recorder.record('folding_triggered', 'folding', {
+          folded_now: foldedNow,
+          folded_total: this.folded.size,
+          tokens_before: msgTokensBefore,
+          tokens_after: msgTokensAfter,
+          tokens_saved: Math.max(0, msgTokensBefore - msgTokensAfter),
+          budget_tokens: this.cfg.budgetTokens,
+        });
+      }
+    }
+
+    this.lastUsedTokens = estimateMessageTokens(working) + this.cfg.overheadTokens;
+    this.cueing = this.cfg.budgetTokens > 0 && this.lastUsedTokens >= Math.floor(this.cfg.budgetTokens * this.cfg.cueAt);
+    return working;
+  }
+
+  maybeAppendBudgetCue(
+    toolName: string,
+    content: Array<{ type: string; text?: string; [k: string]: unknown }>,
+  ): Array<{ type: string; text?: string; [k: string]: unknown }> | null {
+    if (!this.cueing || toolName === 'context_compact') return null;
+    const pct = Math.round((100 * this.lastUsedTokens) / Math.max(1, this.cfg.budgetTokens));
+    this.recorder.record('budget_warning_triggered', 'folding', {
+      pct,
+      used_tokens: this.lastUsedTokens,
+      budget_tokens: this.cfg.budgetTokens,
+      tool: toolName,
+    });
+    const cue =
+      '[context budget: about ' + pct + '% of ' + this.cfg.budgetTokens + ' tokens used. ' +
+      'You can call context_compact to replace older tool outputs with your own summary now.]';
+    return [...content, { type: 'text', text: cue }];
+  }
+
+  unfold(id: string): { found: boolean; text: string; totalChars: number } {
+    const res = this.store.unfold(this.sessionId, id, this.cfg.unfoldCap);
+    this.recorder.record('unfold_called', 'folding', {
+      id,
+      found: res.found,
+      chars: res.totalChars,
+    });
+    return res;
+  }
+
+  stageCompact(callId: string, summary: string, keepRecent?: number): { keepRecent: number; summaryChars: number } {
+    const trimmed = String(summary ?? '').slice(0, 8_000);
+    const keep = Math.min(10, Math.max(1, Number(keepRecent ?? 3) || 3));
+    this.stagedCompact = { summary: trimmed, keepRecent: keep, callId };
+    this.recorder.record('context_compact_called', 'folding', {
+      keep_recent: keep,
+      summary_chars: trimmed.length,
+      used_tokens: this.lastUsedTokens,
+    });
+    return { keepRecent: keep, summaryChars: trimmed.length };
+  }
+
+  cleanup(): void {
+    this.store.cleanup();
+  }
+}
+
+export function registerFoldingLayer(
+  pi: PiExtensionLike,
+  config: IdealHarnessConfig,
+  recorder: ExposureRecorder,
+): FoldingController | null {
+  if (!config.flags.folding) return null;
+
+  const controller = new FoldingController(config.sessionId, config.folding, recorder);
+
+  pi.on('context', (event: { messages: AgentMessageLike[] }) => {
+    if (!Array.isArray(event?.messages)) return undefined;
+    const next = controller.transformContext(event.messages);
+    return { messages: next };
+  });
+
+  pi.on('tool_result', (event: { toolName: string; content: Array<{ type: string; text?: string }> }) => {
+    if (!event || !Array.isArray(event.content)) return undefined;
+    const updated = controller.maybeAppendBudgetCue(event.toolName, event.content);
+    return updated ? { content: updated } : undefined;
+  });
+
+  pi.on('session_shutdown', () => {
+    controller.cleanup();
+  });
+
+  pi.registerTool({
+    name: 'unfold',
+    label: 'unfold',
+    description:
+      'Read in full a tool output that was folded to save context. Folded outputs say [folded <id>: ...]; pass that id.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'The id from the [folded <id>: ...] digest, for example f1-a1b2c3d4',
+        },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    async execute(_callId, params) {
+      const id = String(params?.id ?? '');
+      const res = controller.unfold(id);
+      return { content: [{ type: 'text', text: res.text }], isError: !res.found };
+    },
+  });
+  recorder.noteRegisteredTool('unfold');
+
+  pi.registerTool({
+    name: 'context_compact',
+    label: 'context_compact',
+    description:
+      'Free context space: clear all but your keep_recent newest tool outputs and keep your own summary instead. Write down every fact you still need (file paths, errors, decisions, remaining steps).',
+    parameters: {
+      type: 'object',
+      properties: {
+        summary: {
+          type: 'string',
+          description: 'Your concise summary of the tool outputs being cleared.',
+        },
+        keep_recent: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 10,
+          description: 'How many of the newest tool outputs to keep whole (default 3).',
+        },
+      },
+      required: ['summary'],
+      additionalProperties: false,
+    },
+    async execute(callId, params) {
+      const res = controller.stageCompact(callId, String(params?.summary ?? ''), Number(params?.keep_recent ?? 3));
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'Compaction staged (' + res.summaryChars + ' chars). Outputs older than your ' + res.keepRecent + ' newest will be cleared before the next model step.',
+          },
+        ],
+      };
+    },
+  });
+  recorder.noteRegisteredTool('context_compact');
+
+  return controller;
+}
