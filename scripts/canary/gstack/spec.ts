@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { RunnerError } from '../../../runner/errors.ts';
-import { loadPin } from '../../frontier-harbor/materialize.ts';
+import { loadPin, sharedOrder } from '../../frontier-harbor/materialize.ts';
 import { perCallReserveUsd } from '../../frontier-harbor/plan.ts';
 
 const CODE = 'HE-CANARY-GSTACK-001';
@@ -60,6 +60,12 @@ export function cellsOf(i: SpecInputs): CellMeta[] {
     id: cellId(m, a), arm: a, model_key: m, model: MODELS[m].model, harness: MODELS[m].harness,
     product_version: a === 'plain' ? null : i.products[a]!.version, product_sha: a === 'plain' ? null : i.products[a]!.sha,
   })));
+}
+
+/** Rotate a list by floor(n/2) so parallel prev/new lanes stay maximally separated on every task. */
+export function rotateHalf<T>(items: readonly T[]): T[] {
+  const shift = Math.floor(items.length / 2);
+  return shift > 0 ? [...items.slice(shift), ...items.slice(0, shift)] : [...items];
 }
 
 /** The tier's tasks for one model of tasks.json: T1 its t1 list, T2 tasks then digest, T3 tasks. */
@@ -127,18 +133,21 @@ export function render(i: SpecInputs): Record<string, string> {
   if (i.lease_usd + 1e-9 < worst) fail('lease $' + i.lease_usd + ' is below one call\'s worst-case reservation $' + worst.toFixed(2) + ' (the metering proxy would refuse a long call); raise --lease-usd');
   const parallel = i.lease_usd + 1e-9 >= cellsOf(i).length * worst;
   const concurrency = parallel ? 1 : Math.max(1, Math.min(4, Math.floor(i.lease_usd / worst + 1e-9)));
+  const seed = loadPin().shared_order.seed;
+  const ordered = Object.fromEntries(i.models.map((m) => [m, sharedOrder(i.tasks[m]!, seed)]));
   const cells = cellsOf(i).map((c, n) => {
     const m = MODELS[c.model_key];
     const arm = c.arm === 'plain' ? null : i.products[c.arm]!;
     const tar = arm?.tars[m.host];
+    const tasks = c.arm === 'new' ? { ids: rotateHalf(ordered[c.model_key]!) } : { from: 0, to: i.tasks[c.model_key]!.length };
     return {
-      id: c.id, model: c.model, harness: c.harness, attempts: i.attempts, tasks: { from: 0, to: i.tasks[c.model_key]!.length },
+      id: c.id, model: c.model, harness: c.harness, attempts: i.attempts, tasks,
       stage: 'core', priority: n + 1, task_list: own[c.model_key],
       ...(arm && tar ? { gstack: { sha: arm.sha, version: arm.version, host: m.host, tar: tar.tar, tar_sha256: tar.tar_sha256 } } : {}),
     };
   });
   files[join(i.dir, 'spec.json')] = text({
-    schema: 'frontier-harbor/1', run_id: i.run_id, task_list: all, shared_order_seed: loadPin().shared_order.seed,
+    schema: 'frontier-harbor/1', run_id: i.run_id, task_list: all, shared_order_seed: seed,
     cap_usd: i.lease_usd, reserve_usd: 0, concurrency, ...(parallel ? { parallel_cells: true } : { interleave_chunk: concurrency * 2 }), cells,
     shards: [{ name: 'canary', cells: cells.map((c) => c.id), lease_usd: i.lease_usd }],
     canary: { suite: 'gstack', generator: 'scripts/canary/gstack/run-tier.sh', renderer: 'scripts/canary/gstack/spec.ts', inputs: i },

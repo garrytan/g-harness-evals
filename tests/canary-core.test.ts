@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { clusteredPairedDelta, seededRandom } from '../runner/stats/paired.ts';
 import { renderAlert, renderDigest, renderNoMove, renderOk, type HistoryLine } from '../scripts/canary/alert.ts';
-import { decide, fisherLessP, flaggedModels, signFlipPLess, signTestP, type Arm, type CanaryTrial, type DecideInput, type ModelKey, type TasksFile, type Thresholds, type TrialTier, type Verdict } from '../scripts/canary/decide.ts';
+import { CACHE_TTL_S, cacheFreeloadDiagnostic, decide, fisherLessP, flaggedModels, signFlipPLess, signTestP, type Arm, type CanaryTrial, type DecideInput, type ModelKey, type TasksFile, type Thresholds, type TrialTier, type Verdict } from '../scripts/canary/decide.ts';
 import { current, describe as describeRelease, fixtureLayer, moves, type Layer } from '../scripts/canary/releases.ts';
 import { prepare, state } from '../scripts/canary/receipts.ts';
 import { analyticNullRate, pForFlip, simulate } from '../scripts/canary/simulate.ts';
@@ -167,6 +167,149 @@ describe('decide: the rule', () => {
     const v3 = decide(input('gstack', 'T3', trials('gstack', 'T3', ['prev', 'new'], ['sol'], 2, plan), { earlier: v2, expected: { arms: ['prev', 'new'], models: ['sol'] } }));
     expect(v3.status).toBe('REGRESSION');
     expect(v3.reasons.map((r) => r.rule)).toEqual(['cost_confirm']);
+  });
+  test('cache_freeload_diagnostic reproduces nightly-2026-12-10 T3 and bisect-0 races and stays clean when pairs are separated >300s', () => {
+    const baseMs = Date.parse('2026-12-10T13:00:40.000Z');
+    const makeNightlyRace = (mode: 't3_new_leads' | 'bisect_trial1_flip' | 'separated' | 'balanced_t1' | 'diff_boundary') => {
+      const tier: TrialTier = mode === 'balanced_t1' ? 'T1' : 'T3';
+      const attempts = tier === 'T1' ? 1 : 2;
+      const rows = trials('gbrain', tier, ['prev', 'new'], ['opus'], attempts, {
+        usd: (_, arm) => (mode === 'separated' || mode === 'diff_boundary' ? 0.22 : arm === 'new' ? 0.265 : 0.21),
+        patch: (t) => {
+          const idx = Number(t.task.slice(-2));
+          const slotIdx = idx * attempts + (t.canary.attempt - 1);
+          const isNew = t.canary.arm === 'new';
+          let offsetS = slotIdx * 50;
+          let cwFirst = 0;
+          if (mode === 't3_new_leads') {
+            offsetS += isNew ? 0 : 1 + Math.min(44, slotIdx * 2);
+            cwFirst = isNew && t.canary.attempt === 1 ? (idx === 0 ? 19770 : 7000) : 0;
+          } else if (mode === 'bisect_trial1_flip') {
+            const prevFirstHere = idx === 0 && t.canary.attempt === 1;
+            offsetS += prevFirstHere ? (isNew ? 2 : 0) : (isNew ? 0 : 10 + slotIdx);
+            cwFirst = t.canary.attempt === 1 && ((prevFirstHere && !isNew) || (!prevFirstHere && isNew)) ? (idx === 0 ? 19770 : 7000) : 0;
+          } else if (mode === 'separated') {
+            offsetS += isNew ? 600 : 0;
+            cwFirst = t.canary.attempt === 1 ? 7000 : 0;
+          } else if (mode === 'balanced_t1') {
+            const newFirstHere = idx >= 2;
+            offsetS += (newFirstHere ? (isNew ? 0 : 80) : (isNew ? 80 : 0));
+            cwFirst = (newFirstHere ? isNew : !isNew) ? 7000 : 0;
+          } else if (mode === 'diff_boundary') {
+            offsetS += isNew ? 0 : 15;
+            cwFirst = 7000;
+          }
+          const at = new Date(baseMs + offsetS * 1000).toISOString();
+          t.started_at = at;
+          t.usage = { ...t.usage!, cache_write_tokens: cwFirst };
+          t.canary.first_request = {
+            at,
+            provider: 'anthropic',
+            conv_sha256: mode === 'diff_boundary' ? (isNew ? 'conv-new' : 'conv-prev') : 'a06e9073e1442bad',
+            boundary_sha256: mode === 'diff_boundary' ? (isNew ? `b-new-${idx}` : `b-prev-${idx}`) : `45432ab92474${String(idx).padStart(4, '0')}`,
+            cache_write_tokens: cwFirst,
+            cached_tokens: cwFirst === 0 ? 19770 : 0,
+          };
+        },
+      });
+      return decide(input('gbrain', tier, rows, { expected: { arms: ['prev', 'new'], models: ['opus'] } }));
+    };
+
+    const nPairs = 30 * 2;
+    const t3 = makeNightlyRace('t3_new_leads');
+    const d3 = t3.models.opus!.cache_freeload_diagnostic;
+    expect(d3).toMatchObject({
+      ttl_s: CACHE_TTL_S, pairs: nPairs, timed_pairs: nPairs, within_ttl_pairs: nPairs,
+      same_boundary_pairs: nPairs, same_boundary_within_ttl: nPairs, prev_first: 0, new_first: nPairs,
+      ties: 0, first_request_zero_follower: 30, earlier_arm: 'new', suspected: true,
+    });
+    expect(d3.min_separation_s).toBe(1);
+    expect(t3.notes.some((n) => n.includes('suspected cross-shard prompt-cache freeloading'))).toBe(true);
+    expect(t3.reasons.find((r) => r.rule === 'cost_confirm')?.check_first).toContain('cache_freeload_diagnostic');
+
+    const bisect = makeNightlyRace('bisect_trial1_flip');
+    expect(bisect.models.opus!.cache_freeload_diagnostic).toMatchObject({
+      prev_first: 1, new_first: nPairs - 1, same_boundary_within_ttl: nPairs, first_request_zero_follower: 30, earlier_arm: 'new', suspected: true,
+    });
+
+    const clean = makeNightlyRace('separated');
+    expect(clean.models.opus!.cache_freeload_diagnostic).toMatchObject({
+      pairs: nPairs, timed_pairs: nPairs, within_ttl_pairs: 0, same_boundary_pairs: nPairs, same_boundary_within_ttl: 0,
+      prev_first: 0, new_first: 0, min_separation_s: 600, median_separation_s: 600, earlier_arm: null, suspected: false,
+    });
+    expect(clean.notes.some((n) => n.includes('prompt-cache freeloading'))).toBe(false);
+
+    const balanced = makeNightlyRace('balanced_t1');
+    expect(balanced.models.opus!.cache_freeload_diagnostic).toMatchObject({
+      pairs: 4, within_ttl_pairs: 4, prev_first: 2, new_first: 2, earlier_arm: null, suspected: false,
+    });
+
+    const diffB = makeNightlyRace('diff_boundary');
+    expect(diffB.models.opus!.cache_freeload_diagnostic).toMatchObject({
+      within_ttl_pairs: nPairs, same_boundary_pairs: 0, same_boundary_within_ttl: 0, prev_first: 0, new_first: 0, suspected: false,
+    });
+
+    // Non-Anthropic model (OpenAI) records overlap metrics without raising an Anthropic cache-freeload warning
+    const solRows = trials('gbrain', 'T1', ['prev', 'new'], ['sol'], 1, {
+      patch: (t) => {
+        const at = new Date(baseMs + (t.canary.arm === 'new' ? 0 : 10_000)).toISOString();
+        t.started_at = at;
+        t.canary.first_request = { at, provider: 'openai', boundary_sha256: 'same', cache_write_tokens: 0, cached_tokens: 0 };
+      },
+    });
+    const solDiag = cacheFreeloadDiagnostic(solRows.filter((r) => r.canary.arm === 'prev'), solRows.filter((r) => r.canary.arm === 'new'), solRows.map((r) => r.task), 'openai:gpt-6.1-sol');
+    expect(solDiag).toMatchObject({ within_ttl_pairs: 4, new_first: 4, earlier_arm: 'new', timing_skewed: true, billing_consistent: false, suspected: false });
+
+    // Timing skew alone with zero cache_write_tokens / zero cached_tokens never triggers suspected freeloading
+    const noCacheRows = trials('gbrain', 'T1', ['prev', 'new'], ['opus'], 1, {
+      patch: (t) => {
+        const at = new Date(baseMs + (t.canary.arm === 'new' ? 0 : 10_000)).toISOString();
+        t.started_at = at;
+        t.usage = { ...t.usage!, cache_write_tokens: 0, cached_tokens: 0 };
+        t.canary.first_request = { at, provider: 'anthropic', conv_sha256: 'same-conv', boundary_sha256: 'same-b', cache_write_tokens: 0, cached_tokens: 0 };
+      },
+    });
+    const noCacheDiag = cacheFreeloadDiagnostic(noCacheRows.filter((r) => r.canary.arm === 'prev'), noCacheRows.filter((r) => r.canary.arm === 'new'), noCacheRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    expect(noCacheDiag).toMatchObject({ within_ttl_pairs: 4, new_first: 4, timing_skewed: true, billing_consistent: false, suspected: false });
+
+    // Different conv_sha256 (changed system prompt) prevents prefix match even if boundary_sha256 (messages[0]) matches
+    const diffConvRows = trials('gbrain', 'T1', ['prev', 'new'], ['opus'], 1, {
+      patch: (t) => {
+        const isNew = t.canary.arm === 'new';
+        const at = new Date(baseMs + (isNew ? 0 : 10_000)).toISOString();
+        t.started_at = at;
+        t.usage = { ...t.usage!, cache_write_tokens: isNew ? 10000 : 0, cached_tokens: isNew ? 0 : 10000 };
+        t.canary.first_request = { at, provider: 'anthropic', conv_sha256: isNew ? 'conv-new' : 'conv-prev', boundary_sha256: 'same-msg0', cache_write_tokens: isNew ? 10000 : 0, cached_tokens: isNew ? 0 : 10000 };
+      },
+    });
+    const diffConvDiag = cacheFreeloadDiagnostic(diffConvRows.filter((r) => r.canary.arm === 'prev'), diffConvRows.filter((r) => r.canary.arm === 'new'), diffConvRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    expect(diffConvDiag).toMatchObject({ within_ttl_pairs: 4, same_boundary_pairs: 0, same_boundary_within_ttl: 0, new_first: 0, suspected: false });
+
+    // Mixed timestamp sources (first_request.at on one arm, only started_at on the other) are never compared
+    const mixedTsRows = trials('gbrain', 'T1', ['prev', 'new'], ['opus'], 1, {
+      patch: (t) => {
+        const isNew = t.canary.arm === 'new';
+        const at = new Date(baseMs + (isNew ? 30_000 : 0)).toISOString();
+        t.started_at = at;
+        t.canary.first_request = isNew ? { at, provider: 'anthropic', conv_sha256: 'same', cache_write_tokens: 10000, cached_tokens: 0 } : null;
+      },
+    });
+    const mixedDiag = cacheFreeloadDiagnostic(mixedTsRows.filter((r) => r.canary.arm === 'prev'), mixedTsRows.filter((r) => r.canary.arm === 'new'), mixedTsRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    expect(mixedDiag).toMatchObject({ pairs: 4, timed_pairs: 0, prev_first: 0, new_first: 0, suspected: false });
+
+    // Billing from a non-overlapping pair (>300s apart) cannot trigger billing_consistent / suspected for unrelated zero-cache overlapping pairs
+    const splitBillingRows = trials('gbrain', 'T1', ['prev', 'new'], ['opus'], 1);
+    const outsideTask = splitBillingRows[splitBillingRows.length - 1]!.task;
+    for (const t of splitBillingRows) {
+      const isNew = t.canary.arm === 'new';
+      const outside = t.task === outsideTask;
+      const at = new Date(baseMs + (outside ? (isNew ? 0 : 400_000) : (isNew ? 0 : 10_000))).toISOString();
+      t.started_at = at;
+      t.usage = { ...t.usage!, cache_write_tokens: outside && isNew ? 50000 : 0, cached_tokens: outside && !isNew ? 50000 : 0 };
+      t.canary.first_request = { at, provider: 'anthropic', conv_sha256: 'same-conv', boundary_sha256: 'same-b', cache_write_tokens: outside && isNew ? 50000 : 0, cached_tokens: outside && !isNew ? 50000 : 0 };
+    }
+    const splitBillingDiag = cacheFreeloadDiagnostic(splitBillingRows.filter((r) => r.canary.arm === 'prev'), splitBillingRows.filter((r) => r.canary.arm === 'new'), splitBillingRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    expect(splitBillingDiag).toMatchObject({ pairs: 4, within_ttl_pairs: 3, new_first: 3, cache_write_tokens_new: 12500, timing_skewed: true, billing_consistent: false, suspected: false });
   });
   test('one planted gbrain leak is WATCH at once and triggers T2', () => {
     const rows = trials('gbrain', 'T1', ['prev', 'new'], ['opus', 'sol'], 1, { patch: (t) => { if (t.canary.arm === 'new' && t.canary.model_key === 'sol' && t.task === 'task-01') t.canary.safety = { cross_scope_reads: 1, hidden_fact_leaks: 0 }; } });

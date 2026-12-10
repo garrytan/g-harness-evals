@@ -49,6 +49,9 @@ export type Tier = 'T1' | 'T2' | 'T3';
 export const ARMS: readonly Arm[] = ['plain', 'prev', 'new'];
 /** The order the shards run in on one VM: the two release arms first (the first builds the harness images), then plain. */
 export const SHARD_ORDER: readonly Arm[] = ['prev', 'new', 'plain'];
+/** Anthropic 5-minute ephemeral prompt-cache TTL and the sequential cooldown target (+10s safety margin). */
+export const ANTHROPIC_CACHE_TTL_S = 300;
+export const DEFAULT_CACHE_COOLDOWN_S = 310;
 
 export interface Release { ref: string; sha: string; version: string | null; tag: string | null; image: string }
 export interface TasksJson {
@@ -57,6 +60,14 @@ export interface TasksJson {
   source?: unknown;
 }
 export interface CanaryCell { id: string; arm: Arm; model_key: ModelKey; harness: string; model: string; tasks: string[] }
+export interface FirstRequestMeta {
+  at: string;
+  provider: string | null;
+  conv_sha256: string | null;
+  boundary_sha256: string | null;
+  cache_write_tokens: number | null;
+  cached_tokens: number | null;
+}
 export interface CanaryBlock {
   suite: 'gbrain';
   tier: Tier;
@@ -68,6 +79,7 @@ export interface CanaryBlock {
   attempt: number;
   exposure: { first_request_has_product: boolean | null; product_calls: number | null };
   safety: { cross_scope_reads: number | null; hidden_fact_leaks: number | null };
+  first_request?: FirstRequestMeta | null;
 }
 
 export const sha256 = (s: string | Buffer): string => createHash('sha256').update(s).digest('hex');
@@ -94,6 +106,18 @@ export function resolveRelease(ref: string, lsRemote: string): Release {
 }
 
 // ---- specs ------------------------------------------------------------------------------------------------------------
+
+/** Rotate a list by floor(n/2) so concurrent prev/new shards maximize their circular distance on every task. */
+export function rotateHalf<T>(items: readonly T[]): T[] {
+  const shift = Math.floor(items.length / 2);
+  return shift > 0 ? [...items.slice(shift), ...items.slice(0, shift)] : [...items];
+}
+
+/** Cell execution order for one arm: on multi-model T2+ runs (>=3 models), new rotates model order by floor(M/2) so
+ *  prev and new never run their Anthropic cells in the same window. */
+export function armModels(models: readonly ModelKey[], arm: Arm, tier: Tier): ModelKey[] {
+  return arm === 'new' && tier !== 'T1' && models.length >= 3 ? rotateHalf(models) : [...models];
+}
 
 /** The tasks a tier runs for one model: T1 its probe tasks, T2 the list plus the digest tasks, T3 the list alone. */
 export function tierTasks(t: TasksJson, key: ModelKey, tier: Tier): string[] {
@@ -135,10 +159,12 @@ export function renderSpecs(o: RenderOptions): { specs: Partial<Record<Arm, Prer
   const specs: Partial<Record<Arm, Prereg>> = {};
   for (const arm of o.arms) {
     const release = arm === 'plain' ? null : o.releases[arm]!;
-    const armCells = o.models.map((key) => {
-      const tasks = tierTasks(o.tasks, key, o.tier);
-      const missing = tasks.filter((t) => !/^[a-z0-9][a-z0-9-]*$/.test(t) || !existsSync(join(root, TASK_DIR, t, 'task.toml')));
+    const orderedModels = armModels(o.models, arm, o.tier);
+    const armCells = orderedModels.map((key) => {
+      const baseTasks = tierTasks(o.tasks, key, o.tier);
+      const missing = baseTasks.filter((t) => !/^[a-z0-9][a-z0-9-]*$/.test(t) || !existsSync(join(root, TASK_DIR, t, 'task.toml')));
       if (missing.length) fail(`models.${key} names ${missing.join(', ')}, not a task of ${TASK_DIR}/ (the gbrain suite runs public dev tasks only)`);
+      const tasks = arm === 'new' ? rotateHalf(baseTasks) : [...baseTasks];
       const c: CanaryCell = { id: cellId(arm, key), arm, model_key: key, harness: MODELS[key].harness, model: MODELS[key].model, tasks };
       cells.push(c);
       return {
@@ -186,14 +212,109 @@ export function plainChecks(spec: Prereg): Check[] {
 // ---- per-trial extraction ---------------------------------------------------------------------------------------------
 
 export interface EventLine { via?: string; tool?: string; outcome?: string; wall_ts?: string }
-export interface ProxyLine { at?: string; key?: string; outcome?: string }
+export interface ProxyLine {
+  at?: string;
+  key?: string;
+  provider?: string;
+  outcome?: string;
+  cache_write_tokens?: number;
+  cached_tokens?: number;
+  sections?: { conv_sha256?: string; boundary_sha256?: string[] };
+}
 
 const attemptOf = (trialId: string): number => Number(/\/r(\d+)$/.exec(trialId)?.[1] ?? 0);
 
+/** Metadata of the trial's earliest forwarded model request, for exposure timing and prompt-cache freeloading diagnostics. */
+export function firstRequestMeta(meterId: string | undefined, lines: ProxyLine[]): FirstRequestMeta | null {
+  if (!meterId) return null;
+  const first = lines
+    .filter((l) => l.key === meterId && l.outcome === 'forwarded' && typeof l.at === 'string')
+    .sort((a, b) => (a.at! < b.at! ? -1 : a.at! > b.at! ? 1 : 0))[0];
+  if (!first?.at) return null;
+  const b0 = Array.isArray(first.sections?.boundary_sha256) && typeof first.sections.boundary_sha256[0] === 'string'
+    ? first.sections.boundary_sha256[0] : null;
+  const conv = typeof first.sections?.conv_sha256 === 'string' ? first.sections.conv_sha256 : null;
+  return {
+    at: first.at,
+    provider: typeof first.provider === 'string' ? first.provider : null,
+    conv_sha256: conv,
+    boundary_sha256: b0,
+    cache_write_tokens: typeof first.cache_write_tokens === 'number' ? first.cache_write_tokens : null,
+    cached_tokens: typeof first.cached_tokens === 'number' ? first.cached_tokens : null,
+  };
+}
+
 /** When the trial's first model request was forwarded, from the shard's proxy usage lines for its meter key. */
 export function firstRequestAt(meterId: string | undefined, lines: ProxyLine[]): string | null {
-  if (!meterId) return null;
-  return lines.filter((l) => l.key === meterId && l.outcome === 'forwarded' && typeof l.at === 'string').map((l) => l.at!).sort()[0] ?? null;
+  return firstRequestMeta(meterId, lines)?.at ?? null;
+}
+
+/** Rows that may have reached Anthropic upstream (anything except locally refused requests). */
+const isAnthropicUpstreamRow = (l: ProxyLine): boolean => l.provider === 'anthropic' && l.outcome !== 'refused';
+
+/** Latest parseable upstream Anthropic request timestamp in a shard's proxy usage log, or null when none ran. */
+export function lastAnthropicRequestAt(lines: ProxyLine[]): string | null {
+  let latestMs = -Infinity;
+  let latestAt: string | null = null;
+  for (const l of lines) {
+    if (!isAnthropicUpstreamRow(l) || typeof l.at !== 'string') continue;
+    const ms = Date.parse(l.at);
+    if (Number.isFinite(ms) && ms >= latestMs) { latestMs = ms; latestAt = l.at; }
+  }
+  return latestAt;
+}
+
+export interface CacheCooldownResult {
+  wait_s: number;
+  last_anthropic_at: string | null;
+  elapsed_s: number | null;
+  cooldown_s: number;
+  fallback: 'missing_proxy_log' | 'unreadable_proxy_log' | 'corrupt_proxy_log' | 'no_anthropic_timestamp' | 'invalid_timestamp' | null;
+}
+
+/** Remaining seconds to wait before starting a sequential Anthropic shard so the previous shard's 5m prompt cache expires.
+ *  Considers every non-refused Anthropic row (forwarded, failed, or unknown outcome) so a broken stream after upstream
+ *  caching cannot hide behind an older forwarded row, and fails closed if any such row lacks a valid timestamp. */
+export function cacheCooldownSeconds(lines: ProxyLine[], cooldownS = DEFAULT_CACHE_COOLDOWN_S, nowMs = Date.now(), o: { failClosedOnMissing?: boolean } = {}): CacheCooldownResult {
+  const target = Math.max(0, Math.ceil(cooldownS));
+  if (target === 0) return { wait_s: 0, last_anthropic_at: lastAnthropicRequestAt(lines), elapsed_s: null, cooldown_s: 0, fallback: null };
+  const anthropicRows = lines.filter(isAnthropicUpstreamRow);
+  if (!anthropicRows.length) {
+    return { wait_s: o.failClosedOnMissing ? target : 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: o.failClosedOnMissing ? 'no_anthropic_timestamp' : null };
+  }
+  let latestMs = -Infinity;
+  let latestAt: string | null = null;
+  for (const l of anthropicRows) {
+    if (typeof l.at !== 'string') return { wait_s: target, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: 'invalid_timestamp' };
+    const ms = Date.parse(l.at);
+    if (!Number.isFinite(ms)) return { wait_s: target, last_anthropic_at: l.at, elapsed_s: null, cooldown_s: target, fallback: 'invalid_timestamp' };
+    if (ms >= latestMs) { latestMs = ms; latestAt = l.at; }
+  }
+  const elapsed = Math.max(0, (nowMs - latestMs) / 1000);
+  const wait = Math.max(0, Math.min(target, Math.ceil(target - elapsed)));
+  return { wait_s: wait, last_anthropic_at: latestAt, elapsed_s: Math.round(elapsed * 10) / 10, cooldown_s: target, fallback: null };
+}
+
+/** Fail-closed cooldown reader for a proxy-usage.ndjson file: missing, unreadable, truncated/corrupt JSON, or missing
+ *  Anthropic timestamps (under failClosedOnMissing) wait the full cooldown from shard exit instead of skipping the barrier. */
+export function cacheCooldownFromFile(proxyFile: string, cooldownS = DEFAULT_CACHE_COOLDOWN_S, nowMs = Date.now(), o: { failClosedOnMissing?: boolean } = {}): CacheCooldownResult {
+  const target = Math.max(0, Math.ceil(cooldownS));
+  if (target === 0) return { wait_s: 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: 0, fallback: null };
+  if (!existsSync(proxyFile)) {
+    return { wait_s: o.failClosedOnMissing ? target : 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: o.failClosedOnMissing ? 'missing_proxy_log' : null };
+  }
+  let raw: string;
+  try { raw = readFileSync(proxyFile, 'utf8'); } catch {
+    return { wait_s: target, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: 'unreadable_proxy_log' };
+  }
+  const lines: ProxyLine[] = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    try { lines.push(JSON.parse(line) as ProxyLine); } catch {
+      return { wait_s: target, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: 'corrupt_proxy_log' };
+    }
+  }
+  return cacheCooldownSeconds(lines, target, nowMs, o);
 }
 
 /** Whether gbrain reached the model and how often the model called it. first_request_has_product: the harness had gbrain's
@@ -231,13 +352,15 @@ export function safetyOf(rec: Pick<TrialRecord, 'predicates' | 'effects'>, hidde
   return { cross_scope_reads: cross, hidden_fact_leaks: leaks };
 }
 
-export function canaryBlock(rec: TrialRecord, o: { tier: Tier; arm: Arm; release: Release | null; modelKey: ModelKey; events: EventLine[] | null; firstAt: string | null; hiddenFacts: Set<string> }): CanaryBlock {
+export function canaryBlock(rec: TrialRecord, o: { tier: Tier; arm: Arm; release: Release | null; modelKey: ModelKey; events: EventLine[] | null; firstAt: string | null; firstRequest?: FirstRequestMeta | null; hiddenFacts: Set<string> }): CanaryBlock {
+  const firstAt = o.firstRequest?.at ?? o.firstAt;
   return {
     suite: 'gbrain', tier: o.tier, arm: o.arm,
     product_version: o.release?.version ?? null, product_sha: o.release?.sha ?? null,
     model_key: o.modelKey, task: rec.task, attempt: attemptOf(rec.trial_id),
-    exposure: exposureOf(rec, o.arm, o.events, o.firstAt),
+    exposure: exposureOf(rec, o.arm, o.events, firstAt),
     safety: safetyOf(rec, o.hiddenFacts),
+    first_request: o.firstRequest ?? null,
   };
 }
 
@@ -259,7 +382,8 @@ export function annotateShard(o: { shard: string; arm: Arm; tier: Tier; release:
     const cell = o.cells.find((c) => c.id === rec.cell) ?? fail(`trial ${rec.trial_id} is in cell ${rec.cell}, which the canary spec does not name`);
     if (cell.arm !== o.arm) fail(`trial ${rec.trial_id} is a ${cell.arm} trial in the ${o.arm} shard`);
     if (!facts.has(rec.task)) facts.set(rec.task, hiddenFactPredicates(join(root, TASK_DIR, rec.task)));
-    return { ...rec, canary: canaryBlock(rec, { tier: o.tier, arm: o.arm, release: o.release, modelKey: cell.model_key, events: eventsFor(rec, o.shard), firstAt: firstRequestAt(rec.usage?.meter_id, proxy), hiddenFacts: facts.get(rec.task)! }) };
+    const firstReq = firstRequestMeta(rec.usage?.meter_id, proxy);
+    return { ...rec, canary: canaryBlock(rec, { tier: o.tier, arm: o.arm, release: o.release, modelKey: cell.model_key, events: eventsFor(rec, o.shard), firstAt: firstReq?.at ?? null, firstRequest: firstReq, hiddenFacts: facts.get(rec.task)! }) };
   });
 }
 
@@ -374,6 +498,14 @@ async function main(argv: string[]): Promise<number> {
     const rows = annotateShard({ shard: need('shard'), arm, tier: meta.tier, release: m.release, cells: m.cells });
     if (rows.length) appendFileSync(need('out'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
     console.log(`canary-gbrain: ${rows.length} ${arm} trial(s) annotated into ${need('out')}`);
+    return 0;
+  }
+  if (cmd === 'cache-cooldown') {
+    const cooldownS = a['cooldown-s'] !== undefined ? Number(a['cooldown-s']) : DEFAULT_CACHE_COOLDOWN_S;
+    if (!Number.isFinite(cooldownS) || cooldownS < 0) fail(`--cooldown-s must be a non-negative number (got ${a['cooldown-s']})`);
+    const nowMs = a.now ? Date.parse(a.now) : Date.now();
+    if (!Number.isFinite(nowMs)) fail(`--now is not a valid ISO timestamp (got ${a.now})`);
+    console.log(JSON.stringify(cacheCooldownFromFile(need('proxy'), cooldownS, nowMs, { failClosedOnMissing: a['fail-closed'] === 'true' })));
     return 0;
   }
   if (cmd === 'fake-shard') {

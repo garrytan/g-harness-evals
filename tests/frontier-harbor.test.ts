@@ -15,7 +15,7 @@ import { createBroker, readBinds } from '../scripts/frontier-harbor/broker.ts';
 import { reply, requestFacts } from '../scripts/frontier-harbor/fake-upstream.ts';
 import { loadPin, pinImage, sharedOrder } from '../scripts/frontier-harbor/materialize.ts';
 import { checkLeases, checkShard, loadPlan, perCallReserveUsd, planTrials, shardJobs, shardRows } from '../scripts/frontier-harbor/plan.ts';
-import { checkSpec, inputsFrom, writeSpec } from '../scripts/canary/gstack/spec.ts';
+import { checkSpec, inputsFrom, rotateHalf, writeSpec } from '../scripts/canary/gstack/spec.ts';
 import { agentLoopEfforts, attestCanary, buildManifest, convert, effortsSent, readTrials, usageOf, writeConverted, type FrontierTrialRecord, type UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -414,6 +414,32 @@ describe('attestCanary and canary/gstack/spec.ts', () => {
     expect(() => attestCanary(siblingPath, fresh('canary-sibling'))).toThrow(/is not /);
     writeFileSync(specPath, readFileSync(specPath, 'utf8') + '\n');
     expect(() => attestCanary(specPath, fresh('canary-bad'))).toThrow(/differs from what scripts\/canary\/gstack\/spec\.ts renders/);
+  });
+
+  test('gstack canary spec half-rotates new arm task order relative to prev in parallel_cells and interleave_chunk modes', () => {
+    const dir = fresh('canary-spec-rotate');
+    mkdirSync(join(dir, 'arms'), { recursive: true });
+    const four = pin.shared_order.order.slice(0, 4);
+    const tasksPath = join(dir, 'tasks.json');
+    writeFileSync(tasksPath, JSON.stringify({ suite: 'gstack', models: { opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-5', t1: four, tasks: four } } }));
+    const shaA = 'a'.repeat(40), shaB = 'b'.repeat(40), tarSha = 'c'.repeat(64);
+    for (const [arm, sha, version] of [['prev', shaA, '1.109.0.0'], ['new', shaB, '1.109.3.0']] as const) {
+      writeFileSync(join(dir, 'arms', `${arm}-claude.tar.gz`), 'tar');
+      writeFileSync(join(dir, 'arms', `${arm}-claude.tar.gz.json`), JSON.stringify({ sha, version, host: 'claude', tar_sha256: tarSha }));
+    }
+    const inputs = inputsFrom({ tasks: tasksPath, tier: 'T3', attempts: 2, arms: ['prev', 'new'], models: ['opus'], leaseUsd: 70, runId: 'canary-rot', dir });
+    const specPath = writeSpec(inputs);
+    expect(checkSpec(specPath).inputs.tier).toBe('T3');
+    const plan = loadPlan(specPath);
+    const prevCell = plan.cells.find((c) => c.id === 'opus-cc-prev')!;
+    const newCell = plan.cells.find((c) => c.id === 'opus-cc-new')!;
+    expect(prevCell.task_ids).toEqual(sharedOrder(four, pin.shared_order.seed));
+    expect(newCell.task_ids).toEqual(rotateHalf(prevCell.task_ids));
+    expect(newCell.task_ids).not.toEqual(prevCell.task_ids);
+    const jobs = shardJobs(plan, 'canary', '/run', 'http://127.0.0.1:8791');
+    const prevTasks = (jobs.find((j) => j.cell === 'opus-cc-prev' && j.attempt === 1)!.config as { tasks: Array<{ path: string }> }).tasks.map((t) => t.path.split('/').at(-1));
+    const newTasks = (jobs.find((j) => j.cell === 'opus-cc-new' && j.attempt === 1)!.config as { tasks: Array<{ path: string }> }).tasks.map((t) => t.path.split('/').at(-1));
+    expect(newTasks).toEqual(rotateHalf(prevTasks));
   });
 
   test('agentLoopEfforts accepts OpenRouter-translated Gemini fallback reasoning_effort while requiring thinkingLevel on native Gemini', () => {
