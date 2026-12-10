@@ -142,7 +142,9 @@ def resolve(harness: str, week: dict[str, Any]) -> dict[str, Any]:
     if arm in GSTACK_ARMS:
         out["gstack_tarball"] = _tarball(week, "gstack_tarball", None)
     if arm in GBRAIN_ARMS:
-        out["gbrain_tarball"] = _tarball(week, "gbrain_tarball", PIN["gbrain"]["tarball"]["sha256"])
+        gt = week.get("gbrain_tarball")
+        want_gbrain = None if isinstance(gt, dict) and gt.get("binary_sha256") is not None else PIN["gbrain"]["tarball"]["sha256"]
+        out["gbrain_tarball"] = _tarball(week, "gbrain_tarball", want_gbrain)
     instr_path = week.get("instruction_path")
     if instr_path is not None:
         if not isinstance(instr_path, str) or not instr_path.startswith("/") or "\n" in instr_path or "\x00" in instr_path:
@@ -243,6 +245,13 @@ def _tarball(week: dict[str, Any], key: str, want: str | None) -> dict[str, str]
         if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise WeekRefused("HE-WEEK-004", f"{key} commit must be a 40-char lowercase hex sha, not {commit!r}")
         out["commit"] = commit
+    if key == "gbrain_tarball" and t.get("binary_sha256") is not None:
+        if not isinstance(t["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", t["sha256"]):
+            raise WeekRefused("HE-WEEK-004", f"{key} sha256 must be a 64-char lowercase hex sha256, not {t['sha256']!r}")
+        bsha = t["binary_sha256"]
+        if not isinstance(bsha, str) or not re.fullmatch(r"[0-9a-f]{64}", bsha):
+            raise WeekRefused("HE-WEEK-004", f"{key} binary_sha256 must be a 64-char lowercase hex sha256, not {bsha!r}")
+        out["binary_sha256"] = bsha
     return out
 
 
@@ -355,9 +364,10 @@ def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
             '  if command -v claude >/dev/null 2>&1; then gbrain setup claude-code --no-hooks --json > $L/mcp-setup-claude-code.json 2>> $L/setup-gbrain.log || fail 6 mcp-setup-claude-code; REG="Claude Code"; fi',
             '  if command -v codex >/dev/null 2>&1; then gbrain setup codex --no-hooks --json > $L/mcp-setup-codex.json 2>> $L/setup-gbrain.log || fail 6 mcp-setup-codex; REG="${REG:+$REG, }Codex"; CX=1; fi',
         ]
+    binary_sha = r["gbrain_tarball"].get("binary_sha256") or g["binary_sha256"]
     return [
         f'mkdir -p {GBRAIN_DIR} "$HOME/.local/bin" && tar -xzf {GBRAIN_TARBALL} -C {GBRAIN_DIR} || fail 6 unpack-gbrain',
-        f'[ "$(sha256sum {GBRAIN_DIR}/gbrain/bin/gbrain | cut -d" " -f1)" = {g["binary_sha256"]} ] || fail 4 gbrain-binary',
+        f'[ "$(sha256sum {GBRAIN_DIR}/gbrain/bin/gbrain | cut -d" " -f1)" = {binary_sha} ] || fail 4 gbrain-binary',
         f'ln -sf {GBRAIN_DIR}/gbrain/bin/gbrain "$HOME/.local/bin/gbrain"',
         '[ -n "${OPENAI_API_KEY:+x}" ] && [ -n "${OPENAI_BASE_URL:+x}" ] || fail 6 no-embedding-route',
         f'cd {q(r["repo"])} || fail 6 cd-repo',
@@ -386,6 +396,10 @@ def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
         'else',
         '  echo later > $L/setup-gbrain.txt',
         f'  {mcp_check} || fail 6 mcp-not-registered',
+        '  ARCHIVE_HELP=$(gbrain transcripts archive --help 2>/dev/null || true)',
+        '  case "$ARCHIVE_HELP" in *--embed*--quiet-minutes*|*--quiet-minutes*--embed*) '
+        'gbrain transcripts archive run --embed --quiet-minutes 0 > $L/gbrain-archive-before.log 2>&1; a=$?; echo "archive=$a" >> $L/setup-gbrain.txt; [ "$a" = 0 ] || fail 6 gbrain-archive ;; '
+        '*) echo "archive=skipped" >> $L/setup-gbrain.txt ;; esac',
         f'  {sync_incremental} > $L/sync.log 2>&1; s=$?; echo "sync=$s" >> $L/setup-gbrain.txt; [ "$s" = 0 ] || fail 6 memory-sync',
         'fi',
         'gbrain sources list --json > $L/sources.json 2>> $L/setup-gbrain.log; grep -q gstack-code $L/sources.json || fail 6 no-code-source',
@@ -403,7 +417,7 @@ def setup_script(harness: str, r: dict[str, Any]) -> str:
         "set -uo pipefail",
         "umask 022",
         f"L={LOGS}; mkdir -p $L",
-        f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GEMINI_HOME={GEMINI_HOME} GSTACK_SESSION_KIND=unattended{offline_export} TZ=UTC',
+        f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GEMINI_HOME={GEMINI_HOME} GEMINI_CONFIG_DIR={GEMINI_HOME} GSTACK_SESSION_KIND=unattended{offline_export} TZ=UTC',
         'fail() { echo "week-setup: fail=HE-WEEK-00$1 step=$2" | tee $L/setup.txt; exit 1$1; }',
         *(['mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" || fail 6 homes'] if harness in HOSTS else []),
         *(['mkdir -p "$GEMINI_HOME" || fail 6 gemini-home'] if harness == "gemini-cli" else []),
@@ -427,13 +441,28 @@ def setup_script(harness: str, r: dict[str, Any]) -> str:
 
 
 def collect_script(harness: str, r: dict[str, Any], marker: str) -> str:
-    """After the agent: the probe again, and this ticket's Claude Code transcripts copied where Harbor reads them
-    (CLAUDE_CONFIG_DIR is the persisted ~/.claude, not Harbor's /logs/agent/sessions)."""
+    """After the agent: the probe again, this ticket's Claude Code transcripts copied where Harbor reads them
+    (CLAUDE_CONFIG_DIR is the persisted ~/.claude, not Harbor's /logs/agent/sessions), and in gbrain arms a live
+    transcript archive + embedding pass (gbrain transcripts archive run --embed --quiet-minutes 0) before stats."""
+    q = shlex.quote
     lines = [f"L={LOGS}; mkdir -p $L", f'( {probe_script(r["repo"])} ) > $L/probe-after-run.txt']
     if harness == "claude-code":
-        lines.append(f'cd {CLAUDE_HOME} 2>/dev/null && find projects -name "*.jsonl" -newer {marker} 2>/dev/null | while read -r f; do '
-                     'mkdir -p "/logs/agent/sessions/$(dirname "$f")" && cp "$f" "/logs/agent/sessions/$f"; done')
+        lines.append(f'( cd {CLAUDE_HOME} 2>/dev/null && find projects -name "*.jsonl" -newer {marker} 2>/dev/null | while read -r f; do '
+                     'mkdir -p "/logs/agent/sessions/$(dirname "$f")" && cp "$f" "/logs/agent/sessions/$f"; done )')
     if r["arm"] in GBRAIN_ARMS:
+        lines.append(f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GEMINI_HOME={GEMINI_HOME} GEMINI_CONFIG_DIR={GEMINI_HOME} PATH="$HOME/.local/bin:$PATH" TZ=UTC')
+        lines.append(f'cd {q(r["repo"])} 2>/dev/null || true')
+        lines.append(
+            'ARCHIVE_HELP=$("$HOME/.local/bin/gbrain" transcripts archive --help 2>/dev/null || true); '
+            'case "$ARCHIVE_HELP" in *--embed*--quiet-minutes*|*--quiet-minutes*--embed*) '
+            'a=0; for attempt in 1 2 3; do '
+            '"$HOME/.local/bin/gbrain" transcripts archive run --embed --quiet-minutes 0 > $L/gbrain-archive-after.log 2>&1; a=$?; '
+            '[ "$a" = 0 ] && break; '
+            'grep -qiE "pglite_busy|lock|busy" $L/gbrain-archive-after.log || break; '
+            'sleep 2; done; '
+            'echo "archive_exit=$a" >> $L/gbrain-archive-after.log ;; '
+            '*) echo "archive_skipped=unsupported_flags" > $L/gbrain-archive-after.log ;; esac'
+        )
         lines.append('"$HOME/.local/bin/gbrain" stats > $L/gbrain-stats-after.txt 2>&1 || true')
     lines.append("chmod -R a+rX /logs/agent 2>/dev/null; true")
     return "\n".join(lines) + "\n"

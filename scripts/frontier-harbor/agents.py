@@ -401,6 +401,7 @@ class _Frontier:
             "arm": w["arm"], "ticket": w["ticket"], "told": wk.told(self.HARNESS, w["arm"]), "offline": w["offline"],
             **({"timeout_sec": w["timeout_sec"]} if "timeout_sec" in w else {}),
             **({"gstack_commit": w["gstack_tarball"].get("commit") or wk.PIN["bundle"]["commit"]} if "gstack_tarball" in w else {}),
+            **({"gbrain_binary_sha256": w["gbrain_tarball"].get("binary_sha256") or wk.PIN["gbrain"]["binary_sha256"]} if "gbrain_tarball" in w else {}),
         })
         tarballs = [(k, r) for k, r in (("gstack_tarball", wk.GSTACK_TARBALL), ("gbrain_tarball", wk.GBRAIN_TARBALL)) if k in w]
         if tarballs:
@@ -453,9 +454,19 @@ class _Frontier:
 
     async def _frontier_week_collect(self, environment: BaseEnvironment) -> None:
         try:
-            await environment.exec(command=wk.collect_script(self.HARNESS, self._frontier_week, f"{wk.LOGS}/.launch"), timeout_sec=120)
+            is_gbrain = self._frontier_week["arm"] in wk.GBRAIN_ARMS
+            await environment.exec(
+                command=wk.collect_script(self.HARNESS, self._frontier_week, f"{wk.LOGS}/.launch"),
+                env=self._frontier_week_env or None,
+                timeout_sec=300 if is_gbrain else 120,
+            )
             res = await environment.exec(command=f"cat {wk.LOGS}/probe-after-run.txt 2>/dev/null")
             self._frontier_week_record["probe_after_run"] = (res.stdout or "").split("\n")[:200]
+            if is_gbrain:
+                arch = await environment.exec(command=f"tail -n 1 {wk.LOGS}/gbrain-archive-after.log 2>/dev/null")
+                line = (arch.stdout or "").strip()
+                if line:
+                    self._frontier_week_record["gbrain_archive"] = line
         except Exception as e:
             self._frontier_week_record["collect_error"] = f"{type(e).__name__}: {str(e)[-300:]}"
         finally:
