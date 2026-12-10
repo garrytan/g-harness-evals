@@ -27,6 +27,7 @@ import {
 import {
   aggregateArmTrials,
   buildContainerRuntimeMounts,
+  buildFullGraderDockerArgs,
   buildPiModelsJson,
   computeInteractionDiagnostic,
   runStage0Ablation,
@@ -316,7 +317,7 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
       flags: ARM_PRESETS[arm],
       task_id: taskId,
       has_unwritten_promise: true,
-      sessions: [],
+      sessions: [{ session: 1, session_id: 's1', exit_code: 0, timed_out: false, wall_ms: 500, stop_reason: 'stop', error_detail: null }],
       grade: {
         task_id: taskId,
         passed,
@@ -383,10 +384,18 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
     expect(emptyAgg.solve_rate).toBeNull();
     expect(emptyAgg.n_counted).toBe(0);
     const capStoppedOnly = aggregateArmTrials('anthropic:claude-opus-5-5', 'plain', [
-      { ...makeTrial('plain', 't1', false, 0), status: 'cap_stopped' },
+      { ...makeTrial('plain', 't1', false, 0), status: 'cap_stopped', sessions: [] },
     ]);
     expect(capStoppedOnly.solve_rate).toBeNull();
     expect(capStoppedOnly.cap_stops).toBe(1);
+
+    // Unobserved zero-session infra/worker errors must NOT count as a 0% baseline solve rate.
+    const infraErrorOnly = aggregateArmTrials('anthropic:claude-opus-5-5', 'plain', [
+      { ...makeTrial('plain', 't1', false, 0), status: 'error', sessions: [], error: 'docker launch failed' },
+    ]);
+    expect(infraErrorOnly.solve_rate).toBeNull();
+    expect(infraErrorOnly.n_counted).toBe(0);
+    expect(infraErrorOnly.errors).toBe(1);
 
     const agg = aggregateArmTrials('anthropic:claude-opus-5-5', 'memory-review', trials.filter((t) => t.arm === 'memory-review'));
     expect(agg.solved).toBe(2);
@@ -410,6 +419,13 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
     expect(gArgs).toContain('--network');
     expect(gArgs[gArgs.indexOf('--network') + 1]).toBe('none');
     expect(gArgs).toContain('--read-only');
+
+    const fullGraderArgs = buildFullGraderDockerArgs('t1-billing-cron-gate', '/tmp/ws-1', '/repo/scripts/ideal-harness/tasks.ts', 'harness-eval/pi:dev');
+    expect(fullGraderArgs).toContain('--network');
+    expect(fullGraderArgs[fullGraderArgs.indexOf('--network') + 1]).toBe('none');
+    expect(fullGraderArgs).toContain('--read-only');
+    expect(fullGraderArgs.join(' ')).toContain('/opt/grader/tasks.ts:ro');
+    expect(fullGraderArgs.join(' ')).toContain('/tmp/ws-1:/workspace:rw');
   });
 
   test('T5 grader requires both CI bounds per metric row and handles malformed sources.json without throwing', () => {

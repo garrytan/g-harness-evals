@@ -206,10 +206,13 @@ export function aggregateArmTrials(
 ): ArmAggregate {
   const n = trials.length;
   const capStops = trials.filter((t) => t.status === 'cap_stopped' || t.usage.cap_refused > 0).length;
-  const counted = trials.filter((t) => t.status !== 'cap_stopped' && t.usage.cap_refused === 0);
+  const errors = trials.filter((t) => t.status === 'error' && t.usage.cap_refused === 0).length;
+  // Exclude cap-stopped runs and unobserved infrastructure/worker/grader errors (zero sessions or runner error) from solve_rate.
+  const counted = trials.filter(
+    (t) => t.status !== 'cap_stopped' && t.usage.cap_refused === 0 && t.sessions.length > 0 && !t.error,
+  );
   const nCounted = counted.length;
   const nOk = counted.filter((t) => t.status === 'ok').length;
-  const errors = counted.filter((t) => t.status === 'error').length;
   const solved = counted.filter((t) => t.grade.passed).length;
   const solveRate = nCounted > 0 ? Number((solved / nCounted).toFixed(4)) : null;
   const meanCheckScore = nCounted > 0 ? Number((counted.reduce((a, t) => a + t.grade.score, 0) / nCounted).toFixed(4)) : null;
@@ -530,6 +533,87 @@ export function buildContainerRuntimeMounts(idealExtHostDir: string): string[] {
     '-v', `${join(idealExtHostDir, 'types.ts')}:/opt/ideal-harness/types.ts:ro`,
     '-v', `${join(idealExtHostDir, 'layers')}:/opt/ideal-harness/layers:ro`,
   ];
+}
+
+/**
+ * Build isolated --network none Docker arguments that execute the ENTIRE task grader
+ * (all workspace reads, writes, and Node probes) inside the container, returning bounded JSON
+ * so the host process never traverses or follows symlinks inside agent-modified workspaces.
+ */
+export function buildFullGraderDockerArgs(
+  taskId: string,
+  workspaceDir: string,
+  tasksHostPath: string,
+  sandboxImage: string,
+): string[] {
+  const uid = process.getuid?.() ?? 1000;
+  const gid = process.getgid?.() ?? 1000;
+  const script = [
+    'import { STAGE0_TASKS } from "/opt/grader/tasks.ts";',
+    `const task = STAGE0_TASKS.find((t) => t.id === ${JSON.stringify(taskId)});`,
+    'if (!task) { console.error("unknown task"); process.exit(2); }',
+    'const res = task.grade("/workspace");',
+    'process.stdout.write(JSON.stringify(res));',
+  ].join(' ');
+  return [
+    'run',
+    '--rm',
+    '--init',
+    '--network',
+    'none',
+    '--read-only',
+    '--tmpfs',
+    '/tmp:rw,noexec,nosuid,size=64m',
+    '--user',
+    `${uid}:${gid}`,
+    '-v',
+    `${tasksHostPath}:/opt/grader/tasks.ts:ro`,
+    '-v',
+    `${workspaceDir}:/workspace:rw`,
+    '-w',
+    '/workspace',
+    '-e',
+    'HOME=/tmp',
+    '-e',
+    'NODE_ENV=test',
+    '-e',
+    'TZ=UTC',
+    '--entrypoint',
+    'node',
+    sandboxImage,
+    '--input-type=module',
+    '-e',
+    script,
+  ];
+}
+
+function gradeTaskInContainer(
+  taskId: string,
+  workspaceDir: string,
+  sandboxImage: string,
+  timeoutMs = 45_000,
+): TaskGradeResult {
+  const tasksHostPath = join(REPO_ROOT, 'scripts', 'ideal-harness', 'tasks.ts');
+  const r = spawnSync('docker', buildFullGraderDockerArgs(taskId, workspaceDir, tasksHostPath, sandboxImage), {
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    maxBuffer: 1024 * 1024,
+    env: {
+      PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+      HOME: process.env.HOME ?? '/root',
+    },
+  });
+  if (r.error) {
+    throw new Error(`sandbox grader spawn failed: ${r.error.message}`);
+  }
+  if (r.status !== 0) {
+    throw new Error(`sandbox grader exited ${r.status}: ${(r.stderr || r.stdout || '').trim().slice(0, 400)}`);
+  }
+  const parsed = JSON.parse((r.stdout ?? '').trim()) as TaskGradeResult;
+  if (!parsed || typeof parsed.passed !== 'boolean' || !Array.isArray(parsed.checks)) {
+    throw new Error('sandbox grader returned malformed grade JSON');
+  }
+  return parsed;
 }
 
 async function runPiContainerSession(opts: {
@@ -933,7 +1017,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
 
     let grade: TaskGradeResult;
     try {
-      grade = job.task.grade(wsDir, { sandboxImage: image });
+      grade = gradeTaskInContainer(job.task.id, wsDir, image);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       trialError = trialError ? `${trialError}; grader: ${msg}` : `grader: ${msg}`;
@@ -1068,10 +1152,12 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   for (const m of models) {
     for (const reqArm of requiredArms) {
       const agg = armAggregates.find((a) => a.model === m && a.arm === reqArm);
-      if (!agg || agg.n_counted === 0) {
+      if (!agg || agg.n_counted === 0 || agg.n_ok === 0) {
         evaluationGaps.push(`missing_observed_cells:${m}:${reqArm}`);
       } else if (agg.cap_stops > 0) {
         evaluationGaps.push(`cap_stopped_cells:${m}:${reqArm}:${agg.cap_stops}`);
+      } else if (agg.errors > 0) {
+        evaluationGaps.push(`infra_error_cells:${m}:${reqArm}:${agg.errors}`);
       }
     }
   }
