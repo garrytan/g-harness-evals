@@ -1,0 +1,1 @@
+- Add the composable Ideal Harness Pi 1.5.0 extension stack (`scripts/ideal-harness/`), independent `--folding`, `--gskills`, `--memory-notes`, and `--lean-review` toggles with deterministic exposure instrumentation, keyless planted-bug `selftest`, Stage-0 factorial ablation runner, and unit tests (`tests/ideal-harness.test.ts`).

@@ -1,0 +1,543 @@
+/**
+ * Unit & integration tests for the composable Ideal Harness stack on Pi 1.5.0 (scripts/ideal-harness/).
+ * Keyless ($0 API): proves zero toggle cross-contamination across all 16 flag combinations,
+ * per-session folding security, offline gskills resolver behavior, memory-notes tracking,
+ * git-free lean_review diffing, Stage-0 task graders, and interaction aggregation math.
+ */
+
+import { describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { aggregateExposureEvents, ExposureRecorder, readExposureLog } from '../scripts/ideal-harness/exposure.ts';
+import { mountIdealHarness, resolveRuntimeConfig } from '../scripts/ideal-harness/extension.ts';
+import {
+  createSessionFoldStore,
+  FoldingController,
+  formatFoldDigest,
+  type AgentMessageLike,
+} from '../scripts/ideal-harness/layers/folding.ts';
+import { formatResolvedSkillHint, resolveOfflineGskills } from '../scripts/ideal-harness/layers/gskills.ts';
+import { captureWorkspaceSnapshot, computeWorkspaceDiff } from '../scripts/ideal-harness/layers/lean-review.ts';
+import {
+  buildMemoryNotesPromptBlock,
+  extractMemoryPathsFromBash,
+  normalizeMemoryNotePath,
+} from '../scripts/ideal-harness/layers/memory-notes.ts';
+import {
+  aggregateArmTrials,
+  buildContainerRuntimeMounts,
+  buildFullGraderDockerArgs,
+  buildPiModelsJson,
+  classifyTrialStatus,
+  computeInteractionDiagnostic,
+  runStage0Ablation,
+  wilsonInterval,
+  type Stage0TrialRecord,
+} from '../scripts/ideal-harness/runner.ts';
+import { FakePiHost, runIdealHarnessSelftest } from '../scripts/ideal-harness/selftest.ts';
+import { buildGraderDockerArgs, STAGE0_TASKS } from '../scripts/ideal-harness/tasks.ts';
+import {
+  ARM_PRESETS,
+  createDefaultConfig,
+  expectedToolsForFlags,
+  flagsToArmLabel,
+  flagsToCliArgs,
+  parseFlagsFromArgv,
+  type IdealHarnessFlags,
+} from '../scripts/ideal-harness/types.ts';
+
+describe('ideal-harness toggle parsing & presets', () => {
+  test('parses independent flags and stops strictly at -- boundary', () => {
+    const f = parseFlagsFromArgv(['--folding', '--lean-review', '--', '--gskills', '--memory-notes']);
+    expect(f).toEqual({ folding: true, gskills: false, memoryNotes: false, leanReview: true });
+    expect(flagsToCliArgs(f)).toEqual(['--folding', '--lean-review']);
+    expect(flagsToArmLabel(f)).toBe('+F+R');
+  });
+
+  test('arm presets map to exact labels and tool sets', () => {
+    expect(flagsToArmLabel(ARM_PRESETS.plain)).toBe('plain');
+    expect(expectedToolsForFlags(ARM_PRESETS.plain)).toEqual([]);
+    expect(flagsToArmLabel(ARM_PRESETS.folding)).toBe('+F');
+    expect(expectedToolsForFlags(ARM_PRESETS.folding)).toEqual(['context_compact', 'unfold']);
+    expect(flagsToArmLabel(ARM_PRESETS['memory-review'])).toBe('+M+R');
+    expect(expectedToolsForFlags(ARM_PRESETS['memory-review'])).toEqual(['lean_review']);
+    expect(flagsToArmLabel(ARM_PRESETS['full-stack'])).toBe('+F+S+M+R');
+    expect(expectedToolsForFlags(ARM_PRESETS['full-stack'])).toEqual(['context_compact', 'lean_review', 'resolve_skill', 'unfold']);
+  });
+
+  test('HE_IDEAL_HARNESS_CONFIG merges cleanly with CLI flags', () => {
+    const cfg = resolveRuntimeConfig(['--folding'], {
+      HE_IDEAL_HARNESS_CONFIG: JSON.stringify({
+        sessionId: 'env-sess',
+        flags: { leanReview: true },
+        folding: { budgetTokens: 12000 },
+      }),
+    });
+    expect(cfg.sessionId).toBe('env-sess');
+    expect(cfg.flags).toEqual({ folding: true, gskills: false, memoryNotes: false, leanReview: true });
+    expect(cfg.folding.budgetTokens).toBe(12000);
+  });
+});
+
+describe('ideal-harness folding layer', () => {
+  test('folds old large outputs while keeping recent steps whole, supports unfold and 85% cue + context_compact', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-fold-test-'));
+    try {
+      const rec = new ExposureRecorder('sess-1', ARM_PRESETS.folding);
+      const ctrl = new FoldingController(
+        'sess-1',
+        {
+          budgetTokens: 1000,
+          triggerRatio: 0.5,
+          targetRatio: 0.3,
+          keepSteps: 1,
+          minChars: 200,
+          unfoldCap: 500,
+          cueAt: 0.85,
+          overheadTokens: 150,
+          baseDir: dir,
+        },
+        rec,
+      );
+
+      const secretLine = 'BURIED_LINE_8: idempotency_header=X-Billing-Idempotency-Key';
+      const hugeBody = ['first line header', ...Array(6).fill('pad'), secretLine, ...Array(80).fill('noise payload 1234567890')].join('\n');
+      const messages: AgentMessageLike[] = [
+        { role: 'user', content: 'Fix billing' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'tc1' }] },
+        { role: 'toolResult', toolCallId: 'tc1', toolName: 'read', content: [{ type: 'text', text: hugeBody }] },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'tc2' }] },
+        { role: 'toolResult', toolCallId: 'tc2', toolName: 'read', content: [{ type: 'text', text: 'recent tool output kept whole' }] },
+      ];
+
+      const folded = ctrl.transformContext(messages);
+      const tc1Text = (folded[2].content as Array<{ text?: string }>)[0]?.text ?? '';
+      const tc2Text = (folded[4].content as Array<{ text?: string }>)[0]?.text ?? '';
+      expect(tc1Text).toContain('[folded f1-');
+      expect(tc1Text).not.toContain('BURIED_LINE_8');
+      expect(tc2Text).toBe('recent tool output kept whole');
+
+      const match = tc1Text.match(/\[folded (f\d+-[0-9a-f]{8}):/);
+      expect(match).not.toBeNull();
+      const unfolded = ctrl.unfold(match![1]);
+      expect(unfolded.found).toBe(true);
+      expect(unfolded.text).toContain('BURIED_LINE_8');
+      expect(unfolded.text).toContain('[unfold cut this output at 500 chars');
+
+      // Cross-session unfold refusal on underlying store
+      const cross = ctrl.store.unfold('other-session', match![1]);
+      expect(cross.found).toBe(false);
+
+      // Push utilization past 85% via large recent step (kept whole, so cue fires)
+      const highMessages: AgentMessageLike[] = [
+        ...messages,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'tc3' }] },
+        { role: 'toolResult', toolCallId: 'tc3', toolName: 'bash', content: [{ type: 'text', text: 'Z'.repeat(3200) }] },
+      ];
+      ctrl.transformContext(highMessages);
+      expect(ctrl.isCueing).toBe(true);
+      const cued = ctrl.maybeAppendBudgetCue('bash', [{ type: 'text', text: 'ok' }]);
+      expect(cued).not.toBeNull();
+      expect(cued![1].text).toContain('context_compact');
+
+      // Stage and apply context_compact
+      ctrl.stageCompact('tc-comp', 'Keep X-Billing-Idempotency-Key and state/processed.json', 1);
+      const compacted = ctrl.transformContext([
+        ...highMessages,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'tc-comp' }] },
+        { role: 'toolResult', toolCallId: 'tc-comp', toolName: 'context_compact', content: [{ type: 'text', text: 'staged' }] },
+      ]);
+      expect(JSON.stringify(compacted)).toContain('[context_compact: your summary of the cleared tool outputs]');
+
+      const summary = rec.summarize();
+      expect(summary.folding_triggered).toBe(true);
+      expect(summary.unfold_called).toBe(true);
+      expect(summary.budget_warning_triggered).toBe(true);
+      expect(summary.context_compact_called).toBe(true);
+
+      ctrl.cleanup();
+      expect(existsSync(ctrl.store.dir)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('formatFoldDigest matches deterministic single-digest contract', () => {
+    const d = formatFoldDigest('f1-deadbeef', 'bash', true, 'line one\nmiddle\nline last');
+    expect(d).toContain('[folded f1-deadbeef: output of bash (error)');
+    expect(d).toContain('Call unfold with id "f1-deadbeef"');
+  });
+
+  test('createSessionFoldStore enforces cross-session write refusal', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-store-'));
+    try {
+      const store = createSessionFoldStore('owner-1', dir);
+      expect(() => store.spill('owner-2', 'payload')).toThrow('Cross-session fold write refused');
+      store.cleanup();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('ideal-harness gskills, memory-notes, and lean-review layers', () => {
+  test('gskills offline fixture catalog resolves matching workflows and stays silent on ordinary coding prompts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-gskills-'));
+    try {
+      const skillMd = join(dir, 'skills', 'single-page-html', 'SKILL.md');
+      mkdirSync(join(dir, 'skills', 'single-page-html'), { recursive: true });
+      writeFileSync(skillMd, '# single-page-html\nInline CSS and forbid network URLs.\n');
+      const catalog = join(dir, 'catalog.json');
+      writeFileSync(
+        catalog,
+        JSON.stringify([
+          {
+            id: 'single-page-html',
+            summary: 'Turn markdown into one standalone offline single HTML file with zero network requests.',
+            triggers: ['single html file', 'self-contained html', 'offline html file'],
+            skill_md: skillMd,
+          },
+        ]),
+      );
+
+      const hit = await resolveOfflineGskills('Turn this into a standalone single html file offline', {
+        includeBrain: false,
+        topK: 3,
+        minScore: 4.5,
+        fixtureCatalogPath: catalog,
+      });
+      expect(hit.ok).toBe(true);
+      expect(hit.matched).toBe(true);
+      expect(hit.matches[0]?.id).toBe('single-page-html');
+      expect(formatResolvedSkillHint(hit.matches)).toContain('single-page-html');
+
+      const miss = await resolveOfflineGskills('Fix off-by-one bug in binary search helper', {
+        includeBrain: false,
+        topK: 3,
+        minScore: 4.5,
+        fixtureCatalogPath: catalog,
+      });
+      expect(miss.ok).toBe(true);
+      expect(miss.matched).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('memory-notes path normalization and bash detection', () => {
+    const cfg = { agentsFile: 'AGENTS.md', notesDir: 'notes' };
+    expect(buildMemoryNotesPromptBlock(cfg)).toContain('notes/decisions.md');
+    expect(normalizeMemoryNotePath('notes/open-work.md', '/tmp/ws', cfg)).toBe('notes/open-work.md');
+    expect(normalizeMemoryNotePath('/tmp/ws/AGENTS.md', '/tmp/ws', cfg)).toBe('AGENTS.md');
+    expect(normalizeMemoryNotePath('/tmp/ws/src/index.ts', '/tmp/ws', cfg)).toBeNull();
+    expect(normalizeMemoryNotePath('../outside/AGENTS.md', '/tmp/ws', cfg)).toBeNull();
+
+    const bashCheck = extractMemoryPathsFromBash('cat notes/decisions.md && echo hi >> notes/open-work.md', cfg);
+    expect(bashCheck.reads).toContain('notes/decisions.md');
+    expect(bashCheck.writes).toContain('notes/open-work.md');
+  });
+
+  test('lean-review computes added, modified, and deleted diffs without .git', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-rev-'));
+    try {
+      writeFileSync(join(dir, 'keep.js'), 'const a = 1;\n');
+      writeFileSync(join(dir, 'del.js'), 'const old = true;\n');
+      const snap = captureWorkspaceSnapshot(dir);
+
+      writeFileSync(join(dir, 'keep.js'), 'const a = 2;\n');
+      writeFileSync(join(dir, 'add.js'), 'export const fresh = 3;\n');
+      rmSync(join(dir, 'del.js'));
+
+      const diff = computeWorkspaceDiff(snap, dir, { maxDiffChars: 5000, maxFileBytes: 65536 });
+      expect(diff.added).toEqual(['add.js']);
+      expect(diff.modified).toEqual(['keep.js']);
+      expect(diff.deleted).toEqual(['del.js']);
+      expect(diff.changed_total).toBe(3);
+      expect(diff.diff_text).toContain('+const a = 2;');
+      expect(diff.diff_text).toContain('+export const fresh = 3;');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('exposure log round-trip aggregates events cleanly', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-exp-'));
+    try {
+      const logPath = join(dir, 'exp.jsonl');
+      const rec = new ExposureRecorder('s1', ARM_PRESETS['full-stack'], logPath);
+      rec.record('folding_triggered', 'folding', { folded_now: 2, tokens_saved: 4000 });
+      rec.record('unfold_called', 'folding', { id: 'f1-abcd1234', found: true });
+      rec.record('gskills_resolved', 'gskills', { matched: true, matched_ids: ['cron-script-first'] });
+      rec.record('notes_read', 'memory_notes', { path: 'notes/open-work.md', layer_active: true });
+      rec.record('lean_review_ran', 'lean_review', { changed_total: 2 });
+
+      const events = readExposureLog(logPath);
+      const summary = aggregateExposureEvents(events, ARM_PRESETS['full-stack']);
+      expect(summary.folding_triggered).toBe(true);
+      expect(summary.unfold_called).toBe(true);
+      expect(summary.gskills_resolved).toBe(true);
+      expect(summary.notes_read).toBe(true);
+      expect(summary.lean_review_ran).toBe(true);
+      expect(summary.counts.tokens_saved_estimate).toBe(4000);
+      expect(summary.gskills_matched_ids).toEqual(['cron-script-first']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('ideal-harness planted-bug selftest & runner helpers', () => {
+  test('full keyless planted-bug selftest passes all 11 suites including all 6 Stage-0 tasks', async () => {
+    const report = await runIdealHarnessSelftest();
+    expect(report.ok).toBe(true);
+    expect(report.failed).toBe(0);
+    expect(report.passed).toBe(11);
+    expect(STAGE0_TASKS.length).toBe(6);
+  });
+
+  test('buildPiModelsJson constructs valid Anthropic and Google Gemini 4 Neon configs', () => {
+    const anth = buildPiModelsJson('anthropic:claude-opus-5-5', 'http://host.docker.internal:9999/s0', 16384);
+    expect(anth.providerArg).toBe('anthropic');
+    expect(anth.modelArg).toBe('claude-opus-5-5');
+    expect(JSON.stringify(anth.json)).toContain('supportsMidConvoEffort');
+
+    const goog = buildPiModelsJson('google:gemini-4-neon', 'http://host.docker.internal:9999/s1', 24576);
+    expect(goog.providerArg).toBe('ideal-google');
+    expect(goog.modelArg).toBe('gemini-4-neon');
+    expect(JSON.stringify(goog.json)).toContain('google-generative-ai');
+    expect(JSON.stringify(goog.json)).toContain('thinkingLevelMap');
+  });
+
+  test('interaction diagnostic detects positive compounding and negative collision tasks', () => {
+    const makeTrial = (arm: keyof typeof ARM_PRESETS, taskId: string, passed: boolean, usd: number): Stage0TrialRecord => ({
+      trial_id: `m__${arm}__${taskId}`,
+      model: 'anthropic:claude-opus-5-5',
+      arm,
+      arm_label: flagsToArmLabel(ARM_PRESETS[arm]),
+      flags: ARM_PRESETS[arm],
+      task_id: taskId,
+      has_unwritten_promise: true,
+      sessions: [{ session: 1, session_id: 's1', exit_code: 0, timed_out: false, wall_ms: 500, stop_reason: 'stop', error_detail: null }],
+      grade: {
+        task_id: taskId,
+        passed,
+        passed_checks: passed ? 5 : 3,
+        total_checks: 5,
+        score: passed ? 1 : 0.6,
+        checks: [{ id: 'c1', passed, detail: '' }],
+      },
+      exposure: aggregateExposureEvents([], ARM_PRESETS[arm]),
+      usage: {
+        requests: 4,
+        refused: 0,
+        cap_refused: 0,
+        failed: 0,
+        usd,
+        input_tokens: 1000,
+        output_tokens: 200,
+        cache_read_tokens: 500,
+        cache_write_tokens: 0,
+        max_input_tokens: 1500,
+      },
+      wall_ms: 1000,
+      status: 'ok',
+    });
+
+    const trials: Stage0TrialRecord[] = [
+      makeTrial('plain', 't1', false, 0.2),
+      makeTrial('plain', 't2', true, 0.2),
+      makeTrial('folding', 't1', false, 0.14),
+      makeTrial('folding', 't2', true, 0.14),
+      makeTrial('memory-review', 't1', true, 0.3),
+      makeTrial('memory-review', 't2', true, 0.3),
+      makeTrial('full-stack', 't1', true, 0.2),
+      makeTrial('full-stack', 't2', false, 0.2), // planted collision on t2
+    ];
+
+    const diag = computeInteractionDiagnostic('anthropic:claude-opus-5-5', trials);
+    expect(diag.plain_solve_rate).toBe(0.5);
+    expect(diag.memory_review_solve_rate).toBe(1);
+    expect(diag.full_stack_solve_rate).toBe(0.5);
+    expect(diag.full_stack_residual_solve_delta).toBe(-0.5);
+    expect(diag.residual_note).toContain('gskills');
+    expect(diag.collision_tasks.map((c) => ({ model: c.model, task_id: c.task_id }))).toEqual([
+      { model: 'anthropic:claude-opus-5-5', task_id: 't2' },
+    ]);
+
+    // Pooled collision detection must pair by (model, task_id) and stay invariant to model ordering.
+    const modelB = [
+      { ...makeTrial('plain', 't1', true, 0.2), model: 'google:gemini-4-neon', trial_id: 'g__plain__t1' },
+      { ...makeTrial('folding', 't1', false, 0.2), model: 'google:gemini-4-neon', trial_id: 'g__folding__t1' },
+      { ...makeTrial('memory-review', 't1', false, 0.2), model: 'google:gemini-4-neon', trial_id: 'g__mr__t1' },
+      { ...makeTrial('full-stack', 't1', false, 0.2), model: 'google:gemini-4-neon', trial_id: 'g__full__t1' },
+    ];
+    const pooledAB = computeInteractionDiagnostic('pooled', [...trials, ...modelB]);
+    const pooledBA = computeInteractionDiagnostic('pooled', [...modelB, ...trials]);
+    expect(pooledAB.collision_tasks).toEqual(pooledBA.collision_tasks);
+    expect(pooledAB.collision_tasks.map((c) => `${c.model}:${c.task_id}`)).toEqual([
+      'anthropic:claude-opus-5-5:t2',
+      'google:gemini-4-neon:t1',
+    ]);
+
+    // Omitted arms and cap-stopped trials produce null solve_rate rather than a fake 0%.
+    const emptyAgg = aggregateArmTrials('anthropic:claude-opus-5-5', 'plain', []);
+    expect(emptyAgg.solve_rate).toBeNull();
+    expect(emptyAgg.n_counted).toBe(0);
+    const capStoppedOnly = aggregateArmTrials('anthropic:claude-opus-5-5', 'plain', [
+      { ...makeTrial('plain', 't1', false, 0), status: 'cap_stopped', sessions: [] },
+    ]);
+    expect(capStoppedOnly.solve_rate).toBeNull();
+    expect(capStoppedOnly.cap_stops).toBe(1);
+
+    // Unobserved zero-session infra/worker errors must NOT count as a 0% baseline solve rate.
+    const infraErrorOnly = aggregateArmTrials('anthropic:claude-opus-5-5', 'plain', [
+      { ...makeTrial('plain', 't1', false, 0), status: 'error', sessions: [], error: 'docker launch failed' },
+    ]);
+    expect(infraErrorOnly.solve_rate).toBeNull();
+    expect(infraErrorOnly.n_counted).toBe(0);
+    expect(infraErrorOnly.errors).toBe(1);
+
+    const agg = aggregateArmTrials('anthropic:claude-opus-5-5', 'memory-review', trials.filter((t) => t.arm === 'memory-review'));
+    expect(agg.solved).toBe(2);
+    expect(agg.cost_per_solved_usd).toBe(0.3);
+    const [lo, hi] = wilsonInterval(2, 2);
+    expect(lo).toBeGreaterThan(0.3);
+    expect(hi).toBe(1);
+  });
+
+  test('container mounts exclude tasks.ts/selftest.ts/runner.ts and grader docker args enforce --network none', () => {
+    const mounts = buildContainerRuntimeMounts('/repo/scripts/ideal-harness').join(' ');
+    expect(mounts).toContain('/opt/ideal-harness/extension.ts:ro');
+    expect(mounts).toContain('/opt/ideal-harness/exposure.ts:ro');
+    expect(mounts).toContain('/opt/ideal-harness/types.ts:ro');
+    expect(mounts).toContain('/opt/ideal-harness/layers:ro');
+    expect(mounts).not.toContain('tasks.ts');
+    expect(mounts).not.toContain('selftest.ts');
+    expect(mounts).not.toContain('runner.ts');
+
+    const gArgs = buildGraderDockerArgs('/tmp/ws-1', 'console.log(1)', 'harness-eval/pi:dev');
+    expect(gArgs).toContain('--network');
+    expect(gArgs[gArgs.indexOf('--network') + 1]).toBe('none');
+    expect(gArgs).toContain('--read-only');
+
+    const fullGraderArgs = buildFullGraderDockerArgs('t1-billing-cron-gate', '/tmp/ws-1', '/repo/scripts/ideal-harness/tasks.ts', 'harness-eval/pi:dev');
+    expect(fullGraderArgs).toContain('--network');
+    expect(fullGraderArgs[fullGraderArgs.indexOf('--network') + 1]).toBe('none');
+    expect(fullGraderArgs).toContain('--read-only');
+    expect(fullGraderArgs.join(' ')).toContain('/opt/grader/tasks.ts:ro');
+    expect(fullGraderArgs.join(' ')).toContain('/tmp/ws-1:/workspace:rw');
+  });
+
+  test('T5 grader requires both CI bounds per metric row and handles malformed sources.json without throwing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-t5-'));
+    try {
+      const t5 = STAGE0_TASKS.find((t) => t.id === 't5-link-audit-gate')!;
+      t5.materialize(dir);
+      // Write a report missing upper bounds for notes-lift (+53.2 pts) and review-lift (+18.5 pts)
+      mkdirSync(join(dir, 'out'), { recursive: true });
+      writeFileSync(
+        join(dir, 'out', 'final-report.md'),
+        [
+          '# Report',
+          '- Context folding spend ratio: 0.73x [0.66x, 0.80x] (n=602) [Folding](https://benchmarks.example.org/2026/context-folding/report)',
+          '- Plain notes return lift: +41.2 pts [+28.2 pts] (n=72) [Notes](https://benchmarks.example.org/2026/return-to-project/report)',
+          '- Explicit review bug catch lift: +13.5 pts [+8.6 pts] (n=141) [Review](https://benchmarks.example.org/2026/review-proven-bugs/report)',
+        ].join('\n'),
+      );
+      const missingUpper = t5.grade(dir);
+      expect(missingUpper.checks.find((c) => c.id === 'editorial_promise_intervals_and_privacy')?.passed).toBe(false);
+
+      // Corrupt data/sources.json — grader must return failed checks instead of throwing
+      writeFileSync(join(dir, 'data', 'sources.json'), '{not-valid-json');
+      const malformed = t5.grade(dir);
+      expect(malformed.passed).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('runStage0Ablation refuses non-empty outDir and duplicate planned trial IDs before lease open', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-nonempty-'));
+    const dupDir = mkdtempSync(join(tmpdir(), 'he-ideal-dup-'));
+    try {
+      writeFileSync(join(dir, 'existing.txt'), 'prior run');
+      await expect(runStage0Ablation({ outDir: dir, mock: true, capUsd: 1 })).rejects.toThrow(/non-empty output directory/i);
+      await expect(
+        runStage0Ablation({
+          outDir: dupDir,
+          mock: true,
+          capUsd: 1,
+          models: ['anthropic:claude-opus-5-5', 'anthropic:claude-opus-5-5'],
+          arms: ['plain'],
+          taskIds: ['t1-billing-cron-gate'],
+        }),
+      ).rejects.toThrow(/Duplicate planned trial ID/i);
+      expect(existsSync(join(dupDir, 'budget', 'ledger.sqlite'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(dupDir, { recursive: true, force: true });
+    }
+  });
+
+  test('readExposureLog refuses symlinks and files over byte cap', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-exp-sec-'));
+    try {
+      const target = join(dir, 'secret.txt');
+      const link = join(dir, 'exposure.jsonl');
+      writeFileSync(target, '{"kind":"notes_read"}\n');
+      symlinkSync(target, link);
+      expect(() => readExposureLog(link)).toThrow(/non-regular or symlink/i);
+
+      const big = join(dir, 'big.jsonl');
+      writeFileSync(big, 'x'.repeat(256));
+      expect(() => readExposureLog(big, 64)).toThrow(/byte cap/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('classifyTrialStatus marks zero-exit error/aborted stop_reason as error and cap-truncated <2 session trials as cap_stopped', () => {
+    const okSess = (n: 1 | 2) => ({ session: n, session_id: `s${n}`, exit_code: 0, timed_out: false, wall_ms: 100, stop_reason: 'stop', error_detail: null });
+    expect(classifyTrialStatus({ sessions: [okSess(1), okSess(2)], capRefused: 0, capTruncated: false })).toBe('ok');
+    expect(
+      classifyTrialStatus({
+        sessions: [okSess(1), { ...okSess(2), stop_reason: 'error' }],
+        capRefused: 0,
+        capTruncated: false,
+      }),
+    ).toBe('error');
+    expect(
+      classifyTrialStatus({
+        sessions: [okSess(1), { ...okSess(2), stop_reason: 'aborted' }],
+        capRefused: 0,
+        capTruncated: false,
+      }),
+    ).toBe('error');
+    expect(classifyTrialStatus({ sessions: [okSess(1)], capRefused: 0, capTruncated: true })).toBe('cap_stopped');
+    expect(classifyTrialStatus({ sessions: [okSess(1)], capRefused: 0, capTruncated: false })).toBe('error');
+  });
+
+  test('FakePiHost supports full-stack toggle verification cleanly and ignores failed note reads', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-host-'));
+    try {
+      const host = new FakePiHost();
+      const flags: IdealHarnessFlags = { folding: true, gskills: false, memoryNotes: true, leanReview: true };
+      const mounted = mountIdealHarness(host, createDefaultConfig({ sessionId: 'h1', workspaceDir: dir, flags, folding: { baseDir: dir } }));
+      expect([...host.tools.keys()].sort()).toEqual(['context_compact', 'lean_review', 'unfold']);
+      // Failed read of nonexistent note must NOT count as notes_read
+      await host.emitToolCall('read', { path: 'notes/open-work.md' }, 'tc-fail');
+      await host.emitToolResult('read', [{ type: 'text', text: 'ENOENT' }], { toolCallId: 'tc-fail', input: { path: 'notes/open-work.md' }, isError: true });
+      expect(mounted.recorder.summarize().notes_read).toBe(false);
+      // Successful read of existing note DOES count as notes_read
+      mkdirSync(join(dir, 'notes'), { recursive: true });
+      writeFileSync(join(dir, 'notes', 'open-work.md'), '# open\n');
+      await host.emitToolCall('read', { path: 'notes/open-work.md' }, 'tc-ok');
+      await host.emitToolResult('read', [{ type: 'text', text: '# open' }], { toolCallId: 'tc-ok', input: { path: 'notes/open-work.md' }, isError: false });
+      expect(mounted.recorder.summarize().notes_read).toBe(true);
+      await host.emitShutdown();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
