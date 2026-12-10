@@ -389,6 +389,10 @@ export function buildAdapterEnv(
     providerModelEnv.OPENAI_MODEL = bareModel;
   } else if (prov === 'google') {
     providerModelEnv.GEMINI_MODEL = bareModel;
+  } else if (prov === 'xai') {
+    providerModelEnv.XAI_MODEL = bareModel;
+  } else if (prov === 'openrouter') {
+    providerModelEnv.OPENROUTER_MODEL = bareModel;
   }
   return {
     PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
@@ -421,12 +425,22 @@ async function callProxyOnce(
   const prov = resolveModelProvider(model) ?? 'anthropic';
   const bareModel = model.slice(model.indexOf(':') + 1);
 
-  if (prov === 'openai') {
-    const res = await fetch(`${binding.env.OPENAI_BASE_URL}/chat/completions`, {
+  if (prov === 'openai' || prov === 'xai' || prov === 'openrouter') {
+    const baseUrl = prov === 'xai'
+      ? binding.env.XAI_BASE_URL
+      : prov === 'openrouter'
+        ? binding.env.OPENROUTER_BASE_URL
+        : binding.env.OPENAI_BASE_URL;
+    const apiKey = prov === 'xai'
+      ? binding.env.XAI_API_KEY
+      : prov === 'openrouter'
+        ? binding.env.OPENROUTER_API_KEY
+        : binding.env.OPENAI_API_KEY;
+    const res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: `Bearer ${binding.env.OPENAI_API_KEY}`,
+        authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: bareModel,

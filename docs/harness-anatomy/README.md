@@ -2,13 +2,13 @@
 
 **What each harness actually sends the model, byte for byte, before the model does anything.** We ran each harness against a fake model endpoint and logged every request. No real model was called. Token counts for the Anthropic captures come from Anthropic's free count_tokens endpoint ($0); Pi's, Codex's, and Gemini CLI's are local o200k_base estimates, labelled as such.
 
-**Synthesis pages:** [Cross-harness teardowns (all 7 harnesses)](teardowns.md) · [Anatomy of the ideal agent harness](ideal-harness.md).
+**Synthesis pages:** [Cross-harness teardowns (all 9 harnesses)](teardowns.md) · [Anatomy of the ideal agent harness](ideal-harness.md).
 
-**Per-harness pages:** [Pi](pi.md) · [Gemini CLI](gemini-cli.md) · [Codex](codex.md) · [QM](qm.md) · [OpenClaw](openclaw.md) · [Claude Code](claude-code.md) · [Hermes Agent](hermes.md) · [Harness Zero](harness-zero.md). This page has the comparison, the cost split, and the index of records.
+**Per-harness pages:** [Pi](pi.md) · [Gemini CLI](gemini-cli.md) · [Grok Build](grok-build.md) · [Muse Code](muse-code.md) · [Codex](codex.md) · [QM](qm.md) · [OpenClaw](openclaw.md) · [Claude Code](claude-code.md) · [Hermes Agent](hermes.md) · [Harness Zero](harness-zero.md). This page has the comparison, the cost split, and the index of records.
 
 ## The short version
 
-- **The harness decides what the model can see, and the harnesses decide very differently.** Same `si-01` task prompt, first request (OpenClaw, Hermes, QM, Claude Code, Codex, and Harness Zero ran the full multi-user setup with the 15-tool `world-mcp` server attached; Pi and Gemini CLI ran standalone coding configs with the `si-01` prompt text only and no `world-mcp` server attached):
+- **The harness decides what the model can see, and the harnesses decide very differently.** Same `si-01` task prompt, first request (OpenClaw, Hermes, QM, Claude Code, Codex, and Harness Zero ran the full multi-user setup with the 15-tool `world-mcp` server attached; Pi, Gemini CLI, Grok Build, and Muse Code ran standalone coding configs with the `si-01` prompt text only and no `world-mcp` server attached):
 
 | Harness | Tokens in the first request | System prompt | Tool schemas | Messages | Tools sent directly |
 |---|---|---|---|---|---|
@@ -20,6 +20,8 @@
 | Claude Code 2.1.312 | 18,416 | 2,910 | 10,780 | 4,726 | 11 plus a deferred placeholder (24 more named in a message, loaded on request) |
 | Pi 1.5.0, on Opus 5.5 (local o200k_base estimate, `si-01` prompt text only, no `world-mcp` server attached; coding default is 1,368 tok) | 2,203 | 542 | 747 | 866 | 4 (`read`, `bash`, `edit`, `write`) plus 1 Anthropic-only deferred placeholder (no `world-mcp` attached; multi-user extension registers all 15 directly) |
 | Gemini CLI 0.68.0, on Gemini 4 Carbon (local o200k_base estimate, `si-01` prompt text only, no `world-mcp` server attached; frontier coding is 10,141 tok) | 10,974 | 6,150 | 3,564 | 1,020 | 13 coding tools (15 stock including web search/fetch; no `world-mcp` attached); dynamic `<session_context>` in `contents[0]` |
+| Grok Build 1.0.106, on Grok 4.7 (local o200k_base estimate, `si-01` prompt text only, no `world-mcp` server attached; frontier coding is 10,692 tok) | 11,513 | 1,161 | 8,859 | 1,490 | 25 flat tools (incl. 4 media-gen tools + `send_feedback`; no `world-mcp` attached); concurrent `grok-4.6` `session_title` + post-turn `turn-summary` |
+| Muse Code 1.4.28-R10562.1, on Muse Spark 1.3 (local o200k_base estimate, `si-01` prompt text only, no `world-mcp` server attached; frontier coding is 33,282 tok) | 34,093 | 20,879 | 12,236 | 845 | 31 tools in one `muse` namespace (no `world-mcp` attached); 1 `goal-reminder` stop-gate observer on turn termination (5 observers in `1.4.20`) |
 | Codex 0.165.0, on GPT-6.1 Sol (local o200k_base estimate, not an OpenAI count) | 12,900 | 5,494 | 5,896 | 1,033 | 11, in one `additional_tools` item; `exec` documents 11 more inside its description; the 15 world tools are not named at all |
 | Harness Zero `zero-min` | 4,046 | 13 | 2,882 | 1,151 | 15, the world tools in full |
 | Harness Zero `zero-full` | 1,981 | 233 | 597 | 1,151 | 3 (`tool_search`, `call_tool`, `save_note`); the world tools are found through `tool_search` |
@@ -102,6 +104,8 @@ Each number links to a record below. A **record** is one capture turned into JSO
 |---|---|---|
 | Pi (`@earendil-works/pi-coding-agent@1.5.0`) | [pi-1.5.0.json](captures/pi-1.5.0.json) | [pi.md](pi.md) |
 | Gemini CLI (`@google/gemini-cli@0.68.0`) | [gemini-cli-0.68.0.json](captures/gemini-cli-0.68.0.json) | [gemini-cli.md](gemini-cli.md) |
+| Grok Build (`grok-1.0.106-linux-x86_64`) | [grok-build-1.0.106.json](captures/grok-build-1.0.106.json) | [grok-build.md](grok-build.md) |
+| Muse Code (`muse-x86-linux` `1.4.28-R10562.1`, with `1.4.20-R8619.1` observer delta) | [muse-code-1.4.28.json](captures/muse-code-1.4.28.json) | [muse-code.md](muse-code.md) |
 
 
 <details>
@@ -129,6 +133,7 @@ Each number links to a record below. A **record** is one capture turned into JSO
 
 ## Changelog
 
+- 2026-12-10: added keyless wire-level anatomy pages and static capture summaries for Grok Build `1.0.106` ([grok-build.md](grok-build.md), [captures/grok-build-1.0.106.json](captures/grok-build-1.0.106.json)) and Muse Code `1.4.28-R10562.1` ([muse-code.md](muse-code.md), [captures/muse-code-1.4.28.json](captures/muse-code-1.4.28.json), including `1.4.20-R8619.1` observer comparison), and expanded [teardowns.md](teardowns.md) to all 9 tested harnesses.
 - 2026-12-07: added static first-request anatomy pages for Pi 1.5.0 ([pi.md](pi.md)) and Gemini CLI 0.68.0 ([gemini-cli.md](gemini-cli.md)), the deterministic cross-harness teardown page ([teardowns.md](teardowns.md), built by `scripts/anatomy/build-teardown.ts`), and the architectural synthesis ([ideal-harness.md](ideal-harness.md)).
 - 2026-11-03: added a closing Disclosures section with the line for each product the page features, word for word from the shared disclosures list, because every page that features a tested product carries its disclosure line.
 - 2026-10-31: added free count_tokens counts for the three Opus recaptures (216 calls, $0), so every frontier recapture has a token count (internal-task).

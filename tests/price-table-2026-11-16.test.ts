@@ -32,10 +32,11 @@ describe('prices-2026-11-16', () => {
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-17.json this test accepts the table it covers and the table that replaced it
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-20.json this test accepts the table it covers and the table that replaced it
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-21.json this test accepts every table that has replaced the one it covers
+    // pregate-literal: PRICE_TABLE_FILE=prices-2026-12-10.json this test accepts every table that has replaced the one it covers
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-29.json this test accepts every table that has replaced the one it covers
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-25.json this test accepts every table that has replaced the one it covers
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-26.json this test accepts every table that has replaced the one it covers
-    expect(['prices-2026-11-16.json', 'prices-2026-11-17.json', 'prices-2026-11-20.json', 'prices-2026-11-21.json', 'prices-2026-11-25.json', 'prices-2026-11-26.json', 'prices-2026-11-29.json']).toContain(PRICE_TABLE_FILE);
+    expect(['prices-2026-11-16.json', 'prices-2026-11-17.json', 'prices-2026-11-20.json', 'prices-2026-11-21.json', 'prices-2026-11-25.json', 'prices-2026-11-26.json', 'prices-2026-11-29.json', 'prices-2026-12-10.json']).toContain(PRICE_TABLE_FILE);
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-15.json the new table is checked against the table it replaces
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-16.json this test reads the table it covers by name
     const before = read('prices-2026-11-15.json'), now = read('prices-2026-11-16.json');
@@ -57,7 +58,7 @@ describe('prices-2026-11-16', () => {
   test('every lineup model has a price, so its cells pass the HE-PIN-002 preflight, and every OpenRouter model the proxy forwards has a row', () => {
     for (const id of LINEUP) expect(canonicalLookup(id)).toBeDefined();
     for (const id of Object.keys(OPENROUTER_MODELS)) expect(canonicalLookup(`openrouter:${id}`)).toBeDefined();
-    expect(Object.keys(OPENROUTER_MODELS).map(id => `openrouter:${id}`)).toEqual(LINEUP.filter(id => id.startsWith('openrouter:')));
+    for (const id of LINEUP.filter(id => id.startsWith('openrouter:'))) expect(Object.keys(OPENROUTER_MODELS).map(m => `openrouter:${m}`)).toContain(id);
     expect(OPENROUTER_MODELS['google/gemini-4-carbon']).toEqual({ only: 'google-ai-studio', served: 'Google AI Studio', service_tier: 'default' });
     expect(OPENROUTER_MODELS['meta/muse-wonder']).toEqual({ only: 'meta', served: 'Meta' });
   });

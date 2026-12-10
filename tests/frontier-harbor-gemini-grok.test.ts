@@ -49,7 +49,7 @@ describe('plan.ts and the broker take Gemini CLI and Grok Build cells', () => {
     const jobs = shardJobs(plan, 's1', fresh('jobs'), 'http://127.0.0.1:8791', pin);
     expect(jobs.map((j) => (j.config as any).agents[0]).map((a: any) => [a.import_path, a.model_name, a.kwargs.version, a.kwargs.broker_url])).toEqual([
       ['agents:FrontierGeminiCli', 'google/gemini-4-carbon', '0.68.0', 'http://127.0.0.1:8791'],
-      ['agents:FrontierGrokBuild', 'xai/grok-4.7', '1.0.77', 'http://127.0.0.1:8791'],
+      ['agents:FrontierGrokBuild', 'xai/grok-4.7', '1.0.106', 'http://127.0.0.1:8791'],
     ]);
     expect(jobs.every((j) => (j.config as any).environment.import_path === 'egress:BlocklistDockerEnvironment')).toBe(true);
     expect(shardRows(plan)[0]!.floor_usd).toBeGreaterThan(0);

@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe('scripts/anatomy/build-teardown.ts', () => {
-  test('mines all 7 tested harnesses with exact first-request metrics from committed files', () => {
+  test('mines all 9 tested harnesses with exact first-request metrics from committed files', () => {
     const data = collectTeardownData(REPO_ROOT);
     expect(data.sources.length).toBeGreaterThanOrEqual(40);
 
@@ -27,15 +27,19 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     expect([...byHarness.keys()]).toEqual([
       'Pi',
       'Gemini CLI',
+      'Grok Build',
       'Codex',
       'QM',
       'OpenClaw',
       'Claude Code',
       'Hermes Agent',
+      'Muse Code',
     ]);
 
     expect(byHarness.get('Pi')).toMatchObject({ totalTokens: 2203, systemTokens: 542, toolTokens: 747, directTools: 5 });
     expect(byHarness.get('Gemini CLI')).toMatchObject({ totalTokens: 10974, systemTokens: 6150, toolTokens: 3564, directTools: 13 });
+    expect(byHarness.get('Grok Build')).toMatchObject({ totalTokens: 11513, systemTokens: 1161, toolTokens: 8859, directTools: 25 });
+    expect(byHarness.get('Muse Code')).toMatchObject({ totalTokens: 34093, systemTokens: 20879, toolTokens: 12236, directTools: 31 });
     expect(byHarness.get('Codex')).toMatchObject({ totalTokens: 12900, systemTokens: 5494, toolTokens: 5896, directTools: 11 });
     expect(byHarness.get('QM')).toMatchObject({ totalTokens: 13408, systemTokens: 3873, toolTokens: 8327, directTools: 15 });
     expect(byHarness.get('OpenClaw')).toMatchObject({ totalTokens: 18356, systemTokens: 10288, toolTokens: 6815, directTools: 14 });
@@ -188,11 +192,18 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     expect(md).toContain('| Pi | Opus 5.5 / GPT-6.1 Sol | not measured |');
     expect(md).toContain('| Gemini CLI | Gemini 4 Carbon | not measured |');
 
+    expect(md).toContain('| Grok Build | Grok 4.7 | not measured |');
+    expect(md).toContain('| Muse Code | Muse Wonder / Muse Spark 1.3 | not measured |');
+    expect(md).toContain('| Grok 4.7 | Grok Build | 1.0.77 | 67.6% [57.2%, 77.8%] | 102 / 150 | $2.66 [$1.92, $3.62] | 1.27x [1.03x, 1.56x] |');
+    expect(md).toContain('| Muse Wonder | Muse Code | 1.4.20-R8619.1 | 85.3% [76.9%, 92.3%] | 126 / 146 | $1.95 [$1.55, $2.46] | 1.30x [1.08x, 1.57x] |');
+
     const docs = [
       'docs/harness-anatomy/teardowns.md',
       'docs/harness-anatomy/ideal-harness.md',
       'docs/harness-anatomy/pi.md',
       'docs/harness-anatomy/gemini-cli.md',
+      'docs/harness-anatomy/grok-build.md',
+      'docs/harness-anatomy/muse-code.md',
     ];
     for (const rel of docs) {
       const text = readFileSync(join(REPO_ROOT, rel), 'utf8');

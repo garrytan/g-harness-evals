@@ -89,9 +89,9 @@ describe('the frontier shootout lineup', () => {
   });
   test('pin.json pins Gemini CLI, Grok Build and Muse Code, and says Muse Code runs through Harbor\'s MuseCode', () => {
     expect(pin.harnesses['gemini-cli']).toMatchObject({ version: '0.68.0', package: '@google/gemini-cli' });
-    expect(pin.harnesses['grok-build']).toMatchObject({ version: '1.0.77', binary_sha256: 'b702950aa5827d855e493278ab6215a4e0f5bceb5bba6c6243a9f55cdd143b0a' });
+    expect(pin.harnesses['grok-build']).toMatchObject({ version: '1.0.106', binary_sha256: '73e6e0dcb737e85ead1f463073fae12662262493e4bbc4df5368042ae0bfa1cd' });
     const muse = pin.harnesses['muse-code'] as unknown as Record<string, string>;
-    expect(muse).toMatchObject({ version: '1.4.20-R8619.1', binary_sha256: '3685b023d45a1a07c8c559da00088bdf59564920b13a85adad11e13ad6f4d181' });
+    expect(muse).toMatchObject({ version: '1.4.28-R10562.1', binary_sha256: '987080744b3928c3dd9b6ad1165632991b089c044609af7daec1efcd303d4202' });
     expect(muse.status).toStartWith('runnable');
     expect(muse.harbor_class).toBe('harbor.agents.installed.muse_code:MuseCode');
   });

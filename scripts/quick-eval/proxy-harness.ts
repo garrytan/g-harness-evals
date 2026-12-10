@@ -19,6 +19,7 @@ import {
 import { canonicalLookup } from '../../runner/pricing/model-pricing.ts';
 import {
   KEY_ENV,
+  OPENROUTER_MODELS,
   ProxyControl,
   startLeaseProxy,
   type MeteringProxy,
@@ -32,7 +33,7 @@ export const DEFAULT_LIVE_MAX_OUTPUT_TOKENS = 128_000;
 export const DEFAULT_MOCK_MAX_OUTPUT_TOKENS = 4096;
 export const DEFAULT_MAX_OUTPUT_TOKENS = DEFAULT_LIVE_MAX_OUTPUT_TOKENS;
 
-export const SUPPORTED_PROVIDERS: readonly ProviderName[] = ['anthropic', 'openai', 'google'];
+export const SUPPORTED_PROVIDERS: readonly ProviderName[] = ['anthropic', 'openai', 'google', 'xai', 'openrouter'];
 
 export interface TaskProxyBinding {
   slot: string;
@@ -192,11 +193,13 @@ export function startMockUpstream(): MockUpstreamHandle {
         });
       }
 
-      // 2. OpenAI Chat Completions API (JSON + SSE streaming)
+      // 2. OpenAI / xAI / OpenRouter Chat Completions API (JSON + SSE streaming)
       if (url.pathname === '/v1/chat/completions') {
         const model = typeof body.model === 'string' ? body.model : 'gpt-6.2-sol';
+        const orPin = Object.prototype.hasOwnProperty.call(OPENROUTER_MODELS, model) ? OPENROUTER_MODELS[model] : undefined;
+        const mockProvider = orPin ? 'openrouter' : model.startsWith('grok-') ? 'xai' : 'openai';
         const promptTotal = rawPromptTokens + cacheReadTokens;
-        const text = JSON.stringify({ ok: true, provider: 'openai', turn: isWarmTurn ? 2 : 1 });
+        const text = JSON.stringify({ ok: true, provider: mockProvider, turn: isWarmTurn ? 2 : 1 });
         const usage = {
           prompt_tokens: promptTotal,
           completion_tokens: outputTokens,
@@ -205,15 +208,20 @@ export function startMockUpstream(): MockUpstreamHandle {
             cached_tokens: cacheReadTokens,
           },
         };
+        const pinFields = orPin
+          ? { provider: orPin.served, ...(orPin.service_tier ? { service_tier: orPin.service_tier } : {}) }
+          : {};
+        const reqId = orPin ? `gen-mock-${requests}` : `chatcmpl_mock_${requests}`;
         if (wantsStream) {
           return sseResponse([
-            `data: ${JSON.stringify({ id: `chatcmpl_mock_${requests}`, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: null }] })}\n\n`,
-            `data: ${JSON.stringify({ id: `chatcmpl_mock_${requests}`, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage })}\n\n`,
+            `data: ${JSON.stringify({ id: reqId, ...pinFields, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: null }] })}\n\n`,
+            `data: ${JSON.stringify({ id: reqId, ...pinFields, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage })}\n\n`,
             'data: [DONE]\n\n',
           ]);
         }
         return Response.json({
-          id: `chatcmpl_mock_${requests}`,
+          id: reqId,
+          ...pinFields,
           object: 'chat.completion',
           model,
           choices: [
@@ -230,11 +238,13 @@ export function startMockUpstream(): MockUpstreamHandle {
         });
       }
 
-      // 3. OpenAI Responses API (JSON + SSE streaming)
+      // 3. OpenAI / xAI / OpenRouter Responses API (JSON + SSE streaming)
       if (url.pathname === '/v1/responses') {
         const model = typeof body.model === 'string' ? body.model : 'gpt-6.2-sol';
+        const orPin = Object.prototype.hasOwnProperty.call(OPENROUTER_MODELS, model) ? OPENROUTER_MODELS[model] : undefined;
+        const mockProvider = orPin ? 'openrouter' : model.startsWith('grok-') ? 'xai' : 'openai';
         const promptTotal = rawPromptTokens + cacheReadTokens;
-        const text = JSON.stringify({ ok: true, provider: 'openai', turn: isWarmTurn ? 2 : 1 });
+        const text = JSON.stringify({ ok: true, provider: mockProvider, turn: isWarmTurn ? 2 : 1 });
         const usage = {
           input_tokens: promptTotal,
           output_tokens: outputTokens,
@@ -243,7 +253,8 @@ export function startMockUpstream(): MockUpstreamHandle {
           },
         };
         const responseObj = {
-          id: `resp_mock_${requests}`,
+          id: orPin ? `gen-mock-${requests}` : `resp_mock_${requests}`,
+          ...(orPin ? { provider: orPin.served } : {}),
           object: 'response',
           model,
           status: 'completed',
@@ -316,7 +327,7 @@ export function validateCanonicalModel(canonicalModel: string): { ok: boolean; e
   if (!prov) {
     return {
       ok: false,
-      error: `model "${canonicalModel}" must use a supported quick-eval provider prefix (${SUPPORTED_PROVIDERS.join(', ')}; for example anthropic:claude-opus-5-5, openai:gpt-6.2-sol, or google:gemini-4-neon)`,
+      error: `model "${canonicalModel}" must use a supported quick-eval provider prefix (${SUPPORTED_PROVIDERS.join(', ')}; for example anthropic:claude-opus-5-5, openai:gpt-6.2-sol, google:gemini-4-neon, xai:grok-4.7, or openrouter:meta/muse-spark-1.3)`,
     };
   }
   const priced = canonicalLookup(canonicalModel);
@@ -325,6 +336,15 @@ export function validateCanonicalModel(canonicalModel: string): { ok: boolean; e
       ok: false,
       error: `model "${canonicalModel}" is not in runner/pricing/model-pricing.ts; the metering proxy fails closed on unpriced models`,
     };
+  }
+  if (prov === 'openrouter') {
+    const bare = canonicalModel.slice(canonicalModel.indexOf(':') + 1);
+    if (!Object.prototype.hasOwnProperty.call(OPENROUTER_MODELS, bare)) {
+      return {
+        ok: false,
+        error: `OpenRouter model "${canonicalModel}" is not pinned in runner/proxy/metering-proxy.ts OPENROUTER_MODELS (pinned: ${Object.keys(OPENROUTER_MODELS).map((m) => 'openrouter:' + m).join(', ')})`,
+      };
+    }
   }
   return { ok: true };
 }
@@ -381,9 +401,11 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
       anthropic: mockUpstream.url,
       openai: mockUpstream.url,
       google: mockUpstream.url,
+      xai: mockUpstream.url,
+      openrouter: mockUpstream.url,
     };
     proxyEnv = Object.fromEntries(
-      (['anthropic', 'openai', 'google'] as const).map((provider) => [KEY_ENV[provider], 'mock']),
+      (['anthropic', 'openai', 'google', 'xai', 'openrouter'] as const).map((provider) => [KEY_ENV[provider], 'mock']),
     );
   } else {
     const sourceEnv = options.hostEnv ?? process.env;
@@ -471,9 +493,13 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
           ANTHROPIC_BASE_URL: `${baseUrl}/${slot}/anthropic`,
           GEMINI_BASE_URL: `${baseUrl}/${slot}/google`,
           GOOGLE_GEMINI_BASE_URL: `${baseUrl}/${slot}/google`,
+          XAI_BASE_URL: `${baseUrl}/${slot}/xai/v1`,
+          OPENROUTER_BASE_URL: `${baseUrl}/${slot}/openrouter/v1`,
           OPENAI_API_KEY: token,
           ANTHROPIC_API_KEY: token,
           GEMINI_API_KEY: token,
+          XAI_API_KEY: token,
+          OPENROUTER_API_KEY: token,
         },
       };
     },

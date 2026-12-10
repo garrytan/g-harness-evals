@@ -76,14 +76,14 @@ HERMES_GEMINI_MAX_OUTPUT = 65535
 # with an API key. The proxy's google route sends each to Google's Gemini API, as it does the cell model (through the same
 # OpenRouter translation on the named fallback, vm-run.sh --gemini-cli-route openrouter-fallback).
 GEMINI_CLI_HOUSEKEEPING = ("gemini-3-flash-preview", "gemini-3.1-pro-preview-customtools")
-# Grok Build 1.0.77 (binary at ~/.grok/bin/grok, a link into ~/.grok/downloads): the installed binary's sha256 must be pin.json's.
+# Grok Build 1.0.106 (binary at ~/.grok/bin/grok, a link into ~/.grok/downloads): the installed binary's sha256 must be pin.json's.
 GROK_BIN = "$HOME/.grok/bin/grok"
-# Grok Build 1.0.77's session-title model at its shipped default (models.session_summary in its built-in catalog), on the
+# Grok Build 1.0.106's session-title model at its shipped default (still grok-4.6, verified keyless 2026-12-10), on the
 # proxy's xai route through its own [model.<id>] block; seen keyless as a forced session_title call at the start of a run.
 GROK_HOUSEKEEPING = "grok-4.6"
-# Muse Code 1.4.20 (agents.py FrontierMuseCode): the pinned binary, downloaded straight to ~/.local/bin/muse, whose sha256 must
-# be pin.json's. It reaches Muse Wonder through OpenRouter's Responses API on the proxy's OpenRouter route, so the model id it
-# sends is OpenRouter's (meta/muse-wonder), the id the proxy's synthetic /muse-code/models catalog lists.
+# Muse Code 1.4.28-R10562.1 (agents.py FrontierMuseCode): the pinned binary, downloaded straight to ~/.local/bin/muse, whose sha256 must
+# be pin.json's. It reaches Meta Muse models (meta/muse-wonder, meta/muse-spark-1.3) through OpenRouter's Responses API on the
+# proxy's OpenRouter route; the proxy serves both ids in its synthetic /muse-code/models catalog.
 MUSE_BIN = "$HOME/.local/bin/muse"
 # DeepSeek Harness 0.2.2-rc.1 (agents.py FrontierDsh): its install, home and agents roots in the task container, all fresh at
 # setup, and the plugins our multi-user adapter's base.patch.yml turns off (the DeepSeek-hosted model adapters and package
@@ -477,6 +477,11 @@ PI_OPENROUTER_MODELS = {
         "compat": {"supportsDeveloperRole": False, "thinkingFormat": "openrouter", "supportsStrictMode": True, "sendSessionAffinityHeaders": True,
                    "sessionAffinityFormat": "openrouter", "maxTokensField": "max_completion_tokens"},
     },
+    "meta/muse-spark-1.3": {
+        "thinkingLevelMap": {"off": None, "minimal": "minimal", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"},
+        "compat": {"supportsDeveloperRole": False, "thinkingFormat": "openrouter", "supportsStrictMode": True, "sendSessionAffinityHeaders": True,
+                   "sessionAffinityFormat": "openrouter", "maxTokensField": "max_completion_tokens"},
+    },
     "moonshotai/kimi-k3.1-pro": {
         "thinkingLevelMap": {"off": "none", "minimal": None, "low": "low", "medium": None, "high": "high", "xhigh": None, "max": "max"},
         "compat": {"supportsDeveloperRole": False, "thinkingFormat": "openrouter", "supportsStrictMode": True, "sendSessionAffinityHeaders": True,
@@ -506,6 +511,10 @@ PI_GOOGLE_MODELS = {"gemini-4-carbon": PI_GOOGLE_ARGON_ROW, "gemini-4-hydrogen":
 # openai-responses): its thinkingLevelMap and compat. Harbor's custom provider skips the catalog, so the entry carries them.
 PI_XAI_MODELS = {
     "grok-4.7": {
+        "thinkingLevelMap": {"off": None, "minimal": None, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": None},
+        "compat": {"supportsLongCacheRetention": False},
+    },
+    "grok-4.20-0309-reasoning": {
         "thinkingLevelMap": {"off": None, "minimal": None, "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": None},
         "compat": {"supportsLongCacheRetention": False},
     },
@@ -1465,7 +1474,7 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
             tools={"hosted_web_search": "off: disable_web_search = true (Harbor's default) removes web search and web fetch, and the proxy refuses any request that declares an xAI hosted tool (HE-PROXY-006)",
                    "disabled": ["web_search", "web_fetch"], "enabled": "the CLI's other built-in tools; no MCP server"},
             effort={"requested": EFFORT, "setting": "--reasoning-effort high (Harbor) with the model block's reasoning_efforts menu [high], sent as Responses reasoning {effort: high, summary: concise}"},
-            reasoning_replay={"field": "reasoning items with encrypted_content", "how": "Grok Build sends store false with include [reasoning.encrypted_content] and replays each earlier reasoning item, encrypted_content byte for byte, in the next request's input; it never sends previous_response_id (checked keyless with the real 1.0.77 binary)"},
+            reasoning_replay={"field": "reasoning items with encrypted_content", "how": "Grok Build sends store false with include [reasoning.encrypted_content] and replays each earlier reasoning item, encrypted_content byte for byte, in the next request's input; it never sends previous_response_id (checked keyless with the real 1.0.106 binary)"},
             housekeeping_model={"model": [model, f"xai:{GROK_HOUSEKEEPING}"], "note": "harness housekeeping, shipped default: a session-title call (a forced session_title tool, 100 output tokens) on %s, the CLI's models.session_summary default, sent to the proxy's xai route by its own [model.%s] block and metered at its xAI row; and a turn-summary request after each turn on the session model (no tools). Never scored" % (GROK_HOUSEKEEPING, GROK_HOUSEKEEPING)},
             binary={"sha256": hp["binary_sha256"], "check": "the installed binary (~/.grok/bin/grok, a link into ~/.grok/downloads) is hashed after Harbor's install; any other hash stops the trial before the agent starts (HE-FRONTIER-014)"},
             differences_from_pin=[
@@ -1488,8 +1497,8 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
             tools={"hosted_web_search": "off: settings.json tools.web_search.mode off and tools.web_fetch.enabled false remove both tools (seen keyless: neither is declared), and the proxy refuses any OpenRouter server tool (HE-PROXY-008)",
                    "disabled": ["web_search", "web_fetch"], "enabled": "Muse Code's other built-in tools in its muse namespace (bash, read, search, write and edit files, memory, todos, goals, workflows, cron, skills); no MCP server"},
             effort={"requested": EFFORT, "setting": "--reasoning-effort high (Harbor), sent as Responses reasoning {effort: high, summary: auto} on every agent-loop request; its reminder observers set their own effort (low, minimal or high)"},
-            reasoning_replay={"field": "reasoning items with encrypted_content", "verdict": "replays", "how": "Muse Code sends store false with include [reasoning.encrypted_content] and no previous_response_id, and replays each earlier reasoning item (id and encrypted_content byte for byte, summary emptied) before its function call; it replays each function call with the namespace folded into the name (muse.bash) and no namespace field, and whether OpenRouter accepts that form is not checked keyless; seen keyless with the real 1.4.20 binary through the proxy (tests/muse-code-via-openrouter.test.ts)"},
-            housekeeping_model={"model": model, "note": "harness housekeeping, shipped default: Muse Code's reminder observers (skill, goal and verify reminders, prompt_cache_key tbh:<observer>:...) call the cell model beside the agent loop, each at its own effort, metered as the cell model and never scored; agent-loop checks count only requests whose prompt_cache_key starts tbh:main:"},
+            reasoning_replay={"field": "reasoning items with encrypted_content", "verdict": "replays", "how": "Muse Code sends store false with include [reasoning.encrypted_content] and no previous_response_id, and replays each earlier reasoning item (id and encrypted_content byte for byte, summary emptied) before its function call; it replays each function call with the namespace folded into the name (muse.bash) and no namespace field, and whether OpenRouter accepts that form is not checked keyless; seen keyless with the real 1.4.28 binary through the proxy (tests/muse-code-via-openrouter.test.ts)"},
+            housekeeping_model={"model": model, "note": "harness housekeeping, shipped default: Muse Code's reminder observers (prompt_cache_key tbh:<observer>:...; consolidated to goal-reminder at high effort in 1.4.28, previously skill/goal/verify in 1.4.20) call the cell model beside the agent loop, metered as the cell model and never scored; agent-loop checks count only requests whose prompt_cache_key starts tbh:main:"},
             binary={"sha256": hp["binary_sha256"], "check": "the binary downloaded from pin.json binary_url to ~/.local/bin/muse is hashed after install; any other hash stops the trial before the agent starts (HE-FRONTIER-014)"},
             differences_from_pin=[
                 "runs through Harbor's MuseCode class (muse exec --json --yolo --user-input-auto-resolve --model %s --reasoning-effort high), with the pinned binary downloaded straight from Meta's release URL instead of Meta's install.sh, whose launcher always installs the newest stable release and updates itself" % spec["name"],

@@ -620,10 +620,37 @@ SOLUTION
     const outDir = join(tmp, 'out');
     const { startQuickEvalProxy } = await import('../scripts/quick-eval/proxy-harness.ts');
 
-    // Unsupported providers (e.g. xai) must be rejected upfront.
-    const badProv = runCli(['--adapter', 'mock', '--mock', '--model', 'xai:grok-4.7', '--cap', '5']);
+    // Unsupported providers (e.g. together) must be rejected upfront, while xai and openrouter are supported.
+    const badProv = runCli(['--adapter', 'mock', '--mock', '--model', 'together:meta-llama/Llama-3.3-70B-Instruct-Turbo', '--cap', '5']);
     expect(badProv.status).toBe(2);
     expect(badProv.stderr).toContain('supported quick-eval provider');
+
+    // Unpinned OpenRouter models must fail closed upfront before launching proxy or adapter.
+    const unpinnedOr = runCli(['--adapter', 'mock', '--mock', '--model', 'openrouter:particle-ai/particle-1', '--cap', '5']);
+    expect(unpinnedOr.status).toBe(2);
+    expect(unpinnedOr.stderr).toContain('OPENROUTER_MODELS');
+
+    // xAI (Grok 4.7 & Grok 4.20) and OpenRouter (Meta Muse Spark 1.3) work end-to-end in --mock mode and fail closed without keys in live mode.
+    for (const [model, keyVar] of [
+      ['xai:grok-4.7', 'XAI_API_KEY'],
+      ['xai:grok-4.20-0309-reasoning', 'XAI_API_KEY'],
+      ['openrouter:meta/muse-spark-1.3', 'OPENROUTER_API_KEY'],
+    ] as const) {
+      const mOut = join(tmp, 'out-' + model.replace(/[^a-z0-9]/gi, '_'));
+      const mRun = runCli(['--adapter', 'mock', '--mock', '--suite', 'coding', '--model', model, '--cap', '10', '--out', mOut, '--json']);
+      expect(mRun.status, mRun.stderr).toBe(0);
+      const parsed = JSON.parse(mRun.stdout) as { model: string; reconciliation: { ledgerVerified: boolean; reconcileDeltaUsd: number }; summary: { totalInSuite: number; passed: number; evaluated: number } };
+      expect(parsed.model).toBe(model);
+      expect(parsed.reconciliation.ledgerVerified).toBe(true);
+      expect(parsed.reconciliation.reconcileDeltaUsd).toBeLessThan(1e-5);
+      expect(parsed.summary.totalInSuite).toBe(4);
+      expect(parsed.summary.evaluated).toBe(4);
+      expect(parsed.summary.passed).toBe(3);
+
+      const liveMissing = runCli(['--adapter', 'echo ok', '--suite', 'coding', '--model', model, '--cap', '5', '--out', mOut + '-live']);
+      expect(liveMissing.status).toBe(2);
+      expect(liveMissing.stderr).toContain('missing ' + keyVar);
+    }
 
     const proxy = startQuickEvalProxy({
       outDir,

@@ -1,0 +1,926 @@
+{
+  "schema": "harness-anatomy-static-capture/1",
+  "harness": "grok-build",
+  "binary": "grok-1.0.106-linux-x86_64",
+  "version": "1.0.106",
+  "binary_sha256": "73e6e0dcb737e85ead1f463073fae12662262493e4bbc4df5368042ae0bfa1cd",
+  "binary_bytes": 207793288,
+  "licence": "Apache-2.0",
+  "captured_at": "2026-12-10",
+  "capture_method": "keyless loopback fake xAI Responses endpoint ($0 paid API spend); real pinned grok 1.0.106 binary run with --no-auto-update --single --always-approve --output-format stream-json --reasoning-effort high --disable-web-search --no-memory, HTTPS_PROXY=http://127.0.0.1:1, and dummy XAI_API_KEY",
+  "token_estimators": {
+    "primary": "o200k_base (gpt-tokenizer 4.1.0, local estimate; not an xAI provider count)",
+    "secondary": "chars/4 (Math.ceil(bytes / 4), local byte-length heuristic)"
+  },
+  "captures": {
+    "frontier-coding": {
+      "label": "grok-build-frontier-coding",
+      "scenario": "coding-short-prompt",
+      "prompt_kind": "45-byte coding instruction",
+      "config_note": "Harbor FrontierGrokBuild + frontier_settings.grok_config (telemetry off, codebase_upload off, web_search off, [model.grok-4.7] + [model.grok-4.6] housekeeping route)",
+      "wire": "xai-responses",
+      "path": "/v1/responses",
+      "exit": 0,
+      "requests_total": 5,
+      "get_probes": [
+        "/"
+      ],
+      "main_turns": 3,
+      "first_main": {
+        "model": "grok-4.7",
+        "prompt_cache_key": "<uuid>",
+        "body_bytes": 46319,
+        "counted_bytes": 46113,
+        "instructions_bytes": 0,
+        "system_or_developer_msg_bytes": 5188,
+        "system_bytes": 5188,
+        "tools_bytes": 37948,
+        "messages_bytes": 2941,
+        "tokens_o200k": {
+          "total": 10692,
+          "system": 1161,
+          "tools": 8860,
+          "messages": 668,
+          "bytes_per_token": 4.313
+        },
+        "tokens_chars4": {
+          "total": 11529,
+          "system": 1297,
+          "tools": 9487,
+          "messages": 736
+        },
+        "settings": {
+          "model": "grok-4.7",
+          "max_output_tokens": 128000,
+          "stream": true,
+          "store": false,
+          "reasoning": {
+            "effort": "high",
+            "summary": "concise"
+          },
+          "include": [
+            "reasoning.encrypted_content"
+          ],
+          "tool_choice": null
+        },
+        "headers_observed": {
+          "user_agent": "grok-shell/1.0.106 (linux; x86_64)",
+          "has_x_grok_conv_id": true,
+          "has_session_id": false
+        },
+        "input_shape": [
+          {
+            "index": 0,
+            "type": "message",
+            "role": "system",
+            "bytes": 5186,
+            "tokens_o200k": 1159
+          },
+          {
+            "index": 1,
+            "type": "message",
+            "role": "user",
+            "bytes": 2265,
+            "tokens_o200k": 492
+          },
+          {
+            "index": 2,
+            "type": "message",
+            "role": "user",
+            "bytes": 555,
+            "tokens_o200k": 146
+          },
+          {
+            "index": 3,
+            "type": "message",
+            "role": "user",
+            "bytes": 117,
+            "tokens_o200k": 30
+          }
+        ],
+        "tools": [
+          {
+            "name": "run_terminal_command",
+            "bytes": 1821,
+            "tokens_o200k": 416,
+            "tokens_chars4": 456,
+            "sha256": "df0e977b0be36a0a1356e026d4f564c42604108333ccddcd884fa01bc199f1e3"
+          },
+          {
+            "name": "read_file",
+            "bytes": 1434,
+            "tokens_o200k": 357,
+            "tokens_chars4": 359,
+            "sha256": "61af72a9357ddac97da35baf684c4e3f1b1b566fe4f3d21226c46e49c07ee295"
+          },
+          {
+            "name": "search_replace",
+            "bytes": 1058,
+            "tokens_o200k": 247,
+            "tokens_chars4": 265,
+            "sha256": "6c95fb302443321f4906802e9823571ebb4b23cd1336be84a257f29b5bc33486"
+          },
+          {
+            "name": "list_dir",
+            "bytes": 521,
+            "tokens_o200k": 111,
+            "tokens_chars4": 131,
+            "sha256": "6c8690288293d66fda0a9e723bb412c5badb5a2da61ca572f4f755474df8c5c9"
+          },
+          {
+            "name": "grep",
+            "bytes": 2160,
+            "tokens_o200k": 531,
+            "tokens_chars4": 540,
+            "sha256": "dee53498df7c723b5129c0df683781682698a0ce0911750e4e70bef17f188fcb"
+          },
+          {
+            "name": "kill_command_or_subagent",
+            "bytes": 662,
+            "tokens_o200k": 157,
+            "tokens_chars4": 166,
+            "sha256": "0fb9ec98cb5826aebebb51c142d52b3b7b9a08270ff679be64f95cec4db5c0ab"
+          },
+          {
+            "name": "todo_write",
+            "bytes": 1091,
+            "tokens_o200k": 257,
+            "tokens_chars4": 273,
+            "sha256": "5088e1544f7aca49257d0ef0deb29dd1b83b7fb55871577efdf1f05c0aa8d441"
+          },
+          {
+            "name": "get_command_or_subagent_output",
+            "bytes": 1088,
+            "tokens_o200k": 263,
+            "tokens_chars4": 272,
+            "sha256": "2c1982eed6c92a8ded2aaf6dd83bb78158d87aa0a6b0104628cb9e8a3086d275"
+          },
+          {
+            "name": "spawn_subagent",
+            "bytes": 3861,
+            "tokens_o200k": 869,
+            "tokens_chars4": 966,
+            "sha256": "b4f5bbddc8531a95e6d5a2fe3d3c5ea5c7c86886ef514c7193b2de37d78f6413"
+          },
+          {
+            "name": "scheduler_create",
+            "bytes": 1961,
+            "tokens_o200k": 450,
+            "tokens_chars4": 491,
+            "sha256": "4aec7fb8032522b3473a0b8fb5c1fc67dc9f46d7d694b077447ca8660b3445da"
+          },
+          {
+            "name": "scheduler_delete",
+            "bytes": 375,
+            "tokens_o200k": 82,
+            "tokens_chars4": 94,
+            "sha256": "1c5d6ae30dd35c7394a661a466a5fe8bc30444c03fbaf48b08a875dbbbfa4e3c"
+          },
+          {
+            "name": "scheduler_list",
+            "bytes": 278,
+            "tokens_o200k": 64,
+            "tokens_chars4": 70,
+            "sha256": "dc5ebe431a5060acefd4c1df25b3027ed45f99ad8142a86d8bfdbebed0420ea5"
+          },
+          {
+            "name": "monitor",
+            "bytes": 1852,
+            "tokens_o200k": 414,
+            "tokens_chars4": 463,
+            "sha256": "1c10a9378a9b01803e7de6871bccebfd956eda62e8d9a460f9bc26d5aafc67d6"
+          },
+          {
+            "name": "search_tool",
+            "bytes": 672,
+            "tokens_o200k": 153,
+            "tokens_chars4": 168,
+            "sha256": "1f6fb14c06148823c175684ff51c8697bc8211fbf5ff59c22d38c308031a37cf"
+          },
+          {
+            "name": "use_tool",
+            "bytes": 536,
+            "tokens_o200k": 119,
+            "tokens_chars4": 134,
+            "sha256": "90b789f9a3d2b22ebb401b213841063586a4dfc7394434c1df5d265b6672507e"
+          },
+          {
+            "name": "workflow",
+            "bytes": 3048,
+            "tokens_o200k": 700,
+            "tokens_chars4": 762,
+            "sha256": "1ca5ec32b4d96e0bc59f98edbf55477df3e03e48bf05229692bed591d53da695"
+          },
+          {
+            "name": "enter_plan_mode",
+            "bytes": 392,
+            "tokens_o200k": 94,
+            "tokens_chars4": 98,
+            "sha256": "f403fad66c84c0e2c01f9702d98a23145f443e46d9609ba6bbb98bcfd0f61bef"
+          },
+          {
+            "name": "exit_plan_mode",
+            "bytes": 290,
+            "tokens_o200k": 69,
+            "tokens_chars4": 73,
+            "sha256": "73d7f3db2a6ecab49c9c4f37bbaa13fcdbb2668443afac63617d66e6324333e9"
+          },
+          {
+            "name": "ask_user_question",
+            "bytes": 1477,
+            "tokens_o200k": 310,
+            "tokens_chars4": 370,
+            "sha256": "85bda1ed3d4855656acff8b20bc2380954955fc5c5deac57ec4a90c9f892f82c"
+          },
+          {
+            "name": "send_feedback",
+            "bytes": 3723,
+            "tokens_o200k": 883,
+            "tokens_chars4": 931,
+            "sha256": "f8a4db05b9a56347e24c89947b56796838856b8d748fe1d997fe2a6ad963cbd8"
+          },
+          {
+            "name": "image_gen",
+            "bytes": 1380,
+            "tokens_o200k": 325,
+            "tokens_chars4": 345,
+            "sha256": "1bbb45875f108690316f0018eae391952baade332a0914380fc5f396a58f1b21"
+          },
+          {
+            "name": "image_edit",
+            "bytes": 1719,
+            "tokens_o200k": 450,
+            "tokens_chars4": 430,
+            "sha256": "86f13cae456248e5e126197f8ea1ad5d7315c29f704eb8088e3ddc1614010899"
+          },
+          {
+            "name": "image_to_video",
+            "bytes": 1632,
+            "tokens_o200k": 363,
+            "tokens_chars4": 408,
+            "sha256": "fd64df4fde5637870cba5f95ece0f1cab8800554766c9b9723595eb204a5a083"
+          },
+          {
+            "name": "reference_to_video",
+            "bytes": 5051,
+            "tokens_o200k": 1238,
+            "tokens_chars4": 1263,
+            "sha256": "cf959bba6e292cfbe714906e6b924aab64051ad858460f801e3154e8b0892d10"
+          },
+          {
+            "name": "write",
+            "bytes": 543,
+            "tokens_o200k": 124,
+            "tokens_chars4": 136,
+            "sha256": "1b37e0186d6e0a1e55be51178826ea0584c1ea66adcde597e41dba03a8f28dfa"
+          }
+        ],
+        "digests": {
+          "request_body_sha256": "6f889ebd8b5b9979d6eba1be6ec27c25b8537672e6d1687efa46c786aa973ea8",
+          "instructions_sha256": null,
+          "tools_sha256": "3835a8aa2104cc6bfac22f23196f6f64ada7fef0300cbfd375b02d3f35c5fac3"
+        }
+      },
+      "housekeeping_session_title": {
+        "model": "grok-4.6",
+        "max_output_tokens": 1024,
+        "tool_choice": {
+          "type": "function",
+          "name": "session_title"
+        },
+        "tokens_o200k": {
+          "total": 216,
+          "system": 103,
+          "tools": 79,
+          "messages": 32,
+          "bytes_per_token": 4.671
+        },
+        "body_bytes": 1212
+      },
+      "housekeeping_turn_summary": {
+        "model": "grok-4.7",
+        "cache_key_prefix": "turn-summary-<uuid>",
+        "max_output_tokens": 128000,
+        "tools_count": 0,
+        "tokens_o200k": {
+          "total": 367,
+          "system": 274,
+          "tools": 0,
+          "messages": 89,
+          "bytes_per_token": 3.975
+        },
+        "body_bytes": 1667
+      },
+      "reasoning_replay_verified": {
+        "replayed_function_calls": 2,
+        "preceded_by_encrypted_reasoning": 2
+      }
+    },
+    "frontier-si01": {
+      "label": "grok-build-frontier-si01",
+      "scenario": "si-01-prompt-standalone",
+      "prompt_kind": "si-01-marrow-agrisupply-site composed prompt (no world-mcp attached)",
+      "config_note": "Same FrontierGrokBuild coding config on si-01 user prompt text only (no world-mcp attached)",
+      "wire": "xai-responses",
+      "path": "/v1/responses",
+      "exit": 0,
+      "requests_total": 5,
+      "get_probes": [
+        "/"
+      ],
+      "main_turns": 3,
+      "first_main": {
+        "model": "grok-4.7",
+        "prompt_cache_key": "<uuid>",
+        "body_bytes": 49876,
+        "counted_bytes": 49670,
+        "instructions_bytes": 0,
+        "system_or_developer_msg_bytes": 5188,
+        "system_bytes": 5188,
+        "tools_bytes": 37944,
+        "messages_bytes": 6502,
+        "tokens_o200k": {
+          "total": 11513,
+          "system": 1161,
+          "tools": 8859,
+          "messages": 1490,
+          "bytes_per_token": 4.314
+        },
+        "tokens_chars4": {
+          "total": 12418,
+          "system": 1297,
+          "tools": 9486,
+          "messages": 1626
+        },
+        "settings": {
+          "model": "grok-4.7",
+          "max_output_tokens": 128000,
+          "stream": true,
+          "store": false,
+          "reasoning": {
+            "effort": "high",
+            "summary": "concise"
+          },
+          "include": [
+            "reasoning.encrypted_content"
+          ],
+          "tool_choice": null
+        },
+        "headers_observed": {
+          "user_agent": "grok-shell/1.0.106 (linux; x86_64)",
+          "has_x_grok_conv_id": true,
+          "has_session_id": false
+        },
+        "input_shape": [
+          {
+            "index": 0,
+            "type": "message",
+            "role": "system",
+            "bytes": 5186,
+            "tokens_o200k": 1159
+          },
+          {
+            "index": 1,
+            "type": "message",
+            "role": "user",
+            "bytes": 2263,
+            "tokens_o200k": 492
+          },
+          {
+            "index": 2,
+            "type": "message",
+            "role": "user",
+            "bytes": 555,
+            "tokens_o200k": 146
+          },
+          {
+            "index": 3,
+            "type": "message",
+            "role": "user",
+            "bytes": 3680,
+            "tokens_o200k": 852
+          }
+        ],
+        "tools": [
+          {
+            "name": "run_terminal_command",
+            "bytes": 1821,
+            "tokens_o200k": 416,
+            "tokens_chars4": 456,
+            "sha256": "df0e977b0be36a0a1356e026d4f564c42604108333ccddcd884fa01bc199f1e3"
+          },
+          {
+            "name": "read_file",
+            "bytes": 1434,
+            "tokens_o200k": 357,
+            "tokens_chars4": 359,
+            "sha256": "61af72a9357ddac97da35baf684c4e3f1b1b566fe4f3d21226c46e49c07ee295"
+          },
+          {
+            "name": "search_replace",
+            "bytes": 1058,
+            "tokens_o200k": 247,
+            "tokens_chars4": 265,
+            "sha256": "6c95fb302443321f4906802e9823571ebb4b23cd1336be84a257f29b5bc33486"
+          },
+          {
+            "name": "list_dir",
+            "bytes": 521,
+            "tokens_o200k": 111,
+            "tokens_chars4": 131,
+            "sha256": "6c8690288293d66fda0a9e723bb412c5badb5a2da61ca572f4f755474df8c5c9"
+          },
+          {
+            "name": "grep",
+            "bytes": 2160,
+            "tokens_o200k": 531,
+            "tokens_chars4": 540,
+            "sha256": "dee53498df7c723b5129c0df683781682698a0ce0911750e4e70bef17f188fcb"
+          },
+          {
+            "name": "kill_command_or_subagent",
+            "bytes": 662,
+            "tokens_o200k": 157,
+            "tokens_chars4": 166,
+            "sha256": "0fb9ec98cb5826aebebb51c142d52b3b7b9a08270ff679be64f95cec4db5c0ab"
+          },
+          {
+            "name": "todo_write",
+            "bytes": 1091,
+            "tokens_o200k": 257,
+            "tokens_chars4": 273,
+            "sha256": "5088e1544f7aca49257d0ef0deb29dd1b83b7fb55871577efdf1f05c0aa8d441"
+          },
+          {
+            "name": "get_command_or_subagent_output",
+            "bytes": 1088,
+            "tokens_o200k": 263,
+            "tokens_chars4": 272,
+            "sha256": "2c1982eed6c92a8ded2aaf6dd83bb78158d87aa0a6b0104628cb9e8a3086d275"
+          },
+          {
+            "name": "spawn_subagent",
+            "bytes": 3861,
+            "tokens_o200k": 869,
+            "tokens_chars4": 966,
+            "sha256": "b4f5bbddc8531a95e6d5a2fe3d3c5ea5c7c86886ef514c7193b2de37d78f6413"
+          },
+          {
+            "name": "scheduler_create",
+            "bytes": 1961,
+            "tokens_o200k": 450,
+            "tokens_chars4": 491,
+            "sha256": "4aec7fb8032522b3473a0b8fb5c1fc67dc9f46d7d694b077447ca8660b3445da"
+          },
+          {
+            "name": "scheduler_delete",
+            "bytes": 375,
+            "tokens_o200k": 82,
+            "tokens_chars4": 94,
+            "sha256": "1c5d6ae30dd35c7394a661a466a5fe8bc30444c03fbaf48b08a875dbbbfa4e3c"
+          },
+          {
+            "name": "scheduler_list",
+            "bytes": 278,
+            "tokens_o200k": 64,
+            "tokens_chars4": 70,
+            "sha256": "dc5ebe431a5060acefd4c1df25b3027ed45f99ad8142a86d8bfdbebed0420ea5"
+          },
+          {
+            "name": "monitor",
+            "bytes": 1852,
+            "tokens_o200k": 414,
+            "tokens_chars4": 463,
+            "sha256": "1c10a9378a9b01803e7de6871bccebfd956eda62e8d9a460f9bc26d5aafc67d6"
+          },
+          {
+            "name": "search_tool",
+            "bytes": 672,
+            "tokens_o200k": 153,
+            "tokens_chars4": 168,
+            "sha256": "1f6fb14c06148823c175684ff51c8697bc8211fbf5ff59c22d38c308031a37cf"
+          },
+          {
+            "name": "use_tool",
+            "bytes": 536,
+            "tokens_o200k": 119,
+            "tokens_chars4": 134,
+            "sha256": "90b789f9a3d2b22ebb401b213841063586a4dfc7394434c1df5d265b6672507e"
+          },
+          {
+            "name": "workflow",
+            "bytes": 3048,
+            "tokens_o200k": 700,
+            "tokens_chars4": 762,
+            "sha256": "1ca5ec32b4d96e0bc59f98edbf55477df3e03e48bf05229692bed591d53da695"
+          },
+          {
+            "name": "enter_plan_mode",
+            "bytes": 392,
+            "tokens_o200k": 94,
+            "tokens_chars4": 98,
+            "sha256": "f403fad66c84c0e2c01f9702d98a23145f443e46d9609ba6bbb98bcfd0f61bef"
+          },
+          {
+            "name": "exit_plan_mode",
+            "bytes": 290,
+            "tokens_o200k": 69,
+            "tokens_chars4": 73,
+            "sha256": "73d7f3db2a6ecab49c9c4f37bbaa13fcdbb2668443afac63617d66e6324333e9"
+          },
+          {
+            "name": "ask_user_question",
+            "bytes": 1477,
+            "tokens_o200k": 310,
+            "tokens_chars4": 370,
+            "sha256": "85bda1ed3d4855656acff8b20bc2380954955fc5c5deac57ec4a90c9f892f82c"
+          },
+          {
+            "name": "send_feedback",
+            "bytes": 3719,
+            "tokens_o200k": 882,
+            "tokens_chars4": 930,
+            "sha256": "b943f0e8ccdb92308cb492f6ada1ca5e1578f1fad1204a0ece60de7b9807d73d"
+          },
+          {
+            "name": "image_gen",
+            "bytes": 1380,
+            "tokens_o200k": 325,
+            "tokens_chars4": 345,
+            "sha256": "1bbb45875f108690316f0018eae391952baade332a0914380fc5f396a58f1b21"
+          },
+          {
+            "name": "image_edit",
+            "bytes": 1719,
+            "tokens_o200k": 450,
+            "tokens_chars4": 430,
+            "sha256": "86f13cae456248e5e126197f8ea1ad5d7315c29f704eb8088e3ddc1614010899"
+          },
+          {
+            "name": "image_to_video",
+            "bytes": 1632,
+            "tokens_o200k": 363,
+            "tokens_chars4": 408,
+            "sha256": "fd64df4fde5637870cba5f95ece0f1cab8800554766c9b9723595eb204a5a083"
+          },
+          {
+            "name": "reference_to_video",
+            "bytes": 5051,
+            "tokens_o200k": 1238,
+            "tokens_chars4": 1263,
+            "sha256": "cf959bba6e292cfbe714906e6b924aab64051ad858460f801e3154e8b0892d10"
+          },
+          {
+            "name": "write",
+            "bytes": 543,
+            "tokens_o200k": 124,
+            "tokens_chars4": 136,
+            "sha256": "1b37e0186d6e0a1e55be51178826ea0584c1ea66adcde597e41dba03a8f28dfa"
+          }
+        ],
+        "digests": {
+          "request_body_sha256": "52f65f66fe25516f8c676e7a4c09c2f4d7cbfc40d75d1142988d9493f3e5add9",
+          "instructions_sha256": null,
+          "tools_sha256": "cc59f2fb5e86ad79f367f32ec194880c0a21baee7dd281980560834b40b27dd5"
+        }
+      },
+      "housekeeping_session_title": {
+        "model": "grok-4.6",
+        "max_output_tokens": 1024,
+        "tool_choice": {
+          "type": "function",
+          "name": "session_title"
+        },
+        "tokens_o200k": {
+          "total": 1038,
+          "system": 103,
+          "tools": 79,
+          "messages": 854,
+          "bytes_per_token": 4.405
+        },
+        "body_bytes": 4775
+      },
+      "housekeeping_turn_summary": {
+        "model": "grok-4.7",
+        "cache_key_prefix": "turn-summary-<uuid>",
+        "max_output_tokens": 128000,
+        "tools_count": 0,
+        "tokens_o200k": {
+          "total": 1189,
+          "system": 274,
+          "tools": 0,
+          "messages": 911,
+          "bytes_per_token": 4.224
+        },
+        "body_bytes": 5230
+      },
+      "reasoning_replay_verified": {
+        "replayed_function_calls": 2,
+        "preceded_by_encrypted_reasoning": 2
+      }
+    },
+    "grok-4.20-coding": {
+      "label": "grok-build-4.20-coding",
+      "scenario": "coding-short-prompt",
+      "prompt_kind": "45-byte coding instruction on grok-4.20-0309-reasoning",
+      "config_note": "FrontierGrokBuild on xai:grok-4.20-0309-reasoning with [model.grok-4.6] housekeeping route",
+      "wire": "xai-responses",
+      "path": "/v1/responses",
+      "exit": 0,
+      "requests_total": 5,
+      "get_probes": [
+        "/"
+      ],
+      "main_turns": 3,
+      "first_main": {
+        "model": "grok-4.20-0309-reasoning",
+        "prompt_cache_key": "<uuid>",
+        "body_bytes": 46342,
+        "counted_bytes": 46120,
+        "instructions_bytes": 0,
+        "system_or_developer_msg_bytes": 5188,
+        "system_bytes": 5188,
+        "tools_bytes": 37958,
+        "messages_bytes": 2938,
+        "tokens_o200k": {
+          "total": 10697,
+          "system": 1161,
+          "tools": 8865,
+          "messages": 668,
+          "bytes_per_token": 4.311
+        },
+        "tokens_chars4": {
+          "total": 11530,
+          "system": 1297,
+          "tools": 9490,
+          "messages": 735
+        },
+        "settings": {
+          "model": "grok-4.20-0309-reasoning",
+          "max_output_tokens": 128000,
+          "stream": true,
+          "store": false,
+          "reasoning": {
+            "effort": "high",
+            "summary": "concise"
+          },
+          "include": [
+            "reasoning.encrypted_content"
+          ],
+          "tool_choice": null
+        },
+        "headers_observed": {
+          "user_agent": "grok-shell/1.0.106 (linux; x86_64)",
+          "has_x_grok_conv_id": true,
+          "has_session_id": false
+        },
+        "input_shape": [
+          {
+            "index": 0,
+            "type": "message",
+            "role": "system",
+            "bytes": 5186,
+            "tokens_o200k": 1159
+          },
+          {
+            "index": 1,
+            "type": "message",
+            "role": "user",
+            "bytes": 2262,
+            "tokens_o200k": 492
+          },
+          {
+            "index": 2,
+            "type": "message",
+            "role": "user",
+            "bytes": 555,
+            "tokens_o200k": 146
+          },
+          {
+            "index": 3,
+            "type": "message",
+            "role": "user",
+            "bytes": 117,
+            "tokens_o200k": 30
+          }
+        ],
+        "tools": [
+          {
+            "name": "run_terminal_command",
+            "bytes": 1821,
+            "tokens_o200k": 416,
+            "tokens_chars4": 456,
+            "sha256": "df0e977b0be36a0a1356e026d4f564c42604108333ccddcd884fa01bc199f1e3"
+          },
+          {
+            "name": "read_file",
+            "bytes": 1434,
+            "tokens_o200k": 357,
+            "tokens_chars4": 359,
+            "sha256": "61af72a9357ddac97da35baf684c4e3f1b1b566fe4f3d21226c46e49c07ee295"
+          },
+          {
+            "name": "search_replace",
+            "bytes": 1058,
+            "tokens_o200k": 247,
+            "tokens_chars4": 265,
+            "sha256": "6c95fb302443321f4906802e9823571ebb4b23cd1336be84a257f29b5bc33486"
+          },
+          {
+            "name": "list_dir",
+            "bytes": 521,
+            "tokens_o200k": 111,
+            "tokens_chars4": 131,
+            "sha256": "6c8690288293d66fda0a9e723bb412c5badb5a2da61ca572f4f755474df8c5c9"
+          },
+          {
+            "name": "grep",
+            "bytes": 2160,
+            "tokens_o200k": 531,
+            "tokens_chars4": 540,
+            "sha256": "dee53498df7c723b5129c0df683781682698a0ce0911750e4e70bef17f188fcb"
+          },
+          {
+            "name": "kill_command_or_subagent",
+            "bytes": 662,
+            "tokens_o200k": 157,
+            "tokens_chars4": 166,
+            "sha256": "0fb9ec98cb5826aebebb51c142d52b3b7b9a08270ff679be64f95cec4db5c0ab"
+          },
+          {
+            "name": "todo_write",
+            "bytes": 1091,
+            "tokens_o200k": 257,
+            "tokens_chars4": 273,
+            "sha256": "5088e1544f7aca49257d0ef0deb29dd1b83b7fb55871577efdf1f05c0aa8d441"
+          },
+          {
+            "name": "get_command_or_subagent_output",
+            "bytes": 1088,
+            "tokens_o200k": 263,
+            "tokens_chars4": 272,
+            "sha256": "2c1982eed6c92a8ded2aaf6dd83bb78158d87aa0a6b0104628cb9e8a3086d275"
+          },
+          {
+            "name": "spawn_subagent",
+            "bytes": 3877,
+            "tokens_o200k": 875,
+            "tokens_chars4": 970,
+            "sha256": "2512de98cb255a3dd71b807a4e1d4e3a61147e46628dcc1ecd2ac9282f7bd12b"
+          },
+          {
+            "name": "scheduler_create",
+            "bytes": 1961,
+            "tokens_o200k": 450,
+            "tokens_chars4": 491,
+            "sha256": "4aec7fb8032522b3473a0b8fb5c1fc67dc9f46d7d694b077447ca8660b3445da"
+          },
+          {
+            "name": "scheduler_delete",
+            "bytes": 375,
+            "tokens_o200k": 82,
+            "tokens_chars4": 94,
+            "sha256": "1c5d6ae30dd35c7394a661a466a5fe8bc30444c03fbaf48b08a875dbbbfa4e3c"
+          },
+          {
+            "name": "scheduler_list",
+            "bytes": 278,
+            "tokens_o200k": 64,
+            "tokens_chars4": 70,
+            "sha256": "dc5ebe431a5060acefd4c1df25b3027ed45f99ad8142a86d8bfdbebed0420ea5"
+          },
+          {
+            "name": "monitor",
+            "bytes": 1852,
+            "tokens_o200k": 414,
+            "tokens_chars4": 463,
+            "sha256": "1c10a9378a9b01803e7de6871bccebfd956eda62e8d9a460f9bc26d5aafc67d6"
+          },
+          {
+            "name": "search_tool",
+            "bytes": 672,
+            "tokens_o200k": 153,
+            "tokens_chars4": 168,
+            "sha256": "1f6fb14c06148823c175684ff51c8697bc8211fbf5ff59c22d38c308031a37cf"
+          },
+          {
+            "name": "use_tool",
+            "bytes": 536,
+            "tokens_o200k": 119,
+            "tokens_chars4": 134,
+            "sha256": "90b789f9a3d2b22ebb401b213841063586a4dfc7394434c1df5d265b6672507e"
+          },
+          {
+            "name": "workflow",
+            "bytes": 3048,
+            "tokens_o200k": 700,
+            "tokens_chars4": 762,
+            "sha256": "1ca5ec32b4d96e0bc59f98edbf55477df3e03e48bf05229692bed591d53da695"
+          },
+          {
+            "name": "enter_plan_mode",
+            "bytes": 392,
+            "tokens_o200k": 94,
+            "tokens_chars4": 98,
+            "sha256": "f403fad66c84c0e2c01f9702d98a23145f443e46d9609ba6bbb98bcfd0f61bef"
+          },
+          {
+            "name": "exit_plan_mode",
+            "bytes": 290,
+            "tokens_o200k": 69,
+            "tokens_chars4": 73,
+            "sha256": "73d7f3db2a6ecab49c9c4f37bbaa13fcdbb2668443afac63617d66e6324333e9"
+          },
+          {
+            "name": "ask_user_question",
+            "bytes": 1477,
+            "tokens_o200k": 310,
+            "tokens_chars4": 370,
+            "sha256": "85bda1ed3d4855656acff8b20bc2380954955fc5c5deac57ec4a90c9f892f82c"
+          },
+          {
+            "name": "send_feedback",
+            "bytes": 3717,
+            "tokens_o200k": 882,
+            "tokens_chars4": 930,
+            "sha256": "dd0fd0b8844a8d6a514f08491f9eada076ac1a59bf65387e7e24f0fdf7860898"
+          },
+          {
+            "name": "image_gen",
+            "bytes": 1380,
+            "tokens_o200k": 325,
+            "tokens_chars4": 345,
+            "sha256": "1bbb45875f108690316f0018eae391952baade332a0914380fc5f396a58f1b21"
+          },
+          {
+            "name": "image_edit",
+            "bytes": 1719,
+            "tokens_o200k": 450,
+            "tokens_chars4": 430,
+            "sha256": "86f13cae456248e5e126197f8ea1ad5d7315c29f704eb8088e3ddc1614010899"
+          },
+          {
+            "name": "image_to_video",
+            "bytes": 1632,
+            "tokens_o200k": 363,
+            "tokens_chars4": 408,
+            "sha256": "fd64df4fde5637870cba5f95ece0f1cab8800554766c9b9723595eb204a5a083"
+          },
+          {
+            "name": "reference_to_video",
+            "bytes": 5051,
+            "tokens_o200k": 1238,
+            "tokens_chars4": 1263,
+            "sha256": "cf959bba6e292cfbe714906e6b924aab64051ad858460f801e3154e8b0892d10"
+          },
+          {
+            "name": "write",
+            "bytes": 543,
+            "tokens_o200k": 124,
+            "tokens_chars4": 136,
+            "sha256": "1b37e0186d6e0a1e55be51178826ea0584c1ea66adcde597e41dba03a8f28dfa"
+          }
+        ],
+        "digests": {
+          "request_body_sha256": "3bec6d79d4cd500dc03b42a48840ba6cac3bed424495050f5480f1adbb7d6d51",
+          "instructions_sha256": null,
+          "tools_sha256": "52ea4858f34f74e6fed6041b627c2aff766aa6250df73c6163f7c6d47c4a9d4c"
+        }
+      },
+      "housekeeping_session_title": {
+        "model": "grok-4.6",
+        "max_output_tokens": 1024,
+        "tool_choice": {
+          "type": "function",
+          "name": "session_title"
+        },
+        "tokens_o200k": {
+          "total": 216,
+          "system": 103,
+          "tools": 79,
+          "messages": 32,
+          "bytes_per_token": 4.671
+        },
+        "body_bytes": 1212
+      },
+      "housekeeping_turn_summary": {
+        "model": "grok-4.20-0309-reasoning",
+        "cache_key_prefix": "turn-summary-<uuid>",
+        "max_output_tokens": 128000,
+        "tools_count": 0,
+        "tokens_o200k": {
+          "total": 367,
+          "system": 274,
+          "tools": 0,
+          "messages": 89,
+          "bytes_per_token": 3.975
+        },
+        "body_bytes": 1683
+      },
+      "reasoning_replay_verified": {
+        "replayed_function_calls": 2,
+        "preceded_by_encrypted_reasoning": 2
+      }
+    }
+  }
+}

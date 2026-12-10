@@ -17,7 +17,7 @@ class Env:
         self.uploads.append({"target": str(target_path), "content": open(source_path).read()})
     async def upload_dir(self, source_dir, target_dir, *a, **kw):
         self.uploads.append({"target": str(target_dir), "dir": True})
-m = agents.FrontierMuseCode(logs_dir=Path(root + "/muse-wonder__a1/muse-wonder__Trial/agent"), model_name="openrouter/meta/muse-wonder", broker_url=broker, cell="muse-wonder", attempt=1, version="1.4.20-R8619.1")
+m = agents.FrontierMuseCode(logs_dir=Path(root + "/muse-wonder__a1/muse-wonder__Trial/agent"), model_name="openrouter/meta/muse-wonder", broker_url=broker, cell="muse-wonder", attempt=1, version="1.4.28-R10562.1")
 asyncio.run(m._frontier_bind())
 env = Env()
 asyncio.run(m.install(env))

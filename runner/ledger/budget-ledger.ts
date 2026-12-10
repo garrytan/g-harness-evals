@@ -1447,7 +1447,7 @@ function chatRates(row: ModelPricing, at: Date | undefined): ChatPrice {
  * window (docs.x.ai/developers/models/grok-4.7 and grok-4.6, read 2026-11-16: 500,000 tokens each). priceRequest adds the
  * ceiling to an xAI request's output allowance, and refuses an xAI model with no row here.
  */
-export const XAI_REASONING_CEILING: Record<string, number> = { 'grok-4.7': 500_000, 'grok-4.6': 500_000 };
+export const XAI_REASONING_CEILING: Record<string, number> = { 'grok-4.7': 500_000, 'grok-4.6': 500_000, 'grok-4.20-0309-reasoning': 1_000_000, 'grok-4.20-0309-non-reasoning': 0 };
 
 /**
  * A dated API snapshot (`gpt-4o-2024-08-06`) is billed at its family's list price; a price-table row at its rates on the
