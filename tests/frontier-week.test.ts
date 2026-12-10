@@ -2338,4 +2338,60 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
     expect(pyRes.code, pyRes.out).toBe(0);
     expect(pyRes.out.trim()).toBe('ok');
   });
+
+  test('Wave 3 pin file (pin-week-eng-2026-12-w3.json) loads fail-closed without --allow-unpinned-* and leaves Wave 2 pin untouched', async () => {
+    const { WEEK_PIN, WEEK_PIN_W3, loadWeekPin } = await import('../scripts/frontier-harbor/week-plan.ts');
+    const { resolveGstackBundle, resolveGbrainBundle, weekAgentKwarg } = await import('../scripts/frontier-harbor/week.ts');
+
+    const w2Pin = loadWeekPin(WEEK_PIN);
+    const w3Pin = loadWeekPin(WEEK_PIN_W3);
+    expect(w3Pin.bundle.commit).toBe('e48e88d9997f0c0d08d7804496d3a2c5ada59842');
+    expect(w3Pin.bundle.content.sha256).toBe('439d8d95b39a1ffbf13393118e05c5f853f20e0943c5be87e053f23ed0ff8c9a');
+    expect(w3Pin.gbrain.commit).toBe('2d91f8067435eddf6793735cebba49ef6a93141f');
+    expect(w2Pin.bundle.commit).not.toBe(w3Pin.bundle.commit);
+    expect(w2Pin.gbrain.commit).not.toBe(w3Pin.gbrain.commit);
+    expect(() => loadWeekPin('scripts/frontier-harbor/nonexistent-pin.json')).toThrow('HE-WEEK-001');
+
+    // Wave 3 pinned bundles pass resolveGstackBundle / resolveGbrainBundle on counted runs without --allow-unpinned-*
+    const gstackCheck = { commit: w3Pin.bundle.commit, content_sha256: w3Pin.bundle.content.sha256, tarball_sha256: 'a'.repeat(64) };
+    const resolvedGstack = resolveGstackBundle(gstackCheck, w3Pin.bundle, { path: '/g.tgz', allowUnpinned: false, uncounted: null });
+    expect(resolvedGstack.commit).toBeUndefined();
+    expect(() => resolveGstackBundle(gstackCheck, w2Pin.bundle, { path: '/g.tgz', allowUnpinned: false, uncounted: null })).toThrow('HE-WEEK-004');
+
+    const gbrainCheck = { tarball_sha256: w3Pin.gbrain.tarball.sha256, binary_sha256: w3Pin.gbrain.binary_sha256 };
+    const resolvedGbrain = resolveGbrainBundle(gbrainCheck, w3Pin.gbrain, { path: '/b.tgz', allowUnpinned: false, uncounted: null });
+    expect(resolvedGbrain.binary_sha256).toBeUndefined();
+    expect(() => resolveGbrainBundle(gbrainCheck, w2Pin.gbrain, { path: '/b.tgz', allowUnpinned: false, uncounted: null })).toThrow('HE-WEEK-004');
+
+    // weekAgentKwarg attaches pin_file only for non-default Wave 3 pin
+    const baseKwarg = { harness: 'claude-code' as const, arm: 'both' as const, ticket: 1, repo: '/work/r', origin: 'https://example/r.git', weekStart: '2026-12-10T00:00:00Z', agentTimeoutSec: 1200 };
+    expect(weekAgentKwarg({ ...baseKwarg, pinFile: WEEK_PIN })).not.toHaveProperty('pin_file');
+    expect(weekAgentKwarg({ ...baseKwarg, pinFile: WEEK_PIN_W3 })).toHaveProperty('pin_file', 'pin-week-eng-2026-12-w3.json');
+
+    // week_arms.py resolves pin-week-eng-2026-12-w3.json fail-closed on exact tarball & binary digests
+    const py = [
+      'import sys; sys.path.insert(0, sys.argv[1]); import week_arms as wk',
+      'w3 = wk.load_pin("pin-week-eng-2026-12-w3.json")',
+      'base = {"arm": "both", "ticket": 1, "repo": "/work/r", "origin": "https://example/r.git", "week_start": "2026-12-10T00:00:00Z", "offline": True, "timeout_sec": 1200, "pin_file": "pin-week-eng-2026-12-w3.json", "gstack_tarball": {"path": "/tmp/g.tgz", "sha256": "0"*64}}',
+      'try:',
+      '  wk.resolve("claude-code", {**base, "pin_file": "bad-pin.json", "gbrain_tarball": {"path": "/tmp/b.tgz", "sha256": w3["gbrain"]["tarball"]["sha256"]}})',
+      '  raise AssertionError("should refuse unknown pin_file")',
+      'except wk.WeekRefused as e:',
+      '  assert e.code == "HE-WEEK-001", e',
+      'try:',
+      '  wk.resolve("claude-code", {**base, "gbrain_tarball": {"path": "/tmp/b.tgz", "sha256": wk.PIN["gbrain"]["tarball"]["sha256"]}})',
+      '  raise AssertionError("should refuse Wave 2 gbrain tarball against Wave 3 pin")',
+      'except wk.WeekRefused as e:',
+      '  assert e.code == "HE-WEEK-004", e',
+      'r = wk.resolve("claude-code", {**base, "gbrain_tarball": {"path": "/tmp/b.tgz", "sha256": w3["gbrain"]["tarball"]["sha256"]}})',
+      'assert r["pin_file"] == "pin-week-eng-2026-12-w3.json"',
+      's = wk.setup_script("claude-code", r)',
+      'assert ("= " + w3["bundle"]["commit"]) in s',
+      'assert ("= " + w3["gbrain"]["binary_sha256"]) in s',
+      'print("ok")',
+    ].join('\n');
+    const pyRes = sh(['python3', '-c', py, join(REPO, 'scripts/frontier-harbor')]);
+    expect(pyRes.code, pyRes.out).toBe(0);
+    expect(pyRes.out.trim()).toBe('ok');
+  });
 });

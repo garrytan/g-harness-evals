@@ -79,7 +79,7 @@ import { basename, join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
 import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS } from '../../runner/proxy/metering-proxy.ts';
-import { checkGo, leaseOf, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
+import { checkGo, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
 const HERE = import.meta.dir;
 const REPO = resolve(HERE, '../..');
@@ -279,16 +279,17 @@ export function feedback(prev: WeekTicket, g: WeekGrade): string {
   return Buffer.byteLength(bounded, 'utf8') <= FEEDBACK_MAX_BYTES ? bounded : truncateUtf8(bounded, FEEDBACK_MAX_BYTES);
 }
 
-export function told(harness: string, arm: WeekArm): string | null {
-  if (arm === 'plain-told') return PIN.told['plain-told'][harness];
-  if (FULL_GSTACK_ARMS.includes(arm)) return PIN.told.gstack[harness];
+export function told(harness: string, arm: WeekArm, pin = PIN): string | null {
+  if (arm === 'plain-told') return pin.told['plain-told'][harness];
+  if (FULL_GSTACK_ARMS.includes(arm)) return pin.told.gstack[harness];
   return null;
 }
 
 /** Ticket k's instruction: the shared sentence, feedback on k-1, the ticket heading and text, and the arm's told line. */
-export function instruction(o: { harness: string; arm: WeekArm; ticket: WeekTicket; total: number; text: string; feedback: string | null; history?: boolean }): string {
-  const t = told(o.harness, o.arm);
-  return [PIN.shared_sentence, ...(o.history ? [PIN.history_sentence] : []), ...(o.feedback ? [o.feedback] : []), 'Ticket ' + o.ticket.k + ' of ' + o.total + ' (' + o.ticket.ticket_id + ')', o.text.trim(), ...(t ? [t] : [])].join('\n\n') + '\n';
+export function instruction(o: { harness: string; arm: WeekArm; ticket: WeekTicket; total: number; text: string; feedback: string | null; history?: boolean; pin?: typeof PIN }): string {
+  const pin = o.pin ?? PIN;
+  const t = told(o.harness, o.arm, pin);
+  return [pin.shared_sentence, ...(o.history ? [pin.history_sentence] : []), ...(o.feedback ? [o.feedback] : []), 'Ticket ' + o.ticket.k + ' of ' + o.total + ' (' + o.ticket.ticket_id + ')', o.text.trim(), ...(t ? [t] : [])].join('\n\n') + '\n';
 }
 
 export function taskToml(o: { image: string; workdir: string; agentTimeout: number; verifierTimeout: number }): string {
@@ -323,7 +324,7 @@ interface Args { prereg: string; shard: string; root: string; fake: boolean; unc
   gstackBundle: string | null; allowUnpinnedGstack: boolean; gbrainBundle: string | null; allowUnpinnedGbrain: boolean; backupDir: string | null; portBase: number; venv: string; cache: string | null;
   phase: 'look' | 'rest' | null; go: string | null; halt: string | null }
 
-interface Ctx { a: Args; plan: WeekPlan; dir: string; log: string; commit: string; machine: string; gw: string; images: Record<string, { window: string; harness: string; qm?: string }>;
+interface Ctx { a: Args; plan: WeekPlan; pin: typeof PIN; dir: string; log: string; commit: string; machine: string; gw: string; images: Record<string, { window: string; harness: string; qm?: string }>;
   tarballs: { gstack?: { path: string; sha256: string; commit?: string }; gbrain?: { path: string; sha256: string; binary_sha256?: string } }; fakeUrl: string | null; canary: string | null }
 
 function say(c: { log: string }, m: string) {
@@ -367,7 +368,7 @@ function buildImages(c: Ctx, win: WeekWindow) {
     say(c, 'building the window image ' + window);
     if (docker(c, ['build', '-q', '-t', window, '-f', recipe, resolve(recipe, '..')], 3_600_000).code !== 0) stop('HE-WEEK-005', 'the window image ' + window + ' did not build (run.log)');
   }
-  const h = PIN.harnesses;
+  const h = c.pin.harnesses;
   const gmTag = h['gemini-cli'] ? '-gm' + h['gemini-cli'] : '';
   const harness = 'week-harness-' + win.window.toLowerCase() + ':' + tag + '-cc' + h['claude-code'] + '-cx' + h.codex + gmTag + '-jq-utc';
   if (docker(c, ['image', 'inspect', harness]).code !== 0) {
@@ -388,7 +389,7 @@ function buildImages(c: Ctx, win: WeekWindow) {
  *  lacks (qm-week.Dockerfile); and the pinned Postgres image. agents.py checks core's harness-eval.commit label and the
  *  daemon's sha256 in the source stage. */
 function buildQm(c: Ctx, win: WeekWindow) {
-  const node = PIN.qm.node_image as string;
+  const node = c.pin.qm.node_image as string;
   const image = 'week-qm-' + win.window.toLowerCase() + ':' + win.sha256.slice(0, 12) + '-node' + node.split(':')[1] + '-utc';
   if (docker(c, ['image', 'inspect', image]).code !== 0) {
     say(c, 'building the QM task image ' + image);
@@ -398,7 +399,7 @@ function buildQm(c: Ctx, win: WeekWindow) {
   const v = docker(c, ['run', '--rm', '--network', 'none', image, '/opt/he-qm-node/bin/node', '-v']).out.trim();
   if (!v.startsWith('v24.')) stop('HE-WEEK-005', 'the QM task image ' + image + ' has no Node 24 at /opt/he-qm-node/bin/node (' + v.slice(-200) + ')');
   c.images[win.window]!.qm = image;
-  const commit = PIN.qm.commit as string;
+  const commit = c.pin.qm.commit as string;
   const label = (ref: string) => docker(c, ['image', 'inspect', '-f', '{{index .Config.Labels "harness-eval.commit"}}', ref]).out.trim();
   const [src, base, core] = ['qm-src', 'qm-base', 'qm'].map((n) => 'harness-eval/' + n + ':' + commit.slice(0, 12)) as [string, string, string];
   const extra = (ref: string) => docker(c, ['image', 'inspect', '-f', '{{index .Config.Labels "harness-eval.week-core-extra"}}', ref]).out.trim();
@@ -415,7 +416,7 @@ function buildQm(c: Ctx, win: WeekWindow) {
   }
   const pg = JSON.parse(readFileSync(join(HERE, 'pin.json'), 'utf8')).harnesses.qm.postgres_image as string;
   if (docker(c, ['image', 'inspect', pg]).code !== 0 && docker(c, ['pull', '-q', pg], 1_800_000).code !== 0) stop('HE-WEEK-005', 'could not pull ' + pg);
-  say(c, 'qm: QM ' + commit + ' (committed ' + PIN.qm.commit_date + '), task image ' + image + ' (' + v + '), ' + pg);
+  say(c, 'qm: QM ' + commit + ' (committed ' + c.pin.qm.commit_date + '), task image ' + image + ' (' + v + '), ' + pg);
 }
 
 export function resolveGstackBundle(
@@ -501,7 +502,7 @@ function checkBundles(c: Ctx) {
         stop('HE-WEEK-002', 'could not read existing gstack-bundle-check.json: ' + ((e as Error)?.message ?? String(e)));
       }
     }
-    c.tarballs.gstack = resolveGstackBundle(check, PIN.bundle, { path, allowUnpinned: c.a.allowUnpinnedGstack, uncounted: c.a.uncounted, prior });
+    c.tarballs.gstack = resolveGstackBundle(check, c.pin.bundle, { path, allowUnpinned: c.a.allowUnpinnedGstack, uncounted: c.a.uncounted, prior });
     writeFileSync(checkPath, JSON.stringify(check, null, 2) + '\n');
   }
   if (c.a.gbrainBundle) {
@@ -521,7 +522,7 @@ function checkBundles(c: Ctx) {
         stop('HE-WEEK-002', 'could not read existing gbrain-bundle-check.json: ' + ((e as Error)?.message ?? String(e)));
       }
     }
-    c.tarballs.gbrain = resolveGbrainBundle(check, PIN.gbrain, { path, allowUnpinned: c.a.allowUnpinnedGbrain, uncounted: c.a.uncounted, prior });
+    c.tarballs.gbrain = resolveGbrainBundle(check, c.pin.gbrain, { path, allowUnpinned: c.a.allowUnpinnedGbrain, uncounted: c.a.uncounted, prior });
     writeFileSync(checkPath, JSON.stringify(check, null, 2) + '\n');
   }
 }
@@ -569,9 +570,11 @@ export function weekAgentKwarg(o: {
   qm?: { state: string; thread: string; memoryWaitSec?: number };
   gstackTarball?: { path: string; sha256: string; commit?: string };
   gbrainTarball?: { path: string; sha256: string; binary_sha256?: string };
+  pinFile?: string;
 }) {
   if (!Number.isInteger(o.agentTimeoutSec) || o.agentTimeoutSec < 0) stop('HE-WEEK-001', 'agent_timeout_sec must be a non-negative integer, not ' + o.agentTimeoutSec);
   const isQm = o.harness === 'qm';
+  const pinFile = o.pinFile ? basename(o.pinFile) : undefined;
   return {
     arm: o.arm,
     ticket: o.ticket,
@@ -579,6 +582,7 @@ export function weekAgentKwarg(o: {
     origin: o.origin,
     week_start: o.weekStart,
     offline: true,
+    ...(pinFile && pinFile !== basename(WEEK_PIN) ? { pin_file: pinFile } : {}),
     ...(o.injectFailure ? { inject_failure: true } : {}),
     ...(!isQm ? { instruction_path: WEEK_INSTRUCTION_PATH, ...(o.agentTimeoutSec > 0 ? { timeout_sec: o.agentTimeoutSec } : {}) } : {}),
     ...(isQm && o.qm ? { qm: { state: o.qm.state, thread: o.qm.thread, turn_timeout_sec: o.agentTimeoutSec, memory_wait_sec: o.qm.memoryWaitSec ?? QM_MEMORY_WAIT_SEC } } : {}),
@@ -1137,7 +1141,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     schema: 'week-ticket-trial/1', run_id: c.plan.prereg.run_id, week_run: wr.key, cell: wr.cell.id, harness: wr.cell.harness, model: wr.cell.model, arm: wr.cell.arm, window: wr.window,
     run: wr.run, ticket_id: t.ticket_id, k: t.k, attempt, status: 'infra_error', stop_code: null, error: null, base_commit: t.base_commit, merge_commit: t.merge_commit, started_at: started,
     ended_at: now(), wall_seconds: Math.round((performance.now() - t0) / 100) / 10, grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job, trial: null, exception: null },
-    instruction_sha256: '', feedback_from: prev && o.prevGrade ? prev.ticket_id : null, told: told(wr.cell.harness, wr.cell.arm) !== null, carry: [],
+    instruction_sha256: '', feedback_from: prev && o.prevGrade ? prev.ticket_id : null, told: told(wr.cell.harness, wr.cell.arm, c.pin) !== null, carry: [],
     state: { work_head: null, home_files: null, restored_from: attempt === 2 ? 'after-t' + o.stateK : null }, setup: null, commit: c.commit, machine: c.machine, ...x });
 
   const later = win.tickets.filter((x) => x.k >= t.k).flatMap((x) => (x.k === t.k ? [x.merge_commit] : [x.base_commit, x.merge_commit])).filter((x) => x !== t.base_commit);
@@ -1157,7 +1161,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const task = join(records, 'tasks', job);
   mkdirSync(join(task, 'tests'), { recursive: true });
   const text = readFileSync(t.instruction_file, 'utf8');
-  const instr = instruction({ harness: wr.cell.harness, arm: wr.cell.arm, ticket: t, total: win.tickets.length, text, feedback: prev && o.prevGrade ? feedback(prev, o.prevGrade) : null, history: !!win.history_dir });
+  const instr = instruction({ harness: wr.cell.harness, arm: wr.cell.arm, ticket: t, total: win.tickets.length, text, feedback: prev && o.prevGrade ? feedback(prev, o.prevGrade) : null, history: !!win.history_dir, pin: c.pin });
   const instrFile = join(task, 'instruction.md');
   writeFileSync(instrFile, instr);
   chmodSync(instrFile, 0o644);
@@ -1186,16 +1190,16 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     harness: wr.cell.harness, arm: wr.cell.arm, ticket: t.k, repo: win.workdir, origin: win.url, weekStart: o.weekStart,
     agentTimeoutSec: c.plan.prereg.agent_timeout_sec, injectFailure: inject,
     qm: isQm ? { state: join(o.base, 'qm-state'), thread: 'week-' + wr.key.replaceAll('/', '-'), memoryWaitSec: QM_MEMORY_WAIT_SEC } : undefined,
-    gstackTarball: c.tarballs.gstack, gbrainTarball: c.tarballs.gbrain,
+    gstackTarball: c.tarballs.gstack, gbrainTarball: c.tarballs.gbrain, pinFile: c.plan.prereg.pin,
   });
   const config = {
     job_name: job, jobs_dir: join(records, 'jobs'), n_attempts: 1, n_concurrent_trials: 1, quiet: true, retry: { max_retries: 0 },
     environment: { import_path: 'egress:WeekDockerEnvironment', delete: true, mounts: weekMounts({ work: o.work, home: o.home, instructionFile: isQm ? null : instrFile }),
-      kwargs: { week: { repo: win.workdir, base_commit: t.base_commit, install: win.install, blocklist_add: [...new Set(win.egress_blocklist_add.map((h) => h.host))].filter((h) => !(PIN.egress.blocklist as string[]).includes(h)), install_timeout_sec: 1800,
+      kwargs: { week: { repo: win.workdir, base_commit: t.base_commit, install: win.install, blocklist_add: [...new Set(win.egress_blocklist_add.map((h) => h.host))].filter((h) => !(c.pin.egress.blocklist as string[]).includes(h)), install_timeout_sec: 1800,
         sandbox_hygiene: weekSandboxHygiene(win.workdir, t.base_commit),
         ...(wr.cell.harness === 'qm' ? { cap_drop: ['CAP_NET_RAW'] } : {}) } } },
     agents: [{ name: 'frontier-' + wr.cell.harness, import_path: 'agents:' + CLASSES[wr.cell.harness], model_name: provider + '/' + model, override_setup_timeout_sec: SETUP_TIMEOUT_SEC,
-      kwargs: { ...(wr.cell.harness === 'qm' ? {} : { version: PIN.harnesses[wr.cell.harness] }), broker_url: o.services.brokerUrl, cell: wr.cell.id, attempt, week } }],
+      kwargs: { ...(wr.cell.harness === 'qm' ? {} : { version: c.pin.harnesses[wr.cell.harness] }), broker_url: o.services.brokerUrl, cell: wr.cell.id, attempt, week } }],
     tasks: [{ path: task }],
   };
   const cfg = join(records, 'job-configs', job + '.json');
@@ -1382,7 +1386,8 @@ async function main(argv: string[]) {
   if (dirty && !a.uncounted) stop('HE-WEEK-001', 'a counted run needs a clean checkout at its preregistration commit');
   const machine = existsSync('/etc/machine-id') ? readFileSync('/etc/machine-id', 'utf8').trim() : 'unknown';
   const manifestFile = join(dir, 'manifest.json');
-  const c: Ctx = { a, plan, dir, log: join(dir, 'run.log'), commit, machine, gw: '', images: {}, tarballs: {}, fakeUrl: null, canary: null };
+  const pin = loadWeekPin(plan.prereg.pin);
+  const c: Ctx = { a, plan, pin, dir, log: join(dir, 'run.log'), commit, machine, gw: '', images: {}, tarballs: {}, fakeUrl: null, canary: null };
   const runRoot = join(a.root, plan.prereg.run_id);
   const preregSha = sha256(readFileSync(plan.file));
   // Validate manifest compatibility (commit/machine/resume/go) dry-run first so invalid launches never probe APIs,
