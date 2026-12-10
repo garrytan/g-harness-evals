@@ -258,16 +258,47 @@ export function lastAnthropicRequestAt(lines: ProxyLine[]): string | null {
   return ats.at(-1) ?? null;
 }
 
+export interface CacheCooldownResult {
+  wait_s: number;
+  last_anthropic_at: string | null;
+  elapsed_s: number | null;
+  cooldown_s: number;
+  fallback: 'missing_proxy_log' | 'unreadable_proxy_log' | 'corrupt_proxy_log' | 'no_anthropic_timestamp' | 'invalid_timestamp' | null;
+}
+
 /** Remaining seconds to wait before starting a sequential Anthropic shard so the previous shard's 5m prompt cache expires. */
-export function cacheCooldownSeconds(lines: ProxyLine[], cooldownS = DEFAULT_CACHE_COOLDOWN_S, nowMs = Date.now()): { wait_s: number; last_anthropic_at: string | null; elapsed_s: number | null; cooldown_s: number } {
+export function cacheCooldownSeconds(lines: ProxyLine[], cooldownS = DEFAULT_CACHE_COOLDOWN_S, nowMs = Date.now(), o: { failClosedOnMissing?: boolean } = {}): CacheCooldownResult {
   const target = Math.max(0, Math.ceil(cooldownS));
+  if (target === 0) return { wait_s: 0, last_anthropic_at: lastAnthropicRequestAt(lines), elapsed_s: null, cooldown_s: 0, fallback: null };
   const last = lastAnthropicRequestAt(lines);
-  if (!last || target === 0) return { wait_s: 0, last_anthropic_at: last, elapsed_s: null, cooldown_s: target };
+  if (!last) return { wait_s: o.failClosedOnMissing ? target : 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: o.failClosedOnMissing ? 'no_anthropic_timestamp' : null };
   const lastMs = Date.parse(last);
-  if (!Number.isFinite(lastMs)) return { wait_s: target, last_anthropic_at: last, elapsed_s: null, cooldown_s: target };
+  if (!Number.isFinite(lastMs)) return { wait_s: target, last_anthropic_at: last, elapsed_s: null, cooldown_s: target, fallback: 'invalid_timestamp' };
   const elapsed = Math.max(0, (nowMs - lastMs) / 1000);
   const wait = Math.max(0, Math.min(target, Math.ceil(target - elapsed)));
-  return { wait_s: wait, last_anthropic_at: last, elapsed_s: Math.round(elapsed * 10) / 10, cooldown_s: target };
+  return { wait_s: wait, last_anthropic_at: last, elapsed_s: Math.round(elapsed * 10) / 10, cooldown_s: target, fallback: null };
+}
+
+/** Fail-closed cooldown reader for a proxy-usage.ndjson file: missing, unreadable, truncated/corrupt JSON, or missing
+ *  Anthropic timestamps (under failClosedOnMissing) wait the full cooldown from shard exit instead of skipping the barrier. */
+export function cacheCooldownFromFile(proxyFile: string, cooldownS = DEFAULT_CACHE_COOLDOWN_S, nowMs = Date.now(), o: { failClosedOnMissing?: boolean } = {}): CacheCooldownResult {
+  const target = Math.max(0, Math.ceil(cooldownS));
+  if (target === 0) return { wait_s: 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: 0, fallback: null };
+  if (!existsSync(proxyFile)) {
+    return { wait_s: o.failClosedOnMissing ? target : 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: o.failClosedOnMissing ? 'missing_proxy_log' : null };
+  }
+  let raw: string;
+  try { raw = readFileSync(proxyFile, 'utf8'); } catch {
+    return { wait_s: target, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: 'unreadable_proxy_log' };
+  }
+  const lines: ProxyLine[] = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    try { lines.push(JSON.parse(line) as ProxyLine); } catch {
+      return { wait_s: target, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: 'corrupt_proxy_log' };
+    }
+  }
+  return cacheCooldownSeconds(lines, target, nowMs, o);
 }
 
 /** Whether gbrain reached the model and how often the model called it. first_request_has_product: the harness had gbrain's
@@ -454,12 +485,11 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (cmd === 'cache-cooldown') {
-    const proxy = readJsonl<ProxyLine>(need('proxy'));
     const cooldownS = a['cooldown-s'] !== undefined ? Number(a['cooldown-s']) : DEFAULT_CACHE_COOLDOWN_S;
     if (!Number.isFinite(cooldownS) || cooldownS < 0) fail(`--cooldown-s must be a non-negative number (got ${a['cooldown-s']})`);
     const nowMs = a.now ? Date.parse(a.now) : Date.now();
     if (!Number.isFinite(nowMs)) fail(`--now is not a valid ISO timestamp (got ${a.now})`);
-    console.log(JSON.stringify(cacheCooldownSeconds(proxy, cooldownS, nowMs)));
+    console.log(JSON.stringify(cacheCooldownFromFile(need('proxy'), cooldownS, nowMs, { failClosedOnMissing: a['fail-closed'] === 'true' })));
     return 0;
   }
   if (cmd === 'fake-shard') {

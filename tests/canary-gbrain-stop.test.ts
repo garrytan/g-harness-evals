@@ -33,7 +33,7 @@ const running = (pid: number) => {
   try { return !/^\d+ \(.*\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
 };
 
-async function stopWhileArmsRun(signal: 'SIGTERM' | 'SIGINT', lease = '42', n = 3, tier = 'T2') {
+async function stopWhileArmsRun(signal: 'SIGTERM' | 'SIGINT', lease = '42', n = 3, tier = 'T2', models = 'sol') {
   const base = mkdtempSync(join(tmp, 'case-'));
   const home = join(base, 'home'), stub = join(base, 'stub'), out = join(base, 'out');
   mkdirSync(join(home, '.bun/bin'), { recursive: true });
@@ -43,7 +43,7 @@ async function stopWhileArmsRun(signal: 'SIGTERM' | 'SIGINT', lease = '42', n = 
   const tasks = join(base, 'tasks.json');
   writeFileSync(tasks, JSON.stringify(TASKS));
   const proc = Bun.spawn(['bash', join(ROOT, 'scripts/canary/gbrain/run-tier.sh'), '--tier', tier, '--prev', P593, '--new', P613, '--tasks', tasks, '--attempts', '1',
-    '--arms', 'plain,prev,new', '--models', 'opus,sol', '--lease-usd', lease, '--run-id', 'canary-stop', '--out', out, '--fake'],
+    '--arms', 'plain,prev,new', '--models', models, '--lease-usd', lease, '--run-id', 'canary-stop', '--out', out, '--fake'],
   { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, STUB_BUN_DIR: stub, STUB_REAL_BUN: process.execPath }, stdout: 'ignore', stderr: 'pipe' });
   const listed = (f: string) => (existsSync(join(stub, f)) ? readFileSync(join(stub, f), 'utf8').split('\n').filter(Boolean).map(Number) : []);
   for (let i = 0; i < 600 && listed('runners').length < n && proc.exitCode === null; i++) await Bun.sleep(100);

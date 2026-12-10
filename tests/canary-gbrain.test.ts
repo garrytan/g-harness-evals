@@ -4,14 +4,14 @@
 // entry points end to end with --fake. Keyless: no docker, no key, no network; scripts run under env -i with PATH and HOME.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
 import { buildManifest, loadPrereg, type Prereg } from '../runner/run.ts';
 import {
-  ANTHROPIC_CACHE_TTL_S, DEFAULT_CACHE_COOLDOWN_S, FIXTURES, GBRAIN_BLOCK, GBRAIN_PREAMBLE, armModels, cacheCooldownSeconds,
+  ANTHROPIC_CACHE_TTL_S, DEFAULT_CACHE_COOLDOWN_S, FIXTURES, GBRAIN_BLOCK, GBRAIN_PREAMBLE, armModels, cacheCooldownFromFile, cacheCooldownSeconds,
   cellId, exposureOf, firstRequestAt, firstRequestMeta, hiddenFactPredicates, imageTag, lastAnthropicRequestAt, plainChecks,
   renderSpecs, resolveRelease, rotateHalf, safetyOf, specText, sha256, tierTasks, type EventLine, type ProxyLine, type Release, type TasksJson,
 } from '../scripts/canary/gbrain/canary.ts';
@@ -200,10 +200,11 @@ describe('exposure and safety on recorded trials', () => {
     expect(ANTHROPIC_CACHE_TTL_S).toBe(300);
     expect(DEFAULT_CACHE_COOLDOWN_S).toBe(310);
     const at139s = Date.parse('2026-12-10T13:03:09.000Z');
-    expect(cacheCooldownSeconds(lines, 310, at139s)).toEqual({ wait_s: 171, last_anthropic_at: '2026-12-10T13:00:50.000Z', elapsed_s: 139, cooldown_s: 310 });
+    expect(cacheCooldownSeconds(lines, 310, at139s)).toEqual({ wait_s: 171, last_anthropic_at: '2026-12-10T13:00:50.000Z', elapsed_s: 139, cooldown_s: 310, fallback: null });
     expect(cacheCooldownSeconds(lines, 310, Date.parse('2026-12-10T13:06:10.000Z')).wait_s).toBe(0);
     expect(cacheCooldownSeconds(lines, 310, Date.parse('2026-12-10T13:00:00.000Z')).wait_s).toBe(310);
-    expect(cacheCooldownSeconds([lines[2]!], 310, at139s)).toEqual({ wait_s: 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: 310 });
+    expect(cacheCooldownSeconds([lines[2]!], 310, at139s)).toEqual({ wait_s: 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: 310, fallback: null });
+    expect(cacheCooldownSeconds([lines[2]!], 310, at139s, { failClosedOnMissing: true })).toEqual({ wait_s: 310, last_anthropic_at: null, elapsed_s: null, cooldown_s: 310, fallback: 'no_anthropic_timestamp' });
   });
 });
 
@@ -246,28 +247,67 @@ describe('entry points with --fake', () => {
     expect(summary.specs.prev!.spec_sha256).toBe(sha256(readFileSync(join(out, 'specs', 'prev.prereg.json'))));
     expect(run('run-tier.sh', ['--tier', 'T1', '--prev', P593, '--new', P613, '--tasks', tasksFile, '--attempts', '1', '--arms', 'plain,prev,new', '--models', 'opus', '--lease-usd', '10', '--run-id', 'canary-fake', '--out', out, '--fake']).status).toBe(2);
   });
-  test('amendment 2 + cache separation: T2/T3 run at once under weighted shares, while short Anthropic T1 runs in turn with cooldown', () => {
+  test('amendment 2 + Anthropic cache serialization: non-Anthropic runs at once under shares; Anthropic prev+new serializes on T1, T2 and T3 with symmetric share caps and fail-closed cooldown', () => {
     type Shard = { arm: string; lease_usd: number; at_once: boolean; exit: number };
-    const go = (tier: string, lease: string, name: string, models = 'opus,sol', arms = 'plain,prev,new') => {
+    const go = (tier: string, lease: string, name: string, models = 'sol', arms = 'plain,prev,new') => {
       const out = join(tmp, name);
       expect(run('run-tier.sh', ['--tier', tier, '--prev', P593, '--new', P613, '--tasks', tasksFile, '--attempts', '1', '--arms', arms, '--models', models, '--lease-usd', lease, '--run-id', 'canary-fake', '--out', out, '--fake']).status).toBe(0);
       const rows = jsonl<TrialRecord & { canary: { arm: string } }>(join(out, 'trials.jsonl'));
       return { out, rows, shards: (JSON.parse(readFileSync(join(out, 'run-tier.json'), 'utf8')) as { shards: Shard[] }).shards };
     };
-    const at = go('T2', '42', 'rt-together');
+    // Non-Anthropic arms still run concurrently under weighted shares when each share >= $8
+    const at = go('T2', '42', 'rt-together', 'sol', 'plain,prev,new');
     expect(at.shards.map((x) => [x.arm, x.lease_usd, x.at_once, x.exit])).toEqual([['prev', 16, true, 0], ['new', 16, true, 0], ['plain', 10, true, 0]]);
     expect([...new Set(at.rows.map((x) => x.canary.arm))]).toEqual(['prev', 'new', 'plain']);
     for (const row of at.rows) expect(row.trial_id.startsWith('canary-fake-' + row.canary.arm + '/')).toBe(true);
     expect(readFileSync(join(at.out, 'run-tier.log'), 'utf8')).toContain('run at the same time as the other arms');
-    const turn = go('T2', '20', 'rt-turn');
+    // Low-lease non-Anthropic falls back to sequential under remaining lease
+    const turn = go('T2', '20', 'rt-turn', 'sol', 'plain,prev,new');
     expect(turn.shards.map((x) => [x.arm, x.at_once])).toEqual([['prev', false], ['new', false], ['plain', false]]);
     expect(turn.shards.every((x) => x.lease_usd === 20)).toBe(true);
     expect(readFileSync(join(turn.out, 'run-tier.log'), 'utf8')).toContain('the arms run in turn: a weighted share');
-    const t1Anthropic = go('T1', '42', 'rt-t1-cooldown', 'opus,sol', 'prev,new');
-    expect(t1Anthropic.shards.map((x) => [x.arm, x.at_once])).toEqual([['prev', false], ['new', false]]);
+    // Anthropic prev+new serializes on T1, T2, AND T3 with symmetric weighted-share caps (prev cannot consume new's share)
+    const t1Anthropic = go('T1', '20', 'rt-t1-cooldown', 'opus,sol', 'prev,new');
+    expect(t1Anthropic.shards.map((x) => [x.arm, x.lease_usd, x.at_once])).toEqual([['prev', 10, false], ['new', 10, false]]);
     expect(readFileSync(join(t1Anthropic.out, 'run-tier.log'), 'utf8')).toContain('the arms run in turn on T1');
+    const t2Anthropic = go('T2', '42', 'rt-t2-anthropic', 'opus,sol', 'plain,prev,new');
+    expect(t2Anthropic.shards.map((x) => [x.arm, x.lease_usd, x.at_once])).toEqual([['prev', 16, false], ['new', 16, false], ['plain', 10, false]]);
+    expect(readFileSync(join(t2Anthropic.out, 'run-tier.log'), 'utf8')).toContain('the arms run in turn on T2');
+    const t3Anthropic = go('T3', '40', 'rt-t3-anthropic', 'opus', 'prev,new');
+    expect(t3Anthropic.shards.map((x) => [x.arm, x.lease_usd, x.at_once])).toEqual([['prev', 20, false], ['new', 20, false]]);
+    expect(readFileSync(join(t3Anthropic.out, 'run-tier.log'), 'utf8')).toContain('the arms run in turn on T3');
+    // Low-lease Anthropic (share < $8) still gives each arm full remaining lease so proxy doesn't refuse $8 calls
+    const t2Low = go('T2', '20', 'rt-t2-low', 'opus,sol', 'plain,prev,new');
+    expect(t2Low.shards.every((x) => x.lease_usd === 20 && x.at_once === false)).toBe(true);
+    // Single-arm / sol-only T1 still runs concurrently
     const t1Sol = go('T1', '20', 'rt-t1-sol', 'sol', 'prev,new');
     expect(t1Sol.shards.map((x) => [x.arm, x.at_once])).toEqual([['prev', true], ['new', true]]);
+    // Fail-closed cacheCooldownFromFile: missing, corrupt JSON, and empty/no-timestamp logs wait full cooldown
+    const cdDir = join(tmp, 'cd-files');
+    mkdirSync(cdDir, { recursive: true });
+    expect(cacheCooldownFromFile(join(cdDir, 'missing.ndjson'), 310, Date.now(), { failClosedOnMissing: true })).toMatchObject({ wait_s: 310, fallback: 'missing_proxy_log' });
+    const corrupt = join(cdDir, 'corrupt.ndjson');
+    writeFileSync(corrupt, '{"at":"2026-12-10T09:00:00Z","provider":"anthropic","outcome":"forwarded"}\n{truncated\n');
+    expect(cacheCooldownFromFile(corrupt, 310, Date.parse('2026-12-10T10:00:00Z'), { failClosedOnMissing: true })).toMatchObject({ wait_s: 310, fallback: 'corrupt_proxy_log' });
+    const empty = join(cdDir, 'empty.ndjson');
+    writeFileSync(empty, '');
+    expect(cacheCooldownFromFile(empty, 310, Date.now(), { failClosedOnMissing: true })).toMatchObject({ wait_s: 310, fallback: 'no_anthropic_timestamp' });
+    // Invalid CANARY_CACHE_COOLDOWN_S fails fast
+    // End-to-end run-tier.sh fails closed (waits full cooldown) when prev's proxy-usage.ndjson is missing
+    const fcBase = mkdtempSync(join(tmp, 'fc-'));
+    const fcHome = join(fcBase, 'home'), fcOut = join(fcBase, 'out');
+    mkdirSync(join(fcHome, '.bun/bin'), { recursive: true });
+    writeFileSync(join(fcHome, '.bun/bin/bun'), [
+      '#!/usr/bin/env bash',
+      'flag() { local f=$1; shift; local o=""; while [ $# -gt 0 ]; do [ "$1" != "$f" ] || o=$2; shift; done; echo "$o"; }',
+      'if [ "${2:-}" = fake-shard ]; then "$STUB_REAL_BUN" "$@"; rc=$?; rm -f "$(flag --out "$@")/proxy-usage.ndjson"; exit $rc; fi',
+      'exec "$STUB_REAL_BUN" "$@"',
+      '',
+    ].join('\n'));
+    chmodSync(join(fcHome, '.bun/bin/bun'), 0o755);
+    const fc = spawnSync('env', ['-i', `PATH=${process.env.PATH}`, `HOME=${fcHome}`, `STUB_REAL_BUN=${process.execPath}`, 'CANARY_CACHE_COOLDOWN_S=1', 'bash', join(ROOT, 'scripts/canary/gbrain/run-tier.sh'), '--tier', 'T3', '--prev', P593, '--new', P613, '--tasks', tasksFile, '--attempts', '1', '--arms', 'prev,new', '--models', 'opus', '--lease-usd', '40', '--run-id', 'canary-fc', '--out', fcOut, '--fake'], { encoding: 'utf8', timeout: 60_000 });
+    expect(fc.status).toBe(0);
+    expect(readFileSync(join(fcOut, 'run-tier.log'), 'utf8')).toContain('cache cooldown: fail-closed (missing_proxy_log); waiting full 1s');
     const badCooldown = spawnSync('env', ['-i', `PATH=${process.env.PATH}`, `HOME=${process.env.HOME}`, 'CANARY_CACHE_COOLDOWN_S=bad', 'bash', join(ROOT, 'scripts/canary/gbrain/run-tier.sh'), '--tier', 'T1', '--prev', P593, '--new', P613, '--tasks', tasksFile, '--attempts', '1', '--arms', 'prev,new', '--models', 'opus', '--lease-usd', '20', '--run-id', 'canary-bad-cd', '--out', join(tmp, 'rt-bad-cd'), '--fake'], { encoding: 'utf8', timeout: 30_000 });
     expect(badCooldown.status).toBe(2);
    }, 120_000);

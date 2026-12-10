@@ -88,6 +88,8 @@ export interface CacheFreeloadDiagnostic {
   cache_write_tokens_new: number | null;
   first_request_zero_follower: number;
   earlier_arm: 'prev' | 'new' | null;
+  timing_skewed: boolean;
+  billing_consistent: boolean;
   suspected: boolean;
 }
 export interface Counts { prev: { a: number; n: number }; new: { b: number; n: number } }
@@ -262,15 +264,17 @@ export function costBlock(prev: Rows, next: Rows, tasks: readonly string[], leve
   return { prev_usd: mean(a, 'usd'), new_usd: mean(b, 'usd'), ...boot, level, tasks: ratios.length, tokens_prev: mean(a, 'tokens'), tokens_new: mean(b, 'tokens') };
 }
 
-/** Measures cross-shard prompt-cache freeloading risk on paired (task, attempt) trials: how often prev and new hit an
- *  identical first-request boundary_sha256 (or started the same task when sections were not logged) inside Anthropic's
- *  5-minute ephemeral cache TTL, and whether one arm arrived first systematically. */
+/** Measures cross-shard prompt-cache freeloading risk on paired (task, attempt) trials: separates within-TTL arrival
+ *  timing skew from billing evidence (first-request zero-write/cached-read followers or higher cache_write_tokens on the
+ *  earlier arm) and prefers conv_sha256 (leading system + first user message) over boundary_sha256 (first message only).
+ *  Only pairs that share the same timestamp source (both first_request.at or both started_at) are compared. */
 export function cacheFreeloadDiagnostic(prev: Rows, next: Rows, tasks: readonly string[], model: string, ttlS = CACHE_TTL_S): CacheFreeloadDiagnostic {
   const want = new Set(tasks);
   const right = new Map(next.filter((t) => want.has(t.canary.task)).map((t) => [slot(t), t]));
   let pairs = 0, timedPairs = 0, withinTtl = 0, sameBoundary = 0, sameBoundaryWithinTtl = 0;
-  let prevFirst = 0, newFirst = 0, ties = 0, zeroFollower = 0;
+  let prevFirst = 0, newFirst = 0, ties = 0, zeroFollower = 0, zeroWhenPrevFirst = 0, zeroWhenNewFirst = 0;
   let cwPrevSum = 0, cwPrevN = 0, cwNewSum = 0, cwNewN = 0;
+  let crPrevSum = 0, crPrevN = 0, crNewSum = 0, crNewN = 0;
   let isAnthropic = model.startsWith('anthropic:');
   const seps: number[] = [];
 
@@ -282,30 +286,48 @@ export function cacheFreeloadDiagnostic(prev: Rows, next: Rows, tasks: readonly 
     const nCw = n.usage?.cache_write_tokens;
     if (typeof pCw === 'number') { cwPrevSum += pCw; cwPrevN += 1; }
     if (typeof nCw === 'number') { cwNewSum += nCw; cwNewN += 1; }
+    const pCr = p.usage?.cached_tokens;
+    const nCr = n.usage?.cached_tokens;
+    if (typeof pCr === 'number') { crPrevSum += pCr; crPrevN += 1; }
+    if (typeof nCr === 'number') { crNewSum += nCr; crNewN += 1; }
     const pMeta = p.canary.first_request ?? null;
     const nMeta = n.canary.first_request ?? null;
     if (pMeta?.provider === 'anthropic' || nMeta?.provider === 'anthropic') isAnthropic = true;
-    const tPrev = Date.parse(pMeta?.at ?? p.started_at ?? '');
-    const tNew = Date.parse(nMeta?.at ?? n.started_at ?? '');
+    const pAt = typeof pMeta?.at === 'string' ? pMeta.at : null;
+    const nAt = typeof nMeta?.at === 'string' ? nMeta.at : null;
+    const bothFirstReq = pAt !== null && nAt !== null;
+    const bothStarted = pAt === null && nAt === null && typeof p.started_at === 'string' && typeof n.started_at === 'string';
+    const tPrev = bothFirstReq ? Date.parse(pAt) : bothStarted ? Date.parse(p.started_at!) : Number.NaN;
+    const tNew = bothFirstReq ? Date.parse(nAt) : bothStarted ? Date.parse(n.started_at!) : Number.NaN;
     if (!Number.isFinite(tPrev) || !Number.isFinite(tNew)) continue;
     timedPairs += 1;
     const absDt = Math.abs(tPrev - tNew) / 1000;
     seps.push(absDt);
+    const pConv = pMeta?.conv_sha256 ?? null;
+    const nConv = nMeta?.conv_sha256 ?? null;
+    const hasBothConv = pConv !== null && nConv !== null;
     const pB = pMeta?.boundary_sha256 ?? null;
     const nB = nMeta?.boundary_sha256 ?? null;
     const hasBothB = pB !== null && nB !== null;
-    const sameB = hasBothB && pB === nB;
-    if (sameB) sameBoundary += 1;
+    const hasPrefix = hasBothConv || hasBothB;
+    const samePrefix = hasBothConv ? (pConv === nConv && (!hasBothB || pB === nB)) : (hasBothB && pB === nB);
+    if (samePrefix) sameBoundary += 1;
     const inside = absDt <= ttlS;
     if (inside) withinTtl += 1;
-    if (sameB && inside) sameBoundaryWithinTtl += 1;
-    if (!inside || (hasBothB && !sameB)) continue;
+    if (samePrefix && inside) sameBoundaryWithinTtl += 1;
+    if (!inside || (hasPrefix && !samePrefix)) continue;
     if (tPrev < tNew) {
       prevFirst += 1;
-      if ((pMeta?.cache_write_tokens ?? 0) > 0 && nMeta?.cache_write_tokens === 0) zeroFollower += 1;
+      if ((pMeta?.cache_write_tokens ?? 0) > 0 && nMeta?.cache_write_tokens === 0 && (nMeta.cached_tokens == null || nMeta.cached_tokens > 0)) {
+        zeroFollower += 1;
+        zeroWhenPrevFirst += 1;
+      }
     } else if (tNew < tPrev) {
       newFirst += 1;
-      if ((nMeta?.cache_write_tokens ?? 0) > 0 && pMeta?.cache_write_tokens === 0) zeroFollower += 1;
+      if ((nMeta?.cache_write_tokens ?? 0) > 0 && pMeta?.cache_write_tokens === 0 && (pMeta.cached_tokens == null || pMeta.cached_tokens > 0)) {
+        zeroFollower += 1;
+        zeroWhenNewFirst += 1;
+      }
     } else {
       ties += 1;
     }
@@ -318,8 +340,22 @@ export function cacheFreeloadDiagnostic(prev: Rows, next: Rows, tasks: readonly 
   const medianSep = !seps.length ? null : round1(seps.length % 2 ? seps[mid]! : (seps[mid - 1]! + seps[mid]!) / 2);
   const overlap = prevFirst + newFirst + ties;
   const dominant = Math.max(prevFirst, newFirst);
-  const skewed = overlap >= 2 && timedPairs > 0 && overlap / timedPairs >= 0.5 && dominant / overlap >= 0.75 && prevFirst !== newFirst;
-  const earlierArm: 'prev' | 'new' | null = skewed ? (newFirst > prevFirst ? 'new' : 'prev') : null;
+  const timingSkewed = overlap >= 2 && timedPairs > 0 && overlap / timedPairs >= 0.5 && dominant / overlap >= 0.75 && prevFirst !== newFirst;
+  const earlierArm: 'prev' | 'new' | null = timingSkewed ? (newFirst > prevFirst ? 'new' : 'prev') : null;
+  const cwPrevMean = cwPrevN ? cwPrevSum / cwPrevN : null;
+  const cwNewMean = cwNewN ? cwNewSum / cwNewN : null;
+  const followerHasCached = earlierArm === 'new'
+    ? (crPrevN === 0 || crPrevSum > 0)
+    : earlierArm === 'prev'
+      ? (crNewN === 0 || crNewSum > 0)
+      : false;
+  const dominantZeroFollower = earlierArm === 'new' ? zeroWhenNewFirst : earlierArm === 'prev' ? zeroWhenPrevFirst : 0;
+  const trialWriteBias = earlierArm === 'new'
+    ? (cwPrevMean !== null && cwNewMean !== null && cwNewMean > cwPrevMean && followerHasCached)
+    : earlierArm === 'prev'
+      ? (cwPrevMean !== null && cwNewMean !== null && cwPrevMean > cwNewMean && followerHasCached)
+      : false;
+  const billingConsistent = earlierArm !== null && (dominantZeroFollower > 0 || trialWriteBias);
   return {
     ttl_s: ttlS,
     pairs,
@@ -332,11 +368,13 @@ export function cacheFreeloadDiagnostic(prev: Rows, next: Rows, tasks: readonly 
     ties,
     min_separation_s: minSep,
     median_separation_s: medianSep,
-    cache_write_tokens_prev: cwPrevN ? Math.round((cwPrevSum / cwPrevN) * 10) / 10 : null,
-    cache_write_tokens_new: cwNewN ? Math.round((cwNewSum / cwNewN) * 10) / 10 : null,
+    cache_write_tokens_prev: cwPrevMean !== null ? round1(cwPrevMean) : null,
+    cache_write_tokens_new: cwNewMean !== null ? round1(cwNewMean) : null,
     first_request_zero_follower: zeroFollower,
     earlier_arm: earlierArm,
-    suspected: isAnthropic && skewed,
+    timing_skewed: timingSkewed,
+    billing_consistent: billingConsistent,
+    suspected: isAnthropic && timingSkewed && billingConsistent,
   };
 }
 
@@ -464,7 +502,7 @@ export function decide(input: DecideInput): Verdict {
       if (cacheDiag.suspected) {
         const overlap = cacheDiag.prev_first + cacheDiag.new_first + cacheDiag.ties;
         const follower = cacheDiag.earlier_arm === 'new' ? 'prev' : 'new';
-        notes.push(`${name} suspected cross-shard prompt-cache freeloading at ${tier}: ${overlap}/${cacheDiag.timed_pairs} paired trials overlapped within ${cacheDiag.ttl_s}s (${cacheDiag.same_boundary_within_ttl} matched boundary_sha256, prev first ${cacheDiag.prev_first}, new first ${cacheDiag.new_first}, median gap ${cacheDiag.median_separation_s}s); ${cacheDiag.earlier_arm} likely paid cold cache writes while ${follower} freeloaded`);
+        notes.push(`${name} suspected cross-shard prompt-cache freeloading at ${tier}: ${overlap}/${cacheDiag.timed_pairs} paired trials overlapped within ${cacheDiag.ttl_s}s (${cacheDiag.same_boundary_within_ttl} matched prefix hash, prev first ${cacheDiag.prev_first}, new first ${cacheDiag.new_first}, median gap ${cacheDiag.median_separation_s}s, first-request zero-write followers ${cacheDiag.first_request_zero_follower}, mean cache_write_tokens ${cacheDiag.cache_write_tokens_prev ?? 'n/a'} -> ${cacheDiag.cache_write_tokens_new ?? 'n/a'}); ${cacheDiag.earlier_arm} likely paid cold cache writes while ${follower} freeloaded`);
       }
 
       const newVersion = next.find((t) => t.canary.product_version)?.canary.product_version ?? null;
