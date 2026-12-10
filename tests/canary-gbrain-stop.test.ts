@@ -33,7 +33,7 @@ const running = (pid: number) => {
   try { return !/^\d+ \(.*\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
 };
 
-async function stopWhileArmsRun(signal: 'SIGTERM' | 'SIGINT', lease = '42', n = 3) {
+async function stopWhileArmsRun(signal: 'SIGTERM' | 'SIGINT', lease = '42', n = 3, tier = 'T2') {
   const base = mkdtempSync(join(tmp, 'case-'));
   const home = join(base, 'home'), stub = join(base, 'stub'), out = join(base, 'out');
   mkdirSync(join(home, '.bun/bin'), { recursive: true });
@@ -42,7 +42,7 @@ async function stopWhileArmsRun(signal: 'SIGTERM' | 'SIGINT', lease = '42', n = 
   chmodSync(join(home, '.bun/bin/bun'), 0o755);
   const tasks = join(base, 'tasks.json');
   writeFileSync(tasks, JSON.stringify(TASKS));
-  const proc = Bun.spawn(['bash', join(ROOT, 'scripts/canary/gbrain/run-tier.sh'), '--tier', 'T1', '--prev', P593, '--new', P613, '--tasks', tasks, '--attempts', '1',
+  const proc = Bun.spawn(['bash', join(ROOT, 'scripts/canary/gbrain/run-tier.sh'), '--tier', tier, '--prev', P593, '--new', P613, '--tasks', tasks, '--attempts', '1',
     '--arms', 'plain,prev,new', '--models', 'opus,sol', '--lease-usd', lease, '--run-id', 'canary-stop', '--out', out, '--fake'],
   { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, STUB_BUN_DIR: stub, STUB_REAL_BUN: process.execPath }, stdout: 'ignore', stderr: 'pipe' });
   const listed = (f: string) => (existsSync(join(stub, f)) ? readFileSync(join(stub, f), 'utf8').split('\n').filter(Boolean).map(Number) : []);
@@ -128,5 +128,39 @@ describe('run-tier.sh stopped while its arms run, and a tier missing an arm\'s r
     expect(r.code).toBe(130);
     expect(r.stillRunning).toEqual([]);
     expect(r.log).toContain('stopped by SIGINT: stopping the arm shards');
+  }, 120_000);
+  test('TERM during T1 Anthropic cache cooldown stops immediately, removes partial trials.jsonl and exits 143', async () => {
+    const base = mkdtempSync(join(tmp, 'cooldown-'));
+    const home = join(base, 'home'), stub = join(base, 'stub'), out = join(base, 'out');
+    mkdirSync(join(home, '.bun/bin'), { recursive: true });
+    mkdirSync(stub);
+    const stubBun = [
+      '#!/usr/bin/env bash',
+      'flag() { local f=$1; shift; local o=""; while [ $# -gt 0 ]; do [ "$1" != "$f" ] || o=$2; shift; done; echo "$o"; }',
+      'if [ "${2:-}" = fake-shard ]; then',
+      '  o=$(flag --out "$@"); mkdir -p "$o"; echo "{}" > "$o/trials.jsonl"',
+      '  echo "{\\"at\\":\\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\\",\\"provider\\":\\"anthropic\\",\\"outcome\\":\\"forwarded\\"}" > "$o/proxy-usage.ndjson"',
+      '  exit 0',
+      'fi',
+      'if [ "${2:-}" = annotate ]; then echo \'{"usage":{"usd":1}}\' >> "$(flag --out "$@")"; exit 0; fi',
+      'exec "$STUB_REAL_BUN" "$@"',
+      '',
+    ].join('\n');
+    writeFileSync(join(home, '.bun/bin/bun'), stubBun);
+    chmodSync(join(home, '.bun/bin/bun'), 0o755);
+    const tasks = join(base, 'tasks.json');
+    writeFileSync(tasks, JSON.stringify(TASKS));
+    const proc = Bun.spawn(['bash', join(ROOT, 'scripts/canary/gbrain/run-tier.sh'), '--tier', 'T1', '--prev', P593, '--new', P613, '--tasks', tasks, '--attempts', '1',
+      '--arms', 'prev,new', '--models', 'opus', '--lease-usd', '20', '--run-id', 'canary-stop-cd', '--out', out, '--fake'],
+    { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, STUB_BUN_DIR: stub, STUB_REAL_BUN: process.execPath, CANARY_CACHE_COOLDOWN_S: '120' }, stdout: 'ignore', stderr: 'pipe' });
+    for (let i = 0; i < 600 && proc.exitCode === null; i++) {
+      if (existsSync(join(out, 'run-tier.log')) && readFileSync(join(out, 'run-tier.log'), 'utf8').includes('cache cooldown: waiting')) break;
+      await Bun.sleep(100);
+    }
+    expect(readFileSync(join(out, 'run-tier.log'), 'utf8')).toContain('cache cooldown: waiting');
+    proc.kill('SIGTERM');
+    const code = await proc.exited;
+    expect(code).toBe(143);
+    expect(existsSync(join(out, 'trials.jsonl'))).toBe(false);
   }, 120_000);
 });

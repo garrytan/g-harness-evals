@@ -128,8 +128,15 @@ import sys
 lease, arms = float(sys.argv[1]), sys.argv[2:]
 w = [1.0 if a == "plain" else 1.6 for a in arms]
 for x in w: print(f"{lease * x / sum(w):.4f}")' "$lease" "${run_arms[@]}")
+if [ -n "${CANARY_CACHE_COOLDOWN_S:+x}" ] && ! [[ "$CANARY_CACHE_COOLDOWN_S" =~ ^[0-9]+$ ]]; then
+  echo "run-tier (gbrain): CANARY_CACHE_COOLDOWN_S must be a non-negative integer" >&2; exit 2
+fi
 together=0
-if [ "${#run_arms[@]}" -gt 1 ] && python3 -c 'import sys; sys.exit(0 if min(map(float, sys.argv[1:])) >= 8 else 1)' "${shares[@]}"; then together=1; fi
+short_anthropic_t1=0
+if [ "$tier" = T1 ] && [[ ",$arms," == *,prev,* ]] && [[ ",$arms," == *,new,* ]] && [[ ",$models," == *,opus,* ]]; then
+  short_anthropic_t1=1
+fi
+if [ "$short_anthropic_t1" -eq 0 ] && [ "${#run_arms[@]}" -gt 1 ] && python3 -c 'import sys; sys.exit(0 if min(map(float, sys.argv[1:])) >= 8 else 1)' "${shares[@]}"; then together=1; fi
 mkdir -p "$out/shards"
 run_arm() { # <arm> <lease usd>: one arm's shard; writes <out>/shards/<arm>.rc and <arm>.usd
   local arm=$1 left=$2 rc usd=0
@@ -185,7 +192,11 @@ if [ "$together" -eq 1 ]; then
   done
   for p in "${pids[@]}"; do wait "$p" || true; done
 else
-  [ "${#run_arms[@]}" -le 1 ] || log "the arms run in turn: a weighted share (\$${shares[*]}) would be below one worst-case call reservation (\$8)"
+  if [ "$short_anthropic_t1" -eq 1 ]; then
+    log "the arms run in turn on T1: T1 takes under Anthropic's 5-minute prompt-cache TTL, so prev and new are separated by a cache cooldown"
+  elif [ "${#run_arms[@]}" -gt 1 ]; then
+    log "the arms run in turn: a weighted share (\$${shares[*]}) would be below one worst-case call reservation (\$8)"
+  fi
 fi
 for arm in "${run_arms[@]}"; do
   shard="$out/shards/$arm"
@@ -193,6 +204,21 @@ for arm in "${run_arms[@]}"; do
   if [ "$together" -eq 0 ]; then
     left=$(python3 -c 'import sys; print(f"{float(sys.argv[1]) - float(sys.argv[2]):.4f}")' "$lease" "$spent")
     if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < 0.5 else 1)' "$left"; then log "lease stop: \$$left left of \$$lease before the $arm shard"; lease_stop=1; break; fi
+    if [ "$arm" = new ] && [ -f "$out/shards/prev/proxy-usage.ndjson" ] && jq -e '.cells[] | select(.model | startswith("anthropic:"))' "$spec" >/dev/null 2>&1; then
+      cooldown_s="${CANARY_CACHE_COOLDOWN_S:-$([ "$fake" -eq 1 ] && echo 0 || echo 310)}"
+      if [ "$cooldown_s" -gt 0 ]; then
+        cd_json=$("${canary[@]}" cache-cooldown --proxy "$out/shards/prev/proxy-usage.ndjson" --cooldown-s "$cooldown_s" 2>>"$out/run-tier.log" || echo '{"wait_s":0}')
+        wait_s=$(jq -r '.wait_s // 0' <<<"$cd_json")
+        elapsed_s=$(jq -r '.elapsed_s // 0' <<<"$cd_json")
+        if [ "${wait_s:-0}" -gt 0 ]; then
+          log "cache cooldown: waiting ${wait_s}s before new shard so Anthropic 5m prompt cache expires (last prev Anthropic request ${elapsed_s}s ago, target ${cooldown_s}s)"
+          sleep "$wait_s" &
+          pids=($!)
+          wait "${pids[0]}" || true
+          pids=()
+        fi
+      fi
+    fi
     arm_lease[$arm]=$left
     run_arm "$arm" "$left" &
     pids=($!)
