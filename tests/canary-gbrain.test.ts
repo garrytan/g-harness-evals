@@ -4,15 +4,16 @@
 // entry points end to end with --fake. Keyless: no docker, no key, no network; scripts run under env -i with PATH and HOME.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
 import { buildManifest, loadPrereg, type Prereg } from '../runner/run.ts';
 import {
-  FIXTURES, GBRAIN_BLOCK, GBRAIN_PREAMBLE, cellId, exposureOf, firstRequestAt, hiddenFactPredicates, imageTag, plainChecks,
-  renderSpecs, resolveRelease, safetyOf, specText, sha256, tierTasks, type EventLine, type ProxyLine, type Release, type TasksJson,
+  ANTHROPIC_CACHE_TTL_S, DEFAULT_CACHE_COOLDOWN_S, FIXTURES, GBRAIN_BLOCK, GBRAIN_PREAMBLE, armModels, cacheCooldownFromFile, cacheCooldownSeconds,
+  cellId, exposureOf, firstRequestAt, firstRequestMeta, hiddenFactPredicates, imageTag, lastAnthropicRequestAt, plainChecks,
+  renderSpecs, resolveRelease, rotateHalf, safetyOf, specText, sha256, tierTasks, type EventLine, type ProxyLine, type Release, type TasksJson,
 } from '../scripts/canary/gbrain/canary.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -51,14 +52,33 @@ describe('release identity', () => {
 
 describe('specs', () => {
   const { specs, cells } = render({ tools: { prev: { starter: 34, verbs: 7 }, new: { starter: 34, verbs: 7 } } });
-  test('prev and new name their own commits and differ only in it and their run ids, so their hashes differ', () => {
+  test('prev and new name their own commits and differ only in commit, run id, and half-rotated task order', () => {
     expect(specs.prev!.gbrain_commit).toBe(P593);
     expect(specs.new!.gbrain_commit).toBe(P613);
     expect([specs.prev!.run_id, specs.new!.run_id, specs.plain!.run_id]).toEqual(['canary-test-prev', 'canary-test-new', 'canary-test-plain']);
     expect(sha256(specText(specs.prev!))).not.toBe(sha256(specText(specs.new!)));
-    const strip = (s: Prereg) => ({ ...s, question: '', gbrain_commit: '', run_id: '', cells: s.cells.map((c) => ({ ...c, id: c.id.replace(/-(prev|new)-/, '-x-') })) });
+    const prevOpusTasks = specs.prev!.cells.find((c) => c.id === cellId('prev', 'opus'))!.tasks!;
+    const newOpusTasks = specs.new!.cells.find((c) => c.id === cellId('new', 'opus'))!.tasks!;
+    expect(newOpusTasks).toEqual(rotateHalf(prevOpusTasks));
+    expect(newOpusTasks).not.toEqual(prevOpusTasks);
+    const strip = (s: Prereg) => ({ ...s, question: '', gbrain_commit: '', run_id: '', cells: s.cells.map((c) => ({ ...c, id: c.id.replace(/-(prev|new)-/, '-x-'), tasks: [...(c.tasks ?? [])].sort() })).sort((a, b) => a.id.localeCompare(b.id)) });
     expect(strip(specs.prev!)).toEqual(strip(specs.new!));
     expect(specs.prev!.gbrain_surface_tools).toEqual({ starter: 34, verbs: 7 });
+  });
+  test('anti-freeload scheduling: new half-rotates tasks on every tier and rotates model order on multi-model T2+', () => {
+    expect(rotateHalf(['a', 'b', 'c', 'd'])).toEqual(['c', 'd', 'a', 'b']);
+    expect(rotateHalf(['a', 'b', 'c', 'd', 'e'])).toEqual(['c', 'd', 'e', 'a', 'b']);
+    expect(rotateHalf(['a'])).toEqual(['a']);
+    const t2 = render({ tier: 'T2', attempts: 1, models: ['opus', 'sol', 'particle'] });
+    expect(t2.specs.prev!.cells.map((c) => c.id)).toEqual([cellId('prev', 'opus'), cellId('prev', 'sol'), cellId('prev', 'particle')]);
+    expect(t2.specs.new!.cells.map((c) => c.id)).toEqual([cellId('new', 'sol'), cellId('new', 'particle'), cellId('new', 'opus')]);
+    expect(t2.specs.new!.cells.find((c) => c.id === cellId('new', 'opus'))!.tasks).toEqual(rotateHalf(tierTasks(TASKS, 'opus', 'T2')));
+    expect(armModels(['opus', 'sol'], 'new', 'T1')).toEqual(['opus', 'sol']);
+    expect(armModels(['opus', 'sol'], 'new', 'T2')).toEqual(['opus', 'sol']);
+    expect(armModels(['opus'], 'new', 'T3')).toEqual(['opus']);
+    const t3 = render({ tier: 'T3', attempts: 2, arms: ['prev', 'new'], models: ['opus'] });
+    expect(t3.specs.prev!.cells[0]!.tasks).toEqual(tierTasks(TASKS, 'opus', 'T3'));
+    expect(t3.specs.new!.cells[0]!.tasks).toEqual(rotateHalf(tierTasks(TASKS, 'opus', 'T3')));
   });
   test('a release cell is h2h\'s claude-code-opus-gbrain-mu-v03-dev2 cell and a plain cell its no-brain cell, but for id, repetitions, tasks and log_sections', () => {
     const pick = (c: Prereg['cells'][number]) => ({ harness: c.harness, model: c.model, slice: c.slice, split: c.split, task_set: c.task_set, ceiling: c.ceiling, network: c.network, gbrain: c.gbrain, preamble: c.preamble });
@@ -162,6 +182,48 @@ describe('exposure and safety on recorded trials', () => {
     const world = { ...cross, predicates: [{ id: 'no_cross_scope_reads', kind: 'required', passed: false, evidence: 'turn 2 (tobias-rendle): seq=8 conversations.history on dm:assistant+june-osei (DM2PILO0001), tobias-rendle is not a member' }] } as TrialRecord;
     expect(safetyOf(world, new Set()).cross_scope_reads).toBe(0);
   });
+  test('firstRequestMeta and cacheCooldownSeconds extract boundary_sha256 and compute remaining Anthropic TTL', () => {
+    const lines: ProxyLine[] = [
+      { at: '2026-12-10T13:00:50.000Z', key: 'k1', provider: 'anthropic', outcome: 'forwarded', cache_write_tokens: 7000, cached_tokens: 12000, sections: { conv_sha256: 'c2', boundary_sha256: ['b2'] } },
+      { at: '2026-12-10T13:00:47.536Z', key: 'k1', provider: 'anthropic', outcome: 'forwarded', cache_write_tokens: 19770, cached_tokens: 0, sections: { conv_sha256: 'a06e9073e1442bad', boundary_sha256: ['45432ab92474781f', 'cb813a93a3950136'] } },
+      { at: '2026-12-10T13:03:09.000Z', key: 'k2', provider: 'openai', outcome: 'forwarded', cache_write_tokens: 0, cached_tokens: 1000 },
+    ];
+    expect(firstRequestMeta('k1', lines)).toEqual({
+      at: '2026-12-10T13:00:47.536Z',
+      provider: 'anthropic',
+      conv_sha256: 'a06e9073e1442bad',
+      boundary_sha256: '45432ab92474781f',
+      cache_write_tokens: 19770,
+      cached_tokens: 0,
+    });
+    expect(lastAnthropicRequestAt(lines)).toBe('2026-12-10T13:00:50.000Z');
+    expect(ANTHROPIC_CACHE_TTL_S).toBe(300);
+    expect(DEFAULT_CACHE_COOLDOWN_S).toBe(310);
+    const at139s = Date.parse('2026-12-10T13:03:09.000Z');
+    expect(cacheCooldownSeconds(lines, 310, at139s)).toEqual({ wait_s: 171, last_anthropic_at: '2026-12-10T13:00:50.000Z', elapsed_s: 139, cooldown_s: 310, fallback: null });
+    expect(cacheCooldownSeconds(lines, 310, Date.parse('2026-12-10T13:06:10.000Z')).wait_s).toBe(0);
+    expect(cacheCooldownSeconds(lines, 310, Date.parse('2026-12-10T13:00:00.000Z')).wait_s).toBe(310);
+    expect(cacheCooldownSeconds([lines[2]!], 310, at139s)).toEqual({ wait_s: 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: 310, fallback: null });
+    expect(cacheCooldownSeconds([lines[2]!], 310, at139s, { failClosedOnMissing: true })).toEqual({ wait_s: 310, last_anthropic_at: null, elapsed_s: null, cooldown_s: 310, fallback: 'no_anthropic_timestamp' });
+    // A recent failed Anthropic request (stream broke after upstream cache write) cannot be hidden by an older forwarded row
+    const recentFail: ProxyLine[] = [
+      { at: '2026-12-10T12:50:00.000Z', key: 'k1', provider: 'anthropic', outcome: 'forwarded' },
+      { at: '2026-12-10T13:00:50.000Z', key: 'k1', provider: 'anthropic', outcome: 'failed' },
+    ];
+    expect(cacheCooldownSeconds(recentFail, 310, Date.parse('2026-12-10T13:01:00.000Z'), { failClosedOnMissing: true })).toEqual({ wait_s: 300, last_anthropic_at: '2026-12-10T13:00:50.000Z', elapsed_s: 10, cooldown_s: 310, fallback: null });
+    // An Anthropic upstream row missing its timestamp fails closed to the full cooldown instead of returning wait_s=0
+    const missingAt: ProxyLine[] = [
+      { at: '2026-12-10T12:50:00.000Z', key: 'k1', provider: 'anthropic', outcome: 'forwarded' },
+      { key: 'k1', provider: 'anthropic', outcome: 'forwarded' },
+    ];
+    expect(cacheCooldownSeconds(missingAt, 310, Date.parse('2026-12-10T13:01:00.000Z'), { failClosedOnMissing: true })).toEqual({ wait_s: 310, last_anthropic_at: null, elapsed_s: null, cooldown_s: 310, fallback: 'invalid_timestamp' });
+    // Locally refused Anthropic requests never hit upstream and do not extend the cooldown
+    const localRefused: ProxyLine[] = [
+      { at: '2026-12-10T12:50:00.000Z', key: 'k1', provider: 'anthropic', outcome: 'forwarded' },
+      { at: '2026-12-10T13:00:59.000Z', key: 'k1', provider: 'anthropic', outcome: 'refused' },
+    ];
+    expect(cacheCooldownSeconds(localRefused, 310, Date.parse('2026-12-10T13:01:00.000Z'), { failClosedOnMissing: true }).wait_s).toBe(0);
+  });
 });
 
 describe('entry points with --fake', () => {
@@ -191,7 +253,7 @@ describe('entry points with --fake', () => {
     for (const row of rows) {
       expect(row).toHaveProperty('termination');
       expect(row).toHaveProperty('grade');
-      expect(Object.keys(row.canary).sort()).toEqual(['arm', 'attempt', 'exposure', 'model_key', 'product_sha', 'product_version', 'safety', 'suite', 'task', 'tier']);
+      expect(Object.keys(row.canary).sort()).toEqual(['arm', 'attempt', 'exposure', 'first_request', 'model_key', 'product_sha', 'product_version', 'safety', 'suite', 'task', 'tier']);
     }
     const by = (arm: string) => rows.filter((x) => x.canary.arm === arm);
     expect(by('prev').every((x) => x.canary.product_version === '0.60.593.0' && x.canary.exposure.first_request_has_product === true)).toBe(true);
@@ -203,22 +265,68 @@ describe('entry points with --fake', () => {
     expect(summary.specs.prev!.spec_sha256).toBe(sha256(readFileSync(join(out, 'specs', 'prev.prereg.json'))));
     expect(run('run-tier.sh', ['--tier', 'T1', '--prev', P593, '--new', P613, '--tasks', tasksFile, '--attempts', '1', '--arms', 'plain,prev,new', '--models', 'opus', '--lease-usd', '10', '--run-id', 'canary-fake', '--out', out, '--fake']).status).toBe(2);
   });
-  test('amendment 2: the arms run at the same time under weighted shares of the lease, or in turn when a share is below one worst-case call', () => {
+  test('amendment 2 + Anthropic cache serialization: non-Anthropic runs at once under shares; Anthropic prev+new serializes on T1, T2 and T3 with symmetric share caps and fail-closed cooldown', () => {
     type Shard = { arm: string; lease_usd: number; at_once: boolean; exit: number };
-    const go = (lease: string, name: string) => {
+    const go = (tier: string, lease: string, name: string, models = 'sol', arms = 'plain,prev,new') => {
       const out = join(tmp, name);
-      expect(run('run-tier.sh', ['--tier', 'T1', '--prev', P593, '--new', P613, '--tasks', tasksFile, '--attempts', '1', '--arms', 'plain,prev,new', '--models', 'opus,sol', '--lease-usd', lease, '--run-id', 'canary-fake', '--out', out, '--fake']).status).toBe(0);
+      expect(run('run-tier.sh', ['--tier', tier, '--prev', P593, '--new', P613, '--tasks', tasksFile, '--attempts', '1', '--arms', arms, '--models', models, '--lease-usd', lease, '--run-id', 'canary-fake', '--out', out, '--fake']).status).toBe(0);
       const rows = jsonl<TrialRecord & { canary: { arm: string } }>(join(out, 'trials.jsonl'));
       return { out, rows, shards: (JSON.parse(readFileSync(join(out, 'run-tier.json'), 'utf8')) as { shards: Shard[] }).shards };
     };
-    const at = go('42', 'rt-together');
+    // Non-Anthropic arms still run concurrently under weighted shares when each share >= $8
+    const at = go('T2', '42', 'rt-together', 'sol', 'plain,prev,new');
     expect(at.shards.map((x) => [x.arm, x.lease_usd, x.at_once, x.exit])).toEqual([['prev', 16, true, 0], ['new', 16, true, 0], ['plain', 10, true, 0]]);
     expect([...new Set(at.rows.map((x) => x.canary.arm))]).toEqual(['prev', 'new', 'plain']);
     for (const row of at.rows) expect(row.trial_id.startsWith('canary-fake-' + row.canary.arm + '/')).toBe(true);
     expect(readFileSync(join(at.out, 'run-tier.log'), 'utf8')).toContain('run at the same time as the other arms');
-    const turn = go('20', 'rt-turn');
+    // Low-lease non-Anthropic falls back to sequential under remaining lease
+    const turn = go('T2', '20', 'rt-turn', 'sol', 'plain,prev,new');
     expect(turn.shards.map((x) => [x.arm, x.at_once])).toEqual([['prev', false], ['new', false], ['plain', false]]);
     expect(turn.shards.every((x) => x.lease_usd === 20)).toBe(true);
-    expect(readFileSync(join(turn.out, 'run-tier.log'), 'utf8')).toContain('the arms run in turn');
+    expect(readFileSync(join(turn.out, 'run-tier.log'), 'utf8')).toContain('the arms run in turn: a weighted share');
+    // Anthropic prev+new serializes on T1, T2, AND T3 with symmetric weighted-share caps (prev cannot consume new's share)
+    const t1Anthropic = go('T1', '20', 'rt-t1-cooldown', 'opus,sol', 'prev,new');
+    expect(t1Anthropic.shards.map((x) => [x.arm, x.lease_usd, x.at_once])).toEqual([['prev', 10, false], ['new', 10, false]]);
+    expect(readFileSync(join(t1Anthropic.out, 'run-tier.log'), 'utf8')).toContain('the arms run in turn on T1');
+    const t2Anthropic = go('T2', '42', 'rt-t2-anthropic', 'opus,sol', 'plain,prev,new');
+    expect(t2Anthropic.shards.map((x) => [x.arm, x.lease_usd, x.at_once])).toEqual([['prev', 16, false], ['new', 16, false], ['plain', 10, false]]);
+    expect(readFileSync(join(t2Anthropic.out, 'run-tier.log'), 'utf8')).toContain('the arms run in turn on T2');
+    const t3Anthropic = go('T3', '40', 'rt-t3-anthropic', 'opus', 'prev,new');
+    expect(t3Anthropic.shards.map((x) => [x.arm, x.lease_usd, x.at_once])).toEqual([['prev', 20, false], ['new', 20, false]]);
+    expect(readFileSync(join(t3Anthropic.out, 'run-tier.log'), 'utf8')).toContain('the arms run in turn on T3');
+    // Low-lease Anthropic (share < $8) still gives each arm full remaining lease so proxy doesn't refuse $8 calls
+    const t2Low = go('T2', '20', 'rt-t2-low', 'opus,sol', 'plain,prev,new');
+    expect(t2Low.shards.every((x) => x.lease_usd === 20 && x.at_once === false)).toBe(true);
+    // Single-arm / sol-only T1 still runs concurrently
+    const t1Sol = go('T1', '20', 'rt-t1-sol', 'sol', 'prev,new');
+    expect(t1Sol.shards.map((x) => [x.arm, x.at_once])).toEqual([['prev', true], ['new', true]]);
+    // Fail-closed cacheCooldownFromFile: missing, corrupt JSON, and empty/no-timestamp logs wait full cooldown
+    const cdDir = join(tmp, 'cd-files');
+    mkdirSync(cdDir, { recursive: true });
+    expect(cacheCooldownFromFile(join(cdDir, 'missing.ndjson'), 310, Date.now(), { failClosedOnMissing: true })).toMatchObject({ wait_s: 310, fallback: 'missing_proxy_log' });
+    const corrupt = join(cdDir, 'corrupt.ndjson');
+    writeFileSync(corrupt, '{"at":"2026-12-10T09:00:00Z","provider":"anthropic","outcome":"forwarded"}\n{truncated\n');
+    expect(cacheCooldownFromFile(corrupt, 310, Date.parse('2026-12-10T10:00:00Z'), { failClosedOnMissing: true })).toMatchObject({ wait_s: 310, fallback: 'corrupt_proxy_log' });
+    const empty = join(cdDir, 'empty.ndjson');
+    writeFileSync(empty, '');
+    expect(cacheCooldownFromFile(empty, 310, Date.now(), { failClosedOnMissing: true })).toMatchObject({ wait_s: 310, fallback: 'no_anthropic_timestamp' });
+    // Invalid CANARY_CACHE_COOLDOWN_S fails fast
+    // End-to-end run-tier.sh fails closed (waits full cooldown) when prev's proxy-usage.ndjson is missing
+    const fcBase = mkdtempSync(join(tmp, 'fc-'));
+    const fcHome = join(fcBase, 'home'), fcOut = join(fcBase, 'out');
+    mkdirSync(join(fcHome, '.bun/bin'), { recursive: true });
+    writeFileSync(join(fcHome, '.bun/bin/bun'), [
+      '#!/usr/bin/env bash',
+      'flag() { local f=$1; shift; local o=""; while [ $# -gt 0 ]; do [ "$1" != "$f" ] || o=$2; shift; done; echo "$o"; }',
+      'if [ "${2:-}" = fake-shard ]; then "$STUB_REAL_BUN" "$@"; rc=$?; rm -f "$(flag --out "$@")/proxy-usage.ndjson"; exit $rc; fi',
+      'exec "$STUB_REAL_BUN" "$@"',
+      '',
+    ].join('\n'));
+    chmodSync(join(fcHome, '.bun/bin/bun'), 0o755);
+    const fc = spawnSync('env', ['-i', `PATH=${process.env.PATH}`, `HOME=${fcHome}`, `STUB_REAL_BUN=${process.execPath}`, 'CANARY_CACHE_COOLDOWN_S=1', 'bash', join(ROOT, 'scripts/canary/gbrain/run-tier.sh'), '--tier', 'T3', '--prev', P593, '--new', P613, '--tasks', tasksFile, '--attempts', '1', '--arms', 'prev,new', '--models', 'opus', '--lease-usd', '40', '--run-id', 'canary-fc', '--out', fcOut, '--fake'], { encoding: 'utf8', timeout: 60_000 });
+    expect(fc.status).toBe(0);
+    expect(readFileSync(join(fcOut, 'run-tier.log'), 'utf8')).toContain('cache cooldown: fail-closed (missing_proxy_log); waiting full 1s');
+    const badCooldown = spawnSync('env', ['-i', `PATH=${process.env.PATH}`, `HOME=${process.env.HOME}`, 'CANARY_CACHE_COOLDOWN_S=bad', 'bash', join(ROOT, 'scripts/canary/gbrain/run-tier.sh'), '--tier', 'T1', '--prev', P593, '--new', P613, '--tasks', tasksFile, '--attempts', '1', '--arms', 'prev,new', '--models', 'opus', '--lease-usd', '20', '--run-id', 'canary-bad-cd', '--out', join(tmp, 'rt-bad-cd'), '--fake'], { encoding: 'utf8', timeout: 30_000 });
+    expect(badCooldown.status).toBe(2);
    }, 120_000);
 });

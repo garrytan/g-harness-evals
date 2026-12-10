@@ -146,5 +146,49 @@
       "what": "The Spend table in report.md",
       "reason": "It reads the runs' ledgers, which are on the canary-receipts branch and never committed here."
     }
+  ],
+  "rebuild_only": [
+    {
+      "file": "results/baseline-1-gbrain.json",
+      "paths": [
+        "real.models.opus.cache_freeload_diagnostic",
+        "real.models.sol.cache_freeload_diagnostic",
+        "real.models.particle.cache_freeload_diagnostic"
+      ],
+      "reason": "scripts/canary/decide.ts gained cache_freeload_diagnostic (within-300 s cross-shard prompt-cache arrival skew diagnostic) after these baseline reports were published."
+    },
+    {
+      "file": "results/rebaseline-gbrain-a3.json",
+      "paths": [
+        "real.models.opus.cache_freeload_diagnostic",
+        "real.models.sol.cache_freeload_diagnostic",
+        "real.models.particle.cache_freeload_diagnostic"
+      ],
+      "reason": "scripts/canary/decide.ts gained cache_freeload_diagnostic (within-300 s cross-shard prompt-cache arrival skew diagnostic) after these baseline reports were published."
+    },
+    {
+      "file": "results/baseline-1-gstack-paired.json",
+      "paths": [
+        "real.models.opus.cache_freeload_diagnostic",
+        "real.models.sol.cache_freeload_diagnostic"
+      ],
+      "reason": "scripts/canary/decide.ts gained cache_freeload_diagnostic (within-300 s cross-shard prompt-cache arrival skew diagnostic) after these baseline reports were published."
+    },
+    {
+      "file": "results/a3-gstack-partial.json",
+      "paths": [
+        "real.models.opus.cache_freeload_diagnostic",
+        "real.models.sol.cache_freeload_diagnostic"
+      ],
+      "reason": "scripts/canary/decide.ts gained cache_freeload_diagnostic (within-300 s cross-shard prompt-cache arrival skew diagnostic) after these baseline reports were published."
+    },
+    {
+      "file": "results/rebaseline-gstack-a4.json",
+      "paths": [
+        "real.models.opus.cache_freeload_diagnostic",
+        "real.models.sol.cache_freeload_diagnostic"
+      ],
+      "reason": "scripts/canary/decide.ts gained cache_freeload_diagnostic (within-300 s cross-shard prompt-cache arrival skew diagnostic) after these baseline reports were published."
+    }
   ]
 }

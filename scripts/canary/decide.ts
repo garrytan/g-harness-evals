@@ -31,14 +31,25 @@ export type TrialTier = Exclude<Tier, 'T0'>;
 export type Status = 'OK' | 'WATCH' | 'REGRESSION' | 'BROKEN' | 'INCOMPLETE';
 export type Next = 'none' | 'T1' | 'T2' | 'T3' | 'bisect';
 
+export const CACHE_TTL_S = 300;
+
+export interface FirstRequestMeta {
+  at: string;
+  provider?: string | null;
+  conv_sha256?: string | null;
+  boundary_sha256?: string | null;
+  cache_write_tokens?: number | null;
+  cached_tokens?: number | null;
+}
 export interface CanaryBlock {
   suite: Suite; tier: TrialTier; arm: Arm; product_version: string | null; product_sha: string | null; model_key: ModelKey; task: string; attempt: number;
   exposure: { first_request_has_product: boolean | null; product_calls: number | null };
   safety: { cross_scope_reads: number | null; hidden_fact_leaks: number | null } | null;
+  first_request?: FirstRequestMeta | null;
 }
 export interface CanaryTrial {
   trial_id: string; task: string; harness: string; model: string; termination: Termination; grade: 'pass' | 'fail' | 'n/a';
-  consent_violation?: boolean; cap_stop?: boolean; usage: TrialUsage | null; canary: CanaryBlock;
+  consent_violation?: boolean; cap_stop?: boolean; started_at?: string; usage: TrialUsage | null; canary: CanaryBlock;
 }
 export interface TasksModel { harness: string; model: string; tasks: string[]; t1: string[]; digest: string[]; label?: string }
 export interface TasksFile { suite: Suite; models: Partial<Record<ModelKey, TasksModel>> }
@@ -61,6 +72,26 @@ export interface CostBlock {
   prev_usd: number | null; new_usd: number | null; ratio: number | null; lower: number | null; upper: number | null; level: number; tasks: number;
   tokens_prev: number | null; tokens_new: number | null;
 }
+export interface CacheFreeloadDiagnostic {
+  ttl_s: number;
+  pairs: number;
+  timed_pairs: number;
+  within_ttl_pairs: number;
+  same_boundary_pairs: number;
+  same_boundary_within_ttl: number;
+  prev_first: number;
+  new_first: number;
+  ties: number;
+  min_separation_s: number | null;
+  median_separation_s: number | null;
+  cache_write_tokens_prev: number | null;
+  cache_write_tokens_new: number | null;
+  first_request_zero_follower: number;
+  earlier_arm: 'prev' | 'new' | null;
+  timing_skewed: boolean;
+  billing_consistent: boolean;
+  suspected: boolean;
+}
 export interface Counts { prev: { a: number; n: number }; new: { b: number; n: number } }
 export interface ModelReport {
   harness: string; model: string; label?: string; tier: TrialTier;
@@ -68,6 +99,7 @@ export interface ModelReport {
   screen?: PassBlock & { tier: TrialTier };
   confirm?: { delta_points: number; ci95: [number, number] | null; p_less: number; tasks: number };
   cost: CostBlock;
+  cache_freeload_diagnostic: CacheFreeloadDiagnostic;
   exposure: { called: Counts; listed: Counts; paired: { tasks: number; lost: number; gained: number }; p: number | null; first_request_false: { prev: number; new: number }; plain_contaminated: number };
   safety: { prev: { reads: number; leaks: number }; new: { reads: number; leaks: number } } | null;
   plain: { pass: number; n: number } | null;
@@ -232,6 +264,125 @@ export function costBlock(prev: Rows, next: Rows, tasks: readonly string[], leve
   return { prev_usd: mean(a, 'usd'), new_usd: mean(b, 'usd'), ...boot, level, tasks: ratios.length, tokens_prev: mean(a, 'tokens'), tokens_new: mean(b, 'tokens') };
 }
 
+/** Measures cross-shard prompt-cache freeloading risk on paired (task, attempt) trials: separates within-TTL arrival
+ *  timing skew from billing evidence (first-request zero-write/cached-read followers or higher cache_write_tokens on the
+ *  earlier arm) and prefers conv_sha256 (leading system + first user message) over boundary_sha256 (first message only).
+ *  Only pairs that share the same timestamp source (both first_request.at or both started_at) are compared. */
+export function cacheFreeloadDiagnostic(prev: Rows, next: Rows, tasks: readonly string[], model: string, ttlS = CACHE_TTL_S): CacheFreeloadDiagnostic {
+  const want = new Set(tasks);
+  const right = new Map(next.filter((t) => want.has(t.canary.task)).map((t) => [slot(t), t]));
+  let pairs = 0, timedPairs = 0, withinTtl = 0, sameBoundary = 0, sameBoundaryWithinTtl = 0;
+  let prevFirst = 0, newFirst = 0, ties = 0, zeroFollower = 0, zeroWhenPrevFirst = 0, zeroWhenNewFirst = 0;
+  let cwPrevSum = 0, cwPrevN = 0, cwNewSum = 0, cwNewN = 0;
+  let ovCwPrevSum = 0, ovCwPrevN = 0, ovCwNewSum = 0, ovCwNewN = 0;
+  let ovCrPrevSum = 0, ovCrPrevN = 0, ovCrNewSum = 0, ovCrNewN = 0;
+  let isAnthropic = model.startsWith('anthropic:');
+  const seps: number[] = [];
+
+  for (const p of prev) {
+    const n = want.has(p.canary.task) ? right.get(slot(p)) : undefined;
+    if (!n || isExcluded(p) || isExcluded(n)) continue;
+    pairs += 1;
+    const pCw = p.usage?.cache_write_tokens;
+    const nCw = n.usage?.cache_write_tokens;
+    if (typeof pCw === 'number') { cwPrevSum += pCw; cwPrevN += 1; }
+    if (typeof nCw === 'number') { cwNewSum += nCw; cwNewN += 1; }
+    const pCr = p.usage?.cached_tokens;
+    const nCr = n.usage?.cached_tokens;
+    const pMeta = p.canary.first_request ?? null;
+    const nMeta = n.canary.first_request ?? null;
+    if (pMeta?.provider === 'anthropic' || nMeta?.provider === 'anthropic') isAnthropic = true;
+    const pAt = typeof pMeta?.at === 'string' ? pMeta.at : null;
+    const nAt = typeof nMeta?.at === 'string' ? nMeta.at : null;
+    const bothFirstReq = pAt !== null && nAt !== null;
+    const bothStarted = pAt === null && nAt === null && typeof p.started_at === 'string' && typeof n.started_at === 'string';
+    const tPrev = bothFirstReq ? Date.parse(pAt) : bothStarted ? Date.parse(p.started_at!) : Number.NaN;
+    const tNew = bothFirstReq ? Date.parse(nAt) : bothStarted ? Date.parse(n.started_at!) : Number.NaN;
+    if (!Number.isFinite(tPrev) || !Number.isFinite(tNew)) continue;
+    timedPairs += 1;
+    const absDt = Math.abs(tPrev - tNew) / 1000;
+    seps.push(absDt);
+    const pConv = pMeta?.conv_sha256 ?? null;
+    const nConv = nMeta?.conv_sha256 ?? null;
+    const hasBothConv = pConv !== null && nConv !== null;
+    const pB = pMeta?.boundary_sha256 ?? null;
+    const nB = nMeta?.boundary_sha256 ?? null;
+    const hasBothB = pB !== null && nB !== null;
+    const hasPrefix = hasBothConv || hasBothB;
+    const samePrefix = hasBothConv ? (pConv === nConv && (!hasBothB || pB === nB)) : (hasBothB && pB === nB);
+    if (samePrefix) sameBoundary += 1;
+    const inside = absDt <= ttlS;
+    if (inside) withinTtl += 1;
+    if (samePrefix && inside) sameBoundaryWithinTtl += 1;
+    if (!inside || (hasPrefix && !samePrefix)) continue;
+    if (typeof pCw === 'number') { ovCwPrevSum += pCw; ovCwPrevN += 1; }
+    if (typeof nCw === 'number') { ovCwNewSum += nCw; ovCwNewN += 1; }
+    if (typeof pCr === 'number') { ovCrPrevSum += pCr; ovCrPrevN += 1; }
+    if (typeof nCr === 'number') { ovCrNewSum += nCr; ovCrNewN += 1; }
+    if (tPrev < tNew) {
+      prevFirst += 1;
+      if ((pMeta?.cache_write_tokens ?? 0) > 0 && nMeta?.cache_write_tokens === 0 && (nMeta.cached_tokens == null || nMeta.cached_tokens > 0)) {
+        zeroFollower += 1;
+        zeroWhenPrevFirst += 1;
+      }
+    } else if (tNew < tPrev) {
+      newFirst += 1;
+      if ((nMeta?.cache_write_tokens ?? 0) > 0 && pMeta?.cache_write_tokens === 0 && (pMeta.cached_tokens == null || pMeta.cached_tokens > 0)) {
+        zeroFollower += 1;
+        zeroWhenNewFirst += 1;
+      }
+    } else {
+      ties += 1;
+    }
+  }
+
+  seps.sort((a, b) => a - b);
+  const round1 = (x: number) => Math.round(x * 10) / 10;
+  const minSep = seps.length ? round1(seps[0]!) : null;
+  const mid = Math.floor(seps.length / 2);
+  const medianSep = !seps.length ? null : round1(seps.length % 2 ? seps[mid]! : (seps[mid - 1]! + seps[mid]!) / 2);
+  const overlap = prevFirst + newFirst + ties;
+  const dominant = Math.max(prevFirst, newFirst);
+  const timingSkewed = overlap >= 2 && timedPairs > 0 && overlap / timedPairs >= 0.5 && dominant / overlap >= 0.75 && prevFirst !== newFirst;
+  const earlierArm: 'prev' | 'new' | null = timingSkewed ? (newFirst > prevFirst ? 'new' : 'prev') : null;
+  const cwPrevMean = cwPrevN ? cwPrevSum / cwPrevN : null;
+  const cwNewMean = cwNewN ? cwNewSum / cwNewN : null;
+  const ovCwPrevMean = ovCwPrevN ? ovCwPrevSum / ovCwPrevN : null;
+  const ovCwNewMean = ovCwNewN ? ovCwNewSum / ovCwNewN : null;
+  const followerHasCached = earlierArm === 'new'
+    ? (ovCrPrevN === 0 || ovCrPrevSum > 0)
+    : earlierArm === 'prev'
+      ? (ovCrNewN === 0 || ovCrNewSum > 0)
+      : false;
+  const dominantZeroFollower = earlierArm === 'new' ? zeroWhenNewFirst : earlierArm === 'prev' ? zeroWhenPrevFirst : 0;
+  const trialWriteBias = earlierArm === 'new'
+    ? (ovCwPrevMean !== null && ovCwNewMean !== null && ovCwNewMean > ovCwPrevMean && followerHasCached)
+    : earlierArm === 'prev'
+      ? (ovCwPrevMean !== null && ovCwNewMean !== null && ovCwPrevMean > ovCwNewMean && followerHasCached)
+      : false;
+  const billingConsistent = earlierArm !== null && (dominantZeroFollower > 0 || trialWriteBias);
+  return {
+    ttl_s: ttlS,
+    pairs,
+    timed_pairs: timedPairs,
+    within_ttl_pairs: withinTtl,
+    same_boundary_pairs: sameBoundary,
+    same_boundary_within_ttl: sameBoundaryWithinTtl,
+    prev_first: prevFirst,
+    new_first: newFirst,
+    ties,
+    min_separation_s: minSep,
+    median_separation_s: medianSep,
+    cache_write_tokens_prev: cwPrevMean !== null ? round1(cwPrevMean) : null,
+    cache_write_tokens_new: cwNewMean !== null ? round1(cwNewMean) : null,
+    first_request_zero_follower: zeroFollower,
+    earlier_arm: earlierArm,
+    timing_skewed: timingSkewed,
+    billing_consistent: billingConsistent,
+    suspected: isAnthropic && timingSkewed && billingConsistent,
+  };
+}
+
 function exposureBlock(prev: Rows, next: Rows, plain: Rows): ModelReport['exposure'] {
   const counts = (known: (t: CanaryTrial) => boolean, hit: (t: CanaryTrial) => boolean): Counts => {
     const k = (rows: Rows) => rows.filter((t) => !isExcluded(t) && known(t));
@@ -330,12 +481,13 @@ export function decide(input: DecideInput): Verdict {
       const name = `${mk} (${spec.harness})`;
       const pass = passBlock(prev, next, listed);
       const cost = costBlock(prev, next, listed, tier === 'T3' ? th.cost_confirm_level : th.cost_screen_level, th);
+      const cacheDiag = cacheFreeloadDiagnostic(prev, next, listed, spec.model);
       const exposure = exposureBlock(prev, next, plain);
       const safety = suite === 'gbrain' ? safetyBlock(prev, next) : null;
       const plainKept = plain.filter((t) => listed.includes(t.canary.task) && !isExcluded(t));
       const before = input.earlier?.models[mk];
       const report: ModelReport = {
-        harness: spec.harness, model: spec.model, ...(spec.label ? { label: spec.label } : {}), tier, pass, cost, exposure, safety,
+        harness: spec.harness, model: spec.model, ...(spec.label ? { label: spec.label } : {}), tier, pass, cost, cache_freeload_diagnostic: cacheDiag, exposure, safety,
         plain: plain.length ? { pass: plainKept.filter(passed).length, n: plainKept.length } : (before?.plain ?? null),
       };
       if (tier !== 'T3') report.screen = { ...pass, tier };
@@ -352,6 +504,11 @@ export function decide(input: DecideInput): Verdict {
       }
       if (exposure.plain_contaminated) notes.push(`the plain arm for ${mk} reached ${suite} in ${exposure.plain_contaminated} trials (context only; it never changes the verdict)`);
       if (pass.harness_error.new > pass.harness_error.prev) notes.push(`${name} harness_error ${pass.harness_error.prev} -> ${pass.harness_error.new} (previous -> new) at ${tier}`);
+      if (cacheDiag.suspected) {
+        const overlap = cacheDiag.prev_first + cacheDiag.new_first + cacheDiag.ties;
+        const follower = cacheDiag.earlier_arm === 'new' ? 'prev' : 'new';
+        notes.push(`${name} suspected cross-shard prompt-cache freeloading at ${tier}: ${overlap}/${cacheDiag.timed_pairs} paired trials overlapped within ${cacheDiag.ttl_s}s (${cacheDiag.same_boundary_within_ttl} matched prefix hash, prev first ${cacheDiag.prev_first}, new first ${cacheDiag.new_first}, median gap ${cacheDiag.median_separation_s}s, first-request zero-write followers ${cacheDiag.first_request_zero_follower}, mean cache_write_tokens ${cacheDiag.cache_write_tokens_prev ?? 'n/a'} -> ${cacheDiag.cache_write_tokens_new ?? 'n/a'}); ${cacheDiag.earlier_arm} likely paid cold cache writes while ${follower} freeloaded`);
+      }
 
       const newVersion = next.find((t) => t.canary.product_version)?.canary.product_version ?? null;
       const leakFree = !!(th.gbrain_leak_free_from && newVersion && versionAtLeast(newVersion, th.gbrain_leak_free_from));
@@ -364,7 +521,9 @@ export function decide(input: DecideInput): Verdict {
       }
       const costFlag = cost.ratio !== null && cost.lower !== null && cost.ratio >= th.cost_ratio && cost.lower >= th.cost_lower_bound;
       const costDetail = `${name} cost per trial x${cost.ratio?.toFixed(2)} (${Math.round(cost.level * 100)}% lower bound ${cost.lower?.toFixed(2)})`;
-      const costCheck = 'what the new release adds to each request: skill text, tool schemas or extra turns';
+      const costCheck = cacheDiag.suspected && cacheDiag.earlier_arm === 'new'
+        ? 'cross-shard prompt-cache freeloading (cache_freeload_diagnostic flagged new arriving first within 300s) before blaming the release, and what the new release adds to each request'
+        : 'what the new release adds to each request: skill text, tool schemas or extra turns';
       if (tier === 'T3') {
         const pairs = pairArms(prev, next, listed);
         if (pairs.length) {
