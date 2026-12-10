@@ -1020,18 +1020,25 @@ export function gradeTask(
       reason: meter.capRefusalReason ?? execResult.capMessage ?? 'spend cap exceeded (HTTP 402)',
     };
   }
-  if (execResult.timedOut) {
-    return {
-      passed: false,
-      termination: 'timeout',
-      reason: `adapter exceeded timeout (${execResult.wallMs}ms)`,
-    };
-  }
   if ((meter.servedElsewhere ?? 0) > 0) {
     return {
       passed: false,
       termination: 'infra_error',
       reason: `provider mismatch: ${meter.servedElsewhere} forwarded OpenRouter request(s) were served outside the pinned provider`,
+    };
+  }
+  if ((meter.openrouterLimitCount ?? 0) > 0) {
+    return {
+      passed: false,
+      termination: 'infra_error',
+      reason: `openrouter spend limit reached (${meter.openrouterLimitSource ?? 'unknown'})`,
+    };
+  }
+  if (execResult.timedOut) {
+    return {
+      passed: false,
+      termination: 'timeout',
+      reason: `adapter exceeded timeout (${execResult.wallMs}ms)`,
     };
   }
   if (execResult.exitCode !== 0) {

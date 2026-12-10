@@ -671,6 +671,36 @@ SOLUTION
     expect(mismatchGrade.termination).toBe('infra_error');
     expect(mismatchGrade.reason).toContain('served outside the pinned provider');
 
+    // servedElsewhere and openrouterLimitCount take precedence over timeout so infra faults never enter the denominator.
+    const timedOutMismatch = gradeTask(
+      sampleTask,
+      { taskDir: tmp, workspaceDir: tmp, promptFile: join(tmp, 'p.txt'), taskFile: join(tmp, 't.json'), outputFile: join(tmp, 'o.json'), reviewTargets: [] },
+      { exitCode: 124, timedOut: true, wallMs: 5000, stdout: '', stderr: '', capExceeded: false, capMessage: null },
+      {
+        requests: 1, forwarded: 1, refused: 0, capRefused: 0, failed: 0, undrainedRequests: 0, meteringErrors: 0,
+        servedElsewhere: 1, unaccountedContextRequests: 0, inputTokens: 100, outputTokens: 20, cacheReadTokens: 0,
+        cacheWriteTokens: 0, cacheHitRate: 0, maxInputTokens: 100, usd: 0.001, usdReserved: 0,
+        models: ['openrouter:meta/muse-spark-1.3'], capRefusalReason: null,
+      },
+    );
+    expect(timedOutMismatch.termination).toBe('infra_error');
+
+    const limitGrade = gradeTask(
+      sampleTask,
+      { taskDir: tmp, workspaceDir: tmp, promptFile: join(tmp, 'p.txt'), taskFile: join(tmp, 't.json'), outputFile: join(tmp, 'o.json'), reviewTargets: [] },
+      { exitCode: 1, timedOut: false, wallMs: 50, stdout: '', stderr: 'HTTP 403', capExceeded: false, capMessage: null },
+      {
+        requests: 1, forwarded: 1, refused: 0, capRefused: 0, failed: 0, undrainedRequests: 0, meteringErrors: 0,
+        openrouterLimitCount: 1, openrouterLimitSource: 'openrouter_key_limit',
+        unaccountedContextRequests: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0,
+        cacheWriteTokens: 0, cacheHitRate: 0, maxInputTokens: 0, usd: 0, usdReserved: 0,
+        models: ['openrouter:meta/muse-spark-1.3'], capRefusalReason: null,
+      },
+    );
+    expect(limitGrade.passed).toBe(false);
+    expect(limitGrade.termination).toBe('infra_error');
+    expect(limitGrade.reason).toContain('openrouter_key_limit');
+
     const proxy = startQuickEvalProxy({
       outDir,
       runId: 'qe-meter-unit',

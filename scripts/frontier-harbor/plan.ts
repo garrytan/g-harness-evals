@@ -239,9 +239,9 @@ export function perCallReserveUsd(model: string, pin: FrontierPin = loadPin(), a
   const input = Math.ceil((spec.context_window * 4) / 3);
   const rates = priceAtPromptSize(price, input);
   const xaiExtra = model.startsWith('xai:')
-    ? (XAI_REASONING_CEILING[model.slice(4)] ?? 0)
+    ? (XAI_REASONING_CEILING[model.slice(4)] ?? fail('model ' + model + ' has no XAI_REASONING_CEILING row in runner/ledger/budget-ledger.ts'))
     : model.startsWith('openrouter:x-ai/')
-      ? (OPENROUTER_XAI_REASONING_CEILING[model.slice('openrouter:'.length)] ?? 0)
+      ? (OPENROUTER_XAI_REASONING_CEILING[model.slice('openrouter:'.length)] ?? fail('model ' + model + ' has no OPENROUTER_XAI_REASONING_CEILING row in runner/ledger/budget-ledger.ts'))
       : 0;
   return (input * rates.input + (spec.max_output_tokens + xaiExtra) * rates.output) / 1e6;
 }
@@ -521,11 +521,21 @@ function doneRecords(files: string[]): Array<{ trial_id: string; cell: string; u
   return out;
 }
 
+/** Worst-case concurrent reservation for one in-flight trial of a cell (Grok Build fires its grok-4.6 session-title call concurrently with turn 1). */
+export function perTrialReserveUsd(cell: Pick<Cell, 'harness' | 'model'>, pin: FrontierPin = loadPin(), at = new Date()): number {
+  const main = perCallReserveUsd(cell.model, pin, at);
+  if (cell.harness === 'grok-build') {
+    const titleModel = 'xai:grok-4.6';
+    return main + (pin.models[titleModel] ? perCallReserveUsd(titleModel, pin, at) : main);
+  }
+  return main;
+}
+
 export function shardRows(plan: Plan, pin: FrontierPin = loadPin()): ShardRow[] {
   return plan.shards.map((s) => {
     const cells = plan.cells.filter((c) => s.cells.includes(c.id));
     const metered = cells.filter((c) => !UNMETERED.has(c.harness));
-    const floor = metered.length ? Math.ceil(atOnce(plan, cells.length) * Math.max(...metered.map((c) => perCallReserveUsd(c.model, pin))) * 100 - 1e-9) / 100 : 0;
+    const floor = metered.length ? Math.ceil(atOnce(plan, cells.length) * Math.max(...metered.map((c) => perTrialReserveUsd(c, pin))) * 100 - 1e-9) / 100 : 0;
     return { name: s.name, cells: s.cells, trials: cells.reduce((n, c) => n + c.attempts * c.task_ids.length, 0), lease_usd: s.lease_usd, floor_usd: floor };
   });
 }

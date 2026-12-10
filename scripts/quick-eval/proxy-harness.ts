@@ -51,6 +51,8 @@ export interface TaskMeterSummary {
   undrainedRequests: number;
   meteringErrors: number;
   servedElsewhere?: number;
+  openrouterLimitCount?: number;
+  openrouterLimitSource?: string | null;
   unaccountedContextRequests: number;
   inputTokens: number;
   outputTokens: number;
@@ -523,6 +525,8 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
       let capRefused = 0;
       let failed = 0;
       let servedElsewhere = 0;
+      let openrouterLimitCount = 0;
+      let openrouterLimitSource: string | null = null;
       let unaccountedContextRequests = 0;
       let inputTokens = 0;
       let outputTokens = 0;
@@ -538,6 +542,10 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
         if (line.outcome === 'forwarded') {
           forwarded++;
           if (line.served_elsewhere) servedElsewhere++;
+          if (line.openrouter_limit_source) {
+            openrouterLimitCount++;
+            if (!openrouterLimitSource) openrouterLimitSource = line.openrouter_limit_source;
+          }
           // budget-ledger.ts usageCost() already normalizes input_tokens to include Anthropic
           // cache_creation_input_tokens and cache_read_input_tokens; cache_write_1h_tokens is a
           // subset of cache_write_tokens. Never add cached tokens on top of input_tokens again.
@@ -578,6 +586,8 @@ export function startQuickEvalProxy(options: StartQuickEvalProxyOptions): QuickE
         undrainedRequests,
         meteringErrors,
         servedElsewhere,
+        openrouterLimitCount,
+        openrouterLimitSource,
         unaccountedContextRequests,
         inputTokens,
         outputTokens,

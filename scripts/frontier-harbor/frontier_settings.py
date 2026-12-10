@@ -1487,7 +1487,7 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
     if harness == "muse-code":
         return _record(harness, model, version,
             endpoint={
-                "route": "<metering proxy>/<trial slot>/openrouter/v1 (settings.json endpoint_transport.base_url, auth bearer), on OpenRouter's Responses API (POST /v1/responses) for %s on Meta's endpoint; the proxy answers Muse's catalog read GET /muse-code/models itself with that one model (MUSE_CODE_CATALOG)" % spec["name"],
+                "route": "<metering proxy>/<trial slot>/openrouter/v1 (settings.json endpoint_transport.base_url, auth bearer), on OpenRouter's Responses API (POST /v1/responses) for %s on Meta's endpoint; the proxy answers Muse's catalog read GET /muse-code/models itself with the configured Muse models (MUSE_CODE_CATALOG: meta/muse-wonder, meta/muse-spark-1.3)" % spec["name"],
                 "credential": "per-trial dummy token trial-token:<trial>.<32 hex> as META_API_KEY, sent as the bearer, bound by broker.ts; no provider key in the container",
                 "slot_models": slot_models(harness, model),
             },
@@ -1502,7 +1502,7 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
             binary={"sha256": hp["binary_sha256"], "check": "the binary downloaded from pin.json binary_url to ~/.local/bin/muse is hashed after install; any other hash stops the trial before the agent starts (HE-FRONTIER-014)"},
             differences_from_pin=[
                 "runs through Harbor's MuseCode class (muse exec --json --yolo --user-input-auto-resolve --model %s --reasoning-effort high), with the pinned binary downloaded straight from Meta's release URL instead of Meta's install.sh, whose launcher always installs the newest stable release and updates itself" % spec["name"],
-                "reaches Muse Wonder through OpenRouter's Responses API on Meta's endpoint (provider only meta, no fallbacks) instead of api.meta.ai, so the model id it sends is OpenRouter's %s; the proxy serves the /muse-code/models catalog Muse reads at startup, listing only that id" % spec["name"],
+                "reaches %s through OpenRouter's Responses API on Meta's endpoint (provider only meta, no fallbacks) instead of api.meta.ai, so the model id it sends is OpenRouter's %s; the proxy serves the /muse-code/models catalog Muse reads at startup (meta/muse-wonder and meta/muse-spark-1.3)" % (spec["name"], spec["name"]),
                 "settings.json: endpoint_transport base_url and auth bearer, web search and web fetch off, telemetry off, compaction limit at the model's window",
                 "OpenRouter's Responses API reports no served provider in the bodies its docs show, so the proxy's served-elsewhere check runs only when a body names one; the provider pin is what keeps every request on Meta's endpoint",
                 "no MCP server: TB2.1 tasks have none; the working directory is the task's",

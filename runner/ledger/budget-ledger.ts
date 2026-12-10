@@ -1448,8 +1448,8 @@ function chatRates(row: ModelPricing, at: Date | undefined): ChatPrice {
  * ceiling to an xAI request's output allowance, and refuses an xAI model with no row here.
  */
 export const XAI_REASONING_CEILING: Record<string, number> = { 'grok-4.7': 500_000, 'grok-4.6': 500_000, 'grok-4.20-0309-reasoning': 1_000_000, 'grok-4.20-0309-non-reasoning': 0 };
-/** Reasoning ceilings for xAI models routed through OpenRouter (where xAI's reasoning bills as output beyond max_tokens). */
-export const OPENROUTER_XAI_REASONING_CEILING: Record<string, number> = { 'x-ai/grok-4.20': 1_000_000 };
+/** Reasoning ceilings for xAI models routed through OpenRouter (bounded by each pinned endpoint's context window: 2,000,000 on xai/zdr for x-ai/grok-4.20). */
+export const OPENROUTER_XAI_REASONING_CEILING: Record<string, number> = { 'x-ai/grok-4.20': 2_000_000 };
 
 /**
  * A dated API snapshot (`gpt-4o-2024-08-06`) is billed at its family's list price; a price-table row at its rates on the
