@@ -86,7 +86,7 @@ Two notes from the counted run (source: [analysis.json](../benchmarks/2026-11-16
 
 ## First-class runner support (source)
 
-- **Pricing ([runner/pricing/prices-2026-12-10.json](../../runner/pricing/prices-2026-12-10.json)):** `openrouter:meta/muse-spark-1.3` (1M context, $1.25 input / $4.25 output / $0.15 cached input per 1M tokens) pinned alongside `openrouter:meta/muse-wonder` ($1.80 / $5.40 / $0.18).
+- **Pricing ([runner/pricing/prices-2026-12-10.json](../../runner/pricing/prices-2026-12-10.json)):** `openrouter:meta/muse-spark-1.3` (1M context, $1.25 input / $4.25 output / $0.15 cached input per 1M tokens) pinned alongside `openrouter:meta/muse-wonder` ($4.00 input / $20.00 output / $0.20 cached input per 1M tokens).
 - **Proxy ([runner/proxy/metering-proxy.ts](../../runner/proxy/metering-proxy.ts)):** `OPENROUTER_MODELS['meta/muse-spark-1.3']` pins `provider.only: ['meta']`, `allow_fallbacks: false`, and `MUSE_CODE_CATALOG` serves both `meta/muse-wonder` and `meta/muse-spark-1.3` from `GET /muse-code/models`.
 - **Harbor & quick-eval:** [scripts/frontier-harbor/pin.json](../../scripts/frontier-harbor/pin.json) pins `muse-code` `1.4.28-R10562.1` and `openrouter:meta/muse-spark-1.3`; [scripts/quick-eval/](../../scripts/quick-eval/) supports `--model openrouter:meta/muse-spark-1.3` with fail-closed OpenRouter pinning.
 

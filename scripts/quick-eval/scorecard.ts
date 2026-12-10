@@ -385,7 +385,7 @@ export function buildScorecard(options: {
 }): QuickEvalScorecard {
   const { suiteTasks, outcomes } = options;
   const evaluatedOutcomes = outcomes.filter(
-    (o) => o.termination !== 'cap_exceeded' && o.termination !== 'interrupted',
+    (o) => o.termination !== 'cap_exceeded' && o.termination !== 'interrupted' && o.termination !== 'infra_error',
   );
   const passed = evaluatedOutcomes.filter((o) => o.passed).length;
   const evaluated = evaluatedOutcomes.length;
@@ -423,7 +423,7 @@ export function buildScorecard(options: {
     const catTasks = suiteTasks.filter((t) => t.category === cat);
     const catOutcomes = outcomes.filter((o) => o.category === cat);
     const catEvaluatedOutcomes = catOutcomes.filter(
-      (o) => o.termination !== 'cap_exceeded' && o.termination !== 'interrupted',
+      (o) => o.termination !== 'cap_exceeded' && o.termination !== 'interrupted' && o.termination !== 'infra_error',
     );
     const catPassed = catEvaluatedOutcomes.filter((o) => o.passed).length;
     const catEvaluated = catEvaluatedOutcomes.length;

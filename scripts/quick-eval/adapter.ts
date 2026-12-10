@@ -991,7 +991,7 @@ export async function runAdapterOnTask(options: {
   );
 }
 
-export type TaskTermination = 'completed' | 'cap_exceeded' | 'adapter_error' | 'timeout' | 'interrupted';
+export type TaskTermination = 'completed' | 'cap_exceeded' | 'adapter_error' | 'infra_error' | 'timeout' | 'interrupted';
 
 export interface TaskGradeResult {
   passed: boolean;
@@ -1025,6 +1025,13 @@ export function gradeTask(
       passed: false,
       termination: 'timeout',
       reason: `adapter exceeded timeout (${execResult.wallMs}ms)`,
+    };
+  }
+  if ((meter.servedElsewhere ?? 0) > 0) {
+    return {
+      passed: false,
+      termination: 'infra_error',
+      reason: `provider mismatch: ${meter.servedElsewhere} forwarded OpenRouter request(s) were served outside the pinned provider`,
     };
   }
   if (execResult.exitCode !== 0) {

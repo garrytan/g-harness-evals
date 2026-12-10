@@ -1448,6 +1448,8 @@ function chatRates(row: ModelPricing, at: Date | undefined): ChatPrice {
  * ceiling to an xAI request's output allowance, and refuses an xAI model with no row here.
  */
 export const XAI_REASONING_CEILING: Record<string, number> = { 'grok-4.7': 500_000, 'grok-4.6': 500_000, 'grok-4.20-0309-reasoning': 1_000_000, 'grok-4.20-0309-non-reasoning': 0 };
+/** Reasoning ceilings for xAI models routed through OpenRouter (where xAI's reasoning bills as output beyond max_tokens). */
+export const OPENROUTER_XAI_REASONING_CEILING: Record<string, number> = { 'x-ai/grok-4.20': 1_000_000 };
 
 /**
  * A dated API snapshot (`gpt-4o-2024-08-06`) is billed at its family's list price; a price-table row at its rates on the
@@ -1861,7 +1863,16 @@ export function priceRequest(url: string, body: unknown, options: PriceOptions =
     // writes and any long-prompt tier included. max_price keeps OpenRouter off any endpoint dearer than the row, so one
     // above it would leave the reservation short.
     const listed = canonicalLookup(`openrouter:${model}`);
-    const thinking = model.startsWith('google/') ? openrouterGeminiThinking(b.reasoning) : 0;
+    let thinking = 0;
+    if (model.startsWith('google/')) {
+      thinking = openrouterGeminiThinking(b.reasoning);
+    } else if (model.startsWith('x-ai/')) {
+      const xaiReasoning = ownRow(OPENROUTER_XAI_REASONING_CEILING, model);
+      if (xaiReasoning === undefined) {
+        throw new BudgetExceededError(`no reasoning ceiling for openrouter:${model} (OPENROUTER_XAI_REASONING_CEILING); cannot bound its reasoning tokens`);
+      }
+      thinking = xaiReasoning;
+    }
     if (!listed) return { provider, model, kind: 'chat', input: maxPrice.prompt, output: maxPrice.completion, inputTokens, maxOutputTokens: maxOutputTokens + thinking };
     const row = chatRates(listed, options.now);
     if (maxPrice.prompt > row.input || maxPrice.completion > row.output) {

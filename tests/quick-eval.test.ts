@@ -652,6 +652,25 @@ SOLUTION
       expect(liveMissing.stderr).toContain('missing ' + keyVar);
     }
 
+    // OpenRouter served_elsewhere must fail closed as infra_error rather than crediting a pass.
+    const { gradeTask } = await import('../scripts/quick-eval/adapter.ts');
+    const { selectSuiteTasks } = await import('../scripts/quick-eval/pack.ts');
+    const sampleTask = selectSuiteTasks('coding')[0]!;
+    const mismatchGrade = gradeTask(
+      sampleTask,
+      { taskDir: tmp, workspaceDir: tmp, promptFile: join(tmp, 'p.txt'), taskFile: join(tmp, 't.json'), outputFile: join(tmp, 'o.json'), reviewTargets: [] },
+      { exitCode: 0, timedOut: false, wallMs: 50, stdout: 'ok', stderr: '', capExceeded: false, capMessage: null },
+      {
+        requests: 1, forwarded: 1, refused: 0, capRefused: 0, failed: 0, undrainedRequests: 0, meteringErrors: 0,
+        servedElsewhere: 1, unaccountedContextRequests: 0, inputTokens: 100, outputTokens: 20, cacheReadTokens: 0,
+        cacheWriteTokens: 0, cacheHitRate: 0, maxInputTokens: 100, usd: 0.001, usdReserved: 0,
+        models: ['openrouter:meta/muse-spark-1.3'], capRefusalReason: null,
+      },
+    );
+    expect(mismatchGrade.passed).toBe(false);
+    expect(mismatchGrade.termination).toBe('infra_error');
+    expect(mismatchGrade.reason).toContain('served outside the pinned provider');
+
     const proxy = startQuickEvalProxy({
       outDir,
       runId: 'qe-meter-unit',

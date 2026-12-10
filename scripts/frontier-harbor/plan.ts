@@ -116,6 +116,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { RunnerError } from '../../runner/errors.ts';
+import { OPENROUTER_XAI_REASONING_CEILING, XAI_REASONING_CEILING } from '../../runner/ledger/budget-ledger.ts';
 import { CANONICAL_PRICING, priceAtPromptSize, priceOnDate } from '../../runner/pricing/model-pricing.ts';
 import { loadPin, sharedOrder, SOURCE_PIN_SCHEMA, type FrontierPin, type SourcePin } from './materialize.ts';
 import { checkCellGstack, checkPin, type CellGstack, type GstackPin } from './gstack-arm.ts';
@@ -237,7 +238,12 @@ export function perCallReserveUsd(model: string, pin: FrontierPin = loadPin(), a
   const price = priceOnDate(CANONICAL_PRICING[model] ?? fail('model ' + model + ' has no price in runner/pricing; a dated price file must add it before a cell can be planned'), at);
   const input = Math.ceil((spec.context_window * 4) / 3);
   const rates = priceAtPromptSize(price, input);
-  return (input * rates.input + spec.max_output_tokens * rates.output) / 1e6;
+  const xaiExtra = model.startsWith('xai:')
+    ? (XAI_REASONING_CEILING[model.slice(4)] ?? 0)
+    : model.startsWith('openrouter:x-ai/')
+      ? (OPENROUTER_XAI_REASONING_CEILING[model.slice('openrouter:'.length)] ?? 0)
+      : 0;
+  return (input * rates.input + (spec.max_output_tokens + xaiExtra) * rates.output) / 1e6;
 }
 
 export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {

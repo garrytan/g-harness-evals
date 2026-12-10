@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { priceRequest, reservationUsd, usageCost, XAI_REASONING_CEILING } from '../runner/ledger/budget-ledger.ts';
+import { OPENROUTER_XAI_REASONING_CEILING, priceRequest, reservationUsd, usageCost, XAI_REASONING_CEILING } from '../runner/ledger/budget-ledger.ts';
 import { PRICE_TABLE_FILE, canonicalLookup } from '../runner/pricing/model-pricing.ts';
 import { MUSE_CODE_CATALOG, OPENROUTER_MODELS, UPSTREAM } from '../runner/proxy/metering-proxy.ts';
+import { perCallReserveUsd } from '../scripts/frontier-harbor/plan.ts';
 
 /**
  * prices-2026-12-10 is prices-2026-11-29 with four fetched rows added:
@@ -52,5 +53,20 @@ describe('prices-2026-12-10', () => {
     expect(reservationUsd(pReason)).toBeGreaterThan(2.5);
     const pNon = priceRequest(UPSTREAM.xai + '/v1/chat/completions', { model: 'grok-4.20-0309-non-reasoning', max_completion_tokens: 4096, messages: [{ role: 'user', content: 'hi' }] })!;
     expect(pNon.maxOutputTokens).toBe(4096);
+    // OpenRouter x-ai/grok-4.20 reserves the same 1,000,000 reasoning ceiling and unmapped x-ai/ OpenRouter models fail closed.
+    expect(OPENROUTER_XAI_REASONING_CEILING['x-ai/grok-4.20']).toBe(1_000_000);
+    const pOr = priceRequest(UPSTREAM.openrouter + '/v1/chat/completions', {
+      model: 'x-ai/grok-4.20', max_tokens: 4096, messages: [{ role: 'user', content: 'hi' }],
+      provider: { only: ['xai/zdr'], allow_fallbacks: false, max_price: { prompt: 1.25, completion: 2.5 } },
+    })!;
+    expect(pOr.maxOutputTokens).toBe(4096 + 1_000_000);
+    expect(reservationUsd(pOr)).toBeGreaterThan(2.5);
+    expect(() => priceRequest(UPSTREAM.openrouter + '/v1/chat/completions', {
+      model: 'x-ai/grok-unmapped', max_tokens: 4096, messages: [{ role: 'user', content: 'hi' }],
+      provider: { max_price: { prompt: 1.25, completion: 2.5 } },
+    })).toThrow(/OPENROUTER_XAI_REASONING_CEILING/);
+    // Harbor planner's perCallReserveUsd floor covers the ledger's long-prompt reservation for grok-4.20-0309-reasoning.
+    const pLong = priceRequest(UPSTREAM.xai + '/v1/responses', { model: 'grok-4.20-0309-reasoning', max_output_tokens: 128_000, input: 'x'.repeat(600_000) })!;
+    expect(perCallReserveUsd('xai:grok-4.20-0309-reasoning')).toBeGreaterThan(reservationUsd(pLong));
   });
 });
