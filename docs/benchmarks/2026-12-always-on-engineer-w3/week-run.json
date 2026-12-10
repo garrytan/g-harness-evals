@@ -1,0 +1,348 @@
+{
+  "schema": "frontier-harbor-week/1",
+  "run_id": "always-on-engineer-w3-2026-12",
+  "pin": "scripts/frontier-harbor/pin-week-eng-2026-12-w3.json",
+  "note": "Counted Wave 3 plan for always-on-engineer-w3-2026-12 (PREREGISTRATION.md beside this file): 12 balanced windows (4 TypeScript, 4 Go, 4 Python) x 1 run x 8 cells (Claude Opus 5.5 in Claude Code and Gemini 4 Neon in Gemini CLI, across plain, gbrain, gstack, both), pinned to gstack@e48e88d9997f (1.109.3.0) and gbrain@2d91f8067435 (0.60.832.0) via pin-week-eng-2026-12-w3.json. Full 12-ticket per-week-run leases are $28.00 Opus 5.5 ($22.00 + $6.00 headroom) and $35.00 Gemini 4 Neon ($30.00 + $5.00 headroom), calibrated from the 40-trial non-overlapping R111 Pilot (peak reservations $3.16 Opus / $2.88 Neon; 0 lease stops). Half 1 interim look reads the first 6 windows (look-windows.json; 2 TS, 2 Go, 2 Py). The $1,950 all-in spend stop binds before the sum of per-cell lease ceilings.",
+  "windows": [
+    {
+      "id": "nitro-2026-11-01",
+      "dir": "tasks/week-eng/nitro-2026-11-01",
+      "window_sha256": "1a1a9e46c58247613e64ffd97d1aadd17f32f8aaa9aeeec0627e81141e66e31d",
+      "tickets": 12
+    },
+    {
+      "id": "quic-go-2026-10-26",
+      "dir": "tasks/week-eng/quic-go-2026-10-26",
+      "window_sha256": "2b8c8250148fdd71b8b7dc04707cb43d3f9fb45b8a0429d2c0a05f18ed6cf00b",
+      "tickets": 12
+    },
+    {
+      "id": "pandera-2026-10-23",
+      "dir": "tasks/week-eng/pandera-2026-10-23",
+      "window_sha256": "dc09192cf8d1225b45786b1bb2ee1ddda596e7123d76d521e474d9c92dcc7001",
+      "tickets": 12
+    },
+    {
+      "id": "xstate-2026-11-10",
+      "dir": "tasks/week-eng/xstate-2026-11-10",
+      "window_sha256": "9265fd9397f5bd21ff2530f35a83764341f60ac39ed81cf47ca9813760ff752d",
+      "tickets": 12
+    },
+    {
+      "id": "mcp-go-2026-10-27",
+      "dir": "tasks/week-eng/mcp-go-2026-10-27",
+      "window_sha256": "170c0144e4a795bdd41afc82cddb0f655422b405299ba44d0987cd935f4d323b",
+      "tickets": 12
+    },
+    {
+      "id": "xarray-2026-10-14",
+      "dir": "tasks/week-eng/xarray-2026-10-14",
+      "window_sha256": "48e4b432b9027614bb1a993026971e52d04c2c7f30b5ce2048493d4fff61cc87",
+      "tickets": 12
+    },
+    {
+      "id": "react-router-2026-10-14",
+      "dir": "tasks/week-eng/react-router-2026-10-14",
+      "window_sha256": "f32eb01d938fc829c25ce217c5a4a5aa8d51755b292849ded17db91ebac73fdf",
+      "tickets": 12
+    },
+    {
+      "id": "sh-2026-10-18",
+      "dir": "tasks/week-eng/sh-2026-10-18",
+      "window_sha256": "3f0a8d3e24b3d977e443c6f2aef276660e050d0b4cdba0754dd8f87bd6fb43bd",
+      "tickets": 12
+    },
+    {
+      "id": "black-2026-10-04",
+      "dir": "tasks/week-eng/black-2026-10-04",
+      "window_sha256": "413c9b7954ec1acd2fc3bc4876c06fb5869a751be422baa960d093fbe4fef72d",
+      "tickets": 12
+    },
+    {
+      "id": "svelte-2026-11-20",
+      "dir": "tasks/week-eng/svelte-2026-11-20",
+      "window_sha256": "da13aebb4de7804d4d2d54db225d773c4726db47c29c8eaaa58471e2c806b53d",
+      "tickets": 12
+    },
+    {
+      "id": "go-sdk-2026-10-26",
+      "dir": "tasks/week-eng/go-sdk-2026-10-26",
+      "window_sha256": "9516e12dde5ff876bdf9d2d64d2b01606da5db98a32b8c7b1898d1e58a5e5db8",
+      "tickets": 12
+    },
+    {
+      "id": "pdm-2026-11-10",
+      "dir": "tasks/week-eng/pdm-2026-11-10",
+      "window_sha256": "4b0a1e4f7e73b1bbb571eb5a65bbcb4a70620fc8f676ef94956d8527ff42a33b",
+      "tickets": 12
+    }
+  ],
+  "runs_per_window": 1,
+  "cells": [
+    {
+      "id": "cc-opus-plain",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "plain",
+      "runs": 1,
+      "lease_usd": 22,
+      "lease_headroom_usd": 6,
+      "max_cell_usd": 336
+    },
+    {
+      "id": "cc-opus-gbrain",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "gbrain",
+      "runs": 1,
+      "lease_usd": 22,
+      "lease_headroom_usd": 6,
+      "max_cell_usd": 336
+    },
+    {
+      "id": "cc-opus-gstack",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "gstack",
+      "runs": 1,
+      "lease_usd": 22,
+      "lease_headroom_usd": 6,
+      "max_cell_usd": 336
+    },
+    {
+      "id": "cc-opus-both",
+      "harness": "claude-code",
+      "model": "anthropic:claude-opus-5-5",
+      "arm": "both",
+      "runs": 1,
+      "lease_usd": 22,
+      "lease_headroom_usd": 6,
+      "max_cell_usd": 336
+    },
+    {
+      "id": "gm-neon-plain",
+      "harness": "gemini-cli",
+      "model": "google:gemini-4-neon",
+      "arm": "plain",
+      "runs": 1,
+      "lease_usd": 30,
+      "lease_headroom_usd": 5,
+      "max_cell_usd": 420
+    },
+    {
+      "id": "gm-neon-gbrain",
+      "harness": "gemini-cli",
+      "model": "google:gemini-4-neon",
+      "arm": "gbrain",
+      "runs": 1,
+      "lease_usd": 30,
+      "lease_headroom_usd": 5,
+      "max_cell_usd": 420
+    },
+    {
+      "id": "gm-neon-gstack",
+      "harness": "gemini-cli",
+      "model": "google:gemini-4-neon",
+      "arm": "gstack",
+      "runs": 1,
+      "lease_usd": 30,
+      "lease_headroom_usd": 5,
+      "max_cell_usd": 420
+    },
+    {
+      "id": "gm-neon-both",
+      "harness": "gemini-cli",
+      "model": "google:gemini-4-neon",
+      "arm": "both",
+      "runs": 1,
+      "lease_usd": 30,
+      "lease_headroom_usd": 5,
+      "max_cell_usd": 420
+    }
+  ],
+  "lease_usd_per_week_run": 30,
+  "cap_usd": 3024,
+  "reserve_usd": 0,
+  "all_in_stop_usd": 1950,
+  "interim_descriptive_only": true,
+  "agent_timeout_sec": 1200,
+  "verifier_timeout_sec": 900,
+  "shards": [
+    {
+      "name": "cc-opus-plain-a",
+      "week_runs": [
+        "cc-opus-plain/nitro-2026-11-01/r1",
+        "cc-opus-plain/pandera-2026-10-23/r1",
+        "cc-opus-plain/mcp-go-2026-10-27/r1",
+        "cc-opus-plain/react-router-2026-10-14/r1",
+        "cc-opus-plain/black-2026-10-04/r1",
+        "cc-opus-plain/go-sdk-2026-10-26/r1"
+      ]
+    },
+    {
+      "name": "cc-opus-plain-b",
+      "week_runs": [
+        "cc-opus-plain/quic-go-2026-10-26/r1",
+        "cc-opus-plain/xstate-2026-11-10/r1",
+        "cc-opus-plain/xarray-2026-10-14/r1",
+        "cc-opus-plain/sh-2026-10-18/r1",
+        "cc-opus-plain/svelte-2026-11-20/r1",
+        "cc-opus-plain/pdm-2026-11-10/r1"
+      ]
+    },
+    {
+      "name": "cc-opus-gbrain-a",
+      "week_runs": [
+        "cc-opus-gbrain/nitro-2026-11-01/r1",
+        "cc-opus-gbrain/pandera-2026-10-23/r1",
+        "cc-opus-gbrain/mcp-go-2026-10-27/r1",
+        "cc-opus-gbrain/react-router-2026-10-14/r1",
+        "cc-opus-gbrain/black-2026-10-04/r1",
+        "cc-opus-gbrain/go-sdk-2026-10-26/r1"
+      ]
+    },
+    {
+      "name": "cc-opus-gbrain-b",
+      "week_runs": [
+        "cc-opus-gbrain/quic-go-2026-10-26/r1",
+        "cc-opus-gbrain/xstate-2026-11-10/r1",
+        "cc-opus-gbrain/xarray-2026-10-14/r1",
+        "cc-opus-gbrain/sh-2026-10-18/r1",
+        "cc-opus-gbrain/svelte-2026-11-20/r1",
+        "cc-opus-gbrain/pdm-2026-11-10/r1"
+      ]
+    },
+    {
+      "name": "cc-opus-gstack-a",
+      "week_runs": [
+        "cc-opus-gstack/nitro-2026-11-01/r1",
+        "cc-opus-gstack/pandera-2026-10-23/r1",
+        "cc-opus-gstack/mcp-go-2026-10-27/r1",
+        "cc-opus-gstack/react-router-2026-10-14/r1",
+        "cc-opus-gstack/black-2026-10-04/r1",
+        "cc-opus-gstack/go-sdk-2026-10-26/r1"
+      ]
+    },
+    {
+      "name": "cc-opus-gstack-b",
+      "week_runs": [
+        "cc-opus-gstack/quic-go-2026-10-26/r1",
+        "cc-opus-gstack/xstate-2026-11-10/r1",
+        "cc-opus-gstack/xarray-2026-10-14/r1",
+        "cc-opus-gstack/sh-2026-10-18/r1",
+        "cc-opus-gstack/svelte-2026-11-20/r1",
+        "cc-opus-gstack/pdm-2026-11-10/r1"
+      ]
+    },
+    {
+      "name": "cc-opus-both-a",
+      "week_runs": [
+        "cc-opus-both/nitro-2026-11-01/r1",
+        "cc-opus-both/pandera-2026-10-23/r1",
+        "cc-opus-both/mcp-go-2026-10-27/r1",
+        "cc-opus-both/react-router-2026-10-14/r1",
+        "cc-opus-both/black-2026-10-04/r1",
+        "cc-opus-both/go-sdk-2026-10-26/r1"
+      ]
+    },
+    {
+      "name": "cc-opus-both-b",
+      "week_runs": [
+        "cc-opus-both/quic-go-2026-10-26/r1",
+        "cc-opus-both/xstate-2026-11-10/r1",
+        "cc-opus-both/xarray-2026-10-14/r1",
+        "cc-opus-both/sh-2026-10-18/r1",
+        "cc-opus-both/svelte-2026-11-20/r1",
+        "cc-opus-both/pdm-2026-11-10/r1"
+      ]
+    },
+    {
+      "name": "gm-neon-plain-a",
+      "week_runs": [
+        "gm-neon-plain/nitro-2026-11-01/r1",
+        "gm-neon-plain/pandera-2026-10-23/r1",
+        "gm-neon-plain/mcp-go-2026-10-27/r1",
+        "gm-neon-plain/react-router-2026-10-14/r1",
+        "gm-neon-plain/black-2026-10-04/r1",
+        "gm-neon-plain/go-sdk-2026-10-26/r1"
+      ]
+    },
+    {
+      "name": "gm-neon-plain-b",
+      "week_runs": [
+        "gm-neon-plain/quic-go-2026-10-26/r1",
+        "gm-neon-plain/xstate-2026-11-10/r1",
+        "gm-neon-plain/xarray-2026-10-14/r1",
+        "gm-neon-plain/sh-2026-10-18/r1",
+        "gm-neon-plain/svelte-2026-11-20/r1",
+        "gm-neon-plain/pdm-2026-11-10/r1"
+      ]
+    },
+    {
+      "name": "gm-neon-gbrain-a",
+      "week_runs": [
+        "gm-neon-gbrain/nitro-2026-11-01/r1",
+        "gm-neon-gbrain/pandera-2026-10-23/r1",
+        "gm-neon-gbrain/mcp-go-2026-10-27/r1",
+        "gm-neon-gbrain/react-router-2026-10-14/r1",
+        "gm-neon-gbrain/black-2026-10-04/r1",
+        "gm-neon-gbrain/go-sdk-2026-10-26/r1"
+      ]
+    },
+    {
+      "name": "gm-neon-gbrain-b",
+      "week_runs": [
+        "gm-neon-gbrain/quic-go-2026-10-26/r1",
+        "gm-neon-gbrain/xstate-2026-11-10/r1",
+        "gm-neon-gbrain/xarray-2026-10-14/r1",
+        "gm-neon-gbrain/sh-2026-10-18/r1",
+        "gm-neon-gbrain/svelte-2026-11-20/r1",
+        "gm-neon-gbrain/pdm-2026-11-10/r1"
+      ]
+    },
+    {
+      "name": "gm-neon-gstack-a",
+      "week_runs": [
+        "gm-neon-gstack/nitro-2026-11-01/r1",
+        "gm-neon-gstack/pandera-2026-10-23/r1",
+        "gm-neon-gstack/mcp-go-2026-10-27/r1",
+        "gm-neon-gstack/react-router-2026-10-14/r1",
+        "gm-neon-gstack/black-2026-10-04/r1",
+        "gm-neon-gstack/go-sdk-2026-10-26/r1"
+      ]
+    },
+    {
+      "name": "gm-neon-gstack-b",
+      "week_runs": [
+        "gm-neon-gstack/quic-go-2026-10-26/r1",
+        "gm-neon-gstack/xstate-2026-11-10/r1",
+        "gm-neon-gstack/xarray-2026-10-14/r1",
+        "gm-neon-gstack/sh-2026-10-18/r1",
+        "gm-neon-gstack/svelte-2026-11-20/r1",
+        "gm-neon-gstack/pdm-2026-11-10/r1"
+      ]
+    },
+    {
+      "name": "gm-neon-both-a",
+      "week_runs": [
+        "gm-neon-both/nitro-2026-11-01/r1",
+        "gm-neon-both/pandera-2026-10-23/r1",
+        "gm-neon-both/mcp-go-2026-10-27/r1",
+        "gm-neon-both/react-router-2026-10-14/r1",
+        "gm-neon-both/black-2026-10-04/r1",
+        "gm-neon-both/go-sdk-2026-10-26/r1"
+      ]
+    },
+    {
+      "name": "gm-neon-both-b",
+      "week_runs": [
+        "gm-neon-both/quic-go-2026-10-26/r1",
+        "gm-neon-both/xstate-2026-11-10/r1",
+        "gm-neon-both/xarray-2026-10-14/r1",
+        "gm-neon-both/sh-2026-10-18/r1",
+        "gm-neon-both/svelte-2026-11-20/r1",
+        "gm-neon-both/pdm-2026-11-10/r1"
+      ]
+    }
+  ]
+}

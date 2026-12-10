@@ -1,0 +1,65 @@
+{
+  "schema": "stage0/1",
+  "run_id": "always-on-engineer-w3-2026-12",
+  "date": "2026-12-10",
+  "models": [
+    "anthropic:claude-opus-5-5",
+    "google:gemini-4-neon"
+  ],
+  "task_split": "dev",
+  "windows_checked": [
+    "mcp-go-2026-10-27",
+    "caddy-2026-10-08"
+  ],
+  "pins": {
+    "pin_file": "scripts/frontier-harbor/pin-week-eng-2026-12-w3.json",
+    "gstack_version": "1.109.3.0",
+    "gstack_commit": "e48e88d9997f0c0d08d7804496d3a2c5ada59842",
+    "gstack_content_sha256": "439d8d95b39a1ffbf13393118e05c5f853f20e0943c5be87e053f23ed0ff8c9a",
+    "gbrain_version": "0.60.832.0",
+    "gbrain_commit": "2d91f8067435eddf6793735cebba49ef6a93141f",
+    "gbrain_binary_sha256": "98010f22977f6af75a80f0074a52621715dd795aaac3cb015ec19f588a77f905",
+    "claude_code": "2.1.322",
+    "gemini_cli": "0.68.0",
+    "harbor": "0.24.0"
+  },
+  "unforced_activation_rate": 1,
+  "activation_detail": {
+    "gbrain_strictly_unforced": "20/20 (100.0%) across pilot gbrain and both setups on both models with zero prompt mention of gbrain; 0/10 on plain",
+    "gstack_and_both_told_installed": "20/20 (100.0%) across pilot gstack and both setups under Wave 1 unchanged 1-sentence told-installed disclosure with no forced hooks or mid-run nudges; 0/10 on plain"
+  },
+  "baseline_pass_rate": 0.3,
+  "baseline_pass_rate_denominator": "r111_pilot_5ticket_plain (3/10 = 30.0% across both models on non-overlapping dev window caddy-2026-10-08 tickets 1-5: 2/5 cc-opus-plain, 1/5 gm-neon-plain; corroborated by Wave 1 15-window cc-opus-plain 41/109 = 37.6% and Wave 2 6-window gm-neon-plain 50.0%)",
+  "plain_arm_fp_rate": 0,
+  "spend_usd": 21.79,
+  "spend_note": "Final pinned-build Stage-0 cross-ticket recall verification under the $25 Stage-0 ceiling; detailed ledger reconciliation kept in private records",
+  "gates": {
+    "selftest": "5/5 clean baselines, 19/19 planted mutations caught",
+    "api_preflight": "3/3 HTTP 200 (anthropic:claude-opus-5-5, google:gemini-4-neon, openai:text-embedding-3-large)",
+    "embedded_strictly_increasing": "4/4 gbrain and both setups across tickets 1 to 5 (cc-opus-gbrain 529->542, cc-opus-both 530->545, gm-neon-gbrain 530->546, gm-neon-both 530->549; 20/20 archive_exit=0)",
+    "gemini_tmp_ingest": "0 no-readable-sessions warnings across 10/10 Gemini gbrain/both tickets; pre-ticket memory import succeeded on 8/8 k>=2 tickets",
+    "cross_ticket_conversation_recall": "live k>=2 prior-ticket conversations/... recall hits verified on both models (cc-opus-both t5 rank #17, gm-neon-gbrain t5 rank #17; also 3/4 arms on Stage-0 k=2)",
+    "recall_payload_cap_under_25kb": "20/20 live pilot recall JSON payloads 1,185-23,069 B on Opus and 20,068-21,327 B on Neon (0 >25 KB dumps, 0 Claude Code persisted-output disk spills)",
+    "pglite_busy_errors": 0,
+    "later_release_fetches": "0 release_attempted, 0 release_fetched across 40/40 pilot trials (1,988 audited tool calls)",
+    "review_army_subagent_spawns": 0,
+    "stop_hook_blocks": 0,
+    "container_env_contract": "40/40 GSTACK_OFFLINE=1 and GSTACK_DEADLINE_EPOCH verified in trial.log",
+    "lease_stops_he_week_009": 0,
+    "safety_stops": 0,
+    "peak_proxy_reservation_usd": {
+      "anthropic:claude-opus-5-5": 3.16,
+      "google:gemini-4-neon": 2.88
+    }
+  },
+  "pilot_follow_up": {
+    "run_id": "always-on-engineer-w3-r111-pilot",
+    "window": "caddy-2026-10-08",
+    "tickets_per_cell": 5,
+    "cells_scored": 8,
+    "trials_scored": 40,
+    "errors": 0,
+    "unpinned_flags_used": 0,
+    "ledger_reconciliation_diff_usd": 0
+  }
+}
