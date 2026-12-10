@@ -62,7 +62,7 @@ Options:
   --adapter <builtin-or-cmd> Built-in adapter (mock, mock-overspend with --mock) or custom harness command/script.
   --suite <name>             Task subset: quick (all 10, default), coding (4), memory (2), context (2), review (2).
   --cap <usd>                Hard USD spend cap enforced by the local metering proxy + SQLite ledger (required).
-  --model <provider:model>   Canonical model id (default: ${DEFAULT_QUICK_EVAL_MODEL}).
+  --model <provider:model>   Canonical model id: anthropic:*, openai:*, google:*, xai:*, or openrouter:* (default: ${DEFAULT_QUICK_EVAL_MODEL}).
   --dry-run                  Run keyless preflight ($0): selftest, sandbox hygiene, pack, adapter, and cost projection.
   --mock                     Run full local simulation through the real HTTP metering proxy + SQLite ledger ($0).
   --out <dir>                Output directory for scorecard.md, scorecard.json, proxy log, and ledger.

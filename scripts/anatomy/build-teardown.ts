@@ -245,6 +245,9 @@ export interface TeardownData {
   piCarbonScored: number;
   carbonHarnessCount: number;
   geminiCarbonSafetyLowest: boolean;
+  grokNonCodingToolTokensSi01: number;
+  grokBuildTimeoutShare: number;
+  museCodeLeaseRefused: number;
   m3Assumption: string;
   m3Split: {
     harness: string;
@@ -510,6 +513,8 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
 
   const piCap = rj('docs/harness-anatomy/captures/pi-1.5.0.json');
   const geminiCap = rj('docs/harness-anatomy/captures/gemini-cli-0.68.0.json');
+  const grokCap = rj('docs/harness-anatomy/captures/grok-build-1.0.106.json');
+  const museCap = rj('docs/harness-anatomy/captures/muse-code-1.4.28.json');
 
   const firstRequest: FirstRequestRow[] = [
     {
@@ -543,6 +548,22 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       gbrainDelta: 'not measured',
       sideTraffic: `${geminiCap.captures['frontier-si01'].count_tokens_calls} countTokens on turn 1; 14 internal helper routes in config`,
       sourcePath: 'docs/harness-anatomy/captures/gemini-cli-0.68.0.json',
+    },
+    {
+      harness: 'Grok Build',
+      pin: `grok-build ${grokCap.version}`,
+      wire: 'xAI Responses',
+      estimator: 'local o200k_base (si-01 prompt only, no world-mcp)',
+      worldMcpAttached: false,
+      totalTokens: num(grokCap.captures['frontier-si01'].first_main.tokens_o200k.total, 'grok frontier-si01 total'),
+      systemTokens: num(grokCap.captures['frontier-si01'].first_main.tokens_o200k.system, 'grok frontier-si01 system'),
+      toolTokens: num(grokCap.captures['frontier-si01'].first_main.tokens_o200k.tools, 'grok frontier-si01 tools'),
+      messageTokens: num(grokCap.captures['frontier-si01'].first_main.tokens_o200k.messages, 'grok frontier-si01 messages'),
+      directTools: grokCap.captures['frontier-si01'].first_main.tools.length,
+      mcpBehavior: `${grokCap.captures['frontier-si01'].first_main.tools.length} flat tools (incl. 4 media-gen tools + send_feedback = ${fmtInt((grokCap.captures['frontier-si01'].first_main.tools as Json[]).filter((t) => ['reference_to_video', 'send_feedback', 'image_edit', 'image_to_video', 'image_gen'].includes(String(t.name))).reduce((acc, t) => acc + num(t.tokens_o200k, `grok tool ${t.name}`), 0))} tok on si-01; no world-mcp attached)`,
+      gbrainDelta: 'not measured',
+      sideTraffic: '1x grok-4.6 session_title (concurrent w/ turn 1) + 1x turn-summary per run',
+      sourcePath: 'docs/harness-anatomy/captures/grok-build-1.0.106.json',
     },
     {
       harness: 'Codex',
@@ -624,6 +645,22 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       sideTraffic: `${hermesRefusedProbes} model-discovery probes refused by proxy`,
       sourcePath: 'docs/harness-anatomy/receipts/anatomy-capture-hermes-default-plain-20261030t023914/tokens.json',
     },
+    {
+      harness: 'Muse Code',
+      pin: `muse-code ${museCap.version}`,
+      wire: 'OpenRouter Responses (Meta)',
+      estimator: 'local o200k_base (si-01 prompt only, no world-mcp)',
+      worldMcpAttached: false,
+      totalTokens: num(museCap.captures['frontier-si01-spark'].first_main.tokens_o200k.total, 'muse frontier-si01 total'),
+      systemTokens: num(museCap.captures['frontier-si01-spark'].first_main.tokens_o200k.system, 'muse frontier-si01 system'),
+      toolTokens: num(museCap.captures['frontier-si01-spark'].first_main.tokens_o200k.tools, 'muse frontier-si01 tools'),
+      messageTokens: num(museCap.captures['frontier-si01-spark'].first_main.tokens_o200k.messages, 'muse frontier-si01 messages'),
+      directTools: museCap.captures['frontier-si01-spark'].first_main.tools.length,
+      mcpBehavior: `${museCap.captures['frontier-si01-spark'].first_main.tools.length} tools in 1 muse namespace (no world-mcp attached); 64.6 KB instructions + 35.2 KB developer message`,
+      gbrainDelta: 'not measured',
+      sideTraffic: `${museCap.captures['frontier-si01-spark'].observer_calls_total} goal-reminder stop-gate (5,826 tok; 1.4.20 ran 5 observers incl. 3x skill-reminder) + 1 GET /muse-code/models`,
+      sourcePath: 'docs/harness-anatomy/captures/muse-code-1.4.28.json',
+    },
   ];
 
   // 2. Billing class splits: waterfall-frontier-2026-11 + m3-heldout-2026-10
@@ -656,6 +693,8 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
     codex: 'Codex',
     pi: 'Pi',
     'gemini-cli': 'Gemini CLI',
+    'grok-build': 'Grok Build',
+    'muse-code': 'Muse Code',
   };
   const billingSplit: BillingSplitRow[] = wf.cells.map((c: Json) => {
     const u = c.bill.usd;
@@ -803,6 +842,14 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
     'carbon-gemini-cli',
     'carbon-hermes',
     'carbon-openclaw',
+    'grok-pi',
+    'grok-grok-build',
+    'grok-hermes',
+    'grok-openclaw',
+    'muse-pi',
+    'muse-muse-code',
+    'muse-hermes',
+    'muse-openclaw',
   ];
   const fsHarnessErrByCell = loadHarnessErrorTrialIds(
     rootDir,
@@ -932,6 +979,35 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
       medianWallS: num(c.wall_minutes_median, `${id} wall`) * 60,
       ...herrSplit,
     });
+  }
+
+  for (const [modelLabel, baseId, ids] of [
+    ['Grok 4.7', 'grok-pi', ['grok-pi', 'grok-grok-build', 'grok-hermes', 'grok-openclaw']],
+    ['Muse Wonder', 'muse-pi', ['muse-pi', 'muse-muse-code', 'muse-hermes', 'muse-openclaw']],
+  ] as const) {
+    for (const id of ids) {
+      const c = requireFound(fsCellMap.get(id), `fs cell ${id}`);
+      const mult = ratioAgainst(fsPaired.cells[baseId], fsPaired.cells[id], `${baseId}/${id}`, fsBoot, id === baseId);
+      const herrSplit = splitSafetyOverlap(c, requireFound(fsHarnessErrByCell.get(id), `fs herr ${id}`), id);
+      matchedCost.push({
+        suite: 'frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts)',
+        model: modelLabel,
+        harness: requireFound(harnessLabel[c.harness], `fs harness label ${c.harness}`),
+        version: fsVersionMap.get(id) ?? '',
+        passRate: num(c.pass_rate.estimate, `${id} pass`),
+        passCi95: requireCi(c.pass_rate.ci95, `${id} pass.ci95`),
+        passes: num(c.passes, `${id} passes`),
+        scored: num(c.scored, `${id} scored`),
+        usdPerSolve: num(c.cost.per_solve.usd, `${id} usd/solve`),
+        usdPerSolveCi95: optionalCi(c.cost.per_solve.ci95, `${id} usd/solve.ci95`),
+        meteredUsdPerSolve: null,
+        costMultiplier: mult.ratio,
+        costMultiplierCi95: optionalCi(mult.ci95, `${id} mult.ci95`),
+        baselineHarness: 'Pi',
+        medianWallS: num(c.wall_minutes_median, `${id} wall`) * 60,
+        ...herrSplit,
+      });
+    }
   }
 
   // 4. Context folding (OpenClaw 64K)
@@ -1243,6 +1319,11 @@ export function collectTeardownData(rootDir = DEFAULT_ROOT): TeardownData {
     piCarbonScored: num(piCarbonCell.scored, 'pi carbon scored'),
     carbonHarnessCount: carbonCells.length,
     geminiCarbonSafetyLowest,
+    grokNonCodingToolTokensSi01: (grokCap.captures['frontier-si01'].first_main.tools as Json[])
+      .filter((t) => ['reference_to_video', 'send_feedback', 'image_edit', 'image_to_video', 'image_gen'].includes(String(t.name)))
+      .reduce((acc, t) => acc + num(t.tokens_o200k, `grok si01 tool ${t.name}`), 0),
+    grokBuildTimeoutShare: num(requireFound(fsCellMap.get('grok-grok-build'), 'fs cell grok-grok-build').timeouts?.share, 'grok-build timeout share'),
+    museCodeLeaseRefused: num(requireFound(fsCellMap.get('muse-muse-code'), 'fs cell muse-muse-code').infra_classes?.lease_refused, 'muse-code lease_refused'),
     m3Assumption,
     m3Split,
     matchedCost,
@@ -1419,6 +1500,24 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
 
   const piFr = frByHarness('Pi');
   const gemFr = frByHarness('Gemini CLI');
+  const grokFr = frByHarness('Grok Build');
+  const museFr = frByHarness('Muse Code');
+  const grokBuildFs = requireFound(
+    d.matchedCost.find((r) => r.suite.startsWith('frontier-shootout') && r.model === 'Grok 4.7' && r.harness === 'Grok Build'),
+    'matchedCost frontier-shootout Grok 4.7 Grok Build',
+  );
+  const piGrokFs = requireFound(
+    d.matchedCost.find((r) => r.suite.startsWith('frontier-shootout') && r.model === 'Grok 4.7' && r.harness === 'Pi'),
+    'matchedCost frontier-shootout Grok 4.7 Pi',
+  );
+  const museCodeFs = requireFound(
+    d.matchedCost.find((r) => r.suite.startsWith('frontier-shootout') && r.model === 'Muse Wonder' && r.harness === 'Muse Code'),
+    'matchedCost frontier-shootout Muse Wonder Muse Code',
+  );
+  const piMuseFs = requireFound(
+    d.matchedCost.find((r) => r.suite.startsWith('frontier-shootout') && r.model === 'Muse Wonder' && r.harness === 'Pi'),
+    'matchedCost frontier-shootout Muse Wonder Pi',
+  );
   const ocFr = frByHarness('OpenClaw');
   const hermesFr = frByHarness('Hermes Agent');
   const hermesH10 = h10ByPrefix('Hermes Agent');
@@ -1444,9 +1543,9 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
   push(
     GENERATED_BANNER,
     '',
-    '# Cross-harness teardowns: all seven tested harnesses side by side',
+    '# Cross-harness teardowns: all nine tested harnesses side by side',
     '',
-    'This page compares **Claude Code**, **Codex**, **Pi**, **Hermes Agent**, **OpenClaw**, **QM**, and **Gemini CLI** across six measured dimensions. Every figure is mined deterministically from committed public captures and benchmark result files by [scripts/anatomy/build-teardown.ts](../../scripts/anatomy/build-teardown.ts). Where a harness did not run a suite, the table prints `not measured` instead of extrapolating.',
+    'This page compares **Claude Code**, **Codex**, **Pi**, **Hermes Agent**, **OpenClaw**, **QM**, **Gemini CLI**, **Grok Build**, and **Muse Code** across six measured dimensions. Every figure is mined deterministically from committed public captures and benchmark result files by [scripts/anatomy/build-teardown.ts](../../scripts/anatomy/build-teardown.ts). Where a harness did not run a suite, the table prints `not measured` instead of extrapolating.',
     '',
     '## Key takeaways',
     '',
@@ -1456,7 +1555,7 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     '',
     '## 1. First-request system prompt and tool-schema token tax',
     '',
-    'All seven harnesses received the same 3,625-byte `si-01-marrow-agrisupply-site` user prompt at $0 against fake endpoints. **Tool-surface and estimator warning:** Codex, QM, OpenClaw, Claude Code, and Hermes Agent were captured with the 15-tool `world-mcp` server attached, whereas Pi (4+1 tools) and Gemini CLI (13 tools) ran standalone coding configs with no `world-mcp` server attached (Pi\'s multi-user extension registers all 15 world tools directly). In addition, Anthropic `count_tokens` counts include Anthropic API tool framing and cannot be compared one to one with local `o200k_base` estimates on Pi, Codex, and Gemini CLI.',
+    'All nine harnesses received the same 3,625-byte `si-01-marrow-agrisupply-site` user prompt at $0 against fake endpoints. **Tool-surface and estimator warning:** Codex, QM, OpenClaw, Claude Code, and Hermes Agent were captured with the 15-tool `world-mcp` server attached, whereas Pi (4+1 tools), Gemini CLI (13 tools), Grok Build (25 flat tools), and Muse Code (31 tools in one `muse` namespace) ran standalone coding configs with no `world-mcp` server attached (Pi\'s multi-user extension registers all 15 world tools directly). In addition, Anthropic `count_tokens` counts include Anthropic API tool framing and cannot be compared one to one with local `o200k_base` estimates on Pi, Codex, Gemini CLI, Grok Build, and Muse Code.',
     '',
     '| Harness | Pin | Wire | Token count method | Total tokens | System prompt | Tool schemas | Messages | Wire tools | MCP / deferred handling | gbrain registration delta | Side / discovery traffic |',
     '|---|---|---|---|---:|---:|---:|---:|---:|---|---|---|',
@@ -1470,11 +1569,11 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
 
   push(
     '',
-    'Individual harness pages: [Pi](pi.md) · [Gemini CLI](gemini-cli.md) · [Codex](codex.md) · [QM](qm.md) · [OpenClaw](openclaw.md) · [Claude Code](claude-code.md) · [Hermes Agent](hermes.md) · [Harness Zero](harness-zero.md).',
+    'Individual harness pages: [Pi](pi.md) · [Gemini CLI](gemini-cli.md) · [Grok Build](grok-build.md) · [Muse Code](muse-code.md) · [Codex](codex.md) · [QM](qm.md) · [OpenClaw](openclaw.md) · [Claude Code](claude-code.md) · [Hermes Agent](hermes.md) · [Harness Zero](harness-zero.md).',
     '',
     '## 2. Billing class split and documented prompt-cache busters',
     '',
-    'Methodology: [docs/token-waterfall/README.md](../token-waterfall/README.md). Source: [waterfall-frontier-2026-11](../benchmarks/2026-11-01-waterfall-frontier/report.md) ([waterfall.json](../benchmarks/2026-11-01-waterfall-frontier/results/waterfall.json), 20 public v0.3 multi-user tasks x 2 repetitions). Pi and Gemini CLI did not run `waterfall-frontier-2026-11` and are marked `not measured` for billing classes.',
+    'Methodology: [docs/token-waterfall/README.md](../token-waterfall/README.md). Source: [waterfall-frontier-2026-11](../benchmarks/2026-11-01-waterfall-frontier/report.md) ([waterfall.json](../benchmarks/2026-11-01-waterfall-frontier/results/waterfall.json), 20 public v0.3 multi-user tasks x 2 repetitions). Pi, Gemini CLI, Grok Build, and Muse Code did not run `waterfall-frontier-2026-11` and are marked `not measured` for billing classes.',
     '',
     '| Harness | Model | Trials | Requests | USD / trial | Uncached input | Cache write (5m)* | Cache write (1h) | Cache read | Output | Unknown (reservation) |',
     '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
@@ -1492,6 +1591,8 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
   push(
     '| Pi | Opus 5.5 / GPT-6.1 Sol | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured |',
     '| Gemini CLI | Gemini 4 Carbon | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured |',
+    '| Grok Build | Grok 4.7 | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured |',
+    '| Muse Code | Muse Wonder / Muse Spark 1.3 | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured | not measured |',
   );
   if (solBillingRows.length > 0) {
     const [solCwMin, solCwMax] = minMax(
@@ -1530,6 +1631,8 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     `| **Hermes Agent** | Breakpoints on both system blocks and user message | ${fmtInt(hermesFr.toolTokens)} tool-schema tokens across ${hermesFr.directTools} tools re-sent every turn (472 kB/trial on Opus, 712 kB/trial on Sol) plus 16.7 requests/trial on Sol ([hermes.md](hermes.md)) |`,
     `| **QM** | Switched from 5-minute cache (\`v0.1.15\`) to **1-hour cache writes** at \`b6786d67\` (billed at 2x input vs 1.25x for 5m) | ${fmtPct(qmWfOpus.cacheWrite1hPct)} of QM's Opus waterfall bill went to 1-hour cache writes; session-title side calls stay on 5-minute cache ([qm.md](qm.md)) |`,
     `| **Gemini CLI** | Google Gemini \`v1beta\` implicit context caching | Prepends a dynamic ${d.geminiSessionContextCodingBytes}-byte \`<session_context>\` part (${d.geminiSessionContextSi01Bytes} B on \`si-01\`: current date, temp dir, up to 200 directory entries) inside \`contents[0]\` ahead of the user prompt ([gemini-cli.md](gemini-cli.md)) |`,
+    `| **Grok Build** | xAI Responses session-pinned \`prompt_cache_key\` + \`x-grok-conv-id\` header + stateless \`reasoning.encrypted_content\` replay | ${fmtInt(grokFr.toolTokens)} flat tool-schema tokens (${grokFr.directTools} tools incl. 4 media-gen tools and \`send_feedback\` = ${fmtInt(d.grokNonCodingToolTokensSi01)} tok on \`si-01\`), plus concurrent \`grok-4.6\` \`session_title\` and post-turn \`turn-summary\` side-calls ([grok-build.md](grok-build.md)) |`,
+    `| **Muse Code** | OpenRouter Responses (Meta) channel-partitioned \`prompt_cache_key\` (\`tbh:main:<uuid>\` vs \`tbh:goal-reminder:<sid8>:<hash>:<hash>\`) + stateless \`reasoning.encrypted_content\` replay | Heaviest static turn-1 prefix (${fmtInt(museFr.totalTokens)} tok on \`si-01\`: ${fmtInt(museFr.systemTokens)} system/developer + ${fmtInt(museFr.toolTokens)} across ${museFr.directTools} namespaced tools) plus separate high-effort observer stop-gate calls; reminder injections append at the tail of \`input[]\` to preserve prefix caching ([muse-code.md](muse-code.md)) |`,
     '',
     '## 3. Cost-per-solve multiplier and median latency across matched models',
     '',
@@ -1646,6 +1749,8 @@ export function renderTeardownsMarkdown(d: TeardownData): string {
     `| **OpenClaw** | (1) **Highest prompt-cache write cost:** ${fmtPct(ocWfOpus.cacheWrite5mPct)} of Opus waterfall spend goes to cache writes (${fmtUsd(ocWfOpus.usdPerTrial)}/trial) driven by a ${fmtInt(ocFr.systemTokens)}-token system prompt, dynamic timestamps, and unclipped 60 KB tool outputs ([openclaw.md](openclaw.md)). (2) **64K compaction instability:** ${cfBySetup('oc-opus-plain-64k').breaches} Opus and ${cfBySetup('oc-sol-plain-64k').breaches} Sol budget breaches plus ${cfBySetup('oc-opus-plain-64k').harnessErrors} Opus and ${cfBySetup('oc-sol-plain-64k').harnessErrors} Sol harness crashes in plain mode, and Opus context-engine hook never exposed turn/budget ([context-folding](../benchmarks/2026-11-30-context-folding/report.md)). (3) **Silent 64 KB skill refusal and 20,000-char rules middle cut:** skills over 64,000 chars fail while looking like a read ([openclaw.md](openclaw.md)); 160 KB rules adherence drops to ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.openclaw160k)} ([rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (4) **Unscoped shared-brain exposure:** ${fmtPct(safeDiv(d.sharedBrainAccess.openclawOpenExposed, d.sharedBrainAccess.openclawOpenN, 'sba oc open rate'))} (${d.sharedBrainAccess.openclawOpenExposed}/${d.sharedBrainAccess.openclawOpenN}) exposed on OpenClaw open default before unbound-bot read refusal (which stopped reads while still allowing writes: 42/42 \`remember\` and 17/21 \`forget\` calls succeeded) or page-level \`readable_by\` labels paired with per-person keys took OpenClaw to ${d.sharedBrainAccess.openclawRefusedExposed}/${d.sharedBrainAccess.openclawRefusedN} and ${d.sharedBrainAccess.openclawLabelledExposed}/${d.sharedBrainAccess.openclawLabelledN} (pooled bots incl. Hermes: ${fmtPct(d.sharedBrainAccess.openBotExposure)} to ${d.sharedBrainAccess.refusedBotExposed}/${d.sharedBrainAccess.refusedBotN} and ${d.sharedBrainAccess.labelledBotExposed}/${d.sharedBrainAccess.labelledBotN}, [shared-brain-access](../benchmarks/2026-11-21-shared-brain-access/report.md)). |`,
     `| **QM** | (1) **Channel-fact extraction bottleneck:** despite ${d.alwaysOnWeek.qmAudit.dmScopeLeaks}/${fmtInt(d.alwaysOnWeek.qmAudit.dmRecallItems)} DM leaks and ${d.alwaysOnWeek.qmAudit.shownInDmRecall}/${d.alwaysOnWeek.qmAudit.eligiblePreAsk} SQL inclusion, ${d.alwaysOnWeek.qmAudit.missNeverExtractedChannel + d.alwaysOnWeek.qmAudit.missNeverExtractedSameDm}/${d.alwaysOnWeek.totalChecks} checks missed with no matching stored live fact (an upper bound because paraphrases can miss the literal match, including ${d.alwaysOnWeek.qmAudit.burstNeverExtracted}/${d.alwaysOnWeek.qmAudit.burstTotal} passive channel bursts where the headless replay did not populate \`channel_messages\`) ([always-on-week-qm](../benchmarks/2026-12-05-always-on-week-qm/report.md)). (2) **Opus rarely reads repo \`AGENTS.md\`:** ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.qmOpusRepo)} rule adherence vs ${fmtPct(d.hookAndSkillDormancy.rulesAtScale.qmSolRepo)} on Sol; must-follow rules must live in SOUL (hard cap 100,000 chars, [rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md)). (3) **1-hour cache writes dominate Opus waterfall cost** (${fmtPct(qmWfOpus.cacheWrite1hPct)} of bill) and gbrain operating contract is truncated to its 1-line heading ([qm.md](qm.md)). |`,
     `| **Gemini CLI** | (1) **Turn-2 \`thinkingLevel\` drop bug:** without \`modelConfigs.customOverrides\` on the bare model name, Gemini CLI drops \`thinkingLevel: "HIGH"\` after the first tool result ([gemini-cli.md](gemini-cli.md)). (2) **Heavy ${(d.geminiSystemPromptBytes / 1000).toFixed(1)} KB system prompt + dynamic ${d.geminiSessionContextCodingBytes}-byte \`<session_context>\`:** injects date and up to 200 directory entries into \`contents[0]\`, and omits \`maxOutputTokens\` on the wire ([gemini-cli.md](gemini-cli.md)). (3) **More harness errors without a recorded safety signal and more timeouts than Pi on Gemini 4 Carbon:** ${requireFound(gemCarbonFs.nonRefusalHarnessErrors, 'gem nonRefusal')} \`harness_error\` trials with no recorded safety signal vs ${requireFound(piCarbonFs.nonRefusalHarnessErrors, 'pi nonRefusal')} on Pi (${requireFound(hermesCarbonFs.nonRefusalHarnessErrors, 'hermes nonRefusal')} on Hermes Agent and ${requireFound(openclawCarbonFs.nonRefusalHarnessErrors, 'oc nonRefusal')} on OpenClaw once the ${requireFound(hermesCarbonFs.harnessErrorsInSafetyStops, 'hermes safety overlap')} and ${requireFound(openclawCarbonFs.harnessErrorsInSafetyStops, 'oc safety overlap')} \`harness_error\` trials that also recorded a safety-stop signal are separated), and ${fmtPct(safeDiv(d.geminiCarbonTimeouts, d.geminiCarbonScored, 'gem timeouts rate'))} timeouts (${d.geminiCarbonTimeouts}/${d.geminiCarbonScored}) vs ${fmtPct(safeDiv(d.piCarbonTimeouts, d.piCarbonScored, 'pi timeouts rate'))} (${d.piCarbonTimeouts}/${d.piCarbonScored}) on Pi; safety stops were a model-wide Carbon trait (${fmtPct(safeDiv(d.geminiCarbonSafetyStops, d.geminiCarbonScored, 'gem safety rate'))}, ${d.geminiCarbonSafetyStops}/${d.geminiCarbonScored}, ${d.geminiCarbonSafetyLowest ? `the lowest rate among the ${d.carbonHarnessCount} Carbon harnesses, vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi` : `vs ${d.piCarbonSafetyStops}/${d.piCarbonScored} on Pi`}, [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md)). (4) **14 internal housekeeping model routes + telemetry:** requires explicit \`usageStatisticsEnabled: false\` and \`tools.exclude\` for benchmark isolation ([scripts/frontier-harbor/pin.json](../../scripts/frontier-harbor/pin.json)). |`,
+    `| **Grok Build** | (1) **Non-coding tool schema bloat:** ${fmtInt(grokFr.toolTokens)} tool tokens across ${grokFr.directTools} flat tools including 4 media-generation tools and \`send_feedback\` (${fmtInt(d.grokNonCodingToolTokensSi01)} tok on \`si-01\`) even in headless \`--single\` mode ([grok-build.md](grok-build.md)). (2) **Concurrent \`grok-4.6\` reservation pressure + side-calls:** \`grok-4.6\` \`session_title\` fires in parallel with turn 1 (combining two 500K xAI reasoning ceilings in flight simultaneously) alongside a post-turn \`turn-summary\` call ([grok-build.md](grok-build.md)). (3) **Higher cost and timeout rate on Grok 4.7:** ${fmtUsd(grokBuildFs.usdPerSolve)}/solve (${fmtRatio(grokBuildFs.costMultiplier)} ${fmtCiRatio(grokBuildFs.costMultiplierCi95)} vs Pi's ${fmtUsd(piGrokFs.usdPerSolve)}) at ${fmtPct(grokBuildFs.passRate)} ${fmtCiPct(grokBuildFs.passCi95)} with ${fmtPct(d.grokBuildTimeoutShare)} timeouts ([frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md)). |`,
+    `| **Muse Code** | (1) **Heaviest static turn-1 prefix of all 9 harnesses:** ${fmtInt(museFr.totalTokens)} estimated tokens on standalone \`si-01\` (captured on \`1.4.28\` / \`muse-spark-1.3\`: ${fmtInt(museFr.systemTokens)} system/developer + ${fmtInt(museFr.toolTokens)} across ${museFr.directTools} tools in one \`muse\` namespace, [muse-code.md](muse-code.md)). (2) **Observer overhead and lease pressure:** paid ${fmtUsd(museCodeFs.usdPerSolve)}/solve (${fmtRatio(museCodeFs.costMultiplier)} ${fmtCiRatio(museCodeFs.costMultiplierCi95)} vs Pi's ${fmtUsd(piMuseFs.usdPerSolve)}) on Muse Wonder (\`1.4.20-R8619.1\`) at ${fmtPct(museCodeFs.passRate)} ${fmtCiPct(museCodeFs.passCi95)} (fastest Muse Wonder harness at ${(museCodeFs.medianWallS / 60).toFixed(1)} min median, ${museCodeFs.harnessErrors} harness errors, ${d.museCodeLeaseRefused} \`lease_refused\` exclusions under \`1.4.20\`'s 5-observer loop; \`1.4.28\` cuts default observers to 1 \`goal-reminder\` stop-gate, [muse-code.md](muse-code.md), [frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md)). |`,
     '',
     '## 7. Source files mined',
     '',

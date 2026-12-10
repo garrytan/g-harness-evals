@@ -1,5 +1,5 @@
 /**
- * The real Grok Build against the metering proxy's xai route, keyless: Grok Build 1.0.77 with the config.toml
+ * The real Grok Build against the metering proxy's xai route, keyless: Grok Build 1.0.106 with the config.toml
  * Harbor 0.24.0's GrokBuild class writes (telemetry and codebase upload off, web search off) plus our overlay
  * (frontier_settings.py grok_config: the cell model and the session-title model on the proxy's xai route, on Responses,
  * with the window, output cap and effort menu), run the way Harbor runs it (--single, --always-approve, streaming JSON,
@@ -57,7 +57,9 @@ function run(name: string, prompt: string) {
   const dir = join(tmp, name);
   mkdirSync(join(dir, 'home/.grok'), { recursive: true });
   mkdirSync(join(dir, 'work'), { recursive: true });
-  const lease = BudgetRun.openLease({ runId: 'grok-build-' + name, leaseUsd: 5, ledgerPath: join(dir, 'lease.sqlite') });
+  // Grok Build 1.0.106 dispatches the grok-4.6 session_title call concurrently with turn 1, so both xAI
+  // reasoning reservations ($3.81 + $3.01) can be in flight together; give the test lease $10.
+  const lease = BudgetRun.openLease({ runId: 'grok-build-' + name, leaseUsd: 10, ledgerPath: join(dir, 'lease.sqlite') });
   const usageLog = join(dir, 'usage.ndjson');
   const proxy = new MeteringProxy({ upstream: { xai: 'http://127.0.0.1:' + fake.port + '/xai' },
     policy: { lease, env: { XAI_API_KEY: 'placeholder-xai' }, usageLog, maxOutputTokens: 128_000, refuseHostedTools: true } });
@@ -86,7 +88,7 @@ function run(name: string, prompt: string) {
   });
 }
 
-describe.skipIf(!runnable)('Grok Build 1.0.77 through the proxy to the fake xAI', () => {
+describe.skipIf(!runnable)('Grok Build 1.0.106 through the proxy to the fake xAI', () => {
   test('a multi-turn tool loop on Responses: effort high on every agent request, each encrypted reasoning item sent back byte for byte, no stored conversation', async () => {
     const r = await run('loop', 'Run the probe commands you are given, then stop.');
     const agent = r.upstream.filter((u) => u.path === '/xai/v1/responses' && u.body.model === 'grok-4.7' && (u.body.tools ?? []).length > 0);

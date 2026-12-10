@@ -12,6 +12,7 @@
  * Every key is a placeholder or a random canary, and every spawned process gets an environment built from scratch.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -55,12 +56,12 @@ describe('the proxy\'s OpenRouter route for Muse Code', () => {
   const post = (body: Json) => fetch('http://127.0.0.1:' + proxy.port + '/t/openrouter/v1/responses', { method: 'POST', headers: { authorization: 'Bearer ' + TOKEN, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const request = { model: 'meta/muse-wonder', store: false, include: ['reasoning.encrypted_content'], reasoning: { effort: 'high', summary: 'auto' }, input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }] };
 
-  test('GET /muse-code/models at the root answers the one-model catalog itself: nothing forwarded, nothing metered, no token needed', async () => {
+  test('GET /muse-code/models at the root answers the Muse catalog itself: nothing forwarded, nothing metered, no token needed', async () => {
     const [before, lines] = [seen.length, usage().length];
     const res = await fetch('http://127.0.0.1:' + proxy.port + '/muse-code/models');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(MUSE_CODE_CATALOG);
-    expect(MUSE_CODE_CATALOG).toEqual({ data: [{ id: 'meta/muse-wonder' }] });
+    expect(MUSE_CODE_CATALOG).toEqual({ data: [{ id: 'meta/muse-wonder' }, { id: 'meta/muse-spark-1.3' }] });
     expect(seen.length).toBe(before);
     expect(usage().length).toBe(lines);
   });
@@ -93,7 +94,7 @@ describe('the proxy\'s OpenRouter route for Muse Code', () => {
     const res = await fetch('http://127.0.0.1:' + proxy.port + '/d/openrouter/v1/responses', { method: 'POST', headers: { authorization: 'Bearer ' + TOKEN.replace('t.', 'd.'), 'content-type': 'application/json' },
       body: JSON.stringify({ ...request, model: 'deepseek/deepseek-v4.1-flash-1017' }) });
     expect(res.status).toBe(403);
-    expect(await res.text()).toContain('allowlisted only for the Muse Code catalog (meta/muse-wonder)');
+    expect(await res.text()).toContain('allowlisted only for the Muse Code catalog (meta/muse-wonder, meta/muse-spark-1.3)');
     expect(seen.length).toBe(before);
   });
 
@@ -121,8 +122,10 @@ describe('the proxy\'s OpenRouter route for Muse Code', () => {
 });
 
 const MUSE = process.env.HE_TEST_MUSE_BIN ?? '';
+const musePinSha = String((pin.harnesses['muse-code'] as { binary_sha256: string }).binary_sha256);
+const museShaMatches = !!MUSE && existsSync(MUSE) && createHash('sha256').update(readFileSync(MUSE)).digest('hex') === musePinSha;
 const netns = !!Bun.which('unshare') && !!(Bun.which('ip') ?? (existsSync('/usr/sbin/ip') ? '/usr/sbin/ip' : null));
-describe.skipIf(!MUSE || !existsSync(MUSE) || !netns)('the real Muse Code 1.4.20 through broker.ts and the proxy to the fake OpenRouter (keyless)', () => {
+describe.skipIf(!museShaMatches || !netns)('the real Muse Code 1.4.28 through broker.ts and the proxy to the fake OpenRouter (keyless)', () => {
   test('a streamed two-call bash loop: every replayed function call carries its reasoning item byte for byte, and the observers stay out of the agent loop', async () => {
     const dir = fresh('e2e');
     const ip = Bun.which('ip') ?? '/usr/sbin/ip';
@@ -145,8 +148,9 @@ describe.skipIf(!MUSE || !existsSync(MUSE) || !netns)('the real Muse Code 1.4.20
       expect(u.body.previous_response_id).toBeUndefined();
     }
     expect(main.map((u) => u.body.reasoning)).toEqual(Array(3).fill({ effort: 'high', summary: 'auto' }));
+    expect(observers).toHaveLength(1);
     for (const u of observers) {
-      expect(key(u)).toMatch(/^tbh:(skill|goal|verify)-reminder:/);
+      expect(key(u)).toMatch(/^tbh:goal-reminder:/);
       expect(u.body.tools).toEqual([expect.objectContaining({ type: 'namespace', name: 'muse', tools: [expect.objectContaining({ name: 'submit_reminder_decision' })] })]);
     }
     expect(main[0]!.body.tools).toEqual([expect.objectContaining({ type: 'namespace', name: 'muse', tools: expect.arrayContaining([expect.objectContaining({ type: 'function', name: 'bash' })]) })]);

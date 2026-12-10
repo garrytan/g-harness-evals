@@ -116,6 +116,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { RunnerError } from '../../runner/errors.ts';
+import { OPENROUTER_XAI_REASONING_CEILING, XAI_REASONING_CEILING } from '../../runner/ledger/budget-ledger.ts';
 import { CANONICAL_PRICING, priceAtPromptSize, priceOnDate } from '../../runner/pricing/model-pricing.ts';
 import { loadPin, sharedOrder, SOURCE_PIN_SCHEMA, type FrontierPin, type SourcePin } from './materialize.ts';
 import { checkCellGstack, checkPin, type CellGstack, type GstackPin } from './gstack-arm.ts';
@@ -237,7 +238,12 @@ export function perCallReserveUsd(model: string, pin: FrontierPin = loadPin(), a
   const price = priceOnDate(CANONICAL_PRICING[model] ?? fail('model ' + model + ' has no price in runner/pricing; a dated price file must add it before a cell can be planned'), at);
   const input = Math.ceil((spec.context_window * 4) / 3);
   const rates = priceAtPromptSize(price, input);
-  return (input * rates.input + spec.max_output_tokens * rates.output) / 1e6;
+  const xaiExtra = model.startsWith('xai:')
+    ? (XAI_REASONING_CEILING[model.slice(4)] ?? fail('model ' + model + ' has no XAI_REASONING_CEILING row in runner/ledger/budget-ledger.ts'))
+    : model.startsWith('openrouter:x-ai/')
+      ? (OPENROUTER_XAI_REASONING_CEILING[model.slice('openrouter:'.length)] ?? fail('model ' + model + ' has no OPENROUTER_XAI_REASONING_CEILING row in runner/ledger/budget-ledger.ts'))
+      : 0;
+  return (input * rates.input + (spec.max_output_tokens + xaiExtra) * rates.output) / 1e6;
 }
 
 export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
@@ -515,11 +521,21 @@ function doneRecords(files: string[]): Array<{ trial_id: string; cell: string; u
   return out;
 }
 
+/** Worst-case concurrent reservation for one in-flight trial of a cell (Grok Build fires its grok-4.6 session-title call concurrently with turn 1). */
+export function perTrialReserveUsd(cell: Pick<Cell, 'harness' | 'model'>, pin: FrontierPin = loadPin(), at = new Date()): number {
+  const main = perCallReserveUsd(cell.model, pin, at);
+  if (cell.harness === 'grok-build') {
+    const titleModel = 'xai:grok-4.6';
+    return main + (pin.models[titleModel] ? perCallReserveUsd(titleModel, pin, at) : main);
+  }
+  return main;
+}
+
 export function shardRows(plan: Plan, pin: FrontierPin = loadPin()): ShardRow[] {
   return plan.shards.map((s) => {
     const cells = plan.cells.filter((c) => s.cells.includes(c.id));
     const metered = cells.filter((c) => !UNMETERED.has(c.harness));
-    const floor = metered.length ? Math.ceil(atOnce(plan, cells.length) * Math.max(...metered.map((c) => perCallReserveUsd(c.model, pin))) * 100 - 1e-9) / 100 : 0;
+    const floor = metered.length ? Math.ceil(atOnce(plan, cells.length) * Math.max(...metered.map((c) => perTrialReserveUsd(c, pin))) * 100 - 1e-9) / 100 : 0;
     return { name: s.name, cells: s.cells, trials: cells.reduce((n, c) => n + c.attempts * c.task_ids.length, 0), lease_usd: s.lease_usd, floor_usd: floor };
   });
 }

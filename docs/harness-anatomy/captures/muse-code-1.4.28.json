@@ -1,0 +1,1940 @@
+{
+  "schema": "harness-anatomy-static-capture/1",
+  "harness": "muse-code",
+  "binary": "muse-x86-linux",
+  "version": "1.4.28-R10562.1",
+  "binary_sha256": "987080744b3928c3dd9b6ad1165632991b089c044609af7daec1efcd303d4202",
+  "binary_bytes": 469608824,
+  "licence": "proprietary (Meta)",
+  "captured_at": "2026-12-10",
+  "capture_method": "keyless loopback fake OpenRouter Responses endpoint ($0 paid API spend); real pinned muse 1.4.28-R10562.1 binary (and 1.4.20-R8619.1 baseline for observer-evolution delta) run with muse exec --json --yolo --user-input-auto-resolve --reasoning-effort high, MUSE_NO_AUTO_UPDATE=1, HTTPS_PROXY=http://127.0.0.1:1, and dummy META_API_KEY",
+  "token_estimators": {
+    "primary": "o200k_base (gpt-tokenizer 4.1.0, local estimate; not a Meta/OpenRouter provider count)",
+    "secondary": "chars/4 (Math.ceil(bytes / 4), local byte-length heuristic)"
+  },
+  "captures": {
+    "frontier-coding-spark": {
+      "label": "muse-code-1.4.28-spark-coding",
+      "scenario": "coding-short-prompt",
+      "prompt_kind": "45-byte coding instruction on meta/muse-spark-1.3 (reminders enabled)",
+      "config_note": "Harbor FrontierMuseCode + frontier_settings.muse_settings (web_search off, web_fetch off, telemetry off, reminders enabled)",
+      "wire": "openrouter-responses",
+      "path": "/v1/responses",
+      "exit": 0,
+      "requests_total": 4,
+      "catalog_probes": [
+        "/muse-code/models"
+      ],
+      "main_turns": 3,
+      "observer_calls_total": 1,
+      "first_main": {
+        "model": "meta/muse-spark-1.3",
+        "prompt_cache_key": "<tbh-main-uuid>",
+        "body_bytes": 158600,
+        "counted_bytes": 158359,
+        "instructions_bytes": 64641,
+        "system_or_developer_msg_bytes": 35217,
+        "system_bytes": 99858,
+        "tools_bytes": 58185,
+        "messages_bytes": 94,
+        "tokens_o200k": {
+          "total": 33282,
+          "system": 20889,
+          "tools": 12236,
+          "messages": 24,
+          "bytes_per_token": 4.758
+        },
+        "tokens_chars4": {
+          "total": 39590,
+          "system": 24965,
+          "tools": 14547,
+          "messages": 24
+        },
+        "settings": {
+          "model": "meta/muse-spark-1.3",
+          "max_output_tokens": 128000,
+          "stream": true,
+          "store": false,
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "include": [
+            "reasoning.encrypted_content"
+          ],
+          "tool_choice": null
+        },
+        "headers_observed": {
+          "user_agent": "muse-build/1.4.28 (non-interactive; linux-x86_64; build 6e0a20b82fdab9e08ea5fa21cb894d1ef1d7e14c)",
+          "has_x_grok_conv_id": false,
+          "has_session_id": false
+        },
+        "input_shape": [
+          {
+            "index": 0,
+            "type": "message",
+            "role": "developer",
+            "bytes": 35215,
+            "tokens_o200k": 7576
+          },
+          {
+            "index": 1,
+            "type": "message",
+            "role": "user",
+            "bytes": 92,
+            "tokens_o200k": 22
+          }
+        ],
+        "tools": [
+          {
+            "name": "muse.workflow",
+            "bytes": 17130,
+            "tokens_o200k": 3500,
+            "tokens_chars4": 4283,
+            "sha256": "7eb53df1eadf8470144f7cdfe11f907dffa8fb54e23bd3d749dd865cc3a94f15"
+          },
+          {
+            "name": "muse.read_file",
+            "bytes": 1106,
+            "tokens_o200k": 245,
+            "tokens_chars4": 277,
+            "sha256": "2fae417a1889f0d4471307051953a40f544f9ff663d665fb2ab3a063d28a0ecf"
+          },
+          {
+            "name": "muse.search",
+            "bytes": 3355,
+            "tokens_o200k": 738,
+            "tokens_chars4": 839,
+            "sha256": "4b969fd680a1b0f0d740aa153ec6504a5a3a63f5cd085d4a046f0d7e84b908f4"
+          },
+          {
+            "name": "muse.write_file",
+            "bytes": 963,
+            "tokens_o200k": 205,
+            "tokens_chars4": 241,
+            "sha256": "6637d64af20b9b321b5c2f3b064f64fd340360280bf05371170fe85bc74e7a80"
+          },
+          {
+            "name": "muse.edit_file",
+            "bytes": 877,
+            "tokens_o200k": 190,
+            "tokens_chars4": 220,
+            "sha256": "db3bda0e40208f21e389d4f9e518ccb04adc4eecba6ae0dc69bd9f905d97d55d"
+          },
+          {
+            "name": "muse.read_memory",
+            "bytes": 814,
+            "tokens_o200k": 175,
+            "tokens_chars4": 204,
+            "sha256": "6c0e9be5f741c4d0fa7601afad033c84db3c60da805112fdce168ae30db9e36e"
+          },
+          {
+            "name": "muse.add_memory",
+            "bytes": 979,
+            "tokens_o200k": 196,
+            "tokens_chars4": 245,
+            "sha256": "afb2eedfd821e038b03f9ad3f833ae56c387443a7f62e6b3dfbbe4a48fc1ca87"
+          },
+          {
+            "name": "muse.edit_memory",
+            "bytes": 768,
+            "tokens_o200k": 161,
+            "tokens_chars4": 192,
+            "sha256": "69c7e18c7c9401e603d644e4fa2878ee372b17c8f0010e05f755f0c233287f21"
+          },
+          {
+            "name": "muse.work_stop",
+            "bytes": 350,
+            "tokens_o200k": 77,
+            "tokens_chars4": 88,
+            "sha256": "1d1d7ae6f7fa08445cda2e1af4a9bc7da37a7c28b8ce1feb2b724d0b5607dd9d"
+          },
+          {
+            "name": "muse.work_list",
+            "bytes": 539,
+            "tokens_o200k": 118,
+            "tokens_chars4": 135,
+            "sha256": "cde38f96bb2d91b3ff465e75afd71028c3ca7f46d64c43ec4b98846873a57954"
+          },
+          {
+            "name": "muse.bash",
+            "bytes": 5963,
+            "tokens_o200k": 1280,
+            "tokens_chars4": 1491,
+            "sha256": "80c7b9a08e2a91dacaef920e68ec1e77218a78a532919f3e5a7e122cc6a454b8"
+          },
+          {
+            "name": "muse.bash_input",
+            "bytes": 2660,
+            "tokens_o200k": 544,
+            "tokens_chars4": 665,
+            "sha256": "73704227d332ffe3f6b5bb6b131590f3bb00323d21c7e40d654f9c2a0c5b68c4"
+          },
+          {
+            "name": "muse.monitor",
+            "bytes": 2502,
+            "tokens_o200k": 574,
+            "tokens_chars4": 626,
+            "sha256": "8d31ef239fe8867af0b20c169acefe3cec591e40bd215f676889d6f4ad3aefd3"
+          },
+          {
+            "name": "muse.cron_create",
+            "bytes": 1570,
+            "tokens_o200k": 342,
+            "tokens_chars4": 393,
+            "sha256": "efe049438e4b144a0474b493eebe2c7f7c96559692840ebc0b6785ca5aa5aa40"
+          },
+          {
+            "name": "muse.cron_delete",
+            "bytes": 325,
+            "tokens_o200k": 79,
+            "tokens_chars4": 82,
+            "sha256": "53d63a2afa2a3abe59b7f4383fcc59c3591808ae6d6c25a4f2a8fba975369ed7"
+          },
+          {
+            "name": "muse.cron_list",
+            "bytes": 255,
+            "tokens_o200k": 58,
+            "tokens_chars4": 64,
+            "sha256": "f77f275dfa118741c4e6cf5af35973c76bd65906a3a41905bfd315b97ed7b447"
+          },
+          {
+            "name": "muse.get_goal",
+            "bytes": 433,
+            "tokens_o200k": 98,
+            "tokens_chars4": 109,
+            "sha256": "41bc4c727480a114a0bb79b2d8cfe345cd16ef04ceea7a694af10e9160e6e589"
+          },
+          {
+            "name": "muse.create_goal",
+            "bytes": 521,
+            "tokens_o200k": 106,
+            "tokens_chars4": 131,
+            "sha256": "34af42096e7e3536b792b7a118c3f7f30a5122afc99001038b6e54da74fd1a6c"
+          },
+          {
+            "name": "muse.update_goal",
+            "bytes": 396,
+            "tokens_o200k": 84,
+            "tokens_chars4": 99,
+            "sha256": "74e0406335cc64262fbbd0a120fe8b976c4f911dec89b9796363639f6e524a32"
+          },
+          {
+            "name": "muse.report_progress",
+            "bytes": 1533,
+            "tokens_o200k": 345,
+            "tokens_chars4": 384,
+            "sha256": "517f21bc640c2fc62203e4b3bc6b58611317bcc740ae0b00939db772c0fd8ec0"
+          },
+          {
+            "name": "muse.request_user_input",
+            "bytes": 6979,
+            "tokens_o200k": 1447,
+            "tokens_chars4": 1745,
+            "sha256": "79563a8145a73a8b0e6d43679449d5dfcfcc62c5a4b521c581aad38c71ee3c2f"
+          },
+          {
+            "name": "muse.subagent_spawn",
+            "bytes": 2548,
+            "tokens_o200k": 536,
+            "tokens_chars4": 637,
+            "sha256": "e75d8feef207803b4265d8b3e96ba852658d0051d1ae2b94e9d6ceefa80fbc51"
+          },
+          {
+            "name": "muse.subagent_status",
+            "bytes": 423,
+            "tokens_o200k": 97,
+            "tokens_chars4": 106,
+            "sha256": "5b0e8ed37273ae4d222f8eb3918ef2ee0f2fa77e25967ca6ec11b2f59e65d4c6"
+          },
+          {
+            "name": "muse.subagent_send_message",
+            "bytes": 806,
+            "tokens_o200k": 182,
+            "tokens_chars4": 202,
+            "sha256": "37254760b51e110e845aee45842e9baf573f398f4c5640336d6bda56d3a1aa64"
+          },
+          {
+            "name": "muse.subagent_wait",
+            "bytes": 1199,
+            "tokens_o200k": 273,
+            "tokens_chars4": 300,
+            "sha256": "f05813f99e55e545eee14666e4a94b8a3dbd99d083c84614b11ee5ef39ecbe78"
+          },
+          {
+            "name": "muse.subagent_read_result",
+            "bytes": 478,
+            "tokens_o200k": 109,
+            "tokens_chars4": 120,
+            "sha256": "c84e6ef5b32f8b532c3ff055a1e94583c89d62277bb5e474c5681ae3cbd0a7a7"
+          },
+          {
+            "name": "muse.subagent_cancel",
+            "bytes": 496,
+            "tokens_o200k": 112,
+            "tokens_chars4": 124,
+            "sha256": "ede62c5569a96a11a14cce40bc3017da3a594b15b73191c403c41678ac9c7c82"
+          },
+          {
+            "name": "muse.read_skill",
+            "bytes": 344,
+            "tokens_o200k": 78,
+            "tokens_chars4": 86,
+            "sha256": "d24609fc0efa7467e98f75eb47bbf55cbd52ca0800e541818f37383105bf8b0b"
+          },
+          {
+            "name": "muse.work_status",
+            "bytes": 542,
+            "tokens_o200k": 115,
+            "tokens_chars4": 136,
+            "sha256": "996821c7a39359f8eae215f9c98495a59e4188d600524d4afcb981acc1616434"
+          },
+          {
+            "name": "muse.snooze_reminder",
+            "bytes": 694,
+            "tokens_o200k": 150,
+            "tokens_chars4": 174,
+            "sha256": "c8ddf1a6537758692f29301cb4e813cb290437a78562bb6e267cc8aa581750f2"
+          },
+          {
+            "name": "muse.write_todos",
+            "bytes": 1496,
+            "tokens_o200k": 323,
+            "tokens_chars4": 374,
+            "sha256": "cb7f7cc7863ffe257d472ac9dc2f4e22c010a68dd5a16b078cc4fee210208989"
+          }
+        ],
+        "digests": {
+          "request_body_sha256": "9afe13219cb04debf32322e2aee15efc9fb91e93c62002da9bcf02d01ce571a6",
+          "instructions_sha256": "3899ab2cdb6ee2a8cdc4b4c2250028dd95ba942677c7f2f0d9fb750bb66846bf",
+          "tools_sha256": "c1f9dd33a166ffd8e7ceeec8bf1e92f08e926d2043254acb0623f900b76131d0"
+        }
+      },
+      "observers": [
+        {
+          "seq": 5,
+          "observer_kind": "goal-reminder",
+          "cache_key_pattern": "tbh:goal-reminder:<sid8>:<hash>:<hash>",
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "max_output_tokens": 128000,
+          "body_bytes": 23708,
+          "system_bytes": 15839,
+          "tools_bytes": 1690,
+          "messages_bytes": 5805,
+          "tokens_o200k": {
+            "total": 5000,
+            "system": 3286,
+            "tools": 337,
+            "messages": 1328,
+            "bytes_per_token": 4.694
+          },
+          "tokens_chars4": {
+            "total": 5867,
+            "system": 3960,
+            "tools": 423,
+            "messages": 1452
+          },
+          "tool_name": "muse.submit_reminder_decision",
+          "required_fields": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "property_keys": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "instructions_sha256": "72eef93ddfac67174d2f771eb9b2852f062b024fa8a020e6a529c92c2715c2b0"
+        }
+      ],
+      "reminder_injection_verified": null,
+      "reasoning_replay_verified": {
+        "replayed_function_calls": 2,
+        "preceded_by_encrypted_reasoning": 2,
+        "namespace_folded_names": [
+          "muse.bash",
+          "muse.bash"
+        ]
+      }
+    },
+    "frontier-si01-spark": {
+      "label": "muse-code-1.4.28-spark-si01",
+      "scenario": "si-01-prompt-standalone",
+      "prompt_kind": "si-01-marrow-agrisupply-site composed prompt (no world-mcp attached)",
+      "config_note": "Same FrontierMuseCode coding config on si-01 user prompt text only (no world-mcp attached)",
+      "wire": "openrouter-responses",
+      "path": "/v1/responses",
+      "exit": 0,
+      "requests_total": 4,
+      "catalog_probes": [
+        "/muse-code/models"
+      ],
+      "main_turns": 3,
+      "observer_calls_total": 1,
+      "first_main": {
+        "model": "meta/muse-spark-1.3",
+        "prompt_cache_key": "<tbh-main-uuid>",
+        "body_bytes": 162157,
+        "counted_bytes": 161916,
+        "instructions_bytes": 64641,
+        "system_or_developer_msg_bytes": 35213,
+        "system_bytes": 99854,
+        "tools_bytes": 58185,
+        "messages_bytes": 3655,
+        "tokens_o200k": {
+          "total": 34093,
+          "system": 20879,
+          "tools": 12236,
+          "messages": 845,
+          "bytes_per_token": 4.749
+        },
+        "tokens_chars4": {
+          "total": 40479,
+          "system": 24964,
+          "tools": 14547,
+          "messages": 914
+        },
+        "settings": {
+          "model": "meta/muse-spark-1.3",
+          "max_output_tokens": 128000,
+          "stream": true,
+          "store": false,
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "include": [
+            "reasoning.encrypted_content"
+          ],
+          "tool_choice": null
+        },
+        "headers_observed": {
+          "user_agent": "muse-build/1.4.28 (non-interactive; linux-x86_64; build 6e0a20b82fdab9e08ea5fa21cb894d1ef1d7e14c)",
+          "has_x_grok_conv_id": false,
+          "has_session_id": false
+        },
+        "input_shape": [
+          {
+            "index": 0,
+            "type": "message",
+            "role": "developer",
+            "bytes": 35211,
+            "tokens_o200k": 7566
+          },
+          {
+            "index": 1,
+            "type": "message",
+            "role": "user",
+            "bytes": 3653,
+            "tokens_o200k": 843
+          }
+        ],
+        "tools": [
+          {
+            "name": "muse.workflow",
+            "bytes": 17130,
+            "tokens_o200k": 3500,
+            "tokens_chars4": 4283,
+            "sha256": "7eb53df1eadf8470144f7cdfe11f907dffa8fb54e23bd3d749dd865cc3a94f15"
+          },
+          {
+            "name": "muse.read_file",
+            "bytes": 1106,
+            "tokens_o200k": 245,
+            "tokens_chars4": 277,
+            "sha256": "2fae417a1889f0d4471307051953a40f544f9ff663d665fb2ab3a063d28a0ecf"
+          },
+          {
+            "name": "muse.search",
+            "bytes": 3355,
+            "tokens_o200k": 738,
+            "tokens_chars4": 839,
+            "sha256": "4b969fd680a1b0f0d740aa153ec6504a5a3a63f5cd085d4a046f0d7e84b908f4"
+          },
+          {
+            "name": "muse.write_file",
+            "bytes": 963,
+            "tokens_o200k": 205,
+            "tokens_chars4": 241,
+            "sha256": "6637d64af20b9b321b5c2f3b064f64fd340360280bf05371170fe85bc74e7a80"
+          },
+          {
+            "name": "muse.edit_file",
+            "bytes": 877,
+            "tokens_o200k": 190,
+            "tokens_chars4": 220,
+            "sha256": "db3bda0e40208f21e389d4f9e518ccb04adc4eecba6ae0dc69bd9f905d97d55d"
+          },
+          {
+            "name": "muse.read_memory",
+            "bytes": 814,
+            "tokens_o200k": 175,
+            "tokens_chars4": 204,
+            "sha256": "6c0e9be5f741c4d0fa7601afad033c84db3c60da805112fdce168ae30db9e36e"
+          },
+          {
+            "name": "muse.add_memory",
+            "bytes": 979,
+            "tokens_o200k": 196,
+            "tokens_chars4": 245,
+            "sha256": "afb2eedfd821e038b03f9ad3f833ae56c387443a7f62e6b3dfbbe4a48fc1ca87"
+          },
+          {
+            "name": "muse.edit_memory",
+            "bytes": 768,
+            "tokens_o200k": 161,
+            "tokens_chars4": 192,
+            "sha256": "69c7e18c7c9401e603d644e4fa2878ee372b17c8f0010e05f755f0c233287f21"
+          },
+          {
+            "name": "muse.work_stop",
+            "bytes": 350,
+            "tokens_o200k": 77,
+            "tokens_chars4": 88,
+            "sha256": "1d1d7ae6f7fa08445cda2e1af4a9bc7da37a7c28b8ce1feb2b724d0b5607dd9d"
+          },
+          {
+            "name": "muse.work_list",
+            "bytes": 539,
+            "tokens_o200k": 118,
+            "tokens_chars4": 135,
+            "sha256": "cde38f96bb2d91b3ff465e75afd71028c3ca7f46d64c43ec4b98846873a57954"
+          },
+          {
+            "name": "muse.bash",
+            "bytes": 5963,
+            "tokens_o200k": 1280,
+            "tokens_chars4": 1491,
+            "sha256": "80c7b9a08e2a91dacaef920e68ec1e77218a78a532919f3e5a7e122cc6a454b8"
+          },
+          {
+            "name": "muse.bash_input",
+            "bytes": 2660,
+            "tokens_o200k": 544,
+            "tokens_chars4": 665,
+            "sha256": "73704227d332ffe3f6b5bb6b131590f3bb00323d21c7e40d654f9c2a0c5b68c4"
+          },
+          {
+            "name": "muse.monitor",
+            "bytes": 2502,
+            "tokens_o200k": 574,
+            "tokens_chars4": 626,
+            "sha256": "8d31ef239fe8867af0b20c169acefe3cec591e40bd215f676889d6f4ad3aefd3"
+          },
+          {
+            "name": "muse.cron_create",
+            "bytes": 1570,
+            "tokens_o200k": 342,
+            "tokens_chars4": 393,
+            "sha256": "efe049438e4b144a0474b493eebe2c7f7c96559692840ebc0b6785ca5aa5aa40"
+          },
+          {
+            "name": "muse.cron_delete",
+            "bytes": 325,
+            "tokens_o200k": 79,
+            "tokens_chars4": 82,
+            "sha256": "53d63a2afa2a3abe59b7f4383fcc59c3591808ae6d6c25a4f2a8fba975369ed7"
+          },
+          {
+            "name": "muse.cron_list",
+            "bytes": 255,
+            "tokens_o200k": 58,
+            "tokens_chars4": 64,
+            "sha256": "f77f275dfa118741c4e6cf5af35973c76bd65906a3a41905bfd315b97ed7b447"
+          },
+          {
+            "name": "muse.get_goal",
+            "bytes": 433,
+            "tokens_o200k": 98,
+            "tokens_chars4": 109,
+            "sha256": "41bc4c727480a114a0bb79b2d8cfe345cd16ef04ceea7a694af10e9160e6e589"
+          },
+          {
+            "name": "muse.create_goal",
+            "bytes": 521,
+            "tokens_o200k": 106,
+            "tokens_chars4": 131,
+            "sha256": "34af42096e7e3536b792b7a118c3f7f30a5122afc99001038b6e54da74fd1a6c"
+          },
+          {
+            "name": "muse.update_goal",
+            "bytes": 396,
+            "tokens_o200k": 84,
+            "tokens_chars4": 99,
+            "sha256": "74e0406335cc64262fbbd0a120fe8b976c4f911dec89b9796363639f6e524a32"
+          },
+          {
+            "name": "muse.report_progress",
+            "bytes": 1533,
+            "tokens_o200k": 345,
+            "tokens_chars4": 384,
+            "sha256": "517f21bc640c2fc62203e4b3bc6b58611317bcc740ae0b00939db772c0fd8ec0"
+          },
+          {
+            "name": "muse.request_user_input",
+            "bytes": 6979,
+            "tokens_o200k": 1447,
+            "tokens_chars4": 1745,
+            "sha256": "79563a8145a73a8b0e6d43679449d5dfcfcc62c5a4b521c581aad38c71ee3c2f"
+          },
+          {
+            "name": "muse.subagent_spawn",
+            "bytes": 2548,
+            "tokens_o200k": 536,
+            "tokens_chars4": 637,
+            "sha256": "e75d8feef207803b4265d8b3e96ba852658d0051d1ae2b94e9d6ceefa80fbc51"
+          },
+          {
+            "name": "muse.subagent_status",
+            "bytes": 423,
+            "tokens_o200k": 97,
+            "tokens_chars4": 106,
+            "sha256": "5b0e8ed37273ae4d222f8eb3918ef2ee0f2fa77e25967ca6ec11b2f59e65d4c6"
+          },
+          {
+            "name": "muse.subagent_send_message",
+            "bytes": 806,
+            "tokens_o200k": 182,
+            "tokens_chars4": 202,
+            "sha256": "37254760b51e110e845aee45842e9baf573f398f4c5640336d6bda56d3a1aa64"
+          },
+          {
+            "name": "muse.subagent_wait",
+            "bytes": 1199,
+            "tokens_o200k": 273,
+            "tokens_chars4": 300,
+            "sha256": "f05813f99e55e545eee14666e4a94b8a3dbd99d083c84614b11ee5ef39ecbe78"
+          },
+          {
+            "name": "muse.subagent_read_result",
+            "bytes": 478,
+            "tokens_o200k": 109,
+            "tokens_chars4": 120,
+            "sha256": "c84e6ef5b32f8b532c3ff055a1e94583c89d62277bb5e474c5681ae3cbd0a7a7"
+          },
+          {
+            "name": "muse.subagent_cancel",
+            "bytes": 496,
+            "tokens_o200k": 112,
+            "tokens_chars4": 124,
+            "sha256": "ede62c5569a96a11a14cce40bc3017da3a594b15b73191c403c41678ac9c7c82"
+          },
+          {
+            "name": "muse.read_skill",
+            "bytes": 344,
+            "tokens_o200k": 78,
+            "tokens_chars4": 86,
+            "sha256": "d24609fc0efa7467e98f75eb47bbf55cbd52ca0800e541818f37383105bf8b0b"
+          },
+          {
+            "name": "muse.work_status",
+            "bytes": 542,
+            "tokens_o200k": 115,
+            "tokens_chars4": 136,
+            "sha256": "996821c7a39359f8eae215f9c98495a59e4188d600524d4afcb981acc1616434"
+          },
+          {
+            "name": "muse.snooze_reminder",
+            "bytes": 694,
+            "tokens_o200k": 150,
+            "tokens_chars4": 174,
+            "sha256": "c8ddf1a6537758692f29301cb4e813cb290437a78562bb6e267cc8aa581750f2"
+          },
+          {
+            "name": "muse.write_todos",
+            "bytes": 1496,
+            "tokens_o200k": 323,
+            "tokens_chars4": 374,
+            "sha256": "cb7f7cc7863ffe257d472ac9dc2f4e22c010a68dd5a16b078cc4fee210208989"
+          }
+        ],
+        "digests": {
+          "request_body_sha256": "8cafe1d677bdd66ecc8737b0fd63c029702026464854198b3fe809f556872424",
+          "instructions_sha256": "3899ab2cdb6ee2a8cdc4b4c2250028dd95ba942677c7f2f0d9fb750bb66846bf",
+          "tools_sha256": "c1f9dd33a166ffd8e7ceeec8bf1e92f08e926d2043254acb0623f900b76131d0"
+        }
+      },
+      "observers": [
+        {
+          "seq": 5,
+          "observer_kind": "goal-reminder",
+          "cache_key_pattern": "tbh:goal-reminder:<sid8>:<hash>:<hash>",
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "max_output_tokens": 128000,
+          "body_bytes": 27278,
+          "system_bytes": 15839,
+          "tools_bytes": 1690,
+          "messages_bytes": 9375,
+          "tokens_o200k": {
+            "total": 5826,
+            "system": 3286,
+            "tools": 337,
+            "messages": 2154,
+            "bytes_per_token": 4.641
+          },
+          "tokens_chars4": {
+            "total": 6760,
+            "system": 3960,
+            "tools": 423,
+            "messages": 2344
+          },
+          "tool_name": "muse.submit_reminder_decision",
+          "required_fields": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "property_keys": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "instructions_sha256": "72eef93ddfac67174d2f771eb9b2852f062b024fa8a020e6a529c92c2715c2b0"
+        }
+      ],
+      "reminder_injection_verified": null,
+      "reasoning_replay_verified": {
+        "replayed_function_calls": 2,
+        "preceded_by_encrypted_reasoning": 2,
+        "namespace_folded_names": [
+          "muse.bash",
+          "muse.bash"
+        ]
+      }
+    },
+    "frontier-coding-spark-no-reminders": {
+      "label": "muse-code-1.4.28-spark-no-reminders",
+      "scenario": "coding-short-prompt-no-reminders",
+      "prompt_kind": "45-byte coding instruction with --disable-reminders",
+      "config_note": "Identical to frontier-coding-spark with --disable-reminders",
+      "wire": "openrouter-responses",
+      "path": "/v1/responses",
+      "exit": 0,
+      "requests_total": 3,
+      "catalog_probes": [
+        "/muse-code/models"
+      ],
+      "main_turns": 3,
+      "observer_calls_total": 0,
+      "first_main": {
+        "model": "meta/muse-spark-1.3",
+        "prompt_cache_key": "<tbh-main-uuid>",
+        "body_bytes": 158598,
+        "counted_bytes": 158357,
+        "instructions_bytes": 64641,
+        "system_or_developer_msg_bytes": 35215,
+        "system_bytes": 99856,
+        "tools_bytes": 58185,
+        "messages_bytes": 94,
+        "tokens_o200k": {
+          "total": 33280,
+          "system": 20887,
+          "tools": 12236,
+          "messages": 24,
+          "bytes_per_token": 4.758
+        },
+        "tokens_chars4": {
+          "total": 39590,
+          "system": 24964,
+          "tools": 14547,
+          "messages": 24
+        },
+        "settings": {
+          "model": "meta/muse-spark-1.3",
+          "max_output_tokens": 128000,
+          "stream": true,
+          "store": false,
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "include": [
+            "reasoning.encrypted_content"
+          ],
+          "tool_choice": null
+        },
+        "headers_observed": {
+          "user_agent": "muse-build/1.4.28 (non-interactive; linux-x86_64; build 6e0a20b82fdab9e08ea5fa21cb894d1ef1d7e14c)",
+          "has_x_grok_conv_id": false,
+          "has_session_id": false
+        },
+        "input_shape": [
+          {
+            "index": 0,
+            "type": "message",
+            "role": "developer",
+            "bytes": 35213,
+            "tokens_o200k": 7574
+          },
+          {
+            "index": 1,
+            "type": "message",
+            "role": "user",
+            "bytes": 92,
+            "tokens_o200k": 22
+          }
+        ],
+        "tools": [
+          {
+            "name": "muse.workflow",
+            "bytes": 17130,
+            "tokens_o200k": 3500,
+            "tokens_chars4": 4283,
+            "sha256": "7eb53df1eadf8470144f7cdfe11f907dffa8fb54e23bd3d749dd865cc3a94f15"
+          },
+          {
+            "name": "muse.read_file",
+            "bytes": 1106,
+            "tokens_o200k": 245,
+            "tokens_chars4": 277,
+            "sha256": "2fae417a1889f0d4471307051953a40f544f9ff663d665fb2ab3a063d28a0ecf"
+          },
+          {
+            "name": "muse.search",
+            "bytes": 3355,
+            "tokens_o200k": 738,
+            "tokens_chars4": 839,
+            "sha256": "4b969fd680a1b0f0d740aa153ec6504a5a3a63f5cd085d4a046f0d7e84b908f4"
+          },
+          {
+            "name": "muse.write_file",
+            "bytes": 963,
+            "tokens_o200k": 205,
+            "tokens_chars4": 241,
+            "sha256": "6637d64af20b9b321b5c2f3b064f64fd340360280bf05371170fe85bc74e7a80"
+          },
+          {
+            "name": "muse.edit_file",
+            "bytes": 877,
+            "tokens_o200k": 190,
+            "tokens_chars4": 220,
+            "sha256": "db3bda0e40208f21e389d4f9e518ccb04adc4eecba6ae0dc69bd9f905d97d55d"
+          },
+          {
+            "name": "muse.read_memory",
+            "bytes": 814,
+            "tokens_o200k": 175,
+            "tokens_chars4": 204,
+            "sha256": "6c0e9be5f741c4d0fa7601afad033c84db3c60da805112fdce168ae30db9e36e"
+          },
+          {
+            "name": "muse.add_memory",
+            "bytes": 979,
+            "tokens_o200k": 196,
+            "tokens_chars4": 245,
+            "sha256": "afb2eedfd821e038b03f9ad3f833ae56c387443a7f62e6b3dfbbe4a48fc1ca87"
+          },
+          {
+            "name": "muse.edit_memory",
+            "bytes": 768,
+            "tokens_o200k": 161,
+            "tokens_chars4": 192,
+            "sha256": "69c7e18c7c9401e603d644e4fa2878ee372b17c8f0010e05f755f0c233287f21"
+          },
+          {
+            "name": "muse.work_stop",
+            "bytes": 350,
+            "tokens_o200k": 77,
+            "tokens_chars4": 88,
+            "sha256": "1d1d7ae6f7fa08445cda2e1af4a9bc7da37a7c28b8ce1feb2b724d0b5607dd9d"
+          },
+          {
+            "name": "muse.work_list",
+            "bytes": 539,
+            "tokens_o200k": 118,
+            "tokens_chars4": 135,
+            "sha256": "cde38f96bb2d91b3ff465e75afd71028c3ca7f46d64c43ec4b98846873a57954"
+          },
+          {
+            "name": "muse.bash",
+            "bytes": 5963,
+            "tokens_o200k": 1280,
+            "tokens_chars4": 1491,
+            "sha256": "80c7b9a08e2a91dacaef920e68ec1e77218a78a532919f3e5a7e122cc6a454b8"
+          },
+          {
+            "name": "muse.bash_input",
+            "bytes": 2660,
+            "tokens_o200k": 544,
+            "tokens_chars4": 665,
+            "sha256": "73704227d332ffe3f6b5bb6b131590f3bb00323d21c7e40d654f9c2a0c5b68c4"
+          },
+          {
+            "name": "muse.monitor",
+            "bytes": 2502,
+            "tokens_o200k": 574,
+            "tokens_chars4": 626,
+            "sha256": "8d31ef239fe8867af0b20c169acefe3cec591e40bd215f676889d6f4ad3aefd3"
+          },
+          {
+            "name": "muse.cron_create",
+            "bytes": 1570,
+            "tokens_o200k": 342,
+            "tokens_chars4": 393,
+            "sha256": "efe049438e4b144a0474b493eebe2c7f7c96559692840ebc0b6785ca5aa5aa40"
+          },
+          {
+            "name": "muse.cron_delete",
+            "bytes": 325,
+            "tokens_o200k": 79,
+            "tokens_chars4": 82,
+            "sha256": "53d63a2afa2a3abe59b7f4383fcc59c3591808ae6d6c25a4f2a8fba975369ed7"
+          },
+          {
+            "name": "muse.cron_list",
+            "bytes": 255,
+            "tokens_o200k": 58,
+            "tokens_chars4": 64,
+            "sha256": "f77f275dfa118741c4e6cf5af35973c76bd65906a3a41905bfd315b97ed7b447"
+          },
+          {
+            "name": "muse.get_goal",
+            "bytes": 433,
+            "tokens_o200k": 98,
+            "tokens_chars4": 109,
+            "sha256": "41bc4c727480a114a0bb79b2d8cfe345cd16ef04ceea7a694af10e9160e6e589"
+          },
+          {
+            "name": "muse.create_goal",
+            "bytes": 521,
+            "tokens_o200k": 106,
+            "tokens_chars4": 131,
+            "sha256": "34af42096e7e3536b792b7a118c3f7f30a5122afc99001038b6e54da74fd1a6c"
+          },
+          {
+            "name": "muse.update_goal",
+            "bytes": 396,
+            "tokens_o200k": 84,
+            "tokens_chars4": 99,
+            "sha256": "74e0406335cc64262fbbd0a120fe8b976c4f911dec89b9796363639f6e524a32"
+          },
+          {
+            "name": "muse.report_progress",
+            "bytes": 1533,
+            "tokens_o200k": 345,
+            "tokens_chars4": 384,
+            "sha256": "517f21bc640c2fc62203e4b3bc6b58611317bcc740ae0b00939db772c0fd8ec0"
+          },
+          {
+            "name": "muse.request_user_input",
+            "bytes": 6979,
+            "tokens_o200k": 1447,
+            "tokens_chars4": 1745,
+            "sha256": "79563a8145a73a8b0e6d43679449d5dfcfcc62c5a4b521c581aad38c71ee3c2f"
+          },
+          {
+            "name": "muse.subagent_spawn",
+            "bytes": 2548,
+            "tokens_o200k": 536,
+            "tokens_chars4": 637,
+            "sha256": "e75d8feef207803b4265d8b3e96ba852658d0051d1ae2b94e9d6ceefa80fbc51"
+          },
+          {
+            "name": "muse.subagent_status",
+            "bytes": 423,
+            "tokens_o200k": 97,
+            "tokens_chars4": 106,
+            "sha256": "5b0e8ed37273ae4d222f8eb3918ef2ee0f2fa77e25967ca6ec11b2f59e65d4c6"
+          },
+          {
+            "name": "muse.subagent_send_message",
+            "bytes": 806,
+            "tokens_o200k": 182,
+            "tokens_chars4": 202,
+            "sha256": "37254760b51e110e845aee45842e9baf573f398f4c5640336d6bda56d3a1aa64"
+          },
+          {
+            "name": "muse.subagent_wait",
+            "bytes": 1199,
+            "tokens_o200k": 273,
+            "tokens_chars4": 300,
+            "sha256": "f05813f99e55e545eee14666e4a94b8a3dbd99d083c84614b11ee5ef39ecbe78"
+          },
+          {
+            "name": "muse.subagent_read_result",
+            "bytes": 478,
+            "tokens_o200k": 109,
+            "tokens_chars4": 120,
+            "sha256": "c84e6ef5b32f8b532c3ff055a1e94583c89d62277bb5e474c5681ae3cbd0a7a7"
+          },
+          {
+            "name": "muse.subagent_cancel",
+            "bytes": 496,
+            "tokens_o200k": 112,
+            "tokens_chars4": 124,
+            "sha256": "ede62c5569a96a11a14cce40bc3017da3a594b15b73191c403c41678ac9c7c82"
+          },
+          {
+            "name": "muse.read_skill",
+            "bytes": 344,
+            "tokens_o200k": 78,
+            "tokens_chars4": 86,
+            "sha256": "d24609fc0efa7467e98f75eb47bbf55cbd52ca0800e541818f37383105bf8b0b"
+          },
+          {
+            "name": "muse.work_status",
+            "bytes": 542,
+            "tokens_o200k": 115,
+            "tokens_chars4": 136,
+            "sha256": "996821c7a39359f8eae215f9c98495a59e4188d600524d4afcb981acc1616434"
+          },
+          {
+            "name": "muse.snooze_reminder",
+            "bytes": 694,
+            "tokens_o200k": 150,
+            "tokens_chars4": 174,
+            "sha256": "c8ddf1a6537758692f29301cb4e813cb290437a78562bb6e267cc8aa581750f2"
+          },
+          {
+            "name": "muse.write_todos",
+            "bytes": 1496,
+            "tokens_o200k": 323,
+            "tokens_chars4": 374,
+            "sha256": "cb7f7cc7863ffe257d472ac9dc2f4e22c010a68dd5a16b078cc4fee210208989"
+          }
+        ],
+        "digests": {
+          "request_body_sha256": "e164d144d4f32c8e01ab5ff0303187084973e3e6674fc2a3a18f6c6c2eb7506e",
+          "instructions_sha256": "3899ab2cdb6ee2a8cdc4b4c2250028dd95ba942677c7f2f0d9fb750bb66846bf",
+          "tools_sha256": "c1f9dd33a166ffd8e7ceeec8bf1e92f08e926d2043254acb0623f900b76131d0"
+        }
+      },
+      "observers": [],
+      "reminder_injection_verified": null,
+      "reasoning_replay_verified": {
+        "replayed_function_calls": 2,
+        "preceded_by_encrypted_reasoning": 2,
+        "namespace_folded_names": [
+          "muse.bash",
+          "muse.bash"
+        ]
+      }
+    },
+    "frontier-coding-spark-remind-loop": {
+      "label": "muse-code-1.4.28-spark-remind-loop",
+      "scenario": "coding-observer-remind-reentry",
+      "prompt_kind": "45-byte coding instruction where goal-reminder returns decision=remind once",
+      "config_note": "Closed-loop wire verification of stop interception, developer-role <system-reminder> injection, main loop re-entry, and second goal-reminder pass",
+      "wire": "openrouter-responses",
+      "path": "/v1/responses",
+      "exit": 0,
+      "requests_total": 7,
+      "catalog_probes": [
+        "/muse-code/models"
+      ],
+      "main_turns": 5,
+      "observer_calls_total": 2,
+      "first_main": {
+        "model": "meta/muse-spark-1.3",
+        "prompt_cache_key": "<tbh-main-uuid>",
+        "body_bytes": 158600,
+        "counted_bytes": 158359,
+        "instructions_bytes": 64641,
+        "system_or_developer_msg_bytes": 35217,
+        "system_bytes": 99858,
+        "tools_bytes": 58185,
+        "messages_bytes": 94,
+        "tokens_o200k": {
+          "total": 33278,
+          "system": 20885,
+          "tools": 12236,
+          "messages": 24,
+          "bytes_per_token": 4.759
+        },
+        "tokens_chars4": {
+          "total": 39590,
+          "system": 24965,
+          "tools": 14547,
+          "messages": 24
+        },
+        "settings": {
+          "model": "meta/muse-spark-1.3",
+          "max_output_tokens": 128000,
+          "stream": true,
+          "store": false,
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "include": [
+            "reasoning.encrypted_content"
+          ],
+          "tool_choice": null
+        },
+        "headers_observed": {
+          "user_agent": "muse-build/1.4.28 (non-interactive; linux-x86_64; build 6e0a20b82fdab9e08ea5fa21cb894d1ef1d7e14c)",
+          "has_x_grok_conv_id": false,
+          "has_session_id": false
+        },
+        "input_shape": [
+          {
+            "index": 0,
+            "type": "message",
+            "role": "developer",
+            "bytes": 35215,
+            "tokens_o200k": 7572
+          },
+          {
+            "index": 1,
+            "type": "message",
+            "role": "user",
+            "bytes": 92,
+            "tokens_o200k": 22
+          }
+        ],
+        "tools": [
+          {
+            "name": "muse.workflow",
+            "bytes": 17130,
+            "tokens_o200k": 3500,
+            "tokens_chars4": 4283,
+            "sha256": "7eb53df1eadf8470144f7cdfe11f907dffa8fb54e23bd3d749dd865cc3a94f15"
+          },
+          {
+            "name": "muse.read_file",
+            "bytes": 1106,
+            "tokens_o200k": 245,
+            "tokens_chars4": 277,
+            "sha256": "2fae417a1889f0d4471307051953a40f544f9ff663d665fb2ab3a063d28a0ecf"
+          },
+          {
+            "name": "muse.search",
+            "bytes": 3355,
+            "tokens_o200k": 738,
+            "tokens_chars4": 839,
+            "sha256": "4b969fd680a1b0f0d740aa153ec6504a5a3a63f5cd085d4a046f0d7e84b908f4"
+          },
+          {
+            "name": "muse.write_file",
+            "bytes": 963,
+            "tokens_o200k": 205,
+            "tokens_chars4": 241,
+            "sha256": "6637d64af20b9b321b5c2f3b064f64fd340360280bf05371170fe85bc74e7a80"
+          },
+          {
+            "name": "muse.edit_file",
+            "bytes": 877,
+            "tokens_o200k": 190,
+            "tokens_chars4": 220,
+            "sha256": "db3bda0e40208f21e389d4f9e518ccb04adc4eecba6ae0dc69bd9f905d97d55d"
+          },
+          {
+            "name": "muse.read_memory",
+            "bytes": 814,
+            "tokens_o200k": 175,
+            "tokens_chars4": 204,
+            "sha256": "6c0e9be5f741c4d0fa7601afad033c84db3c60da805112fdce168ae30db9e36e"
+          },
+          {
+            "name": "muse.add_memory",
+            "bytes": 979,
+            "tokens_o200k": 196,
+            "tokens_chars4": 245,
+            "sha256": "afb2eedfd821e038b03f9ad3f833ae56c387443a7f62e6b3dfbbe4a48fc1ca87"
+          },
+          {
+            "name": "muse.edit_memory",
+            "bytes": 768,
+            "tokens_o200k": 161,
+            "tokens_chars4": 192,
+            "sha256": "69c7e18c7c9401e603d644e4fa2878ee372b17c8f0010e05f755f0c233287f21"
+          },
+          {
+            "name": "muse.work_stop",
+            "bytes": 350,
+            "tokens_o200k": 77,
+            "tokens_chars4": 88,
+            "sha256": "1d1d7ae6f7fa08445cda2e1af4a9bc7da37a7c28b8ce1feb2b724d0b5607dd9d"
+          },
+          {
+            "name": "muse.work_list",
+            "bytes": 539,
+            "tokens_o200k": 118,
+            "tokens_chars4": 135,
+            "sha256": "cde38f96bb2d91b3ff465e75afd71028c3ca7f46d64c43ec4b98846873a57954"
+          },
+          {
+            "name": "muse.bash",
+            "bytes": 5963,
+            "tokens_o200k": 1280,
+            "tokens_chars4": 1491,
+            "sha256": "80c7b9a08e2a91dacaef920e68ec1e77218a78a532919f3e5a7e122cc6a454b8"
+          },
+          {
+            "name": "muse.bash_input",
+            "bytes": 2660,
+            "tokens_o200k": 544,
+            "tokens_chars4": 665,
+            "sha256": "73704227d332ffe3f6b5bb6b131590f3bb00323d21c7e40d654f9c2a0c5b68c4"
+          },
+          {
+            "name": "muse.monitor",
+            "bytes": 2502,
+            "tokens_o200k": 574,
+            "tokens_chars4": 626,
+            "sha256": "8d31ef239fe8867af0b20c169acefe3cec591e40bd215f676889d6f4ad3aefd3"
+          },
+          {
+            "name": "muse.cron_create",
+            "bytes": 1570,
+            "tokens_o200k": 342,
+            "tokens_chars4": 393,
+            "sha256": "efe049438e4b144a0474b493eebe2c7f7c96559692840ebc0b6785ca5aa5aa40"
+          },
+          {
+            "name": "muse.cron_delete",
+            "bytes": 325,
+            "tokens_o200k": 79,
+            "tokens_chars4": 82,
+            "sha256": "53d63a2afa2a3abe59b7f4383fcc59c3591808ae6d6c25a4f2a8fba975369ed7"
+          },
+          {
+            "name": "muse.cron_list",
+            "bytes": 255,
+            "tokens_o200k": 58,
+            "tokens_chars4": 64,
+            "sha256": "f77f275dfa118741c4e6cf5af35973c76bd65906a3a41905bfd315b97ed7b447"
+          },
+          {
+            "name": "muse.get_goal",
+            "bytes": 433,
+            "tokens_o200k": 98,
+            "tokens_chars4": 109,
+            "sha256": "41bc4c727480a114a0bb79b2d8cfe345cd16ef04ceea7a694af10e9160e6e589"
+          },
+          {
+            "name": "muse.create_goal",
+            "bytes": 521,
+            "tokens_o200k": 106,
+            "tokens_chars4": 131,
+            "sha256": "34af42096e7e3536b792b7a118c3f7f30a5122afc99001038b6e54da74fd1a6c"
+          },
+          {
+            "name": "muse.update_goal",
+            "bytes": 396,
+            "tokens_o200k": 84,
+            "tokens_chars4": 99,
+            "sha256": "74e0406335cc64262fbbd0a120fe8b976c4f911dec89b9796363639f6e524a32"
+          },
+          {
+            "name": "muse.report_progress",
+            "bytes": 1533,
+            "tokens_o200k": 345,
+            "tokens_chars4": 384,
+            "sha256": "517f21bc640c2fc62203e4b3bc6b58611317bcc740ae0b00939db772c0fd8ec0"
+          },
+          {
+            "name": "muse.request_user_input",
+            "bytes": 6979,
+            "tokens_o200k": 1447,
+            "tokens_chars4": 1745,
+            "sha256": "79563a8145a73a8b0e6d43679449d5dfcfcc62c5a4b521c581aad38c71ee3c2f"
+          },
+          {
+            "name": "muse.subagent_spawn",
+            "bytes": 2548,
+            "tokens_o200k": 536,
+            "tokens_chars4": 637,
+            "sha256": "e75d8feef207803b4265d8b3e96ba852658d0051d1ae2b94e9d6ceefa80fbc51"
+          },
+          {
+            "name": "muse.subagent_status",
+            "bytes": 423,
+            "tokens_o200k": 97,
+            "tokens_chars4": 106,
+            "sha256": "5b0e8ed37273ae4d222f8eb3918ef2ee0f2fa77e25967ca6ec11b2f59e65d4c6"
+          },
+          {
+            "name": "muse.subagent_send_message",
+            "bytes": 806,
+            "tokens_o200k": 182,
+            "tokens_chars4": 202,
+            "sha256": "37254760b51e110e845aee45842e9baf573f398f4c5640336d6bda56d3a1aa64"
+          },
+          {
+            "name": "muse.subagent_wait",
+            "bytes": 1199,
+            "tokens_o200k": 273,
+            "tokens_chars4": 300,
+            "sha256": "f05813f99e55e545eee14666e4a94b8a3dbd99d083c84614b11ee5ef39ecbe78"
+          },
+          {
+            "name": "muse.subagent_read_result",
+            "bytes": 478,
+            "tokens_o200k": 109,
+            "tokens_chars4": 120,
+            "sha256": "c84e6ef5b32f8b532c3ff055a1e94583c89d62277bb5e474c5681ae3cbd0a7a7"
+          },
+          {
+            "name": "muse.subagent_cancel",
+            "bytes": 496,
+            "tokens_o200k": 112,
+            "tokens_chars4": 124,
+            "sha256": "ede62c5569a96a11a14cce40bc3017da3a594b15b73191c403c41678ac9c7c82"
+          },
+          {
+            "name": "muse.read_skill",
+            "bytes": 344,
+            "tokens_o200k": 78,
+            "tokens_chars4": 86,
+            "sha256": "d24609fc0efa7467e98f75eb47bbf55cbd52ca0800e541818f37383105bf8b0b"
+          },
+          {
+            "name": "muse.work_status",
+            "bytes": 542,
+            "tokens_o200k": 115,
+            "tokens_chars4": 136,
+            "sha256": "996821c7a39359f8eae215f9c98495a59e4188d600524d4afcb981acc1616434"
+          },
+          {
+            "name": "muse.snooze_reminder",
+            "bytes": 694,
+            "tokens_o200k": 150,
+            "tokens_chars4": 174,
+            "sha256": "c8ddf1a6537758692f29301cb4e813cb290437a78562bb6e267cc8aa581750f2"
+          },
+          {
+            "name": "muse.write_todos",
+            "bytes": 1496,
+            "tokens_o200k": 323,
+            "tokens_chars4": 374,
+            "sha256": "cb7f7cc7863ffe257d472ac9dc2f4e22c010a68dd5a16b078cc4fee210208989"
+          }
+        ],
+        "digests": {
+          "request_body_sha256": "4e72b47cabf0c1257f214f68e8e99d8bddcf115d5f26be1d658048022dcfb1ae",
+          "instructions_sha256": "3899ab2cdb6ee2a8cdc4b4c2250028dd95ba942677c7f2f0d9fb750bb66846bf",
+          "tools_sha256": "c1f9dd33a166ffd8e7ceeec8bf1e92f08e926d2043254acb0623f900b76131d0"
+        }
+      },
+      "observers": [
+        {
+          "seq": 5,
+          "observer_kind": "goal-reminder",
+          "cache_key_pattern": "tbh:goal-reminder:<sid8>:<hash>:<hash>",
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "max_output_tokens": 128000,
+          "body_bytes": 23708,
+          "system_bytes": 15839,
+          "tools_bytes": 1690,
+          "messages_bytes": 5805,
+          "tokens_o200k": {
+            "total": 5000,
+            "system": 3286,
+            "tools": 337,
+            "messages": 1328,
+            "bytes_per_token": 4.694
+          },
+          "tokens_chars4": {
+            "total": 5867,
+            "system": 3960,
+            "tools": 423,
+            "messages": 1452
+          },
+          "tool_name": "muse.submit_reminder_decision",
+          "required_fields": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "property_keys": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "instructions_sha256": "72eef93ddfac67174d2f771eb9b2852f062b024fa8a020e6a529c92c2715c2b0"
+        },
+        {
+          "seq": 8,
+          "observer_kind": "goal-reminder",
+          "cache_key_pattern": "tbh:goal-reminder:<sid8>:<hash>:<hash>",
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "max_output_tokens": 128000,
+          "body_bytes": 24606,
+          "system_bytes": 15839,
+          "tools_bytes": 1690,
+          "messages_bytes": 6703,
+          "tokens_o200k": {
+            "total": 5253,
+            "system": 3286,
+            "tools": 337,
+            "messages": 1581,
+            "bytes_per_token": 4.638
+          },
+          "tokens_chars4": {
+            "total": 6092,
+            "system": 3960,
+            "tools": 423,
+            "messages": 1676
+          },
+          "tool_name": "muse.submit_reminder_decision",
+          "required_fields": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "property_keys": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "instructions_sha256": "72eef93ddfac67174d2f771eb9b2852f062b024fa8a020e6a529c92c2715c2b0"
+        }
+      ],
+      "reminder_injection_verified": {
+        "main_turns_after_remind": 2,
+        "injected_developer_messages": 1
+      },
+      "reasoning_replay_verified": {
+        "replayed_function_calls": 3,
+        "preceded_by_encrypted_reasoning": 3,
+        "namespace_folded_names": [
+          "muse.bash",
+          "muse.bash",
+          "muse.bash"
+        ]
+      }
+    },
+    "historical-1.4.20-wonder-coding": {
+      "label": "muse-code-1.4.20-wonder-coding",
+      "scenario": "shootout-pin-observer-comparison",
+      "prompt_kind": "45-byte coding instruction on frontier-shootout-2026-11 pin (1.4.20-R8619.1, meta/muse-wonder)",
+      "config_note": "Pinned 1.4.20-R8619.1 binary run under identical two-call probe to measure the 1.4.20 -> 1.4.28 observer consolidation",
+      "wire": "openrouter-responses",
+      "path": "/v1/responses",
+      "exit": 0,
+      "requests_total": 8,
+      "catalog_probes": [
+        "/muse-code/models"
+      ],
+      "main_turns": 3,
+      "observer_calls_total": 5,
+      "first_main": {
+        "model": "meta/muse-wonder",
+        "prompt_cache_key": "<tbh-main-uuid>",
+        "body_bytes": 157932,
+        "counted_bytes": 157694,
+        "instructions_bytes": 64025,
+        "system_or_developer_msg_bytes": 36208,
+        "system_bytes": 100233,
+        "tools_bytes": 57145,
+        "messages_bytes": 94,
+        "tokens_o200k": {
+          "total": 33263,
+          "system": 21102,
+          "tools": 12004,
+          "messages": 24,
+          "bytes_per_token": 4.741
+        },
+        "tokens_chars4": {
+          "total": 39424,
+          "system": 25059,
+          "tools": 14287,
+          "messages": 24
+        },
+        "settings": {
+          "model": "meta/muse-wonder",
+          "max_output_tokens": 128000,
+          "stream": true,
+          "store": false,
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "include": [
+            "reasoning.encrypted_content"
+          ],
+          "tool_choice": null
+        },
+        "headers_observed": {
+          "user_agent": "muse-build/1.4.20 (non-interactive; linux-x86_64; build 44c2c7550706810d408d301d040ba5eeb5b9b850)",
+          "has_x_grok_conv_id": false,
+          "has_session_id": false
+        },
+        "input_shape": [
+          {
+            "index": 0,
+            "type": "message",
+            "role": "developer",
+            "bytes": 36206,
+            "tokens_o200k": 7932
+          },
+          {
+            "index": 1,
+            "type": "message",
+            "role": "user",
+            "bytes": 92,
+            "tokens_o200k": 22
+          }
+        ],
+        "tools": [
+          {
+            "name": "muse.workflow",
+            "bytes": 16824,
+            "tokens_o200k": 3439,
+            "tokens_chars4": 4206,
+            "sha256": "5c71bedfa54995e99d85dc8c6355f13a929f4ffc46b7539cfa8cef14610b4ad9"
+          },
+          {
+            "name": "muse.read_file",
+            "bytes": 1106,
+            "tokens_o200k": 245,
+            "tokens_chars4": 277,
+            "sha256": "2fae417a1889f0d4471307051953a40f544f9ff663d665fb2ab3a063d28a0ecf"
+          },
+          {
+            "name": "muse.search",
+            "bytes": 3355,
+            "tokens_o200k": 738,
+            "tokens_chars4": 839,
+            "sha256": "4b969fd680a1b0f0d740aa153ec6504a5a3a63f5cd085d4a046f0d7e84b908f4"
+          },
+          {
+            "name": "muse.write_file",
+            "bytes": 963,
+            "tokens_o200k": 205,
+            "tokens_chars4": 241,
+            "sha256": "6637d64af20b9b321b5c2f3b064f64fd340360280bf05371170fe85bc74e7a80"
+          },
+          {
+            "name": "muse.edit_file",
+            "bytes": 877,
+            "tokens_o200k": 190,
+            "tokens_chars4": 220,
+            "sha256": "db3bda0e40208f21e389d4f9e518ccb04adc4eecba6ae0dc69bd9f905d97d55d"
+          },
+          {
+            "name": "muse.read_memory",
+            "bytes": 814,
+            "tokens_o200k": 175,
+            "tokens_chars4": 204,
+            "sha256": "6c0e9be5f741c4d0fa7601afad033c84db3c60da805112fdce168ae30db9e36e"
+          },
+          {
+            "name": "muse.add_memory",
+            "bytes": 979,
+            "tokens_o200k": 196,
+            "tokens_chars4": 245,
+            "sha256": "afb2eedfd821e038b03f9ad3f833ae56c387443a7f62e6b3dfbbe4a48fc1ca87"
+          },
+          {
+            "name": "muse.edit_memory",
+            "bytes": 768,
+            "tokens_o200k": 161,
+            "tokens_chars4": 192,
+            "sha256": "69c7e18c7c9401e603d644e4fa2878ee372b17c8f0010e05f755f0c233287f21"
+          },
+          {
+            "name": "muse.work_stop",
+            "bytes": 350,
+            "tokens_o200k": 77,
+            "tokens_chars4": 88,
+            "sha256": "1d1d7ae6f7fa08445cda2e1af4a9bc7da37a7c28b8ce1feb2b724d0b5607dd9d"
+          },
+          {
+            "name": "muse.work_list",
+            "bytes": 539,
+            "tokens_o200k": 118,
+            "tokens_chars4": 135,
+            "sha256": "cde38f96bb2d91b3ff465e75afd71028c3ca7f46d64c43ec4b98846873a57954"
+          },
+          {
+            "name": "muse.bash",
+            "bytes": 5229,
+            "tokens_o200k": 1109,
+            "tokens_chars4": 1308,
+            "sha256": "f95e7d87c549b8de46280a415d400b7e8c2f827663d24b27661c642bcf6ee4a3"
+          },
+          {
+            "name": "muse.bash_input",
+            "bytes": 2660,
+            "tokens_o200k": 544,
+            "tokens_chars4": 665,
+            "sha256": "73704227d332ffe3f6b5bb6b131590f3bb00323d21c7e40d654f9c2a0c5b68c4"
+          },
+          {
+            "name": "muse.monitor",
+            "bytes": 2502,
+            "tokens_o200k": 574,
+            "tokens_chars4": 626,
+            "sha256": "8d31ef239fe8867af0b20c169acefe3cec591e40bd215f676889d6f4ad3aefd3"
+          },
+          {
+            "name": "muse.cron_create",
+            "bytes": 1570,
+            "tokens_o200k": 342,
+            "tokens_chars4": 393,
+            "sha256": "efe049438e4b144a0474b493eebe2c7f7c96559692840ebc0b6785ca5aa5aa40"
+          },
+          {
+            "name": "muse.cron_delete",
+            "bytes": 325,
+            "tokens_o200k": 79,
+            "tokens_chars4": 82,
+            "sha256": "53d63a2afa2a3abe59b7f4383fcc59c3591808ae6d6c25a4f2a8fba975369ed7"
+          },
+          {
+            "name": "muse.cron_list",
+            "bytes": 255,
+            "tokens_o200k": 58,
+            "tokens_chars4": 64,
+            "sha256": "f77f275dfa118741c4e6cf5af35973c76bd65906a3a41905bfd315b97ed7b447"
+          },
+          {
+            "name": "muse.get_goal",
+            "bytes": 433,
+            "tokens_o200k": 98,
+            "tokens_chars4": 109,
+            "sha256": "41bc4c727480a114a0bb79b2d8cfe345cd16ef04ceea7a694af10e9160e6e589"
+          },
+          {
+            "name": "muse.create_goal",
+            "bytes": 521,
+            "tokens_o200k": 106,
+            "tokens_chars4": 131,
+            "sha256": "34af42096e7e3536b792b7a118c3f7f30a5122afc99001038b6e54da74fd1a6c"
+          },
+          {
+            "name": "muse.update_goal",
+            "bytes": 396,
+            "tokens_o200k": 84,
+            "tokens_chars4": 99,
+            "sha256": "74e0406335cc64262fbbd0a120fe8b976c4f911dec89b9796363639f6e524a32"
+          },
+          {
+            "name": "muse.report_progress",
+            "bytes": 1533,
+            "tokens_o200k": 345,
+            "tokens_chars4": 384,
+            "sha256": "517f21bc640c2fc62203e4b3bc6b58611317bcc740ae0b00939db772c0fd8ec0"
+          },
+          {
+            "name": "muse.request_user_input",
+            "bytes": 6979,
+            "tokens_o200k": 1447,
+            "tokens_chars4": 1745,
+            "sha256": "79563a8145a73a8b0e6d43679449d5dfcfcc62c5a4b521c581aad38c71ee3c2f"
+          },
+          {
+            "name": "muse.subagent_spawn",
+            "bytes": 2548,
+            "tokens_o200k": 536,
+            "tokens_chars4": 637,
+            "sha256": "e75d8feef207803b4265d8b3e96ba852658d0051d1ae2b94e9d6ceefa80fbc51"
+          },
+          {
+            "name": "muse.subagent_status",
+            "bytes": 423,
+            "tokens_o200k": 97,
+            "tokens_chars4": 106,
+            "sha256": "5b0e8ed37273ae4d222f8eb3918ef2ee0f2fa77e25967ca6ec11b2f59e65d4c6"
+          },
+          {
+            "name": "muse.subagent_send_message",
+            "bytes": 806,
+            "tokens_o200k": 182,
+            "tokens_chars4": 202,
+            "sha256": "37254760b51e110e845aee45842e9baf573f398f4c5640336d6bda56d3a1aa64"
+          },
+          {
+            "name": "muse.subagent_wait",
+            "bytes": 1199,
+            "tokens_o200k": 273,
+            "tokens_chars4": 300,
+            "sha256": "f05813f99e55e545eee14666e4a94b8a3dbd99d083c84614b11ee5ef39ecbe78"
+          },
+          {
+            "name": "muse.subagent_read_result",
+            "bytes": 478,
+            "tokens_o200k": 109,
+            "tokens_chars4": 120,
+            "sha256": "c84e6ef5b32f8b532c3ff055a1e94583c89d62277bb5e474c5681ae3cbd0a7a7"
+          },
+          {
+            "name": "muse.subagent_cancel",
+            "bytes": 496,
+            "tokens_o200k": 112,
+            "tokens_chars4": 124,
+            "sha256": "ede62c5569a96a11a14cce40bc3017da3a594b15b73191c403c41678ac9c7c82"
+          },
+          {
+            "name": "muse.read_skill",
+            "bytes": 344,
+            "tokens_o200k": 78,
+            "tokens_chars4": 86,
+            "sha256": "d24609fc0efa7467e98f75eb47bbf55cbd52ca0800e541818f37383105bf8b0b"
+          },
+          {
+            "name": "muse.work_status",
+            "bytes": 542,
+            "tokens_o200k": 115,
+            "tokens_chars4": 136,
+            "sha256": "996821c7a39359f8eae215f9c98495a59e4188d600524d4afcb981acc1616434"
+          },
+          {
+            "name": "muse.snooze_reminder",
+            "bytes": 694,
+            "tokens_o200k": 150,
+            "tokens_chars4": 174,
+            "sha256": "c8ddf1a6537758692f29301cb4e813cb290437a78562bb6e267cc8aa581750f2"
+          },
+          {
+            "name": "muse.write_todos",
+            "bytes": 1496,
+            "tokens_o200k": 323,
+            "tokens_chars4": 374,
+            "sha256": "cb7f7cc7863ffe257d472ac9dc2f4e22c010a68dd5a16b078cc4fee210208989"
+          }
+        ],
+        "digests": {
+          "request_body_sha256": "bc0916dd2e79e97c4c4e522183a53638f3939f67ad40af4f02f1c388f8c68d58",
+          "instructions_sha256": "313c8307bf31de33eee44865f12a42554c94030df6d77ac90fbaed07c73f79cb",
+          "tools_sha256": "8ffce1e91b99d05fd8e5aed0b127b0b9965793dc9b514376b3689bdfa7d9a56b"
+        }
+      },
+      "observers": [
+        {
+          "seq": 2,
+          "observer_kind": "skill-reminder",
+          "cache_key_pattern": "tbh:skill-reminder:<sid8>:<hash>:<hash>",
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          },
+          "max_output_tokens": 128000,
+          "body_bytes": 88812,
+          "system_bytes": 64151,
+          "tools_bytes": 1140,
+          "messages_bytes": 23062,
+          "tokens_o200k": {
+            "total": 18704,
+            "system": 13196,
+            "tools": 247,
+            "messages": 5126,
+            "bytes_per_token": 4.736
+          },
+          "tokens_chars4": {
+            "total": 22144,
+            "system": 16038,
+            "tools": 285,
+            "messages": 5766
+          },
+          "tool_name": "muse.submit_reminder_decision",
+          "required_fields": [
+            "advisory_text",
+            "confidence",
+            "decision",
+            "priority",
+            "reason",
+            "skill_id",
+            "visible_for_steps"
+          ],
+          "property_keys": [
+            "advisory_text",
+            "confidence",
+            "decision",
+            "priority",
+            "reason",
+            "skill_id",
+            "visible_for_steps"
+          ],
+          "instructions_sha256": "313c8307bf31de33eee44865f12a42554c94030df6d77ac90fbaed07c73f79cb"
+        },
+        {
+          "seq": 5,
+          "observer_kind": "skill-reminder",
+          "cache_key_pattern": "tbh:skill-reminder:<sid8>:<hash>:<hash>",
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          },
+          "max_output_tokens": 128000,
+          "body_bytes": 89403,
+          "system_bytes": 64151,
+          "tools_bytes": 1140,
+          "messages_bytes": 23653,
+          "tokens_o200k": {
+            "total": 18889,
+            "system": 13196,
+            "tools": 247,
+            "messages": 5311,
+            "bytes_per_token": 4.721
+          },
+          "tokens_chars4": {
+            "total": 22292,
+            "system": 16038,
+            "tools": 285,
+            "messages": 5914
+          },
+          "tool_name": "muse.submit_reminder_decision",
+          "required_fields": [
+            "advisory_text",
+            "confidence",
+            "decision",
+            "priority",
+            "reason",
+            "skill_id",
+            "visible_for_steps"
+          ],
+          "property_keys": [
+            "advisory_text",
+            "confidence",
+            "decision",
+            "priority",
+            "reason",
+            "skill_id",
+            "visible_for_steps"
+          ],
+          "instructions_sha256": "313c8307bf31de33eee44865f12a42554c94030df6d77ac90fbaed07c73f79cb"
+        },
+        {
+          "seq": 7,
+          "observer_kind": "skill-reminder",
+          "cache_key_pattern": "tbh:skill-reminder:<sid8>:<hash>:<hash>",
+          "reasoning": {
+            "effort": "low",
+            "summary": "auto"
+          },
+          "max_output_tokens": 128000,
+          "body_bytes": 89994,
+          "system_bytes": 64151,
+          "tools_bytes": 1140,
+          "messages_bytes": 24244,
+          "tokens_o200k": {
+            "total": 19074,
+            "system": 13196,
+            "tools": 247,
+            "messages": 5496,
+            "bytes_per_token": 4.706
+          },
+          "tokens_chars4": {
+            "total": 22440,
+            "system": 16038,
+            "tools": 285,
+            "messages": 6061
+          },
+          "tool_name": "muse.submit_reminder_decision",
+          "required_fields": [
+            "advisory_text",
+            "confidence",
+            "decision",
+            "priority",
+            "reason",
+            "skill_id",
+            "visible_for_steps"
+          ],
+          "property_keys": [
+            "advisory_text",
+            "confidence",
+            "decision",
+            "priority",
+            "reason",
+            "skill_id",
+            "visible_for_steps"
+          ],
+          "instructions_sha256": "313c8307bf31de33eee44865f12a42554c94030df6d77ac90fbaed07c73f79cb"
+        },
+        {
+          "seq": 8,
+          "observer_kind": "goal-reminder",
+          "cache_key_pattern": "tbh:goal-reminder:<sid8>:<hash>:<hash>",
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "max_output_tokens": 128000,
+          "body_bytes": 23611,
+          "system_bytes": 16330,
+          "tools_bytes": 1690,
+          "messages_bytes": 5215,
+          "tokens_o200k": {
+            "total": 4974,
+            "system": 3374,
+            "tools": 337,
+            "messages": 1211,
+            "bytes_per_token": 4.699
+          },
+          "tokens_chars4": {
+            "total": 5844,
+            "system": 4083,
+            "tools": 423,
+            "messages": 1304
+          },
+          "tool_name": "muse.submit_reminder_decision",
+          "required_fields": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "property_keys": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "instructions_sha256": "7d75b90672753b2b79910a91018b5097a6a53c66454d128f708d18d10aa49af3"
+        },
+        {
+          "seq": 9,
+          "observer_kind": "verify-reminder",
+          "cache_key_pattern": "tbh:verify-reminder:<sid8>:<hash>:<hash>",
+          "reasoning": {
+            "effort": "high",
+            "summary": "auto"
+          },
+          "max_output_tokens": 128000,
+          "body_bytes": 20025,
+          "system_bytes": 14039,
+          "tools_bytes": 1560,
+          "messages_bytes": 4082,
+          "tokens_o200k": {
+            "total": 4334,
+            "system": 2923,
+            "tools": 349,
+            "messages": 1018,
+            "bytes_per_token": 4.565
+          },
+          "tokens_chars4": {
+            "total": 4947,
+            "system": 3510,
+            "tools": 390,
+            "messages": 1021
+          },
+          "tool_name": "muse.submit_reminder_decision",
+          "required_fields": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "property_keys": [
+            "decision",
+            "next_step",
+            "reason"
+          ],
+          "instructions_sha256": "1b15a25c989bd01491abba0574e4c13e4974474f2aa3d9337d994a3e33b27876"
+        }
+      ],
+      "reminder_injection_verified": null,
+      "reasoning_replay_verified": {
+        "replayed_function_calls": 2,
+        "preceded_by_encrypted_reasoning": 2,
+        "namespace_folded_names": [
+          "muse.bash",
+          "muse.bash"
+        ]
+      }
+    }
+  }
+}

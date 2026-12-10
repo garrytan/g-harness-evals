@@ -386,7 +386,11 @@ function museReply(body: Record<string, any>, n: number, stream: boolean): Respo
   const outputs = items.filter((i) => i.type === 'function_call_output').length;
   const remind = tools.find((t) => /reminder_decision/.test(t?.name ?? ''));
   const shell = tools.find((t) => t?.name === MUSE_SHELL && t.namespace);
-  const call = remind ? (outputs ? null : { tool: remind, args: { decision: 'none' } })
+  const remindReq: string[] = Array.isArray(remind?.parameters?.required) ? remind.parameters.required : [];
+  const remindArgs: Record<string, unknown> = { decision: 'none' };
+  if (remindReq.includes('next_step')) remindArgs.next_step = null;
+  if (remindReq.includes('reason')) remindArgs.reason = 'keyless probe';
+  const call = remind ? (outputs ? null : { tool: remind, args: remindArgs })
     : shell && outputs < MUSE_TOOL_TURNS ? { tool: shell, args: { command: MUSE_PROBE(outputs + 1), description: 'Print a probe line' } } : null;
   const callId = 'call_fake_meta_' + n;
   const reasoning = { type: 'reasoning', id: 'rs_fake_meta_' + n, summary: [{ type: 'summary_text', text: REASONING }], encrypted_content: museEncrypted(callId) };

@@ -216,11 +216,15 @@ export const OPENROUTER_MODELS: Record<string, OpenRouterPin> = {
   'google/gemini-4-carbon': { only: 'google-ai-studio', served: 'Google AI Studio', service_tier: 'default' },
   'google/gemini-4-hydrogen': { only: 'google-ai-studio', served: 'Google AI Studio', service_tier: 'default' },
   'meta/muse-wonder': { only: 'meta', served: 'Meta' },
+  // openrouter.ai/api/v1/models/meta/muse-spark-1.3/endpoints, read 2026-12-10: Meta's own endpoint (tag meta, provider Meta; $1.25/$4.25, cache_read $0.15).
+  'meta/muse-spark-1.3': { only: 'meta', served: 'Meta' },
   'moonshotai/kimi-k3.1-pro': { only: 'moonshotai', served: 'Moonshot AI' },
   // GLM 5.3 goes to Baidu's fp8 endpoint (tag baidu/fp8, service_tier null; read 2026-11-16), not Z.AI's own, under the same
   // ruling. Baidu lists tools, tool_choice auto and none (not required), reasoning, include_reasoning, reasoning_effort and
   // max_tokens, with max_completion_tokens 131,072 at Z.AI's rates.
   'z-ai/glm-5.3': { only: 'baidu/fp8', served: 'Baidu', service_tier: 'default' },
+  // openrouter.ai/api/v1/models/x-ai/grok-4.20/endpoints, read 2026-12-10: xAI ZDR endpoint (tag xai/zdr, provider xAI; $1.25/$2.50, cache_read $0.20).
+  'x-ai/grok-4.20': { only: 'xai/zdr', served: 'xAI' },
 };
 /**
  * Gemini CLI's housekeeping models (frontier_settings.py GEMINI_CLI_HOUSEKEEPING), each pinned to one endpoint like the
@@ -244,9 +248,9 @@ export const OPENROUTER_MESSAGES_MODELS: Record<string, OpenRouterPin> = {
   'particle-ai/particle-1': { only: 'particle-ai', served: 'Particle AI' },
 };
 const OPENROUTER_PINS: Record<string, OpenRouterPin> = { ...OPENROUTER_MODELS, ...GEMINI_HOUSEKEEPING_MODELS, ...OPENROUTER_MESSAGES_MODELS };
-/** The catalog Muse Code reads at startup (GET <origin>/muse-code/models, Meta's shape {data: [{id}]}): the one OpenRouter
- *  model it runs on here, by OpenRouter's id, which is the id it then sends. */
-export const MUSE_CODE_CATALOG = { data: [{ id: 'meta/muse-wonder' }] };
+/** The catalog Muse Code reads at startup (GET <origin>/muse-code/models, Meta's shape {data: [{id}]}): the OpenRouter
+ *  Muse models it runs on here, by OpenRouter's id, which is the id it then sends. */
+export const MUSE_CODE_CATALOG = { data: [{ id: 'meta/muse-wonder' }, { id: 'meta/muse-spark-1.3' }] };
 /**
  * The output cap of a Gemini model on OpenRouter, below the run's cap: Google's standard output limit of 65,536 tokens
  * (ai.google.dev/gemini-api/docs/models), which Google AI Studio's endpoint lists too. Vertex's global endpoint lists more for Gemini 4, its long-decode mode;

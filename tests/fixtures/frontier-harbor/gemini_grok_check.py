@@ -22,14 +22,14 @@ asyncio.run(g.run("Fix the build.", env, None))
 run = [c for c in env.calls if "gemini --yolo" in c["command"]]
 out["gemini"] = {"extra_env": g._extra_env, "settings": settings, "alias": alias, "auth_env": g._resolve_auth_env(), "run_command": run[0]["command"] if run else None, "run_env": run[0]["env"] if run else None,
                  "settings_written": [c["command"] for c in env.calls if "settings.json" in c["command"]]}
-k = make(agents.FrontierGrokBuild, "grok-47", "xai/grok-4.7", "1.0.77")
+k = make(agents.FrontierGrokBuild, "grok-47", "xai/grok-4.7", "1.0.106")
 asyncio.run(k._frontier_bind())
 cfg = tomllib.loads(k._build_config_toml())
 env = Env()
 asyncio.run(k.run("Fix the build.", env, None))
 run = [c for c in env.calls if "grok --no-auto-update" in c["command"]]
 out["grok"] = {"extra_env": k._extra_env, "config": cfg, "run_command": run[0]["command"] if run else None, "run_env": run[0]["env"] if run else None}
-asyncio.run(k._frontier_after_install(Env(sha + "  /home/agent/.grok/downloads/grok-1.0.77-linux-x86_64\n")))
+asyncio.run(k._frontier_after_install(Env(sha + "  /opt/grok/downloads/grok-1.0.106-linux-x86_64\n")))
 out["grok"]["checks"] = k._frontier_checks
 try:
     asyncio.run(k._frontier_after_install(Env("0" * 64 + "  /x\n")))
