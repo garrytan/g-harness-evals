@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, instruction, isGrade, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveGstackBundle, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
+import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, inspectGbrainBundle, instruction, isGrade, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveGbrainBundle, resolveGstackBundle, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
 import { applyWave3LeaseDefaults, buildGo, checkGo, defaultWeekCellLease, goFlags, interimMeteredUsd, leaseOf, leaseSizingWarnings, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WAVE3_DEFAULT_WEEK_TICKETS, WAVE3_WEEK_LEASE_DEFAULTS, WEEK_PIN, type WeekGo, type WeekPlan } from '../scripts/frontier-harbor/week-plan.ts';
 import { BudgetRun, readLedgerKeySpend } from '../runner/ledger/budget-ledger.ts';
@@ -2140,5 +2140,181 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
       path: '/g.tgz', allowUnpinned: true, uncounted: 'stage0',
       prior: { commit: pin.commit, content_sha256: pin.content.sha256 },
     })).toThrow('HE-WEEK-002');
+  });
+
+  test('post-ticket gbrain live archive sync invokes transcripts archive run --embed --quiet-minutes 0 with proxy env and retry', () => {
+    const py = [
+      'import asyncio, json, os, stat, subprocess, sys, tempfile, types',
+      'from pathlib import Path',
+      'sys.path.insert(0, sys.argv[1])',
+      'sys.path.insert(0, sys.argv[2])',
+      'import agents, week_arms as wk',
+      '# 1. collect_script includes live archive+embed before stats on gbrain/both, omitted on plain/gstack',
+      'for h in ("claude-code", "codex", "gemini-cli"):',
+      '  for arm in ("gbrain", "both"):',
+      '    r = wk.stand_in(h, arm, 1)',
+      '    s = wk.collect_script(h, r, "/logs/agent/week/.launch")',
+      '    assert "transcripts archive run --embed --quiet-minutes 0" in s, (h, arm)',
+      '    assert "GEMINI_CONFIG_DIR=/root/.gemini" in s, (h, arm)',
+      '    assert s.index("transcripts archive run --embed --quiet-minutes 0") < s.index(\'gbrain" stats\'), (h, arm)',
+      '    assert subprocess.run(["bash", "-n"], input=s, text=True).returncode == 0, (h, arm)',
+      '  for arm in ("plain", "plain-told", "gstack"):',
+      '    r = wk.stand_in(h, arm, 1)',
+      '    s = wk.collect_script(h, r, "/logs/agent/week/.launch")',
+      '    assert "transcripts archive" not in s, (h, arm)',
+      '# 2. Live execution test of collect_script retry on pglite_busy and unsupported-flags skip',
+      'with tempfile.TemporaryDirectory() as td:',
+      '  td_p = Path(td)',
+      '  for mode in ("retry-ok", "old-binary"):',
+      '    home = td_p / mode / "home"; logs = td_p / mode / "logs"; repo = td_p / mode / "repo"',
+      '    (home / ".local/bin").mkdir(parents=True); logs.mkdir(parents=True); repo.mkdir(parents=True)',
+      '    calls_file = td_p / mode / "calls.txt"',
+      '    gbin = home / ".local/bin/gbrain"',
+      '    if mode == "retry-ok":',
+      '      gbin.write_text(Path(sys.argv[3]).read_text().replace("__CALLS__", str(calls_file)))',
+      '    else:',
+      '      gbin.write_text(Path(sys.argv[4]).read_text().replace("__CALLS__", str(calls_file)))',
+      '    gbin.chmod(0o755)',
+      '    r = wk.stand_in("gemini-cli", "gbrain", 1)',
+      '    r["repo"] = str(repo)',
+      '    script = wk.collect_script("gemini-cli", r, str(logs / ".launch"))',
+      '    script = script.replace("L=/logs/agent/week", f"L={logs}").replace("/root", str(home)).replace("sleep 2", "sleep 0").replace("/logs/agent", str(logs))',
+      '    res = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "OPENAI_API_KEY": "tok-1", "OPENAI_BASE_URL": "http://127.0.0.1:9999/openai/v1"}, text=True, capture_output=True)',
+      '    assert res.returncode == 0, (mode, res.stdout, res.stderr)',
+      '    arch_log = (logs / "gbrain-archive-after.log").read_text()',
+      '    stats_txt = (logs / "gbrain-stats-after.txt").read_text()',
+      '    if mode == "retry-ok":',
+      '      assert "embedded 1 page(s), 4 chunk(s) key=tok-1 url=http://127.0.0.1:9999/openai/v1" in arch_log, arch_log',
+      '      assert "archive_exit=0" in arch_log, arch_log',
+      '      assert "Embedded: 4" in stats_txt, stats_txt',
+      '    else:',
+      '      assert "archive_skipped=unsupported_flags" in arch_log, arch_log',
+      '      assert "Embedded: 0" in stats_txt, stats_txt',
+      '# 3. agents.py _frontier_week_collect forwards _frontier_week_env, uses 300s timeout on gbrain arms, and records gbrain_archive',
+      'class FakeEnv:',
+      '  def __init__(self): self.calls = []',
+      '  async def exec(self, command, env=None, timeout_sec=None):',
+      '    self.calls.append({"command": command, "env": env, "timeout_sec": timeout_sec})',
+      '    if "tail -n 1" in command: return types.SimpleNamespace(return_code=0, stdout="archive_exit=0" + chr(10), stderr="")',
+      '    return types.SimpleNamespace(return_code=0, stdout="gbrain /root/.gbrain" + chr(10), stderr="")',
+      'with tempfile.TemporaryDirectory() as td:',
+      '  a = agents.FrontierGeminiCli.__new__(agents.FrontierGeminiCli)',
+      '  a.logs_dir = Path(td)',
+      '  a._frontier_week = wk.stand_in("gemini-cli", "both", 1)',
+      '  a._frontier_week_record = {}',
+      '  a._frontier_week_env = {"OPENAI_API_KEY": "slot-tok", "OPENAI_BASE_URL": "http://172.17.0.1:8790/openai/v1"}',
+      '  a._frontier_checks = {}; a._frontier_delivery = None; a._frontier_delivery_record = {}; a._frontier_context = None; a._frontier_context_record = {}; a._frontier_model = "google:gemini-4-neon"; a._frontier_cell = "c"; a._frontier_attempt = 1; a._frontier_gstack = None; a._frontier_gstack_release = None; a._frontier_url = None',
+      '  env_obj = FakeEnv()',
+      '  asyncio.run(a._frontier_week_collect(env_obj))',
+      '  assert env_obj.calls[0]["env"] == a._frontier_week_env, env_obj.calls[0]',
+      '  assert env_obj.calls[0]["timeout_sec"] == 300, env_obj.calls[0]',
+      '  assert a._frontier_week_record["gbrain_archive"] == "archive_exit=0", a._frontier_week_record',
+      '  b = agents.FrontierClaudeCode.__new__(agents.FrontierClaudeCode)',
+      '  b.logs_dir = Path(td)',
+      '  b._frontier_week = wk.stand_in("claude-code", "plain", 1)',
+      '  b._frontier_week_record = {}; b._frontier_week_env = {}',
+      '  b._frontier_checks = {}; b._frontier_delivery = None; b._frontier_delivery_record = {}; b._frontier_context = None; b._frontier_context_record = {}; b._frontier_model = "anthropic:claude-opus-5-5"; b._frontier_cell = "c"; b._frontier_attempt = 1; b._frontier_gstack = None; b._frontier_gstack_release = None; b._frontier_url = None',
+      '  env_b = FakeEnv()',
+      '  asyncio.run(b._frontier_week_collect(env_b))',
+      '  assert env_b.calls[0]["timeout_sec"] == 120, env_b.calls[0]',
+      '  assert "gbrain_archive" not in b._frontier_week_record',
+      'print("ok")',
+    ].join('\n');
+    const stubDir = makeTmp('gbrain-stub-');
+    const retryStub = join(stubDir, 'gbrain-retry.sh');
+    const oldStub = join(stubDir, 'gbrain-old.sh');
+    writeFileSync(retryStub, [
+      '#!/usr/bin/env bash',
+      'echo "$*" >> "__CALLS__"',
+      'if [ "$1 $2 $3" = "transcripts archive --help" ]; then echo "gbrain transcripts archive run [--embed] [--quiet-minutes N]"; exit 0; fi',
+      'if [ "$1 $2 $3" = "transcripts archive run" ]; then',
+      '  n=$(grep -c "transcripts archive run" "__CALLS__")',
+      '  if [ "$n" = 1 ]; then echo "error: pglite_busy"; exit 1; fi',
+      '  echo "embedded 1 page(s), 4 chunk(s) key=$OPENAI_API_KEY url=$OPENAI_BASE_URL"; exit 0;',
+      'fi',
+      'if [ "$1" = "stats" ]; then echo "Embedded: 4"; exit 0; fi',
+    ].join('\n') + '\n');
+    writeFileSync(oldStub, [
+      '#!/usr/bin/env bash',
+      'echo "$*" >> "__CALLS__"',
+      'if [ "$1 $2 $3" = "transcripts archive --help" ]; then echo "gbrain transcripts archive run [--dry-run]"; exit 0; fi',
+      'if [ "$1" = "stats" ]; then echo "Embedded: 0"; exit 0; fi',
+    ].join('\n') + '\n');
+    const r = sh(['python3', '-c', py, join(REPO, 'tests/fixtures/frontier-delivery/stub'), join(REPO, 'scripts/frontier-harbor'), retryStub, oldStub]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out.trim()).toBe('ok');
+  });
+
+  test('uncounted-only --allow-unpinned-gbrain-bundle enforces pin gate, resume lock, binary sha256, and week-gbrain-bundle.sh --binary', () => {
+    // 1. CLI flag enforcement
+    expect(() => parseWeekArgs(['--prereg', 'p.json', '--shard', 's1', '--root', '/tmp/r', '--allow-unpinned-gbrain-bundle'])).toThrow('HE-WEEK-001');
+    const parsed = parseWeekArgs(['--prereg', 'p.json', '--shard', 's1', '--root', '/tmp/r', '--uncounted', 'stage0', '--allow-unpinned-gbrain-bundle']);
+    expect(parsed.allowUnpinnedGbrain).toBe(true);
+
+    // 2. resolveGbrainBundle fail-closed & resume pin-binding
+    const pin = { binary_sha256: 'a'.repeat(64), tarball: { sha256: 'b'.repeat(64) } };
+    const pinnedCheck = { tarball_sha256: pin.tarball.sha256, binary_sha256: pin.binary_sha256 };
+    const unpinnedCheck = { tarball_sha256: 'c'.repeat(64), binary_sha256: 'd'.repeat(64) };
+
+    const acceptedPinned = resolveGbrainBundle(pinnedCheck, pin, { path: '/b.tgz', allowUnpinned: false, uncounted: null });
+    expect(acceptedPinned).toEqual({ path: '/b.tgz', sha256: 'b'.repeat(64) });
+    expect('binary_sha256' in acceptedPinned).toBe(false);
+
+    expect(() => resolveGbrainBundle(unpinnedCheck, pin, { path: '/b.tgz', allowUnpinned: false, uncounted: null })).toThrow('HE-WEEK-004');
+    expect(() => resolveGbrainBundle(unpinnedCheck, pin, { path: '/b.tgz', allowUnpinned: false, uncounted: 'stage0' })).toThrow('HE-WEEK-004');
+    expect(() => resolveGbrainBundle(unpinnedCheck, pin, { path: '/b.tgz', allowUnpinned: true, uncounted: null })).toThrow('HE-WEEK-004');
+
+    const acceptedUnpinned = resolveGbrainBundle(unpinnedCheck, pin, { path: '/b.tgz', allowUnpinned: true, uncounted: 'stage0' });
+    expect(acceptedUnpinned).toEqual({ path: '/b.tgz', sha256: 'c'.repeat(64), binary_sha256: 'd'.repeat(64) });
+
+    expect(resolveGbrainBundle(unpinnedCheck, pin, {
+      path: '/b.tgz', allowUnpinned: true, uncounted: 'stage0',
+      prior: { tarball_sha256: unpinnedCheck.tarball_sha256, binary_sha256: unpinnedCheck.binary_sha256 },
+    })).toEqual({ path: '/b.tgz', sha256: 'c'.repeat(64), binary_sha256: 'd'.repeat(64) });
+
+    expect(() => resolveGbrainBundle(unpinnedCheck, pin, {
+      path: '/b.tgz', allowUnpinned: true, uncounted: 'stage0',
+      prior: { tarball_sha256: pin.tarball.sha256, binary_sha256: pin.binary_sha256 },
+    })).toThrow('HE-WEEK-002');
+
+    // 3. week-gbrain-bundle.sh --binary + inspectGbrainBundle + unsafe archive refusal
+    const d = makeTmp('gbrain-bundle-');
+    const fakeBin = join(d, 'gbrain-fake');
+    writeFileSync(fakeBin, '#!/usr/bin/env bash\necho "gbrain 0.60.832.0-test"\n');
+    sh(['chmod', '0755', fakeBin]);
+    const outDir = join(d, 'out');
+    const pack = sh(['bash', join(REPO, 'scripts/frontier-harbor/week-gbrain-bundle.sh'), '--binary', fakeBin, 'test-sha', outDir]);
+    expect(pack.code, pack.out).toBe(0);
+    const meta = JSON.parse(readFileSync(join(outDir, 'gbrain-bundle.json'), 'utf8'));
+    const tgz = join(outDir, meta.tarball.file);
+    const inspected = inspectGbrainBundle(tgz);
+    expect(inspected.tarball_sha256).toBe(meta.tarball.sha256);
+    expect(inspected.binary_sha256).toBe(meta.binary_sha256);
+    expect(inspected.binary_bytes).toBe(meta.binary_bytes);
+
+    // Missing gbrain/bin/gbrain refused with HE-WEEK-004
+    const emptyTgz = join(d, 'empty.tgz');
+    writeFileSync(join(d, 'other.txt'), 'x');
+    expect(sh(['tar', '-czf', emptyTgz, '-C', d, 'other.txt']).code).toBe(0);
+    expect(() => inspectGbrainBundle(emptyTgz)).toThrow('HE-WEEK-004');
+
+    // 4. week_arms.py resolves custom binary_sha256 and refuses unpinned tarball without binary_sha256
+    const py = [
+      'import sys; sys.path.insert(0, sys.argv[1]); import week_arms as wk',
+      'base = {"arm": "gbrain", "ticket": 1, "repo": "/work/r", "origin": "https://example/r.git", "week_start": "2026-12-09T00:00:00Z", "offline": True, "timeout_sec": 1200, "gstack_tarball": {"path": "/tmp/g.tgz", "sha256": "0"*64}}',
+      'try:',
+      '  wk.resolve("claude-code", {**base, "gbrain_tarball": {"path": "/tmp/b.tgz", "sha256": "1"*64}})',
+      '  raise AssertionError("should refuse unpinned gbrain_tarball without binary_sha256")',
+      'except wk.WeekRefused as e:',
+      '  assert e.code == "HE-WEEK-004", e',
+      'r = wk.resolve("claude-code", {**base, "gbrain_tarball": {"path": "/tmp/b.tgz", "sha256": "1"*64, "binary_sha256": "2"*64}})',
+      'assert r["gbrain_tarball"]["binary_sha256"] == "2"*64',
+      's = wk.setup_script("claude-code", r)',
+      'assert ("= " + "2"*64) in s',
+      'print("ok")',
+    ].join('\n');
+    const pyRes = sh(['python3', '-c', py, join(REPO, 'scripts/frontier-harbor')]);
+    expect(pyRes.code, pyRes.out).toBe(0);
+    expect(pyRes.out.trim()).toBe('ok');
   });
 });
