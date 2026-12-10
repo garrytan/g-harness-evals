@@ -205,6 +205,24 @@ describe('exposure and safety on recorded trials', () => {
     expect(cacheCooldownSeconds(lines, 310, Date.parse('2026-12-10T13:00:00.000Z')).wait_s).toBe(310);
     expect(cacheCooldownSeconds([lines[2]!], 310, at139s)).toEqual({ wait_s: 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: 310, fallback: null });
     expect(cacheCooldownSeconds([lines[2]!], 310, at139s, { failClosedOnMissing: true })).toEqual({ wait_s: 310, last_anthropic_at: null, elapsed_s: null, cooldown_s: 310, fallback: 'no_anthropic_timestamp' });
+    // A recent failed Anthropic request (stream broke after upstream cache write) cannot be hidden by an older forwarded row
+    const recentFail: ProxyLine[] = [
+      { at: '2026-12-10T12:50:00.000Z', key: 'k1', provider: 'anthropic', outcome: 'forwarded' },
+      { at: '2026-12-10T13:00:50.000Z', key: 'k1', provider: 'anthropic', outcome: 'failed' },
+    ];
+    expect(cacheCooldownSeconds(recentFail, 310, Date.parse('2026-12-10T13:01:00.000Z'), { failClosedOnMissing: true })).toEqual({ wait_s: 300, last_anthropic_at: '2026-12-10T13:00:50.000Z', elapsed_s: 10, cooldown_s: 310, fallback: null });
+    // An Anthropic upstream row missing its timestamp fails closed to the full cooldown instead of returning wait_s=0
+    const missingAt: ProxyLine[] = [
+      { at: '2026-12-10T12:50:00.000Z', key: 'k1', provider: 'anthropic', outcome: 'forwarded' },
+      { key: 'k1', provider: 'anthropic', outcome: 'forwarded' },
+    ];
+    expect(cacheCooldownSeconds(missingAt, 310, Date.parse('2026-12-10T13:01:00.000Z'), { failClosedOnMissing: true })).toEqual({ wait_s: 310, last_anthropic_at: null, elapsed_s: null, cooldown_s: 310, fallback: 'invalid_timestamp' });
+    // Locally refused Anthropic requests never hit upstream and do not extend the cooldown
+    const localRefused: ProxyLine[] = [
+      { at: '2026-12-10T12:50:00.000Z', key: 'k1', provider: 'anthropic', outcome: 'forwarded' },
+      { at: '2026-12-10T13:00:59.000Z', key: 'k1', provider: 'anthropic', outcome: 'refused' },
+    ];
+    expect(cacheCooldownSeconds(localRefused, 310, Date.parse('2026-12-10T13:01:00.000Z'), { failClosedOnMissing: true }).wait_s).toBe(0);
   });
 });
 

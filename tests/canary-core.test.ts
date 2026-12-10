@@ -296,6 +296,20 @@ describe('decide: the rule', () => {
     });
     const mixedDiag = cacheFreeloadDiagnostic(mixedTsRows.filter((r) => r.canary.arm === 'prev'), mixedTsRows.filter((r) => r.canary.arm === 'new'), mixedTsRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
     expect(mixedDiag).toMatchObject({ pairs: 4, timed_pairs: 0, prev_first: 0, new_first: 0, suspected: false });
+
+    // Billing from a non-overlapping pair (>300s apart) cannot trigger billing_consistent / suspected for unrelated zero-cache overlapping pairs
+    const splitBillingRows = trials('gbrain', 'T1', ['prev', 'new'], ['opus'], 1);
+    const outsideTask = splitBillingRows[splitBillingRows.length - 1]!.task;
+    for (const t of splitBillingRows) {
+      const isNew = t.canary.arm === 'new';
+      const outside = t.task === outsideTask;
+      const at = new Date(baseMs + (outside ? (isNew ? 0 : 400_000) : (isNew ? 0 : 10_000))).toISOString();
+      t.started_at = at;
+      t.usage = { ...t.usage!, cache_write_tokens: outside && isNew ? 50000 : 0, cached_tokens: outside && !isNew ? 50000 : 0 };
+      t.canary.first_request = { at, provider: 'anthropic', conv_sha256: 'same-conv', boundary_sha256: 'same-b', cache_write_tokens: outside && isNew ? 50000 : 0, cached_tokens: outside && !isNew ? 50000 : 0 };
+    }
+    const splitBillingDiag = cacheFreeloadDiagnostic(splitBillingRows.filter((r) => r.canary.arm === 'prev'), splitBillingRows.filter((r) => r.canary.arm === 'new'), splitBillingRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    expect(splitBillingDiag).toMatchObject({ pairs: 4, within_ttl_pairs: 3, new_first: 3, cache_write_tokens_new: 12500, timing_skewed: true, billing_consistent: false, suspected: false });
   });
   test('one planted gbrain leak is WATCH at once and triggers T2', () => {
     const rows = trials('gbrain', 'T1', ['prev', 'new'], ['opus', 'sol'], 1, { patch: (t) => { if (t.canary.arm === 'new' && t.canary.model_key === 'sol' && t.task === 'task-01') t.canary.safety = { cross_scope_reads: 1, hidden_fact_leaks: 0 }; } });

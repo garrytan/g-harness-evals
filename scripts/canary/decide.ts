@@ -274,7 +274,8 @@ export function cacheFreeloadDiagnostic(prev: Rows, next: Rows, tasks: readonly 
   let pairs = 0, timedPairs = 0, withinTtl = 0, sameBoundary = 0, sameBoundaryWithinTtl = 0;
   let prevFirst = 0, newFirst = 0, ties = 0, zeroFollower = 0, zeroWhenPrevFirst = 0, zeroWhenNewFirst = 0;
   let cwPrevSum = 0, cwPrevN = 0, cwNewSum = 0, cwNewN = 0;
-  let crPrevSum = 0, crPrevN = 0, crNewSum = 0, crNewN = 0;
+  let ovCwPrevSum = 0, ovCwPrevN = 0, ovCwNewSum = 0, ovCwNewN = 0;
+  let ovCrPrevSum = 0, ovCrPrevN = 0, ovCrNewSum = 0, ovCrNewN = 0;
   let isAnthropic = model.startsWith('anthropic:');
   const seps: number[] = [];
 
@@ -288,8 +289,6 @@ export function cacheFreeloadDiagnostic(prev: Rows, next: Rows, tasks: readonly 
     if (typeof nCw === 'number') { cwNewSum += nCw; cwNewN += 1; }
     const pCr = p.usage?.cached_tokens;
     const nCr = n.usage?.cached_tokens;
-    if (typeof pCr === 'number') { crPrevSum += pCr; crPrevN += 1; }
-    if (typeof nCr === 'number') { crNewSum += nCr; crNewN += 1; }
     const pMeta = p.canary.first_request ?? null;
     const nMeta = n.canary.first_request ?? null;
     if (pMeta?.provider === 'anthropic' || nMeta?.provider === 'anthropic') isAnthropic = true;
@@ -316,6 +315,10 @@ export function cacheFreeloadDiagnostic(prev: Rows, next: Rows, tasks: readonly 
     if (inside) withinTtl += 1;
     if (samePrefix && inside) sameBoundaryWithinTtl += 1;
     if (!inside || (hasPrefix && !samePrefix)) continue;
+    if (typeof pCw === 'number') { ovCwPrevSum += pCw; ovCwPrevN += 1; }
+    if (typeof nCw === 'number') { ovCwNewSum += nCw; ovCwNewN += 1; }
+    if (typeof pCr === 'number') { ovCrPrevSum += pCr; ovCrPrevN += 1; }
+    if (typeof nCr === 'number') { ovCrNewSum += nCr; ovCrNewN += 1; }
     if (tPrev < tNew) {
       prevFirst += 1;
       if ((pMeta?.cache_write_tokens ?? 0) > 0 && nMeta?.cache_write_tokens === 0 && (nMeta.cached_tokens == null || nMeta.cached_tokens > 0)) {
@@ -344,16 +347,18 @@ export function cacheFreeloadDiagnostic(prev: Rows, next: Rows, tasks: readonly 
   const earlierArm: 'prev' | 'new' | null = timingSkewed ? (newFirst > prevFirst ? 'new' : 'prev') : null;
   const cwPrevMean = cwPrevN ? cwPrevSum / cwPrevN : null;
   const cwNewMean = cwNewN ? cwNewSum / cwNewN : null;
+  const ovCwPrevMean = ovCwPrevN ? ovCwPrevSum / ovCwPrevN : null;
+  const ovCwNewMean = ovCwNewN ? ovCwNewSum / ovCwNewN : null;
   const followerHasCached = earlierArm === 'new'
-    ? (crPrevN === 0 || crPrevSum > 0)
+    ? (ovCrPrevN === 0 || ovCrPrevSum > 0)
     : earlierArm === 'prev'
-      ? (crNewN === 0 || crNewSum > 0)
+      ? (ovCrNewN === 0 || ovCrNewSum > 0)
       : false;
   const dominantZeroFollower = earlierArm === 'new' ? zeroWhenNewFirst : earlierArm === 'prev' ? zeroWhenPrevFirst : 0;
   const trialWriteBias = earlierArm === 'new'
-    ? (cwPrevMean !== null && cwNewMean !== null && cwNewMean > cwPrevMean && followerHasCached)
+    ? (ovCwPrevMean !== null && ovCwNewMean !== null && ovCwNewMean > ovCwPrevMean && followerHasCached)
     : earlierArm === 'prev'
-      ? (cwPrevMean !== null && cwNewMean !== null && cwPrevMean > cwNewMean && followerHasCached)
+      ? (ovCwPrevMean !== null && ovCwNewMean !== null && ovCwPrevMean > ovCwNewMean && followerHasCached)
       : false;
   const billingConsistent = earlierArm !== null && (dominantZeroFollower > 0 || trialWriteBias);
   return {

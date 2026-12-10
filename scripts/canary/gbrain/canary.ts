@@ -249,13 +249,19 @@ export function firstRequestAt(meterId: string | undefined, lines: ProxyLine[]):
   return firstRequestMeta(meterId, lines)?.at ?? null;
 }
 
-/** Latest forwarded Anthropic request timestamp in a shard's proxy usage log, or null when none ran. */
+/** Rows that may have reached Anthropic upstream (anything except locally refused requests). */
+const isAnthropicUpstreamRow = (l: ProxyLine): boolean => l.provider === 'anthropic' && l.outcome !== 'refused';
+
+/** Latest parseable upstream Anthropic request timestamp in a shard's proxy usage log, or null when none ran. */
 export function lastAnthropicRequestAt(lines: ProxyLine[]): string | null {
-  const ats = lines
-    .filter((l) => l.outcome === 'forwarded' && l.provider === 'anthropic' && typeof l.at === 'string')
-    .map((l) => l.at!)
-    .sort();
-  return ats.at(-1) ?? null;
+  let latestMs = -Infinity;
+  let latestAt: string | null = null;
+  for (const l of lines) {
+    if (!isAnthropicUpstreamRow(l) || typeof l.at !== 'string') continue;
+    const ms = Date.parse(l.at);
+    if (Number.isFinite(ms) && ms >= latestMs) { latestMs = ms; latestAt = l.at; }
+  }
+  return latestAt;
 }
 
 export interface CacheCooldownResult {
@@ -266,17 +272,27 @@ export interface CacheCooldownResult {
   fallback: 'missing_proxy_log' | 'unreadable_proxy_log' | 'corrupt_proxy_log' | 'no_anthropic_timestamp' | 'invalid_timestamp' | null;
 }
 
-/** Remaining seconds to wait before starting a sequential Anthropic shard so the previous shard's 5m prompt cache expires. */
+/** Remaining seconds to wait before starting a sequential Anthropic shard so the previous shard's 5m prompt cache expires.
+ *  Considers every non-refused Anthropic row (forwarded, failed, or unknown outcome) so a broken stream after upstream
+ *  caching cannot hide behind an older forwarded row, and fails closed if any such row lacks a valid timestamp. */
 export function cacheCooldownSeconds(lines: ProxyLine[], cooldownS = DEFAULT_CACHE_COOLDOWN_S, nowMs = Date.now(), o: { failClosedOnMissing?: boolean } = {}): CacheCooldownResult {
   const target = Math.max(0, Math.ceil(cooldownS));
   if (target === 0) return { wait_s: 0, last_anthropic_at: lastAnthropicRequestAt(lines), elapsed_s: null, cooldown_s: 0, fallback: null };
-  const last = lastAnthropicRequestAt(lines);
-  if (!last) return { wait_s: o.failClosedOnMissing ? target : 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: o.failClosedOnMissing ? 'no_anthropic_timestamp' : null };
-  const lastMs = Date.parse(last);
-  if (!Number.isFinite(lastMs)) return { wait_s: target, last_anthropic_at: last, elapsed_s: null, cooldown_s: target, fallback: 'invalid_timestamp' };
-  const elapsed = Math.max(0, (nowMs - lastMs) / 1000);
+  const anthropicRows = lines.filter(isAnthropicUpstreamRow);
+  if (!anthropicRows.length) {
+    return { wait_s: o.failClosedOnMissing ? target : 0, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: o.failClosedOnMissing ? 'no_anthropic_timestamp' : null };
+  }
+  let latestMs = -Infinity;
+  let latestAt: string | null = null;
+  for (const l of anthropicRows) {
+    if (typeof l.at !== 'string') return { wait_s: target, last_anthropic_at: null, elapsed_s: null, cooldown_s: target, fallback: 'invalid_timestamp' };
+    const ms = Date.parse(l.at);
+    if (!Number.isFinite(ms)) return { wait_s: target, last_anthropic_at: l.at, elapsed_s: null, cooldown_s: target, fallback: 'invalid_timestamp' };
+    if (ms >= latestMs) { latestMs = ms; latestAt = l.at; }
+  }
+  const elapsed = Math.max(0, (nowMs - latestMs) / 1000);
   const wait = Math.max(0, Math.min(target, Math.ceil(target - elapsed)));
-  return { wait_s: wait, last_anthropic_at: last, elapsed_s: Math.round(elapsed * 10) / 10, cooldown_s: target, fallback: null };
+  return { wait_s: wait, last_anthropic_at: latestAt, elapsed_s: Math.round(elapsed * 10) / 10, cooldown_s: target, fallback: null };
 }
 
 /** Fail-closed cooldown reader for a proxy-usage.ndjson file: missing, unreadable, truncated/corrupt JSON, or missing
