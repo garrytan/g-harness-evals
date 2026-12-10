@@ -123,3 +123,9 @@ A night the canary could not run for want of Ubicloud room, with no tier having 
 - The gbrain lists are older public dev tasks that frontier harnesses mostly pass. That suits a regression check, but the improvement digest has few tasks.
 - particle-1 has no receipts of its own on these tasks; its readings are descriptive.
 - Results are not public. Only the preregistration and the baseline results go through pull requests.
+
+## Changelog
+
+### 2026-12-10: prevent cross-shard Anthropic prompt-cache freeloading and log arrival skew
+
+"Suites" now documents half-rotated `new` task lists (and rotated model order on multi-model gbrain T2+ runs), the 310 s Anthropic prompt-cache cooldown between sequential `prev` and `new` shards on short gbrain T1 runs, and the per-model `cache_freeload_diagnostic` block in `verdict.json`. Why: concurrent `prev` and `new` shards in identical task order let a slightly faster release pay cold Anthropic prompt-cache writes while the slower release freeloaded on cached reads, producing a false `x1.26` cost regression. Tested in `tests/canary-gbrain.test.ts`, `tests/canary-gbrain-stop.test.ts`, `tests/canary-core.test.ts` and `tests/frontier-harbor.test.ts`.
