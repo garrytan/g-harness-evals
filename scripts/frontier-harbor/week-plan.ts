@@ -195,8 +195,8 @@ export function loadWindow(dir: string, cache: string | null = null, runs: (k: n
   return { ...w, repo_slug: slug, image: { recipe: recipe! }, egress_blocklist_add: add, default_branch: w.default_branch ?? 'main', tickets, dir, sha256: createHash('sha256').update(text).digest('hex'), history_dir: history };
 }
 
-export function loadWeekPin(pinPath: string = WEEK_PIN) {
-  if (!(WEEK_PINS as readonly string[]).includes(pinPath)) fail('pin must be one of ' + WEEK_PINS.join(', ') + ', not ' + pinPath);
+export function loadWeekPin(pinPath: string) {
+  if (typeof pinPath !== 'string' || !(WEEK_PINS as readonly string[]).includes(pinPath)) fail('pin must be one of ' + WEEK_PINS.join(', ') + ', not ' + String(pinPath));
   const pin = JSON.parse(readFileSync(join(REPO, pinPath), 'utf8'));
   if (pin.schema !== 'frontier-harbor-source/1' || pin.source?.name !== 'week-eng-2026-12') fail(pinPath + ' is not the week source pin');
   return pin;

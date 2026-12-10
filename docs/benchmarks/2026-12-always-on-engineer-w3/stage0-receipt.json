@@ -25,7 +25,7 @@
   },
   "unforced_activation_rate": 1,
   "activation_detail": {
-    "gbrain_strictly_unforced": "20/20 (100.0%) across pilot gbrain and both setups on both models with zero prompt mention of gbrain; 0/10 on plain",
+    "gbrain_no_ticket_prompt_mention": "20/20 (100.0%, 95% Wilson CI 83.9% to 100.0%) across pilot gbrain and both setups on both models with zero ticket-prompt mention of gbrain (relying solely on shipped harness configuration files CLAUDE.md/GEMINI.md and MCP tools); 0/10 (0.0%, 95% Wilson CI 0.0% to 27.8%) on plain",
     "gstack_and_both_told_installed": "20/20 (100.0%) across pilot gstack and both setups under Wave 1 unchanged 1-sentence told-installed disclosure with no forced hooks or mid-run nudges; 0/10 on plain"
   },
   "baseline_pass_rate": 0.3,
@@ -61,5 +61,6 @@
     "errors": 0,
     "unpinned_flags_used": 0,
     "ledger_reconciliation_diff_usd": 0
-  }
+  },
+  "stage0_window_disclosure": "Pre-freeze Stage-0 mechanical smoke ran 2 uncounted tickets (t01-t02) on mcp-go-2026-10-27 in fresh isolated containers (no model memory carries over between runs; operator observed 2 uncounted tickets on one of the 12 counted windows prior to freeze). The 40-trial R111 Pilot and all cost pricing used strictly non-overlapping dev window caddy-2026-10-08."
 }

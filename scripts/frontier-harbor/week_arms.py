@@ -51,7 +51,7 @@ def load_pin(pin_file: str | None = None) -> dict[str, Any]:
         raise WeekRefused("HE-WEEK-001", f"week pin_file must be one of {', '.join(PIN_FILES)}, not {name!r}")
     if name not in _PIN_CACHE:
         _PIN_CACHE[name] = json.loads((HERE / name).read_text())
-    return _PIN_CACHE[name]
+    return copy.deepcopy(_PIN_CACHE[name])
 
 
 PIN = json.loads((HERE / PIN_FILE).read_text())

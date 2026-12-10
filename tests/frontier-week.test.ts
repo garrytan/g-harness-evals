@@ -2351,6 +2351,8 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
     expect(w2Pin.bundle.commit).not.toBe(w3Pin.bundle.commit);
     expect(w2Pin.gbrain.commit).not.toBe(w3Pin.gbrain.commit);
     expect(() => loadWeekPin('scripts/frontier-harbor/nonexistent-pin.json')).toThrow('HE-WEEK-001');
+    expect(() => loadWeekPin(undefined as unknown as string)).toThrow('HE-WEEK-001');
+    expect(() => loadWeekPin('')).toThrow('HE-WEEK-001');
 
     // Wave 3 pinned bundles pass resolveGstackBundle / resolveGbrainBundle on counted runs without --allow-unpinned-*
     const gstackCheck = { commit: w3Pin.bundle.commit, content_sha256: w3Pin.bundle.content.sha256, tarball_sha256: 'a'.repeat(64) };
