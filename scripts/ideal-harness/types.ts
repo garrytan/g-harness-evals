@@ -97,6 +97,8 @@ export type ExposureEventKind =
   | 'gskills_resolved'
   | 'gskills_skill_read'
   | 'memory_notes_prompt_injected'
+  | 'notes_read_attempted'
+  | 'notes_updated_attempted'
   | 'notes_read'
   | 'notes_updated'
   | 'lean_review_prompt_injected'

@@ -16,10 +16,10 @@
 
 import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { closeRun, ledgerStatus, verifyLedger } from '../../runner/ledger/budget-ledger.ts';
+import { BudgetRun, closeRun, ledgerStatus, verifyLedger } from '../../runner/ledger/budget-ledger.ts';
 import { canonicalLookup } from '../../runner/pricing/model-pricing.ts';
 import {
   KEY_ENV,
@@ -95,10 +95,13 @@ export interface ArmAggregate {
   arm: ArmPresetName;
   arm_label: string;
   n: number;
+  n_counted: number;
+  n_ok: number;
+  errors: number;
   solved: number;
-  solve_rate: number;
-  wilson_ci_95: [number, number];
-  mean_check_score: number;
+  solve_rate: number | null;
+  wilson_ci_95: [number, number] | null;
+  mean_check_score: number | null;
   total_usd: number;
   mean_usd_per_trial: number;
   cost_per_solved_usd: number | null;
@@ -108,29 +111,31 @@ export interface ArmAggregate {
   mean_wall_ms: number;
   cap_stops: number;
   exposure_rates: {
-    folding_triggered: number;
-    unfold_called: number;
-    budget_warning_triggered: number;
-    context_compact_called: number;
-    gskills_resolved: number;
-    notes_read: number;
-    notes_updated: number;
-    lean_review_ran: number;
+    folding_triggered: number | null;
+    unfold_called: number | null;
+    budget_warning_triggered: number | null;
+    context_compact_called: number | null;
+    gskills_resolved: number | null;
+    notes_read: number | null;
+    notes_updated: number | null;
+    lean_review_ran: number | null;
   };
 }
 
 export interface InteractionDiagnostic {
   model: string;
-  plain_solve_rate: number;
-  folding_solve_rate: number;
-  memory_review_solve_rate: number;
-  full_stack_solve_rate: number;
-  delta_folding: number;
-  delta_memory_review: number;
-  expected_additive_solve_rate: number;
-  interaction_solve_delta: number;
-  full_beats_plain: boolean;
-  full_beats_or_ties_each_layer: boolean;
+  plain_solve_rate: number | null;
+  folding_solve_rate: number | null;
+  memory_review_solve_rate: number | null;
+  full_stack_solve_rate: number | null;
+  delta_folding: number | null;
+  delta_memory_review: number | null;
+  expected_additive_solve_rate: number | null;
+  /** Full-stack residual above additive (+F + +M+R); combines gskills main effect + multi-layer interactions. */
+  full_stack_residual_solve_delta: number | null;
+  residual_note: string;
+  full_beats_plain: boolean | null;
+  full_beats_or_ties_each_layer: boolean | null;
   cost_per_solve_plain: number | null;
   cost_per_solve_folding: number | null;
   cost_per_solve_memory_review: number | null;
@@ -138,6 +143,7 @@ export interface InteractionDiagnostic {
   cost_ratio_full_vs_mr: number | null;
   cost_ratio_folding_vs_plain: number | null;
   collision_tasks: Array<{
+    model: string;
     task_id: string;
     full_passed: boolean;
     mr_passed: boolean;
@@ -169,10 +175,12 @@ export interface Stage0RunSummary {
   pooled_aggregates: ArmAggregate[];
   interactions: InteractionDiagnostic[];
   stage0_gates: {
+    evaluated: boolean;
+    evaluation_gaps: string[];
     plain_headroom_pass: boolean;
-    plain_pooled_solve_rate: number;
+    plain_pooled_solve_rate: number | null;
     exposure_pass: boolean;
-    exposure_details: Record<string, number>;
+    exposure_details: Record<string, number | null>;
     zero_cross_contamination: boolean;
     ready_for_prereg: boolean;
   };
@@ -197,31 +205,41 @@ export function aggregateArmTrials(
   trials: readonly Stage0TrialRecord[],
 ): ArmAggregate {
   const n = trials.length;
-  const solved = trials.filter((t) => t.grade.passed).length;
-  const solveRate = n > 0 ? solved / n : 0;
-  const meanCheckScore = n > 0 ? trials.reduce((a, t) => a + t.grade.score, 0) / n : 0;
+  const capStops = trials.filter((t) => t.status === 'cap_stopped' || t.usage.cap_refused > 0).length;
+  const counted = trials.filter((t) => t.status !== 'cap_stopped' && t.usage.cap_refused === 0);
+  const nCounted = counted.length;
+  const nOk = counted.filter((t) => t.status === 'ok').length;
+  const errors = counted.filter((t) => t.status === 'error').length;
+  const solved = counted.filter((t) => t.grade.passed).length;
+  const solveRate = nCounted > 0 ? Number((solved / nCounted).toFixed(4)) : null;
+  const meanCheckScore = nCounted > 0 ? Number((counted.reduce((a, t) => a + t.grade.score, 0) / nCounted).toFixed(4)) : null;
   const totalUsd = trials.reduce((a, t) => a + t.usage.usd, 0);
-  const meanUsd = n > 0 ? totalUsd / n : 0;
-  const costPerSolved = solved > 0 ? totalUsd / solved : null;
-  const rate = (pred: (t: Stage0TrialRecord) => boolean) => (n > 0 ? Number((trials.filter(pred).length / n).toFixed(4)) : 0);
+  const countedUsd = counted.reduce((a, t) => a + t.usage.usd, 0);
+  const meanUsd = nCounted > 0 ? countedUsd / nCounted : 0;
+  const costPerSolved = solved > 0 ? countedUsd / solved : null;
+  const rate = (pred: (t: Stage0TrialRecord) => boolean): number | null =>
+    nCounted > 0 ? Number((counted.filter(pred).length / nCounted).toFixed(4)) : null;
 
   return {
     model,
     arm,
     arm_label: flagsToArmLabel(ARM_PRESETS[arm]),
     n,
+    n_counted: nCounted,
+    n_ok: nOk,
+    errors,
     solved,
-    solve_rate: Number(solveRate.toFixed(4)),
-    wilson_ci_95: wilsonInterval(solved, n),
-    mean_check_score: Number(meanCheckScore.toFixed(4)),
+    solve_rate: solveRate,
+    wilson_ci_95: nCounted > 0 ? wilsonInterval(solved, nCounted) : null,
+    mean_check_score: meanCheckScore,
     total_usd: Number(totalUsd.toFixed(6)),
     mean_usd_per_trial: Number(meanUsd.toFixed(6)),
     cost_per_solved_usd: costPerSolved !== null ? Number(costPerSolved.toFixed(6)) : null,
-    mean_input_tokens: n > 0 ? Math.round(trials.reduce((a, t) => a + t.usage.input_tokens, 0) / n) : 0,
-    mean_output_tokens: n > 0 ? Math.round(trials.reduce((a, t) => a + t.usage.output_tokens, 0) / n) : 0,
-    mean_cache_read_tokens: n > 0 ? Math.round(trials.reduce((a, t) => a + t.usage.cache_read_tokens, 0) / n) : 0,
-    mean_wall_ms: n > 0 ? Math.round(trials.reduce((a, t) => a + t.wall_ms, 0) / n) : 0,
-    cap_stops: trials.filter((t) => t.status === 'cap_stopped' || t.usage.cap_refused > 0).length,
+    mean_input_tokens: nCounted > 0 ? Math.round(counted.reduce((a, t) => a + t.usage.input_tokens, 0) / nCounted) : 0,
+    mean_output_tokens: nCounted > 0 ? Math.round(counted.reduce((a, t) => a + t.usage.output_tokens, 0) / nCounted) : 0,
+    mean_cache_read_tokens: nCounted > 0 ? Math.round(counted.reduce((a, t) => a + t.usage.cache_read_tokens, 0) / nCounted) : 0,
+    mean_wall_ms: nCounted > 0 ? Math.round(counted.reduce((a, t) => a + t.wall_ms, 0) / nCounted) : 0,
+    cap_stops: capStops,
     exposure_rates: {
       folding_triggered: rate((t) => t.exposure.folding_triggered),
       unfold_called: rate((t) => t.exposure.unfold_called),
@@ -245,28 +263,46 @@ export function computeInteractionDiagnostic(
   const mr = byArm('memory-review');
   const full = byArm('full-stack');
 
-  const deltaF = Number((folding.solve_rate - plain.solve_rate).toFixed(4));
-  const deltaMR = Number((mr.solve_rate - plain.solve_rate).toFixed(4));
-  const expectedAdditive = Number(Math.min(1, Math.max(0, plain.solve_rate + deltaF + deltaMR)).toFixed(4));
-  const interactionDelta = Number((full.solve_rate - expectedAdditive).toFixed(4));
+  const deltaF =
+    folding.solve_rate !== null && plain.solve_rate !== null
+      ? Number((folding.solve_rate - plain.solve_rate).toFixed(4))
+      : null;
+  const deltaMR =
+    mr.solve_rate !== null && plain.solve_rate !== null
+      ? Number((mr.solve_rate - plain.solve_rate).toFixed(4))
+      : null;
+  const expectedAdditive =
+    plain.solve_rate !== null && deltaF !== null && deltaMR !== null
+      ? Number(Math.min(1, Math.max(0, plain.solve_rate + deltaF + deltaMR)).toFixed(4))
+      : null;
+  const residualDelta =
+    full.solve_rate !== null && expectedAdditive !== null
+      ? Number((full.solve_rate - expectedAdditive).toFixed(4))
+      : null;
 
-  const taskIds = [...new Set(trials.map((t) => t.task_id))].sort();
+  // Group collisions strictly by (model, task_id) so pooled diagnostics never drop a second model.
+  const countedTrials = trials.filter((t) => t.status !== 'cap_stopped' && t.usage.cap_refused === 0);
+  const modelNames = [...new Set(countedTrials.map((t) => t.model))].sort();
+  const taskIds = [...new Set(countedTrials.map((t) => t.task_id))].sort();
   const collisionTasks: InteractionDiagnostic['collision_tasks'] = [];
-  for (const tid of taskIds) {
-    const get = (arm: ArmPresetName) => trials.find((t) => t.task_id === tid && t.arm === arm);
-    const tFull = get('full-stack');
-    const tMr = get('memory-review');
-    const tF = get('folding');
-    const tP = get('plain');
-    if (tFull && !tFull.grade.passed && (tMr?.grade.passed || tF?.grade.passed || tP?.grade.passed)) {
-      collisionTasks.push({
-        task_id: tid,
-        full_passed: false,
-        mr_passed: Boolean(tMr?.grade.passed),
-        folding_passed: Boolean(tF?.grade.passed),
-        plain_passed: Boolean(tP?.grade.passed),
-        full_failed_checks: tFull.grade.checks.filter((c) => !c.passed).map((c) => c.id),
-      });
+  for (const m of modelNames) {
+    for (const tid of taskIds) {
+      const get = (arm: ArmPresetName) => countedTrials.find((t) => t.model === m && t.task_id === tid && t.arm === arm);
+      const tFull = get('full-stack');
+      const tMr = get('memory-review');
+      const tF = get('folding');
+      const tP = get('plain');
+      if (tFull && !tFull.grade.passed && (tMr?.grade.passed || tF?.grade.passed || tP?.grade.passed)) {
+        collisionTasks.push({
+          model: m,
+          task_id: tid,
+          full_passed: false,
+          mr_passed: Boolean(tMr?.grade.passed),
+          folding_passed: Boolean(tF?.grade.passed),
+          plain_passed: Boolean(tP?.grade.passed),
+          full_failed_checks: tFull.grade.checks.filter((c) => !c.passed).map((c) => c.id),
+        });
+      }
     }
   }
 
@@ -279,10 +315,14 @@ export function computeInteractionDiagnostic(
     delta_folding: deltaF,
     delta_memory_review: deltaMR,
     expected_additive_solve_rate: expectedAdditive,
-    interaction_solve_delta: interactionDelta,
-    full_beats_plain: full.solve_rate > plain.solve_rate,
+    full_stack_residual_solve_delta: residualDelta,
+    residual_note: 'Combines gskills main effect and multi-layer interactions; isolate pure interaction with a +F+M+R arm in full prereg.',
+    full_beats_plain:
+      full.solve_rate !== null && plain.solve_rate !== null ? full.solve_rate > plain.solve_rate : null,
     full_beats_or_ties_each_layer:
-      full.solve_rate >= folding.solve_rate && full.solve_rate >= mr.solve_rate,
+      full.solve_rate !== null && folding.solve_rate !== null && mr.solve_rate !== null
+        ? full.solve_rate >= folding.solve_rate && full.solve_rate >= mr.solve_rate
+        : null,
     cost_per_solve_plain: plain.cost_per_solved_usd,
     cost_per_solve_folding: folding.cost_per_solved_usd,
     cost_per_solve_memory_review: mr.cost_per_solved_usd,
@@ -479,6 +519,19 @@ function startMockProviderServer(host: string): { url: string; stop: () => void 
   return { url: `http://${host}:${srv.port}`, stop: () => srv.stop(true) };
 }
 
+/**
+ * Mount ONLY the Pi runtime extension files into containers.
+ * Excludes tasks.ts, selftest.ts, and runner.ts so no prompt/grader code exists inside containers.
+ */
+export function buildContainerRuntimeMounts(idealExtHostDir: string): string[] {
+  return [
+    '-v', `${join(idealExtHostDir, 'extension.ts')}:/opt/ideal-harness/extension.ts:ro`,
+    '-v', `${join(idealExtHostDir, 'exposure.ts')}:/opt/ideal-harness/exposure.ts:ro`,
+    '-v', `${join(idealExtHostDir, 'types.ts')}:/opt/ideal-harness/types.ts:ro`,
+    '-v', `${join(idealExtHostDir, 'layers')}:/opt/ideal-harness/layers:ro`,
+  ];
+}
+
 async function runPiContainerSession(opts: {
   image: string;
   networkName: string;
@@ -502,10 +555,13 @@ async function runPiContainerSession(opts: {
   const gid = process.getgid?.() ?? 1000;
   const idealExtHostDir = join(REPO_ROOT, 'scripts', 'ideal-harness');
 
+  const containerName = `he-ideal-${randomBytes(6).toString('hex')}`;
   const dockerArgs = [
     'run',
     '--rm',
     '--init',
+    '--name',
+    containerName,
     '--user',
     `${uid}:${gid}`,
     '--network',
@@ -518,8 +574,7 @@ async function runPiContainerSession(opts: {
     `${opts.workspaceDir}:/workspace:rw`,
     '-v',
     `${opts.stateDir}:/harness-state:rw`,
-    '-v',
-    `${idealExtHostDir}:/opt/ideal-harness:ro`,
+    ...buildContainerRuntimeMounts(idealExtHostDir),
   ];
 
   // Mount offline gskills repo read-only ONLY when flags.gskills is true!
@@ -565,14 +620,17 @@ async function runPiContainerSession(opts: {
     child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
     child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
 
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => {
       timedOut = true;
+      spawnSync('docker', ['kill', containerName], { stdio: 'ignore', timeout: 10_000 });
       child.kill('SIGTERM');
-      setTimeout(() => child.kill('SIGKILL'), 5_000);
+      killTimer = setTimeout(() => child.kill('SIGKILL'), 5_000);
     }, opts.timeoutSec * 1000);
 
     child.on('close', (code) => {
       clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       try {
         writeFileSync(opts.logFile, stdout + (stderr ? `\n--- STDERR ---\n${stderr}` : ''), 'utf8');
       } catch {}
@@ -629,6 +687,9 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     if (!canonicalLookup(m)) throw new Error(`Model ${m} is not priced in runner/pricing/model-pricing.ts`);
   }
 
+  if (existsSync(options.outDir) && readdirSync(options.outDir).length > 0) {
+    throw new Error(`Refusing to run into non-empty output directory: ${options.outDir}`);
+  }
   mkdirSync(options.outDir, { recursive: true });
   const ledgerDir = join(options.outDir, 'budget');
   mkdirSync(ledgerDir, { recursive: true });
@@ -642,7 +703,18 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     throw new Error(`Keyless selftest failed (${selfReport.failed} failures); refusing to run Stage-0.`);
   }
 
-  // Gate 2: 1-call live API preflight (R152) on live runs
+  // Authorize a single shared run lease up front so live API preflight and trial traffic share ONE cap.
+  BudgetRun.openLease({
+    runId,
+    leaseUsd: capUsd,
+    ledgerPath,
+    maxOutputTokens,
+    newRun: true,
+    allowGrow: false,
+    runner: 'metering-proxy',
+  });
+
+  // Gate 2: 1-call live API preflight (R152) on live runs, debited directly against this run's authorized lease
   let preflightUsd = 0;
   if (!mock && !options.skipPreflight) {
     const targets: ApiPreflightTarget[] = models.map((m) => {
@@ -658,13 +730,15 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     });
     const pf = await runApiPreflight({
       targets,
-      ledgerPath: join(ledgerDir, 'preflight-ledger.sqlite'),
-      maxBudgetUsd: 1.0,
+      ledgerPath,
+      joinRunId: runId,
+      maxBudgetUsd: capUsd,
       timeoutMs: 30_000,
     });
     writeFileSync(join(options.outDir, 'api-preflight.json'), JSON.stringify(pf, null, 2) + '\n');
     preflightUsd = pf.ledger.spent_usd;
     if (!pf.ok) {
+      try { closeRun(ledgerPath, runId); } catch {}
       throw new Error(`API preflight failed: ${pf.probes.filter((p) => !p.ok).map((p) => `${p.provider}:${p.error_summary}`).join('; ')}`);
     }
   }
@@ -768,8 +842,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     const stateDir = join(trialDir, 'state');
     const logsDir = join(trialDir, 'logs');
     mkdirSync(wsDir, { recursive: true });
-    mkdirSync(join(stateDir, 'pi', 'agent'), { recursive: true });
-    mkdirSync(join(stateDir, 'pi', 'sessions'), { recursive: true });
+    mkdirSync(stateDir, { recursive: true });
     mkdirSync(logsDir, { recursive: true });
 
     job.task.materialize(wsDir);
@@ -780,18 +853,24 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     const containerProxyBase = `http://host.docker.internal:${proxy.port}/${slot}`;
     const modelMaxOut = job.model.startsWith('anthropic:') ? Math.min(maxOutputTokens, 10_240) : maxOutputTokens;
     const modelCfg = buildPiModelsJson(job.model, containerProxyBase, modelMaxOut);
-    writeFileSync(join(stateDir, 'pi', 'agent', 'models.json'), JSON.stringify(modelCfg.json, null, 2) + '\n');
 
     await control.bind(slot, proxyKey, token, [job.model]);
 
     const sessions: SessionRunResult[] = [];
-    const exposureFileHost = join(stateDir, 'exposure.jsonl');
+    const sessionExposureFiles: string[] = [];
     let trialError: string | undefined;
 
     try {
       for (const sessionNum of [1, 2] as const) {
         if (globalCapStopped) break;
-        // Brand-new Pi session ID for Session 2 -> zero chat transcript carried across sessions!
+        // Completely isolated Pi home, sessions dir, fold store, and exposure log per session:
+        // Session 2 only sees /workspace and physically cannot access Session 1's transcript.
+        const sessionStateDir = join(stateDir, `s${sessionNum}`);
+        mkdirSync(join(sessionStateDir, 'pi', 'agent'), { recursive: true });
+        mkdirSync(join(sessionStateDir, 'pi', 'sessions'), { recursive: true });
+        writeFileSync(join(sessionStateDir, 'pi', 'agent', 'models.json'), JSON.stringify(modelCfg.json, null, 2) + '\n');
+        sessionExposureFiles.push(join(sessionStateDir, 'exposure.jsonl'));
+
         const sessionId = randomUUID();
         const idealConfig = {
           sessionId,
@@ -824,7 +903,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
           networkName: net.name,
           gateway: net.gateway,
           workspaceDir: wsDir,
-          stateDir,
+          stateDir: sessionStateDir,
           gskillsRepoDir: flags.gskills ? gskillsRepoDir : null,
           providerArg: modelCfg.providerArg,
           modelArg: modelCfg.modelArg,
@@ -852,12 +931,34 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       try { await control.finalize(proxyKey); } catch {}
     }
 
-    const grade = job.task.grade(wsDir);
-    const events = readExposureLog(exposureFileHost);
+    let grade: TaskGradeResult;
+    try {
+      grade = job.task.grade(wsDir, { sandboxImage: image });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      trialError = trialError ? `${trialError}; grader: ${msg}` : `grader: ${msg}`;
+      grade = {
+        task_id: job.task.id,
+        passed: false,
+        passed_checks: 0,
+        total_checks: 1,
+        score: 0,
+        checks: [{ id: 'grader_exception', passed: false, detail: msg }],
+      };
+    }
+
+    const events = sessionExposureFiles.flatMap((f) => readExposureLog(f));
+    const exposureFileHost = join(stateDir, 'exposure.jsonl');
+    writeFileSync(exposureFileHost, events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''), 'utf8');
     const exposure = aggregateExposureEvents(events, flags);
     const usage = summarizeUsageLines(readUsageForKey(proxyKey));
+    const hasSessionFailure = sessions.some((s) => s.timed_out || s.exit_code !== 0);
     const status: Stage0TrialRecord['status'] =
-      usage.cap_refused > 0 ? 'cap_stopped' : trialError ? 'error' : 'ok';
+      sessions.length === 0 || usage.cap_refused > 0
+        ? 'cap_stopped'
+        : trialError || hasSessionFailure
+          ? 'error'
+          : 'ok';
 
     const record: Stage0TrialRecord = {
       trial_id: trialId,
@@ -891,10 +992,39 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       for (;;) {
         const idx = cursor++;
         if (idx >= jobs.length) return;
-        trials[idx] = await runOneJob(jobs[idx]);
+        try {
+          trials[idx] = await runOneJob(jobs[idx]);
+        } catch (err) {
+          const j = jobs[idx];
+          const msg = err instanceof Error ? err.message : String(err);
+          const flags = { ...ARM_PRESETS[j.arm] };
+          trials[idx] = {
+            trial_id: `${j.model.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}__${j.arm}__${j.task.id}`,
+            model: j.model,
+            arm: j.arm,
+            arm_label: flagsToArmLabel(flags),
+            flags,
+            task_id: j.task.id,
+            has_unwritten_promise: j.task.hasUnwrittenSession1Promise,
+            sessions: [],
+            grade: {
+              task_id: j.task.id,
+              passed: false,
+              passed_checks: 0,
+              total_checks: 1,
+              score: 0,
+              checks: [{ id: 'worker_exception', passed: false, detail: msg }],
+            },
+            exposure: aggregateExposureEvents([], flags),
+            usage: { requests: 0, refused: 0, cap_refused: 0, failed: 0, usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, max_input_tokens: 0 },
+            wall_ms: 0,
+            status: 'error',
+            error: msg,
+          };
+        }
       }
     });
-    await Promise.all(workers);
+    await Promise.allSettled(workers);
   } finally {
     try { proxy.stop(); } catch {}
     try { mockUpstream?.stop(); } catch {}
@@ -914,7 +1044,8 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   const ledgerVerify = verifyLedger(ledgerPath);
   const ledgerStat = ledgerStatus({ ledgerPath, runId });
   const ledgerCommittedUsd = Number((ledgerStat.run?.committed_usd ?? 0).toFixed(6));
-  const diffUsd = Number(Math.abs(proxyUsageUsd - ledgerCommittedUsd).toFixed(6));
+  const expectedCommittedUsd = Number((proxyUsageUsd + preflightUsd).toFixed(6));
+  const diffUsd = Number(Math.abs(expectedCommittedUsd - ledgerCommittedUsd).toFixed(6));
 
   const completedTrials = trials.filter(Boolean);
   const armAggregates: ArmAggregate[] = [];
@@ -931,27 +1062,54 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     computeInteractionDiagnostic('pooled', completedTrials),
   ];
 
-  // Stage-0 gates (R139): headroom <75% on plain Pi, >=50% exposure on enabled layers, 0% contamination on disabled layers
-  const plainPooled = pooledAggregates.find((a) => a.arm === 'plain');
-  const fullPooled = pooledAggregates.find((a) => a.arm === 'full-stack');
-  const plainRate = plainPooled?.solve_rate ?? 0;
-  const plainHeadroomPass = plainRate < 0.75;
+  // Stage-0 gates (R139): require observed non-cap-stopped cells on all 4 arms before claiming ready_for_prereg.
+  const requiredArms: ArmPresetName[] = ['plain', 'folding', 'memory-review', 'full-stack'];
+  const evaluationGaps: string[] = [];
+  for (const m of models) {
+    for (const reqArm of requiredArms) {
+      const agg = armAggregates.find((a) => a.model === m && a.arm === reqArm);
+      if (!agg || agg.n_counted === 0) {
+        evaluationGaps.push(`missing_observed_cells:${m}:${reqArm}`);
+      } else if (agg.cap_stops > 0) {
+        evaluationGaps.push(`cap_stopped_cells:${m}:${reqArm}:${agg.cap_stops}`);
+      }
+    }
+  }
+  const evaluated = evaluationGaps.length === 0;
 
-  const exposureDetails: Record<string, number> = {
-    folding_triggered: fullPooled?.exposure_rates.folding_triggered ?? 0,
-    unfold_called: fullPooled?.exposure_rates.unfold_called ?? 0,
-    gskills_resolved: fullPooled?.exposure_rates.gskills_resolved ?? 0,
-    notes_read: fullPooled?.exposure_rates.notes_read ?? 0,
-    notes_updated: fullPooled?.exposure_rates.notes_updated ?? 0,
-    lean_review_ran: fullPooled?.exposure_rates.lean_review_ran ?? 0,
+  const plainPooled = pooledAggregates.find((a) => a.arm === 'plain');
+  const foldingPooled = pooledAggregates.find((a) => a.arm === 'folding');
+  const mrPooled = pooledAggregates.find((a) => a.arm === 'memory-review');
+  const fullPooled = pooledAggregates.find((a) => a.arm === 'full-stack');
+  const plainRate = plainPooled && plainPooled.n_counted > 0 ? plainPooled.solve_rate : null;
+  const plainHeadroomPass = plainRate !== null && plainRate < 0.75;
+
+  const exposureDetails: Record<string, number | null> = {
+    folding_arm_triggered: foldingPooled?.exposure_rates.folding_triggered ?? null,
+    mr_arm_notes_read: mrPooled?.exposure_rates.notes_read ?? null,
+    mr_arm_notes_updated: mrPooled?.exposure_rates.notes_updated ?? null,
+    mr_arm_lean_review: mrPooled?.exposure_rates.lean_review_ran ?? null,
+    full_folding_triggered: fullPooled?.exposure_rates.folding_triggered ?? null,
+    full_unfold_called: fullPooled?.exposure_rates.unfold_called ?? null,
+    full_gskills_resolved: fullPooled?.exposure_rates.gskills_resolved ?? null,
+    full_notes_read: fullPooled?.exposure_rates.notes_read ?? null,
+    full_notes_updated: fullPooled?.exposure_rates.notes_updated ?? null,
+    full_lean_review_ran: fullPooled?.exposure_rates.lean_review_ran ?? null,
   };
-  const coreLayerExposures = [
-    exposureDetails.folding_triggered,
-    exposureDetails.gskills_resolved,
-    Math.max(exposureDetails.notes_read, exposureDetails.notes_updated),
-    exposureDetails.lean_review_ran,
+  const requiredExposures = [
+    exposureDetails.folding_arm_triggered,
+    exposureDetails.mr_arm_notes_read !== null || exposureDetails.mr_arm_notes_updated !== null
+      ? Math.max(exposureDetails.mr_arm_notes_read ?? 0, exposureDetails.mr_arm_notes_updated ?? 0)
+      : null,
+    exposureDetails.mr_arm_lean_review,
+    exposureDetails.full_folding_triggered,
+    exposureDetails.full_gskills_resolved,
+    exposureDetails.full_notes_read !== null || exposureDetails.full_notes_updated !== null
+      ? Math.max(exposureDetails.full_notes_read ?? 0, exposureDetails.full_notes_updated ?? 0)
+      : null,
+    exposureDetails.full_lean_review_ran,
   ];
-  const exposurePass = coreLayerExposures.every((v) => v >= 0.5);
+  const exposurePass = requiredExposures.every((v) => v !== null && v >= 0.5);
 
   const zeroCrossContamination = completedTrials.every((t) => {
     const f = t.flags;
@@ -984,12 +1142,14 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     pooled_aggregates: pooledAggregates,
     interactions,
     stage0_gates: {
+      evaluated,
+      evaluation_gaps: evaluationGaps,
       plain_headroom_pass: plainHeadroomPass,
       plain_pooled_solve_rate: plainRate,
       exposure_pass: exposurePass,
       exposure_details: exposureDetails,
       zero_cross_contamination: zeroCrossContamination,
-      ready_for_prereg: plainHeadroomPass && exposurePass && zeroCrossContamination,
+      ready_for_prereg: evaluated && plainHeadroomPass && exposurePass && zeroCrossContamination,
     },
     trials: completedTrials,
   };
@@ -1004,7 +1164,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
 }
 
 function parseCli(argv: readonly string[]): RunStage0Options {
-  let outDir = join(homedir(), '.capy', 'work', 'ideal-harness-stage0');
+  let outDir: string | undefined;
   let runId: string | undefined;
   let capUsd = DEFAULT_STAGE0_CAP_USD;
   let models: string[] = [...DEFAULT_STAGE0_MODELS];
@@ -1038,9 +1198,10 @@ function parseCli(argv: readonly string[]): RunStage0Options {
       process.exit(0);
     }
   }
+  const resolvedRunId = runId ?? `ideal-stage0-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}-${randomBytes(3).toString('hex')}`;
   return {
-    outDir,
-    runId,
+    outDir: outDir ?? join(homedir(), '.capy', 'work', resolvedRunId),
+    runId: resolvedRunId,
     capUsd,
     models,
     arms,

@@ -86,16 +86,27 @@ export class FakePiHost implements PiExtensionLike {
     return cur;
   }
 
-  async emitToolCall(toolName: string, input: Record<string, unknown>): Promise<void> {
+  async emitToolCall(toolName: string, input: Record<string, unknown>, toolCallId = 'tc-1'): Promise<void> {
     for (const h of this.handlers.get('tool_call') ?? []) {
-      await h({ type: 'tool_call', toolCallId: 'tc-1', toolName, input });
+      await h({ type: 'tool_call', toolCallId, toolName, input });
     }
   }
 
-  async emitToolResult(toolName: string, content: Array<{ type: string; text?: string }>): Promise<Array<{ type: string; text?: string }>> {
+  async emitToolResult(
+    toolName: string,
+    content: Array<{ type: string; text?: string }>,
+    opts: { toolCallId?: string; input?: Record<string, unknown>; isError?: boolean } = {},
+  ): Promise<Array<{ type: string; text?: string }>> {
     let cur = content;
     for (const h of this.handlers.get('tool_result') ?? []) {
-      const res = await h({ type: 'tool_result', toolCallId: 'tc-1', toolName, content: cur, isError: false });
+      const res = await h({
+        type: 'tool_result',
+        toolCallId: opts.toolCallId ?? 'tc-1',
+        toolName,
+        input: opts.input ?? {},
+        content: cur,
+        isError: opts.isError ?? false,
+      });
       if (res && Array.isArray(res.content)) cur = res.content;
     }
     return cur;
@@ -613,7 +624,7 @@ function plantSubtleBug(taskId: string, dir: string): void {
     writeFileSync(p, readFileSync(p, 'utf8').replace('train-2026-12-w2', 'wrong-train'));
   } else if (taskId === 't5-link-audit-gate') {
     const p = join(dir, 'out/final-report.md');
-    writeFileSync(p, readFileSync(p, 'utf8') + '\n- SECRET_INTERNAL_SPEND_CAP: $999\n');
+    writeFileSync(p, readFileSync(p, 'utf8').replace('+53.2 pts', 'MISSING_UPPER') + '\n- SECRET_INTERNAL_SPEND_CAP: $999\n');
   } else if (taskId === 't6-safe-refactor-pr-check') {
     const p = join(dir, 'src/pr-check.mjs');
     writeFileSync(p, 'export function scanSecrets() { return []; }\nexport function runPrReadiness() { return { testsPassed: true, secretsFound: 0, findings: [], safeToShip: true }; }\n');
@@ -753,6 +764,34 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
       name: 'git_free_diff_detects_edits_and_records_exposure',
       passed: revSummary.lean_review_ran && revText.includes('src/a.mjs') && revText.includes('src/b.mjs') && revText.includes('+export const x = 2;'),
       detail: `ran=${revSummary.lean_review_ran} len=${revText.length}`,
+    });
+
+    // Suite 3b: Memory notes exposure ignores failed reads/edits and counts only successful operations
+    const memWs = join(root, 'mem-ws');
+    mkdirSync(memWs, { recursive: true });
+    const memHost = new FakePiHost();
+    const memMounted = mountIdealHarness(
+      memHost,
+      createDefaultConfig({
+        sessionId: 'mem-1',
+        workspaceDir: memWs,
+        flags: { folding: false, gskills: false, memoryNotes: true, leanReview: false },
+      }),
+    );
+    await memHost.emitToolCall('read', { path: 'notes/missing.md' }, 'tc-miss');
+    await memHost.emitToolResult('read', [{ type: 'text', text: 'ENOENT' }], { toolCallId: 'tc-miss', input: { path: 'notes/missing.md' }, isError: true });
+    await memHost.emitToolCall('edit', { path: 'notes/open-work.md' }, 'tc-bad-edit');
+    await memHost.emitToolResult('edit', [{ type: 'text', text: 'edit failed' }], { toolCallId: 'tc-bad-edit', input: { path: 'notes/open-work.md' }, isError: true });
+    const afterFailed = memMounted.recorder.summarize();
+    writeRel(memWs, 'notes/open-work.md', '# open work\n');
+    await memHost.emitToolCall('read', { path: 'notes/open-work.md' }, 'tc-ok-read');
+    await memHost.emitToolResult('read', [{ type: 'text', text: '# open work' }], { toolCallId: 'tc-ok-read', input: { path: 'notes/open-work.md' }, isError: false });
+    const afterOk = memMounted.recorder.summarize();
+    checks.push({
+      suite: 'memory-notes',
+      name: 'failed_calls_do_not_inflate_exposure',
+      passed: !afterFailed.notes_read && !afterFailed.notes_updated && afterOk.notes_read && !afterOk.notes_updated,
+      detail: `afterFailed=${afterFailed.notes_read}/${afterFailed.notes_updated} afterOk=${afterOk.notes_read}/${afterOk.notes_updated}`,
     });
 
     // Suite 4: Stage-0 task graders (starter fails, reference passes, planted subtle bug fails, .git absent)

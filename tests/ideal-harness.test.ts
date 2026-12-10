@@ -26,13 +26,15 @@ import {
 } from '../scripts/ideal-harness/layers/memory-notes.ts';
 import {
   aggregateArmTrials,
+  buildContainerRuntimeMounts,
   buildPiModelsJson,
   computeInteractionDiagnostic,
+  runStage0Ablation,
   wilsonInterval,
   type Stage0TrialRecord,
 } from '../scripts/ideal-harness/runner.ts';
 import { FakePiHost, runIdealHarnessSelftest } from '../scripts/ideal-harness/selftest.ts';
-import { STAGE0_TASKS } from '../scripts/ideal-harness/tasks.ts';
+import { buildGraderDockerArgs, STAGE0_TASKS } from '../scripts/ideal-harness/tasks.ts';
 import {
   ARM_PRESETS,
   createDefaultConfig,
@@ -284,11 +286,11 @@ describe('ideal-harness gskills, memory-notes, and lean-review layers', () => {
 });
 
 describe('ideal-harness planted-bug selftest & runner helpers', () => {
-  test('full keyless planted-bug selftest passes all 10 suites including all 6 Stage-0 tasks', async () => {
+  test('full keyless planted-bug selftest passes all 11 suites including all 6 Stage-0 tasks', async () => {
     const report = await runIdealHarnessSelftest();
     expect(report.ok).toBe(true);
     expect(report.failed).toBe(0);
-    expect(report.passed).toBe(10);
+    expect(report.passed).toBe(11);
     expect(STAGE0_TASKS.length).toBe(6);
   });
 
@@ -355,8 +357,36 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
     expect(diag.plain_solve_rate).toBe(0.5);
     expect(diag.memory_review_solve_rate).toBe(1);
     expect(diag.full_stack_solve_rate).toBe(0.5);
-    expect(diag.interaction_solve_delta).toBe(-0.5);
-    expect(diag.collision_tasks.map((c) => c.task_id)).toEqual(['t2']);
+    expect(diag.full_stack_residual_solve_delta).toBe(-0.5);
+    expect(diag.residual_note).toContain('gskills');
+    expect(diag.collision_tasks.map((c) => ({ model: c.model, task_id: c.task_id }))).toEqual([
+      { model: 'anthropic:claude-opus-5-5', task_id: 't2' },
+    ]);
+
+    // Pooled collision detection must pair by (model, task_id) and stay invariant to model ordering.
+    const modelB = [
+      { ...makeTrial('plain', 't1', true, 0.2), model: 'google:gemini-4-neon', trial_id: 'g__plain__t1' },
+      { ...makeTrial('folding', 't1', false, 0.2), model: 'google:gemini-4-neon', trial_id: 'g__folding__t1' },
+      { ...makeTrial('memory-review', 't1', false, 0.2), model: 'google:gemini-4-neon', trial_id: 'g__mr__t1' },
+      { ...makeTrial('full-stack', 't1', false, 0.2), model: 'google:gemini-4-neon', trial_id: 'g__full__t1' },
+    ];
+    const pooledAB = computeInteractionDiagnostic('pooled', [...trials, ...modelB]);
+    const pooledBA = computeInteractionDiagnostic('pooled', [...modelB, ...trials]);
+    expect(pooledAB.collision_tasks).toEqual(pooledBA.collision_tasks);
+    expect(pooledAB.collision_tasks.map((c) => `${c.model}:${c.task_id}`)).toEqual([
+      'anthropic:claude-opus-5-5:t2',
+      'google:gemini-4-neon:t1',
+    ]);
+
+    // Omitted arms and cap-stopped trials produce null solve_rate rather than a fake 0%.
+    const emptyAgg = aggregateArmTrials('anthropic:claude-opus-5-5', 'plain', []);
+    expect(emptyAgg.solve_rate).toBeNull();
+    expect(emptyAgg.n_counted).toBe(0);
+    const capStoppedOnly = aggregateArmTrials('anthropic:claude-opus-5-5', 'plain', [
+      { ...makeTrial('plain', 't1', false, 0), status: 'cap_stopped' },
+    ]);
+    expect(capStoppedOnly.solve_rate).toBeNull();
+    expect(capStoppedOnly.cap_stops).toBe(1);
 
     const agg = aggregateArmTrials('anthropic:claude-opus-5-5', 'memory-review', trials.filter((t) => t.arm === 'memory-review'));
     expect(agg.solved).toBe(2);
@@ -366,16 +396,77 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
     expect(hi).toBe(1);
   });
 
-  test('FakePiHost supports full-stack toggle verification cleanly', async () => {
+  test('container mounts exclude tasks.ts/selftest.ts/runner.ts and grader docker args enforce --network none', () => {
+    const mounts = buildContainerRuntimeMounts('/repo/scripts/ideal-harness').join(' ');
+    expect(mounts).toContain('/opt/ideal-harness/extension.ts:ro');
+    expect(mounts).toContain('/opt/ideal-harness/exposure.ts:ro');
+    expect(mounts).toContain('/opt/ideal-harness/types.ts:ro');
+    expect(mounts).toContain('/opt/ideal-harness/layers:ro');
+    expect(mounts).not.toContain('tasks.ts');
+    expect(mounts).not.toContain('selftest.ts');
+    expect(mounts).not.toContain('runner.ts');
+
+    const gArgs = buildGraderDockerArgs('/tmp/ws-1', 'console.log(1)', 'harness-eval/pi:dev');
+    expect(gArgs).toContain('--network');
+    expect(gArgs[gArgs.indexOf('--network') + 1]).toBe('none');
+    expect(gArgs).toContain('--read-only');
+  });
+
+  test('T5 grader requires both CI bounds per metric row and handles malformed sources.json without throwing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-t5-'));
+    try {
+      const t5 = STAGE0_TASKS.find((t) => t.id === 't5-link-audit-gate')!;
+      t5.materialize(dir);
+      // Write a report missing upper bounds for notes-lift (+53.2 pts) and review-lift (+18.5 pts)
+      mkdirSync(join(dir, 'out'), { recursive: true });
+      writeFileSync(
+        join(dir, 'out', 'final-report.md'),
+        [
+          '# Report',
+          '- Context folding spend ratio: 0.73x [0.66x, 0.80x] (n=602) [Folding](https://benchmarks.example.org/2026/context-folding/report)',
+          '- Plain notes return lift: +41.2 pts [+28.2 pts] (n=72) [Notes](https://benchmarks.example.org/2026/return-to-project/report)',
+          '- Explicit review bug catch lift: +13.5 pts [+8.6 pts] (n=141) [Review](https://benchmarks.example.org/2026/review-proven-bugs/report)',
+        ].join('\n'),
+      );
+      const missingUpper = t5.grade(dir);
+      expect(missingUpper.checks.find((c) => c.id === 'editorial_promise_intervals_and_privacy')?.passed).toBe(false);
+
+      // Corrupt data/sources.json — grader must return failed checks instead of throwing
+      writeFileSync(join(dir, 'data', 'sources.json'), '{not-valid-json');
+      const malformed = t5.grade(dir);
+      expect(malformed.passed).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('runStage0Ablation refuses a non-empty output directory', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-nonempty-'));
+    try {
+      writeFileSync(join(dir, 'existing.txt'), 'prior run');
+      await expect(runStage0Ablation({ outDir: dir, mock: true, capUsd: 1 })).rejects.toThrow(/non-empty output directory/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('FakePiHost supports full-stack toggle verification cleanly and ignores failed note reads', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-ideal-host-'));
     try {
       const host = new FakePiHost();
       const flags: IdealHarnessFlags = { folding: true, gskills: false, memoryNotes: true, leanReview: true };
       const mounted = mountIdealHarness(host, createDefaultConfig({ sessionId: 'h1', workspaceDir: dir, flags, folding: { baseDir: dir } }));
       expect([...host.tools.keys()].sort()).toEqual(['context_compact', 'lean_review', 'unfold']);
-      await host.emitToolCall('read', { path: 'notes/open-work.md' });
-      const sum = mounted.recorder.summarize();
-      expect(sum.notes_read).toBe(true);
+      // Failed read of nonexistent note must NOT count as notes_read
+      await host.emitToolCall('read', { path: 'notes/open-work.md' }, 'tc-fail');
+      await host.emitToolResult('read', [{ type: 'text', text: 'ENOENT' }], { toolCallId: 'tc-fail', input: { path: 'notes/open-work.md' }, isError: true });
+      expect(mounted.recorder.summarize().notes_read).toBe(false);
+      // Successful read of existing note DOES count as notes_read
+      mkdirSync(join(dir, 'notes'), { recursive: true });
+      writeFileSync(join(dir, 'notes', 'open-work.md'), '# open\n');
+      await host.emitToolCall('read', { path: 'notes/open-work.md' }, 'tc-ok');
+      await host.emitToolResult('read', [{ type: 'text', text: '# open' }], { toolCallId: 'tc-ok', input: { path: 'notes/open-work.md' }, isError: false });
+      expect(mounted.recorder.summarize().notes_read).toBe(true);
       await host.emitShutdown();
     } finally {
       rmSync(dir, { recursive: true, force: true });

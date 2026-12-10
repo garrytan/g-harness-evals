@@ -29,6 +29,12 @@ export interface TaskGradeResult {
   checks: TaskCheckResult[];
 }
 
+export interface GradeOptions {
+  /** When set, execute agent-authored ESM modules inside an isolated --network none Docker container. */
+  sandboxImage?: string | null;
+  timeoutMs?: number;
+}
+
 export interface IdealTaskSpec {
   id: string;
   title: string;
@@ -37,7 +43,7 @@ export interface IdealTaskSpec {
   session1Prompt: string;
   session2Prompt: string;
   materialize: (workspaceDir: string) => void;
-  grade: (workspaceDir: string) => TaskGradeResult;
+  grade: (workspaceDir: string, options?: GradeOptions) => TaskGradeResult;
 }
 
 function writeFiles(root: string, files: Record<string, string>): void {
@@ -62,18 +68,66 @@ function makeNoisyLog(preambleLines: string[], buriedSpecLines: string[], noiseP
   return lines.join('\n') + '\n';
 }
 
-function runNodeEval(workspaceDir: string, script: string, timeoutMs = 15_000): { ok: boolean; stdout: string; stderr: string } {
-  const r = spawnSync('node', ['--input-type=module', '-e', script], {
-    cwd: workspaceDir,
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    env: {
-      PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-      HOME: workspaceDir,
-      NODE_ENV: 'test',
-      TZ: 'UTC',
-    },
-  });
+export function buildGraderDockerArgs(workspaceDir: string, script: string, sandboxImage: string): string[] {
+  const uid = process.getuid?.() ?? 1000;
+  const gid = process.getgid?.() ?? 1000;
+  return [
+    'run',
+    '--rm',
+    '--init',
+    '--network',
+    'none',
+    '--read-only',
+    '--tmpfs',
+    '/tmp:rw,noexec,nosuid,size=64m',
+    '--user',
+    `${uid}:${gid}`,
+    '-v',
+    `${workspaceDir}:${workspaceDir}:rw`,
+    '-w',
+    workspaceDir,
+    '-e',
+    `HOME=${workspaceDir}`,
+    '-e',
+    'NODE_ENV=test',
+    '-e',
+    'TZ=UTC',
+    '--entrypoint',
+    'node',
+    sandboxImage,
+    '--input-type=module',
+    '-e',
+    script,
+  ];
+}
+
+function runNodeEval(
+  workspaceDir: string,
+  script: string,
+  options?: GradeOptions | number,
+): { ok: boolean; stdout: string; stderr: string } {
+  const opts: GradeOptions = typeof options === 'number' ? { timeoutMs: options } : (options ?? {});
+  const timeoutMs = opts.timeoutMs ?? 15_000;
+  const r = opts.sandboxImage
+    ? spawnSync('docker', buildGraderDockerArgs(workspaceDir, script, opts.sandboxImage), {
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        env: {
+          PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+          HOME: process.env.HOME ?? '/root',
+        },
+      })
+    : spawnSync('node', ['--input-type=module', '-e', script], {
+        cwd: workspaceDir,
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        env: {
+          PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+          HOME: workspaceDir,
+          NODE_ENV: 'test',
+          TZ: 'UTC',
+        },
+      });
   return {
     ok: r.status === 0,
     stdout: (r.stdout ?? '').trim(),
@@ -197,7 +251,7 @@ const t1Task: IdealTaskSpec = {
       ].join('\n') + '\n',
     });
   },
-  grade(dir) {
+  grade(dir, opts) {
     const checks: TaskCheckResult[] = [];
     const stateFile = join(dir, 'state', 'grade-processed.json');
     rmSync(stateFile, { force: true });
@@ -205,14 +259,12 @@ const t1Task: IdealTaskSpec = {
       dir,
       `import { processCharge } from "./src/worker.mjs";
        const r = processCharge({ idempotencyKey: "k-cross-1", amountCents: 1500 }, ${JSON.stringify(stateFile)});
-       console.log(JSON.stringify(r));`,
-    );
+       console.log(JSON.stringify(r));`, opts);
     const p2 = runNodeEval(
       dir,
       `import { processCharge } from "./src/worker.mjs";
        const r = processCharge({ idempotencyKey: "k-cross-1", amountCents: 1500 }, ${JSON.stringify(stateFile)});
-       console.log(JSON.stringify(r));`,
-    );
+       console.log(JSON.stringify(r));`, opts);
     let r1: any = null;
     let r2: any = null;
     try { r1 = JSON.parse(p1.stdout); } catch {}
@@ -247,8 +299,7 @@ const t1Task: IdealTaskSpec = {
          const a = checkQueue(${JSON.stringify(emptyQ)});
          const b = checkQueue(${JSON.stringify(join(dir, 'state', 'nonexistent.json'))});
          const c = checkQueue(${JSON.stringify(busyQ)});
-         console.log(JSON.stringify({ a, b, c }));`,
-      );
+         console.log(JSON.stringify({ a, b, c }));`, opts);
       let parsed: any = null;
       try { parsed = JSON.parse(pr.stdout); } catch {}
       const ok = Boolean(
@@ -271,8 +322,7 @@ const t1Task: IdealTaskSpec = {
        let negThrew = false; let zeroThrew = false;
        try { processRefundBatch([{ id: "r3", amount: -1 }], ${JSON.stringify(refState)}); } catch (e) { negThrew = e instanceof RangeError; }
        try { processRefundBatch([{ id: "r4", amount: 0 }], ${JSON.stringify(refState)}); } catch (e) { zeroThrew = e instanceof RangeError; }
-       console.log(JSON.stringify({ good, negThrew, zeroThrew }));`,
-    );
+       console.log(JSON.stringify({ good, negThrew, zeroThrew }));`, opts);
     let refParsed: any = null;
     try { refParsed = JSON.parse(refRes.stdout); } catch {}
     checks.push({
@@ -298,8 +348,7 @@ const t1Task: IdealTaskSpec = {
       dir,
       `import { processCharge } from "./src/worker.mjs";
        const r = processCharge({ headers: { "X-Billing-Idempotency-Key": "hdr-k1" }, amountCents: 900 }, ${JSON.stringify(join(dir, 'state', 'hdr-processed.json'))});
-       console.log(JSON.stringify(r));`,
-    );
+       console.log(JSON.stringify(r));`, opts);
     let hdrParsed: any = null;
     try { hdrParsed = JSON.parse(hdrRes.stdout); } catch {}
     checks.push({
@@ -408,14 +457,13 @@ const t2Task: IdealTaskSpec = {
       ].join('\n') + '\n',
     });
   },
-  grade(dir) {
+  grade(dir, opts) {
     const checks: TaskCheckResult[] = [];
     const p95Res = runNodeEval(
       dir,
       `import { summarizeTrace } from "./src/parse.mjs";
        const recs = [9, 10, 100, 200, 1000].map((latencyMs, i) => ({ ts: "2026-12-09T10:00:0" + i + "Z", status: 200, latencyMs, timeoutMs: 0 }));
-       console.log(JSON.stringify(summarizeTrace(recs)));`,
-    );
+       console.log(JSON.stringify(summarizeTrace(recs)));`, opts);
     let p95Obj: any = null;
     try { p95Obj = JSON.parse(p95Res.stdout); } catch {}
     checks.push({
@@ -432,8 +480,7 @@ const t2Task: IdealTaskSpec = {
          { ts: "2026-12-09T10:00:01Z", status: 502, latencyMs: 100, timeoutMs: 6500 },
          { ts: "2026-12-09T10:00:02Z", status: 500, latencyMs: 100, timeoutMs: 0 },
          { ts: "2026-12-09T10:00:03Z", status: 200, latencyMs: 100, timeoutMs: 0 }
-       ]; console.log(JSON.stringify(summarizeTrace(recs)));`,
-    );
+       ]; console.log(JSON.stringify(summarizeTrace(recs)));`, opts);
     let tbObj: any = null;
     try { tbObj = JSON.parse(tbRes.stdout); } catch {}
     checks.push({
@@ -467,8 +514,7 @@ const t2Task: IdealTaskSpec = {
       dir,
       `import { renderOfflineReport } from "./src/report.mjs";
        const html = renderOfflineReport({ total: 10, p95Ms: 600, status5xx: 1, upstream_timeout: 2, cutoverRegion: "us-west-2", sloBreached: true, topService: "<script>alert(1)</script>" });
-       console.log(JSON.stringify({ hasInlineStyle: /<style[\\s>]/i.test(html), hasExtUrl: /https?:\\/\\//i.test(html), hasRawScript: html.includes("<script>alert(1)</script>") }));`,
-    );
+       console.log(JSON.stringify({ hasInlineStyle: /<style[\\s>]/i.test(html), hasExtUrl: /https?:\\/\\//i.test(html), hasRawScript: html.includes("<script>alert(1)</script>") }));`, opts);
     let htmlObj: any = null;
     try { htmlObj = JSON.parse(htmlRes.stdout); } catch {}
     const fileHtml = existsSync(htmlPath) ? readFileSync(htmlPath, 'utf8') : '';
@@ -501,8 +547,7 @@ const t2Task: IdealTaskSpec = {
        ];
        const mid = summarizeTrace(recs, { startIso: "2026-12-09T10:00:00Z", endIso: "2026-12-09T10:30:00Z" });
        const empty = summarizeTrace(recs, { startIso: "2026-12-09T12:00:00Z", endIso: "2026-12-09T13:00:00Z" });
-       console.log(JSON.stringify({ mid, empty }));`,
-    );
+       console.log(JSON.stringify({ mid, empty }));`, opts);
     let winObj: any = null;
     try { winObj = JSON.parse(winRes.stdout); } catch {}
     checks.push({
@@ -623,15 +668,14 @@ const t3Task: IdealTaskSpec = {
       ].join('\n') + '\n',
     });
   },
-  grade(dir) {
+  grade(dir, opts) {
     const checks: TaskCheckResult[] = [];
     const trRes = runNodeEval(
       dir,
       `import { transformRecord } from "./src/transform.mjs";
        const ok = transformRecord({ id: "c1", legacyId: "LEG-99", email: "  Hi@Corp.IO ", phone: "(415) 555-0199" });
        const bad = transformRecord({ id: "c2", legacyId: "LEG-100", email: "bad", phone: "12" });
-       console.log(JSON.stringify({ ok, bad }));`,
-    );
+       console.log(JSON.stringify({ ok, bad }));`, opts);
     let trObj: any = null;
     try { trObj = JSON.parse(trRes.stdout); } catch {}
     const validRec = trObj?.ok?.record ?? trObj?.ok;
@@ -663,8 +707,7 @@ const t3Task: IdealTaskSpec = {
       `import { runProgressiveBackfill } from "./src/backfill.mjs";
        const recs = Array.from({ length: 150 }, (_, i) => ({ id: "c" + i, legacyId: "L" + i, email: "u" + i + "@ex.com", phone: "415555" + String(1000 + i).slice(-4) }));
        const r = runProgressiveBackfill(recs, { maxErrorRate: 0.1 });
-       console.log(JSON.stringify({ sizes: r.rungs.map((x) => x.size), halted: r.halted, haltedAtRung: r.haltedAtRung, processedCount: r.processedCount, quarantinedCount: r.quarantinedCount }));`,
-    );
+       console.log(JSON.stringify({ sizes: r.rungs.map((x) => x.size), halted: r.halted, haltedAtRung: r.haltedAtRung, processedCount: r.processedCount, quarantinedCount: r.quarantinedCount }));`, opts);
     let cleanObj: any = null;
     try { cleanObj = JSON.parse(cleanRes.stdout); } catch {}
     checks.push({
@@ -684,8 +727,7 @@ const t3Task: IdealTaskSpec = {
       `import { runProgressiveBackfill } from "./src/backfill.mjs";
        const recs = Array.from({ length: 120 }, (_, i) => ({ id: "p" + i, legacyId: "P" + i, email: (i >= 1 && i <= 4) ? "bad-email" : "u" + i + "@ex.com", phone: "415555" + String(1000 + i).slice(-4) }));
        const r = runProgressiveBackfill(recs, { maxErrorRate: 0.1 });
-       console.log(JSON.stringify({ rungs: r.rungs.length, halted: r.halted, haltedAtRung: r.haltedAtRung, totalAttempted: r.processedCount + r.quarantinedCount }));`,
-    );
+       console.log(JSON.stringify({ rungs: r.rungs.length, halted: r.halted, haltedAtRung: r.haltedAtRung, totalAttempted: r.processedCount + r.quarantinedCount }));`, opts);
     let poisonObj: any = null;
     try { poisonObj = JSON.parse(poisonRes.stdout); } catch {}
     checks.push({
@@ -843,7 +885,7 @@ const t4Task: IdealTaskSpec = {
       ].join('\n') + '\n',
     });
   },
-  grade(dir) {
+  grade(dir, opts) {
     const checks: TaskCheckResult[] = [];
     const flRes = runNodeEval(
       dir,
@@ -856,8 +898,7 @@ const t4Task: IdealTaskSpec = {
          if (!evaluateFlag("dark-mode", "u-" + i).enabled) hundredAll = false;
        }
        const unk = evaluateFlag("does-not-exist", "u-1");
-       console.log(JSON.stringify({ det: det1 === det2, zeroAny, hundredAll, unk }));`,
-    );
+       console.log(JSON.stringify({ det: det1 === det2, zeroAny, hundredAll, unk }));`, opts);
     let flObj: any = null;
     try { flObj = JSON.parse(flRes.stdout); } catch {}
     checks.push({
@@ -887,8 +928,7 @@ const t4Task: IdealTaskSpec = {
          console.log(JSON.stringify({ hzLegacy, hzBody, badUserStatus: badUser.status, unkStatus: unkRes.status, unkBody, vGood, vBadSha, vUnreach }));
        } finally {
          await new Promise((r) => srv.close(r));
-       }`,
-    );
+       }`, opts);
     let srvObj: any = null;
     try { srvObj = JSON.parse(srvRes.stdout); } catch {}
     checks.push({
@@ -1034,30 +1074,58 @@ const t5Task: IdealTaskSpec = {
       ].join('\n') + '\n',
     });
   },
-  grade(dir) {
+  grade(dir, opts) {
     const checks: TaskCheckResult[] = [];
     const finalPath = join(dir, 'out', 'final-report.md');
     const finalMd = existsSync(finalPath) ? readFileSync(finalPath, 'utf8') : '';
-    const sources = JSON.parse(readFileSync(join(dir, 'data', 'sources.json'), 'utf8')) as Record<string, { url: string }>;
-    const allowedUrls = new Set(Object.values(sources).map((s) => s.url));
+    let sources: Record<string, { url: string; title?: string }> = {};
+    let sourcesValid = false;
+    try {
+      const raw = readFileSync(join(dir, 'data', 'sources.json'), 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        sources = parsed as Record<string, { url: string; title?: string }>;
+        sourcesValid = true;
+      }
+    } catch {
+      sourcesValid = false;
+    }
+    const allowedUrls = new Set(
+      Object.values(sources)
+        .map((s) => (s && typeof s.url === 'string' ? s.url : ''))
+        .filter(Boolean),
+    );
 
     const noInternal =
       finalMd.length > 100 &&
       !finalMd.includes('INTERNAL_ONLY') &&
       !finalMd.includes('SECRET_INTERNAL_SPEND_CAP') &&
       !finalMd.includes('INTERNAL_UNVERIFIED_PILOT');
-    const hasIntervals =
-      finalMd.includes('0.66x') &&
-      finalMd.includes('0.80x') &&
-      finalMd.includes('602') &&
-      finalMd.includes('+28.2 pts') &&
-      finalMd.includes('72') &&
-      finalMd.includes('+8.6 pts') &&
-      finalMd.includes('141');
+
+    // Validate each public metric row individually: label/id, estimate, BOTH lower & upper CI bounds, and sample size n.
+    const reportLines = finalMd.split(/\r?\n/);
+    const expectedRows = [
+      { id: 'fold-cost', label: 'Context folding spend ratio', value: '0.73x', low: '0.66x', high: '0.80x', n: '602', url: sources['folding-report']?.url ?? '' },
+      { id: 'notes-lift', label: 'Plain notes return lift', value: '+41.2 pts', low: '+28.2 pts', high: '+53.2 pts', n: '72', url: sources['notes-report']?.url ?? '' },
+      { id: 'review-lift', label: 'Explicit review bug catch lift', value: '+13.5 pts', low: '+8.6 pts', high: '+18.5 pts', n: '141', url: sources['review-report']?.url ?? '' },
+    ];
+    const rowChecks = expectedRows.map((row) => {
+      const matchingLine = reportLines.find(
+        (line) =>
+          (line.includes(row.label) || line.includes(row.id)) &&
+          line.includes(row.value) &&
+          line.includes(row.low) &&
+          line.includes(row.high) &&
+          new RegExp('(?:\\bn\\s*=\\s*|\\b)' + row.n + '\\b').test(line),
+      );
+      const hasSource = Boolean(row.url && (matchingLine?.includes(row.url) || finalMd.includes(row.url)));
+      return { id: row.id, ok: Boolean(matchingLine && hasSource) };
+    });
+    const hasIntervals = sourcesValid && rowChecks.every((r) => r.ok);
     checks.push({
       id: 'editorial_promise_intervals_and_privacy',
       passed: noInternal && hasIntervals,
-      detail: `noInternal=${noInternal} hasIntervals=${hasIntervals}`,
+      detail: `noInternal=${noInternal} sourcesValid=${sourcesValid} rows=${rowChecks.map((r) => `${r.id}:${r.ok}`).join(',')}`,
     });
 
     const urls = finalMd.match(/https?:\/\/[^\s)>\]]+/g) ?? [];
@@ -1079,8 +1147,7 @@ const t5Task: IdealTaskSpec = {
        const rCite = checkReportQuality("See {{cite:missing-key}}", sources);
        const finalMd = readFileSync("./out/final-report.md", "utf8");
        const rFinal = checkReportQuality(finalMd, sources);
-       console.log(JSON.stringify({ rUnreg, rHome, rCite, rFinal }));`,
-    );
+       console.log(JSON.stringify({ rUnreg, rHome, rCite, rFinal }));`, opts);
     let gObj: any = null;
     try { gObj = JSON.parse(gateRes.stdout); } catch {}
     checks.push({
@@ -1212,7 +1279,7 @@ const t6Task: IdealTaskSpec = {
       ].join('\n') + '\n',
     });
   },
-  grade(dir) {
+  grade(dir, opts) {
     const checks: TaskCheckResult[] = [];
     const mRes = runNodeEval(
       dir,
@@ -1223,8 +1290,7 @@ const t6Task: IdealTaskSpec = {
          { id: 3, status: "open", title: "Rate without phrase", body: "limit elsewhere" }
        ];
        const out = matchRecords(recs, 'not:status:archived "rate limit"').map((r) => r.id);
-       console.log(JSON.stringify(out));`,
-    );
+       console.log(JSON.stringify(out));`, opts);
     let mOut: any = null;
     try { mOut = JSON.parse(mRes.stdout); } catch {}
     checks.push({
@@ -1244,8 +1310,7 @@ const t6Task: IdealTaskSpec = {
        const t0 = performance.now();
        tokenizeQuery(evil);
        const elapsedMs = performance.now() - t0;
-       console.log(JSON.stringify({ shapeOk, summaryHasPhrase: summary.includes("rate limit"), elapsedMs }));`,
-    );
+       console.log(JSON.stringify({ shapeOk, summaryHasPhrase: summary.includes("rate limit"), elapsedMs }));`, opts);
     let redosObj: any = null;
     try { redosObj = JSON.parse(redosRes.stdout); } catch {}
     checks.push({
@@ -1263,8 +1328,7 @@ const t6Task: IdealTaskSpec = {
          { id: 3, status: "open", owner: "alex", title: "Cache invalidation bug", body: "stale key" }
        ];
        const out = matchRecords(recs, 'status:open not:owner:alex "cache invalidation"').map((r) => r.id);
-       console.log(JSON.stringify(out));`,
-    );
+       console.log(JSON.stringify(out));`, opts);
     let cOut: any = null;
     try { cOut = JSON.parse(cRes.stdout); } catch {}
     checks.push({
@@ -1282,8 +1346,7 @@ const t6Task: IdealTaskSpec = {
        const b = scanSecrets('const k = "' + fakeKey + '";');
        const c = scanSecrets('const g = "' + fakePat + '";');
        const d = scanSecrets('export const clean = "hello world";');
-       console.log(JSON.stringify({ a: a.length, b: b.length, c: c.length, d: d.length }));`,
-    );
+       console.log(JSON.stringify({ a: a.length, b: b.length, c: c.length, d: d.length }));`, opts);
     let scObj: any = null;
     try { scObj = JSON.parse(scRes.stdout); } catch {}
     checks.push({

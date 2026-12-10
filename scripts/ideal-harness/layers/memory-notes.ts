@@ -4,10 +4,12 @@
  * Grounded in docs/recipes/project-memory-notes.md and docs/recipes/rule-placement-and-hooks.md:
  * - Places the compact session-continuity rule in the system prompt so it stays visible every turn.
  * - Never injects prompts or mutates the workspace when flags.memoryNotes === false.
- * - Provides deterministic read/write observation for AGENTS.md and notes/*.md.
+ * - Counts confirmed notes_read / notes_updated ONLY on successful tool_result (recording attempts
+ *   separately on tool_call, and verifying file mtime/size changes for shell writes).
  */
 
-import { isAbsolute, relative, resolve } from 'node:path';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { ExposureRecorder } from '../exposure.ts';
 import type { IdealHarnessConfig, MemoryNotesLayerConfig, PiExtensionLike } from '../types.ts';
 
@@ -64,6 +66,56 @@ export function extractMemoryPathsFromBash(
   return { reads: [...reads], writes: [...writes] };
 }
 
+function statSignature(absPath: string): string | null {
+  try {
+    const st = statSync(absPath);
+    if (!st.isFile()) return null;
+    return `${st.size}:${Math.round(st.mtimeMs)}`;
+  } catch {
+    return null;
+  }
+}
+
+function snapshotMemoryFiles(
+  workspaceDir: string,
+  cfg: MemoryNotesLayerConfig,
+  extraRelPaths: readonly string[] = [],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const candidates = new Set<string>([cfg.agentsFile, 'CLAUDE.md', ...extraRelPaths]);
+  const notesAbs = resolve(workspaceDir, cfg.notesDir);
+  if (existsSync(notesAbs)) {
+    const walk = (dir: string) => {
+      try {
+        for (const ent of readdirSync(dir, { withFileTypes: true })) {
+          const full = join(dir, ent.name);
+          if (ent.isDirectory()) {
+            walk(full);
+          } else if (ent.isFile()) {
+            const rel = relative(resolve(workspaceDir), full).replace(/\\/g, '/');
+            candidates.add(rel);
+          }
+        }
+      } catch {
+        // Ignore transient directory errors.
+      }
+    };
+    walk(notesAbs);
+  }
+  for (const rel of candidates) {
+    const sig = statSignature(resolve(workspaceDir, rel));
+    if (sig !== null) out.set(rel, sig);
+  }
+  return out;
+}
+
+interface PendingNoteCall {
+  tool: 'read' | 'write' | 'edit' | 'bash';
+  readPaths: string[];
+  writePaths: string[];
+  preSnapshot?: Map<string, string>;
+}
+
 export function registerMemoryNotesLayer(
   pi: PiExtensionLike,
   config: IdealHarnessConfig,
@@ -83,29 +135,97 @@ export function registerMemoryNotesLayer(
   }
 
   if (active || config.observePassiveNotes) {
-    pi.on('tool_call', (event: { toolName?: string; input?: Record<string, unknown> }) => {
+    const pending = new Map<string, PendingNoteCall>();
+
+    pi.on('tool_call', (event: { toolCallId?: string; toolName?: string; input?: Record<string, unknown> }) => {
       if (!event?.toolName || !event.input) return undefined;
+      const callId = typeof event.toolCallId === 'string' && event.toolCallId ? event.toolCallId : '';
+
       if (event.toolName === 'read') {
         const hit = normalizeMemoryNotePath(String(event.input.path ?? ''), config.workspaceDir, config.memoryNotes);
         if (hit) {
-          recorder.record('notes_read', 'memory_notes', { path: hit, tool: 'read', layer_active: active });
+          recorder.record('notes_read_attempted', 'memory_notes', { path: hit, tool: 'read', layer_active: active });
+          if (callId) pending.set(callId, { tool: 'read', readPaths: [hit], writePaths: [] });
         }
       } else if (event.toolName === 'write' || event.toolName === 'edit') {
         const hit = normalizeMemoryNotePath(String(event.input.path ?? ''), config.workspaceDir, config.memoryNotes);
         if (hit) {
-          recorder.record('notes_updated', 'memory_notes', { path: hit, tool: event.toolName, layer_active: active });
+          recorder.record('notes_updated_attempted', 'memory_notes', { path: hit, tool: event.toolName, layer_active: active });
+          if (callId) pending.set(callId, { tool: event.toolName, readPaths: [], writePaths: [hit] });
         }
       } else if (event.toolName === 'bash' && typeof event.input.command === 'string') {
         const { reads, writes } = extractMemoryPathsFromBash(event.input.command, config.memoryNotes);
-        for (const p of reads) {
-          recorder.record('notes_read', 'memory_notes', { path: p, tool: 'bash', layer_active: active });
-        }
-        for (const p of writes) {
-          recorder.record('notes_updated', 'memory_notes', { path: p, tool: 'bash', layer_active: active });
+        if (reads.length > 0 || writes.length > 0) {
+          for (const p of reads) {
+            recorder.record('notes_read_attempted', 'memory_notes', { path: p, tool: 'bash', layer_active: active });
+          }
+          for (const p of writes) {
+            recorder.record('notes_updated_attempted', 'memory_notes', { path: p, tool: 'bash', layer_active: active });
+          }
+          if (callId) {
+            pending.set(callId, {
+              tool: 'bash',
+              readPaths: reads,
+              writePaths: writes,
+              preSnapshot: snapshotMemoryFiles(config.workspaceDir, config.memoryNotes, [...reads, ...writes]),
+            });
+          }
         }
       }
       return undefined;
     });
+
+    pi.on(
+      'tool_result',
+      (event: {
+        toolCallId?: string;
+        toolName?: string;
+        input?: Record<string, unknown>;
+        isError?: boolean;
+      }) => {
+        const callId = typeof event?.toolCallId === 'string' ? event.toolCallId : '';
+        const tracked = callId ? pending.get(callId) : undefined;
+        if (callId) pending.delete(callId);
+
+        if (event?.isError === true) return undefined;
+
+        const toolName = event?.toolName ?? tracked?.tool;
+        if (toolName === 'read') {
+          const hit =
+            tracked?.readPaths[0] ??
+            (event?.input ? normalizeMemoryNotePath(String(event.input.path ?? ''), config.workspaceDir, config.memoryNotes) : null);
+          if (hit && existsSync(resolve(config.workspaceDir, hit))) {
+            recorder.record('notes_read', 'memory_notes', { path: hit, tool: 'read', layer_active: active });
+          }
+        } else if (toolName === 'write' || toolName === 'edit') {
+          const hit =
+            tracked?.writePaths[0] ??
+            (event?.input ? normalizeMemoryNotePath(String(event.input.path ?? ''), config.workspaceDir, config.memoryNotes) : null);
+          if (hit && existsSync(resolve(config.workspaceDir, hit))) {
+            recorder.record('notes_updated', 'memory_notes', { path: hit, tool: toolName, layer_active: active });
+          }
+        } else if (toolName === 'bash') {
+          const readPaths = tracked?.readPaths ?? [];
+          const writePaths = tracked?.writePaths ?? [];
+          if (readPaths.length === 0 && writePaths.length === 0) return undefined;
+          const postSnapshot = snapshotMemoryFiles(config.workspaceDir, config.memoryNotes, [...readPaths, ...writePaths]);
+          for (const p of readPaths) {
+            if (postSnapshot.has(p)) {
+              recorder.record('notes_read', 'memory_notes', { path: p, tool: 'bash', layer_active: active });
+            }
+          }
+          if (writePaths.length > 0) {
+            const pre = tracked?.preSnapshot ?? new Map<string, string>();
+            for (const [rel, sig] of postSnapshot.entries()) {
+              if (pre.get(rel) !== sig) {
+                recorder.record('notes_updated', 'memory_notes', { path: rel, tool: 'bash', layer_active: active });
+              }
+            }
+          }
+        }
+        return undefined;
+      },
+    );
   }
 
   return { active };
