@@ -32,6 +32,8 @@ const REPO = resolve(import.meta.dir, '../..');
 const CODE = 'HE-WEEK-001';
 export const WEEK_SCHEMA = 'frontier-harbor-week/1';
 export const WEEK_PIN = 'scripts/frontier-harbor/pin-week-eng-2026-12.json';
+export const WEEK_PIN_W3 = 'scripts/frontier-harbor/pin-week-eng-2026-12-w3.json';
+export const WEEK_PINS = [WEEK_PIN, WEEK_PIN_W3] as const;
 export const WEEK_HOSTS = ['claude-code', 'codex', 'gemini-cli', 'qm'] as const;
 /** QM runs as shipped (yc-software/qm main at launch, the week pin's qm entry): the plain arm only, no gstack or gbrain. */
 export const QM_WEEK_ARMS: readonly WeekArm[] = ['plain'];
@@ -193,14 +195,19 @@ export function loadWindow(dir: string, cache: string | null = null, runs: (k: n
   return { ...w, repo_slug: slug, image: { recipe: recipe! }, egress_blocklist_add: add, default_branch: w.default_branch ?? 'main', tickets, dir, sha256: createHash('sha256').update(text).digest('hex'), history_dir: history };
 }
 
+export function loadWeekPin(pinPath: string) {
+  if (typeof pinPath !== 'string' || !(WEEK_PINS as readonly string[]).includes(pinPath)) fail('pin must be one of ' + WEEK_PINS.join(', ') + ', not ' + String(pinPath));
+  const pin = JSON.parse(readFileSync(join(REPO, pinPath), 'utf8'));
+  if (pin.schema !== 'frontier-harbor-source/1' || pin.source?.name !== 'week-eng-2026-12') fail(pinPath + ' is not the week source pin');
+  return pin;
+}
+
 export function loadWeekPlan(path: string, cache: string | null = null): WeekPlan {
   const file = resolve(path);
   const p = JSON.parse(readFileSync(file, 'utf8')) as WeekPrereg;
   if (p.schema !== WEEK_SCHEMA) fail(file + ': schema must be ' + WEEK_SCHEMA);
   if (!NAME.test(String(p.run_id))) fail('run_id must be a plain name');
-  if (p.pin !== WEEK_PIN) fail('pin must be ' + WEEK_PIN);
-  const pin = JSON.parse(readFileSync(join(REPO, p.pin), 'utf8'));
-  if (pin.schema !== 'frontier-harbor-source/1' || pin.source?.name !== 'week-eng-2026-12') fail(p.pin + ' is not the week source pin');
+  loadWeekPin(p.pin);
   const models = Object.keys(JSON.parse(readFileSync(join(REPO, 'scripts/frontier-harbor/pin.json'), 'utf8')).models);
   const ids = new Set<string>();
   for (const c of p.cells ?? []) {

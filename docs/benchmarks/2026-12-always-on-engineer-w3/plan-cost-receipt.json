@@ -1,0 +1,246 @@
+{
+  "schema": "plan-cost/1",
+  "generated_at": "2026-12-10T17:08:44.164Z",
+  "run_id": "always-on-engineer-w3-2026-12",
+  "verdict": "under",
+  "plan_files": [
+    {
+      "path": "docs/benchmarks/2026-12-always-on-engineer-w3/week-run.json",
+      "sha256": "57c6e8e0e77b9309be6b764109034fb03a9e65b167b10765eff30cc4046499d0"
+    }
+  ],
+  "stop_usd": 1950,
+  "stop_source": "stop from PREREGISTRATION.md",
+  "inputs": {
+    "pilot": [
+      {
+        "name": "merged",
+        "trials_sha256": "e20cb6f7b86ce21007c87a98d5f5e76fb5a9f6e37a20d6fcfee4b26135d85baa",
+        "records": 40
+      }
+    ],
+    "results": [],
+    "ledgers": [
+      {
+        "name": "ledger.sqlite",
+        "usd": 3.3108998
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 3.55329992
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 4.2144588
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 5.0454403800000005
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 8.55795915
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 9.58817726
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 10.6534969
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 10.69815238
+      }
+    ],
+    "vm": [],
+    "map": {}
+  },
+  "projection": {
+    "run_id": "always-on-engineer-w3-2026-12",
+    "stop_usd": 1950,
+    "cells": [
+      {
+        "id": "cc-opus-plain",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": null,
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 3.3108997999999996,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.6621799599999999,
+        "usd_per_unit_upper": 0.9126105600000001,
+        "units": 144,
+        "done": 0,
+        "remaining": 144,
+        "projected_usd": 95.35391423999998,
+        "projected_upper_usd": 131.41592064000002,
+        "vm_remaining_usd": 5.329326666666667,
+        "lease_usd": 336,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cc-opus-gbrain",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": null,
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 3.5532999200000006,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.7106599840000001,
+        "usd_per_unit_upper": 0.9901096520000001,
+        "units": 144,
+        "done": 0,
+        "remaining": 144,
+        "projected_usd": 102.33503769600001,
+        "projected_upper_usd": 142.57578988800003,
+        "vm_remaining_usd": 6.071410266666668,
+        "lease_usd": 336,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cc-opus-gstack",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": null,
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 4.214458799999999,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.8428917599999999,
+        "usd_per_unit_upper": 1.05261804,
+        "units": 144,
+        "done": 0,
+        "remaining": 144,
+        "projected_usd": 121.37641343999998,
+        "projected_upper_usd": 151.57699776,
+        "vm_remaining_usd": 6.4434575999999995,
+        "lease_usd": 336,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "cc-opus-both",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": null,
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 5.0454403800000005,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 1.009088076,
+        "usd_per_unit_upper": 1.1836138220000003,
+        "units": 144,
+        "done": 0,
+        "remaining": 144,
+        "projected_usd": 145.308682944,
+        "projected_upper_usd": 170.44039036800004,
+        "vm_remaining_usd": 8.5007788,
+        "lease_usd": 336,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "gm-neon-plain",
+        "model": "google:gemini-4-neon",
+        "shard": null,
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 8.55795915,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 1.7115918300000001,
+        "usd_per_unit_upper": 2.0273179800000003,
+        "units": 144,
+        "done": 0,
+        "remaining": 144,
+        "projected_usd": 246.46922352,
+        "projected_upper_usd": 291.93378912000003,
+        "vm_remaining_usd": 13.090032933333335,
+        "lease_usd": 420,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "gm-neon-gbrain",
+        "model": "google:gemini-4-neon",
+        "shard": null,
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 9.588177259999998,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 1.9176354519999996,
+        "usd_per_unit_upper": 2.193074254,
+        "units": 144,
+        "done": 0,
+        "remaining": 144,
+        "projected_usd": 276.13950508799996,
+        "projected_upper_usd": 315.80269257599997,
+        "vm_remaining_usd": 13.315272400000001,
+        "lease_usd": 420,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "gm-neon-gstack",
+        "model": "google:gemini-4-neon",
+        "shard": null,
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 10.6534969,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 2.1306993800000003,
+        "usd_per_unit_upper": 2.34309924,
+        "units": 144,
+        "done": 0,
+        "remaining": 144,
+        "projected_usd": 306.82071072,
+        "projected_upper_usd": 337.40629056,
+        "vm_remaining_usd": 14.694864133333335,
+        "lease_usd": 420,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "gm-neon-both",
+        "model": "google:gemini-4-neon",
+        "shard": null,
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 10.69815238,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 2.139630476,
+        "usd_per_unit_upper": 2.381941748,
+        "units": 144,
+        "done": 0,
+        "remaining": 144,
+        "projected_usd": 308.106788544,
+        "projected_upper_usd": 342.999611712,
+        "vm_remaining_usd": 13.757707066666667,
+        "lease_usd": 420,
+        "over_lease": false,
+        "priced": true
+      }
+    ],
+    "unpriced": [],
+    "spent_usd": 55.62188459000001,
+    "vm_spent_usd": 0,
+    "own_usd": null,
+    "remaining_usd": 1601.9102761919999,
+    "remaining_upper_usd": 1884.151482624,
+    "vm_remaining_usd": 81.20284986666668,
+    "total_usd": 1738.7350106486665,
+    "total_upper_usd": 2020.9762170806666,
+    "lower_bound": false,
+    "over_stop": false,
+    "upper_over_stop": true
+  }
+}

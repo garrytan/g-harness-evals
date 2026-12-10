@@ -397,11 +397,13 @@ class _Frontier:
         config.toml kept for Harbor's effective config. A failure stops the trial before any model call."""
         w = self._frontier_week
         rec = self._frontier_week_record
+        pin = wk.load_pin(w.get("pin_file"))
         rec.update({
-            "arm": w["arm"], "ticket": w["ticket"], "told": wk.told(self.HARNESS, w["arm"]), "offline": w["offline"],
+            "arm": w["arm"], "ticket": w["ticket"], "told": wk.told(self.HARNESS, w["arm"], w.get("pin_file")), "offline": w["offline"],
+            **({"pin_file": w["pin_file"]} if "pin_file" in w else {}),
             **({"timeout_sec": w["timeout_sec"]} if "timeout_sec" in w else {}),
-            **({"gstack_commit": w["gstack_tarball"].get("commit") or wk.PIN["bundle"]["commit"]} if "gstack_tarball" in w else {}),
-            **({"gbrain_binary_sha256": w["gbrain_tarball"].get("binary_sha256") or wk.PIN["gbrain"]["binary_sha256"]} if "gbrain_tarball" in w else {}),
+            **({"gstack_commit": w["gstack_tarball"].get("commit") or pin["bundle"]["commit"]} if "gstack_tarball" in w else {}),
+            **({"gbrain_binary_sha256": w["gbrain_tarball"].get("binary_sha256") or pin["gbrain"]["binary_sha256"]} if "gbrain_tarball" in w else {}),
         })
         tarballs = [(k, r) for k, r in (("gstack_tarball", wk.GSTACK_TARBALL), ("gbrain_tarball", wk.GBRAIN_TARBALL)) if k in w]
         if tarballs:

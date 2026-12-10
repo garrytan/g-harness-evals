@@ -41,7 +41,21 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 PIN_FILE = "pin-week-eng-2026-12.json"
+PIN_FILES = (PIN_FILE, "pin-week-eng-2026-12-w3.json")
+_PIN_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def load_pin(pin_file: str | None = None) -> dict[str, Any]:
+    name = PIN_FILE if pin_file is None else pin_file
+    if not isinstance(name, str) or name not in PIN_FILES:
+        raise WeekRefused("HE-WEEK-001", f"week pin_file must be one of {', '.join(PIN_FILES)}, not {name!r}")
+    if name not in _PIN_CACHE:
+        _PIN_CACHE[name] = json.loads((HERE / name).read_text())
+    return copy.deepcopy(_PIN_CACHE[name])
+
+
 PIN = json.loads((HERE / PIN_FILE).read_text())
+_PIN_CACHE[PIN_FILE] = PIN
 SOURCE = PIN["source"]["name"]
 ARMS = ("plain", "plain-told", "gstack", "gbrain", "both")
 HOSTS = ("claude-code", "codex", "gemini-cli")
@@ -139,11 +153,15 @@ def resolve(harness: str, week: dict[str, Any]) -> dict[str, Any]:
         if isinstance(timeout_sec, bool) or not isinstance(timeout_sec, int) or timeout_sec < 1:
             raise WeekRefused("HE-WEEK-001", f"week timeout_sec must be a positive integer, not {timeout_sec!r}")
         out["timeout_sec"] = timeout_sec
+    pin_file = week.get("pin_file")
+    pin = load_pin(pin_file)
+    if pin_file is not None:
+        out["pin_file"] = pin_file
     if arm in GSTACK_ARMS:
         out["gstack_tarball"] = _tarball(week, "gstack_tarball", None)
     if arm in GBRAIN_ARMS:
         gt = week.get("gbrain_tarball")
-        want_gbrain = None if isinstance(gt, dict) and gt.get("binary_sha256") is not None else PIN["gbrain"]["tarball"]["sha256"]
+        want_gbrain = None if isinstance(gt, dict) and gt.get("binary_sha256") is not None else pin["gbrain"]["tarball"]["sha256"]
         out["gbrain_tarball"] = _tarball(week, "gbrain_tarball", want_gbrain)
     instr_path = week.get("instruction_path")
     if instr_path is not None:
@@ -255,11 +273,12 @@ def _tarball(week: dict[str, Any], key: str, want: str | None) -> dict[str, str]
     return out
 
 
-def told(harness: str, arm: str) -> str | None:
+def told(harness: str, arm: str, pin_file: str | None = None) -> str | None:
+    pin = load_pin(pin_file)
     if arm == "plain-told":
-        return PIN["told"]["plain-told"][harness]
+        return pin["told"]["plain-told"][harness]
     if arm in FULL_GSTACK_ARMS:
-        return PIN["told"]["gstack"][harness]
+        return pin["told"]["gstack"][harness]
     return None
 
 
@@ -284,8 +303,9 @@ def probe_script(repo: str) -> str:
     ])
 
 
-def _setup_gstack(harness: str, arm: str, gstack_commit: str | None = None) -> list[str]:
-    b = PIN["bundle"]
+def _setup_gstack(harness: str, arm: str, gstack_commit: str | None = None, pin: dict[str, Any] | None = None) -> list[str]:
+    p = PIN if pin is None else pin
+    b = p["bundle"]
     commit = gstack_commit or b["commit"]
     host = SETUP_HOST[harness]
     pack_args = (
@@ -314,14 +334,14 @@ def _setup_gstack(harness: str, arm: str, gstack_commit: str | None = None) -> l
         ]
     if arm in FULL_GSTACK_ARMS:
         root = "$HOME/.claude/skills" if harness == "claude-code" else "$HOME/.gemini/skills" if harness == "gemini-cli" else "$CODEX_HOME/skills $HOME/.agents/skills"
-        for name in PIN["told"]["skills"][harness]:
+        for name in p["told"]["skills"][harness]:
             lines.append(f'{{ find -L {root} -maxdepth 2 -path "*/{name}/SKILL.md" 2>/dev/null || true; }} | grep -q . || fail 6 told-skill-{name}-missing')
     lines.append(f'G={GSTACK_DIR}/gstack/bin')
     return lines
 
 
-def _setup_gbrain(harness: str, r: dict[str, Any]) -> list[str]:
-    g = PIN["gbrain"]
+def _setup_gbrain(harness: str, r: dict[str, Any], pin: dict[str, Any] | None = None) -> list[str]:
+    g = (PIN if pin is None else pin)["gbrain"]
     q = shlex.quote
     sync_code_only = 'bun --no-env-file --config=/dev/null run "$G/gstack-gbrain-sync.ts" --code-only'
     sync_incremental = 'bun --no-env-file --config=/dev/null run "$G/gstack-gbrain-sync.ts" --incremental'
@@ -427,12 +447,13 @@ def setup_script(harness: str, r: dict[str, Any]) -> str:
     ]
     if clean:
         lines.append(f'grep -E "^({clean}) " $L/probe-before.txt > $L/contamination.txt && fail 3 contaminated')
+    pin = load_pin(r.get("pin_file"))
     if arm in GSTACK_ARMS:
-        lines += _setup_gstack(harness, arm, r["gstack_tarball"].get("commit"))
+        lines += _setup_gstack(harness, arm, r["gstack_tarball"].get("commit"), pin)
     if harness == "codex" and arm in FULL_GSTACK_ARMS:
         lines.append('GSTACK_HOOKS_FORMAT=codex "$G/gstack-settings-hook" trust-status > $L/codex-trust-before.txt 2>&1 || true')
     if arm in GBRAIN_ARMS:
-        lines += _setup_gbrain(harness, r)
+        lines += _setup_gbrain(harness, r, pin)
     lines += [
         f'( {probe_script(repo)} ) > $L/probe-after-setup.txt',
         f'echo "week-setup: arm={arm} ticket={ticket} ok=1" | tee $L/setup.txt',
