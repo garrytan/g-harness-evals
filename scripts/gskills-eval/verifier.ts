@@ -62,7 +62,13 @@ function isInsideRoot(candidateAbs: string, rootReal: string): boolean {
 function walkRelativeFiles(rootDir: string, rootReal: string, baseDir = rootDir): string[] {
   if (!existsSync(rootDir)) return [];
   const out: string[] = [];
-  for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+  let entries;
+  try {
+    entries = readdirSync(rootDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  for (const entry of entries) {
     const full = join(rootDir, entry.name);
     let realFull: string;
     try {
@@ -229,8 +235,12 @@ export function runSeparateVerifier(
       }
       const dest = join(stageDir, rel);
       mkdirSync(dirname(dest), { recursive: true });
-      copyFileSync(realSrc, dest);
-      stagedFiles.push(rel);
+      try {
+        copyFileSync(realSrc, dest);
+        stagedFiles.push(rel);
+      } catch {
+        missingDeliverables.push(rel);
+      }
     }
 
     let checks: GradingCheck[] = [];

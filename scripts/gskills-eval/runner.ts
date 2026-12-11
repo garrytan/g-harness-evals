@@ -227,7 +227,7 @@ export interface ParsedPiTranscript {
 }
 
 const PROVIDER_ERROR_RE =
-  /^(?:\d{3}\b|[A-Za-z]+ API error \(\d{3}\))|^Connection error|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|socket hang up|overloaded_error|rate_limit_error|RESOURCE_EXHAUSTED|UNAVAILABLE/i;
+  /^(?:(?:429|5\d\d)\b|[A-Za-z]+ API error \((?:429|5\d\d)\))|^Connection error|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|socket hang up|overloaded_error|rate_limit_error|RESOURCE_EXHAUSTED|UNAVAILABLE/i;
 
 export function isProviderErrorDetail(detail: string | null | undefined): boolean {
   if (!detail) return false;
@@ -358,7 +358,7 @@ export class PiTranscriptAccumulator {
               name === 'read'
                 ? String((argsObj as any)?.path ?? (argsObj as any)?.file_path ?? '')
                 : String((argsObj as any)?.command ?? '');
-            for (const m of targetText.matchAll(/\/skills\/([a-z0-9-]+)\/SKILL\.md/gi)) {
+            for (const m of targetText.matchAll(/\/skills\/([a-z0-9._-]+)\/SKILL\.md/gi)) {
               this.attemptedSkills.add(m[1]);
               matchedSlugs.push(m[1]);
             }
@@ -684,7 +684,28 @@ async function runPiTrialContainer(opts: {
       killTimer = setTimeout(() => child.kill('SIGKILL'), 5_000);
     }, opts.timeoutSec * 1000);
 
+    let settled = false;
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      removeContainerBestEffort(containerName);
+      resolvePromise({
+        exit_code: 125,
+        timed_out: false,
+        oom_killed: false,
+        docker_launch_failed: true,
+        transcript_write_error: false,
+        transcript_truncated: false,
+        wall_ms: Date.now() - t0,
+        parsed: acc.snapshot(),
+        stderr_tail: ('docker spawn error: ' + err.message).slice(-1000),
+      });
+    });
+
     child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       if (stdoutBuf.trim()) acc.feedStdoutLine(stdoutBuf);
@@ -764,6 +785,8 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
   for (const m of models) {
     const { envVar } = resolveProvider(m);
     if (!canonicalLookup(m)) throw new Error('Model is not priced in model-pricing.ts: ' + m);
+    // Validate Pi provider config before preflight so unsupported providers fail at $0.
+    buildPiModelsConfig(m, 'http://127.0.0.1:1', maxOutputTokens);
     if (!process.env[envVar]) throw new Error('Missing API key env var: ' + envVar);
     proxyEnv[envVar] = process.env[envVar];
   }
@@ -1074,15 +1097,74 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
   // Post-proxy phase: grade all completed workspaces via Harbor separate artifact verifier
   // AFTER proxy shutdown so synchronous Docker grading never stalls sibling proxy streams.
   const scorecards: TrialScorecard[] = [];
-  for (const rec of execRecords) {
-    if (!rec) continue;
-    const { grading, hygiene } = runSeparateVerifier(
-      rec.job.task,
-      rec.wsDir,
-      rec.trialDir,
-      rec.executed ? { sandboxMode: 'docker', dockerImage: image } : { sandboxMode: 'node-permission' },
-    );
-    const verifierInfraErr = rec.jobError ?? grading.verifier_infra_error;
+  for (let jobIdx = 0; jobIdx < jobs.length; jobIdx++) {
+    const job = jobs[jobIdx];
+    const rec: ExecutedJobRecord = execRecords[jobIdx] ?? {
+      job,
+      trialDir: join(outDirAbs, 'trials', job.trialId),
+      wsDir: join(outDirAbs, 'trials', job.trialId, 'workspace'),
+      utcNow: new Date().toISOString(),
+      executed: false,
+      runRes: {
+        exit_code: 2,
+        timed_out: false,
+        oom_killed: false,
+        docker_launch_failed: true,
+        transcript_write_error: false,
+        transcript_truncated: false,
+        wall_ms: 0,
+        parsed: new PiTranscriptAccumulator().snapshot(),
+        stderr_tail: 'worker rejected without execution record',
+      },
+      usage: summarizeUsage([]),
+      jobError: 'worker rejected without execution record',
+    };
+    mkdirSync(rec.trialDir, { recursive: true });
+    let grading: ReturnType<typeof runSeparateVerifier>['grading'];
+    let hygiene: ReturnType<typeof runSeparateVerifier>['hygiene'];
+    let gradeCatchErr: string | null = null;
+    try {
+      const verified = runSeparateVerifier(
+        rec.job.task,
+        rec.wsDir,
+        rec.trialDir,
+        rec.executed ? { sandboxMode: 'docker', dockerImage: image } : { sandboxMode: 'node-permission' },
+      );
+      grading = verified.grading;
+      hygiene = verified.hygiene;
+    } catch (err) {
+      gradeCatchErr = err instanceof Error ? err.message : String(err);
+      grading = {
+        schema: 'gskills-eval-grading/1',
+        task_id: rec.job.task.id,
+        verifier_mode: 'separate',
+        staged_files: [],
+        missing_deliverables: [...rec.job.task.deliverables],
+        dropped_undeclared_files: [],
+        verifier_infra_error: gradeCatchErr,
+        checks: [{ id: 'verifier_exception', passed: false, severity: 'required', detail: gradeCatchErr }],
+        reward: {
+          schema: 'harbor-reward/1',
+          task_id: rec.job.task.id,
+          reward: 0,
+          pass: false,
+          overall_score: 0,
+          submission_exists: false,
+          build_ok: false,
+          checks_passed: 0,
+          checks_total: 1,
+          verifier_infra_error: gradeCatchErr,
+        },
+      };
+      hygiene = {
+        stray_temp_files: [],
+        protected_files_untouched: false,
+        modified_protected_files: [],
+        deliverables_present: false,
+        hygiene_score: 0,
+      };
+    }
+    const verifierInfraErr = rec.jobError ?? gradeCatchErr ?? grading.verifier_infra_error;
     const errorClass = classifyTrialErrorClass({
       arm: rec.job.arm,
       executed: rec.executed,

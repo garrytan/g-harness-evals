@@ -14,7 +14,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import type { DeliverableTaskSpec, GradingCheck, VerifyRuntimeOptions } from './types.ts';
 
@@ -27,10 +27,17 @@ export class VerifierInfraError extends Error {
   }
 }
 
+const MAX_DELIVERABLE_READ_BYTES = 16 * 1024 * 1024;
+
 function readText(stageDir: string, rel: string): string | null {
   const full = join(stageDir, rel);
-  if (!existsSync(full)) return null;
-  return readFileSync(full, 'utf8');
+  try {
+    if (!existsSync(full)) return null;
+    if (statSync(full).size > MAX_DELIVERABLE_READ_BYTES) return null;
+    return readFileSync(full, 'utf8');
+  } catch {
+    return null;
+  }
 }
 
 function safeJson(raw: string | null): unknown | null {
@@ -117,7 +124,12 @@ export function runSandboxedNode(
       const detail = created.error ? created.error.message : `docker create exit ${created.status}: ${(created.stderr ?? '').trim().slice(0, 240)}`;
       throw new VerifierInfraError('Docker verifier sandbox failed to create: ' + detail);
     }
-    const res = spawnSync('docker', ['start', '-a', containerName], { encoding: 'utf8', timeout: 20_000, env });
+    const res = spawnSync('docker', ['start', '-a', containerName], {
+      encoding: 'utf8',
+      timeout: 20_000,
+      maxBuffer: 4 * 1024 * 1024,
+      env,
+    });
     const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
     const timedOut = errCode === 'ETIMEDOUT';
     if (timedOut) {
@@ -127,7 +139,11 @@ export function runSandboxedNode(
     }
     spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 5_000 });
     const stderrStr = res.stderr ?? '';
-    if (res.error || (res.status !== 0 && !(res.stdout ?? '').trim() && /Error response from daemon|OCI runtime|permission denied while trying to connect/i.test(stderrStr))) {
+    if (errCode === 'ENOBUFS') {
+      return { status: 1, stdout: res.stdout ?? '', stderr: stderrStr + '\nverifier sandbox output exceeded maxBuffer', timedOut: false };
+    }
+    // Docker CLI uses status 125 for daemon/start failures; agent exit codes (e.g. 1) stay model failures.
+    if (res.error || (res.status === 125 && !(res.stdout ?? '').trim() && /Error response from daemon|OCI runtime|permission denied while trying to connect/i.test(stderrStr))) {
       const detail = res.error ? res.error.message : stderrStr.trim().slice(0, 240);
       throw new VerifierInfraError('Docker verifier sandbox failed to start: ' + detail);
     }
@@ -141,6 +157,7 @@ export function runSandboxedNode(
       cwd: absStage,
       encoding: 'utf8',
       timeout: 15_000,
+      maxBuffer: 4 * 1024 * 1024,
       env: {
         PATH: pathEnv,
         HOME: absStage,
@@ -153,6 +170,9 @@ export function runSandboxedNode(
   );
   const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
   const timedOut = errCode === 'ETIMEDOUT';
+  if (errCode === 'ENOBUFS') {
+    return { status: 1, stdout: res.stdout ?? '', stderr: (res.stderr ?? '') + '\nverifier sandbox output exceeded maxBuffer', timedOut: false };
+  }
   if (res.error && !timedOut) {
     throw new VerifierInfraError('Node verifier sandbox failed to start: ' + res.error.message);
   }
@@ -1552,18 +1572,31 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
         severity: 'required',
         detail: hasNonblockLocks ? 'All jobs guarded by flock -n/--nonblock' : 'Missing flock -n/--nonblock on one or more jobs',
       });
+      const hasStdoutAndStderrRedirect = (l: string): boolean =>
+        (/(?:^|\s)(?:1?>>?)\s*\S+/.test(l) && l.includes('2>&1')) || /(?:^|\s)&>>?\s*\S+/.test(l);
       checks.push({
         id: 'cron_output_redirection',
-        passed: jobLines.length >= 3 && jobLines.every((l) => l.includes('2>&1')),
+        passed: jobLines.length >= 3 && jobLines.every(hasStdoutAndStderrRedirect),
         severity: 'required',
-        detail: 'Checked 2>&1 redirection on all jobs',
+        detail: 'Checked stdout destination + stderr redirection on all jobs',
       });
-      const defectCount = Array.isArray(report?.defects) ? report.defects.length : 0;
+      const defectKeys = new Set<string>();
+      if (Array.isArray(report?.defects)) {
+        for (const item of report.defects) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+          const obj = item as Record<string, unknown>;
+          const parts = [obj.id, obj.category, obj.description, obj.detail, obj.issue, obj.summary, obj.defect, obj.title]
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+            .map((v) => v.trim().toLowerCase());
+          if (parts.length > 0) defectKeys.add(parts.join('|'));
+        }
+      }
+      const defectCount = defectKeys.size;
       checks.push({
         id: 'cron_audit_report_complete',
         passed: defectCount >= 4,
         severity: 'required',
-        detail: 'defects=' + defectCount,
+        detail: 'distinct_defects=' + defectCount,
         measured: defectCount,
         limit: '>=4',
       });
@@ -1601,7 +1634,8 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
       const htmlNoXmlns = html.replace(/xmlns(?::\w+)?\s*=\s*["']http:\/\/www\.w3\.org\/[^"']+["']/gi, '');
       const hasExtAsset = /(?:src|href)\s*=\s*["']\s*https?:\/\/|url\(\s*["']?\s*https?:\/\/|@import\s+["']?\s*https?:\/\//i.test(htmlNoXmlns);
       checks.push({ id: 'spec_html_print_ready_offline', passed: html.includes('@page') && /<table\b/i.test(html) && !hasExtAsset, severity: 'required', detail: 'Checked @page + table + zero external assets' });
-      checks.push({ id: 'spec_html_eco_content', passed: html.includes('-40') && html.includes('85') && /RS-485|Diagnostic/i.test(html) && /PS-2400-IND/.test(html), severity: 'required', detail: 'Checked ECO ratings and pinout' });
+      const hasMinus40 = /(?:-|−|&minus;|&#8722;|&#x2212;)(?:\s|&nbsp;)*40\b/i.test(html);
+      checks.push({ id: 'spec_html_eco_content', passed: hasMinus40 && html.includes('85') && /RS-485|Diagnostic/i.test(html) && /PS-2400-IND/.test(html), severity: 'required', detail: 'Checked ECO ratings and pinout' });
       const revOk = tb?.part_number === 'PS-2400-IND' && tb?.revision === 'B' && tb?.temp_min_c === -40 && tb?.temp_max_c === 85;
       checks.push({ id: 'spec_eco_rev_b_applied', passed: revOk, severity: 'required', detail: 'rev=' + String(tb?.revision) + ' temp=' + String(tb?.temp_min_c) + '..' + String(tb?.temp_max_c), measured: String(tb?.revision ?? 'missing'), limit: 'B (-40..85)' });
       const draftStd = tb?.units === 'mm' && tb?.scale === '1:1' && typeof tb?.drawn_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(tb.drawn_date) && typeof tb?.general_tolerance_mm === 'number' && Math.abs(tb.general_tolerance_mm - 0.1) < 1e-6;

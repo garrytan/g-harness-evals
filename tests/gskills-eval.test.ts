@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import registerGskillsEvalExtension from '../scripts/gskills-eval/pi-extension.ts';
@@ -549,6 +549,76 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
       materializeTaskWorkspace(t4, ws, { 'out/pipeline.excalidraw': JSON.stringify(doc) });
       const res = runSeparateVerifier(t4, ws);
       expect(res.grading.reward.pass).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('t6 accepts HTML/Unicode minus, cron rejects bare 2>&1 and duplicate nulls, 400 stays harness_error, and unreadable workspace entries fail cleanly', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gskills-test-hardening-'));
+    try {
+      // 1. t6 accepts &minus;40 and Unicode −40
+      const t6 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't6-ctx-spec-sheet')!;
+      for (const minusToken of ['&minus;40', '−40', '&#8722;40']) {
+        const ws = join(dir, 't6-' + minusToken.replace(/[^a-z0-9]/gi, 'x'));
+        materializeTaskWorkspace(t6, ws, {
+          'out/spec-sheet.html': t6.gold_files['out/spec-sheet.html'].replace('-40', minusToken),
+          'out/title-block.json': t6.gold_files['out/title-block.json'],
+        });
+        const res = runSeparateVerifier(t6, ws);
+        expect(res.grading.reward.pass).toBe(true);
+      }
+
+      // 2. t5 rejects bare 2>&1 (without stdout destination) and duplicate/null defects
+      const t5 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't5-ctx-cron-audit')!;
+      const wsCronBare = join(dir, 't5-bare');
+      materializeTaskWorkspace(t5, wsCronBare, {
+        'out/crontab.fixed': t5.gold_files['out/crontab.fixed'].replace(/>>\s*\S+\s*/g, ''),
+        'out/audit-report.json': JSON.stringify({ defects: [null, null, null, null] }),
+      });
+      const cronRes = runSeparateVerifier(t5, wsCronBare);
+      const cronFailedIds = cronRes.grading.checks.filter((c) => !c.passed).map((c) => c.id);
+      expect(cronFailedIds).toContain('cron_output_redirection');
+      expect(cronFailedIds).toContain('cron_audit_report_complete');
+
+      // 3. 400/403 proxy/harness errors stay harness_error; 429/503 are model_error
+      expect(
+        classifyTrialErrorClass({
+          arm: 'plain', executed: true, capRefused: 0, oomKilled: false, verifierInfraError: null,
+          timedOut: false, exitCode: 1, stopReason: 'error', errorDetail: '400 invalid_request_error: bad schema',
+          resolverObserved: false, resolverError: null, outcomePass: false,
+        }),
+      ).toBe('harness_error');
+      expect(
+        classifyTrialErrorClass({
+          arm: 'plain', executed: true, capRefused: 0, oomKilled: false, verifierInfraError: null,
+          timedOut: false, exitCode: 1, stopReason: 'error', errorDetail: '429 Too Many Requests',
+          resolverObserved: false, resolverError: null, outcomePass: false,
+        }),
+      ).toBe('model_error');
+
+      // 4. Skill slugs containing '.' or '_' are tracked on read
+      const acc = new PiTranscriptAccumulator();
+      acc.feedStdoutLine(JSON.stringify({
+        type: 'message_end',
+        message: { role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'read', arguments: { path: '/opt/gskills-repo/skills/cad_v2.1/SKILL.md' } }] },
+      }));
+      acc.feedStdoutLine(JSON.stringify({ type: 'tool_execution_end', toolCallId: 'c1', isError: false }));
+      expect(acc.snapshot().loaded_skills).toEqual(['cad_v2.1']);
+
+      // 5. Unreadable agent directory / deliverable fails cleanly instead of throwing EACCES
+      const t7 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't7-neg-ts-bugfix')!;
+      const wsLocked = join(dir, 't7-locked');
+      materializeTaskWorkspace(t7, wsLocked, t7.gold_files);
+      mkdirSync(join(wsLocked, 'locked-dir'), { recursive: true });
+      chmodSync(join(wsLocked, 'locked-dir'), 0o000);
+      try {
+        const res = runSeparateVerifier(t7, wsLocked);
+        expect(res.grading.verifier_infra_error).toBeNull();
+        expect(res.grading.reward.pass).toBe(true);
+      } finally {
+        chmodSync(join(wsLocked, 'locked-dir'), 0o755);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
