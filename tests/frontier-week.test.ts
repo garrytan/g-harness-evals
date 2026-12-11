@@ -2699,11 +2699,28 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
       '    fail_cmd, fail_env = wk.wrap_launch_exec("echo hi", None, {"offline": True, "timeout_sec": 60}, pgid_path=str(blocker / "agent.pgid"), require_pgid=True)',
       '    fail_res = subprocess.run(["bash", "-c", fail_cmd], env={**os.environ, **(fail_env or {})}, text=True, capture_output=True)',
       '    assert fail_res.returncode == 70, (fail_res.returncode, fail_res.stdout, fail_res.stderr)',
-      '    # agents.py _frontier_week_collect propagates non-zero teardown exit as WeekRefused(HE-WEEK-007)',
+      '    # -I isolation: a repo-root signal.py or json.py shadowing stdlib must not break launcher or teardown',
+      '    shadow_dir = td_p / "shadow"; shadow_dir.mkdir()',
+      '    (shadow_dir / "signal.py").write_text("raise RuntimeError(1)" + chr(10))',
+      '    iso_cmd, iso_env = wk.wrap_launch_exec("echo iso_ok", None, {"offline": True, "timeout_sec": 60}, pgid_path=str(logs / "iso.pgid"), require_pgid=True)',
+      '    iso_res = subprocess.run(["bash", "-c", iso_cmd], cwd=shadow_dir, env={**os.environ, **(iso_env or {})}, text=True, capture_output=True)',
+      '    assert iso_res.returncode == 0 and "iso_ok" in iso_res.stdout, (iso_res.returncode, iso_res.stdout, iso_res.stderr)',
+      '    # Missing agent.pgid when require_pgid=True fails closed in collect_script',
+      '    (logs / "agent.pgid").unlink(missing_ok=True)',
+      '    cs_miss = wk.collect_script("gemini-cli", r, str(logs / ".launch"), require_pgid=True)',
+      '    cs_miss = cs_miss.replace("L=/logs/agent/week", f"L={logs}").replace("/root", str(home)).replace(" 5.0 2.0 ", " 0.2 0.5 ").replace("/logs/agent", str(logs))',
+      '    res_miss = subprocess.run(["bash", "-c", cs_miss], cwd=shadow_dir, env={"PATH": os.environ["PATH"], "OPENAI_API_KEY": "tok", "OPENAI_BASE_URL": "http://127.0.0.1:9/openai/v1"}, text=True, capture_output=True)',
+      '    assert res_miss.returncode == 1 and "pgid_missing=True" in (logs / "agent-teardown.log").read_text(), (res_miss.returncode, (logs / "agent-teardown.log").read_text())',
+      '    # agents.py _frontier_week_collect propagates non-zero teardown exit and exec TimeoutError as WeekRefused(HE-WEEK-007)',
       '    class FailingCollectEnv(FakeEnv):',
       '        async def exec(self, command, env=None, timeout_sec=None):',
       '            if "HE_WEEK_TEARDOWN_PY" in command:',
       '                return types.SimpleNamespace(return_code=1, stdout="", stderr="teardown_failed")',
+      '            return await super().exec(command, env=env, timeout_sec=timeout_sec)',
+      '    class TimeoutCollectEnv(FakeEnv):',
+      '        async def exec(self, command, env=None, timeout_sec=None):',
+      '            if "HE_WEEK_TEARDOWN_PY" in command:',
+      '                raise TimeoutError("teardown exec timed out")',
       '            return await super().exec(command, env=env, timeout_sec=timeout_sec)',
       '    a._frontier_week_record = {}',
       '    try:',
@@ -2712,6 +2729,13 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
       '    except wk.WeekRefused as exc:',
       '        assert exc.code == "HE-WEEK-007", exc',
       '        assert a._frontier_week_record.get("agent_teardown_exit") == 1, a._frontier_week_record',
+      '    a._frontier_week_record = {}',
+      '    try:',
+      '        asyncio.run(a._frontier_week_collect(TimeoutCollectEnv()))',
+      '        raise AssertionError("expected WeekRefused on teardown TimeoutError")',
+      '    except wk.WeekRefused as exc:',
+      '        assert exc.code == "HE-WEEK-007", exc',
+      '        assert "TimeoutError" in a._frontier_week_record.get("collect_error", ""), a._frontier_week_record',
       'print("ok")',
     ].join('\n');
     const r = sh(['python3', '-c', py, join(REPO, 'tests/fixtures/frontier-delivery/stub'), join(REPO, 'scripts/frontier-harbor'), tmplPath]);
@@ -2826,5 +2850,58 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
     const res2 = stopJobContainers(['/tmp/run/cellA/work'], stubborn);
     expect(res2.ok).toBe(false);
     expect(res2.remaining).toEqual(['ctr_stuck']);
+    // Vanished unrelated container between docker ps -q and docker inspect must NOT fail healthy pre-start cleanup
+    const vanishStub = (cmd: string[]) => {
+      if (cmd[1] === 'ps') return { code: 0, out: 'ctr_gone\nctr_other\n' };
+      if (cmd[1] === 'inspect') {
+        const ids = cmd.slice(4);
+        if (ids.includes('ctr_gone')) return { code: 1, out: 'Error: No such object: ctr_gone\n' };
+        return { code: 0, out: 'ctr_other\tproj_other\t/tmp/run/cellZ/work\n' };
+      }
+      return { code: 1, out: 'unexpected' };
+    };
+    expect(stopJobContainers(['/tmp/run/cellA/work'], vanishStub)).toEqual({ ok: true, removed: [], remaining: [] });
+    // Partial removal where task dies but compose sidecar survives MUST report ok: false with sidecar in remaining
+    let partialRunning = [
+      { id: 'ctr_task_p', project: 'harbor_proj_p', mounts: ['/tmp/run/cellP/work'] },
+      { id: 'ctr_sidecar_p', project: 'harbor_proj_p', mounts: [] },
+    ];
+    const partialStub = (cmd: string[]) => {
+      if (cmd[1] === 'ps') return { code: 0, out: partialRunning.map((c) => c.id).join('\n') + '\n' };
+      if (cmd[1] === 'inspect') {
+        const ids = new Set(cmd.slice(4));
+        return { code: 0, out: partialRunning.filter((c) => ids.has(c.id)).map((c) => c.id + '\t' + c.project + '\t' + c.mounts.join('|')).join('\n') + '\n' };
+      }
+      if (cmd[1] === 'rm') {
+        partialRunning = partialRunning.filter((c) => c.id !== 'ctr_task_p');
+        return { code: 1, out: 'failed to remove sidecar' };
+      }
+      return { code: 1, out: '' };
+    };
+    const resPartial = stopJobContainers(['/tmp/run/cellP/work'], partialStub);
+    expect(resPartial.ok).toBe(false);
+    expect(resPartial.removed).toEqual(['ctr_task_p']);
+    expect(resPartial.remaining).toEqual(['ctr_sidecar_p']);
+    // QM standalone postgres/core containers mounting qm-state/pg and qm-state/data are also matched and removed
+    let qmRunning = [
+      { id: 'ctr_qm_pg', project: '', mounts: ['/tmp/run/cellQ/qm-state/pg'] },
+      { id: 'ctr_qm_core', project: '', mounts: ['/tmp/run/cellQ/qm-state/data'] },
+    ];
+    const qmStub = (cmd: string[]) => {
+      if (cmd[1] === 'ps') return { code: 0, out: qmRunning.map((c) => c.id).join('\n') + '\n' };
+      if (cmd[1] === 'inspect') {
+        const ids = new Set(cmd.slice(4));
+        return { code: 0, out: qmRunning.filter((c) => ids.has(c.id)).map((c) => c.id + '\t' + c.project + '\t' + c.mounts.join('|')).join('\n') + '\n' };
+      }
+      if (cmd[1] === 'rm') {
+        const drop = new Set(cmd.slice(3));
+        qmRunning = qmRunning.filter((c) => !drop.has(c.id));
+        return { code: 0, out: '' };
+      }
+      return { code: 1, out: '' };
+    };
+    const resQm = stopJobContainers(['/tmp/run/cellQ/work', '/tmp/run/cellQ/home', '/tmp/run/cellQ/qm-state'], qmStub);
+    expect(resQm.ok).toBe(true);
+    expect(resQm.removed.sort()).toEqual(['ctr_qm_core', 'ctr_qm_pg']);
   });
 });

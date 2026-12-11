@@ -229,7 +229,7 @@ def container_env(week: Mapping[str, Any]) -> dict[str, str]:
 _PGID_MARKER = "# he-week-pgid\n"
 _PGID_LAUNCHER = (
     _PGID_MARKER
-    + "import os, shutil, signal, subprocess, sys\n"
+    + "import os, shutil, signal, sys\n"
     + "from pathlib import Path\n"
     + "pf, cmd = sys.argv[1], sys.argv[2]\n"
     + "req = len(sys.argv) > 3 and sys.argv[3] == '1'\n"
@@ -241,26 +241,36 @@ _PGID_LAUNCHER = (
     + "    if req:\n"
     + "        sys.stderr.write(f'he-week-pgid: failed to create parent for {pf}: {exc}\\n')\n"
     + "        sys.exit(70)\n"
-    + "p = subprocess.Popen(argv, start_new_session=True)\n"
-    + "try:\n"
-    + "    Path(pf).write_text(f'{p.pid}\\n')\n"
-    + "except OSError as exc:\n"
-    + "    if req:\n"
+    + "pid = os.fork()\n"
+    + "if pid == 0:\n"
+    + "    try:\n"
+    + "        os.setsid()\n"
     + "        try:\n"
-    + "            os.killpg(p.pid, signal.SIGKILL)\n"
-    + "        except ProcessLookupError:\n"
-    + "            pass\n"
-    + "        sys.stderr.write(f'he-week-pgid: failed to record {pf}: {exc}\\n')\n"
-    + "        sys.exit(70)\n"
+    + "            Path(pf).write_text(f'{os.getpid()}\\n')\n"
+    + "        except OSError as exc:\n"
+    + "            if req:\n"
+    + "                sys.stderr.write(f'he-week-pgid: failed to record {pf}: {exc}\\n')\n"
+    + "                os._exit(70)\n"
+    + "        os.execvp(argv[0], argv)\n"
+    + "    except BaseException as exc:\n"
+    + "        sys.stderr.write(f'he-week-pgid: exec failed: {exc}\\n')\n"
+    + "        os._exit(127)\n"
     + "def _fwd(sig, _frame):\n"
     + "    try:\n"
-    + "        os.killpg(p.pid, sig)\n"
+    + "        os.killpg(pid, sig)\n"
     + "    except ProcessLookupError:\n"
     + "        pass\n"
     + "for _s in (signal.SIGTERM, signal.SIGINT):\n"
     + "    signal.signal(_s, _fwd)\n"
-    + "rc = p.wait()\n"
-    + "sys.exit(128 - rc if rc < 0 else rc)\n"
+    + "while True:\n"
+    + "    try:\n"
+    + "        _, status = os.waitpid(pid, 0)\n"
+    + "        break\n"
+    + "    except InterruptedError:\n"
+    + "        continue\n"
+    + "if os.WIFSIGNALED(status):\n"
+    + "    sys.exit(128 + os.WTERMSIG(status))\n"
+    + "sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1)\n"
 )
 
 
@@ -292,7 +302,7 @@ def wrap_launch_exec(
         exports.append(f"GSTACK_DEADLINE_EPOCH=$(( $(date +%s) + {timeout_sec} ))")
     if _PGID_MARKER not in command:
         req_flag = "1" if require_pgid else "0"
-        command = f"_PY=/usr/bin/python3; [ -x \"$_PY\" ] || _PY=python3; \"$_PY\" -c {shlex.quote(_PGID_LAUNCHER)} {shlex.quote(pgid_path)} {shlex.quote(command)} {req_flag}"
+        command = f"_PY=/usr/bin/python3; [ -x \"$_PY\" ] || _PY=python3; \"$_PY\" -I -c {shlex.quote(_PGID_LAUNCHER)} {shlex.quote(pgid_path)} {shlex.quote(command)} {req_flag}"
     if exports:
         command = f"export {' '.join(exports)}; {command}"
     return command, out_env
@@ -407,7 +417,7 @@ def _setup_gbrain(harness: str, r: dict[str, Any], pin: dict[str, Any] | None = 
             f'printf "{block}" "$(date -u +%F)" "$REG" >> "$GEMINI_HOME/GEMINI.md"'
         )
         mcp_register = [
-            "  python3 - \"$GEMINI_HOME/settings.json\" \"$GEMINI_HOME/GEMINI.md\" <<'GBRAIN_GEMINI_PY' >> $L/setup-gbrain.log 2>&1 || fail 6 mcp-setup-gemini-cli\n"
+            "  python3 -I - \"$GEMINI_HOME/settings.json\" \"$GEMINI_HOME/GEMINI.md\" <<'GBRAIN_GEMINI_PY' >> $L/setup-gbrain.log 2>&1 || fail 6 mcp-setup-gemini-cli\n"
             "import json, sys\n"
             "from pathlib import Path\n"
             "sp, mp = Path(sys.argv[1]), Path(sys.argv[2])\n"
@@ -535,7 +545,7 @@ def setup_script(harness: str, r: dict[str, Any]) -> str:
 def _embed_coverage_gate_cmd(min_pct: int = EMBED_COVERAGE_MIN_PCT) -> str:
     """Fail-closed >=min_pct% embedded-chunk coverage check against $L/gbrain-stats-setup.txt (JSON or plain text)."""
     return (
-        f'  python3 - "$L/gbrain-stats-setup.txt" "$L/setup-gbrain.txt" {min_pct} '
+        f'  python3 -I - "$L/gbrain-stats-setup.txt" "$L/setup-gbrain.txt" {min_pct} '
         "<<'GBRAIN_EMBED_COV_PY' >> $L/setup-gbrain.log 2>&1 || fail 6 gbrain-embed-coverage\n"
         "import json, re, sys\n"
         "from pathlib import Path\n"
@@ -572,20 +582,23 @@ def _embed_coverage_gate_cmd(min_pct: int = EMBED_COVERAGE_MIN_PCT) -> str:
     )
 
 
-def _agent_teardown_cmd(kill_gbrain_serve: bool, grace_sec: float = 5.0, kill_wait_sec: float = 2.0) -> str:
+def _agent_teardown_cmd(kill_gbrain_serve: bool, grace_sec: float = 5.0, kill_wait_sec: float = 2.0, require_pgid: bool = False) -> str:
     """Terminate any surviving agent process group (from $L/agent.pgid) and, on gbrain arms, any detached/orphaned
     gbrain serve child holding the PGLite lock before post-ticket archiving runs. Sets TD_RC to 0 on clean teardown
-    and non-zero if any target process survives SIGKILL, agent.pgid is corrupt, or teardown Python fails."""
+    and non-zero if any target process survives SIGKILL, agent.pgid is missing (when require_pgid) or corrupt, or
+    teardown Python fails."""
     flag = "1" if kill_gbrain_serve else "0"
+    req_flag = "1" if require_pgid else "0"
     return (
         '_PY=/usr/bin/python3; [ -x "$_PY" ] || _PY=python3; TD_RC=0; '
-        f'"$_PY" - "$L/agent.pgid" "$HOME/.local/bin/gbrain" "{GBRAIN_DIR}/gbrain/bin/gbrain" {flag} {grace_sec} {kill_wait_sec} '
+        f'"$_PY" -I - "$L/agent.pgid" "$HOME/.local/bin/gbrain" "{GBRAIN_DIR}/gbrain/bin/gbrain" {flag} {grace_sec} {kill_wait_sec} {req_flag} '
         "<<'HE_WEEK_TEARDOWN_PY' > $L/agent-teardown.log 2>&1 || TD_RC=$?\n"
         "import os, signal, sys, time\n"
         "from pathlib import Path\n"
         "pgid_file, gbin_home, gbin_opt = Path(sys.argv[1]), sys.argv[2], sys.argv[3]\n"
         "kill_serve = sys.argv[4] == '1'\n"
         "grace_sec, kill_wait_sec = float(sys.argv[5]), float(sys.argv[6])\n"
+        "req_pgid = len(sys.argv) > 7 and sys.argv[7] == '1'\n"
         "my_pid, my_pgrp, my_uid = os.getpid(), os.getpgrp(), os.getuid()\n"
         "has_proc = os.path.isdir('/proc')\n"
         "def read_stat(pid):\n"
@@ -688,6 +701,7 @@ def _agent_teardown_cmd(kill_gbrain_serve: bool, grace_sec: float = 5.0, kill_wa
         "        time.sleep(0.1)\n"
         "pgid = 0\n"
         "pgid_invalid = False\n"
+        "pgid_missing = req_pgid and not pgid_file.exists()\n"
         "pgid_killed = pgid_sigkill = pgid_rem = 0\n"
         "if pgid_file.exists():\n"
         "    txt = pgid_file.read_text(errors='replace').strip()\n"
@@ -729,15 +743,15 @@ def _agent_teardown_cmd(kill_gbrain_serve: bool, grace_sec: float = 5.0, kill_wa
         "if pgid_killed or serve_killed:\n"
         "    time.sleep(0.2)\n"
         "print(f'teardown pgid={pgid} pgid_killed={pgid_killed} pgid_sigkill={pgid_sigkill} pgid_remaining={pgid_rem} gbrain_serve_killed={serve_killed} gbrain_serve_sigkill={serve_sigkill} gbrain_serve_remaining={serve_rem}')\n"
-        "if pgid_invalid or pgid_rem > 0 or serve_rem > 0:\n"
-        "    sys.stderr.write(f'teardown_failed pgid_invalid={pgid_invalid} pgid_remaining={pgid_rem} gbrain_serve_remaining={serve_rem}\\n')\n"
+        "if pgid_missing or pgid_invalid or pgid_rem > 0 or serve_rem > 0:\n"
+        "    sys.stderr.write(f'teardown_failed pgid_missing={pgid_missing} pgid_invalid={pgid_invalid} pgid_remaining={pgid_rem} gbrain_serve_remaining={serve_rem}\\n')\n"
         "    sys.exit(1)\n"
         "HE_WEEK_TEARDOWN_PY\n"
         'echo "teardown_exit=$TD_RC" >> $L/agent-teardown.log'
     )
 
 
-def collect_script(harness: str, r: dict[str, Any], marker: str) -> str:
+def collect_script(harness: str, r: dict[str, Any], marker: str, require_pgid: bool = False) -> str:
     """After the agent: tear down any surviving agent process group (and, on gbrain arms, any orphaned gbrain serve
     child holding the PGLite lock after a 1200s timeout), then run the probe again, copy this ticket's Claude Code
     transcripts where Harbor reads them (CLAUDE_CONFIG_DIR is the persisted ~/.claude, not Harbor's
@@ -748,7 +762,7 @@ def collect_script(harness: str, r: dict[str, Any], marker: str) -> str:
     lines = [
         f"L={LOGS}; mkdir -p $L",
         f'export HOME={HOME} CLAUDE_CONFIG_DIR={CLAUDE_HOME} CODEX_HOME={CODEX_HOME} GEMINI_HOME={GEMINI_HOME} GEMINI_CONFIG_DIR={GEMINI_HOME} TZ=UTC',
-        _agent_teardown_cmd(kill_gbrain_serve=is_gbrain),
+        _agent_teardown_cmd(kill_gbrain_serve=is_gbrain, require_pgid=require_pgid),
         'export PATH="$HOME/.local/bin:$PATH"',
         f'( {probe_script(r["repo"])} ) > $L/probe-after-run.txt',
     ]

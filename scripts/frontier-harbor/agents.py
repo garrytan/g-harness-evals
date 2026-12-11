@@ -378,6 +378,7 @@ class _Frontier:
                 if new_env is not None:
                     kwargs["env"] = new_env
             if is_launch:
+                self._frontier_agent_exec_started = True
                 command, new_env = wk.wrap_launch_exec(command, kwargs.get("env"), self._frontier_week, require_pgid=True)
                 if new_env is not None:
                     kwargs["env"] = new_env
@@ -457,22 +458,32 @@ class _Frontier:
     async def _frontier_week_collect(self, environment: BaseEnvironment) -> None:
         try:
             is_gbrain = self._frontier_week["arm"] in wk.GBRAIN_ARMS
-            collect_res = await environment.exec(
-                command=wk.collect_script(self.HARNESS, self._frontier_week, f"{wk.LOGS}/.launch"),
-                env=self._frontier_week_env or None,
-                timeout_sec=300 if is_gbrain else 120,
-            )
-            td = await environment.exec(command=f"cat {wk.LOGS}/agent-teardown.log 2>/dev/null")
-            td_line = next((l.strip() for l in reversed((td.stdout or "").splitlines()) if l.strip().startswith("teardown ")), "")
-            if td_line:
-                self._frontier_week_record["agent_teardown"] = td_line
-            res = await environment.exec(command=f"cat {wk.LOGS}/probe-after-run.txt 2>/dev/null")
-            self._frontier_week_record["probe_after_run"] = (res.stdout or "").split("\n")[:200]
-            if is_gbrain:
-                arch = await environment.exec(command=f"tail -n 1 {wk.LOGS}/gbrain-archive-after.log 2>/dev/null")
-                line = (arch.stdout or "").strip()
-                if line:
-                    self._frontier_week_record["gbrain_archive"] = line
+            require_pgid = bool(getattr(self, "_frontier_agent_exec_started", False))
+            try:
+                collect_res = await environment.exec(
+                    command=wk.collect_script(self.HARNESS, self._frontier_week, f"{wk.LOGS}/.launch", require_pgid=require_pgid),
+                    env=self._frontier_week_env or None,
+                    timeout_sec=300 if is_gbrain else 120,
+                )
+            except Exception as e:
+                msg = f"post-ticket agent teardown exec failed ({type(e).__name__}: {str(e)[-200:]})"
+                self._frontier_week_record["collect_error"] = f"HE-WEEK-007: {msg}"
+                raise wk.WeekRefused("HE-WEEK-007", msg) from e
+            td_line = ""
+            try:
+                td = await environment.exec(command=f"cat {wk.LOGS}/agent-teardown.log 2>/dev/null")
+                td_line = next((l.strip() for l in reversed((td.stdout or "").splitlines()) if l.strip().startswith("teardown ")), "")
+                if td_line:
+                    self._frontier_week_record["agent_teardown"] = td_line
+                res = await environment.exec(command=f"cat {wk.LOGS}/probe-after-run.txt 2>/dev/null")
+                self._frontier_week_record["probe_after_run"] = (res.stdout or "").split("\n")[:200]
+                if is_gbrain:
+                    arch = await environment.exec(command=f"tail -n 1 {wk.LOGS}/gbrain-archive-after.log 2>/dev/null")
+                    line = (arch.stdout or "").strip()
+                    if line:
+                        self._frontier_week_record["gbrain_archive"] = line
+            except Exception as e:
+                self._frontier_week_record["collect_error"] = f"{type(e).__name__}: {str(e)[-300:]}"
             collect_rc = getattr(collect_res, "return_code", 0)
             if collect_rc is not None:
                 self._frontier_week_record["agent_teardown_exit"] = collect_rc
@@ -480,10 +491,6 @@ class _Frontier:
                 msg = f"post-ticket agent teardown failed (exit {collect_rc}; {td_line or 'no teardown summary'})"
                 self._frontier_week_record["collect_error"] = f"HE-WEEK-007: {msg}"
                 raise wk.WeekRefused("HE-WEEK-007", msg)
-        except wk.WeekRefused:
-            raise
-        except Exception as e:
-            self._frontier_week_record["collect_error"] = f"{type(e).__name__}: {str(e)[-300:]}"
         finally:
             self._write_settings()
 

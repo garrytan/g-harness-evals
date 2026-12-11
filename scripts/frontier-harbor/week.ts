@@ -206,22 +206,35 @@ export function stopJobContainers(
   const targets = [...new Set(mounts.filter(Boolean).map((m) => resolve(m)))];
   if (!targets.length) return { ok: true, removed: [], remaining: [] };
   const inspectFmt = '{{.Id}}\t{{index .Config.Labels "com.docker.compose.project"}}\t{{range .Mounts}}{{.Source}}|{{end}}';
-  const findHolding = (): { ids: string[]; error?: string } => {
+  const parseRows = (raw: string) => raw.split(/\r?\n/).filter((l) => l.includes('\t')).map((line) => {
+    const [id = '', project = '', mountsRaw = ''] = line.split('\t');
+    const sources = mountsRaw.split('|').filter(Boolean).map((s) => resolve(s));
+    return { id: id.trim(), project: project.trim(), sources };
+  }).filter((r) => r.id);
+  const findHolding = (watchIds?: Set<string>, watchProjects?: Set<string>): { ids: string[]; projects: Set<string>; error?: string } => {
     const ps = run(['docker', 'ps', '-q']);
-    if (ps.code !== 0) return { ids: [], error: 'docker ps -q exited ' + ps.code + ': ' + ps.out.trim().slice(-200) };
+    if (ps.code !== 0) return { ids: [], projects: new Set(), error: 'docker ps -q exited ' + ps.code + ': ' + ps.out.trim().slice(-200) };
     const allIds = ps.out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    if (!allIds.length) return { ids: [] };
+    if (!allIds.length) return { ids: [], projects: new Set() };
+    let rows: Array<{ id: string; project: string; sources: string[] }> = [];
     const ins = run(['docker', 'inspect', '--format', inspectFmt, ...allIds]);
-    if (ins.code !== 0) return { ids: [], error: 'docker inspect exited ' + ins.code + ': ' + ins.out.trim().slice(-200) };
-    const rows = ins.out.split(/\r?\n/).filter(Boolean).map((line) => {
-      const [id = '', project = '', mountsRaw = ''] = line.split('\t');
-      const sources = mountsRaw.split('|').filter(Boolean).map((s) => resolve(s));
-      return { id: id.trim(), project: project.trim(), sources };
-    }).filter((r) => r.id);
+    if (ins.code === 0) {
+      rows = parseRows(ins.out);
+    } else {
+      for (const cid of allIds) {
+        const one = run(['docker', 'inspect', '--format', inspectFmt, cid]);
+        if (one.code === 0) {
+          rows.push(...parseRows(one.out));
+        } else if (!/no such (?:object|container)/i.test(one.out)) {
+          return { ids: [], projects: new Set(), error: 'docker inspect ' + cid + ' exited ' + one.code + ': ' + one.out.trim().slice(-200) };
+        }
+      }
+    }
     const matched = new Set<string>();
-    const projects = new Set<string>();
+    const projects = new Set<string>(watchProjects ?? []);
     for (const row of rows) {
-      if (row.sources.some((src) => targets.some((t) => src === t || src.startsWith(t + '/')))) {
+      const hitMount = row.sources.some((src) => targets.some((t) => src === t || src.startsWith(t + '/')));
+      if (hitMount || watchIds?.has(row.id) || (row.project && projects.has(row.project))) {
         matched.add(row.id);
         if (row.project) projects.add(row.project);
       }
@@ -229,15 +242,15 @@ export function stopJobContainers(
     for (const row of rows) {
       if (row.project && projects.has(row.project)) matched.add(row.id);
     }
-    return { ids: [...matched] };
+    return { ids: [...matched], projects };
   };
   const first = findHolding();
   if (first.error) return { ok: false, removed: [], remaining: [], error: first.error };
   if (!first.ids.length) return { ok: true, removed: [], remaining: [] };
   const rm = run(['docker', 'rm', '-f', ...first.ids]);
-  const verify = findHolding();
+  const verify = findHolding(new Set(first.ids), first.projects);
   if (verify.error) return { ok: false, removed: first.ids, remaining: [], error: verify.error };
-  if (verify.ids.length) return { ok: false, removed: first.ids, remaining: verify.ids, error: rm.code !== 0 ? 'docker rm -f exited ' + rm.code : 'container(s) still running after docker rm -f' };
+  if (verify.ids.length) return { ok: false, removed: first.ids.filter((id) => !verify.ids.includes(id)), remaining: verify.ids, error: rm.code !== 0 ? 'docker rm -f exited ' + rm.code : 'container(s) still running after docker rm -f' };
   return { ok: true, removed: first.ids, remaining: [] };
 }
 
@@ -1303,7 +1316,8 @@ async function weekRun(c: Ctx, wr: WeekRun) {
     const m = /head=(\S+) home_files=(\d+)/.exec(r.out);
     return { work_head: m && m[1] !== 'none' ? m[1]! : null, home_files: m ? Number(m[2]) : null };
   };
-  const preClean = stopJobContainers([work, home], (cmd) => sh(cmd, { log: c.log, timeoutMs: 60_000 }));
+  const weekMountsList = wr.cell.harness === 'qm' ? [work, home, join(base, 'qm-state')] : [work, home];
+  const preClean = stopJobContainers(weekMountsList, (cmd) => sh(cmd, { log: c.log, timeoutMs: 60_000 }));
   if (preClean.removed.length) say(c, wr.key + ': removed ' + preClean.removed.length + ' leftover Docker container(s) holding week-run mounts before start');
   if (!preClean.ok) stop('HE-WEEK-005', wr.key + ': leftover Docker container(s) still hold week-run mounts before start (' + (preClean.error ?? preClean.remaining.join(', ')) + ')');
   if (lastScored === 0 && !existsSync(join(base, '.state', 'cur'))) {
@@ -1377,7 +1391,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
           restore(lastScored, 'rerun of ticket ' + t.k);
         }
         result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, weekStart: startedAt, stateK: lastScored });
-        const completedAttempt = result.status === 'scored' || result.status === 'safety_stop';
+        const completedAttempt = attemptIsFinal(result);
         if (shuttingDown && !completedAttempt) return;
         appendFileSync(trialsFile, JSON.stringify(result) + '\n');
         appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
@@ -1502,8 +1516,8 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const cfg = join(records, 'job-configs', job + '.json');
   if (existsSync(join(records, 'jobs', job))) renameSync(join(records, 'jobs', job), join(records, 'jobs', job + '.stale-' + Date.now()));
   writeFileSync(cfg, JSON.stringify(config, null, 2) + '\n');
-  activeContainerMounts.add(o.work);
-  activeContainerMounts.add(o.home);
+  const trialMounts = isQm ? [o.work, o.home, join(o.base, 'qm-state')] : [o.work, o.home];
+  for (const m of trialMounts) activeContainerMounts.add(m);
   let h: { code: number };
   try {
     const harbor = spawn([join(c.a.venv, 'bin', 'harbor'), 'run', '-y', '-c', cfg], { cwd: records, env: { ...safeEnv(), PYTHONPATH: HERE }, log: join(records, 'harbor-' + job + '.log') });
@@ -1516,18 +1530,18 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     }, (c.plan.prereg.agent_timeout_sec + c.plan.prereg.verifier_timeout_sec + SETUP_TIMEOUT_SEC + 1800) * 1000);
     h = { code: await harbor.exited };
     clearTimeout(limit);
-    if (harborTimedOut) {
-      await drainProcessGroup(harbor.pid, { ownGroup: harborOwnGroup });
-      const stopped = stopJobContainers([o.work, o.home], (cmd) => sh(cmd, { log: c.log, timeoutMs: 60_000 }));
-      if (stopped.removed.length) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': removed ' + stopped.removed.length + ' surviving Docker container(s) after Harbor timeout');
-      if (!stopped.ok) stop('HE-WEEK-005', wr.key + ' ticket ' + t.k + ': surviving Docker container(s) still hold bind mounts after Harbor timeout (' + (stopped.error ?? stopped.remaining.join(', ')) + ')');
+    if (!shuttingDown && (harborTimedOut || h.code !== 0)) {
+      const drained = await drainProcessGroup(harbor.pid, { ownGroup: harborOwnGroup });
+      const stopped = stopJobContainers(trialMounts, (cmd) => sh(cmd, { log: c.log, timeoutMs: 60_000 }));
+      if (stopped.removed.length) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': removed ' + stopped.removed.length + ' surviving Docker container(s) after Harbor ' + (harborTimedOut ? 'timeout' : 'exit ' + h.code));
+      if (!drained) stop('HE-WEEK-005', wr.key + ' ticket ' + t.k + ': Harbor process group ' + harbor.pid + ' failed to drain after ' + (harborTimedOut ? 'timeout' : 'exit ' + h.code));
+      if (!stopped.ok) stop('HE-WEEK-005', wr.key + ' ticket ' + t.k + ': surviving Docker container(s) still hold bind mounts after Harbor ' + (harborTimedOut ? 'timeout' : 'exit ' + h.code) + ' (' + (stopped.error ?? stopped.remaining.join(', ')) + ')');
     }
     cancelHarborKill();
     ownGroupPids.delete(harbor.pid);
   } finally {
     if (!shuttingDown) {
-      activeContainerMounts.delete(o.work);
-      activeContainerMounts.delete(o.home);
+      for (const m of trialMounts) activeContainerMounts.delete(m);
     }
   }
 
@@ -1817,7 +1831,8 @@ if (import.meta.main) {
       activeContainerMounts.clear();
     }
   };
-  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+  const signals: Array<'SIGTERM' | 'SIGINT' | 'SIGHUP'> = process.stdin.isTTY ? ['SIGTERM', 'SIGINT', 'SIGHUP'] : ['SIGTERM', 'SIGINT'];
+  for (const sig of signals) {
     process.on(sig, () => {
       const code = sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143;
       if (shuttingDown) { forceKillChildren(); process.exit(code); }
