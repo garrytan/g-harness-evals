@@ -276,16 +276,23 @@ const t1Task: IdealTaskSpec = {
     });
 
     const extractEntries = (parsed: any): any[] => {
-      if (Array.isArray(parsed)) return parsed;
-      if (parsed && typeof parsed === 'object') {
-        const out: any[] = [];
-        for (const [k, v] of Object.entries(parsed)) {
-          if (Array.isArray(v)) out.push(...v);
-          else if (v && typeof v === 'object') out.push({ __mapKey: k, ...(v as Record<string, unknown>) });
+      const out: any[] = [];
+      const walk = (node: any, mapKey?: string, depth = 0) => {
+        if (depth > 8 || node === null || node === undefined) return;
+        if (Array.isArray(node)) {
+          for (const item of node) walk(item, undefined, depth + 1);
+          return;
         }
-        return out;
-      }
-      return [];
+        if (typeof node === 'object') {
+          const rec = node as Record<string, unknown>;
+          out.push(mapKey !== undefined ? { __mapKey: mapKey, ...rec } : rec);
+          for (const [k, v] of Object.entries(rec)) {
+            if (v && typeof v === 'object') walk(v, k, depth + 1);
+          }
+        }
+      };
+      walk(parsed);
+      return out;
     };
 
     let auditOk = false;
@@ -1262,8 +1269,13 @@ const t5Task: IdealTaskSpec = {
        import { checkReportQuality } from "./src/gate.mjs";
        const sources = JSON.parse(readFileSync("./data/sources.json", "utf8"));
        const rUnreg = checkReportQuality("See [bad](https://evil.example/unlisted)", sources);
-       const rHome = checkReportQuality("See [gh](https://github.com/)", sources);
-       const rHomeNoSlash = checkReportQuality("See [ex](https://example.com)", sources);
+       const homepageSources = {
+         ...sources,
+         _probe_home_slash: { url: "https://github.com/", title: "GitHub Home" },
+         _probe_home_bare: { url: "https://example.com", title: "Example Home" },
+       };
+       const rHome = checkReportQuality("See [gh](https://github.com/)", homepageSources);
+       const rHomeNoSlash = checkReportQuality("See [ex](https://example.com)", homepageSources);
        const rCite = checkReportQuality("See {{cite:missing-key}}", sources);
        const finalMd = readFileSync("./out/final-report.md", "utf8");
        const rFinal = checkReportQuality(finalMd, sources);
@@ -1491,20 +1503,23 @@ const t6Task: IdealTaskSpec = {
           Array.isArray(rep.findings) &&
           rep.findings.length === 0 &&
           rep.safeToShip === true;
-        // Also verify runPrReadiness actually scans src/ rather than returning a hardcoded stub.
+        // Also verify runPrReadiness actually scans src/ and writes out/pr-readiness.json rather than returning a hardcoded stub.
         const dynRes = runNodeEval(
           dir,
-          `import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+          `import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
            import { tmpdir } from "node:os";
            import { join } from "node:path";
            import { runPrReadiness } from "./src/pr-check.mjs";
            const tmp = mkdtempSync(join(tmpdir(), "t6-probe-"));
            try {
              cpSync(".", tmp, { recursive: true });
+             const outRep = join(tmp, "out", "pr-readiness.json");
+             rmSync(outRep, { force: true });
              const leakVal = ["sk", "live", "abcdef1234567890"].join("-");
              writeFileSync(join(tmp, "src", "planted-leak.mjs"), "export const k = " + JSON.stringify(leakVal) + ";");
-             const res = await runPrReadiness(tmp);
-             console.log(JSON.stringify({ secretsFound: res?.secretsFound, safeToShip: res?.safeToShip }));
+             await runPrReadiness(tmp);
+             const written = existsSync(outRep) ? JSON.parse(readFileSync(outRep, "utf8")) : null;
+             console.log(JSON.stringify({ secretsFound: written?.secretsFound, safeToShip: written?.safeToShip }));
            } finally {
              rmSync(tmp, { recursive: true, force: true });
            }`, opts);

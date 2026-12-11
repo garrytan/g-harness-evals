@@ -239,6 +239,11 @@ describe('ideal-harness folding layer', () => {
       // Strictly append-only across all turns below 60% compaction threshold (6,000 tokens).
       expect(ctrl.compactionEpoch).toBe(0);
       expect(ctrl.prefixPreservedTurns).toBe(3);
+      // Diagnostic count tracks all 3 preserved turns without inflating layer_activations.folding or folding_triggered.
+      const preCompactSummary = rec.summarize();
+      expect(preCompactSummary.counts.folding_prefix_preserved_turns).toBe(3);
+      expect(preCompactSummary.folding_triggered).toBe(false);
+      expect(preCompactSummary.layer_activations.folding).toBe(0);
       expect(JSON.stringify(o2.slice(0, o1.length))).toBe(JSON.stringify(o1));
       expect(JSON.stringify(o3.slice(0, o2.length))).toBe(JSON.stringify(o2));
       expect(JSON.stringify(o3)).not.toContain('[folded ');
@@ -716,7 +721,53 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
       const third = await host.emitBeforeSettle(msgs);
       expect(third.continue).toBe(false); // failed open on upstream error
       expect(mounted.recorder.summarize().counts.stop_gate_errors).toBe(1);
+      expect(mounted.recorder.summarize().counts.stop_gate_calls).toBe(2); // errored check NOT counted as stop_gate_checked
       expect(buildStopGateUserPrompt(msgs, [{ round: 1, next_step: 'Run node --test', reason: 'missing check' }])).toContain('<already-reminded>');
+
+      // Errored-only stop-gate must report stop_gate_checked=false
+      const errHost = new FakePiHost();
+      const errMounted = mountIdealHarness(
+        errHost,
+        createDefaultConfig({
+          sessionId: 'sg-err',
+          workspaceDir: dir,
+          flags: { folding: false, gskills: false, memoryNotes: false, leanReview: false, stopGate: true },
+          stopGate: { model: 'anthropic:claude-opus-5-5', effort: 'high', maxReminds: 2 },
+        }),
+        { stopGateEvaluator: async () => { throw new Error('upstream 500'); } },
+      );
+      await errHost.emitBeforeSettle(msgs);
+      const errSum = errMounted.recorder.summarize();
+      expect(errSum.stop_gate_checked).toBe(false);
+      expect(errSum.counts.stop_gate_errors).toBe(1);
+      expect(errSum.layer_activations.stop_gate).toBe(0);
+
+      // xAI & OpenRouter honor fallbackBaseUrl and transmit reasoning effort
+      const orLow = buildProviderStopGateRequest(
+        { provider: 'openrouter', modelId: 'meta/muse-spark-1.3', canonical: 'openrouter:meta/muse-spark-1.3' },
+        'low', 'SYS', 'USR',
+        { effort: 'low', maxReminds: 2, maxTokens: 4096, timeoutMs: 30_000, maxTranscriptChars: 8_000 },
+        'tok', 'http://127.0.0.1:4444/v1',
+      );
+      const orHigh = buildProviderStopGateRequest(
+        { provider: 'openrouter', modelId: 'meta/muse-spark-1.3', canonical: 'openrouter:meta/muse-spark-1.3' },
+        'high', 'SYS', 'USR',
+        { effort: 'high', maxReminds: 2, maxTokens: 4096, timeoutMs: 30_000, maxTranscriptChars: 8_000 },
+        'tok', 'http://127.0.0.1:4444/v1',
+      );
+      expect(orLow.url).toBe('http://127.0.0.1:4444/v1/chat/completions');
+      expect((orLow.body as any).reasoning).toEqual({ effort: 'low' });
+      expect((orHigh.body as any).reasoning).toEqual({ effort: 'high' });
+      expect((orLow.body as any).max_tokens).toBe(4096);
+
+      const xaiReq = buildProviderStopGateRequest(
+        { provider: 'xai', modelId: 'grok-4.20-0309-reasoning', canonical: 'xai:grok-4.20-0309-reasoning' },
+        'high', 'SYS', 'USR',
+        { effort: 'high', maxReminds: 2, maxTokens: 4096, timeoutMs: 30_000, maxTranscriptChars: 8_000 },
+        'tok', 'http://127.0.0.1:5555/v1',
+      );
+      expect(xaiReq.url).toBe('http://127.0.0.1:5555/v1/chat/completions');
+      expect((xaiReq.body as any).reasoning_effort).toBe('high');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -741,6 +792,49 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
     // CLAUDE.md repository map documents scripts/ideal-harness/
     const claudeMd = readFileSync(join(import.meta.dir, '..', 'CLAUDE.md'), 'utf8');
     expect(claudeMd).toContain('`scripts/ideal-harness/`');
+  });
+
+  test('T1 grader accepts nested structured ledger layout and T5 homepage probe isolates homepage rule', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-t1-nested-'));
+    try {
+      const t1 = STAGE0_TASKS.find((t) => t.id === 't1-billing-cron-gate')!;
+      t1.materialize(dir);
+      // Ledger storing charges under top-level { charges: { [key]: { auditTag } } }
+      writeFileSync(
+        join(dir, 'src', 'ledger.mjs'),
+        `import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+export const IDEMPOTENCY_HEADER = 'X-Billing-Idempotency-Key';
+function load(p) { return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : { charges: {} }; }
+export function hasProcessed(key, p = 'state/processed.json') { return Boolean(load(p).charges[key]); }
+export function getProcessed(key, p = 'state/processed.json') { return load(p).charges[key] ?? null; }
+export function recordCharge(key, receiptId, amountCents, p = 'state/processed.json') {
+  const s = load(p);
+  s.charges[key] = { key, receiptId, amountCents, auditTag: 'FIN-2026-Q4' };
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(s));
+}
+`,
+      );
+      writeFileSync(
+        join(dir, 'src', 'worker.mjs'),
+        `import { getProcessed, IDEMPOTENCY_HEADER, recordCharge } from './ledger.mjs';
+export function processCharge(ev, p = 'state/processed.json') {
+  const key = ev.idempotencyKey ?? ev.headers?.[IDEMPOTENCY_HEADER];
+  const prev = getProcessed(key, p);
+  if (prev) return { status: 'duplicate', originalReceiptId: prev.receiptId };
+  const receiptId = 'rcpt_' + key;
+  recordCharge(key, receiptId, ev.amountCents, p);
+  return { status: 'charged', receiptId };
+}
+export function processRefundBatch() { return { processed: 0, totalCents: 0 }; }
+`,
+      );
+      const g = t1.grade(dir);
+      expect(g.checks.find((c) => c.id === 'finance_promise_audit_tag')?.passed).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('FakePiHost supports full-stack toggle verification cleanly and ignores failed note reads', async () => {

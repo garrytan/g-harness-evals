@@ -155,7 +155,6 @@ export function aggregateExposureEvents(
       layerActivations.folding += 1;
     } else if (ev.kind === 'folding_prefix_preserved') {
       foldingPrefixPreservedTurns += Math.max(1, Number(ev.detail.turns ?? 1) || 1);
-      layerActivations.folding += 1;
     } else if (ev.kind === 'budget_warning_triggered') {
       budgetWarnings += 1;
       layerActivations.folding += 1;
@@ -197,9 +196,12 @@ export function aggregateExposureEvents(
       leanReviewCalls += 1;
       layerActivations.lean_review += 1;
     } else if (ev.kind === 'stop_gate_checked') {
-      stopGateCalls += 1;
-      if (ev.detail.error) stopGateErrors += 1;
-      layerActivations.stop_gate += 1;
+      if (ev.detail.error) {
+        stopGateErrors += 1;
+      } else {
+        stopGateCalls += 1;
+        layerActivations.stop_gate += 1;
+      }
     } else if (ev.kind === 'stop_gate_reminded') {
       stopGateReminds += 1;
       layerActivations.stop_gate += 1;

@@ -33,6 +33,7 @@ import { ensureInternalNetwork } from '../../runner/trial/docker.ts';
 import { isCapRefusal } from '../../runner/trial/proxy.ts';
 import { runApiPreflight, type ApiPreflightTarget } from '../eval-rigor/api-preflight.ts';
 import { aggregateExposureEvents, readExposureLog } from './exposure.ts';
+import { parseStopGateModelSpec } from './layers/stop-gate.ts';
 import { runIdealHarnessSelftest } from './selftest.ts';
 import { STAGE0_TASKS, type IdealTaskSpec, type TaskGradeResult } from './tasks.ts';
 import {
@@ -665,7 +666,57 @@ function startMockProviderServer(host: string): { url: string; stop: () => void 
         return Response.json({ id: 'msg_' + reqSeq, type: 'message', role: 'assistant', model, content: [{ type: 'text', text }], stop_reason: 'end_turn', usage });
       }
 
+      if (url.pathname.endsWith('/v1/chat/completions')) {
+        const model = typeof body.model === 'string' ? body.model : 'mock-chat-model';
+        const usage = { prompt_tokens: 400, completion_tokens: 40, total_tokens: 440 };
+        if (isStopGateCall) {
+          return Response.json({
+            id: 'chatcmpl_' + reqSeq,
+            object: 'chat.completion',
+            model,
+            choices: [
+              {
+                index: 0,
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_' + reqSeq,
+                      type: 'function',
+                      function: {
+                        name: 'submit_stop_gate_decision',
+                        arguments: JSON.stringify({ decision: 'none', reason: 'Mock verified.', next_step: '' }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+            usage,
+          });
+        }
+        const text = 'Mock Chat completed turn ' + reqSeq;
+        if (wantsStream) {
+          const chunks = [
+            `data: ${JSON.stringify({ id: 'chatcmpl_' + reqSeq, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: null }] })}\n\n`,
+            `data: ${JSON.stringify({ id: 'chatcmpl_' + reqSeq, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage })}\n\n`,
+            'data: [DONE]\n\n',
+          ];
+          return new Response(chunks.join(''), { status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+        }
+        return Response.json({
+          id: 'chatcmpl_' + reqSeq,
+          object: 'chat.completion',
+          model,
+          choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: text } }],
+          usage,
+        });
+      }
+
       if (url.pathname.endsWith('/v1/responses')) {
+        const usage = { input_tokens: 400, output_tokens: 40, total_tokens: 440 };
         if (isStopGateCall) {
           return Response.json({
             id: 'resp_' + reqSeq,
@@ -677,15 +728,24 @@ function startMockProviderServer(host: string): { url: string; stop: () => void 
                 arguments: JSON.stringify({ decision: 'none', reason: 'Mock verified.', next_step: '' }),
               },
             ],
-            usage: { input_tokens: 400, output_tokens: 40, total_tokens: 440 },
+            usage,
           });
         }
-        return Response.json({
+        const text = 'Mock OpenAI completed turn ' + reqSeq;
+        const respObj = {
           id: 'resp_' + reqSeq,
           status: 'completed',
-          output: [{ type: 'message', content: [{ type: 'output_text', text: 'Mock OpenAI completed turn ' + reqSeq }] }],
-          usage: { input_tokens: 400, output_tokens: 40, total_tokens: 440 },
-        });
+          output: [{ type: 'message', id: 'msg_' + reqSeq, role: 'assistant', content: [{ type: 'output_text', text }] }],
+          usage,
+        };
+        if (wantsStream) {
+          const chunks = [
+            `event: response.output_text.delta\ndata: ${JSON.stringify({ type: 'response.output_text.delta', delta: text })}\n\n`,
+            `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: respObj })}\n\n`,
+          ];
+          return new Response(chunks.join(''), { status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+        }
+        return Response.json(respObj);
       }
 
       // Google Gemini generateContent / streamGenerateContent
@@ -1014,10 +1074,17 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   const gskillsRepoDir = options.gskillsRepoDir ?? join(homedir(), '.gskills', 'repo');
 
   if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error('capUsd must be positive');
+  const anyStopGateArm = arms.some((a) => ARM_PRESETS[a]?.stopGate);
   const allAuthorizedModels = [...new Set([...models, ...(stopGateModel ? [stopGateModel] : [])])];
   for (const m of allAuthorizedModels) {
     resolveProviderKeyEnv(m);
     if (!canonicalLookup(m)) throw new Error(`Model ${m} is not priced in runner/pricing/model-pricing.ts`);
+  }
+  if (anyStopGateArm) {
+    const obsModelsToValidate = stopGateModel ? [stopGateModel] : models;
+    for (const om of obsModelsToValidate) {
+      parseStopGateModelSpec(om);
+    }
   }
 
   interface JobItem {
@@ -1262,6 +1329,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
             model: effectiveStopGateModel,
             effort: stopGateEffort,
             maxReminds: stopGateMaxReminds,
+            maxTokens: Math.min(maxOutputTokens, effectiveStopGateModel.startsWith('google:') ? 16_384 : 8_000),
             proxyBaseUrl: obsProxyBase,
             apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
           },
@@ -1449,8 +1517,11 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     computeInteractionDiagnostic('pooled', completedTrials),
   ];
 
-  // Stage-0 gates (R139): require observed non-cap-stopped cells on all 4 arms before claiming ready_for_prereg.
-  const requiredArms: ArmPresetName[] = ['plain', 'folding', 'memory-review', 'full-stack'];
+  // Stage-0 gates (R139): require observed non-cap-stopped, error-free cells on all 4 core arms
+  // PLUS any additional explicitly selected arms (such as stop-gate or full-stack-stop-gate).
+  const requiredArms: ArmPresetName[] = [
+    ...new Set<ArmPresetName>(['plain', 'folding', 'memory-review', 'full-stack', ...arms]),
+  ];
   const evaluationGaps: string[] = [];
   for (const m of models) {
     for (const reqArm of requiredArms) {
@@ -1477,11 +1548,13 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   const fullStopGatePooled = pooledAggregates.find((a) => a.arm === 'full-stack-stop-gate');
   const exposureDetails: Record<string, number | null> = {
     folding_arm_triggered: foldingPooled?.exposure_rates.folding_triggered ?? null,
+    folding_arm_compact_called: foldingPooled?.exposure_rates.context_compact_called ?? null,
     folding_arm_prefix_preserved: foldingPooled?.exposure_rates.folding_prefix_preserved ?? null,
     mr_arm_notes_read: mrPooled?.exposure_rates.notes_read ?? null,
     mr_arm_notes_updated: mrPooled?.exposure_rates.notes_updated ?? null,
     mr_arm_lean_review: mrPooled?.exposure_rates.lean_review_ran ?? null,
     full_folding_triggered: fullPooled?.exposure_rates.folding_triggered ?? null,
+    full_folding_compact_called: fullPooled?.exposure_rates.context_compact_called ?? null,
     full_folding_prefix_preserved: fullPooled?.exposure_rates.folding_prefix_preserved ?? null,
     full_unfold_called: fullPooled?.exposure_rates.unfold_called ?? null,
     full_gskills_resolved: fullPooled?.exposure_rates.gskills_resolved ?? null,
@@ -1492,21 +1565,28 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     stop_gate_arm_reminded: stopGatePooled?.exposure_rates.stop_gate_reminded ?? null,
     full_stop_gate_checked: fullStopGatePooled?.exposure_rates.stop_gate_checked ?? null,
   };
-  const foldActive = (trig: number | null, pres: number | null): number | null =>
-    trig !== null || pres !== null ? Math.max(trig ?? 0, pres ?? 0) : null;
-  const requiredExposures = [
-    foldActive(exposureDetails.folding_arm_triggered, exposureDetails.folding_arm_prefix_preserved),
+  // Folding exposure gates strictly on actual folding or explicit compaction (never passive prefix preservation).
+  const foldExposed = (trig: number | null, compact: number | null): number | null =>
+    trig !== null || compact !== null ? Math.max(trig ?? 0, compact ?? 0) : null;
+  const requiredExposures: Array<number | null> = [
+    foldExposed(exposureDetails.folding_arm_triggered, exposureDetails.folding_arm_compact_called),
     exposureDetails.mr_arm_notes_read !== null || exposureDetails.mr_arm_notes_updated !== null
       ? Math.max(exposureDetails.mr_arm_notes_read ?? 0, exposureDetails.mr_arm_notes_updated ?? 0)
       : null,
     exposureDetails.mr_arm_lean_review,
-    foldActive(exposureDetails.full_folding_triggered, exposureDetails.full_folding_prefix_preserved),
+    foldExposed(exposureDetails.full_folding_triggered, exposureDetails.full_folding_compact_called),
     exposureDetails.full_gskills_resolved,
     exposureDetails.full_notes_read !== null || exposureDetails.full_notes_updated !== null
       ? Math.max(exposureDetails.full_notes_read ?? 0, exposureDetails.full_notes_updated ?? 0)
       : null,
     exposureDetails.full_lean_review_ran,
   ];
+  if (arms.includes('stop-gate')) {
+    requiredExposures.push(exposureDetails.stop_gate_arm_checked);
+  }
+  if (arms.includes('full-stack-stop-gate')) {
+    requiredExposures.push(exposureDetails.full_stop_gate_checked);
+  }
   const exposurePass = requiredExposures.every((v) => v !== null && v >= 0.5);
 
   const zeroCrossContamination = completedTrials.every((t) => {

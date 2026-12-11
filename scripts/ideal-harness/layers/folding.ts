@@ -163,7 +163,6 @@ export class FoldingController {
   private pendingSessionCompact = false;
   private epochCount = 0;
   private preservedTurnCount = 0;
-  private recordedPreservedNotice = false;
   private nextCompactionAtTokens: number;
   private cueing = false;
   private lastUsedTokens = 0;
@@ -346,10 +345,10 @@ export class FoldingController {
 
     if (!boundaryTriggered) {
       this.preservedTurnCount += 1;
-      if (!this.recordedPreservedNotice) {
-        this.recordedPreservedNotice = true;
+      if (this.preservedTurnCount <= 200) {
         this.recorder.record('folding_prefix_preserved', 'folding', {
           turns: 1,
+          turn_index: this.preservedTurnCount,
           used_tokens: this.lastUsedTokens,
           threshold_tokens: this.nextCompactionAtTokens,
           budget_tokens: this.cfg.budgetTokens,

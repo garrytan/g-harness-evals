@@ -304,7 +304,7 @@ export function buildProviderStopGateRequest(
       },
       body: {
         model: target.modelId,
-        max_tokens: Math.max(config.maxTokens, 8_000),
+        max_tokens: config.maxTokens,
         thinking: { type: 'adaptive' },
         output_config: { effort },
         system: [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }],
@@ -363,7 +363,7 @@ export function buildProviderStopGateRequest(
           },
         },
         generationConfig: {
-          maxOutputTokens: Math.max(config.maxTokens, 16_384),
+          maxOutputTokens: config.maxTokens,
           thinkingConfig: { thinkingLevel: effort },
         },
       },
@@ -387,7 +387,7 @@ export function buildProviderStopGateRequest(
         instructions: systemPrompt,
         input: userPrompt,
         reasoning: { effort },
-        max_output_tokens: Math.max(config.maxTokens, 8_000),
+        max_output_tokens: config.maxTokens,
         store: false,
         tools: [
           {
@@ -406,9 +406,11 @@ export function buildProviderStopGateRequest(
   // openrouter / xai (OpenAI-compatible chat completions)
   const url = proxyBase
     ? `${proxyBase}/${target.provider}/v1/chat/completions`
-    : target.provider === 'openrouter'
-      ? 'https://openrouter.ai/api/v1/chat/completions'
-      : 'https://api.x.ai/v1/chat/completions';
+    : fallbackBaseUrl
+      ? `${fallbackBaseUrl.replace(/\/+$/, '')}/chat/completions`
+      : target.provider === 'openrouter'
+        ? 'https://openrouter.ai/api/v1/chat/completions'
+        : 'https://api.x.ai/v1/chat/completions';
   return {
     url,
     headers: {
@@ -417,7 +419,8 @@ export function buildProviderStopGateRequest(
     },
     body: {
       model: target.modelId,
-      max_tokens: Math.max(config.maxTokens, 8_000),
+      max_tokens: config.maxTokens,
+      ...(target.provider === 'openrouter' ? { reasoning: { effort } } : { reasoning_effort: effort }),
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
