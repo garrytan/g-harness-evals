@@ -6,18 +6,18 @@
  *   1. Keyless two-sided planted-bug selftest before touching live API keys (R152).
  *   2. 1-call live API preflight debited against the run's shared SQLite lease (R152).
  *   3. Strict SQLite lease metering proxy with hard USD cap (default $15.00), per-key
- *      control.finalize() + waitForSettled() draining, and fail-closed reconciliation.
- *   4. Isolated --internal Docker containers (zero outbound internet, zero DNS, zero host skill mounts
+ *      control.finalize() + waitForSettled() draining, separate measured vs usage_unknown
+ *      reservation accounting, and fail-closed reconciliation.
+ *   4. Isolated --internal Docker containers (zero outbound internet, zero DNS,
+ *      --cap-drop ALL, --security-opt no-new-privileges, --pids-limit 256, zero host skill mounts
  *      on Plain arm, read-only /opt/gskills-repo mount ONLY on gskills arm, 3x RAM ceiling headroom,
- *      OOMKilled / verifier startup failures classified as infra_error, timeouts kept in denominator,
- *      zero leftover containers on exit).
- *   5. Authoritative process telemetry strictly from host-captured Pi stdout:
- *      - Resolver events accepted ONLY from pre-turn `gskills_eval_resolve` emitted BEFORE the first
- *        assistant message (never trusting agent-writable files under /harness-state).
- *      - `loaded_skills` correlated with successful tool results (`isError === false`) by toolCallId;
- *        attempts (including failed reads) recorded separately in `attempted_skills`.
- *   6. Harbor separate artifact-only verifier in --network none --read-only Docker sandbox;
- *      every completed trial persists scorecard.json immediately before paired regressive-flip update.
+ *      OOMKilled / Docker launch / verifier startup failures classified as infra_error, provider
+ *      outages classified as model_error, timeouts kept in denominator, zero leftover containers).
+ *   5. Incremental streaming transcript accumulator fed every complete Pi stdout event line
+ *      (never truncating scoring metrics even past the diagnostic transcript cap) plus host-frozen
+ *      pre-turn stderr resolver telemetry captured before the first assistant message.
+ *   6. Post-proxy Harbor separate artifact verifier (--network none --read-only Docker sandbox)
+ *      running AFTER proxy shutdown so synchronous Docker grading never stalls sibling proxy streams.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -61,6 +61,7 @@ export const DEFAULT_PI_IMAGE = 'harness-eval/pi:dev';
 export const DEFAULT_CAP_USD = 15.0;
 export const DEFAULT_MODELS = ['anthropic:claude-opus-5-5', 'google:gemini-4-neon'] as const;
 export const DEFAULT_ARMS = ['plain', 'gskills'] as const;
+const VALID_ARMS = new Set<string>(DEFAULT_ARMS);
 
 export type EvalArm = 'plain' | 'gskills';
 
@@ -98,6 +99,9 @@ export interface RunGskillsEvalSummary {
     ledger_ok: boolean;
     ledger_problems: string[];
     proxy_usage_usd: number;
+    measured_usage_usd: number;
+    reserved_unknown_usd: number;
+    usage_unknown_requests: number;
     ledger_committed_usd: number;
     preflight_usd: number;
     undrained_requests: number;
@@ -222,23 +226,42 @@ export interface ParsedPiTranscript {
   verified_before_finish: boolean;
 }
 
+const PROVIDER_ERROR_RE =
+  /^(?:\d{3}\b|[A-Za-z]+ API error \(\d{3}\))|^Connection error|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|socket hang up|overloaded_error|rate_limit_error|RESOURCE_EXHAUSTED|UNAVAILABLE/i;
+
+export function isProviderErrorDetail(detail: string | null | undefined): boolean {
+  if (!detail) return false;
+  return PROVIDER_ERROR_RE.test(detail.trim());
+}
+
 export function classifyTrialErrorClass(input: {
   arm: EvalArm;
   executed: boolean;
   capRefused: number;
   oomKilled: boolean;
   dockerLaunchFailed?: boolean;
+  transcriptWriteError?: boolean;
   verifierInfraError: string | null;
   timedOut: boolean;
   exitCode: number;
   stopReason: string | null;
+  errorDetail?: string | null;
+  providerUpstreamError?: boolean;
   resolverObserved: boolean;
   resolverError: string | null;
   outcomePass: boolean;
 }): TrialErrorClass {
   if (!input.executed || input.capRefused > 0) return 'cap_stopped';
-  if (input.oomKilled || input.dockerLaunchFailed || input.verifierInfraError !== null) return 'infra_error';
+  if (input.oomKilled || input.dockerLaunchFailed || input.transcriptWriteError || input.verifierInfraError !== null) {
+    return 'infra_error';
+  }
   if (input.timedOut) return 'timeout';
+  if (
+    (input.stopReason === 'error' && (isProviderErrorDetail(input.errorDetail) || input.providerUpstreamError)) ||
+    (input.exitCode !== 0 && input.providerUpstreamError && input.stopReason === 'error')
+  ) {
+    return 'model_error';
+  }
   if (input.exitCode !== 0 || input.stopReason === 'error') return 'harness_error';
   if (input.arm === 'gskills' && (!input.resolverObserved || input.resolverError !== null)) {
     return 'harness_error';
@@ -247,175 +270,206 @@ export function classifyTrialErrorClass(input: {
 }
 
 /**
- * Parse Pi JSON stdout strictly from host-captured stdout (never trusting agent-writable files).
- * - Pre-turn `gskills_eval_resolve` events are accepted ONLY before the first assistant message_end.
- * - `attempted_skills` records all skill paths referenced in assistant toolCall arguments.
- * - `loaded_skills` records ONLY skill reads correlated by toolCallId with a non-error tool result
- *   (`tool_execution_end` or `message_end` role `toolResult` with `isError === false`).
+ * Streaming line-by-line accumulator for Pi JSON stdout + pre-turn stderr telemetry.
+ * Processes every complete line live without bounding memory to the full transcript size.
  */
-export function parsePiTranscriptAndTrace(stdout: string, preTurnResolverLine?: string | null): ParsedPiTranscript {
-  let turns = 0;
-  let toolCalls = 0;
-  let stopReason: string | null = null;
-  let errorDetail: string | null = null;
-  let seenAssistantMessage = false;
+export class PiTranscriptAccumulator {
+  private turns = 0;
+  private toolCalls = 0;
+  private stopReason: string | null = null;
+  private errorDetail: string | null = null;
+  private seenAssistantMessage = false;
+  public seenAnyPiJson = false;
 
-  let resolverObserved = false;
-  let resolverError: string | null = null;
-  let resolverFired = false;
-  let resolverTop1: string | null = null;
-  const resolverMatches = new Set<string>();
+  private resolverObserved = false;
+  private resolverError: string | null = null;
+  private resolverFired = false;
+  private resolverTop1: string | null = null;
+  private readonly resolverMatches = new Set<string>();
 
-  const applyResolveEvent = (ev: any): void => {
-    if (!ev || ev.type !== 'gskills_eval_resolve' || resolverObserved || resolverError !== null) return;
+  private readonly attemptedSkills = new Set<string>();
+  private readonly loadedSkills = new Set<string>();
+  private readonly pendingSkillCalls = new Map<string, string[]>();
+  private readonly pendingVerifyCalls = new Map<string, number>();
+
+  private seq = 0;
+  private lastWriteSeq = -1;
+  private lastVerifiedSeq = -1;
+
+  private applyResolveEvent(ev: any): void {
+    if (!ev || ev.type !== 'gskills_eval_resolve' || this.resolverObserved || this.resolverError !== null) return;
     if (ev.event === 'resolve') {
-      resolverObserved = true;
-      resolverFired = Boolean(ev.fired);
-      if (typeof ev.top1 === 'string') resolverTop1 = ev.top1;
+      this.resolverObserved = true;
+      this.resolverFired = Boolean(ev.fired);
+      if (typeof ev.top1 === 'string') this.resolverTop1 = ev.top1;
       for (const s of ev.suggestions ?? []) {
-        if (s?.id) resolverMatches.add(String(s.id));
+        if (s?.id) this.resolverMatches.add(String(s.id));
       }
     } else if (ev.event === 'resolve_error') {
-      resolverError = String(ev.error ?? 'unknown resolve_error');
+      this.resolverError = String(ev.error ?? 'unknown resolve_error');
     }
-  };
+  }
 
-  if (preTurnResolverLine) {
+  /** Feed one complete stderr line live; accepted ONLY before the first assistant message_end on stdout. */
+  public feedStderrLine(rawLine: string): void {
+    if (this.seenAssistantMessage) return;
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith('{') || !trimmed.includes('"gskills_eval_resolve"')) return;
     try {
-      applyResolveEvent(JSON.parse(preTurnResolverLine));
+      this.applyResolveEvent(JSON.parse(trimmed));
     } catch {}
   }
 
-  const attemptedSkills = new Set<string>();
-  const loadedSkills = new Set<string>();
-  const pendingSkillCalls = new Map<string, string[]>();
-  const pendingVerifyCalls = new Map<string, number>();
-
-  let seq = 0;
-  let lastWriteSeq = -1;
-  let lastVerifiedSeq = -1;
-
-  for (const rawLine of stdout.split('\n')) {
+  /** Feed one complete stdout line live. */
+  public feedStdoutLine(rawLine: string): void {
     const trimmed = rawLine.trim();
-    if (!trimmed.startsWith('{')) continue;
+    if (!trimmed.startsWith('{')) return;
+    let ev: any;
     try {
-      const ev = JSON.parse(trimmed) as any;
-
-      // Accept pre-turn resolver telemetry strictly before the first assistant turn begins.
-      if (ev?.type === 'gskills_eval_resolve' && !seenAssistantMessage) {
-        applyResolveEvent(ev);
-        continue;
-      }
-
-      if (ev?.type === 'message_end' && ev?.message?.role === 'assistant') {
-        seenAssistantMessage = true;
-        turns += 1;
-        if (typeof ev.message.stopReason === 'string') stopReason = ev.message.stopReason;
-        if (typeof ev.message.errorMessage === 'string' && ev.message.errorMessage) {
-          errorDetail = ev.message.errorMessage;
-        }
-        const content = Array.isArray(ev.message.content) ? ev.message.content : [];
-        for (const block of content) {
-          if (block?.type === 'toolCall' || block?.type === 'tool_use') {
-            seq += 1;
-            toolCalls += 1;
-            const callId = typeof block.id === 'string' ? block.id : '';
-            const name = String(block.name ?? '').toLowerCase();
-            const argsObj = block.arguments ?? block.input ?? {};
-            const matchedSlugs: string[] = [];
-            // Only count read/bash inspections of SKILL.md (never write/edit mentioning a path in prose).
-            if (name === 'read' || name === 'bash') {
-              const targetText =
-                name === 'read'
-                  ? String((argsObj as any)?.path ?? (argsObj as any)?.file_path ?? '')
-                  : String((argsObj as any)?.command ?? '');
-              for (const m of targetText.matchAll(/\/skills\/([a-z0-9-]+)\/SKILL\.md/gi)) {
-                attemptedSkills.add(m[1]);
-                matchedSlugs.push(m[1]);
-              }
-            }
-            if (callId && matchedSlugs.length > 0) {
-              pendingSkillCalls.set(callId, matchedSlugs);
-            }
-            if (name === 'write' || name === 'edit') {
-              lastWriteSeq = seq;
-            } else if ((name === 'bash' || name === 'read') && lastWriteSeq > 0) {
-              if (callId) pendingVerifyCalls.set(callId, seq);
-              else lastVerifiedSeq = seq;
-            }
-          }
-        }
-        continue;
-      }
-
-      if (ev?.type === 'tool_execution_end') {
-        const callId = typeof ev.toolCallId === 'string' ? ev.toolCallId : '';
-        const isErr = Boolean(ev.isError);
-        if (callId && pendingSkillCalls.has(callId)) {
-          if (!isErr) {
-            for (const s of pendingSkillCalls.get(callId)!) loadedSkills.add(s);
-          }
-          pendingSkillCalls.delete(callId);
-        }
-        if (callId && pendingVerifyCalls.has(callId)) {
-          const vSeq = pendingVerifyCalls.get(callId)!;
-          if (!isErr && vSeq > lastVerifiedSeq) lastVerifiedSeq = vSeq;
-          pendingVerifyCalls.delete(callId);
-        }
-        continue;
-      }
-
-      if (ev?.type === 'message_end' && ev?.message?.role === 'toolResult') {
-        const callId = typeof ev.message.toolCallId === 'string' ? ev.message.toolCallId : '';
-        const isErr = Boolean(ev.message.isError);
-        if (callId && pendingSkillCalls.has(callId)) {
-          if (!isErr) {
-            for (const s of pendingSkillCalls.get(callId)!) loadedSkills.add(s);
-          }
-          pendingSkillCalls.delete(callId);
-        }
-        if (callId && pendingVerifyCalls.has(callId)) {
-          const vSeq = pendingVerifyCalls.get(callId)!;
-          if (!isErr && vSeq > lastVerifiedSeq) lastVerifiedSeq = vSeq;
-          pendingVerifyCalls.delete(callId);
-        }
-      }
+      ev = JSON.parse(trimmed);
     } catch {
-      // ignore non-JSON line
+      return;
+    }
+    if (ev?.type) this.seenAnyPiJson = true;
+
+    if (ev?.type === 'gskills_eval_resolve' && !this.seenAssistantMessage) {
+      this.applyResolveEvent(ev);
+      return;
+    }
+
+    if (ev?.type === 'message_end' && ev?.message?.role === 'assistant') {
+      this.seenAssistantMessage = true;
+      this.turns += 1;
+      if (typeof ev.message.stopReason === 'string') this.stopReason = ev.message.stopReason;
+      if (typeof ev.message.errorMessage === 'string' && ev.message.errorMessage) {
+        this.errorDetail = ev.message.errorMessage;
+      }
+      const content = Array.isArray(ev.message.content) ? ev.message.content : [];
+      for (const block of content) {
+        if (block?.type === 'toolCall' || block?.type === 'tool_use') {
+          this.seq += 1;
+          this.toolCalls += 1;
+          const callId = typeof block.id === 'string' ? block.id : '';
+          const name = String(block.name ?? '').toLowerCase();
+          const argsObj = block.arguments ?? block.input ?? {};
+          const matchedSlugs: string[] = [];
+          if (name === 'read' || name === 'bash') {
+            const targetText =
+              name === 'read'
+                ? String((argsObj as any)?.path ?? (argsObj as any)?.file_path ?? '')
+                : String((argsObj as any)?.command ?? '');
+            for (const m of targetText.matchAll(/\/skills\/([a-z0-9-]+)\/SKILL\.md/gi)) {
+              this.attemptedSkills.add(m[1]);
+              matchedSlugs.push(m[1]);
+            }
+          }
+          if (callId && matchedSlugs.length > 0) {
+            this.pendingSkillCalls.set(callId, matchedSlugs);
+          }
+          if (name === 'write' || name === 'edit') {
+            this.lastWriteSeq = this.seq;
+          } else if ((name === 'bash' || name === 'read') && this.lastWriteSeq > 0) {
+            if (callId) this.pendingVerifyCalls.set(callId, this.seq);
+            else this.lastVerifiedSeq = this.seq;
+          }
+        }
+      }
+      return;
+    }
+
+    if (ev?.type === 'tool_execution_end') {
+      const callId = typeof ev.toolCallId === 'string' ? ev.toolCallId : '';
+      const isErr = Boolean(ev.isError);
+      if (callId && this.pendingSkillCalls.has(callId)) {
+        if (!isErr) {
+          for (const s of this.pendingSkillCalls.get(callId)!) this.loadedSkills.add(s);
+        }
+        this.pendingSkillCalls.delete(callId);
+      }
+      if (callId && this.pendingVerifyCalls.has(callId)) {
+        const vSeq = this.pendingVerifyCalls.get(callId)!;
+        if (!isErr && vSeq > this.lastVerifiedSeq) this.lastVerifiedSeq = vSeq;
+        this.pendingVerifyCalls.delete(callId);
+      }
+      return;
+    }
+
+    if (ev?.type === 'message_end' && ev?.message?.role === 'toolResult') {
+      const callId = typeof ev.message.toolCallId === 'string' ? ev.message.toolCallId : '';
+      const isErr = Boolean(ev.message.isError);
+      if (callId && this.pendingSkillCalls.has(callId)) {
+        if (!isErr) {
+          for (const s of this.pendingSkillCalls.get(callId)!) this.loadedSkills.add(s);
+        }
+        this.pendingSkillCalls.delete(callId);
+      }
+      if (callId && this.pendingVerifyCalls.has(callId)) {
+        const vSeq = this.pendingVerifyCalls.get(callId)!;
+        if (!isErr && vSeq > this.lastVerifiedSeq) this.lastVerifiedSeq = vSeq;
+        this.pendingVerifyCalls.delete(callId);
+      }
     }
   }
 
-  return {
-    turns,
-    tool_calls: toolCalls,
-    stop_reason: stopReason,
-    error_detail: errorDetail,
-    resolver_observed: resolverObserved,
-    resolver_error: resolverError,
-    resolver_fired: resolverFired,
-    resolver_top1: resolverTop1,
-    resolver_matches: [...resolverMatches],
-    attempted_skills: [...attemptedSkills],
-    loaded_skills: [...loadedSkills],
-    verified_before_finish: lastWriteSeq > 0 && lastVerifiedSeq > lastWriteSeq,
-  };
+  public snapshot(): ParsedPiTranscript {
+    return {
+      turns: this.turns,
+      tool_calls: this.toolCalls,
+      stop_reason: this.stopReason,
+      error_detail: this.errorDetail,
+      resolver_observed: this.resolverObserved,
+      resolver_error: this.resolverError,
+      resolver_fired: this.resolverFired,
+      resolver_top1: this.resolverTop1,
+      resolver_matches: [...this.resolverMatches],
+      attempted_skills: [...this.attemptedSkills],
+      loaded_skills: [...this.loadedSkills],
+      verified_before_finish: this.lastWriteSeq > 0 && this.lastVerifiedSeq > this.lastWriteSeq,
+    };
+  }
 }
 
-function summarizeUsage(lines: readonly UsageLine[]): {
+export function parsePiTranscriptAndTrace(stdout: string, preTurnResolverLine?: string | null): ParsedPiTranscript {
+  const acc = new PiTranscriptAccumulator();
+  if (preTurnResolverLine) acc.feedStderrLine(preTurnResolverLine);
+  for (const line of stdout.split('\n')) acc.feedStdoutLine(line);
+  return acc.snapshot();
+}
+
+export function summarizeUsage(lines: readonly UsageLine[]): {
   usd: number;
+  measured_usd: number;
+  reserved_unknown_usd: number;
+  usage_unknown_requests: number;
+  upstream_error_requests: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
   cap_refused: number;
 } {
   let usd = 0;
+  let measuredUsd = 0;
+  let reservedUnknownUsd = 0;
+  let usageUnknown = 0;
+  let upstreamErrors = 0;
   let inp = 0;
   let out = 0;
   let cache = 0;
   let capRef = 0;
   for (const l of lines) {
     if (l.outcome === 'refused' && isCapRefusal(l)) capRef += 1;
-    if (typeof l.actual_usd === 'number' && Number.isFinite(l.actual_usd)) usd += l.actual_usd;
+    const status = Number((l as any).status ?? 0);
+    if (status === 429 || status >= 500 || l.outcome === 'failed') upstreamErrors += 1;
+    const actual = typeof l.actual_usd === 'number' && Number.isFinite(l.actual_usd) ? l.actual_usd : 0;
+    usd += actual;
+    if ((l as any).usage_unknown) {
+      usageUnknown += 1;
+      const rep = typeof (l as any).reported_usd === 'number' && Number.isFinite((l as any).reported_usd) ? (l as any).reported_usd : 0;
+      measuredUsd += rep;
+      reservedUnknownUsd += Math.max(0, actual - rep);
+    } else {
+      measuredUsd += actual;
+    }
     const i = Number(l.input_tokens ?? 0) || 0;
     const c = Number(l.cached_tokens ?? 0) || 0;
     inp += Math.max(i, c);
@@ -424,6 +478,10 @@ function summarizeUsage(lines: readonly UsageLine[]): {
   }
   return {
     usd: Number(usd.toFixed(6)),
+    measured_usd: Number(measuredUsd.toFixed(6)),
+    reserved_unknown_usd: Number(reservedUnknownUsd.toFixed(6)),
+    usage_unknown_requests: usageUnknown,
+    upstream_error_requests: upstreamErrors,
     input_tokens: inp,
     output_tokens: out,
     cache_read_tokens: cache,
@@ -443,6 +501,18 @@ function removeContainerBestEffort(containerName: string): void {
   spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 10_000 });
 }
 
+interface PiContainerResult {
+  exit_code: number;
+  timed_out: boolean;
+  oom_killed: boolean;
+  docker_launch_failed: boolean;
+  transcript_write_error: boolean;
+  transcript_truncated: boolean;
+  wall_ms: number;
+  parsed: ParsedPiTranscript;
+  stderr_tail: string;
+}
+
 async function runPiTrialContainer(opts: {
   image: string;
   networkName: string;
@@ -460,7 +530,7 @@ async function runPiTrialContainer(opts: {
   task: DeliverableTaskSpec;
   timeoutSec: number;
   transcriptFile: string;
-}): Promise<{ exit_code: number; timed_out: boolean; oom_killed: boolean; docker_launch_failed: boolean; pre_turn_resolver_line: string | null; wall_ms: number; stdout: string; stderr: string }> {
+}): Promise<PiContainerResult> {
   const t0 = Date.now();
   const uid = process.getuid?.() ?? 1000;
   const gid = process.getgid?.() ?? 1000;
@@ -473,6 +543,12 @@ async function runPiTrialContainer(opts: {
     '--init',
     '--name',
     containerName,
+    '--cap-drop',
+    'ALL',
+    '--security-opt',
+    'no-new-privileges',
+    '--pids-limit',
+    '256',
     '--user',
     uid + ':' + gid,
     '--cpus',
@@ -563,48 +639,40 @@ async function runPiTrialContainer(opts: {
         HE_MODEL_API_KEY: opts.proxyToken,
       },
     });
-    let stdout = '';
-    let stderr = '';
+    const acc = new PiTranscriptAccumulator();
+    let diagStdout = '';
+    let diagStderr = '';
+    let transcriptTruncated = false;
     let stdoutBuf = '';
     let stderrBuf = '';
-    let seenAssistantOnStdout = false;
-    let seenAnyPiJson = false;
-    let preTurnResolverLine: string | null = null;
     let timedOut = false;
-    const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
+    const MAX_DIAG_STDOUT = 8 * 1024 * 1024;
+    const MAX_DIAG_STDERR = 512 * 1024;
 
     child.stdout.on('data', (c: Buffer) => {
       const s = c.toString('utf8');
-      if (stdout.length < MAX_CAPTURE_BYTES) stdout += s;
+      if (diagStdout.length < MAX_DIAG_STDOUT) {
+        const room = MAX_DIAG_STDOUT - diagStdout.length;
+        diagStdout += s.slice(0, room);
+        if (s.length > room) transcriptTruncated = true;
+      } else {
+        transcriptTruncated = true;
+      }
       stdoutBuf += s;
       let nl: number;
       while ((nl = stdoutBuf.indexOf('\n')) >= 0) {
-        const line = stdoutBuf.slice(0, nl).trim();
+        acc.feedStdoutLine(stdoutBuf.slice(0, nl));
         stdoutBuf = stdoutBuf.slice(nl + 1);
-        if (line.startsWith('{')) {
-          try {
-            const ev = JSON.parse(line) as any;
-            if (ev?.type) seenAnyPiJson = true;
-            if (ev?.type === 'message_end' && ev?.message?.role === 'assistant') {
-              seenAssistantOnStdout = true;
-            } else if (ev?.type === 'gskills_eval_resolve' && !seenAssistantOnStdout && !preTurnResolverLine) {
-              preTurnResolverLine = line;
-            }
-          } catch {}
-        }
       }
     });
     child.stderr.on('data', (c: Buffer) => {
       const s = c.toString('utf8');
-      if (stderr.length < 512 * 1024) stderr += s;
+      if (diagStderr.length < MAX_DIAG_STDERR) diagStderr += s.slice(0, MAX_DIAG_STDERR - diagStderr.length);
       stderrBuf += s;
       let nl: number;
       while ((nl = stderrBuf.indexOf('\n')) >= 0) {
-        const line = stderrBuf.slice(0, nl).trim();
+        acc.feedStderrLine(stderrBuf.slice(0, nl));
         stderrBuf = stderrBuf.slice(nl + 1);
-        if (!seenAssistantOnStdout && !preTurnResolverLine && line.startsWith('{') && line.includes('"gskills_eval_resolve"')) {
-          preTurnResolverLine = line;
-        }
       }
     });
 
@@ -619,26 +687,34 @@ async function runPiTrialContainer(opts: {
     child.on('close', (code) => {
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
-      if (!seenAssistantOnStdout && !preTurnResolverLine && stderrBuf.trim().startsWith('{') && stderrBuf.includes('"gskills_eval_resolve"')) {
-        preTurnResolverLine = stderrBuf.trim();
-      }
+      if (stdoutBuf.trim()) acc.feedStdoutLine(stdoutBuf);
+      if (stderrBuf.trim()) acc.feedStderrLine(stderrBuf);
       const oomKilled = inspectOomKilled(containerName);
       removeContainerBestEffort(containerName);
-      writeFileSync(opts.transcriptFile, stdout + (stderr ? '\n# STDERR: ' + stderr : ''), 'utf8');
+
+      let transcriptWriteError = false;
+      try {
+        const suffix = (transcriptTruncated ? '\n# TRUNCATED: diagnostic transcript exceeded 8 MiB (scoring used full stream)\n' : '') + (diagStderr ? '\n# STDERR: ' + diagStderr : '');
+        writeFileSync(opts.transcriptFile, diagStdout + suffix, 'utf8');
+      } catch {
+        transcriptWriteError = true;
+      }
+
       const exitCode = timedOut ? 124 : (code ?? 2);
       const dockerLaunchFailed =
         !timedOut &&
-        !seenAnyPiJson &&
-        (exitCode === 125 || /docker:|Unable to find image|Error response from daemon|OCI runtime/i.test(stderr));
+        !acc.seenAnyPiJson &&
+        (exitCode === 125 || /docker:|Unable to find image|Error response from daemon|OCI runtime/i.test(diagStderr));
       resolvePromise({
         exit_code: exitCode,
         timed_out: timedOut,
         oom_killed: oomKilled,
         docker_launch_failed: dockerLaunchFailed,
-        pre_turn_resolver_line: preTurnResolverLine,
+        transcript_write_error: transcriptWriteError,
+        transcript_truncated: transcriptTruncated,
         wall_ms: Date.now() - t0,
-        stdout,
-        stderr,
+        parsed: acc.snapshot(),
+        stderr_tail: diagStderr.slice(-1000),
       });
     });
   });
@@ -662,6 +738,9 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
   if (tasks.length === 0) throw new Error('At least one task must be selected');
   if (models.length === 0) throw new Error('At least one model must be selected');
   if (arms.length === 0) throw new Error('At least one arm must be selected');
+  for (const a of arms) {
+    if (!VALID_ARMS.has(a)) throw new Error('Unsupported arm (expected plain or gskills): ' + String(a));
+  }
   if (new Set(models).size !== models.length) throw new Error('Duplicate model entries are not allowed');
   if (new Set(arms).size !== arms.length) throw new Error('Duplicate arm entries are not allowed');
 
@@ -672,16 +751,22 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
   const rawConc = options.concurrency ?? 2;
   const rawTimeout = options.timeoutSec ?? 300;
   if (!Number.isInteger(rawConc) || rawConc < 1 || rawConc > 4) throw new Error('concurrency must be an integer 1..4');
-  if (!Number.isFinite(rawTimeout) || rawTimeout < 60) throw new Error('timeoutSec must be a finite number >= 60');
+  if (!Number.isFinite(rawTimeout) || rawTimeout < 300) throw new Error('timeoutSec must be a finite number >= 300');
   if (!Number.isFinite(topGate) || topGate < 0) throw new Error('topGate must be a non-negative finite number');
   if (!Number.isInteger(topK) || topK < 1) throw new Error('topK must be a positive integer');
   const concurrency = rawConc;
-  const timeoutSec = Math.max(300, Math.floor(rawTimeout));
+  const timeoutSec = Math.floor(rawTimeout);
   const maxOutputTokens = options.maxOutputTokens ?? 24_576;
   const gskillsRepoDir = options.gskillsRepoDir ? resolve(options.gskillsRepoDir) : null;
 
   if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error('capUsd must be positive');
-
+  const proxyEnv: Record<string, string | undefined> = {};
+  for (const m of models) {
+    const { envVar } = resolveProvider(m);
+    if (!canonicalLookup(m)) throw new Error('Model is not priced in model-pricing.ts: ' + m);
+    if (!process.env[envVar]) throw new Error('Missing API key env var: ' + envVar);
+    proxyEnv[envVar] = process.env[envVar];
+  }
   if (arms.includes('gskills')) {
     if (!gskillsRepoDir || !existsSync(join(gskillsRepoDir, 'lib/core/resolver.js'))) {
       throw new Error('gskills arm requires --gskills-repo containing lib/core/resolver.js');
@@ -689,10 +774,6 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
     if (catalogMode === 'standalone' && !existsSync(join(gskillsRepoDir, 'brain-modes.json'))) {
       throw new Error('standalone catalogMode requires brain-modes.json in --gskills-repo');
     }
-  }
-  for (const m of models) {
-    resolveProvider(m);
-    if (!canonicalLookup(m)) throw new Error('Model is not priced in model-pricing.ts: ' + m);
   }
 
   if (existsSync(outDirAbs) && readdirSync(outDirAbs).length > 0) {
@@ -711,85 +792,6 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
     throw new Error('Keyless selftest failed (' + selfReport.failed + ' checks); refusing to spend.');
   }
 
-  // Shared SQLite run lease
-  BudgetRun.openLease({
-    runId,
-    leaseUsd: capUsd,
-    ledgerPath,
-    maxOutputTokens,
-    newRun: true,
-    allowGrow: false,
-    runner: 'metering-proxy',
-  });
-
-  // Gate 2: 1-call live API preflight
-  let preflightUsd = 0;
-  if (!options.skipPreflight) {
-    const byEnv = new Map<string, ApiPreflightTarget>();
-    for (const m of models) {
-      const { provider, model, envVar } = resolveProvider(m);
-      if (!byEnv.has(envVar)) {
-        byEnv.set(envVar, { provider, env_var: envVar, model, kind: 'chat' });
-      }
-    }
-    const pf = await runApiPreflight({
-      targets: [...byEnv.values()],
-      ledgerPath,
-      joinRunId: runId,
-      maxBudgetUsd: capUsd,
-      timeoutMs: 30_000,
-    });
-    writeFileSync(join(outDirAbs, 'api-preflight.json'), JSON.stringify(pf, null, 2) + '\n');
-    preflightUsd = pf.ledger.spent_usd;
-    if (!pf.ok) {
-      try { closeRun(ledgerPath, runId); } catch {}
-      throw new Error('API preflight failed: ' + pf.probes.filter((p) => !p.ok).map((p) => p.provider + ':' + p.error_summary).join('; '));
-    }
-  }
-
-  // Gate 3: Isolated --internal Docker network
-  const netName = 'he-gskills-net-' + randomBytes(4).toString('hex');
-  const net = await ensureInternalNetwork(netName);
-
-  const proxyEnv: Record<string, string | undefined> = {};
-  for (const m of models) {
-    const { envVar } = resolveProvider(m);
-    if (!process.env[envVar]) throw new Error('Missing API key env var: ' + envVar);
-    proxyEnv[envVar] = process.env[envVar];
-  }
-
-  const controlToken = 'gskctl-' + randomBytes(16).toString('hex');
-  const proxy: MeteringProxy = startLeaseProxy(
-    {
-      host: net.gateway,
-      port: 0,
-      ledger: ledgerPath,
-      leaseUsd: capUsd,
-      runId,
-      usageLog: usageLogPath,
-      allowModels: models,
-      maxOutputTokens,
-      forbiddenMarkers: [],
-      streaming: 'meter',
-      upstream: {},
-      newRun: false,
-      allowLeaseGrow: false,
-      controlToken,
-      freeCountTokens: false,
-      ablationLog: null,
-      logSections: false,
-      portFile: null,
-      refuseHostedTools: true,
-      captureBodies: null,
-      captureMaxBytes: null,
-      routeTexts: null,
-      googleVia: null,
-      reservationWaitMs: 60_000,
-    },
-    proxyEnv,
-  );
-  const control = new ProxyControl('http://' + net.gateway + ':' + proxy.port, controlToken);
-
   interface Job {
     index: number;
     model: string;
@@ -798,15 +800,38 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
     trialId: string;
   }
   const jobs: Job[] = [];
+  const seenTrialIds = new Set<string>();
   let idx = 0;
   for (const task of tasks) {
     for (const model of models) {
       const mSlug = model.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
       for (const arm of arms) {
-        jobs.push({ index: idx++, model, arm, task, trialId: mSlug + '__' + arm + '__' + task.id });
+        const trialId = mSlug + '__' + arm + '__' + task.id;
+        if (seenTrialIds.has(trialId)) throw new Error('Duplicate trialId planned: ' + trialId);
+        seenTrialIds.add(trialId);
+        jobs.push({ index: idx++, model, arm, task, trialId });
       }
     }
   }
+
+  interface ExecutedJobRecord {
+    job: Job;
+    trialDir: string;
+    wsDir: string;
+    utcNow: string;
+    executed: boolean;
+    runRes: PiContainerResult;
+    usage: ReturnType<typeof summarizeUsage>;
+    jobError: string | null;
+  }
+
+  let leaseOpened = false;
+  let netName: string | null = null;
+  let proxy: MeteringProxy | null = null;
+  let control: ProxyControl | null = null;
+  let preflightUsd = 0;
+  let undrainedRequests = 0;
+  const execRecords: ExecutedJobRecord[] = new Array(jobs.length);
 
   const readUsageForKey = (key: string): UsageLine[] => {
     if (!existsSync(usageLogPath)) return [];
@@ -821,258 +846,317 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
     return out;
   };
 
-  const scorecards: TrialScorecard[] = new Array(jobs.length);
-  let cursor = 0;
-  let globalCapStopped = false;
-  let undrainedRequests = 0;
+  try {
+    BudgetRun.openLease({
+      runId,
+      leaseUsd: capUsd,
+      ledgerPath,
+      maxOutputTokens,
+      newRun: true,
+      allowGrow: false,
+      runner: 'metering-proxy',
+    });
+    leaseOpened = true;
 
-  const runJob = async (job: Job): Promise<TrialScorecard> => {
-    const trialDir = join(outDirAbs, 'trials', job.trialId);
-    const wsDir = join(trialDir, 'workspace');
-    const stateDir = join(trialDir, 'state');
-    const piAgentDir = join(stateDir, 'pi', 'agent');
-    mkdirSync(wsDir, { recursive: true });
-    mkdirSync(piAgentDir, { recursive: true });
-    materializeTaskWorkspace(job.task, wsDir);
-
-    const skippedDueToCap = globalCapStopped;
-    const utcNow = new Date().toISOString();
-    const transcriptFile = join(trialDir, 'transcript.jsonl');
-
-    let runRes = { exit_code: 0, timed_out: false, oom_killed: false, docker_launch_failed: false, pre_turn_resolver_line: null as string | null, wall_ms: 0, stdout: '', stderr: '' };
-    let usage = { usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cap_refused: 0 };
-
-    if (!skippedDueToCap) {
-      const slot = 'g' + job.index + '-' + randomBytes(3).toString('hex');
-      const proxyKey = runId + ':' + job.trialId;
-      const token = 'tok-' + randomBytes(12).toString('hex');
-      const containerProxyBase = 'http://host.docker.internal:' + proxy.port + '/' + slot;
-      const modelCfg = buildPiModelsConfig(job.model, containerProxyBase, maxOutputTokens);
-      writeFileSync(join(piAgentDir, 'models.json'), JSON.stringify(modelCfg.json, null, 2) + '\n');
-
-      await control.bind(slot, proxyKey, token, [job.model]);
-      try {
-        runRes = await runPiTrialContainer({
-          image,
-          networkName: netName,
-          gateway: net.gateway,
-          workspaceDir: wsDir,
-          stateDir,
-          arm: job.arm,
-          gskillsRepoDir,
-          catalogMode,
-          topGate,
-          topK,
-          providerArg: modelCfg.providerArg,
-          modelArg: modelCfg.modelArg,
-          proxyToken: token,
-          task: job.task,
-          timeoutSec,
-          transcriptFile,
-        });
-      } finally {
-        await control.unbind(slot).catch(() => {});
-        const meter = await control.finalize(proxyKey, 30_000).catch(() => null);
-        if (!meter) {
-          undrainedRequests += 1;
-        } else {
-          if (meter.undrained) undrainedRequests += meter.undrained;
-          if (meter.metering_errors) undrainedRequests += meter.metering_errors;
+    // Gate 2: 1-call live API preflight
+    if (!options.skipPreflight) {
+      const byEnv = new Map<string, ApiPreflightTarget>();
+      for (const m of models) {
+        const { provider, model, envVar } = resolveProvider(m);
+        if (!byEnv.has(envVar)) {
+          byEnv.set(envVar, { provider, env_var: envVar, model, kind: 'chat' });
         }
       }
-
-      usage = summarizeUsage(readUsageForKey(proxyKey));
-      if (usage.cap_refused > 0) globalCapStopped = true;
+      const pf = await runApiPreflight({
+        targets: [...byEnv.values()],
+        ledgerPath,
+        joinRunId: runId,
+        maxBudgetUsd: capUsd,
+        timeoutMs: 30_000,
+      });
+      writeFileSync(join(outDirAbs, 'api-preflight.json'), JSON.stringify(pf, null, 2) + '\n');
+      preflightUsd = pf.ledger.spent_usd;
+      if (!pf.ok) {
+        throw new Error('API preflight failed: ' + pf.probes.filter((p) => !p.ok).map((p) => p.provider + ':' + p.error_summary).join('; '));
+      }
     }
 
-    const parsed = skippedDueToCap
-      ? {
-          turns: 0,
-          tool_calls: 0,
-          stop_reason: null,
-          error_detail: 'skipped after prior cap_stopped',
-          resolver_observed: false,
-          resolver_error: null,
-          resolver_fired: false,
-          resolver_top1: null,
-          resolver_matches: [],
-          attempted_skills: [],
-          loaded_skills: [],
-          verified_before_finish: false,
-        }
-      : parsePiTranscriptAndTrace(runRes.stdout, runRes.pre_turn_resolver_line);
+    // Gate 3: Isolated --internal Docker network
+    netName = 'he-gskills-net-' + randomBytes(4).toString('hex');
+    const net = await ensureInternalNetwork(netName);
 
-    const { grading, hygiene } = runSeparateVerifier(
-      job.task,
-      wsDir,
-      trialDir,
-      skippedDueToCap ? { sandboxMode: 'node-permission' } : { sandboxMode: 'docker', dockerImage: image },
+    const controlToken = 'gskctl-' + randomBytes(16).toString('hex');
+    proxy = startLeaseProxy(
+      {
+        host: net.gateway,
+        port: 0,
+        ledger: ledgerPath,
+        leaseUsd: capUsd,
+        runId,
+        usageLog: usageLogPath,
+        allowModels: models,
+        maxOutputTokens,
+        forbiddenMarkers: [],
+        streaming: 'meter',
+        upstream: {},
+        newRun: false,
+        allowLeaseGrow: false,
+        controlToken,
+        freeCountTokens: false,
+        ablationLog: null,
+        logSections: false,
+        portFile: null,
+        refuseHostedTools: true,
+        captureBodies: null,
+        captureMaxBytes: null,
+        routeTexts: null,
+        googleVia: null,
+        reservationWaitMs: 60_000,
+      },
+      proxyEnv,
     );
+    control = new ProxyControl('http://' + net.gateway + ':' + proxy.port, controlToken);
 
-    const errorClass = classifyTrialErrorClass({
-      arm: job.arm,
-      executed: !skippedDueToCap,
-      capRefused: usage.cap_refused,
-      oomKilled: runRes.oom_killed,
-      dockerLaunchFailed: runRes.docker_launch_failed,
-      verifierInfraError: grading.verifier_infra_error,
-      timedOut: runRes.timed_out,
-      exitCode: runRes.exit_code,
-      stopReason: parsed.stop_reason,
-      resolverObserved: parsed.resolver_observed,
-      resolverError: parsed.resolver_error,
-      outcomePass: grading.reward.pass,
-    });
+    let cursor = 0;
+    let globalCapStopped = false;
 
-    const proc: ProcessObservation = {
-      should_trigger: job.task.should_trigger,
-      bucket: job.task.bucket,
-      expected_skills: [...job.task.expected_skills],
-      expected_required_helpers: [...(job.task.expected_required_helpers ?? [])],
-      resolver_observed: parsed.resolver_observed,
-      resolver_error: parsed.resolver_error,
-      resolver_fired: parsed.resolver_fired,
-      resolver_top1: parsed.resolver_top1,
-      resolver_matches: parsed.resolver_matches,
-      attempted_skills: parsed.attempted_skills,
-      loaded_skills: parsed.loaded_skills,
-      verified_before_finish: parsed.verified_before_finish,
-      tool_calls: parsed.tool_calls,
-    };
-    const eff: EfficiencyObservation = {
-      turns: parsed.turns,
-      tool_calls: parsed.tool_calls,
-      wall_ms: runRes.wall_ms,
-      input_tokens: usage.input_tokens,
-      output_tokens: usage.output_tokens,
-      cache_read_tokens: usage.cache_read_tokens,
-      usd: usage.usd,
-      infra_error: runRes.oom_killed || runRes.docker_launch_failed || grading.verifier_infra_error !== null,
-      error_class: errorClass,
-      regressive_flips: null,
-      cpu_count: cpus().length,
-      mem_mb: Math.round(totalmem() / (1024 * 1024)),
-      utc_timestamp: utcNow,
+    const emptyParsed: ParsedPiTranscript = {
+      turns: 0,
+      tool_calls: 0,
+      stop_reason: null,
+      error_detail: 'skipped after prior cap_stopped',
+      resolver_observed: false,
+      resolver_error: null,
+      resolver_fired: false,
+      resolver_top1: null,
+      resolver_matches: [],
+      attempted_skills: [],
+      loaded_skills: [],
+      verified_before_finish: false,
     };
 
-    const card = buildTrialScorecard({
-      trial_id: job.trialId,
-      task_id: job.task.id,
-      model: job.model,
-      arm: job.arm,
-      executed: !skippedDueToCap,
-      grading,
-      hygiene,
-      process: proc,
-      efficiency: eff,
-    });
-    // Persist immediately so an unexpected sibling failure never drops completed trial artifacts.
-    writeFileSync(join(trialDir, 'scorecard.json'), JSON.stringify(card, null, 2) + '\n');
-    return card;
-  };
+    const runContainerJob = async (job: Job): Promise<ExecutedJobRecord> => {
+      const trialDir = join(outDirAbs, 'trials', job.trialId);
+      const wsDir = join(trialDir, 'workspace');
+      const stateDir = join(trialDir, 'state');
+      const piAgentDir = join(stateDir, 'pi', 'agent');
+      mkdirSync(wsDir, { recursive: true });
+      mkdirSync(piAgentDir, { recursive: true });
+      materializeTaskWorkspace(job.task, wsDir);
 
-  try {
+      const skippedDueToCap = globalCapStopped;
+      const utcNow = new Date().toISOString();
+      const transcriptFile = join(trialDir, 'transcript.jsonl');
+
+      let runRes: PiContainerResult = {
+        exit_code: 0,
+        timed_out: false,
+        oom_killed: false,
+        docker_launch_failed: false,
+        transcript_write_error: false,
+        transcript_truncated: false,
+        wall_ms: 0,
+        parsed: emptyParsed,
+        stderr_tail: '',
+      };
+      let usage = summarizeUsage([]);
+
+      if (!skippedDueToCap) {
+        const slot = 'g' + job.index + '-' + randomBytes(3).toString('hex');
+        const proxyKey = runId + ':' + job.trialId;
+        const token = 'tok-' + randomBytes(12).toString('hex');
+        const containerProxyBase = 'http://host.docker.internal:' + proxy!.port + '/' + slot;
+        const modelCfg = buildPiModelsConfig(job.model, containerProxyBase, maxOutputTokens);
+        writeFileSync(join(piAgentDir, 'models.json'), JSON.stringify(modelCfg.json, null, 2) + '\n');
+
+        await control!.bind(slot, proxyKey, token, [job.model]);
+        try {
+          runRes = await runPiTrialContainer({
+            image,
+            networkName: netName!,
+            gateway: net.gateway,
+            workspaceDir: wsDir,
+            stateDir,
+            arm: job.arm,
+            gskillsRepoDir,
+            catalogMode,
+            topGate,
+            topK,
+            providerArg: modelCfg.providerArg,
+            modelArg: modelCfg.modelArg,
+            proxyToken: token,
+            task: job.task,
+            timeoutSec,
+            transcriptFile,
+          });
+        } finally {
+          await control!.unbind(slot).catch(() => {});
+          const meter = await control!.finalize(proxyKey, 30_000).catch(() => null);
+          if (!meter) {
+            undrainedRequests += 1;
+          } else {
+            if (meter.undrained) undrainedRequests += meter.undrained;
+            if (meter.metering_errors) undrainedRequests += meter.metering_errors;
+          }
+        }
+
+        usage = summarizeUsage(readUsageForKey(proxyKey));
+        if (usage.cap_refused > 0) globalCapStopped = true;
+      }
+
+      return {
+        job,
+        trialDir,
+        wsDir,
+        utcNow,
+        executed: !skippedDueToCap,
+        runRes,
+        usage,
+        jobError: null,
+      };
+    };
+
     const workers = Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
       while (cursor < jobs.length) {
         const myIdx = cursor++;
         const job = jobs[myIdx];
         try {
-          scorecards[myIdx] = await runJob(job);
+          execRecords[myIdx] = await runContainerJob(job);
         } catch (err) {
           const trialDir = join(outDirAbs, 'trials', job.trialId);
+          const wsDir = join(trialDir, 'workspace');
           mkdirSync(trialDir, { recursive: true });
-          const errMsg = err instanceof Error ? err.message : String(err);
-          const fallbackCard = buildTrialScorecard({
-            trial_id: job.trialId,
-            task_id: job.task.id,
-            model: job.model,
-            arm: job.arm,
+          const settledUsage = summarizeUsage(readUsageForKey(runId + ':' + job.trialId));
+          execRecords[myIdx] = {
+            job,
+            trialDir,
+            wsDir,
+            utcNow: new Date().toISOString(),
             executed: true,
-            grading: {
-              schema: 'gskills-eval-grading/1',
-              task_id: job.task.id,
-              verifier_mode: 'separate',
-              staged_files: [],
-              missing_deliverables: [...job.task.deliverables],
-              dropped_undeclared_files: [],
-              verifier_infra_error: errMsg,
-              checks: [{ id: 'runner_job_exception', passed: false, severity: 'required', detail: errMsg }],
-              reward: {
-                schema: 'harbor-reward/1',
-                task_id: job.task.id,
-                reward: 0,
-                pass: false,
-                overall_score: 0,
-                submission_exists: false,
-                build_ok: false,
-                checks_passed: 0,
-                checks_total: 1,
-                verifier_infra_error: errMsg,
-              },
+            runRes: {
+              exit_code: 2,
+              timed_out: false,
+              oom_killed: false,
+              docker_launch_failed: true,
+              transcript_write_error: false,
+              transcript_truncated: false,
+              wall_ms: 0,
+              parsed: emptyParsed,
+              stderr_tail: '',
             },
-            hygiene: {
-              stray_temp_files: [],
-              protected_files_untouched: true,
-              modified_protected_files: [],
-              deliverables_present: false,
-              hygiene_score: 0,
-            },
-            process: {
-              should_trigger: job.task.should_trigger,
-              bucket: job.task.bucket,
-              expected_skills: [...job.task.expected_skills],
-              expected_required_helpers: [...(job.task.expected_required_helpers ?? [])],
-              resolver_observed: false,
-              resolver_error: errMsg,
-              resolver_fired: false,
-              resolver_top1: null,
-              resolver_matches: [],
-              attempted_skills: [],
-              loaded_skills: [],
-              verified_before_finish: false,
-              tool_calls: 0,
-            },
-            efficiency: (() => {
-              const settledUsage = summarizeUsage(readUsageForKey(runId + ':' + job.trialId));
-              return {
-                turns: 0,
-                tool_calls: 0,
-                wall_ms: 0,
-                input_tokens: settledUsage.input_tokens,
-                output_tokens: settledUsage.output_tokens,
-                cache_read_tokens: settledUsage.cache_read_tokens,
-                usd: settledUsage.usd,
-              infra_error: true,
-              error_class: 'infra_error',
-              regressive_flips: null,
-              cpu_count: cpus().length,
-              mem_mb: Math.round(totalmem() / (1024 * 1024)),
-              utc_timestamp: new Date().toISOString(),
-              };
-            })(),
-          });
-          scorecards[myIdx] = fallbackCard;
-          writeFileSync(join(trialDir, 'scorecard.json'), JSON.stringify(fallbackCard, null, 2) + '\n');
+            usage: settledUsage,
+            jobError: err instanceof Error ? err.message : String(err),
+          };
         }
       }
     });
     await Promise.allSettled(workers);
   } finally {
-    const settled = await control.waitForSettled(60_000).catch(() => null);
-    if (!settled) {
-      undrainedRequests += 1;
-    } else if (!settled.settled) {
-      undrainedRequests += Math.max(1, settled.inflight + (settled.open_entries ?? 0));
+    if (control) {
+      const settled = await control.waitForSettled(60_000).catch(() => null);
+      if (!settled) {
+        undrainedRequests += 1;
+      } else if (!settled.settled) {
+        undrainedRequests += Math.max(1, settled.inflight + (settled.open_entries ?? 0));
+      }
     }
-    try { proxy.stop(); } catch {}
-    try { closeRun(ledgerPath, runId); } catch {}
-    spawnSync('docker', ['network', 'rm', netName], { stdio: 'ignore', timeout: 10_000 });
+    if (proxy) {
+      try { proxy.stop(); } catch {}
+    }
+    if (leaseOpened) {
+      try { closeRun(ledgerPath, runId); } catch {}
+    }
+    if (netName) {
+      spawnSync('docker', ['network', 'rm', netName], { stdio: 'ignore', timeout: 10_000 });
+    }
   }
 
-  // Update paired regressive flips after joining all completed pairs by (model, task_id), then refresh scorecards.
+  // Post-proxy phase: grade all completed workspaces via Harbor separate artifact verifier
+  // AFTER proxy shutdown so synchronous Docker grading never stalls sibling proxy streams.
+  const scorecards: TrialScorecard[] = [];
+  for (const rec of execRecords) {
+    if (!rec) continue;
+    const { grading, hygiene } = runSeparateVerifier(
+      rec.job.task,
+      rec.wsDir,
+      rec.trialDir,
+      rec.executed ? { sandboxMode: 'docker', dockerImage: image } : { sandboxMode: 'node-permission' },
+    );
+    const verifierInfraErr = rec.jobError ?? grading.verifier_infra_error;
+    const errorClass = classifyTrialErrorClass({
+      arm: rec.job.arm,
+      executed: rec.executed,
+      capRefused: rec.usage.cap_refused,
+      oomKilled: rec.runRes.oom_killed,
+      dockerLaunchFailed: rec.runRes.docker_launch_failed,
+      transcriptWriteError: rec.runRes.transcript_write_error,
+      verifierInfraError: verifierInfraErr,
+      timedOut: rec.runRes.timed_out,
+      exitCode: rec.runRes.exit_code,
+      stopReason: rec.runRes.parsed.stop_reason,
+      errorDetail: rec.runRes.parsed.error_detail,
+      providerUpstreamError: rec.usage.upstream_error_requests > 0,
+      resolverObserved: rec.runRes.parsed.resolver_observed,
+      resolverError: rec.runRes.parsed.resolver_error,
+      outcomePass: grading.reward.pass,
+    });
+
+    const proc: ProcessObservation = {
+      should_trigger: rec.job.task.should_trigger,
+      bucket: rec.job.task.bucket,
+      expected_skills: [...rec.job.task.expected_skills],
+      expected_required_helpers: [...(rec.job.task.expected_required_helpers ?? [])],
+      resolver_observed: rec.runRes.parsed.resolver_observed,
+      resolver_error: rec.runRes.parsed.resolver_error,
+      resolver_fired: rec.runRes.parsed.resolver_fired,
+      resolver_top1: rec.runRes.parsed.resolver_top1,
+      resolver_matches: rec.runRes.parsed.resolver_matches,
+      attempted_skills: rec.runRes.parsed.attempted_skills,
+      loaded_skills: rec.runRes.parsed.loaded_skills,
+      verified_before_finish: rec.runRes.parsed.verified_before_finish,
+      tool_calls: rec.runRes.parsed.tool_calls,
+    };
+    const eff: EfficiencyObservation = {
+      turns: rec.runRes.parsed.turns,
+      tool_calls: rec.runRes.parsed.tool_calls,
+      wall_ms: rec.runRes.wall_ms,
+      input_tokens: rec.usage.input_tokens,
+      output_tokens: rec.usage.output_tokens,
+      cache_read_tokens: rec.usage.cache_read_tokens,
+      usd: rec.usage.usd,
+      usage_unknown_requests: rec.usage.usage_unknown_requests,
+      reserved_unknown_usd: rec.usage.reserved_unknown_usd,
+      transcript_truncated: rec.runRes.transcript_truncated,
+      infra_error:
+        rec.runRes.oom_killed ||
+        rec.runRes.docker_launch_failed ||
+        rec.runRes.transcript_write_error ||
+        verifierInfraErr !== null,
+      error_class: errorClass,
+      regressive_flips: null,
+      cpu_count: cpus().length,
+      mem_mb: Math.round(totalmem() / (1024 * 1024)),
+      utc_timestamp: rec.utcNow,
+    };
+
+    const card = buildTrialScorecard({
+      trial_id: rec.job.trialId,
+      task_id: rec.job.task.id,
+      model: rec.job.model,
+      arm: rec.job.arm,
+      executed: rec.executed,
+      grading,
+      hygiene,
+      process: proc,
+      efficiency: eff,
+    });
+    scorecards.push(card);
+    writeFileSync(join(rec.trialDir, 'scorecard.json'), JSON.stringify(card, null, 2) + '\n');
+  }
+
+  // Compute paired regressive flips after joining all completed pairs by (model, task_id), then refresh scorecards.
   computePairedRegressiveFlips(scorecards);
   for (const card of scorecards) {
-    if (!card) continue;
     const trialDir = join(outDirAbs, 'trials', card.trial_id);
     mkdirSync(trialDir, { recursive: true });
     writeFileSync(join(trialDir, 'scorecard.json'), JSON.stringify(card, null, 2) + '\n');
@@ -1092,15 +1176,19 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
       }
     }
   }
-  const proxyUsd = Number(allUsage.reduce((a, l) => a + (Number(l.actual_usd) || 0), 0).toFixed(6));
+  const usageTotals = summarizeUsage(allUsage);
   const committedUsd = Number((runRow?.committed_usd ?? 0).toFixed(6));
-  const diffUsd = Number(Math.abs(committedUsd - (proxyUsd + preflightUsd)).toFixed(6));
-  const reconciledExact = vLedger.ok && undrainedRequests === 0 && diffUsd <= 0.00001;
+  const diffUsd = Number(Math.abs(committedUsd - (usageTotals.usd + preflightUsd)).toFixed(6));
+  const reconciledExact =
+    vLedger.ok &&
+    undrainedRequests === 0 &&
+    usageTotals.usage_unknown_requests === 0 &&
+    diffUsd <= 0.00001;
 
   const byModelArm: RunGskillsEvalSummary['by_model_arm'] = [];
   for (const model of models) {
     for (const arm of arms) {
-      const sub = scorecards.filter((c) => c && c.model === model && c.arm === arm);
+      const sub = scorecards.filter((c) => c.model === model && c.arm === arm);
       byModelArm.push({ model, arm, buckets: aggregateBucketMatrix(sub) });
     }
   }
@@ -1120,7 +1208,10 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
     reconciliation: {
       ledger_ok: vLedger.ok,
       ledger_problems: vLedger.problems,
-      proxy_usage_usd: proxyUsd,
+      proxy_usage_usd: usageTotals.usd,
+      measured_usage_usd: usageTotals.measured_usd,
+      reserved_unknown_usd: usageTotals.reserved_unknown_usd,
+      usage_unknown_requests: usageTotals.usage_unknown_requests,
       ledger_committed_usd: committedUsd,
       preflight_usd: Number(preflightUsd.toFixed(6)),
       undrained_requests: undrainedRequests,
@@ -1134,7 +1225,7 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
 
   if (!reconciledExact) {
     throw new Error(
-      `Metering reconciliation failed (ledger_ok=${vLedger.ok}, undrained=${undrainedRequests}, diff_usd=${diffUsd}); diagnostic receipt written to ${join(outDirAbs, 'summary.json')}`,
+      `Metering reconciliation failed (ledger_ok=${vLedger.ok}, undrained=${undrainedRequests}, usage_unknown=${usageTotals.usage_unknown_requests}, diff_usd=${diffUsd}); diagnostic receipt written to ${join(outDirAbs, 'summary.json')}`,
     );
   }
   return summary;

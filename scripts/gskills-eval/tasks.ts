@@ -127,7 +127,7 @@ export function runSandboxedNode(
     }
     spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 5_000 });
     const stderrStr = res.stderr ?? '';
-    if (res.error || (res.status === 125 && /Error response from daemon|OCI runtime/i.test(stderrStr))) {
+    if (res.error || (res.status !== 0 && !(res.stdout ?? '').trim() && /Error response from daemon|OCI runtime|permission denied while trying to connect/i.test(stderrStr))) {
       const detail = res.error ? res.error.message : stderrStr.trim().slice(0, 240);
       throw new VerifierInfraError('Docker verifier sandbox failed to start: ' + detail);
     }
@@ -1367,7 +1367,7 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
     resource_envelope: { cpu_floor: 1, cpu_ceiling: 3, mem_floor_mb: 512, mem_ceiling_mb: 1536, timeout_s: 300 },
     verify(stageDir) {
       const doc = safeJson(readText(stageDir, 'out/pipeline.excalidraw')) as Record<string, unknown> | null;
-      const elements = Array.isArray(doc?.elements) ? doc.elements.filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object')) : [];
+      const elements = Array.isArray(doc?.elements) ? doc.elements.filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object' && (e as any).isDeleted !== true)) : [];
       const checks: GradingCheck[] = [];
       const schemaOk = doc?.type === 'excalidraw' && doc?.version === 2 && elements.length >= 7;
       checks.push({ id: 'diagram_excalidraw_schema', passed: schemaOk, severity: 'required', detail: 'elements=' + elements.length, measured: elements.length, limit: '>=7' });

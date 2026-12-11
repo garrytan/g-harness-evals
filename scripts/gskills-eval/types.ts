@@ -139,6 +139,7 @@ export interface ProcessObservation {
 export type TrialErrorClass =
   | 'none'
   | 'model_failure'
+  | 'model_error'
   | 'timeout'
   | 'harness_error'
   | 'infra_error'
@@ -152,6 +153,12 @@ export interface EfficiencyObservation {
   output_tokens: number;
   cache_read_tokens: number;
   usd: number;
+  /** Count of proxy requests with usage_unknown (billed at worst-case reservation, not measured usage). */
+  usage_unknown_requests?: number;
+  /** Portion of usd attributable to usage_unknown worst-case reservations. */
+  reserved_unknown_usd?: number;
+  /** True when the retained diagnostic transcript file exceeded its diagnostic size cap (live scoring stays exact). */
+  transcript_truncated?: boolean;
   infra_error: boolean;
   error_class: TrialErrorClass;
   /** 1 if paired plain trial passed and gskills trial failed; 0 if paired and non-regressive; null if unpaired/ineligible. */
@@ -225,6 +232,7 @@ export interface BucketSummary {
   mean_wall_ms: number | null;
   cap_stopped_count: number;
   infra_error_count: number;
+  model_error_count: number;
   timeout_count: number;
   harness_error_count: number;
   regressive_flips_total: number | null;

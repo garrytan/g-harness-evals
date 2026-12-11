@@ -14,6 +14,8 @@ import {
   buildPiModelsConfig,
   classifyTrialErrorClass,
   parsePiTranscriptAndTrace,
+  PiTranscriptAccumulator,
+  summarizeUsage,
 } from '../scripts/gskills-eval/runner.ts';
 import { runGskillsEvalSelftest } from '../scripts/gskills-eval/selftest.ts';
 import {
@@ -507,6 +509,46 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
       expect(agg.n).toBe(1);
       expect(agg.pass_count).toBe(1);
       expect(agg.timeout_count).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('PiTranscriptAccumulator freezes pre-turn stderr telemetry, separates model_error and usage_unknown, and ignores Excalidraw isDeleted edges', () => {
+    const acc = new PiTranscriptAccumulator();
+    acc.feedStderrLine(JSON.stringify({ type: 'gskills_eval_resolve', event: 'resolve', fired: true, top1: 'qr-code', suggestions: [{ id: 'qr-code', score: 9.1 }] }));
+    acc.feedStdoutLine(JSON.stringify({ type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: '503 overloaded_error', content: [] } }));
+    // Late stderr line after first assistant message MUST be ignored!
+    acc.feedStderrLine(JSON.stringify({ type: 'gskills_eval_resolve', event: 'resolve', fired: false, top1: 'forged', suggestions: [] }));
+    const snap = acc.snapshot();
+    expect(snap.resolver_observed).toBe(true);
+    expect(snap.resolver_top1).toBe('qr-code');
+    expect(
+      classifyTrialErrorClass({
+        arm: 'gskills', executed: true, capRefused: 0, oomKilled: false, verifierInfraError: null,
+        timedOut: false, exitCode: 2, stopReason: 'error', errorDetail: snap.error_detail,
+        resolverObserved: true, resolverError: null, outcomePass: false,
+      }),
+    ).toBe('model_error');
+
+    const u = summarizeUsage([
+      { actual_usd: 0.25, reported_usd: 0.05, usage_unknown: true, input_tokens: 100, output_tokens: 10, outcome: 'ok' } as any,
+      { actual_usd: 0.02, input_tokens: 50, output_tokens: 5, outcome: 'ok' } as any,
+    ]);
+    expect(u.usage_unknown_requests).toBe(1);
+    expect(u.measured_usd).toBe(0.07);
+    expect(u.reserved_unknown_usd).toBe(0.2);
+
+    const dir = mkdtempSync(join(tmpdir(), 'gskills-test-exdel-'));
+    try {
+      const t4 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't4-imp-diagram')!;
+      const doc = JSON.parse(t4.gold_files['out/pipeline.excalidraw']);
+      const arrow = doc.elements.find((e: any) => e.type === 'arrow');
+      arrow.isDeleted = true;
+      const ws = join(dir, 'ws');
+      materializeTaskWorkspace(t4, ws, { 'out/pipeline.excalidraw': JSON.stringify(doc) });
+      const res = runSeparateVerifier(t4, ws);
+      expect(res.grading.reward.pass).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

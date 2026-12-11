@@ -322,7 +322,8 @@ export function isEligibleTrial(card: TrialScorecard): boolean {
     card.executed &&
     !card.efficiency.infra_error &&
     card.efficiency.error_class !== 'cap_stopped' &&
-    card.efficiency.error_class !== 'infra_error'
+    card.efficiency.error_class !== 'infra_error' &&
+    card.efficiency.error_class !== 'model_error'
   );
 }
 
@@ -346,6 +347,7 @@ export function isEffectivePass(card: TrialScorecard): boolean {
     card.outcome.pass &&
     card.efficiency.error_class !== 'harness_error' &&
     card.efficiency.error_class !== 'infra_error' &&
+    card.efficiency.error_class !== 'model_error' &&
     card.efficiency.error_class !== 'cap_stopped'
   );
 }
@@ -385,6 +387,7 @@ export function buildTrialScorecard(input: {
     grading.reward.pass &&
     efficiency.error_class !== 'harness_error' &&
     efficiency.error_class !== 'infra_error' &&
+    efficiency.error_class !== 'model_error' &&
     efficiency.error_class !== 'cap_stopped';
 
   return {
@@ -510,6 +513,7 @@ export function aggregateBucketMatrix(scorecards: readonly TrialScorecard[]): Bu
       mean_wall_ms: n > 0 ? Math.round(eligible.reduce((a, r) => a + r.efficiency.wall_ms, 0) / n) : null,
       cap_stopped_count: allRows.filter((r) => !r.executed || r.efficiency.error_class === 'cap_stopped').length,
       infra_error_count: allRows.filter((r) => r.executed && (r.efficiency.infra_error || r.efficiency.error_class === 'infra_error')).length,
+      model_error_count: allRows.filter((r) => r.executed && r.efficiency.error_class === 'model_error').length,
       timeout_count: allRows.filter((r) => r.executed && r.efficiency.error_class === 'timeout').length,
       harness_error_count: allRows.filter((r) => r.executed && r.efficiency.error_class === 'harness_error').length,
       regressive_flips_total: flipVals.length > 0 ? flipVals.reduce((a, b) => a + b, 0) : null,
