@@ -26,7 +26,10 @@ import {
   checkQmNodeImagePin,
   DEFAULT_RETRY_SETTLE_WAIT_MS,
   finalizeKey,
+  LEGACY_UNPINNED_QM_PINS,
+  prepareWindowBuildRecipe,
   qmNodeImageTag,
+  unbindTrialSlots,
   waitForProxySettlement,
   weekHarnessDockerfile,
   weekQmDockerfile,
@@ -556,6 +559,123 @@ describe('proxy timeout-settlement wait and fail-closed reservation hygiene', ()
     } finally {
       proxyZero.stop();
     }
+  });
+
+  test('in-process proxy without a backing lease policy fails closed on waitForSettled', async () => {
+    const proxy = new MeteringProxy();
+    proxy.start();
+    try {
+      const w = await proxy.waitForSettled(0);
+      expect(w.inflight).toBe(0);
+      expect(w.open_entries).toBeNull();
+      expect(w.settled).toBe(false);
+    } finally {
+      proxy.stop();
+    }
+  });
+
+  test('unbindTrialSlots blocks late post-timeout requests while already-accepted in-flight requests still settle', async () => {
+    const d = makeTmp('proxy-unbind-drain-');
+    const ledger = join(d, 'ledger.sqlite');
+    const usage = join(d, 'usage.ndjson');
+    let releaseSlow!: () => void;
+    let upstreamCalls = 0;
+    const up = fakeServer(async (_req, body: any) => {
+      upstreamCalls++;
+      await new Promise<void>((r) => { releaseSlow = r; });
+      return Response.json({ id: 'm1', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ok' }], model: body.model, stop_reason: 'end_turn', usage: { input_tokens: 40, output_tokens: 10 } });
+    });
+    const lease = BudgetRun.openLease({ runId: 'unbind-drain', leaseUsd: 5.00, ledgerPath: ledger, maxOutputTokens: 128_000 });
+    const proxy = new MeteringProxy({
+      upstream: { anthropic: up.url },
+      controlToken: 'ctrl-tok',
+      policy: { lease, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 0, usageLog: usage },
+    });
+    proxy.start();
+    proxy.bind('trial-1', 'trial-1', 'tok-1');
+    try {
+      const inflightReq = fetch(`http://127.0.0.1:${proxy.port}/trial-1/anthropic/v1/messages`, {
+        method: 'POST',
+        headers: { 'x-api-key': 'tok-1', 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 128_000, messages: [{ role: 'user', content: 'slow' }] }),
+      });
+      while (!releaseSlow) await Bun.sleep(10);
+
+      // Unbind the finished trial slot BEFORE draining.
+      await unbindTrialSlots({ proxyUrl: `http://127.0.0.1:${proxy.port}`, token: 'ctrl-tok' }, 'trial-1');
+
+      // Any late request from a winding-down container after unbind must be refused (403), never forwarded or charged.
+      const lateReq = await fetch(`http://127.0.0.1:${proxy.port}/trial-1/anthropic/v1/messages`, {
+        method: 'POST',
+        headers: { 'x-api-key': 'tok-1', 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 128_000, messages: [{ role: 'user', content: 'late' }] }),
+      });
+      expect(lateReq.status).toBe(403);
+      expect(upstreamCalls).toBe(1);
+
+      // Already-accepted in-flight request drains cleanly through waitForProxySettlement and settles.
+      setTimeout(() => releaseSlow(), 60);
+      const settled = await waitForProxySettlement({ proxyUrl: `http://127.0.0.1:${proxy.port}`, token: 'ctrl-tok' }, { timeoutMs: 5_000 });
+      const firstRes = await inflightReq;
+      expect(firstRes.status).toBe(200);
+      expect(settled.ok).toBe(true);
+      expect(settled.settled).toBe(true);
+      expect(settled.open_entries).toBe(0);
+    } finally {
+      releaseSlow?.();
+      proxy.stop();
+      up.stop();
+    }
+  });
+
+  test('chained ARG defaults, blank-line continuations, single-buffer recipe_sha256, and hardcoded legacy QM exemption', () => {
+    // 1. Multi-hop chained ARG defaults and blank-line continuations are caught in both TS and Python.
+    const chainedDf = [
+      'ARG TAG=1.27-bookworm',
+      'ARG A=golang:${TAG}',
+      'ARG B=$A',
+      'ARG EXT',
+      'ARG EXT_CHAIN=$EXT',
+      'ARG CYC_A=$CYC_B',
+      'ARG CYC_B=$CYC_A',
+      'FROM $B',
+      'RUN \\',
+      '',
+      '  --mount=type=bind,from=node:24-bookworm,source=/usr/local/bin/node,target=/mnt/node ls /mnt/node', // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+    ].join('\n') + '\n';
+    const v = findUnpinnedDockerfileRefs(chainedDf);
+    expect(v.map((x) => [x.directive, x.ref])).toEqual([
+      ['FROM', 'golang:1.27-bookworm'], // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
+      ['RUN --mount', 'node:24-bookworm'], // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+    ]);
+    // Pure external ARG chain (no default) remains allowed.
+    expect(findUnpinnedDockerfileRefs('ARG EXT\nARG EXT_CHAIN=$EXT\nFROM $EXT_CHAIN\n')).toEqual([]);
+
+    const pyDir = makeTmp('py-chained-');
+    mkdirSync(join(pyDir, 'w1', 'environment'), { recursive: true });
+    writeFileSync(join(pyDir, 'w1', 'environment', 'Dockerfile'), chainedDf);
+    const pyChk = spawnSync('python3', [join(REPO, 'scripts/week-eng/build-tasks.py'), 'pin-dockerfiles', '--tasks', pyDir, '--check'], {
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() },
+      encoding: 'utf8',
+    });
+    expect(pyChk.status).not.toBe(0);
+    expect(pyChk.stderr).toContain('unpinned FROM golang:1.27-bookworm'); // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
+    expect(pyChk.stderr).toContain('unpinned RUN --mount node:24-bookworm'); // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+
+    // 2. Single-buffer prepareWindowBuildRecipe checks exact raw bytes against recipe_sha256 and pinning.
+    const pinnedContent = 'FROM golang:1.27.4-bookworm@sha256:ce59b414be0b8e5a7f6c9a57bc66c5dc54f125cf95e3a6e6ee23eb79ff7e92dd\n';
+    const bufDir = makeTmp('recipe-buf-');
+    const dfPath = join(bufDir, 'Dockerfile');
+    writeFileSync(dfPath, pinnedContent);
+    const expectedSha = createHash('sha256').update(Buffer.from(pinnedContent)).digest('hex');
+    const prep = prepareWindowBuildRecipe(dfPath, expectedSha);
+    expect(prep.sha256).toBe(expectedSha);
+    expect(new TextDecoder().decode(prep.bytes)).toBe(pinnedContent);
+    expect(() => prepareWindowBuildRecipe(dfPath, '0'.repeat(64))).toThrow('HE-WEEK-005');
+
+    // 3. LEGACY_UNPINNED_QM_PINS holds ONLY the two frozen historical Wave 1-3 pins (never Wave 4+).
+    expect([...LEGACY_UNPINNED_QM_PINS].sort()).toEqual([WEEK_PIN, WEEK_PIN_W3].sort());
+    expect(() => checkQmNodeImagePin('node:24.22.3-bookworm-slim', 'scripts/frontier-harbor/pin-week-eng-2026-12-w4.json')).toThrow('HE-WEEK-005');
   });
 
   test('DEFAULT_RETRY_SETTLE_WAIT_MS and Wave 4 multi-repo 12-ticket lease defaults ($28/$34 Opus, $40/$45 Neon)', () => {

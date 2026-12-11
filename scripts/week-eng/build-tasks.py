@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from datetime import datetime
 from fnmatch import fnmatch
@@ -1340,14 +1341,23 @@ def find_unpinned_dockerfile_refs(text):
     stage_args = {}
     in_stage = False
     bad = []
+    def expand_vars(tok, lookup):
+        cur = tok
+        for _ in range(16):
+            nxt = re.sub(
+                r"\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))",
+                lambda m: lookup(m.group(1) or m.group(2), m.group(0)),
+                cur,
+            )
+            if nxt == cur:
+                break
+            cur = nxt
+        return cur
     def resolve_from_arg(tok):
-        return re.sub(r"\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))", lambda m: global_args.get(m.group(1) or m.group(2), m.group(0)), tok)
+        return expand_vars(tok, lambda k, whole: global_args.get(k, whole))
     def resolve_stage_arg(tok):
-        def repl(m):
-            k = m.group(1) or m.group(2)
-            return stage_args.get(k, global_args.get(k, m.group(0)))
-        return re.sub(r"\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))", repl, tok)
-    phys = text.splitlines()
+        return expand_vars(tok, lambda k, whole: stage_args.get(k, global_args.get(k, whole)))
+    phys = re.split(r"\r?\n", text)
     instructions = []
     i = 0
     while i < len(phys):
@@ -1360,7 +1370,7 @@ def find_unpinned_dockerfile_refs(text):
         while re.search(r"\\[ \t]*$", acc) and i + 1 < len(phys):
             acc = re.sub(r"\\[ \t]*$", " ", acc)
             i += 1
-            while i < len(phys) and re.match(r"^\s*#", phys[i]):
+            while i < len(phys) and re.match(r"^\s*(#.*)?$", phys[i]):
                 i += 1
             if i < len(phys):
                 acc += phys[i].lstrip()
@@ -1374,9 +1384,9 @@ def find_unpinned_dockerfile_refs(text):
                 val = next((g for g in tok.groups()[1:] if g is not None), None)
                 if not in_stage:
                     if val is not None:
-                        global_args[name] = val
+                        global_args[name] = resolve_from_arg(val)
                 elif val is not None:
-                    stage_args[name] = val
+                    stage_args[name] = resolve_stage_arg(val)
                 elif name in global_args:
                     stage_args[name] = global_args[name]
             continue
@@ -1425,7 +1435,8 @@ def pin_dockerfiles(args):
     pending_writes = []
     unpinned = []
     for df in files:
-        orig = df.read_text()
+        with open(df, "r", encoding="utf-8", newline="") as fh:
+            orig = fh.read()
         updated = orig
         for floating, pinned in FLOATING_BASE_PINS.items():
             updated = re.sub(
@@ -1442,7 +1453,7 @@ def pin_dockerfiles(args):
         if bad:
             unpinned.append((df, bad))
         elif not args.check and updated != orig:
-            pending_writes.append((df, updated))
+            pending_writes.append((df, orig, updated))
     if args.check:
         if unpinned:
             for df, bad in unpinned:
@@ -1456,8 +1467,50 @@ def pin_dockerfiles(args):
             for ln, d, ref in bad:
                 print(f"{df}:{ln}: still unpinned {d} {ref}", file=sys.stderr)
         sys.exit(1)
-    for df, updated in pending_writes:
-        df.write_text(updated)
+    staged = []
+    replaced = []
+    try:
+        for df, orig, updated in pending_writes:
+            fd, tmp_name = tempfile.mkstemp(prefix=".Dockerfile.pin.", dir=str(df.parent))
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(updated)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                try:
+                    os.chmod(tmp_path, df.stat().st_mode & 0o777)
+                except OSError:
+                    pass
+                staged.append((df, orig, tmp_path))
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
+        for df, orig, tmp_path in staged:
+            os.replace(tmp_path, df)
+            replaced.append((df, orig))
+    except Exception:
+        for _, _, tmp_path in staged:
+            tmp_path.unlink(missing_ok=True)
+        for df, orig in reversed(replaced):
+            rb_path = None
+            try:
+                mode = df.stat().st_mode & 0o777
+                fd, rb_name = tempfile.mkstemp(prefix=".Dockerfile.rb.", dir=str(df.parent))
+                rb_path = Path(rb_name)
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(orig)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                try:
+                    os.chmod(rb_path, mode)
+                except OSError:
+                    pass
+                os.replace(rb_path, df)
+            except Exception:
+                if rb_path is not None:
+                    rb_path.unlink(missing_ok=True)
+        raise
     print(f"pinned {len(pending_writes)} of {len(files)} Dockerfile(s)")
     if pending_writes:
         print("note: re-verify window F2P/P2P baselines before preregistering updated Dockerfiles")

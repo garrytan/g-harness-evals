@@ -79,7 +79,7 @@ import { basename, join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
 import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS, type SettlementWaitResult } from '../../runner/proxy/metering-proxy.ts';
-import { assertPinnedDockerfile, checkGo, findUnpinnedDockerfileRefs, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, WEEK_PINS, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
+import { checkGo, findUnpinnedDockerfileRefs, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, WEEK_PIN_W3, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
 const HERE = import.meta.dir;
 const REPO = resolve(HERE, '../..');
@@ -114,8 +114,8 @@ const sha256 = (b: string | Uint8Array) => createHash('sha256').update(b).digest
 const now = () => new Date().toISOString();
 const safeEnv = (): Record<string, string> => ({ PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? homedir(), TZ: 'UTC' });
 
-function sh(cmd: string[], o: { cwd?: string; env?: Record<string, string>; input?: string; log?: string; timeoutMs?: number } = {}): { code: number; out: string } {
-  const p = Bun.spawnSync(cmd, { cwd: o.cwd, env: { ...safeEnv(), ...(o.env ?? {}) }, stdin: o.input === undefined ? 'ignore' : new TextEncoder().encode(o.input), stdout: 'pipe', stderr: 'pipe', timeout: o.timeoutMs });
+function sh(cmd: string[], o: { cwd?: string; env?: Record<string, string>; input?: string | Uint8Array; log?: string; timeoutMs?: number } = {}): { code: number; out: string } {
+  const p = Bun.spawnSync(cmd, { cwd: o.cwd, env: { ...safeEnv(), ...(o.env ?? {}) }, stdin: o.input === undefined ? 'ignore' : typeof o.input === 'string' ? new TextEncoder().encode(o.input) : o.input, stdout: 'pipe', stderr: 'pipe', timeout: o.timeoutMs });
   const out = p.stdout.toString() + p.stderr.toString();
   if (o.log) appendFileSync(o.log, '$ ' + cmd.slice(0, 8).join(' ').slice(0, 240) + '\n' + out + (out.endsWith('\n') || !out ? '' : '\n'));
   return { code: p.exitCode ?? -1, out };
@@ -360,19 +360,37 @@ export function weekSandboxHygiene(repo: string, cutoffCommit: string) {
   return { repo, cutoff_commit: cutoffCommit, skip_clock: false, check_egress: false } as const;
 }
 
+/** Read a window Dockerfile once as raw bytes, verify optional preregistered recipe_sha256 and immutable @sha256 base
+ *  pinning against that exact buffer, and return the bytes + sha256 so tagging and docker build -f - consume the same content. */
+export function prepareWindowBuildRecipe(recipePath: string, expectedSha256?: string): { bytes: Uint8Array; sha256: string } {
+  const bytes = new Uint8Array(readFileSync(recipePath));
+  const digest = sha256(bytes);
+  if (expectedSha256 && digest !== expectedSha256) {
+    throw new Error('HE-WEEK-005 Dockerfile ' + recipePath + ' has sha256 ' + digest + ', not the preregistered ' + expectedSha256);
+  }
+  const violations = findUnpinnedDockerfileRefs(new TextDecoder().decode(bytes));
+  if (violations.length) {
+    const detail = violations.map((v) => 'L' + v.line + ' ' + v.directive + ' ' + v.ref).join(', ');
+    throw new Error('HE-WEEK-005 unpinned base image(s) in ' + recipePath + ': ' + detail + '; pin by immutable @sha256:<64 hex> digest (scripts/week-eng/build-tasks.py pin-dockerfiles)');
+  }
+  return { bytes, sha256: digest };
+}
+
 function buildImages(c: Ctx, win: WeekWindow) {
   const recipe = join(win.dir, win.image.recipe);
+  const expectedRecipeSha = c.plan.prereg.windows.find((w) => w.id === win.window)?.recipe_sha256;
+  let prepared: { bytes: Uint8Array; sha256: string };
   try {
-    assertPinnedDockerfile(recipe);
+    prepared = prepareWindowBuildRecipe(recipe, expectedRecipeSha);
   } catch (e) {
     stop('HE-WEEK-005', (e as Error)?.message ?? String(e));
   }
-  const recipeSha = sha256(readFileSync(recipe, 'utf8')).slice(0, 8);
-  const tag = win.sha256.slice(0, 12) + '-' + recipeSha;
+  const tag = win.sha256.slice(0, 12) + '-' + prepared!.sha256.slice(0, 8);
   const window = 'week-window-' + win.window.toLowerCase() + ':' + tag;
   if (docker(c, ['image', 'inspect', window]).code !== 0) {
     say(c, 'building the window image ' + window);
-    if (docker(c, ['build', '-q', '-t', window, '-f', recipe, resolve(recipe, '..')], 3_600_000).code !== 0) stop('HE-WEEK-005', 'the window image ' + window + ' did not build (run.log)');
+    const r = sh(['docker', 'build', '-q', '-t', window, '-f', '-', resolve(recipe, '..')], { input: prepared!.bytes, log: c.log, timeoutMs: 3_600_000 });
+    if (r.code !== 0) stop('HE-WEEK-005', 'the window image ' + window + ' did not build (run.log)');
   }
   const h = c.pin.harnesses;
   const gmTag = h['gemini-cli'] ? '-gm' + h['gemini-cli'] : '';
@@ -404,10 +422,12 @@ export function assertPinnedQmNodeImage(node: string): void {
   }
 }
 
-const LEGACY_UNPINNED_QM_PINS = new Set<string>(WEEK_PINS);
+/** Frozen historical Wave 1–3 pin files exempted from hard QM node_image @sha256 enforcement.
+ *  Hardcoded independently of WEEK_PINS so adding any Wave 4+ pin to WEEK_PINS enforces @sha256 pinning automatically. */
+export const LEGACY_UNPINNED_QM_PINS: ReadonlySet<string> = new Set<string>([WEEK_PIN, WEEK_PIN_W3]);
 
 /** Enforce @sha256 digest pinning on pin.qm.node_image for all new week pin files, with an explicit warning-only
- *  exemption solely for the two frozen historical Wave 1–3 pin files (WEEK_PINS) so reproducing prior runs still works. */
+ *  exemption solely for the two hardcoded frozen historical Wave 1–3 pin files so reproducing prior runs still works. */
 export function checkQmNodeImagePin(node: string, pinPath: string): { enforced: boolean; warning?: string } {
   const norm = pinPath.replace(/\\/g, '/').replace(/^\.\//, '');
   const isLegacy = [...LEGACY_UNPINNED_QM_PINS].some((p) => norm === p || norm.endsWith('/' + p));
@@ -705,6 +725,27 @@ export interface ProxySettlementWait extends SettlementWaitResult {
 
 /** Wait briefly for any open in-flight requests on the week-run proxy lease to finish settling before retrying a timed-out
  *  ticket or evaluating a between-ticket spend ceiling. Returns in <1 ms when nothing is in flight; never drops open holds. */
+/** Unbind the finished trial's slot before draining settlement so a container still winding down after a Harbor
+ *  timeout cannot open new paid requests after trials.jsonl is written; already-accepted in-flight requests still settle. */
+export async function unbindTrialSlots(
+  s: { brokerUrl?: string; proxyUrl: string; token: string },
+  slot?: string | null,
+): Promise<void> {
+  if (s.brokerUrl) {
+    try { await fetch(s.brokerUrl + '/unbind-all', { method: 'POST', signal: AbortSignal.timeout(10_000) }); } catch { /* broker gone */ }
+  }
+  if (slot) {
+    try {
+      await fetch(s.proxyUrl + '/__proxy/unbind', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-proxy-control': s.token },
+        body: JSON.stringify({ slot }),
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch { /* proxy gone */ }
+  }
+}
+
 export async function waitForProxySettlement(
   s: { proxyUrl: string; token: string },
   opts: { key?: string; timeoutMs?: number } = {},
@@ -1320,8 +1361,11 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const trialName = existsSync(jobDir) ? readdirSync(jobDir).find((d) => existsSync(join(jobDir, d, 'result.json'))) ?? null : null;
   const trialDir = trialName ? join(jobDir, trialName) : null;
   const meterName = trialName ?? (existsSync(jobDir) ? readdirSync(jobDir).find((d) => statSync(join(jobDir, d)).isDirectory()) ?? null : null);
-  // Wait for any in-flight proxy requests to settle BEFORE finalizeKey deletes the key's meter and BEFORE
-  // reconcileTicketMetering writes trials.jsonl, so late-settling timed-out requests record true settled spend
+  // Unbind the finished trial's slot before draining so any container winding down after a Harbor timeout cannot
+  // open new paid requests after settlement completes and trials.jsonl is written.
+  await unbindTrialSlots(o.services, meterName);
+  // Wait for any already-accepted in-flight proxy requests to settle BEFORE finalizeKey deletes the key's meter and
+  // BEFORE reconcileTicketMetering writes trials.jsonl, so late-settling timed-out requests record true settled spend
   // and release lease headroom before any retry attempt or spend-stop check (fail-closed if still open past timeout).
   const settled = await waitForProxySettlement(o.services, { timeoutMs: DEFAULT_RETRY_SETTLE_WAIT_MS });
   if (!settled.ok) {

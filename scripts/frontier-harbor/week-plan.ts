@@ -65,13 +65,17 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
   const stageArgs = new Map<string, string>();
   let inStage = false;
   const violations: DockerfilePinViolation[] = [];
-  const resolveFromArg = (token: string): string =>
-    token.replace(/\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))/g, (whole, braced, bare) => globalArgs.get(braced ?? bare) ?? whole);
-  const resolveStageArg = (token: string): string =>
-    token.replace(/\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))/g, (whole, braced, bare) => {
-      const k = braced ?? bare;
-      return stageArgs.get(k) ?? globalArgs.get(k) ?? whole;
-    });
+  const expandVars = (token: string, lookup: (k: string) => string | undefined): string => {
+    let cur = token;
+    for (let hop = 0; hop < 16; hop++) {
+      const next = cur.replace(/\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))/g, (whole, braced, bare) => lookup(braced ?? bare) ?? whole);
+      if (next === cur) break;
+      cur = next;
+    }
+    return cur;
+  };
+  const resolveFromArg = (token: string): string => expandVars(token, (k) => globalArgs.get(k));
+  const resolveStageArg = (token: string): string => expandVars(token, (k) => stageArgs.get(k) ?? globalArgs.get(k));
   const phys = dockerfileText.split(/\r?\n/);
   const instructions: Array<{ line: number; text: string }> = [];
   for (let i = 0; i < phys.length; i++) {
@@ -82,7 +86,7 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
     while (/\\[ \t]*$/.test(acc) && i + 1 < phys.length) {
       acc = acc.replace(/\\[ \t]*$/, ' ');
       i++;
-      while (i < phys.length && /^\s*#/.test(phys[i]!)) i++;
+      while (i < phys.length && /^\s*(#.*)?$/.test(phys[i]!)) i++;
       if (i < phys.length) acc += phys[i]!.trimStart();
     }
     instructions.push({ line: startLine, text: acc });
@@ -94,9 +98,9 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
         const name = m[1]!;
         const val = m[2] ?? m[3] ?? m[4];
         if (!inStage) {
-          if (val !== undefined) globalArgs.set(name, val);
+          if (val !== undefined) globalArgs.set(name, resolveFromArg(val));
         } else if (val !== undefined) {
-          stageArgs.set(name, val);
+          stageArgs.set(name, resolveStageArg(val));
         } else if (globalArgs.has(name)) {
           stageArgs.set(name, globalArgs.get(name)!);
         }
@@ -349,7 +353,7 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
     if (win.window !== w.id) fail('window ' + w.id + ' has window.json window ' + win.window);
     if (w.window_sha256 && w.window_sha256 !== win.sha256) fail('window ' + w.id + "'s window.json is " + win.sha256 + ', not the preregistered ' + w.window_sha256);
     if (w.recipe_sha256) {
-      const actualRecipeSha = createHash('sha256').update(readFileSync(join(win.dir, win.image.recipe), 'utf8')).digest('hex');
+      const actualRecipeSha = createHash('sha256').update(readFileSync(join(win.dir, win.image.recipe))).digest('hex');
       if (actualRecipeSha !== w.recipe_sha256) fail('window ' + w.id + "'s Dockerfile is " + actualRecipeSha + ', not the preregistered ' + w.recipe_sha256);
     }
     windows[w.id] = p.first_tickets === undefined ? win : { ...win, tickets: win.tickets.slice(0, p.first_tickets) };

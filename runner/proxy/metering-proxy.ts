@@ -890,7 +890,7 @@ export class MeteringProxy {
     const remaining = pending();
     const p = this.options.policy;
     let run: ReturnType<typeof ledgerStatus>['run'] = null;
-    let durableVerified = !p;
+    let durableVerified = false;
     let openEntries: number | null = null;
     if (p) {
       try {
@@ -906,7 +906,7 @@ export class MeteringProxy {
       }
     }
     return {
-      settled: remaining === 0 && durableVerified && (openEntries === null || openEntries === 0),
+      settled: remaining === 0 && durableVerified && openEntries === 0,
       inflight: remaining,
       open_entries: openEntries,
       waited_ms: Math.round(performance.now() - started),
