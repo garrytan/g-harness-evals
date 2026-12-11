@@ -1340,9 +1340,26 @@ def find_unpinned_dockerfile_refs(text):
     bad = []
     def resolve_arg(tok):
         return re.sub(r"\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))", lambda m: args.get(m.group(1) or m.group(2), m.group(0)), tok)
-    for idx, raw in enumerate(text.splitlines(), 1):
-        if re.match(r"^\s*(#|$)", raw):
+    phys = text.splitlines()
+    instructions = []
+    i = 0
+    while i < len(phys):
+        first = phys[i]
+        if re.match(r"^\s*(#|$)", first):
+            i += 1
             continue
+        start_line = i + 1
+        acc = first
+        while re.search(r"\\[ \t]*$", acc) and i + 1 < len(phys):
+            acc = re.sub(r"\\[ \t]*$", " ", acc)
+            i += 1
+            while i < len(phys) and re.match(r"^\s*#", phys[i]):
+                i += 1
+            if i < len(phys):
+                acc += phys[i].lstrip()
+        instructions.append((start_line, acc))
+        i += 1
+    for idx, raw in instructions:
         m_arg = re.match(r"^\s*ARG\s+([A-Za-z0-9_]+)=(.+)$", raw, re.I)
         if m_arg:
             args[m_arg.group(1)] = m_arg.group(2).strip().strip('"').strip("'")
@@ -1380,7 +1397,13 @@ def find_unpinned_dockerfile_refs(text):
 
 def pin_dockerfiles(args):
     root = Path(args.tasks)
+    if not root.is_dir():
+        print(f"error: tasks directory does not exist: {root}", file=sys.stderr)
+        sys.exit(1)
     files = sorted(root.glob("*/environment/Dockerfile"))
+    if not files:
+        print(f"error: no */environment/Dockerfile found under {root}", file=sys.stderr)
+        sys.exit(1)
     changed = 0
     unpinned = []
     for df in files:

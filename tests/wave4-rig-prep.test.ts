@@ -4,6 +4,7 @@
 // accounting, and Wave 4 multi-repo 12-ticket lease defaults. Keyless: fake HTTP upstream only, zero paid API calls.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
@@ -14,7 +15,10 @@ import {
   assertPinnedDockerfile,
   defaultWave4WeekCellLease,
   findUnpinnedDockerfileRefs,
+  loadWeekPlan,
   WAVE4_WEEK_LEASE_DEFAULTS,
+  WEEK_PIN_W3,
+  WEEK_SCHEMA,
 } from '../scripts/frontier-harbor/week-plan.ts';
 import {
   assertPinnedQmNodeImage,
@@ -93,6 +97,11 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
       'RUN --mount=type=bind,from=node:24-bookworm,source=/usr/local/bin/node,target=/mnt/node ls /mnt/node',
       'RUN --mount=type=bind,from=deps,source=/go/pkg/mod,target=/mnt/mod ls /mnt/mod',
       'COPY --from=deps /go/pkg/mod /go/pkg/mod',
+      'COPY --chown=1:1 \\',
+      '  --from=node:24-bookworm /usr/local/bin/node /tmp/n',
+      'RUN --mount=type=cache,target=/c \\',
+      '  # comment inside continuation',
+      '  --mount=type=bind,from=python:3.13-bookworm,source=/a,target=/b ls /b',
     ].join('\n');
     expect(findUnpinnedDockerfileRefs(invalid)).toEqual([
       { line: 3, directive: 'FROM', ref: 'golang:1.27-bookworm' }, // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
@@ -102,6 +111,8 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
       { line: 7, directive: 'FROM', ref: 'node:24.24.0-bookworm@sha256:short' },
       { line: 8, directive: 'COPY --from', ref: 'node:24-bookworm' }, // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
       { line: 9, directive: 'RUN --mount', ref: 'node:24-bookworm' }, // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      { line: 12, directive: 'COPY --from', ref: 'node:24-bookworm' }, // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      { line: 14, directive: 'RUN --mount', ref: 'python:3.13-bookworm' }, // pregate-literal: PY_IMAGE=python:3.13-bookworm intentional floating-tag input under test
     ]);
 
     const d = makeTmp('df-pin-');
@@ -161,14 +172,21 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
       'import importlib.util, json, sys',
       'spec = importlib.util.spec_from_file_location("bt", sys.argv[1])',
       'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
-      'df = "ARG REG=docker.io\\nFROM ${REG}/library/golang:1.27-bookworm AS d\\nRUN --mount=type=bind,from=node:24-bookworm,source=/a,target=/b ls\\nRUN --mount=type=bind,from=d,source=/a,target=/b ls\\n"',
+      'df = "ARG REG=docker.io\\nFROM ${REG}/library/golang:1.27-bookworm AS d\\nRUN --mount=type=bind,from=node:24-bookworm,source=/a,target=/b ls\\nRUN --mount=type=bind,from=d,source=/a,target=/b ls\\nCOPY --chown=1:1 \\\\ \\n  --from=node:24-bookworm /a /b\\nRUN \\\\ \\n  # mid comment\\n  --mount=type=bind,from=python:3.13-bookworm,source=/a,target=/b ls\\n"',
       'print(json.dumps(m.find_unpinned_dockerfile_refs(df)))',
     ].join('\n'), script], { env, encoding: 'utf8' });
     expect(pyEdge.status, pyEdge.stderr).toBe(0);
     expect(JSON.parse(pyEdge.stdout)).toEqual([
       [2, 'FROM', 'docker.io/library/golang:1.27-bookworm'],
       [3, 'RUN --mount', 'node:24-bookworm'], // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      [5, 'COPY --from', 'node:24-bookworm'], // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      [7, 'RUN --mount', 'python:3.13-bookworm'], // pregate-literal: PY_IMAGE=python:3.13-bookworm intentional floating-tag input under test
     ]);
+    const missingDir = spawnSync('python3', [script, 'pin-dockerfiles', '--tasks', join(root, 'does-not-exist'), '--check'], { env, encoding: 'utf8' });
+    expect(missingDir.status).toBe(1);
+    const emptyDir = makeTmp('week-pin-empty-');
+    const emptyRes = spawnSync('python3', [script, 'pin-dockerfiles', '--tasks', emptyDir, '--check'], { env, encoding: 'utf8' });
+    expect(emptyRes.status).toBe(1);
     const after = spawnSync('python3', [script, 'pin-dockerfiles', '--tasks', root, '--check'], { env, encoding: 'utf8' });
     expect(after.status, after.stderr).toBe(0);
     const nitroDf = readFileSync(join(root, 'nitro-2026-11-01/environment/Dockerfile'), 'utf8');
@@ -209,6 +227,50 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
     expect(qmNodeImageTag('node:24.22.3-bookworm-slim')).toBe('24.22.3-bookworm-slim');
     expect(() => assertPinnedQmNodeImage(pinnedNode)).not.toThrow();
     expect(() => assertPinnedQmNodeImage('node:24.22.3-bookworm-slim')).toThrow('HE-WEEK-005');
+  });
+
+  test('loadWeekPlan enforces optional preregistered recipe_sha256 against the window Dockerfile', () => {
+    const d = makeTmp('week-recipe-sha-');
+    const winDir = join(d, 'win');
+    mkdirSync(join(winDir, 'environment'), { recursive: true });
+    mkdirSync(join(winDir, 'tests', 'hidden'), { recursive: true });
+    mkdirSync(join(winDir, 'tickets'), { recursive: true });
+    mkdirSync(join(winDir, 'bundles'), { recursive: true });
+    const recipePath = join(winDir, 'environment', 'Dockerfile');
+    writeFileSync(recipePath, 'FROM scratch\n');
+    writeFileSync(join(winDir, 'tests', 'test.sh'), '#!/bin/bash\n');
+    writeFileSync(join(winDir, 'tickets', 't1.md'), 'ticket\n');
+    writeFileSync(join(winDir, 'tests', 'hidden', 'h1.py'), '');
+    writeFileSync(join(winDir, 'bundles', 'b1.bundle'), '');
+    writeFileSync(join(winDir, 'window.json'), JSON.stringify({
+      window: 'win', repo: 'repo', url: 'https://example.com/r.git', licence: 'MIT', kind: 'test', workdir: '/work/repo',
+      image: { recipe: 'environment/Dockerfile' }, install: 'true',
+      tickets: [{ k: 1, ticket_id: 'win-t1', merge_commit: '1'.repeat(40), base_commit: 'f'.repeat(40), instruction_ref: 'tickets/t1.md', hidden_test_files: ['hidden/h1.py'], f2p: ['t::x'], p2p_cmd: 'pytest' }],
+    }));
+    const trueRecipeSha = createHash('sha256').update(readFileSync(recipePath, 'utf8')).digest('hex');
+    const writePlan = (recipeSha: string) => {
+      const p = join(d, 'plan.json');
+      writeFileSync(p, JSON.stringify({
+        schema: WEEK_SCHEMA,
+        run_id: 'recipe-sha-check',
+        pin: WEEK_PIN_W3,
+        windows: [{ id: 'win', dir: winDir, recipe_sha256: recipeSha }],
+        runs_per_window: 1,
+        cells: [{ id: 'cc-plain', harness: 'claude-code', model: 'anthropic:claude-opus-5-5', arm: 'plain' }],
+        lease_usd_per_week_run: 28,
+        lease_headroom_usd: 6,
+        cap_usd: 50,
+        reserve_usd: 5,
+        agent_timeout_sec: 300,
+        verifier_timeout_sec: 120,
+        shards: [{ name: 's1', week_runs: ['cc-plain/win/r1'] }],
+      }));
+      return p;
+    };
+    expect(() => loadWeekPlan(writePlan(trueRecipeSha))).not.toThrow();
+    expect(() => loadWeekPlan(writePlan('0'.repeat(64)))).toThrow('not the preregistered');
+    rmSync(recipePath);
+    expect(() => loadWeekPlan(writePlan(trueRecipeSha))).toThrow('HE-WEEK-001');
   });
 });
 
@@ -388,6 +450,37 @@ describe('proxy timeout-settlement wait and fail-closed reservation hygiene', ()
       releaseSlow?.();
       proxy.stop();
       up.stop();
+    }
+  });
+
+  test('waitForSettled reports settled: false when SQLite holds an open reservation even with zero active handlers', async () => {
+    const d = makeTmp('proxy-resumed-open-');
+    const ledger = join(d, 'ledger.sqlite');
+    const usage = join(d, 'usage.ndjson');
+    const lease1 = BudgetRun.openLease({ runId: 'resumed-open', leaseUsd: 5.00, ledgerPath: ledger, maxOutputTokens: 128_000 });
+    // Leave one durable reservation open in SQLite (as if an earlier proxy crashed or settlement failed).
+    const openEntryId = lease1.reserve(2.75, 'anthropic:claude-opus-5-5 /v1/messages [ticket-1]');
+    expect(openEntryId.length).toBeGreaterThan(0);
+    // Start a fresh proxy on the same resumed lease: 0 active in-memory handlers, but SQLite still holds the open entry.
+    const lease2 = BudgetRun.openLease({ runId: 'resumed-open', leaseUsd: 5.00, ledgerPath: ledger, maxOutputTokens: 128_000 });
+    const proxy = new MeteringProxy({
+      upstream: { anthropic: 'http://127.0.0.1:1' },
+      policy: { lease: lease2, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 0, usageLog: usage },
+    });
+    proxy.start();
+    try {
+      const leaseWide = await proxy.waitForSettled(0);
+      expect(leaseWide.inflight).toBe(0);
+      expect(leaseWide.settled).toBe(false);
+      expect(leaseWide.inflight_reserved_usd).toBeGreaterThan(2.5);
+      const keyedOpen = await proxy.waitForSettled(0, 'ticket-1');
+      expect(keyedOpen.inflight).toBe(0);
+      expect(keyedOpen.settled).toBe(false);
+      const keyedClean = await proxy.waitForSettled(0, 'ticket-2');
+      expect(keyedClean.inflight).toBe(0);
+      expect(keyedClean.settled).toBe(true);
+    } finally {
+      proxy.stop();
     }
   });
 

@@ -177,7 +177,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { boundedInputTokens, BudgetExceededError, BudgetRun, DEFAULT_MAX_OUTPUT_TOKENS, extractEncryptedThinking, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, PROXY_BPE_SAFETY_FACTOR, readBody, reservationUsd, SIGNATURE_BYTES_PER_TOKEN, sseIncomplete, sseUsage, stopReached, streamUsageCost, stripEncryptedThinking, unbilledAnswer, usageCost, type BudgetAllowance, type UnbilledAnswer } from '../ledger/budget-ledger.ts';
+import { boundedInputTokens, BudgetExceededError, BudgetRun, DEFAULT_MAX_OUTPUT_TOKENS, extractEncryptedThinking, geminiStreamIncomplete, jsonOrNull, ledgerStatus, priceRequest, PROXY_BPE_SAFETY_FACTOR, readBody, readLedgerKeySpend, reservationUsd, SIGNATURE_BYTES_PER_TOKEN, sseIncomplete, sseUsage, stopReached, streamUsageCost, stripEncryptedThinking, unbilledAnswer, usageCost, type BudgetAllowance, type UnbilledAnswer } from '../ledger/budget-ledger.ts';
 
 export { boundedInputTokens, extractEncryptedThinking, PROXY_BPE_SAFETY_FACTOR, SIGNATURE_BYTES_PER_TOKEN, sseIncomplete, sseUsage, stripEncryptedThinking };
 import { findLeaks } from './sanitize.ts';
@@ -889,8 +889,11 @@ export class MeteringProxy {
     const remaining = pending();
     const p = this.options.policy;
     const run = p ? ledgerStatus({ ledgerPath: p.lease.ledgerPath, runId: p.lease.runId }).run : null;
+    const openEntries = p
+      ? (key ? readLedgerKeySpend(p.lease.ledgerPath, p.lease.runId, key).open : ((run?.inflight_reserved_usd ?? 0) > 0 ? 1 : 0))
+      : 0;
     return {
-      settled: remaining === 0,
+      settled: remaining === 0 && openEntries === 0,
       inflight: remaining,
       waited_ms: Math.round(performance.now() - started),
       inflight_reserved_usd: run?.inflight_reserved_usd ?? null,

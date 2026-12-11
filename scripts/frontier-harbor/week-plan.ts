@@ -63,10 +63,22 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
   const violations: DockerfilePinViolation[] = [];
   const resolveArg = (token: string): string =>
     token.replace(/\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))/g, (whole, braced, bare) => args.get(braced ?? bare) ?? whole);
-  const lines = dockerfileText.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i]!;
-    if (/^\s*(#|$)/.test(raw)) continue;
+  const phys = dockerfileText.split(/\r?\n/);
+  const instructions: Array<{ line: number; text: string }> = [];
+  for (let i = 0; i < phys.length; i++) {
+    const first = phys[i]!;
+    if (/^\s*(#|$)/.test(first)) continue;
+    const startLine = i + 1;
+    let acc = first;
+    while (/\\[ \t]*$/.test(acc) && i + 1 < phys.length) {
+      acc = acc.replace(/\\[ \t]*$/, ' ');
+      i++;
+      while (i < phys.length && /^\s*#/.test(phys[i]!)) i++;
+      if (i < phys.length) acc += phys[i]!.trimStart();
+    }
+    instructions.push({ line: startLine, text: acc });
+  }
+  for (const { line, text: raw } of instructions) {
     const argMatch = raw.match(/^\s*ARG\s+([A-Za-z0-9_]+)=(.+)$/i);
     if (argMatch) {
       args.set(argMatch[1]!, argMatch[2]!.trim().replace(/^["']|["']$/g, ''));
@@ -86,7 +98,7 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
         && !PURE_ARG_REF_RE.test(resolved)
         && !PINNED_IMAGE_DIGEST_RE.test(resolved)
       ) {
-        violations.push({ line: i + 1, directive: 'FROM', ref: resolved });
+        violations.push({ line, directive: 'FROM', ref: resolved });
       }
       continue;
     }
@@ -95,7 +107,7 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
         const ref = resolveArg(copyMatch[1]!);
         if (stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || ref.startsWith('harness-eval/') || PURE_ARG_REF_RE.test(ref)) continue;
         if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
-          violations.push({ line: i + 1, directive: 'COPY --from', ref });
+          violations.push({ line, directive: 'COPY --from', ref });
         }
       }
       continue;
@@ -108,7 +120,7 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
           const ref = resolveArg(fm[1]!);
           if (ref.toLowerCase() === 'scratch' || stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || ref.startsWith('harness-eval/') || PURE_ARG_REF_RE.test(ref)) continue;
           if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
-            violations.push({ line: i + 1, directive: 'RUN --mount', ref });
+            violations.push({ line, directive: 'RUN --mount', ref });
           }
         }
       }
@@ -316,8 +328,7 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
     if (win.window !== w.id) fail('window ' + w.id + ' has window.json window ' + win.window);
     if (w.window_sha256 && w.window_sha256 !== win.sha256) fail('window ' + w.id + "'s window.json is " + win.sha256 + ', not the preregistered ' + w.window_sha256);
     if (w.recipe_sha256) {
-      const recipePath = join(win.dir, win.image.recipe);
-      const actualRecipeSha = existsSync(recipePath) ? createHash('sha256').update(readFileSync(recipePath, 'utf8')).digest('hex') : 'missing';
+      const actualRecipeSha = createHash('sha256').update(readFileSync(join(win.dir, win.image.recipe), 'utf8')).digest('hex');
       if (actualRecipeSha !== w.recipe_sha256) fail('window ' + w.id + "'s Dockerfile is " + actualRecipeSha + ', not the preregistered ' + w.recipe_sha256);
     }
     windows[w.id] = p.first_tickets === undefined ? win : { ...win, tickets: win.tickets.slice(0, p.first_tickets) };

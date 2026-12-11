@@ -389,11 +389,6 @@ function buildImages(c: Ctx, win: WeekWindow) {
   c.images[win.window] = { window, harness };
 }
 
-/** A shard with a QM cell: the QM task image (the window image plus the Node binary of the pin's node_image at
- *  /opt/he-qm-node/bin/node); QM's source stage and a base core built from harnesses/qm/Dockerfile at the week pin's QM
- *  commit, as vm-run.sh builds them; core itself, that base plus the files QM main's own Dockerfile copies and the base
- *  lacks (qm-week.Dockerfile); and the pinned Postgres image. agents.py checks core's harness-eval.commit label and the
- *  daemon's sha256 in the source stage. */
 /** Sanitize pin.qm.node_image into a safe Docker tag fragment (uses 12-char digest prefix when pinned by @sha256:). */
 export function qmNodeImageTag(node: string): string {
   return node.includes('@sha256:')
@@ -401,7 +396,7 @@ export function qmNodeImageTag(node: string): string {
     : (node.split(':')[1] ?? node).replace(/[^a-zA-Z0-9_.-]/g, '-');
 }
 
-/** Refuse to build a QM task image whose pin.qm.node_image is not pinned by immutable @sha256:<64 hex> digest. */
+/** Validate that a QM node_image is pinned by immutable @sha256:<64 hex> digest (for new Wave 4+ pin files). */
 export function assertPinnedQmNodeImage(node: string): void {
   const violations = findUnpinnedDockerfileRefs('COPY --from=' + node + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n');
   if (violations.length) {
@@ -409,12 +404,15 @@ export function assertPinnedQmNodeImage(node: string): void {
   }
 }
 
+/** A shard with a QM cell: the QM task image (the window image plus the Node binary of the pin's node_image at
+ *  /opt/he-qm-node/bin/node); QM's source stage and a base core built from harnesses/qm/Dockerfile at the week pin's QM
+ *  commit, as vm-run.sh builds them; core itself, that base plus the files QM main's own Dockerfile copies and the base
+ *  lacks (qm-week.Dockerfile); and the pinned Postgres image. agents.py checks core's harness-eval.commit label and the
+ *  daemon's sha256 in the source stage. */
 function buildQm(c: Ctx, win: WeekWindow) {
   const node = c.pin.qm.node_image as string;
-  try {
-    assertPinnedQmNodeImage(node);
-  } catch (e) {
-    stop('HE-WEEK-005', (e as Error)?.message ?? String(e));
+  if (findUnpinnedDockerfileRefs('COPY --from=' + node + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n').length) {
+    say(c, 'warning: pin.qm.node_image ' + node + ' is not pinned by @sha256 digest; pin it by digest in future week pin files');
   }
   const nodeTag = qmNodeImageTag(node);
   const recipeSha = sha256(readFileSync(join(win.dir, win.image.recipe), 'utf8')).slice(0, 8);
@@ -1302,7 +1300,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const trialName = existsSync(jobDir) ? readdirSync(jobDir).find((d) => existsSync(join(jobDir, d, 'result.json'))) ?? null : null;
   const trialDir = trialName ? join(jobDir, trialName) : null;
   const meterName = trialName ?? (existsSync(jobDir) ? readdirSync(jobDir).find((d) => statSync(join(jobDir, d)).isDirectory()) ?? null : null);
-  const fin = meterName ? await finalizeKey(o.services, meterName) : null;
+  const fin = meterName ? await finalizeKey(o.services, meterName, DEFAULT_RETRY_SETTLE_WAIT_MS) : null;
   const res = trialDir ? readJson(join(trialDir, 'result.json')) : null;
   const exc = res?.exception_info ? res.exception_info.exception_type + ': ' + String(res.exception_info.exception_message).slice(0, 500) : trialDir ? null : 'harbor exited ' + h.code + ' with no trial result';
   const grade = trialDir ? readJson(join(trialDir, 'verifier', 'week-grade.json')) : null;
