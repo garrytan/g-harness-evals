@@ -370,6 +370,15 @@ export function buildIncompleteTicketRow(
   };
 }
 
+/** Determine container OOMKilled from authoritative container-infra.json when present; fall back only to explicit positive OOMKilled=true signal in exception text. */
+export function detectWeekOomKilled(
+  containerInfra: { oom_killed?: unknown } | null | undefined,
+  exc: string | null | undefined,
+): boolean {
+  if (typeof containerInfra?.oom_killed === 'boolean') return containerInfra.oom_killed;
+  return typeof exc === 'string' && /\bOOMKilled\s*[:=]\s*true\b/i.test(exc);
+}
+
 export function isGrade(g: unknown): g is WeekGrade {
   const x = g as WeekGrade;
   return !!x && typeof x.ticket_id === 'string' && typeof x.f2p?.passed === 'boolean' && Array.isArray(x.f2p?.failing) && Array.isArray(x.p2p?.new_failures)
@@ -1502,7 +1511,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     catch (e) { ledgerError = ((e as Error)?.message ?? String(e)).slice(0, 200); }
   }
   const containerInfra = trialDir ? readJson(join(trialDir, 'agent', 'container-infra.json')) : null;
-  const oomKilled = Boolean(containerInfra?.oom_killed === true || (typeof exc === 'string' && /\bOOMKilled\b/i.test(exc)));
+  const oomKilled = detectWeekOomKilled(containerInfra, exc);
   const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length, oomKilled), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError, settleNote });
   const cls = metered.cls;
   const stopped = cls.status === 'safety_stop';

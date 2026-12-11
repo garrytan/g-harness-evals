@@ -29,9 +29,9 @@ import {
   type WeekGradeLike,
 } from '../runner/eval-axes.ts';
 import { INFRA_CLASSES, type WeekTicketTrial } from '../runner/contracts.ts';
-import { dockerRunArgs, type DockerHarnessOptions } from '../runner/trial/docker.ts';
+import { composeOverride, dockerRunArgs, type DockerHarnessOptions } from '../runner/trial/docker.ts';
 import { trialTermination } from '../runner/trial/trial.ts';
-import { buildIncompleteTicketRow, classify, taskToml, weekContainerResources } from '../scripts/frontier-harbor/week.ts';
+import { buildIncompleteTicketRow, classify, detectWeekOomKilled, taskToml, weekContainerResources } from '../scripts/frontier-harbor/week.ts';
 import {
   aggregateArmTrials,
   buildFullGraderDockerArgs,
@@ -1010,6 +1010,92 @@ describe('Eval Upgrade 1 — pre-landing review regression guards', () => {
       const out = JSON.parse(res.stdout.trim());
       expect(out.ex).toBe(137);
       expect(out.oom).toBe(true);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('computeWeekTrajectory retention_rate uses full baseline_size denominator instead of broken-only IDs', () => {
+    const cleanTicket1: WeekGradeLike = {
+      ticket_id: 'T1',
+      solved: true,
+      f2p: { passed: true, failing: [], total: 2, passed_count: 2 },
+      p2p: { new_failures: [], deleted: [], baseline_size: 1995 },
+      diff_files: ['a.ts'],
+    };
+    expect(computeWeekTrajectory([], cleanTicket1, 'T1').retention_rate).toBe(1);
+
+    const oneBreakTicket1: WeekGradeLike = {
+      ...cleanTicket1,
+      solved: false,
+      p2p: { new_failures: ['test_one'], deleted: [], baseline_size: 1995 },
+    };
+    const traj = computeWeekTrajectory([], oneBreakTicket1, 'T1');
+    expect(traj.regressive_flips).toBe(1);
+    expect(traj.retention_rate).toBe(Number((1994 / 1995).toFixed(4)));
+
+    // Without baseline_size and with no prior tickets, retention_rate must stay null (never 0 from broken-only IDs).
+    const noBaselineSize: WeekGradeLike = {
+      ...cleanTicket1,
+      solved: false,
+      p2p: { new_failures: ['test_one'], deleted: [] },
+    };
+    expect(computeWeekTrajectory([], noBaselineSize, 'T1').retention_rate).toBeNull();
+  });
+
+  test('detectWeekOomKilled trusts structured containerInfra.oom_killed=false over exception text', () => {
+    expect(detectWeekOomKilled({ oom_killed: false }, 'diagnostic mentioned OOMKilled: true in log')).toBe(false);
+    expect(detectWeekOomKilled({ oom_killed: true }, null)).toBe(true);
+    expect(detectWeekOomKilled(null, 'diagnostic mentioned OOMKilled: false')).toBe(false);
+    expect(detectWeekOomKilled(null, 'container exited OOMKilled=true')).toBe(true);
+  });
+
+  test('composeOverride & startComposeHarness apply symmetric floor-vs-3x limits and inspect OOMKilled via fake docker', () => {
+    const spec = computeContainerResources({ floorMemMb: 2_048, hostCpus: 4, hostRamMb: 16_384 });
+    const yaml = composeOverride({ TZ: 'UTC' }, '/tmp/turns', undefined, { resources: spec, includeCoreResources: true });
+    expect(yaml).toContain(`mem_reservation: ${spec.mem_reservation_mb}m`);
+    expect(yaml).toContain(`mem_limit: ${spec.mem_limit_mb}m`);
+    expect(yaml).toContain(`cpus: ${spec.cpus}`);
+    expect(yaml).toContain('  core:');
+
+    const tmp = mkdtempSync(join(tmpdir(), 'he-compose-oom-'));
+    try {
+      const bin = join(tmp, 'bin');
+      mkdirSync(bin);
+      writeFileSync(join(tmp, 'compose.yaml'), 'services:\n  task:\n    image: fake:1\n  core:\n    image: fake-core:1\n');
+      writeFileSync(
+        join(bin, 'docker'),
+        [
+          '#!/bin/bash',
+          'if [ "$1" = compose ]; then',
+          '  if printf "%s" "$*" | grep -q "ps -aq"; then echo "cid-task"; echo "cid-core"; exit 0; fi',
+          '  exit 0',
+          'fi',
+          'if [ "$1" = inspect ]; then echo "true"; exit 0; fi',
+          'exit 0',
+          '',
+        ].join('\n'),
+      );
+      chmodSync(join(bin, 'docker'), 0o755);
+      const repoRoot = join(import.meta.dir, '..');
+      const probe = [
+        `import { startComposeHarness } from ${JSON.stringify(join(repoRoot, 'runner', 'trial', 'docker.ts'))};`,
+        `import { makeTrialDirs } from ${JSON.stringify(join(repoRoot, 'runner', 'trial', 'harness.ts'))};`,
+        `const dirs = makeTrialDirs(${JSON.stringify(join(tmp, 'trial'))});`,
+        `const h = await startComposeHarness({ harness: 'fake', image: 'fake:1', trialSlug: 'cmp-oom', dirs, env: { TZ: 'UTC' }, composeFile: ${JSON.stringify(join(tmp, 'compose.yaml'))}, stackEnv: {}, timeBudgetS: 60 });`,
+        `await h.stop(0);`,
+        `console.log(JSON.stringify({ oom: h.oomKilled?.() ?? false, limits: h.infraLimits?.() ?? null }));`,
+      ].join(' ');
+      const res = spawnSync(process.execPath, ['-e', probe], {
+        encoding: 'utf8',
+        env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, HOME: tmpdir() },
+        timeout: 15_000,
+      });
+      expect(res.status).toBe(0);
+      const out = JSON.parse(res.stdout.trim());
+      expect(out.oom).toBe(true);
+      expect(out.limits.container_mem_limit_mb).toBeGreaterThan(0);
+      expect(out.limits.container_mem_reservation_mb).toBeGreaterThan(0);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

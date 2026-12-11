@@ -13,7 +13,7 @@
 // onto it: run.ts refuses the cell (HE-NET-001).
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { RunnerError } from '../errors.ts';
@@ -210,10 +210,24 @@ export interface ComposeHarnessOptions extends DockerHarnessOptions {
 
 /** The override file of the sidecar topology: the task service serves turns with the serve environment and the turns
  *  directory; with coreEnv, the core service also gets each of those variables, by name only. */
-export function composeOverride(env: Record<string, string>, turnsDir: string, coreEnv?: Record<string, string>): string {
+export function composeOverride(
+  env: Record<string, string>,
+  turnsDir: string,
+  coreEnv?: Record<string, string>,
+  opts?: { resources?: ContainerResourceSpec; includeCoreResources?: boolean },
+): string {
   const yamlEnv = Object.entries(env).map(([k, v]) => `      ${k}: ${JSON.stringify(v)}`).join('\n');
-  const core = coreEnv && Object.keys(coreEnv).length ? `  core:\n    environment:\n${Object.keys(coreEnv).map((k) => `      ${k}: \${${k}}`).join('\n')}\n` : '';
-  return `# Written by the runner for one multi-user trial: the task service serves turns instead of running once.\nservices:\n  task:\n    command: ["serve"]\n    environment:\n${yamlEnv}\n    volumes:\n      - ${resolve(turnsDir)}:/he-turns\n${core}`;
+  const res = opts?.resources;
+  const resLines = res
+    ? `    mem_reservation: ${res.mem_reservation_mb}m\n    mem_limit: ${res.mem_limit_mb}m\n    cpus: ${res.cpus}\n`
+    : '';
+  const hasCoreEnv = Boolean(coreEnv && Object.keys(coreEnv).length);
+  const coreRes = res && opts?.includeCoreResources ? resLines : '';
+  const core =
+    hasCoreEnv || coreRes
+      ? `  core:\n${coreRes}${hasCoreEnv ? `    environment:\n${Object.keys(coreEnv!).map((k) => `      ${k}: \${${k}}`).join('\n')}\n` : ''}`
+      : '';
+  return `# Written by the runner for one multi-user trial: the task service serves turns instead of running once.\nservices:\n  task:\n${resLines}    command: ["serve"]\n    environment:\n${yamlEnv}\n    volumes:\n      - ${resolve(turnsDir)}:/he-turns\n${core}`;
 }
 
 /** Sidecar topology: the compose stack is the trial. The task service's command becomes `serve`, the turns
@@ -237,8 +251,10 @@ export async function startComposeHarness(opts: ComposeHarnessOptions): Promise<
     if (r.status !== 0) throw new HarnessNotStarted(`${prepare} failed: ${r.stderr.trim().slice(0, 400)}`);
     for (const line of r.stdout.split('\n')) { const eq = line.indexOf('='); if (eq > 0) env[line.slice(0, eq)] = line.slice(eq + 1); }
   }
+  const resources = opts.resources === false ? undefined : (opts.resources ?? computeContainerResources({ floorMemMb: DEFAULT_RUNNER_FLOOR_MEM_MB }));
+  const hasCoreService = existsSync(opts.composeFile) && /^\s+core\s*:/m.test(readFileSync(opts.composeFile, 'utf8'));
   const override = join(opts.dirs.root, 'compose.serve.yaml');
-  writeFileSync(override, composeOverride(opts.env, opts.dirs.turns, opts.coreEnv));
+  writeFileSync(override, composeOverride(opts.env, opts.dirs.turns, opts.coreEnv, { resources, includeCoreResources: hasCoreService }));
   const providerFile = opts.modelProvider ? opts.composeFile.replace(/\.yaml$/, `.${opts.modelProvider}.yaml`) : undefined;
   const compose = ['docker', 'compose', '-f', opts.composeFile, ...(providerFile && existsSync(providerFile) ? ['-f', providerFile] : []), '-f', override, '-p', project];
   const up = await sh([...compose, 'up', '-d', '--no-color'], { env, timeoutMs: (opts.timeBudgetS + 180) * 1000 });
@@ -288,7 +304,11 @@ export async function startComposeHarness(opts: ComposeHarnessOptions): Promise<
     waitReady: (timeoutMs) => pollReady(opts.dirs.logs, timeoutMs, exited),
     exited,
     oomKilled: () => containerOomKilled,
-    infraLimits: () => ({ container_mem_limit_mb: null, container_mem_reservation_mb: null, container_cpus: null }),
+    infraLimits: () => ({
+      container_mem_limit_mb: resources?.mem_limit_mb ?? null,
+      container_mem_reservation_mb: resources?.mem_reservation_mb ?? null,
+      container_cpus: resources?.cpus ?? null,
+    }),
     stop(graceMs) {
       stopped ??= (async () => {
         await halt(graceMs);
@@ -305,6 +325,8 @@ export async function startComposeHarness(opts: ComposeHarnessOptions): Promise<
     async restart(graceMs, readyTimeoutMs) {
       const n = (restarts += 1);
       await halt(graceMs);
+      // Inspect OOMKilled across all compose services before stopping/recreating so mid-trial OOM state is never lost.
+      await inspectComposeOom();
       const task = await sh([...compose, 'logs', '--no-color', 'task'], { env });
       writeFileSync(join(opts.dirs.logs, `docker.before-restart-${n}.log`), `${task.stdout}\n${task.stderr}`);
       clearReady(opts.dirs.logs, n);

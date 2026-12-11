@@ -384,7 +384,48 @@ export function computeWeekTrajectory(
     checkpoints.push({ step: currentTicketId, checks: curChecks });
   }
 
-  return computeRegressiveFlips(checkpoints);
+  const raw = computeRegressiveFlips(checkpoints);
+
+  // Compute retention_rate over the true verified baseline population (p2p.baseline_size) plus
+  // prior-ticket convention/hygiene checks that passed before the final ticket. Never divide by
+  // broken-only p2p IDs (which would falsely yield retention_rate = 0 on 1/1995 regression).
+  const priorPassedIds = new Set<string>();
+  for (const prev of priorGrades) {
+    for (const [cid, conv] of Object.entries(prev.grade.conventions ?? {})) {
+      if (conv.pass === true) priorPassedIds.add('convention:' + cid);
+    }
+    if (prev.grade.test_added === true) priorPassedIds.add('hygiene:test_added');
+  }
+  const regressedPriorIds = raw.regressed_ids.filter((id) => priorPassedIds.has(id));
+  const regressedP2p = currentGrade
+    ? new Set([
+        ...currentGrade.p2p.new_failures.map((id) => 'p2p:' + id),
+        ...currentGrade.p2p.deleted.map((id) => 'p2p-deleted:' + id),
+      ]).size
+    : 0;
+  const declaredBaseline =
+    currentGrade &&
+    typeof currentGrade.p2p.baseline_size === 'number' &&
+    Number.isFinite(currentGrade.p2p.baseline_size) &&
+    currentGrade.p2p.baseline_size >= 0
+      ? Math.max(Math.floor(currentGrade.p2p.baseline_size), regressedP2p)
+      : null;
+
+  let retention_rate: number | null;
+  if (declaredBaseline !== null && declaredBaseline + priorPassedIds.size > 0) {
+    const denom = declaredBaseline + priorPassedIds.size;
+    const regressed = Math.min(denom, regressedP2p + regressedPriorIds.length);
+    retention_rate = round4((denom - regressed) / denom);
+  } else if (priorPassedIds.size > 0 && currentGrade) {
+    retention_rate = round4((priorPassedIds.size - regressedPriorIds.length) / priorPassedIds.size);
+  } else {
+    retention_rate = null;
+  }
+
+  return {
+    ...raw,
+    retention_rate,
+  };
 }
 
 /** Build the 4-axis summary for an Ideal Harness Stage-0/v2 trial. */
