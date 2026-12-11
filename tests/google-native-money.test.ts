@@ -75,25 +75,27 @@ describe('candidateCount on the native google route', () => {
   });
 });
 
-describe('the reservation covers thinking on top of the output limit', () => {
+describe('the reservation covers Gemini combined maxOutputTokens + fail-closed thinkingBudget bounds', () => {
   const NOV = new Date('2026-11-20T12:00:00Z');
   const price = (generationConfig: object) => priceRequest(UPSTREAM.google + '/v1beta/models/gemini-4-carbon:generateContent', { ...contents, generationConfig }, { now: NOV })!.maxOutputTokens;
-  test('a positive thinkingBudget is added to the limit; a budget of 0 adds nothing; -1, a thinkingLevel alone or no thinkingConfig add the model ceiling', () => {
-    expect(price({ maxOutputTokens: 1000, thinkingConfig: { thinkingBudget: 2048 } })).toBe(3048);
+  test('maxOutputTokens caps combined output + thinking; explicit thinkingBudget above maxOutputTokens raises the bound fail-closed; omitted maxOutputTokens reserves the 65,536 ceiling once', () => {
+    expect(price({ maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 2048 } })).toBe(8192);
+    expect(price({ maxOutputTokens: 1000, thinkingConfig: { thinkingBudget: 2048 } })).toBe(2048);
     expect(price({ maxOutputTokens: 1000, thinking_config: { thinking_budget: 0 } })).toBe(1000);
-    expect(price({ maxOutputTokens: 1000, thinkingConfig: { thinkingBudget: -1 } })).toBe(1000 + 65_536);
-    expect(price({ maxOutputTokens: 1000, thinkingConfig: { thinkingLevel: 'HIGH' } })).toBe(1000 + 65_536);
-    expect(price({ maxOutputTokens: 1000 })).toBe(1000 + 65_536);
-    expect(price({})).toBe(65_536 + 65_536);
+    expect(price({ maxOutputTokens: 1000, thinkingConfig: { thinkingBudget: -1 } })).toBe(1000);
+    expect(price({ maxOutputTokens: 1000, thinkingConfig: { thinkingLevel: 'HIGH' } })).toBe(1000);
+    expect(price({ maxOutputTokens: 1000 })).toBe(1000);
+    expect(price({})).toBe(65_536);
   });
 
   const settles = (at: Date, inputUsd: number, outputUsd: number) => async () => {
     const t = leaseProxy();
     try {
       setSystemTime(at);
-      const thought = { promptTokenCount: 10, candidatesTokenCount: 1000, thoughtsTokenCount: 60_000, totalTokenCount: 61_010 };
-      expect((await t.google({ ...contents, generationConfig: { maxOutputTokens: 1000, thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } } }, thought)).status).toBe(200);
-      expect((await t.google({ ...contents, generationConfig: { maxOutputTokens: 1000, thinkingConfig: { thinkingBudget: 2048 } } }, { ...thought, thoughtsTokenCount: 2048 })).status).toBe(200);
+      const longThought = { promptTokenCount: 10, candidatesTokenCount: 1000, thoughtsTokenCount: 60_000, totalTokenCount: 61_010 };
+      const boundedThought = { promptTokenCount: 10, candidatesTokenCount: 300, thoughtsTokenCount: 1748, totalTokenCount: 2058 };
+      expect((await t.google({ ...contents, generationConfig: { maxOutputTokens: 65_536, thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } } }, longThought)).status).toBe(200);
+      expect((await t.google({ ...contents, generationConfig: { maxOutputTokens: 1000, thinkingConfig: { thinkingBudget: 2048 } } }, boundedThought)).status).toBe(200);
       const [level, budget] = t.usage();
       for (const l of [level!, budget!]) {
         expect(l).toMatchObject({ outcome: 'forwarded', charged_reservation: false });

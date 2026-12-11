@@ -318,8 +318,8 @@ describe('input reservation bounds and cryptographic signature exclusion', () =>
       await proxy.finalize('k-gem');
       expect(up.seen[0]!.body.contents[1].parts[0].thoughtSignature).toBe(sig);
       const line = JSON.parse(readFileSync(usage, 'utf8').trim()) as UsageLine;
-      // ~6,144 output ($0.092 at $15/1M) + ~62.7k encrypted-signature input ($0.188 at $3/1M) ≈ $0.28 (NOT $0.84 from 250k raw bytes)
-      expect(line.reserved_usd!).toBeLessThan(0.30);
+      // 4,096 combined output ($0.061 at $15/1M) + ~62.7k encrypted-signature input ($0.188 at $3/1M) ≈ $0.25 (NOT $0.84 from 250k raw bytes)
+      expect(line.reserved_usd!).toBeLessThan(0.27);
       expect(line.reserved_usd!).toBeGreaterThanOrEqual(line.actual_usd!);
       expect(verifyLedger(ledger).ok).toBe(true);
     } finally {
@@ -601,7 +601,8 @@ describe('Google HTTP 200 promptFeedback.blockReason zero-usage $0 settlement vs
         const lines = readFileSync(usage, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as UsageLine);
         expect(lines).toHaveLength(1);
         const line = lines[0]!;
-        expect(line.reserved_usd!).toBeGreaterThan(1.5);
+        expect(line.reserved_usd!).toBeGreaterThan(0.98);
+        expect(line.reserved_usd!).toBeLessThan(1.05);
         expect(line.actual_usd).toBe(0);
         expect(line.input_tokens).toBe(0);
         expect(line.output_tokens).toBe(0);
@@ -793,7 +794,8 @@ describe('Google HTTP 200 promptFeedback.blockReason zero-usage $0 settlement vs
         expect(r2.status).toBe(504);
         const m2 = await proxy.finalize('k-inproc-504');
         expect(m2.unpriced).toBe(1);
-        expect(m2.usd).toBeGreaterThan(1.5);
+        expect(m2.usd).toBeGreaterThan(0.98);
+        expect(m2.usd).toBeLessThan(1.05);
       } finally { proxy.stop(); }
     }
 
@@ -815,6 +817,162 @@ describe('Google HTTP 200 promptFeedback.blockReason zero-usage $0 settlement vs
       expect(s.charged_reservations).toBe(0);
       expect(s.usage_unknown_usd).toBe(0);
       expect(verifyLedger(ledger).ok).toBe(true);
+    }
+  });
+});
+
+describe('Gemini 4 Neon combined maxOutputTokens + thinkingBudget reservation bounds', () => {
+  const NEON_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse';
+
+  test('priceRequest respects combined maxOutputTokens across small/large caps, thinkingLevel, thinkingBudget, and omitted cap', () => {
+    const baseContents = [{ role: 'user', parts: [{ text: 'Fix the billing worker idempotency bug.' }] }];
+    const pSmall = priceRequest(NEON_URL, {
+      contents: baseContents,
+      generationConfig: { maxOutputTokens: 8_192, thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } },
+    })!;
+    expect(pSmall.maxOutputTokens).toBe(8_192);
+    expect(reservationUsd(pSmall)).toBeCloseTo((pSmall.inputTokens * 3 + 8_192 * 15) / 1e6, 9);
+    expect(reservationUsd(pSmall)).toBeLessThan(0.15);
+
+    const pMed = priceRequest(NEON_URL, {
+      contents: baseContents,
+      generationConfig: { maxOutputTokens: 32_768, thinkingConfig: { thinkingLevel: 'HIGH' } },
+    })!;
+    expect(pMed.maxOutputTokens).toBe(32_768);
+    expect(reservationUsd(pMed)).toBeCloseTo((pMed.inputTokens * 3 + 32_768 * 15) / 1e6, 9);
+
+    const pLarge = priceRequest(NEON_URL, {
+      contents: baseContents,
+      generationConfig: { maxOutputTokens: 65_536, thinkingConfig: { thinkingLevel: 'XHIGH' } },
+    })!;
+    expect(pLarge.maxOutputTokens).toBe(65_536);
+
+    // Omitted maxOutputTokens reserves Google's 65,536 synchronous ceiling once (never 131,072).
+    const pOmitted = priceRequest(NEON_URL, {
+      contents: baseContents,
+      generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH' } },
+    })!;
+    expect(pOmitted.maxOutputTokens).toBe(65_536);
+
+    // Explicit thinkingBudget <= maxOutputTokens stays at maxOutputTokens; thinkingBudget > maxOutputTokens raises fail-closed.
+    expect(priceRequest(NEON_URL, {
+      contents: baseContents,
+      generationConfig: { maxOutputTokens: 8_192, thinkingConfig: { thinkingBudget: 0 } },
+    })!.maxOutputTokens).toBe(8_192);
+    expect(priceRequest(NEON_URL, {
+      contents: baseContents,
+      generationConfig: { maxOutputTokens: 8_192, thinkingConfig: { thinkingBudget: -1 } },
+    })!.maxOutputTokens).toBe(8_192);
+    expect(priceRequest(NEON_URL, {
+      contents: baseContents,
+      generationConfig: { maxOutputTokens: 8_192, thinkingConfig: { thinkingBudget: 2_048 } },
+    })!.maxOutputTokens).toBe(8_192);
+    expect(priceRequest(NEON_URL, {
+      contents: baseContents,
+      generationConfig: { maxOutputTokens: 8_192, thinkingConfig: { thinkingBudget: 24_576 } },
+    })!.maxOutputTokens).toBe(24_576);
+    expect(priceRequest(NEON_URL, {
+      contents: baseContents,
+      generationConfig: { thinkingConfig: { thinkingBudget: 100_000 } },
+    })!.maxOutputTokens).toBe(100_000);
+  });
+
+  test('MeteringProxy on Gemini 4 Neon with --max-output-tokens 8192 eliminates $1.12-$1.85 over-reservation while staying fail-closed', async () => {
+    const { ledger, usage } = tmpPaths('neon-8192');
+    const up = fakeHttp(() => Response.json({
+      candidates: [{ content: { role: 'model', parts: [{ text: 'done' }] }, finishReason: 'STOP' }],
+      usageMetadata: {
+        promptTokenCount: 40_000,
+        cachedContentTokenCount: 35_000,
+        candidatesTokenCount: 1_192,
+        thoughtsTokenCount: 7_000,
+        totalTokenCount: 48_192,
+      },
+      modelVersion: 'gemini-4-neon',
+    }));
+    // Tight lease ($1.85) with $0.58 already settled -> $1.27 remaining.
+    // Previously a 40k-token Neon call with maxOutputTokens=8192 reserved ~$1.28-$1.35 and died with HTTP 402.
+    const lease = BudgetRun.openLease({ runId: 'neon-probe-d', leaseUsd: 1.85, ledgerPath: ledger, maxOutputTokens: 8_192 });
+    const prior = lease.reserve(0.58, 'google:gemini-4-neon prior turns');
+    lease.settle(prior, { usd: 0.58, input_tokens: 300_000, output_tokens: 10_000 });
+
+    const proxy = new MeteringProxy({
+      upstream: { google: up.url },
+      policy: { lease, env: { GEMINI_API_KEY: 'placeholder-gem' }, maxOutputTokens: 8_192, usageLog: usage },
+    });
+    proxy.start();
+    proxy.bind('g', 'k-neon', 'tok-neon', ['google:gemini-4-neon']);
+    try {
+      const promptBody = {
+        systemInstruction: { parts: [{ text: 'You are Pi, a coding assistant.\n'.repeat(40) }] },
+        contents: Array.from({ length: 8 }, (_, i) => ({
+          role: i % 2 === 0 ? 'user' : 'model',
+          parts: [
+            { text: 'export function processCharge(event) { return event.idempotencyKey; }\n'.repeat(90) },
+            ...(i % 2 === 1 ? [{ thought: true, text: 'plan', thoughtSignature: 'S'.repeat(4_000) }] : []),
+          ],
+        })),
+        generationConfig: { maxOutputTokens: 8_192, thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } },
+      };
+      const r1 = await fetch(`http://127.0.0.1:${proxy.port}/g/google/v1beta/models/gemini-4-neon:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': 'tok-neon', 'content-type': 'application/json' },
+        body: JSON.stringify(promptBody),
+      });
+      expect(r1.status).toBe(200);
+      await r1.text();
+
+      // Omitted maxOutputTokens inherits proxy cap (8,192) and reserves cleanly without +65,536 surcharge.
+      const r2 = await fetch(`http://127.0.0.1:${proxy.port}/g/google/v1beta/models/gemini-4-neon:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': 'tok-neon', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
+          generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH' } },
+        }),
+      });
+      expect(r2.status).toBe(200);
+      await r2.text();
+      expect(up.seen[1]!.body.generationConfig.maxOutputTokens).toBe(8_192);
+
+      await proxy.finalize('k-neon');
+      const lines = readFileSync(usage, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as UsageLine);
+      expect(lines).toHaveLength(2);
+      // Turn 1: 40k input + 8,192 max output worst-case reserves ~$0.25-$0.35 (never $1.28+) and covers full 8,192 actual output.
+      expect(lines[0]!.reserved_usd!).toBeGreaterThanOrEqual(lines[0]!.actual_usd!);
+      expect(lines[0]!.reserved_usd!).toBeLessThan(0.45);
+      // Turn 2: tiny prompt + 8,192 output reserves ~$0.123-$0.14 (never $1.12+).
+      expect(lines[1]!.reserved_usd!).toBeGreaterThanOrEqual(8_192 * 15 / 1e6);
+      expect(lines[1]!.reserved_usd!).toBeLessThan(0.15);
+
+      // Fail-closed check: a lease with only $0.10 remaining MUST still refuse an 8,192-output request ($0.12288 worst-case output).
+      const { ledger: tightLedger, usage: tightUsage } = tmpPaths('neon-fail-closed');
+      const tightLease = BudgetRun.openLease({ runId: 'neon-tight', leaseUsd: 0.10, ledgerPath: tightLedger, maxOutputTokens: 8_192 });
+      const tightProxy = new MeteringProxy({
+        upstream: { google: up.url },
+        policy: { lease: tightLease, env: { GEMINI_API_KEY: 'placeholder-gem' }, maxOutputTokens: 8_192, usageLog: tightUsage },
+      });
+      tightProxy.start();
+      tightProxy.bind('g', 'k-tight', 'tok-tight', ['google:gemini-4-neon']);
+      try {
+        const beforeCount = up.seen.length;
+        const rRefused = await fetch(`http://127.0.0.1:${tightProxy.port}/g/google/v1beta/models/gemini-4-neon:generateContent`, {
+          method: 'POST',
+          headers: { 'x-goog-api-key': 'tok-tight', 'content-type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+            generationConfig: { maxOutputTokens: 8_192, thinkingConfig: { thinkingLevel: 'HIGH' } },
+          }),
+        });
+        expect(rRefused.status).toBe(402);
+        expect(up.seen.length).toBe(beforeCount);
+      } finally {
+        tightProxy.stop();
+      }
+      expect(verifyLedger(ledger).ok).toBe(true);
+    } finally {
+      proxy.stop();
+      up.stop();
     }
   });
 });

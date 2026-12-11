@@ -1863,23 +1863,23 @@ export function priceRequest(url: string, body: unknown, options: PriceOptions =
     // writes and any long-prompt tier included. max_price keeps OpenRouter off any endpoint dearer than the row, so one
     // above it would leave the reservation short.
     const listed = canonicalLookup(`openrouter:${model}`);
-    let thinking = 0;
+    let effectiveMaxOutputTokens = maxOutputTokens;
     if (model.startsWith('google/')) {
-      thinking = openrouterGeminiThinking(b.reasoning);
+      effectiveMaxOutputTokens = openrouterGeminiOutputTokens(stated.length ? Math.max(...stated) : undefined, b.reasoning);
     } else if (model.startsWith('x-ai/')) {
       const xaiReasoning = ownRow(OPENROUTER_XAI_REASONING_CEILING, model);
       if (xaiReasoning === undefined) {
         throw new BudgetExceededError(`no reasoning ceiling for openrouter:${model} (OPENROUTER_XAI_REASONING_CEILING); cannot bound its reasoning tokens`);
       }
-      thinking = xaiReasoning;
+      effectiveMaxOutputTokens = maxOutputTokens + xaiReasoning;
     }
-    if (!listed) return { provider, model, kind: 'chat', input: maxPrice.prompt, output: maxPrice.completion, inputTokens, maxOutputTokens: maxOutputTokens + thinking };
+    if (!listed) return { provider, model, kind: 'chat', input: maxPrice.prompt, output: maxPrice.completion, inputTokens, maxOutputTokens: effectiveMaxOutputTokens };
     const row = chatRates(listed, options.now);
     if (maxPrice.prompt > row.input || maxPrice.completion > row.output) {
       throw new BudgetExceededError(`OpenRouter request for ${model} sets provider.max_price (${maxPrice.prompt}, ${maxPrice.completion}) above its price row (${row.input}, ${row.output}); cannot bound its cost`);
     }
     return { provider, model, kind: 'chat', input: row.input, output: row.output, cache_read: row.cache_read, ...(row.cache_write !== undefined ? { cache_write: row.cache_write } : {}),
-      rowPriced: true, inputTokens, maxOutputTokens: maxOutputTokens + thinking, ...(row.long ? { long: row.long } : {}) };
+      rowPriced: true, inputTokens, maxOutputTokens: effectiveMaxOutputTokens, ...(row.long ? { long: row.long } : {}) };
   }
   const price = chatPrice(`${provider}:${model}`, options.now);
   if (!price) throw new BudgetExceededError(`no chat price for ${provider}:${model}; cannot reserve its cost`);
@@ -1900,25 +1900,28 @@ const GEMINI_METHOD = /\/models\/([^/:]+):([A-Za-z]+)$/;
 /**
  * Price a Gemini request. The model and method come from the URL path
  * (`/v1beta/models/<model>:<method>`); countTokens and model listings are free.
- * Thinking tokens bill as output, so a generateContent request reserves its
- * output limit (`generationConfig.maxOutputTokens`, else the model's output
- * ceiling) plus a thinking allowance on top: the request's positive
- * `thinkingConfig.thinkingBudget`, none for a budget of 0 (thinking off), and
- * the model's output ceiling otherwise (a dynamic budget of -1, only a
- * `thinkingLevel`, or no thinkingConfig, where the model thinks as much as it
- * chooses). Settling one candidate can then never exceed the reservation.
+ * Google's Gemini API enforces `generationConfig.maxOutputTokens` as a combined
+ * hard ceiling covering both visible candidate tokens and thinking tokens
+ * (`candidatesTokenCount + thoughtsTokenCount <= maxOutputTokens`, defaulting to
+ * Google's 65,536-token synchronous foreground ceiling when omitted;
+ * ai.google.dev/gemini-api/docs/generate-content/thinking#token-limits).
+ * If a legacy request also specifies a positive numeric `thinkingBudget` larger
+ * than `maxOutputTokens`, reserve the larger of the two so reservations remain
+ * fail-closed without double-counting an extra 65,536-token surcharge on every
+ * `thinkingLevel` / dynamic-thinking request.
  */
-/** Google's standard Gemini output limit (65,536 tokens), the thinking allowance when a request does not bound its thinking. */
-const GEMINI_THINKING_CEILING = 65_536;
+/** Google's standard synchronous Gemini combined output+thinking ceiling (65,536 tokens) when maxOutputTokens is omitted. */
+const GEMINI_OUTPUT_CEILING = 65_536;
 
-/** The thinking tokens a Gemini request through OpenRouter may spend beyond its output limit, as priceGemini reserves them on
- *  the direct route, read from the Chat Completions reasoning object (gemini-openrouter.ts translates thinkingConfig to it):
- *  max_tokens as stated (a thinkingBudget), effort none adds nothing (a budget of 0), and anything else (an effort level,
- *  enabled, or no reasoning object, since Gemini 4 models think by default) adds the model's output ceiling. */
-function openrouterGeminiThinking(reasoning: unknown): number {
-  const r = (reasoning ?? {}) as { max_tokens?: unknown; effort?: unknown };
-  if (typeof r.max_tokens === 'number' && r.max_tokens >= 0) return r.max_tokens;
-  return r.effort === 'none' ? 0 : GEMINI_THINKING_CEILING;
+/** Combined output + thinking token reservation for a Gemini model routed through OpenRouter Chat Completions
+ *  (pinned to google-ai-studio, where max_completion_tokens maps to Gemini's combined maxOutputTokens cap).
+ *  Uses the stated output limit (or GEMINI_OUTPUT_CEILING when omitted), raised to any explicit positive
+ *  reasoning.max_tokens budget that exceeds it so reservations remain fail-closed. */
+function openrouterGeminiOutputTokens(statedMax: number | undefined, reasoning: unknown): number {
+  const baseOutput = statedMax ?? GEMINI_OUTPUT_CEILING;
+  const r = (reasoning ?? {}) as { max_tokens?: unknown };
+  const explicitReasoning = typeof r.max_tokens === 'number' && Number.isFinite(r.max_tokens) && r.max_tokens > 0 ? r.max_tokens : 0;
+  return Math.max(baseOutput, explicitReasoning);
 }
 
 function priceGemini(url: string, body: unknown, now?: Date): RequestPrice | null {
@@ -1952,9 +1955,10 @@ function priceGemini(url: string, body: unknown, now?: Date): RequestPrice | nul
   const limit = statedLimits.length ? Math.max(...statedLimits) : undefined;
   const thinking = ((gen.thinkingConfig ?? gen.thinking_config) as Record<string, unknown> | undefined);
   const thinkingBudget = thinking?.thinkingBudget ?? thinking?.thinking_budget;
-  const ceiling = row?.max_output ?? GEMINI_THINKING_CEILING;
-  const thinkingAllowance = typeof thinkingBudget === 'number' && thinkingBudget >= 0 ? thinkingBudget : ceiling;
-  const maxOutputTokens = (typeof limit === 'number' ? limit : ceiling) + thinkingAllowance;
+  const ceiling = row?.max_output ?? GEMINI_OUTPUT_CEILING;
+  const outputLimit = typeof limit === 'number' ? limit : ceiling;
+  const explicitThinkingBudget = typeof thinkingBudget === 'number' && Number.isFinite(thinkingBudget) && thinkingBudget > 0 ? thinkingBudget : 0;
+  const maxOutputTokens = Math.max(outputLimit, explicitThinkingBudget);
   return { provider: 'gemini', model, kind: 'chat', input: price.input, output: price.output, cache_read: price.cache_read, inputTokens, maxOutputTokens, ...(price.long ? { long: price.long } : {}) };
 }
 
