@@ -282,7 +282,7 @@ export function aggregateArmTrials(
     cap_stops: capStops,
     exposure_rates: {
       folding_triggered: rate((t) => t.exposure.folding_triggered),
-      folding_or_compact: rate((t) => t.exposure.folding_triggered || t.exposure.context_compact_called),
+      folding_or_compact: rate((t) => t.exposure.folding_triggered || t.exposure.counts.context_compact_cleared_calls > 0),
       folding_prefix_preserved: rate((t) => t.exposure.counts.folding_prefix_preserved_turns > 0),
       unfold_called: rate((t) => t.exposure.unfold_called),
       budget_warning_triggered: rate((t) => t.exposure.budget_warning_triggered),
@@ -1630,11 +1630,29 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
 
   const zeroCrossContamination = completedTrials.every((t) => {
     const f = t.flags;
-    if (!f.folding && (t.exposure.folding_triggered || t.exposure.unfold_called || t.exposure.context_compact_called || t.exposure.layer_activations.folding > 0)) return false;
+    if (
+      !f.folding &&
+      (t.exposure.folding_triggered ||
+        t.exposure.unfold_called ||
+        t.exposure.context_compact_called ||
+        t.exposure.counts.context_compact_cleared_calls > 0 ||
+        t.exposure.counts.folding_prefix_preserved_turns > 0 ||
+        t.exposure.layer_activations.folding > 0)
+    ) {
+      return false;
+    }
     if (!f.gskills && t.exposure.gskills_resolved) return false;
     if (!f.memoryNotes && t.exposure.layer_activations.memory_notes > 0) return false;
     if (!f.leanReview && t.exposure.lean_review_ran) return false;
-    if (!f.stopGate && (t.exposure.stop_gate_checked || t.exposure.stop_gate_reminded || t.exposure.layer_activations.stop_gate > 0)) return false;
+    if (
+      !f.stopGate &&
+      (t.exposure.stop_gate_checked ||
+        t.exposure.stop_gate_reminded ||
+        t.exposure.counts.stop_gate_errors > 0 ||
+        t.exposure.layer_activations.stop_gate > 0)
+    ) {
+      return false;
+    }
     return true;
   });
 

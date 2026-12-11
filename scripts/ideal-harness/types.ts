@@ -177,6 +177,7 @@ export interface ExposureSummary {
     folding_prefix_preserved_turns: number;
     budget_warnings: number;
     context_compact_calls: number;
+    context_compact_cleared_calls: number;
     unfold_calls: number;
     unfold_hits: number;
     gskills_resolve_calls: number;
@@ -353,11 +354,19 @@ export function parseStopGateCliFromArgv(argv: readonly string[]): Partial<StopG
       const eff = normalizeStopGateEffort(arg.slice('--stop-gate-effort='.length).trim().toLowerCase());
       if (eff) out.effort = eff;
     } else if (arg === '--stop-gate-max-reminds' && i + 1 < argv.length) {
-      const n = Number(argv[++i]);
-      if (Number.isInteger(n) && n >= 0 && n <= 5) out.maxReminds = n;
+      const raw = argv[++i];
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > 5) {
+        throw new Error(`--stop-gate-max-reminds must be an integer between 0 and 5 (got ${raw})`);
+      }
+      out.maxReminds = n;
     } else if (arg.startsWith('--stop-gate-max-reminds=')) {
-      const n = Number(arg.slice('--stop-gate-max-reminds='.length));
-      if (Number.isInteger(n) && n >= 0 && n <= 5) out.maxReminds = n;
+      const raw = arg.slice('--stop-gate-max-reminds='.length);
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > 5) {
+        throw new Error(`--stop-gate-max-reminds must be an integer between 0 and 5 (got ${raw})`);
+      }
+      out.maxReminds = n;
     }
   }
   return out;

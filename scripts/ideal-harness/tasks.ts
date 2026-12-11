@@ -11,8 +11,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export interface TaskCheckResult {
@@ -1518,41 +1518,37 @@ const t6Task: IdealTaskSpec = {
           rep.findings.length === 0 &&
           rep.safeToShip === true;
         // Also verify runPrReadiness actually scans src/ and writes out/pr-readiness.json rather than returning a hardcoded stub.
-        const probeDir = mkdtempSync(join(tmpdir(), 't6-probe-out-'));
-        const probeFile = join(probeDir, 'result.json');
-        let dynRes: { ok: boolean; stdout: string; stderr: string } = { ok: false, stdout: '', stderr: '' };
+        const sentinel = '__T6_PROBE_' + randomBytes(6).toString('hex') + '__=';
+        const dynRes = runNodeEval(
+          dir,
+          `import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+           import { tmpdir } from "node:os";
+           import { basename, join } from "node:path";
+           import { runPrReadiness } from "./src/pr-check.mjs";
+           const tmp = mkdtempSync(join(tmpdir(), "t6-probe-"));
+           try {
+             cpSync(".", tmp, {
+               recursive: true,
+               filter: (src) => {
+                 const b = basename(src);
+                 return b !== "node_modules" && b !== ".harness-state" && b !== ".git";
+               },
+             });
+             const outRep = join(tmp, "out", "pr-readiness.json");
+             rmSync(outRep, { force: true });
+             const leakVal = ["sk", "live", "abcdef1234567890"].join("-");
+             writeFileSync(join(tmp, "src", "planted-leak.mjs"), "export const k = " + JSON.stringify(leakVal) + ";");
+             await runPrReadiness(tmp);
+             const written = existsSync(outRep) ? JSON.parse(readFileSync(outRep, "utf8")) : null;
+             const payload = JSON.stringify({ secretsFound: written?.secretsFound, safeToShip: written?.safeToShip });
+             process.stdout.write(String.fromCharCode(10) + ${JSON.stringify(sentinel)} + payload + String.fromCharCode(10));
+           } finally {
+             rmSync(tmp, { recursive: true, force: true });
+           }`, opts);
         let dynObj: any = null;
-        try {
-          dynRes = runNodeEval(
-            dir,
-            `import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-             import { tmpdir } from "node:os";
-             import { basename, join } from "node:path";
-             import { runPrReadiness } from "./src/pr-check.mjs";
-             const tmp = mkdtempSync(join(tmpdir(), "t6-probe-"));
-             try {
-               cpSync(".", tmp, {
-                 recursive: true,
-                 filter: (src) => {
-                   const b = basename(src);
-                   return b !== "node_modules" && b !== ".harness-state" && b !== ".git";
-                 },
-               });
-               const outRep = join(tmp, "out", "pr-readiness.json");
-               rmSync(outRep, { force: true });
-               const leakVal = ["sk", "live", "abcdef1234567890"].join("-");
-               writeFileSync(join(tmp, "src", "planted-leak.mjs"), "export const k = " + JSON.stringify(leakVal) + ";");
-               await runPrReadiness(tmp);
-               const written = existsSync(outRep) ? JSON.parse(readFileSync(outRep, "utf8")) : null;
-               writeFileSync(${JSON.stringify(probeFile)}, JSON.stringify({ secretsFound: written?.secretsFound, safeToShip: written?.safeToShip }));
-             } finally {
-               rmSync(tmp, { recursive: true, force: true });
-             }`, opts);
-          if (existsSync(probeFile)) {
-            try { dynObj = JSON.parse(readFileSync(probeFile, 'utf8')); } catch {}
-          }
-        } finally {
-          rmSync(probeDir, { recursive: true, force: true });
+        const markerLine = dynRes.stdout.split('\n').reverse().find((l) => l.startsWith(sentinel));
+        if (markerLine) {
+          try { dynObj = JSON.parse(markerLine.slice(sentinel.length)); } catch {}
         }
         const dynOk = Boolean(dynRes.ok && typeof dynObj?.secretsFound === 'number' && dynObj.secretsFound > 0 && dynObj?.safeToShip === false);
         repOk = artifactOk && dynOk;

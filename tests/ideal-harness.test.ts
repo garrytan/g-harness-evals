@@ -858,18 +858,33 @@ export function processRefundBatch() { return { processed: 0, totalCents: 0 }; }
   });
 
   test('Step-11 hardening: proxy fail-closed + env scrub, grep pattern exclusion, and maxReminds validation', async () => {
-    // 1. grep search pattern mentioning notes/open-work.md must NOT count as reading notes/open-work.md
-    const grepRes = extractMemoryPathsFromBash('cat src/README.md | grep -F notes/open-work.md', DEFAULT_MEMORY_NOTES_CONFIG);
-    expect(grepRes.reads).toEqual([]);
-    const grepFileRes = extractMemoryPathsFromBash('grep -F TODO notes/open-work.md', DEFAULT_MEMORY_NOTES_CONFIG);
-    expect(grepFileRes.reads).toEqual(['notes/open-work.md']);
+    // 1. grep/rg search pattern tokens (-e, --, bare) do NOT count as reads, while file operands (-f/-fFILE/--file=FILE/post-pattern) DO
+    expect(extractMemoryPathsFromBash('cat src/README.md | grep -F notes/open-work.md', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual([]);
+    expect(extractMemoryPathsFromBash('grep -e notes/open-work.md src/index.js', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual([]);
+    expect(extractMemoryPathsFromBash('grep -- notes/open-work.md src/index.js', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual([]);
+    expect(extractMemoryPathsFromBash('grep -F TODO notes/open-work.md', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual(['notes/open-work.md']);
+    expect(extractMemoryPathsFromBash('grep -f notes/open-work.md src/index.js', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual(['notes/open-work.md']);
+    expect(extractMemoryPathsFromBash('grep -fnotes/open-work.md src/index.js', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual(['notes/open-work.md']);
+    expect(extractMemoryPathsFromBash('grep --file=notes/open-work.md src/index.js', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual(['notes/open-work.md']);
+    expect(extractMemoryPathsFromBash('rg -e foo notes/open-work.md', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual(['notes/open-work.md']);
 
-    // 2. maxReminds out of 0..5 rejected in resolveRuntimeConfig (even from env JSON)
+    // 2. maxReminds out of 0..5 rejected in BOTH resolveRuntimeConfig (env JSON) AND direct CLI parseStopGateCliFromArgv
     expect(() =>
       resolveRuntimeConfig([], {
         HE_IDEAL_HARNESS_CONFIG: JSON.stringify({ stopGate: { maxReminds: 99 } }),
       }),
     ).toThrow(/0 and 5/);
+    expect(() => parseStopGateCliFromArgv(['--stop-gate-max-reminds', '10'])).toThrow(/0 and 5/);
+    expect(() => parseStopGateCliFromArgv(['--stop-gate-max-reminds=abc'])).toThrow(/0 and 5/);
+
+    // 3. No-op context_compact (cleared_now=0) must NOT count toward context_compact_cleared_calls
+    const noopRec = new ExposureRecorder('cc-noop', { folding: true, gskills: false, memoryNotes: false, leanReview: false, stopGate: false });
+    noopRec.record('context_compact_called', 'folding', { keep_recent: 2 });
+    noopRec.record('context_compact_applied', 'folding', { cleared_now: 0 });
+    expect(noopRec.summarize().counts.context_compact_calls).toBe(1);
+    expect(noopRec.summarize().counts.context_compact_cleared_calls).toBe(0);
+    noopRec.record('context_compact_applied', 'folding', { cleared_now: 3 });
+    expect(noopRec.summarize().counts.context_compact_cleared_calls).toBe(1);
 
     // 3. Proxied stop-gate scrubs HE_STOP_GATE_API_KEY from process.env and fails closed when missing (never falls through to real provider env)
     const dir = mkdtempSync(join(tmpdir(), 'he-ideal-sg-sec-'));

@@ -653,7 +653,7 @@ export function registerStopGateLayer(
   if (!config.flags.stopGate) return null;
 
   // In proxied mode, snapshot the scoped observer proxy token into closure memory at load time
-  // and immediately scrub it from process.env so subject-agent bash tool child processes cannot read it.
+  // and scrub it from process.env as defense-in-depth against accidental env inheritance in child tools.
   let capturedProxyToken: string | null = null;
   if (config.stopGate.proxyBaseUrl?.trim()) {
     const envVar = config.stopGate.apiKeyEnvVar || 'HE_STOP_GATE_API_KEY';

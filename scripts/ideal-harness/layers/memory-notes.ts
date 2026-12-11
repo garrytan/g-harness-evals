@@ -83,6 +83,16 @@ function stripSearchPatternToken(seg: string): string {
       if (i + 1 < tokens.length) out.push(tokens[++i]);
       continue;
     }
+    if (t.startsWith('-f') && t.length > 2) {
+      hasExplicitPattern = true;
+      out.push('-f', t.slice(2));
+      continue;
+    }
+    if (t.startsWith('--file=')) {
+      hasExplicitPattern = true;
+      out.push('--file', t.slice('--file='.length));
+      continue;
+    }
     if (t === '-m' || t === '-A' || t === '-B' || t === '-C' || t === '-g' || t === '--glob' || t === '-t' || t === '--type') {
       out.push(t);
       if (i + 1 < tokens.length) out.push(tokens[++i]);
@@ -121,14 +131,13 @@ export function extractMemoryPathsFromBash(
   for (const seg of segments) {
     const trimmed = seg.trim();
     if (!trimmed) continue;
-    const matches = trimmed.match(filePattern) ?? [];
-    if (matches.length === 0) continue;
-
     const isWriteSeg = WRITE_CMD_RE.test(trimmed);
     const isMetaOnlySeg = NON_READ_META_CMD_RE.test(trimmed);
     const isReadSeg = !isMetaOnlySeg && (CONTENT_READ_CMD_RE.test(trimmed) || /<\s*['"]?[^<\s]/.test(trimmed));
     const readScanTarget = SEARCH_CMD_RE.test(trimmed) ? stripSearchPatternToken(trimmed) : trimmed;
     const readMatches = new Set(readScanTarget.match(filePattern) ?? []);
+    const matches = [...new Set([...(trimmed.match(filePattern) ?? []), ...readMatches])];
+    if (matches.length === 0) continue;
 
     // Special case: "cat << 'EOF' > notes/x.md" is a write, not a read of notes/x.md.
     const isPureHereDocWrite = /\bcat\s*<</.test(trimmed) && />/.test(trimmed);

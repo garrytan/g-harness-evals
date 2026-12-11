@@ -129,6 +129,7 @@ export function aggregateExposureEvents(
   let foldingPrefixPreservedTurns = 0;
   let budgetWarnings = 0;
   let contextCompactCalls = 0;
+  let contextCompactClearedCalls = 0;
   let unfoldCalls = 0;
   let unfoldHits = 0;
   let gskillsResolveCalls = 0;
@@ -161,6 +162,11 @@ export function aggregateExposureEvents(
     } else if (ev.kind === 'context_compact_called') {
       contextCompactCalls += 1;
       layerActivations.folding += 1;
+    } else if (ev.kind === 'context_compact_applied') {
+      if ((Number(ev.detail.cleared_now ?? 0) || 0) > 0) {
+        contextCompactClearedCalls += 1;
+        layerActivations.folding += 1;
+      }
     } else if (ev.kind === 'unfold_called') {
       unfoldCalls += 1;
       if (ev.detail.found === true) unfoldHits += 1;
@@ -231,6 +237,7 @@ export function aggregateExposureEvents(
       folding_prefix_preserved_turns: foldingPrefixPreservedTurns,
       budget_warnings: budgetWarnings,
       context_compact_calls: contextCompactCalls,
+      context_compact_cleared_calls: contextCompactClearedCalls,
       unfold_calls: unfoldCalls,
       unfold_hits: unfoldHits,
       gskills_resolve_calls: gskillsResolveCalls,
