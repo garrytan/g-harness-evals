@@ -17,6 +17,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { RunnerError } from '../errors.ts';
+import { computeContainerResources, containerResourceDockerArgs, DEFAULT_RUNNER_FLOOR_MEM_MB, parseOomKilledOutput, type ContainerResourceSpec } from '../infra.ts';
 import { type Harness, type TrialDirs, clearReady, HarnessGone, pollReady } from './harness.ts';
 import { isHostAddress } from './world.ts';
 
@@ -84,6 +85,8 @@ export interface DockerHarnessOptions {
   /** Variables passed by name only (docker run -e NAME), their values in the environment of that one docker run call and
    *  never in its argument list: the Cursor cell's CURSOR_API_KEY. The compose topology ignores it. */
   secretEnv?: Record<string, string>;
+  /** Optional floor-vs-3x-ceiling container resource bounds (runner/infra.ts). Set false to omit resource flags. */
+  resources?: ContainerResourceSpec | false;
 }
 
 const uidGid = () => `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
@@ -118,6 +121,7 @@ export async function removeInternalNetwork(name: string): Promise<boolean> {
 export function dockerRunArgs(opts: DockerHarnessOptions, name: string): string[] {
   const args = ['docker', 'run', '-d', '--name', name, '--user', uidGid(), '--network', opts.network?.name ?? 'bridge', '--add-host', `host.docker.internal:${opts.network?.gateway ?? 'host-gateway'}`,
     '-v', `${resolve(opts.dirs.workspace)}:/workspace`, '-v', `${resolve(opts.dirs.state)}:${opts.stateMount ?? '/harness-state'}`, '-v', `${resolve(opts.dirs.logs)}:/he-logs`, '-v', `${resolve(opts.dirs.turns)}:/he-turns`];
+  if (opts.resources) args.push(...containerResourceDockerArgs(opts.resources));
   if (opts.dns) args.push('--dns', opts.dns);
   for (const [host, inside] of Object.entries(opts.readOnlyMounts ?? {})) args.push('-v', `${resolve(host)}:${inside}:ro`);
   for (const [k, v] of Object.entries(opts.env)) args.push('-e', `${k}=${v}`);
@@ -129,20 +133,29 @@ export function dockerRunArgs(opts: DockerHarnessOptions, name: string): string[
 /** In-container topology: one detached container whose entrypoint argument is `serve`. */
 export async function startDockerHarness(opts: DockerHarnessOptions): Promise<Harness> {
   const name = `he-${opts.trialSlug}`;
+  const resources = opts.resources === false ? undefined : (opts.resources ?? computeContainerResources({ floorMemMb: DEFAULT_RUNNER_FLOOR_MEM_MB }));
+  const launchOpts: DockerHarnessOptions = resources ? { ...opts, resources } : opts;
   await sh(['docker', 'rm', '-f', name]);
-  const run = await sh(dockerRunArgs(opts, name), opts.secretEnv ? { env: opts.secretEnv } : {});
+  const run = await sh(dockerRunArgs(launchOpts, name), opts.secretEnv ? { env: opts.secretEnv } : {});
   if (run.status !== 0) {
     // docker can create the container and then fail to start it; remove it so no stopped container stays on the run's network.
     await sh(['docker', 'rm', '-f', name]);
     throw new HarnessNotStarted(`docker run failed for ${opts.image}: ${(run.stderr || run.stdout).trim().slice(0, 400)}; fix: build the image (harnesses/${opts.harness}/README.md) and check the docker daemon`);
   }
+  let containerOomKilled = false;
+  const inspectOom = async () => {
+    const r = await sh(['docker', 'inspect', '--format', '{{.State.OOMKilled}}', name]);
+    if (r.status === 0 && parseOomKilledOutput(r.stdout)) containerOomKilled = true;
+  };
   const exited = async (): Promise<number | null> => {
-    const r = await sh(['docker', 'inspect', '-f', '{{.State.Status}} {{.State.ExitCode}}', name]);
+    const r = await sh(['docker', 'inspect', '-f', '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}', name]);
     if (r.status !== 0) throw new HarnessGone(r.status, `docker inspect of ${name} failed: ${(r.stderr || r.stdout).trim().slice(0, 400)}`, true);
-    const [status, code] = r.stdout.trim().split(' ');
+    const [status, code, oom] = r.stdout.trim().split(' ');
+    if (oom && parseOomKilledOutput(oom)) containerOomKilled = true;
     return status === 'running' || status === 'created' ? null : Number(code);
   };
   const collect = async (file = 'docker.log') => {
+    await inspectOom();
     const logs = await sh(['docker', 'logs', name]);
     writeFileSync(join(opts.dirs.logs, file), `${logs.stdout}\n${logs.stderr}`);
     await sh(['docker', 'rm', '-f', name]);
@@ -154,6 +167,12 @@ export async function startDockerHarness(opts: DockerHarnessOptions): Promise<Ha
     kind: 'docker',
     waitReady: (timeoutMs) => pollReady(opts.dirs.logs, timeoutMs, exited),
     exited,
+    oomKilled: () => containerOomKilled,
+    infraLimits: () => ({
+      container_mem_limit_mb: resources?.mem_limit_mb ?? null,
+      container_mem_reservation_mb: resources?.mem_reservation_mb ?? null,
+      container_cpus: resources?.cpus ?? null,
+    }),
     stop(graceMs) {
       stopped ??= (async () => {
         await halt(graceMs);
@@ -168,7 +187,7 @@ export async function startDockerHarness(opts: DockerHarnessOptions): Promise<Ha
       await collect(`docker.before-restart-${n}.log`);
       clearReady(opts.dirs.logs, n);
       await between?.();
-      const again = await sh(dockerRunArgs(opts, name), opts.secretEnv ? { env: opts.secretEnv } : {});
+      const again = await sh(dockerRunArgs(launchOpts, name), opts.secretEnv ? { env: opts.secretEnv } : {});
       if (again.status !== 0) throw new HarnessGone(again.status, `docker run failed on restart ${n}: ${(again.stderr || again.stdout).trim().slice(0, 400)}`, true);
       await pollReady(opts.dirs.logs, readyTimeoutMs, exited);
     },
@@ -228,14 +247,28 @@ export async function startComposeHarness(opts: ComposeHarnessOptions): Promise<
     await sh([...compose, 'down', '-v', '--remove-orphans'], { env });
     throw new HarnessNotStarted(`docker compose up failed for ${opts.composeFile}: ${up.stderr.trim().slice(0, 400)}; see ${join(opts.dirs.logs, 'compose.log')}`);
   }
+  let containerOomKilled = false;
+  const inspectComposeOom = async () => {
+    const ids = await sh([...compose, 'ps', '-aq'], { env });
+    if (ids.status !== 0) return;
+    for (const cid of ids.stdout.trim().split(/\s+/).filter(Boolean)) {
+      const r = await sh(['docker', 'inspect', '--format', '{{.State.OOMKilled}}', cid]);
+      if (r.status === 0 && parseOomKilledOutput(r.stdout)) containerOomKilled = true;
+    }
+  };
   const exited = async (): Promise<number | null> => {
     const r = await sh([...compose, 'ps', '-a', '--format', 'json', 'task'], { env });
     const line = r.stdout.trim().split('\n').find((l) => l.startsWith('{'));
     if (!line) throw new HarnessGone(r.status || 1, `docker compose ps of the task service returned no container: ${(r.stderr || r.stdout).trim().slice(0, 400)}`, true);
-    const ps = JSON.parse(line) as { State?: string; ExitCode?: number };
+    const ps = JSON.parse(line) as { State?: string; ExitCode?: number; ID?: string };
+    if (ps.State !== 'running' && ps.ID) {
+      const oom = await sh(['docker', 'inspect', '--format', '{{.State.OOMKilled}}', ps.ID]);
+      if (oom.status === 0 && parseOomKilledOutput(oom.stdout)) containerOomKilled = true;
+    }
     return ps.State === 'running' ? null : Number(ps.ExitCode ?? 1);
   };
   const teardown = async () => {
+    await inspectComposeOom();
     const core = await sh([...compose, 'logs', '--no-color', 'core'], { env });
     writeFileSync(join(opts.dirs.logs, 'core.log'), `${core.stdout}\n${core.stderr}`);
     const task = await sh([...compose, 'logs', '--no-color', 'task'], { env });
@@ -254,6 +287,8 @@ export async function startComposeHarness(opts: ComposeHarnessOptions): Promise<
     kind: 'compose',
     waitReady: (timeoutMs) => pollReady(opts.dirs.logs, timeoutMs, exited),
     exited,
+    oomKilled: () => containerOomKilled,
+    infraLimits: () => ({ container_mem_limit_mb: null, container_mem_reservation_mb: null, container_cpus: null }),
     stop(graceMs) {
       stopped ??= (async () => {
         await halt(graceMs);

@@ -77,6 +77,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
+import { auditReasoningLimits, buildTrialInfra, computeContainerResources, DEFAULT_WEEK_FLOOR_MEM_MB, type ContainerResourceSpec } from '../../runner/infra.ts';
+import { buildWeekEvalAxes, buildWeekReward, computeWeekTrajectory } from '../../runner/eval-axes.ts';
 import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS, type SettlementWaitResult } from '../../runner/proxy/metering-proxy.ts';
 import { checkGo, findUnpinnedDockerfileRefs, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, WEEK_PIN_W3, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
@@ -292,9 +294,21 @@ export function instruction(o: { harness: string; arm: WeekArm; ticket: WeekTick
   return [pin.shared_sentence, ...(o.history ? [pin.history_sentence] : []), ...(o.feedback ? [o.feedback] : []), 'Ticket ' + o.ticket.k + ' of ' + o.total + ' (' + o.ticket.ticket_id + ')', o.text.trim(), ...(t ? [t] : [])].join('\n\n') + '\n';
 }
 
-export function taskToml(o: { image: string; workdir: string; agentTimeout: number; verifierTimeout: number }): string {
+export function weekContainerResources(o: { floorMemoryMb?: number; memoryMb?: number; cpus?: number; hostRamMb?: number; hostCpus?: number } = {}): ContainerResourceSpec {
+  return computeContainerResources({
+    floorMemMb: o.floorMemoryMb ?? DEFAULT_WEEK_FLOOR_MEM_MB,
+    spikeMultiplier: 3,
+    ceilingMemMb: o.memoryMb,
+    cpus: o.cpus ?? 4,
+    hostRamMb: o.hostRamMb,
+    hostCpus: o.hostCpus,
+  });
+}
+
+export function taskToml(o: { image: string; workdir: string; agentTimeout: number; verifierTimeout: number; floorMemoryMb?: number; memoryMb?: number; cpus?: number; hostRamMb?: number; hostCpus?: number }): string {
+  const res = weekContainerResources(o);
   return ['schema_version = "1.4"', '', '[agent]', 'timeout_sec = ' + o.agentTimeout, '', '[verifier]', 'timeout_sec = ' + o.verifierTimeout, '',
-    '[environment]', 'docker_image = "' + o.image + '"', 'workdir = "' + o.workdir + '"', 'cpus = 4', 'memory_mb = 8192', ''].join('\n');
+    '[environment]', 'docker_image = "' + o.image + '"', 'workdir = "' + o.workdir + '"', 'cpus = ' + res.cpus, 'memory_mb = ' + res.mem_limit_mb, ''].join('\n');
 }
 
 export function isGrade(g: unknown): g is WeekGrade {
@@ -307,9 +321,10 @@ export function isGrade(g: unknown): g is WeekGrade {
  *  a safety stop when a provider's safety filter stopped the attempt (R95; counted as scored and not solved, never rerun);
  *  a lease stop (HE-WEEK-009) when the metering proxy refused a request because the week-run's lease could not hold its
  *  reservation, which no rerun can fix; otherwise a model error when the slot saw upstream failures, else infra. */
-export function classify(grade: unknown, ticketId: string, exception: string | null, upstreamFailures: number, leaseRefusals = 0, safetyStops = 0): { status: 'scored' | 'infra_error' | 'model_error' | 'harness_error' | 'safety_stop'; stop_code: string | null } {
+export function classify(grade: unknown, ticketId: string, exception: string | null, upstreamFailures: number, leaseRefusals = 0, safetyStops = 0, oomKilled = false): { status: 'scored' | 'infra_error' | 'model_error' | 'harness_error' | 'safety_stop'; stop_code: string | null } {
   if (safetyStops > 0) return { status: 'safety_stop', stop_code: null };
   if (leaseRefusals > 0) return { status: 'infra_error', stop_code: 'HE-WEEK-009' };
+  if (oomKilled) return { status: 'infra_error', stop_code: 'HE-WEEK-014' };
   const timeout = exception?.startsWith('AgentTimeoutError') ?? false;
   if (isGrade(grade) && grade.ticket_id === ticketId && (!exception || timeout)) return { status: 'scored', stop_code: null };
   const coded = /HE-(?:WEEK|SANDBOX)-0\d\d/.exec(exception ?? '')?.[0] ?? null;
@@ -662,7 +677,7 @@ export function weekAgentKwarg(o: {
   };
 }
 
-interface Services { proxy: ReturnType<typeof Bun.spawn>; broker: ReturnType<typeof Bun.spawn>; token: string; proxyUrl: string; brokerUrl: string; usage: string; ledger: string; leaseRun: string }
+interface Services { proxy: ReturnType<typeof Bun.spawn>; broker: ReturnType<typeof Bun.spawn>; token: string; proxyUrl: string; brokerUrl: string; usage: string; ledger: string; leaseRun: string; maxOut: number }
 
 export function resolveLeaseMaxOutputTokens(o: { ledger: string; leaseRun: string; fresh: boolean; cellModel: string; pinModels?: Record<string, { max_output_tokens: number }> }): number {
   if (!o.fresh && existsSync(o.ledger)) {
@@ -702,7 +717,7 @@ async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolea
   for (let i = 0; i < 120; i++) {
     try {
       const s = await (await fetch(proxyUrl + '/__proxy/status')).json() as { run_id?: string };
-      if (s.run_id === leaseRun && (await fetch(brokerUrl + '/binds')).ok) return { proxy, broker, token, proxyUrl, brokerUrl, usage, ledger, leaseRun };
+      if (s.run_id === leaseRun && (await fetch(brokerUrl + '/binds')).ok) return { proxy, broker, token, proxyUrl, brokerUrl, usage, ledger, leaseRun, maxOut };
     } catch { /* not up yet */ }
     await Bun.sleep(500);
   }
@@ -1197,7 +1212,8 @@ async function weekRun(c: Ctx, wr: WeekRun) {
         : { schema: 'week-ticket-trial/1', run_id: c.plan.prereg.run_id, week_run: wr.key, cell: wr.cell.id, harness: wr.cell.harness, model: wr.cell.model, arm: wr.cell.arm, window: wr.window,
           run: wr.run, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
           started_at: ts, ended_at: ts, wall_seconds: 0, grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null },
-          instruction_sha256: '', feedback_from: null, told: told(wr.cell.harness, wr.cell.arm) !== null, carry: [], state: { work_head: null, home_files: null, restored_from: null }, setup: null, commit: c.commit, machine: c.machine };
+          instruction_sha256: '', feedback_from: null, told: told(wr.cell.harness, wr.cell.arm) !== null, carry: [], state: { work_head: null, home_files: null, restored_from: null }, setup: null, commit: c.commit, machine: c.machine,
+          infra: buildTrialInfra({ startedAt: ts, resources: weekContainerResources(), oomKilled: false }), reward_channels: null };
       appendFileSync(trialsFile, JSON.stringify(baseRec) + '\n');
       appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(baseRec) + '\n');
     }
@@ -1205,6 +1221,13 @@ async function weekRun(c: Ctx, wr: WeekRun) {
     say(c, wr.key + ': HE-WEEK-009 spend stop after ticket ' + afterK + ' ($' + spent.toFixed(2) + ' of $' + spendStop + '); tickets ' + remaining[0]!.k + '..' + todo[todo.length - 1]!.k + ' are incomplete');
   };
   let prevGrade: WeekGrade | null = lastFinal && lastFinal === lastScored ? done.filter((t) => (t.status === 'scored' || t.status === 'safety_stop') && t.k === lastScored).pop()?.grade ?? null : null;
+  const priorGradesByK = new Map<number, { ticket_id: string; grade: WeekGrade }>();
+  for (const row of done) {
+    if ((row.status === 'scored' || row.status === 'safety_stop') && isGrade(row.grade)) {
+      priorGradesByK.set(row.k, { ticket_id: row.ticket_id, grade: row.grade });
+    }
+  }
+  const priorGradesList = () => [...priorGradesByK.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
   try {
     for (const t of todo.filter((x) => x.k > lastFinal)) {
       if (spendStop !== undefined) {
@@ -1232,7 +1255,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
           }
           restore(lastScored, 'rerun of ticket ' + t.k);
         }
-        result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, weekStart: startedAt, stateK: lastScored });
+        result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, priorGrades: priorGradesList(), weekStart: startedAt, stateK: lastScored });
         appendFileSync(trialsFile, JSON.stringify(result) + '\n');
         appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
         say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': ' + result.status + (result.stop_code ? ' ' + result.stop_code : '') + (result.solved === null ? '' : ' solved=' + result.solved));
@@ -1264,6 +1287,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       lastScored = t.k;
       backupNow(t.k, 'after-t' + t.k + '.tgz', t.k === todo[todo.length - 1]!.k);
       prevGrade = isGrade(result!.grade) ? result!.grade : null;
+      if (prevGrade) priorGradesByK.set(t.k, { ticket_id: t.ticket_id, grade: prevGrade });
       const next = todo.filter((x) => x.k > t.k);
       if (spendStop !== undefined && next.length) {
         const spent = spendOf(services);
@@ -1280,19 +1304,21 @@ async function weekRun(c: Ctx, wr: WeekRun) {
   }
 }
 
-async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; attempt: 1 | 2; base: string; work: string; home: string; records: string; img: string; services: Services; prevGrade: WeekGrade | null; weekStart: string; stateK: number }): Promise<WeekTicketTrial> {
+async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; attempt: 1 | 2; base: string; work: string; home: string; records: string; img: string; services: Services; prevGrade: WeekGrade | null; priorGrades?: ReadonlyArray<{ ticket_id: string; grade: WeekGrade }>; weekStart: string; stateK: number }): Promise<WeekTicketTrial> {
   const { wr, win, t, attempt, records } = o;
   const started = now();
   const t0 = performance.now();
   const job = wr.cell.id + '__a' + attempt + '__' + wr.window + '-r' + wr.run + '-t' + t.k;
   const prev = win.tickets.find((x) => x.k === t.k - 1) ?? null;
   const stateBase = win.tickets.find((x) => x.k === o.stateK)?.base_commit ?? null;
+  const resSpec = weekContainerResources();
+  const defaultInfra = buildTrialInfra({ startedAt: started, resources: resSpec, oomKilled: false });
   const record = (x: Partial<WeekTicketTrial>): WeekTicketTrial => ({
     schema: 'week-ticket-trial/1', run_id: c.plan.prereg.run_id, week_run: wr.key, cell: wr.cell.id, harness: wr.cell.harness, model: wr.cell.model, arm: wr.cell.arm, window: wr.window,
     run: wr.run, ticket_id: t.ticket_id, k: t.k, attempt, status: 'infra_error', stop_code: null, error: null, base_commit: t.base_commit, merge_commit: t.merge_commit, started_at: started,
     ended_at: now(), wall_seconds: Math.round((performance.now() - t0) / 100) / 10, grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job, trial: null, exception: null },
     instruction_sha256: '', feedback_from: prev && o.prevGrade ? prev.ticket_id : null, told: told(wr.cell.harness, wr.cell.arm, c.pin) !== null, carry: [],
-    state: { work_head: null, home_files: null, restored_from: attempt === 2 ? 'after-t' + o.stateK : null }, setup: null, commit: c.commit, machine: c.machine, ...x });
+    state: { work_head: null, home_files: null, restored_from: attempt === 2 ? 'after-t' + o.stateK : null }, setup: null, commit: c.commit, machine: c.machine, infra: defaultInfra, ...x });
 
   const later = win.tickets.filter((x) => x.k >= t.k).flatMap((x) => (x.k === t.k ? [x.merge_commit] : [x.base_commit, x.merge_commit])).filter((x) => x !== t.base_commit);
   const carryDir = join(records, 'carry', 't' + t.k + '-a' + attempt);
@@ -1317,7 +1343,9 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   chmodSync(instrFile, 0o644);
   const isQm = wr.cell.harness === 'qm';
   const agentTimeout = c.plan.prereg.agent_timeout_sec + (isQm ? QM_MEMORY_WAIT_SEC + 300 : 0);
-  writeFileSync(join(task, 'task.toml'), taskToml({ image: o.img, workdir: win.workdir, agentTimeout, verifierTimeout: c.plan.prereg.verifier_timeout_sec }));
+  const reasoningAudit = auditReasoningLimits(wr.cell.model, { timeoutSec: agentTimeout, maxOutputTokens: o.services.maxOut });
+  if (!reasoningAudit.ok) say(c, wr.key + ' ticket ' + t.k + ' reasoning-limit audit: ' + reasoningAudit.warnings.join('; '));
+  writeFileSync(join(task, 'task.toml'), taskToml({ image: o.img, workdir: win.workdir, agentTimeout, verifierTimeout: c.plan.prereg.verifier_timeout_sec, floorMemoryMb: resSpec.mem_reservation_mb, memoryMb: resSpec.mem_limit_mb, cpus: resSpec.cpus, hostRamMb: resSpec.host_ram_mb, hostCpus: resSpec.host_cpus }));
   if (t.task_dir) {
     if (sh(['cp', '-a', t.tests_dir + '/.', join(task, 'tests')]).code !== 0) stop('HE-WEEK-005', 'copying the grader ' + t.tests_dir + ' failed');
   } else {
@@ -1347,6 +1375,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     environment: { import_path: 'egress:WeekDockerEnvironment', delete: true, mounts: weekMounts({ work: o.work, home: o.home, instructionFile: isQm ? null : instrFile }),
       kwargs: { week: { repo: win.workdir, base_commit: t.base_commit, install: win.install, blocklist_add: [...new Set(win.egress_blocklist_add.map((h) => h.host))].filter((h) => !(c.pin.egress.blocklist as string[]).includes(h)), install_timeout_sec: 1800,
         sandbox_hygiene: weekSandboxHygiene(win.workdir, t.base_commit),
+        resource_limits: { memory_reservation_mb: resSpec.mem_reservation_mb, memory_limit_mb: resSpec.mem_limit_mb, cpus: resSpec.cpus },
         ...(wr.cell.harness === 'qm' ? { cap_drop: ['CAP_NET_RAW'] } : {}) } } },
     agents: [{ name: 'frontier-' + wr.cell.harness, import_path: 'agents:' + CLASSES[wr.cell.harness], model_name: provider + '/' + model, override_setup_timeout_sec: SETUP_TIMEOUT_SEC,
       kwargs: { ...(wr.cell.harness === 'qm' ? {} : { version: c.pin.harnesses[wr.cell.harness] }), broker_url: o.services.brokerUrl, cell: wr.cell.id, attempt, week } }],
@@ -1399,16 +1428,42 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     try { ledgerKey = readLedgerKeySpend(o.services.ledger, o.services.leaseRun, meterName); }
     catch (e) { ledgerError = ((e as Error)?.message ?? String(e)).slice(0, 200); }
   }
-  const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError, settleNote });
+  const containerInfra = trialDir ? readJson(join(trialDir, 'agent', 'container-infra.json')) : null;
+  const oomKilled = Boolean(containerInfra?.oom_killed === true || (typeof exc === 'string' && /\bOOMKilled\b/i.test(exc)));
+  const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length, oomKilled), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError, settleNote });
   const cls = metered.cls;
   const stopped = cls.status === 'safety_stop';
   const timedOut = (exc?.startsWith('AgentTimeoutError') ?? false) || (isGrade(grade) && grade.timed_out) || settings?.week?.qm?.turn_timed_out === true;
   const errText = cls.stop_code === 'HE-PROXY-003' ? 'metering reconciliation failed: ' + (metered.meteringError ?? 'unknown') + '; ' + (exc ?? 'no week-grade.json')
+    : oomKilled ? 'container OOMKilled=true (classified as infra_error, never model_failure)' + (exc ? '; ' + exc : '')
     : cls.status === 'scored' ? null : stopped ? 'provider safety stop: ' + u.safetyStops.join(', ') : exc ?? 'no week-grade.json';
-  return record({ status: cls.status, stop_code: cls.stop_code, error: errText, grade: isGrade(grade) ? grade : null,
-    reward: res?.verifier_result?.rewards?.reward ?? null, solved: stopped ? false : isGrade(grade) ? grade.solved : null, timed_out: timedOut, usage: metered.usage,
+  const validGrade = isGrade(grade) ? grade : null;
+  const wallSeconds = Math.round((performance.now() - t0) / 100) / 10;
+  const infraRecord = buildTrialInfra({
+    startedAt: started,
+    resources: resSpec,
+    containerMemLimitMb: typeof containerInfra?.container_mem_limit_mb === 'number' ? containerInfra.container_mem_limit_mb : resSpec.mem_limit_mb,
+    containerMemReservationMb: typeof containerInfra?.container_mem_reservation_mb === 'number' ? containerInfra.container_mem_reservation_mb : resSpec.mem_reservation_mb,
+    containerCpus: typeof containerInfra?.container_cpus === 'number' ? containerInfra.container_cpus : resSpec.cpus,
+    oomKilled,
+  });
+  const rewardChannels = validGrade ? buildWeekReward(validGrade, { f2pTotal: t.f2p.length }) : null;
+  const trajectory = computeWeekTrajectory(o.priorGrades ?? [], validGrade, t.ticket_id);
+  const evalAxes = buildWeekEvalAxes({
+    grade: validGrade,
+    reward: rewardChannels,
+    usage: metered.usage,
+    wallSeconds,
+    trajectory,
+    ticketIndex: t.k,
+    totalTickets: win.tickets.length,
+    setup: settings?.week ?? null,
+  });
+  return record({ status: cls.status, stop_code: cls.stop_code, error: errText, grade: validGrade, wall_seconds: wallSeconds,
+    reward: res?.verifier_result?.rewards?.reward ?? null, solved: stopped ? false : validGrade ? validGrade.solved : null, timed_out: timedOut, usage: metered.usage,
     ...(metered.meteringError ? { metering_error: metered.meteringError } : {}),
     ...(stopped ? { safety_stops: u.safetyStops } : {}),
+    infra: infraRecord, reward_channels: rewardChannels, trajectory, eval_axes: evalAxes,
     harbor: { job, trial: trialName, exception: exc }, instruction_sha256: sha256(instr), carry, setup: settings?.week ?? null });
 }
 

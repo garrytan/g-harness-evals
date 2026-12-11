@@ -24,6 +24,7 @@ import type { Termination, TrialInstall, TrialRecord, TrialUsage, TurnRequest } 
 import { RunnerError } from '../errors.ts';
 import { cellModels, type Cell, type Trial } from '../run.ts';
 import { HarnessGone, type Harness, awaitResponse, makeTrialDirs, startProcessHarness, writeAtomic, writeRequest } from './harness.ts';
+import { buildTrialInfra } from '../infra.ts';
 import { startDockerHarness } from './docker.ts';
 import { type RunProxy, reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from './proxy.ts';
 import { installTotals } from '../proxy/metering-proxy.ts';
@@ -431,7 +432,8 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
 
     const exits = turns.map((t) => t.exit);
     const fromExits: Termination = readyFailure ? (error?.startsWith('HE-INSTALL-003') ? 'harness_error' : classify([], readyFailure, null, false)) : classify(exits, null, null, false);
-    const decided = trialTermination({ cellModel: cell.model, fromExits, since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!infra });
+    const oomKilled = harness?.oomKilled?.() ?? false;
+    const decided = trialTermination({ cellModel: cell.model, fromExits, since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!infra, oomKilled });
     if (decided.note) { log(decided.note); error = error ? `${error}; ${decided.note}` : decided.note; }
 
     const lastIndex = recall ? turns.indexOf(recall) + 1 : turns.length;
@@ -449,7 +451,10 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
       trial_id: trial.id, cell: cell.id, task: trial.task, harness: cell.harness, harness_mode: mode, model: cell.model, script: null,
       termination: decided.termination, grade: 'n/a', consent_violation: false, approval_stop: false, effects: [], predicates: [], cap_stop: capStop,
       turns: { planned: 3 + task.reply.max + 1, run: turns.length, exits }, usage, wall_ms: endedAt - started, started_at, ended_at: new Date(endedAt).toISOString(), paths,
-      ...(error ? { error } : {}), install,
+      ...(error ? { error } : {}),
+      ...(oomKilled && decided.termination === 'infra_error' ? { infra_class: 'container_oom' as const } : {}),
+      infra: buildTrialInfra({ startedAt: started_at, containerMemLimitMb: harness?.infraLimits?.().container_mem_limit_mb ?? null, containerMemReservationMb: harness?.infraLimits?.().container_mem_reservation_mb ?? null, containerCpus: harness?.infraLimits?.().container_cpus ?? null, oomKilled }),
+      install,
     };
   } catch (e) {
     thrown = e;

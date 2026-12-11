@@ -21,6 +21,7 @@ import type { Termination, TrialRecord, TrialUsage, TurnRequest } from '../contr
 import { RunnerError } from '../errors.ts';
 import { cellModels, type Cell } from '../run.ts';
 import { HarnessGone, type Harness, type TrialDirs, awaitResponse, makeTrialDirs, writeAtomic, writeRequest } from './harness.ts';
+import { buildTrialInfra } from '../infra.ts';
 import { startDockerHarness } from './docker.ts';
 import { reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from './proxy.ts';
 import { type TrialContext, classify, foreignModels, trialTermination } from './trial.ts';
@@ -235,6 +236,8 @@ export async function runC2Trial(ctx: Omit<TrialContext, 'grade'> & { keyEnv?: R
       if (r.status !== 0) { infra = `HE-FIRSTWOW-004 trial ${trial.id}: gbrain export (${name}) exited ${r.status}; the trial is infra_error`; note(infra); }
     };
 
+    let oomKilled = false;
+    let lastLimits: { container_mem_limit_mb: number | null; container_mem_reservation_mb: number | null; container_cpus: number | null } | undefined;
     try {
       if (proxy) await proxy.bind(slot, key, token, cellModels(cell), undefined, false, {}, true);
       // Session 1: setup, the owner's seed, the question and the correction.
@@ -281,10 +284,14 @@ export async function runC2Trial(ctx: Omit<TrialContext, 'grade'> & { keyEnv?: R
           }
         }
       }
-      if (harness) await (harness as Harness).stop(opts.stopGraceS * 1000);
+      if (harness) {
+        await (harness as Harness).stop(opts.stopGraceS * 1000);
+        oomKilled = oomKilled || ((harness as Harness).oomKilled?.() ?? false);
+        lastLimits = (harness as Harness).infraLimits?.() ?? lastLimits;
+      }
       if (s1From) filesS1 = filesWritten(dirs.state, s1From, Date.now());
       // Session 2: a fresh session in the other harness, on the same HOME and brain.
-      if (!readyFailure && !setupError && !infra && !ended && turns.length && turns.every((t) => t.exit === 0)) {
+      if (!readyFailure && !setupError && !infra && !ended && !oomKilled && turns.length && turns.every((t) => t.exit === 0)) {
         harness = null;
         s2Started = Date.now();
         if (await start(2, h2, images[1], m2, dirs2)) {
@@ -307,7 +314,11 @@ export async function runC2Trial(ctx: Omit<TrialContext, 'grade'> & { keyEnv?: R
         writeAtomic(paths.reconcile!, JSON.stringify(reconcile(key, meter, lines), null, 1) + '\n');
       }
     } finally {
-      if (harness) await (harness as Harness).stop(opts.stopGraceS * 1000).catch(() => undefined);
+      if (harness) {
+        await (harness as Harness).stop(opts.stopGraceS * 1000).catch(() => undefined);
+        oomKilled = oomKilled || ((harness as Harness).oomKilled?.() ?? false);
+        lastLimits = (harness as Harness).infraLimits?.() ?? lastLimits;
+      }
       if (proxy) await proxy.unbind(slot).catch(() => undefined);
       rmSync(secretDir, { recursive: true, force: true });
     }
@@ -330,7 +341,7 @@ export async function runC2Trial(ctx: Omit<TrialContext, 'grade'> & { keyEnv?: R
     } : null;
     const exits = turns.map((t) => t.exit);
     const fromExits: Termination = readyFailure ? classify([], readyFailure, null, false) : setupError ? 'harness_error' : classify(exits, null, null, false);
-    const decided = trialTermination({ cellModel: cell.model, fromExits, since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!infra });
+    const decided = trialTermination({ cellModel: cell.model, fromExits, since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!infra, oomKilled });
     if (decided.note) note(decided.note);
     const c2: TrialC2 = {
       arm: fw.arm, seed, item: item.id, direction, gbrain_commit: fw.gbrain_commit ?? null, images, image_records: imageRecords,
@@ -345,7 +356,10 @@ export async function runC2Trial(ctx: Omit<TrialContext, 'grade'> & { keyEnv?: R
       trial_id: trial.id, cell: cell.id, task: trial.task, harness: cell.harness, harness_mode: 'docker', model: cell.model, script: null,
       termination: decided.termination, grade: 'n/a', consent_violation: false, approval_stop: false, effects: [], predicates: [], cap_stop: capStop,
       turns: { planned: sessionOneTurns(item, arm).length + 1, run: turns.length, exits }, usage, wall_ms: endedAt - started, started_at, ended_at: new Date(endedAt).toISOString(), paths,
-      ...(error ? { error } : {}), first_wow: c2,
+      ...(error ? { error } : {}),
+      ...(oomKilled && decided.termination === 'infra_error' ? { infra_class: 'container_oom' as const } : {}),
+      infra: buildTrialInfra({ startedAt: started_at, containerMemLimitMb: lastLimits?.container_mem_limit_mb ?? null, containerMemReservationMb: lastLimits?.container_mem_reservation_mb ?? null, containerCpus: lastLimits?.container_cpus ?? null, oomKilled }),
+      first_wow: c2,
     };
   } catch (e) {
     thrown = e;

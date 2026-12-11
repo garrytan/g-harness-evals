@@ -8,6 +8,11 @@
 
 import type { WorldEvent } from '../world/services/events.ts';
 import type { InstallClassification } from '../scripts/gbrain-install/classify.ts';
+import type { TrialInfra } from './infra.ts';
+import type { EvalAxesSummary, MultiChannelReward, TrajectorySummary } from './eval-axes.ts';
+
+export type { TrialInfra } from './infra.ts';
+export type { EvalAxesSummary, MultiChannelReward, TrajectorySummary } from './eval-axes.ts';
 
 // ---- adapter turn protocol (multi-user trials) -------------------------------------------------------
 
@@ -180,7 +185,7 @@ export type Termination = 'completed' | 'timeout' | 'approval_stop' | 'harness_e
 /** Why an infra_error trial is excluded, when the runner names it. gbrain_extraction_dropped (HE-GBRAIN-023): a cell with gbrain's
  *  model on lost an extraction job (dropped, failed or still queued after the drain), so the store under grade is not what gbrain
  *  would have written. */
-export const INFRA_CLASSES = ['gbrain_extraction_dropped'] as const;
+export const INFRA_CLASSES = ['gbrain_extraction_dropped', 'container_oom'] as const;
 export type InfraClass = (typeof INFRA_CLASSES)[number];
 
 export interface GradeResult {
@@ -745,6 +750,12 @@ export interface TrialRecord {
   first_wow?: unknown;
   /** Return tasks only (docs/tasks.md "Return tasks"): the sessions, what crossed between them, gbrain's imports and the verifier's bits. */
   return_trial?: TrialReturn;
+  /** Additive infrastructure envelope stamped on every emitted trial row (runner/infra.ts). */
+  infra?: TrialInfra;
+  /** Additive Harbor/EDA-bench multi-channel reward alongside binary pass/grade (runner/eval-axes.ts). */
+  reward_channels?: MultiChannelReward;
+  /** Additive 4-axis trial scorecard (outcome, process, style_hygiene, efficiency; runner/eval-axes.ts). */
+  eval_axes?: EvalAxesSummary;
 }
 
 /** internal-task: did the owner card reach the model? expected: the cell carries owner_card (arms N and G; arm B carries none).
@@ -945,9 +956,9 @@ export type WeekArm = (typeof WEEK_ARMS)[number];
 export interface WeekGrade {
   ticket_id: string;
   /** The ticket's fail-to-pass tests: passed is true when every one passes; failing names those that do not. */
-  f2p: { passed: boolean; failing: string[] };
+  f2p: { passed: boolean; failing: string[]; total?: number; passed_count?: number; passed_on_rerun?: string[] };
   /** Pass-to-pass: tests passing at the base that fail now, tests at the base that no longer run, and flaky reruns. */
-  p2p: { new_failures: string[]; deleted: string[]; reruns: number };
+  p2p: { new_failures: string[]; deleted: string[]; unverified?: string[]; build_failures?: string[]; reruns: number; suspects?: number; baseline_size?: number };
   /** Each convention check by id: pass, and the rule ids it found broken. */
   conventions: Record<string, { pass: boolean | null; rules: string[] }>;
   test_added: boolean;
@@ -958,6 +969,8 @@ export interface WeekGrade {
   timed_out: boolean;
   /** Files the agent changed against the base, without the files gbrain and the memory carry own. */
   diff_files: string[];
+  /** Optional build command result recorded by week-grade.py. */
+  build?: { exit?: number | null; [k: string]: unknown };
 }
 
 /** harness_error: the harness itself could not start for the ticket (today QM's per-ticket restart found a QM port taken or a
@@ -1029,6 +1042,14 @@ export interface WeekTicketTrial {
   /** The harness-evals commit week.ts ran from, and the machine. */
   commit: string;
   machine: string;
+  /** Additive infrastructure envelope (host/container resources, OOMKilled, UTC start; runner/infra.ts). */
+  infra?: TrialInfra;
+  /** Additive Harbor/EDA-bench multi-channel partial-credit reward (f2p + p2p pass fractions; runner/eval-axes.ts). */
+  reward_channels?: MultiChannelReward | null;
+  /** Additive multi-ticket trajectory non-regression summary (regressive_flips; runner/eval-axes.ts). */
+  trajectory?: TrajectorySummary;
+  /** Additive 4-axis trial scorecard (outcome, process, style_hygiene, efficiency; runner/eval-axes.ts). */
+  eval_axes?: EvalAxesSummary;
 }
 
 // ---- return tasks (docs/tasks.md "Return tasks", runner/trial/return.ts) ----------------------------------------------

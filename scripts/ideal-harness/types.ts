@@ -107,7 +107,7 @@ export interface StopGateLayerConfig {
   maxReminds: number;
   /** Maximum output tokens for one stop-gate API call (default 8_000). */
   maxTokens: number;
-  /** Per-call HTTP timeout in milliseconds (default 90_000). */
+  /** Per-call HTTP timeout in milliseconds (default 300_000; 420_000 preferred for Gemini 4 Neon). */
   timeoutMs: number;
   /** Optional metering proxy base URL (e.g. http://host.docker.internal:PORT/obs-slot). */
   proxyBaseUrl?: string;
@@ -261,7 +261,7 @@ export const DEFAULT_STOP_GATE_CONFIG: StopGateLayerConfig = {
   effort: 'high',
   maxReminds: 2,
   maxTokens: 8_000,
-  timeoutMs: 90_000,
+  timeoutMs: 300_000,
   apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
   maxTranscriptChars: 36_000,
 };

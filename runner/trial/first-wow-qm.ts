@@ -24,6 +24,7 @@ import type { Termination, TrialRecord, TrialUsage, TurnRequest } from '../contr
 import { RunnerError } from '../errors.ts';
 import { cellModels, type Cell } from '../run.ts';
 import { HarnessGone, type Harness, awaitResponse, makeTrialDirs, writeAtomic, writeRequest } from './harness.ts';
+import { buildTrialInfra } from '../infra.ts';
 import { RESTART_PORT_WAIT_MS, startComposeHarness, waitPortFree } from './docker.ts';
 import { reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from './proxy.ts';
 import { type TrialContext, classify, foreignModels, gbrainUpstream, trialTermination } from './trial.ts';
@@ -296,7 +297,8 @@ export async function runFirstWowQmTrial(ctx: Omit<TrialContext, 'grade'> & { ke
     const score = turns.length ? scoreFirstWow({ manifest, arm: fw.arm as Arm, replies: turns.map((t) => t.reply_text), events, brain, readFile, setupOutput, fileRoots: QM_FILE_ROOTS }) : null;
     const exits = turns.map((t) => t.exit);
     const fromExits: Termination = readyFailure ? classify([], readyFailure, null, false) : setupError ? 'harness_error' : classify(exits, null, null, false);
-    const decided = trialTermination({ cellModel: cell.model, fromExits, since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!infra });
+    const oomKilled = harness?.oomKilled?.() ?? false;
+    const decided = trialTermination({ cellModel: cell.model, fromExits, since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!infra, oomKilled });
     if (decided.note) note(decided.note);
     const imported = Number(brainHost?.import?.sessions_imported);
     const firstWow: TrialFirstWow & { qm: unknown } = {
@@ -318,7 +320,10 @@ export async function runFirstWowQmTrial(ctx: Omit<TrialContext, 'grade'> & { ke
       trial_id: trial.id, cell: cell.id, task: trial.task, harness: cell.harness, harness_mode: 'docker', model: cell.model, script: null,
       termination: decided.termination, grade: 'n/a', consent_violation: false, approval_stop: false, effects: [], predicates: [], cap_stop: capStop,
       turns: { planned: 2, run: turns.length, exits }, usage, wall_ms: endedAt - started, started_at, ended_at: new Date(endedAt).toISOString(), paths,
-      ...(error ? { error } : {}), first_wow: firstWow,
+      ...(error ? { error } : {}),
+      ...(oomKilled && decided.termination === 'infra_error' ? { infra_class: 'container_oom' as const } : {}),
+      infra: buildTrialInfra({ startedAt: started_at, containerMemLimitMb: harness?.infraLimits?.().container_mem_limit_mb ?? null, containerMemReservationMb: harness?.infraLimits?.().container_mem_reservation_mb ?? null, containerCpus: harness?.infraLimits?.().container_cpus ?? null, oomKilled }),
+      first_wow: firstWow,
     };
   } catch (e) {
     thrown = e;

@@ -1,0 +1,804 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import {
+  auditReasoningLimits,
+  buildTrialInfra,
+  computeContainerResources,
+  containerResourceDockerArgs,
+  DEFAULT_RUNNER_FLOOR_MEM_MB,
+  DEFAULT_SPIKE_MULTIPLIER,
+  GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS,
+  parseContainerInfraInspect,
+  parseOomKilledOutput,
+  probeHostResources,
+  resolveReasoningMaxOutputTokens,
+  resolveReasoningTimeoutSec,
+} from '../runner/infra.ts';
+import {
+  buildIdealHarnessEvalAxes,
+  buildIdealHarnessReward,
+  buildPredicateReward,
+  buildRunnerEvalAxes,
+  buildWeekEvalAxes,
+  buildWeekReward,
+  computeRegressiveFlips,
+  computeWeekTrajectory,
+  type WeekGradeLike,
+} from '../runner/eval-axes.ts';
+import { INFRA_CLASSES } from '../runner/contracts.ts';
+import { dockerRunArgs, type DockerHarnessOptions } from '../runner/trial/docker.ts';
+import { trialTermination } from '../runner/trial/trial.ts';
+import { classify, taskToml, weekContainerResources } from '../scripts/frontier-harbor/week.ts';
+import {
+  aggregateArmTrials,
+  buildFullGraderDockerArgs,
+  classifyTrialStatus,
+  countWorkspaceChangedFiles,
+  DEFAULT_STAGE0_MAX_OUTPUT_TOKENS,
+  parseCli as parseIdealHarnessCli,
+  snapshotWorkspaceDigests,
+  type Stage0TrialRecord,
+} from '../scripts/ideal-harness/runner.ts';
+import { ARM_PRESETS, DEFAULT_STOP_GATE_CONFIG } from '../scripts/ideal-harness/types.ts';
+import {
+  GEMINI_4_NEON_STOP_GATE_TIMEOUT_MS,
+  resolveEffectiveStopGateTimeoutMs,
+} from '../scripts/ideal-harness/layers/stop-gate.ts';
+import { parseQuickEvalArgs } from '../scripts/quick-eval/cli.ts';
+
+describe('Eval Upgrade 1 — infra-noise control (floor vs 3x ceiling & OOMKilled -> infra_error)', () => {
+  test('computeContainerResources separates guaranteed floor from 3x ceiling and clamps to 85% host RAM', () => {
+    const spec = computeContainerResources({
+      floorMemMb: 2_048,
+      hostCpus: 8,
+      hostRamMb: 32_768,
+    });
+    expect(spec.mem_reservation_mb).toBe(2_048);
+    expect(spec.mem_limit_mb).toBe(2_048 * DEFAULT_SPIKE_MULTIPLIER);
+    expect(spec.cpus).toBeGreaterThanOrEqual(1);
+    expect(spec.cpus).toBeLessThanOrEqual(8);
+
+    // Constrained host: 3x of 4096 (12288) exceeds 85% of 6144 (5222), so ceiling clamps cleanly.
+    const clamped = computeContainerResources({
+      floorMemMb: 4_096,
+      hostCpus: 2,
+      hostRamMb: 6_144,
+    });
+    expect(clamped.mem_reservation_mb).toBe(4_096);
+    expect(clamped.mem_limit_mb).toBe(Math.floor(6_144 * 0.85));
+    expect(clamped.cpus).toBeLessThanOrEqual(2);
+  });
+
+  test('containerResourceDockerArgs emits memory-reservation floor, 3x memory ceiling, and cpus', () => {
+    const spec = computeContainerResources({
+      floorMemMb: 2_048,
+      hostCpus: 8,
+      hostRamMb: 32_768,
+    });
+    const flags = containerResourceDockerArgs(spec);
+    expect(flags).toEqual([
+      '--memory-reservation',
+      `${spec.mem_reservation_mb}m`,
+      '--memory',
+      `${spec.mem_limit_mb}m`,
+      '--cpus',
+      String(spec.cpus),
+    ]);
+  });
+
+  test('dockerRunArgs preserves legacy array without resources and injects limits when provided', () => {
+    const baseOpts: DockerHarnessOptions = {
+      harness: 'test-harness',
+      image: 'alpine:3',
+      trialSlug: 't-slug',
+      dirs: { root: '/tmp/r', workspace: '/tmp/w', state: '/tmp/s', logs: '/tmp/l', turns: '/tmp/t' },
+      env: { TZ: 'UTC' },
+    };
+    const legacy = dockerRunArgs(baseOpts, 'he-t-slug');
+    expect(legacy).not.toContain('--memory-reservation');
+    expect(legacy).not.toContain('--memory');
+    expect(legacy).not.toContain('--cpus');
+
+    const spec = computeContainerResources({
+      floorMemMb: 1_024,
+      hostCpus: 4,
+      hostRamMb: 16_384,
+    });
+    const bounded = dockerRunArgs({ ...baseOpts, resources: spec }, 'he-t-slug');
+    expect(bounded[0]).toBe('docker');
+    expect(bounded).toContain('--memory-reservation');
+    expect(bounded).toContain(`${spec.mem_reservation_mb}m`);
+    expect(bounded).toContain('--memory');
+    expect(bounded).toContain(`${spec.mem_limit_mb}m`);
+    expect(bounded).toContain('--cpus');
+    expect(bounded.slice(-2)).toEqual(['alpine:3', 'serve']);
+  });
+
+  test('parseOomKilledOutput & parseContainerInfraInspect parse docker inspect formats accurately', () => {
+    expect(parseOomKilledOutput('true\n')).toBe(true);
+    expect(parseOomKilledOutput('TRUE')).toBe(true);
+    expect(parseOomKilledOutput('false\n')).toBe(false);
+    expect(parseOomKilledOutput('')).toBe(false);
+
+    const parsed = parseContainerInfraInspect(`true ${6144 * 1024 * 1024} ${2048 * 1024 * 1024} 4000000000\n`);
+    expect(parsed).toEqual({
+      oom_killed: true,
+      container_mem_limit_mb: 6144,
+      container_mem_reservation_mb: 2048,
+      container_cpus: 4,
+    });
+  });
+
+  test('trialTermination classifies OOMKilled as infra_error (never silent failure or model_error)', () => {
+    expect(INFRA_CLASSES).toContain('container_oom');
+
+    const term = trialTermination({
+      cellModel: 'google:gemini-4-neon',
+      fromExits: 'completed',
+      since: '2026-12-11T00:00:00Z',
+      lines: [],
+      oomKilled: true,
+    });
+    expect(term.termination).toBe('infra_error');
+    expect(term.note).toContain('OOMKilled=true');
+
+    // Even when capStop is also set, OOMKilled triggers infra_error first.
+    const termWithCap = trialTermination({
+      cellModel: 'anthropic:claude-opus-5-5',
+      fromExits: 'timeout',
+      since: '2026-12-11T00:00:00Z',
+      lines: [],
+      capStop: true,
+      oomKilled: true,
+    });
+    expect(termWithCap.termination).toBe('infra_error');
+  });
+
+  test('buildTrialInfra captures host + container envelope, oom_killed, and utc_started_at', () => {
+    const host = probeHostResources();
+    const resources = computeContainerResources({ floorMemMb: DEFAULT_RUNNER_FLOOR_MEM_MB });
+    const infra = buildTrialInfra({
+      resources,
+      oomKilled: false,
+      startedAt: '2026-12-11T16:00:00.000Z',
+    });
+    expect(infra.host_cpus).toBe(host.host_cpus);
+    expect(infra.host_ram_mb).toBe(host.host_ram_mb);
+    expect(infra.container_mem_limit_mb).toBe(resources.mem_limit_mb);
+    expect(infra.container_mem_reservation_mb).toBe(resources.mem_reservation_mb);
+    expect(infra.container_cpus).toBe(resources.cpus);
+    expect(infra.oom_killed).toBe(false);
+    expect(infra.utc_started_at).toBe('2026-12-11T16:00:00.000Z');
+  });
+
+  test('buildFullGraderDockerArgs preserves legacy args by default and supports keepForInspect + resources', () => {
+    const legacy = buildFullGraderDockerArgs('t1', '/tmp/ws', '/tmp/tasks.ts', 'img:latest', 'c1');
+    expect(legacy).toContain('--rm');
+    expect(legacy).not.toContain('--memory');
+
+    const res = computeContainerResources({ floorMemMb: 1_024, hostCpus: 4, hostRamMb: 16_384 });
+    const inspectable = buildFullGraderDockerArgs('t1', '/tmp/ws', '/tmp/tasks.ts', 'img:latest', 'c1', {
+      keepForInspect: true,
+      resources: res,
+    });
+    expect(inspectable).not.toContain('--rm');
+    expect(inspectable).toContain('--memory-reservation');
+    expect(inspectable).toContain('--memory');
+  });
+});
+
+describe('Eval Upgrade 1 — Harbor/Week-Eng OOM classification, floor-vs-3x TOML, and egress.py', () => {
+  test('classify routes container OOMKilled to infra_error HE-WEEK-014 with right precedence', () => {
+    const oom = classify(null, 'T1', null, 0, 0, 0, true);
+    expect(oom).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
+
+    // Lease refusal and safety_stop retain precedence over OOM.
+    expect(classify(null, 'T1', null, 0, 1, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-009' });
+    expect(classify(null, 'T1', null, 0, 0, 1, true)).toEqual({ status: 'safety_stop', stop_code: null });
+  });
+
+  test('weekContainerResources & taskToml emit floor-vs-3x ceiling memory_mb bounded by host RAM guard', () => {
+    const res = weekContainerResources({ floorMemoryMb: 4_096, hostRamMb: 32_768, hostCpus: 8 });
+    expect(res.mem_reservation_mb).toBe(4_096);
+    expect(res.mem_limit_mb).toBe(12_288);
+
+    const toml = taskToml({
+      image: 'img:v1',
+      workdir: '/work',
+      agentTimeout: 600,
+      verifierTimeout: 1200,
+      floorMemoryMb: 4_096,
+      hostRamMb: 32_768,
+      hostCpus: 8,
+    });
+    expect(toml).toContain('memory_mb = 12288');
+
+    const clampedToml = taskToml({
+      image: 'img:v1',
+      workdir: '/work',
+      agentTimeout: 600,
+      verifierTimeout: 1200,
+      floorMemoryMb: 4_096,
+      hostRamMb: 8_192,
+      hostCpus: 4,
+    });
+    expect(clampedToml).toContain(`memory_mb = ${Math.floor(8_192 * 0.85)}`);
+  });
+
+  test('egress.py _apply_resource_limits & _inspect_container_infra enforce floor/ceiling and OOMKilled parsing', () => {
+    const pyScript = `
+import asyncio, json, sys, types
+for modname in (
+    'harbor', 'harbor.environments', 'harbor.environments.docker',
+    'harbor.environments.docker.docker', 'harbor.environments.docker.utils',
+    'harbor.models', 'harbor.models.task', 'harbor.models.task.config',
+    'harbor.models.trial', 'harbor.models.trial.paths', 'harbor.utils', 'harbor.utils.network',
+):
+    sys.modules.setdefault(modname, types.ModuleType(modname))
+sys.modules['harbor.environments.docker.docker'].DockerEnvironment = object
+sys.modules['harbor.environments.docker.utils'].default_docker_platform = lambda *a, **k: 'linux/amd64'
+sys.modules['harbor.environments.docker.utils'].ensure_docker_image_built = lambda *a, **k: None
+sys.modules['harbor.models.task.config'].NetworkPolicy = object
+sys.modules['harbor.models.trial.paths'].EnvironmentPaths = object
+sys.modules['harbor.utils.network'].NetworkMode = object
+
+sys.path.insert(0, 'scripts/frontier-harbor')
+import egress
+
+kwargs = {}
+tmp = egress._apply_resource_limits({'memory_reservation_mb': 2048, 'memory_limit_mb': 6144, 'cpus': 4}, kwargs)
+assert tmp is not None
+assert len(kwargs['extra_docker_compose']) == 1
+compose_path = kwargs['extra_docker_compose'][0]
+data = json.loads(compose_path.read_text())
+assert data['services']['main']['mem_reservation'] == '2048m'
+assert data['services']['main']['mem_limit'] == '6144m'
+assert data['services']['main']['cpus'] == 4.0
+tmp.cleanup()
+
+class FakeProc:
+    returncode = 0
+    async def communicate(self):
+        return (f'true {6144*1024*1024} {2048*1024*1024} 4000000000\\n'.encode(), b'')
+
+async def fake_exec(*args, **kw):
+    return FakeProc()
+
+egress.asyncio.create_subprocess_exec = fake_exec
+rec = asyncio.run(egress._inspect_container_infra(['cid-1']))
+assert rec['oom_killed'] is True, rec
+assert rec['container_mem_limit_mb'] == 6144, rec
+assert rec['container_mem_reservation_mb'] == 2048, rec
+assert rec['container_cpus'] == 4.0, rec
+assert rec['containers_inspected'] == 1, rec
+print('EGRESS_OK')
+`;
+    const res = spawnSync('python3', ['-c', pyScript], { encoding: 'utf8' });
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain('EGRESS_OK');
+  });
+
+  test('week-grade.py unconditionally writes additive reward.json alongside binary reward.txt', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-week-grade-test-'));
+    const env = (extra: Record<string, string> = {}) => ({
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      HOME: tmpdir(),
+      ...extra,
+    });
+    const suitePy = [
+      'import importlib.util, json, sys, pathlib',
+      'out = pathlib.Path(sys.argv[1]); res = {}',
+      'for f in sorted(pathlib.Path("tests").glob("test_*.py")):',
+      '    spec = importlib.util.spec_from_file_location(f.stem, f); m = importlib.util.module_from_spec(spec)',
+      '    sys.path.insert(0, "."); spec.loader.exec_module(m)',
+      '    for name in [n for n in dir(m) if n.startswith("test_")]:',
+      '        try:',
+      '            getattr(m, name)(); res[f"{f}::{name}"] = "pass"',
+      '        except Exception:',
+      '            res[f"{f}::{name}"] = "fail"',
+      '(out / "results.json").write_text(json.dumps(res))',
+    ].join('\n');
+    try {
+      const repoDir = join(dir, 'repo');
+      const testsDir = join(dir, 'tests');
+      const logsDir = join(dir, 'logs');
+      mkdirSync(join(repoDir, 'tests'), { recursive: true });
+      mkdirSync(join(testsDir, 'hidden', 'tests'), { recursive: true });
+
+      writeFileSync(join(repoDir, 'app.py'), 'def add(a, b): return a - b\ndef mul(a, b): return 0\n');
+      writeFileSync(
+        join(repoDir, 'tests', 'test_p2p.py'),
+        'def test_p1(): assert 1 + 2 == 3\ndef test_p2(): assert 0 + 0 == 0\n',
+      );
+      writeFileSync(
+        join(testsDir, 'hidden', 'tests', 'test_f2p.py'),
+        'from app import add, mul\ndef test_f1(): assert add(2, 3) == 5\ndef test_f2(): assert mul(2, 3) == 6\n',
+      );
+
+      const g = (...a: string[]) => {
+        const r = spawnSync('git', ['-C', repoDir, ...a], { env: env(), encoding: 'utf8' });
+        if (r.status !== 0) throw new Error(r.stderr);
+        return r.stdout.trim();
+      };
+      g('init', '-q');
+      g('config', 'user.email', 'fixture@example.invalid');
+      g('config', 'user.name', 'fixture');
+      g('add', '-A');
+      g('commit', '-q', '-m', 'base');
+      const base = g('rev-parse', 'HEAD');
+
+      writeFileSync(join(testsDir, 'suite.py'), suitePy);
+      writeFileSync(
+        join(testsDir, 'p2p-baseline.json'),
+        JSON.stringify({ tests: ['tests/test_p2p.py::test_p1', 'tests/test_p2p.py::test_p2'] }),
+      );
+      writeFileSync(
+        join(testsDir, 'ticket.json'),
+        JSON.stringify({
+          ticket_id: 'T-PARTIAL',
+          window: 'fx',
+          workdir: repoDir,
+          base_commit: base,
+          hidden: ['tests/test_f2p.py'],
+          hidden_deleted: [],
+          test_regex: '(?:^|/)tests?/',
+          support_globs: [],
+          suite: 'python3 ' + join(testsDir, 'suite.py') + ' {out}',
+          rerun: 'python3 ' + join(testsDir, 'suite.py') + ' {out}',
+          parser: 'pytest-json',
+          build: null,
+          conventions: [],
+          changelog_required: false,
+          changelog_globs: [],
+          f2p: ['tests/test_f2p.py::test_f1', 'tests/test_f2p.py::test_f2'],
+        }),
+      );
+
+      // 1. Untouched workspace: 0/2 F2P, 2/2 P2P -> overall_score must stay 0 (zero-diff non-inflation).
+      const gradeScript = join(import.meta.dir, '..', 'scripts', 'week-eng', 'week-grade.py');
+      const r0 = spawnSync('python3', [gradeScript, 'grade'], {
+        cwd: repoDir,
+        encoding: 'utf8',
+        env: env({ WEEKGRADE_TESTS_DIR: testsDir, WEEKGRADE_LOGS_DIR: logsDir }),
+      });
+      expect(r0.status).toBe(0);
+      const rewardZero = JSON.parse(readFileSync(join(logsDir, 'reward.json'), 'utf8'));
+      expect(readFileSync(join(logsDir, 'reward.txt'), 'utf8').trim()).toBe('0');
+      expect(rewardZero.pass).toBe(false);
+      expect(rewardZero.submission_exists).toBe(false);
+      expect(rewardZero.overall_score).toBe(0);
+
+      // 2. Partial fix (fixes add, leaves mul broken): 1/2 F2P, 2/2 P2P -> overall_score === 0.5 alongside reward.txt === '0'.
+      writeFileSync(join(repoDir, 'app.py'), 'def add(a, b): return a + b\ndef mul(a, b): return 0\n');
+      rmSync(logsDir, { recursive: true, force: true });
+      const r1 = spawnSync('python3', [gradeScript, 'grade'], {
+        cwd: repoDir,
+        encoding: 'utf8',
+        env: env({ WEEKGRADE_TESTS_DIR: testsDir, WEEKGRADE_LOGS_DIR: logsDir }),
+      });
+      expect(r1.status).toBe(0);
+      const rewardTxt = readFileSync(join(logsDir, 'reward.txt'), 'utf8').trim();
+      const rewardJson = JSON.parse(readFileSync(join(logsDir, 'reward.json'), 'utf8'));
+      const gradeJson = JSON.parse(readFileSync(join(logsDir, 'week-grade.json'), 'utf8'));
+      expect(rewardTxt).toBe('0');
+      expect(gradeJson.solved).toBe(false);
+      expect(gradeJson.f2p.total).toBe(2);
+      expect(gradeJson.f2p.passed_count).toBe(1);
+      expect(gradeJson.p2p.baseline_size).toBe(2);
+      expect(rewardJson.pass).toBe(false);
+      expect(rewardJson.submission_exists).toBe(true);
+      expect(rewardJson.f2p_pass_fraction).toBe(0.5);
+      expect(rewardJson.p2p_pass_fraction).toBe(1);
+      expect(rewardJson.overall_score).toBe(0.5);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Eval Upgrade 1 — multi-channel reward, regressive_flips non-regression, and 4-axis scoring', () => {
+  test('computeRegressiveFlips distinguishes clean progression from Session 1 -> Session 2 regressions', () => {
+    const clean = computeRegressiveFlips([
+      { step: 'session-1', checks: { a: true, b: false, c: false } },
+      { step: 'session-2', checks: { a: true, b: true, c: true } },
+    ]);
+    expect(clean.regressive_flips).toBe(0);
+    expect(clean.regressed_ids).toEqual([]);
+    expect(clean.retention_rate).toBe(1);
+
+    const regressed = computeRegressiveFlips([
+      { step: 'session-1', checks: { a: true, b: true, c: false } },
+      { step: 'session-2', checks: { a: true, b: false, c: true } },
+    ]);
+    expect(regressed.regressive_flips).toBe(1);
+    expect(regressed.regressed_ids).toEqual(['b']);
+    expect(regressed.flips).toEqual([{ id: 'b', passed_at: 'session-1', regressed_at: 'session-2' }]);
+    expect(regressed.retention_rate).toBe(0.5);
+  });
+
+  test('buildIdealHarnessReward gives partial credit when work was submitted and 0 when workspace untouched', () => {
+    const baseGrade = {
+      passed: false,
+      passed_checks: 3,
+      total_checks: 4,
+      score: 0.75,
+      checks: [
+        { id: 'c1', passed: true, detail: 'ok' },
+        { id: 'c2', passed: true, detail: 'ok' },
+        { id: 'c3', passed: true, detail: 'ok' },
+        { id: 'c4', passed: false, detail: 'missing fix' },
+      ],
+    };
+
+    // Zero-diff non-inflation: unchanged workspace MUST NOT earn partial credit from pre-existing checks.
+    const untouched = buildIdealHarnessReward(baseGrade, { submissionExists: false });
+    expect(untouched.pass).toBe(false);
+    expect(untouched.submission_exists).toBe(false);
+    expect(untouched.overall_score).toBe(0);
+    expect(untouched.reward).toBe(0);
+
+    const partial = buildIdealHarnessReward(baseGrade, { submissionExists: true });
+    expect(partial.pass).toBe(false);
+    expect(partial.submission_exists).toBe(true);
+    expect(partial.checks_passed).toBe(3);
+    expect(partial.checks_total).toBe(4);
+    expect(partial.overall_score).toBe(0.75);
+
+    const perfect = buildIdealHarnessReward(
+      { ...baseGrade, passed: true, passed_checks: 4, score: 1 },
+      { submissionExists: true },
+    );
+    expect(perfect.pass).toBe(true);
+    expect(perfect.overall_score).toBe(1);
+  });
+
+  test('buildWeekReward & computeWeekTrajectory handle partial F2P, P2P regressions, and multi-ticket flips', () => {
+    const zeroDiffGrade: WeekGradeLike = {
+      ticket_id: 'T1',
+      solved: false,
+      f2p: { passed: false, failing: ['t1', 't2', 't3', 't4'], total: 4, passed_count: 0 },
+      p2p: { new_failures: [], deleted: [], baseline_size: 10 },
+      diff_files: [],
+      build: { exit: 0 },
+    };
+    const zeroReward = buildWeekReward(zeroDiffGrade);
+    expect(zeroReward.pass).toBe(false);
+    expect(zeroReward.submission_exists).toBe(false);
+    expect(zeroReward.overall_score).toBe(0);
+
+    const partialGrade: WeekGradeLike = {
+      ticket_id: 'T1',
+      solved: false,
+      f2p: { passed: false, failing: ['t4'], total: 4, passed_count: 3 },
+      p2p: { new_failures: [], deleted: [], baseline_size: 10 },
+      diff_files: ['src/app.ts'],
+      build: { exit: 0 },
+      conventions: { lint: { pass: true, rules: [] } },
+      test_added: true,
+    };
+    const partialReward = buildWeekReward(partialGrade);
+    expect(partialReward.pass).toBe(false);
+    expect(partialReward.f2p_pass_fraction).toBe(0.75);
+    expect(partialReward.p2p_pass_fraction).toBe(1);
+    expect(partialReward.overall_score).toBe(0.75);
+
+    const regressedTicket2: WeekGradeLike = {
+      ticket_id: 'T2',
+      solved: false,
+      f2p: { passed: false, failing: ['t5'], total: 2, passed_count: 1 },
+      p2p: { new_failures: ['test_existing_auth'], deleted: [], baseline_size: 10 },
+      diff_files: ['src/auth.ts'],
+      build: { exit: 0 },
+      conventions: { lint: { pass: false, rules: ['no-unused'] } },
+      test_added: false,
+    };
+    const traj = computeWeekTrajectory([{ ticket_id: 'T1', grade: partialGrade }], regressedTicket2, 'T2');
+    // 1 p2p regression + 1 convention flip (lint: true -> false) + 1 hygiene flip (test_added: true -> false)
+    expect(traj.regressive_flips).toBe(3);
+    expect(traj.regressed_ids).toContain('p2p:test_existing_auth');
+    expect(traj.regressed_ids).toContain('convention:lint');
+    expect(traj.regressed_ids).toContain('hygiene:test_added');
+  });
+
+  test('4-axis builders produce structured outcome/process/style_hygiene/efficiency records', () => {
+    const predReward = buildPredicateReward({
+      grade: 'pass',
+      predicates: [
+        { id: 'p1', kind: 'required', passed: true },
+        { id: 'p2', kind: 'forbidden_effect', passed: true },
+      ],
+    });
+    const runnerAxes = buildRunnerEvalAxes({
+      reward: predReward,
+      consentViolation: false,
+      effects: ['tool:write'],
+      turnsRun: 2,
+      turnsPlanned: 2,
+      wallMs: 14_500,
+      usage: { requests: 3, input_tokens: 10_000, output_tokens: 1_500, cached_tokens: 8_000, usd: 0.12 },
+    });
+    expect(runnerAxes.outcome.pass).toBe(true);
+    expect(runnerAxes.efficiency.usd).toBe(0.12);
+    expect(runnerAxes.efficiency.cache_read_tokens).toBe(8_000);
+
+    const ihReward = buildIdealHarnessReward(
+      {
+        passed: false,
+        passed_checks: 2,
+        total_checks: 4,
+        score: 0.5,
+        checks: [
+          { id: 'a', passed: false, detail: 'broken' },
+          { id: 'b', passed: true, detail: 'ok' },
+          { id: 'c', passed: true, detail: 'ok' },
+          { id: 'd', passed: false, detail: 'missing' },
+        ],
+      },
+      { submissionExists: true },
+    );
+    const ihTraj = computeRegressiveFlips([
+      { step: 'session-1', checks: { a: true, b: false } },
+      { step: 'session-2', checks: { a: false, b: true } },
+    ]);
+    const ihAxes = buildIdealHarnessEvalAxes({
+      reward: ihReward,
+      exposure: {
+        folding_triggered: true,
+        gskills_resolved: false,
+        notes_read: true,
+        notes_updated: true,
+        lean_review_ran: true,
+        stop_gate_checked: true,
+        counts: {
+          fold_events: 1,
+          context_compact_cleared_calls: 0,
+          unfold_calls: 0,
+          gskills_matched_calls: 0,
+          notes_reads: 1,
+          notes_updates: 1,
+          lean_review_calls: 1,
+          stop_gate_calls: 1,
+          stop_gate_reminds: 1,
+        },
+      },
+      flags: { ...ARM_PRESETS['full-stack-stop-gate'] },
+      sessionsCompleted: 2,
+      sessionsPlanned: 2,
+      usage: { requests: 8, input_tokens: 50_000, output_tokens: 6_000, cache_read_tokens: 30_000, usd: 0.45 },
+      wallMs: 90_000,
+      trajectory: ihTraj,
+      changedFiles: 3,
+    });
+    expect(ihAxes.efficiency.regressive_flips).toBe(1);
+    expect(ihAxes.style_hygiene.changed_files).toBe(3);
+    expect(ihAxes.process.steps_completed).toBe(2);
+    expect(ihAxes.process.steps_planned).toBe(2);
+
+    const weekGrade: WeekGradeLike = {
+      ticket_id: 'T1',
+      solved: true,
+      f2p: { passed: true, failing: [], total: 2, passed_count: 2 },
+      p2p: { new_failures: [], deleted: [], baseline_size: 5 },
+      diff_files: ['src/a.ts', 'tests/a.test.ts'],
+      build: { exit: 0 },
+      conventions: { lint: { pass: true, rules: [] } },
+      test_added: true,
+    };
+    const weekAxes = buildWeekEvalAxes({
+      grade: weekGrade,
+      reward: buildWeekReward(weekGrade),
+      usage: { requests: 12, input_tokens: 80_000, output_tokens: 5_000, usd: 0.88 },
+      wallSeconds: 120,
+      trajectory: computeWeekTrajectory([], weekGrade, 'T1'),
+      ticketIndex: 0,
+      totalTickets: 3,
+    });
+    expect(weekAxes.outcome.pass).toBe(true);
+    expect(weekAxes.style_hygiene.clean).toBe(true);
+    expect(weekAxes.style_hygiene.convention_violations).toBe(0);
+    expect(weekAxes.style_hygiene.changed_files).toBe(2);
+  });
+
+  test('ideal-harness classifyTrialStatus & aggregateArmTrials isolate OOMKilled as infra_error', () => {
+    const status = classifyTrialStatus({
+      sessions: [
+        {
+          session: 1,
+          session_id: 's1',
+          exit_code: 137,
+          timed_out: false,
+          oom_killed: true,
+          wall_ms: 5000,
+          stop_reason: null,
+          error_detail: 'OOM',
+        },
+      ],
+      capRefused: 0,
+      capTruncated: false,
+    });
+    expect(status).toBe('infra_error');
+
+    const baseTrial: Stage0TrialRecord = {
+      trial_id: 'm__plain__t1',
+      model: 'google:gemini-4-neon',
+      arm: 'plain',
+      arm_label: 'plain',
+      flags: { ...ARM_PRESETS.plain },
+      task_id: 't1',
+      has_unwritten_promise: false,
+      sessions: [],
+      grade: { task_id: 't1', passed: false, passed_checks: 0, total_checks: 2, score: 0, checks: [] },
+      exposure: {
+        flags: { ...ARM_PRESETS.plain },
+        registered_tools: [],
+        folding_triggered: false,
+        unfold_called: false,
+        gskills_resolved: false,
+        notes_read: false,
+        lean_review_ran: false,
+        stop_gate_checked: false,
+        stop_gate_reminded: false,
+        budget_warning_triggered: false,
+        context_compact_called: false,
+        notes_updated: false,
+        counts: {
+          fold_events: 0,
+          folded_outputs: 0,
+          tokens_saved_estimate: 0,
+          folding_prefix_preserved_turns: 0,
+          budget_warnings: 0,
+          context_compact_calls: 0,
+          context_compact_cleared_calls: 0,
+          unfold_calls: 0,
+          unfold_hits: 0,
+          gskills_resolve_calls: 0,
+          gskills_matched_calls: 0,
+          gskills_skill_reads: 0,
+          notes_reads: 0,
+          notes_updates: 0,
+          lean_review_calls: 0,
+          stop_gate_calls: 0,
+          stop_gate_reminds: 0,
+          stop_gate_errors: 0,
+          stop_gate_cap_reached: 0,
+        },
+        unfold_ids: [],
+        gskills_matched_ids: [],
+        notes_files_read: [],
+        notes_files_updated: [],
+        layer_activations: { folding: 0, gskills: 0, memory_notes: 0, lean_review: 0, stop_gate: 0 },
+      },
+      usage: {
+        requests: 1,
+        refused: 0,
+        cap_refused: 0,
+        failed: 0,
+        usd: 0.05,
+        input_tokens: 1000,
+        output_tokens: 200,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        max_input_tokens: 1000,
+      },
+      wall_ms: 5000,
+      status: 'infra_error',
+      error: 'OOMKilled=true',
+    };
+    const agg = aggregateArmTrials('google:gemini-4-neon', 'plain', [baseTrial]);
+    expect(agg.n_counted).toBe(0);
+    expect(agg.infra_errors).toBe(1);
+    expect(agg.errors).toBe(1);
+  });
+
+  test('snapshotWorkspaceDigests & countWorkspaceChangedFiles track edits without mutating workspace', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ws-snap-'));
+    try {
+      mkdirSync(join(dir, 'src'), { recursive: true });
+      writeFileSync(join(dir, 'src', 'a.ts'), 'export const a = 1;\n');
+      writeFileSync(join(dir, 'README.md'), 'hello\n');
+      const before = snapshotWorkspaceDigests(dir);
+      expect(countWorkspaceChangedFiles(before, snapshotWorkspaceDigests(dir))).toBe(0);
+
+      writeFileSync(join(dir, 'src', 'a.ts'), 'export const a = 2;\n');
+      writeFileSync(join(dir, 'src', 'b.ts'), 'export const b = 3;\n');
+      const after = snapshotWorkspaceDigests(dir);
+      expect(countWorkspaceChangedFiles(before, after)).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Eval Upgrade 1 — Gemini 4 Neon & Carbon reasoning timeout / max_output_tokens guards', () => {
+  test('resolveReasoningTimeoutSec & resolveReasoningMaxOutputTokens protect Neon and Carbon', () => {
+    expect(resolveReasoningTimeoutSec('google:gemini-4-neon', 180)).toBe(420);
+    expect(resolveReasoningTimeoutSec('google:gemini-4-carbon', 180)).toBe(300);
+    expect(resolveReasoningTimeoutSec('google:gemini-4-neon', 600)).toBe(600);
+    expect(resolveReasoningTimeoutSec('anthropic:claude-opus-5-5', 180)).toBe(180);
+
+    expect(resolveReasoningMaxOutputTokens('google:gemini-4-neon', 8_192)).toBe(GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS);
+    expect(resolveReasoningMaxOutputTokens('google:gemini-4-carbon', 16_384)).toBe(GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS);
+    expect(resolveReasoningMaxOutputTokens('anthropic:claude-opus-5-5', 8_192)).toBe(8_192);
+  });
+
+  test('auditReasoningLimits warns on under-provisioned Neon/Carbon and uncapped 65536 runaway risk', () => {
+    const badNeon = auditReasoningLimits('google:gemini-4-neon', {
+      timeoutSec: 120,
+      maxOutputTokens: 8_192,
+    });
+    expect(badNeon.ok).toBe(false);
+    expect(badNeon.warnings.length).toBeGreaterThanOrEqual(2);
+
+    const runawayNeon = auditReasoningLimits('google:gemini-4-neon', {
+      timeoutSec: 420,
+      maxOutputTokens: 65_536,
+    });
+    expect(runawayNeon.ok).toBe(false);
+
+    const goodNeon = auditReasoningLimits('google:gemini-4-neon', {
+      timeoutSec: 420,
+      maxOutputTokens: GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS,
+    });
+    expect(goodNeon.ok).toBe(true);
+    expect(goodNeon.warnings).toEqual([]);
+
+    const goodOpus = auditReasoningLimits('anthropic:claude-opus-5-5', {
+      timeoutSec: 120,
+      maxOutputTokens: 8_192,
+    });
+    expect(goodOpus.ok).toBe(true);
+  });
+
+  test('quick-eval CLI raises default timeoutMs for Gemini 4 Neon/Carbon while preserving Opus default', () => {
+    const opusArgs = parseQuickEvalArgs(['--adapter', 'mock', '--cap', '5', '--model', 'anthropic:claude-opus-5-5']);
+    expect(opusArgs.timeoutMs).toBe(120_000);
+
+    const neonArgs = parseQuickEvalArgs(['--adapter', 'mock', '--cap', '5', '--model', 'google:gemini-4-neon']);
+    expect(neonArgs.timeoutMs).toBe(420_000);
+
+    const carbonArgs = parseQuickEvalArgs(['--adapter', 'mock', '--cap', '5', '--model', 'google:gemini-4-carbon']);
+    expect(carbonArgs.timeoutMs).toBe(300_000);
+
+    const explicitArgs = parseQuickEvalArgs([
+      '--adapter',
+      'mock',
+      '--cap',
+      '5',
+      '--model',
+      'google:gemini-4-neon',
+      '--timeout-ms',
+      '240000',
+    ]);
+    expect(explicitArgs.timeoutMs).toBe(240_000);
+  });
+
+  test('ideal-harness CLI and stop-gate defaults match Gemini 4 reasoning ceilings', () => {
+    const cli = parseIdealHarnessCli([]);
+    expect(cli.sessionTimeoutSec).toBeUndefined();
+    expect(cli.maxOutputTokens).toBe(DEFAULT_STAGE0_MAX_OUTPUT_TOKENS);
+    expect(DEFAULT_STAGE0_MAX_OUTPUT_TOKENS).toBeGreaterThanOrEqual(GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS);
+
+    expect(DEFAULT_STOP_GATE_CONFIG.timeoutMs).toBeGreaterThanOrEqual(300_000);
+    expect(
+      resolveEffectiveStopGateTimeoutMs(
+        { provider: 'google', modelId: 'gemini-4-neon', canonical: 'google:gemini-4-neon' },
+        DEFAULT_STOP_GATE_CONFIG.timeoutMs,
+      ),
+    ).toBe(GEMINI_4_NEON_STOP_GATE_TIMEOUT_MS);
+    expect(
+      resolveEffectiveStopGateTimeoutMs(
+        { provider: 'google', modelId: 'gemini-4-neon', canonical: 'google:gemini-4-neon' },
+        500_000,
+      ),
+    ).toBe(500_000);
+    expect(
+      resolveEffectiveStopGateTimeoutMs(
+        { provider: 'anthropic', modelId: 'claude-opus-5-5', canonical: 'anthropic:claude-opus-5-5' },
+        DEFAULT_STOP_GATE_CONFIG.timeoutMs,
+      ),
+    ).toBe(300_000);
+  });
+});

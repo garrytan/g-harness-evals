@@ -56,6 +56,7 @@ HERE = Path(__file__).resolve().parent
 SIDECAR = HERE / "egress-sidecar"
 SANDBOX_HYGIENE_SCRIPT = HERE.parent / "sandbox-hygiene" / "check-sandbox.sh"
 SANDBOX_HYGIENE_FILE = "sandbox-hygiene.json"
+CONTAINER_INFRA_FILE = "container-infra.json"
 
 
 def _sandbox_hygiene_expected_checks(cfg: dict[str, Any]) -> list[str]:
@@ -174,6 +175,84 @@ def pinned_cursor_blocklist() -> list[str]:
     return list(json.loads((HERE / "pin.json").read_text())["egress"]["cursor_cells"]["blocklist"])
 
 
+def _apply_resource_limits(
+    limits: Any, kwargs: dict[str, Any], *, err_prefix: str = "HE-FRONTIER-004 resource_limits"
+) -> tempfile.TemporaryDirectory[str] | None:
+    """Write a compose override separating guaranteed memory floor (mem_reservation) from ~3x spike ceiling (mem_limit)."""
+    if limits is None:
+        return None
+    if not isinstance(limits, dict):
+        raise RuntimeError(f"{err_prefix} must be a dict")
+    svc: dict[str, Any] = {}
+    res_mb = limits.get("memory_reservation_mb")
+    lim_mb = limits.get("memory_limit_mb")
+    cpus = limits.get("cpus")
+    if res_mb is not None:
+        if isinstance(res_mb, bool) or not isinstance(res_mb, (int, float)) or res_mb <= 0:
+            raise RuntimeError(f"{err_prefix}.memory_reservation_mb must be positive")
+        svc["mem_reservation"] = f"{int(res_mb)}m"
+    if lim_mb is not None:
+        if isinstance(lim_mb, bool) or not isinstance(lim_mb, (int, float)) or lim_mb <= 0:
+            raise RuntimeError(f"{err_prefix}.memory_limit_mb must be positive")
+        svc["mem_limit"] = f"{int(lim_mb)}m"
+    if cpus is not None:
+        if isinstance(cpus, bool) or not isinstance(cpus, (int, float)) or cpus <= 0:
+            raise RuntimeError(f"{err_prefix}.cpus must be positive")
+        svc["cpus"] = float(cpus)
+    if not svc:
+        return None
+    tmp = tempfile.TemporaryDirectory(prefix="frontier-res-")
+    try:
+        path = Path(tmp.name) / "docker-compose-resources.json"
+        path.write_text(json.dumps({"services": {"main": svc}}) + "\n")
+    except BaseException:
+        tmp.cleanup()
+        raise
+    kwargs["extra_docker_compose"] = [*(kwargs.get("extra_docker_compose") or []), path]
+    return tmp
+
+
+async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, Any]:
+    """Inspect Docker container OOMKilled status and effective memory/CPU caps before container removal."""
+    record: dict[str, Any] = {
+        "oom_killed": False,
+        "container_mem_limit_mb": None,
+        "container_mem_reservation_mb": None,
+        "container_cpus": None,
+        "containers_inspected": 0,
+    }
+    for cid in container_ids:
+        cid = cid.strip()
+        if not cid:
+            continue
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "docker",
+                "inspect",
+                "--format",
+                "{{.State.OOMKilled}} {{.HostConfig.Memory}} {{.HostConfig.MemoryReservation}} {{.HostConfig.NanoCpus}}",
+                cid,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            out_b, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+            if proc.returncode != 0:
+                continue
+            parts = out_b.decode("utf-8", errors="replace").strip().split()
+            record["containers_inspected"] += 1
+            if parts and parts[0].lower() == "true":
+                record["oom_killed"] = True
+            if len(parts) >= 2 and parts[1].isdigit() and int(parts[1]) > 0:
+                record["container_mem_limit_mb"] = round(int(parts[1]) / (1024 * 1024))
+            if len(parts) >= 3 and parts[2].isdigit() and int(parts[2]) > 0:
+                record["container_mem_reservation_mb"] = round(int(parts[2]) / (1024 * 1024))
+            if len(parts) >= 4 and parts[3].isdigit() and int(parts[3]) > 0:
+                record["container_cpus"] = round(int(parts[3]) / 1e9, 2)
+        except Exception as exc:
+            record["inspect_error"] = str(exc)[:300]
+    return record
+
+
 def _apply_cap_drop(
     cap_drop: Any, kwargs: dict[str, Any], *, err_prefix: str = "HE-FRONTIER-004 cap_drop"
 ) -> tempfile.TemporaryDirectory[str] | None:
@@ -253,6 +332,51 @@ class BlocklistDockerEnvironment(DockerEnvironment):
             await self._setup_workspace_git()
         if self._sandbox_hygiene is not None:
             await run_container_sandbox_hygiene(self, self._sandbox_hygiene, Path(self.trial_paths.agent_dir) / SANDBOX_HYGIENE_FILE)
+
+    async def _capture_container_infra(self) -> None:
+        """Inspect container OOMKilled and applied limits before Harbor deletes the container."""
+        cids: list[str] = []
+        try:
+            run_compose = getattr(self, "_run_docker_compose_command", None)
+            if callable(run_compose):
+                res = await run_compose(["ps", "-aq", "main"], check=False)
+                stdout = getattr(res, "stdout", "") or ""
+                cids = [line.strip() for line in stdout.splitlines() if line.strip()]
+            if not cids and getattr(self, "session_id", None):
+                sid = str(self.session_id).lower().replace(".", "")
+                proc = await asyncio.create_subprocess_exec(
+                    "docker",
+                    "ps",
+                    "-aq",
+                    "--filter",
+                    f"label=com.docker.compose.project={sid}",
+                    "--filter",
+                    "label=com.docker.compose.service=main",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                out_b, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+                if proc.returncode == 0:
+                    cids = [line.strip() for line in out_b.decode("utf-8", errors="replace").splitlines() if line.strip()]
+            record = await _inspect_container_infra(cids)
+        except Exception as exc:
+            record = {"oom_killed": False, "container_mem_limit_mb": None, "container_mem_reservation_mb": None, "container_cpus": None, "inspect_error": str(exc)[:300]}
+        try:
+            out_path = Path(self.trial_paths.agent_dir) / CONTAINER_INFRA_FILE
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(record, indent=2) + "\n")
+        except Exception:
+            pass
+
+    async def stop(self, delete: bool) -> None:
+        await self._capture_container_infra()
+        try:
+            await super().stop(delete)
+        finally:
+            res_tmp = getattr(self, "_week_resources_compose", None)
+            if res_tmp is not None:
+                res_tmp.cleanup()
+                self._week_resources_compose = None
 
     async def _setup_workspace_git(self) -> None:
         started = time.monotonic()
@@ -344,9 +468,14 @@ class WeekDockerEnvironment(SourceBlocklistDockerEnvironment):
         )
         # QM's week cell: the task container is QM's sandbox, which QM runs without these capabilities.
         self._week_compose = _apply_cap_drop(week.get("cap_drop"), kwargs, err_prefix="HE-WEEK-001 week.cap_drop")
+        self._week_resources_compose = _apply_resource_limits(
+            week.get("resource_limits"), kwargs, err_prefix="HE-WEEK-001 week.resource_limits"
+        )
         try:
             BlocklistDockerEnvironment.__init__(self, *args, sandbox_hygiene=False, **kwargs)
         except BaseException:
+            if self._week_resources_compose is not None:
+                self._week_resources_compose.cleanup()
             if self._week_compose is not None:
                 self._week_compose.cleanup()
             raise

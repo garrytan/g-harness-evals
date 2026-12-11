@@ -464,11 +464,43 @@ def grade_tree(cfg, baseline, dump=None):
     new_failures = sorted(t for t in still if t not in deleted and t not in unverified)
     build_failures = own_build_failures(cfg, results, present)
     solved = not f2p_failing and not new_failures and not deleted and not unverified and not build_failures and bool(cfg["f2p"])
+    f2p_total = len(cfg["f2p"])
+    f2p_passed = max(0, f2p_total - len(f2p_failing))
+    f2p_frac = round(f2p_passed / f2p_total, 4) if f2p_total > 0 else (1.0 if not f2p_failing else 0.0)
+    p2p_total = len(baseline["tests"])
+    p2p_failed = len(new_failures) + len(deleted) + len(unverified)
+    p2p_passed = max(0, p2p_total - p2p_failed)
+    p2p_frac = round(p2p_passed / p2p_total, 4) if p2p_total > 0 else (1.0 if p2p_failed == 0 else 0.0)
+    build_ok = (build_info.get("exit") in (None, 0)) and not build_failures
+    submission_exists = len(diff) > 0
+    if solved:
+        overall_score = 1.0
+    else:
+        raw_score = f2p_frac * p2p_frac
+        overall_score = round(raw_score if build_ok else raw_score * 0.5, 4)
+        if overall_score >= 1.0:
+            overall_score = 0.9999
+    reward_channels = {
+        "reward": overall_score,
+        "pass": bool(solved),
+        "submission_exists": submission_exists,
+        "build_ok": build_ok,
+        "checks_passed": f2p_passed + p2p_passed,
+        "checks_total": f2p_total + p2p_total,
+        "overall_score": overall_score,
+        "f2p_passed": f2p_passed,
+        "f2p_total": f2p_total,
+        "f2p_pass_fraction": f2p_frac,
+        "p2p_passed": p2p_passed,
+        "p2p_total": p2p_total,
+        "p2p_pass_fraction": p2p_frac,
+    }
     report = {
         "ticket_id": cfg["ticket_id"],
-        "f2p": {"passed": not f2p_failing, "failing": f2p_failing, "passed_on_rerun": sorted(set(f2p_first) - set(f2p_failing))},
+        "f2p": {"passed": not f2p_failing, "failing": f2p_failing, "passed_on_rerun": sorted(set(f2p_first) - set(f2p_failing)),
+                "total": f2p_total, "passed_count": f2p_passed},
         "p2p": {"new_failures": new_failures, "deleted": deleted, "unverified": unverified, "build_failures": build_failures, "reruns": reruns,
-                "suspects": len(suspects), "baseline_size": len(baseline["tests"])},
+                "suspects": len(suspects), "baseline_size": p2p_total},
         "conventions": conventions,
         "test_added": test_added,
         "changelog_present": changelog,
@@ -480,6 +512,7 @@ def grade_tree(cfg, baseline, dump=None):
         "suite": suite_info,
     }
     (LOGS / "week-grade.json").write_text(json.dumps(report, indent=1, sort_keys=True) + "\n")
+    (LOGS / "reward.json").write_text(json.dumps(reward_channels, indent=1, sort_keys=True) + "\n")
     (LOGS / "reward.txt").write_text("1\n" if solved else "0\n")
     return report
 
@@ -501,7 +534,7 @@ def main():
         Path(args.out).write_text(json.dumps({"results": results, "suite": info, "build": b}, sort_keys=True))
         print(json.dumps({"tests": len(results), **info, "build_exit": b["exit"]}))
         return
-    for stale in ("week-grade.json", "reward.txt"):
+    for stale in ("week-grade.json", "reward.json", "reward.txt"):
         (LOGS / stale).unlink(missing_ok=True)
     report = grade(cfg, load_baseline(), args.dump_results)
     print(json.dumps({k: report[k] for k in ("ticket_id", "solved", "f2p", "p2p")}))

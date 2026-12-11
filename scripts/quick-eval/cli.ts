@@ -18,6 +18,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import { auditReasoningLimits, resolveReasoningTimeoutSec } from '../../runner/infra.ts';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -67,7 +68,7 @@ Options:
   --mock                     Run full local simulation through the real HTTP metering proxy + SQLite ledger ($0).
   --out <dir>                Output directory for scorecard.md, scorecard.json, proxy log, and ledger.
   --max-output-tokens <n>    Per-request output token ceiling enforced by the proxy (default: ${DEFAULT_LIVE_MAX_OUTPUT_TOKENS} live, ${DEFAULT_MOCK_MAX_OUTPUT_TOKENS} with --mock).
-  --timeout-ms <ms>          Per-task adapter timeout in milliseconds (default: 120000).
+  --timeout-ms <ms>          Per-task adapter timeout in milliseconds (default: 120000; 420000 for Gemini 4 Neon, 300000 for Gemini 4 Carbon).
   --json                     Print machine-readable JSON to stdout.
   --help, -h                 Show this help text.
 
@@ -229,7 +230,7 @@ export function parseQuickEvalArgs(argv: readonly string[]): ParsedCliArgs {
     maxOutputTokens = parsedMax;
   }
 
-  let timeoutMs = 120_000;
+  let timeoutMs = resolveReasoningTimeoutSec(model, 120) * 1000;
   const rawTimeout = values.get('--timeout-ms');
   if (rawTimeout !== undefined) {
     const parsedTimeout = Number(rawTimeout);
@@ -289,6 +290,16 @@ export async function runQuickEvalCli(
   }
 
   const tasks = selectSuiteTasks(args.suite);
+
+  if (!args.mock && (args.mode === 'run' || args.mode === 'dry-run')) {
+    const limitAudit = auditReasoningLimits(args.model, {
+      timeoutSec: args.timeoutMs / 1000,
+      maxOutputTokens: args.maxOutputTokens,
+    });
+    if (!limitAudit.ok) {
+      writeErr(`quick-eval warning: ${limitAudit.warnings.join('; ')}`);
+    }
+  }
 
   if (args.mode === 'list') {
     const estimate = estimateSuiteCost(tasks);
