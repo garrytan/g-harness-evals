@@ -95,15 +95,164 @@ const SETUP_TIMEOUT_SEC = 1800;
  *  core's memory only, so a core stopped right after the turn would never capture. After a turn that finished inside the
  *  agent time limit, agents.py keeps QM up this long (the quiet period plus the extraction call) before stopping it. */
 export const QM_MEMORY_WAIT_SEC = 240;
+const SETSID_BIN = process.platform === 'linux' ? Bun.which('setsid') : null;
 const children: Array<ReturnType<typeof Bun.spawn>> = [];
+const ownGroupPids = new Set<number>();
+const activeContainerMounts = new Set<string>();
+let shuttingDown = false;
 function spawn(cmd: string[], o: { cwd: string; env: Record<string, string>; log: string }) {
+  if (shuttingDown) throw new Error('shutdown in progress; refusing to spawn child process');
   const fd = openSync(o.log, 'a');
-  const p = Bun.spawn(cmd, { cwd: o.cwd, env: o.env, stdout: fd, stderr: fd });
+  const argv = SETSID_BIN ? [SETSID_BIN, ...cmd] : cmd;
+  const p = Bun.spawn(argv, { cwd: o.cwd, env: o.env, stdout: fd, stderr: fd });
   closeSync(fd);
+  if (SETSID_BIN && p.pid > 1) ownGroupPids.add(p.pid);
   children.push(p);
   return p;
 }
-const killChildren = () => { for (const p of children) if (p.exitCode === null) p.kill(); };
+/** Signal a spawned child's full process group with SIGTERM, escalating to SIGKILL after graceMs if any process in the
+ *  group still survives (exported for keyless unit testing). Returns a cancel function for the escalation timer. */
+const procAlive = (p: { exitCode: number | null; signalCode?: number | string | null }) => p.exitCode === null && (p.signalCode ?? null) === null;
+export function killProcessGroup(
+  p: { pid: number; exitCode: number | null; signalCode?: number | string | null; kill: (sig?: number | NodeJS.Signals) => void },
+  opts: { ownGroup?: boolean; graceMs?: number } = {},
+): () => void {
+  const ownGroup = opts.ownGroup ?? true;
+  const graceMs = opts.graceMs ?? 5_000;
+  const send = (sig: NodeJS.Signals) => {
+    if (ownGroup && p.pid > 1) {
+      try { process.kill(-p.pid, sig); return; } catch { /* group already gone */ }
+    }
+    if (procAlive(p)) {
+      try { p.kill(sig); } catch { /* already exited */ }
+    }
+  };
+  send('SIGTERM');
+  const escalation = setTimeout(() => send('SIGKILL'), graceMs);
+  escalation.unref?.();
+  return () => clearTimeout(escalation);
+}
+/** Wait briefly for any remaining processes in a terminated child's process group to exit, escalating to SIGKILL after
+ *  graceMs so orphaned descendants cannot survive a Harbor timeout. */
+export async function drainProcessGroup(pid: number, opts: { ownGroup?: boolean; graceMs?: number; killWaitMs?: number } = {}): Promise<boolean> {
+  if (!opts.ownGroup || pid <= 1) return true;
+  const alive = () => { try { process.kill(-pid, 0); return true; } catch { return false; } };
+  if (!alive()) return true;
+  const graceEnd = Date.now() + (opts.graceMs ?? 5_000);
+  while (alive() && Date.now() < graceEnd) await Bun.sleep(100);
+  if (!alive()) return true;
+  try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
+  const killEnd = Date.now() + (opts.killWaitMs ?? 2_000);
+  while (alive() && Date.now() < killEnd) await Bun.sleep(100);
+  return !alive();
+}
+/** Terminate and drain a set of managed child process groups (SIGTERM -> graceMs -> SIGKILL -> drain), returning
+ *  true once every tracked process group has exited (exported for keyless unit testing). */
+export async function shutdownProcessGroups(
+  procs: Array<{ pid: number; exitCode: number | null; signalCode?: number | string | null; exited: Promise<unknown>; kill: (sig?: number | NodeJS.Signals) => void }>,
+  opts: { ownGroupPids?: Set<number>; graceMs?: number; killWaitMs?: number } = {},
+): Promise<boolean> {
+  const ownSet = opts.ownGroupPids ?? ownGroupPids;
+  const graceMs = opts.graceMs ?? 5_000;
+  const killWaitMs = opts.killWaitMs ?? 2_000;
+  let allDrained = true;
+  for (let pass = 0; pass < 4; pass++) {
+    const active = procs.filter((p) => procAlive(p) || ownSet.has(p.pid));
+    if (!active.length) return allDrained;
+    const deadline = Date.now() + graceMs;
+    const cancels = active.map((p) => killProcessGroup(p, { ownGroup: ownSet.has(p.pid), graceMs }));
+    try {
+      const results = await Promise.all(active.map(async (p) => {
+        const ownGroup = ownSet.has(p.pid);
+        await Promise.race([p.exited.catch(() => {}), Bun.sleep(graceMs + killWaitMs)]);
+        const drained = ownGroup
+          ? await drainProcessGroup(p.pid, { ownGroup: true, graceMs: Math.max(0, deadline - Date.now()), killWaitMs })
+          : !procAlive(p);
+        if (drained) ownSet.delete(p.pid);
+        return drained && !procAlive(p);
+      }));
+      if (!results.every(Boolean)) allDrained = false;
+    } finally {
+      for (const cancel of cancels) cancel();
+    }
+    const remaining = procs.filter((p) => procAlive(p) || ownSet.has(p.pid));
+    if (!remaining.length) return allDrained;
+    if (remaining.every((p) => active.includes(p))) return false;
+  }
+  return procs.every((p) => !procAlive(p) && !ownSet.has(p.pid)) && allDrained;
+}
+const forceKillChildren = () => {
+  for (const p of children) {
+    const ownGroup = ownGroupPids.has(p.pid);
+    if (ownGroup && p.pid > 1) {
+      try { process.kill(-p.pid, 'SIGKILL'); } catch { /* group already gone */ }
+    }
+    if (procAlive(p)) {
+      try { p.kill('SIGKILL'); } catch { /* already exited */ }
+    }
+    ownGroupPids.delete(p.pid);
+  }
+  if (activeContainerMounts.size) {
+    stopJobContainers([...activeContainerMounts]);
+    activeContainerMounts.clear();
+  }
+};
+/** Stop and remove any running Docker containers still holding one of this trial's bind mounts (plus any sibling
+ *  containers sharing their docker-compose project label, such as the egress sidecar) after a Harbor timeout. */
+export function stopJobContainers(
+  mounts: string[],
+  run: (cmd: string[]) => { code: number; out: string } = (cmd) => sh(cmd, { timeoutMs: 60_000 }),
+): { ok: boolean; removed: string[]; remaining: string[]; error?: string } {
+  const targets = [...new Set(mounts.filter(Boolean).map((m) => resolve(m)))];
+  if (!targets.length) return { ok: true, removed: [], remaining: [] };
+  const inspectFmt = '{{.Id}}\t{{index .Config.Labels "com.docker.compose.project"}}\t{{range .Mounts}}{{.Source}}|{{end}}';
+  const parseRows = (raw: string) => raw.split(/\r?\n/).filter((l) => l.includes('\t')).map((line) => {
+    const [id = '', project = '', mountsRaw = ''] = line.split('\t');
+    const sources = mountsRaw.split('|').filter(Boolean).map((s) => resolve(s));
+    return { id: id.trim(), project: project.trim(), sources };
+  }).filter((r) => r.id);
+  const findHolding = (watchIds?: Set<string>, watchProjects?: Set<string>): { ids: string[]; projects: Set<string>; error?: string } => {
+    const ps = run(['docker', 'ps', '-q']);
+    if (ps.code !== 0) return { ids: [], projects: new Set(), error: 'docker ps -q exited ' + ps.code + ': ' + ps.out.trim().slice(-200) };
+    const allIds = ps.out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (!allIds.length) return { ids: [], projects: new Set() };
+    let rows: Array<{ id: string; project: string; sources: string[] }> = [];
+    const ins = run(['docker', 'inspect', '--format', inspectFmt, ...allIds]);
+    if (ins.code === 0) {
+      rows = parseRows(ins.out);
+    } else {
+      for (const cid of allIds) {
+        const one = run(['docker', 'inspect', '--format', inspectFmt, cid]);
+        if (one.code === 0) {
+          rows.push(...parseRows(one.out));
+        } else if (!/no such (?:object|container)/i.test(one.out)) {
+          return { ids: [], projects: new Set(), error: 'docker inspect ' + cid + ' exited ' + one.code + ': ' + one.out.trim().slice(-200) };
+        }
+      }
+    }
+    const matched = new Set<string>();
+    const projects = new Set<string>(watchProjects ?? []);
+    for (const row of rows) {
+      const hitMount = row.sources.some((src) => targets.some((t) => src === t || src.startsWith(t + '/')));
+      if (hitMount || watchIds?.has(row.id) || (row.project && projects.has(row.project))) {
+        matched.add(row.id);
+        if (row.project) projects.add(row.project);
+      }
+    }
+    for (const row of rows) {
+      if (row.project && projects.has(row.project)) matched.add(row.id);
+    }
+    return { ids: [...matched], projects };
+  };
+  const first = findHolding();
+  if (first.error) return { ok: false, removed: [], remaining: [], error: first.error };
+  if (!first.ids.length) return { ok: true, removed: [], remaining: [] };
+  const rm = run(['docker', 'rm', '-f', ...first.ids]);
+  const verify = findHolding(new Set(first.ids), first.projects);
+  if (verify.error) return { ok: false, removed: first.ids, remaining: [], error: verify.error };
+  if (verify.ids.length) return { ok: false, removed: first.ids.filter((id) => !verify.ids.includes(id)), remaining: verify.ids, error: rm.code !== 0 ? 'docker rm -f exited ' + rm.code : 'container(s) still running after docker rm -f' };
+  return { ok: true, removed: first.ids, remaining: [] };
+}
 
 export class WeekStop extends Error {
   constructor(readonly code: string, message: string) { super(code + ' ' + message); }
@@ -840,6 +989,8 @@ async function stopServices(s: Services) {
   try { await fetch(s.brokerUrl + '/unbind-all', { method: 'POST' }); } catch { /* broker gone */ }
   s.broker.kill(); s.proxy.kill();
   await Promise.all([s.broker.exited, s.proxy.exited]);
+  ownGroupPids.delete(s.broker.pid);
+  ownGroupPids.delete(s.proxy.pid);
 }
 
 function ledgerKeyToWeekRun(ledgerRunId: string, runId?: string): string | null {
@@ -1165,6 +1316,10 @@ async function weekRun(c: Ctx, wr: WeekRun) {
     const m = /head=(\S+) home_files=(\d+)/.exec(r.out);
     return { work_head: m && m[1] !== 'none' ? m[1]! : null, home_files: m ? Number(m[2]) : null };
   };
+  const weekMountsList = wr.cell.harness === 'qm' ? [work, home, join(base, 'qm-state')] : [work, home];
+  const preClean = stopJobContainers(weekMountsList, (cmd) => sh(cmd, { log: c.log, timeoutMs: 60_000 }));
+  if (preClean.removed.length) say(c, wr.key + ': removed ' + preClean.removed.length + ' leftover Docker container(s) holding week-run mounts before start');
+  if (!preClean.ok) stop('HE-WEEK-005', wr.key + ': leftover Docker container(s) still hold week-run mounts before start (' + (preClean.error ?? preClean.remaining.join(', ')) + ')');
   if (lastScored === 0 && !existsSync(join(base, '.state', 'cur'))) {
     const seeded = helper(c, img, [[home, '/seed']], 'cp -a /root/. /seed/ && echo seeded');
     if (seeded.code !== 0) stop('HE-WEEK-005', wr.key + ': seeding the home folder from the image failed');
@@ -1185,6 +1340,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
     restore(lastScored, c.a.resume ? 'resume' : 'continue');
   }
 
+  if (shuttingDown) return;
   const services = await startServices(c, wr, records, done.length === 0);
   const spendStop = spendStopOf(c.plan.prereg, wr.cell);
   const stopForSpend = (remaining: WeekTicket[], afterK: number, spent: number, template?: WeekTicketTrial) => {
@@ -1207,6 +1363,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
   let prevGrade: WeekGrade | null = lastFinal && lastFinal === lastScored ? done.filter((t) => (t.status === 'scored' || t.status === 'safety_stop') && t.k === lastScored).pop()?.grade ?? null : null;
   try {
     for (const t of todo.filter((x) => x.k > lastFinal)) {
+      if (shuttingDown) return;
       if (spendStop !== undefined) {
         const preSpent = spendOf(services);
         if (shouldStopForSpend(preSpent, spendStop)) {
@@ -1218,6 +1375,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       const leaseHit = prior.find((x) => x.stop_code === 'HE-WEEK-009');
       let result: WeekTicketTrial | null = leaseHit ?? prior[prior.length - 1] ?? null;
       for (const attempt of ([1, 2] as const).filter((n) => n > prior.length && !leaseHit)) {
+        if (shuttingDown) return;
         if (attempt === 2) {
           // When resuming directly at attempt 2 from a prior shard run, drain any leftover proxy holds before starting;
           // an in-process attempt 1 already waited for proxy settlement inside ticket() before committing trials.jsonl.
@@ -1233,10 +1391,13 @@ async function weekRun(c: Ctx, wr: WeekRun) {
           restore(lastScored, 'rerun of ticket ' + t.k);
         }
         result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, weekStart: startedAt, stateK: lastScored });
+        const completedAttempt = attemptIsFinal(result);
+        if (shuttingDown && !completedAttempt) return;
         appendFileSync(trialsFile, JSON.stringify(result) + '\n');
         appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
         say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': ' + result.status + (result.stop_code ? ' ' + result.stop_code : '') + (result.solved === null ? '' : ' solved=' + result.solved));
         if (result.metering_error) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': metering error (the verdict stands, usage is the largest known): ' + result.metering_error);
+        if (shuttingDown) return;
         if (attemptIsFinal(result)) break;
       }
       if (result!.status === 'harness_error') {
@@ -1355,10 +1516,34 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const cfg = join(records, 'job-configs', job + '.json');
   if (existsSync(join(records, 'jobs', job))) renameSync(join(records, 'jobs', job), join(records, 'jobs', job + '.stale-' + Date.now()));
   writeFileSync(cfg, JSON.stringify(config, null, 2) + '\n');
-  const harbor = spawn([join(c.a.venv, 'bin', 'harbor'), 'run', '-y', '-c', cfg], { cwd: records, env: { ...safeEnv(), PYTHONPATH: HERE }, log: join(records, 'harbor-' + job + '.log') });
-  const limit = setTimeout(() => harbor.kill(), (c.plan.prereg.agent_timeout_sec + c.plan.prereg.verifier_timeout_sec + SETUP_TIMEOUT_SEC + 1800) * 1000);
-  const h = { code: await harbor.exited };
-  clearTimeout(limit);
+  const trialMounts = isQm ? [o.work, o.home, join(o.base, 'qm-state')] : [o.work, o.home];
+  for (const m of trialMounts) activeContainerMounts.add(m);
+  let h: { code: number };
+  try {
+    const harbor = spawn([join(c.a.venv, 'bin', 'harbor'), 'run', '-y', '-c', cfg], { cwd: records, env: { ...safeEnv(), PYTHONPATH: HERE }, log: join(records, 'harbor-' + job + '.log') });
+    const harborOwnGroup = ownGroupPids.has(harbor.pid);
+    let cancelHarborKill: () => void = () => {};
+    let harborTimedOut = false;
+    const limit = setTimeout(() => {
+      harborTimedOut = true;
+      cancelHarborKill = killProcessGroup(harbor, { ownGroup: harborOwnGroup });
+    }, (c.plan.prereg.agent_timeout_sec + c.plan.prereg.verifier_timeout_sec + SETUP_TIMEOUT_SEC + 1800) * 1000);
+    h = { code: await harbor.exited };
+    clearTimeout(limit);
+    if (!shuttingDown && (harborTimedOut || h.code !== 0)) {
+      const drained = await drainProcessGroup(harbor.pid, { ownGroup: harborOwnGroup });
+      const stopped = stopJobContainers(trialMounts, (cmd) => sh(cmd, { log: c.log, timeoutMs: 60_000 }));
+      if (stopped.removed.length) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': removed ' + stopped.removed.length + ' surviving Docker container(s) after Harbor ' + (harborTimedOut ? 'timeout' : 'exit ' + h.code));
+      if (!drained) stop('HE-WEEK-005', wr.key + ' ticket ' + t.k + ': Harbor process group ' + harbor.pid + ' failed to drain after ' + (harborTimedOut ? 'timeout' : 'exit ' + h.code));
+      if (!stopped.ok) stop('HE-WEEK-005', wr.key + ' ticket ' + t.k + ': surviving Docker container(s) still hold bind mounts after Harbor ' + (harborTimedOut ? 'timeout' : 'exit ' + h.code) + ' (' + (stopped.error ?? stopped.remaining.join(', ')) + ')');
+    }
+    cancelHarborKill();
+    ownGroupPids.delete(harbor.pid);
+  } finally {
+    if (!shuttingDown) {
+      for (const m of trialMounts) activeContainerMounts.delete(m);
+    }
+  }
 
   const jobDir = join(records, 'jobs', job);
   const trialName = existsSync(jobDir) ? readdirSync(jobDir).find((d) => existsSync(join(jobDir, d, 'result.json'))) ?? null : null;
@@ -1624,6 +1809,7 @@ async function main(argv: string[]) {
   for (const w of new Set(wrs.filter((r) => r.cell.harness === 'qm').map((r) => r.window))) buildQm(c, plan.windows[w]!);
   if (a.fake) startFake(c);
   for (const wr of wrs) {
+    if (shuttingDown) break;
     if (a.halt && existsSync(a.halt)) { say(c, wr.key + ': halt file ' + a.halt + ' found; the shard starts no more week-runs'); break; }
     if (go && go.decisions[wr.cell.model] === 'stop') { say(c, wr.key + ': not started, the half-way look stopped ' + wr.cell.model + ' for a clear win'); continue; }
     const stopAt = plan.prereg.run_spend_stop_usd;
@@ -1638,9 +1824,30 @@ async function main(argv: string[]) {
 }
 
 if (import.meta.main) {
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { killChildren(); process.exit(143); });
-  main(process.argv.slice(2)).finally(killChildren).then(() => process.exit(0), (e) => {
-    console.error(e instanceof WeekStop ? e.message : (e as Error).stack ?? String(e));
-    process.exit(e instanceof WeekStop ? 3 : 1);
-  });
+  const shutdownAll = async () => {
+    await shutdownProcessGroups(children);
+    if (activeContainerMounts.size) {
+      stopJobContainers([...activeContainerMounts]);
+      activeContainerMounts.clear();
+    }
+  };
+  const signals: Array<'SIGTERM' | 'SIGINT' | 'SIGHUP'> = process.stdin.isTTY ? ['SIGTERM', 'SIGINT', 'SIGHUP'] : ['SIGTERM', 'SIGINT'];
+  for (const sig of signals) {
+    process.on(sig, () => {
+      const code = sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143;
+      if (shuttingDown) { forceKillChildren(); process.exit(code); }
+      shuttingDown = true;
+      void shutdownAll().finally(() => process.exit(code));
+    });
+  }
+  main(process.argv.slice(2)).then(
+    async () => { if (shuttingDown) return; shuttingDown = true; await shutdownAll(); process.exit(0); },
+    async (e) => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      console.error(e instanceof WeekStop ? e.message : (e as Error).stack ?? String(e));
+      await shutdownAll();
+      process.exit(e instanceof WeekStop ? 3 : 1);
+    },
+  );
 }

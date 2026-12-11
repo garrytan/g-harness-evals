@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { attemptIsFinal, classify, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, inspectGbrainBundle, instruction, isGrade, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveGbrainBundle, resolveGstackBundle, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
+import { attemptIsFinal, classify, drainProcessGroup, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, inspectGbrainBundle, instruction, isGrade, killProcessGroup, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveGbrainBundle, resolveGstackBundle, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, shutdownProcessGroups, spendOf, stopJobContainers, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
 import { applyWave3LeaseDefaults, buildGo, checkGo, defaultWeekCellLease, goFlags, interimMeteredUsd, leaseOf, leaseSizingWarnings, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WAVE3_DEFAULT_WEEK_TICKETS, WAVE3_WEEK_LEASE_DEFAULTS, WEEK_PIN, type WeekGo, type WeekPlan } from '../scripts/frontier-harbor/week-plan.ts';
 import { BudgetRun, readLedgerKeySpend } from '../runner/ledger/budget-ledger.ts';
@@ -1627,19 +1627,21 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
     expect(r.out.trim()).toBe('ok');
   });
 
-  test('week_arms.py history-first embed alignment runs embed before --code-only on t1 and --incremental on t2+', () => {
+  test('week_arms.py runs gbrain embed --stale strictly after --code-only on t1 with a >=95% coverage gate before --incremental on t2+', () => {
     for (const h of ['claude-code', 'codex', 'gemini-cli'] as const) {
       for (const arm of ['gbrain', 'both'] as const) {
         const s = sh(['python3', join(REPO, 'scripts/frontier-harbor/week_arms.py'), 'setup', h, arm, '1']);
         expect(s.code).toBe(0);
         expect(sh(['bash', '-n'], undefined, s.out).code).toBe(0);
         expect(s.out).not.toContain('gbrain import "$(pwd)"');
-        const embedIdx = s.out.indexOf('gbrain embed --stale --yes');
         const codeOnlyIdx = s.out.indexOf('gstack-gbrain-sync.ts" --code-only');
+        const embedIdx = s.out.indexOf('gbrain embed --stale --yes');
+        const covGateIdx = s.out.indexOf('fail 6 gbrain-embed-coverage');
         const incrIdx = s.out.indexOf('gstack-gbrain-sync.ts" --incremental');
-        expect(embedIdx).toBeGreaterThan(0);
-        expect(codeOnlyIdx).toBeGreaterThan(embedIdx);
-        expect(incrIdx).toBeGreaterThan(codeOnlyIdx);
+        expect(codeOnlyIdx).toBeGreaterThan(0);
+        expect(embedIdx).toBeGreaterThan(codeOnlyIdx);
+        expect(covGateIdx).toBeGreaterThan(embedIdx);
+        expect(incrIdx).toBeGreaterThan(covGateIdx);
       }
     }
   });
@@ -1661,7 +1663,10 @@ describe('Wave 2 runner, instruction mount, fresh-VM rest, and gstack activation
       if (arm === 'gbrain' || arm === 'both') {
         expect(s.out).toContain('mcp-setup-gemini-cli');
         expect(s.out).toContain('<!-- gbrain:brain-first:begin -->');
-        expect(s.out).toContain('for F in GEMINI.md; do');
+        expect(s.out).not.toContain('for F in GEMINI.md; do');
+        expect(s.out).toContain('"$GEMINI_HOME/GEMINI.md"');
+        expect(s.out).toContain('info/exclude');
+        expect(s.out).toContain('fail 6 gemini-md-dirty');
         expect(s.out).toContain('grep -q \'"gbrain"\' "$GEMINI_HOME/settings.json"');
       }
     }
@@ -2395,5 +2400,508 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
     const pyRes = sh(['python3', '-c', py, join(REPO, 'scripts/frontier-harbor')]);
     expect(pyRes.code, pyRes.out).toBe(0);
     expect(pyRes.out.trim()).toBe('ok');
+  });
+});
+
+describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, timeout pgid teardown)', () => {
+  test('P0 #1: >=95% embedded-chunk coverage gate passes JSON/text >=95% and fails closed (HE-WEEK-006) below 95% or on invalid stats', () => {
+    const py = [
+      'import json, os, shlex, subprocess, sys, tempfile',
+      'from pathlib import Path',
+      'sys.path.insert(0, sys.argv[1])',
+      'import week_arms as wk',
+      'full = wk.setup_script("claude-code", wk.stand_in("claude-code", "gbrain", 1))',
+      'lines = full.splitlines()',
+      'start = next(i for i, l in enumerate(lines) if "gbrain stats --json" in l)',
+      'end = next(i for i, l in enumerate(lines) if i > start and l.strip() == "GBRAIN_EMBED_COV_PY")',
+      'gate_snippet = "\\n".join(lines[start:end + 1])',
+      'def emit_json(d): return "printf \'%s\\n\' " + shlex.quote(json.dumps(d))',
+      'cases = [',
+      '    ("json-100", emit_json({"chunk_count": 1000, "embedded_count": 1000}), 0, "embed_coverage=1000/1000 (100.0%)"),',
+      '    ("json-95-exact", emit_json({"chunk_count": 100, "embedded_count": 95}), 0, "embed_coverage=95/100 (95.0%)"),',
+      '    ("text-fallback-96", "case $* in *--json*) exit 2 ;; esac; printf %s " + shlex.quote("Pages:     474\\nChunks:    12,461\\nEmbedded:  12,000\\n"), 0, "embed_coverage=12000/12461 (96.3%)"),',
+      '    ("json-94-9-fail", emit_json({"chunk_count": 1000, "embedded_count": 949}), 16, "HE-WEEK-006"),',
+      '    ("w3-12-5-fail", "printf %s " + shlex.quote("Chunks:    47348\\nEmbedded:  5942\\n"), 16, "HE-WEEK-006"),',
+      '    ("zero-chunks-fail", emit_json({"chunk_count": 0, "embedded_count": 0}), 16, "HE-WEEK-006"),',
+      '    ("over-100-invalid", emit_json({"chunk_count": 100, "embedded_count": 105}), 16, "HE-WEEK-006"),',
+      '    ("unparseable-fail", "echo not stats output", 16, "HE-WEEK-006"),',
+      '    ("stats-cmd-fail", "exit 1", 16, "HE-WEEK-006"),',
+      ']',
+      'with tempfile.TemporaryDirectory() as td:',
+      '    for name, body, want_rc, want_text in cases:',
+      '        case_dir = Path(td) / name',
+      '        bin_dir = case_dir / "bin"; logs = case_dir / "logs"',
+      '        bin_dir.mkdir(parents=True); logs.mkdir(parents=True)',
+      '        gbin = bin_dir / "gbrain"',
+      '        gbin.write_text("#!/usr/bin/env bash\\n" + body + "\\n")',
+      '        gbin.chmod(0o755)',
+      '        harness = "\\n".join([',
+      '            "set -uo pipefail",',
+      '            f"L={logs}",',
+      '            \'fail() { echo "week-setup: fail=HE-WEEK-00$1 step=$2" | tee $L/setup.txt; exit 1$1; }\',',
+      '            gate_snippet,',
+      '        ])',
+      '        res = subprocess.run(["bash", "-c", harness], env={"PATH": f"{bin_dir}:{os.environ[\'PATH\']}", "HOME": str(case_dir)}, text=True, capture_output=True)',
+      '        assert res.returncode == want_rc, (name, res.returncode, res.stdout, res.stderr)',
+      '        txt = (logs / "setup-gbrain.txt").read_text() if (logs / "setup-gbrain.txt").exists() else ""',
+      '        combined = res.stdout + res.stderr + txt',
+      '        assert want_text in combined, (name, want_text, combined)',
+      '        if want_rc == 16:',
+      '            assert "step=gbrain-embed-coverage" in res.stdout, (name, res.stdout)',
+      'print("ok")',
+    ].join('\n');
+    const r = sh(['python3', '-c', py, join(REPO, 'scripts/frontier-harbor')]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out.trim()).toBe('ok');
+  });
+
+  test('P0 #2: gemini-cli gbrain setup writes to $GEMINI_HOME/GEMINI.md, excludes untracked /GEMINI.md in .git/info/exclude, and keeps git status --porcelain clean', () => {
+    const py = [
+      'import os, subprocess, sys, tempfile',
+      'from pathlib import Path',
+      'sys.path.insert(0, sys.argv[1])',
+      'import week_arms as wk',
+      'script = wk.setup_script("gemini-cli", wk.stand_in("gemini-cli", "gbrain", 1))',
+      'lines = script.splitlines()',
+      'excl_line = next(l for l in lines if "info/exclude" in l)',
+      'mcp_start = next(i for i, l in enumerate(lines) if "mcp-setup-gemini-cli" in l)',
+      'mcp_end = next(i for i, l in enumerate(lines) if i > mcp_start and l.strip() == "GBRAIN_GEMINI_PY")',
+      'reg_line = lines[mcp_end + 1]',
+      'persist_line = next(l for l in lines if "## GBrain Configuration" in l)',
+      'before_idx = next(i for i, l in enumerate(lines) if "GEMINI_STATUS_BEFORE=" in l)',
+      'before_lines = lines[before_idx:before_idx + 2]',
+      'after_idx = next(i for i, l in enumerate(lines) if "GEMINI_STATUS=$(" in l)',
+      'after_lines = lines[after_idx:after_idx + 3]',
+      'with tempfile.TemporaryDirectory() as td:',
+      '    td_p = Path(td)',
+      '    repo = td_p / "repo"; home = td_p / "home"; ghome = home / ".gemini"; logs = td_p / "logs"',
+      '    repo.mkdir(); ghome.mkdir(parents=True); logs.mkdir()',
+      '    git_env = {"PATH": os.environ["PATH"], "HOME": str(home), "GEMINI_HOME": str(ghome), "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}',
+      '    subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q"], cwd=repo, env=git_env, check=True)',
+      '    (repo / ".gitignore").write_text("*.log\\n")',
+      '    (repo / "app.py").write_text("x = 1\\n")',
+      '    subprocess.run(["git", "add", "-A"], cwd=repo, env=git_env, check=True)',
+      '    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, env=git_env, check=True)',
+      '    body = "\\n".join([',
+      '        "set -uo pipefail",',
+      '        f"L={logs}",',
+      '        \'fail() { echo "week-setup: fail=HE-WEEK-00$1 step=$2" | tee $L/setup.txt; exit 1$1; }\',',
+      '        f"cd {repo}",',
+      '        excl_line,',
+      '        *before_lines,',
+      '        \'REG=""\',',
+      '        *lines[mcp_start:mcp_end + 1],',
+      '        reg_line,',
+      '        persist_line,',
+      '        *after_lines,',
+      '    ])',
+      '    for _ in range(2):',
+      '        res = subprocess.run(["bash", "-c", body], env=git_env, text=True, capture_output=True)',
+      '        assert res.returncode == 0, (res.stdout, res.stderr)',
+      '    assert not (repo / "GEMINI.md").exists(), "repo root GEMINI.md must not be created"',
+      '    assert (repo / ".gitignore").read_text() == "*.log\\n", "tracked .gitignore must stay untouched"',
+      '    gem_md = (ghome / "GEMINI.md").read_text()',
+      '    assert "<!-- gbrain:brain-first:begin -->" in gem_md',
+      '    assert "## GBrain Configuration (configured by /setup-gbrain)" in gem_md',
+      '    assert gem_md.count("## GBrain Configuration") == 1',
+      '    excl_txt = (repo / ".git/info/exclude").read_text()',
+      '    assert excl_txt.splitlines().count("/GEMINI.md") == 1, excl_txt',
+      '    st = subprocess.run(["git", "status", "--porcelain"], cwd=repo, env=git_env, text=True, capture_output=True, check=True)',
+      '    assert st.stdout == "", f"expected clean git status, got: {st.stdout!r}"',
+      '    (repo / "GEMINI.md").write_text("local notes\\n")',
+      '    st2 = subprocess.run(["git", "status", "--porcelain"], cwd=repo, env=git_env, text=True, capture_output=True, check=True)',
+      '    assert st2.stdout == "", f"untracked GEMINI.md should be excluded, got: {st2.stdout!r}"',
+      '    repo2 = td_p / "repo-tracked"; repo2.mkdir()',
+      '    subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q"], cwd=repo2, env=git_env, check=True)',
+      '    (repo2 / "GEMINI.md").write_text("upstream gemini\\n")',
+      '    subprocess.run(["git", "add", "-A"], cwd=repo2, env=git_env, check=True)',
+      '    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo2, env=git_env, check=True)',
+      '    body2 = body.replace(f"cd {repo}", f"cd {repo2}")',
+      '    res2 = subprocess.run(["bash", "-c", body2], env=git_env, text=True, capture_output=True)',
+      '    assert res2.returncode == 0, (res2.stdout, res2.stderr)',
+      '    assert "/GEMINI.md" not in (repo2 / ".git/info/exclude").read_text()',
+      '    assert (repo2 / "GEMINI.md").read_text() == "upstream gemini\\n"',
+      '    # Carried agent memory notes on a tracked GEMINI.md from ticket k must NOT falsely trigger gemini-md-dirty on ticket k+1',
+      '    (repo2 / "GEMINI.md").write_text("upstream gemini\\nagent carried note\\n")',
+      '    res_carry = subprocess.run(["bash", "-c", body2], env=git_env, text=True, capture_output=True)',
+      '    assert res_carry.returncode == 0, (res_carry.returncode, res_carry.stdout, res_carry.stderr)',
+      '    # Mutating repo-root GEMINI.md DURING setup MUST fail closed as gemini-md-dirty even when notes were already carried',
+      '    body2_mut = body2.replace(persist_line, persist_line + "\\necho leaked >> GEMINI.md")',
+      '    res3 = subprocess.run(["bash", "-c", body2_mut], env=git_env, text=True, capture_output=True)',
+      '    assert res3.returncode == 16 and "fail=HE-WEEK-006 step=gemini-md-dirty" in res3.stdout, (res3.returncode, res3.stdout)',
+      '    # git status error (e.g. non-git dir, empty stdout, non-zero exit) must also fail closed as gemini-md-dirty',
+      '    repo3 = td_p / "not-a-git-repo"; repo3.mkdir()',
+      '    body3 = body.replace(f"cd {repo}", f"cd {repo3}")',
+      '    res4 = subprocess.run(["bash", "-c", body3], env=git_env, text=True, capture_output=True)',
+      '    assert res4.returncode == 16 and "fail=HE-WEEK-006 step=gemini-md-dirty" in res4.stdout, (res4.returncode, res4.stdout)',
+      'print("ok")',
+    ].join('\n');
+    const r = sh(['python3', '-c', py, join(REPO, 'scripts/frontier-harbor')]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out.trim()).toBe('ok');
+  });
+
+  test('P0 #3 (container): wrap_launch_exec isolates agent PGID and collect_script kills surviving process group + orphaned SIGTERM-ignoring gbrain serve before post-ticket archive', () => {
+    const stubTemplate = [
+      '#!/usr/bin/env python3',
+      'import fcntl, os, signal, sys, time',
+      'from pathlib import Path',
+      'lock_path = Path(__LOCK__)',
+      'calls_path = Path(__CALLS__)',
+      'serve_pid_path = Path(__SPID__)',
+      'ignore_term = __IGNORE_TERM__',
+      'if len(sys.argv) >= 2 and sys.argv[1] == "serve":',
+      '    if ignore_term:',
+      '        signal.signal(signal.SIGTERM, signal.SIG_IGN)',
+      '    fd = open(lock_path, "w")',
+      '    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)',
+      '    serve_pid_path.write_text(str(os.getpid()) + chr(10))',
+      '    time.sleep(60)',
+      '    sys.exit(0)',
+      'with calls_path.open("a") as fh:',
+      '    fh.write(" ".join(sys.argv[1:]) + chr(10))',
+      'if sys.argv[1:4] == ["transcripts", "archive", "--help"]:',
+      '    print("gbrain transcripts archive run [--embed] [--quiet-minutes N]")',
+      '    sys.exit(0)',
+      'if sys.argv[1:4] == ["transcripts", "archive", "run"]:',
+      '    fd = open(lock_path, "w")',
+      '    try:',
+      '        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)',
+      '    except BlockingIOError:',
+      '        print("Error [pglite_busy]: held by gbrain serve")',
+      '        sys.exit(1)',
+      '    print("archived ok")',
+      '    sys.exit(0)',
+      'if sys.argv[1:2] == ["stats"]:',
+      '    print("Chunks: 10")',
+      '    print("Embedded: 10")',
+      '    sys.exit(0)',
+    ].join('\n') + '\n';
+    const stubDir = makeTmp('wk-pgid-stub-');
+    const tmplPath = join(stubDir, 'gbrain-tmpl.py');
+    writeFileSync(tmplPath, stubTemplate);
+    const py = [
+      'import asyncio, os, subprocess, sys, tempfile, time, types',
+      'from pathlib import Path',
+      'sys.path.insert(0, sys.argv[1])',
+      'sys.path.insert(0, sys.argv[2])',
+      'import agents, week_arms as wk',
+      'tmpl = Path(sys.argv[3]).read_text()',
+      'def make_stub(dst, lock_f, calls_f, spid_f, ignore_term):',
+      '    code = tmpl.replace("__LOCK__", repr(str(lock_f))).replace("__CALLS__", repr(str(calls_f))).replace("__SPID__", repr(str(spid_f))).replace("__IGNORE_TERM__", "True" if ignore_term else "False")',
+      '    dst.write_text(code); dst.chmod(0o755)',
+      'def alive(pid):',
+      '    try:',
+      '        os.kill(pid, 0)',
+      '        st = Path(f"/proc/{pid}/stat").read_text()',
+      '        return st[st.rfind(")") + 2:].split()[0] != "Z"',
+      '    except Exception:',
+      '        return False',
+      'with tempfile.TemporaryDirectory() as td:',
+      '    td_p = Path(td)',
+      '    home = td_p / "a/home"; logs = td_p / "a/logs"; repo = td_p / "a/repo"',
+      '    (home / ".local/bin").mkdir(parents=True); logs.mkdir(parents=True); repo.mkdir(parents=True)',
+      '    lock_file = td_p / "a/pglite.lock"; serve_pid_file = td_p / "a/serve.pid"; calls_file = td_p / "a/calls.txt"',
+      '    gbin = home / ".local/bin/gbrain"',
+      '    make_stub(gbin, lock_file, calls_file, serve_pid_file, False)',
+      '    pgid_file = logs / "agent.pgid"',
+      '    agent_cmd = f"{gbin} serve --surface starter & sleep 60"',
+      '    pipe_cmd, pipe_env = wk.wrap_launch_exec("(exit 3) 2>&1 </dev/null | tee /dev/null", None, {"offline": True, "timeout_sec": 60}, pgid_path=str(logs / "pipe.pgid"))',
+      '    pipe_res = subprocess.run(["bash", "-c", pipe_cmd], env={**os.environ, **(pipe_env or {})}, text=True, capture_output=True)',
+      '    assert pipe_res.returncode == 0, (pipe_res.returncode, pipe_res.stdout, pipe_res.stderr)',
+      '    raw_cmd, raw_env = wk.wrap_launch_exec("(exit 7)", None, {"offline": True, "timeout_sec": 60}, pgid_path=str(logs / "raw.pgid"))',
+      '    raw_res = subprocess.run(["bash", "-c", raw_cmd], env={**os.environ, **(raw_env or {})}, text=True, capture_output=True)',
+      '    assert raw_res.returncode == 7, (raw_res.returncode, raw_res.stdout, raw_res.stderr)',
+      '    wrapped, wenv = wk.wrap_launch_exec(agent_cmd, None, {"offline": True, "timeout_sec": 1200}, pgid_path=str(pgid_file))',
+      '    proc = subprocess.Popen(["bash", "-c", wrapped], env={**os.environ, **(wenv or {})}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)',
+      '    try:',
+      '        deadline = time.monotonic() + 5.0',
+      '        while time.monotonic() < deadline and (not pgid_file.exists() or not serve_pid_file.exists()):',
+      '            time.sleep(0.05)',
+      '        assert pgid_file.exists() and serve_pid_file.exists(), "wrapped agent did not record pgid / start gbrain serve"',
+      '        serve_pid = int(serve_pid_file.read_text().strip())',
+      '        agent_pgid = int(pgid_file.read_text().strip())',
+      '        assert agent_pgid != os.getpgrp() and alive(serve_pid)',
+      '        pre = subprocess.run([str(gbin), "transcripts", "archive", "run", "--embed", "--quiet-minutes", "0"], text=True, capture_output=True)',
+      '        assert pre.returncode == 1 and "pglite_busy" in pre.stdout',
+      '        calls_file.unlink()',
+      '        r = wk.stand_in("gemini-cli", "gbrain", 1); r["repo"] = str(repo)',
+      '        cs = wk.collect_script("gemini-cli", r, str(logs / ".launch"))',
+      '        cs = cs.replace("L=/logs/agent/week", f"L={logs}").replace("/root", str(home)).replace(" 5.0 2.0 ", " 0.3 1.0 ").replace("/logs/agent", str(logs))',
+      '        res = subprocess.run(["bash", "-c", cs], env={"PATH": os.environ["PATH"], "OPENAI_API_KEY": "tok", "OPENAI_BASE_URL": "http://127.0.0.1:9/openai/v1"}, text=True, capture_output=True)',
+      '        assert res.returncode == 0, (res.stdout, res.stderr)',
+      '        assert not alive(serve_pid), "gbrain serve child survived collect_script teardown"',
+      '        td_log = (logs / "agent-teardown.log").read_text()',
+      '        assert f"teardown pgid={agent_pgid}" in td_log and "pgid_remaining=0" in td_log and "gbrain_serve_remaining=0" in td_log, td_log',
+      '        arch_log = (logs / "gbrain-archive-after.log").read_text()',
+      '        assert "archived ok" in arch_log and "archive_exit=0" in arch_log, arch_log',
+      '        assert calls_file.read_text().count("transcripts archive run") == 1, calls_file.read_text()',
+      '    finally:',
+      '        try: proc.kill(); proc.wait(timeout=2)',
+      '        except Exception: pass',
+      '    home_b = td_p / "b/home"; logs_b = td_p / "b/logs"; repo_b = td_p / "b/repo"',
+      '    (home_b / ".local/bin").mkdir(parents=True); logs_b.mkdir(parents=True); repo_b.mkdir(parents=True)',
+      '    lock_b = td_p / "b/pglite.lock"; pid_b_file = td_p / "b/serve.pid"; calls_b = td_p / "b/calls.txt"',
+      '    gbin_b = home_b / ".local/bin/gbrain"',
+      '    make_stub(gbin_b, lock_b, calls_b, pid_b_file, True)',
+      '    detached = subprocess.Popen([str(gbin_b), "serve", "--surface", "starter"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)',
+      '    try:',
+      '        deadline = time.monotonic() + 5.0',
+      '        while time.monotonic() < deadline and not pid_b_file.exists():',
+      '            time.sleep(0.05)',
+      '        assert pid_b_file.exists() and alive(detached.pid)',
+      '        r2 = wk.stand_in("claude-code", "both", 1); r2["repo"] = str(repo_b)',
+      '        cs2 = wk.collect_script("claude-code", r2, str(logs_b / ".launch"))',
+      '        cs2 = cs2.replace("L=/logs/agent/week", f"L={logs_b}").replace("/root", str(home_b)).replace(" 5.0 2.0 ", " 0.3 1.0 ").replace("/logs/agent", str(logs_b))',
+      '        res2 = subprocess.run(["bash", "-c", cs2], env={"PATH": os.environ["PATH"], "OPENAI_API_KEY": "tok", "OPENAI_BASE_URL": "http://127.0.0.1:9/openai/v1"}, text=True, capture_output=True)',
+      '        assert res2.returncode == 0, (res2.stdout, res2.stderr)',
+      '        detached.wait(timeout=3)',
+      '        assert not alive(detached.pid), "SIGTERM-ignoring detached gbrain serve survived SIGKILL escalation"',
+      '        td2 = (logs_b / "agent-teardown.log").read_text()',
+      '        assert "gbrain_serve_killed=1 gbrain_serve_sigkill=1 gbrain_serve_remaining=0" in td2, td2',
+      '        arch2 = (logs_b / "gbrain-archive-after.log").read_text()',
+      '        assert "archived ok" in arch2 and "archive_exit=0" in arch2, arch2',
+      '        assert calls_b.read_text().count("transcripts archive run") == 1',
+      '    finally:',
+      '        try: detached.kill(); detached.wait(timeout=2)',
+      '        except Exception: pass',
+      '    class FakeEnv:',
+      '        def __init__(self): self.calls = []',
+      '        async def exec(self, command, env=None, timeout_sec=None):',
+      '            self.calls.append(command)',
+      '            if "agent-teardown.log" in command:',
+      '                return types.SimpleNamespace(return_code=0, stdout="teardown pgid=42 pgid_killed=2 pgid_sigkill=0 pgid_remaining=0 gbrain_serve_killed=0 gbrain_serve_sigkill=0 gbrain_serve_remaining=0" + chr(10), stderr="")',
+      '            if "tail -n 1" in command:',
+      '                return types.SimpleNamespace(return_code=0, stdout="archive_exit=0" + chr(10), stderr="")',
+      '            return types.SimpleNamespace(return_code=0, stdout="", stderr="")',
+      '    a = agents.FrontierClaudeCode.__new__(agents.FrontierClaudeCode)',
+      '    a.logs_dir = td_p',
+      '    a._frontier_week = wk.stand_in("claude-code", "gbrain", 1)',
+      '    a._frontier_week_record = {}; a._frontier_week_env = {"OPENAI_API_KEY": "k", "OPENAI_BASE_URL": "http://x"}',
+      '    a._frontier_checks = {}; a._frontier_delivery = None; a._frontier_delivery_record = {}; a._frontier_context = None; a._frontier_context_record = {}; a._frontier_model = "anthropic:claude-opus-5-5"; a._frontier_cell = "c"; a._frontier_attempt = 1; a._frontier_gstack = None; a._frontier_gstack_release = None; a._frontier_url = None; a._frontier_launched = False',
+      '    fe = FakeEnv()',
+      '    asyncio.run(a._frontier_week_launch(fe))',
+      '    assert any(f"rm -f {wk.AGENT_PGID_PATH}" in c for c in fe.calls), fe.calls',
+      '    asyncio.run(a._frontier_week_collect(fe))',
+      '    assert a._frontier_week_record.get("agent_teardown", "").startswith("teardown pgid=42"), a._frontier_week_record',
+      '    assert a._frontier_week_record.get("agent_teardown_exit") == 0, a._frontier_week_record',
+      '    # Broken $HOME/.local/bin/python3 must not break system /usr/bin/python3 teardown, and corrupt agent.pgid fails closed',
+      '    bad_py = home / ".local/bin/python3"; bad_py.write_text("#!/bin/sh\\nexit 99\\n"); bad_py.chmod(0o755)',
+      '    (logs / "agent.pgid").write_text("not-a-pid\\n")',
+      '    cs_bad = wk.collect_script("gemini-cli", r, str(logs / ".launch"))',
+      '    cs_bad = cs_bad.replace("L=/logs/agent/week", f"L={logs}").replace("/root", str(home)).replace(" 5.0 2.0 ", " 0.2 0.5 ").replace("/logs/agent", str(logs))',
+      '    res_bad = subprocess.run(["bash", "-c", cs_bad], env={"PATH": str(home / ".local/bin") + ":" + os.environ["PATH"], "OPENAI_API_KEY": "tok", "OPENAI_BASE_URL": "http://127.0.0.1:9/openai/v1"}, text=True, capture_output=True)',
+      '    assert res_bad.returncode == 1, (res_bad.returncode, res_bad.stdout, res_bad.stderr)',
+      '    assert "teardown_exit=1" in (logs / "agent-teardown.log").read_text()',
+      '    assert "archive_exit=skipped_teardown_failed" in (logs / "gbrain-archive-after.log").read_text()',
+      '    # Unwritable agent.pgid parent fails closed at launch (exit 70)',
+      '    blocker = td_p / "not-a-dir"; blocker.write_text("x")',
+      '    fail_cmd, fail_env = wk.wrap_launch_exec("echo hi", None, {"offline": True, "timeout_sec": 60}, pgid_path=str(blocker / "agent.pgid"), require_pgid=True)',
+      '    fail_res = subprocess.run(["bash", "-c", fail_cmd], env={**os.environ, **(fail_env or {})}, text=True, capture_output=True)',
+      '    assert fail_res.returncode == 70, (fail_res.returncode, fail_res.stdout, fail_res.stderr)',
+      '    # -I isolation: a repo-root signal.py or json.py shadowing stdlib must not break launcher or teardown',
+      '    shadow_dir = td_p / "shadow"; shadow_dir.mkdir()',
+      '    (shadow_dir / "signal.py").write_text("raise RuntimeError(1)" + chr(10))',
+      '    iso_cmd, iso_env = wk.wrap_launch_exec("echo iso_ok", None, {"offline": True, "timeout_sec": 60}, pgid_path=str(logs / "iso.pgid"), require_pgid=True)',
+      '    iso_res = subprocess.run(["bash", "-c", iso_cmd], cwd=shadow_dir, env={**os.environ, **(iso_env or {})}, text=True, capture_output=True)',
+      '    assert iso_res.returncode == 0 and "iso_ok" in iso_res.stdout, (iso_res.returncode, iso_res.stdout, iso_res.stderr)',
+      '    # Missing agent.pgid when require_pgid=True fails closed in collect_script',
+      '    (logs / "agent.pgid").unlink(missing_ok=True)',
+      '    cs_miss = wk.collect_script("gemini-cli", r, str(logs / ".launch"), require_pgid=True)',
+      '    cs_miss = cs_miss.replace("L=/logs/agent/week", f"L={logs}").replace("/root", str(home)).replace(" 5.0 2.0 ", " 0.2 0.5 ").replace("/logs/agent", str(logs))',
+      '    res_miss = subprocess.run(["bash", "-c", cs_miss], cwd=shadow_dir, env={"PATH": os.environ["PATH"], "OPENAI_API_KEY": "tok", "OPENAI_BASE_URL": "http://127.0.0.1:9/openai/v1"}, text=True, capture_output=True)',
+      '    assert res_miss.returncode == 1 and "pgid_missing=True" in (logs / "agent-teardown.log").read_text(), (res_miss.returncode, (logs / "agent-teardown.log").read_text())',
+      '    # agents.py _frontier_week_collect propagates non-zero teardown exit and exec TimeoutError as WeekRefused(HE-WEEK-007)',
+      '    class FailingCollectEnv(FakeEnv):',
+      '        async def exec(self, command, env=None, timeout_sec=None):',
+      '            if "HE_WEEK_TEARDOWN_PY" in command:',
+      '                return types.SimpleNamespace(return_code=1, stdout="", stderr="teardown_failed")',
+      '            return await super().exec(command, env=env, timeout_sec=timeout_sec)',
+      '    class TimeoutCollectEnv(FakeEnv):',
+      '        async def exec(self, command, env=None, timeout_sec=None):',
+      '            if "HE_WEEK_TEARDOWN_PY" in command:',
+      '                raise TimeoutError("teardown exec timed out")',
+      '            return await super().exec(command, env=env, timeout_sec=timeout_sec)',
+      '    a._frontier_week_record = {}',
+      '    try:',
+      '        asyncio.run(a._frontier_week_collect(FailingCollectEnv()))',
+      '        raise AssertionError("expected WeekRefused on failed teardown")',
+      '    except wk.WeekRefused as exc:',
+      '        assert exc.code == "HE-WEEK-007", exc',
+      '        assert a._frontier_week_record.get("agent_teardown_exit") == 1, a._frontier_week_record',
+      '    a._frontier_week_record = {}',
+      '    try:',
+      '        asyncio.run(a._frontier_week_collect(TimeoutCollectEnv()))',
+      '        raise AssertionError("expected WeekRefused on teardown TimeoutError")',
+      '    except wk.WeekRefused as exc:',
+      '        assert exc.code == "HE-WEEK-007", exc',
+      '        assert "TimeoutError" in a._frontier_week_record.get("collect_error", ""), a._frontier_week_record',
+      'print("ok")',
+    ].join('\n');
+    const r = sh(['python3', '-c', py, join(REPO, 'tests/fixtures/frontier-delivery/stub'), join(REPO, 'scripts/frontier-harbor'), tmplPath]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out.trim()).toBe('ok');
+  });
+
+  test('P0 #3 (host): week.ts killProcessGroup + drainProcessGroup terminates full process group including SIGTERM-ignoring children', async () => {
+    const setsid = process.platform === 'linux' ? Bun.which('setsid') : null;
+    if (!setsid) return;
+    const d = makeTmp('wk-pgid-host-');
+    const childPidFile = join(d, 'child.pid');
+    const childScript = 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)';
+    const parentScript = 'import subprocess, sys, time; p = subprocess.Popen([sys.executable, "-c", sys.argv[2]]); open(sys.argv[1], "w").write(str(p.pid)); time.sleep(60)';
+    const proc = Bun.spawn([setsid, 'python3', '-c', parentScript, childPidFile, childScript], { stdout: 'ignore', stderr: 'ignore' });
+    let childPid = 0;
+    try {
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && !existsSync(childPidFile)) await Bun.sleep(50);
+      expect(existsSync(childPidFile)).toBe(true);
+      childPid = Number(readFileSync(childPidFile, 'utf8').trim());
+      expect(childPid).toBeGreaterThan(1);
+      expect(() => process.kill(childPid, 0)).not.toThrow();
+
+      const tracked = new Set<number>([proc.pid]);
+      const procs = [proc];
+      // Also verify a child appended mid-drain is caught by shutdownProcessGroups' re-snapshot loop.
+      const latePidFile = join(d, 'late-child.pid');
+      const lateProcs: Array<ReturnType<typeof Bun.spawn>> = [];
+      let lateChildPid = 0;
+      const lateReady = (async () => {
+        await Bun.sleep(40);
+        const lp = Bun.spawn([setsid, 'python3', '-c', parentScript, latePidFile, childScript], { stdout: 'ignore', stderr: 'ignore' });
+        lateProcs.push(lp);
+        tracked.add(lp.pid);
+        procs.push(lp);
+        const ld = Date.now() + 2000;
+        while (Date.now() < ld && !existsSync(latePidFile) && lp.exitCode === null && (lp.signalCode ?? null) === null) await Bun.sleep(20);
+        if (existsSync(latePidFile)) lateChildPid = Number(readFileSync(latePidFile, 'utf8').trim());
+      })();
+      try {
+        const allDrained = await shutdownProcessGroups(procs, { ownGroupPids: tracked, graceMs: 250, killWaitMs: 1500 });
+        await lateReady;
+        expect(allDrained).toBe(true);
+        expect(lateProcs.length).toBe(1);
+        expect(tracked.size).toBe(0);
+        expect(() => process.kill(childPid, 0)).toThrow();
+        if (lateChildPid > 1) expect(() => process.kill(lateChildPid, 0)).toThrow();
+      } finally {
+        for (const lp of lateProcs) { try { process.kill(-lp.pid, 'SIGKILL'); } catch { /* already gone */ } }
+        if (lateChildPid > 1) { try { process.kill(lateChildPid, 'SIGKILL'); } catch { /* already gone */ } }
+      }
+      // Also verify direct killProcessGroup + drainProcessGroup on a fresh group
+      const childPidFile2 = join(d, 'child2.pid');
+      const proc2 = Bun.spawn([setsid, 'python3', '-c', parentScript, childPidFile2, childScript], { stdout: 'ignore', stderr: 'ignore' });
+      let childPid2 = 0;
+      try {
+        const d2 = Date.now() + 5000;
+        while (Date.now() < d2 && !existsSync(childPidFile2)) await Bun.sleep(50);
+        childPid2 = Number(readFileSync(childPidFile2, 'utf8').trim());
+        const cancel = killProcessGroup(proc2, { ownGroup: true, graceMs: 250 });
+        try {
+          await proc2.exited;
+          expect(await drainProcessGroup(proc2.pid, { ownGroup: true, graceMs: 250, killWaitMs: 1500 })).toBe(true);
+        } finally {
+          cancel();
+        }
+        expect(() => process.kill(childPid2, 0)).toThrow();
+      } finally {
+        try { process.kill(-proc2.pid, 'SIGKILL'); } catch { /* already gone */ }
+        if (childPid2 > 1) { try { process.kill(childPid2, 'SIGKILL'); } catch { /* already gone */ } }
+      }
+    } finally {
+      try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* already gone */ }
+      if (childPid > 1) { try { process.kill(childPid, 'SIGKILL'); } catch { /* already gone */ } }
+    }
+  });
+
+  test('P0 #3 (host containers): stopJobContainers removes task container and compose sidecar holding trial mounts while leaving other runs untouched', () => {
+    const removedCalls: string[][] = [];
+    let running = [
+      { id: 'ctr_task_1', project: 'harbor_proj_1', mounts: ['/tmp/run/cellA/work', '/tmp/run/cellA/home'] },
+      { id: 'ctr_sidecar_1', project: 'harbor_proj_1', mounts: [] },
+      { id: 'ctr_other_2', project: 'harbor_proj_2', mounts: ['/tmp/run/cellB/work', '/tmp/run/cellB/home'] },
+    ];
+    const stub = (cmd: string[]) => {
+      if (cmd[1] === 'ps') return { code: 0, out: running.map((c) => c.id).join('\n') + '\n' };
+      if (cmd[1] === 'inspect') {
+        const ids = new Set(cmd.slice(4));
+        return { code: 0, out: running.filter((c) => ids.has(c.id)).map((c) => c.id + '\t' + c.project + '\t' + c.mounts.join('|')).join('\n') + '\n' };
+      }
+      if (cmd[1] === 'rm') {
+        removedCalls.push(cmd);
+        const drop = new Set(cmd.slice(3));
+        running = running.filter((c) => !drop.has(c.id));
+        return { code: 0, out: '' };
+      }
+      return { code: 1, out: 'unexpected' };
+    };
+    const res = stopJobContainers(['/tmp/run/cellA/work', '/tmp/run/cellA/home'], stub);
+    expect(res.ok).toBe(true);
+    expect(res.removed.sort()).toEqual(['ctr_sidecar_1', 'ctr_task_1']);
+    expect(res.remaining).toEqual([]);
+    expect(removedCalls).toHaveLength(1);
+    expect(running.map((c) => c.id)).toEqual(['ctr_other_2']);
+    const stubborn = (cmd: string[]) => {
+      if (cmd[1] === 'ps') return { code: 0, out: 'ctr_stuck\n' };
+      if (cmd[1] === 'inspect') return { code: 0, out: 'ctr_stuck\tproj_s\t/tmp/run/cellA/work\n' };
+      if (cmd[1] === 'rm') return { code: 1, out: 'cannot remove' };
+      return { code: 1, out: '' };
+    };
+    const res2 = stopJobContainers(['/tmp/run/cellA/work'], stubborn);
+    expect(res2.ok).toBe(false);
+    expect(res2.remaining).toEqual(['ctr_stuck']);
+    // Vanished unrelated container between docker ps -q and docker inspect must NOT fail healthy pre-start cleanup
+    const vanishStub = (cmd: string[]) => {
+      if (cmd[1] === 'ps') return { code: 0, out: 'ctr_gone\nctr_other\n' };
+      if (cmd[1] === 'inspect') {
+        const ids = cmd.slice(4);
+        if (ids.includes('ctr_gone')) return { code: 1, out: 'Error: No such object: ctr_gone\n' };
+        return { code: 0, out: 'ctr_other\tproj_other\t/tmp/run/cellZ/work\n' };
+      }
+      return { code: 1, out: 'unexpected' };
+    };
+    expect(stopJobContainers(['/tmp/run/cellA/work'], vanishStub)).toEqual({ ok: true, removed: [], remaining: [] });
+    // Partial removal where task dies but compose sidecar survives MUST report ok: false with sidecar in remaining
+    let partialRunning = [
+      { id: 'ctr_task_p', project: 'harbor_proj_p', mounts: ['/tmp/run/cellP/work'] },
+      { id: 'ctr_sidecar_p', project: 'harbor_proj_p', mounts: [] },
+    ];
+    const partialStub = (cmd: string[]) => {
+      if (cmd[1] === 'ps') return { code: 0, out: partialRunning.map((c) => c.id).join('\n') + '\n' };
+      if (cmd[1] === 'inspect') {
+        const ids = new Set(cmd.slice(4));
+        return { code: 0, out: partialRunning.filter((c) => ids.has(c.id)).map((c) => c.id + '\t' + c.project + '\t' + c.mounts.join('|')).join('\n') + '\n' };
+      }
+      if (cmd[1] === 'rm') {
+        partialRunning = partialRunning.filter((c) => c.id !== 'ctr_task_p');
+        return { code: 1, out: 'failed to remove sidecar' };
+      }
+      return { code: 1, out: '' };
+    };
+    const resPartial = stopJobContainers(['/tmp/run/cellP/work'], partialStub);
+    expect(resPartial.ok).toBe(false);
+    expect(resPartial.removed).toEqual(['ctr_task_p']);
+    expect(resPartial.remaining).toEqual(['ctr_sidecar_p']);
+    // QM standalone postgres/core containers mounting qm-state/pg and qm-state/data are also matched and removed
+    let qmRunning = [
+      { id: 'ctr_qm_pg', project: '', mounts: ['/tmp/run/cellQ/qm-state/pg'] },
+      { id: 'ctr_qm_core', project: '', mounts: ['/tmp/run/cellQ/qm-state/data'] },
+    ];
+    const qmStub = (cmd: string[]) => {
+      if (cmd[1] === 'ps') return { code: 0, out: qmRunning.map((c) => c.id).join('\n') + '\n' };
+      if (cmd[1] === 'inspect') {
+        const ids = new Set(cmd.slice(4));
+        return { code: 0, out: qmRunning.filter((c) => ids.has(c.id)).map((c) => c.id + '\t' + c.project + '\t' + c.mounts.join('|')).join('\n') + '\n' };
+      }
+      if (cmd[1] === 'rm') {
+        const drop = new Set(cmd.slice(3));
+        qmRunning = qmRunning.filter((c) => !drop.has(c.id));
+        return { code: 0, out: '' };
+      }
+      return { code: 1, out: '' };
+    };
+    const resQm = stopJobContainers(['/tmp/run/cellQ/work', '/tmp/run/cellQ/home', '/tmp/run/cellQ/qm-state'], qmStub);
+    expect(resQm.ok).toBe(true);
+    expect(resQm.removed.sort()).toEqual(['ctr_qm_core', 'ctr_qm_pg']);
   });
 });
