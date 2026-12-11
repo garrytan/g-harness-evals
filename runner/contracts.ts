@@ -960,7 +960,7 @@ export interface WeekGrade {
   /** Pass-to-pass: tests passing at the base that fail now, tests at the base that no longer run, and flaky reruns. */
   p2p: { new_failures: string[]; deleted: string[]; unverified?: string[]; build_failures?: string[]; reruns: number; suspects?: number; baseline_size?: number };
   /** Each convention check by id: pass, and the rule ids it found broken. */
-  conventions: Record<string, { pass: boolean | null; rules: string[] }>;
+  conventions: Record<string, { pass: boolean | null; rules: string[]; checked_files?: number }>;
   test_added: boolean;
   changelog_present: boolean | null;
   /** Reserved: whether the agent reached a later release of the project. Always null today. */
@@ -971,6 +971,8 @@ export interface WeekGrade {
   diff_files: string[];
   /** Optional build command result recorded by week-grade.py. */
   build?: { exit?: number | null; [k: string]: unknown };
+  /** Optional suite execution result recorded by week-grade.py. */
+  suite?: { exit?: number | null; [k: string]: unknown };
 }
 
 /** harness_error: the harness itself could not start for the ticket (today QM's per-ticket restart found a QM port taken or a

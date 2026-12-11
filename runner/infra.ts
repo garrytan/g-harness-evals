@@ -23,12 +23,23 @@ import { cpus as osCpus, totalmem as osTotalmem } from 'node:os';
 export interface TrialInfra {
   host_cpus: number;
   host_ram_mb: number;
+  /** Observed container memory limit in MB from docker inspect (null when unobserved/unbounded). */
   container_mem_limit_mb: number | null;
+  /** Observed container CPU cap from docker inspect (null when unobserved/unbounded). */
   container_cpus: number | null;
-  oom_killed: boolean;
+  /** Observed OOMKilled flag from docker inspect (null when container inspection did not run or failed). */
+  oom_killed: boolean | null;
   utc_started_at: string;
-  /** Guaranteed container memory floor in MB when separated from ~3x spike ceiling. */
+  /** Observed container memory floor (MemoryReservation) in MB from docker inspect (null when unobserved). */
   container_mem_reservation_mb?: number | null;
+  /** Requested container memory ceiling in MB (recorded separately from observed docker inspect limits). */
+  requested_mem_limit_mb?: number | null;
+  /** Requested container memory reservation floor in MB (recorded separately from observed limits). */
+  requested_mem_reservation_mb?: number | null;
+  /** Requested container CPU limit (recorded separately from observed limits). */
+  requested_cpus?: number | null;
+  /** Non-empty diagnostic if container inspection failed or inspected zero containers. */
+  inspect_error?: string | null;
 }
 
 export interface ContainerResourceInput {
@@ -238,7 +249,11 @@ export function buildTrialInfra(opts: {
   containerMemLimitMb?: number | null;
   containerMemReservationMb?: number | null;
   containerCpus?: number | null;
-  oomKilled?: boolean;
+  requestedMemLimitMb?: number | null;
+  requestedMemReservationMb?: number | null;
+  requestedCpus?: number | null;
+  inspectError?: string | null;
+  oomKilled?: boolean | null;
   hostCpus?: number;
   hostRamMb?: number;
 } = {}): TrialInfra {
@@ -255,14 +270,19 @@ export function buildTrialInfra(opts: {
     opts.containerCpus !== undefined
       ? opts.containerCpus
       : (opts.resources?.cpus ?? null);
+  const oom_killed = opts.oomKilled === null ? null : Boolean(opts.oomKilled);
   return {
     host_cpus: host.host_cpus,
     host_ram_mb: host.host_ram_mb,
     container_mem_limit_mb,
     container_cpus,
-    oom_killed: Boolean(opts.oomKilled),
+    oom_killed,
     utc_started_at: opts.startedAt ?? new Date().toISOString(),
     ...(container_mem_reservation_mb !== null ? { container_mem_reservation_mb } : {}),
+    ...(opts.requestedMemLimitMb !== undefined ? { requested_mem_limit_mb: opts.requestedMemLimitMb } : {}),
+    ...(opts.requestedMemReservationMb !== undefined ? { requested_mem_reservation_mb: opts.requestedMemReservationMb } : {}),
+    ...(opts.requestedCpus !== undefined ? { requested_cpus: opts.requestedCpus } : {}),
+    ...(opts.inspectError ? { inspect_error: opts.inspectError } : {}),
   };
 }
 

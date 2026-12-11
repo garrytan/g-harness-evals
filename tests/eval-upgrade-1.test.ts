@@ -32,7 +32,7 @@ import {
 import { INFRA_CLASSES, type WeekTicketTrial } from '../runner/contracts.ts';
 import { composeHasService, composeOverride, dockerRunArgs, type DockerHarnessOptions } from '../runner/trial/docker.ts';
 import { trialTermination } from '../runner/trial/trial.ts';
-import { buildIncompleteTicketRow, classify, detectWeekOomKilled, isGrade, taskToml, weekContainerResources } from '../scripts/frontier-harbor/week.ts';
+import { buildIncompleteTicketRow, classify, detectWeekOomKilled, isGrade, mergeWeekContainerInfra, taskToml, weekContainerResources } from '../scripts/frontier-harbor/week.ts';
 import {
   aggregateArmTrials,
   buildFullGraderDockerArgs,
@@ -138,15 +138,26 @@ describe('Eval Upgrade 1 — infra-noise control (floor vs 3x ceiling & OOMKille
   test('trialTermination classifies OOMKilled as infra_error (never silent failure or model_error)', () => {
     expect(INFRA_CLASSES).toContain('container_oom');
 
+    // Non-completed exit with OOMKilled=true promotes to infra_error (never silent model/harness failure).
     const term = trialTermination({
       cellModel: 'google:gemini-4-neon',
-      fromExits: 'completed',
+      fromExits: 'harness_error',
       since: '2026-12-11T00:00:00Z',
       lines: [],
       oomKilled: true,
     });
     expect(term.termination).toBe('infra_error');
     expect(term.note).toContain('OOMKilled=true');
+
+    // Completed harness exit with child-process OOM stays completed (preserves grade while infra.oom_killed flags it).
+    const completedWithChildOom = trialTermination({
+      cellModel: 'google:gemini-4-neon',
+      fromExits: 'completed',
+      since: '2026-12-11T00:00:00Z',
+      lines: [],
+      oomKilled: true,
+    });
+    expect(completedWithChildOom.termination).toBe('completed');
 
     // When capStop is also set, capStop (model_error) keeps precedence so model spend stops are never masked.
     const termWithCap = trialTermination({
@@ -284,7 +295,7 @@ print('EGRESS_OK')
     expect(res.stdout).toContain('EGRESS_OK');
   });
 
-  test('week-grade.py unconditionally writes additive reward.json alongside binary reward.txt', () => {
+  test('week-grade.py unconditionally writes additive reward-channels.json alongside binary reward.txt', () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-week-grade-test-'));
     const env = (extra: Record<string, string> = {}) => ({
       PATH: process.env.PATH ?? '/usr/bin:/bin',
@@ -368,7 +379,7 @@ print('EGRESS_OK')
         env: env({ WEEKGRADE_TESTS_DIR: testsDir, WEEKGRADE_LOGS_DIR: logsDir }),
       });
       expect(r0.status).toBe(0);
-      const rewardZero = JSON.parse(readFileSync(join(logsDir, 'reward.json'), 'utf8'));
+      const rewardZero = JSON.parse(readFileSync(join(logsDir, 'reward-channels.json'), 'utf8'));
       expect(readFileSync(join(logsDir, 'reward.txt'), 'utf8').trim()).toBe('0');
       expect(rewardZero.pass).toBe(false);
       expect(rewardZero.submission_exists).toBe(false);
@@ -384,7 +395,7 @@ print('EGRESS_OK')
       });
       expect(r1.status).toBe(0);
       const rewardTxt = readFileSync(join(logsDir, 'reward.txt'), 'utf8').trim();
-      const rewardJson = JSON.parse(readFileSync(join(logsDir, 'reward.json'), 'utf8'));
+      const rewardJson = JSON.parse(readFileSync(join(logsDir, 'reward-channels.json'), 'utf8'));
       const gradeJson = JSON.parse(readFileSync(join(logsDir, 'week-grade.json'), 'utf8'));
       expect(rewardTxt).toBe('0');
       expect(gradeJson.solved).toBe(false);
@@ -941,8 +952,12 @@ describe('Eval Upgrade 1 — pre-landing review regression guards', () => {
     const failingGrade = { ...passingGrade, solved: false, f2p: { passed: false, failing: ['t1'], passed_on_rerun: [] } };
     const wrongTicketGrade = { ...passingGrade, ticket_id: 'T-OTHER' };
 
-    expect(classify(passingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
-    expect(classify(failingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
+    const suiteOomGrade = { ...failingGrade, suite: { exit: 137 } };
+    // Clean non-137 valid grades stay scored symmetrically across solved/unsolved (prevents survivor bias & model-OOM week aborts),
+    // while exit-137 verifier/build OOM, wrong/missing grade, or Harbor exception promote to HE-WEEK-014 infra_error.
+    expect(classify(passingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'scored', stop_code: null });
+    expect(classify(failingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'scored', stop_code: null });
+    expect(classify(suiteOomGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
     expect(classify(wrongTicketGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
     expect(classify(passingGrade, 'T1', 'AgentTimeoutError: timeout', 0, 0, 0, true)).toEqual({
       status: 'infra_error',
@@ -1456,5 +1471,84 @@ asyncio.run(main())
     expect(failedSubsetAxes.process.steps_completed).toBe(0);
     expect(failedSubsetAxes.process.steps_planned).toBe(1);
     expect(failedSubsetAxes.process.skill_or_tool_activated).toBe(false);
+  });
+
+  test('Step 11 voice guards: QM core OOM merge, checked_files=0 conventions, truncated snapshot null, runner observed-zero', async () => {
+    // QM core OOM must be preserved even when main sandbox survived.
+    const mergedQm = mergeWeekContainerInfra(
+      { oom_killed: false, container_mem_limit_mb: 12288, container_mem_reservation_mb: 4096, container_cpus: 4, containers_inspected: 1 },
+      { oom_killed: true, container_mem_limit_mb: 12288, container_mem_reservation_mb: 4096, container_cpus: 4, containers_inspected: 2 },
+    );
+    expect(mergedQm.oom_killed).toBe(true);
+    expect(mergedQm.containers_inspected).toBe(3);
+
+    // Missing/unobserved receipts keep null limits & null oom_killed instead of faking planned defaults.
+    const unobserved = mergeWeekContainerInfra(null, undefined);
+    expect(unobserved.oom_killed).toBeNull();
+    expect(unobserved.container_mem_limit_mb).toBeNull();
+    expect(unobserved.inspect_error).toContain('no containers inspected');
+
+    // Docs-only ticket with checked_files: 0 must NOT emit a false PASS->FAIL regression on the next failing code ticket.
+    const docsTicket: WeekGradeLike = {
+      ticket_id: 'T1',
+      solved: true,
+      f2p: { passed: true, failing: [], total: 1, passed_count: 1 },
+      p2p: { new_failures: [], deleted: [], baseline_size: 2 },
+      diff_files: ['README.md'],
+      conventions: { ruff: { pass: true, rules: [], checked_files: 0 } },
+    };
+    const codeTicketFail: WeekGradeLike = {
+      ticket_id: 'T2',
+      solved: false,
+      f2p: { passed: false, failing: ['f1'], total: 1, passed_count: 0 },
+      p2p: { new_failures: [], deleted: [], baseline_size: 2 },
+      diff_files: ['src/app.py'],
+      conventions: { ruff: { pass: false, rules: ['F401'], checked_files: 1 } },
+    };
+    const trajNoFalseFlip = computeWeekTrajectory([{ ticket_id: 'T1', grade: docsTicket }], codeTicketFail, 'T2');
+    expect(trajNoFalseFlip.regressive_flips).toBe(0);
+
+    // Truncated workspace snapshot returns null changedFiles and conservative zero partial credit.
+    const dir = mkdtempSync(join(tmpdir(), 'he-trunc-snap-'));
+    try {
+      writeFileSync(join(dir, 'a.txt'), '1');
+      writeFileSync(join(dir, 'b.txt'), '2');
+      const fullSnap = await snapshotWorkspaceDigests(dir);
+      const truncSnap = await snapshotWorkspaceDigests(dir, { maxFiles: 1 });
+      expect(countWorkspaceChangedFiles(fullSnap, truncSnap)).toBeNull();
+      const rewUnknown = buildIdealHarnessReward(
+        { passed: false, passed_checks: 1, total_checks: 2, score: 0.5, checks: [{ id: 'c1', passed: true, detail: '' }, { id: 'c2', passed: false, detail: '' }] },
+        { submissionExists: null },
+      );
+      expect(rewUnknown.submission_exists).toBe(false);
+      expect(rewUnknown.overall_score).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // Core runner axes distinguish observed 0 activations (false) from absent counters (null).
+    const predReward = buildPredicateReward({ grade: 'pass', predicates: [{ id: 'p1', kind: 'required', passed: true }] });
+    const zeroObserved = buildRunnerEvalAxes({
+      reward: predReward,
+      consentViolation: false,
+      effects: [],
+      turnsRun: 1,
+      turnsPlanned: 1,
+      wallMs: 1000,
+      usage: null,
+      notesReads: 0,
+      notesWrites: 0,
+    });
+    expect(zeroObserved.process.skill_or_tool_activated).toBe(false);
+    const absentCounters = buildRunnerEvalAxes({
+      reward: predReward,
+      consentViolation: false,
+      effects: [],
+      turnsRun: 1,
+      turnsPlanned: 1,
+      wallMs: 1000,
+      usage: null,
+    });
+    expect(absentCounters.process.skill_or_tool_activated).toBeNull();
   });
 });

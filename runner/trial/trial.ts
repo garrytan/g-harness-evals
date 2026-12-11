@@ -224,7 +224,8 @@ export const PARTICLE_MODEL_ERROR_CODES: readonly string[] = ['invalid_value', '
  *  OpenRouter refusal for a spend limit (openrouter_limit_source, HE-PROXY-014), where no model ran at all. */
 export function trialTermination(o: { cellModel: string; fromExits: Termination; since: string; lines: ReadonlyArray<{ at?: string; provider: string; outcome: string; status?: number; error_code?: string; served_elsewhere?: boolean; served_provider?: string; openrouter_limit_source?: string }>; capStop?: boolean; modelMismatch?: boolean; infra?: boolean; oomKilled?: boolean }): { termination: Termination; note?: string } {
   if (o.capStop || o.modelMismatch) return { termination: 'model_error' };
-  if (o.oomKilled) return { termination: 'infra_error', note: 'HE-INFRA-OOM container OOMKilled=true; classified as infra_error (never model_failure)' };
+  // Promote container OOMKilled to infra_error when the harness did not complete cleanly (preserves completed graded runs while still flagging infra.oom_killed).
+  if (o.oomKilled && o.fromExits !== 'completed') return { termination: 'infra_error', note: 'HE-INFRA-OOM container OOMKilled=true; classified as infra_error (never model_failure)' };
   if (o.infra) return { termination: 'infra_error' };
   const lines = o.lines.filter((l) => l.at === undefined || l.at >= o.since);
   const elsewhere = lines.filter((l) => l.served_elsewhere === true);

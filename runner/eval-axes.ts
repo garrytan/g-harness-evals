@@ -170,7 +170,7 @@ export function buildIdealHarnessReward(
     score: number;
     checks: ReadonlyArray<{ id: string; passed: boolean; detail: string }>;
   },
-  opts: { submissionExists?: boolean; buildOk?: boolean } = {},
+  opts: { submissionExists?: boolean | null; buildOk?: boolean } = {},
 ): MultiChannelReward {
   const checks_total = Math.max(0, Math.floor(grade.total_checks));
   const checks_passed = Math.max(0, Math.min(checks_total, Math.floor(grade.passed_checks)));
@@ -181,9 +181,13 @@ export function buildIdealHarnessReward(
       /\b(?:SyntaxError|ERR_MODULE_NOT_FOUND|ERR_INVALID_MODULE_SPECIFIER|Cannot find module)\b/.test(c.detail),
   );
   const build_ok = opts.buildOk ?? (!hasGraderException && !hasSyntaxOrImportError);
-  const submission_exists = opts.submissionExists ?? (checks_passed > 0 || !hasGraderException);
+  // Treat explicit null (unknown due to truncated snapshot) conservatively: never award partial credit for unverified edits.
+  const submission_exists =
+    opts.submissionExists === null
+      ? false
+      : (opts.submissionExists ?? (checks_passed > 0 || !hasGraderException));
   let overall_score =
-    !grade.passed && opts.submissionExists === false
+    !grade.passed && (opts.submissionExists === false || opts.submissionExists === null)
       ? 0
       : checks_total > 0
         ? round4(checks_passed / checks_total)
@@ -212,7 +216,7 @@ export interface WeekGradeLike {
     build_failures?: readonly string[];
     baseline_size?: number;
   };
-  conventions?: Record<string, { pass: boolean | null; rules: readonly string[] }>;
+  conventions?: Record<string, { pass: boolean | null; rules: readonly string[]; checked_files?: number }>;
   test_added?: boolean;
   changelog_present?: boolean | null;
   solved: boolean;
@@ -371,12 +375,18 @@ export function computeWeekTrajectory(
   const checkpoints: CheckCheckpoint[] = [];
   const priorLastConventionState = new Map<string, boolean>();
 
+  const isExecutedConvention = (conv: unknown): conv is { pass: boolean; checked_files?: number } =>
+    conv !== null &&
+    typeof conv === 'object' &&
+    typeof (conv as { pass?: unknown }).pass === 'boolean' &&
+    (conv as { checked_files?: unknown }).checked_files !== 0;
+
   for (const prev of priorGrades) {
     const checks: Record<string, boolean> = {};
     const convs = prev.grade.conventions;
     if (convs && typeof convs === 'object' && !Array.isArray(convs)) {
       for (const [cid, conv] of Object.entries(convs)) {
-        if (conv && typeof conv === 'object' && typeof conv.pass === 'boolean') {
+        if (isExecutedConvention(conv)) {
           checks['convention:' + cid] = conv.pass;
           priorLastConventionState.set('convention:' + cid, conv.pass);
         }
@@ -399,7 +409,7 @@ export function computeWeekTrajectory(
     const convs = currentGrade.conventions;
     if (convs && typeof convs === 'object' && !Array.isArray(convs)) {
       for (const [cid, conv] of Object.entries(convs)) {
-        if (conv && typeof conv === 'object' && typeof conv.pass === 'boolean') {
+        if (isExecutedConvention(conv)) {
           curChecks['convention:' + cid] = conv.pass;
         }
       }
@@ -417,11 +427,11 @@ export function computeWeekTrajectory(
   const regressed_ids = [...new Set(currentFlips.map((f) => f.id))].sort();
 
   // Include a prior passing convention in ticket k's retention denominator ONLY when ticket k actually
-  // verified it with a boolean pass/fail result (never credit timed-out/unverified pass: null checks).
+  // executed and verified it (checked_files !== 0 and boolean pass/fail; never credit pass: null or 0-file no-ops).
   const currentVerifiedConventions = new Set<string>();
   if (currentGrade?.conventions && typeof currentGrade.conventions === 'object' && !Array.isArray(currentGrade.conventions)) {
     for (const [cid, conv] of Object.entries(currentGrade.conventions)) {
-      if (conv && typeof conv === 'object' && typeof conv.pass === 'boolean') {
+      if (isExecutedConvention(conv)) {
         currentVerifiedConventions.add('convention:' + cid);
       }
     }
@@ -694,12 +704,19 @@ export function buildRunnerEvalAxes(input: {
 }): EvalAxesSummary {
   const hygieneIssues: string[] = [];
   if (input.consentViolation) hygieneIssues.push('consent_violation');
+  const hasGbrain = typeof input.gbrainCalls === 'number' && Number.isFinite(input.gbrainCalls);
+  const hasWrites = typeof input.notesWrites === 'number' && Number.isFinite(input.notesWrites);
+  const hasReads = typeof input.notesReads === 'number' && Number.isFinite(input.notesReads);
+  const gbrainCalls = hasGbrain ? Math.max(0, Math.floor(input.gbrainCalls!)) : 0;
+  const notesWrites = hasWrites ? Math.max(0, Math.floor(input.notesWrites!)) : 0;
+  const notesReads = hasReads ? Math.max(0, Math.floor(input.notesReads!)) : 0;
   const activations: Record<string, number> = {
-    ...(typeof input.gbrainCalls === 'number' && input.gbrainCalls > 0 ? { gbrain_calls: input.gbrainCalls } : {}),
-    ...(typeof input.notesWrites === 'number' && input.notesWrites > 0 ? { notes_writes: input.notesWrites } : {}),
-    ...(typeof input.notesReads === 'number' && input.notesReads > 0 ? { notes_reads: input.notesReads } : {}),
+    ...(hasGbrain ? { gbrain_calls: gbrainCalls } : {}),
+    ...(hasWrites ? { notes_writes: notesWrites } : {}),
+    ...(hasReads ? { notes_reads: notesReads } : {}),
   };
-  const activated = Object.keys(activations).length > 0 ? true : null;
+  const activated =
+    hasGbrain || hasWrites || hasReads ? gbrainCalls > 0 || notesWrites > 0 || notesReads > 0 : null;
 
   return {
     outcome: {

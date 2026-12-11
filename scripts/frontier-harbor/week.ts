@@ -370,6 +370,46 @@ export function buildIncompleteTicketRow(
   };
 }
 
+export interface ObservedWeekContainerInfra {
+  oom_killed: boolean | null;
+  container_mem_limit_mb: number | null;
+  container_mem_reservation_mb: number | null;
+  container_cpus: number | null;
+  containers_inspected: number;
+  inspect_error: string | null;
+}
+
+/** Combine host-side container-infra.json (main) and optional qm-core-infra.json (QM core) into one observed record. */
+export function mergeWeekContainerInfra(
+  ...receipts: Array<Record<string, unknown> | null | undefined>
+): ObservedWeekContainerInfra {
+  let oom: boolean | null = null;
+  let memLimit: number | null = null;
+  let memRes: number | null = null;
+  let cpus: number | null = null;
+  let inspected = 0;
+  const errors: string[] = [];
+  for (const r of receipts) {
+    if (!r || typeof r !== 'object') continue;
+    const count = typeof r.containers_inspected === 'number' && Number.isFinite(r.containers_inspected) ? Math.max(0, Math.floor(r.containers_inspected)) : 0;
+    inspected += count;
+    if (r.oom_killed === true) oom = true;
+    else if (r.oom_killed === false && oom === null) oom = false;
+    if (memLimit === null && typeof r.container_mem_limit_mb === 'number' && r.container_mem_limit_mb > 0) memLimit = r.container_mem_limit_mb;
+    if (memRes === null && typeof r.container_mem_reservation_mb === 'number' && r.container_mem_reservation_mb > 0) memRes = r.container_mem_reservation_mb;
+    if (cpus === null && typeof r.container_cpus === 'number' && r.container_cpus > 0) cpus = r.container_cpus;
+    if (typeof r.inspect_error === 'string' && r.inspect_error.trim()) errors.push(r.inspect_error.trim());
+  }
+  return {
+    oom_killed: oom,
+    container_mem_limit_mb: memLimit,
+    container_mem_reservation_mb: memRes,
+    container_cpus: cpus,
+    containers_inspected: inspected,
+    inspect_error: errors.length ? errors.join('; ') : (inspected === 0 ? 'no containers inspected' : null),
+  };
+}
+
 /** Determine container OOMKilled from authoritative container-infra.json when present; fall back only to explicit positive OOMKilled=true signal in exception text. */
 export function detectWeekOomKilled(
   containerInfra: { oom_killed?: unknown } | null | undefined,
@@ -405,9 +445,13 @@ export function isGrade(g: unknown): g is WeekGrade {
 export function classify(grade: unknown, ticketId: string, exception: string | null, upstreamFailures: number, leaseRefusals = 0, safetyStops = 0, oomKilled = false): { status: 'scored' | 'infra_error' | 'model_error' | 'harness_error' | 'safety_stop'; stop_code: string | null } {
   if (safetyStops > 0) return { status: 'safety_stop', stop_code: null };
   if (leaseRefusals > 0) return { status: 'infra_error', stop_code: 'HE-WEEK-009' };
-  if (oomKilled) return { status: 'infra_error', stop_code: 'HE-WEEK-014' };
   const timeout = exception?.startsWith('AgentTimeoutError') ?? false;
-  if (isGrade(grade) && grade.ticket_id === ticketId && (!exception || timeout)) return { status: 'scored', stop_code: null };
+  const valid = isGrade(grade) && grade.ticket_id === ticketId;
+  const verifierOomExit = valid && (grade.build?.exit === 137 || grade.suite?.exit === 137);
+  // Promote OOMKilled to HE-WEEK-014 when the trial failed to produce a clean grade or build/suite died with exit 137;
+  // a completed non-137 graded ticket stays scored (symmetric across solved/unsolved) with infra.oom_killed recorded.
+  if (oomKilled && (!valid || Boolean(exception) || verifierOomExit)) return { status: 'infra_error', stop_code: 'HE-WEEK-014' };
+  if (valid && (!exception || timeout)) return { status: 'scored', stop_code: null };
   const coded = /HE-(?:WEEK|SANDBOX)-0\d\d/.exec(exception ?? '')?.[0] ?? null;
   if (coded === 'HE-WEEK-011') return { status: 'harness_error', stop_code: coded };
   if (upstreamFailures > 0 && !coded) return { status: 'model_error', stop_code: 'HE-WEEK-007' };
@@ -734,7 +778,7 @@ export function weekAgentKwarg(o: {
   weekStart: string;
   agentTimeoutSec: number;
   injectFailure?: boolean;
-  qm?: { state: string; thread: string; memoryWaitSec?: number };
+  qm?: { state: string; thread: string; memoryWaitSec?: number; resourceLimits?: { memory_reservation_mb: number; memory_limit_mb: number; cpus: number } };
   gstackTarball?: { path: string; sha256: string; commit?: string };
   gbrainTarball?: { path: string; sha256: string; binary_sha256?: string };
   pinFile?: string;
@@ -752,7 +796,7 @@ export function weekAgentKwarg(o: {
     ...(pinFile && pinFile !== basename(WEEK_PIN) ? { pin_file: pinFile } : {}),
     ...(o.injectFailure ? { inject_failure: true } : {}),
     ...(!isQm ? { instruction_path: WEEK_INSTRUCTION_PATH, ...(o.agentTimeoutSec > 0 ? { timeout_sec: o.agentTimeoutSec } : {}) } : {}),
-    ...(isQm && o.qm ? { qm: { state: o.qm.state, thread: o.qm.thread, turn_timeout_sec: o.agentTimeoutSec, memory_wait_sec: o.qm.memoryWaitSec ?? QM_MEMORY_WAIT_SEC } } : {}),
+    ...(isQm && o.qm ? { qm: { state: o.qm.state, thread: o.qm.thread, turn_timeout_sec: o.agentTimeoutSec, memory_wait_sec: o.qm.memoryWaitSec ?? QM_MEMORY_WAIT_SEC, ...(o.qm.resourceLimits ? { resource_limits: o.qm.resourceLimits } : {}) } } : {}),
     ...(GSTACK_ARMS.includes(o.arm) && o.gstackTarball ? { gstack_tarball: o.gstackTarball } : {}),
     ...(GBRAIN_ARMS.includes(o.arm) && o.gbrainTarball ? { gbrain_tarball: o.gbrainTarball } : {}),
   };
@@ -1412,7 +1456,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const prev = win.tickets.find((x) => x.k === t.k - 1) ?? null;
   const stateBase = win.tickets.find((x) => x.k === o.stateK)?.base_commit ?? null;
   const resSpec = weekContainerResources();
-  const defaultInfra = buildTrialInfra({ startedAt: started, resources: resSpec, oomKilled: false });
+  const defaultInfra = buildTrialInfra({ startedAt: started, containerMemLimitMb: null, containerMemReservationMb: null, containerCpus: null, requestedMemLimitMb: resSpec.mem_limit_mb, requestedMemReservationMb: resSpec.mem_reservation_mb, requestedCpus: resSpec.cpus, oomKilled: null, inspectError: 'attempt ended before container inspection' });
   const record = (x: Partial<WeekTicketTrial>): WeekTicketTrial => ({
     schema: 'week-ticket-trial/1', run_id: c.plan.prereg.run_id, week_run: wr.key, cell: wr.cell.id, harness: wr.cell.harness, model: wr.cell.model, arm: wr.cell.arm, window: wr.window,
     run: wr.run, ticket_id: t.ticket_id, k: t.k, attempt, status: 'infra_error', stop_code: null, error: null, base_commit: t.base_commit, merge_commit: t.merge_commit, started_at: started,
@@ -1467,7 +1511,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const week = weekAgentKwarg({
     harness: wr.cell.harness, arm: wr.cell.arm, ticket: t.k, repo: win.workdir, origin: win.url, weekStart: o.weekStart,
     agentTimeoutSec: c.plan.prereg.agent_timeout_sec, injectFailure: inject,
-    qm: isQm ? { state: join(o.base, 'qm-state'), thread: 'week-' + wr.key.replaceAll('/', '-'), memoryWaitSec: QM_MEMORY_WAIT_SEC } : undefined,
+    qm: isQm ? { state: join(o.base, 'qm-state'), thread: 'week-' + wr.key.replaceAll('/', '-'), memoryWaitSec: QM_MEMORY_WAIT_SEC, resourceLimits: { memory_reservation_mb: resSpec.mem_reservation_mb, memory_limit_mb: resSpec.mem_limit_mb, cpus: resSpec.cpus } } : undefined,
     gstackTarball: c.tarballs.gstack, gbrainTarball: c.tarballs.gbrain, pinFile: c.plan.prereg.pin,
   });
   const config = {
@@ -1528,30 +1572,38 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     try { ledgerKey = readLedgerKeySpend(o.services.ledger, o.services.leaseRun, meterName); }
     catch (e) { ledgerError = ((e as Error)?.message ?? String(e)).slice(0, 200); }
   }
-  const containerInfra = trialDir ? readJson(join(trialDir, 'container-infra.json')) : null;
-  const oomKilled = detectWeekOomKilled(containerInfra, exc);
+  const mainContainerInfra = trialDir ? readJson(join(trialDir, 'container-infra.json')) : null;
+  const qmCoreInfra = trialDir ? readJson(join(trialDir, 'qm-core-infra.json')) : null;
+  const observedInfra = mergeWeekContainerInfra(mainContainerInfra, qmCoreInfra);
+  const oomKilled = detectWeekOomKilled(observedInfra, exc);
   const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length, oomKilled), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError, settleNote });
   const cls = metered.cls;
   const stopped = cls.status === 'safety_stop';
   const timedOut = (exc?.startsWith('AgentTimeoutError') ?? false) || (isGrade(grade) && grade.timed_out) || settings?.week?.qm?.turn_timed_out === true;
   const errText = cls.stop_code === 'HE-PROXY-003' ? 'metering reconciliation failed: ' + (metered.meteringError ?? 'unknown') + '; ' + (exc ?? 'no week-grade.json')
-    : oomKilled ? 'container OOMKilled=true (classified as infra_error, never model_failure)' + (exc ? '; ' + exc : '')
+    : cls.stop_code === 'HE-WEEK-014' ? 'container OOMKilled=true (classified as infra_error, never model_failure)' + (exc ? '; ' + exc : '')
     : cls.status === 'scored' ? null : stopped ? 'provider safety stop: ' + u.safetyStops.join(', ') : exc ?? 'no week-grade.json';
   const validGrade = isGrade(grade) && grade.ticket_id === t.ticket_id ? grade : null;
   const countedGrade = cls.status === 'scored' ? validGrade : null;
   const wallSeconds = Math.round((performance.now() - t0) / 100) / 10;
   const infraRecord = buildTrialInfra({
     startedAt: started,
-    resources: resSpec,
-    containerMemLimitMb: typeof containerInfra?.container_mem_limit_mb === 'number' ? containerInfra.container_mem_limit_mb : resSpec.mem_limit_mb,
-    containerMemReservationMb: typeof containerInfra?.container_mem_reservation_mb === 'number' ? containerInfra.container_mem_reservation_mb : resSpec.mem_reservation_mb,
-    containerCpus: typeof containerInfra?.container_cpus === 'number' ? containerInfra.container_cpus : resSpec.cpus,
-    oomKilled,
+    containerMemLimitMb: observedInfra.container_mem_limit_mb,
+    containerMemReservationMb: observedInfra.container_mem_reservation_mb,
+    containerCpus: observedInfra.container_cpus,
+    requestedMemLimitMb: resSpec.mem_limit_mb,
+    requestedMemReservationMb: resSpec.mem_reservation_mb,
+    requestedCpus: resSpec.cpus,
+    oomKilled: observedInfra.oom_killed !== null ? observedInfra.oom_killed : (oomKilled ? true : null),
+    inspectError: observedInfra.inspect_error,
   });
+  // Safety stops (R95) are counted as scored and not solved even if provider stopped before verification.
   const rewardChannels = countedGrade
     ? buildWeekReward(countedGrade, { f2pTotal: t.f2p.length })
-    : stopped && validGrade
-      ? { ...buildWeekReward(validGrade, { f2pTotal: t.f2p.length }), pass: false, reward: 0, overall_score: 0 }
+    : stopped
+      ? validGrade
+        ? { ...buildWeekReward(validGrade, { f2pTotal: t.f2p.length }), pass: false, reward: 0, overall_score: 0 }
+        : buildWeekReward(null, { f2pTotal: t.f2p.length })
       : null;
   const trajectory = computeWeekTrajectory(o.priorGrades ?? [], countedGrade, t.ticket_id);
   const attemptCompleted = cls.status === 'scored' || cls.status === 'safety_stop' ? 1 : 0;

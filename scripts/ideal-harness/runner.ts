@@ -267,8 +267,10 @@ export function classifyTrialStatus(input: {
   if (input.capTruncated || input.capRefused > 0 || (input.sessions.length === 0 && !input.trialError)) {
     return 'cap_stopped';
   }
-  const anyOom = Boolean(input.oomKilled || input.sessions.some((s) => s.oom_killed === true));
-  if (anyOom) {
+  // Grader OOM (input.oomKilled) or a non-zero session exit with OOMKilled=true classifies as infra_error;
+  // a clean exit-0 session with a child-process OOM keeps its grade while recording infra.oom_killed=true.
+  const fatalOom = Boolean(input.oomKilled || input.sessions.some((s) => s.oom_killed === true && s.exit_code !== 0));
+  if (fatalOom) {
     return 'infra_error';
   }
   const hasSessionFailure =
@@ -969,9 +971,7 @@ export async function gradeTaskInContainer(
         try {
           oom = await inspectContainerOom(containerName);
         } catch {}
-        try {
-          spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', env, timeout: 15_000 });
-        } catch {}
+        await removeContainerAsync(containerName, env);
         if (oom) {
           finish(new SandboxGraderOomError(containerName));
           return;
@@ -1008,11 +1008,48 @@ export class SandboxGraderOomError extends Error {
   }
 }
 
+const pendingContainerRemovals = new Set<string>();
+
+/** Remove a container asynchronously without stalling the shared metering proxy loop; record failed removals for retry. */
+async function removeContainerAsync(
+  containerName: string,
+  env: Record<string, string>,
+  timeoutMs = 15_000,
+): Promise<boolean> {
+  return new Promise<boolean>((resolvePromise) => {
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (ok) pendingContainerRemovals.delete(containerName);
+      else pendingContainerRemovals.add(containerName);
+      resolvePromise(ok);
+    };
+    const child = spawn('docker', ['rm', '-f', containerName], { stdio: 'ignore', env });
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+      done(false);
+    }, timeoutMs);
+    child.on('error', () => done(false));
+    child.on('close', (code) => done(code === 0));
+  });
+}
+
+async function flushPendingContainerRemovals(): Promise<void> {
+  if (pendingContainerRemovals.size === 0) return;
+  const env = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/root' };
+  for (const name of [...pendingContainerRemovals]) {
+    await removeContainerAsync(name, env, 15_000);
+  }
+}
+
 const SNAPSHOT_CHUNK_BYTES = 64 * 1024;
 const SNAPSHOT_DEFAULT_MAX_FILES = 10_000;
 const SNAPSHOT_DEFAULT_MAX_FILE_BYTES = 32 * 1024 * 1024;
 const SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES = 128 * 1024 * 1024;
 const SNAPSHOT_DEFAULT_MAX_WALL_MS = 5_000;
+export const SNAPSHOT_TRUNCATED_KEY = '__snapshot_truncated__';
 
 export interface WorkspaceSnapshotLimits {
   maxFiles?: number;
@@ -1022,8 +1059,9 @@ export interface WorkspaceSnapshotLimits {
 }
 
 /**
- * Snapshot relative file digests under a task workspace asynchronously with strict time, entry,
- * per-file, and total-byte bounds so large/sparse build artifacts never stall the proxy event loop.
+ * Snapshot relative file digests under a task workspace asynchronously using streaming opendir
+ * and strict time, traversal-entry, per-file, and total-byte bounds so large/sparse build
+ * artifacts never stall the proxy event loop.
  */
 export async function snapshotWorkspaceDigests(
   rootDir: string,
@@ -1037,7 +1075,7 @@ export async function snapshotWorkspaceDigests(
 
   const out = new Map<string, string>();
   const buf = Buffer.allocUnsafe(SNAPSHOT_CHUNK_BYTES);
-  let filesSeen = 0;
+  let entriesSeen = 0;
   let totalHashedBytes = 0;
   let truncatedReason: string | null = null;
 
@@ -1047,90 +1085,95 @@ export async function snapshotWorkspaceDigests(
       truncatedReason = 'wall_ms';
       return;
     }
-    let entries;
+    let dh: Awaited<ReturnType<typeof fsp.opendir>> | null = null;
     try {
-      entries = await fsp.readdir(dir, { withFileTypes: true });
+      dh = await fsp.opendir(dir);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
       out.set(prefix ? `${prefix}/__unreadable_dir__` : '__unreadable_dir__', `unreadable:${code}`);
       return;
     }
-    for (const ent of entries) {
-      if (truncatedReason) return;
-      if (Date.now() > deadline) {
-        truncatedReason = 'wall_ms';
-        return;
-      }
-      if (ent.isSymbolicLink()) continue;
-      const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
-      const full = join(dir, ent.name);
-      if (ent.isDirectory()) {
-        await walk(full, rel);
-      } else if (ent.isFile()) {
-        if (filesSeen >= maxFiles) {
+    try {
+      for await (const ent of dh) {
+        if (truncatedReason) return;
+        if (Date.now() > deadline) {
+          truncatedReason = 'wall_ms';
+          return;
+        }
+        if (entriesSeen >= maxFiles) {
           truncatedReason = 'max_files';
           return;
         }
-        filesSeen += 1;
-        let st;
-        try {
-          st = await fsp.lstat(full);
-        } catch (err) {
-          const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
-          out.set(rel, `unreadable:${code}`);
-          continue;
-        }
-        if (st.isSymbolicLink()) continue;
-        // Stat-only fingerprint for oversized files or once total hashed bytes budget is exhausted (O(1) on sparse artifacts).
-        if (st.size > maxFileBytes || totalHashedBytes + st.size > maxTotalBytes) {
-          out.set(rel, `stat:${st.size}:${Math.trunc(st.mtimeMs)}`);
-          continue;
-        }
-        let fh: fsp.FileHandle | null = null;
-        try {
-          const h = createHash('sha256');
-          fh = await fsp.open(full, 'r');
-          let fileRead = 0;
-          let exceeded = false;
-          for (;;) {
-            if (Date.now() > deadline) {
-              truncatedReason = 'wall_ms';
-              exceeded = true;
-              break;
-            }
-            const remaining = Math.min(SNAPSHOT_CHUNK_BYTES, maxFileBytes - fileRead, maxTotalBytes - totalHashedBytes);
-            if (remaining <= 0) {
-              exceeded = true;
-              break;
-            }
-            const { bytesRead } = await fh.read(buf, 0, remaining, null);
-            if (bytesRead <= 0) break;
-            h.update(bytesRead === SNAPSHOT_CHUNK_BYTES ? buf : buf.subarray(0, bytesRead));
-            fileRead += bytesRead;
-            totalHashedBytes += bytesRead;
+        entriesSeen += 1;
+        if (ent.isSymbolicLink()) continue;
+        const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+        const full = join(dir, ent.name);
+        if (ent.isDirectory()) {
+          await walk(full, rel);
+        } else if (ent.isFile()) {
+          let st;
+          try {
+            st = await fsp.lstat(full);
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+            out.set(rel, `unreadable:${code}`);
+            continue;
           }
-          out.set(rel, exceeded ? `stat:${st.size}:${Math.trunc(st.mtimeMs)}` : h.digest('hex'));
-        } catch (err) {
-          const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
-          out.set(rel, `unreadable:${code}`);
-        } finally {
-          if (fh !== null) {
-            try { await fh.close(); } catch {}
+          if (st.isSymbolicLink()) continue;
+          // Stat-only fingerprint for oversized files or once total hashed bytes budget is exhausted (O(1) on sparse artifacts).
+          if (st.size > maxFileBytes || totalHashedBytes + st.size > maxTotalBytes) {
+            out.set(rel, `stat:${st.size}:${Math.trunc(st.mtimeMs)}`);
+            continue;
+          }
+          let fh: fsp.FileHandle | null = null;
+          try {
+            const h = createHash('sha256');
+            fh = await fsp.open(full, 'r');
+            let fileRead = 0;
+            let exceeded = false;
+            for (;;) {
+              if (Date.now() > deadline) {
+                truncatedReason = 'wall_ms';
+                exceeded = true;
+                break;
+              }
+              const remaining = Math.min(SNAPSHOT_CHUNK_BYTES, maxFileBytes - fileRead, maxTotalBytes - totalHashedBytes);
+              if (remaining <= 0) {
+                exceeded = true;
+                break;
+              }
+              const { bytesRead } = await fh.read(buf, 0, remaining, null);
+              if (bytesRead <= 0) break;
+              h.update(bytesRead === SNAPSHOT_CHUNK_BYTES ? buf : buf.subarray(0, bytesRead));
+              fileRead += bytesRead;
+              totalHashedBytes += bytesRead;
+            }
+            out.set(rel, exceeded ? `stat:${st.size}:${Math.trunc(st.mtimeMs)}` : h.digest('hex'));
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+            out.set(rel, `unreadable:${code}`);
+          } finally {
+            if (fh !== null) {
+              try { await fh.close(); } catch {}
+            }
           }
         }
       }
+    } finally {
+      try { await dh.close(); } catch {}
     }
   };
   await walk(rootDir, '');
   if (truncatedReason) {
-    out.set('__snapshot_truncated__', `${truncatedReason}:${filesSeen}`);
+    out.set(SNAPSHOT_TRUNCATED_KEY, `${truncatedReason}:${entriesSeen}`);
   }
   return out;
 }
 
 /**
- * Copy a workspace directory asynchronously with strict file count, per-file byte, total byte,
- * and wall-clock limits so Session-1 checkpoint copies cannot stall the shared metering proxy loop.
+ * Copy a workspace directory asynchronously using streaming opendir with strict traversal-entry,
+ * per-file byte, total byte, and wall-clock limits so Session-1 checkpoint copies cannot stall
+ * or exhaust the shared metering proxy process.
  */
 export async function copyWorkspaceBounded(
   srcDir: string,
@@ -1143,7 +1186,7 @@ export async function copyWorkspaceBounded(
   const maxWallMs = limits.maxWallMs ?? SNAPSHOT_DEFAULT_MAX_WALL_MS;
   const deadline = Date.now() + maxWallMs;
 
-  let filesCopied = 0;
+  let entriesSeen = 0;
   let totalBytes = 0;
 
   const walkCopy = async (curSrc: string, curDst: string): Promise<void> => {
@@ -1151,50 +1194,57 @@ export async function copyWorkspaceBounded(
       throw new Error(`checkpoint_copy_limit_exceeded:wall_ms>${maxWallMs}`);
     }
     await fsp.mkdir(curDst, { recursive: true });
-    const entries = await fsp.readdir(curSrc, { withFileTypes: true });
-    for (const ent of entries) {
-      if (Date.now() > deadline) {
-        throw new Error(`checkpoint_copy_limit_exceeded:wall_ms>${maxWallMs}`);
-      }
-      const from = join(curSrc, ent.name);
-      const to = join(curDst, ent.name);
-      if (ent.isSymbolicLink()) {
-        const target = await fsp.readlink(from);
-        await fsp.symlink(target, to);
-        continue;
-      }
-      if (ent.isDirectory()) {
-        await walkCopy(from, to);
-      } else if (ent.isFile()) {
-        if (filesCopied >= maxFiles) {
+    const dh = await fsp.opendir(curSrc);
+    try {
+      for await (const ent of dh) {
+        if (Date.now() > deadline) {
+          throw new Error(`checkpoint_copy_limit_exceeded:wall_ms>${maxWallMs}`);
+        }
+        if (entriesSeen >= maxFiles) {
           throw new Error(`checkpoint_copy_limit_exceeded:max_files>${maxFiles}`);
         }
-        const st = await fsp.lstat(from);
-        if (st.isSymbolicLink()) {
+        entriesSeen += 1;
+        const from = join(curSrc, ent.name);
+        const to = join(curDst, ent.name);
+        if (ent.isSymbolicLink()) {
           const target = await fsp.readlink(from);
           await fsp.symlink(target, to);
           continue;
         }
-        if (st.size > maxFileBytes) {
-          throw new Error(`checkpoint_copy_limit_exceeded:file_bytes>${maxFileBytes}`);
+        if (ent.isDirectory()) {
+          await walkCopy(from, to);
+        } else if (ent.isFile()) {
+          const st = await fsp.lstat(from);
+          if (st.isSymbolicLink()) {
+            const target = await fsp.readlink(from);
+            await fsp.symlink(target, to);
+            continue;
+          }
+          if (st.size > maxFileBytes) {
+            throw new Error(`checkpoint_copy_limit_exceeded:file_bytes>${maxFileBytes}`);
+          }
+          if (totalBytes + st.size > maxTotalBytes) {
+            throw new Error(`checkpoint_copy_limit_exceeded:total_bytes>${maxTotalBytes}`);
+          }
+          await fsp.copyFile(from, to);
+          totalBytes += st.size;
         }
-        if (totalBytes + st.size > maxTotalBytes) {
-          throw new Error(`checkpoint_copy_limit_exceeded:total_bytes>${maxTotalBytes}`);
-        }
-        await fsp.copyFile(from, to);
-        filesCopied += 1;
-        totalBytes += st.size;
       }
+    } finally {
+      try { await dh.close(); } catch {}
     }
   };
   await walkCopy(srcDir, dstDir);
 }
 
-/** Count added, modified, or deleted workspace files between two snapshots. */
+/** Count added, modified, or deleted workspace files between two snapshots; returns null when either snapshot truncated. */
 export function countWorkspaceChangedFiles(
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
-): number {
+): number | null {
+  if (before.has(SNAPSHOT_TRUNCATED_KEY) || after.has(SNAPSHOT_TRUNCATED_KEY)) {
+    return null;
+  }
   let changed = 0;
   for (const [rel, hash] of after) {
     if (before.get(rel) !== hash) changed += 1;
@@ -1316,13 +1366,10 @@ async function runPiContainerSession(opts: {
         try {
           oomKilled = await inspectContainerOom(containerName);
         } catch {}
-        try {
-          spawnSync('docker', ['rm', '-f', containerName], {
-            stdio: 'ignore',
-            env: { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/root' },
-            timeout: 15_000,
-          });
-        } catch {}
+        await removeContainerAsync(containerName, {
+          PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+          HOME: process.env.HOME ?? '/root',
+        });
         try {
           writeFileSync(opts.logFile, stdout + (stderr ? `\n--- STDERR ---\n${stderr}` : ''), 'utf8');
         } catch {}
@@ -1668,7 +1715,11 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
               maxOutputTokens,
               effectiveStopGateModel.startsWith('google:') ? GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS : 8_000,
             ),
-            timeoutMs: resolveReasoningTimeoutSec(effectiveStopGateModel, 300) * 1000,
+            // Cap stop-gate timeout strictly below the container session budget so fail-open fallback always fires first.
+            timeoutMs: Math.min(
+              resolveReasoningTimeoutSec(effectiveStopGateModel, 300) * 1000,
+              Math.max(30_000, Math.floor(jobSessionTimeoutSec * 1000 * 0.5)),
+            ),
             proxyBaseUrl: obsProxyBase,
             apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
           },
@@ -1705,8 +1756,8 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
           globalCapStopped = true;
           break;
         }
-        // Once Session 1 OOMs, classifyTrialStatus marks the trial infra_error unconditionally; do not spend Session 2 tokens/lease.
-        if (res.oom_killed) {
+        // Once Session 1 dies from OOM (exit_code !== 0), classifyTrialStatus marks infra_error; skip Session 2 spend/lease.
+        if (res.oom_killed && res.exit_code !== 0) {
           break;
         }
 
@@ -1805,7 +1856,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       expectedSessions: 2,
       capRefused: usage.cap_refused,
       capTruncated,
-      oomKilled: anyOom,
+      oomKilled: graderOomKilled,
       trialError,
       mock,
     });
@@ -1817,13 +1868,20 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
         checks: Object.fromEntries(session1Grade.checks.map((c) => [c.id, c.passed])),
       });
     }
-    checkpoints.push({
-      step: 'session-2',
-      checks: Object.fromEntries(grade.checks.map((c) => [c.id, c.passed])),
-    });
+    if (sessions.length >= 2) {
+      checkpoints.push({
+        step: 'session-2',
+        checks: Object.fromEntries(grade.checks.map((c) => [c.id, c.passed])),
+      });
+    } else if (!session1Grade && sessions.length === 1) {
+      checkpoints.push({
+        step: 'session-1',
+        checks: Object.fromEntries(grade.checks.map((c) => [c.id, c.passed])),
+      });
+    }
     const trajectory = computeRegressiveFlips(checkpoints);
     const reward = buildIdealHarnessReward(grade, {
-      submissionExists: changedFiles > 0,
+      submissionExists: changedFiles === null ? null : changedFiles > 0,
     });
     const wallMs = Date.now() - t0;
     const evalAxes = buildIdealHarnessEvalAxes({
@@ -1918,6 +1976,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     });
     await Promise.allSettled(workers);
   } finally {
+    await flushPendingContainerRemovals().catch(() => {});
     try { proxy.stop(); } catch {}
     try { mockUpstream?.stop(); } catch {}
     try { closeRun(ledgerPath, runId); } catch {}

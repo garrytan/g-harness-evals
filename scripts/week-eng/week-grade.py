@@ -517,7 +517,8 @@ def grade_tree(cfg, baseline, dump=None):
         "suite": suite_info,
     }
     (LOGS / "week-grade.json").write_text(json.dumps(report, indent=1, sort_keys=True) + "\n")
-    (LOGS / "reward.json").write_text(json.dumps(reward_channels, indent=1, sort_keys=True) + "\n")
+    # Keep Harbor's binary reward.txt untouched (Harbor prefers reward.json when present) and emit partial-credit channels beside it.
+    (LOGS / "reward-channels.json").write_text(json.dumps(reward_channels, indent=1, sort_keys=True) + "\n")
     (LOGS / "reward.txt").write_text("1\n" if solved else "0\n")
     return report
 
@@ -539,7 +540,7 @@ def main():
         Path(args.out).write_text(json.dumps({"results": results, "suite": info, "build": b}, sort_keys=True))
         print(json.dumps({"tests": len(results), **info, "build_exit": b["exit"]}))
         return
-    for stale in ("week-grade.json", "reward.json", "reward.txt"):
+    for stale in ("week-grade.json", "reward-channels.json", "reward.txt"):
         (LOGS / stale).unlink(missing_ok=True)
     report = grade(cfg, load_baseline(), args.dump_results)
     print(json.dumps({k: report[k] for k in ("ticket_id", "solved", "f2p", "p2p")}))
