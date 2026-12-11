@@ -708,7 +708,7 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
         observePassiveNotes: false,
         flags,
         gskills: { fixtureCatalogPath: fixtureCatalog },
-        folding: { baseDir: root, budgetTokens: 1000, triggerRatio: 0.6, compactionOnly: true, targetRatio: 0.3, keepSteps: 1, minChars: 100, overheadTokens: 100 },
+        folding: { baseDir: root, budgetTokens: 1000, triggerRatio: 0.6, compactionOnly: true, targetRatio: 0.3, keepSteps: 1, minChars: 100, overheadTokens: 100, minSavingsTokens: 200, minHysteresisTokens: 200 },
       });
       const mounted = mountIdealHarness(host, cfg, {
         stopGateEvaluator: async () => ({ decision: 'none', reason: 'selftest ok', next_step: '' }),
@@ -801,6 +801,7 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
     });
 
     // Suite 2b: Compaction-only folding keeps prefix byte-identical between compaction boundaries
+    // and refuses micro-compactions below the minimum savings floor.
     const foldWs = join(root, 'fold-compaction-ws');
     mkdirSync(foldWs, { recursive: true });
     const foldHost = new FakePiHost();
@@ -816,13 +817,13 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
     const turn1Msgs: AgentMessageLike[] = [
       { role: 'user', content: 'Inspect logs' },
       { role: 'assistant', content: [{ type: 'toolCall', id: 'f-tc1' }] },
-      { role: 'toolResult', toolCallId: 'f-tc1', toolName: 'read', content: [{ type: 'text', text: 'A'.repeat(4000) }] },
+      { role: 'toolResult', toolCallId: 'f-tc1', toolName: 'read', content: [{ type: 'text', text: 'A'.repeat(6000) }] },
     ];
     const out1 = await foldHost.emitContext(turn1Msgs);
     const turn2Msgs: AgentMessageLike[] = [
       ...turn1Msgs,
       { role: 'assistant', content: [{ type: 'toolCall', id: 'f-tc2' }] },
-      { role: 'toolResult', toolCallId: 'f-tc2', toolName: 'read', content: [{ type: 'text', text: 'B'.repeat(4000) }] },
+      { role: 'toolResult', toolCallId: 'f-tc2', toolName: 'read', content: [{ type: 'text', text: 'B'.repeat(6000) }] },
     ];
     const out2 = await foldHost.emitContext(turn2Msgs);
     const prefixImmutableBelowThreshold =
@@ -847,11 +848,35 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
       JSON.stringify(out4.slice(0, out3.length)) === JSON.stringify(out3) &&
       foldMounted.folding?.compactionEpoch === 1;
     await foldHost.emitShutdown();
+
+    // Planted micro-compaction check: crossing threshold with only ~250 foldable tokens must NOT bust prefix.
+    const microHost = new FakePiHost();
+    const microMounted = mountIdealHarness(
+      microHost,
+      createDefaultConfig({
+        sessionId: 'fold-micro-reject',
+        workspaceDir: foldWs,
+        flags: { folding: true, gskills: false, memoryNotes: false, leanReview: false, stopGate: false },
+        folding: { baseDir: root, budgetTokens: 7_500, triggerRatio: 0.6, compactionOnly: true, targetRatio: 0.4, keepSteps: 1, minChars: 600, overheadTokens: 1_800 },
+      }),
+    );
+    const microMsgs: AgentMessageLike[] = [
+      { role: 'user', content: 'U'.repeat(4_000) },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'mtc1' }] },
+      { role: 'toolResult', toolCallId: 'mtc1', toolName: 'read', content: [{ type: 'text', text: 'M'.repeat(1_200) }] },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'mtc2' }] },
+      { role: 'toolResult', toolCallId: 'mtc2', toolName: 'read', content: [{ type: 'text', text: 'K'.repeat(12_000) }] },
+    ];
+    const microOut = await microHost.emitContext(microMsgs);
+    const microCompactionRejected =
+      microMounted.folding?.compactionEpoch === 0 && !JSON.stringify(microOut).includes('[folded ');
+    await microHost.emitShutdown();
+
     checks.push({
       suite: 'folding-compaction-only',
       name: 'append_only_prefix_between_compactions',
-      passed: prefixImmutableBelowThreshold && compactedAtThreshold && prefixImmutableAfterCompaction,
-      detail: `below=${prefixImmutableBelowThreshold} compacted=${compactedAtThreshold} after=${prefixImmutableAfterCompaction}`,
+      passed: prefixImmutableBelowThreshold && compactedAtThreshold && prefixImmutableAfterCompaction && microCompactionRejected,
+      detail: `below=${prefixImmutableBelowThreshold} compacted=${compactedAtThreshold} after=${prefixImmutableAfterCompaction} microRejected=${microCompactionRejected}`,
     });
 
     // Suite 3: Lean review git-free diff catches modified & added files

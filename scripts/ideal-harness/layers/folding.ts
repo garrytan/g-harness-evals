@@ -230,22 +230,54 @@ export class FoldingController {
     });
   }
 
+  private resolvedMinSavingsTokens(): number {
+    return typeof this.cfg.minSavingsTokens === 'number' &&
+      Number.isFinite(this.cfg.minSavingsTokens) &&
+      this.cfg.minSavingsTokens >= 0
+      ? Math.floor(this.cfg.minSavingsTokens)
+      : 2_000;
+  }
+
+  private resolvedMinSavingsRatio(): number {
+    return typeof this.cfg.minSavingsRatio === 'number' &&
+      Number.isFinite(this.cfg.minSavingsRatio) &&
+      this.cfg.minSavingsRatio >= 0
+      ? this.cfg.minSavingsRatio
+      : 0.25;
+  }
+
+  private resolvedMinHysteresisTokens(): number {
+    return typeof this.cfg.minHysteresisTokens === 'number' &&
+      Number.isFinite(this.cfg.minHysteresisTokens) &&
+      this.cfg.minHysteresisTokens >= 0
+      ? Math.floor(this.cfg.minHysteresisTokens)
+      : 4_000;
+  }
+
+  private requiredThresholdSavingsTokens(tokensBefore: number): number {
+    return Math.max(
+      this.resolvedMinSavingsTokens(),
+      Math.round(tokensBefore * this.resolvedMinSavingsRatio()),
+    );
+  }
+
   private updateNextCompactionThreshold(totalAfterTokens: number): void {
     const base = this.baseCompactionThresholdTokens;
     if (!this.cfg.compactionOnly) {
       this.nextCompactionAtTokens = base;
       return;
     }
-    // Hysteresis: after a compaction boundary, remain strictly append-only until
-    // context either re-crosses base threshold or grows by >=25% of budget (capped at 92% ceiling
-    // when below ceiling, or advancing by >=8% past totalAfterTokens if non-foldable context sits above 92%).
-    const hysteresisStep = Math.max(1_000, Math.floor(this.cfg.budgetTokens * 0.25));
-    const minHighStep = Math.max(1_000, Math.floor(this.cfg.budgetTokens * 0.08));
+    const minHysteresis = this.resolvedMinHysteresisTokens();
+    const hysteresisStep = Math.max(minHysteresis, Math.floor(this.cfg.budgetTokens * 0.25));
+    const minHighStep = Math.max(minHysteresis, Math.floor(this.cfg.budgetTokens * 0.08));
     const ceiling = Math.max(base, Math.floor(this.cfg.budgetTokens * 0.92));
     if (totalAfterTokens >= ceiling) {
       this.nextCompactionAtTokens = totalAfterTokens + minHighStep;
     } else {
-      this.nextCompactionAtTokens = Math.min(ceiling, Math.max(base, totalAfterTokens + hysteresisStep));
+      this.nextCompactionAtTokens = Math.max(
+        totalAfterTokens + minHighStep,
+        Math.min(ceiling, Math.max(base, totalAfterTokens + hysteresisStep)),
+      );
     }
   }
 
@@ -304,26 +336,64 @@ export class FoldingController {
       const triggerKind = hasSessionCompact ? 'session_compact' : 'threshold';
       this.pendingSessionCompact = false;
       const keepIds = recentToolCallIds(messages, this.cfg.keepSteps);
-      let foldedNow = 0;
+      const requiredSavings = hasSessionCompact ? 0 : this.requiredThresholdSavingsTokens(msgTokensBefore);
+      const candidates: Array<{
+        toolCallId: string;
+        toolName: string;
+        isError: boolean;
+        body: string;
+        previewDigest: string;
+      }> = [];
+      const seenCandidateIds = new Set<string>();
       let runningTokens = msgTokensBefore;
 
       for (const m of messages) {
-        if (!hasSessionCompact && runningTokens <= targetMsgTokens) break;
+        if (
+          !hasSessionCompact &&
+          runningTokens <= targetMsgTokens &&
+          msgTokensBefore - runningTokens >= requiredSavings
+        ) {
+          break;
+        }
         if (m.role !== 'toolResult' || typeof m.toolCallId !== 'string') continue;
-        if (this.folded.has(m.toolCallId) || this.compacted.has(m.toolCallId) || keepIds.has(m.toolCallId)) {
+        if (
+          seenCandidateIds.has(m.toolCallId) ||
+          this.folded.has(m.toolCallId) ||
+          this.compacted.has(m.toolCallId) ||
+          keepIds.has(m.toolCallId)
+        ) {
           continue;
         }
         if (m.toolName === 'unfold' || m.toolName === 'context_compact') continue;
         const body = messageTextBody(m);
         if (body.length < this.cfg.minChars) continue;
-        const id = this.store.spill(this.sessionId, body);
-        const digest = formatFoldDigest(id, String(m.toolName ?? 'tool'), Boolean(m.isError), body);
-        this.folded.set(m.toolCallId, { id, digest });
-        foldedNow += 1;
-        runningTokens -= Math.max(0, Math.floor((body.length - digest.length) / 4));
+        const toolName = String(m.toolName ?? 'tool');
+        const isError = Boolean(m.isError);
+        const previewDigest = formatFoldDigest('f0-00000000', toolName, isError, body);
+        seenCandidateIds.add(m.toolCallId);
+        candidates.push({ toolCallId: m.toolCallId, toolName, isError, body, previewDigest });
+        runningTokens -= Math.max(0, Math.floor((body.length - previewDigest.length) / 4));
       }
 
-      if (foldedNow > 0) {
+      let previewTokensSaved = 0;
+      if (candidates.length > 0) {
+        const previewById = new Map(candidates.map((c) => [c.toolCallId, c.previewDigest]));
+        const previewWorking = working.map((m) => {
+          if (m.role !== 'toolResult' || typeof m.toolCallId !== 'string') return m;
+          const preview = previewById.get(m.toolCallId);
+          return preview === undefined ? m : { ...m, content: [{ type: 'text', text: preview }] };
+        });
+        previewTokensSaved = Math.max(0, msgTokensBefore - estimateMessageTokens(previewWorking));
+      }
+
+      const passesSavingsFloor = hasSessionCompact || previewTokensSaved >= requiredSavings;
+
+      if (candidates.length > 0 && passesSavingsFloor) {
+        for (const c of candidates) {
+          const id = this.store.spill(this.sessionId, c.body);
+          const digest = formatFoldDigest(id, c.toolName, c.isError, c.body);
+          this.folded.set(c.toolCallId, { id, digest });
+        }
         boundaryTriggered = true;
         this.epochCount += 1;
         working = this.applyExisting(messages);
@@ -333,16 +403,17 @@ export class FoldingController {
           compaction_only: this.cfg.compactionOnly,
           compaction_epoch: this.epochCount,
           threshold_tokens: triggerAt,
-          folded_now: foldedNow,
+          folded_now: candidates.length,
           folded_total: this.folded.size,
           tokens_before: msgTokensBefore,
           tokens_after: msgTokensAfter,
           tokens_saved: Math.max(0, msgTokensBefore - msgTokensAfter),
+          required_savings_tokens: requiredSavings,
           budget_tokens: this.cfg.budgetTokens,
         });
         this.updateNextCompactionThreshold(msgTokensAfter + this.cfg.overheadTokens);
       } else if (crossedThreshold) {
-        // Nothing eligible to fold right now; advance hysteresis so we stay append-only.
+        // Nothing eligible or savings below min-savings floor; stay append-only and advance hysteresis.
         this.updateNextCompactionThreshold(totalBefore);
       }
     }

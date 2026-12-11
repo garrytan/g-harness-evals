@@ -23,6 +23,8 @@ import {
   buildMemoryNotesPromptBlock,
   extractMemoryPathsFromBash,
   normalizeMemoryNotePath,
+  splitShellSegments,
+  tokenizeShellSegment,
 } from '../scripts/ideal-harness/layers/memory-notes.ts';
 import {
   buildProviderStopGateRequest,
@@ -38,6 +40,8 @@ import {
   buildPiModelsJson,
   classifyTrialStatus,
   computeInteractionDiagnostic,
+  DEFAULT_FOLDING_BUDGET_TOKENS,
+  parseCli,
   resolveProviderKeyEnv,
   runStage0Ablation,
   wilsonInterval,
@@ -126,6 +130,8 @@ describe('ideal-harness folding layer', () => {
           unfoldCap: 500,
           cueAt: 0.85,
           overheadTokens: 150,
+          minSavingsTokens: 200,
+          minHysteresisTokens: 200,
           baseDir: dir,
         },
         rec,
@@ -283,6 +289,143 @@ describe('ideal-harness folding layer', () => {
     }
   });
 
+  test('automatic threshold compaction rejects micro-compactions below min-savings floor and advances hysteresis without spilling', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-min-savings-'));
+    try {
+      const rec = new ExposureRecorder('sess-micro', ARM_PRESETS.folding);
+      // Reproduces Probe A: budget=7,500 (threshold=4,500), context crosses threshold (~5,300 msg tokens),
+      // but older foldable tool outputs only save ~300 tokens (< max(2000, 25% of msgTokensBefore)).
+      const ctrl = new FoldingController(
+        'sess-micro',
+        {
+          budgetTokens: 7_500,
+          triggerRatio: 0.60,
+          compactionOnly: true,
+          targetRatio: 0.40,
+          keepSteps: 1,
+          minChars: 600,
+          unfoldCap: 12_000,
+          cueAt: 0.85,
+          overheadTokens: 1_800,
+          baseDir: dir,
+        },
+        rec,
+      );
+
+      const t1: AgentMessageLike[] = [
+        { role: 'user', content: 'P'.repeat(4_000) },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 's1' }] },
+        { role: 'toolResult', toolCallId: 's1', toolName: 'read', content: [{ type: 'text', text: 'S'.repeat(1_400) }] },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 's2' }] },
+        { role: 'toolResult', toolCallId: 's2', toolName: 'read', content: [{ type: 'text', text: 'R'.repeat(14_000) }] },
+      ];
+      const o1 = ctrl.transformContext(t1);
+      expect(ctrl.compactionEpoch).toBe(0);
+      expect(JSON.stringify(o1)).not.toContain('[folded ');
+      expect(rec.summarize().folding_triggered).toBe(false);
+      // Hysteresis must jump past totalBefore by >= 4,000 tokens (default minHysteresisTokens) so follow-up turns stay append-only.
+      expect(ctrl.compactionThresholdTokens).toBeGreaterThanOrEqual(ctrl.usedTokens + 4_000);
+
+      // Follow-up turn stays byte-identical prefix-preserved (zero cache-write churn).
+      const t2: AgentMessageLike[] = [
+        ...t1,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 's3' }] },
+        { role: 'toolResult', toolCallId: 's3', toolName: 'read', content: [{ type: 'text', text: 'T'.repeat(1_600) }] },
+      ];
+      const o2 = ctrl.transformContext(t2);
+      expect(ctrl.compactionEpoch).toBe(0);
+      expect(JSON.stringify(o2.slice(0, o1.length))).toBe(JSON.stringify(o1));
+      expect(ctrl.prefixPreservedTurns).toBe(1);
+
+      // Explicit host session_before_compact still folds eligible outputs when host resets prefix.
+      ctrl.markCompactionBoundary();
+      const o3 = ctrl.transformContext(t2);
+      expect(ctrl.compactionEpoch).toBe(1);
+      expect(JSON.stringify(o3)).toContain('[folded f1-');
+
+      ctrl.cleanup();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('production 120k folding budget enforces 25% ratio savings floor and compacts when savings meet floor', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-prod-120k-'));
+    try {
+      const rec = new ExposureRecorder('sess-prod', ARM_PRESETS.folding);
+      const ctrl = new FoldingController(
+        'sess-prod',
+        {
+          budgetTokens: DEFAULT_FOLDING_BUDGET_TOKENS,
+          triggerRatio: 0.60,
+          compactionOnly: true,
+          targetRatio: 0.40,
+          keepSteps: 1,
+          minChars: 600,
+          unfoldCap: 12_000,
+          cueAt: 0.85,
+          overheadTokens: 1_800,
+          baseDir: dir,
+        },
+        rec,
+      );
+      expect(DEFAULT_FOLDING_BUDGET_TOKENS).toBe(120_000);
+      expect(parseCli([]).foldingBudgetTokens).toBe(120_000);
+      expect(parseCli(['--folding-budget', '7500']).foldingBudgetTokens).toBe(7_500);
+
+      // Cross 72k threshold (~75k msg tokens -> requiredSavings = max(2000, round(75000*0.25)) ~= 18,750),
+      // with only 5,000 tokens foldable -> rejected, zero prefix mutation.
+      const smallFoldable: AgentMessageLike[] = [
+        { role: 'user', content: 'U'.repeat(240_000) },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'p1' }] },
+        { role: 'toolResult', toolCallId: 'p1', toolName: 'read', content: [{ type: 'text', text: 'F'.repeat(20_000) }] },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'p2' }] },
+        { role: 'toolResult', toolCallId: 'p2', toolName: 'read', content: [{ type: 'text', text: 'K'.repeat(40_000) }] },
+      ];
+      const outReject = ctrl.transformContext(smallFoldable);
+      expect(ctrl.compactionEpoch).toBe(0);
+      expect(JSON.stringify(outReject)).not.toContain('[folded ');
+
+      // Realistic pass on a fresh controller where foldable older outputs exceed 25% of msgTokensBefore (~30k saved out of ~75k).
+      const recPass = new ExposureRecorder('sess-prod-pass', ARM_PRESETS.folding);
+      const ctrlPass = new FoldingController(
+        'sess-prod-pass',
+        {
+          budgetTokens: DEFAULT_FOLDING_BUDGET_TOKENS,
+          triggerRatio: 0.60,
+          compactionOnly: true,
+          targetRatio: 0.40,
+          keepSteps: 1,
+          minChars: 600,
+          unfoldCap: 12_000,
+          cueAt: 0.85,
+          overheadTokens: 1_800,
+          baseDir: dir,
+        },
+        recPass,
+      );
+      const realisticFoldable: AgentMessageLike[] = [
+        { role: 'user', content: 'Fix regression' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'r1' }] },
+        { role: 'toolResult', toolCallId: 'r1', toolName: 'read', content: [{ type: 'text', text: 'A'.repeat(120_000) }] },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'r2' }] },
+        { role: 'toolResult', toolCallId: 'r2', toolName: 'read', content: [{ type: 'text', text: 'B'.repeat(120_000) }] },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'r3' }] },
+        { role: 'toolResult', toolCallId: 'r3', toolName: 'read', content: [{ type: 'text', text: 'C'.repeat(60_000) }] },
+      ];
+      const outPass = ctrlPass.transformContext(realisticFoldable);
+      expect(ctrlPass.compactionEpoch).toBe(1);
+      expect(JSON.stringify(outPass)).toContain('[folded f1-');
+      expect(recPass.summarize().folding_triggered).toBe(true);
+      expect(recPass.summarize().counts.tokens_saved_estimate).toBeGreaterThanOrEqual(20_000);
+
+      ctrl.cleanup();
+      ctrlPass.cleanup();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('createSessionFoldStore enforces cross-session write refusal', () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-ideal-store-'));
     try {
@@ -359,6 +502,49 @@ describe('ideal-harness gskills, memory-notes, and lean-review layers', () => {
     const mixed = extractMemoryPathsFromBash('ls -la notes/failed.md && head -n 20 notes/decisions.md', cfg);
     expect(mixed.reads).toEqual(['notes/decisions.md']);
     expect(mixed.writes).toEqual([]);
+
+    // Quote-aware shell tokenization: quoted pipes, semicolons, &&, ||, and > inside args must never split segments or misclassify reads as writes.
+    expect(splitShellSegments("grep -E 'decision|todo' notes/open-work.md && awk 'BEGIN{x=1; y=2} {print}' notes/decisions.md")).toEqual([
+      "grep -E 'decision|todo' notes/open-work.md ",
+      " awk 'BEGIN{x=1; y=2} {print}' notes/decisions.md",
+    ]);
+    expect(tokenizeShellSegment('grep --regexp="foo \\"|bar" notes/open-work.md')).toEqual([
+      'grep',
+      '--regexp="foo \\"|bar"',
+      'notes/open-work.md',
+    ]);
+    expect(extractMemoryPathsFromBash("grep -E 'decision|todo' notes/open-work.md", cfg)).toEqual({
+      reads: ['notes/open-work.md'],
+      writes: [],
+    });
+    expect(extractMemoryPathsFromBash("awk 'BEGIN{x=1; y=2} /foo|bar/ {print}' notes/decisions.md", cfg)).toEqual({
+      reads: ['notes/decisions.md'],
+      writes: [],
+    });
+    expect(extractMemoryPathsFromBash('rg "alpha&&beta||gamma;delta" "notes/failed.md"', cfg)).toEqual({
+      reads: ['notes/failed.md'],
+      writes: [],
+    });
+    expect(extractMemoryPathsFromBash("grep -E 'a > b|c < d' notes/decisions.md", cfg)).toEqual({
+      reads: ['notes/decisions.md'],
+      writes: [],
+    });
+    expect(extractMemoryPathsFromBash("grep -E 'notes/decisions.md|notes/failed.md' src/app.ts", cfg)).toEqual({
+      reads: [],
+      writes: [],
+    });
+    expect(extractMemoryPathsFromBash("grep --regexp='foo bar' notes/open-work.md", cfg)).toEqual({
+      reads: ['notes/open-work.md'],
+      writes: [],
+    });
+    expect(extractMemoryPathsFromBash('echo "hello; world" >> notes/open-work.md', cfg)).toEqual({
+      reads: [],
+      writes: ['notes/open-work.md'],
+    });
+    expect(extractMemoryPathsFromBash('ls -la notes/failed.md && grep "a\\"|b" notes/decisions.md', cfg)).toEqual({
+      reads: ['notes/decisions.md'],
+      writes: [],
+    });
   });
 
   test('lean-review computes added, modified, and deleted diffs without .git', () => {
