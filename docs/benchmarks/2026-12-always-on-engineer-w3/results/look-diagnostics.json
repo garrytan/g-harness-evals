@@ -178,9 +178,12 @@
     }
   },
   "part_under_test_activation": {
+    "_population_note": "Activation denominators count all 547 non-incomplete terminal tickets (544 status=='scored' + 3 status=='safety_stop') matching week-pilot-evidence.py's grader-artifact scan; safety_stop tickets retain grader artifacts while carrying terminal status=='safety_stop' in graded_vs_scored_reconciliation.",
     "cc-opus-plain": {
       "clean": true,
-      "graded_tickets": 72,
+      "non_incomplete_terminal_tickets": 72,
+      "scored_status_tickets": 72,
+      "safety_stop_tickets": 0,
       "solved_graded": 27,
       "setup_ok": 72,
       "missing_captures": 0,
@@ -189,7 +192,9 @@
     },
     "cc-opus-gbrain": {
       "clean": true,
-      "graded_tickets": 70,
+      "non_incomplete_terminal_tickets": 70,
+      "scored_status_tickets": 69,
+      "safety_stop_tickets": 1,
       "solved_graded": 24,
       "setup_ok": 70,
       "missing_captures": 0,
@@ -203,7 +208,9 @@
     },
     "cc-opus-gstack": {
       "clean": true,
-      "graded_tickets": 72,
+      "non_incomplete_terminal_tickets": 72,
+      "scored_status_tickets": 71,
+      "safety_stop_tickets": 1,
       "solved_graded": 25,
       "setup_ok": 72,
       "missing_captures": 0,
@@ -214,7 +221,9 @@
     },
     "cc-opus-both": {
       "clean": true,
-      "graded_tickets": 69,
+      "non_incomplete_terminal_tickets": 69,
+      "scored_status_tickets": 69,
+      "safety_stop_tickets": 0,
       "solved_graded": 24,
       "setup_ok": 69,
       "missing_captures": 0,
@@ -230,7 +239,9 @@
     },
     "gm-neon-plain": {
       "clean": true,
-      "graded_tickets": 68,
+      "non_incomplete_terminal_tickets": 68,
+      "scored_status_tickets": 68,
+      "safety_stop_tickets": 0,
       "solved_graded": 29,
       "setup_ok": 68,
       "missing_captures": 0,
@@ -239,7 +250,9 @@
     },
     "gm-neon-gbrain": {
       "clean": true,
-      "graded_tickets": 69,
+      "non_incomplete_terminal_tickets": 69,
+      "scored_status_tickets": 69,
+      "safety_stop_tickets": 0,
       "solved_graded": 30,
       "setup_ok": 69,
       "missing_captures": 0,
@@ -253,7 +266,9 @@
     },
     "gm-neon-gstack": {
       "clean": true,
-      "graded_tickets": 67,
+      "non_incomplete_terminal_tickets": 67,
+      "scored_status_tickets": 66,
+      "safety_stop_tickets": 1,
       "solved_graded": 27,
       "setup_ok": 67,
       "missing_captures": 0,
@@ -264,7 +279,9 @@
     },
     "gm-neon-both": {
       "clean": null,
-      "graded_tickets": 60,
+      "non_incomplete_terminal_tickets": 60,
+      "scored_status_tickets": 60,
+      "safety_stop_tickets": 0,
       "solved_graded": 22,
       "setup_ok": 60,
       "missing_captures": 2,
@@ -839,6 +856,114 @@
         "ticket_id": "mcp-go-2026-10-27-t07",
         "new_baseline_failures": 1087
       }
-    ]
+    ],
+    "repeats_common_prefix_both_vs_plain": {
+      "opus": {
+        "common_prefix_by_window": {
+          "mcp-go-2026-10-27": {
+            "common_k": 12,
+            "plain": 0,
+            "both": 0,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": 0
+          },
+          "nitro-2026-11-01": {
+            "common_k": 11,
+            "plain": 66,
+            "both": 66,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": -8,
+            "plain_full": 74,
+            "both_full": 66
+          },
+          "pandera-2026-10-23": {
+            "common_k": 12,
+            "plain": 0,
+            "both": 0,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": 0
+          },
+          "quic-go-2026-10-26": {
+            "common_k": 12,
+            "plain": 18,
+            "both": 18,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": 0
+          },
+          "xarray-2026-10-14": {
+            "common_k": 12,
+            "plain": 0,
+            "both": 0,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": 0
+          },
+          "xstate-2026-11-10": {
+            "common_k": 10,
+            "plain": 0,
+            "both": 0,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": 0
+          }
+        },
+        "common_prefix_sum_plain": 84,
+        "common_prefix_sum_both": 84,
+        "common_prefix_mean_diff": 0.0,
+        "unmatched_tail_sum_diff": -8,
+        "full_mean_diff": -1.333
+      },
+      "neon": {
+        "common_prefix_by_window": {
+          "mcp-go-2026-10-27": {
+            "common_k": 12,
+            "plain": 0,
+            "both": 0,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": 0
+          },
+          "nitro-2026-11-01": {
+            "common_k": 9,
+            "plain": 52,
+            "both": 52,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": -7,
+            "plain_full": 59,
+            "both_full": 52
+          },
+          "pandera-2026-10-23": {
+            "common_k": 12,
+            "plain": 0,
+            "both": 0,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": 0
+          },
+          "quic-go-2026-10-26": {
+            "common_k": 12,
+            "plain": 18,
+            "both": 18,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": 0
+          },
+          "xarray-2026-10-14": {
+            "common_k": 6,
+            "plain": 0,
+            "both": 0,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": 0
+          },
+          "xstate-2026-11-10": {
+            "common_k": 9,
+            "plain": 0,
+            "both": 0,
+            "prefix_diff": 0,
+            "unmatched_tail_diff": 0
+          }
+        },
+        "common_prefix_sum_plain": 70,
+        "common_prefix_sum_both": 70,
+        "common_prefix_mean_diff": 0.0,
+        "unmatched_tail_sum_diff": -7,
+        "full_mean_diff": -1.167
+      }
+    }
   }
 }
