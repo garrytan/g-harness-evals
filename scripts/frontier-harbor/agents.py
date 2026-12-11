@@ -441,7 +441,7 @@ class _Frontier:
         the rerun shows the home was restored to the state after the previous ticket."""
         self._frontier_launched = True
         try:
-            await environment.exec(command=f"mkdir -p {wk.LOGS} && touch {wk.LOGS}/.launch")
+            await environment.exec(command=f"mkdir -p {wk.LOGS} && rm -f {wk.AGENT_PGID_PATH} && touch {wk.LOGS}/.launch")
             instr_path = self._frontier_week.get("instruction_path")
             if instr_path:
                 chk = await environment.exec(command=f"[ -r {shlex.quote(instr_path)} ] && [ -s {shlex.quote(instr_path)} ] && echo ok", timeout_sec=30)
@@ -462,6 +462,10 @@ class _Frontier:
                 env=self._frontier_week_env or None,
                 timeout_sec=300 if is_gbrain else 120,
             )
+            td = await environment.exec(command=f"cat {wk.LOGS}/agent-teardown.log 2>/dev/null")
+            td_line = next((l.strip() for l in reversed((td.stdout or "").splitlines()) if l.strip().startswith("teardown ")), "")
+            if td_line:
+                self._frontier_week_record["agent_teardown"] = td_line
             res = await environment.exec(command=f"cat {wk.LOGS}/probe-after-run.txt 2>/dev/null")
             self._frontier_week_record["probe_after_run"] = (res.stdout or "").split("\n")[:200]
             if is_gbrain:

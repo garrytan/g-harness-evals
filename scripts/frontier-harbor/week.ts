@@ -95,15 +95,59 @@ const SETUP_TIMEOUT_SEC = 1800;
  *  core's memory only, so a core stopped right after the turn would never capture. After a turn that finished inside the
  *  agent time limit, agents.py keeps QM up this long (the quiet period plus the extraction call) before stopping it. */
 export const QM_MEMORY_WAIT_SEC = 240;
+const SETSID_BIN = process.platform === 'linux' ? Bun.which('setsid') : null;
 const children: Array<ReturnType<typeof Bun.spawn>> = [];
+const ownGroupPids = new Set<number>();
 function spawn(cmd: string[], o: { cwd: string; env: Record<string, string>; log: string }) {
   const fd = openSync(o.log, 'a');
-  const p = Bun.spawn(cmd, { cwd: o.cwd, env: o.env, stdout: fd, stderr: fd });
+  const argv = SETSID_BIN ? [SETSID_BIN, ...cmd] : cmd;
+  const p = Bun.spawn(argv, { cwd: o.cwd, env: o.env, stdout: fd, stderr: fd });
   closeSync(fd);
+  if (SETSID_BIN && p.pid > 1) ownGroupPids.add(p.pid);
   children.push(p);
   return p;
 }
-const killChildren = () => { for (const p of children) if (p.exitCode === null) p.kill(); };
+/** Signal a spawned child's full process group with SIGTERM, escalating to SIGKILL after graceMs if any process in the
+ *  group still survives (exported for keyless unit testing). Returns a cancel function for the escalation timer. */
+export function killProcessGroup(
+  p: { pid: number; exitCode: number | null; kill: (sig?: number | NodeJS.Signals) => void },
+  opts: { ownGroup?: boolean; graceMs?: number } = {},
+): () => void {
+  const ownGroup = opts.ownGroup ?? true;
+  const graceMs = opts.graceMs ?? 5_000;
+  const send = (sig: NodeJS.Signals) => {
+    if (ownGroup && p.pid > 1) {
+      try { process.kill(-p.pid, sig); return; } catch { /* group already gone */ }
+    }
+    if (p.exitCode === null) {
+      try { p.kill(sig); } catch { /* already exited */ }
+    }
+  };
+  send('SIGTERM');
+  const escalation = setTimeout(() => send('SIGKILL'), graceMs);
+  escalation.unref?.();
+  return () => clearTimeout(escalation);
+}
+/** Wait briefly for any remaining processes in a terminated child's process group to exit, escalating to SIGKILL after
+ *  graceMs so orphaned descendants cannot survive a Harbor timeout. */
+export async function drainProcessGroup(pid: number, opts: { ownGroup?: boolean; graceMs?: number; killWaitMs?: number } = {}): Promise<boolean> {
+  if (!opts.ownGroup || pid <= 1) return true;
+  const alive = () => { try { process.kill(-pid, 0); return true; } catch { return false; } };
+  if (!alive()) return true;
+  const graceEnd = Date.now() + (opts.graceMs ?? 5_000);
+  while (alive() && Date.now() < graceEnd) await Bun.sleep(100);
+  if (!alive()) return true;
+  try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
+  const killEnd = Date.now() + (opts.killWaitMs ?? 2_000);
+  while (alive() && Date.now() < killEnd) await Bun.sleep(100);
+  return !alive();
+}
+const killChildren = () => {
+  for (const p of children) {
+    const ownGroup = ownGroupPids.has(p.pid);
+    if (p.exitCode === null || ownGroup) killProcessGroup(p, { ownGroup });
+  }
+};
 
 export class WeekStop extends Error {
   constructor(readonly code: string, message: string) { super(code + ' ' + message); }
@@ -840,6 +884,8 @@ async function stopServices(s: Services) {
   try { await fetch(s.brokerUrl + '/unbind-all', { method: 'POST' }); } catch { /* broker gone */ }
   s.broker.kill(); s.proxy.kill();
   await Promise.all([s.broker.exited, s.proxy.exited]);
+  ownGroupPids.delete(s.broker.pid);
+  ownGroupPids.delete(s.proxy.pid);
 }
 
 function ledgerKeyToWeekRun(ledgerRunId: string, runId?: string): string | null {
@@ -1356,9 +1402,18 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   if (existsSync(join(records, 'jobs', job))) renameSync(join(records, 'jobs', job), join(records, 'jobs', job + '.stale-' + Date.now()));
   writeFileSync(cfg, JSON.stringify(config, null, 2) + '\n');
   const harbor = spawn([join(c.a.venv, 'bin', 'harbor'), 'run', '-y', '-c', cfg], { cwd: records, env: { ...safeEnv(), PYTHONPATH: HERE }, log: join(records, 'harbor-' + job + '.log') });
-  const limit = setTimeout(() => harbor.kill(), (c.plan.prereg.agent_timeout_sec + c.plan.prereg.verifier_timeout_sec + SETUP_TIMEOUT_SEC + 1800) * 1000);
+  const harborOwnGroup = ownGroupPids.has(harbor.pid);
+  let cancelHarborKill: () => void = () => {};
+  let harborTimedOut = false;
+  const limit = setTimeout(() => {
+    harborTimedOut = true;
+    cancelHarborKill = killProcessGroup(harbor, { ownGroup: harborOwnGroup });
+  }, (c.plan.prereg.agent_timeout_sec + c.plan.prereg.verifier_timeout_sec + SETUP_TIMEOUT_SEC + 1800) * 1000);
   const h = { code: await harbor.exited };
   clearTimeout(limit);
+  if (harborTimedOut) await drainProcessGroup(harbor.pid, { ownGroup: harborOwnGroup });
+  cancelHarborKill();
+  ownGroupPids.delete(harbor.pid);
 
   const jobDir = join(records, 'jobs', job);
   const trialName = existsSync(jobDir) ? readdirSync(jobDir).find((d) => existsSync(join(jobDir, d, 'result.json'))) ?? null : null;
