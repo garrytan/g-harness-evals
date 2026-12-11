@@ -1,0 +1,70 @@
+{
+  "schema": "stage0/1",
+  "run_id": "ideal-harness-v2-2026-12",
+  "date": "2026-12-11",
+  "models": [
+    "anthropic:claude-opus-5-5",
+    "google:gemini-4-neon"
+  ],
+  "task_split": "dev",
+  "tasks_checked": [
+    "configure-git-webserver",
+    "gcode-to-text",
+    "query-optimize",
+    "raman-fitting",
+    "video-processing"
+  ],
+  "pins": {
+    "pin_file": "scripts/frontier-harbor/pin.json",
+    "pricing_file": "runner/pricing/prices-2026-12-10.json",
+    "pi_version": "1.5.0",
+    "harbor_version": "0.24.0",
+    "tb21_commit": "d49e28f1e4ddd13d289e85a5f312a66750951932",
+    "subsets_file": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+    "subsets_sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+  },
+  "unforced_activation_rate": 1,
+  "activation_detail": {
+    "stop_gate": "20/20 (100.0%, 95% Wilson CI 83.9% to 100.0%) across stop-gate and ideal-full pilot trials on both models (23 observer checks, 3 unforced reminders, 0 observer errors; 11/11 cross-family Opus 5.5 checks supervising Gemini 4 Neon)",
+    "lean_review": "20/20 (100.0%, 95% Wilson CI 83.9% to 100.0%) across mem-review and ideal-full pilot trials on both models",
+    "folding": "10/10 (100.0%, 95% Wilson CI 72.2% to 100.0%) append-only prefix-preserving turns across ideal-full pilot trials on both models; main-model prompt-cache hit stayed within -0.3 pp on Opus 5.5 (86.7% vs 87.0% plain) and +0.6 pp on Gemini 4 Neon (90.3% vs 89.7% plain)",
+    "memory_notes": "20/20 prompt injection; confirmed notes_updated fired on 10/10 Opus 5.5 trials and 0/10 single-session Gemini 4 Neon trials (recorded transparently as an unforced single-session behavioral difference)",
+    "plain_control": "0/10 (0.0%, 95% Wilson CI 0.0% to 27.8%) on plain pilot trials; zero /opt/ideal-harness files or exposure logs"
+  },
+  "baseline_pass_rate": 0.7,
+  "baseline_pass_rate_denominator": "r111_pilot_5task_plain (7/10 = 70.0%, 95% Wilson CI 39.7% to 89.2% across both models on 5 strictly non-overlapping Terminal-Bench 2.1 pilot tasks: 4/5 opus-plain, 3/5 neon-plain; corroborated by prior v2 Stage-0 calibration 1/4 = 25.0% and Stage-0 ablation 3/12 = 25.0%, and historical Plain Pi 54.2% across the 18 counted tasks)",
+  "plain_arm_fp_rate": 0,
+  "spend_usd": 13.66,
+  "spend_note": "Prior pinned-build Ideal Harness v2 Stage-0 calibration under the $25 Stage-0 ceiling ($13.657071 exact, $0.000000 ledger diff); the separate 40-trial R111 pilot ($34.610233 across 7 shards, $0.000000 diff) is priced in plan-cost-receipt.json and kept out of public treatment comparisons",
+  "gates": {
+    "selftest": "13/13 keyless planted-bug checks green (scripts/ideal-harness/selftest.ts)",
+    "api_preflight": "2/2 HTTP 200 (anthropic:claude-opus-5-5, google:gemini-4-neon)",
+    "keyless_harbor_smoke": "8/8 cells completed on Ubicloud standard-4 with --fake-upstream, 0 errors, cross-family Opus 5.5 observer routed under the same proxy meter slot",
+    "observer_errors": 0,
+    "http_402_cap_stops": 0,
+    "effort_mismatches": 0,
+    "safety_stops": 0,
+    "harness_errors": 0,
+    "infra_errors": 0,
+    "container_ceiling": "override_cpus=2, override_memory_mb=8192 verified live on Harbor 0.24.0 (>=3x RAM floor for 2048 MB tasks)",
+    "transcript_audit_fix": "Fixed estimateMessageTokens() in scripts/ideal-harness/layers/folding.ts after pilot video-processing audit caught base64 image blocks inflating token estimates to 637%-972% of budget; verified with regression unit test and 13/13 selftest"
+  },
+  "pilot_follow_up": {
+    "run_id": "ideal-harness-v2-r111-pilot",
+    "tasks_per_cell": 5,
+    "cells_scored": 8,
+    "trials_scored": 40,
+    "harness_errors": 0,
+    "infra_errors": 0,
+    "model_errors": 0,
+    "observer_errors": 0,
+    "http_402_cap_stops": 0,
+    "safety_stops": 0,
+    "effort_mismatches": 0,
+    "ledger_reconciliation_diff_usd": 0,
+    "cache_hit_delta_vs_plain_pp": {
+      "opus_ideal_full": -0.3,
+      "neon_ideal_full": 0.6
+    }
+  }
+}

@@ -59,6 +59,7 @@ from harbor.models.agent.context import AgentContext
 import context_arms as cx
 import delivery as dl
 import frontier_settings as fs
+import ideal_arms as ia
 import qm_harbor as qm
 import week_arms as wk
 
@@ -102,16 +103,17 @@ class _Frontier:
 
     HARNESS = ""
     LAUNCH = ""
-    KWARGS = ("broker_url", "cell", "attempt", "gstack", "delivery", "week", "context")
+    KWARGS = ("broker_url", "cell", "attempt", "gstack", "delivery", "week", "context", "ideal")
     GSTACK_REMOTE_TAR = "/tmp/gstack-arm.tar.gz"
     _frontier_week: dict[str, Any] | None = None
     _frontier_context: dict[str, Any] | None = None
+    _frontier_ideal: dict[str, Any] | None = None
 
     @classmethod
     def parse_options(cls, kwargs: Mapping[str, Any] | None = None, env: Mapping[str, str] | None = None) -> Any:
         return super().parse_options({k: v for k, v in (kwargs or {}).items() if k not in cls.KWARGS}, env)
 
-    def __init__(self, *args: Any, broker_url: str | None = None, cell: str | None = None, attempt: int | None = None, gstack: dict[str, Any] | None = None, delivery: dict[str, Any] | None = None, week: dict[str, Any] | None = None, context: dict[str, Any] | None = None, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, broker_url: str | None = None, cell: str | None = None, attempt: int | None = None, gstack: dict[str, Any] | None = None, delivery: dict[str, Any] | None = None, week: dict[str, Any] | None = None, context: dict[str, Any] | None = None, ideal: dict[str, Any] | None = None, **kwargs: Any) -> None:
         if week is not None and (gstack is not None or delivery is not None):
             raise wk.WeekRefused("HE-WEEK-001", "a week ticket takes no gstack or delivery kwarg: its arm is the week kwarg's")
         self._frontier_week = wk.resolve(self.HARNESS, week) if week is not None else None
@@ -121,6 +123,7 @@ class _Frontier:
         self._frontier_week_gemini: dict[str, Any] = {}
         model = cell_model(kwargs.get("model_name"))
         self._frontier_context = cx.resolve(self.HARNESS, context) if context is not None else None
+        self._frontier_ideal = ia.resolve(self.HARNESS, ideal, model) if ideal is not None else None
         kwargs.update(fs.harbor_kwargs(self.HARNESS, model))
         release = gstack is not None and fs.is_gstack_release(gstack)
         if release:
@@ -156,18 +159,23 @@ class _Frontier:
         if not self._frontier_broker:
             raise RuntimeError("HE-FRONTIER-003 no broker_url: the frontier agent classes run only under scripts/frontier-harbor/vm-run.sh")
         job = Path(self.logs_dir).parent.parent.name
-        extra = wk.slot_extra_models(self._frontier_week["arm"]) if self._frontier_week is not None else None
+        week_extra = wk.slot_extra_models(self._frontier_week["arm"]) if self._frontier_week is not None else None
+        ideal_extra = ia.slot_extra_models(self._frontier_ideal, self._frontier_model) if self._frontier_ideal is not None else []
+        extra = [*(week_extra or []), *ideal_extra] or None
         slot = await asyncio.to_thread(bind_slot, self._frontier_broker, self.frontier_trial, self.HARNESS, self._frontier_model, self._frontier_cell, self._frontier_attempt, job, extra)
         self._frontier_url = slot["base_url"]
         self._extra_env.update(fs.container_env(self.HARNESS, self._frontier_model, slot["base_url"], slot["token"], self._frontier_gstack, self._frontier_context))
+        if self._frontier_ideal is not None:
+            proxy_slot_base = slot["base_url"].rstrip("/").rsplit("/", 1)[0]
+            self._extra_env.update(ia.container_env(self._frontier_ideal, proxy_slot_base, slot["token"], self.frontier_trial))
         if self._frontier_week is not None:
             self._extra_env.update(wk.container_env(self._frontier_week))
-        if extra:
+        if week_extra:
             self._frontier_week_env = {"OPENAI_API_KEY": slot["token"], "OPENAI_BASE_URL": slot["base_url"].rstrip("/").rsplit("/", 1)[0] + "/openai/v1"}
             self._extra_env.update(self._frontier_week_env)
 
     def _write_settings(self) -> None:
-        settings = fs.harness_settings(self.HARNESS, self._frontier_model, self._frontier_gstack_release, getattr(self, "_frontier_version", None), self._frontier_context)
+        settings = fs.harness_settings(self.HARNESS, self._frontier_model, self._frontier_gstack_release, getattr(self, "_frontier_version", None), self._frontier_context, self._frontier_ideal)
         settings["trial"] = self.frontier_trial
         settings["cell"] = self._frontier_cell
         settings["attempt"] = self._frontier_attempt
@@ -784,11 +792,30 @@ class FrontierPi(_VendoredNvm, _Frontier, Pi):
     HARNESS = "pi"
     LAUNCH = "pi --print --mode json"
 
+    async def _frontier_after_install(self, environment: BaseEnvironment) -> None:
+        if self._frontier_ideal is None:
+            return
+        files = ia.files(self._frontier_ideal)
+        if files:
+            await self.exec_as_root(environment, command=f"mkdir -p {ia.ROOT}/layers && chmod 755 {ia.ROOT} {ia.ROOT}/layers")
+            for f in files:
+                res = await self.exec_as_root(environment, command=f["command"])
+                if getattr(res, "return_code", 0) not in (0, None):
+                    raise ia.IdealRefused("HE-IDEAL-002", f"writing {f['path']} exited {res.return_code}: {str(getattr(res, 'stderr', '') or '')[-300:]!r}")
+        check = ia.launch_check(self._frontier_ideal)
+        got = (await self._frontier_sh(environment, check["command"], "HE-IDEAL-002", check["name"], ia.IdealRefused)).strip()
+        ok = got.splitlines()[-1:] == [check["expect"]]
+        self._frontier_checks["ideal_launch_check"] = {"name": check["name"], "got": got[-300:], "ok": ok}
+        if not ok:
+            raise ia.IdealRefused("HE-IDEAL-002", f"{check['name']}: got {got[-300:]!r}, want {check['expect']!r}")
+
     def build_cli_flags(self) -> str:
         """Harbor's Pi puts these flags right before the instruction, which it passes as an argument. Pi 1.5.0 reads an
         argument that starts with "-" as an unknown option (pytorch-model-recovery's instruction does, and every #337 Pi trial
         of it ended at "Unknown option" with no model request), so "--" ends the options and the instruction stays a message."""
-        return (super().build_cli_flags() + " --").strip()
+        base = super().build_cli_flags()
+        ideal = ia.cli_flags(self._frontier_ideal) if self._frontier_ideal is not None else ""
+        return " ".join(p for p in (base, ideal, "--") if p)
 
     def _build_custom_models_json(self, access: Any, model_id: str) -> dict[str, Any] | None:
         if fs.model_spec(self._frontier_model)["provider"] in ("particle", "openrouter", "google", "xai"):

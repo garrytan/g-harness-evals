@@ -1,0 +1,242 @@
+{
+  "schema": "plan-cost/1",
+  "generated_at": "2026-12-11T16:14:52.152Z",
+  "run_id": "ideal-harness-v2-2026-12",
+  "verdict": "under",
+  "plan_files": [
+    {
+      "path": "docs/benchmarks/2026-12-ideal-harness-v2/prereg-harbor.json",
+      "sha256": "8bf1ae99845598b08836f56487a151500705d91c48decf7dbe2b5a90fce33e66"
+    }
+  ],
+  "stop_usd": 650,
+  "stop_source": "stop from PREREGISTRATION.md",
+  "inputs": {
+    "pilot": [
+      {
+        "name": "merged",
+        "trials_sha256": "daf9ad4fed0cc1639d61b2f2bd0146d14a255e17bd5563ecc0ce0c785a402f45",
+        "records": 40
+      }
+    ],
+    "results": [],
+    "ledgers": [
+      {
+        "name": "ledger.sqlite",
+        "usd": 2.0946442
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 7.4480363
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 7.4438015
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 2.6392152
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 1.7423256
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 6.0369042
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 7.205306
+      }
+    ],
+    "vm": [],
+    "map": {}
+  },
+  "projection": {
+    "run_id": "ideal-harness-v2-2026-12",
+    "stop_usd": 650,
+    "cells": [
+      {
+        "id": "opus-plain",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": "s01-opus-a",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 1.0634836,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.21269672,
+        "usd_per_unit_upper": 0.43663996000000005,
+        "units": 36,
+        "done": 0,
+        "remaining": 36,
+        "projected_usd": 7.65708192,
+        "projected_upper_usd": 15.719038560000001,
+        "vm_remaining_usd": 0.7045746928333333,
+        "lease_usd": null,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "opus-mem-review",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": "s01-opus-a",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 1.6785461999999998,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.33570923999999996,
+        "usd_per_unit_upper": 0.59453044,
+        "units": 36,
+        "done": 0,
+        "remaining": 36,
+        "projected_usd": 12.085532639999998,
+        "projected_upper_usd": 21.40309584,
+        "vm_remaining_usd": 0.46438294550000003,
+        "lease_usd": null,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "opus-ideal-full",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": "s02-opus-b",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 1.7421856,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.34843712,
+        "usd_per_unit_upper": 0.48827712000000006,
+        "units": 36,
+        "done": 0,
+        "remaining": 36,
+        "projected_usd": 12.543736319999999,
+        "projected_upper_usd": 17.57797632,
+        "vm_remaining_usd": 0.6046699285,
+        "lease_usd": null,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "opus-stop-gate",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": "s02-opus-b",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 1.8372585999999995,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.3674517199999999,
+        "usd_per_unit_upper": 0.5811813599999999,
+        "units": 36,
+        "done": 0,
+        "remaining": 36,
+        "projected_usd": 13.228261919999998,
+        "projected_upper_usd": 20.922528959999994,
+        "vm_remaining_usd": 0.6318846881666668,
+        "lease_usd": null,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "neon-plain",
+        "model": "google:gemini-4-neon",
+        "shard": "s03-neon-a",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 6.3686269499999995,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 1.2737253899999998,
+        "usd_per_unit_upper": 1.9930139400000002,
+        "units": 36,
+        "done": 0,
+        "remaining": 36,
+        "projected_usd": 45.85411403999999,
+        "projected_upper_usd": 71.74850184,
+        "vm_remaining_usd": 1.0196912426666669,
+        "lease_usd": null,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "neon-mem-review",
+        "model": "google:gemini-4-neon",
+        "shard": "s03-neon-a",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 7.4429775,
+        "pilot_usd_reserved": 0.994167,
+        "unscored_share": 0,
+        "usd_per_unit": 1.4885955,
+        "usd_per_unit_upper": 2.3335322400000003,
+        "units": 36,
+        "done": 0,
+        "remaining": 36,
+        "projected_usd": 53.589438,
+        "projected_upper_usd": 84.00716064000001,
+        "vm_remaining_usd": 0.9279162153333333,
+        "lease_usd": null,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "neon-ideal-full",
+        "model": "google:gemini-4-neon",
+        "shard": "s04-neon-b",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 7.204481999999999,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 1.4408963999999997,
+        "usd_per_unit_upper": 2.0242960499999993,
+        "units": 36,
+        "done": 0,
+        "remaining": 36,
+        "projected_usd": 51.87227039999999,
+        "projected_upper_usd": 72.87465779999998,
+        "vm_remaining_usd": 1.1213682595,
+        "lease_usd": null,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "neon-stop-gate",
+        "model": "google:gemini-4-neon",
+        "shard": "s04-neon-b",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 6.0363202000000005,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 1.20726404,
+        "usd_per_unit_upper": 1.6570400300000003,
+        "units": 36,
+        "done": 0,
+        "remaining": 36,
+        "projected_usd": 43.46150544,
+        "projected_upper_usd": 59.653441080000015,
+        "vm_remaining_usd": 1.4078974966666669,
+        "lease_usd": null,
+        "over_lease": false,
+        "priced": true
+      }
+    ],
+    "unpriced": [],
+    "spent_usd": 34.610233,
+    "vm_spent_usd": 0,
+    "own_usd": null,
+    "remaining_usd": 240.29194067999998,
+    "remaining_upper_usd": 363.90640103999993,
+    "vm_remaining_usd": 6.8823854691666675,
+    "total_usd": 281.7845591491666,
+    "total_upper_usd": 405.3990195091666,
+    "lower_bound": false,
+    "over_stop": false,
+    "upper_over_stop": false
+  }
+}

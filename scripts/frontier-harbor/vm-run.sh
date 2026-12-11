@@ -220,7 +220,7 @@ const p = loadPlan(process.argv[1]); const s = p.shards.find((x) => x.name === p
 const cells = p.cells.filter((c) => s.cells.includes(c.id));
 const shared = [...p.order, ...p.kept_order].filter((t) => cells.some((c) => c.task_ids.includes(t)));
 const ids = [...shared, ...new Set(cells.flatMap((c) => c.task_ids).filter((t) => !shared.includes(t)))];
-const r = Bun.spawnSync(["python3", "-c", "import sys,json; sys.path.insert(0, sys.argv[1]); import frontier_settings as f; print(\",\".join(sorted({m for a in json.loads(sys.argv[2]) for m in f.slot_models(*a)})))", process.argv[3], JSON.stringify(cells.map((c) => [c.harness, c.model]))]);
+const r = Bun.spawnSync(["python3", "-c", "import sys,json; sys.path.insert(0, sys.argv[1]); import frontier_settings as f; print(\",\".join(sorted({m for a in json.loads(sys.argv[2]) for m in f.slot_models(*a)})))", process.argv[3], JSON.stringify(cells.map((c) => [c.harness, c.model, c.ideal ?? null]))]);
 if (r.exitCode !== 0) { console.error(r.stderr.toString()); process.exit(2); }
 console.log(p.prereg.run_id, ids.join(","), p.prereg.repo_tasks?.dir ?? "-", r.stdout.toString().trim() || "-", p.source.name, p.source.file ?? "-");' "$prereg" "$name" "$here" 2>>"$out/run.log")"
 [ -n "${ids:-}" ] && [ -n "${repo_src:-}" ] && [ -n "${source:-}" ] || { say "could not read the shard's tasks, models and task source (run.log)"; exit 2; }

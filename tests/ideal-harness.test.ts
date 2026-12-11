@@ -487,6 +487,58 @@ describe('ideal-harness folding layer', () => {
     }
   });
 
+  test('estimateMessageTokens prices image blocks at fixed token cost and ignores opaque thinking signatures', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-img-'));
+    try {
+      const rec = new ExposureRecorder('sess-img', ARM_PRESETS.folding);
+      const ctrl = new FoldingController(
+        'sess-img',
+        {
+          budgetTokens: 120_000,
+          triggerRatio: 0.60,
+          compactionOnly: true,
+          targetRatio: 0.40,
+          keepSteps: 2,
+          minChars: 600,
+          minSavingsTokens: 2_000,
+          minSavingsRatio: 0.25,
+          unfoldCap: 12_000,
+          cueAt: 0.85,
+          overheadTokens: 2_000,
+          baseDir: dir,
+        },
+        rec,
+      );
+      const hugeBase64 = 'A'.repeat(3_000_000);
+      const history: AgentMessageLike[] = [
+        { role: 'user', content: 'Inspect video frame' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'Checking frame', thinkingSignature: 'S'.repeat(200_000) },
+            { type: 'toolCall', id: 'img1', thoughtSignature: 'T'.repeat(200_000) },
+          ],
+        },
+        {
+          role: 'toolResult',
+          toolCallId: 'img1',
+          toolName: 'read',
+          content: [
+            { type: 'text', text: 'Read image file [image/png]' },
+            { type: 'image', mimeType: 'image/png', data: hugeBase64 },
+          ],
+        },
+      ];
+      ctrl.transformContext(history);
+      expect(ctrl.usedTokens).toBeLessThan(5_000);
+      expect(ctrl.isCueing).toBe(false);
+      expect(ctrl.compactionEpoch).toBe(0);
+      ctrl.cleanup();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('createSessionFoldStore enforces cross-session write refusal', () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-ideal-store-'));
     try {

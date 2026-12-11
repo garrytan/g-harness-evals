@@ -116,11 +116,48 @@ export function messageTextBody(m: AgentMessageLike): string {
     .join('\n');
 }
 
+const IMAGE_BLOCK_ESTIMATE_CHARS = 6_400; // ~1,600 tokens per image instead of base64.length / 4
+
+export function estimateMessageChars(m: AgentMessageLike): number {
+  if (typeof m.content === 'string') return m.content.length;
+  if (!Array.isArray(m.content)) return JSON.stringify(m.content ?? '').length;
+  const hasBinaryOrSig = m.content.some(
+    (b) =>
+      b &&
+      typeof b === 'object' &&
+      (b.type === 'image' ||
+        b.type === 'image_url' ||
+        'thoughtSignature' in b ||
+        'thinkingSignature' in b ||
+        'signature' in b),
+  );
+  if (!hasBinaryOrSig) return JSON.stringify(m.content).length;
+  let chars = 2;
+  for (let i = 0; i < m.content.length; i += 1) {
+    if (i > 0) chars += 1;
+    const b = m.content[i];
+    if (b && typeof b === 'object' && (b.type === 'image' || b.type === 'image_url')) {
+      chars += IMAGE_BLOCK_ESTIMATE_CHARS;
+      continue;
+    }
+    if (b && typeof b === 'object') {
+      const stripped: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(b)) {
+        if (k === 'thoughtSignature' || k === 'thinkingSignature' || k === 'signature') continue;
+        stripped[k] = v;
+      }
+      chars += JSON.stringify(stripped).length;
+      continue;
+    }
+    chars += JSON.stringify(b).length;
+  }
+  return chars;
+}
+
 export function estimateMessageTokens(messages: readonly AgentMessageLike[]): number {
   let chars = 0;
   for (const m of messages) {
-    if (typeof m.content === 'string') chars += m.content.length;
-    else chars += JSON.stringify(m.content ?? '').length;
+    chars += estimateMessageChars(m);
   }
   return Math.ceil(chars / 4);
 }
@@ -337,8 +374,7 @@ export class FoldingController {
       this.pendingSessionCompact = false;
       const keepIds = recentToolCallIds(messages, this.cfg.keepSteps);
       const requiredSavings = hasSessionCompact ? 0 : this.requiredThresholdSavingsTokens(msgTokensBefore);
-      const contentCharLen = (m: AgentMessageLike): number =>
-        typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content ?? '').length;
+      const contentCharLen = estimateMessageChars;
       const candidates: Array<{
         toolCallId: string;
         toolName: string;

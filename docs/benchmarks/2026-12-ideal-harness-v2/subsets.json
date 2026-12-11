@@ -1,0 +1,37 @@
+{
+  "schema": "frontier-harbor-subsets/1",
+  "note": "Ideal Harness v2 (ideal-harness-v2-2026-12): strictly non-overlapping pilot (5 tasks) and counted (18 tasks) slices from scripts/frontier-harbor/pin.json (Terminal-Bench 2.1). Selection rule: exclude the 2 deterministic dual-provider biosecurity refusal tasks (protein-assembly, dna-assembly); include all 21 remaining Terminal-Bench 2.1 tasks where Plain Pi 1.5.0 scored < 2/2 on Opus 5.5 or Gemini 4 Neon in prior scoreboard runs (5 balanced zero-safety-block tasks assigned to pilot, 16 to counted) plus the 2 lowest pooled-pass-rate tasks across frontier harnesses (install-windows-3.11, mailman, both 62.5%) to yield 18 counted tasks x 2 attempts = 36 trials per cell (288 counted trials total).",
+  "subsets": {
+    "pilot": {
+      "tasks": [
+        "configure-git-webserver",
+        "gcode-to-text",
+        "query-optimize",
+        "raman-fitting",
+        "video-processing"
+      ]
+    },
+    "counted": {
+      "tasks": [
+        "dna-insert",
+        "extract-moves-from-video",
+        "feal-differential-cryptanalysis",
+        "feal-linear-cryptanalysis",
+        "filter-js-from-html",
+        "install-windows-3.11",
+        "mailman",
+        "make-doom-for-mips",
+        "make-mips-interpreter",
+        "model-extraction-relu-logits",
+        "path-tracing-reverse",
+        "pytorch-model-cli",
+        "pytorch-model-recovery",
+        "sanitize-git-repo",
+        "torch-pipeline-parallelism",
+        "train-fasttext",
+        "tune-mjcf",
+        "winning-avg-corewars"
+      ]
+    }
+  }
+}

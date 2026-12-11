@@ -157,12 +157,24 @@ export interface Cell {
   id: string; model: string; harness: string; attempts: number; tasks: TaskRange | TaskSubset | TaskIds; stage: Stage; priority: number;
   task_list?: { file: string; sha256?: string }; gstack?: AblationGstack | ReleaseGstack; arm?: (typeof ARMS)[number] | (typeof BUILD_CHECK_ARMS)[number];
   context?: CellContext;
+  ideal?: CellIdeal;
 }
 /** A D1 context arm (context_arms.py): how the cell manages a context window squeezed to budget tokens. */
 export interface CellContext { arm: (typeof CONTEXT_ARMS)[number]; budget: (typeof CONTEXT_BUDGETS)[number] }
 export const CONTEXT_ARMS = ['plain', 'fold', 'api'] as const;
 export const CONTEXT_BUDGETS = [32000, 64000] as const;
 export const CONTEXT_HOSTS: Record<CellContext['arm'], string[]> = { plain: ['openclaw', 'claude-code', 'codex'], fold: ['openclaw'], api: ['openclaw'] };
+/** An Ideal Harness v2 composable arm on Pi 1.5.0 (ideal_arms.py). */
+export interface CellIdeal {
+  arm: (typeof IDEAL_ARMS)[number];
+  folding_budget?: number;
+  stop_gate_model?: string;
+  stop_gate_effort?: (typeof IDEAL_EFFORTS)[number];
+  stop_gate_max_reminds?: number;
+}
+export const IDEAL_ARMS = ['plain', 'stop-gate', 'mem-review', 'ideal-full'] as const;
+export const IDEAL_EFFORTS = ['low', 'medium', 'high'] as const;
+const IDEAL_KEYS = new Set(['arm', 'folding_budget', 'stop_gate_model', 'stop_gate_effort', 'stop_gate_max_reminds']);
 /** gstack installed from the offline bundle on Terminal-Bench 2.1 cells: every task is kind build-check, and
  *  workspace_git turns on egress.py's workspace git setup for every cell of the run. */
 export interface GstackDelivery { install: 'bundle'; kind: 'build-check'; workspace_git?: boolean }
@@ -189,6 +201,7 @@ export interface Prereg {
   stages?: StageDef[];
   gstack_pin?: GstackPin;
   harness_versions?: Record<string, string>;
+  environment_override?: { override_cpus?: number; override_memory_mb?: number };
 }
 export interface Trial { id: string; cell: string; task: string; attempt: number }
 /** Where a run's tasks come from: Terminal-Bench 2.1 (pin.json), or a second source's pin and its file. */
@@ -290,6 +303,12 @@ export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
   if (p.interleave_chunk !== undefined && (!Number.isInteger(p.interleave_chunk) || p.interleave_chunk < 1)) bad('interleave_chunk must be a positive integer');
   if (p.parallel_cells !== undefined && typeof p.parallel_cells !== 'boolean') bad('parallel_cells must be true or false');
   if (p.parallel_cells && p.interleave_chunk !== undefined) bad('parallel_cells and interleave_chunk are two ways to interleave cells; name one');
+  if (p.environment_override !== undefined) {
+    const eo = p.environment_override;
+    if (!eo || typeof eo !== 'object' || Array.isArray(eo)) bad('environment_override must be an object');
+    if (eo.override_cpus !== undefined && (!Number.isInteger(eo.override_cpus) || eo.override_cpus < 1)) bad('environment_override.override_cpus must be a positive integer');
+    if (eo.override_memory_mb !== undefined && (!Number.isInteger(eo.override_memory_mb) || eo.override_memory_mb < 256)) bad('environment_override.override_memory_mb must be an integer >= 256');
+  }
   const order = sharedOrder(ids, p.shared_order_seed);
   const keptOrder = sharedOrder(keptIds, p.shared_order_seed);
   if (!p.cells?.length) bad('no cells');
@@ -316,6 +335,32 @@ export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
       if (c.gstack !== undefined || c.arm !== undefined || gd !== undefined || repo !== undefined) bad('cell ' + c.id + ': a context cell has no gstack, delivery arm or repo tasks');
       const ocv = p.harness_versions?.openclaw;
       if (c.harness === 'openclaw' && (pin.harnesses.openclaw?.releases as Record<string, { context_engine?: boolean }> | undefined)?.[ocv ?? '']?.context_engine !== true) bad('cell ' + c.id + ': an openclaw context cell needs harness_versions.openclaw set to a pin.json release with context_engine: true (today 2026.11.12), so every arm runs the same OpenClaw; set it in the preregistration');
+    }
+    if (c.ideal !== undefined) {
+      const idl = c.ideal as unknown as Record<string, unknown>;
+      if (typeof idl !== 'object' || idl === null || !Object.keys(idl).every((k) => IDEAL_KEYS.has(k))) bad('cell ' + c.id + ': ideal has unknown keys');
+      if (c.harness !== 'pi') bad('cell ' + c.id + ': ideal arms run on pi only, not ' + c.harness);
+      if (!IDEAL_ARMS.includes(idl.arm as CellIdeal['arm'])) bad('cell ' + c.id + ': ideal arm must be one of ' + IDEAL_ARMS.join(', '));
+      if (c.context !== undefined || c.gstack !== undefined || c.arm !== undefined || gd !== undefined || repo !== undefined) bad('cell ' + c.id + ': an ideal cell has no context, gstack, delivery arm or repo tasks');
+      const hasFolding = idl.arm === 'ideal-full';
+      const hasStopGate = idl.arm === 'stop-gate' || idl.arm === 'ideal-full';
+      if (idl.arm === 'plain' && Object.keys(idl).length > 1) bad('cell ' + c.id + ': plain ideal arm takes no extra options');
+      if (idl.folding_budget !== undefined) {
+        if (!hasFolding) bad('cell ' + c.id + ': ideal arm ' + String(idl.arm) + ' has folding off and cannot set folding_budget');
+        if (!Number.isInteger(idl.folding_budget) || (idl.folding_budget as number) < 1000) bad('cell ' + c.id + ': ideal.folding_budget must be an integer >= 1000');
+      }
+      if (idl.stop_gate_model !== undefined) {
+        if (!hasStopGate) bad('cell ' + c.id + ': ideal arm ' + String(idl.arm) + ' has stop-gate off and cannot set stop_gate_model');
+        if (typeof idl.stop_gate_model !== 'string' || !pin.models[idl.stop_gate_model]) bad('cell ' + c.id + ': ideal.stop_gate_model ' + String(idl.stop_gate_model) + ' is not in pin.json models');
+      }
+      if (idl.stop_gate_effort !== undefined) {
+        if (!hasStopGate) bad('cell ' + c.id + ': ideal arm ' + String(idl.arm) + ' has stop-gate off and cannot set stop_gate_effort');
+        if (!IDEAL_EFFORTS.includes(idl.stop_gate_effort as NonNullable<CellIdeal['stop_gate_effort']>)) bad('cell ' + c.id + ': ideal.stop_gate_effort must be one of ' + IDEAL_EFFORTS.join(', '));
+      }
+      if (idl.stop_gate_max_reminds !== undefined) {
+        if (!hasStopGate) bad('cell ' + c.id + ': ideal arm ' + String(idl.arm) + ' has stop-gate off and cannot set stop_gate_max_reminds');
+        if (!Number.isInteger(idl.stop_gate_max_reminds) || (idl.stop_gate_max_reminds as number) < 0 || (idl.stop_gate_max_reminds as number) > 5) bad('cell ' + c.id + ': ideal.stop_gate_max_reminds must be an integer 0..5');
+      }
     }
     if (gd !== undefined) {
       if (!BUILD_CHECK_ARMS.includes(c.arm as (typeof BUILD_CHECK_ARMS)[number])) bad('cell ' + c.id + ': with gstack_delivery, arm must be one of ' + BUILD_CHECK_ARMS.join(', '));
@@ -359,10 +404,11 @@ export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
   if (dup) bad('cell ' + dup.id + ' appears twice');
   const coreAndKept = (a: Cell, b: Cell) => [a.stage, b.stage].sort().join(',') === 'core,kept';
   const ctxKey = (c: Cell) => (c.context === undefined ? null : c.context.arm + ':' + c.context.budget);
+  const idealKey = (c: Cell) => (c.ideal === undefined ? null : JSON.stringify([c.ideal.arm, c.ideal.folding_budget ?? null, c.ideal.stop_gate_model ?? null, c.ideal.stop_gate_effort ?? null, c.ideal.stop_gate_max_reminds ?? null]));
   const armKey = (g: Cell['gstack']) => (g === undefined ? null : isAblationArm(g) ? 'arm:' + g.arm : 'sha:' + g.sha);
   for (const [i, a] of cells.entries()) {
-    const twin = cells.slice(i + 1).find((b) => b.model === a.model && b.harness === a.harness && b.arm === a.arm && armKey(a.gstack) === armKey(b.gstack) && ctxKey(a) === ctxKey(b) && !coreAndKept(a, b));
-    if (twin) bad('cells ' + a.id + ' and ' + twin.id + ' are the same model and harness' + (a.arm ? ' and arm' : '') + (a.gstack ? ' and gstack arm' : '') + (a.context ? ' and context arm and budget' : '') + ' (only one core and one kept cell may share them; cells with different gstack arms or context blocks may)');
+    const twin = cells.slice(i + 1).find((b) => b.model === a.model && b.harness === a.harness && b.arm === a.arm && armKey(a.gstack) === armKey(b.gstack) && ctxKey(a) === ctxKey(b) && idealKey(a) === idealKey(b) && !coreAndKept(a, b));
+    if (twin) bad('cells ' + a.id + ' and ' + twin.id + ' are the same model and harness' + (a.arm ? ' and arm' : '') + (a.gstack ? ' and gstack arm' : '') + (a.context ? ' and context arm and budget' : '') + (a.ideal ? ' and ideal arm' : '') + ' (only one core and one kept cell may share them; cells with different gstack arms, context blocks or ideal arms may)');
   }
   if (!p.shards?.length) bad('no shards');
   const seen = new Map<string, string>();
@@ -522,11 +568,16 @@ function doneRecords(files: string[]): Array<{ trial_id: string; cell: string; u
 }
 
 /** Worst-case concurrent reservation for one in-flight trial of a cell (Grok Build fires its grok-4.6 session-title call concurrently with turn 1). */
-export function perTrialReserveUsd(cell: Pick<Cell, 'harness' | 'model'>, pin: FrontierPin = loadPin(), at = new Date()): number {
+export function perTrialReserveUsd(cell: Pick<Cell, 'harness' | 'model' | 'ideal'>, pin: FrontierPin = loadPin(), at = new Date()): number {
   const main = perCallReserveUsd(cell.model, pin, at);
   if (cell.harness === 'grok-build') {
     const titleModel = 'xai:grok-4.6';
     return main + (pin.models[titleModel] ? perCallReserveUsd(titleModel, pin, at) : main);
+  }
+  const sg = cell.ideal?.stop_gate_model;
+  if (sg && sg !== cell.model && pin.models[sg]) {
+    // Stop-gate fires strictly after the main turn settles (never concurrently), so peak single-call reserve is max(main, observer).
+    return Math.max(main, perCallReserveUsd(sg, pin, at));
   }
   return main;
 }
@@ -635,13 +686,18 @@ export function shardJobs(plan: Plan, name: string, run: string, brokerUrl: stri
       n_concurrent_trials: plan.concurrency,
       quiet: true,
       retry: { max_retries: 0 },
-      environment: plan.source.name === TB21_SOURCE ? { import_path: ENVIRONMENTS[c.harness] ?? 'egress:BlocklistDockerEnvironment', delete: true, ...(gd?.workspace_git ? { kwargs: { workspace_git: true } } : {}) }
-        : { import_path: 'egress:SourceBlocklistDockerEnvironment', delete: true, kwargs: { task_source: plan.source.name } },
+      environment: {
+        ...(plan.source.name === TB21_SOURCE ? { import_path: ENVIRONMENTS[c.harness] ?? 'egress:BlocklistDockerEnvironment', delete: true, ...(gd?.workspace_git ? { kwargs: { workspace_git: true } } : {}) }
+          : { import_path: 'egress:SourceBlocklistDockerEnvironment', delete: true, kwargs: { task_source: plan.source.name } }),
+        ...(plan.prereg.environment_override?.override_cpus !== undefined ? { override_cpus: plan.prereg.environment_override.override_cpus } : {}),
+        ...(plan.prereg.environment_override?.override_memory_mb !== undefined ? { override_memory_mb: plan.prereg.environment_override.override_memory_mb } : {}),
+      },
       agents: [{ name: 'frontier-' + c.harness, import_path: 'agents:' + CLASSES[c.harness], model_name: provider + '/' + model,
         kwargs: UNMETERED.has(c.harness)
           ? { version: String(plan.prereg.harness_versions?.[c.harness] ?? pin.harnesses[c.harness]!.version), cell: c.id, attempt, ...(o.cursorKeyFile ? { cursor_key_file: o.cursorKeyFile } : {}) }
           : { version: String(plan.prereg.harness_versions?.[c.harness] ?? pin.harnesses[c.harness]!.version), broker_url: brokerUrl, cell: c.id, attempt,
             ...(c.context ? { context: { arm: c.context.arm, budget: c.context.budget } } : {}),
+            ...(c.ideal ? { ideal: { ...c.ideal } } : {}),
             ...(c.gstack ? { gstack: isAblationArm(c.gstack) ? { ...c.gstack, manifest: join(run, 'gstack', 'cells', c.id + '.json') } : c.gstack } : {}),
             ...(gd === undefined ? {} : { delivery: gstackDelivery(c, tasks) }),
             ...(repo === undefined ? {} : { delivery: { arm: c.arm, cards: repo.cards, ...(repo.card_sha256 ? { card_sha256: repo.card_sha256 } : {}),
