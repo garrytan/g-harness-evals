@@ -1,0 +1,51 @@
+{
+  "schema": "frontier-harbor-subsets/1",
+  "note": "Disjoint pilot (5 tasks) and counted (18 tasks) subsets of the 52 pinned Terminal-Bench 2.1 tasks in scripts/frontier-harbor/pin.json (commit d49e28f1e4dd). Excludes the 2 deterministic dual-provider biosecurity refusal tasks (protein-assembly, dna-assembly). From the 21 remaining tasks where plain Pi scored <2/2 on opus-pi in docs/benchmarks/2026-11-07-frontier-harness/results/merged/trials.jsonl (sha256:490b7727224a) or on neon-pi in docs/benchmarks/2026-12-gemini-neon-scoreboard/results/merged/trials.jsonl (sha256:7d9dd949ac90), 5 balanced zero-safety-block tasks form the pilot subset and the other 16 plus the 2 lowest pooled non-kept pass-rate tasks across both pinned trial files (install-windows-3.11 at 14/24 = 58.3% [10/16 = 62.5% frontier-harness, 4/8 = 50.0% gemini-neon-scoreboard] and mailman at 15/24 = 62.5% [11/16 = 68.75% frontier-harness, 4/8 = 50.0% gemini-neon-scoreboard], vs next-lowest mteb-retrieve at 16/24 = 66.7% [8/16 = 50.0%, 8/8 = 100.0%]) form the 18-task counted subset.",
+  "subsets": {
+    "pilot": {
+      "tasks": [
+        "configure-git-webserver",
+        "gcode-to-text",
+        "query-optimize",
+        "raman-fitting",
+        "video-processing"
+      ]
+    },
+    "counted": {
+      "tasks": [
+        "dna-insert",
+        "extract-moves-from-video",
+        "feal-differential-cryptanalysis",
+        "feal-linear-cryptanalysis",
+        "filter-js-from-html",
+        "install-windows-3.11",
+        "mailman",
+        "make-doom-for-mips",
+        "make-mips-interpreter",
+        "model-extraction-relu-logits",
+        "path-tracing-reverse",
+        "pytorch-model-cli",
+        "pytorch-model-recovery",
+        "sanitize-git-repo",
+        "torch-pipeline-parallelism",
+        "train-fasttext",
+        "tune-mjcf",
+        "winning-avg-corewars"
+      ]
+    }
+  },
+  "sources": {
+    "opus_pi_trials": {
+      "path": "docs/benchmarks/2026-11-07-frontier-harness/results/merged/trials.jsonl",
+      "cell": "opus-pi",
+      "attempts": 2,
+      "sha256": "490b7727224a229382b4cbb38e7976db8e917be696c62fd43ff0070d86599a66"
+    },
+    "neon_pi_trials": {
+      "path": "docs/benchmarks/2026-12-gemini-neon-scoreboard/results/merged/trials.jsonl",
+      "cell": "neon-pi",
+      "attempts": 2,
+      "sha256": "7d9dd949ac90cde74f16dcd10eb68713cf878a598ab00a3f935dd4291cea72fb"
+    }
+  }
+}

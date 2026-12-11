@@ -1,0 +1,278 @@
+{
+  "schema": "frontier-harbor/1",
+  "run_id": "ideal-harness-v2-2026-12",
+  "task_list": {
+    "file": "scripts/frontier-harbor/pin.json"
+  },
+  "shared_order_seed": "ideal-harness-v2-2026-12",
+  "cap_usd": 650,
+  "reserve_usd": 35,
+  "concurrency": 1,
+  "interleave_chunk": 6,
+  "environment_override": {
+    "override_cpus": 2,
+    "override_memory_mb": 8192
+  },
+  "harness_versions": {
+    "pi": "1.5.0"
+  },
+  "cells": [
+    {
+      "id": "opus-plain",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 1,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "plain"
+      }
+    },
+    {
+      "id": "opus-mem-review",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 2,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "mem-review"
+      }
+    },
+    {
+      "id": "opus-ideal-full",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 3,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "ideal-full",
+        "folding_budget": 120000,
+        "stop_gate_model": "anthropic:claude-opus-5-5",
+        "stop_gate_effort": "high",
+        "stop_gate_max_reminds": 2
+      }
+    },
+    {
+      "id": "opus-stop-gate",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 4,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "stop-gate",
+        "stop_gate_model": "anthropic:claude-opus-5-5",
+        "stop_gate_effort": "high",
+        "stop_gate_max_reminds": 2
+      }
+    },
+    {
+      "id": "neon-plain",
+      "model": "google:gemini-4-neon",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 5,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "plain"
+      }
+    },
+    {
+      "id": "neon-mem-review",
+      "model": "google:gemini-4-neon",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 6,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "mem-review"
+      }
+    },
+    {
+      "id": "neon-ideal-full",
+      "model": "google:gemini-4-neon",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 7,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "ideal-full",
+        "folding_budget": 120000,
+        "stop_gate_model": "anthropic:claude-opus-5-5",
+        "stop_gate_effort": "high",
+        "stop_gate_max_reminds": 2
+      }
+    },
+    {
+      "id": "neon-stop-gate",
+      "model": "google:gemini-4-neon",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 8,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "stop-gate",
+        "stop_gate_model": "anthropic:claude-opus-5-5",
+        "stop_gate_effort": "high",
+        "stop_gate_max_reminds": 2
+      }
+    }
+  ],
+  "shards": [
+    {
+      "name": "s01-opus",
+      "cells": [
+        "opus-plain",
+        "opus-mem-review",
+        "opus-ideal-full",
+        "opus-stop-gate"
+      ],
+      "lease_usd": 175
+    },
+    {
+      "name": "s02-neon-a",
+      "cells": [
+        "neon-plain",
+        "neon-mem-review"
+      ],
+      "lease_usd": 220
+    },
+    {
+      "name": "s03-neon-b",
+      "cells": [
+        "neon-ideal-full",
+        "neon-stop-gate"
+      ],
+      "lease_usd": 220
+    }
+  ],
+  "stages": [
+    {
+      "name": "half",
+      "trials": {
+        "opus-plain": {
+          "tasks": {
+            "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+            "key": "counted",
+            "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+          },
+          "attempts": [
+            1
+          ]
+        },
+        "opus-mem-review": {
+          "tasks": {
+            "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+            "key": "counted",
+            "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+          },
+          "attempts": [
+            1
+          ]
+        },
+        "opus-ideal-full": {
+          "tasks": {
+            "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+            "key": "counted",
+            "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+          },
+          "attempts": [
+            1
+          ]
+        },
+        "opus-stop-gate": {
+          "tasks": {
+            "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+            "key": "counted",
+            "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+          },
+          "attempts": [
+            1
+          ]
+        },
+        "neon-plain": {
+          "tasks": {
+            "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+            "key": "counted",
+            "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+          },
+          "attempts": [
+            1
+          ]
+        },
+        "neon-mem-review": {
+          "tasks": {
+            "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+            "key": "counted",
+            "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+          },
+          "attempts": [
+            1
+          ]
+        },
+        "neon-ideal-full": {
+          "tasks": {
+            "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+            "key": "counted",
+            "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+          },
+          "attempts": [
+            1
+          ]
+        },
+        "neon-stop-gate": {
+          "tasks": {
+            "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+            "key": "counted",
+            "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+          },
+          "attempts": [
+            1
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "schema": "stage0/1",
+  "run_id": "ideal-harness-v2-2026-12",
+  "date": "2026-12-11",
+  "models": [
+    "anthropic:claude-opus-5-5",
+    "google:gemini-4-neon"
+  ],
+  "task_split": "dev",
+  "tasks_checked": [
+    "configure-git-webserver",
+    "pytorch-model-cli",
+    "gcode-to-text",
+    "filter-js-from-html",
+    "t1-billing-cron-gate",
+    "t2-offline-incident-report"
+  ],
+  "pins": {
+    "pin_file": "scripts/frontier-harbor/pin.json",
+    "pricing_file": "runner/pricing/prices-2026-12-10.json",
+    "pi_version": "1.5.0",
+    "harbor_version": "0.24.0",
+    "tb21_commit": "d49e28f1e4ddd13d289e85a5f312a66750951932",
+    "subsets_file": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+    "subsets_sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+  },
+  "unforced_activation_rate": 1,
+  "activation_detail": {
+    "stage0_calibration_scope": "All four Stage-0 metrics come from the single pinned Ideal Harness v2 calibration run ($13.657071 exact paid API spend across Probes A-D, $0.000000 ledger diff): 8/8 (100.0%, 95% Wilson CI 67.6% to 100.0%) active TB 2.1 stop-gate calibration trials executed --stop-gate with 0 observer errors and 2 real unforced reminders (cross-family Opus 5.5 high at $0.0628/call and 10.9-14.2s latency), and 4/4 (100.0%) append-only folding probes ran with 76.1%-78.5% prompt-cache hit at --folding-budget 120000 (-0.7 pp vs plain on Neon)."
+  },
+  "baseline_pass_rate": 0.25,
+  "baseline_pass_rate_denominator": "stage0_v2_calibration_probe_b_plain (1/4 = 25.0%, 95% Wilson CI 4.6% to 69.9%, on Gemini 4 Neon plain Pi across 4 Terminal-Bench 2.1 calibration tasks; 1/3 = 33.3% excluding 1 Google safety stop; well below the 75% ceiling)",
+  "plain_arm_fp_rate": 0,
+  "plain_arm_fp_denominator": "stage0_v2_calibration_plain (0/8 = 0.0%, 95% Wilson CI 0.0% to 32.4%, across 4 Probe B plain TB 2.1 trials and 4 Probe A/C plain folding-check trials)",
+  "spend_usd": 13.66,
+  "spend_note": "Single pinned Ideal Harness v2 Stage-0 calibration run under the $25 Stage-0 ceiling ($13.657071 exact across Probes A-D, $0.000000 ledger diff); the separate 40-trial non-overlapping R111 pilot ($34.610233 across 7 shards, $0.000000 diff) is summarized below under pilot_follow_up and priced in plan-cost-receipt.json.",
+  "gates": {
+    "selftest": "13/13 keyless planted-bug checks green (scripts/ideal-harness/selftest.ts)",
+    "api_preflight": "2/2 HTTP 200 (anthropic:claude-opus-5-5, google:gemini-4-neon)",
+    "keyless_harbor_smoke": "8/8 cells completed on Ubicloud standard-4 with --fake-upstream, 0 errors, cross-family Opus 5.5 observer routed under the same proxy meter slot",
+    "container_ceiling": "override_cpus=2, override_memory_mb=8192 at concurrency=1 (4x RAM floor for 2048 MB tasks, preserving native 8192 MB on torch-pipeline-parallelism and filter-js-from-html while leaving 8 GiB host RAM cushion on 16 GiB standard-4 VMs; verified live across all 23 resume pilot trials)",
+    "transcript_audit_fix": "Fixed estimateMessageTokens() in scripts/ideal-harness/layers/folding.ts after pilot video-processing audit caught base64 image blocks inflating token estimates to 637%-972% of budget; verified with regression unit test and 13/13 selftest"
+  },
+  "pilot_follow_up": {
+    "run_id": "ideal-harness-v2-r111-pilot",
+    "tasks_checked": [
+      "configure-git-webserver",
+      "gcode-to-text",
+      "query-optimize",
+      "raman-fitting",
+      "video-processing"
+    ],
+    "tasks_per_cell": 5,
+    "cells_scored": 8,
+    "trials_scored": 40,
+    "plain_baseline_pass_rate": 0.7,
+    "plain_baseline_denominator": "7/10 = 70.0% (4/5 opus-plain, 3/5 neon-plain) on the 5 non-overlapping pilot tasks (<75% headroom ceiling)",
+    "plain_arm_fp_rate": 0,
+    "unforced_activation": {
+      "stop_gate_checked": "20/20 (23 checks, 3 reminders, 0 observer errors; 11/11 cross-family Opus 5.5 checks supervising Gemini 4 Neon)",
+      "lean_review_ran": "20/20 across mem-review and ideal-full on both models",
+      "folding_prefix_preserved": "10/10 across ideal-full on both models",
+      "notes_updated": "10/10 on Opus 5.5, 0/10 on single-session Gemini 4 Neon (unforced behavioral difference)"
+    },
+    "harness_errors": 0,
+    "infra_errors": 0,
+    "model_errors": 0,
+    "observer_errors": 0,
+    "http_402_cap_stops": 0,
+    "safety_stops": 0,
+    "effort_mismatches": 0,
+    "ledger_reconciliation_diff_usd": 0,
+    "cache_hit_delta_vs_plain_pp": {
+      "opus_ideal_full": -0.3,
+      "neon_ideal_full": 0.6
+    }
+  },
+  "overlap_disclosure": "Stage-0 calibration probes (prior to the disjoint 5-task R111 pilot) included 2 tasks later pinned in the 18-task counted subset (pytorch-model-cli and filter-js-from-html); no harness prompts, thresholds, or layer weights were tuned on those tasks, and all 5 R111 pilot tasks are strictly disjoint from the 18 counted tasks."
+}

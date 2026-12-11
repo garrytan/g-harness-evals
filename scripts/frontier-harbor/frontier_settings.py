@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import context_arms as cx
+import ideal_arms as ia
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -319,11 +320,17 @@ def housekeeping_models(harness: str, model: str) -> list[str]:
     return []
 
 
-def slot_models(harness: str, model: str) -> list[str]:
+def slot_models(harness: str, model: str, ideal: dict[str, Any] | None = None) -> list[str]:
     """The models a trial's proxy slot allows. A Cursor trial has no slot: its calls go to Cursor's backend."""
     if harness == "cursor":
         return []
-    return [model, *housekeeping_models(harness, model)]
+    models = [model, *housekeeping_models(harness, model)]
+    if ideal is not None:
+        resolved = ia.resolve(harness, ideal, model) if "flags" not in ideal else ideal
+        for m in ia.slot_extra_models(resolved, model):
+            if m not in models:
+                models.append(m)
+    return models
 
 
 def base_url(gateway: str, slot: str, provider: str) -> str:
@@ -953,9 +960,10 @@ def direct_replay(harness: str, provider: str) -> dict[str, Any] | None:
     return {"field": "thinking blocks with signature", "verdict": "replays", "how": how + " sends each earlier thinking block back with its signature on the replayed tool-use turn; seen, thinking text and signature byte for byte", "checked": checked}
 
 
-def harness_settings(harness: str, model: str, gstack: dict[str, Any] | None = None, version: str | None = None, context: dict[str, Any] | None = None) -> dict[str, Any]:
+def harness_settings(harness: str, model: str, gstack: dict[str, Any] | None = None, version: str | None = None, context: dict[str, Any] | None = None, ideal: dict[str, Any] | None = None) -> dict[str, Any]:
     """The harness_settings.json record for one harness and cell model at the harness version the job names (pin.json's
-    when none); with a gstack arm, plus what the arm installs; with a D1 context block, the arm and its limits."""
+    when none); with a gstack arm, plus what the arm installs; with a D1 context block, the arm and its limits;
+    with an ideal block, the Ideal Harness v2 extension arm and its pinned files."""
     record = _harness_settings(harness, model, version, context)
     if context is not None:
         record["context"] = cx.record(context)
@@ -963,6 +971,15 @@ def harness_settings(harness: str, model: str, gstack: dict[str, Any] | None = N
             "D1 context arm %s at budget %d: window %d and output cap %d in place of the model's own limits%s" % (
                 context["arm"], context["budget"], context["window"], context["output_cap"],
                 "" if context["arm"] == "plain" else "; the %s context engine plugin selected" % cx.PLUGINS[context["arm"]][0])]
+    if ideal is not None:
+        record["ideal"] = ia.record(ideal)
+        extra_models = ia.slot_extra_models(ideal, model)
+        if extra_models:
+            record["endpoint"]["slot_models"] = slot_models(harness, model, ideal)
+        record["differences_from_pin"] = [*record["differences_from_pin"],
+            "Ideal Harness v2 arm %s%s" % (
+                ideal["arm"],
+                "" if ideal["arm"] == "plain" else " (%s)" % ia.cli_flags(ideal))]
     if gstack is None:
         return record
     arm = gstack_arm(harness, gstack)
