@@ -216,5 +216,21 @@ describe('batch lane (batch.ts)', () => {
     expect(settled).toBeGreaterThan(0);
     expect(settled).toBeLessThan(reserved);
     expect(rounds.at(-1)!.settled_usd).toBeCloseTo(settled, 4);
+
+    // Resuming a batch directory that already journaled openai:gpt-6.2-astra under openai:gpt-6.3-astra throws E_BATCH_ROSTER_MISMATCH before submitting.
+    const mixDir = mkdtempSync(join(tmpdir(), 'scale-batch-mix-'));
+    const mixCache = mkdtempSync(join(tmpdir(), 'scale-cache-mix-'));
+    writeFileSync(join(mixDir, 'batches.json'), JSON.stringify({
+      schema: 'he-skills-at-scale-batch/1',
+      intents: [{ intent_id: 'i1', provider: 'openai', model: 'openai:gpt-6.2-astra', custom_ids: ['k1'], models: { k1: 'openai:gpt-6.2-astra' }, state: 'submitted', batch_id: 'b1', reservation_id: 'r1', reserved_usd: 0.1, created_at: '2026-12-10T00:00:00Z', sending_at: '2026-12-10T00:00:00Z', settled_usd: null, failed: [], note: null }],
+      failures: {},
+    }));
+    await expect(batchRound({
+      dir: mixDir,
+      cacheDir: mixCache,
+      lease: () => fakeLease().lease,
+      apis: { anthropic: a.api, openai: { ...o.api, get: async () => ({ id: 'b1', ended: false, status: 'in_progress', created_at_ms: Date.now(), total: 1, metadata: null, raw: {} }) } },
+      work: (t) => labelL({ catalog: cat, sets: [set], out: mkdtempSync(join(tmpdir(), 'scale-out-mix-')), leaseUsd: 1, runId: 't', transport: t }),
+    })).rejects.toThrow(/E_BATCH_ROSTER_MISMATCH/);
   });
 });

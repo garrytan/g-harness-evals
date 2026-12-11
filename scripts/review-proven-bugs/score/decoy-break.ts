@@ -406,13 +406,14 @@ function decideCmd(f: Map<string, string[]>, one: (k: string) => string): number
   const trees = new Map<string, Tree>();
   const treeOf = (d: DecoyUnit) => trees.get(d.unit.id) ?? trees.set(d.unit.id, cloneTree(join(one('--clones'), d.unit.repo.replace('/', '__') + '.git'), d.unit.head)).get(d.unit.id)!;
   const rows = checkRows((f.get('--breaks') ?? fail('decide needs --breaks')).flatMap((p) => readJsonl<BreakRow>(p)), new Map(all.map((d) => [d.unit.id, d])), treeOf);
+  resolveBreakers(rows);
   const decisions = all.filter((d) => rows.some((r) => r.unit === d.unit.id)).map((d) => decide(d.unit.id, rows.filter((r) => r.unit === d.unit.id)));
+  const table = survivalTable(all, decisions, rows);
   const out = resolve(one('--out'));
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'breaks.checked.jsonl'), rows.map((x) => JSON.stringify(x)).join('\n') + '\n');
   writeFileSync(join(out, 'decisions.jsonl'), decisions.map((x) => JSON.stringify(x)).join('\n') + '\n');
   writeFileSync(join(out, 'clean-units.json'), JSON.stringify(keptUnits(all, decisions), null, 2) + '\n');
-  const table = survivalTable(all, decisions, rows);
   writeFileSync(join(out, 'survival.md'), '# Decoy survival under rule G1\n\n' + table);
   process.stdout.write(table);
   return 0;

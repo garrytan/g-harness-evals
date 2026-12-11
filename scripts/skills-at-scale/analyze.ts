@@ -484,9 +484,8 @@ export function analyze(o: { trials: ScaleTrial[]; requests: Request[]; labels: 
     const labelAstra = astraSeat.models.size === 1 ? [...astraSeat.models][0]! : null;
     const labelOpus = opusSeat.models.size === 1 ? [...opusSeat.models][0]! : null;
     const opusKey = labelOpus ?? JUDGES.opus;
-    // Recorded label provenance must match the calibration receipt; unversioned historical runs (e.g. 2026-11-skills-at-scale) keep reproducing against their committed GPT-6.2 Astra judge-check.json.
-    const astraKey = labelAstra
-      ?? (o.judgeCheck?.sources[JUDGES.astra] ? JUDGES.astra : (o.judgeCheck?.sources['openai:gpt-6.2-astra'] ? 'openai:gpt-6.2-astra' : JUDGES.astra));
+    // Recorded label provenance must match the calibration receipt; unversioned historical runs (e.g. 2026-11-skills-at-scale) fall back strictly to GPT-6.2 Astra and never certify against a GPT-6.3 receipt.
+    const astraKey = labelAstra ?? 'openai:gpt-6.2-astra';
     if (!COMPATIBLE_ASTRA_JUDGES.has(astraKey) || opusKey !== JUDGES.opus) {
       return { ok: false, keys: [astraKey, opusKey] as [string, string], mismatch: 'label judge_models (' + astraKey + ', ' + opusKey + ') do not match supported cross-family judges' };
     }

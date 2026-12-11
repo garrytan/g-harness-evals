@@ -328,6 +328,44 @@ describe('ambiguity audit submitter', () => {
     expect(usageUsd(astra63, { prompt_tokens: 200_000, completion_tokens: 1_000, prompt_tokens_details: { cached_tokens: 50_000, cache_write_tokens: 50_000 } })?.usd).toBeCloseTo(0.68, 6);
     // worstCase switches to long-prompt cache_write ($20/M) + output ($60/M) above 272k
     expect(worstCase(astra63, 280_000, [20_000])).toBeCloseTo((300_000 * 20 + astra63.max_output * 60) / 1e6, 6);
+
+    // Partial pre-upgrade submission (only Opus journaled beside a 6.2 manifest) refuses replanning with 6.3 (prevents Opus double-billing).
+    const partialDir = join(tmp, 'audit-partial-opus');
+    mkdirSync(join(partialDir, 'label'), { recursive: true });
+    writeFileSync(join(partialDir, 'label', 'manifest.json'), JSON.stringify({
+      schema: 'he-mcp-at-scale-audit/2',
+      stage: 'label',
+      batches: [
+        { provider: 'anthropic', model: 'claude-opus-5-5', judge: 'opus', file: 'batches/anthropic-claude-opus-5-5.jsonl', requests: 1, sha256: 'a'.repeat(64), worst_case_list_usd: 0.1, batch_factor: 0.5 },
+        { provider: 'openai', model: 'gpt-6.2-astra', judge: 'astra', file: 'batches/openai-gpt-6.2-astra.jsonl', requests: 1, sha256: 'b'.repeat(64), worst_case_list_usd: 0.1, batch_factor: 0.5 },
+      ],
+    }));
+    writeFileSync(join(partialDir, 'label', 'journal.json'), JSON.stringify({
+      schema: 'he-mcp-audit-journal/1',
+      stage: 'label',
+      intents: [{
+        intent_id: 'intent-opus-only',
+        manifest_sha256: 'c'.repeat(64),
+        file: 'batches/anthropic-claude-opus-5-5.jsonl',
+        file_sha256: 'a'.repeat(64),
+        provider: 'anthropic',
+        model: 'claude-opus-5-5',
+        judge: 'opus',
+        reservation_id: 'res-opus-1',
+        batch_id: 'msgbatch_opus_only',
+        request_ids: [customId('label', items[0]!.id)],
+        state: 'submitted',
+        settled_usd: null,
+        error: null,
+      }],
+    }));
+    expect(() => writeStage(partialDir, 'label', planStage({ stage: 'label', items: items.slice(0, 1), catalogText: 'catalog' }))).toThrow(/HE-MCP-027/);
+
+    // Dense 600 KB catalog estimates 150k at len/4, but boundedInputTokens crosses 272k so planStage reserves at the long-prompt tier ($20/M write + $60/M out).
+    const denseCatalog = 'x'.repeat(600_000);
+    const densePlan = planStage({ stage: 'label', items: items.slice(0, 1), catalogText: denseCatalog });
+    const denseAstra = densePlan.batches.find((b) => b.judge === 'astra')!;
+    expect(denseAstra.worst_case_list_usd).toBeGreaterThan((273_000 * 20 + astra63.max_output * 60) / 1e6);
   });
 });
 

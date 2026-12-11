@@ -33,7 +33,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chatPrice } from '../../../runner/ledger/budget-ledger.ts';
+import { boundedInputTokens, chatPrice } from '../../../runner/ledger/budget-ledger.ts';
 import { canonicalLookup, priceOnDate } from '../../../runner/pricing/model-pricing.ts';
 import { loadCatalog } from '../catalog-load.ts';
 import { catalogListing, render, template, type GbrainTool } from './prompts.ts';
@@ -125,9 +125,11 @@ export function planStage(o: { stage: Stage; items: Item[]; catalogText: string;
   const specs = o.stage === 'label' ? JUDGES : [ADJUDICATOR];
   const batches = specs.map((spec): BatchPlan => {
     const requests = work.map((w) => ({ custom_id: customId(o.stage, w.it.id, w.tool ?? ''), item: w.it.id, tool: w.tool }));
-    const lines = work.map((w, k) => line(spec, requests[k]!.custom_id, body(spec, prefix, w.user)));
+    const bodies = work.map((w) => body(spec, prefix, w.user));
+    const lines = bodies.map((b, k) => line(spec, requests[k]!.custom_id, b));
+    const boundedTotals = bodies.map((b, k) => boundedInputTokens({ provider: spec.provider, inputTokens: tokens(prefix) + tokens(work[k]!.user) }, b));
     return { provider: spec.provider, model: spec.model, judge: spec.name, file: spec.provider + '-' + spec.model + '.jsonl', lines, requests,
-      worst_case_list_usd: Number(worstCase(spec, tokens(prefix), work.map((w) => tokens(w.user))).toFixed(4)) };
+      worst_case_list_usd: Number(worstCase(spec, 0, boundedTotals).toFixed(4)) };
   });
   return { prefix, batches, catalog_sha256: sha(o.catalogText), prompt_sha256: sha(prompt),
     item_sha256: Object.fromEntries(o.items.map((it) => [it.id, itemSha(it)])), label_manifest_sha256: o.labelManifestSha ?? null };
@@ -138,14 +140,24 @@ export function writeStage(out: string, stage: Stage, plan: ReturnType<typeof pl
   const existing = readJournal(out, stage).intents.filter((i) => i.state !== 'abandoned');
   if (existing.length) {
     const plannedByJudge = new Map(plan.batches.map((b) => [b.judge + '|' + b.provider, b.model]));
-    const conflicts = [...new Set(existing
+    const intentConflicts = existing
       .filter((i) => {
         const nextModel = plannedByJudge.get(i.judge + '|' + i.provider);
         return nextModel !== undefined && nextModel !== i.model;
       })
-      .map((i) => i.judge + ':' + i.provider + ':' + i.model))];
+      .map((i) => i.judge + ':' + i.provider + ':' + i.model);
+    const manifestPath = join(out, stage, 'manifest.json');
+    const manifestConflicts = existsSync(manifestPath)
+      ? readManifest(out, stage).batches
+          .filter((b) => {
+            const nextModel = plannedByJudge.get(b.judge + '|' + b.provider);
+            return nextModel !== undefined && nextModel !== b.model;
+          })
+          .map((b) => b.judge + ':' + b.provider + ':' + b.model)
+      : [];
+    const conflicts = [...new Set([...intentConflicts, ...manifestConflicts])];
     if (conflicts.length) {
-      throw new Error('HE-MCP-027 ' + join(out, stage) + ' already has journaled intents for another model roster (' + conflicts.join(', ') + '); collect or reconcile them first, or use a fresh --out directory');
+      throw new Error('HE-MCP-027 ' + join(out, stage) + ' already has journaled intents under another model roster (' + conflicts.join(', ') + '); collect or reconcile them first, or use a fresh --out directory');
     }
   }
   const dir = join(out, stage, 'batches');
