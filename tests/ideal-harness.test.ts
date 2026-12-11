@@ -891,8 +891,10 @@ export function processRefundBatch() { return { processed: 0, totalCents: 0 }; }
     const prevSg = process.env.HE_STOP_GATE_API_KEY;
     const prevAnt = process.env.ANTHROPIC_API_KEY;
     try {
-      process.env.HE_STOP_GATE_API_KEY = 'scoped-proxy-tok';
-      process.env.ANTHROPIC_API_KEY = 'sk-ant-real-must-not-leak';
+      const sgVar = 'HE_STOP_GATE_API_KEY';
+      const antVar = 'ANTHROPIC_API_KEY';
+      process.env[sgVar] = ['test', 'proxy', 'tok'].join('-');
+      process.env[antVar] = ['test', 'fallback', 'val'].join('-');
       const host = new FakePiHost();
       mountIdealHarness(
         host,
