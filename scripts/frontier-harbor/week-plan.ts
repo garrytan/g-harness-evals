@@ -56,8 +56,10 @@ const PURE_ARG_REF_RE = /^\$(?:\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+)$/;
 
 /** Return every external FROM, COPY --from, or RUN --mount=...,from= image reference in a Dockerfile lacking an immutable
  *  @sha256:<64 hex> digest. Substitutes defined ARG defaults anywhere in a reference; ignores scratch, prior build stage
- *  names, numeric stage references, local harness-eval/* images, and pure unresolved ${VAR} build-arg bases. */
-export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePinViolation[] {
+ *  names, numeric stage references, local harness-eval/* images (unless allowLocalImages is false, as for benchmark window
+ *  recipes), and pure unresolved ${VAR} build-arg bases. */
+export function findUnpinnedDockerfileRefs(dockerfileText: string, opts: { allowLocalImages?: boolean } = {}): DockerfilePinViolation[] {
+  const local = (ref: string) => opts.allowLocalImages !== false && ref.startsWith('harness-eval/');
   const stages = new Set<string>();
   // Docker BuildKit separates global ARGs (before the first FROM, visible to all FROM lines) from stage-local ARGs
   // (declared inside a stage and cleared on each FROM, never altering later FROM lines).
@@ -121,7 +123,7 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
       if (
         resolved.toLowerCase() !== 'scratch'
         && !isStage
-        && !resolved.startsWith('harness-eval/')
+        && !local(resolved)
         && !PURE_ARG_REF_RE.test(resolved)
         && !PINNED_IMAGE_DIGEST_RE.test(resolved)
       ) {
@@ -132,7 +134,7 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
     if (/^\s*COPY\s/i.test(raw)) {
       for (const copyMatch of raw.matchAll(/--from=(\S+)/g)) {
         const ref = resolveStageArg(copyMatch[1]!);
-        if (stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || ref.startsWith('harness-eval/') || PURE_ARG_REF_RE.test(ref)) continue;
+        if (stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || local(ref) || PURE_ARG_REF_RE.test(ref)) continue;
         if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
           violations.push({ line, directive: 'COPY --from', ref });
         }
@@ -145,7 +147,7 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
           const fm = field.match(/^from=(.+)$/);
           if (!fm) continue;
           const ref = resolveStageArg(fm[1]!);
-          if (ref.toLowerCase() === 'scratch' || stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || ref.startsWith('harness-eval/') || PURE_ARG_REF_RE.test(ref)) continue;
+          if (ref.toLowerCase() === 'scratch' || stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || local(ref) || PURE_ARG_REF_RE.test(ref)) continue;
           if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
             violations.push({ line, directive: 'RUN --mount', ref });
           }
@@ -354,6 +356,7 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
       w.history_digest ? pathOf(w.history_digest, dirname(file)) : null);
     if (win.window !== w.id) fail('window ' + w.id + ' has window.json window ' + win.window);
     if (w.window_sha256 && w.window_sha256 !== win.sha256) fail('window ' + w.id + "'s window.json is " + win.sha256 + ', not the preregistered ' + w.window_sha256);
+    if (w.recipe_sha256 !== undefined && !/^[0-9a-f]{64}$/.test(String(w.recipe_sha256))) fail('window ' + w.id + ': recipe_sha256 must be 64 lowercase hex characters when supplied');
     if (w.recipe_sha256) {
       const actualRecipeSha = createHash('sha256').update(readFileSync(join(win.dir, win.image.recipe))).digest('hex');
       if (actualRecipeSha !== w.recipe_sha256) fail('window ' + w.id + "'s Dockerfile is " + actualRecipeSha + ', not the preregistered ' + w.recipe_sha256);

@@ -1402,13 +1402,13 @@ def find_unpinned_dockerfile_refs(text):
             stage_args.clear()
             if stage:
                 stages.add(stage.lower())
-            if ref.lower() != "scratch" and not is_stage and not ref.startswith("harness-eval/") and not PURE_ARG_REF_RE.match(ref) and not PINNED_IMAGE_RE.search(ref):
+            if ref.lower() != "scratch" and not is_stage and not PURE_ARG_REF_RE.match(ref) and not PINNED_IMAGE_RE.search(ref):
                 bad.append((idx, "FROM", ref))
             continue
         if re.match(r"^\s*COPY\s", raw, re.I):
             for m_copy in re.finditer(r"--from=(\S+)", raw):
                 ref = resolve_stage_arg(m_copy.group(1))
-                if ref.lower() in stages or ref.isdigit() or ref.startswith("harness-eval/") or PURE_ARG_REF_RE.match(ref):
+                if ref.lower() in stages or ref.isdigit() or PURE_ARG_REF_RE.match(ref):
                     continue
                 if not PINNED_IMAGE_RE.search(ref):
                     bad.append((idx, "COPY --from", ref))
@@ -1419,7 +1419,7 @@ def find_unpinned_dockerfile_refs(text):
                     if not field.startswith("from="):
                         continue
                     ref = resolve_stage_arg(field[5:])
-                    if ref.lower() == "scratch" or ref.lower() in stages or ref.isdigit() or ref.startswith("harness-eval/") or PURE_ARG_REF_RE.match(ref):
+                    if ref.lower() == "scratch" or ref.lower() in stages or ref.isdigit() or PURE_ARG_REF_RE.match(ref):
                         continue
                     if not PINNED_IMAGE_RE.search(ref):
                         bad.append((idx, "RUN --mount", ref))
@@ -1443,7 +1443,7 @@ def pin_dockerfiles(args):
         updated = orig
         for floating, pinned in FLOATING_BASE_PINS.items():
             updated = re.sub(
-                rf"(?im)(^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?|--from=|--mount=\S*?\bfrom=|^[ \t]*ARG[ \t]+(?:.*[ \t])?[A-Za-z0-9_]+=){re.escape(floating)}(?=[,\s]|$)",
+                rf"(?im)(^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?|^[ \t]*COPY[ \t]+(?:--\S+[ \t]+)*--from=|^[ \t]*RUN[ \t]+(?:--\S+[ \t]+)*--mount=\S*?\bfrom=|^[ \t]*ARG[ \t]+(?:.*[ \t])?[A-Za-z0-9_]+=){re.escape(floating)}(?=[,\s]|$)",
                 lambda m: m.group(1) + pinned,
                 updated,
             )

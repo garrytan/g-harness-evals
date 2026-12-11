@@ -365,10 +365,11 @@ export function weekSandboxHygiene(repo: string, cutoffCommit: string) {
 export function prepareWindowBuildRecipe(recipePath: string, expectedSha256?: string): { bytes: Uint8Array; sha256: string } {
   const bytes = new Uint8Array(readFileSync(recipePath));
   const digest = sha256(bytes);
+  if (expectedSha256 !== undefined && !/^[0-9a-f]{64}$/.test(String(expectedSha256))) throw new Error('HE-WEEK-005 preregistered recipe_sha256 for ' + recipePath + ' is not 64 lowercase hex characters');
   if (expectedSha256 && digest !== expectedSha256) {
     throw new Error('HE-WEEK-005 Dockerfile ' + recipePath + ' has sha256 ' + digest + ', not the preregistered ' + expectedSha256);
   }
-  const violations = findUnpinnedDockerfileRefs(new TextDecoder().decode(bytes));
+  const violations = findUnpinnedDockerfileRefs(new TextDecoder().decode(bytes), { allowLocalImages: false });
   if (violations.length) {
     const detail = violations.map((v) => 'L' + v.line + ' ' + v.directive + ' ' + v.ref).join(', ');
     throw new Error('HE-WEEK-005 unpinned base image(s) in ' + recipePath + ': ' + detail + '; pin by immutable @sha256:<64 hex> digest (scripts/week-eng/build-tasks.py pin-dockerfiles)');
@@ -742,8 +743,9 @@ export async function unbindTrialSlots(
     } catch (e) { errors.push(label + ' failed: ' + ((e as Error)?.message ?? String(e)).slice(0, 120)); }
     return false;
   };
-  if (s.brokerUrl) ok = (await post('broker unbind-all', s.brokerUrl + '/unbind-all', {})) || ok;
-  if (slot) ok = (await post('proxy unbind ' + slot, s.proxyUrl + '/__proxy/unbind', { headers: { 'content-type': 'application/json', 'x-proxy-control': s.token }, body: JSON.stringify({ slot }) })) || ok;
+  const brokerOk = s.brokerUrl ? await post('broker unbind-all', s.brokerUrl + '/unbind-all', {}) : false;
+  if (slot) ok = await post('proxy unbind ' + slot, s.proxyUrl + '/__proxy/unbind', { headers: { 'content-type': 'application/json', 'x-proxy-control': s.token }, body: JSON.stringify({ slot }) });
+  else ok = brokerOk;
   return { ok, error: ok ? null : errors.join('; ') || 'no unbind route was available' };
 }
 

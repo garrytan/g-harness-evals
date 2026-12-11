@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { BudgetRun, ledgerStatus } from '../runner/ledger/budget-ledger.ts';
 import { MeteringProxy, ProxyControl } from '../runner/proxy/metering-proxy.ts';
+import { createBroker } from '../scripts/frontier-harbor/broker.ts';
 import {
   applyWave4LeaseDefaults,
   assertPinnedDockerfile,
@@ -738,6 +739,7 @@ describe('proxy timeout-settlement wait and fail-closed reservation hygiene', ()
       'FROM golang:1.27-bookworm', // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
       'COPY --from=node:24-bookworm /usr/local/bin/node /usr/local/bin/node', // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
       'RUN echo node:24-bookworm > /opt/expected-tag', // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      'RUN printf "%s\\n" --from=node:24-bookworm > /opt/expected-arg', // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
       '',
     ].join('\n'));
     const run = spawnSync('python3', [join(REPO, 'scripts/week-eng/build-tasks.py'), 'pin-dockerfiles', '--tasks', d], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() }, encoding: 'utf8' });
@@ -746,6 +748,52 @@ describe('proxy timeout-settlement wait and fail-closed reservation hygiene', ()
     expect(lines[0]).toMatch(/^FROM golang:1\.27\.4-bookworm@sha256:[0-9a-f]{64}$/);
     expect(lines[1]).toMatch(/^COPY --from=node:24\.24\.0-bookworm@sha256:[0-9a-f]{64} /);
     expect(lines[2]).toBe('RUN echo node:24-bookworm > /opt/expected-tag'); // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+    expect(lines[3]).toBe('RUN printf "%s\\n" --from=node:24-bookworm > /opt/expected-arg'); // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+  });
+
+  test('revocation is confirmed only by the proxy for the slot, and the broker reports a proxy that refuses an unbind', async () => {
+    const d = makeTmp('unbind-confirm-');
+    const proxy = new MeteringProxy({ controlToken: 'real-tok' });
+    proxy.start();
+    proxy.bind('trial-1', 'trial-1', 'slot-tok');
+    const okBroker = fakeServer(() => Response.json({ unbound: 1 }));
+    const log = join(d, 'binds.jsonl');
+    writeFileSync(log, JSON.stringify({ at: 'x', trial: 'trial-1', cell: null, attempt: null, harness: 'codex', model: 'anthropic:claude-opus-5-5', models: ['anthropic:claude-opus-5-5'] }) + '\n');
+    const broker = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: createBroker({ proxy: `http://127.0.0.1:${proxy.port}`, gateway: `http://127.0.0.1:${proxy.port}`, models: ['anthropic:claude-opus-5-5'], log, controlToken: 'wrong-tok' }) });
+    try {
+      const masked = await unbindTrialSlots({ brokerUrl: okBroker.url, proxyUrl: `http://127.0.0.1:${proxy.port}`, token: 'wrong-tok' }, 'trial-1');
+      expect(masked.ok).toBe(false);
+      expect(masked.error).toContain('proxy unbind trial-1 returned HTTP 403');
+      const all = await fetch(`http://127.0.0.1:${broker.port}/unbind-all`, { method: 'POST' });
+      expect(all.status).toBe(502);
+      expect(((await all.json()) as { error: string }).error).toContain('trial-1');
+      const confirmed = await unbindTrialSlots({ brokerUrl: `http://127.0.0.1:${broker.port}`, proxyUrl: `http://127.0.0.1:${proxy.port}`, token: 'real-tok' }, 'trial-1');
+      expect(confirmed.ok).toBe(true);
+    } finally {
+      broker.stop(true);
+      okBroker.stop();
+      proxy.stop();
+    }
+  });
+
+  test('window recipes get no harness-eval/ exemption, and a supplied recipe_sha256 must be 64 hex', () => {
+    const local = 'FROM harness-eval/claude-code:dev\n';
+    expect(findUnpinnedDockerfileRefs(local)).toEqual([]);
+    expect(findUnpinnedDockerfileRefs(local, { allowLocalImages: false }).map((v) => v.ref)).toEqual(['harness-eval/claude-code:dev']);
+    const d = makeTmp('window-local-');
+    const df = join(d, 'Dockerfile');
+    writeFileSync(df, local);
+    expect(() => prepareWindowBuildRecipe(df)).toThrow('HE-WEEK-005');
+    mkdirSync(join(d, 'w1', 'environment'), { recursive: true });
+    writeFileSync(join(d, 'w1', 'environment', 'Dockerfile'), 'FROM scratch\nCOPY --from=harness-eval/node:24 /a /b\n');
+    const chk = spawnSync('python3', [join(REPO, 'scripts/week-eng/build-tasks.py'), 'pin-dockerfiles', '--tasks', d, '--check'], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() }, encoding: 'utf8' });
+    expect(chk.status).not.toBe(0);
+    expect(chk.stderr).toContain('unpinned COPY --from harness-eval/node:24');
+
+    const pinned = join(d, 'Pinned.Dockerfile');
+    writeFileSync(pinned, 'FROM scratch\n');
+    for (const bad of ['', 'abc', 'A'.repeat(64)]) expect(() => prepareWindowBuildRecipe(pinned, bad)).toThrow('not 64 lowercase hex');
+    expect(prepareWindowBuildRecipe(pinned).sha256).toHaveLength(64);
   });
 
   test('DEFAULT_RETRY_SETTLE_WAIT_MS and Wave 4 multi-repo 12-ticket lease defaults ($28/$34 Opus, $40/$45 Neon)', () => {
