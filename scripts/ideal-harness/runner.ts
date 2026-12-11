@@ -1432,6 +1432,11 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     const exposureFileHost = join(stateDir, 'exposure.jsonl');
     writeFileSync(exposureFileHost, events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''), 'utf8');
     const exposure = aggregateExposureEvents(events, flags);
+    // Keep agent execution fail-open, but never count a stop-gate trial whose observer errored on every check as 'ok'.
+    if (flags.stopGate && !exposure.stop_gate_checked && exposure.counts.stop_gate_errors > 0) {
+      const msg = `stop_gate_observer_failed:errors=${exposure.counts.stop_gate_errors}`;
+      trialError = trialError ? `${trialError}; ${msg}` : msg;
+    }
     const mainUsage = summarizeUsageLines(readUsageForKey(proxyKey));
     const observerUsage = obsProxyKey ? summarizeUsageLines(readUsageForKey(obsProxyKey)) : undefined;
     const usage = observerUsage ? combineUsageSummaries(mainUsage, observerUsage) : mainUsage;
@@ -1616,6 +1621,10 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   ];
   if (arms.includes('stop-gate')) {
     requiredExposures.push(exposureDetails.stop_gate_arm_checked);
+    for (const m of models) {
+      const mAgg = armAggregates.find((a) => a.model === m && a.arm === 'stop-gate');
+      requiredExposures.push(mAgg?.exposure_rates.stop_gate_checked ?? null);
+    }
   }
   if (arms.includes('full-stack-stop-gate')) {
     requiredExposures.push(
@@ -1625,6 +1634,10 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       exposureDetails.full_stop_gate_lean_review_ran,
       exposureDetails.full_stop_gate_checked,
     );
+    for (const m of models) {
+      const mAgg = armAggregates.find((a) => a.model === m && a.arm === 'full-stack-stop-gate');
+      requiredExposures.push(mAgg?.exposure_rates.stop_gate_checked ?? null);
+    }
   }
   const exposurePass = requiredExposures.every((v) => v !== null && v >= 0.5);
 

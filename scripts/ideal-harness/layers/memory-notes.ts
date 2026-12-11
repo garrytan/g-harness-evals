@@ -125,9 +125,29 @@ export function extractMemoryPathsFromBash(
     'g',
   );
 
+  // Strip heredoc bodies before segment splitting so prose inside "cat <<'EOF' > notes/a.md"
+  // mentioning another note path (e.g. "Read more context in notes/open-work.md") is never treated as a read command.
+  const lines = command.split('\n');
+  const commandLines: string[] = [];
+  let activeDelimiter: { tag: string; stripTabs: boolean } | null = null;
+  for (const line of lines) {
+    if (activeDelimiter) {
+      const candidate = activeDelimiter.stripTabs ? line.replace(/^\t+/, '') : line;
+      if (candidate.trimEnd() === activeDelimiter.tag) {
+        activeDelimiter = null;
+      }
+      continue;
+    }
+    commandLines.push(line);
+    const hd = line.match(/<<(-?)\s*(?:'([A-Za-z0-9_]+)'|"([A-Za-z0-9_]+)"|([A-Za-z0-9_]+))/);
+    if (hd) {
+      activeDelimiter = { tag: hd[2] || hd[3] || hd[4], stripTabs: hd[1] === '-' };
+    }
+  }
+
   // Split shell compound commands into segments so "ls notes/a.md && cat notes/b.md"
   // only counts notes/b.md as a read and never counts ls/find listings.
-  const segments = command.split(/(?:&&|\|\||;|\n|\|)/);
+  const segments = commandLines.join('\n').split(/(?:&&|\|\||;|\n|\|)/);
   for (const seg of segments) {
     const trimmed = seg.trim();
     if (!trimmed) continue;

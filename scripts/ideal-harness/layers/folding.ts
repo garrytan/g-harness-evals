@@ -237,10 +237,16 @@ export class FoldingController {
       return;
     }
     // Hysteresis: after a compaction boundary, remain strictly append-only until
-    // context either re-crosses base threshold or grows by >=25% of budget (capped at 92% ceiling).
+    // context either re-crosses base threshold or grows by >=25% of budget (capped at 92% ceiling
+    // when below ceiling, or advancing by >=8% past totalAfterTokens if non-foldable context sits above 92%).
     const hysteresisStep = Math.max(1_000, Math.floor(this.cfg.budgetTokens * 0.25));
+    const minHighStep = Math.max(1_000, Math.floor(this.cfg.budgetTokens * 0.08));
     const ceiling = Math.max(base, Math.floor(this.cfg.budgetTokens * 0.92));
-    this.nextCompactionAtTokens = Math.min(ceiling, Math.max(base, totalAfterTokens + hysteresisStep));
+    if (totalAfterTokens >= ceiling) {
+      this.nextCompactionAtTokens = totalAfterTokens + minHighStep;
+    } else {
+      this.nextCompactionAtTokens = Math.min(ceiling, Math.max(base, totalAfterTokens + hysteresisStep));
+    }
   }
 
   transformContext(messages: readonly AgentMessageLike[]): AgentMessageLike[] {

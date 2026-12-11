@@ -932,6 +932,40 @@ export function processRefundBatch() { return { processed: 0, totalCents: 0 }; }
         }),
       ).rejects.toThrow(/No API\/proxy token/);
       expect(fetchCalled).toBe(false);
+
+      // 4. Observer HTTP error must NEVER leak raw upstream response text (R60 secret safety)
+      const secretBody = JSON.stringify({ error: { code: 'invalid_api_key', message: 'Rejected key sk-ant-SECRET-99999999' } });
+      const evalHttpErr = createDefaultHttpStopGateEvaluator((async () => {
+        return new Response(secretBody, { status: 401, headers: { 'content-type': 'application/json' } });
+      }) as unknown as typeof fetch, 'scoped-proxy-tok');
+      let caughtErr = '';
+      try {
+        await evalHttpErr({
+          round: 1,
+          target: { provider: 'anthropic', modelId: 'claude-opus-5-5', canonical: 'anthropic:claude-opus-5-5' },
+          effort: 'high',
+          systemPrompt: 'S',
+          userPrompt: 'U',
+          config: {
+            ...DEFAULT_STOP_GATE_CONFIG,
+            proxyBaseUrl: 'http://127.0.0.1:9999/obs',
+            apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+          },
+        });
+      } catch (e) {
+        caughtErr = e instanceof Error ? e.message : String(e);
+      }
+      expect(caughtErr).toContain('HTTP 401');
+      expect(caughtErr).toContain('invalid_api_key');
+      expect(caughtErr).not.toContain('sk-ant-SECRET-99999999');
+
+      // 5. Heredoc body mentioning another note path must NOT count as reading that note
+      const hdRes = extractMemoryPathsFromBash(
+        "cat <<'EOF' > notes/decisions.md\n- Read more context in notes/open-work.md next time\nEOF",
+        DEFAULT_MEMORY_NOTES_CONFIG,
+      );
+      expect(hdRes.reads).toEqual([]);
+      expect(hdRes.writes).toEqual(['notes/decisions.md']);
     } finally {
       if (prevSg === undefined) delete process.env.HE_STOP_GATE_API_KEY;
       else process.env.HE_STOP_GATE_API_KEY = prevSg;
