@@ -98,7 +98,9 @@ export const QM_MEMORY_WAIT_SEC = 240;
 const SETSID_BIN = process.platform === 'linux' ? Bun.which('setsid') : null;
 const children: Array<ReturnType<typeof Bun.spawn>> = [];
 const ownGroupPids = new Set<number>();
+let shuttingDown = false;
 function spawn(cmd: string[], o: { cwd: string; env: Record<string, string>; log: string }) {
+  if (shuttingDown) stop('HE-WEEK-009', 'shutdown in progress; refusing to spawn child process');
   const fd = openSync(o.log, 'a');
   const argv = SETSID_BIN ? [SETSID_BIN, ...cmd] : cmd;
   const p = Bun.spawn(argv, { cwd: o.cwd, env: o.env, stdout: fd, stderr: fd });
@@ -109,8 +111,9 @@ function spawn(cmd: string[], o: { cwd: string; env: Record<string, string>; log
 }
 /** Signal a spawned child's full process group with SIGTERM, escalating to SIGKILL after graceMs if any process in the
  *  group still survives (exported for keyless unit testing). Returns a cancel function for the escalation timer. */
+const procAlive = (p: { exitCode: number | null; signalCode?: number | string | null }) => p.exitCode === null && (p.signalCode ?? null) === null;
 export function killProcessGroup(
-  p: { pid: number; exitCode: number | null; kill: (sig?: number | NodeJS.Signals) => void },
+  p: { pid: number; exitCode: number | null; signalCode?: number | string | null; kill: (sig?: number | NodeJS.Signals) => void },
   opts: { ownGroup?: boolean; graceMs?: number } = {},
 ): () => void {
   const ownGroup = opts.ownGroup ?? true;
@@ -119,7 +122,7 @@ export function killProcessGroup(
     if (ownGroup && p.pid > 1) {
       try { process.kill(-p.pid, sig); return; } catch { /* group already gone */ }
     }
-    if (p.exitCode === null) {
+    if (procAlive(p)) {
       try { p.kill(sig); } catch { /* already exited */ }
     }
   };
@@ -145,28 +148,37 @@ export async function drainProcessGroup(pid: number, opts: { ownGroup?: boolean;
 /** Terminate and drain a set of managed child process groups (SIGTERM -> graceMs -> SIGKILL -> drain), returning
  *  true once every tracked process group has exited (exported for keyless unit testing). */
 export async function shutdownProcessGroups(
-  procs: Array<{ pid: number; exitCode: number | null; exited: Promise<unknown>; kill: (sig?: number | NodeJS.Signals) => void }>,
+  procs: Array<{ pid: number; exitCode: number | null; signalCode?: number | string | null; exited: Promise<unknown>; kill: (sig?: number | NodeJS.Signals) => void }>,
   opts: { ownGroupPids?: Set<number>; graceMs?: number; killWaitMs?: number } = {},
 ): Promise<boolean> {
   const ownSet = opts.ownGroupPids ?? ownGroupPids;
   const graceMs = opts.graceMs ?? 5_000;
   const killWaitMs = opts.killWaitMs ?? 2_000;
-  const active = procs.filter((p) => p.exitCode === null || ownSet.has(p.pid));
-  if (!active.length) return true;
-  const deadline = Date.now() + graceMs;
-  const cancels = active.map((p) => killProcessGroup(p, { ownGroup: ownSet.has(p.pid), graceMs }));
-  try {
-    const results = await Promise.all(active.map(async (p) => {
-      const ownGroup = ownSet.has(p.pid);
-      await Promise.race([p.exited.catch(() => {}), Bun.sleep(graceMs + killWaitMs)]);
-      const drained = await drainProcessGroup(p.pid, { ownGroup, graceMs: Math.max(0, deadline - Date.now()), killWaitMs });
-      if (drained) ownSet.delete(p.pid);
-      return drained;
-    }));
-    return results.every(Boolean);
-  } finally {
-    for (const cancel of cancels) cancel();
+  let allDrained = true;
+  for (let pass = 0; pass < 4; pass++) {
+    const active = procs.filter((p) => procAlive(p) || ownSet.has(p.pid));
+    if (!active.length) return allDrained;
+    const deadline = Date.now() + graceMs;
+    const cancels = active.map((p) => killProcessGroup(p, { ownGroup: ownSet.has(p.pid), graceMs }));
+    try {
+      const results = await Promise.all(active.map(async (p) => {
+        const ownGroup = ownSet.has(p.pid);
+        await Promise.race([p.exited.catch(() => {}), Bun.sleep(graceMs + killWaitMs)]);
+        const drained = ownGroup
+          ? await drainProcessGroup(p.pid, { ownGroup: true, graceMs: Math.max(0, deadline - Date.now()), killWaitMs })
+          : !procAlive(p);
+        if (drained) ownSet.delete(p.pid);
+        return drained && !procAlive(p);
+      }));
+      if (!results.every(Boolean)) allDrained = false;
+    } finally {
+      for (const cancel of cancels) cancel();
+    }
+    const remaining = procs.filter((p) => procAlive(p) || ownSet.has(p.pid));
+    if (!remaining.length) return allDrained;
+    if (remaining.every((p) => active.includes(p))) return false;
   }
+  return procs.every((p) => !procAlive(p) && !ownSet.has(p.pid)) && allDrained;
 }
 const forceKillChildren = () => {
   for (const p of children) {
@@ -174,13 +186,12 @@ const forceKillChildren = () => {
     if (ownGroup && p.pid > 1) {
       try { process.kill(-p.pid, 'SIGKILL'); } catch { /* group already gone */ }
     }
-    if (p.exitCode === null) {
+    if (procAlive(p)) {
       try { p.kill('SIGKILL'); } catch { /* already exited */ }
     }
     ownGroupPids.delete(p.pid);
   }
 };
-let shuttingDown = false;
 
 export class WeekStop extends Error {
   constructor(readonly code: string, message: string) { super(code + ' ' + message); }
@@ -1264,6 +1275,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
     restore(lastScored, c.a.resume ? 'resume' : 'continue');
   }
 
+  if (shuttingDown) return;
   const services = await startServices(c, wr, records, done.length === 0);
   const spendStop = spendStopOf(c.plan.prereg, wr.cell);
   const stopForSpend = (remaining: WeekTicket[], afterK: number, spent: number, template?: WeekTicketTrial) => {
@@ -1286,6 +1298,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
   let prevGrade: WeekGrade | null = lastFinal && lastFinal === lastScored ? done.filter((t) => (t.status === 'scored' || t.status === 'safety_stop') && t.k === lastScored).pop()?.grade ?? null : null;
   try {
     for (const t of todo.filter((x) => x.k > lastFinal)) {
+      if (shuttingDown) return;
       if (spendStop !== undefined) {
         const preSpent = spendOf(services);
         if (shouldStopForSpend(preSpent, spendStop)) {
@@ -1297,6 +1310,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       const leaseHit = prior.find((x) => x.stop_code === 'HE-WEEK-009');
       let result: WeekTicketTrial | null = leaseHit ?? prior[prior.length - 1] ?? null;
       for (const attempt of ([1, 2] as const).filter((n) => n > prior.length && !leaseHit)) {
+        if (shuttingDown) return;
         if (attempt === 2) {
           // When resuming directly at attempt 2 from a prior shard run, drain any leftover proxy holds before starting;
           // an in-process attempt 1 already waited for proxy settlement inside ticket() before committing trials.jsonl.
@@ -1312,6 +1326,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
           restore(lastScored, 'rerun of ticket ' + t.k);
         }
         result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, weekStart: startedAt, stateK: lastScored });
+        if (shuttingDown) return;
         appendFileSync(trialsFile, JSON.stringify(result) + '\n');
         appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
         say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': ' + result.status + (result.stop_code ? ' ' + result.stop_code : '') + (result.solved === null ? '' : ' solved=' + result.solved));
@@ -1712,6 +1727,7 @@ async function main(argv: string[]) {
   for (const w of new Set(wrs.filter((r) => r.cell.harness === 'qm').map((r) => r.window))) buildQm(c, plan.windows[w]!);
   if (a.fake) startFake(c);
   for (const wr of wrs) {
+    if (shuttingDown) break;
     if (a.halt && existsSync(a.halt)) { say(c, wr.key + ': halt file ' + a.halt + ' found; the shard starts no more week-runs'); break; }
     if (go && go.decisions[wr.cell.model] === 'stop') { say(c, wr.key + ': not started, the half-way look stopped ' + wr.cell.model + ' for a clear win'); continue; }
     const stopAt = plan.prereg.run_spend_stop_usd;
@@ -1735,8 +1751,10 @@ if (import.meta.main) {
     });
   }
   main(process.argv.slice(2)).then(
-    async () => { await shutdownProcessGroups(children); process.exit(0); },
+    async () => { if (shuttingDown) return; shuttingDown = true; await shutdownProcessGroups(children); process.exit(0); },
     async (e) => {
+      if (shuttingDown) return;
+      shuttingDown = true;
       console.error(e instanceof WeekStop ? e.message : (e as Error).stack ?? String(e));
       await shutdownProcessGroups(children);
       process.exit(e instanceof WeekStop ? 3 : 1);

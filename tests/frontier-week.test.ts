@@ -2689,10 +2689,33 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
       expect(() => process.kill(childPid, 0)).not.toThrow();
 
       const tracked = new Set<number>([proc.pid]);
-      const allDrained = await shutdownProcessGroups([proc], { ownGroupPids: tracked, graceMs: 250, killWaitMs: 1500 });
-      expect(allDrained).toBe(true);
-      expect(tracked.has(proc.pid)).toBe(false);
-      expect(() => process.kill(childPid, 0)).toThrow();
+      const procs = [proc];
+      // Also verify a child appended mid-drain is caught by shutdownProcessGroups' re-snapshot loop.
+      const latePidFile = join(d, 'late-child.pid');
+      const lateProcs: Array<ReturnType<typeof Bun.spawn>> = [];
+      let lateChildPid = 0;
+      const lateReady = (async () => {
+        await Bun.sleep(40);
+        const lp = Bun.spawn([setsid, 'python3', '-c', parentScript, latePidFile, childScript], { stdout: 'ignore', stderr: 'ignore' });
+        lateProcs.push(lp);
+        tracked.add(lp.pid);
+        procs.push(lp);
+        const ld = Date.now() + 2000;
+        while (Date.now() < ld && !existsSync(latePidFile) && lp.exitCode === null && (lp.signalCode ?? null) === null) await Bun.sleep(20);
+        if (existsSync(latePidFile)) lateChildPid = Number(readFileSync(latePidFile, 'utf8').trim());
+      })();
+      try {
+        const allDrained = await shutdownProcessGroups(procs, { ownGroupPids: tracked, graceMs: 250, killWaitMs: 1500 });
+        await lateReady;
+        expect(allDrained).toBe(true);
+        expect(lateProcs.length).toBe(1);
+        expect(tracked.size).toBe(0);
+        expect(() => process.kill(childPid, 0)).toThrow();
+        if (lateChildPid > 1) expect(() => process.kill(lateChildPid, 0)).toThrow();
+      } finally {
+        for (const lp of lateProcs) { try { process.kill(-lp.pid, 'SIGKILL'); } catch { /* already gone */ } }
+        if (lateChildPid > 1) { try { process.kill(lateChildPid, 'SIGKILL'); } catch { /* already gone */ } }
+      }
       // Also verify direct killProcessGroup + drainProcessGroup on a fresh group
       const childPidFile2 = join(d, 'child2.pid');
       const proc2 = Bun.spawn([setsid, 'python3', '-c', parentScript, childPidFile2, childScript], { stdout: 'ignore', stderr: 'ignore' });
