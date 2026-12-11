@@ -8,6 +8,7 @@ import {
   formatResolveMatrixMarkdown,
   runResolveMatrix,
 } from '../scripts/gskills-eval/resolve-matrix.ts';
+import registerGskillsEvalExtension from '../scripts/gskills-eval/pi-extension.ts';
 import { buildPiModelsConfig, parsePiTranscriptAndTrace } from '../scripts/gskills-eval/runner.ts';
 import { runGskillsEvalSelftest } from '../scripts/gskills-eval/selftest.ts';
 import { GSKILLS_DELIVERABLE_TASKS } from '../scripts/gskills-eval/tasks.ts';
@@ -190,6 +191,22 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
     expect(gModels.maxTokens).toBe(24576);
     const a = buildPiModelsConfig('anthropic:claude-opus-5-5', 'http://127.0.0.1:9000/s0', 24576);
     expect((a.json.providers as any).anthropic.modelOverrides['claude-opus-5-5'].maxTokens).toBe(10240);
+  });
+
+  test('pi-extension registers before_agent_start and tool_call handlers cleanly', async () => {
+    const handlers = new Map<string, Array<(...args: any[]) => any>>();
+    registerGskillsEvalExtension({
+      on(event: string, fn: (...args: any[]) => any) {
+        const list = handlers.get(event) ?? [];
+        list.push(fn);
+        handlers.set(event, list);
+      },
+    });
+    expect(handlers.has('before_agent_start')).toBe(true);
+    expect(handlers.has('tool_call')).toBe(true);
+    const before = handlers.get('before_agent_start')![0];
+    // Empty prompt is a clean no-op
+    expect(await before({ prompt: '   ', systemPrompt: 'base' })).toBeUndefined();
   });
 
   test('keyless two-sided planted-bug selftest passes all checks', async () => {
