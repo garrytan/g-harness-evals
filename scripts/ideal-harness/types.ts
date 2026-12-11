@@ -11,33 +11,48 @@ export interface IdealHarnessFlags {
   gskills: boolean;
   memoryNotes: boolean;
   leanReview: boolean;
+  stopGate: boolean;
 }
 
-export type IdealLayerName = 'folding' | 'gskills' | 'memory_notes' | 'lean_review';
+export type IdealLayerName = 'folding' | 'gskills' | 'memory_notes' | 'lean_review' | 'stop_gate';
 
-export type ArmPresetName = 'plain' | 'folding' | 'memory-review' | 'full-stack';
+export type ArmPresetName =
+  | 'plain'
+  | 'folding'
+  | 'memory-review'
+  | 'folding-memory-review'
+  | 'stop-gate'
+  | 'full-stack'
+  | 'full-stack-stop-gate';
 
 export const ARM_PRESETS: Record<ArmPresetName, IdealHarnessFlags> = {
-  plain: { folding: false, gskills: false, memoryNotes: false, leanReview: false },
-  folding: { folding: true, gskills: false, memoryNotes: false, leanReview: false },
-  'memory-review': { folding: false, gskills: false, memoryNotes: true, leanReview: true },
-  'full-stack': { folding: true, gskills: true, memoryNotes: true, leanReview: true },
+  plain: { folding: false, gskills: false, memoryNotes: false, leanReview: false, stopGate: false },
+  folding: { folding: true, gskills: false, memoryNotes: false, leanReview: false, stopGate: false },
+  'memory-review': { folding: false, gskills: false, memoryNotes: true, leanReview: true, stopGate: false },
+  'folding-memory-review': { folding: true, gskills: false, memoryNotes: true, leanReview: true, stopGate: false },
+  'stop-gate': { folding: false, gskills: false, memoryNotes: false, leanReview: false, stopGate: true },
+  'full-stack': { folding: true, gskills: true, memoryNotes: true, leanReview: true, stopGate: false },
+  'full-stack-stop-gate': { folding: true, gskills: true, memoryNotes: true, leanReview: true, stopGate: true },
 };
 
 export interface FoldingLayerConfig {
-  /** Nominal context budget in estimated tokens (default 18_000 for multi-turn ablation, 64_000 for long SWE sessions). */
+  /** Nominal context window budget in estimated tokens (default 200_000 for frontier models). */
   budgetTokens: number;
-  /** Fold older tool outputs once estimated prompt tokens pass this fraction of budgetTokens (default 0.65). */
+  /** Compaction threshold fraction of budgetTokens (default 0.60 -> 60% of context window). */
   triggerRatio: number;
-  /** Target fraction of available room after folding (default 0.5). */
+  /** Optional explicit token threshold overriding budgetTokens * triggerRatio. */
+  compactionThresholdTokens?: number;
+  /** Keep conversation history strictly append-only between compaction boundaries (default true). */
+  compactionOnly: boolean;
+  /** Target fraction of available room after a compaction boundary folds older outputs (default 0.40). */
   targetRatio: number;
-  /** Number of most-recent assistant tool-call steps kept whole (default 2). */
+  /** Number of most-recent assistant tool-call steps kept whole at compaction boundaries (default 2). */
   keepSteps: number;
-  /** Minimum char length before a tool output is eligible for folding (default 600). */
+  /** Minimum char length before a tool output is eligible for folding at compaction (default 600). */
   minChars: number;
   /** Max characters returned by unfold(id) so one unfold cannot blow the budget (default 12_000). */
   unfoldCap: number;
-  /** Budget utilization threshold at which the 1-line budget warning fires (default 0.85). */
+  /** Budget utilization threshold at which the 1-line tail budget cue fires (default 0.85). */
   cueAt: number;
   /** Base overhead estimate in tokens for system prompt + tool definitions (default 1_800). */
   overheadTokens: number;
@@ -74,6 +89,28 @@ export interface LeanReviewLayerConfig {
   maxFileBytes: number;
 }
 
+export type StopGateEffort = 'low' | 'medium' | 'high';
+export type StopGateDecision = 'none' | 'remind';
+
+export interface StopGateLayerConfig {
+  /** Optional canonical provider:model override (e.g. 'anthropic:claude-opus-5-5'); undefined uses main session model. */
+  model?: string;
+  /** Reasoning effort for the turn-termination stop-gate evaluator (default 'high'). */
+  effort: StopGateEffort;
+  /** Maximum reminder cycles per session before allowing settlement (default 2). */
+  maxReminds: number;
+  /** Maximum output tokens for one stop-gate API call (default 8_000). */
+  maxTokens: number;
+  /** Per-call HTTP timeout in milliseconds (default 90_000). */
+  timeoutMs: number;
+  /** Optional metering proxy base URL (e.g. http://host.docker.internal:PORT/obs-slot). */
+  proxyBaseUrl?: string;
+  /** Env var holding the observer API/proxy token (default 'HE_STOP_GATE_API_KEY', falls back to 'HE_MODEL_API_KEY'). */
+  apiKeyEnvVar?: string;
+  /** Maximum transcript characters included in the stop-gate prompt (default 36_000). */
+  maxTranscriptChars: number;
+}
+
 export interface IdealHarnessConfig {
   sessionId: string;
   workspaceDir: string;
@@ -85,11 +122,13 @@ export interface IdealHarnessConfig {
   gskills: GskillsLayerConfig;
   memoryNotes: MemoryNotesLayerConfig;
   leanReview: LeanReviewLayerConfig;
+  stopGate: StopGateLayerConfig;
 }
 
 export type ExposureEventKind =
   | 'extension_loaded'
   | 'folding_triggered'
+  | 'folding_prefix_preserved'
   | 'budget_warning_triggered'
   | 'context_compact_called'
   | 'context_compact_applied'
@@ -102,7 +141,11 @@ export type ExposureEventKind =
   | 'notes_read'
   | 'notes_updated'
   | 'lean_review_prompt_injected'
-  | 'lean_review_ran';
+  | 'lean_review_ran'
+  | 'stop_gate_checked'
+  | 'stop_gate_reminded'
+  | 'stop_gate_skipped'
+  | 'stop_gate_cap_reached';
 
 export interface ExposureEvent {
   at: string;
@@ -121,6 +164,8 @@ export interface ExposureSummary {
   gskills_resolved: boolean;
   notes_read: boolean;
   lean_review_ran: boolean;
+  stop_gate_checked: boolean;
+  stop_gate_reminded: boolean;
   /** Detailed counts and diagnostics. */
   budget_warning_triggered: boolean;
   context_compact_called: boolean;
@@ -129,6 +174,7 @@ export interface ExposureSummary {
     fold_events: number;
     folded_outputs: number;
     tokens_saved_estimate: number;
+    folding_prefix_preserved_turns: number;
     budget_warnings: number;
     context_compact_calls: number;
     unfold_calls: number;
@@ -139,6 +185,10 @@ export interface ExposureSummary {
     notes_reads: number;
     notes_updates: number;
     lean_review_calls: number;
+    stop_gate_calls: number;
+    stop_gate_reminds: number;
+    stop_gate_errors: number;
+    stop_gate_cap_reached: number;
   };
   unfold_ids: string[];
   gskills_matched_ids: string[];
@@ -170,9 +220,10 @@ export interface PiExtensionLike {
 }
 
 export const DEFAULT_FOLDING_CONFIG: FoldingLayerConfig = {
-  budgetTokens: 18_000,
-  triggerRatio: 0.65,
-  targetRatio: 0.5,
+  budgetTokens: 200_000,
+  triggerRatio: 0.60,
+  compactionOnly: true,
+  targetRatio: 0.40,
   keepSteps: 2,
   minChars: 600,
   unfoldCap: 12_000,
@@ -196,13 +247,25 @@ export const DEFAULT_LEAN_REVIEW_CONFIG: LeanReviewLayerConfig = {
   maxFileBytes: 262_144,
 };
 
+export const DEFAULT_STOP_GATE_CONFIG: StopGateLayerConfig = {
+  effort: 'high',
+  maxReminds: 2,
+  maxTokens: 8_000,
+  timeoutMs: 90_000,
+  apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+  maxTranscriptChars: 36_000,
+};
+
 export function createDefaultConfig(
-  overrides?: Partial<Omit<IdealHarnessConfig, 'flags' | 'folding' | 'gskills' | 'memoryNotes' | 'leanReview'>> & {
+  overrides?: Partial<
+    Omit<IdealHarnessConfig, 'flags' | 'folding' | 'gskills' | 'memoryNotes' | 'leanReview' | 'stopGate'>
+  > & {
     flags?: Partial<IdealHarnessFlags>;
     folding?: Partial<FoldingLayerConfig>;
     gskills?: Partial<GskillsLayerConfig>;
     memoryNotes?: Partial<MemoryNotesLayerConfig>;
     leanReview?: Partial<LeanReviewLayerConfig>;
+    stopGate?: Partial<StopGateLayerConfig>;
   },
 ): IdealHarnessConfig {
   return {
@@ -215,12 +278,37 @@ export function createDefaultConfig(
       gskills: overrides?.flags?.gskills ?? false,
       memoryNotes: overrides?.flags?.memoryNotes ?? false,
       leanReview: overrides?.flags?.leanReview ?? false,
+      stopGate: overrides?.flags?.stopGate ?? false,
     },
     folding: { ...DEFAULT_FOLDING_CONFIG, ...(overrides?.folding ?? {}) },
     gskills: { ...DEFAULT_GSKILLS_CONFIG, ...(overrides?.gskills ?? {}) },
     memoryNotes: { ...DEFAULT_MEMORY_NOTES_CONFIG, ...(overrides?.memoryNotes ?? {}) },
     leanReview: { ...DEFAULT_LEAN_REVIEW_CONFIG, ...(overrides?.leanReview ?? {}) },
+    stopGate: { ...DEFAULT_STOP_GATE_CONFIG, ...(overrides?.stopGate ?? {}) },
   };
+}
+
+/**
+ * Parse ONLY explicitly present layer flags (--foo -> true, --no-foo -> false),
+ * leaving omitted flags undefined so CLI --no-* cleanly overrides env config.
+ * Strictly stops at "--" so prompt text after "--" can never flip any flag.
+ */
+export function parseFlagOverridesFromArgv(argv: readonly string[]): Partial<IdealHarnessFlags> {
+  const overrides: Partial<IdealHarnessFlags> = {};
+  for (const arg of argv) {
+    if (arg === '--') break;
+    if (arg === '--folding') overrides.folding = true;
+    else if (arg === '--no-folding') overrides.folding = false;
+    else if (arg === '--gskills') overrides.gskills = true;
+    else if (arg === '--no-gskills') overrides.gskills = false;
+    else if (arg === '--memory-notes') overrides.memoryNotes = true;
+    else if (arg === '--no-memory-notes') overrides.memoryNotes = false;
+    else if (arg === '--lean-review') overrides.leanReview = true;
+    else if (arg === '--no-lean-review') overrides.leanReview = false;
+    else if (arg === '--stop-gate') overrides.stopGate = true;
+    else if (arg === '--no-stop-gate') overrides.stopGate = false;
+  }
+  return overrides;
 }
 
 /**
@@ -228,32 +316,68 @@ export function createDefaultConfig(
  * after "--" can never accidentally enable or disable any layer.
  */
 export function parseFlagsFromArgv(argv: readonly string[]): IdealHarnessFlags {
-  const flags: IdealHarnessFlags = {
-    folding: false,
-    gskills: false,
-    memoryNotes: false,
-    leanReview: false,
+  const ov = parseFlagOverridesFromArgv(argv);
+  return {
+    folding: ov.folding ?? false,
+    gskills: ov.gskills ?? false,
+    memoryNotes: ov.memoryNotes ?? false,
+    leanReview: ov.leanReview ?? false,
+    stopGate: ov.stopGate ?? false,
   };
-  for (const arg of argv) {
-    if (arg === '--') break;
-    if (arg === '--folding') flags.folding = true;
-    else if (arg === '--no-folding') flags.folding = false;
-    else if (arg === '--gskills') flags.gskills = true;
-    else if (arg === '--no-gskills') flags.gskills = false;
-    else if (arg === '--memory-notes') flags.memoryNotes = true;
-    else if (arg === '--no-memory-notes') flags.memoryNotes = false;
-    else if (arg === '--lean-review') flags.leanReview = true;
-    else if (arg === '--no-lean-review') flags.leanReview = false;
-  }
-  return flags;
 }
 
-export function flagsToCliArgs(flags: IdealHarnessFlags): string[] {
+export function normalizeStopGateEffort(raw: unknown): StopGateEffort | undefined {
+  if (raw === 'low' || raw === 'medium' || raw === 'high') return raw;
+  return undefined;
+}
+
+/**
+ * Parse stop-gate CLI options (--stop-gate-model, --stop-gate-effort, --stop-gate-max-reminds),
+ * strictly stopping at "--".
+ */
+export function parseStopGateCliFromArgv(argv: readonly string[]): Partial<StopGateLayerConfig> {
+  const out: Partial<StopGateLayerConfig> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--') break;
+    if (arg === '--stop-gate-model' && i + 1 < argv.length) {
+      const val = argv[++i].trim();
+      if (val) out.model = val;
+    } else if (arg.startsWith('--stop-gate-model=')) {
+      const val = arg.slice('--stop-gate-model='.length).trim();
+      if (val) out.model = val;
+    } else if (arg === '--stop-gate-effort' && i + 1 < argv.length) {
+      const eff = normalizeStopGateEffort(argv[++i].trim().toLowerCase());
+      if (eff) out.effort = eff;
+    } else if (arg.startsWith('--stop-gate-effort=')) {
+      const eff = normalizeStopGateEffort(arg.slice('--stop-gate-effort='.length).trim().toLowerCase());
+      if (eff) out.effort = eff;
+    } else if (arg === '--stop-gate-max-reminds' && i + 1 < argv.length) {
+      const n = Number(argv[++i]);
+      if (Number.isInteger(n) && n >= 0 && n <= 5) out.maxReminds = n;
+    } else if (arg.startsWith('--stop-gate-max-reminds=')) {
+      const n = Number(arg.slice('--stop-gate-max-reminds='.length));
+      if (Number.isInteger(n) && n >= 0 && n <= 5) out.maxReminds = n;
+    }
+  }
+  return out;
+}
+
+export function flagsToCliArgs(
+  flags: IdealHarnessFlags,
+  stopGate?: Partial<Pick<StopGateLayerConfig, 'model' | 'effort' | 'maxReminds'>>,
+): string[] {
   const args: string[] = [];
   if (flags.folding) args.push('--folding');
   if (flags.gskills) args.push('--gskills');
   if (flags.memoryNotes) args.push('--memory-notes');
   if (flags.leanReview) args.push('--lean-review');
+  if (flags.stopGate) {
+    args.push('--stop-gate');
+    if (stopGate?.model) args.push('--stop-gate-model', stopGate.model);
+    if (stopGate?.effort) args.push('--stop-gate-effort', stopGate.effort);
+    if (stopGate?.maxReminds !== undefined) args.push('--stop-gate-max-reminds', String(stopGate.maxReminds));
+  }
   return args;
 }
 
@@ -263,6 +387,7 @@ export function flagsToArmLabel(flags: IdealHarnessFlags): string {
   if (flags.gskills) parts.push('S');
   if (flags.memoryNotes) parts.push('M');
   if (flags.leanReview) parts.push('R');
+  if (flags.stopGate) parts.push('G');
   return parts.length === 0 ? 'plain' : '+' + parts.join('+');
 }
 

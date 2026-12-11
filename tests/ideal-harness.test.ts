@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aggregateExposureEvents, ExposureRecorder, readExposureLog } from '../scripts/ideal-harness/exposure.ts';
@@ -25,12 +25,19 @@ import {
   normalizeMemoryNotePath,
 } from '../scripts/ideal-harness/layers/memory-notes.ts';
 import {
+  buildProviderStopGateRequest,
+  buildStopGateUserPrompt,
+  parseProviderStopGateResponse,
+  resolveStopGateTarget,
+} from '../scripts/ideal-harness/layers/stop-gate.ts';
+import {
   aggregateArmTrials,
   buildContainerRuntimeMounts,
   buildFullGraderDockerArgs,
   buildPiModelsJson,
   classifyTrialStatus,
   computeInteractionDiagnostic,
+  resolveProviderKeyEnv,
   runStage0Ablation,
   wilsonInterval,
   type Stage0TrialRecord,
@@ -44,15 +51,34 @@ import {
   flagsToArmLabel,
   flagsToCliArgs,
   parseFlagsFromArgv,
+  parseStopGateCliFromArgv,
   type IdealHarnessFlags,
 } from '../scripts/ideal-harness/types.ts';
 
 describe('ideal-harness toggle parsing & presets', () => {
   test('parses independent flags and stops strictly at -- boundary', () => {
-    const f = parseFlagsFromArgv(['--folding', '--lean-review', '--', '--gskills', '--memory-notes']);
-    expect(f).toEqual({ folding: true, gskills: false, memoryNotes: false, leanReview: true });
-    expect(flagsToCliArgs(f)).toEqual(['--folding', '--lean-review']);
-    expect(flagsToArmLabel(f)).toBe('+F+R');
+    const f = parseFlagsFromArgv(['--folding', '--lean-review', '--stop-gate', '--', '--gskills', '--memory-notes']);
+    expect(f).toEqual({ folding: true, gskills: false, memoryNotes: false, leanReview: true, stopGate: true });
+    expect(flagsToCliArgs(f)).toEqual(['--folding', '--lean-review', '--stop-gate']);
+    expect(flagsToArmLabel(f)).toBe('+F+R+G');
+  });
+
+  test('CLI --no-* flags override HE_IDEAL_HARNESS_CONFIG env flags and stop-gate CLI options win', () => {
+    const cfg = resolveRuntimeConfig(
+      ['--no-folding', '--no-lean-review', '--stop-gate', '--stop-gate-model', 'anthropic:claude-opus-5-5', '--stop-gate-effort', 'high', '--', '--folding'],
+      {
+        HE_IDEAL_HARNESS_CONFIG: JSON.stringify({
+          sessionId: 'cli-override',
+          flags: { folding: true, gskills: true, memoryNotes: false, leanReview: true, stopGate: false },
+          stopGate: { model: 'google:gemini-4-neon', effort: 'low', maxReminds: 1 },
+        }),
+      },
+    );
+    expect(cfg.flags).toEqual({ folding: false, gskills: true, memoryNotes: false, leanReview: false, stopGate: true });
+    expect(cfg.stopGate.model).toBe('anthropic:claude-opus-5-5');
+    expect(cfg.stopGate.effort).toBe('high');
+    expect(cfg.stopGate.maxReminds).toBe(1);
+    expect(parseStopGateCliFromArgv(['--stop-gate-effort=medium', '--', '--stop-gate-effort=low'])).toEqual({ effort: 'medium' });
   });
 
   test('arm presets map to exact labels and tool sets', () => {
@@ -75,7 +101,7 @@ describe('ideal-harness toggle parsing & presets', () => {
       }),
     });
     expect(cfg.sessionId).toBe('env-sess');
-    expect(cfg.flags).toEqual({ folding: true, gskills: false, memoryNotes: false, leanReview: true });
+    expect(cfg.flags).toEqual({ folding: true, gskills: false, memoryNotes: false, leanReview: true, stopGate: false });
     expect(cfg.folding.budgetTokens).toBe(12000);
   });
 });
@@ -90,6 +116,7 @@ describe('ideal-harness folding layer', () => {
         {
           budgetTokens: 1000,
           triggerRatio: 0.5,
+          compactionOnly: true,
           targetRatio: 0.3,
           keepSteps: 1,
           minChars: 200,
@@ -169,6 +196,84 @@ describe('ideal-harness folding layer', () => {
     expect(d).toContain('Call unfold with id "f1-deadbeef"');
   });
 
+  test('compaction-only folding keeps prefix byte-identical between compaction boundaries and fires on threshold or session_before_compact', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-compaction-only-'));
+    try {
+      const rec = new ExposureRecorder('sess-comp', ARM_PRESETS.folding);
+      const ctrl = new FoldingController(
+        'sess-comp',
+        {
+          budgetTokens: 10_000,
+          triggerRatio: 0.60,
+          compactionOnly: true,
+          targetRatio: 0.35,
+          keepSteps: 1,
+          minChars: 200,
+          unfoldCap: 500,
+          cueAt: 0.85,
+          overheadTokens: 500,
+          baseDir: dir,
+        },
+        rec,
+      );
+
+      const t1: AgentMessageLike[] = [
+        { role: 'user', content: 'Audit log' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm1' }] },
+        { role: 'toolResult', toolCallId: 'm1', toolName: 'read', content: [{ type: 'text', text: 'A'.repeat(4000) }] },
+      ];
+      const o1 = ctrl.transformContext(t1);
+      const t2: AgentMessageLike[] = [
+        ...t1,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm2' }] },
+        { role: 'toolResult', toolCallId: 'm2', toolName: 'read', content: [{ type: 'text', text: 'B'.repeat(4000) }] },
+      ];
+      const o2 = ctrl.transformContext(t2);
+      const t3: AgentMessageLike[] = [
+        ...t2,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm3' }] },
+        { role: 'toolResult', toolCallId: 'm3', toolName: 'read', content: [{ type: 'text', text: 'C'.repeat(4000) }] },
+      ];
+      const o3 = ctrl.transformContext(t3);
+
+      // Strictly append-only across all turns below 60% compaction threshold (6,000 tokens).
+      expect(ctrl.compactionEpoch).toBe(0);
+      expect(ctrl.prefixPreservedTurns).toBe(3);
+      expect(JSON.stringify(o2.slice(0, o1.length))).toBe(JSON.stringify(o1));
+      expect(JSON.stringify(o3.slice(0, o2.length))).toBe(JSON.stringify(o2));
+      expect(JSON.stringify(o3)).not.toContain('[folded ');
+
+      // Crossing 60% threshold triggers ONE atomic compaction pass.
+      const t4: AgentMessageLike[] = [
+        ...t3,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm4' }] },
+        { role: 'toolResult', toolCallId: 'm4', toolName: 'read', content: [{ type: 'text', text: 'D'.repeat(16_000) }] },
+      ];
+      const o4 = ctrl.transformContext(t4);
+      expect(ctrl.compactionEpoch).toBe(1);
+      expect(JSON.stringify(o4)).toContain('[folded f1-');
+
+      // Follow-up turn below next hysteresis threshold keeps the post-compaction prefix byte-identical.
+      const t5: AgentMessageLike[] = [
+        ...t4,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm5' }] },
+        { role: 'toolResult', toolCallId: 'm5', toolName: 'read', content: [{ type: 'text', text: 'E'.repeat(1000) }] },
+      ];
+      const o5 = ctrl.transformContext(t5);
+      expect(ctrl.compactionEpoch).toBe(1);
+      expect(JSON.stringify(o5.slice(0, o4.length))).toBe(JSON.stringify(o4));
+
+      // Explicit host compaction boundary (session_before_compact) triggers epoch 2 cleanly.
+      ctrl.markCompactionBoundary();
+      const o6 = ctrl.transformContext(t5);
+      expect(ctrl.compactionEpoch).toBe(2);
+      expect(JSON.stringify(o6)).toContain('[folded f');
+      ctrl.cleanup();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('createSessionFoldStore enforces cross-session write refusal', () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-ideal-store-'));
     try {
@@ -235,7 +340,16 @@ describe('ideal-harness gskills, memory-notes, and lean-review layers', () => {
 
     const bashCheck = extractMemoryPathsFromBash('cat notes/decisions.md && echo hi >> notes/open-work.md', cfg);
     expect(bashCheck.reads).toContain('notes/decisions.md');
+    expect(bashCheck.reads).not.toContain('notes/open-work.md');
     expect(bashCheck.writes).toContain('notes/open-work.md');
+
+    // Listing/metadata commands (ls, find, stat, rm) must NOT inflate notes_read exposure.
+    expect(extractMemoryPathsFromBash('ls -la notes/decisions.md', cfg)).toEqual({ reads: [], writes: [] });
+    expect(extractMemoryPathsFromBash('find notes/open-work.md -type f', cfg)).toEqual({ reads: [], writes: [] });
+    expect(extractMemoryPathsFromBash('stat AGENTS.md && ls notes/failed.md', cfg)).toEqual({ reads: [], writes: [] });
+    const mixed = extractMemoryPathsFromBash('ls -la notes/failed.md && head -n 20 notes/decisions.md', cfg);
+    expect(mixed.reads).toEqual(['notes/decisions.md']);
+    expect(mixed.writes).toEqual([]);
   });
 
   test('lean-review computes added, modified, and deleted diffs without .git', () => {
@@ -288,11 +402,11 @@ describe('ideal-harness gskills, memory-notes, and lean-review layers', () => {
 });
 
 describe('ideal-harness planted-bug selftest & runner helpers', () => {
-  test('full keyless planted-bug selftest passes all 11 suites including all 6 Stage-0 tasks', async () => {
+  test('full keyless planted-bug selftest passes all 13 suites including all 32 toggle combos and 6 Stage-0 tasks', async () => {
     const report = await runIdealHarnessSelftest();
     expect(report.ok).toBe(true);
     expect(report.failed).toBe(0);
-    expect(report.passed).toBe(11);
+    expect(report.passed).toBe(13);
     expect(STAGE0_TASKS.length).toBe(6);
   });
 
@@ -518,11 +632,122 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
     expect(classifyTrialStatus({ sessions: [okSess(1)], capRefused: 0, capTruncated: false })).toBe('error');
   });
 
+  test('stop-gate layer supports remind/accept/dedup/cap, cross-family Opus->Neon routing, and fail-open behavior', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-sg-'));
+    try {
+      // Cross-family request formatting: Opus 5.5 supervising Gemini 4 Neon (no temperature, tool_choice auto, strict true)
+      const target = resolveStopGateTarget(
+        { model: 'anthropic:claude-opus-5-5', effort: 'high', maxReminds: 2, maxTokens: 8000, timeoutMs: 30_000, maxTranscriptChars: 12_000 },
+        { model: { provider: 'ideal-google', id: 'gemini-4-neon' } },
+      );
+      expect(target).toEqual({ provider: 'anthropic', modelId: 'claude-opus-5-5', canonical: 'anthropic:claude-opus-5-5' });
+
+      const anthReq = buildProviderStopGateRequest(
+        target!,
+        'high',
+        'SYS',
+        'USER',
+        { effort: 'high', maxReminds: 2, maxTokens: 8000, timeoutMs: 30_000, proxyBaseUrl: 'http://host.docker.internal:9999/obs1', maxTranscriptChars: 12_000 },
+        'tok-obs',
+      );
+      expect(anthReq.url).toBe('http://host.docker.internal:9999/obs1/anthropic/v1/messages');
+      expect((anthReq.body as any).output_config).toEqual({ effort: 'high' });
+      expect((anthReq.body as any).tool_choice).toEqual({ type: 'auto' });
+      expect((anthReq.body as any).temperature).toBeUndefined();
+      expect((anthReq.body as any).tools[0].strict).toBe(true);
+
+      const googTarget = resolveStopGateTarget(
+        { effort: 'high', maxReminds: 2, maxTokens: 8000, timeoutMs: 30_000, maxTranscriptChars: 12_000 },
+        { model: { provider: 'ideal-google', id: 'gemini-4-neon' } },
+      );
+      expect(googTarget).toEqual({ provider: 'google', modelId: 'gemini-4-neon', canonical: 'google:gemini-4-neon' });
+      const googReq = buildProviderStopGateRequest(
+        googTarget!,
+        'high',
+        'SYS',
+        'USER',
+        { effort: 'high', maxReminds: 2, maxTokens: 8000, timeoutMs: 30_000, proxyBaseUrl: 'http://host.docker.internal:9999/obs2', maxTranscriptChars: 12_000 },
+        'tok-obs',
+      );
+      expect(googReq.url).toBe('http://host.docker.internal:9999/obs2/google/v1beta/models/gemini-4-neon:generateContent');
+      expect((googReq.body as any).generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'high' });
+
+      expect(
+        parseProviderStopGateResponse('anthropic', {
+          content: [{ type: 'tool_use', name: 'submit_stop_gate_decision', input: { decision: 'remind', reason: 'no test', next_step: 'run test' } }],
+        }),
+      ).toEqual({ decision: 'remind', reason: 'no test', next_step: 'run test' });
+      expect(
+        parseProviderStopGateResponse('google', {
+          candidates: [{ content: { parts: [{ functionCall: { name: 'submit_stop_gate_decision', args: { decision: 'none', reason: 'verified', next_step: '' } } }] } }],
+        }),
+      ).toEqual({ decision: 'none', reason: 'verified', next_step: '' });
+
+      // Duplicate reminder deduplication + fail-open on error + skip on aborted outcome
+      const host = new FakePiHost();
+      let calls = 0;
+      const mounted = mountIdealHarness(
+        host,
+        createDefaultConfig({
+          sessionId: 'sg-unit',
+          workspaceDir: dir,
+          flags: { folding: false, gskills: false, memoryNotes: false, leanReview: false, stopGate: true },
+          stopGate: { model: 'anthropic:claude-opus-5-5', effort: 'high', maxReminds: 2 },
+        }),
+        {
+          stopGateEvaluator: async () => {
+            calls += 1;
+            if (calls === 1) return { decision: 'remind', reason: 'missing check', next_step: 'Run node --test' };
+            if (calls === 2) return { decision: 'remind', reason: 'same check', next_step: 'run   node --test' }; // duplicate -> dedup to none
+            throw new Error('simulated upstream 500');
+          },
+        },
+      );
+      const msgs: AgentMessageLike[] = [{ role: 'user', content: 'task' }, { role: 'assistant', content: 'done' }];
+      const ab = await host.emitBeforeSettle(msgs, { outcome: 'aborted' });
+      expect(ab.continue).toBe(false);
+      expect(calls).toBe(0);
+
+      const first = await host.emitBeforeSettle(msgs);
+      expect(first.continue).toBe(true);
+      expect(first.entries[0]?.customType).toBe('stop-gate-reminder');
+      const second = await host.emitBeforeSettle(msgs);
+      expect(second.continue).toBe(false); // deduplicated identical next_step
+      const third = await host.emitBeforeSettle(msgs);
+      expect(third.continue).toBe(false); // failed open on upstream error
+      expect(mounted.recorder.summarize().counts.stop_gate_errors).toBe(1);
+      expect(buildStopGateUserPrompt(msgs, [{ round: 1, next_step: 'Run node --test', reason: 'missing check' }])).toContain('<already-reminded>');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('resolveProviderKeyEnv and buildPiModelsJson route 3rd providers cleanly and fail closed on unknown providers', () => {
+    expect(resolveProviderKeyEnv('anthropic:claude-opus-5-5').envVar).toBe('ANTHROPIC_API_KEY');
+    expect(resolveProviderKeyEnv('google:gemini-4-neon').envVar).toBe('GEMINI_API_KEY');
+    expect(resolveProviderKeyEnv('openai:gpt-6.2-astra').envVar).toBe('OPENAI_API_KEY');
+    expect(resolveProviderKeyEnv('openrouter:meta/muse-spark-1.3').envVar).toBe('OPENROUTER_API_KEY');
+    expect(resolveProviderKeyEnv('xai:grok-4.20-0309-reasoning').envVar).toBe('XAI_API_KEY');
+    expect(() => resolveProviderKeyEnv('unknown-provider:model-x')).toThrow(/Unsupported model provider/i);
+
+    const oai = buildPiModelsJson('openai:gpt-6.2-astra', 'http://host.docker.internal:9999/s2', 16384);
+    expect(oai.providerArg).toBe('openai');
+    expect(JSON.stringify(oai.json)).toContain('/openai/v1');
+
+    const namedArgs = buildFullGraderDockerArgs('t1-billing-cron-gate', '/tmp/ws-1', '/repo/scripts/ideal-harness/tasks.ts', 'harness-eval/pi:dev', 'he-ideal-grade-test');
+    expect(namedArgs).toContain('--name');
+    expect(namedArgs[namedArgs.indexOf('--name') + 1]).toBe('he-ideal-grade-test');
+
+    // CLAUDE.md repository map documents scripts/ideal-harness/
+    const claudeMd = readFileSync(join(import.meta.dir, '..', 'CLAUDE.md'), 'utf8');
+    expect(claudeMd).toContain('`scripts/ideal-harness/`');
+  });
+
   test('FakePiHost supports full-stack toggle verification cleanly and ignores failed note reads', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-ideal-host-'));
     try {
       const host = new FakePiHost();
-      const flags: IdealHarnessFlags = { folding: true, gskills: false, memoryNotes: true, leanReview: true };
+      const flags: IdealHarnessFlags = { folding: true, gskills: false, memoryNotes: true, leanReview: true, stopGate: false };
       const mounted = mountIdealHarness(host, createDefaultConfig({ sessionId: 'h1', workspaceDir: dir, flags, folding: { baseDir: dir } }));
       expect([...host.tools.keys()].sort()).toEqual(['context_compact', 'lean_review', 'unfold']);
       // Failed read of nonexistent note must NOT count as notes_read

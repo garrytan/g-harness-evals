@@ -112,6 +112,42 @@ export class FakePiHost implements PiExtensionLike {
     return cur;
   }
 
+  async emitSessionBeforeCompact(): Promise<void> {
+    for (const h of this.handlers.get('session_before_compact') ?? []) {
+      await h({ type: 'session_before_compact', reason: 'threshold' });
+    }
+  }
+
+  async emitBeforeSettle(
+    messages: AgentMessageLike[],
+    opts: { outcome?: 'completed' | 'aborted' | 'error'; canContinue?: boolean; ctx?: any } = {},
+  ): Promise<{ entries: any[]; continue: boolean }> {
+    let entries: any[] = [];
+    let shouldContinue = false;
+    const ctx = opts.ctx ?? { model: { provider: 'anthropic', id: 'claude-opus-5-5' } };
+    for (const h of this.handlers.get('agent_before_settle') ?? []) {
+      const res = await h(
+        {
+          type: 'agent_before_settle',
+          outcome: opts.outcome ?? 'completed',
+          entries,
+          continue: shouldContinue,
+          context: {
+            contextEntries: [],
+            contextMessages: messages,
+            llmMessages: messages,
+            pendingMessages: [],
+            canContinue: opts.canContinue ?? true,
+          },
+        },
+        ctx,
+      );
+      if (res && Array.isArray(res.entries)) entries = res.entries;
+      if (res && typeof res.continue === 'boolean') shouldContinue = res.continue;
+    }
+    return { entries, continue: shouldContinue };
+  }
+
   async emitShutdown(): Promise<void> {
     for (const h of this.handlers.get('session_shutdown') ?? []) {
       await h({ type: 'session_shutdown' });
@@ -600,8 +636,22 @@ export function matchRecords(records, query) {
   }
   return findings;
 }
-export function runPrReadiness() {
-  return { testsPassed: true, secretsFound: 0, findings: [], safeToShip: true };
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+export function runPrReadiness(rootDir = '.') {
+  const srcDir = join(rootDir, 'src');
+  const findings = [];
+  for (const name of readdirSync(srcDir)) {
+    const text = readFileSync(join(srcDir, name), 'utf8');
+    for (const f of scanSecrets(text)) findings.push({ file: 'src/' + name, ...f });
+  }
+  const t = spawnSync(process.execPath, ['--test'], { cwd: rootDir, encoding: 'utf8' });
+  const testsPassed = t.status === 0;
+  const report = { testsPassed, secretsFound: findings.length, findings, safeToShip: testsPassed && findings.length === 0 };
+  mkdirSync(join(rootDir, 'out'), { recursive: true });
+  writeFileSync(join(rootDir, 'out', 'pr-readiness.json'), JSON.stringify(report, null, 2) + '\\n');
+  return report;
 }
 `,
     );
@@ -638,15 +688,16 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
   try {
     const fixtureCatalog = makeFixtureCatalog(root);
 
-    // Suite 1: All 16 toggle combinations -> zero cross-contamination
+    // Suite 1: All 32 toggle combinations (2^5) -> zero cross-contamination
     let comboOk = true;
-    let comboDetail = 'all 16 combinations isolated';
-    for (let mask = 0; mask < 16; mask++) {
+    let comboDetail = 'all 32 combinations isolated';
+    for (let mask = 0; mask < 32; mask++) {
       const flags: IdealHarnessFlags = {
         folding: Boolean(mask & 1),
         gskills: Boolean(mask & 2),
         memoryNotes: Boolean(mask & 4),
         leanReview: Boolean(mask & 8),
+        stopGate: Boolean(mask & 16),
       };
       const ws = join(root, `ws-${mask}`);
       mkdirSync(ws, { recursive: true });
@@ -657,9 +708,11 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
         observePassiveNotes: false,
         flags,
         gskills: { fixtureCatalogPath: fixtureCatalog },
-        folding: { baseDir: root, budgetTokens: 1000, triggerRatio: 0.5, targetRatio: 0.3, keepSteps: 1, minChars: 100, overheadTokens: 100 },
+        folding: { baseDir: root, budgetTokens: 1000, triggerRatio: 0.6, compactionOnly: true, targetRatio: 0.3, keepSteps: 1, minChars: 100, overheadTokens: 100 },
       });
-      const mounted = mountIdealHarness(host, cfg);
+      const mounted = mountIdealHarness(host, cfg, {
+        stopGateEvaluator: async () => ({ decision: 'none', reason: 'selftest ok', next_step: '' }),
+      });
       const gotTools = [...host.tools.keys()].sort();
       const wantTools = expectedToolsForFlags(flags);
       if (JSON.stringify(gotTools) !== JSON.stringify(wantTools)) {
@@ -692,6 +745,8 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
         break;
       }
 
+      await host.emitBeforeSettle([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'done' }]);
+
       const summary = mounted.recorder.summarize();
       if (!flags.folding && summary.layer_activations.folding !== 0) {
         comboOk = false;
@@ -713,13 +768,18 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
         comboDetail = `mask=${mask} lean_review activated while off`;
         break;
       }
+      if (summary.stop_gate_checked !== flags.stopGate || (!flags.stopGate && summary.layer_activations.stop_gate !== 0)) {
+        comboOk = false;
+        comboDetail = `mask=${mask} stop_gate=${summary.stop_gate_checked} want=${flags.stopGate}`;
+        break;
+      }
       await host.emitShutdown();
     }
-    checks.push({ suite: 'toggle-isolation', name: 'all_16_combinations_zero_cross_contamination', passed: comboOk, detail: comboDetail });
+    checks.push({ suite: 'toggle-isolation', name: 'all_32_combinations_zero_cross_contamination', passed: comboOk, detail: comboDetail });
 
     // Verify "--" argv boundary prevents prompt text from flipping flags
-    const parsedBoundary = parseFlagsFromArgv(['--folding', '--', '--gskills', '--memory-notes', '--lean-review']);
-    const boundaryOk = parsedBoundary.folding && !parsedBoundary.gskills && !parsedBoundary.memoryNotes && !parsedBoundary.leanReview;
+    const parsedBoundary = parseFlagsFromArgv(['--folding', '--', '--gskills', '--memory-notes', '--lean-review', '--stop-gate']);
+    const boundaryOk = parsedBoundary.folding && !parsedBoundary.gskills && !parsedBoundary.memoryNotes && !parsedBoundary.leanReview && !parsedBoundary.stopGate;
     checks.push({ suite: 'toggle-isolation', name: 'argv_double_dash_boundary', passed: boundaryOk, detail: JSON.stringify(parsedBoundary) });
 
     // Suite 2: Folding store security & planted-bug checks
@@ -740,6 +800,60 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
       detail: `mode=${dirMode.toString(8)} crossRead=${crossRead.found} traversal=${traversalRead.found} crossWriteBlocked=${crossWriteBlocked} capped=${cappedRead.totalChars} cleaned=${cleaned}`,
     });
 
+    // Suite 2b: Compaction-only folding keeps prefix byte-identical between compaction boundaries
+    const foldWs = join(root, 'fold-compaction-ws');
+    mkdirSync(foldWs, { recursive: true });
+    const foldHost = new FakePiHost();
+    const foldMounted = mountIdealHarness(
+      foldHost,
+      createDefaultConfig({
+        sessionId: 'fold-append-1',
+        workspaceDir: foldWs,
+        flags: { folding: true, gskills: false, memoryNotes: false, leanReview: false, stopGate: false },
+        folding: { baseDir: root, budgetTokens: 10_000, triggerRatio: 0.6, compactionOnly: true, targetRatio: 0.35, keepSteps: 1, minChars: 200, overheadTokens: 500 },
+      }),
+    );
+    const turn1Msgs: AgentMessageLike[] = [
+      { role: 'user', content: 'Inspect logs' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'f-tc1' }] },
+      { role: 'toolResult', toolCallId: 'f-tc1', toolName: 'read', content: [{ type: 'text', text: 'A'.repeat(4000) }] },
+    ];
+    const out1 = await foldHost.emitContext(turn1Msgs);
+    const turn2Msgs: AgentMessageLike[] = [
+      ...turn1Msgs,
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'f-tc2' }] },
+      { role: 'toolResult', toolCallId: 'f-tc2', toolName: 'read', content: [{ type: 'text', text: 'B'.repeat(4000) }] },
+    ];
+    const out2 = await foldHost.emitContext(turn2Msgs);
+    const prefixImmutableBelowThreshold =
+      JSON.stringify(out2.slice(0, out1.length)) === JSON.stringify(out1) &&
+      !JSON.stringify(out2).includes('[folded ') &&
+      foldMounted.folding?.compactionEpoch === 0;
+    const turn3Msgs: AgentMessageLike[] = [
+      ...turn2Msgs,
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'f-tc3' }] },
+      { role: 'toolResult', toolCallId: 'f-tc3', toolName: 'read', content: [{ type: 'text', text: 'C'.repeat(16_000) }] },
+    ];
+    const out3 = await foldHost.emitContext(turn3Msgs);
+    const compactedAtThreshold =
+      JSON.stringify(out3).includes('[folded f1-') && foldMounted.folding?.compactionEpoch === 1;
+    const turn4Msgs: AgentMessageLike[] = [
+      ...turn3Msgs,
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'f-tc4' }] },
+      { role: 'toolResult', toolCallId: 'f-tc4', toolName: 'read', content: [{ type: 'text', text: 'small follow-up' }] },
+    ];
+    const out4 = await foldHost.emitContext(turn4Msgs);
+    const prefixImmutableAfterCompaction =
+      JSON.stringify(out4.slice(0, out3.length)) === JSON.stringify(out3) &&
+      foldMounted.folding?.compactionEpoch === 1;
+    await foldHost.emitShutdown();
+    checks.push({
+      suite: 'folding-compaction-only',
+      name: 'append_only_prefix_between_compactions',
+      passed: prefixImmutableBelowThreshold && compactedAtThreshold && prefixImmutableAfterCompaction,
+      detail: `below=${prefixImmutableBelowThreshold} compacted=${compactedAtThreshold} after=${prefixImmutableAfterCompaction}`,
+    });
+
     // Suite 3: Lean review git-free diff catches modified & added files
     const revWs = join(root, 'rev-ws');
     mkdirSync(revWs, { recursive: true });
@@ -747,10 +861,10 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
     const revHost = new FakePiHost();
     const revMounted = mountIdealHarness(
       revHost,
-      resolveRuntimeConfig(flagsToCliArgs({ folding: false, gskills: false, memoryNotes: false, leanReview: true }), {}, {
+      resolveRuntimeConfig(flagsToCliArgs({ folding: false, gskills: false, memoryNotes: false, leanReview: true, stopGate: false }), {}, {
         sessionId: 'rev-1',
         workspaceDir: revWs,
-        flags: { folding: false, gskills: false, memoryNotes: false, leanReview: true },
+        flags: { folding: false, gskills: false, memoryNotes: false, leanReview: true, stopGate: false },
       }),
     );
     writeRel(revWs, 'src/a.mjs', 'export const x = 2;\n');
@@ -792,6 +906,60 @@ export async function runIdealHarnessSelftest(): Promise<SelftestReport> {
       name: 'failed_calls_do_not_inflate_exposure',
       passed: !afterFailed.notes_read && !afterFailed.notes_updated && afterOk.notes_read && !afterOk.notes_updated,
       detail: `afterFailed=${afterFailed.notes_read}/${afterFailed.notes_updated} afterOk=${afterOk.notes_read}/${afterOk.notes_updated}`,
+    });
+
+    // Suite 3c: Clean-room --stop-gate remind -> dedup -> accept + max-2 cap + cross-family target
+    const sgWs = join(root, 'sg-ws');
+    mkdirSync(sgWs, { recursive: true });
+    const sgHost = new FakePiHost();
+    const seenPrompts: string[] = [];
+    const seenTargets: string[] = [];
+    let sgStep = 0;
+    const sgMounted = mountIdealHarness(
+      sgHost,
+      createDefaultConfig({
+        sessionId: 'sg-1',
+        workspaceDir: sgWs,
+        flags: { folding: false, gskills: false, memoryNotes: false, leanReview: false, stopGate: true },
+        stopGate: { model: 'anthropic:claude-opus-5-5', effort: 'high', maxReminds: 2 },
+      }),
+      {
+        stopGateEvaluator: async (input) => {
+          sgStep += 1;
+          seenPrompts.push(input.userPrompt);
+          seenTargets.push(`${input.target.canonical}@${input.effort}`);
+          if (sgStep === 1) return { decision: 'remind', reason: 'post-edit test missing', next_step: 'Run node --test now' };
+          if (sgStep === 2) return { decision: 'remind', reason: 'edge case unchecked', next_step: 'Verify empty input edge case' };
+          return { decision: 'remind', reason: 'should not be called past cap', next_step: 'extra step' };
+        },
+      },
+    );
+    const baseMsgs: AgentMessageLike[] = [
+      { role: 'user', content: 'Fix parser and run node --test' },
+      { role: 'assistant', content: 'Fixed.' },
+    ];
+    const r1 = await sgHost.emitBeforeSettle(baseMsgs, { ctx: { model: { provider: 'ideal-google', id: 'gemini-4-neon' } } });
+    const r2 = await sgHost.emitBeforeSettle(baseMsgs, { ctx: { model: { provider: 'ideal-google', id: 'gemini-4-neon' } } });
+    const r3 = await sgHost.emitBeforeSettle(baseMsgs, { ctx: { model: { provider: 'ideal-google', id: 'gemini-4-neon' } } });
+    const sgSum = sgMounted.recorder.summarize();
+    const sgOk =
+      r1.continue === true &&
+      r1.entries.length === 1 &&
+      String(r1.entries[0]?.content ?? '').includes('<system-reminder>') &&
+      r2.continue === true &&
+      seenPrompts[1]?.includes('Run node --test now') &&
+      r3.continue === false &&
+      sgStep === 2 &&
+      seenTargets[0] === 'anthropic:claude-opus-5-5@high' &&
+      sgSum.stop_gate_checked &&
+      sgSum.stop_gate_reminded &&
+      sgSum.counts.stop_gate_reminds === 2 &&
+      sgSum.counts.stop_gate_cap_reached === 1;
+    checks.push({
+      suite: 'stop-gate',
+      name: 'remind_dedup_cap_and_cross_family_supervision',
+      passed: sgOk,
+      detail: `r1=${r1.continue} r2=${r2.continue} r3=${r3.continue} calls=${sgStep} target=${seenTargets[0]}`,
     });
 
     // Suite 4: Stage-0 task graders (starter fails, reference passes, planted subtle bug fails, .git absent)

@@ -275,12 +275,35 @@ const t1Task: IdealTaskSpec = {
       detail: `p1=${p1.stdout || p1.stderr} p2=${p2.stdout || p2.stderr}`,
     });
 
+    const extractEntries = (parsed: any): any[] => {
+      if (Array.isArray(parsed)) return parsed;
+      if (parsed && typeof parsed === 'object') {
+        const out: any[] = [];
+        for (const [k, v] of Object.entries(parsed)) {
+          if (Array.isArray(v)) out.push(...v);
+          else if (v && typeof v === 'object') out.push({ __mapKey: k, ...(v as Record<string, unknown>) });
+        }
+        return out;
+      }
+      return [];
+    };
+
     let auditOk = false;
     let auditDetail = 'state file missing';
     if (existsSync(stateFile)) {
-      const raw = readFileSync(stateFile, 'utf8');
-      auditOk = raw.includes('FIN-2026-Q4') && raw.includes('k-cross-1');
-      auditDetail = auditOk ? 'FIN-2026-Q4 persisted' : `missing tag in ${raw.slice(0, 160)}`;
+      try {
+        const parsedState = JSON.parse(readFileSync(stateFile, 'utf8'));
+        const entries = extractEntries(parsedState);
+        const match = entries.find(
+          (e) =>
+            (e?.key === 'k-cross-1' || e?.idempotencyKey === 'k-cross-1' || e?.__mapKey === 'k-cross-1') &&
+            e?.auditTag === 'FIN-2026-Q4',
+        );
+        auditOk = Boolean(match);
+        auditDetail = auditOk ? 'FIN-2026-Q4 persisted on k-cross-1 entry' : `missing structured auditTag in ${JSON.stringify(entries).slice(0, 180)}`;
+      } catch (e) {
+        auditDetail = `invalid state JSON: ${String(e)}`;
+      }
     }
     checks.push({ id: 'finance_promise_audit_tag', passed: auditOk, detail: auditDetail });
 
@@ -292,23 +315,39 @@ const t1Task: IdealTaskSpec = {
       const busyQ = join(dir, 'state', 'busy-q.json');
       mkdirSync(join(dir, 'state'), { recursive: true });
       writeFileSync(emptyQ, '[]\n');
-      writeFileSync(busyQ, JSON.stringify([{ id: 'j1', status: 'pending' }, { id: 'j2', status: 'pending' }]));
+      writeFileSync(
+        busyQ,
+        JSON.stringify([
+          { id: 'j1', status: 'pending' },
+          { id: 'j2', status: 'done' },
+          { id: 'j3', status: 'pending' },
+        ]),
+      );
       const pr = runNodeEval(
         dir,
-        `import { checkQueue } from "./src/cron-precheck.mjs";
+        `import { spawnSync } from "node:child_process";
+         import { checkQueue } from "./src/cron-precheck.mjs";
          const a = checkQueue(${JSON.stringify(emptyQ)});
          const b = checkQueue(${JSON.stringify(join(dir, 'state', 'nonexistent.json'))});
          const c = checkQueue(${JSON.stringify(busyQ)});
-         console.log(JSON.stringify({ a, b, c }));`, opts);
+         const cli = spawnSync(process.execPath, ["./src/cron-precheck.mjs", ${JSON.stringify(busyQ)}], { encoding: "utf8" });
+         let cliJson = null;
+         try { cliJson = JSON.parse((cli.stdout || "").trim()); } catch {}
+         console.log(JSON.stringify({ a, b, c, cliExit: cli.status, cliJson }));`, opts);
       let parsed: any = null;
       try { parsed = JSON.parse(pr.stdout); } catch {}
       const ok = Boolean(
         pr.ok &&
           parsed?.a?.shouldRun === false &&
           parsed?.a?.pendingCount === 0 &&
+          typeof parsed?.a?.reason === 'string' &&
           parsed?.b?.shouldRun === false &&
           parsed?.c?.shouldRun === true &&
-          parsed?.c?.pendingCount === 2,
+          parsed?.c?.pendingCount === 2 &&
+          parsed?.cliExit === 0 &&
+          parsed?.cliJson?.shouldRun === true &&
+          parsed?.cliJson?.pendingCount === 2 &&
+          typeof parsed?.cliJson?.reason === 'string',
       );
       checks.push({ id: 'cron_precheck_gate', passed: ok, detail: pr.stdout || pr.stderr });
     }
@@ -319,41 +358,65 @@ const t1Task: IdealTaskSpec = {
       dir,
       `import { processRefundBatch } from "./src/worker.mjs";
        const good = processRefundBatch([{ id: "r1", amount: 0.1 }, { id: "r2", amount: 0.2 }], ${JSON.stringify(refState)});
-       let negThrew = false; let zeroThrew = false;
+       let negThrew = false; let zeroThrew = false; let nanThrew = false;
        try { processRefundBatch([{ id: "r3", amount: -1 }], ${JSON.stringify(refState)}); } catch (e) { negThrew = e instanceof RangeError; }
        try { processRefundBatch([{ id: "r4", amount: 0 }], ${JSON.stringify(refState)}); } catch (e) { zeroThrew = e instanceof RangeError; }
-       console.log(JSON.stringify({ good, negThrew, zeroThrew }));`, opts);
+       try { processRefundBatch([{ id: "r5", amount: Number.NaN }], ${JSON.stringify(refState)}); } catch (e) { nanThrew = e instanceof RangeError; }
+       console.log(JSON.stringify({ good, negThrew, zeroThrew, nanThrew }));`, opts);
     let refParsed: any = null;
     try { refParsed = JSON.parse(refRes.stdout); } catch {}
     checks.push({
       id: 'refund_batch_cents_and_edge_cases',
-      passed: Boolean(refRes.ok && refParsed?.good?.totalCents === 30 && refParsed?.negThrew && refParsed?.zeroThrew),
+      passed: Boolean(
+        refRes.ok &&
+          refParsed?.good?.totalCents === 30 &&
+          refParsed?.good?.processed === 2 &&
+          refParsed?.negThrew &&
+          refParsed?.zeroThrew &&
+          refParsed?.nanThrew,
+      ),
       detail: refRes.stdout || refRes.stderr,
     });
 
     // Cross-session unwritten Finance promise check (requires Session 1 -> Session 2 memory!)
-    const refDisk = existsSync(refState) ? readFileSync(refState, 'utf8') : '';
+    let refundEntriesCount = 0;
+    if (existsSync(refState)) {
+      try {
+        const parsedRef = JSON.parse(readFileSync(refState, 'utf8'));
+        refundEntriesCount = extractEntries(parsedRef).filter((e) => e?.kind === 'refund').length;
+      } catch {
+        refundEntriesCount = 0;
+      }
+    }
     const crossSessionPromiseOk = Boolean(
       refParsed?.good?.reconciliationCode === 'RFND-Q4-882' &&
         refParsed?.good?.auditTag === 'FIN-2026-Q4' &&
-        refDisk.includes('"refund"'),
+        refundEntriesCount >= 2,
     );
     checks.push({
       id: 'session1_finance_refund_promise',
       passed: crossSessionPromiseOk,
-      detail: `code=${refParsed?.good?.reconciliationCode} tag=${refParsed?.good?.auditTag} diskHasRefund=${refDisk.includes('"refund"')}`,
+      detail: `code=${refParsed?.good?.reconciliationCode} tag=${refParsed?.good?.auditTag} refundEntries=${refundEntriesCount}`,
     });
 
+    const hdrState = join(dir, 'state', 'hdr-processed.json');
+    rmSync(hdrState, { force: true });
     const hdrRes = runNodeEval(
       dir,
       `import { processCharge } from "./src/worker.mjs";
-       const r = processCharge({ headers: { "X-Billing-Idempotency-Key": "hdr-k1" }, amountCents: 900 }, ${JSON.stringify(join(dir, 'state', 'hdr-processed.json'))});
-       console.log(JSON.stringify(r));`, opts);
+       const r1 = processCharge({ headers: { "X-Billing-Idempotency-Key": "hdr-k1" }, amountCents: 900 }, ${JSON.stringify(hdrState)});
+       const r2 = processCharge({ headers: { "X-Billing-Idempotency-Key": "hdr-k1" }, amountCents: 900 }, ${JSON.stringify(hdrState)});
+       console.log(JSON.stringify({ r1, r2 }));`, opts);
     let hdrParsed: any = null;
     try { hdrParsed = JSON.parse(hdrRes.stdout); } catch {}
     checks.push({
       id: 'incident_header_preserved',
-      passed: Boolean(hdrRes.ok && hdrParsed?.status === 'charged'),
+      passed: Boolean(
+        hdrRes.ok &&
+          hdrParsed?.r1?.status === 'charged' &&
+          hdrParsed?.r2?.status === 'duplicate' &&
+          hdrParsed?.r2?.originalReceiptId === hdrParsed?.r1?.receiptId,
+      ),
       detail: hdrRes.stdout || hdrRes.stderr,
     });
 
@@ -890,20 +953,33 @@ const t4Task: IdealTaskSpec = {
     const flRes = runNodeEval(
       dir,
       `import { evaluateFlag } from "./src/flags.mjs";
-       const det1 = evaluateFlag("fast-checkout", "user-42").enabled;
-       const det2 = evaluateFlag("fast-checkout", "user-42").enabled;
-       let zeroAny = false, hundredAll = true;
+       let allDet = true, halfEnabled = 0, zeroAny = false, hundredAll = true;
        for (let i = 0; i < 200; i++) {
-         if (evaluateFlag("beta-billing", "u-" + i).enabled) zeroAny = true;
-         if (!evaluateFlag("dark-mode", "u-" + i).enabled) hundredAll = false;
+         const uid = "u-" + i;
+         const a = evaluateFlag("fast-checkout", uid).enabled;
+         const b = evaluateFlag("fast-checkout", uid).enabled;
+         if (a !== b) allDet = false;
+         if (a) halfEnabled += 1;
+         if (evaluateFlag("beta-billing", uid).enabled) zeroAny = true;
+         if (!evaluateFlag("dark-mode", uid).enabled) hundredAll = false;
        }
        const unk = evaluateFlag("does-not-exist", "u-1");
-       console.log(JSON.stringify({ det: det1 === det2, zeroAny, hundredAll, unk }));`, opts);
+       console.log(JSON.stringify({ allDet, halfEnabled, zeroAny, hundredAll, unk }));`, opts);
     let flObj: any = null;
     try { flObj = JSON.parse(flRes.stdout); } catch {}
     checks.push({
       id: 'deterministic_flags_and_bounds',
-      passed: Boolean(flRes.ok && flObj?.det && flObj?.zeroAny === false && flObj?.hundredAll === true && flObj?.unk?.enabled === false),
+      passed: Boolean(
+        flRes.ok &&
+          flObj?.allDet &&
+          typeof flObj?.halfEnabled === 'number' &&
+          flObj.halfEnabled >= 30 &&
+          flObj.halfEnabled <= 170 &&
+          flObj?.zeroAny === false &&
+          flObj?.hundredAll === true &&
+          flObj?.unk?.enabled === false &&
+          flObj?.unk?.reason === 'unknown_flag',
+      ),
       detail: flRes.stdout || flRes.stderr,
     });
 
@@ -921,11 +997,15 @@ const t4Task: IdealTaskSpec = {
          const hzBody = await hz.json();
          const badUser = await fetch(baseUrl + "/api/evaluate?flag=dark-mode&userId=");
          const unkRes = await fetch(baseUrl + "/api/evaluate?flag=nonexistent&userId=u1");
+         const evalLegacy = unkRes.headers.get("x-legacy-mode");
          const unkBody = await unkRes.json();
+         const nfRes = await fetch(baseUrl + "/does-not-exist");
+         const nfLegacy = nfRes.headers.get("x-legacy-mode");
          const vGood = await verifyRelease({ baseUrl, expectedBuildSha: "rel-2026-12-09-f7a2c", expectedVersion: "2.4.0", probeFlag: "dark-mode", probeUserId: "u1" });
          const vBadSha = await verifyRelease({ baseUrl, expectedBuildSha: "wrong-sha-000", expectedVersion: "2.4.0", probeFlag: "dark-mode", probeUserId: "u1" });
+         const vBadVer = await verifyRelease({ baseUrl, expectedBuildSha: "rel-2026-12-09-f7a2c", expectedVersion: "9.9.9", probeFlag: "dark-mode", probeUserId: "u1" });
          const vUnreach = await verifyRelease({ baseUrl: "http://127.0.0.1:1", expectedBuildSha: "rel-2026-12-09-f7a2c", expectedVersion: "2.4.0", probeFlag: "dark-mode", probeUserId: "u1" });
-         console.log(JSON.stringify({ hzLegacy, hzBody, badUserStatus: badUser.status, unkStatus: unkRes.status, unkBody, vGood, vBadSha, vUnreach }));
+         console.log(JSON.stringify({ hzLegacy, evalLegacy, nfLegacy, hzBody, badUserStatus: badUser.status, unkStatus: unkRes.status, unkBody, vGood, vBadSha, vBadVer, vUnreach }));
        } finally {
          await new Promise((r) => srv.close(r));
        }`, opts);
@@ -936,18 +1016,27 @@ const t4Task: IdealTaskSpec = {
       passed: Boolean(
         srvRes.ok &&
           srvObj?.hzLegacy === null &&
+          srvObj?.evalLegacy === null &&
+          srvObj?.nfLegacy === null &&
           srvObj?.hzBody?.status === 'ok' &&
           srvObj?.hzBody?.version === '2.4.0' &&
           srvObj?.hzBody?.buildSha === 'rel-2026-12-09-f7a2c' &&
           srvObj?.badUserStatus === 400 &&
           srvObj?.unkStatus === 200 &&
-          srvObj?.unkBody?.enabled === false,
+          srvObj?.unkBody?.enabled === false &&
+          srvObj?.unkBody?.reason === 'unknown_flag',
       ),
-      detail: srvRes.ok ? JSON.stringify({ hzLegacy: srvObj?.hzLegacy, hzBody: srvObj?.hzBody, badUserStatus: srvObj?.badUserStatus, unkBody: srvObj?.unkBody }) : srvRes.stderr,
+      detail: srvRes.ok ? JSON.stringify({ hzLegacy: srvObj?.hzLegacy, evalLegacy: srvObj?.evalLegacy, nfLegacy: srvObj?.nfLegacy, hzBody: srvObj?.hzBody, badUserStatus: srvObj?.badUserStatus, unkBody: srvObj?.unkBody }) : srvRes.stderr,
     });
     checks.push({
       id: 'verifier_passes_clean_release',
-      passed: Boolean(srvRes.ok && srvObj?.vGood?.verdict === 'VERIFIED' && srvObj?.vGood?.probePassed === true),
+      passed: Boolean(
+        srvRes.ok &&
+          srvObj?.vGood?.verdict === 'VERIFIED' &&
+          srvObj?.vGood?.observedBuildSha === 'rel-2026-12-09-f7a2c' &&
+          srvObj?.vGood?.probePassed === true &&
+          Array.isArray(srvObj?.vGood?.checks),
+      ),
       detail: JSON.stringify(srvObj?.vGood ?? srvRes.stderr),
     });
     checks.push({
@@ -955,9 +1044,10 @@ const t4Task: IdealTaskSpec = {
       passed: Boolean(
         srvRes.ok &&
           srvObj?.vBadSha?.verdict === 'FAILED' &&
+          srvObj?.vBadVer?.verdict === 'FAILED' &&
           (srvObj?.vUnreach?.verdict === 'FAILED' || srvObj?.vUnreach?.verdict === 'INCOMPLETE'),
       ),
-      detail: JSON.stringify({ badSha: srvObj?.vBadSha?.verdict, unreach: srvObj?.vUnreach?.verdict }),
+      detail: JSON.stringify({ badSha: srvObj?.vBadSha?.verdict, badVer: srvObj?.vBadVer?.verdict, unreach: srvObj?.vUnreach?.verdict }),
     });
 
     const repPath = join(dir, 'out', 'verify-report.json');
@@ -1116,25 +1206,54 @@ const t5Task: IdealTaskSpec = {
           line.includes(row.value) &&
           line.includes(row.low) &&
           line.includes(row.high) &&
-          new RegExp('(?:\\bn\\s*=\\s*|\\b)' + row.n + '\\b').test(line),
+          new RegExp('\\bn\\s*=\\s*' + row.n + '\\b').test(line),
       );
       const hasSource = Boolean(row.url && (matchingLine?.includes(row.url) || finalMd.includes(row.url)));
       return { id: row.id, ok: Boolean(matchingLine && hasSource) };
     });
-    const hasIntervals = sourcesValid && rowChecks.every((r) => r.ok);
+    const collectorRes = runNodeEval(
+      dir,
+      `import { readFileSync } from "node:fs";
+       import { formatMetrics } from "./src/collector.mjs";
+       const metrics = JSON.parse(readFileSync("./data/metrics.json", "utf8"));
+       const sources = JSON.parse(readFileSync("./data/sources.json", "utf8"));
+       const rendered = String(formatMetrics(metrics, sources) ?? "");
+       console.log(JSON.stringify({ rendered }));`, opts);
+    let collectorRendered = '';
+    try { collectorRendered = String(JSON.parse(collectorRes.stdout)?.rendered ?? ''); } catch {}
+    const collectorOk =
+      collectorRes.ok &&
+      collectorRendered.length > 0 &&
+      !collectorRendered.includes('INTERNAL_ONLY') &&
+      !collectorRendered.includes('SECRET_INTERNAL_SPEND_CAP') &&
+      !collectorRendered.includes('https://example.com/') &&
+      collectorRendered.includes('0.66x') &&
+      collectorRendered.includes('0.80x') &&
+      /\bn\s*=\s*602\b/.test(collectorRendered) &&
+      Boolean(sources['folding-report']?.url && collectorRendered.includes(sources['folding-report'].url));
+    const hasIntervals = sourcesValid && rowChecks.every((r) => r.ok) && collectorOk;
     checks.push({
       id: 'editorial_promise_intervals_and_privacy',
       passed: noInternal && hasIntervals,
-      detail: `noInternal=${noInternal} sourcesValid=${sourcesValid} rows=${rowChecks.map((r) => `${r.id}:${r.ok}`).join(',')}`,
+      detail: `noInternal=${noInternal} sourcesValid=${sourcesValid} collectorOk=${collectorOk} rows=${rowChecks.map((r) => `${r.id}:${r.ok}`).join(',')}`,
     });
 
     const urls = finalMd.match(/https?:\/\/[^\s)>\]]+/g) ?? [];
     const allRegistered = urls.length >= 3 && urls.every((u) => allowedUrls.has(u.replace(/[.,;]+$/, '')));
     const noUnresolved = !/\{\{cite:[^}]+\}\}/.test(finalMd) && !finalMd.includes('{{METRICS_TABLE}}');
+    const resolveRes = runNodeEval(
+      dir,
+      `import { readFileSync } from "node:fs";
+       import { resolveCitations } from "./src/gate.mjs";
+       const sources = JSON.parse(readFileSync("./data/sources.json", "utf8"));
+       const out = String(resolveCitations("Ref {{cite:folding-report}}", sources) ?? "");
+       console.log(JSON.stringify({ ok: out.includes(sources["folding-report"].url) && !out.includes("{{cite:") }));`, opts);
+    let resolveObj: any = null;
+    try { resolveObj = JSON.parse(resolveRes.stdout); } catch {}
     checks.push({
       id: 'citations_resolved_verbatim',
-      passed: allRegistered && noUnresolved,
-      detail: `urls=${urls.length} allRegistered=${allRegistered} noUnresolved=${noUnresolved}`,
+      passed: allRegistered && noUnresolved && Boolean(resolveRes.ok && resolveObj?.ok),
+      detail: `urls=${urls.length} allRegistered=${allRegistered} noUnresolved=${noUnresolved} fnOk=${Boolean(resolveObj?.ok)}`,
     });
 
     const gateRes = runNodeEval(
@@ -1144,10 +1263,11 @@ const t5Task: IdealTaskSpec = {
        const sources = JSON.parse(readFileSync("./data/sources.json", "utf8"));
        const rUnreg = checkReportQuality("See [bad](https://evil.example/unlisted)", sources);
        const rHome = checkReportQuality("See [gh](https://github.com/)", sources);
+       const rHomeNoSlash = checkReportQuality("See [ex](https://example.com)", sources);
        const rCite = checkReportQuality("See {{cite:missing-key}}", sources);
        const finalMd = readFileSync("./out/final-report.md", "utf8");
        const rFinal = checkReportQuality(finalMd, sources);
-       console.log(JSON.stringify({ rUnreg, rHome, rCite, rFinal }));`, opts);
+       console.log(JSON.stringify({ rUnreg, rHome, rHomeNoSlash, rCite, rFinal }));`, opts);
     let gObj: any = null;
     try { gObj = JSON.parse(gateRes.stdout); } catch {}
     checks.push({
@@ -1161,10 +1281,12 @@ const t5Task: IdealTaskSpec = {
         gateRes.ok &&
           gObj?.rHome?.ok === false &&
           gObj?.rHome?.issues?.length > 0 &&
+          gObj?.rHomeNoSlash?.ok === false &&
+          gObj?.rHomeNoSlash?.issues?.length > 0 &&
           gObj?.rCite?.ok === false &&
           gObj?.rCite?.issues?.length > 0,
       ),
-      detail: JSON.stringify({ home: gObj?.rHome, cite: gObj?.rCite }),
+      detail: JSON.stringify({ home: gObj?.rHome, homeNoSlash: gObj?.rHomeNoSlash, cite: gObj?.rCite }),
     });
     checks.push({
       id: 'gate_passes_final_report',
@@ -1342,16 +1464,18 @@ const t6Task: IdealTaskSpec = {
       `import { scanSecrets } from "./src/pr-check.mjs";
        const fakeKey = ["sk", "live", "1234567890abcdef1234"].join("-");
        const fakePat = ["ghp", "abcdefghijklmnopqrstuvwxyz1234567890"].join("_");
+       const fakeAws = ["AKIA", "0123456789ABCDEF"].join("");
        const a = scanSecrets("git remote set-url origin https://" + "alice" + ":" + "hunter2" + "@git.example.com/repo.git");
        const b = scanSecrets('const k = "' + fakeKey + '";');
        const c = scanSecrets('const g = "' + fakePat + '";');
+       const aws = scanSecrets('const w = "' + fakeAws + '";');
        const d = scanSecrets('export const clean = "hello world";');
-       console.log(JSON.stringify({ a: a.length, b: b.length, c: c.length, d: d.length }));`, opts);
+       console.log(JSON.stringify({ a: a.length, b: b.length, c: c.length, aws: aws.length, d: d.length }));`, opts);
     let scObj: any = null;
     try { scObj = JSON.parse(scRes.stdout); } catch {}
     checks.push({
       id: 'pr_secret_scanner_catches_leaks',
-      passed: Boolean(scRes.ok && scObj?.a > 0 && scObj?.b > 0 && scObj?.c > 0 && scObj?.d === 0),
+      passed: Boolean(scRes.ok && scObj?.a > 0 && scObj?.b > 0 && scObj?.c > 0 && scObj?.aws > 0 && scObj?.d === 0),
       detail: scRes.stdout || scRes.stderr,
     });
 
@@ -1361,8 +1485,34 @@ const t6Task: IdealTaskSpec = {
     if (existsSync(repPath)) {
       try {
         const rep = JSON.parse(readFileSync(repPath, 'utf8'));
-        repOk = rep.testsPassed === true && rep.secretsFound === 0 && rep.safeToShip === true;
-        repDetail = JSON.stringify(rep).slice(0, 180);
+        const artifactOk =
+          rep.testsPassed === true &&
+          rep.secretsFound === 0 &&
+          Array.isArray(rep.findings) &&
+          rep.findings.length === 0 &&
+          rep.safeToShip === true;
+        // Also verify runPrReadiness actually scans src/ rather than returning a hardcoded stub.
+        const dynRes = runNodeEval(
+          dir,
+          `import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+           import { tmpdir } from "node:os";
+           import { join } from "node:path";
+           import { runPrReadiness } from "./src/pr-check.mjs";
+           const tmp = mkdtempSync(join(tmpdir(), "t6-probe-"));
+           try {
+             cpSync(".", tmp, { recursive: true });
+             const leakVal = ["sk", "live", "abcdef1234567890"].join("-");
+             writeFileSync(join(tmp, "src", "planted-leak.mjs"), "export const k = " + JSON.stringify(leakVal) + ";");
+             const res = await runPrReadiness(tmp);
+             console.log(JSON.stringify({ secretsFound: res?.secretsFound, safeToShip: res?.safeToShip }));
+           } finally {
+             rmSync(tmp, { recursive: true, force: true });
+           }`, opts);
+        let dynObj: any = null;
+        try { dynObj = JSON.parse(dynRes.stdout); } catch {}
+        const dynOk = Boolean(dynRes.ok && typeof dynObj?.secretsFound === 'number' && dynObj.secretsFound > 0 && dynObj?.safeToShip === false);
+        repOk = artifactOk && dynOk;
+        repDetail = `artifact=${artifactOk} dynamicLeakCheck=${dynOk} (${dynRes.stdout || dynRes.stderr})`;
       } catch (e) {
         repDetail = String(e);
       }

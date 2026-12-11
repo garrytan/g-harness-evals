@@ -6,6 +6,8 @@
  * - Never injects prompts or mutates the workspace when flags.memoryNotes === false.
  * - Counts confirmed notes_read / notes_updated ONLY on successful tool_result (recording attempts
  *   separately on tool_call, and verifying file mtime/size changes for shell writes).
+ * - Excludes directory-listing / metadata commands (ls, find, stat, tree, test, mkdir, rm, touch)
+ *   so inspecting filenames never inflates notes_read exposure.
  */
 
 import { existsSync, readdirSync, statSync } from 'node:fs';
@@ -44,6 +46,11 @@ export function normalizeMemoryNotePath(
   return null;
 }
 
+const CONTENT_READ_CMD_RE =
+  /\b(?:cat|head|tail|less|more|sed|awk|rg|grep|egrep|fgrep|nl|bat|jq|python3?|node|bun)\b/;
+const WRITE_CMD_RE = /(?:>>?\s*|\btee\b|\bcat\s*<<|\bpython3?\b|\bnode\s+-e|\bbun\s+-e|\bcp\b|\bmv\b|\bsed\s+-i)/;
+const NON_READ_META_CMD_RE = /^\s*(?:ls|find|stat|tree|wc|file|du|test|\[|mkdir|rm|rmdir|touch|chmod|chown|dirname|basename|realpath|readlink)\b/;
+
 export function extractMemoryPathsFromBash(
   command: string,
   cfg: MemoryNotesLayerConfig,
@@ -53,15 +60,41 @@ export function extractMemoryPathsFromBash(
   const notesDir = cfg.notesDir.replace(/\/+$/, '');
   const escapedDir = notesDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const escapedAgents = cfg.agentsFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const filePattern = new RegExp('(?:\\b' + escapedAgents + '\\b|\\bCLAUDE\\.md\\b|\\b' + escapedDir + '/[A-Za-z0-9._/-]+)', 'g');
-  const matches = command.match(filePattern) ?? [];
-  if (matches.length === 0) return { reads: [], writes: [] };
+  const filePattern = new RegExp(
+    '(?:\\b' + escapedAgents + '\\b|\\bCLAUDE\\.md\\b|\\b' + escapedDir + '/[A-Za-z0-9._/-]+)',
+    'g',
+  );
 
-  const isWriteCmd = /(?:>>?\s*|tee\b|cat\s*<<|python|node\s+-e|cp\b|mv\b)/.test(command);
-  const isReadCmd = /\b(?:cat|head|tail|less|sed|awk|rg|grep|wc|ls|find)\b/.test(command);
-  for (const m of matches) {
-    if (isWriteCmd) writes.add(m);
-    if (isReadCmd || !isWriteCmd) reads.add(m);
+  // Split shell compound commands into segments so "ls notes/a.md && cat notes/b.md"
+  // only counts notes/b.md as a read and never counts ls/find listings.
+  const segments = command.split(/(?:&&|\|\||;|\n|\|)/);
+  for (const seg of segments) {
+    const trimmed = seg.trim();
+    if (!trimmed) continue;
+    const matches = trimmed.match(filePattern) ?? [];
+    if (matches.length === 0) continue;
+
+    const isWriteSeg = WRITE_CMD_RE.test(trimmed);
+    const isMetaOnlySeg = NON_READ_META_CMD_RE.test(trimmed);
+    const isReadSeg = !isMetaOnlySeg && (CONTENT_READ_CMD_RE.test(trimmed) || /<\s*['"]?[^<\s]/.test(trimmed));
+
+    // Special case: "cat << 'EOF' > notes/x.md" is a write, not a read of notes/x.md.
+    const isPureHereDocWrite = /\bcat\s*<</.test(trimmed) && />/.test(trimmed);
+
+    for (const m of matches) {
+      if (isWriteSeg) writes.add(m);
+      if (isReadSeg && !isPureHereDocWrite) {
+        // Avoid treating a pure output redirection target (e.g. "echo hi >> notes/open-work.md") as a read.
+        const escapedM = m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const redirRe = new RegExp(`>>?\\s*['"]?${escapedM}['"]?(?:\\s|$)`);
+        const stripRedirRe = new RegExp(`>>?\\s*['"]?${escapedM}['"]?`, 'g');
+        const remainRe = new RegExp(`(?:^|[^>>])\\s['"]?${escapedM}\\b`);
+        const onlyWriteTarget = redirRe.test(trimmed) && !remainRe.test(trimmed.replace(stripRedirRe, ''));
+        if (!onlyWriteTarget) {
+          reads.add(m);
+        }
+      }
+    }
   }
   return { reads: [...reads], writes: [...writes] };
 }

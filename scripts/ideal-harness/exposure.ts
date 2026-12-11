@@ -2,10 +2,11 @@
  * Deterministic exposure instrumentation for Ideal Harness layers.
  *
  * Writes append-only JSONL events and aggregates them into exact boolean + count metrics:
- *   folding_triggered, unfold_called, gskills_resolved, notes_read, lean_review_ran
+ *   folding_triggered, unfold_called, gskills_resolved, notes_read, lean_review_ran,
+ *   stop_gate_checked, stop_gate_reminded
  */
 
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type {
   ExposureEvent,
@@ -119,11 +120,13 @@ export function aggregateExposureEvents(
     gskills: 0,
     memory_notes: 0,
     lean_review: 0,
+    stop_gate: 0,
   };
 
   let foldEvents = 0;
   let foldedOutputs = 0;
   let tokensSavedEstimate = 0;
+  let foldingPrefixPreservedTurns = 0;
   let budgetWarnings = 0;
   let contextCompactCalls = 0;
   let unfoldCalls = 0;
@@ -134,6 +137,10 @@ export function aggregateExposureEvents(
   let notesReads = 0;
   let notesUpdates = 0;
   let leanReviewCalls = 0;
+  let stopGateCalls = 0;
+  let stopGateReminds = 0;
+  let stopGateErrors = 0;
+  let stopGateCapReached = 0;
 
   for (const ev of events) {
     if (ev.kind === 'extension_loaded' && Array.isArray(ev.detail.registered_tools)) {
@@ -145,6 +152,9 @@ export function aggregateExposureEvents(
       foldEvents += 1;
       foldedOutputs += Number(ev.detail.folded_now ?? 0) || 0;
       tokensSavedEstimate += Math.max(0, Number(ev.detail.tokens_saved ?? 0) || 0);
+      layerActivations.folding += 1;
+    } else if (ev.kind === 'folding_prefix_preserved') {
+      foldingPrefixPreservedTurns += Math.max(1, Number(ev.detail.turns ?? 1) || 1);
       layerActivations.folding += 1;
     } else if (ev.kind === 'budget_warning_triggered') {
       budgetWarnings += 1;
@@ -186,6 +196,16 @@ export function aggregateExposureEvents(
     } else if (ev.kind === 'lean_review_ran') {
       leanReviewCalls += 1;
       layerActivations.lean_review += 1;
+    } else if (ev.kind === 'stop_gate_checked') {
+      stopGateCalls += 1;
+      if (ev.detail.error) stopGateErrors += 1;
+      layerActivations.stop_gate += 1;
+    } else if (ev.kind === 'stop_gate_reminded') {
+      stopGateReminds += 1;
+      layerActivations.stop_gate += 1;
+    } else if (ev.kind === 'stop_gate_cap_reached') {
+      stopGateCapReached += 1;
+      layerActivations.stop_gate += 1;
     }
   }
 
@@ -197,6 +217,8 @@ export function aggregateExposureEvents(
     gskills_resolved: gskillsMatchedCalls > 0,
     notes_read: notesReads > 0,
     lean_review_ran: leanReviewCalls > 0,
+    stop_gate_checked: stopGateCalls > 0,
+    stop_gate_reminded: stopGateReminds > 0,
     budget_warning_triggered: budgetWarnings > 0,
     context_compact_called: contextCompactCalls > 0,
     notes_updated: notesUpdates > 0,
@@ -204,6 +226,7 @@ export function aggregateExposureEvents(
       fold_events: foldEvents,
       folded_outputs: foldedOutputs,
       tokens_saved_estimate: tokensSavedEstimate,
+      folding_prefix_preserved_turns: foldingPrefixPreservedTurns,
       budget_warnings: budgetWarnings,
       context_compact_calls: contextCompactCalls,
       unfold_calls: unfoldCalls,
@@ -214,6 +237,10 @@ export function aggregateExposureEvents(
       notes_reads: notesReads,
       notes_updates: notesUpdates,
       lean_review_calls: leanReviewCalls,
+      stop_gate_calls: stopGateCalls,
+      stop_gate_reminds: stopGateReminds,
+      stop_gate_errors: stopGateErrors,
+      stop_gate_cap_reached: stopGateCapReached,
     },
     unfold_ids: [...unfoldIds].sort(),
     gskills_matched_ids: [...gskillsMatchedIds].sort(),

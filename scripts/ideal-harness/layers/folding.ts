@@ -1,12 +1,18 @@
 /**
- * Layer 1 (--folding): Deterministic tool-output folding + unfold(id) + 85% budget warning
- * + model-called context_compact(summary, keep_recent).
+ * Layer 1 (--folding): Compaction-only append-only tool-output folding + unfold(id)
+ * + 85% tail budget cue + model-called context_compact(summary, keep_recent).
  *
- * Grounded in docs/recipes/context-folding.md and scripts/frontier-harbor/context-arms/{he-fold,he-ctxapi}:
- * - Zero LLM calls for folding.
- * - Per-session 0o700 private fold directory with strict session ownership on spill/unfold.
- * - Keeps the last keepSteps assistant tool-call steps whole.
- * - Never registers tools, directories, or hooks when flags.folding === false.
+ * Prefix-cache invariant:
+ * - NEVER mutates earlier conversation turns in place between compaction boundaries.
+ * - Between compactions, conversation history stays strictly append-only (byte-identical
+ *   prior prefix across turns) so provider prompt caches stay warm with zero cache_write churn.
+ * - Only folds/summarizes atomically at a real compaction boundary:
+ *     1. Estimated context reaches the compaction threshold (default >= 60% of budgetTokens),
+ *     2. The model explicitly calls context_compact(summary, keep_recent), or
+ *     3. The host emits session_before_compact / session_compact.
+ * - After a compaction boundary fires, hysteresis prevents immediate re-folding on the next turn.
+ * - Zero LLM calls for folding; per-session 0o700 private fold store with strict ownership checks.
+ * - Registers ZERO tools, directories, or hooks when flags.folding === false.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -154,6 +160,11 @@ export class FoldingController {
   private readonly folded = new Map<string, { id: string; digest: string }>();
   private readonly compacted = new Map<string, string>();
   private stagedCompact: { summary: string; keepRecent: number; callId: string } | null = null;
+  private pendingSessionCompact = false;
+  private epochCount = 0;
+  private preservedTurnCount = 0;
+  private recordedPreservedNotice = false;
+  private nextCompactionAtTokens: number;
   private cueing = false;
   private lastUsedTokens = 0;
 
@@ -163,6 +174,30 @@ export class FoldingController {
     private readonly recorder: ExposureRecorder,
   ) {
     this.store = createSessionFoldStore(sessionId, cfg.baseDir);
+    this.nextCompactionAtTokens = this.baseCompactionThresholdTokens;
+  }
+
+  get baseCompactionThresholdTokens(): number {
+    if (
+      typeof this.cfg.compactionThresholdTokens === 'number' &&
+      Number.isFinite(this.cfg.compactionThresholdTokens) &&
+      this.cfg.compactionThresholdTokens > 0
+    ) {
+      return Math.floor(this.cfg.compactionThresholdTokens);
+    }
+    return Math.floor(this.cfg.budgetTokens * this.cfg.triggerRatio);
+  }
+
+  get compactionThresholdTokens(): number {
+    return this.nextCompactionAtTokens;
+  }
+
+  get compactionEpoch(): number {
+    return this.epochCount;
+  }
+
+  get prefixPreservedTurns(): number {
+    return this.preservedTurnCount;
   }
 
   get isCueing(): boolean {
@@ -173,7 +208,14 @@ export class FoldingController {
     return this.lastUsedTokens;
   }
 
+  markCompactionBoundary(): void {
+    this.pendingSessionCompact = true;
+  }
+
   private applyExisting(messages: readonly AgentMessageLike[]): AgentMessageLike[] {
+    if (this.compacted.size === 0 && this.folded.size === 0) {
+      return [...messages];
+    }
     return messages.map((m) => {
       if (m.role !== 'toolResult' || typeof m.toolCallId !== 'string') return m;
       const comp = this.compacted.get(m.toolCallId);
@@ -188,10 +230,27 @@ export class FoldingController {
     });
   }
 
+  private updateNextCompactionThreshold(totalAfterTokens: number): void {
+    const base = this.baseCompactionThresholdTokens;
+    if (!this.cfg.compactionOnly) {
+      this.nextCompactionAtTokens = base;
+      return;
+    }
+    // Hysteresis: after a compaction boundary, remain strictly append-only until
+    // context either re-crosses base threshold or grows by >=25% of budget (capped at 92% ceiling).
+    const hysteresisStep = Math.max(1_000, Math.floor(this.cfg.budgetTokens * 0.25));
+    const ceiling = Math.max(base, Math.floor(this.cfg.budgetTokens * 0.92));
+    this.nextCompactionAtTokens = Math.min(ceiling, Math.max(base, totalAfterTokens + hysteresisStep));
+  }
+
   transformContext(messages: readonly AgentMessageLike[]): AgentMessageLike[] {
     let working = this.applyExisting(messages);
+    let boundaryTriggered = false;
 
+    // Explicit compaction boundary 1: model invoked context_compact(summary, keep_recent)
     if (this.stagedCompact) {
+      boundaryTriggered = true;
+      this.epochCount += 1;
       const { summary, keepRecent, callId } = this.stagedCompact;
       const beforeCompact = estimateMessageTokens(working);
       const openResults = working.filter(
@@ -213,6 +272,7 @@ export class FoldingController {
       working = this.applyExisting(messages);
       const afterCompact = estimateMessageTokens(working);
       this.recorder.record('context_compact_applied', 'folding', {
+        compaction_epoch: this.epochCount,
         cleared_now: drop.length,
         cleared_total: this.compacted.size,
         keep_recent: keepRecent,
@@ -220,21 +280,29 @@ export class FoldingController {
         tokens_after: afterCompact,
       });
       this.stagedCompact = null;
+      this.updateNextCompactionThreshold(afterCompact + this.cfg.overheadTokens);
     }
 
     const msgTokensBefore = estimateMessageTokens(working);
     const totalBefore = msgTokensBefore + this.cfg.overheadTokens;
-    const triggerAt = Math.floor(this.cfg.budgetTokens * this.cfg.triggerRatio);
+    const triggerAt = this.nextCompactionAtTokens;
     const room = Math.max(1_000, this.cfg.budgetTokens - this.cfg.overheadTokens);
     const targetMsgTokens = Math.floor(room * this.cfg.targetRatio);
 
-    if (totalBefore > triggerAt && msgTokensBefore > targetMsgTokens) {
+    const hasSessionCompact = this.pendingSessionCompact;
+    const crossedThreshold = totalBefore >= triggerAt && msgTokensBefore > targetMsgTokens;
+
+    // Compaction-only folding: fold ONLY when an actual compaction boundary fires
+    // (threshold crossed or explicit host compaction event), never mutating earlier turns mid-run.
+    if (hasSessionCompact || crossedThreshold) {
+      const triggerKind = hasSessionCompact ? 'session_compact' : 'threshold';
+      this.pendingSessionCompact = false;
       const keepIds = recentToolCallIds(messages, this.cfg.keepSteps);
       let foldedNow = 0;
       let runningTokens = msgTokensBefore;
 
       for (const m of messages) {
-        if (runningTokens <= targetMsgTokens) break;
+        if (!hasSessionCompact && runningTokens <= targetMsgTokens) break;
         if (m.role !== 'toolResult' || typeof m.toolCallId !== 'string') continue;
         if (this.folded.has(m.toolCallId) || this.compacted.has(m.toolCallId) || keepIds.has(m.toolCallId)) {
           continue;
@@ -250,9 +318,15 @@ export class FoldingController {
       }
 
       if (foldedNow > 0) {
+        boundaryTriggered = true;
+        this.epochCount += 1;
         working = this.applyExisting(messages);
         const msgTokensAfter = estimateMessageTokens(working);
         this.recorder.record('folding_triggered', 'folding', {
+          trigger: triggerKind,
+          compaction_only: this.cfg.compactionOnly,
+          compaction_epoch: this.epochCount,
+          threshold_tokens: triggerAt,
           folded_now: foldedNow,
           folded_total: this.folded.size,
           tokens_before: msgTokensBefore,
@@ -260,11 +334,29 @@ export class FoldingController {
           tokens_saved: Math.max(0, msgTokensBefore - msgTokensAfter),
           budget_tokens: this.cfg.budgetTokens,
         });
+        this.updateNextCompactionThreshold(msgTokensAfter + this.cfg.overheadTokens);
+      } else if (crossedThreshold) {
+        // Nothing eligible to fold right now; advance hysteresis so we stay append-only.
+        this.updateNextCompactionThreshold(totalBefore);
       }
     }
 
     this.lastUsedTokens = estimateMessageTokens(working) + this.cfg.overheadTokens;
     this.cueing = this.cfg.budgetTokens > 0 && this.lastUsedTokens >= Math.floor(this.cfg.budgetTokens * this.cfg.cueAt);
+
+    if (!boundaryTriggered) {
+      this.preservedTurnCount += 1;
+      if (!this.recordedPreservedNotice) {
+        this.recordedPreservedNotice = true;
+        this.recorder.record('folding_prefix_preserved', 'folding', {
+          turns: 1,
+          used_tokens: this.lastUsedTokens,
+          threshold_tokens: this.nextCompactionAtTokens,
+          budget_tokens: this.cfg.budgetTokens,
+        });
+      }
+    }
+
     return working;
   }
 
@@ -328,6 +420,11 @@ export function registerFoldingLayer(
     return { messages: next };
   });
 
+  pi.on('session_before_compact', () => {
+    controller.markCompactionBoundary();
+    return undefined;
+  });
+
   pi.on('tool_result', (event: { toolName: string; content: Array<{ type: string; text?: string }> }) => {
     if (!event || !Array.isArray(event.content)) return undefined;
     const updated = controller.maybeAppendBudgetCue(event.toolName, event.content);
@@ -342,7 +439,7 @@ export function registerFoldingLayer(
     name: 'unfold',
     label: 'unfold',
     description:
-      'Read in full a tool output that was folded to save context. Folded outputs say [folded <id>: ...]; pass that id.',
+      'Read in full a tool output that was folded at a compaction boundary. Folded outputs say [folded <id>: ...]; pass that id.',
     parameters: {
       type: 'object',
       properties: {
@@ -366,7 +463,7 @@ export function registerFoldingLayer(
     name: 'context_compact',
     label: 'context_compact',
     description:
-      'Free context space: clear all but your keep_recent newest tool outputs and keep your own summary instead. Write down every fact you still need (file paths, errors, decisions, remaining steps).',
+      'Trigger an explicit compaction boundary: clear all but your keep_recent newest tool outputs and keep your own summary instead. Write down every fact you still need (file paths, errors, decisions, remaining steps).',
     parameters: {
       type: 'object',
       properties: {
@@ -390,7 +487,12 @@ export function registerFoldingLayer(
         content: [
           {
             type: 'text',
-            text: 'Compaction staged (' + res.summaryChars + ' chars). Outputs older than your ' + res.keepRecent + ' newest will be cleared before the next model step.',
+            text:
+              'Compaction staged (' +
+              res.summaryChars +
+              ' chars). Outputs older than your ' +
+              res.keepRecent +
+              ' newest will be cleared at the next compaction boundary.',
           },
         ],
       };
