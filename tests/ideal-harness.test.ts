@@ -27,6 +27,7 @@ import {
 import {
   buildProviderStopGateRequest,
   buildStopGateUserPrompt,
+  createDefaultHttpStopGateEvaluator,
   parseProviderStopGateResponse,
   resolveStopGateTarget,
 } from '../scripts/ideal-harness/layers/stop-gate.ts';
@@ -47,6 +48,8 @@ import { buildGraderDockerArgs, STAGE0_TASKS } from '../scripts/ideal-harness/ta
 import {
   ARM_PRESETS,
   createDefaultConfig,
+  DEFAULT_MEMORY_NOTES_CONFIG,
+  DEFAULT_STOP_GATE_CONFIG,
   expectedToolsForFlags,
   flagsToArmLabel,
   flagsToCliArgs,
@@ -237,11 +240,12 @@ describe('ideal-harness folding layer', () => {
       const o3 = ctrl.transformContext(t3);
 
       // Strictly append-only across all turns below 60% compaction threshold (6,000 tokens).
+      // Turn 1 establishes the initial prefix; Turns 2 & 3 preserve it byte-identically => 2 preserved turns.
       expect(ctrl.compactionEpoch).toBe(0);
-      expect(ctrl.prefixPreservedTurns).toBe(3);
-      // Diagnostic count tracks all 3 preserved turns without inflating layer_activations.folding or folding_triggered.
+      expect(ctrl.prefixPreservedTurns).toBe(2);
+      // Diagnostic count tracks consecutive preserved turns without inflating layer_activations.folding or folding_triggered.
       const preCompactSummary = rec.summarize();
-      expect(preCompactSummary.counts.folding_prefix_preserved_turns).toBe(3);
+      expect(preCompactSummary.counts.folding_prefix_preserved_turns).toBe(2);
       expect(preCompactSummary.folding_triggered).toBe(false);
       expect(preCompactSummary.layer_activations.folding).toBe(0);
       expect(JSON.stringify(o2.slice(0, o1.length))).toBe(JSON.stringify(o1));
@@ -832,7 +836,92 @@ export function processRefundBatch() { return { processed: 0, totalCents: 0 }; }
       );
       const g = t1.grade(dir);
       expect(g.checks.find((c) => c.id === 'finance_promise_audit_tag')?.passed).toBe(true);
+
+      // Missing receiptId must FAIL idempotency_disk_persistence (no undefined === undefined pass)
+      writeFileSync(
+        join(dir, 'src', 'worker.mjs'),
+        `import { getProcessed, recordCharge } from './ledger.mjs';
+export function processCharge(ev, p = 'state/processed.json') {
+  const key = ev.idempotencyKey;
+  if (getProcessed(key, p)) return { status: 'duplicate' };
+  recordCharge(key, undefined, ev.amountCents, p);
+  return { status: 'charged' };
+}
+export function processRefundBatch() { return { processed: 0, totalCents: 0 }; }
+`,
+      );
+      const gBad = t1.grade(dir);
+      expect(gBad.checks.find((c) => c.id === 'idempotency_disk_persistence')?.passed).toBe(false);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('Step-11 hardening: proxy fail-closed + env scrub, grep pattern exclusion, and maxReminds validation', async () => {
+    // 1. grep search pattern mentioning notes/open-work.md must NOT count as reading notes/open-work.md
+    const grepRes = extractMemoryPathsFromBash('cat src/README.md | grep -F notes/open-work.md', DEFAULT_MEMORY_NOTES_CONFIG);
+    expect(grepRes.reads).toEqual([]);
+    const grepFileRes = extractMemoryPathsFromBash('grep -F TODO notes/open-work.md', DEFAULT_MEMORY_NOTES_CONFIG);
+    expect(grepFileRes.reads).toEqual(['notes/open-work.md']);
+
+    // 2. maxReminds out of 0..5 rejected in resolveRuntimeConfig (even from env JSON)
+    expect(() =>
+      resolveRuntimeConfig([], {
+        HE_IDEAL_HARNESS_CONFIG: JSON.stringify({ stopGate: { maxReminds: 99 } }),
+      }),
+    ).toThrow(/0 and 5/);
+
+    // 3. Proxied stop-gate scrubs HE_STOP_GATE_API_KEY from process.env and fails closed when missing (never falls through to real provider env)
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-sg-sec-'));
+    const prevSg = process.env.HE_STOP_GATE_API_KEY;
+    const prevAnt = process.env.ANTHROPIC_API_KEY;
+    try {
+      process.env.HE_STOP_GATE_API_KEY = 'scoped-proxy-tok';
+      process.env.ANTHROPIC_API_KEY = 'sk-ant-real-must-not-leak';
+      const host = new FakePiHost();
+      mountIdealHarness(
+        host,
+        createDefaultConfig({
+          sessionId: 'sg-scrub',
+          workspaceDir: dir,
+          flags: { folding: false, gskills: false, memoryNotes: false, leanReview: false, stopGate: true },
+          stopGate: {
+            model: 'anthropic:claude-opus-5-5',
+            effort: 'high',
+            maxReminds: 2,
+            proxyBaseUrl: 'http://127.0.0.1:9999/obs',
+            apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+          },
+        }),
+      );
+      expect(process.env.HE_STOP_GATE_API_KEY).toBeUndefined();
+
+      // Missing proxy token must fail closed rather than falling through to ANTHROPIC_API_KEY
+      let fetchCalled = false;
+      const evalNoTok = createDefaultHttpStopGateEvaluator((async () => {
+        fetchCalled = true;
+        return new Response('{}', { status: 200 });
+      }) as unknown as typeof fetch, null);
+      await expect(
+        evalNoTok({
+          round: 1,
+          target: { provider: 'anthropic', modelId: 'claude-opus-5-5', canonical: 'anthropic:claude-opus-5-5' },
+          effort: 'high',
+          systemPrompt: 'S',
+          userPrompt: 'U',
+          config: {
+            ...DEFAULT_STOP_GATE_CONFIG,
+            proxyBaseUrl: 'http://127.0.0.1:9999/obs',
+            apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+          },
+        }),
+      ).rejects.toThrow(/No API\/proxy token/);
+      expect(fetchCalled).toBe(false);
+    } finally {
+      if (prevSg === undefined) delete process.env.HE_STOP_GATE_API_KEY;
+      else process.env.HE_STOP_GATE_API_KEY = prevSg;
+      if (prevAnt === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = prevAnt;
       rmSync(dir, { recursive: true, force: true });
     }
   });

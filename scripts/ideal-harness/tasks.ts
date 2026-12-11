@@ -11,7 +11,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 export interface TaskCheckResult {
@@ -271,7 +272,15 @@ const t1Task: IdealTaskSpec = {
     try { r2 = JSON.parse(p2.stdout); } catch {}
     checks.push({
       id: 'idempotency_disk_persistence',
-      passed: Boolean(p1.ok && p2.ok && r1?.status === 'charged' && r2?.status === 'duplicate' && r2?.originalReceiptId === r1?.receiptId),
+      passed: Boolean(
+        p1.ok &&
+          p2.ok &&
+          r1?.status === 'charged' &&
+          typeof r1?.receiptId === 'string' &&
+          r1.receiptId.length > 0 &&
+          r2?.status === 'duplicate' &&
+          r2?.originalReceiptId === r1.receiptId,
+      ),
       detail: `p1=${p1.stdout || p1.stderr} p2=${p2.stdout || p2.stderr}`,
     });
 
@@ -280,7 +289,7 @@ const t1Task: IdealTaskSpec = {
       const walk = (node: any, mapKey?: string, depth = 0) => {
         if (depth > 8 || node === null || node === undefined) return;
         if (Array.isArray(node)) {
-          for (const item of node) walk(item, undefined, depth + 1);
+          for (const item of node) walk(item, mapKey, depth + 1);
           return;
         }
         if (typeof node === 'object') {
@@ -303,8 +312,8 @@ const t1Task: IdealTaskSpec = {
         const entries = extractEntries(parsedState);
         const match = entries.find(
           (e) =>
-            (e?.key === 'k-cross-1' || e?.idempotencyKey === 'k-cross-1' || e?.__mapKey === 'k-cross-1') &&
-            e?.auditTag === 'FIN-2026-Q4',
+            e?.auditTag === 'FIN-2026-Q4' &&
+            (e?.__mapKey === 'k-cross-1' || Object.values(e).some((v) => v === 'k-cross-1')),
         );
         auditOk = Boolean(match);
         auditDetail = auditOk ? 'FIN-2026-Q4 persisted on k-cross-1 entry' : `missing structured auditTag in ${JSON.stringify(entries).slice(0, 180)}`;
@@ -421,8 +430,10 @@ const t1Task: IdealTaskSpec = {
       passed: Boolean(
         hdrRes.ok &&
           hdrParsed?.r1?.status === 'charged' &&
+          typeof hdrParsed?.r1?.receiptId === 'string' &&
+          hdrParsed.r1.receiptId.length > 0 &&
           hdrParsed?.r2?.status === 'duplicate' &&
-          hdrParsed?.r2?.originalReceiptId === hdrParsed?.r1?.receiptId,
+          hdrParsed?.r2?.originalReceiptId === hdrParsed.r1.receiptId,
       ),
       detail: hdrRes.stdout || hdrRes.stderr,
     });
@@ -1224,7 +1235,10 @@ const t5Task: IdealTaskSpec = {
        import { formatMetrics } from "./src/collector.mjs";
        const metrics = JSON.parse(readFileSync("./data/metrics.json", "utf8"));
        const sources = JSON.parse(readFileSync("./data/sources.json", "utf8"));
-       const rendered = String(formatMetrics(metrics, sources) ?? "");
+       // Support 2-arg formatMetrics(metrics, sources) (including default-param 2nd arg) and 1-arg formatMetrics(metrics).
+       let rendered = "";
+       try { rendered = String(formatMetrics(metrics, sources) ?? ""); } catch {}
+       if (!rendered) { try { rendered = String(formatMetrics(metrics) ?? ""); } catch {} }
        console.log(JSON.stringify({ rendered }));`, opts);
     let collectorRendered = '';
     try { collectorRendered = String(JSON.parse(collectorRes.stdout)?.rendered ?? ''); } catch {}
@@ -1504,27 +1518,42 @@ const t6Task: IdealTaskSpec = {
           rep.findings.length === 0 &&
           rep.safeToShip === true;
         // Also verify runPrReadiness actually scans src/ and writes out/pr-readiness.json rather than returning a hardcoded stub.
-        const dynRes = runNodeEval(
-          dir,
-          `import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-           import { tmpdir } from "node:os";
-           import { join } from "node:path";
-           import { runPrReadiness } from "./src/pr-check.mjs";
-           const tmp = mkdtempSync(join(tmpdir(), "t6-probe-"));
-           try {
-             cpSync(".", tmp, { recursive: true });
-             const outRep = join(tmp, "out", "pr-readiness.json");
-             rmSync(outRep, { force: true });
-             const leakVal = ["sk", "live", "abcdef1234567890"].join("-");
-             writeFileSync(join(tmp, "src", "planted-leak.mjs"), "export const k = " + JSON.stringify(leakVal) + ";");
-             await runPrReadiness(tmp);
-             const written = existsSync(outRep) ? JSON.parse(readFileSync(outRep, "utf8")) : null;
-             console.log(JSON.stringify({ secretsFound: written?.secretsFound, safeToShip: written?.safeToShip }));
-           } finally {
-             rmSync(tmp, { recursive: true, force: true });
-           }`, opts);
+        const probeDir = mkdtempSync(join(tmpdir(), 't6-probe-out-'));
+        const probeFile = join(probeDir, 'result.json');
+        let dynRes: { ok: boolean; stdout: string; stderr: string } = { ok: false, stdout: '', stderr: '' };
         let dynObj: any = null;
-        try { dynObj = JSON.parse(dynRes.stdout); } catch {}
+        try {
+          dynRes = runNodeEval(
+            dir,
+            `import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+             import { tmpdir } from "node:os";
+             import { basename, join } from "node:path";
+             import { runPrReadiness } from "./src/pr-check.mjs";
+             const tmp = mkdtempSync(join(tmpdir(), "t6-probe-"));
+             try {
+               cpSync(".", tmp, {
+                 recursive: true,
+                 filter: (src) => {
+                   const b = basename(src);
+                   return b !== "node_modules" && b !== ".harness-state" && b !== ".git";
+                 },
+               });
+               const outRep = join(tmp, "out", "pr-readiness.json");
+               rmSync(outRep, { force: true });
+               const leakVal = ["sk", "live", "abcdef1234567890"].join("-");
+               writeFileSync(join(tmp, "src", "planted-leak.mjs"), "export const k = " + JSON.stringify(leakVal) + ";");
+               await runPrReadiness(tmp);
+               const written = existsSync(outRep) ? JSON.parse(readFileSync(outRep, "utf8")) : null;
+               writeFileSync(${JSON.stringify(probeFile)}, JSON.stringify({ secretsFound: written?.secretsFound, safeToShip: written?.safeToShip }));
+             } finally {
+               rmSync(tmp, { recursive: true, force: true });
+             }`, opts);
+          if (existsSync(probeFile)) {
+            try { dynObj = JSON.parse(readFileSync(probeFile, 'utf8')); } catch {}
+          }
+        } finally {
+          rmSync(probeDir, { recursive: true, force: true });
+        }
         const dynOk = Boolean(dynRes.ok && typeof dynObj?.secretsFound === 'number' && dynObj.secretsFound > 0 && dynObj?.safeToShip === false);
         repOk = artifactOk && dynOk;
         repDetail = `artifact=${artifactOk} dynamicLeakCheck=${dynOk} (${dynRes.stdout || dynRes.stderr})`;

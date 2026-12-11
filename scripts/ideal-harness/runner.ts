@@ -119,6 +119,7 @@ export interface ArmAggregate {
   cap_stops: number;
   exposure_rates: {
     folding_triggered: number | null;
+    folding_or_compact: number | null;
     folding_prefix_preserved: number | null;
     unfold_called: number | null;
     budget_warning_triggered: number | null;
@@ -126,6 +127,7 @@ export interface ArmAggregate {
     gskills_resolved: number | null;
     notes_read: number | null;
     notes_updated: number | null;
+    notes_read_or_updated: number | null;
     lean_review_ran: number | null;
     stop_gate_checked: number | null;
     stop_gate_reminded: number | null;
@@ -280,6 +282,7 @@ export function aggregateArmTrials(
     cap_stops: capStops,
     exposure_rates: {
       folding_triggered: rate((t) => t.exposure.folding_triggered),
+      folding_or_compact: rate((t) => t.exposure.folding_triggered || t.exposure.context_compact_called),
       folding_prefix_preserved: rate((t) => t.exposure.counts.folding_prefix_preserved_turns > 0),
       unfold_called: rate((t) => t.exposure.unfold_called),
       budget_warning_triggered: rate((t) => t.exposure.budget_warning_triggered),
@@ -287,6 +290,7 @@ export function aggregateArmTrials(
       gskills_resolved: rate((t) => t.exposure.gskills_resolved),
       notes_read: rate((t) => t.exposure.notes_read),
       notes_updated: rate((t) => t.exposure.notes_updated),
+      notes_read_or_updated: rate((t) => t.exposure.notes_read || t.exposure.notes_updated),
       lean_review_ran: rate((t) => t.exposure.lean_review_ran),
       stop_gate_checked: rate((t) => t.exposure.stop_gate_checked),
       stop_gate_reminded: rate((t) => t.exposure.stop_gate_reminded),
@@ -1064,7 +1068,11 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   const concurrency = Math.max(1, Math.min(8, options.concurrency ?? 4));
   const sessionTimeoutSec = options.sessionTimeoutSec ?? 180;
   const maxOutputTokens = options.maxOutputTokens ?? 16_384;
-  const foldingBudgetTokens = options.foldingBudgetTokens ?? DEFAULT_FOLDING_CONFIG.budgetTokens;
+  // Stage-0 tasks are 10-17k-token two-session fixtures, so Stage-0 defaults to a task-scaled 7,500-token
+  // budget (4,500-token compaction boundary at 60%) while DEFAULT_FOLDING_CONFIG.budgetTokens remains 200,000
+  // for frontier / Terminal-Bench scale runs.
+  const STAGE0_DEFAULT_FOLDING_BUDGET_TOKENS = 7_500;
+  const foldingBudgetTokens = options.foldingBudgetTokens ?? STAGE0_DEFAULT_FOLDING_BUDGET_TOKENS;
   const foldingTriggerRatio = options.foldingTriggerRatio ?? DEFAULT_FOLDING_CONFIG.triggerRatio;
   const stopGateModel = options.stopGateModel?.trim() || undefined;
   const stopGateEffort: StopGateEffort = options.stopGateEffort ?? DEFAULT_STOP_GATE_CONFIG.effort;
@@ -1074,8 +1082,11 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   const gskillsRepoDir = options.gskillsRepoDir ?? join(homedir(), '.gskills', 'repo');
 
   if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error('capUsd must be positive');
+  if (!Number.isInteger(stopGateMaxReminds) || stopGateMaxReminds < 0 || stopGateMaxReminds > 5) {
+    throw new Error(`stopGateMaxReminds must be an integer between 0 and 5 (got ${String(stopGateMaxReminds)})`);
+  }
   const anyStopGateArm = arms.some((a) => ARM_PRESETS[a]?.stopGate);
-  const allAuthorizedModels = [...new Set([...models, ...(stopGateModel ? [stopGateModel] : [])])];
+  const allAuthorizedModels = [...new Set([...models, ...(anyStopGateArm && stopGateModel ? [stopGateModel] : [])])];
   for (const m of allAuthorizedModels) {
     resolveProviderKeyEnv(m);
     if (!canonicalLookup(m)) throw new Error(`Model ${m} is not priced in runner/pricing/model-pricing.ts`);
@@ -1370,9 +1381,29 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       trialError = err instanceof Error ? err.message : String(err);
     } finally {
       try { await control.unbind(slot); } catch {}
-      try { await control.finalize(proxyKey); } catch {}
+      try {
+        const mainMeter = await control.finalize(proxyKey, 120_000);
+        if (mainMeter && typeof mainMeter.undrained === 'number' && mainMeter.undrained > 0) {
+          const msg = `main_meter_undrained:${mainMeter.undrained}`;
+          trialError = trialError ? `${trialError}; ${msg}` : msg;
+        }
+      } catch (err) {
+        const msg = `main_finalize_failed:${err instanceof Error ? err.message : String(err)}`;
+        trialError = trialError ? `${trialError}; ${msg}` : msg;
+      }
       if (obsSlot) { try { await control.unbind(obsSlot); } catch {} }
-      if (obsProxyKey) { try { await control.finalize(obsProxyKey); } catch {} }
+      if (obsProxyKey) {
+        try {
+          const obsMeter = await control.finalize(obsProxyKey, 120_000);
+          if (obsMeter && typeof obsMeter.undrained === 'number' && obsMeter.undrained > 0) {
+            const msg = `observer_meter_undrained:${obsMeter.undrained}`;
+            trialError = trialError ? `${trialError}; ${msg}` : msg;
+          }
+        } catch (err) {
+          const msg = `observer_finalize_failed:${err instanceof Error ? err.message : String(err)}`;
+          trialError = trialError ? `${trialError}; ${msg}` : msg;
+        }
+      }
     }
 
     let grade: TaskGradeResult;
@@ -1549,43 +1580,51 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   const exposureDetails: Record<string, number | null> = {
     folding_arm_triggered: foldingPooled?.exposure_rates.folding_triggered ?? null,
     folding_arm_compact_called: foldingPooled?.exposure_rates.context_compact_called ?? null,
+    folding_arm_or_compact: foldingPooled?.exposure_rates.folding_or_compact ?? null,
     folding_arm_prefix_preserved: foldingPooled?.exposure_rates.folding_prefix_preserved ?? null,
     mr_arm_notes_read: mrPooled?.exposure_rates.notes_read ?? null,
     mr_arm_notes_updated: mrPooled?.exposure_rates.notes_updated ?? null,
+    mr_arm_notes_any: mrPooled?.exposure_rates.notes_read_or_updated ?? null,
     mr_arm_lean_review: mrPooled?.exposure_rates.lean_review_ran ?? null,
     full_folding_triggered: fullPooled?.exposure_rates.folding_triggered ?? null,
     full_folding_compact_called: fullPooled?.exposure_rates.context_compact_called ?? null,
+    full_folding_or_compact: fullPooled?.exposure_rates.folding_or_compact ?? null,
     full_folding_prefix_preserved: fullPooled?.exposure_rates.folding_prefix_preserved ?? null,
     full_unfold_called: fullPooled?.exposure_rates.unfold_called ?? null,
     full_gskills_resolved: fullPooled?.exposure_rates.gskills_resolved ?? null,
     full_notes_read: fullPooled?.exposure_rates.notes_read ?? null,
     full_notes_updated: fullPooled?.exposure_rates.notes_updated ?? null,
+    full_notes_any: fullPooled?.exposure_rates.notes_read_or_updated ?? null,
     full_lean_review_ran: fullPooled?.exposure_rates.lean_review_ran ?? null,
     stop_gate_arm_checked: stopGatePooled?.exposure_rates.stop_gate_checked ?? null,
     stop_gate_arm_reminded: stopGatePooled?.exposure_rates.stop_gate_reminded ?? null,
+    full_stop_gate_folding_or_compact: fullStopGatePooled?.exposure_rates.folding_or_compact ?? null,
+    full_stop_gate_gskills_resolved: fullStopGatePooled?.exposure_rates.gskills_resolved ?? null,
+    full_stop_gate_notes_any: fullStopGatePooled?.exposure_rates.notes_read_or_updated ?? null,
+    full_stop_gate_lean_review_ran: fullStopGatePooled?.exposure_rates.lean_review_ran ?? null,
     full_stop_gate_checked: fullStopGatePooled?.exposure_rates.stop_gate_checked ?? null,
   };
-  // Folding exposure gates strictly on actual folding or explicit compaction (never passive prefix preservation).
-  const foldExposed = (trig: number | null, compact: number | null): number | null =>
-    trig !== null || compact !== null ? Math.max(trig ?? 0, compact ?? 0) : null;
+  // Exposure gates strictly on per-trial OR of actual folding/compaction and per-arm enabled layers.
   const requiredExposures: Array<number | null> = [
-    foldExposed(exposureDetails.folding_arm_triggered, exposureDetails.folding_arm_compact_called),
-    exposureDetails.mr_arm_notes_read !== null || exposureDetails.mr_arm_notes_updated !== null
-      ? Math.max(exposureDetails.mr_arm_notes_read ?? 0, exposureDetails.mr_arm_notes_updated ?? 0)
-      : null,
+    exposureDetails.folding_arm_or_compact,
+    exposureDetails.mr_arm_notes_any,
     exposureDetails.mr_arm_lean_review,
-    foldExposed(exposureDetails.full_folding_triggered, exposureDetails.full_folding_compact_called),
+    exposureDetails.full_folding_or_compact,
     exposureDetails.full_gskills_resolved,
-    exposureDetails.full_notes_read !== null || exposureDetails.full_notes_updated !== null
-      ? Math.max(exposureDetails.full_notes_read ?? 0, exposureDetails.full_notes_updated ?? 0)
-      : null,
+    exposureDetails.full_notes_any,
     exposureDetails.full_lean_review_ran,
   ];
   if (arms.includes('stop-gate')) {
     requiredExposures.push(exposureDetails.stop_gate_arm_checked);
   }
   if (arms.includes('full-stack-stop-gate')) {
-    requiredExposures.push(exposureDetails.full_stop_gate_checked);
+    requiredExposures.push(
+      exposureDetails.full_stop_gate_folding_or_compact,
+      exposureDetails.full_stop_gate_gskills_resolved,
+      exposureDetails.full_stop_gate_notes_any,
+      exposureDetails.full_stop_gate_lean_review_ran,
+      exposureDetails.full_stop_gate_checked,
+    );
   }
   const exposurePass = requiredExposures.every((v) => v !== null && v >= 0.5);
 
@@ -1657,7 +1696,7 @@ function parseCli(argv: readonly string[]): RunStage0Options {
   let concurrency = 4;
   let sessionTimeoutSec = 180;
   let maxOutputTokens = 16_384;
-  let foldingBudgetTokens = DEFAULT_FOLDING_CONFIG.budgetTokens;
+  let foldingBudgetTokens = 7_500;
   let foldingTriggerRatio = DEFAULT_FOLDING_CONFIG.triggerRatio;
   let stopGateModel: string | undefined;
   let stopGateEffort: StopGateEffort = DEFAULT_STOP_GATE_CONFIG.effort;
@@ -1683,7 +1722,13 @@ function parseCli(argv: readonly string[]): RunStage0Options {
       const eff = normalizeStopGateEffort(argv[++i]?.trim().toLowerCase());
       if (!eff) throw new Error('--stop-gate-effort must be low, medium, or high');
       stopGateEffort = eff;
-    } else if (a === '--stop-gate-max-reminds') stopGateMaxReminds = Number(argv[++i]);
+    } else if (a === '--stop-gate-max-reminds') {
+      const parsed = Number(argv[++i]);
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 5) {
+        throw new Error('--stop-gate-max-reminds must be an integer between 0 and 5');
+      }
+      stopGateMaxReminds = parsed;
+    }
     else if (a === '--mock') mock = true;
     else if (a === '--skip-preflight') skipPreflight = true;
     else if (a === '--help' || a === '-h') {

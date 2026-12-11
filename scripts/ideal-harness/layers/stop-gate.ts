@@ -549,10 +549,22 @@ const PROVIDER_FALLBACK_ENV: Record<StopGateTarget['provider'], string> = {
   xai: 'XAI_API_KEY',
 };
 
-async function resolveApiKey(target: StopGateTarget, cfg: StopGateLayerConfig, ctx?: any): Promise<string | null> {
+async function resolveApiKey(
+  target: StopGateTarget,
+  cfg: StopGateLayerConfig,
+  ctx?: any,
+  capturedProxyToken?: string | null,
+): Promise<string | null> {
   const envVar = cfg.apiKeyEnvVar || 'HE_STOP_GATE_API_KEY';
+  // Proxy mode: strictly fail closed on missing scoped proxy token; NEVER fall through to
+  // real provider credentials (ctx.modelRegistry or PROVIDER_FALLBACK_ENV).
+  if (cfg.proxyBaseUrl?.trim()) {
+    if (capturedProxyToken?.trim()) return capturedProxyToken.trim();
+    if (process.env[envVar]?.trim()) return process.env[envVar]!.trim();
+    return null;
+  }
+  // Direct provider mode (no proxyBaseUrl configured):
   if (process.env[envVar]?.trim()) return process.env[envVar]!.trim();
-  if (cfg.proxyBaseUrl && process.env.HE_MODEL_API_KEY?.trim()) return process.env.HE_MODEL_API_KEY.trim();
   const activeProv = ctx?.model?.provider ? normalizeProviderName(String(ctx.model.provider)) : null;
   if (activeProv === target.provider && ctx?.modelRegistry?.getApiKey && ctx?.model) {
     try {
@@ -567,9 +579,12 @@ async function resolveApiKey(target: StopGateTarget, cfg: StopGateLayerConfig, c
   return null;
 }
 
-export function createDefaultHttpStopGateEvaluator(fetchImpl: typeof fetch = fetch): StopGateEvaluatorFn {
+export function createDefaultHttpStopGateEvaluator(
+  fetchImpl: typeof fetch = fetch,
+  capturedProxyToken?: string | null,
+): StopGateEvaluatorFn {
   return async (input: StopGateEvalInput): Promise<StopGateVerdict> => {
-    const apiKey = await resolveApiKey(input.target, input.config, input.ctx);
+    const apiKey = await resolveApiKey(input.target, input.config, input.ctx, capturedProxyToken);
     if (!apiKey) {
       throw new Error(`No API/proxy token available for stop-gate target ${input.target.canonical}`);
     }
@@ -637,7 +652,18 @@ export function registerStopGateLayer(
 ): StopGateController | null {
   if (!config.flags.stopGate) return null;
 
-  const evaluator = evaluatorOverride ?? createDefaultHttpStopGateEvaluator();
+  // In proxied mode, snapshot the scoped observer proxy token into closure memory at load time
+  // and immediately scrub it from process.env so subject-agent bash tool child processes cannot read it.
+  let capturedProxyToken: string | null = null;
+  if (config.stopGate.proxyBaseUrl?.trim()) {
+    const envVar = config.stopGate.apiKeyEnvVar || 'HE_STOP_GATE_API_KEY';
+    if (process.env[envVar]?.trim()) {
+      capturedProxyToken = process.env[envVar]!.trim();
+      delete process.env[envVar];
+    }
+  }
+
+  const evaluator = evaluatorOverride ?? createDefaultHttpStopGateEvaluator(fetch, capturedProxyToken);
   const alreadyReminded: StopGateReminderRecord[] = [];
   const seenNextSteps = new Set<string>();
   let remindsIssued = 0;

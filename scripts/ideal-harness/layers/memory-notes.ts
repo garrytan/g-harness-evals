@@ -50,6 +50,56 @@ const CONTENT_READ_CMD_RE =
   /\b(?:cat|head|tail|less|more|sed|awk|rg|grep|egrep|fgrep|nl|bat|jq|python3?|node|bun)\b/;
 const WRITE_CMD_RE = /(?:>>?\s*|\btee\b|\bcat\s*<<|\bpython3?\b|\bnode\s+-e|\bbun\s+-e|\bcp\b|\bmv\b|\bsed\s+-i)/;
 const NON_READ_META_CMD_RE = /^\s*(?:ls|find|stat|tree|wc|file|du|test|\[|mkdir|rm|rmdir|touch|chmod|chown|dirname|basename|realpath|readlink)\b/;
+const SEARCH_CMD_RE = /^\s*(?:grep|egrep|fgrep|rg)\b/;
+
+function stripSearchPatternToken(seg: string): string {
+  const tokens = seg.match(/(?:'[^']*'|"[^"]*"|\S+)/g);
+  if (!tokens || tokens.length < 2) return seg;
+  const out: string[] = [tokens[0]];
+  let hasExplicitPattern = false;
+  let patternConsumed = false;
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === '--') {
+      out.push(t);
+      if (!hasExplicitPattern && !patternConsumed && i + 1 < tokens.length) {
+        patternConsumed = true;
+        i += 1;
+      }
+      continue;
+    }
+    if (t === '-e' || t === '--regexp') {
+      hasExplicitPattern = true;
+      i += 1;
+      continue;
+    }
+    if (t.startsWith('-e') || t.startsWith('--regexp=')) {
+      hasExplicitPattern = true;
+      continue;
+    }
+    if (t === '-f' || t === '--file') {
+      hasExplicitPattern = true;
+      out.push(t);
+      if (i + 1 < tokens.length) out.push(tokens[++i]);
+      continue;
+    }
+    if (t === '-m' || t === '-A' || t === '-B' || t === '-C' || t === '-g' || t === '--glob' || t === '-t' || t === '--type') {
+      out.push(t);
+      if (i + 1 < tokens.length) out.push(tokens[++i]);
+      continue;
+    }
+    if (t.startsWith('-') && t.length > 1) {
+      out.push(t);
+      continue;
+    }
+    if (!hasExplicitPattern && !patternConsumed) {
+      patternConsumed = true;
+      continue;
+    }
+    out.push(t);
+  }
+  return out.join(' ');
+}
 
 export function extractMemoryPathsFromBash(
   command: string,
@@ -77,13 +127,15 @@ export function extractMemoryPathsFromBash(
     const isWriteSeg = WRITE_CMD_RE.test(trimmed);
     const isMetaOnlySeg = NON_READ_META_CMD_RE.test(trimmed);
     const isReadSeg = !isMetaOnlySeg && (CONTENT_READ_CMD_RE.test(trimmed) || /<\s*['"]?[^<\s]/.test(trimmed));
+    const readScanTarget = SEARCH_CMD_RE.test(trimmed) ? stripSearchPatternToken(trimmed) : trimmed;
+    const readMatches = new Set(readScanTarget.match(filePattern) ?? []);
 
     // Special case: "cat << 'EOF' > notes/x.md" is a write, not a read of notes/x.md.
     const isPureHereDocWrite = /\bcat\s*<</.test(trimmed) && />/.test(trimmed);
 
     for (const m of matches) {
       if (isWriteSeg) writes.add(m);
-      if (isReadSeg && !isPureHereDocWrite) {
+      if (isReadSeg && !isPureHereDocWrite && readMatches.has(m)) {
         // Avoid treating a pure output redirection target (e.g. "echo hi >> notes/open-work.md") as a read.
         const escapedM = m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const redirRe = new RegExp(`>>?\\s*['"]?${escapedM}['"]?(?:\\s|$)`);

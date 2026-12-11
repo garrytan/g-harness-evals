@@ -59,6 +59,14 @@ export function resolveRuntimeConfig(
     stopGate: explicit?.flags?.stopGate ?? cliFlagOverrides.stopGate ?? envFlags?.stopGate ?? false,
   };
 
+  const mergedStopGate = { ...(fromEnv?.stopGate ?? {}), ...cliStopGate, ...(explicit?.stopGate ?? {}) };
+  if (
+    mergedStopGate.maxReminds !== undefined &&
+    (!Number.isInteger(mergedStopGate.maxReminds) || mergedStopGate.maxReminds < 0 || mergedStopGate.maxReminds > 5)
+  ) {
+    throw new Error(`stopGate.maxReminds must be an integer between 0 and 5 (got ${String(mergedStopGate.maxReminds)})`);
+  }
+
   return createDefaultConfig({
     sessionId: explicit?.sessionId ?? fromEnv?.sessionId ?? env.HE_IDEAL_SESSION_ID ?? 'pi-' + process.pid,
     workspaceDir: explicit?.workspaceDir ?? fromEnv?.workspaceDir ?? env.HE_IDEAL_WORKSPACE_DIR ?? process.cwd(),
@@ -69,7 +77,7 @@ export function resolveRuntimeConfig(
     gskills: { ...(fromEnv?.gskills ?? {}), ...(explicit?.gskills ?? {}) },
     memoryNotes: { ...(fromEnv?.memoryNotes ?? {}), ...(explicit?.memoryNotes ?? {}) },
     leanReview: { ...(fromEnv?.leanReview ?? {}), ...(explicit?.leanReview ?? {}) },
-    stopGate: { ...(fromEnv?.stopGate ?? {}), ...cliStopGate, ...(explicit?.stopGate ?? {}) },
+    stopGate: mergedStopGate,
   });
 }
 

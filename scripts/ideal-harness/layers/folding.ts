@@ -15,7 +15,7 @@
  * - Registers ZERO tools, directories, or hooks when flags.folding === false.
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
@@ -163,6 +163,7 @@ export class FoldingController {
   private pendingSessionCompact = false;
   private epochCount = 0;
   private preservedTurnCount = 0;
+  private lastPrefixHashes: string[] = [];
   private nextCompactionAtTokens: number;
   private cueing = false;
   private lastUsedTokens = 0;
@@ -343,18 +344,29 @@ export class FoldingController {
     this.lastUsedTokens = estimateMessageTokens(working) + this.cfg.overheadTokens;
     this.cueing = this.cfg.budgetTokens > 0 && this.lastUsedTokens >= Math.floor(this.cfg.budgetTokens * this.cfg.cueAt);
 
-    if (!boundaryTriggered) {
+    const currentHashes = working.map((m) =>
+      createHash('sha256').update(JSON.stringify(m)).digest('hex'),
+    );
+    const matchesPriorPrefix =
+      !boundaryTriggered &&
+      this.lastPrefixHashes.length > 0 &&
+      currentHashes.length >= this.lastPrefixHashes.length &&
+      this.lastPrefixHashes.every((h, idx) => currentHashes[idx] === h);
+
+    if (matchesPriorPrefix) {
       this.preservedTurnCount += 1;
       if (this.preservedTurnCount <= 200) {
         this.recorder.record('folding_prefix_preserved', 'folding', {
           turns: 1,
           turn_index: this.preservedTurnCount,
+          prior_prefix_messages: this.lastPrefixHashes.length,
           used_tokens: this.lastUsedTokens,
           threshold_tokens: this.nextCompactionAtTokens,
           budget_tokens: this.cfg.budgetTokens,
         });
       }
     }
+    this.lastPrefixHashes = currentHashes;
 
     return working;
   }
