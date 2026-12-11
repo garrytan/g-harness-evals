@@ -37,8 +37,10 @@ import {
   containerResourceDockerArgs,
   DEFAULT_RUNNER_FLOOR_MEM_MB,
   GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS,
+  inspectContainerInfra,
   inspectContainerOom,
   resolveReasoningTimeoutSec,
+  type ContainerInspectInfra,
   type ContainerResourceSpec,
   type TrialInfra,
 } from '../../runner/infra.ts';
@@ -97,7 +99,8 @@ export interface SessionRunResult {
   session_id: string;
   exit_code: number;
   timed_out: boolean;
-  oom_killed?: boolean;
+  oom_killed?: boolean | null;
+  observed_infra?: ContainerInspectInfra | null;
   wall_ms: number;
   stop_reason: string | null;
   error_detail: string | null;
@@ -876,7 +879,7 @@ export function buildFullGraderDockerArgs(
     ...(opts.keepForInspect ? [] : ['--rm']),
     '--init',
     ...(containerName ? ['--name', containerName] : []),
-    ...(opts.keepForInspect ? ['--label', 'he.ideal.runner=1', ...(opts.runId ? ['--label', `he.ideal.run=${opts.runId}`] : [])] : []),
+    ...(opts.keepForInspect ? ['--label', 'he.ideal.runner=1', ...(opts.runId ? ['--label', `he.ideal.invocation=${opts.runId}`] : [])] : []),
     ...(opts.resources ? containerResourceDockerArgs(opts.resources) : []),
     '--network',
     'none',
@@ -1039,14 +1042,18 @@ async function removeContainerAsync(
   });
 }
 
-async function flushPendingContainerRemovals(runId?: string): Promise<void> {
+async function flushPendingContainerRemovals(invocationId?: string): Promise<void> {
   const env = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/root' };
   for (const name of [...pendingContainerRemovals]) {
     await removeContainerAsync(name, env, 15_000);
   }
-  const filter = runId ? `label=he.ideal.run=${runId}` : 'label=he.ideal.runner=1';
-  const args = runId ? ['ps', '-aq', '--filter', filter] : ['ps', '-aq', '--filter', filter, '--filter', 'status=exited'];
-  const listed = spawnSync('docker', args, { encoding: 'utf8', env, timeout: 15_000 });
+  // Remove only containers owned by this specific invocation UUID (never touch concurrent runs sharing --run-id).
+  if (!invocationId) return;
+  const listed = spawnSync('docker', ['ps', '-aq', '--filter', `label=he.ideal.invocation=${invocationId}`], {
+    encoding: 'utf8',
+    env,
+    timeout: 15_000,
+  });
   if (listed.status === 0 && listed.stdout) {
     for (const cid of listed.stdout.trim().split(/\s+/).filter(Boolean)) {
       await removeContainerAsync(cid, env, 15_000);
@@ -1319,7 +1326,7 @@ async function runPiContainerSession(opts: {
     containerName,
     '--label',
     'he.ideal.runner=1',
-    ...(opts.runId ? ['--label', `he.ideal.run=${opts.runId}`] : []),
+    ...(opts.runId ? ['--label', `he.ideal.invocation=${opts.runId}`] : []),
     ...(resources ? containerResourceDockerArgs(resources) : []),
     '--user',
     `${uid}:${gid}`,
@@ -1393,9 +1400,9 @@ async function runPiContainerSession(opts: {
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       void (async () => {
-        let oomKilled = false;
+        let inspected: ContainerInspectInfra | null = null;
         try {
-          oomKilled = await inspectContainerOom(containerName);
+          inspected = await inspectContainerInfra(containerName);
         } catch {}
         await removeContainerAsync(containerName, {
           PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
@@ -1405,13 +1412,15 @@ async function runPiContainerSession(opts: {
           writeFileSync(opts.logFile, stdout + (stderr ? `\n--- STDERR ---\n${stderr}` : ''), 'utf8');
         } catch {}
         const { stopReason, errorDetail } = parsePiStreamOutcome(stdout);
-        const oomDetail = oomKilled ? `container OOMKilled=true (${containerName})` : null;
+        const oomKilled = inspected ? inspected.oom_killed : null;
+        const oomDetail = oomKilled === true ? `container OOMKilled=true (${containerName})` : null;
         resolvePromise({
           session: opts.sessionNumber,
           session_id: opts.sessionId,
           exit_code: timedOut ? 124 : (code ?? 2),
           timed_out: timedOut,
           oom_killed: oomKilled,
+          observed_infra: inspected,
           wall_ms: Date.now() - t0,
           stop_reason: stopReason,
           error_detail: oomDetail ?? errorDetail ?? (stderr.trim() ? stderr.trim().slice(0, 400) : null),
@@ -1565,7 +1574,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   }
 
   // Gate 3: Ensure isolated --internal Docker network (zero outbound internet, zero DNS, zero ICC)
-  await flushPendingContainerRemovals().catch(() => {});
+  const invocationId = randomUUID();
   const netName = `he-ideal-net-${randomBytes(4).toString('hex')}`;
   const net = await ensureInternalNetwork(netName);
 
@@ -1779,7 +1788,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
           timeoutSec: jobSessionTimeoutSec,
           logFile: join(logsDir, `session-${sessionNum}.jsonl`),
           resources: containerResources,
-          runId,
+          runId: invocationId,
         });
         sessions.push(res);
 
@@ -1801,7 +1810,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
           try {
             await fsp.rm(checkpointWs, { recursive: true, force: true });
             await copyWorkspaceBounded(wsDir, checkpointWs);
-            session1Grade = await gradeTaskInContainer(job.task.id, checkpointWs, image, 45_000, containerResources, runId);
+            session1Grade = await gradeTaskInContainer(job.task.id, checkpointWs, image, 45_000, containerResources, invocationId);
           } catch (err) {
             session1Grade = null;
             session1CheckpointError = err instanceof Error ? err.message : String(err);
@@ -1845,7 +1854,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
 
     let grade: TaskGradeResult;
     try {
-      grade = await gradeTaskInContainer(job.task.id, wsDir, image, 45_000, containerResources, runId);
+      grade = await gradeTaskInContainer(job.task.id, wsDir, image, 45_000, containerResources, invocationId);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (err instanceof SandboxGraderOomError) graderOomKilled = true;
@@ -1923,9 +1932,25 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       trajectory,
       changedFiles,
     });
+    const inspectedSessions = sessions.map((s) => s.observed_infra).filter((x): x is ContainerInspectInfra => x != null);
+    const observedMemLimit = inspectedSessions.find((x) => x.container_mem_limit_mb !== null)?.container_mem_limit_mb ?? null;
+    const observedMemRes = inspectedSessions.find((x) => x.container_mem_reservation_mb !== null)?.container_mem_reservation_mb ?? null;
+    const observedCpus = inspectedSessions.find((x) => x.container_cpus !== null)?.container_cpus ?? null;
+    const observedOom: boolean | null =
+      graderOomKilled || sessions.some((s) => s.oom_killed === true)
+        ? true
+        : inspectedSessions.length > 0
+          ? false
+          : null;
     const infra = buildTrialInfra({
-      resources: containerResources,
-      oomKilled: anyOom,
+      containerMemLimitMb: observedMemLimit,
+      containerMemReservationMb: observedMemRes,
+      containerCpus: observedCpus,
+      requestedMemLimitMb: containerResources.mem_limit_mb,
+      requestedMemReservationMb: containerResources.mem_reservation_mb,
+      requestedCpus: containerResources.cpus,
+      oomKilled: observedOom,
+      inspectError: inspectedSessions.length === 0 && !graderOomKilled ? 'no session container inspected' : null,
       startedAt: trialStartedAtUtc,
     });
 
@@ -2004,7 +2029,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     });
     await Promise.allSettled(workers);
   } finally {
-    await flushPendingContainerRemovals(runId).catch(() => {});
+    await flushPendingContainerRemovals(invocationId).catch(() => {});
     try { proxy.stop(); } catch {}
     try { mockUpstream?.stop(); } catch {}
     try { closeRun(ledgerPath, runId); } catch {}

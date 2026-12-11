@@ -1606,6 +1606,6 @@ asyncio.run(main())
       runId: 'run-42',
     });
     expect(gArgs).toContain('he.ideal.runner=1');
-    expect(gArgs).toContain('he.ideal.run=run-42');
+    expect(gArgs).toContain('he.ideal.invocation=run-42');
   });
 });

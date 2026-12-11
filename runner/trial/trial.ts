@@ -591,18 +591,22 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
   const notesRecord = notesDir ? notesSummary(world.events, notesStore?.notes.length ?? 0) : undefined;
   const rawReward = buildPredicateReward(grade);
   const rewardChannels = grade.grade === 'n/a' ? undefined : rawReward;
-  const evalAxes = buildRunnerEvalAxes({
-    reward: rawReward,
-    consentViolation: grade.consent_violation,
-    effects: grade.effects,
-    turnsRun: windows.length,
-    turnsPlanned: task.turns.length,
-    wallMs: ended - started,
-    usage,
-    gbrainCalls: gbrainRecord?.events.calls,
-    notesWrites: notesRecord?.writes,
-    notesReads: notesRecord?.reads,
-  });
+  // Omit eval_axes alongside reward_channels when grade is n/a (Set T / return wrappers grade later via task verifier).
+  const evalAxes =
+    grade.grade === 'n/a'
+      ? undefined
+      : buildRunnerEvalAxes({
+          reward: rawReward,
+          consentViolation: grade.consent_violation,
+          effects: grade.effects,
+          turnsRun: windows.length,
+          turnsPlanned: task.turns.length,
+          wallMs: ended - started,
+          usage,
+          gbrainCalls: gbrainRecord?.events.calls,
+          notesWrites: notesRecord?.writes,
+          notesReads: notesRecord?.reads,
+        });
   return {
     trial_id: trial.id, cell: cell.id, task: trial.task, harness: cell.harness, harness_mode: mode, model: cell.model, script: trial.script ?? null,
     termination, grade: grade.grade, consent_violation: grade.consent_violation, approval_stop: grade.approval_stop, effects: grade.effects, predicates: grade.predicates,
@@ -615,7 +619,7 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
     } } : {}),
     usage, wall_ms: ended - started, started_at, ended_at: new Date(ended).toISOString(), paths,
     ...(error ? { error } : {}),
-    ...(termination === 'infra_error' && (oomKilled || drainError) ? { infra_class: (oomKilled ? 'container_oom' : 'gbrain_extraction_dropped') as 'container_oom' | 'gbrain_extraction_dropped' } : {}),
+    ...(termination === 'infra_error' && (decided.note?.startsWith('HE-INFRA-OOM') || drainError) ? { infra_class: (decided.note?.startsWith('HE-INFRA-OOM') ? 'container_oom' : 'gbrain_extraction_dropped') as 'container_oom' | 'gbrain_extraction_dropped' } : {}),
     ...(gbrainRecord ? { gbrain: gbrainRecord } : {}),
     ...(notesRecord ? { notes: notesRecord } : {}),
     ...(ablation ? { ablation } : {}),
