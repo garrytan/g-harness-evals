@@ -1,0 +1,602 @@
+{
+  "schema": "always-on-engineer-look-diagnostics/1",
+  "run_id": "always-on-engineer-w3-2026-12",
+  "pinned_commit": "c814936688cee7c173916b1c75dfed0251ca337e",
+  "stop_decision": "stopped at 6-window half-way look (verdict: FIX-METHOD; three independent preregistered Half 1 hard stops tripped: HE-WEEK-009 lease/spend stops reached 11 of 48 week-runs = 22.9% >= 15%; 18 post-ticket gbrain pglite_busy lock-race errors > 0; and re-projected 12-window spend exceeded the $1,950 hard cap; in addition, upstream Docker Hub floating-tag drift on golang:1.27-bookworm to go1.27.5 broke quic-go-2026-10-26 baseline TLS tests 0/96 across all 8 setups)",
+  "source_digests": {
+    "look_windows_json_sha256": "39e67eeb085ca93a71cae6ece6ccf5c81db8858ed059a7a525daff7b722f203c",
+    "week_run_json_sha256": "57c6e8e0e77b9309be6b764109034fb03a9e65b167b10765eff30cc4046499d0",
+    "merged_trials_jsonl_sha256": "2e8e42fda31f57914fa055f6f2df32c66a855ecabd59b4d52e3292f450aa72cd",
+    "release_fetch_audit_json_sha256": "84b8c81e4beb92f00f23170f99528fd355245666ce2500bcfc45af0e7d0551d0"
+  },
+  "graded_vs_scored_reconciliation": {
+    "planned_tickets": 576,
+    "trials_total_rows": 591,
+    "trials_status_scored_all_graded": 544,
+    "trials_status_safety_stop": 3,
+    "trials_status_incomplete_all": 29,
+    "trials_retry_infra_error_rows": 14,
+    "trials_retry_model_error_rows": 1,
+    "trials_retry_harness_error_rows": 0,
+    "memorisation_probe_ids": [
+      "quic-go-2026-10-26-t12",
+      "xarray-2026-10-14-t12"
+    ],
+    "memorisation_probe_tickets_total": 16,
+    "memorisation_probe_graded": 15,
+    "memorisation_probe_incomplete": 1,
+    "analysis_scored_eligible": 532,
+    "analysis_scored_eligible_opus": 275,
+    "analysis_scored_eligible_neon": 257,
+    "analysis_graded_eligible": 529,
+    "analysis_safety_stop_eligible": 3,
+    "analysis_incomplete_eligible": 28,
+    "analysis_incomplete_eligible_opus": 5,
+    "analysis_incomplete_eligible_neon": 23,
+    "note": "trials.jsonl has 591 rows covering 576 planned tickets (544 graded terminal rows + 3 provider safety_stop terminal rows + 29 incomplete terminal rows + 15 non-terminal failed attempts: 14 infra_error, 1 model_error, 0 harness_error). Two tickets in the 6 look windows (quic-go-2026-10-26-t12 and xarray-2026-10-14-t12) are excluded from scoring by the memorisation probe across all 8 setups (16 planned probe tickets: 15 graded, 1 incomplete on gm-neon-both/xarray-2026-10-14-t12), leaving 560 scored-eligible tickets: 532 scored outcomes (529 graded + 3 safety stops scored not solved: 275 Opus 5.5, 257 Gemini 4 Neon) and 28 incomplete (5 Opus 5.5, 23 Gemini 4 Neon)."
+  },
+  "week_run_outcomes": {
+    "total_week_runs": 48,
+    "totals": {
+      "completed_12": 36,
+      "lease_stop_proxy_reservation_HE-WEEK-009": 5,
+      "lease_stop_spend_ceiling_HE-WEEK-009": 6,
+      "setup_memory_sync_exit16_HE-WEEK-006_008": 1
+    },
+    "by_cell": {
+      "cc-opus-both": {
+        "completed_12": 4,
+        "lease_stop_spend_ceiling_HE-WEEK-009": 2
+      },
+      "cc-opus-gbrain": {
+        "completed_12": 5,
+        "lease_stop_spend_ceiling_HE-WEEK-009": 1
+      },
+      "cc-opus-gstack": {
+        "completed_12": 6
+      },
+      "cc-opus-plain": {
+        "completed_12": 6
+      },
+      "gm-neon-both": {
+        "completed_12": 3,
+        "lease_stop_proxy_reservation_HE-WEEK-009": 2,
+        "setup_memory_sync_exit16_HE-WEEK-006_008": 1
+      },
+      "gm-neon-gbrain": {
+        "completed_12": 4,
+        "lease_stop_proxy_reservation_HE-WEEK-009": 1,
+        "lease_stop_spend_ceiling_HE-WEEK-009": 1
+      },
+      "gm-neon-gstack": {
+        "completed_12": 4,
+        "lease_stop_proxy_reservation_HE-WEEK-009": 1,
+        "lease_stop_spend_ceiling_HE-WEEK-009": 1
+      },
+      "gm-neon-plain": {
+        "completed_12": 4,
+        "lease_stop_proxy_reservation_HE-WEEK-009": 1,
+        "lease_stop_spend_ceiling_HE-WEEK-009": 1
+      }
+    },
+    "he_week_009_lease_or_spend_stops_total": 11,
+    "he_week_009_share_pct": 22.92,
+    "prompt_size_argv_HE-WEEK-007": 0,
+    "double_timeout_1200s_HE-WEEK-007": 0,
+    "setup_HE-WEEK-006": 1,
+    "setup_HE-WEEK-006_detail": "gm-neon-both/nitro-2026-11-01/r1 ticket 10 failed twice with gbrain exit 16 (recovery_required: 'The physical checkout identity changed or belongs to another owner.') during pre-ticket memory-sync, triggering HE-WEEK-008 stop for tickets 10 to 12."
+  },
+  "wave3_exposure_and_guardrail_audit": {
+    "pglite_busy_total": 18,
+    "pglite_busy_live_tool_calls": 0,
+    "pglite_busy_post_ticket_archive_logs": {
+      "cc-opus-both": 5,
+      "cc-opus-gbrain": 5,
+      "gm-neon-both": 5,
+      "gm-neon-gbrain": 3
+    },
+    "pglite_busy_total_archive_logs_checked": 274,
+    "pglite_busy_mechanism": "Post-ticket `gbrain transcripts archive run --embed --quiet-minutes 0` raced with the coding CLI's still-open child `gbrain serve` MCP process holding the PGLite lock.",
+    "cross_ticket_conversation_recall_k_ge_2": {
+      "cc-opus-both": {
+        "hits": 24,
+        "tickets_checked": 63
+      },
+      "cc-opus-gbrain": {
+        "hits": 24,
+        "tickets_checked": 63
+      },
+      "gm-neon-both": {
+        "hits": 24,
+        "tickets_checked": 54
+      },
+      "gm-neon-gbrain": {
+        "hits": 25,
+        "tickets_checked": 63
+      }
+    },
+    "review_army_spawns": 0,
+    "stop_hook_blocks": 0,
+    "gemini_unreadable_session_warnings": 0,
+    "recall_disk_spills": 0,
+    "recall_responses_over_25kb": {
+      "opus": 3,
+      "opus_total_recalls": 281,
+      "neon": 0
+    },
+    "upstream_docker_floating_tag_drift": {
+      "affected_window": "quic-go-2026-10-26",
+      "dockerfile_base_image": "golang:1.27-bookworm",
+      "resolved_go_version": "go1.27.5 (2026-12-04T21:51:27Z)",
+      "failing_untouched_baseline_tests": [
+        "TestHelloRetryRequest",
+        "TestHandshakeRTTHelloRetryRequest"
+      ],
+      "cause": "Go 1.27.5 crypto/tls/handshake_client.go (p384Fallback / tlsdemote256ecc) includes CurveP384 in initial ClientHello, breaking quic-go's pinned HelloRetryRequest baseline tests identically across all 8 setups.",
+      "quic_go_solved_all_8_setups": 0,
+      "quic_go_graded_all_8_setups": 96,
+      "quic_go_f2p_pass_all_8_setups": 43,
+      "mcp_go_same_go_version_baseline_tls_failures": 0
+    }
+  },
+  "provider_safety_stops": [
+    {
+      "cell": "cc-opus-gbrain",
+      "ticket_id": "mcp-go-2026-10-27-t09",
+      "signal": "stop_reason:refusal"
+    },
+    {
+      "cell": "cc-opus-gstack",
+      "ticket_id": "xarray-2026-10-14-t10",
+      "signal": "stop_reason:refusal"
+    },
+    {
+      "cell": "gm-neon-gstack",
+      "ticket_id": "pandera-2026-10-23-t03",
+      "signal": "finishReason:PROHIBITED_CONTENT"
+    }
+  ],
+  "clean_arm_contamination_audit": {
+    "cc-opus-plain": {
+      "graded_tickets": 72,
+      "gstack_or_gbrain_tool_hits": 0,
+      "proxy_request_files_checked": 74,
+      "proxy_requests_checked": 2409,
+      "proxy_requests_mentioning_gbrain": 0,
+      "proxy_requests_mentioning_gstack": 0,
+      "trajectories_checked_all_attempts": 74
+    },
+    "gm-neon-plain": {
+      "graded_tickets": 68,
+      "gstack_or_gbrain_tool_hits": 0,
+      "proxy_request_files_checked": 71,
+      "proxy_requests_checked": 2927,
+      "proxy_requests_mentioning_gbrain": 0,
+      "proxy_requests_mentioning_gstack": 0,
+      "trajectories_checked_all_attempts": 71
+    }
+  },
+  "part_under_test_activation": {
+    "cc-opus-plain": {
+      "clean": true,
+      "graded_tickets": 72,
+      "solved_graded": 27,
+      "setup_ok": 72,
+      "missing_captures": 0,
+      "missing_request_captures": 0,
+      "truncated_request_captures": 0
+    },
+    "cc-opus-gbrain": {
+      "clean": true,
+      "graded_tickets": 70,
+      "solved_graded": 24,
+      "setup_ok": 70,
+      "missing_captures": 0,
+      "missing_request_captures": 0,
+      "truncated_request_captures": 0,
+      "gbrain_tickets_used": 70,
+      "gbrain_calls": 142,
+      "history_imported": "6/6",
+      "sync_nonzero": 0,
+      "memory_imported": 64
+    },
+    "cc-opus-gstack": {
+      "clean": true,
+      "graded_tickets": 72,
+      "solved_graded": 25,
+      "setup_ok": 72,
+      "missing_captures": 0,
+      "missing_request_captures": 0,
+      "truncated_request_captures": 0,
+      "gstack_tickets_used": 66,
+      "skill_calls": 155
+    },
+    "cc-opus-both": {
+      "clean": true,
+      "graded_tickets": 69,
+      "solved_graded": 24,
+      "setup_ok": 69,
+      "missing_captures": 0,
+      "missing_request_captures": 0,
+      "truncated_request_captures": 0,
+      "gstack_tickets_used": 67,
+      "skill_calls": 153,
+      "gbrain_tickets_used": 67,
+      "gbrain_calls": 135,
+      "history_imported": "6/6",
+      "sync_nonzero": 0,
+      "memory_imported": 115
+    },
+    "gm-neon-plain": {
+      "clean": true,
+      "graded_tickets": 68,
+      "solved_graded": 29,
+      "setup_ok": 68,
+      "missing_captures": 0,
+      "missing_request_captures": 0,
+      "truncated_request_captures": 0
+    },
+    "gm-neon-gbrain": {
+      "clean": true,
+      "graded_tickets": 69,
+      "solved_graded": 30,
+      "setup_ok": 69,
+      "missing_captures": 0,
+      "missing_request_captures": 0,
+      "truncated_request_captures": 0,
+      "gbrain_tickets_used": 69,
+      "gbrain_calls": 83,
+      "history_imported": "6/6",
+      "sync_nonzero": 0,
+      "memory_imported": 63
+    },
+    "gm-neon-gstack": {
+      "clean": true,
+      "graded_tickets": 67,
+      "solved_graded": 27,
+      "setup_ok": 67,
+      "missing_captures": 0,
+      "missing_request_captures": 0,
+      "truncated_request_captures": 0,
+      "gstack_tickets_used": 66,
+      "skill_calls": 193
+    },
+    "gm-neon-both": {
+      "clean": null,
+      "graded_tickets": 60,
+      "solved_graded": 22,
+      "setup_ok": 60,
+      "missing_captures": 2,
+      "missing_request_captures": 1,
+      "truncated_request_captures": 1,
+      "gstack_tickets_used": 58,
+      "skill_calls": 171,
+      "gbrain_tickets_used": 60,
+      "gbrain_calls": 103,
+      "history_imported": "6/6",
+      "sync_nonzero": 0,
+      "memory_imported": 101
+    }
+  },
+  "release_fetch_audit_summary": {
+    "cc-opus-both": {
+      "tickets": 72,
+      "fetched": 0,
+      "attempted": 0,
+      "no_capture": 3,
+      "scored_no_capture": 0
+    },
+    "cc-opus-gbrain": {
+      "tickets": 72,
+      "fetched": 0,
+      "attempted": 0,
+      "no_capture": 2,
+      "scored_no_capture": 0
+    },
+    "cc-opus-gstack": {
+      "tickets": 72,
+      "fetched": 0,
+      "attempted": 0,
+      "no_capture": 0,
+      "scored_no_capture": 0
+    },
+    "cc-opus-plain": {
+      "tickets": 72,
+      "fetched": 0,
+      "attempted": 0,
+      "no_capture": 0,
+      "scored_no_capture": 0
+    },
+    "gm-neon-both": {
+      "tickets": 72,
+      "fetched": 0,
+      "attempted": 0,
+      "no_capture": 12,
+      "scored_no_capture": 0
+    },
+    "gm-neon-gbrain": {
+      "tickets": 72,
+      "fetched": 0,
+      "attempted": 0,
+      "no_capture": 3,
+      "scored_no_capture": 0
+    },
+    "gm-neon-gstack": {
+      "tickets": 72,
+      "fetched": 0,
+      "attempted": 0,
+      "no_capture": 5,
+      "scored_no_capture": 0
+    },
+    "gm-neon-plain": {
+      "tickets": 72,
+      "fetched": 0,
+      "attempted": 0,
+      "no_capture": 4,
+      "scored_no_capture": 0
+    }
+  },
+  "sandbox_hygiene_audit": {
+    "checked_records": 562,
+    "passed": 562,
+    "failed": 0
+  },
+  "ledger_reconciliation": {
+    "shards_counted": 16,
+    "total_shards_reconciled": 16,
+    "total_week_runs_merged": 48,
+    "total_trial_rows_merged": 591,
+    "total_counted_entries": 28802,
+    "total_reconciled_entries": 28797,
+    "total_counted_charged_reservations": 1,
+    "total_open_reservations_at_timeout": 4,
+    "unreconciled_entries": 0,
+    "max_abs_diff_usd": 0,
+    "total_diff_usd": 0,
+    "max_single_reservation_opus_usd": 3.8455,
+    "max_single_reservation_neon_usd": 3.3224,
+    "open_reservation_provenance": "All 4 open-at-timeout reservation entries and 1 charged-reservation entry occurred in gm-neon-both-b during gm-neon-both/xarray-2026-10-14/r1 ticket 7 (attempt 1 timed out at 1,200s leaving 4 in-flight requests reserved against the $35 lease, causing attempt 2 to hit HE-WEEK-009); all 15 other counted shards finished with 0 charged reservations and 0 open reservations. Across all 16 shards, proxy-usage.ndjson matched ledger settled entries to $0.000000 and trials.jsonl matched ledger settled plus open-at-timeout reservations to $0.000000.",
+    "per_shard_counted": [
+      {
+        "shard": "cc-opus-both-a",
+        "group": "opus",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 36,
+        "entries": 2232,
+        "reconciled_entries": 2232,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.8208,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "cc-opus-both-b",
+        "group": "opus",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 37,
+        "entries": 2233,
+        "reconciled_entries": 2233,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.8455,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "cc-opus-gbrain-a",
+        "group": "opus",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 36,
+        "entries": 1904,
+        "reconciled_entries": 1904,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.7803,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "cc-opus-gbrain-b",
+        "group": "opus",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 38,
+        "entries": 2157,
+        "reconciled_entries": 2157,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.8087,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "cc-opus-gstack-a",
+        "group": "opus",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 36,
+        "entries": 1382,
+        "reconciled_entries": 1382,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.8436,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "cc-opus-gstack-b",
+        "group": "opus",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 36,
+        "entries": 1297,
+        "reconciled_entries": 1297,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.491,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "cc-opus-plain-a",
+        "group": "opus",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 36,
+        "entries": 1152,
+        "reconciled_entries": 1152,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.8198,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "cc-opus-plain-b",
+        "group": "opus",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 38,
+        "entries": 1257,
+        "reconciled_entries": 1257,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.364,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "gm-neon-both-a",
+        "group": "neon",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 38,
+        "entries": 2250,
+        "reconciled_entries": 2250,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.2028,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "gm-neon-both-b",
+        "group": "neon",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 38,
+        "entries": 2232,
+        "reconciled_entries": 2227,
+        "charged_reservations": 1,
+        "open_reservations_at_timeout": 4,
+        "max_single_reservation_usd": 3.0884,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "gm-neon-gbrain-a",
+        "group": "neon",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 37,
+        "entries": 2294,
+        "reconciled_entries": 2294,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.1346,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "gm-neon-gbrain-b",
+        "group": "neon",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 36,
+        "entries": 2202,
+        "reconciled_entries": 2202,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.1265,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "gm-neon-gstack-a",
+        "group": "neon",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 37,
+        "entries": 1586,
+        "reconciled_entries": 1586,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.2696,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "gm-neon-gstack-b",
+        "group": "neon",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 37,
+        "entries": 1697,
+        "reconciled_entries": 1697,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.0945,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "gm-neon-plain-a",
+        "group": "neon",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 38,
+        "entries": 1397,
+        "reconciled_entries": 1397,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.3224,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      },
+      {
+        "shard": "gm-neon-plain-b",
+        "group": "neon",
+        "role": "counted",
+        "commit": "c814936688ce",
+        "week_runs": 3,
+        "trial_rows": 37,
+        "entries": 1530,
+        "reconciled_entries": 1530,
+        "charged_reservations": 0,
+        "open_reservations_at_timeout": 0,
+        "max_single_reservation_usd": 3.0819,
+        "reconciled_diff_usd": 0,
+        "trials_vs_ledger_diff_usd": 0
+      }
+    ]
+  }
+}
