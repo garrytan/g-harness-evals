@@ -78,8 +78,8 @@ import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
 import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
-import { DEFAULT_RESERVATION_WAIT_MS } from '../../runner/proxy/metering-proxy.ts';
-import { checkGo, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
+import { DEFAULT_RESERVATION_WAIT_MS, type SettlementWaitResult } from '../../runner/proxy/metering-proxy.ts';
+import { assertPinnedDockerfile, checkGo, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
 const HERE = import.meta.dir;
 const REPO = resolve(HERE, '../..');
@@ -345,12 +345,12 @@ function helper(c: Ctx, image: string, mounts: string[][], script: string, timeo
 export function weekHarnessDockerfile(windowImage: string, harnesses: { 'claude-code': string; codex: string; 'gemini-cli'?: string }): string {
   const pkgs = ['@anthropic-ai/claude-code@' + harnesses['claude-code'], '@openai/codex@' + harnesses.codex,
     ...(harnesses['gemini-cli'] ? ['@google/gemini-cli@' + harnesses['gemini-cli']] : [])];
-  return 'FROM ' + windowImage + '\nENV TZ=UTC\nRUN npm install -g --no-audit --no-fund ' + pkgs.join(' ') + ' && npm cache clean --force\n'
+  return 'FROM ' + windowImage + '\nENV TZ=UTC\nENV NODE_OPTIONS=--dns-result-order=ipv4first\nRUN npm install -g --no-audit --no-fund ' + pkgs.join(' ') + ' && npm cache clean --force\n'
     + 'RUN command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends jq && rm -rf /var/lib/apt/lists/*; }\n';
 }
 
 export function weekQmDockerfile(windowImage: string, nodeImage: string): string {
-  return 'FROM ' + windowImage + '\nENV TZ=UTC\nCOPY --from=' + nodeImage + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n';
+  return 'FROM ' + windowImage + '\nENV TZ=UTC\nENV NODE_OPTIONS=--dns-result-order=ipv4first\nCOPY --from=' + nodeImage + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n';
 }
 
 /** Enables git-history and UTC-clock sandbox hygiene for WeekDockerEnvironment; leaves egress skipped because
@@ -361,16 +361,22 @@ export function weekSandboxHygiene(repo: string, cutoffCommit: string) {
 }
 
 function buildImages(c: Ctx, win: WeekWindow) {
-  const tag = win.sha256.slice(0, 12);
-  const window = 'week-window-' + win.window.toLowerCase() + ':' + tag;
   const recipe = join(win.dir, win.image.recipe);
+  try {
+    assertPinnedDockerfile(recipe);
+  } catch (e) {
+    stop('HE-WEEK-005', (e as Error)?.message ?? String(e));
+  }
+  const recipeSha = sha256(readFileSync(recipe, 'utf8')).slice(0, 8);
+  const tag = win.sha256.slice(0, 12) + '-' + recipeSha;
+  const window = 'week-window-' + win.window.toLowerCase() + ':' + tag;
   if (docker(c, ['image', 'inspect', window]).code !== 0) {
     say(c, 'building the window image ' + window);
     if (docker(c, ['build', '-q', '-t', window, '-f', recipe, resolve(recipe, '..')], 3_600_000).code !== 0) stop('HE-WEEK-005', 'the window image ' + window + ' did not build (run.log)');
   }
   const h = c.pin.harnesses;
   const gmTag = h['gemini-cli'] ? '-gm' + h['gemini-cli'] : '';
-  const harness = 'week-harness-' + win.window.toLowerCase() + ':' + tag + '-cc' + h['claude-code'] + '-cx' + h.codex + gmTag + '-jq-utc';
+  const harness = 'week-harness-' + win.window.toLowerCase() + ':' + tag + '-cc' + h['claude-code'] + '-cx' + h.codex + gmTag + '-jq-utc-ipv4';
   if (docker(c, ['image', 'inspect', harness]).code !== 0) {
     say(c, 'building the harness layer ' + harness);
     const df = weekHarnessDockerfile(window, h);
@@ -390,7 +396,11 @@ function buildImages(c: Ctx, win: WeekWindow) {
  *  daemon's sha256 in the source stage. */
 function buildQm(c: Ctx, win: WeekWindow) {
   const node = c.pin.qm.node_image as string;
-  const image = 'week-qm-' + win.window.toLowerCase() + ':' + win.sha256.slice(0, 12) + '-node' + node.split(':')[1] + '-utc';
+  const nodeTag = node.includes('@sha256:')
+    ? node.slice(node.indexOf('@sha256:') + 8, node.indexOf('@sha256:') + 20)
+    : (node.split(':')[1] ?? node).replace(/[^a-zA-Z0-9_.-]/g, '-');
+  const recipeSha = sha256(readFileSync(join(win.dir, win.image.recipe), 'utf8')).slice(0, 8);
+  const image = 'week-qm-' + win.window.toLowerCase() + ':' + win.sha256.slice(0, 12) + '-' + recipeSha + '-node' + nodeTag + '-utc-ipv4';
   if (docker(c, ['image', 'inspect', image]).code !== 0) {
     say(c, 'building the QM task image ' + image);
     const df = weekQmDockerfile(c.images[win.window]!.window, node);
@@ -645,6 +655,49 @@ async function startServices(c: Ctx, wr: WeekRun, records: string, fresh: boolea
 export interface FinalizedMeter { finalized: boolean; usd: number; requests: number; unpriced: number; undrained: number; meteringErrors: number; lastMeteringError?: string;
   /** Provider safety stops the proxy's meter holds for the key, kept apart from the usage log (a line that could not be written loses none). */
   safetyStops?: string[] }
+
+/** Max ms to wait for open proxy reservations to settle after a timed-out/failed attempt before starting retry attempt 2. */
+export const DEFAULT_RETRY_SETTLE_WAIT_MS = 90_000;
+
+export interface ProxySettlementWait extends SettlementWaitResult {
+  ok: boolean;
+  error?: string;
+}
+
+/** Wait briefly for any open in-flight requests on the week-run proxy lease to finish settling before retrying a timed-out
+ *  ticket or evaluating a between-ticket spend ceiling. Returns in <1 ms when nothing is in flight; never drops open holds. */
+export async function waitForProxySettlement(
+  s: { proxyUrl: string; token: string },
+  opts: { key?: string; timeoutMs?: number } = {},
+): Promise<ProxySettlementWait> {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_RETRY_SETTLE_WAIT_MS;
+  const failWait = (error: string): ProxySettlementWait => ({
+    ok: false, settled: false, inflight: -1, waited_ms: 0,
+    inflight_reserved_usd: null, committed_usd: null, settled_usd: null, lease_usd: null, error,
+  });
+  try {
+    const res = await fetch(s.proxyUrl + '/__proxy/wait-settled', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-proxy-control': s.token },
+      body: JSON.stringify({ timeout_ms: timeoutMs, ...(opts.key ? { key: opts.key } : {}) }),
+      signal: AbortSignal.timeout(timeoutMs + 30_000),
+    });
+    if (!res.ok) return failWait('wait-settled returned HTTP ' + res.status);
+    const body = await res.json() as Partial<SettlementWaitResult>;
+    return {
+      ok: true,
+      settled: body.settled === true,
+      inflight: typeof body.inflight === 'number' && Number.isFinite(body.inflight) ? body.inflight : 0,
+      waited_ms: typeof body.waited_ms === 'number' && Number.isFinite(body.waited_ms) ? body.waited_ms : 0,
+      inflight_reserved_usd: typeof body.inflight_reserved_usd === 'number' ? body.inflight_reserved_usd : null,
+      committed_usd: typeof body.committed_usd === 'number' ? body.committed_usd : null,
+      settled_usd: typeof body.settled_usd === 'number' ? body.settled_usd : null,
+      lease_usd: typeof body.lease_usd === 'number' ? body.lease_usd : null,
+    };
+  } catch (e) {
+    return failWait('wait-settled request failed: ' + ((e as Error)?.message ?? String(e)).slice(0, 200));
+  }
+}
 
 export async function finalizeKey(s: { proxyUrl: string; token: string }, key: string, timeoutMs = 30_000): Promise<FinalizedMeter> {
   const none = { finalized: false, usd: 0, requests: 0, unpriced: 0, undrained: 0, meteringErrors: 0 };
@@ -1081,7 +1134,16 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       const leaseHit = prior.find((x) => x.stop_code === 'HE-WEEK-009');
       let result: WeekTicketTrial | null = leaseHit ?? prior[prior.length - 1] ?? null;
       for (const attempt of ([1, 2] as const).filter((n) => n > prior.length && !leaseHit)) {
-        if (attempt === 2) restore(lastScored, 'rerun of ticket ' + t.k);
+        if (attempt === 2) {
+          const settled = await waitForProxySettlement(services);
+          if (!settled.ok) say(c, wr.key + ' ticket ' + t.k + ' pre-retry settlement check failed (' + settled.error + '); open reservations remain conservatively held');
+          else if (settled.waited_ms > 0 || !settled.settled) {
+            say(c, wr.key + ' ticket ' + t.k + ' pre-retry settlement: ' + (settled.settled
+              ? 'in-flight reservations drained in ' + settled.waited_ms + 'ms'
+              : settled.inflight + ' request(s) still in flight ($' + (settled.inflight_reserved_usd ?? 0).toFixed(2) + ' conservatively held) after ' + settled.waited_ms + 'ms'));
+          }
+          restore(lastScored, 'rerun of ticket ' + t.k);
+        }
         result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, weekStart: startedAt, stateK: lastScored });
         appendFileSync(trialsFile, JSON.stringify(result) + '\n');
         appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
@@ -1116,6 +1178,14 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       prevGrade = isGrade(result!.grade) ? result!.grade : null;
       const next = todo.filter((x) => x.k > t.k);
       if (spendStop !== undefined && next.length) {
+        const settled = await waitForProxySettlement(services);
+        if (!settled.ok) {
+          say(c, wr.key + ' ticket ' + t.k + ' post-ticket settlement check failed (' + settled.error + '); open reservations remain conservatively held');
+        } else if (settled.waited_ms > 0 || !settled.settled) {
+          say(c, wr.key + ' ticket ' + t.k + ' post-ticket settlement: ' + (settled.settled
+            ? 'drained in ' + settled.waited_ms + 'ms before spend-stop check'
+            : settled.inflight + ' request(s) still in flight ($' + (settled.inflight_reserved_usd ?? 0).toFixed(2) + ' conservatively held) after ' + settled.waited_ms + 'ms'));
+        }
         const spent = spendOf(services);
         if (shouldStopForSpend(spent, spendStop)) {
           stopForSpend(next, t.k, spent, result!);

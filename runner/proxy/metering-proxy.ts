@@ -310,6 +310,16 @@ export const UPSTREAM_DEADLINE_MS = 900_000;
 /** internal-task: how long an install slot waits for a token-bearing request's body before it refuses the request (408). */
 export const INSTALL_BODY_DEADLINE_MS = 120_000;
 
+export interface SettlementWaitResult {
+  settled: boolean;
+  inflight: number;
+  waited_ms: number;
+  inflight_reserved_usd: number | null;
+  committed_usd: number | null;
+  settled_usd: number | null;
+  lease_usd: number | null;
+}
+
 export interface Meter {
   usd: number;
   requests: number;
@@ -755,6 +765,7 @@ export class MeteringProxy {
   private captures: BodyCapture | null = null;
   private inflight = new Map<string, number>();
   private waiters = new Map<string, Array<() => void>>();
+  private allSettledWaiters = new Set<() => void>();
   private leaseWaiters = new Set<() => void>();
   private stopped = false;
   /** `transform` (in-process mode) rewrites a response body after it is metered: a mutant that drops a model's output, for example. */
@@ -786,12 +797,22 @@ export class MeteringProxy {
   /** Measured spend above its reservation that no settlement could write (a locked or failing ledger): SQLite holds only the
    *  open reservation, so this process counts the excess against both caps before every later reservation. */
   private unpersistedOvershootUsd = 0;
+  private totalInflight(): number {
+    let n = 0;
+    for (const c of this.inflight.values()) n += c;
+    return n;
+  }
   private settled(key: string) {
     const n = (this.inflight.get(key) ?? 1) - 1;
     if (n > 0) { this.inflight.set(key, n); return; }
     this.inflight.delete(key);
     for (const w of this.waiters.get(key) ?? []) w();
     this.waiters.delete(key);
+    if (this.totalInflight() === 0 && this.allSettledWaiters.size) {
+      const waiters = [...this.allSettledWaiters];
+      this.allSettledWaiters.clear();
+      for (const w of waiters) w();
+    }
   }
   private recordMeteringError(key: string, detail: string): void {
     const msg = detail.slice(0, 300);
@@ -828,6 +849,55 @@ export class MeteringProxy {
     });
   }
 
+  /** Wait up to `timeoutMs` for in-flight requests (for `key`, or across the entire proxy lease when omitted) to settle
+   *  before a retry attempt begins. Never drops or releases an open reservation on timeout (accounting stays fail-closed). */
+  async waitForSettled(timeoutMs = 60_000, key?: string): Promise<SettlementWaitResult> {
+    const ms = Number.isFinite(timeoutMs) ? Math.max(0, Math.min(timeoutMs, 300_000)) : 60_000;
+    const started = performance.now();
+    const pending = () => (key ? (this.inflight.get(key) ?? 0) : this.totalInflight());
+    if (pending() > 0 && ms > 0 && !this.stopped) {
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          if (key) {
+            const list = this.waiters.get(key);
+            if (list) {
+              const idx = list.indexOf(finish);
+              if (idx >= 0) list.splice(idx, 1);
+              if (!list.length) this.waiters.delete(key);
+            }
+          } else {
+            this.allSettledWaiters.delete(finish);
+          }
+          resolve();
+        };
+        const timer = setTimeout(finish, ms);
+        if (key) {
+          const list = this.waiters.get(key) ?? [];
+          list.push(finish);
+          this.waiters.set(key, list);
+        } else {
+          this.allSettledWaiters.add(finish);
+        }
+        if (pending() === 0 || this.stopped) finish();
+      });
+    }
+    const remaining = pending();
+    const p = this.options.policy;
+    const run = p ? ledgerStatus({ ledgerPath: p.lease.ledgerPath, runId: p.lease.runId }).run : null;
+    return {
+      settled: remaining === 0,
+      inflight: remaining,
+      waited_ms: Math.round(performance.now() - started),
+      inflight_reserved_usd: run?.inflight_reserved_usd ?? null,
+      committed_usd: run?.committed_usd ?? null,
+      settled_usd: run?.settled_usd ?? null,
+      lease_usd: run?.budget_usd ?? p?.lease.budgetUsd ?? null,
+    };
+  }
   /** Wait for `key`'s in-flight requests (at most `timeoutMs`), then remove and return its meter. */
   async finalize(key: string, timeoutMs = 120_000): Promise<Meter> {
     if (this.inflight.get(key)) {
@@ -929,13 +999,23 @@ export class MeteringProxy {
       },
     });
   }
-  stop() { this.stopped = true; this.notifyLeaseWaiters(); this.server?.stop(true); }
+  stop() {
+    this.stopped = true;
+    this.notifyLeaseWaiters();
+    for (const list of this.waiters.values()) for (const w of list) w();
+    this.waiters.clear();
+    const all = [...this.allSettledWaiters];
+    this.allSettledWaiters.clear();
+    for (const w of all) w();
+    this.server?.stop(true);
+  }
 
   status() {
     const p = this.options.policy;
     const run = p ? ledgerStatus({ ledgerPath: p.lease.ledgerPath, runId: p.lease.runId }).run : null;
     return { mode: p ? 'lease' : 'in-process', run_id: p?.lease.runId ?? null, lease_usd: run?.budget_usd ?? p?.lease.budgetUsd ?? null, committed_usd: run?.committed_usd ?? null,
       settled_usd: run?.settled_usd ?? null, inflight_reserved_usd: run?.inflight_reserved_usd ?? null, max_inflight_reserved_usd: run?.max_inflight_reserved_usd ?? null,
+      active_inflight: this.totalInflight(),
       cap_basis_usd: run?.committed_usd ?? null,
       stop_reached: run ? stopReached(run, run.budget_usd) : null,
       max_output_tokens: p ? p.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS : null, reservation_wait_ms: p ? p.reservationWaitMs ?? 0 : null, log_sections: p?.logSections === true, refuse_hosted_tools: p?.refuseHostedTools === true, capture_bodies: !!p?.captureRoot, ...this.counts };
@@ -976,6 +1056,12 @@ export class MeteringProxy {
     if (path === '/__proxy/requests' && body.key) return Response.json(this.takeRequests(body.key));
     if (path === '/__proxy/unbind' && body.slot) { this.unbind(body.slot); return Response.json({ ok: true }); }
     if (path === '/__proxy/finalize' && body.key) return Response.json(await this.finalize(body.key, Math.min(Number(body.timeout_ms ?? 30_000), 120_000)));
+    if (path === '/__proxy/wait-settled') {
+      const raw = body.timeout_ms === undefined ? 60_000 : Number(body.timeout_ms);
+      const timeoutMs = Number.isFinite(raw) ? Math.max(0, Math.min(raw, 300_000)) : 60_000;
+      const key = typeof body.key === 'string' && body.key ? body.key : undefined;
+      return Response.json(await this.waitForSettled(timeoutMs, key));
+    }
     return json(404, 'invalid_request', `no control route ${path}`);
   }
 
@@ -1365,6 +1451,10 @@ export class MeteringProxy {
       }
       return json(502, 'product_error', `upstream failed: ${message}`);
     };
+    if (req.signal.aborted) {
+      settleLedger(NOTHING_USED);
+      return refuse(499, 'canceled', 'the client disconnected before the upstream request was sent; reservation released at $0', model);
+    }
     if (capture) {
       try { (this.captures ??= new BodyCapture(p.captureMaxBytes ?? DEFAULT_CAPTURE_MAX_BYTES)).write(capture, key, route, body ?? null); }
       catch (e) {
@@ -1507,6 +1597,7 @@ export class ProxyControl {
   bind(slot: string, key: string, token?: string, models?: string[], ablation?: AblationSpec, capture?: string) { return this.post('/__proxy/bind', { slot, key, ...(token ? { token } : {}), ...(models ? { models } : {}), ...(ablation ? { ablation } : {}), ...(capture ? { capture } : {}) }); }
   unbind(slot: string) { return this.post('/__proxy/unbind', { slot }); }
   finalize(key: string, timeoutMs = 30_000) { return this.post('/__proxy/finalize', { key, timeout_ms: timeoutMs }) as Promise<Meter>; }
+  waitForSettled(timeoutMs = 60_000, key?: string) { return this.post('/__proxy/wait-settled', { timeout_ms: timeoutMs, ...(key ? { key } : {}) }) as Promise<SettlementWaitResult>; }
   /** Run `fn` with the slot's provider calls charged to `key`; returns its result and the key's meter. */
   async around<T>(slot: string, key: string, fn: () => Promise<T>): Promise<{ value?: T; error?: unknown; meter: Meter }> {
     await this.bind(slot, key);

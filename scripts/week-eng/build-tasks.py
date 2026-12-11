@@ -151,9 +151,16 @@ WINDOWS = [
     ("chartjs-2026-11-22", "chartjs/Chart.js", "d015e562", "replaced"),
 ]
 
-GO_IMAGE = "golang:1.27-bookworm"
-PY_IMAGE = "python:3.13-bookworm"
-NODE_IMAGE = "node:24-bookworm"
+# Immutable multi-arch manifest-list digests (pinned 2026-12-11 after floating golang:1.27-bookworm drifted to
+# go1.27.5 on 2026-12-04 and broke quic-go-2026-10-26 TestHelloRetryRequest 0/96 in Wave 3).
+GO_IMAGE = "golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34"
+PY_IMAGE = "python:3.13.18-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135"
+NODE_IMAGE = "node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624"
+FLOATING_BASE_PINS = {
+    "golang:1.27-bookworm": GO_IMAGE,
+    "python:3.13-bookworm": PY_IMAGE,
+    "node:24-bookworm": NODE_IMAGE,
+}
 NODE_LAYER = [f"COPY --from={NODE_IMAGE} /usr/local/bin/node /usr/local/bin/node",
               f"COPY --from={NODE_IMAGE} /usr/local/lib/node_modules /usr/local/lib/node_modules",
               "RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx "
@@ -978,7 +985,7 @@ def dockerfile(prof, recipe, repo_dir, bases):
             lines.append("RUN v=$(grep -oE \"^  '?playwright(-core)?@[0-9]+\\.[0-9]+\\.[0-9]+\" /snapshots/" + snaps[-1] +
                          "/pnpm-lock.yaml | head -1 | grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+') && npx -y playwright@$v install --with-deps chromium")
         lines += ["RUN rm -rf /snapshots && git config --system --add safe.directory '*' && node --version && npm --version && bash --version | head -1",
-                  "ENV COREPACK_ENABLE_NETWORK=0"]
+                  "ENV COREPACK_ENABLE_NETWORK=0 NODE_OPTIONS=--dns-result-order=ipv4first"]
     return "\n".join(lines) + "\n"
 
 
@@ -1322,6 +1329,85 @@ def window_stats(chosen):
             "passes_span": span <= mine.MAX_SPAN_DAYS, "passes_overlap": overlap >= mine.MIN_OVERLAP_TICKETS}
 
 
+PINNED_IMAGE_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+
+def find_unpinned_dockerfile_refs(text):
+    """Return list of (line_no, directive, ref) for external FROM or COPY --from references lacking @sha256:<64 hex>."""
+    stages = set()
+    args = {}
+    bad = []
+    def resolve_arg(tok):
+        m = re.match(r"^\$\{?([A-Za-z0-9_]+)\}?$", tok)
+        return args.get(m.group(1), tok) if m else tok
+    for idx, raw in enumerate(text.splitlines(), 1):
+        if re.match(r"^\s*(#|$)", raw):
+            continue
+        m_arg = re.match(r"^\s*ARG\s+([A-Za-z0-9_]+)=(.+)$", raw, re.I)
+        if m_arg:
+            args[m_arg.group(1)] = m_arg.group(2).strip().strip('"').strip("'")
+            continue
+        m_from = re.match(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", raw, re.I)
+        if m_from:
+            img, stage = m_from.group(1), m_from.group(2)
+            ref = resolve_arg(img)
+            is_stage = ref.lower() in stages
+            if stage:
+                stages.add(stage.lower())
+            if ref.lower() != "scratch" and not is_stage and not ref.startswith("harness-eval/") and not ref.startswith("$") and not PINNED_IMAGE_RE.search(ref):
+                bad.append((idx, "FROM", ref))
+            continue
+        if re.match(r"^\s*COPY\s", raw, re.I):
+            for m_copy in re.finditer(r"--from=(\S+)", raw):
+                ref = resolve_arg(m_copy.group(1))
+                if ref.lower() in stages or ref.isdigit() or ref.startswith("harness-eval/") or ref.startswith("$"):
+                    continue
+                if not PINNED_IMAGE_RE.search(ref):
+                    bad.append((idx, "COPY --from", ref))
+    return bad
+
+
+def pin_dockerfiles(args):
+    root = Path(args.tasks)
+    files = sorted(root.glob("*/environment/Dockerfile"))
+    changed = 0
+    unpinned = []
+    for df in files:
+        orig = df.read_text()
+        updated = orig
+        for floating, pinned in FLOATING_BASE_PINS.items():
+            updated = re.sub(
+                rf"(?<=[=\s]){re.escape(floating)}(?=(?:\s|$))",
+                pinned,
+                updated,
+            )
+        if f"FROM {NODE_IMAGE}" in updated and "NODE_OPTIONS=--dns-result-order=ipv4first" not in updated:
+            updated = updated.replace(
+                "ENV COREPACK_ENABLE_NETWORK=0",
+                "ENV COREPACK_ENABLE_NETWORK=0 NODE_OPTIONS=--dns-result-order=ipv4first",
+            )
+        bad = find_unpinned_dockerfile_refs(orig if args.check else updated)
+        if bad:
+            unpinned.append((df, bad))
+        if not args.check and updated != orig:
+            df.write_text(updated)
+            changed += 1
+    if args.check:
+        if unpinned:
+            for df, bad in unpinned:
+                for ln, d, ref in bad:
+                    print(f"{df}:{ln}: unpinned {d} {ref}", file=sys.stderr)
+            sys.exit(1)
+        print(f"ok: {len(files)} Dockerfile(s) pinned by @sha256 digest")
+        return
+    if unpinned:
+        for df, bad in unpinned:
+            for ln, d, ref in bad:
+                print(f"{df}:{ln}: still unpinned {d} {ref}", file=sys.stderr)
+        sys.exit(1)
+    print(f"pinned {changed} of {len(files)} Dockerfile(s)")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1332,8 +1418,11 @@ def main():
         p.add_argument("--windows", default="" if name == "plan" else ",".join(w[0] for w in WINDOWS))
         p.add_argument("--scratch", default="/tmp")
         p.add_argument("--only", default="", help="bundles: only these ticket ids")
+    p_pin = sub.add_parser("pin-dockerfiles", help="Rewrite or check @sha256 base-image pins on tasks/week-eng/*/environment/Dockerfile")
+    p_pin.add_argument("--tasks", default=str(TASKS))
+    p_pin.add_argument("--check", action="store_true", help="Exit non-zero if any Dockerfile has a floating FROM or COPY --from reference")
     args = ap.parse_args()
-    {"plan": plan, "bundles": bundles, "finalize": finalize}[args.cmd](args)
+    {"plan": plan, "bundles": bundles, "finalize": finalize, "pin-dockerfiles": pin_dockerfiles}[args.cmd](args)
 
 
 if __name__ == "__main__":

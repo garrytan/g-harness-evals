@@ -44,6 +44,74 @@ export function fail(message: string): never {
   throw new Error(CODE + ' ' + message);
 }
 
+const PINNED_IMAGE_DIGEST_RE = /@sha256:[0-9a-f]{64}$/;
+
+export interface DockerfilePinViolation {
+  line: number;
+  directive: 'FROM' | 'COPY --from';
+  ref: string;
+}
+
+/** Return every external FROM or COPY --from image reference in a Dockerfile lacking an immutable @sha256:<64 hex> digest.
+ *  Ignores scratch, prior build stage names, numeric stage references, local harness-eval/* images, and unresolved ${VAR} build args. */
+export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePinViolation[] {
+  const stages = new Set<string>();
+  const args = new Map<string, string>();
+  const violations: DockerfilePinViolation[] = [];
+  const resolveArg = (token: string): string => {
+    const m = token.match(/^\$\{?([A-Za-z0-9_]+)\}?$/);
+    return m ? (args.get(m[1]!) ?? token) : token;
+  };
+  const lines = dockerfileText.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    if (/^\s*(#|$)/.test(raw)) continue;
+    const argMatch = raw.match(/^\s*ARG\s+([A-Za-z0-9_]+)=(.+)$/i);
+    if (argMatch) {
+      args.set(argMatch[1]!, argMatch[2]!.trim().replace(/^["']|["']$/g, ''));
+      continue;
+    }
+    const fromMatch = raw.match(/^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?/i);
+    if (fromMatch) {
+      const img = fromMatch[1]!;
+      const stage = fromMatch[2];
+      const resolved = resolveArg(img);
+      const isStage = stages.has(resolved.toLowerCase());
+      if (stage) stages.add(stage.toLowerCase());
+      if (
+        resolved.toLowerCase() !== 'scratch'
+        && !isStage
+        && !resolved.startsWith('harness-eval/')
+        && !resolved.startsWith('$')
+        && !PINNED_IMAGE_DIGEST_RE.test(resolved)
+      ) {
+        violations.push({ line: i + 1, directive: 'FROM', ref: resolved });
+      }
+      continue;
+    }
+    if (/^\s*COPY\s/i.test(raw)) {
+      for (const copyMatch of raw.matchAll(/--from=(\S+)/g)) {
+        const ref = resolveArg(copyMatch[1]!);
+        if (stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || ref.startsWith('harness-eval/') || ref.startsWith('$')) continue;
+        if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
+          violations.push({ line: i + 1, directive: 'COPY --from', ref });
+        }
+      }
+    }
+  }
+  return violations;
+}
+
+/** Refuse to build a benchmark window Dockerfile containing any floating external FROM or COPY --from reference. */
+export function assertPinnedDockerfile(dockerfilePath: string): void {
+  const text = readFileSync(dockerfilePath, 'utf8');
+  const violations = findUnpinnedDockerfileRefs(text);
+  if (violations.length) {
+    const detail = violations.map((v) => 'L' + v.line + ' ' + v.directive + ' ' + v.ref).join(', ');
+    throw new Error('HE-WEEK-005 unpinned base image(s) in ' + dockerfilePath + ': ' + detail + '; pin by immutable @sha256:<64 hex> digest (scripts/week-eng/build-tasks.py pin-dockerfiles)');
+  }
+}
+
 /** runs: week-runs per window for this cell (default runs_per_window); lease_usd: this cell's lease per week-run (default
  *  lease_usd_per_week_run); max_cell_usd: a ceiling on the cell's total leases (runs x windows x the full lease the proxy
  *  is given, leaseOf: lease_usd plus lease_headroom_usd), such as a pilot's tenth of the counted cell budget (R111);
@@ -321,6 +389,54 @@ export function defaultWeekCellLease(
   return { lease_usd, lease_headroom_usd, total_lease_usd: Math.round((lease_usd + lease_headroom_usd) * 100) / 100 };
 }
 
+/** Wave 4 multi-repo 12-ticket lease defaults calibrated from Wave 3 Half 1 multi-repo actuals (docs/benchmarks/2026-12-always-on-engineer-w3/report.md):
+ *  $28 spend ceiling / $34 lease on Opus 5.5 ($6 headroom; Wave 3 peak spend-stop $24.30, peak reservation $3.85) and
+ *  $40 spend ceiling / $45 lease on Gemini 4 Neon ($5 headroom; covers large TypeScript repos nitro/xstate without premature HE-WEEK-009 stops). */
+export const WAVE4_WEEK_LEASE_DEFAULTS: Readonly<Record<string, Readonly<Record<WeekArm, WeekCellLeaseDefault>>>> = {
+  'anthropic:claude-opus-5-5': {
+    plain: { lease_usd: 28, lease_headroom_usd: 6 },
+    'plain-told': { lease_usd: 28, lease_headroom_usd: 6 },
+    gbrain: { lease_usd: 28, lease_headroom_usd: 6 },
+    gstack: { lease_usd: 28, lease_headroom_usd: 6 },
+    both: { lease_usd: 28, lease_headroom_usd: 6 },
+  },
+  'google:gemini-4-neon': {
+    plain: { lease_usd: 40, lease_headroom_usd: 5 },
+    'plain-told': { lease_usd: 40, lease_headroom_usd: 5 },
+    gbrain: { lease_usd: 40, lease_headroom_usd: 5 },
+    gstack: { lease_usd: 40, lease_headroom_usd: 5 },
+    both: { lease_usd: 40, lease_headroom_usd: 5 },
+  },
+};
+
+/** Wave 4 multi-repo lease sizing for one week-run of (model, arm) over `tickets` tickets (default 12).
+ *  Scales base lease_usd linearly with ticket count while preserving full single-request lease_headroom_usd. */
+export function defaultWave4WeekCellLease(
+  model: string,
+  arm: WeekArm,
+  tickets = WAVE3_DEFAULT_WEEK_TICKETS,
+): { lease_usd: number; lease_headroom_usd: number; total_lease_usd: number } | null {
+  if (!Number.isInteger(tickets) || tickets < 1) fail('tickets must be a positive integer, not ' + tickets);
+  const row = WAVE4_WEEK_LEASE_DEFAULTS[model]?.[arm];
+  if (!row) return null;
+  const lease_usd = tickets === WAVE3_DEFAULT_WEEK_TICKETS
+    ? row.lease_usd
+    : roundCentsUp(row.lease_usd * (tickets / WAVE3_DEFAULT_WEEK_TICKETS));
+  const lease_headroom_usd = row.lease_headroom_usd;
+  return { lease_usd, lease_headroom_usd, total_lease_usd: Math.round((lease_usd + lease_headroom_usd) * 100) / 100 };
+}
+
+/** Populate missing lease_usd and/or lease_headroom_usd on a cell using Wave 4 multi-repo defaults without overriding explicit values. */
+export function applyWave4LeaseDefaults<T extends WeekCell>(cell: T, tickets = WAVE3_DEFAULT_WEEK_TICKETS): T {
+  const rec = defaultWave4WeekCellLease(cell.model, cell.arm, tickets);
+  if (!rec) return { ...cell };
+  return {
+    ...cell,
+    lease_usd: cell.lease_usd ?? rec.lease_usd,
+    lease_headroom_usd: cell.lease_headroom_usd ?? rec.lease_headroom_usd,
+  };
+}
+
 /** Populate missing lease_usd and/or lease_headroom_usd on a cell using Wave 3 defaults without overriding explicit values. */
 export function applyWave3LeaseDefaults<T extends WeekCell>(cell: T, tickets = WAVE3_DEFAULT_WEEK_TICKETS): T {
   const rec = defaultWeekCellLease(cell.model, cell.arm, tickets);
@@ -561,9 +677,17 @@ if (import.meta.main) {
         if (!raw || raw.startsWith('--')) fail('size --tickets needs a positive integer');
         tickets = Number(raw);
       }
-      for (const [model, arms] of Object.entries(WAVE3_WEEK_LEASE_DEFAULTS)) {
+      let wave = '3';
+      if (argv.includes('--wave')) {
+        const rawWave = flag('--wave');
+        if (rawWave !== '3' && rawWave !== '4') fail('size --wave must be 3 or 4');
+        wave = rawWave;
+      }
+      const table = wave === '4' ? WAVE4_WEEK_LEASE_DEFAULTS : WAVE3_WEEK_LEASE_DEFAULTS;
+      const calc = wave === '4' ? defaultWave4WeekCellLease : defaultWeekCellLease;
+      for (const [model, arms] of Object.entries(table)) {
         for (const arm of Object.keys(arms) as WeekArm[]) {
-          const s = defaultWeekCellLease(model, arm, tickets)!;
+          const s = calc(model, arm, tickets)!;
           console.log(model + ' ' + arm + ' (' + tickets + 't): lease_usd=$' + s.lease_usd.toFixed(2) + ' lease_headroom_usd=$' + s.lease_headroom_usd.toFixed(2) + ' total=$' + s.total_lease_usd.toFixed(2));
         }
       }
