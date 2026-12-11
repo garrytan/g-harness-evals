@@ -6,6 +6,8 @@
  * - Never injects prompts or mutates the workspace when flags.memoryNotes === false.
  * - Counts confirmed notes_read / notes_updated ONLY on successful tool_result (recording attempts
  *   separately on tool_call, and verifying file mtime/size changes for shell writes).
+ * - Excludes directory-listing / metadata commands (ls, find, stat, tree, test, mkdir, rm, touch)
+ *   so inspecting filenames never inflates notes_read exposure.
  */
 
 import { existsSync, readdirSync, statSync } from 'node:fs';
@@ -44,6 +46,71 @@ export function normalizeMemoryNotePath(
   return null;
 }
 
+const CONTENT_READ_CMD_RE =
+  /\b(?:cat|head|tail|less|more|sed|awk|rg|grep|egrep|fgrep|nl|bat|jq|python3?|node|bun)\b/;
+const WRITE_CMD_RE = /(?:>>?\s*|\btee\b|\bcat\s*<<|\bpython3?\b|\bnode\s+-e|\bbun\s+-e|\bcp\b|\bmv\b|\bsed\s+-i)/;
+const NON_READ_META_CMD_RE = /^\s*(?:ls|find|stat|tree|wc|file|du|test|\[|mkdir|rm|rmdir|touch|chmod|chown|dirname|basename|realpath|readlink)\b/;
+const SEARCH_CMD_RE = /^\s*(?:grep|egrep|fgrep|rg)\b/;
+
+function stripSearchPatternToken(seg: string): string {
+  const tokens = seg.match(/(?:'[^']*'|"[^"]*"|\S+)/g);
+  if (!tokens || tokens.length < 2) return seg;
+  const out: string[] = [tokens[0]];
+  let hasExplicitPattern = false;
+  let patternConsumed = false;
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === '--') {
+      out.push(t);
+      if (!hasExplicitPattern && !patternConsumed && i + 1 < tokens.length) {
+        patternConsumed = true;
+        i += 1;
+      }
+      continue;
+    }
+    if (t === '-e' || t === '--regexp') {
+      hasExplicitPattern = true;
+      i += 1;
+      continue;
+    }
+    if (t.startsWith('-e') || t.startsWith('--regexp=')) {
+      hasExplicitPattern = true;
+      continue;
+    }
+    if (t === '-f' || t === '--file') {
+      hasExplicitPattern = true;
+      out.push(t);
+      if (i + 1 < tokens.length) out.push(tokens[++i]);
+      continue;
+    }
+    if (t.startsWith('-f') && t.length > 2) {
+      hasExplicitPattern = true;
+      out.push('-f', t.slice(2));
+      continue;
+    }
+    if (t.startsWith('--file=')) {
+      hasExplicitPattern = true;
+      out.push('--file', t.slice('--file='.length));
+      continue;
+    }
+    if (t === '-m' || t === '-A' || t === '-B' || t === '-C' || t === '-g' || t === '--glob' || t === '-t' || t === '--type') {
+      out.push(t);
+      if (i + 1 < tokens.length) out.push(tokens[++i]);
+      continue;
+    }
+    if (t.startsWith('-') && t.length > 1) {
+      out.push(t);
+      continue;
+    }
+    if (!hasExplicitPattern && !patternConsumed) {
+      patternConsumed = true;
+      continue;
+    }
+    out.push(t);
+  }
+  return out.join(' ');
+}
+
 export function extractMemoryPathsFromBash(
   command: string,
   cfg: MemoryNotesLayerConfig,
@@ -53,15 +120,62 @@ export function extractMemoryPathsFromBash(
   const notesDir = cfg.notesDir.replace(/\/+$/, '');
   const escapedDir = notesDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const escapedAgents = cfg.agentsFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const filePattern = new RegExp('(?:\\b' + escapedAgents + '\\b|\\bCLAUDE\\.md\\b|\\b' + escapedDir + '/[A-Za-z0-9._/-]+)', 'g');
-  const matches = command.match(filePattern) ?? [];
-  if (matches.length === 0) return { reads: [], writes: [] };
+  const filePattern = new RegExp(
+    '(?:\\b' + escapedAgents + '\\b|\\bCLAUDE\\.md\\b|\\b' + escapedDir + '/[A-Za-z0-9._/-]+)',
+    'g',
+  );
 
-  const isWriteCmd = /(?:>>?\s*|tee\b|cat\s*<<|python|node\s+-e|cp\b|mv\b)/.test(command);
-  const isReadCmd = /\b(?:cat|head|tail|less|sed|awk|rg|grep|wc|ls|find)\b/.test(command);
-  for (const m of matches) {
-    if (isWriteCmd) writes.add(m);
-    if (isReadCmd || !isWriteCmd) reads.add(m);
+  // Strip heredoc bodies before segment splitting so prose inside "cat <<'EOF' > notes/a.md"
+  // mentioning another note path (e.g. "Read more context in notes/open-work.md") is never treated as a read command.
+  const lines = command.split('\n');
+  const commandLines: string[] = [];
+  let activeDelimiter: { tag: string; stripTabs: boolean } | null = null;
+  for (const line of lines) {
+    if (activeDelimiter) {
+      const candidate = activeDelimiter.stripTabs ? line.replace(/^\t+/, '') : line;
+      if (candidate.trimEnd() === activeDelimiter.tag) {
+        activeDelimiter = null;
+      }
+      continue;
+    }
+    commandLines.push(line);
+    const hd = line.match(/<<(-?)\s*(?:'([A-Za-z0-9_]+)'|"([A-Za-z0-9_]+)"|([A-Za-z0-9_]+))/);
+    if (hd) {
+      activeDelimiter = { tag: hd[2] || hd[3] || hd[4], stripTabs: hd[1] === '-' };
+    }
+  }
+
+  // Split shell compound commands into segments so "ls notes/a.md && cat notes/b.md"
+  // only counts notes/b.md as a read and never counts ls/find listings.
+  const segments = commandLines.join('\n').split(/(?:&&|\|\||;|\n|\|)/);
+  for (const seg of segments) {
+    const trimmed = seg.trim();
+    if (!trimmed) continue;
+    const isWriteSeg = WRITE_CMD_RE.test(trimmed);
+    const isMetaOnlySeg = NON_READ_META_CMD_RE.test(trimmed);
+    const isReadSeg = !isMetaOnlySeg && (CONTENT_READ_CMD_RE.test(trimmed) || /<\s*['"]?[^<\s]/.test(trimmed));
+    const readScanTarget = SEARCH_CMD_RE.test(trimmed) ? stripSearchPatternToken(trimmed) : trimmed;
+    const readMatches = new Set(readScanTarget.match(filePattern) ?? []);
+    const matches = [...new Set([...(trimmed.match(filePattern) ?? []), ...readMatches])];
+    if (matches.length === 0) continue;
+
+    // Special case: "cat << 'EOF' > notes/x.md" is a write, not a read of notes/x.md.
+    const isPureHereDocWrite = /\bcat\s*<</.test(trimmed) && />/.test(trimmed);
+
+    for (const m of matches) {
+      if (isWriteSeg) writes.add(m);
+      if (isReadSeg && !isPureHereDocWrite && readMatches.has(m)) {
+        // Avoid treating a pure output redirection target (e.g. "echo hi >> notes/open-work.md") as a read.
+        const escapedM = m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const redirRe = new RegExp(`>>?\\s*['"]?${escapedM}['"]?(?:\\s|$)`);
+        const stripRedirRe = new RegExp(`>>?\\s*['"]?${escapedM}['"]?`, 'g');
+        const remainRe = new RegExp(`(?:^|[^>>])\\s['"]?${escapedM}\\b`);
+        const onlyWriteTarget = redirRe.test(trimmed) && !remainRe.test(trimmed.replace(stripRedirRe, ''));
+        if (!onlyWriteTarget) {
+          reads.add(m);
+        }
+      }
+    }
   }
   return { reads: [...reads], writes: [...writes] };
 }

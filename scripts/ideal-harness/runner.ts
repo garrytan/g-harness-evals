@@ -33,15 +33,20 @@ import { ensureInternalNetwork } from '../../runner/trial/docker.ts';
 import { isCapRefusal } from '../../runner/trial/proxy.ts';
 import { runApiPreflight, type ApiPreflightTarget } from '../eval-rigor/api-preflight.ts';
 import { aggregateExposureEvents, readExposureLog } from './exposure.ts';
+import { parseStopGateModelSpec } from './layers/stop-gate.ts';
 import { runIdealHarnessSelftest } from './selftest.ts';
 import { STAGE0_TASKS, type IdealTaskSpec, type TaskGradeResult } from './tasks.ts';
 import {
   ARM_PRESETS,
+  DEFAULT_FOLDING_CONFIG,
+  DEFAULT_STOP_GATE_CONFIG,
   flagsToArmLabel,
   flagsToCliArgs,
+  normalizeStopGateEffort,
   type ArmPresetName,
   type ExposureSummary,
   type IdealHarnessFlags,
+  type StopGateEffort,
 } from './types.ts';
 
 export const REPO_ROOT = resolve(import.meta.dir, '../..');
@@ -85,6 +90,7 @@ export interface Stage0TrialRecord {
   grade: TaskGradeResult;
   exposure: ExposureSummary;
   usage: TrialUsageSummary;
+  observer_usage?: TrialUsageSummary;
   wall_ms: number;
   status: 'ok' | 'cap_stopped' | 'error';
   error?: string;
@@ -108,17 +114,23 @@ export interface ArmAggregate {
   mean_input_tokens: number;
   mean_output_tokens: number;
   mean_cache_read_tokens: number;
+  mean_cache_write_tokens: number;
   mean_wall_ms: number;
   cap_stops: number;
   exposure_rates: {
     folding_triggered: number | null;
+    folding_or_compact: number | null;
+    folding_prefix_preserved: number | null;
     unfold_called: number | null;
     budget_warning_triggered: number | null;
     context_compact_called: number | null;
     gskills_resolved: number | null;
     notes_read: number | null;
     notes_updated: number | null;
+    notes_read_or_updated: number | null;
     lean_review_ran: number | null;
+    stop_gate_checked: number | null;
+    stop_gate_reminded: number | null;
   };
 }
 
@@ -265,17 +277,23 @@ export function aggregateArmTrials(
     mean_input_tokens: nCounted > 0 ? Math.round(counted.reduce((a, t) => a + t.usage.input_tokens, 0) / nCounted) : 0,
     mean_output_tokens: nCounted > 0 ? Math.round(counted.reduce((a, t) => a + t.usage.output_tokens, 0) / nCounted) : 0,
     mean_cache_read_tokens: nCounted > 0 ? Math.round(counted.reduce((a, t) => a + t.usage.cache_read_tokens, 0) / nCounted) : 0,
+    mean_cache_write_tokens: nCounted > 0 ? Math.round(counted.reduce((a, t) => a + t.usage.cache_write_tokens, 0) / nCounted) : 0,
     mean_wall_ms: nCounted > 0 ? Math.round(counted.reduce((a, t) => a + t.wall_ms, 0) / nCounted) : 0,
     cap_stops: capStops,
     exposure_rates: {
       folding_triggered: rate((t) => t.exposure.folding_triggered),
+      folding_or_compact: rate((t) => t.exposure.folding_triggered || t.exposure.counts.context_compact_cleared_calls > 0),
+      folding_prefix_preserved: rate((t) => t.exposure.counts.folding_prefix_preserved_turns > 0),
       unfold_called: rate((t) => t.exposure.unfold_called),
       budget_warning_triggered: rate((t) => t.exposure.budget_warning_triggered),
       context_compact_called: rate((t) => t.exposure.context_compact_called),
       gskills_resolved: rate((t) => t.exposure.gskills_resolved),
       notes_read: rate((t) => t.exposure.notes_read),
       notes_updated: rate((t) => t.exposure.notes_updated),
+      notes_read_or_updated: rate((t) => t.exposure.notes_read || t.exposure.notes_updated),
       lean_review_ran: rate((t) => t.exposure.lean_review_ran),
+      stop_gate_checked: rate((t) => t.exposure.stop_gate_checked),
+      stop_gate_reminded: rate((t) => t.exposure.stop_gate_reminded),
     },
   };
 }
@@ -366,14 +384,30 @@ export function computeInteractionDiagnostic(
   };
 }
 
+export function resolveProviderKeyEnv(canonicalModel: string): {
+  provider: ProviderName;
+  model: string;
+  envVar: string;
+} {
+  const idx = canonicalModel.indexOf(':');
+  if (idx <= 0 || idx === canonicalModel.length - 1) {
+    throw new Error(`Invalid canonical model ${JSON.stringify(canonicalModel)}: expected provider:model`);
+  }
+  const provider = canonicalModel.slice(0, idx) as ProviderName;
+  const model = canonicalModel.slice(idx + 1).trim();
+  const envVar = KEY_ENV[provider];
+  if (!envVar || !model) {
+    throw new Error(`Unsupported model provider ${JSON.stringify(provider)} in ${JSON.stringify(canonicalModel)}`);
+  }
+  return { provider, model, envVar };
+}
+
 export function buildPiModelsJson(
   canonicalModel: string,
   proxyBaseUrl: string,
   maxTokens: number,
 ): { providerArg: string; modelArg: string; json: Record<string, unknown> } {
-  const idx = canonicalModel.indexOf(':');
-  const provider = canonicalModel.slice(0, idx);
-  const modelName = canonicalModel.slice(idx + 1);
+  const { provider, model: modelName } = resolveProviderKeyEnv(canonicalModel);
 
   if (provider === 'anthropic') {
     return {
@@ -420,6 +454,78 @@ export function buildPiModelsJson(
                   high: 'high',
                   xhigh: null,
                   max: null,
+                },
+              },
+            ],
+          },
+        },
+      },
+    };
+  }
+
+  if (provider === 'openai') {
+    return {
+      providerArg: 'openai',
+      modelArg: modelName,
+      json: {
+        providers: {
+          openai: {
+            baseUrl: `${proxyBaseUrl}/openai/v1`,
+            apiKey: '$HE_MODEL_API_KEY',
+            modelOverrides: {
+              [modelName]: {
+                maxTokens,
+                compat: { supportsMidConvoEffort: false },
+              },
+            },
+          },
+        },
+      },
+    };
+  }
+
+  if (provider === 'openrouter') {
+    return {
+      providerArg: 'openrouter',
+      modelArg: modelName,
+      json: {
+        providers: {
+          openrouter: {
+            baseUrl: `${proxyBaseUrl}/openrouter/v1`,
+            apiKey: '$HE_MODEL_API_KEY',
+            modelOverrides: {
+              [modelName]: {
+                maxTokens,
+              },
+            },
+          },
+        },
+      },
+    };
+  }
+
+  if (provider === 'xai' || provider === 'particle') {
+    return {
+      providerArg: provider,
+      modelArg: modelName,
+      json: {
+        providers: {
+          [provider]: {
+            baseUrl: `${proxyBaseUrl}/${provider}/v1`,
+            apiKey: '$HE_MODEL_API_KEY',
+            api: 'openai-completions',
+            models: [
+              {
+                id: modelName,
+                name: modelName,
+                reasoning: true,
+                input: ['text'],
+                contextWindow: 1_048_576,
+                maxTokens,
+                compat: {
+                  maxTokensField: 'max_completion_tokens',
+                  supportsUsageInStreaming: true,
+                  supportsReasoningEffort: true,
                 },
               },
             ],
@@ -499,6 +605,21 @@ function summarizeUsageLines(lines: readonly UsageLine[]): TrialUsageSummary {
   };
 }
 
+function combineUsageSummaries(a: TrialUsageSummary, b: TrialUsageSummary): TrialUsageSummary {
+  return {
+    requests: a.requests + b.requests,
+    refused: a.refused + b.refused,
+    cap_refused: a.cap_refused + b.cap_refused,
+    failed: a.failed + b.failed,
+    usd: Number((a.usd + b.usd).toFixed(6)),
+    input_tokens: a.input_tokens + b.input_tokens,
+    output_tokens: a.output_tokens + b.output_tokens,
+    cache_read_tokens: a.cache_read_tokens + b.cache_read_tokens,
+    cache_write_tokens: a.cache_write_tokens + b.cache_write_tokens,
+    max_input_tokens: Math.max(a.max_input_tokens, b.max_input_tokens),
+  };
+}
+
 function startMockProviderServer(host: string): { url: string; stop: () => void } {
   let reqSeq = 0;
   const srv = Bun.serve({
@@ -510,11 +631,31 @@ function startMockProviderServer(host: string): { url: string; stop: () => void 
       let body: any = {};
       try { body = await req.json(); } catch {}
       const wantsStream = body.stream === true || url.pathname.includes('streamGenerateContent');
+      const isStopGateCall =
+        JSON.stringify(body.tools ?? []).includes('submit_stop_gate_decision');
 
       if (url.pathname.endsWith('/v1/messages')) {
         const model = typeof body.model === 'string' ? body.model : 'claude-opus-5-5';
-        const text = 'Mock completed turn ' + reqSeq;
         const usage = { input_tokens: 400, output_tokens: 40, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+        if (isStopGateCall) {
+          return Response.json({
+            id: 'msg_' + reqSeq,
+            type: 'message',
+            role: 'assistant',
+            model,
+            content: [
+              {
+                type: 'tool_use',
+                id: 'toolu_' + reqSeq,
+                name: 'submit_stop_gate_decision',
+                input: { decision: 'none', reason: 'Mock verified.', next_step: '' },
+              },
+            ],
+            stop_reason: 'tool_use',
+            usage,
+          });
+        }
+        const text = 'Mock completed turn ' + reqSeq;
         if (wantsStream) {
           const chunks = [
             `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id: 'msg_' + reqSeq, type: 'message', role: 'assistant', model, content: [], usage: { ...usage, output_tokens: 1 } } })}\n\n`,
@@ -529,9 +670,94 @@ function startMockProviderServer(host: string): { url: string; stop: () => void 
         return Response.json({ id: 'msg_' + reqSeq, type: 'message', role: 'assistant', model, content: [{ type: 'text', text }], stop_reason: 'end_turn', usage });
       }
 
+      if (url.pathname.endsWith('/v1/chat/completions')) {
+        const model = typeof body.model === 'string' ? body.model : 'mock-chat-model';
+        const usage = { prompt_tokens: 400, completion_tokens: 40, total_tokens: 440 };
+        if (isStopGateCall) {
+          return Response.json({
+            id: 'chatcmpl_' + reqSeq,
+            object: 'chat.completion',
+            model,
+            choices: [
+              {
+                index: 0,
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_' + reqSeq,
+                      type: 'function',
+                      function: {
+                        name: 'submit_stop_gate_decision',
+                        arguments: JSON.stringify({ decision: 'none', reason: 'Mock verified.', next_step: '' }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+            usage,
+          });
+        }
+        const text = 'Mock Chat completed turn ' + reqSeq;
+        if (wantsStream) {
+          const chunks = [
+            `data: ${JSON.stringify({ id: 'chatcmpl_' + reqSeq, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: null }] })}\n\n`,
+            `data: ${JSON.stringify({ id: 'chatcmpl_' + reqSeq, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage })}\n\n`,
+            'data: [DONE]\n\n',
+          ];
+          return new Response(chunks.join(''), { status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+        }
+        return Response.json({
+          id: 'chatcmpl_' + reqSeq,
+          object: 'chat.completion',
+          model,
+          choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: text } }],
+          usage,
+        });
+      }
+
+      if (url.pathname.endsWith('/v1/responses')) {
+        const usage = { input_tokens: 400, output_tokens: 40, total_tokens: 440 };
+        if (isStopGateCall) {
+          return Response.json({
+            id: 'resp_' + reqSeq,
+            status: 'completed',
+            output: [
+              {
+                type: 'function_call',
+                name: 'submit_stop_gate_decision',
+                arguments: JSON.stringify({ decision: 'none', reason: 'Mock verified.', next_step: '' }),
+              },
+            ],
+            usage,
+          });
+        }
+        const text = 'Mock OpenAI completed turn ' + reqSeq;
+        const respObj = {
+          id: 'resp_' + reqSeq,
+          status: 'completed',
+          output: [{ type: 'message', id: 'msg_' + reqSeq, role: 'assistant', content: [{ type: 'output_text', text }] }],
+          usage,
+        };
+        if (wantsStream) {
+          const chunks = [
+            `event: response.output_text.delta\ndata: ${JSON.stringify({ type: 'response.output_text.delta', delta: text })}\n\n`,
+            `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: respObj })}\n\n`,
+          ];
+          return new Response(chunks.join(''), { status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+        }
+        return Response.json(respObj);
+      }
+
       // Google Gemini generateContent / streamGenerateContent
+      const parts = isStopGateCall
+        ? [{ functionCall: { name: 'submit_stop_gate_decision', args: { decision: 'none', reason: 'Mock verified.', next_step: '' } } }]
+        : [{ text: 'Mock Gemini completed turn ' + reqSeq }];
       const payload = {
-        candidates: [{ content: { role: 'model', parts: [{ text: 'Mock Gemini completed turn ' + reqSeq }] }, finishReason: 'STOP', index: 0 }],
+        candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP', index: 0 }],
         usageMetadata: { promptTokenCount: 400, candidatesTokenCount: 40, totalTokenCount: 440, cachedContentTokenCount: 0 },
       };
       if (wantsStream) {
@@ -569,6 +795,7 @@ export function buildFullGraderDockerArgs(
   workspaceDir: string,
   tasksHostPath: string,
   sandboxImage: string,
+  containerName?: string,
 ): string[] {
   const uid = process.getuid?.() ?? 1000;
   const gid = process.getgid?.() ?? 1000;
@@ -583,6 +810,7 @@ export function buildFullGraderDockerArgs(
     'run',
     '--rm',
     '--init',
+    ...(containerName ? ['--name', containerName] : []),
     '--network',
     'none',
     '--read-only',
@@ -611,33 +839,80 @@ export function buildFullGraderDockerArgs(
   ];
 }
 
-function gradeTaskInContainer(
+export async function gradeTaskInContainer(
   taskId: string,
   workspaceDir: string,
   sandboxImage: string,
   timeoutMs = 45_000,
-): TaskGradeResult {
+): Promise<TaskGradeResult> {
   const tasksHostPath = join(REPO_ROOT, 'scripts', 'ideal-harness', 'tasks.ts');
-  const r = spawnSync('docker', buildFullGraderDockerArgs(taskId, workspaceDir, tasksHostPath, sandboxImage), {
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    maxBuffer: 1024 * 1024,
-    env: {
-      PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-      HOME: process.env.HOME ?? '/root',
-    },
+  const containerName = `he-ideal-grade-${randomBytes(6).toString('hex')}`;
+  const args = buildFullGraderDockerArgs(taskId, workspaceDir, tasksHostPath, sandboxImage, containerName);
+  const env = {
+    PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+    HOME: process.env.HOME ?? '/root',
+  };
+
+  return await new Promise<TaskGradeResult>((resolvePromise, rejectPromise) => {
+    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'], env });
+    const maxBytes = 1024 * 1024;
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (err: Error | null, value?: TaskGradeResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      if (err) rejectPromise(err);
+      else resolvePromise(value!);
+    };
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (stdout.length < maxBytes) stdout += chunk.toString('utf8').slice(0, maxBytes - stdout.length);
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderr.length < maxBytes) stderr += chunk.toString('utf8').slice(0, maxBytes - stderr.length);
+    });
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      const killer = spawn('docker', ['kill', containerName], { stdio: 'ignore', env });
+      killer.unref?.();
+      child.kill('SIGTERM');
+      killTimer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch {}
+      }, 5_000);
+    }, timeoutMs);
+
+    child.on('error', (err) => {
+      finish(new Error(`sandbox grader spawn failed: ${err.message}`));
+    });
+
+    child.on('close', (code) => {
+      if (timedOut) {
+        finish(new Error(`sandbox grader timed out after ${timeoutMs}ms (killed ${containerName})`));
+        return;
+      }
+      if (code !== 0) {
+        finish(new Error(`sandbox grader exited ${code}: ${(stderr || stdout || '').trim().slice(0, 400)}`));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(stdout.trim()) as TaskGradeResult;
+        if (!parsed || typeof parsed.passed !== 'boolean' || !Array.isArray(parsed.checks)) {
+          finish(new Error('sandbox grader returned malformed grade JSON'));
+          return;
+        }
+        finish(null, parsed);
+      } catch (err) {
+        finish(new Error(`sandbox grader returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`));
+      }
+    });
   });
-  if (r.error) {
-    throw new Error(`sandbox grader spawn failed: ${r.error.message}`);
-  }
-  if (r.status !== 0) {
-    throw new Error(`sandbox grader exited ${r.status}: ${(r.stderr || r.stdout || '').trim().slice(0, 400)}`);
-  }
-  const parsed = JSON.parse((r.stdout ?? '').trim()) as TaskGradeResult;
-  if (!parsed || typeof parsed.passed !== 'boolean' || !Array.isArray(parsed.checks)) {
-    throw new Error('sandbox grader returned malformed grade JSON');
-  }
-  return parsed;
 }
 
 async function runPiContainerSession(opts: {
@@ -652,8 +927,10 @@ async function runPiContainerSession(opts: {
   sessionNumber: 1 | 2;
   sessionId: string;
   flags: IdealHarnessFlags;
+  stopGateCli?: { model?: string; effort?: StopGateEffort; maxReminds?: number };
   idealConfigJson: string;
   proxyToken: string;
+  stopGateProxyToken?: string;
   prompt: string;
   timeoutSec: number;
   logFile: string;
@@ -701,6 +978,7 @@ async function runPiContainerSession(opts: {
     '-e', 'NO_COLOR=1',
     '-e', 'TZ=UTC',
     '-e', `HE_MODEL_API_KEY=${opts.proxyToken}`,
+    ...(opts.stopGateProxyToken ? ['-e', `HE_STOP_GATE_API_KEY=${opts.stopGateProxyToken}`] : []),
     '-e', `HE_IDEAL_HARNESS_CONFIG=${opts.idealConfigJson}`,
     '--entrypoint', '/opt/harness/node_modules/.bin/pi',
     opts.image,
@@ -711,7 +989,7 @@ async function runPiContainerSession(opts: {
     '--session-dir', '/harness-state/pi/sessions',
     '--session-id', opts.sessionId,
     '-e', '/opt/ideal-harness/extension.ts',
-    ...flagsToCliArgs(opts.flags),
+    ...flagsToCliArgs(opts.flags, opts.stopGateCli),
     '--',
     opts.prompt,
   );
@@ -731,7 +1009,8 @@ async function runPiContainerSession(opts: {
     let killTimer: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => {
       timedOut = true;
-      spawnSync('docker', ['kill', containerName], { stdio: 'ignore', timeout: 10_000 });
+      const killer = spawn('docker', ['kill', containerName], { stdio: 'ignore' });
+      killer.unref?.();
       child.kill('SIGTERM');
       killTimer = setTimeout(() => child.kill('SIGKILL'), 5_000);
     }, opts.timeoutSec * 1000);
@@ -767,6 +1046,10 @@ export interface RunStage0Options {
   sessionTimeoutSec?: number;
   maxOutputTokens?: number;
   foldingBudgetTokens?: number;
+  foldingTriggerRatio?: number;
+  stopGateModel?: string;
+  stopGateEffort?: StopGateEffort;
+  stopGateMaxReminds?: number;
   image?: string;
   gskillsRepoDir?: string;
   mock?: boolean;
@@ -785,14 +1068,34 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   const concurrency = Math.max(1, Math.min(8, options.concurrency ?? 4));
   const sessionTimeoutSec = options.sessionTimeoutSec ?? 180;
   const maxOutputTokens = options.maxOutputTokens ?? 16_384;
-  const foldingBudgetTokens = options.foldingBudgetTokens ?? 7_500;
+  // Stage-0 tasks are 10-17k-token two-session fixtures, so Stage-0 defaults to a task-scaled 7,500-token
+  // budget (4,500-token compaction boundary at 60%) while DEFAULT_FOLDING_CONFIG.budgetTokens remains 200,000
+  // for frontier / Terminal-Bench scale runs.
+  const STAGE0_DEFAULT_FOLDING_BUDGET_TOKENS = 7_500;
+  const foldingBudgetTokens = options.foldingBudgetTokens ?? STAGE0_DEFAULT_FOLDING_BUDGET_TOKENS;
+  const foldingTriggerRatio = options.foldingTriggerRatio ?? DEFAULT_FOLDING_CONFIG.triggerRatio;
+  const stopGateModel = options.stopGateModel?.trim() || undefined;
+  const stopGateEffort: StopGateEffort = options.stopGateEffort ?? DEFAULT_STOP_GATE_CONFIG.effort;
+  const stopGateMaxReminds = options.stopGateMaxReminds ?? DEFAULT_STOP_GATE_CONFIG.maxReminds;
   const image = options.image ?? DEFAULT_PI_IMAGE;
   const mock = Boolean(options.mock);
   const gskillsRepoDir = options.gskillsRepoDir ?? join(homedir(), '.gskills', 'repo');
 
   if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error('capUsd must be positive');
-  for (const m of models) {
+  if (!Number.isInteger(stopGateMaxReminds) || stopGateMaxReminds < 0 || stopGateMaxReminds > 5) {
+    throw new Error(`stopGateMaxReminds must be an integer between 0 and 5 (got ${String(stopGateMaxReminds)})`);
+  }
+  const anyStopGateArm = arms.some((a) => ARM_PRESETS[a]?.stopGate);
+  const allAuthorizedModels = [...new Set([...models, ...(anyStopGateArm && stopGateModel ? [stopGateModel] : [])])];
+  for (const m of allAuthorizedModels) {
+    resolveProviderKeyEnv(m);
     if (!canonicalLookup(m)) throw new Error(`Model ${m} is not priced in runner/pricing/model-pricing.ts`);
+  }
+  if (anyStopGateArm) {
+    const obsModelsToValidate = stopGateModel ? [stopGateModel] : models;
+    for (const om of obsModelsToValidate) {
+      parseStopGateModelSpec(om);
+    }
   }
 
   interface JobItem {
@@ -850,17 +1153,19 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   // Gate 2: 1-call live API preflight (R152) on live runs, debited directly against this run's authorized lease
   let preflightUsd = 0;
   if (!mock && !options.skipPreflight) {
-    const targets: ApiPreflightTarget[] = models.map((m) => {
-      const idx = m.indexOf(':');
-      const provider = m.slice(0, idx) as 'anthropic' | 'google';
-      const model = m.slice(idx + 1);
-      return {
-        provider,
-        env_var: provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY',
-        model,
-        kind: 'chat',
-      };
-    });
+    const byEnvVar = new Map<string, ApiPreflightTarget>();
+    for (const m of allAuthorizedModels) {
+      const { provider, model, envVar } = resolveProviderKeyEnv(m);
+      if (!byEnvVar.has(envVar)) {
+        byEnvVar.set(envVar, {
+          provider,
+          env_var: envVar,
+          model,
+          kind: 'chat',
+        });
+      }
+    }
+    const targets: ApiPreflightTarget[] = [...byEnvVar.values()];
     const pf = await runApiPreflight({
       targets,
       ledgerPath,
@@ -886,15 +1191,16 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   const proxyEnv: Record<string, string | undefined> = {};
   if (mock) {
     mockUpstream = startMockProviderServer(net.gateway);
-    upstreamMap = { anthropic: mockUpstream.url, google: mockUpstream.url };
-    proxyEnv[KEY_ENV.anthropic] = 'mock-anthropic-key';
-    proxyEnv[KEY_ENV.google] = 'mock-google-key';
+    for (const m of allAuthorizedModels) {
+      const { provider, envVar } = resolveProviderKeyEnv(m);
+      upstreamMap[provider] = mockUpstream.url;
+      proxyEnv[envVar] = `mock-${provider}-key`;
+    }
   } else {
-    for (const m of models) {
-      const prov = m.slice(0, m.indexOf(':')) as ProviderName;
-      const envName = KEY_ENV[prov];
-      if (!process.env[envName]) throw new Error(`Missing required API key env var: ${envName}`);
-      proxyEnv[envName] = process.env[envName];
+    for (const m of allAuthorizedModels) {
+      const { envVar } = resolveProviderKeyEnv(m);
+      if (!process.env[envVar]) throw new Error(`Missing required API key env var: ${envVar}`);
+      proxyEnv[envVar] = process.env[envVar];
     }
   }
 
@@ -907,7 +1213,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       leaseUsd: capUsd,
       runId,
       usageLog: usageLogPath,
-      allowModels: models,
+      allowModels: allAuthorizedModels,
       maxOutputTokens,
       forbiddenMarkers: [],
       streaming: 'meter',
@@ -972,6 +1278,19 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
 
     await control.bind(slot, proxyKey, token, [job.model]);
 
+    let obsSlot: string | null = null;
+    let obsProxyKey: string | null = null;
+    let obsToken: string | undefined;
+    let obsProxyBase: string | undefined;
+    const effectiveStopGateModel = stopGateModel ?? job.model;
+    if (flags.stopGate) {
+      obsSlot = `obs${job.index}-${randomBytes(3).toString('hex')}`;
+      obsProxyKey = `${runId}:${trialId}:observer`;
+      obsToken = `obstok-${randomBytes(12).toString('hex')}`;
+      obsProxyBase = `http://host.docker.internal:${proxy.port}/${obsSlot}`;
+      await control.bind(obsSlot, obsProxyKey, obsToken, [effectiveStopGateModel]);
+    }
+
     const sessions: SessionRunResult[] = [];
     const sessionExposureFiles: string[] = [];
     let trialError: string | undefined;
@@ -1000,13 +1319,14 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
           flags,
           folding: {
             budgetTokens: foldingBudgetTokens,
-            triggerRatio: 0.55,
+            triggerRatio: foldingTriggerRatio,
+            compactionOnly: true,
             targetRatio: 0.40,
-            keepSteps: 1,
+            keepSteps: 2,
             minChars: 600,
             unfoldCap: 12_000,
             cueAt: 0.85,
-            overheadTokens: 1_500,
+            overheadTokens: 1_800,
             baseDir: '/harness-state',
           },
           gskills: {
@@ -1015,6 +1335,14 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
             includeBrain: false,
             topK: 3,
             minScore: 7.0,
+          },
+          stopGate: {
+            model: effectiveStopGateModel,
+            effort: stopGateEffort,
+            maxReminds: stopGateMaxReminds,
+            maxTokens: Math.min(maxOutputTokens, effectiveStopGateModel.startsWith('google:') ? 16_384 : 8_000),
+            proxyBaseUrl: obsProxyBase,
+            apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
           },
         };
 
@@ -1030,16 +1358,21 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
           sessionNumber: sessionNum,
           sessionId,
           flags,
+          stopGateCli: flags.stopGate
+            ? { model: effectiveStopGateModel, effort: stopGateEffort, maxReminds: stopGateMaxReminds }
+            : undefined,
           idealConfigJson: JSON.stringify(idealConfig),
           proxyToken: token,
+          stopGateProxyToken: obsToken,
           prompt: sessionNum === 1 ? job.task.session1Prompt : job.task.session2Prompt,
           timeoutSec: sessionTimeoutSec,
           logFile: join(logsDir, `session-${sessionNum}.jsonl`),
         });
         sessions.push(res);
 
-        const partialUsage = summarizeUsageLines(readUsageForKey(proxyKey));
-        if (partialUsage.cap_refused > 0) {
+        const partialMain = summarizeUsageLines(readUsageForKey(proxyKey));
+        const partialObs = obsProxyKey ? summarizeUsageLines(readUsageForKey(obsProxyKey)) : null;
+        if (partialMain.cap_refused > 0 || (partialObs && partialObs.cap_refused > 0)) {
           globalCapStopped = true;
           break;
         }
@@ -1048,12 +1381,34 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       trialError = err instanceof Error ? err.message : String(err);
     } finally {
       try { await control.unbind(slot); } catch {}
-      try { await control.finalize(proxyKey); } catch {}
+      try {
+        const mainMeter = await control.finalize(proxyKey, 120_000);
+        if (mainMeter && typeof mainMeter.undrained === 'number' && mainMeter.undrained > 0) {
+          const msg = `main_meter_undrained:${mainMeter.undrained}`;
+          trialError = trialError ? `${trialError}; ${msg}` : msg;
+        }
+      } catch (err) {
+        const msg = `main_finalize_failed:${err instanceof Error ? err.message : String(err)}`;
+        trialError = trialError ? `${trialError}; ${msg}` : msg;
+      }
+      if (obsSlot) { try { await control.unbind(obsSlot); } catch {} }
+      if (obsProxyKey) {
+        try {
+          const obsMeter = await control.finalize(obsProxyKey, 120_000);
+          if (obsMeter && typeof obsMeter.undrained === 'number' && obsMeter.undrained > 0) {
+            const msg = `observer_meter_undrained:${obsMeter.undrained}`;
+            trialError = trialError ? `${trialError}; ${msg}` : msg;
+          }
+        } catch (err) {
+          const msg = `observer_finalize_failed:${err instanceof Error ? err.message : String(err)}`;
+          trialError = trialError ? `${trialError}; ${msg}` : msg;
+        }
+      }
     }
 
     let grade: TaskGradeResult;
     try {
-      grade = gradeTaskInContainer(job.task.id, wsDir, image);
+      grade = await gradeTaskInContainer(job.task.id, wsDir, image);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       trialError = trialError ? `${trialError}; grader: ${msg}` : `grader: ${msg}`;
@@ -1077,7 +1432,14 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     const exposureFileHost = join(stateDir, 'exposure.jsonl');
     writeFileSync(exposureFileHost, events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''), 'utf8');
     const exposure = aggregateExposureEvents(events, flags);
-    const usage = summarizeUsageLines(readUsageForKey(proxyKey));
+    // Keep agent execution fail-open, but never count a stop-gate trial whose observer errored on every check as 'ok'.
+    if (flags.stopGate && !exposure.stop_gate_checked && exposure.counts.stop_gate_errors > 0) {
+      const msg = `stop_gate_observer_failed:errors=${exposure.counts.stop_gate_errors}`;
+      trialError = trialError ? `${trialError}; ${msg}` : msg;
+    }
+    const mainUsage = summarizeUsageLines(readUsageForKey(proxyKey));
+    const observerUsage = obsProxyKey ? summarizeUsageLines(readUsageForKey(obsProxyKey)) : undefined;
+    const usage = observerUsage ? combineUsageSummaries(mainUsage, observerUsage) : mainUsage;
     const status = classifyTrialStatus({
       sessions,
       expectedSessions: 2,
@@ -1099,6 +1461,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       grade,
       exposure,
       usage,
+      ...(observerUsage ? { observer_usage: observerUsage } : {}),
       wall_ms: Date.now() - t0,
       status,
       ...(trialError ? { error: trialError } : {}),
@@ -1109,6 +1472,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       `[stage0] ${trialId} pass=${grade.passed} (${grade.passed_checks}/${grade.total_checks}) ` +
         `usd=$${usage.usd.toFixed(4)} fold=${exposure.folding_triggered} unfold=${exposure.unfold_called} ` +
         `gskill=${exposure.gskills_resolved} notes=${exposure.notes_read}/${exposure.notes_updated} rev=${exposure.lean_review_ran} ` +
+        `gate=${exposure.counts.stop_gate_calls}/${exposure.counts.stop_gate_reminds} ` +
         `wall=${Math.round(record.wall_ms / 1000)}s`,
     );
     return record;
@@ -1189,8 +1553,11 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     computeInteractionDiagnostic('pooled', completedTrials),
   ];
 
-  // Stage-0 gates (R139): require observed non-cap-stopped cells on all 4 arms before claiming ready_for_prereg.
-  const requiredArms: ArmPresetName[] = ['plain', 'folding', 'memory-review', 'full-stack'];
+  // Stage-0 gates (R139): require observed non-cap-stopped, error-free cells on all 4 core arms
+  // PLUS any additional explicitly selected arms (such as stop-gate or full-stack-stop-gate).
+  const requiredArms: ArmPresetName[] = [
+    ...new Set<ArmPresetName>(['plain', 'folding', 'memory-review', 'full-stack', ...arms]),
+  ];
   const evaluationGaps: string[] = [];
   for (const m of models) {
     for (const reqArm of requiredArms) {
@@ -1213,39 +1580,92 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   const plainRate = plainPooled && plainPooled.n_counted > 0 ? plainPooled.solve_rate : null;
   const plainHeadroomPass = plainRate !== null && plainRate < 0.75;
 
+  const stopGatePooled = pooledAggregates.find((a) => a.arm === 'stop-gate');
+  const fullStopGatePooled = pooledAggregates.find((a) => a.arm === 'full-stack-stop-gate');
   const exposureDetails: Record<string, number | null> = {
     folding_arm_triggered: foldingPooled?.exposure_rates.folding_triggered ?? null,
+    folding_arm_compact_called: foldingPooled?.exposure_rates.context_compact_called ?? null,
+    folding_arm_or_compact: foldingPooled?.exposure_rates.folding_or_compact ?? null,
+    folding_arm_prefix_preserved: foldingPooled?.exposure_rates.folding_prefix_preserved ?? null,
     mr_arm_notes_read: mrPooled?.exposure_rates.notes_read ?? null,
     mr_arm_notes_updated: mrPooled?.exposure_rates.notes_updated ?? null,
+    mr_arm_notes_any: mrPooled?.exposure_rates.notes_read_or_updated ?? null,
     mr_arm_lean_review: mrPooled?.exposure_rates.lean_review_ran ?? null,
     full_folding_triggered: fullPooled?.exposure_rates.folding_triggered ?? null,
+    full_folding_compact_called: fullPooled?.exposure_rates.context_compact_called ?? null,
+    full_folding_or_compact: fullPooled?.exposure_rates.folding_or_compact ?? null,
+    full_folding_prefix_preserved: fullPooled?.exposure_rates.folding_prefix_preserved ?? null,
     full_unfold_called: fullPooled?.exposure_rates.unfold_called ?? null,
     full_gskills_resolved: fullPooled?.exposure_rates.gskills_resolved ?? null,
     full_notes_read: fullPooled?.exposure_rates.notes_read ?? null,
     full_notes_updated: fullPooled?.exposure_rates.notes_updated ?? null,
+    full_notes_any: fullPooled?.exposure_rates.notes_read_or_updated ?? null,
     full_lean_review_ran: fullPooled?.exposure_rates.lean_review_ran ?? null,
+    stop_gate_arm_checked: stopGatePooled?.exposure_rates.stop_gate_checked ?? null,
+    stop_gate_arm_reminded: stopGatePooled?.exposure_rates.stop_gate_reminded ?? null,
+    full_stop_gate_folding_or_compact: fullStopGatePooled?.exposure_rates.folding_or_compact ?? null,
+    full_stop_gate_gskills_resolved: fullStopGatePooled?.exposure_rates.gskills_resolved ?? null,
+    full_stop_gate_notes_any: fullStopGatePooled?.exposure_rates.notes_read_or_updated ?? null,
+    full_stop_gate_lean_review_ran: fullStopGatePooled?.exposure_rates.lean_review_ran ?? null,
+    full_stop_gate_checked: fullStopGatePooled?.exposure_rates.stop_gate_checked ?? null,
   };
-  const requiredExposures = [
-    exposureDetails.folding_arm_triggered,
-    exposureDetails.mr_arm_notes_read !== null || exposureDetails.mr_arm_notes_updated !== null
-      ? Math.max(exposureDetails.mr_arm_notes_read ?? 0, exposureDetails.mr_arm_notes_updated ?? 0)
-      : null,
+  // Exposure gates strictly on per-trial OR of actual folding/compaction and per-arm enabled layers.
+  const requiredExposures: Array<number | null> = [
+    exposureDetails.folding_arm_or_compact,
+    exposureDetails.mr_arm_notes_any,
     exposureDetails.mr_arm_lean_review,
-    exposureDetails.full_folding_triggered,
+    exposureDetails.full_folding_or_compact,
     exposureDetails.full_gskills_resolved,
-    exposureDetails.full_notes_read !== null || exposureDetails.full_notes_updated !== null
-      ? Math.max(exposureDetails.full_notes_read ?? 0, exposureDetails.full_notes_updated ?? 0)
-      : null,
+    exposureDetails.full_notes_any,
     exposureDetails.full_lean_review_ran,
   ];
+  if (arms.includes('stop-gate')) {
+    requiredExposures.push(exposureDetails.stop_gate_arm_checked);
+    for (const m of models) {
+      const mAgg = armAggregates.find((a) => a.model === m && a.arm === 'stop-gate');
+      requiredExposures.push(mAgg?.exposure_rates.stop_gate_checked ?? null);
+    }
+  }
+  if (arms.includes('full-stack-stop-gate')) {
+    requiredExposures.push(
+      exposureDetails.full_stop_gate_folding_or_compact,
+      exposureDetails.full_stop_gate_gskills_resolved,
+      exposureDetails.full_stop_gate_notes_any,
+      exposureDetails.full_stop_gate_lean_review_ran,
+      exposureDetails.full_stop_gate_checked,
+    );
+    for (const m of models) {
+      const mAgg = armAggregates.find((a) => a.model === m && a.arm === 'full-stack-stop-gate');
+      requiredExposures.push(mAgg?.exposure_rates.stop_gate_checked ?? null);
+    }
+  }
   const exposurePass = requiredExposures.every((v) => v !== null && v >= 0.5);
 
   const zeroCrossContamination = completedTrials.every((t) => {
     const f = t.flags;
-    if (!f.folding && (t.exposure.folding_triggered || t.exposure.unfold_called || t.exposure.context_compact_called)) return false;
+    if (
+      !f.folding &&
+      (t.exposure.folding_triggered ||
+        t.exposure.unfold_called ||
+        t.exposure.context_compact_called ||
+        t.exposure.counts.context_compact_cleared_calls > 0 ||
+        t.exposure.counts.folding_prefix_preserved_turns > 0 ||
+        t.exposure.layer_activations.folding > 0)
+    ) {
+      return false;
+    }
     if (!f.gskills && t.exposure.gskills_resolved) return false;
     if (!f.memoryNotes && t.exposure.layer_activations.memory_notes > 0) return false;
     if (!f.leanReview && t.exposure.lean_review_ran) return false;
+    if (
+      !f.stopGate &&
+      (t.exposure.stop_gate_checked ||
+        t.exposure.stop_gate_reminded ||
+        t.exposure.counts.stop_gate_errors > 0 ||
+        t.exposure.layer_activations.stop_gate > 0)
+    ) {
+      return false;
+    }
     return true;
   });
 
@@ -1308,6 +1728,10 @@ function parseCli(argv: readonly string[]): RunStage0Options {
   let sessionTimeoutSec = 180;
   let maxOutputTokens = 16_384;
   let foldingBudgetTokens = 7_500;
+  let foldingTriggerRatio = DEFAULT_FOLDING_CONFIG.triggerRatio;
+  let stopGateModel: string | undefined;
+  let stopGateEffort: StopGateEffort = DEFAULT_STOP_GATE_CONFIG.effort;
+  let stopGateMaxReminds = DEFAULT_STOP_GATE_CONFIG.maxReminds;
   let mock = false;
   let skipPreflight = false;
 
@@ -1323,11 +1747,24 @@ function parseCli(argv: readonly string[]): RunStage0Options {
     else if (a === '--timeout') sessionTimeoutSec = Number(argv[++i]);
     else if (a === '--max-output-tokens') maxOutputTokens = Number(argv[++i]);
     else if (a === '--folding-budget') foldingBudgetTokens = Number(argv[++i]);
+    else if (a === '--folding-trigger-ratio') foldingTriggerRatio = Number(argv[++i]);
+    else if (a === '--stop-gate-model') stopGateModel = argv[++i].trim();
+    else if (a === '--stop-gate-effort') {
+      const eff = normalizeStopGateEffort(argv[++i]?.trim().toLowerCase());
+      if (!eff) throw new Error('--stop-gate-effort must be low, medium, or high');
+      stopGateEffort = eff;
+    } else if (a === '--stop-gate-max-reminds') {
+      const parsed = Number(argv[++i]);
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 5) {
+        throw new Error('--stop-gate-max-reminds must be an integer between 0 and 5');
+      }
+      stopGateMaxReminds = parsed;
+    }
     else if (a === '--mock') mock = true;
     else if (a === '--skip-preflight') skipPreflight = true;
     else if (a === '--help' || a === '-h') {
       console.log(
-        'Usage: bun scripts/ideal-harness/runner.ts [--out <dir>] [--cap 25] [--models a,b] [--arms plain,folding,memory-review,full-stack] [--tasks t1,...] [--concurrency 4] [--mock]',
+        'Usage: bun scripts/ideal-harness/runner.ts [--out <dir>] [--cap 25] [--models a,b] [--arms plain,folding,memory-review,stop-gate,full-stack,full-stack-stop-gate] [--stop-gate-model provider:model] [--stop-gate-effort high] [--folding-budget 200000] [--tasks t1,...] [--concurrency 4] [--mock]',
       );
       process.exit(0);
     }
@@ -1344,6 +1781,10 @@ function parseCli(argv: readonly string[]): RunStage0Options {
     sessionTimeoutSec,
     maxOutputTokens,
     foldingBudgetTokens,
+    foldingTriggerRatio,
+    stopGateModel,
+    stopGateEffort,
+    stopGateMaxReminds,
     mock,
     skipPreflight,
   };
