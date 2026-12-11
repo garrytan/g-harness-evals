@@ -38,7 +38,7 @@
     "selftest": "13/13 keyless planted-bug checks green (scripts/ideal-harness/selftest.ts)",
     "api_preflight": "2/2 HTTP 200 (anthropic:claude-opus-5-5, google:gemini-4-neon)",
     "keyless_harbor_smoke": "8/8 cells completed on Ubicloud standard-4 with --fake-upstream, 0 errors, cross-family Opus 5.5 observer routed under the same proxy meter slot",
-    "container_ceiling": "override_cpus=2, override_memory_mb=6144 (>=3x RAM floor for 2048 MB tasks while leaving 4 GiB host cushion on 16 GiB standard-4 at concurrency 2)",
+    "container_ceiling": "override_cpus=2, override_memory_mb=8192 at concurrency=1 (4x RAM floor for 2048 MB tasks, preserving native 8192 MB on torch-pipeline-parallelism and filter-js-from-html while leaving 8 GiB host RAM cushion on 16 GiB standard-4 VMs; verified live across all 23 resume pilot trials)",
     "transcript_audit_fix": "Fixed estimateMessageTokens() in scripts/ideal-harness/layers/folding.ts after pilot video-processing audit caught base64 image blocks inflating token estimates to 637%-972% of budget; verified with regression unit test and 13/13 selftest"
   },
   "pilot_follow_up": {

@@ -137,6 +137,14 @@ except ia.IdealRefused as e:
   print(json.dumps({"code": e.code, "msg": str(e)}))`);
     expect(badProv.code).toBe('HE-IDEAL-001');
     expect(badProv.msg).toContain('unsupported');
+    // run-shard.sh shard_models extraction includes ideal.stop_gate_model for cross-family observers
+    const shardScript = readFileSync('scripts/ubicloud/run-shard.sh', 'utf8');
+    const m = shardScript.match(/shard_models=\$\(printf '%s' "\$prereg_text" \| python3 -c '([\s\S]*?)' "\$cells"\)/);
+    expect(m).toBeTruthy();
+    const sample = JSON.stringify({ cells: [{ id: 'c1', model: 'anthropic:claude-opus-5-5', harness: 'pi', ideal: { arm: 'stop-gate', stop_gate_model: 'google:gemini-4-neon' } }] });
+    const smOut = spawnSync('python3', ['-c', m![1], 'c1'], { input: sample, encoding: 'utf8', env: ENV });
+    expect(smOut.status).toBe(0);
+    expect(smOut.stdout.trim().split(' ')).toEqual(['anthropic:claude-opus-5-5', 'google:gemini-4-neon']);
   });
 });
 

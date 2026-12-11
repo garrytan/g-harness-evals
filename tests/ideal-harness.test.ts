@@ -526,6 +526,7 @@ describe('ideal-harness folding layer', () => {
           content: [
             { type: 'text', text: 'Read image file [image/png]' },
             { type: 'image', mimeType: 'image/png', data: hugeBase64 },
+            undefined as unknown as { type: string },
           ],
         },
       ];
