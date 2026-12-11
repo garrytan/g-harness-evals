@@ -2,7 +2,7 @@
 // the schema, set T's fixture chains served by the catalog host itself, the sealed half, the author prompts, and the
 // ambiguity-audit submitter's dry run (no network) plus its submit, collect and apply steps on a fake provider.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -273,6 +273,44 @@ describe('ambiguity audit submitter', () => {
     expect(Object.values(a.drops_by_stratum)).toEqual([1]);
     expect(applyAudit(its, labels, new Map()).status[r0.id]).toBe('pending');
     expect(NO_TOOL).toBe('(no tool)');
+  });
+
+  test('collectStage still settles an already-submitted historical gpt-6.2-astra batch while new plans submit gpt-6.3-astra', async () => {
+    const out = join(tmp, 'audit-hist-collect');
+    const stageDir = join(out, 'label');
+    mkdirSync(stageDir, { recursive: true });
+    const cid = customId('label', items[0]!.id);
+    writeFileSync(join(stageDir, 'journal.json'), JSON.stringify({
+      schema: 'he-mcp-audit-journal/1',
+      stage: 'label',
+      intents: [{
+        intent_id: 'intent-hist-1',
+        manifest_sha256: 'a'.repeat(64),
+        file: 'batches/openai-gpt-6.2-astra.jsonl',
+        file_sha256: 'b'.repeat(64),
+        provider: 'openai',
+        model: 'gpt-6.2-astra',
+        judge: 'astra',
+        reservation_id: 'res-hist-1',
+        batch_id: 'batch_hist_62',
+        request_ids: [cid],
+        state: 'submitted',
+        settled_usd: null,
+        error: null,
+      }],
+    }));
+    const settled: Array<[string, number]> = [];
+    const lease: Lease = { reserve: () => 'unused', settle: (id, a) => { settled.push([id, a?.usd ?? -1]); } };
+    const fake = async (url: string) => {
+      if (url.endsWith('/v1/batches/batch_hist_62')) return new Response(JSON.stringify({ status: 'completed', output_file_id: 'file_hist_out' }));
+      if (url.endsWith('/v1/files/file_hist_out/content')) return new Response(JSON.stringify({ custom_id: cid, response: { status_code: 200, body: { choices: [{ message: { content: JSON.stringify({ no_tool_needed: false, acceptable: [] }) } }], usage: { prompt_tokens: 1000, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 500 } } } } }));
+      return new Response('no', { status: 404 });
+    };
+    const c = await collectStage({ out, stage: 'label', fetch: fake, lease });
+    expect(c).toEqual({ settled: 1, open: 0 });
+    expect(settled).toHaveLength(1);
+    expect(settled[0]![0]).toBe('res-hist-1');
+    expect(settled[0]![1]).toBeGreaterThan(0);
   });
 });
 

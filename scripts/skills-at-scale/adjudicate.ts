@@ -109,9 +109,25 @@ export function goldProblems(gold: Gold[]): string[] {
   return p;
 }
 
-export function goldCheck(gold: Gold[], labels: LabelRow[]) {
+export function goldCheck(gold: Gold[], labels: LabelRow[], opts: { judgeModels?: Partial<Record<'astra' | 'opus', string>> } = {}) {
   const problems = goldProblems(gold);
-  const sources: Sources = Object.fromEntries((['astra', 'opus'] as const).map((j) => [JUDGE_SOURCE[j], new Map(labels.filter((l) => l.judges[j]).map((l) => [l.id, l.judges[j]!]))]));
+  const sourceEntries: Array<[string, Map<string, LabelRow['judges']['astra'] & object>]> = [];
+  for (const j of ['astra', 'opus'] as const) {
+    const rows = labels.filter((l) => l.judges[j]);
+    const recorded = new Set<string>();
+    let missing = 0;
+    for (const r of rows) {
+      const m = r.judge_models?.[j]?.trim();
+      if (m) recorded.add(m);
+      else if (opts.judgeModels?.[j]?.trim()) recorded.add(opts.judgeModels[j]!.trim());
+      else missing++;
+    }
+    if (missing > 0) problems.push('labels omit judge_models.' + j + ' on ' + missing + ' row(s); re-label with label-l.ts or pass --' + j + '-model for historical unversioned labels');
+    if (recorded.size > 1) problems.push('labels mix multiple models for judge ' + j + ': ' + [...recorded].sort().join(', '));
+    const key = recorded.size === 1 ? [...recorded][0]! : (opts.judgeModels?.[j]?.trim() || JUDGE_SOURCE[j]);
+    sourceEntries.push([key, new Map(rows.map((l) => [l.id, l.judges[j]!]))]);
+  }
+  const sources: Sources = Object.fromEntries(sourceEntries);
   const pairs = gold.map((g) => ({ id: g.id, skill: g.skill, pool: g.near_duplicate ? 'near-duplicate' : 'other', good: g.good }));
   const scored = scoreSources(pairs, sources, {});
   const near = scoreSources(pairs.filter((g) => g.pool === 'near-duplicate'), sources, {});
@@ -140,7 +156,8 @@ if (import.meta.main) {
       if (b && !b.done) process.exit(b.exit);
       console.log('ADJUDICATED items=' + s.adjudicated + ' pending=' + s.pending + ' acceptable=' + s.acceptable + ' split=' + s.split + ' usd=' + (b ? b.settled_usd : s.llm.usd));
     } else if (cmd === 'gold-check' && v('gold') && v('labels') && v('out')) {
-      const r = goldCheck(readJsonl(v('gold')!), readJsonl(v('labels')!));
+      const jm = { ...(v('astra-model') ? { astra: v('astra-model')! } : {}), ...(v('opus-model') ? { opus: v('opus-model')! } : {}) };
+      const r = goldCheck(readJsonl(v('gold')!), readJsonl(v('labels')!), Object.keys(jm).length ? { judgeModels: jm } : {});
       mkdirSync(dirname(v('out')!), { recursive: true });
       writeFileSync(v('out')!, JSON.stringify(r, null, 1) + '\n');
       console.log('GOLD_CHECK rows=' + r.n_rows + ' near_duplicate=' + r.near_duplicate + ' problems=' + r.problems.length + ' ' + Object.entries(r.sources).map(([k, s]) => k + ':kappa=' + s.kappa).join(' ') + ' passed=' + r.passed);

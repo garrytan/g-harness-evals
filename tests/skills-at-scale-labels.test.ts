@@ -50,6 +50,8 @@ describe('set L labels', () => {
     const rows = readFileSync(join(out, 'labels-l.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     expect(rows.map((r) => r.id)).toEqual(['l-n-001', 'l-n-002', 'l-s-001-1', 'l-s-002-1']);
     const inv = rows.find((r) => r.id === 'l-s-001-1');
+    expect(inv.judge_models).toEqual({ astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' });
+    expect(s.judge_models).toEqual({ astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' });
     expect(inv.judges.astra.acceptable).toEqual(['sk-a']);
     expect(inv.judges.opus.acceptable).toEqual(['sk-a', 'sk-b']);
     expect(inv.final.acceptable).toEqual(['sk-a']);
@@ -116,7 +118,8 @@ describe('adjudication', () => {
 
   test('gold: 100 rows, half near-duplicate at 1,500; kappa per judge gates the check', () => {
     const gold: Gold[] = Array.from({ length: 100 }, (_, i) => ({ id: 'g' + i, skill: 'sk-a', good: i % 3 !== 0, near_duplicate: i < 50, rung: 1500, adjudicated_by: 'panel', reason: 'r' }));
-    const lab = gold.map((g, i) => ({ id: g.id, judges: { astra: { no_skill_needed: false, acceptable: g.good ? ['sk-a'] : [] }, opus: { no_skill_needed: false, acceptable: i % 2 ? ['sk-a'] : [] } } }));
+    const jm = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' };
+    const lab = gold.map((g, i) => ({ id: g.id, judge_models: jm, judges: { astra: { no_skill_needed: false, acceptable: g.good ? ['sk-a'] : [] }, opus: { no_skill_needed: false, acceptable: i % 2 ? ['sk-a'] : [] } } }));
     const r = goldCheck(gold, lab);
     expect(r.problems).toEqual([]);
     expect(r.sources['openai:gpt-6.3-astra']!.kappa).toBe(1);
@@ -129,6 +132,30 @@ describe('adjudication', () => {
     expect(goldCheck(gold.slice(0, 10), lab).n_gold).toBe(0);
     const two = goldCheck(gold, lab.slice(0, 2).map((l) => ({ ...l, judges: { ...l.judges, opus: l.judges.astra } })));
     expect([two.n_gold, two.passed]).toEqual([2, false]);
+
+    // Older GPT-6.2 Astra labels are scored under openai:gpt-6.2-astra, never certified as openai:gpt-6.3-astra.
+    const lab62 = lab.map((l) => ({ ...l, judge_models: { astra: 'openai:gpt-6.2-astra', opus: 'anthropic:claude-opus-5-5' }, judges: { ...l.judges, opus: l.judges.astra } }));
+    const r62 = goldCheck(gold, lab62);
+    expect(r62.passed).toBe(true);
+    expect(r62.sources['openai:gpt-6.2-astra']!.kappa).toBe(1);
+    expect(r62.sources['openai:gpt-6.3-astra']).toBeUndefined();
+
+    // Unversioned legacy rows without judge_models fail closed unless explicit historical judgeModels are passed.
+    const unversioned = lab.map(({ judge_models: _jm, ...rest }) => ({ ...rest, judges: { ...rest.judges, opus: rest.judges.astra } }));
+    const rUnv = goldCheck(gold, unversioned);
+    expect(rUnv.passed).toBe(false);
+    expect(rUnv.n_gold).toBe(0);
+    expect(rUnv.problems.join('; ')).toContain('omit judge_models.astra');
+    const rPinned = goldCheck(gold, unversioned, { judgeModels: { astra: 'openai:gpt-6.2-astra', opus: 'anthropic:claude-opus-5-5' } });
+    expect(rPinned.passed).toBe(true);
+    expect(rPinned.sources['openai:gpt-6.2-astra']!.kappa).toBe(1);
+    expect(rPinned.sources['openai:gpt-6.3-astra']).toBeUndefined();
+
+    // Mixing two Astra models in one labels file is rejected.
+    const mixed = lab.map((l, i) => ({ ...l, judge_models: { astra: i === 0 ? 'openai:gpt-6.2-astra' : 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' }, judges: { ...l.judges, opus: l.judges.astra } }));
+    const rMix = goldCheck(gold, mixed);
+    expect(rMix.passed).toBe(false);
+    expect(rMix.problems.join('; ')).toContain('mix multiple models for judge astra');
   });
 });
 

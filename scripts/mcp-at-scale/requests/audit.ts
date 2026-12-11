@@ -46,6 +46,11 @@ export const JUDGES: ModelSpec[] = [
   { name: 'opus', provider: 'anthropic', model: 'claude-opus-5-5', price_id: 'anthropic:claude-opus-5-5', max_output: 4096 },
   { name: 'astra', provider: 'openai', model: 'gpt-6.3-astra', price_id: 'openai:gpt-6.3-astra', max_output: 8000 },
 ];
+/** Earlier Astra models accepted only when collecting/settling already-submitted batches; new submissions always use JUDGES. */
+export const HISTORICAL_JUDGES: ModelSpec[] = [
+  { name: 'astra', provider: 'openai', model: 'gpt-6.2-astra', price_id: 'openai:gpt-6.2-astra', max_output: 8000 },
+  { name: 'astra', provider: 'openai', model: 'gpt-6-astra', price_id: 'openai:gpt-6-astra', max_output: 8000 },
+];
 export const ADJUDICATOR: ModelSpec = { name: 'carbon', provider: 'gemini', model: 'gemini-4-carbon', price_id: 'google:gemini-4-carbon', max_output: 16384 };
 export const BATCH_FACTOR = 0.5;
 export const NO_TOOL = '(no tool)';
@@ -307,7 +312,7 @@ export async function collectStage(o: { out: string; stage: Stage; fetch: FetchL
   const journal = readJournal(o.out, o.stage);
   let settled = 0, open = journal.intents.filter((i) => i.reservation_id && (i.state === 'sending' || i.state === 'unknown')).length;
   for (const i of journal.intents.filter((x) => x.state === 'submitted')) {
-    const spec = [...JUDGES, ADJUDICATOR].find((s) => s.name === i.judge && s.provider === i.provider && s.model === i.model);
+    const spec = [...JUDGES, ADJUDICATOR, ...HISTORICAL_JUDGES].find((s) => s.name === i.judge && s.provider === i.provider && s.model === i.model);
     if (!spec || !i.batch_id || !i.reservation_id || !i.manifest_sha256 || !i.request_ids?.length) { open++; continue; }
     const answers = await results(o.fetch, i);
     if (!answers || !sameIds(answers.map((a) => a.custom_id), i.request_ids)) { open++; continue; }

@@ -421,7 +421,7 @@ export async function runAudit(o: AuditOptions): Promise<{ audit: Audit; markdow
   const prevPath = auditPaths(run.runDir).json;
   if (existsSync(prevPath)) {
     const prev = JSON.parse(readFileSync(prevPath, 'utf8')) as Audit;
-    if (prev.trials_sha256 === run.trialsSha && prev.regraded_sha256 === run.regradedSha && prev.prompt_sha256 === promptSha(workspace) && prev.packet_version === PACKET_VERSION) for (const t of prev.trials) { const row = byId.get(t.trial_id); if (t.answer && row?.model && t.reader === readerFor(row.model)) previous.set(t.trial_id, t); }
+    if (prev.trials_sha256 === run.trialsSha && prev.regraded_sha256 === run.regradedSha && prev.prompt_sha256 === promptSha(workspace) && prev.packet_version === PACKET_VERSION) for (const t of prev.trials) { const row = byId.get(t.trial_id); if (t.answer && row?.model && isRecordedReaderAllowed(run.run, row.model, t.reader)) previous.set(t.trial_id, t); }
   }
 
   let entries = new Map<string, ReturnType<typeof taxonomyForRun>['trials'][number]>();

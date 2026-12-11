@@ -220,6 +220,36 @@ describe('the audit', () => {
     expect(r.stats.cache_hits).toBe(3);
   });
 
+  test('override reruns keep valid historical GPT-6 Astra answers for pre-2026-12-11 runs, while >= 2026-12-11 runs reread stale Astra models', async () => {
+    const mkDated = (name: string) => {
+      const dir = join(tmp, name);
+      cpSync(FX, join(dir, 'results'), { recursive: true });
+      const rows = readFileSync(join(dir, 'results/trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
+      const cells = [...new Set(rows.map((r) => r.cell))].map((id) => ({ id, task_set: 'v0.3', split: 'dev' }));
+      writeFileSync(join(dir, 'prereg.json'), JSON.stringify({ run_id: name, cells }));
+      return dir;
+    };
+    const oldDir = mkDated('2026-11-14-hist-rerun');
+    const firstOld = await runAudit({ repoRoot: tmp, runDir: oldDir, transport: fake((p) => record(p)), cacheDir: join(oldDir, 'c1') });
+    const legacyAudit: Audit = { ...firstOld.audit, trials: firstOld.audit.trials.map((t) => (t.reader === 'openai:gpt-6.3-astra' ? { ...t, reader: 'openai:gpt-6-astra' } : t)) };
+    write(oldDir, { audit: legacyAudit, markdown: renderMarkdown(legacyAudit) });
+    expect(checkAudit(oldDir)).toEqual([]);
+    const oldRerun = fake((p) => record(p));
+    const keptOld = await runAudit({ repoRoot: tmp, runDir: oldDir, transport: oldRerun, cacheDir: join(oldDir, 'c2') });
+    expect(oldRerun.seen).toHaveLength(0);
+    expect(keptOld.audit.trials.filter((t) => t.reader === 'openai:gpt-6-astra')).toHaveLength(2);
+
+    const newDir = mkDated('2026-12-11-new-rerun');
+    const firstNew = await runAudit({ repoRoot: tmp, runDir: newDir, transport: fake((p) => record(p)), cacheDir: join(newDir, 'c1') });
+    const staleNewAudit: Audit = { ...firstNew.audit, trials: firstNew.audit.trials.map((t) => (t.reader === 'openai:gpt-6.3-astra' ? { ...t, reader: 'openai:gpt-6.2-astra' } : t)) };
+    write(newDir, { audit: staleNewAudit, markdown: renderMarkdown(staleNewAudit) });
+    const newRerun = fake((p) => record(p));
+    const rereadNew = await runAudit({ repoRoot: tmp, runDir: newDir, transport: newRerun, cacheDir: join(newDir, 'c2') });
+    expect(newRerun.seen).toHaveLength(2);
+    expect(newRerun.seen.every((w) => (w.body as any).model === 'gpt-6.3-astra')).toBe(true);
+    expect(rereadNew.audit.trials.filter((t) => t.reader === 'openai:gpt-6.3-astra')).toHaveLength(2);
+  });
+
   test('a committed answer from another reader prompt or packet version is asked again', async () => {
     const dir = fixtureRun();
     const first = await runAudit({ repoRoot: tmp, runDir: dir, transport: fake((p) => record(p)), cacheDir: join(dir, 'c1') });

@@ -53,13 +53,13 @@ export async function labelL(o: { catalog: string; sets: string[]; out: string; 
     const extra = r.kind === 'skill'
       ? { target_accepted: Object.fromEntries(JUDGES.map((j) => [j, !l.judges[j]!.no_skill_needed && l.judges[j]!.acceptable.includes(r.target!)])) }
       : { no_skill_drift: JUDGES.some((j) => l.judges[j]!.acceptable.length) ? Object.fromEntries(JUDGES.map((j) => [j, l.judges[j]!.acceptable])) : null };
-    return { id: r.id, kind: r.kind, target: r.target, half: r.half, judges, final: l.final, ...extra };
+    return { id: r.id, kind: r.kind, target: r.target, half: r.half, judge_models: { ...JUDGE_MODELS }, judges, final: l.final, ...extra };
   });
   writeFileSync(join(o.out, 'labels-l.jsonl'), out.map((r) => JSON.stringify(r)).join('\n') + '\n');
   const skill = out.filter((r) => r.kind === 'skill') as Array<{ target_accepted: Record<string, boolean> }>;
   const none = out.filter((r) => r.kind === 'none') as Array<{ id: string; no_skill_drift: Record<string, string[]> | null }>;
   const result = {
-    schema: 'he-skills-at-scale-labels/1', judges: JUDGES, labelled: out.length, unlabelled: rows.length - out.length, errors: summary.errors,
+    schema: 'he-skills-at-scale-labels/1', judges: JUDGES, judge_models: JUDGE_MODELS, labelled: out.length, unlabelled: rows.length - out.length, errors: summary.errors,
     target_not_accepted: Object.fromEntries(JUDGES.map((j) => [j, skill.filter((r) => !r.target_accepted[j]).length])),
     no_skill_drift: none.filter((r) => r.no_skill_drift).map((r) => ({ id: r.id, astra: r.no_skill_drift!.astra ?? [], opus: r.no_skill_drift!.opus ?? [] })),
     agreement: summary.agreement, llm: summary.llm,

@@ -53,3 +53,7 @@ Every run folder dated 2026-11-12 or later, once it has `results/trials.jsonl` a
 
 - Turn every confirmed grader mistake into a test fixture, so the same hole can't reopen.
 - Check the reader against the failure-mining study's labelled trials once those labels exist.
+
+## Changelog
+
+- 2026-12-11: Updated the OpenAI reader for new runs (`2026-12-11` and later) from GPT-6 Astra to GPT-6.3 Astra (`openai:gpt-6.3-astra`). Committed pre-`2026-12-11` audits remain valid under earlier Astra revisions and retain their committed answers on override-only reruns.
