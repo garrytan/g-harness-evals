@@ -120,6 +120,7 @@ export const KAPPA_MIN = 0.6;
 export const MIN_GOLD = 100;
 export const PLAN_MARGINS = { one_model: { wrong_skill: 0.045, no_skill_open: 0.045 }, two_models: { wrong_skill: 0.03, no_skill_open: 0.03 } };
 export const JUDGES = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' } as const;
+const COMPATIBLE_ASTRA_JUDGES: ReadonlySet<string> = new Set([JUDGES.astra, 'openai:gpt-6.2-astra']);
 export const PLANNED_EFFECT = { one_model: 0.089, two_models: 0.063 };
 export const INTERIM_SEED = 'harn-107-interim-v1';
 
@@ -465,7 +466,34 @@ export function analyze(o: { trials: ScaleTrial[]; requests: Request[]; labels: 
 
   const done = new Set((o.adjudications ?? []).map((a) => a.request_id + '|' + a.skill));
   const pending = (o.queue ?? []).filter((q) => !done.has(q.request_id + '|' + q.skill)).length;
-  const judgeOk = !!o.judgeCheck && o.judgeCheck.n_gold >= MIN_GOLD && Object.values(JUDGES).every((j) => (o.judgeCheck!.sources[j]?.kappa ?? -1) >= KAPPA_MIN);
+  const judgeResolution = (() => {
+    const bySeat = (seat: 'astra' | 'opus') => {
+      const models = new Set<string>();
+      let withModel = 0, withoutModel = 0;
+      for (const l of o.labels) {
+        if (!l.judges[seat]) continue;
+        const m = l.judge_models?.[seat]?.trim();
+        if (m) { models.add(m); withModel++; } else withoutModel++;
+      }
+      return { models, withModel, withoutModel };
+    };
+    const astraSeat = bySeat('astra'), opusSeat = bySeat('opus');
+    if (astraSeat.models.size > 1 || opusSeat.models.size > 1 || (astraSeat.withModel > 0 && astraSeat.withoutModel > 0) || (opusSeat.withModel > 0 && opusSeat.withoutModel > 0)) {
+      return { ok: false, keys: [JUDGES.astra, JUDGES.opus] as [string, string], mismatch: 'label judge_models provenance is mixed or partial across rows' };
+    }
+    const labelAstra = astraSeat.models.size === 1 ? [...astraSeat.models][0]! : null;
+    const labelOpus = opusSeat.models.size === 1 ? [...opusSeat.models][0]! : null;
+    const opusKey = labelOpus ?? JUDGES.opus;
+    // Recorded label provenance must match the calibration receipt; unversioned historical runs (e.g. 2026-11-skills-at-scale) keep reproducing against their committed GPT-6.2 Astra judge-check.json.
+    const astraKey = labelAstra
+      ?? (o.judgeCheck?.sources[JUDGES.astra] ? JUDGES.astra : (o.judgeCheck?.sources['openai:gpt-6.2-astra'] ? 'openai:gpt-6.2-astra' : JUDGES.astra));
+    if (!COMPATIBLE_ASTRA_JUDGES.has(astraKey) || opusKey !== JUDGES.opus) {
+      return { ok: false, keys: [astraKey, opusKey] as [string, string], mismatch: 'label judge_models (' + astraKey + ', ' + opusKey + ') do not match supported cross-family judges' };
+    }
+    const ok = !!o.judgeCheck && o.judgeCheck.n_gold >= MIN_GOLD && [astraKey, opusKey].every((j) => (o.judgeCheck!.sources[j]?.kappa ?? -1) >= KAPPA_MIN);
+    return { ok, keys: [astraKey, opusKey] as [string, string], mismatch: null as string | null };
+  })();
+  const judgeOk = judgeResolution.ok;
   const marginsFor = (h: string) => marginsOf(o.margins, h, modelsOf(h));
   const unreplaced = unreplacedStops(o.trials, o.keepCapStops).length;
 
@@ -584,11 +612,11 @@ export function analyze(o: { trials: ScaleTrial[]; requests: Request[]; labels: 
     trials: { total: trials.length, provider_stops: providerStops(o.trials), cap_stops: { ...capStops(o.trials), kept: !!o.keepCapStops }, requests_phase: phase.length, set_t: setT.length, contaminated: trials.filter((t) => t.contaminated).length,
       by_termination: Object.fromEntries([...new Set(trials.map((t) => t.termination))].sort().map((k) => [k, trials.filter((t) => t.termination === k).length])) },
     status: {
-      judge_check: o.judgeCheck ? { n_gold: o.judgeCheck.n_gold, kappa: Object.fromEntries(Object.values(JUDGES).map((j) => [j, o.judgeCheck!.sources[j]?.kappa ?? null])), passed: judgeOk } : 'not supplied',
+      judge_check: o.judgeCheck ? { n_gold: o.judgeCheck.n_gold, kappa: Object.fromEntries(judgeResolution.keys.map((j) => [j, o.judgeCheck!.sources[j]?.kappa ?? null])), passed: judgeOk } : 'not supplied',
       adjudication: { queue: o.queue?.length ?? null, adjudicated: o.adjudications?.length ?? 0, pending },
       flags: { supplied: flags.supplied, flagged: flags.flagged, settled: flags.settled, unsettled },
       final: judgeOk && pending === 0 && !!o.queue && !!o.interim && flags.supplied && unsettled === 0 && unreplaced === 0,
-      why_not_final: [...(judgeOk ? [] : ['the R78 judge check has not passed (kappa 0.6 for both judges on at least ' + MIN_GOLD + ' gold pairs)']), ...(o.queue ? [] : ['no adjudication queue supplied']), ...(pending ? [pending + ' adjudication item(s) pending'] : []), ...(o.interim ? [] : ['no interim look record supplied (R113)']),
+      why_not_final: [...(judgeOk ? [] : [judgeResolution.mismatch ?? ('the R78 judge check has not passed (kappa 0.6 for both judges on at least ' + MIN_GOLD + ' gold pairs)')]), ...(o.queue ? [] : ['no adjudication queue supplied']), ...(pending ? [pending + ' adjudication item(s) pending'] : []), ...(o.interim ? [] : ['no interim look record supplied (R113)']),
         ...(flags.supplied ? [] : ['no flagged-trial file supplied (flags.ts)']), ...(unsettled ? [unsettled + ' flagged trial(s) not settled by two agreeing readers'] : []),
         ...(unreplaced ? [unreplaced + ' stop(s) with no rerun trial in their place (pass the rerun with --rerun)'] : [])],
     },

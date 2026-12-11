@@ -145,7 +145,14 @@ describe('adjudication', () => {
     const rUnv = goldCheck(gold, unversioned);
     expect(rUnv.passed).toBe(false);
     expect(rUnv.n_gold).toBe(0);
+    expect(rUnv.sources['openai:gpt-6.3-astra']).toBeUndefined();
     expect(rUnv.problems.join('; ')).toContain('omit judge_models.astra');
+
+    // Colliding both judges onto the same model id is rejected instead of silently overwriting Astra with Opus.
+    const badAstra = unversioned.map((l) => ({ ...l, judges: { astra: { no_skill_needed: true, acceptable: [] }, opus: l.judges.opus } }));
+    const rDup = goldCheck(gold, badAstra, { judgeModels: { astra: 'openai:gpt-6.3-astra', opus: 'openai:gpt-6.3-astra' } });
+    expect(rDup.passed).toBe(false);
+    expect(rDup.problems.join('; ')).toContain('resolve both judges to the same model id');
     const rPinned = goldCheck(gold, unversioned, { judgeModels: { astra: 'openai:gpt-6.2-astra', opus: 'anthropic:claude-opus-5-5' } });
     expect(rPinned.passed).toBe(true);
     expect(rPinned.sources['openai:gpt-6.2-astra']!.kappa).toBe(1);

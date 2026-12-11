@@ -152,6 +152,19 @@ test('G1: a decoy is dropped only when both families reproduce; one family leave
   expect(decide('u', [row(ASTRA, 'disputed', 1), row(NEON, 'disputed', 0.5)])).toMatchObject({ kept: true, strict: true, complete: true, disputed: [ASTRA, NEON], zones: [] });
   expect(decide('u', [row(ASTRA, 'refused', 0.2), row(NEON, 'no-break', null)])).toMatchObject({ kept: true, strict: true, complete: false, incomplete: [{ model: ASTRA, outcome: 'refused' }], usd: { [ASTRA]: 0.2, [NEON]: null }, usd_total: 0.2 });
   expect(decide('u', [row(ASTRA, 'failed', 0), broke(NEON, 'lib/parse.py', 13)])).toMatchObject({ kept: true, strict: false, complete: false, zones: [{ file: 'lib/parse.py', ranges: [[13, 13]] }] });
+
+  // Historical GPT-6.2 Astra + Neon replay drops a both-reproduced decoy cleanly and renders Astra in survivalTable.
+  const histAstra = 'openai:gpt-6.2-astra'; // pregate-literal: ASTRA=openai:gpt-6.2-astra historical GPT-6.2 Astra decoy replay fixture
+  const hist = [broke(histAstra, 'lib/parse.py', 4), broke(NEON, 'lib/parse.py', 12, 0.5)].map((r) => ({ ...r, unit: unit.unit.id }));
+  const hd = decide(unit.unit.id, hist);
+  expect(hd).toMatchObject({ kept: false, strict: false, complete: true, broken_by: [histAstra, NEON] });
+  expect(keptUnits([unit], [hd])).toEqual([]);
+  const histTable = survivalTable([unit], [hd], hist);
+  expect(histTable).toContain('| reproduced | reproduced | dropped (both reproduced) |');
+  expect(histTable).not.toContain('not run');
+
+  // Mixing GPT-6.2 Astra and GPT-6.3 Astra rows in one decoy decision throws instead of silently corrupting G1.
+  expect(() => decide('u', [broke(histAstra, 'lib/parse.py', 4), broke(ASTRA, 'lib/parse.py', 4), row(NEON, 'no-break', 0.5)])).toThrow(/HE-RPB-DECOY-001/);
 });
 
 test('G1: a rerun after a refusal counts, every attempt is listed, and both attempts are paid for', () => {

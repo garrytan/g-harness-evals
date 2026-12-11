@@ -112,6 +112,7 @@ export function goldProblems(gold: Gold[]): string[] {
 export function goldCheck(gold: Gold[], labels: LabelRow[], opts: { judgeModels?: Partial<Record<'astra' | 'opus', string>> } = {}) {
   const problems = goldProblems(gold);
   const sourceEntries: Array<[string, Map<string, LabelRow['judges']['astra'] & object>]> = [];
+  const seenKeys = new Set<string>();
   for (const j of ['astra', 'opus'] as const) {
     const rows = labels.filter((l) => l.judges[j]);
     const recorded = new Set<string>();
@@ -124,15 +125,22 @@ export function goldCheck(gold: Gold[], labels: LabelRow[], opts: { judgeModels?
     }
     if (missing > 0) problems.push('labels omit judge_models.' + j + ' on ' + missing + ' row(s); re-label with label-l.ts or pass --' + j + '-model for historical unversioned labels');
     if (recorded.size > 1) problems.push('labels mix multiple models for judge ' + j + ': ' + [...recorded].sort().join(', '));
-    const key = recorded.size === 1 ? [...recorded][0]! : (opts.judgeModels?.[j]?.trim() || JUDGE_SOURCE[j]);
+    if (missing > 0 || recorded.size !== 1) continue;
+    const key = [...recorded][0]!;
+    if (seenKeys.has(key)) {
+      problems.push('labels resolve both judges to the same model id: ' + key);
+      continue;
+    }
+    seenKeys.add(key);
     sourceEntries.push([key, new Map(rows.map((l) => [l.id, l.judges[j]!]))]);
   }
   const sources: Sources = Object.fromEntries(sourceEntries);
   const pairs = gold.map((g) => ({ id: g.id, skill: g.skill, pool: g.near_duplicate ? 'near-duplicate' : 'other', good: g.good }));
   const scored = scoreSources(pairs, sources, {});
   const near = scoreSources(pairs.filter((g) => g.pool === 'near-duplicate'), sources, {});
-  const matched = Math.min(...Object.values(scored).map((s) => s.n_bad + s.n_good));
-  const passed = !problems.length && matched >= GOLD_MIN && Object.values(scored).every((s) => s.kappa !== null && s.kappa >= 0.6);
+  const scoredList = Object.values(scored);
+  const matched = scoredList.length === 2 ? Math.min(...scoredList.map((s) => s.n_bad + s.n_good)) : 0;
+  const passed = !problems.length && scoredList.length === 2 && matched >= GOLD_MIN && scoredList.every((s) => s.kappa !== null && s.kappa >= 0.6);
   return { schema: 'he-skills-at-scale-judge-check/1', n_gold: problems.length ? 0 : matched, n_rows: gold.length, near_duplicate: gold.filter((g) => g.near_duplicate).length,
     problems, sources: scored, sources_near_duplicate: near, passed };
 }

@@ -248,6 +248,8 @@ describe('the audit', () => {
     expect(newRerun.seen).toHaveLength(2);
     expect(newRerun.seen.every((w) => (w.body as any).model === 'gpt-6.3-astra')).toBe(true);
     expect(rereadNew.audit.trials.filter((t) => t.reader === 'openai:gpt-6.3-astra')).toHaveLength(2);
+    expect(rereadNew.markdown).toContain('GPT-6.3 Astra for trials run on Claude');
+    expect(keptOld.markdown).toContain('GPT-6 Astra for trials run on Claude');
   });
 
   test('a committed answer from another reader prompt or packet version is asked again', async () => {

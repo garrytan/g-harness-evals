@@ -204,6 +204,18 @@ describe('skills-at-scale analysis', () => {
     expect(done.per_rung[0]!.outcomes.opened_wrong_skill.n_better).toBe(0);
     expect(done.per_rung[0]!.outcomes.opened_right_skill.n_better).toBe(1);
     expect(analyze({ ...base, places: placesFor('claude-code'), trials: ts, queue, judgeCheck: { ...judgeCheck, n_gold: 99 } }).status.final).toBe(false);
+
+    // Labels marked GPT-6.2 Astra do NOT pass against a GPT-6.3 Astra judge check.
+    const labels62 = LABELS.map((l) => ({ ...l, judge_models: { astra: 'openai:gpt-6.2-astra', opus: 'anthropic:claude-opus-5-5' } }));
+    const mismatch = analyze({ ...base, labels: labels62, places: placesFor('claude-code'), trials: ts, judgeCheck, queue: [], interim, flagged: [] });
+    expect(mismatch.status.final).toBe(false);
+    expect((mismatch.status.judge_check as { passed: boolean }).passed).toBe(false);
+
+    // Historical unversioned labels paired with a committed GPT-6.2 Astra judge-check.json (2026-11-skills-at-scale reproduce.md) still reproduce final=true.
+    const histJudgeCheck = { n_gold: 100, sources: { 'openai:gpt-6.2-astra': { kappa: 0.9343 }, 'anthropic:claude-opus-5-5': { kappa: 0.91 } } };
+    const hist = analyze({ ...base, places: placesFor('claude-code'), trials: ts, judgeCheck: histJudgeCheck, queue: [], interim, flagged: [] });
+    expect(hist.status.final).toBe(true);
+    expect((hist.status.judge_check as { n_gold: number; kappa: Record<string, number | null>; passed: boolean })).toEqual({ n_gold: 100, kappa: { 'openai:gpt-6.2-astra': 0.9343, 'anthropic:claude-opus-5-5': 0.91 }, passed: true });
   }, 120000);
 
   test('flagged trials: unsettled ones block the final status; settled ones count with the readers\' verdicts and get their own line', () => {
