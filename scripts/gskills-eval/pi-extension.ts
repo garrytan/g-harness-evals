@@ -1,0 +1,176 @@
+/**
+ * Standalone Pi 1.5.0 pre-turn @gskills/core resolver extension for 4-bucket/4-axis eval trials.
+ *
+ * Mounts read-only /opt/gskills-repo (ONLY on the gskills treatment arm), indexes standalone skills
+ * into /harness-state/gskills-state once, runs @gskills/core resolveSkills on before_agent_start,
+ * preserves full composed required_by + sections metadata without slicing helpers, and records
+ * resolver decisions plus SKILL.md reads into /harness-state/gskills-trace.jsonl.
+ */
+
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+interface PiApiLike {
+  on(event: string, handler: (...args: any[]) => any): void;
+}
+
+const TRACE_PATH = process.env.GSKILLS_TRACE_PATH ?? '/harness-state/gskills-trace.jsonl';
+const REPO_DIR = process.env.GSKILLS_REPO_DIR ?? '/opt/gskills-repo';
+const STATE_ROOT = process.env.GSKILLS_STATE_ROOT ?? '/harness-state/gskills-state';
+const MODE = process.env.GSKILLS_CATALOG_MODE === 'all' ? 'all' : 'standalone';
+const TOP_GATE = Number(process.env.GSKILLS_TOP_GATE ?? '0.6');
+const TOP_K = Number(process.env.GSKILLS_TOP_K ?? '3');
+
+function logTrace(record: Record<string, unknown>): void {
+  try {
+    mkdirSync(join(TRACE_PATH, '..'), { recursive: true });
+    appendFileSync(TRACE_PATH, JSON.stringify({ at: new Date().toISOString(), ...record }) + '\n', 'utf8');
+  } catch {
+    // Non-fatal trace write error.
+  }
+}
+
+function syncView(repoDir: string, viewDir: string): number {
+  const skillsRoot = join(repoDir, 'skills');
+  const bmPath = join(repoDir, 'brain-modes.json');
+  let slugs: string[] = [];
+  if (MODE === 'standalone' && existsSync(bmPath)) {
+    const raw = JSON.parse(readFileSync(bmPath, 'utf8')) as { skills?: Record<string, any> } & Record<string, any>;
+    const map = raw.skills ?? raw;
+    slugs = Object.entries(map)
+      .filter(([, v]) => (typeof v === 'string' ? v === 'none' : v?.brain_mode === 'none'))
+      .map(([k]) => k)
+      .sort();
+  } else {
+    slugs = readdirSync(skillsRoot, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && existsSync(join(skillsRoot, d.name, 'SKILL.md')))
+      .map((d) => d.name)
+      .sort();
+  }
+  mkdirSync(viewDir, { recursive: true });
+  for (const slug of slugs) {
+    const target = join(skillsRoot, slug);
+    if (!existsSync(join(target, 'SKILL.md'))) continue;
+    const link = join(viewDir, slug);
+    try {
+      if (lstatSync(link).isSymbolicLink() && readlinkSync(link) === target) continue;
+      rmSync(link, { recursive: true, force: true });
+    } catch {}
+    symlinkSync(target, link, 'dir');
+  }
+  return slugs.length;
+}
+
+export default function registerGskillsEvalExtension(pi: PiApiLike): void {
+  let prepared = false;
+  let coreMod: any = null;
+  let runtime: any = null;
+  const catalogName = 'pi-eval-' + MODE;
+
+  async function ensureIndex(): Promise<boolean> {
+    if (prepared && coreMod && runtime) return true;
+    const resolverJs = join(REPO_DIR, 'lib', 'core', 'resolver.js');
+    if (!existsSync(resolverJs)) return false;
+    mkdirSync(STATE_ROOT, { recursive: true });
+    const configFile = join(STATE_ROOT, 'config.json');
+    if (!existsSync(configFile)) {
+      writeFileSync(
+        configFile,
+        JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['codex'], top_k: TOP_K } } }, null, 2) + '\n',
+        { mode: 0o600 },
+      );
+    }
+    const viewDir = join(STATE_ROOT, 'view');
+    syncView(REPO_DIR, viewDir);
+    coreMod = await import(pathToFileURL(resolverJs).href);
+    runtime = {
+      hostId: 'pi-gskills-eval',
+      hostVersion: '1.0.0',
+      rebuildCommandPrefix: ['gskills'],
+      allowedRebuildPrefixes: ['gskills'],
+      paths: {
+        stateRoot: STATE_ROOT,
+        configFile,
+        claudeUserSettings: join(STATE_ROOT, 'unused-claude.json'),
+        claudeManagedSettings: [],
+        claudeUserSkillsDir: join(STATE_ROOT, 'unused-claude-skills'),
+        codexHooksFile: join(STATE_ROOT, 'unused-codex-hooks.json'),
+        codexConfigFile: join(STATE_ROOT, 'unused-codex-config.toml'),
+        codexManagedHooks: [],
+      },
+    };
+    const status = await coreMod.catalogStatus(catalogName, { runtime }).catch(() => null);
+    if (!status?.fresh || !status?.index_verified) {
+      await coreMod.buildSkillIndex({ catalog: catalogName, harness: 'codex', dirs: [viewDir] }, { runtime });
+    }
+    prepared = true;
+    return true;
+  }
+
+  pi.on('before_agent_start', async (event: any) => {
+    const prompt = String(event?.prompt ?? '').trim();
+    if (!prompt) return undefined;
+    try {
+      const ok = await ensureIndex();
+      if (!ok) {
+        logTrace({ event: 'resolve_error', error: 'resolver.js missing' });
+        return undefined;
+      }
+      const t0 = performance.now();
+      const res = await coreMod.resolveSkills(
+        { message: prompt, harness: 'codex', top_k: TOP_K, top_gate: TOP_GATE },
+        { runtime, catalogs: [catalogName], offline: true },
+      );
+      const ms = Number((performance.now() - t0).toFixed(2));
+      const out = res?.output ?? res ?? {};
+      const suggestions: Array<any> = out.no_skill ? [] : (out.suggestions ?? []);
+      const fired = !out.no_skill && suggestions.length > 0;
+      logTrace({
+        event: 'resolve',
+        resolve_ms: ms,
+        no_skill: !fired,
+        fired,
+        top1: suggestions[0]?.id ?? suggestions[0]?.name ?? null,
+        suggestions: suggestions.map((s) => ({
+          id: String(s.id ?? s.name ?? ''),
+          score: Number(s.score ?? 0),
+          match_strength: String(s.match_strength ?? ''),
+          composed_for: s.composed_for ?? null,
+          compose_mode: s.compose_mode ?? null,
+          sections: Array.isArray(s.sections) ? s.sections : [],
+        })),
+      });
+      if (!fired) return undefined;
+
+      const lines = [
+        '[gskills resolver suggestions — read a SKILL.md only if it clearly matches the user task; ignore for ordinary coding/chat]',
+      ];
+      for (const s of suggestions) {
+        const slug = String(s.id ?? s.name ?? '');
+        const skillMd = join(REPO_DIR, 'skills', slug, 'SKILL.md');
+        const compTag = s.composed_for
+          ? ` [composed ${s.compose_mode ?? 'helper'} for ${s.composed_for}${Array.isArray(s.sections) && s.sections.length ? ' sections: ' + s.sections.join(', ') : ''}]`
+          : '';
+        lines.push(`- ${slug}${compTag}: ${String(s.summary ?? '').trim()} (read: ${skillMd})`);
+      }
+      const block = lines.join('\n');
+      const curSys = typeof event?.systemPrompt === 'string' ? event.systemPrompt : '';
+      return { systemPrompt: curSys ? curSys + '\n\n' + block : block };
+    } catch (err) {
+      logTrace({ event: 'resolve_error', error: err instanceof Error ? err.message : String(err) });
+      return undefined;
+    }
+  });
+
+  pi.on('tool_call', (event: any) => {
+    const toolName = String(event?.toolName ?? event?.name ?? '');
+    const rawArgs = JSON.stringify(event?.input ?? event?.args ?? {});
+    const m = rawArgs.match(/\/skills\/([a-z0-9-]+)\/SKILL\.md/i);
+    logTrace({
+      event: 'tool_call',
+      tool: toolName,
+      loaded_skill: m ? m[1] : null,
+    });
+  });
+}
