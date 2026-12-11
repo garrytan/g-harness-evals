@@ -88,10 +88,10 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string, opts: { allow
     const startLine = i + 1;
     let acc = first;
     while (/\\[ \t]*$/.test(acc) && i + 1 < phys.length) {
-      acc = acc.replace(/\\[ \t]*$/, ' ');
+      acc = acc.replace(/\\[ \t]*$/, '');
       i++;
       while (i < phys.length && /^\s*(#.*)?$/.test(phys[i]!)) i++;
-      if (i < phys.length) acc += phys[i]!.trimStart();
+      if (i < phys.length) acc += phys[i]!;
     }
     instructions.push({ line: startLine, text: acc });
   }
