@@ -149,7 +149,7 @@ export function estimateMessageChars(m: AgentMessageLike): number {
       chars += JSON.stringify(stripped).length;
       continue;
     }
-    chars += JSON.stringify(b).length;
+    chars += (JSON.stringify(b) ?? 'null').length;
   }
   return chars;
 }

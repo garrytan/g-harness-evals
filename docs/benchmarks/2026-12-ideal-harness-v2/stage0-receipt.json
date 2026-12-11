@@ -9,10 +9,11 @@
   "task_split": "dev",
   "tasks_checked": [
     "configure-git-webserver",
+    "pytorch-model-cli",
     "gcode-to-text",
-    "query-optimize",
-    "raman-fitting",
-    "video-processing"
+    "filter-js-from-html",
+    "t1-billing-cron-gate",
+    "t2-offline-incident-report"
   ],
   "pins": {
     "pin_file": "scripts/frontier-harbor/pin.json",
@@ -21,39 +22,46 @@
     "harbor_version": "0.24.0",
     "tb21_commit": "d49e28f1e4ddd13d289e85a5f312a66750951932",
     "subsets_file": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
-    "subsets_sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+    "subsets_sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
   },
   "unforced_activation_rate": 1,
   "activation_detail": {
-    "stop_gate": "20/20 (100.0%, 95% Wilson CI 83.9% to 100.0%) across stop-gate and ideal-full pilot trials on both models (23 observer checks, 3 unforced reminders, 0 observer errors; 11/11 cross-family Opus 5.5 checks supervising Gemini 4 Neon)",
-    "lean_review": "20/20 (100.0%, 95% Wilson CI 83.9% to 100.0%) across mem-review and ideal-full pilot trials on both models",
-    "folding": "10/10 (100.0%, 95% Wilson CI 72.2% to 100.0%) append-only prefix-preserving turns across ideal-full pilot trials on both models; main-model prompt-cache hit stayed within -0.3 pp on Opus 5.5 (86.7% vs 87.0% plain) and +0.6 pp on Gemini 4 Neon (90.3% vs 89.7% plain)",
-    "memory_notes": "20/20 prompt injection; confirmed notes_updated fired on 10/10 Opus 5.5 trials and 0/10 single-session Gemini 4 Neon trials (recorded transparently as an unforced single-session behavioral difference)",
-    "plain_control": "0/10 (0.0%, 95% Wilson CI 0.0% to 27.8%) on plain pilot trials; zero /opt/ideal-harness files or exposure logs"
+    "stage0_calibration_scope": "All four Stage-0 metrics come from the single pinned Ideal Harness v2 calibration run ($13.657071 exact paid API spend across Probes A-D, $0.000000 ledger diff): 8/8 (100.0%, 95% Wilson CI 67.6% to 100.0%) active TB 2.1 stop-gate calibration trials executed --stop-gate with 0 observer errors and 2 real unforced reminders (cross-family Opus 5.5 high at $0.0628/call and 10.9-14.2s latency), and 4/4 (100.0%) append-only folding probes ran with 76.1%-78.5% prompt-cache hit at --folding-budget 120000 (-0.7 pp vs plain on Neon)."
   },
-  "baseline_pass_rate": 0.7,
-  "baseline_pass_rate_denominator": "r111_pilot_5task_plain (7/10 = 70.0%, 95% Wilson CI 39.7% to 89.2% across both models on 5 strictly non-overlapping Terminal-Bench 2.1 pilot tasks: 4/5 opus-plain, 3/5 neon-plain; corroborated by prior v2 Stage-0 calibration 1/4 = 25.0% and Stage-0 ablation 3/12 = 25.0%, and historical Plain Pi 54.2% across the 18 counted tasks)",
+  "baseline_pass_rate": 0.25,
+  "baseline_pass_rate_denominator": "stage0_v2_calibration_probe_b_plain (1/4 = 25.0%, 95% Wilson CI 4.6% to 69.9%, on Gemini 4 Neon plain Pi across 4 Terminal-Bench 2.1 calibration tasks; 1/3 = 33.3% excluding 1 Google safety stop; well below the 75% ceiling)",
   "plain_arm_fp_rate": 0,
+  "plain_arm_fp_denominator": "stage0_v2_calibration_plain (0/8 = 0.0%, 95% Wilson CI 0.0% to 32.4%, across 4 Probe B plain TB 2.1 trials and 4 Probe A/C plain folding-check trials)",
   "spend_usd": 13.66,
-  "spend_note": "Prior pinned-build Ideal Harness v2 Stage-0 calibration under the $25 Stage-0 ceiling ($13.657071 exact, $0.000000 ledger diff); the separate 40-trial R111 pilot ($34.610233 across 7 shards, $0.000000 diff) is priced in plan-cost-receipt.json and kept out of public treatment comparisons",
+  "spend_note": "Single pinned Ideal Harness v2 Stage-0 calibration run under the $25 Stage-0 ceiling ($13.657071 exact across Probes A-D, $0.000000 ledger diff); the separate 40-trial non-overlapping R111 pilot ($34.610233 across 7 shards, $0.000000 diff) is summarized below under pilot_follow_up and priced in plan-cost-receipt.json.",
   "gates": {
     "selftest": "13/13 keyless planted-bug checks green (scripts/ideal-harness/selftest.ts)",
     "api_preflight": "2/2 HTTP 200 (anthropic:claude-opus-5-5, google:gemini-4-neon)",
     "keyless_harbor_smoke": "8/8 cells completed on Ubicloud standard-4 with --fake-upstream, 0 errors, cross-family Opus 5.5 observer routed under the same proxy meter slot",
-    "observer_errors": 0,
-    "http_402_cap_stops": 0,
-    "effort_mismatches": 0,
-    "safety_stops": 0,
-    "harness_errors": 0,
-    "infra_errors": 0,
-    "container_ceiling": "override_cpus=2, override_memory_mb=8192 verified live on Harbor 0.24.0 (>=3x RAM floor for 2048 MB tasks)",
+    "container_ceiling": "override_cpus=2, override_memory_mb=6144 (>=3x RAM floor for 2048 MB tasks while leaving 4 GiB host cushion on 16 GiB standard-4 at concurrency 2)",
     "transcript_audit_fix": "Fixed estimateMessageTokens() in scripts/ideal-harness/layers/folding.ts after pilot video-processing audit caught base64 image blocks inflating token estimates to 637%-972% of budget; verified with regression unit test and 13/13 selftest"
   },
   "pilot_follow_up": {
     "run_id": "ideal-harness-v2-r111-pilot",
+    "tasks_checked": [
+      "configure-git-webserver",
+      "gcode-to-text",
+      "query-optimize",
+      "raman-fitting",
+      "video-processing"
+    ],
     "tasks_per_cell": 5,
     "cells_scored": 8,
     "trials_scored": 40,
+    "plain_baseline_pass_rate": 0.7,
+    "plain_baseline_denominator": "7/10 = 70.0% (4/5 opus-plain, 3/5 neon-plain) on the 5 non-overlapping pilot tasks (<75% headroom ceiling)",
+    "plain_arm_fp_rate": 0,
+    "unforced_activation": {
+      "stop_gate_checked": "20/20 (23 checks, 3 reminders, 0 observer errors; 11/11 cross-family Opus 5.5 checks supervising Gemini 4 Neon)",
+      "lean_review_ran": "20/20 across mem-review and ideal-full on both models",
+      "folding_prefix_preserved": "10/10 across ideal-full on both models",
+      "notes_updated": "10/10 on Opus 5.5, 0/10 on single-session Gemini 4 Neon (unforced behavioral difference)"
+    },
     "harness_errors": 0,
     "infra_errors": 0,
     "model_errors": 0,

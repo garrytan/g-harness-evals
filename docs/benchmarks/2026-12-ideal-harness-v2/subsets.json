@@ -1,6 +1,6 @@
 {
   "schema": "frontier-harbor-subsets/1",
-  "note": "Ideal Harness v2 (ideal-harness-v2-2026-12): strictly non-overlapping pilot (5 tasks) and counted (18 tasks) slices from scripts/frontier-harbor/pin.json (Terminal-Bench 2.1). Selection rule: exclude the 2 deterministic dual-provider biosecurity refusal tasks (protein-assembly, dna-assembly); include all 21 remaining Terminal-Bench 2.1 tasks where Plain Pi 1.5.0 scored < 2/2 on Opus 5.5 or Gemini 4 Neon in prior scoreboard runs (5 balanced zero-safety-block tasks assigned to pilot, 16 to counted) plus the 2 lowest pooled-pass-rate tasks across frontier harnesses (install-windows-3.11, mailman, both 62.5%) to yield 18 counted tasks x 2 attempts = 36 trials per cell (288 counted trials total).",
+  "note": "Disjoint pilot (5 tasks) and counted (18 tasks) subsets of the 52 pinned Terminal-Bench 2.1 tasks in scripts/frontier-harbor/pin.json (commit d49e28f1e4dd). Excludes the 2 deterministic dual-provider biosecurity refusal tasks (protein-assembly, dna-assembly). From the 21 remaining tasks where plain Pi scored <2/2 on opus-pi in docs/benchmarks/2026-11-07-frontier-harness/results/merged/trials.jsonl (sha256:490b7727224a) or on neon-pi in docs/benchmarks/2026-12-gemini-neon-scoreboard/results/merged/trials.jsonl (sha256:7d9dd949ac90), 5 balanced zero-safety-block tasks form the pilot subset and the other 16 plus the 2 lowest frontier-harness pooled-pass-rate tasks (install-windows-3.11, mailman, both 62.5%) form the 18-task counted subset.",
   "subsets": {
     "pilot": {
       "tasks": [
@@ -32,6 +32,20 @@
         "tune-mjcf",
         "winning-avg-corewars"
       ]
+    }
+  },
+  "sources": {
+    "opus_pi_trials": {
+      "path": "docs/benchmarks/2026-11-07-frontier-harness/results/merged/trials.jsonl",
+      "cell": "opus-pi",
+      "attempts": 2,
+      "sha256": "490b7727224a229382b4cbb38e7976db8e917be696c62fd43ff0070d86599a66"
+    },
+    "neon_pi_trials": {
+      "path": "docs/benchmarks/2026-12-gemini-neon-scoreboard/results/merged/trials.jsonl",
+      "cell": "neon-pi",
+      "attempts": 2,
+      "sha256": "7d9dd949ac90cde74f16dcd10eb68713cf878a598ab00a3f935dd4291cea72fb"
     }
   }
 }

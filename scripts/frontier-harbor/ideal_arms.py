@@ -60,6 +60,7 @@ ARM_FLAGS: dict[str, dict[str, bool]] = {
 }
 
 ALLOWED_KEYS = frozenset({"arm", "folding_budget", "stop_gate_model", "stop_gate_effort", "stop_gate_max_reminds"})
+STOP_GATE_PROVIDERS = frozenset({"anthropic", "google", "openai"})
 
 
 class IdealRefused(RuntimeError):
@@ -107,6 +108,13 @@ def resolve(harness: str, ideal: dict[str, Any], model: str) -> dict[str, Any]:
         stop_gate_model: str | None = raw_sg_model
     else:
         stop_gate_model = model if flags["stopGate"] else None
+    if stop_gate_model is not None:
+        sg_provider = stop_gate_model.split(":", 1)[0]
+        if sg_provider not in STOP_GATE_PROVIDERS:
+            raise IdealRefused(
+                "HE-IDEAL-001",
+                f"stop_gate_model provider {sg_provider!r} is unsupported (supported: {', '.join(sorted(STOP_GATE_PROVIDERS))})",
+            )
 
     if "folding_budget" in ideal and not flags["folding"]:
         raise IdealRefused("HE-IDEAL-001", f"arm {arm!r} has folding off and cannot set folding_budget")

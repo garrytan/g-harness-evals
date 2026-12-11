@@ -353,6 +353,11 @@ export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
         if (!hasStopGate) bad('cell ' + c.id + ': ideal arm ' + String(idl.arm) + ' has stop-gate off and cannot set stop_gate_model');
         if (typeof idl.stop_gate_model !== 'string' || !pin.models[idl.stop_gate_model]) bad('cell ' + c.id + ': ideal.stop_gate_model ' + String(idl.stop_gate_model) + ' is not in pin.json models');
       }
+      if (hasStopGate) {
+        const effSg = (idl.stop_gate_model as string | undefined) ?? c.model;
+        const sgProv = effSg.split(':', 1)[0] ?? '';
+        if (!['anthropic', 'google', 'openai'].includes(sgProv)) bad('cell ' + c.id + ': stop-gate observer provider ' + sgProv + ' is unsupported (supported: anthropic, google, openai)');
+      }
       if (idl.stop_gate_effort !== undefined) {
         if (!hasStopGate) bad('cell ' + c.id + ': ideal arm ' + String(idl.arm) + ' has stop-gate off and cannot set stop_gate_effort');
         if (!IDEAL_EFFORTS.includes(idl.stop_gate_effort as NonNullable<CellIdeal['stop_gate_effort']>)) bad('cell ' + c.id + ': ideal.stop_gate_effort must be one of ' + IDEAL_EFFORTS.join(', '));
@@ -404,7 +409,18 @@ export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
   if (dup) bad('cell ' + dup.id + ' appears twice');
   const coreAndKept = (a: Cell, b: Cell) => [a.stage, b.stage].sort().join(',') === 'core,kept';
   const ctxKey = (c: Cell) => (c.context === undefined ? null : c.context.arm + ':' + c.context.budget);
-  const idealKey = (c: Cell) => (c.ideal === undefined ? null : JSON.stringify([c.ideal.arm, c.ideal.folding_budget ?? null, c.ideal.stop_gate_model ?? null, c.ideal.stop_gate_effort ?? null, c.ideal.stop_gate_max_reminds ?? null]));
+  const idealKey = (c: Cell) => {
+    if (c.ideal === undefined) return null;
+    const hasFold = c.ideal.arm === 'ideal-full';
+    const hasSg = c.ideal.arm === 'stop-gate' || c.ideal.arm === 'ideal-full';
+    return JSON.stringify([
+      c.ideal.arm,
+      hasFold ? (c.ideal.folding_budget ?? 120000) : null,
+      hasSg ? (c.ideal.stop_gate_model ?? c.model) : null,
+      hasSg ? (c.ideal.stop_gate_effort ?? 'high') : null,
+      hasSg ? (c.ideal.stop_gate_max_reminds ?? 2) : null,
+    ]);
+  };
   const armKey = (g: Cell['gstack']) => (g === undefined ? null : isAblationArm(g) ? 'arm:' + g.arm : 'sha:' + g.sha);
   for (const [i, a] of cells.entries()) {
     const twin = cells.slice(i + 1).find((b) => b.model === a.model && b.harness === a.harness && b.arm === a.arm && armKey(a.gstack) === armKey(b.gstack) && ctxKey(a) === ctxKey(b) && idealKey(a) === idealKey(b) && !coreAndKept(a, b));

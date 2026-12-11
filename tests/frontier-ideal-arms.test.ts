@@ -122,6 +122,21 @@ print(json.dumps({
     expect(readFileSync(join(dir, 'layers/stop-gate.ts'))).toEqual(readFileSync(join(SRC, 'layers/stop-gate.ts')));
     expect(spawnSync('sh', ['-c', data.check_full], { env: ENV, encoding: 'utf8' }).stdout.trim()).toBe('ok');
     expect(spawnSync('sh', ['-c', data.check_plain], { env: ENV, encoding: 'utf8' }).stdout.trim()).toBe('ok');
+    // Tampered file trips mismatch; plain arm with files present trips present
+    writeFileSync(join(dir, 'extension.ts'), '// tampered\n');
+    const tam = spawnSync('sh', ['-c', data.check_full], { env: ENV, encoding: 'utf8' });
+    expect(tam.stdout.trim()).toBe('mismatch');
+    const pres = spawnSync('sh', ['-c', data.check_plain.replace(dir + '/absent', dir)], { env: ENV, encoding: 'utf8' });
+    expect(pres.stdout.trim()).toBe('present');
+    // Unsupported stop_gate_model provider refused
+    const badProv = py(`
+try:
+  ia.resolve("pi", {"arm": "stop-gate", "stop_gate_model": "particle:particle-1"}, "google:gemini-4-neon")
+  print(json.dumps({"ok": True}))
+except ia.IdealRefused as e:
+  print(json.dumps({"code": e.code, "msg": str(e)}))`);
+    expect(badProv.code).toBe('HE-IDEAL-001');
+    expect(badProv.msg).toContain('unsupported');
   });
 });
 
@@ -162,6 +177,14 @@ describe('plan.ts ideal block', () => {
     expect(() => loadPlan(prereg([{ ideal: { arm: 'plain' } }, { ideal: { arm: 'plain' } }]))).toThrow(/same model and harness/);
     expect(() => loadPlan(prereg([{ harness: 'hermes', ideal: { arm: 'plain' } }]))).toThrow(/run on pi only/);
     expect(() => loadPlan(prereg([{ ideal: { arm: 'stop-gate', stop_gate_model: 'fake:nope' } }]))).toThrow(/not in pin.json models/);
+    expect(() => loadPlan(prereg([{ ideal: { arm: 'stop-gate', stop_gate_model: 'particle:particle-1' } }]))).toThrow(/unsupported/);
+    expect(() => loadPlan(prereg([{ ideal: { arm: 'stop-gate' } }, { ideal: { arm: 'stop-gate', stop_gate_effort: 'high', stop_gate_max_reminds: 2 } }]))).toThrow(/same model and harness/);
+    const { perTrialReserveUsd, perCallReserveUsd } = await import('../scripts/frontier-harbor/plan.ts');
+    const pin = JSON.parse(readFileSync('scripts/frontier-harbor/pin.json', 'utf8'));
+    const neonRes = perCallReserveUsd('google:gemini-4-neon', pin);
+    const opusRes = perCallReserveUsd('anthropic:claude-opus-5-5', pin);
+    expect(perTrialReserveUsd({ model: 'google:gemini-4-neon', harness: 'pi', ideal: { arm: 'stop-gate', stop_gate_model: 'anthropic:claude-opus-5-5' } }, pin)).toBe(Math.max(neonRes, opusRes));
+    expect(perTrialReserveUsd({ model: 'google:gemini-4-neon', harness: 'pi', ideal: { arm: 'plain' } }, pin)).toBe(neonRes);
   });
 
   test('environment_override validates and propagates override_cpus / override_memory_mb to Harbor job configs', async () => {

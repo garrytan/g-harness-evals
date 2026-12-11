@@ -6,12 +6,12 @@
   },
   "shared_order_seed": "ideal-harness-v2-2026-12",
   "cap_usd": 650,
-  "reserve_usd": 0,
+  "reserve_usd": 35,
   "concurrency": 2,
   "interleave_chunk": 6,
   "environment_override": {
     "override_cpus": 2,
-    "override_memory_mb": 8192
+    "override_memory_mb": 6144
   },
   "harness_versions": {
     "pi": "1.5.0"
@@ -26,7 +26,7 @@
       "tasks": {
         "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
         "key": "counted",
-        "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+        "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
       },
       "attempts": 2,
       "ideal": {
@@ -42,7 +42,7 @@
       "tasks": {
         "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
         "key": "counted",
-        "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+        "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
       },
       "attempts": 2,
       "ideal": {
@@ -58,7 +58,7 @@
       "tasks": {
         "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
         "key": "counted",
-        "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+        "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
       },
       "attempts": 2,
       "ideal": {
@@ -78,7 +78,7 @@
       "tasks": {
         "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
         "key": "counted",
-        "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+        "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
       },
       "attempts": 2,
       "ideal": {
@@ -97,7 +97,7 @@
       "tasks": {
         "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
         "key": "counted",
-        "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+        "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
       },
       "attempts": 2,
       "ideal": {
@@ -113,7 +113,7 @@
       "tasks": {
         "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
         "key": "counted",
-        "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+        "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
       },
       "attempts": 2,
       "ideal": {
@@ -129,7 +129,7 @@
       "tasks": {
         "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
         "key": "counted",
-        "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+        "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
       },
       "attempts": 2,
       "ideal": {
@@ -149,7 +149,7 @@
       "tasks": {
         "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
         "key": "counted",
-        "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+        "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
       },
       "attempts": 2,
       "ideal": {
@@ -162,36 +162,30 @@
   ],
   "shards": [
     {
-      "name": "s01-opus-a",
+      "name": "s01-opus",
       "cells": [
         "opus-plain",
-        "opus-mem-review"
-      ],
-      "lease_usd": 95
-    },
-    {
-      "name": "s02-opus-b",
-      "cells": [
+        "opus-mem-review",
         "opus-ideal-full",
         "opus-stop-gate"
       ],
-      "lease_usd": 105
+      "lease_usd": 175
     },
     {
-      "name": "s03-neon-a",
+      "name": "s02-neon-a",
       "cells": [
         "neon-plain",
         "neon-mem-review"
       ],
-      "lease_usd": 225
+      "lease_usd": 220
     },
     {
-      "name": "s04-neon-b",
+      "name": "s03-neon-b",
       "cells": [
         "neon-ideal-full",
         "neon-stop-gate"
       ],
-      "lease_usd": 225
+      "lease_usd": 220
     }
   ],
   "stages": [
@@ -202,7 +196,7 @@
           "tasks": {
             "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
             "key": "counted",
-            "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+            "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
           },
           "attempts": [
             1
@@ -212,7 +206,7 @@
           "tasks": {
             "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
             "key": "counted",
-            "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+            "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
           },
           "attempts": [
             1
@@ -222,7 +216,7 @@
           "tasks": {
             "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
             "key": "counted",
-            "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+            "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
           },
           "attempts": [
             1
@@ -232,7 +226,7 @@
           "tasks": {
             "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
             "key": "counted",
-            "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+            "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
           },
           "attempts": [
             1
@@ -242,7 +236,7 @@
           "tasks": {
             "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
             "key": "counted",
-            "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+            "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
           },
           "attempts": [
             1
@@ -252,7 +246,7 @@
           "tasks": {
             "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
             "key": "counted",
-            "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+            "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
           },
           "attempts": [
             1
@@ -262,7 +256,7 @@
           "tasks": {
             "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
             "key": "counted",
-            "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+            "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
           },
           "attempts": [
             1
@@ -272,7 +266,7 @@
           "tasks": {
             "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
             "key": "counted",
-            "sha256": "c439d64d8715363ebd933970d13647258f86b046798c6bad171a832ca8d2a1ba"
+            "sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
           },
           "attempts": [
             1
