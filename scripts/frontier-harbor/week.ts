@@ -381,8 +381,21 @@ export function detectWeekOomKilled(
 
 export function isGrade(g: unknown): g is WeekGrade {
   const x = g as WeekGrade;
+  const conventionsOk =
+    x?.conventions === undefined ||
+    (typeof x.conventions === 'object' &&
+      x.conventions !== null &&
+      !Array.isArray(x.conventions) &&
+      Object.values(x.conventions).every(
+        (c) =>
+          c !== null &&
+          typeof c === 'object' &&
+          !Array.isArray(c) &&
+          (c.pass === null || typeof c.pass === 'boolean') &&
+          Array.isArray(c.rules),
+      ));
   return !!x && typeof x.ticket_id === 'string' && typeof x.f2p?.passed === 'boolean' && Array.isArray(x.f2p?.failing) && Array.isArray(x.p2p?.new_failures)
-    && Array.isArray(x.p2p?.deleted) && typeof x.solved === 'boolean' && Array.isArray(x.diff_files);
+    && Array.isArray(x.p2p?.deleted) && typeof x.solved === 'boolean' && Array.isArray(x.diff_files) && conventionsOk;
 }
 
 /** scored with a valid grade for this ticket; a harness error when the harness could not restart for it (HE-WEEK-011);

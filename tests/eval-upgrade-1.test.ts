@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -26,12 +26,13 @@ import {
   buildWeekReward,
   computeRegressiveFlips,
   computeWeekTrajectory,
+  round4,
   type WeekGradeLike,
 } from '../runner/eval-axes.ts';
 import { INFRA_CLASSES, type WeekTicketTrial } from '../runner/contracts.ts';
-import { composeOverride, dockerRunArgs, type DockerHarnessOptions } from '../runner/trial/docker.ts';
+import { composeHasService, composeOverride, dockerRunArgs, type DockerHarnessOptions } from '../runner/trial/docker.ts';
 import { trialTermination } from '../runner/trial/trial.ts';
-import { buildIncompleteTicketRow, classify, detectWeekOomKilled, taskToml, weekContainerResources } from '../scripts/frontier-harbor/week.ts';
+import { buildIncompleteTicketRow, classify, detectWeekOomKilled, isGrade, taskToml, weekContainerResources } from '../scripts/frontier-harbor/week.ts';
 import {
   aggregateArmTrials,
   buildFullGraderDockerArgs,
@@ -39,6 +40,7 @@ import {
   countWorkspaceChangedFiles,
   DEFAULT_STAGE0_MAX_OUTPUT_TOKENS,
   parseCli as parseIdealHarnessCli,
+  SandboxGraderOomError,
   snapshotWorkspaceDigests,
   type Stage0TrialRecord,
 } from '../scripts/ideal-harness/runner.ts';
@@ -145,7 +147,7 @@ describe('Eval Upgrade 1 — infra-noise control (floor vs 3x ceiling & OOMKille
     expect(term.termination).toBe('infra_error');
     expect(term.note).toContain('OOMKilled=true');
 
-    // Even when capStop is also set, OOMKilled triggers infra_error first.
+    // When capStop is also set, capStop (model_error) keeps precedence so model spend stops are never masked.
     const termWithCap = trialTermination({
       cellModel: 'anthropic:claude-opus-5-5',
       fromExits: 'timeout',
@@ -154,7 +156,7 @@ describe('Eval Upgrade 1 — infra-noise control (floor vs 3x ceiling & OOMKille
       capStop: true,
       oomKilled: true,
     });
-    expect(termWithCap.termination).toBe('infra_error');
+    expect(termWithCap.termination).toBe('model_error');
   });
 
   test('buildTrialInfra captures host + container envelope, oom_killed, and utc_started_at', () => {
@@ -496,11 +498,33 @@ describe('Eval Upgrade 1 — multi-channel reward, regressive_flips non-regressi
       test_added: false,
     };
     const traj = computeWeekTrajectory([{ ticket_id: 'T1', grade: partialGrade }], regressedTicket2, 'T2');
-    // 1 p2p regression + 1 convention flip (lint: true -> false) + 1 hygiene flip (test_added: true -> false)
-    expect(traj.regressive_flips).toBe(3);
+    // 1 p2p regression + 1 convention flip (lint: true -> false); per-ticket test_added is NOT a regression flip
+    expect(traj.regressive_flips).toBe(2);
     expect(traj.regressed_ids).toContain('p2p:test_existing_auth');
     expect(traj.regressed_ids).toContain('convention:lint');
-    expect(traj.regressed_ids).toContain('hygiene:test_added');
+    expect(traj.regressed_ids).not.toContain('hygiene:test_added');
+
+    // Ticket 3 keeps lint failing without new failures -> T2's flip is NOT double-counted on T3
+    const ticket3: WeekGradeLike = {
+      ticket_id: 'T3',
+      solved: true,
+      f2p: { passed: true, failing: [], total: 2, passed_count: 2 },
+      p2p: { new_failures: [], deleted: [], baseline_size: 10 },
+      diff_files: ['src/other.ts'],
+      build: { exit: 0 },
+      conventions: { lint: { pass: false, rules: ['no-unused'] } },
+      test_added: false,
+    };
+    const traj3 = computeWeekTrajectory(
+      [
+        { ticket_id: 'T1', grade: partialGrade },
+        { ticket_id: 'T2', grade: regressedTicket2 },
+      ],
+      ticket3,
+      'T3',
+    );
+    expect(traj3.regressive_flips).toBe(0);
+    expect(traj3.flips).toEqual([]);
   });
 
   test('4-axis builders produce structured outcome/process/style_hygiene/efficiency records', () => {
@@ -574,6 +598,7 @@ describe('Eval Upgrade 1 — multi-channel reward, regressive_flips non-regressi
     });
     expect(ihAxes.efficiency.regressive_flips).toBe(1);
     expect(ihAxes.style_hygiene.changed_files).toBe(3);
+    expect(ihAxes.process.verify_loop_observed).toBeNull();
     expect(ihAxes.process.steps_completed).toBe(2);
     expect(ihAxes.process.steps_planned).toBe(2);
 
@@ -695,19 +720,29 @@ describe('Eval Upgrade 1 — multi-channel reward, regressive_flips non-regressi
     expect(agg.errors).toBe(1);
   });
 
-  test('snapshotWorkspaceDigests & countWorkspaceChangedFiles track edits without mutating workspace', () => {
+  test('snapshotWorkspaceDigests & countWorkspaceChangedFiles run async with strict sparse-file/entry bounds', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-ws-snap-'));
     try {
       mkdirSync(join(dir, 'src'), { recursive: true });
       writeFileSync(join(dir, 'src', 'a.ts'), 'export const a = 1;\n');
       writeFileSync(join(dir, 'README.md'), 'hello\n');
-      const before = snapshotWorkspaceDigests(dir);
-      expect(countWorkspaceChangedFiles(before, snapshotWorkspaceDigests(dir))).toBe(0);
+      const before = await snapshotWorkspaceDigests(dir);
+      expect(countWorkspaceChangedFiles(before, await snapshotWorkspaceDigests(dir))).toBe(0);
 
       writeFileSync(join(dir, 'src', 'a.ts'), 'export const a = 2;\n');
       writeFileSync(join(dir, 'src', 'b.ts'), 'export const b = 3;\n');
-      const after = snapshotWorkspaceDigests(dir);
-      expect(countWorkspaceChangedFiles(before, after)).toBe(2);
+      // Create a 64 MiB sparse artifact: exceeds maxFileBytes so it uses O(1) stat fingerprint instead of reading 64 MiB.
+      const sparsePath = join(dir, 'big.bin');
+      writeFileSync(sparsePath, '');
+      truncateSync(sparsePath, 64 * 1024 * 1024);
+      const t0 = Date.now();
+      const after = await snapshotWorkspaceDigests(dir, { maxFileBytes: 1024 * 1024 });
+      expect(Date.now() - t0).toBeLessThan(2_000);
+      expect(after.get('big.bin')).toMatch(/^stat:67108864:/);
+      expect(countWorkspaceChangedFiles(before, after)).toBe(3);
+
+      const capped = await snapshotWorkspaceDigests(dir, { maxFiles: 1 });
+      expect(capped.get('__snapshot_truncated__')).toBe('max_files:1');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1166,5 +1201,199 @@ print('EGRESS_SEC_OK')
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  test('buildWeekEvalAxes handles malformed conventions safely and preserves clean: null on pass: null', () => {
+    const unverifiedGrade: WeekGradeLike = {
+      ticket_id: 'T1',
+      solved: true,
+      f2p: { passed: true, failing: [], total: 1, passed_count: 1 },
+      p2p: { new_failures: [], deleted: [], baseline_size: 2 },
+      diff_files: ['a.ts'],
+      conventions: { ruff: { pass: null, rules: [] } },
+    };
+    const axesUnverified = buildWeekEvalAxes({
+      grade: unverifiedGrade,
+      reward: buildWeekReward(unverifiedGrade),
+      usage: null,
+      wallSeconds: 10,
+      trajectory: computeWeekTrajectory([], unverifiedGrade, 'T1'),
+      ticketIndex: 0,
+      totalTickets: 1,
+    });
+    expect(axesUnverified.style_hygiene.clean).toBeNull();
+
+    // Malformed convention entry missing rules must never throw post-metering, and isGrade must reject it.
+    const malformed = {
+      ticket_id: 'T1',
+      solved: false,
+      f2p: { passed: false, failing: ['f1'], total: 1, passed_count: 0 },
+      p2p: { new_failures: [], deleted: [], baseline_size: 2 },
+      diff_files: ['a.ts'],
+      conventions: { ruff: { pass: false } },
+    };
+    expect(isGrade(malformed)).toBe(false);
+    const axesMalformed = buildWeekEvalAxes({
+      grade: malformed as unknown as WeekGradeLike,
+      reward: buildWeekReward(malformed as unknown as WeekGradeLike),
+      usage: null,
+      wallSeconds: 10,
+      trajectory: computeWeekTrajectory([], malformed as unknown as WeekGradeLike, 'T1'),
+      ticketIndex: 0,
+      totalTickets: 1,
+    });
+    expect(axesMalformed.style_hygiene.clean).toBe(false);
+    expect(axesMalformed.style_hygiene.hygiene_issues).toContain('ruff');
+  });
+
+  test('round4 & buildWeekReward match Python week-grade.py exactly at half-way ties (1/32, 3/32)', () => {
+    const tieCases: Array<[number, number, number]> = [
+      [1, 32, 0.0313],
+      [3, 32, 0.0938],
+      [1, 64, 0.0156],
+      [1, 3, 0.3333],
+    ];
+    for (const [passed, total, expected] of tieCases) {
+      expect(round4(passed / total)).toBe(expected);
+      const grade: WeekGradeLike = {
+        ticket_id: 'T1',
+        solved: false,
+        f2p: { passed: false, failing: Array.from({ length: total - passed }, (_, i) => 'f' + i), total, passed_count: passed },
+        p2p: { new_failures: [], deleted: [], baseline_size: 10 },
+        diff_files: ['a.ts'],
+        build: { exit: 0 },
+      };
+      const rew = buildWeekReward(grade);
+      expect(rew.f2p_pass_fraction).toBe(expected);
+      expect(rew.overall_score).toBe(expected);
+    }
+
+    const py = spawnSync(
+      'python3',
+      [
+        '-c',
+        [
+          'import math, json',
+          'def round4(n):',
+          '    c = max(0.0, min(1.0, float(n)))',
+          '    return math.floor(c * 10000.0 + 0.5) / 10000.0',
+          'print(json.dumps([round4(1/32), round4(3/32), round4(1/64), round4(1/3)]))',
+        ].join('\n'),
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(py.status).toBe(0);
+    expect(JSON.parse(py.stdout.trim())).toEqual([0.0313, 0.0938, 0.0156, 0.3333]);
+  });
+
+  test('egress.py stop() runs super().stop(delete) and cleans temp compose even on asyncio.CancelledError', () => {
+    const repoRoot = join(import.meta.dir, '..');
+    const pyScript = `
+import asyncio, importlib.util, sys, tempfile, types
+from pathlib import Path
+
+stop_calls = []
+
+class FakeDockerEnvironment:
+    def __init__(self, *a, **kw): pass
+    async def stop(self, delete: bool):
+        stop_calls.append(delete)
+
+for modname in (
+    'harbor', 'harbor.environments', 'harbor.environments.docker',
+    'harbor.environments.docker.docker', 'harbor.environments.docker.utils',
+    'harbor.models', 'harbor.models.task', 'harbor.models.task.config', 'harbor.models.trial',
+    'harbor.models.trial.paths', 'harbor.utils', 'harbor.utils.network',
+):
+    sys.modules.setdefault(modname, types.ModuleType(modname))
+sys.modules['harbor.environments.docker.docker'].DockerEnvironment = FakeDockerEnvironment
+sys.modules['harbor.environments.docker.utils'].default_docker_platform = lambda *a, **k: 'linux/amd64'
+sys.modules['harbor.environments.docker.utils'].ensure_docker_image_built = lambda *a, **k: None
+sys.modules['harbor.models.task.config'].NetworkPolicy = object
+
+sys.path.insert(0, str(Path(sys.argv[1]) / 'scripts' / 'frontier-harbor'))
+spec = importlib.util.spec_from_file_location('egress_cancel_test', Path(sys.argv[1]) / 'scripts' / 'frontier-harbor' / 'egress.py')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+async def main():
+    env = object.__new__(mod.BlocklistDockerEnvironment)
+    tmp = tempfile.TemporaryDirectory(prefix='egress-cancel-')
+    tmp_path = Path(tmp.name)
+    env._week_resources_compose = tmp
+    started = asyncio.Event()
+
+    async def slow_capture():
+        started.set()
+        await asyncio.sleep(60)
+
+    env._capture_container_infra = slow_capture
+    task = asyncio.create_task(env.stop(True))
+    await started.wait()
+    task.cancel()
+    cancelled = False
+    try:
+        await task
+    except asyncio.CancelledError:
+        cancelled = True
+    assert cancelled, 'CancelledError must propagate'
+    assert stop_calls == [True], f'expected super().stop(True), got {stop_calls}'
+    assert not tmp_path.exists(), 'compose temp dir must be cleaned up'
+    assert env._week_resources_compose is None
+    print('CANCEL_TEARDOWN_OK')
+
+asyncio.run(main())
+`;
+    const res = spawnSync('python3', ['-c', pyScript, repoRoot], { encoding: 'utf8', timeout: 15_000 });
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain('CANCEL_TEARDOWN_OK');
+  });
+
+  test('capStop precedence over OOM, SandboxGraderOomError typing, and composeHasService YAML scoping', () => {
+    const capAndOom = trialTermination({
+      cellModel: 'anthropic:claude-opus-5-5',
+      fromExits: 'completed',
+      since: '2026-12-11T00:00:00Z',
+      lines: [],
+      capStop: true,
+      oomKilled: true,
+    });
+    expect(capAndOom.termination).toBe('model_error');
+
+    const ihCapAndOom = classifyTrialStatus({
+      sessions: [
+        {
+          session: 1,
+          session_id: 's1',
+          exit_code: 137,
+          timed_out: false,
+          oom_killed: true,
+          wall_ms: 1000,
+          stop_reason: null,
+          error_detail: 'OOM',
+        },
+      ],
+      capRefused: 1,
+      capTruncated: false,
+      oomKilled: true,
+    });
+    expect(ihCapAndOom).toBe('cap_stopped');
+
+    const realOomErr = new SandboxGraderOomError('he-ideal-grade-1');
+    expect(realOomErr instanceof SandboxGraderOomError).toBe(true);
+    expect(new Error('agent stdout said OOMKilled=true') instanceof SandboxGraderOomError).toBe(false);
+
+    expect(
+      composeHasService(
+        'services:\n  task:\n    image: a:1\n    ulimits:\n      core: 0\n',
+        'core',
+      ),
+    ).toBe(false);
+    expect(
+      composeHasService(
+        'services:\n  task:\n    image: a:1\n  core:\n    image: b:1\n',
+        'core',
+      ),
+    ).toBe(true);
   });
 });

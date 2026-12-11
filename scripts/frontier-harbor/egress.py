@@ -224,12 +224,29 @@ def _write_json_nofollow(path: Path, payload: dict[str, Any]) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(str(path), flags, 0o644)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(payload, indent=2) + "\n")
+        fh = os.fdopen(fd, "w", encoding="utf-8")
     except BaseException:
         try:
             os.close(fd)
         except OSError:
+            pass
+        raise
+    with fh:
+        fh.write(json.dumps(payload, indent=2) + "\n")
+
+
+async def _communicate_bounded(proc: asyncio.subprocess.Process, timeout: float = 15) -> tuple[bytes, bytes]:
+    """Communicate with a subprocess under timeout, killing and reaping it on timeout or cancellation."""
+    try:
+        return await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except BaseException:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        try:
+            await proc.wait()
+        except BaseException:
             pass
         raise
 
@@ -257,7 +274,7 @@ async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, An
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            out_b, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+            out_b, _ = await _communicate_bounded(proc, timeout=15)
             if proc.returncode != 0:
                 continue
             parts = out_b.decode("utf-8", errors="replace").strip().split()
@@ -379,7 +396,7 @@ class BlocklistDockerEnvironment(DockerEnvironment):
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                out_b, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+                out_b, _ = await _communicate_bounded(proc, timeout=15)
                 if proc.returncode == 0:
                     cids = [line.strip() for line in out_b.decode("utf-8", errors="replace").splitlines() if line.strip()]
             record = await _inspect_container_infra(cids)
@@ -393,14 +410,17 @@ class BlocklistDockerEnvironment(DockerEnvironment):
             pass
 
     async def stop(self, delete: bool) -> None:
-        await self._capture_container_infra()
+        # Telemetry must never block teardown: super().stop(delete) and compose cleanup run in finally even on CancelledError.
         try:
-            await super().stop(delete)
+            await self._capture_container_infra()
         finally:
-            res_tmp = getattr(self, "_week_resources_compose", None)
-            if res_tmp is not None:
-                res_tmp.cleanup()
-                self._week_resources_compose = None
+            try:
+                await super().stop(delete)
+            finally:
+                res_tmp = getattr(self, "_week_resources_compose", None)
+                if res_tmp is not None:
+                    res_tmp.cleanup()
+                    self._week_resources_compose = None
 
     async def _setup_workspace_git(self) -> None:
         started = time.monotonic()

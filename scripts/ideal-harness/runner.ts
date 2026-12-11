@@ -16,7 +16,8 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BudgetRun, closeRun, ledgerStatus, verifyLedger } from '../../runner/ledger/budget-ledger.ts';
@@ -263,12 +264,12 @@ export function classifyTrialStatus(input: {
   mock?: boolean;
 }): Stage0TrialRecord['status'] {
   const expected = input.expectedSessions ?? 2;
+  if (input.capTruncated || input.capRefused > 0 || (input.sessions.length === 0 && !input.trialError)) {
+    return 'cap_stopped';
+  }
   const anyOom = Boolean(input.oomKilled || input.sessions.some((s) => s.oom_killed === true));
   if (anyOom) {
     return 'infra_error';
-  }
-  if (input.capTruncated || input.capRefused > 0 || (input.sessions.length === 0 && !input.trialError)) {
-    return 'cap_stopped';
   }
   const hasSessionFailure =
     input.sessions.length < expected ||
@@ -972,7 +973,7 @@ export async function gradeTaskInContainer(
           spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', env, timeout: 15_000 });
         } catch {}
         if (oom) {
-          finish(new Error(`sandbox grader OOMKilled=true (${containerName})`));
+          finish(new SandboxGraderOomError(containerName));
           return;
         }
         if (timedOut) {
@@ -998,50 +999,132 @@ export async function gradeTaskInContainer(
   });
 }
 
-const SNAPSHOT_CHUNK_BYTES = 64 * 1024;
+/** Typed error raised exclusively when docker inspect reports OOMKilled=true on the sandbox grader container. */
+export class SandboxGraderOomError extends Error {
+  readonly oomKilled = true;
+  constructor(containerName: string) {
+    super(`sandbox grader OOMKilled=true (${containerName})`);
+    this.name = 'SandboxGraderOomError';
+  }
+}
 
-/** Snapshot relative file SHA-256 digests under a task workspace using bounded chunked reads (no mutation, skips symlinks). */
-export function snapshotWorkspaceDigests(rootDir: string): Map<string, string> {
+const SNAPSHOT_CHUNK_BYTES = 64 * 1024;
+const SNAPSHOT_DEFAULT_MAX_FILES = 10_000;
+const SNAPSHOT_DEFAULT_MAX_FILE_BYTES = 32 * 1024 * 1024;
+const SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES = 128 * 1024 * 1024;
+const SNAPSHOT_DEFAULT_MAX_WALL_MS = 5_000;
+
+export interface WorkspaceSnapshotLimits {
+  maxFiles?: number;
+  maxFileBytes?: number;
+  maxTotalBytes?: number;
+  maxWallMs?: number;
+}
+
+/**
+ * Snapshot relative file digests under a task workspace asynchronously with strict time, entry,
+ * per-file, and total-byte bounds so large/sparse build artifacts never stall the proxy event loop.
+ */
+export async function snapshotWorkspaceDigests(
+  rootDir: string,
+  limits: WorkspaceSnapshotLimits = {},
+): Promise<Map<string, string>> {
+  const maxFiles = limits.maxFiles ?? SNAPSHOT_DEFAULT_MAX_FILES;
+  const maxFileBytes = limits.maxFileBytes ?? SNAPSHOT_DEFAULT_MAX_FILE_BYTES;
+  const maxTotalBytes = limits.maxTotalBytes ?? SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES;
+  const maxWallMs = limits.maxWallMs ?? SNAPSHOT_DEFAULT_MAX_WALL_MS;
+  const deadline = Date.now() + maxWallMs;
+
   const out = new Map<string, string>();
   const buf = Buffer.allocUnsafe(SNAPSHOT_CHUNK_BYTES);
-  const walk = (dir: string, prefix: string): void => {
+  let filesSeen = 0;
+  let totalHashedBytes = 0;
+  let truncatedReason: string | null = null;
+
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    if (truncatedReason) return;
+    if (Date.now() > deadline) {
+      truncatedReason = 'wall_ms';
+      return;
+    }
     let entries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = await fsp.readdir(dir, { withFileTypes: true });
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
       out.set(prefix ? `${prefix}/__unreadable_dir__` : '__unreadable_dir__', `unreadable:${code}`);
       return;
     }
     for (const ent of entries) {
+      if (truncatedReason) return;
+      if (Date.now() > deadline) {
+        truncatedReason = 'wall_ms';
+        return;
+      }
       if (ent.isSymbolicLink()) continue;
       const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
       const full = join(dir, ent.name);
       if (ent.isDirectory()) {
-        walk(full, rel);
+        await walk(full, rel);
       } else if (ent.isFile()) {
-        let fd: number | null = null;
+        if (filesSeen >= maxFiles) {
+          truncatedReason = 'max_files';
+          return;
+        }
+        filesSeen += 1;
+        let st;
+        try {
+          st = await fsp.lstat(full);
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+          out.set(rel, `unreadable:${code}`);
+          continue;
+        }
+        if (st.isSymbolicLink()) continue;
+        // Stat-only fingerprint for oversized files or once total hashed bytes budget is exhausted (O(1) on sparse artifacts).
+        if (st.size > maxFileBytes || totalHashedBytes + st.size > maxTotalBytes) {
+          out.set(rel, `stat:${st.size}:${Math.trunc(st.mtimeMs)}`);
+          continue;
+        }
+        let fh: fsp.FileHandle | null = null;
         try {
           const h = createHash('sha256');
-          fd = openSync(full, 'r');
+          fh = await fsp.open(full, 'r');
+          let fileRead = 0;
+          let exceeded = false;
           for (;;) {
-            const n = readSync(fd, buf, 0, SNAPSHOT_CHUNK_BYTES, null);
-            if (n <= 0) break;
-            h.update(n === SNAPSHOT_CHUNK_BYTES ? buf : buf.subarray(0, n));
+            if (Date.now() > deadline) {
+              truncatedReason = 'wall_ms';
+              exceeded = true;
+              break;
+            }
+            const remaining = Math.min(SNAPSHOT_CHUNK_BYTES, maxFileBytes - fileRead, maxTotalBytes - totalHashedBytes);
+            if (remaining <= 0) {
+              exceeded = true;
+              break;
+            }
+            const { bytesRead } = await fh.read(buf, 0, remaining, null);
+            if (bytesRead <= 0) break;
+            h.update(bytesRead === SNAPSHOT_CHUNK_BYTES ? buf : buf.subarray(0, bytesRead));
+            fileRead += bytesRead;
+            totalHashedBytes += bytesRead;
           }
-          out.set(rel, h.digest('hex'));
+          out.set(rel, exceeded ? `stat:${st.size}:${Math.trunc(st.mtimeMs)}` : h.digest('hex'));
         } catch (err) {
           const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
           out.set(rel, `unreadable:${code}`);
         } finally {
-          if (fd !== null) {
-            try { closeSync(fd); } catch {}
+          if (fh !== null) {
+            try { await fh.close(); } catch {}
           }
         }
       }
     }
   };
-  walk(rootDir, '');
+  await walk(rootDir, '');
+  if (truncatedReason) {
+    out.set('__snapshot_truncated__', `${truncatedReason}:${filesSeen}`);
+  }
   return out;
 }
 
@@ -1429,7 +1512,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
 
     const trialStartedAtUtc = new Date().toISOString();
     job.task.materialize(wsDir);
-    const baselineWorkspace = snapshotWorkspaceDigests(wsDir);
+    const baselineWorkspace = await snapshotWorkspaceDigests(wsDir);
 
     const slot = `s${job.index}-${randomBytes(3).toString('hex')}`;
     const proxyKey = `${runId}:${trialId}`;
@@ -1560,9 +1643,13 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
           globalCapStopped = true;
           break;
         }
+        // Once Session 1 OOMs, classifyTrialStatus marks the trial infra_error unconditionally; do not spend Session 2 tokens/lease.
+        if (res.oom_killed) {
+          break;
+        }
 
         // Non-mutating Session-1 checkpoint grade on a temporary copy of wsDir for Session 1 -> Session 2 regressive_flips.
-        if (sessionNum === 1 && !res.oom_killed) {
+        if (sessionNum === 1) {
           const checkpointWs = join(trialDir, 'checkpoint-s1-ws');
           try {
             rmSync(checkpointWs, { recursive: true, force: true });
@@ -1606,7 +1693,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     }
 
     // Snapshot agent-modified workspace BEFORE running the final grader, which writes probe fixtures (e.g. T1 state/*.json).
-    const afterWorkspace = snapshotWorkspaceDigests(wsDir);
+    const afterWorkspace = await snapshotWorkspaceDigests(wsDir);
     const changedFiles = countWorkspaceChangedFiles(baselineWorkspace, afterWorkspace);
 
     let grade: TaskGradeResult;
@@ -1614,7 +1701,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       grade = await gradeTaskInContainer(job.task.id, wsDir, image, 45_000, containerResources);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (/OOMKilled=true/i.test(msg)) graderOomKilled = true;
+      if (err instanceof SandboxGraderOomError) graderOomKilled = true;
       trialError = trialError ? `${trialError}; grader: ${msg}` : `grader: ${msg}`;
       grade = {
         task_id: job.task.id,

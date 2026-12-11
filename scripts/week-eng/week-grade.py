@@ -46,6 +46,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -464,20 +465,24 @@ def grade_tree(cfg, baseline, dump=None):
     new_failures = sorted(t for t in still if t not in deleted and t not in unverified)
     build_failures = own_build_failures(cfg, results, present)
     solved = not f2p_failing and not new_failures and not deleted and not unverified and not build_failures and bool(cfg["f2p"])
+    def round4(n: float) -> float:
+        c = max(0.0, min(1.0, float(n)))
+        return math.floor(c * 10000.0 + 0.5) / 10000.0
+
     f2p_total = len(cfg["f2p"])
     f2p_passed = max(0, f2p_total - len(f2p_failing))
-    f2p_frac = round(f2p_passed / f2p_total, 4) if f2p_total > 0 else (1.0 if not f2p_failing else 0.0)
+    f2p_frac = round4(f2p_passed / f2p_total) if f2p_total > 0 else (1.0 if not f2p_failing else 0.0)
     p2p_total = len(baseline["tests"])
     p2p_failed = len(new_failures) + len(deleted) + len(unverified)
     p2p_passed = max(0, p2p_total - p2p_failed)
-    p2p_frac = round(p2p_passed / p2p_total, 4) if p2p_total > 0 else (1.0 if p2p_failed == 0 else 0.0)
+    p2p_frac = round4(p2p_passed / p2p_total) if p2p_total > 0 else (1.0 if p2p_failed == 0 else 0.0)
     build_ok = (build_info.get("exit") in (None, 0)) and not build_failures
     submission_exists = len(diff) > 0
     if solved:
         overall_score = 1.0
     else:
         raw_score = f2p_frac * p2p_frac
-        overall_score = round(raw_score if build_ok else raw_score * 0.5, 4)
+        overall_score = round4(raw_score if build_ok else raw_score * 0.5)
         if overall_score >= 1.0:
             overall_score = 0.9999
     reward_channels = {

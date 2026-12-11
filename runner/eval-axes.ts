@@ -100,7 +100,11 @@ export interface EvalAxesSummary {
   };
 }
 
-const round4 = (n: number): number => Number(Math.max(0, Math.min(1, n)).toFixed(4));
+/** Deterministic IEEE-754 half-up 4-decimal rounding (exact parity with scripts/week-eng/week-grade.py). */
+export const round4 = (n: number): number => {
+  const c = Math.max(0, Math.min(1, n));
+  return Math.floor(c * 10000 + 0.5) / 10000;
+};
 
 /**
  * Compute regressive flips (fix B -> break A) across ordered verification checkpoints.
@@ -350,12 +354,14 @@ export function buildPredicateReward(grade: {
 }
 
 /**
- * Compute week-eng trajectory non-regression for ticket k given prior scored tickets 1..k-1
- * and the current ticket WeekGrade:
+ * Compute per-ticket week-eng trajectory non-regression for ticket k given prior scored
+ * tickets 1..k-1 and the current ticket WeekGrade:
  *   - Every p2p.new_failures and p2p.deleted test on ticket k is a direct base -> post-edit
  *     regressive flip (fix B -> break A).
- *   - Across tickets 1..k, convention checks and test-hygiene checks that passed on an earlier
- *     ticket and turned FAIL on a later ticket are tracked via computeRegressiveFlips.
+ *   - Convention checks whose last known state across tickets 1..k-1 was PASS and that turn
+ *     FAIL on ticket k are counted as regressive flips on ticket k (not re-counted on later
+ *     tickets so summing regressive_flips across tickets 1..N never double-counts).
+ *   - Per-ticket diff observations like test_added stay on style_hygiene, not regression flips.
  */
 export function computeWeekTrajectory(
   priorGrades: ReadonlyArray<{ ticket_id: string; grade: WeekGradeLike }>,
@@ -363,13 +369,19 @@ export function computeWeekTrajectory(
   currentTicketId: string,
 ): TrajectorySummary {
   const checkpoints: CheckCheckpoint[] = [];
+  const priorLastConventionState = new Map<string, boolean>();
 
   for (const prev of priorGrades) {
     const checks: Record<string, boolean> = {};
-    for (const [cid, conv] of Object.entries(prev.grade.conventions ?? {})) {
-      if (typeof conv.pass === 'boolean') checks['convention:' + cid] = conv.pass;
+    const convs = prev.grade.conventions;
+    if (convs && typeof convs === 'object' && !Array.isArray(convs)) {
+      for (const [cid, conv] of Object.entries(convs)) {
+        if (conv && typeof conv === 'object' && typeof conv.pass === 'boolean') {
+          checks['convention:' + cid] = conv.pass;
+          priorLastConventionState.set('convention:' + cid, conv.pass);
+        }
+      }
     }
-    if (typeof prev.grade.test_added === 'boolean') checks['hygiene:test_added'] = prev.grade.test_added;
     checkpoints.push({ step: prev.ticket_id, checks });
   }
 
@@ -384,10 +396,14 @@ export function computeWeekTrajectory(
       baseChecks['p2p-deleted:' + id] = true;
       curChecks['p2p-deleted:' + id] = false;
     }
-    for (const [cid, conv] of Object.entries(currentGrade.conventions ?? {})) {
-      if (typeof conv.pass === 'boolean') curChecks['convention:' + cid] = conv.pass;
+    const convs = currentGrade.conventions;
+    if (convs && typeof convs === 'object' && !Array.isArray(convs)) {
+      for (const [cid, conv] of Object.entries(convs)) {
+        if (conv && typeof conv === 'object' && typeof conv.pass === 'boolean') {
+          curChecks['convention:' + cid] = conv.pass;
+        }
+      }
     }
-    if (typeof currentGrade.test_added === 'boolean') curChecks['hygiene:test_added'] = currentGrade.test_added;
 
     if (Object.keys(baseChecks).length > 0) {
       checkpoints.push({ step: currentTicketId + ':base', checks: baseChecks });
@@ -396,18 +412,17 @@ export function computeWeekTrajectory(
   }
 
   const raw = computeRegressiveFlips(checkpoints);
+  // Report only flips that regressed AT currentTicketId so per-ticket counts sum cleanly across a week-run.
+  const currentFlips = currentGrade ? raw.flips.filter((f) => f.regressed_at === currentTicketId) : [];
+  const regressed_ids = [...new Set(currentFlips.map((f) => f.id))].sort();
 
-  // Compute retention_rate over the true verified baseline population (p2p.baseline_size) plus
-  // prior-ticket convention/hygiene checks that passed before the final ticket. Never divide by
-  // broken-only p2p IDs (which would falsely yield retention_rate = 0 on 1/1995 regression).
-  const priorPassedIds = new Set<string>();
-  for (const prev of priorGrades) {
-    for (const [cid, conv] of Object.entries(prev.grade.conventions ?? {})) {
-      if (conv.pass === true) priorPassedIds.add('convention:' + cid);
-    }
-    if (prev.grade.test_added === true) priorPassedIds.add('hygiene:test_added');
+  // Compute retention_rate over ticket k's verified baseline population (p2p.baseline_size - unverified)
+  // plus conventions that were passing entering ticket k. Never divide by broken-only p2p IDs.
+  const enteringPassedIds = new Set<string>();
+  for (const [id, passed] of priorLastConventionState) {
+    if (passed) enteringPassedIds.add(id);
   }
-  const regressedPriorIds = raw.regressed_ids.filter((id) => priorPassedIds.has(id));
+  const regressedPriorIds = regressed_ids.filter((id) => enteringPassedIds.has(id));
   const regressedP2p = currentGrade
     ? new Set([
         ...currentGrade.p2p.new_failures.map((id) => 'p2p:' + id),
@@ -424,18 +439,21 @@ export function computeWeekTrajectory(
       : null;
 
   let retention_rate: number | null;
-  if (verifiedBaseline !== null && verifiedBaseline + priorPassedIds.size > 0) {
-    const denom = verifiedBaseline + priorPassedIds.size;
+  if (verifiedBaseline !== null && verifiedBaseline + enteringPassedIds.size > 0) {
+    const denom = verifiedBaseline + enteringPassedIds.size;
     const regressed = Math.min(denom, regressedP2p + regressedPriorIds.length);
     retention_rate = round4((denom - regressed) / denom);
-  } else if (priorPassedIds.size > 0 && currentGrade) {
-    retention_rate = round4((priorPassedIds.size - regressedPriorIds.length) / priorPassedIds.size);
+  } else if (enteringPassedIds.size > 0 && currentGrade) {
+    retention_rate = round4((enteringPassedIds.size - regressedPriorIds.length) / enteringPassedIds.size);
   } else {
     retention_rate = null;
   }
 
   return {
-    ...raw,
+    checkpoints: raw.checkpoints,
+    regressive_flips: currentFlips.length,
+    regressed_ids,
+    flips: currentFlips,
     retention_rate,
   };
 }
@@ -482,6 +500,7 @@ export function buildIdealHarnessEvalAxes(input: {
   trajectory: TrajectorySummary;
   changedFiles?: number | null;
   hygieneIssues?: string[];
+  verifyLoopObserved?: boolean | null;
 }): EvalAxesSummary {
   const anyLayerEnabled =
     input.flags.folding ||
@@ -512,7 +531,8 @@ export function buildIdealHarnessEvalAxes(input: {
     },
     process: {
       skill_or_tool_activated: anyLayerEnabled ? anyActivated : null,
-      verify_loop_observed: input.exposure.lean_review_ran || input.exposure.stop_gate_checked,
+      // Keep verify_loop_observed symmetric across plain and harness arms (harness layer invocations belong in activations).
+      verify_loop_observed: input.verifyLoopObserved ?? null,
       steps_completed: input.sessionsCompleted,
       steps_planned: input.sessionsPlanned ?? 2,
       activations: {
@@ -557,9 +577,27 @@ export function buildWeekEvalAxes(input: {
   totalTickets: number;
   setup?: Record<string, unknown> | null;
 }): EvalAxesSummary {
-  const brokenConventions = Object.entries(input.grade?.conventions ?? {})
-    .filter(([, c]) => c.pass === false)
-    .flatMap(([id, c]) => (c.rules.length ? c.rules.map((r) => id + ':' + r) : [id]));
+  const brokenConventions: string[] = [];
+  let hasUnverifiedConvention = false;
+  const rawConventions = input.grade?.conventions;
+  if (rawConventions && typeof rawConventions === 'object' && !Array.isArray(rawConventions)) {
+    for (const [id, c] of Object.entries(rawConventions)) {
+      if (!c || typeof c !== 'object') {
+        hasUnverifiedConvention = true;
+        continue;
+      }
+      if (c.pass === false) {
+        const rules = Array.isArray(c.rules) ? c.rules.filter((r): r is string => typeof r === 'string') : [];
+        if (rules.length > 0) {
+          for (const r of rules) brokenConventions.push(id + ':' + r);
+        } else {
+          brokenConventions.push(id);
+        }
+      } else if (c.pass === null || c.pass === undefined) {
+        hasUnverifiedConvention = true;
+      }
+    }
+  }
   const hygieneIssues: string[] = [...brokenConventions];
   if (input.grade && input.grade.p2p.deleted.length > 0) {
     hygieneIssues.push('deleted_tests:' + input.grade.p2p.deleted.length);
@@ -593,7 +631,7 @@ export function buildWeekEvalAxes(input: {
       activations,
     },
     style_hygiene: {
-      clean: input.grade ? hygieneIssues.length === 0 : null,
+      clean: input.grade ? (hygieneIssues.length > 0 ? false : hasUnverifiedConvention ? null : true) : null,
       convention_violations: brokenConventions.length,
       hygiene_issues: hygieneIssues,
       changed_files: input.grade ? input.grade.diff_files.length : null,

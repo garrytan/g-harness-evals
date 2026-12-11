@@ -210,6 +210,29 @@ export interface ComposeHarnessOptions extends DockerHarnessOptions {
 
 /** The override file of the sidecar topology: the task service serves turns with the serve environment and the turns
  *  directory; with coreEnv, the core service also gets each of those variables, by name only. */
+/** Return true when a docker-compose YAML defines a top-level service under services: (ignores nested keys like ulimits.core). */
+export function composeHasService(yamlText: string, serviceName: string): boolean {
+  let inServices = false;
+  let serviceIndent: number | null = null;
+  for (const rawLine of yamlText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (indent === 0) {
+      inServices = /^services\s*:/.test(trimmed);
+      serviceIndent = null;
+      continue;
+    }
+    if (!inServices) continue;
+    if (serviceIndent === null) serviceIndent = indent;
+    if (indent === serviceIndent) {
+      const m = /^([A-Za-z0-9_.-]+)\s*:/.exec(trimmed);
+      if (m && m[1] === serviceName) return true;
+    }
+  }
+  return false;
+}
+
 export function composeOverride(
   env: Record<string, string>,
   turnsDir: string,
@@ -252,7 +275,7 @@ export async function startComposeHarness(opts: ComposeHarnessOptions): Promise<
     for (const line of r.stdout.split('\n')) { const eq = line.indexOf('='); if (eq > 0) env[line.slice(0, eq)] = line.slice(eq + 1); }
   }
   const resources = opts.resources === false ? undefined : (opts.resources ?? computeContainerResources({ floorMemMb: DEFAULT_RUNNER_FLOOR_MEM_MB }));
-  const hasCoreService = existsSync(opts.composeFile) && /^\s+core\s*:/m.test(readFileSync(opts.composeFile, 'utf8'));
+  const hasCoreService = existsSync(opts.composeFile) && composeHasService(readFileSync(opts.composeFile, 'utf8'), 'core');
   const override = join(opts.dirs.root, 'compose.serve.yaml');
   writeFileSync(override, composeOverride(opts.env, opts.dirs.turns, opts.coreEnv, { resources, includeCoreResources: hasCoreService }));
   const providerFile = opts.modelProvider ? opts.composeFile.replace(/\.yaml$/, `.${opts.modelProvider}.yaml`) : undefined;
