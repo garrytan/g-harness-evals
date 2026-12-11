@@ -17,11 +17,13 @@ import {
   findUnpinnedDockerfileRefs,
   loadWeekPlan,
   WAVE4_WEEK_LEASE_DEFAULTS,
+  WEEK_PIN,
   WEEK_PIN_W3,
   WEEK_SCHEMA,
 } from '../scripts/frontier-harbor/week-plan.ts';
 import {
   assertPinnedQmNodeImage,
+  checkQmNodeImagePin,
   DEFAULT_RETRY_SETTLE_WAIT_MS,
   finalizeKey,
   qmNodeImageTag,
@@ -122,6 +124,18 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
     const goodPath = join(d, 'Dockerfile.ok');
     writeFileSync(goodPath, 'FROM golang:1.27.4-bookworm@sha256:' + 'd'.repeat(64) + '\n');
     expect(() => assertPinnedDockerfile(goodPath)).not.toThrow();
+
+    // Global ARG vs stage-local ARG isolation + multi-variable ARG line:
+    // a stage-local pinned redeclaration must never mask a floating global ARG on a later FROM.
+    const scopedArgDf = [
+      'ARG X=1 BASE=golang:1.27-bookworm',
+      'FROM golang:1.27.4-bookworm@sha256:' + 'e'.repeat(64) + ' AS s1',
+      'ARG BASE=golang:1.27.4-bookworm@sha256:' + 'f'.repeat(64),
+      'FROM ${BASE}',
+    ].join('\n');
+    expect(findUnpinnedDockerfileRefs(scopedArgDf)).toEqual([
+      { line: 4, directive: 'FROM', ref: 'golang:1.27-bookworm' }, // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
+    ]);
   });
 
   test('scripts/week-eng/build-tasks.py pins Go (<1.27.5), Python, and Node images by @sha256 and sets Node ipv4first', () => {
@@ -155,7 +169,7 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
     for (const [w, body] of [
       ['quic-go-2026-10-26', 'FROM golang:1.27-bookworm AS deps\nFROM golang:1.27-bookworm\nCOPY --from=node:24-bookworm /usr/local/bin/node /usr/local/bin/node\n'],
       ['xarray-2026-10-14', 'FROM python:3.13-bookworm AS deps\nFROM python:3.13-bookworm\nCOPY --from=node:24-bookworm /usr/local/bin/node /usr/local/bin/node\n'],
-      ['nitro-2026-11-01', 'FROM node:24-bookworm\nENV COREPACK_ENABLE_NETWORK=0\n'],
+      ['nitro-2026-11-01', 'FROM node:24-bookworm\nRUN --mount=type=bind,from=node:24-bookworm,target=/mnt ls /mnt\nENV COREPACK_ENABLE_NETWORK=0\n'],
     ] as const) {
       mkdirSync(join(root, w, 'environment'), { recursive: true });
       writeFileSync(join(root, w, 'environment', 'Dockerfile'), body);
@@ -187,6 +201,30 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
     const emptyDir = makeTmp('week-pin-empty-');
     const emptyRes = spawnSync('python3', [script, 'pin-dockerfiles', '--tasks', emptyDir, '--check'], { env, encoding: 'utf8' });
     expect(emptyRes.status).toBe(1);
+
+    // Python global vs stage-local ARG isolation + multi-variable ARG
+    const pyScoped = spawnSync('python3', ['-c', [
+      'import importlib.util, json, sys',
+      'spec = importlib.util.spec_from_file_location("bt", sys.argv[1])',
+      'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+      'df = "ARG X=1 BASE=golang:1.27-bookworm\\nFROM golang:1.27.4-bookworm@sha256:" + "e"*64 + " AS s1\\nARG BASE=golang:1.27.4-bookworm@sha256:" + "f"*64 + "\\nFROM ${BASE}\\n"',
+      'print(json.dumps(m.find_unpinned_dockerfile_refs(df)))',
+    ].join('\n'), script], { env, encoding: 'utf8' });
+    expect(pyScoped.status, pyScoped.stderr).toBe(0);
+    expect(JSON.parse(pyScoped.stdout)).toEqual([
+      [4, 'FROM', 'golang:1.27-bookworm'], // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
+    ]);
+
+    // Atomicity: if one Dockerfile has an unknown unpinned base, pin-dockerfiles exits 1 without modifying sibling files
+    const atomicRoot = makeTmp('week-pin-atomic-');
+    mkdirSync(join(atomicRoot, 'a-valid/environment'), { recursive: true });
+    mkdirSync(join(atomicRoot, 'b-unknown/environment'), { recursive: true });
+    const origValid = 'FROM golang:1.27-bookworm\n';
+    writeFileSync(join(atomicRoot, 'a-valid/environment/Dockerfile'), origValid);
+    writeFileSync(join(atomicRoot, 'b-unknown/environment/Dockerfile'), 'FROM ruby:3.3-bookworm\n');
+    const atomicRes = spawnSync('python3', [script, 'pin-dockerfiles', '--tasks', atomicRoot], { env, encoding: 'utf8' });
+    expect(atomicRes.status).toBe(1);
+    expect(readFileSync(join(atomicRoot, 'a-valid/environment/Dockerfile'), 'utf8')).toBe(origValid);
     const after = spawnSync('python3', [script, 'pin-dockerfiles', '--tasks', root, '--check'], { env, encoding: 'utf8' });
     expect(after.status, after.stderr).toBe(0);
     const nitroDf = readFileSync(join(root, 'nitro-2026-11-01/environment/Dockerfile'), 'utf8');
@@ -227,6 +265,13 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
     expect(qmNodeImageTag('node:24.22.3-bookworm-slim')).toBe('24.22.3-bookworm-slim');
     expect(() => assertPinnedQmNodeImage(pinnedNode)).not.toThrow();
     expect(() => assertPinnedQmNodeImage('node:24.22.3-bookworm-slim')).toThrow('HE-WEEK-005');
+    // Frozen historical pins warn instead of breaking historical QM reproductions; any new Wave 4+ pin fails closed.
+    const legacyChk = checkQmNodeImagePin('node:24.22.3-bookworm-slim', WEEK_PIN);
+    expect(legacyChk.enforced).toBe(false);
+    expect(legacyChk.warning).toContain('frozen historical pin');
+    expect(checkQmNodeImagePin('node:24.22.3-bookworm-slim', WEEK_PIN_W3).enforced).toBe(false);
+    expect(() => checkQmNodeImagePin('node:24.22.3-bookworm-slim', 'scripts/frontier-harbor/pin-week-eng-2026-12-w4.json')).toThrow('HE-WEEK-005');
+    expect(checkQmNodeImagePin(pinnedNode, 'scripts/frontier-harbor/pin-week-eng-2026-12-w4.json')).toEqual({ enforced: true });
   });
 
   test('loadWeekPlan enforces optional preregistered recipe_sha256 against the window Dockerfile', () => {
@@ -479,8 +524,37 @@ describe('proxy timeout-settlement wait and fail-closed reservation hygiene', ()
       const keyedClean = await proxy.waitForSettled(0, 'ticket-2');
       expect(keyedClean.inflight).toBe(0);
       expect(keyedClean.settled).toBe(true);
+      expect(keyedClean.open_entries).toBe(0);
     } finally {
       proxy.stop();
+    }
+
+    // $0 open reservation must ALSO report settled: false on both lease-wide and keyed checks (actual_usd IS NULL count).
+    const dZero = makeTmp('proxy-zero-open-');
+    const ledgerZero = join(dZero, 'ledger.sqlite');
+    const leaseZero = BudgetRun.openLease({ runId: 'zero-open', leaseUsd: 5.00, ledgerPath: ledgerZero, maxOutputTokens: 128_000 });
+    leaseZero.reserve(0, 'anthropic:claude-opus-5-5 /v1/messages [ticket-z]');
+    const proxyZero = new MeteringProxy({
+      upstream: { anthropic: 'http://127.0.0.1:1' },
+      policy: { lease: leaseZero, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 0, usageLog: join(dZero, 'u.ndjson') },
+    });
+    proxyZero.start();
+    try {
+      const lw = await proxyZero.waitForSettled(0);
+      expect(lw.inflight).toBe(0);
+      expect(lw.open_entries).toBe(1);
+      expect(lw.settled).toBe(false);
+      const kw = await proxyZero.waitForSettled(0, 'ticket-z');
+      expect(kw.inflight).toBe(0);
+      expect(kw.open_entries).toBe(1);
+      expect(kw.settled).toBe(false);
+      // Removing the ledger file makes accounting unverified -> fail closed (settled: false, open_entries: null).
+      rmSync(ledgerZero, { force: true });
+      const missing = await proxyZero.waitForSettled(0);
+      expect(missing.settled).toBe(false);
+      expect(missing.open_entries).toBeNull();
+    } finally {
+      proxyZero.stop();
     }
   });
 

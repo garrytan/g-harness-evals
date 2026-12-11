@@ -740,6 +740,31 @@ export function readLedgerKeySpend(ledgerPath: string, runId: string, key: strin
   }
 }
 
+/** Read-only count of unsettled (actual_usd IS NULL) reservation rows for `runId` (or one `key` within `runId`).
+ *  Returns `{ exists: false, open: 0 }` when the ledger file or `runs` row is absent so callers never treat missing
+ *  accounting as settled, and includes $0 open reservations. */
+export function readLedgerOpenEntries(ledgerPath: string, runId: string, key?: string): { exists: boolean; open: number } {
+  if (!existsSync(ledgerPath)) return { exists: false, open: 0 };
+  const db = new Database(ledgerPath, { readonly: true });
+  try {
+    const runRow = db.query<{ one: number }, [string]>(`SELECT 1 AS one FROM runs WHERE run_id = ?`).get(runId);
+    if (!runRow) return { exists: false, open: 0 };
+    if (key) {
+      const suffix = ` [${key}]`;
+      const row = db.query<{ open: number }, [string, string, string]>(
+        `SELECT COUNT(*) AS open FROM entries WHERE run_id = ? AND actual_usd IS NULL AND substr(description, -length(?)) = ?`,
+      ).get(runId, suffix, suffix);
+      return { exists: true, open: Number(row?.open) || 0 };
+    }
+    const row = db.query<{ open: number }, [string]>(
+      `SELECT COUNT(*) AS open FROM entries WHERE run_id = ? AND actual_usd IS NULL`,
+    ).get(runId);
+    return { exists: true, open: Number(row?.open) || 0 };
+  } finally {
+    db.close();
+  }
+}
+
 /** Read-only status of the ledger at `ledgerPath`, plus one run when `runId` names it. Never creates or migrates. */
 export function ledgerStatus(options: { ledgerPath?: string; runId?: string | null } = {}): LedgerStatus {
   const t0 = performance.now();

@@ -59,10 +59,19 @@ const PURE_ARG_REF_RE = /^\$(?:\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+)$/;
  *  names, numeric stage references, local harness-eval/* images, and pure unresolved ${VAR} build-arg bases. */
 export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePinViolation[] {
   const stages = new Set<string>();
-  const args = new Map<string, string>();
+  // Docker BuildKit separates global ARGs (before the first FROM, visible to all FROM lines) from stage-local ARGs
+  // (declared inside a stage and cleared on each FROM, never altering later FROM lines).
+  const globalArgs = new Map<string, string>();
+  const stageArgs = new Map<string, string>();
+  let inStage = false;
   const violations: DockerfilePinViolation[] = [];
-  const resolveArg = (token: string): string =>
-    token.replace(/\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))/g, (whole, braced, bare) => args.get(braced ?? bare) ?? whole);
+  const resolveFromArg = (token: string): string =>
+    token.replace(/\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))/g, (whole, braced, bare) => globalArgs.get(braced ?? bare) ?? whole);
+  const resolveStageArg = (token: string): string =>
+    token.replace(/\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))/g, (whole, braced, bare) => {
+      const k = braced ?? bare;
+      return stageArgs.get(k) ?? globalArgs.get(k) ?? whole;
+    });
   const phys = dockerfileText.split(/\r?\n/);
   const instructions: Array<{ line: number; text: string }> = [];
   for (let i = 0; i < phys.length; i++) {
@@ -79,17 +88,29 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
     instructions.push({ line: startLine, text: acc });
   }
   for (const { line, text: raw } of instructions) {
-    const argMatch = raw.match(/^\s*ARG\s+([A-Za-z0-9_]+)=(.+)$/i);
-    if (argMatch) {
-      args.set(argMatch[1]!, argMatch[2]!.trim().replace(/^["']|["']$/g, ''));
+    const argBody = raw.match(/^\s*ARG\s+(.+)$/i)?.[1];
+    if (argBody) {
+      for (const m of argBody.matchAll(/(?:^|\s)([A-Za-z0-9_]+)(?:=(?:"([^"]*)"|'([^']*)'|(\S+)))?/g)) {
+        const name = m[1]!;
+        const val = m[2] ?? m[3] ?? m[4];
+        if (!inStage) {
+          if (val !== undefined) globalArgs.set(name, val);
+        } else if (val !== undefined) {
+          stageArgs.set(name, val);
+        } else if (globalArgs.has(name)) {
+          stageArgs.set(name, globalArgs.get(name)!);
+        }
+      }
       continue;
     }
     const fromMatch = raw.match(/^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?/i);
     if (fromMatch) {
       const img = fromMatch[1]!;
       const stage = fromMatch[2];
-      const resolved = resolveArg(img);
+      const resolved = resolveFromArg(img);
       const isStage = stages.has(resolved.toLowerCase());
+      inStage = true;
+      stageArgs.clear();
       if (stage) stages.add(stage.toLowerCase());
       if (
         resolved.toLowerCase() !== 'scratch'
@@ -104,7 +125,7 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
     }
     if (/^\s*COPY\s/i.test(raw)) {
       for (const copyMatch of raw.matchAll(/--from=(\S+)/g)) {
-        const ref = resolveArg(copyMatch[1]!);
+        const ref = resolveStageArg(copyMatch[1]!);
         if (stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || ref.startsWith('harness-eval/') || PURE_ARG_REF_RE.test(ref)) continue;
         if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
           violations.push({ line, directive: 'COPY --from', ref });
@@ -117,7 +138,7 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
         for (const field of mountMatch[1]!.split(',')) {
           const fm = field.match(/^from=(.+)$/);
           if (!fm) continue;
-          const ref = resolveArg(fm[1]!);
+          const ref = resolveStageArg(fm[1]!);
           if (ref.toLowerCase() === 'scratch' || stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || ref.startsWith('harness-eval/') || PURE_ARG_REF_RE.test(ref)) continue;
           if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
             violations.push({ line, directive: 'RUN --mount', ref });

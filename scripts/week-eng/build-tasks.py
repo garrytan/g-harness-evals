@@ -1336,10 +1336,17 @@ PURE_ARG_REF_RE = re.compile(r"^\$(?:\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+)$")
 def find_unpinned_dockerfile_refs(text):
     """Return list of (line_no, directive, ref) for external FROM, COPY --from, or RUN --mount=...,from= references lacking @sha256:<64 hex>."""
     stages = set()
-    args = {}
+    global_args = {}
+    stage_args = {}
+    in_stage = False
     bad = []
-    def resolve_arg(tok):
-        return re.sub(r"\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))", lambda m: args.get(m.group(1) or m.group(2), m.group(0)), tok)
+    def resolve_from_arg(tok):
+        return re.sub(r"\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))", lambda m: global_args.get(m.group(1) or m.group(2), m.group(0)), tok)
+    def resolve_stage_arg(tok):
+        def repl(m):
+            k = m.group(1) or m.group(2)
+            return stage_args.get(k, global_args.get(k, m.group(0)))
+        return re.sub(r"\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))", repl, tok)
     phys = text.splitlines()
     instructions = []
     i = 0
@@ -1360,15 +1367,26 @@ def find_unpinned_dockerfile_refs(text):
         instructions.append((start_line, acc))
         i += 1
     for idx, raw in instructions:
-        m_arg = re.match(r"^\s*ARG\s+([A-Za-z0-9_]+)=(.+)$", raw, re.I)
+        m_arg = re.match(r"^\s*ARG\s+(.+)$", raw, re.I)
         if m_arg:
-            args[m_arg.group(1)] = m_arg.group(2).strip().strip('"').strip("'")
+            for tok in re.finditer(r'''(?:^|\s)([A-Za-z0-9_]+)(?:=(?:"([^"]*)"|'([^']*)'|(\S+)))?''', m_arg.group(1)):
+                name = tok.group(1)
+                val = next((g for g in tok.groups()[1:] if g is not None), None)
+                if not in_stage:
+                    if val is not None:
+                        global_args[name] = val
+                elif val is not None:
+                    stage_args[name] = val
+                elif name in global_args:
+                    stage_args[name] = global_args[name]
             continue
         m_from = re.match(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", raw, re.I)
         if m_from:
             img, stage = m_from.group(1), m_from.group(2)
-            ref = resolve_arg(img)
+            ref = resolve_from_arg(img)
             is_stage = ref.lower() in stages
+            in_stage = True
+            stage_args.clear()
             if stage:
                 stages.add(stage.lower())
             if ref.lower() != "scratch" and not is_stage and not ref.startswith("harness-eval/") and not PURE_ARG_REF_RE.match(ref) and not PINNED_IMAGE_RE.search(ref):
@@ -1376,7 +1394,7 @@ def find_unpinned_dockerfile_refs(text):
             continue
         if re.match(r"^\s*COPY\s", raw, re.I):
             for m_copy in re.finditer(r"--from=(\S+)", raw):
-                ref = resolve_arg(m_copy.group(1))
+                ref = resolve_stage_arg(m_copy.group(1))
                 if ref.lower() in stages or ref.isdigit() or ref.startswith("harness-eval/") or PURE_ARG_REF_RE.match(ref):
                     continue
                 if not PINNED_IMAGE_RE.search(ref):
@@ -1387,7 +1405,7 @@ def find_unpinned_dockerfile_refs(text):
                 for field in m_mount.group(1).split(","):
                     if not field.startswith("from="):
                         continue
-                    ref = resolve_arg(field[5:])
+                    ref = resolve_stage_arg(field[5:])
                     if ref.lower() == "scratch" or ref.lower() in stages or ref.isdigit() or ref.startswith("harness-eval/") or PURE_ARG_REF_RE.match(ref):
                         continue
                     if not PINNED_IMAGE_RE.search(ref):
@@ -1404,14 +1422,14 @@ def pin_dockerfiles(args):
     if not files:
         print(f"error: no */environment/Dockerfile found under {root}", file=sys.stderr)
         sys.exit(1)
-    changed = 0
+    pending_writes = []
     unpinned = []
     for df in files:
         orig = df.read_text()
         updated = orig
         for floating, pinned in FLOATING_BASE_PINS.items():
             updated = re.sub(
-                rf"(?<=[=\s]){re.escape(floating)}(?=(?:\s|$))",
+                rf"(?<=[=\s,]){re.escape(floating)}(?=(?:[,\s]|$))",
                 pinned,
                 updated,
             )
@@ -1423,9 +1441,8 @@ def pin_dockerfiles(args):
         bad = find_unpinned_dockerfile_refs(orig if args.check else updated)
         if bad:
             unpinned.append((df, bad))
-        if not args.check and updated != orig:
-            df.write_text(updated)
-            changed += 1
+        elif not args.check and updated != orig:
+            pending_writes.append((df, updated))
     if args.check:
         if unpinned:
             for df, bad in unpinned:
@@ -1439,8 +1456,10 @@ def pin_dockerfiles(args):
             for ln, d, ref in bad:
                 print(f"{df}:{ln}: still unpinned {d} {ref}", file=sys.stderr)
         sys.exit(1)
-    print(f"pinned {changed} of {len(files)} Dockerfile(s)")
-    if changed > 0:
+    for df, updated in pending_writes:
+        df.write_text(updated)
+    print(f"pinned {len(pending_writes)} of {len(files)} Dockerfile(s)")
+    if pending_writes:
         print("note: re-verify window F2P/P2P baselines before preregistering updated Dockerfiles")
 
 

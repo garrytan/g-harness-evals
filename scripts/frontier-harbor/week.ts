@@ -79,7 +79,7 @@ import { basename, join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
 import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS, type SettlementWaitResult } from '../../runner/proxy/metering-proxy.ts';
-import { assertPinnedDockerfile, checkGo, findUnpinnedDockerfileRefs, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
+import { assertPinnedDockerfile, checkGo, findUnpinnedDockerfileRefs, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, WEEK_PINS, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
 const HERE = import.meta.dir;
 const REPO = resolve(HERE, '../..');
@@ -404,6 +404,26 @@ export function assertPinnedQmNodeImage(node: string): void {
   }
 }
 
+const LEGACY_UNPINNED_QM_PINS = new Set<string>(WEEK_PINS);
+
+/** Enforce @sha256 digest pinning on pin.qm.node_image for all new week pin files, with an explicit warning-only
+ *  exemption solely for the two frozen historical Wave 1–3 pin files (WEEK_PINS) so reproducing prior runs still works. */
+export function checkQmNodeImagePin(node: string, pinPath: string): { enforced: boolean; warning?: string } {
+  const norm = pinPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const isLegacy = [...LEGACY_UNPINNED_QM_PINS].some((p) => norm === p || norm.endsWith('/' + p));
+  if (isLegacy) {
+    if (findUnpinnedDockerfileRefs('COPY --from=' + node + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n').length) {
+      return {
+        enforced: false,
+        warning: 'warning: frozen historical pin ' + pinPath + ' uses unpinned pin.qm.node_image ' + node + '; new pins must pin by @sha256 digest',
+      };
+    }
+    return { enforced: true };
+  }
+  assertPinnedQmNodeImage(node);
+  return { enforced: true };
+}
+
 /** A shard with a QM cell: the QM task image (the window image plus the Node binary of the pin's node_image at
  *  /opt/he-qm-node/bin/node); QM's source stage and a base core built from harnesses/qm/Dockerfile at the week pin's QM
  *  commit, as vm-run.sh builds them; core itself, that base plus the files QM main's own Dockerfile copies and the base
@@ -411,8 +431,11 @@ export function assertPinnedQmNodeImage(node: string): void {
  *  daemon's sha256 in the source stage. */
 function buildQm(c: Ctx, win: WeekWindow) {
   const node = c.pin.qm.node_image as string;
-  if (findUnpinnedDockerfileRefs('COPY --from=' + node + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n').length) {
-    say(c, 'warning: pin.qm.node_image ' + node + ' is not pinned by @sha256 digest; pin it by digest in future week pin files');
+  try {
+    const chk = checkQmNodeImagePin(node, c.plan.prereg.pin);
+    if (chk.warning) say(c, chk.warning);
+  } catch (e) {
+    stop('HE-WEEK-005', (e as Error)?.message ?? String(e));
   }
   const nodeTag = qmNodeImageTag(node);
   const recipeSha = sha256(readFileSync(join(win.dir, win.image.recipe), 'utf8')).slice(0, 8);
@@ -688,7 +711,7 @@ export async function waitForProxySettlement(
 ): Promise<ProxySettlementWait> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_RETRY_SETTLE_WAIT_MS;
   const failWait = (error: string): ProxySettlementWait => ({
-    ok: false, settled: false, inflight: -1, waited_ms: 0,
+    ok: false, settled: false, inflight: -1, open_entries: null, waited_ms: 0,
     inflight_reserved_usd: null, committed_usd: null, settled_usd: null, lease_usd: null, error,
   });
   try {
@@ -704,6 +727,7 @@ export async function waitForProxySettlement(
       ok: true,
       settled: body.settled === true,
       inflight: typeof body.inflight === 'number' && Number.isFinite(body.inflight) ? body.inflight : 0,
+      open_entries: typeof body.open_entries === 'number' && Number.isFinite(body.open_entries) ? body.open_entries : null,
       waited_ms: typeof body.waited_ms === 'number' && Number.isFinite(body.waited_ms) ? body.waited_ms : 0,
       inflight_reserved_usd: typeof body.inflight_reserved_usd === 'number' ? body.inflight_reserved_usd : null,
       committed_usd: typeof body.committed_usd === 'number' ? body.committed_usd : null,
@@ -1151,12 +1175,16 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       let result: WeekTicketTrial | null = leaseHit ?? prior[prior.length - 1] ?? null;
       for (const attempt of ([1, 2] as const).filter((n) => n > prior.length && !leaseHit)) {
         if (attempt === 2) {
-          const settled = await waitForProxySettlement(services);
-          if (!settled.ok) say(c, wr.key + ' ticket ' + t.k + ' pre-retry settlement check failed (' + settled.error + '); open reservations remain conservatively held');
-          else if (settled.waited_ms > 0 || !settled.settled) {
-            say(c, wr.key + ' ticket ' + t.k + ' pre-retry settlement: ' + (settled.settled
-              ? 'in-flight reservations drained in ' + settled.waited_ms + 'ms'
-              : settled.inflight + ' request(s) still in flight ($' + (settled.inflight_reserved_usd ?? 0).toFixed(2) + ' conservatively held) after ' + settled.waited_ms + 'ms'));
+          // When resuming directly at attempt 2 from a prior shard run, drain any leftover proxy holds before starting;
+          // an in-process attempt 1 already waited for proxy settlement inside ticket() before committing trials.jsonl.
+          if (prior.length > 0) {
+            const settled = await waitForProxySettlement(services);
+            if (!settled.ok) say(c, wr.key + ' ticket ' + t.k + ' resume pre-retry settlement check failed (' + settled.error + '); open reservations remain conservatively held');
+            else if (settled.waited_ms > 0 || !settled.settled) {
+              say(c, wr.key + ' ticket ' + t.k + ' resume pre-retry settlement: ' + (settled.settled
+                ? 'in-flight reservations drained in ' + settled.waited_ms + 'ms'
+                : settled.inflight + ' request(s) still in flight ($' + (settled.inflight_reserved_usd ?? 0).toFixed(2) + ' conservatively held) after ' + settled.waited_ms + 'ms'));
+            }
           }
           restore(lastScored, 'rerun of ticket ' + t.k);
         }
@@ -1194,14 +1222,6 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       prevGrade = isGrade(result!.grade) ? result!.grade : null;
       const next = todo.filter((x) => x.k > t.k);
       if (spendStop !== undefined && next.length) {
-        const settled = await waitForProxySettlement(services);
-        if (!settled.ok) {
-          say(c, wr.key + ' ticket ' + t.k + ' post-ticket settlement check failed (' + settled.error + '); open reservations remain conservatively held');
-        } else if (settled.waited_ms > 0 || !settled.settled) {
-          say(c, wr.key + ' ticket ' + t.k + ' post-ticket settlement: ' + (settled.settled
-            ? 'drained in ' + settled.waited_ms + 'ms before spend-stop check'
-            : settled.inflight + ' request(s) still in flight ($' + (settled.inflight_reserved_usd ?? 0).toFixed(2) + ' conservatively held) after ' + settled.waited_ms + 'ms'));
-        }
         const spent = spendOf(services);
         if (shouldStopForSpend(spent, spendStop)) {
           stopForSpend(next, t.k, spent, result!);
@@ -1300,7 +1320,18 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const trialName = existsSync(jobDir) ? readdirSync(jobDir).find((d) => existsSync(join(jobDir, d, 'result.json'))) ?? null : null;
   const trialDir = trialName ? join(jobDir, trialName) : null;
   const meterName = trialName ?? (existsSync(jobDir) ? readdirSync(jobDir).find((d) => statSync(join(jobDir, d)).isDirectory()) ?? null : null);
-  const fin = meterName ? await finalizeKey(o.services, meterName, DEFAULT_RETRY_SETTLE_WAIT_MS) : null;
+  // Wait for any in-flight proxy requests to settle BEFORE finalizeKey deletes the key's meter and BEFORE
+  // reconcileTicketMetering writes trials.jsonl, so late-settling timed-out requests record true settled spend
+  // and release lease headroom before any retry attempt or spend-stop check (fail-closed if still open past timeout).
+  const settled = await waitForProxySettlement(o.services, { timeoutMs: DEFAULT_RETRY_SETTLE_WAIT_MS });
+  if (!settled.ok) {
+    say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ' pre-finalize settlement check failed (' + settled.error + '); open reservations remain conservatively held');
+  } else if (settled.waited_ms > 0 || !settled.settled) {
+    say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ' pre-finalize settlement: ' + (settled.settled
+      ? 'in-flight reservations drained in ' + settled.waited_ms + 'ms'
+      : settled.inflight + ' request(s) in flight, ' + (settled.open_entries ?? '?') + ' open ledger entry(s) ($' + (settled.inflight_reserved_usd ?? 0).toFixed(2) + ' conservatively held) after ' + settled.waited_ms + 'ms'));
+  }
+  const fin = meterName ? await finalizeKey(o.services, meterName) : null;
   const res = trialDir ? readJson(join(trialDir, 'result.json')) : null;
   const exc = res?.exception_info ? res.exception_info.exception_type + ': ' + String(res.exception_info.exception_message).slice(0, 500) : trialDir ? null : 'harbor exited ' + h.code + ' with no trial result';
   const grade = trialDir ? readJson(join(trialDir, 'verifier', 'week-grade.json')) : null;
