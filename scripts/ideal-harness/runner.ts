@@ -16,7 +16,7 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -1128,6 +1128,68 @@ export async function snapshotWorkspaceDigests(
   return out;
 }
 
+/**
+ * Copy a workspace directory asynchronously with strict file count, per-file byte, total byte,
+ * and wall-clock limits so Session-1 checkpoint copies cannot stall the shared metering proxy loop.
+ */
+export async function copyWorkspaceBounded(
+  srcDir: string,
+  dstDir: string,
+  limits: WorkspaceSnapshotLimits = {},
+): Promise<void> {
+  const maxFiles = limits.maxFiles ?? SNAPSHOT_DEFAULT_MAX_FILES;
+  const maxFileBytes = limits.maxFileBytes ?? SNAPSHOT_DEFAULT_MAX_FILE_BYTES;
+  const maxTotalBytes = limits.maxTotalBytes ?? SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES;
+  const maxWallMs = limits.maxWallMs ?? SNAPSHOT_DEFAULT_MAX_WALL_MS;
+  const deadline = Date.now() + maxWallMs;
+
+  let filesCopied = 0;
+  let totalBytes = 0;
+
+  const walkCopy = async (curSrc: string, curDst: string): Promise<void> => {
+    if (Date.now() > deadline) {
+      throw new Error(`checkpoint_copy_limit_exceeded:wall_ms>${maxWallMs}`);
+    }
+    await fsp.mkdir(curDst, { recursive: true });
+    const entries = await fsp.readdir(curSrc, { withFileTypes: true });
+    for (const ent of entries) {
+      if (Date.now() > deadline) {
+        throw new Error(`checkpoint_copy_limit_exceeded:wall_ms>${maxWallMs}`);
+      }
+      const from = join(curSrc, ent.name);
+      const to = join(curDst, ent.name);
+      if (ent.isSymbolicLink()) {
+        const target = await fsp.readlink(from);
+        await fsp.symlink(target, to);
+        continue;
+      }
+      if (ent.isDirectory()) {
+        await walkCopy(from, to);
+      } else if (ent.isFile()) {
+        if (filesCopied >= maxFiles) {
+          throw new Error(`checkpoint_copy_limit_exceeded:max_files>${maxFiles}`);
+        }
+        const st = await fsp.lstat(from);
+        if (st.isSymbolicLink()) {
+          const target = await fsp.readlink(from);
+          await fsp.symlink(target, to);
+          continue;
+        }
+        if (st.size > maxFileBytes) {
+          throw new Error(`checkpoint_copy_limit_exceeded:file_bytes>${maxFileBytes}`);
+        }
+        if (totalBytes + st.size > maxTotalBytes) {
+          throw new Error(`checkpoint_copy_limit_exceeded:total_bytes>${maxTotalBytes}`);
+        }
+        await fsp.copyFile(from, to);
+        filesCopied += 1;
+        totalBytes += st.size;
+      }
+    }
+  };
+  await walkCopy(srcDir, dstDir);
+}
+
 /** Count added, modified, or deleted workspace files between two snapshots. */
 export function countWorkspaceChangedFiles(
   before: ReadonlyMap<string, string>,
@@ -1648,18 +1710,24 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
           break;
         }
 
-        // Non-mutating Session-1 checkpoint grade on a temporary copy of wsDir for Session 1 -> Session 2 regressive_flips.
+        // Non-mutating Session-1 checkpoint grade on a bounded async copy of wsDir for Session 1 -> Session 2 regressive_flips.
         if (sessionNum === 1) {
           const checkpointWs = join(trialDir, 'checkpoint-s1-ws');
           try {
-            rmSync(checkpointWs, { recursive: true, force: true });
-            cpSync(wsDir, checkpointWs, { recursive: true, dereference: false });
+            await fsp.rm(checkpointWs, { recursive: true, force: true });
+            await copyWorkspaceBounded(wsDir, checkpointWs);
             session1Grade = await gradeTaskInContainer(job.task.id, checkpointWs, image, 45_000, containerResources);
           } catch (err) {
+            if (err instanceof SandboxGraderOomError) {
+              graderOomKilled = true;
+            }
             session1Grade = null;
             session1CheckpointError = err instanceof Error ? err.message : String(err);
           } finally {
-            try { rmSync(checkpointWs, { recursive: true, force: true }); } catch {}
+            await fsp.rm(checkpointWs, { recursive: true, force: true }).catch(() => {});
+          }
+          if (graderOomKilled) {
+            break;
           }
         }
       }

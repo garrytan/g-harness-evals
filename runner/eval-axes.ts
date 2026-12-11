@@ -416,11 +416,22 @@ export function computeWeekTrajectory(
   const currentFlips = currentGrade ? raw.flips.filter((f) => f.regressed_at === currentTicketId) : [];
   const regressed_ids = [...new Set(currentFlips.map((f) => f.id))].sort();
 
+  // Include a prior passing convention in ticket k's retention denominator ONLY when ticket k actually
+  // verified it with a boolean pass/fail result (never credit timed-out/unverified pass: null checks).
+  const currentVerifiedConventions = new Set<string>();
+  if (currentGrade?.conventions && typeof currentGrade.conventions === 'object' && !Array.isArray(currentGrade.conventions)) {
+    for (const [cid, conv] of Object.entries(currentGrade.conventions)) {
+      if (conv && typeof conv === 'object' && typeof conv.pass === 'boolean') {
+        currentVerifiedConventions.add('convention:' + cid);
+      }
+    }
+  }
+
   // Compute retention_rate over ticket k's verified baseline population (p2p.baseline_size - unverified)
-  // plus conventions that were passing entering ticket k. Never divide by broken-only p2p IDs.
+  // plus conventions that were passing entering ticket k AND verified on ticket k.
   const enteringPassedIds = new Set<string>();
   for (const [id, passed] of priorLastConventionState) {
-    if (passed) enteringPassedIds.add(id);
+    if (passed && currentVerifiedConventions.has(id)) enteringPassedIds.add(id);
   }
   const regressedPriorIds = regressed_ids.filter((id) => enteringPassedIds.has(id));
   const regressedP2p = currentGrade
@@ -573,8 +584,14 @@ export function buildWeekEvalAxes(input: {
   usage: { requests: number; input_tokens: number; output_tokens: number; usd: number } | null;
   wallSeconds: number;
   trajectory: TrajectorySummary;
-  ticketIndex: number;
-  totalTickets: number;
+  /** Distinct terminal completed tickets (preferred over ticketIndex when running subsets or failed attempts). */
+  stepsCompleted?: number;
+  /** Selected plan ticket count (preferred over totalTickets when wr.tickets runs a subset). */
+  stepsPlanned?: number;
+  /** Legacy fallback for stepsCompleted (1-based or 0-based ticket ordinal). */
+  ticketIndex?: number;
+  /** Legacy fallback for stepsPlanned. */
+  totalTickets?: number;
   setup?: Record<string, unknown> | null;
 }): EvalAxesSummary {
   const brokenConventions: string[] = [];
@@ -606,11 +623,15 @@ export function buildWeekEvalAxes(input: {
     hygieneIssues.push('missing_changelog');
   }
 
-  const gstackCount = Number((input.setup as { gstack_calls?: unknown } | null | undefined)?.gstack_calls ?? 0) || 0;
-  const gbrainCount = Number((input.setup as { gbrain_calls?: unknown } | null | undefined)?.gbrain_calls ?? 0) || 0;
+  const rawGstack = (input.setup as { gstack_calls?: unknown } | null | undefined)?.gstack_calls;
+  const rawGbrain = (input.setup as { gbrain_calls?: unknown } | null | undefined)?.gbrain_calls;
+  const hasGstack = typeof rawGstack === 'number' && Number.isFinite(rawGstack);
+  const hasGbrain = typeof rawGbrain === 'number' && Number.isFinite(rawGbrain);
+  const gstackCount = hasGstack ? Math.max(0, Math.floor(rawGstack)) : 0;
+  const gbrainCount = hasGbrain ? Math.max(0, Math.floor(rawGbrain)) : 0;
   const activations: Record<string, number> = {
-    ...(gstackCount > 0 ? { gstack_calls: gstackCount } : {}),
-    ...(gbrainCount > 0 ? { gbrain_calls: gbrainCount } : {}),
+    ...(hasGstack ? { gstack_calls: gstackCount } : {}),
+    ...(hasGbrain ? { gbrain_calls: gbrainCount } : {}),
   };
 
   return {
@@ -623,11 +644,12 @@ export function buildWeekEvalAxes(input: {
       build_ok: input.reward ? input.reward.build_ok : null,
     },
     process: {
-      skill_or_tool_activated: gstackCount > 0 || gbrainCount > 0 ? true : null,
+      // Distinguish observed zero activations (false) from unavailable transcript evidence (null).
+      skill_or_tool_activated: hasGstack || hasGbrain ? gstackCount > 0 || gbrainCount > 0 : null,
       // Week-grade inspects repository diffs, not shell execution transcripts; leave null until execution logs are wired.
       verify_loop_observed: null,
-      steps_completed: input.ticketIndex,
-      steps_planned: input.totalTickets,
+      steps_completed: input.stepsCompleted ?? input.ticketIndex ?? 0,
+      steps_planned: input.stepsPlanned ?? input.totalTickets ?? 0,
       activations,
     },
     style_hygiene: {

@@ -37,6 +37,7 @@ import {
   aggregateArmTrials,
   buildFullGraderDockerArgs,
   classifyTrialStatus,
+  copyWorkspaceBounded,
   countWorkspaceChangedFiles,
   DEFAULT_STAGE0_MAX_OUTPUT_TOKENS,
   parseCli as parseIdealHarnessCli,
@@ -1395,5 +1396,65 @@ asyncio.run(main())
         'core',
       ),
     ).toBe(true);
+  });
+
+  test('Pass 2 regression guards: bounded async checkpoint copy, unverified-convention retention, subset stepsCompleted/stepsPlanned', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-copy-bound-'));
+    try {
+      const src = join(dir, 'src');
+      const dst = join(dir, 'dst');
+      mkdirSync(src, { recursive: true });
+      writeFileSync(join(src, 'ok.txt'), 'hello');
+      await copyWorkspaceBounded(src, dst);
+      expect(readFileSync(join(dst, 'ok.txt'), 'utf8')).toBe('hello');
+
+      const sparse = join(src, 'huge.bin');
+      writeFileSync(sparse, '');
+      truncateSync(sparse, 8 * 1024 * 1024);
+      let limitErr = '';
+      try {
+        await copyWorkspaceBounded(src, join(dir, 'dst2'), { maxFileBytes: 1024 * 1024 });
+      } catch (err) {
+        limitErr = err instanceof Error ? err.message : String(err);
+      }
+      expect(limitErr).toContain('checkpoint_copy_limit_exceeded:file_bytes');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // Prior passing convention that times out (pass: null) on current ticket must NOT inflate retention_rate to 1.0.
+    const t1: WeekGradeLike = {
+      ticket_id: 'T1',
+      solved: true,
+      f2p: { passed: true, failing: [], total: 1, passed_count: 1 },
+      p2p: { new_failures: [], deleted: [], baseline_size: 2 },
+      diff_files: ['a.ts'],
+      conventions: { lint: { pass: true, rules: [] } },
+    };
+    const t2TimedOut: WeekGradeLike = {
+      ticket_id: 'T2',
+      solved: false,
+      f2p: { passed: false, failing: ['f1'], total: 1, passed_count: 0 },
+      p2p: { new_failures: [], deleted: [], unverified: ['p1', 'p2'], baseline_size: 2 },
+      diff_files: ['b.ts'],
+      conventions: { lint: { pass: null, rules: [] } },
+    };
+    expect(computeWeekTrajectory([{ ticket_id: 'T1', grade: t1 }], t2TimedOut, 'T2').retention_rate).toBeNull();
+
+    // Subset run attempting only ticket 3 that fails must report stepsCompleted=0, stepsPlanned=1 (never ordinal 3),
+    // and observed zero gstack/gbrain counts must distinguish false from unavailable null.
+    const failedSubsetAxes = buildWeekEvalAxes({
+      grade: null,
+      reward: null,
+      usage: null,
+      wallSeconds: 12,
+      trajectory: computeWeekTrajectory([], null, 'T3'),
+      stepsCompleted: 0,
+      stepsPlanned: 1,
+      setup: { gstack_calls: 0, gbrain_calls: 0 },
+    });
+    expect(failedSubsetAxes.process.steps_completed).toBe(0);
+    expect(failedSubsetAxes.process.steps_planned).toBe(1);
+    expect(failedSubsetAxes.process.skill_or_tool_activated).toBe(false);
   });
 });

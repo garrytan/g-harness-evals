@@ -1311,7 +1311,11 @@ async function weekRun(c: Ctx, wr: WeekRun) {
   };
   let prevGrade: WeekGrade | null = lastFinal && lastFinal === lastScored ? done.filter((t) => (t.status === 'scored' || t.status === 'safety_stop') && t.k === lastScored).pop()?.grade ?? null : null;
   const priorGradesByK = new Map<number, { ticket_id: string; grade: WeekGrade }>();
+  const completedTicketKs = new Set<number>();
   for (const row of done) {
+    if (row.status === 'scored' || row.status === 'safety_stop') {
+      completedTicketKs.add(row.k);
+    }
     if (row.status === 'scored' && isGrade(row.grade) && row.grade.ticket_id === row.ticket_id) {
       priorGradesByK.set(row.k, { ticket_id: row.ticket_id, grade: row.grade });
     }
@@ -1344,7 +1348,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
           }
           restore(lastScored, 'rerun of ticket ' + t.k);
         }
-        result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, priorGrades: priorGradesList(), weekStart: startedAt, stateK: lastScored });
+        result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, priorGrades: priorGradesList(), priorCompletedTickets: completedTicketKs.size, plannedTickets: todo.length, weekStart: startedAt, stateK: lastScored });
         appendFileSync(trialsFile, JSON.stringify(result) + '\n');
         appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
         say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': ' + result.status + (result.stop_code ? ' ' + result.stop_code : '') + (result.solved === null ? '' : ' solved=' + result.solved));
@@ -1381,6 +1385,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       for (const f of [join(records, 'states.jsonl'), join(c.dir, 'states.jsonl')]) appendFileSync(f, JSON.stringify({ week_run: wr.key, k: t.k, attempt: result!.attempt, ...result!.state, at: now() }) + '\n');
       lastScored = t.k;
       backupNow(t.k, 'after-t' + t.k + '.tgz', t.k === todo[todo.length - 1]!.k);
+      completedTicketKs.add(t.k);
       prevGrade = isGrade(result!.grade) && result!.grade.ticket_id === t.ticket_id ? result!.grade : null;
       if (result!.status === 'scored' && prevGrade) priorGradesByK.set(t.k, { ticket_id: t.ticket_id, grade: prevGrade });
       const next = todo.filter((x) => x.k > t.k);
@@ -1399,7 +1404,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
   }
 }
 
-async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; attempt: 1 | 2; base: string; work: string; home: string; records: string; img: string; services: Services; prevGrade: WeekGrade | null; priorGrades?: ReadonlyArray<{ ticket_id: string; grade: WeekGrade }>; weekStart: string; stateK: number }): Promise<WeekTicketTrial> {
+async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; attempt: 1 | 2; base: string; work: string; home: string; records: string; img: string; services: Services; prevGrade: WeekGrade | null; priorGrades?: ReadonlyArray<{ ticket_id: string; grade: WeekGrade }>; priorCompletedTickets?: number; plannedTickets?: number; weekStart: string; stateK: number }): Promise<WeekTicketTrial> {
   const { wr, win, t, attempt, records } = o;
   const started = now();
   const t0 = performance.now();
@@ -1549,14 +1554,15 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
       ? { ...buildWeekReward(validGrade, { f2pTotal: t.f2p.length }), pass: false, reward: 0, overall_score: 0 }
       : null;
   const trajectory = computeWeekTrajectory(o.priorGrades ?? [], countedGrade, t.ticket_id);
+  const attemptCompleted = cls.status === 'scored' || cls.status === 'safety_stop' ? 1 : 0;
   const evalAxes = buildWeekEvalAxes({
     grade: countedGrade,
     reward: rewardChannels,
     usage: metered.usage,
     wallSeconds,
     trajectory,
-    ticketIndex: t.k,
-    totalTickets: win.tickets.length,
+    stepsCompleted: (o.priorCompletedTickets ?? (o.priorGrades?.length ?? 0)) + attemptCompleted,
+    stepsPlanned: o.plannedTickets ?? win.tickets.length,
     setup: settings?.week ?? null,
   });
   return record({ status: cls.status, stop_code: cls.stop_code, error: errText, grade: validGrade, wall_seconds: wallSeconds,
