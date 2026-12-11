@@ -98,6 +98,7 @@ export const QM_MEMORY_WAIT_SEC = 240;
 const SETSID_BIN = process.platform === 'linux' ? Bun.which('setsid') : null;
 const children: Array<ReturnType<typeof Bun.spawn>> = [];
 const ownGroupPids = new Set<number>();
+const activeContainerMounts = new Set<string>();
 let shuttingDown = false;
 function spawn(cmd: string[], o: { cwd: string; env: Record<string, string>; log: string }) {
   if (shuttingDown) throw new Error('shutdown in progress; refusing to spawn child process');
@@ -190,6 +191,10 @@ const forceKillChildren = () => {
       try { p.kill('SIGKILL'); } catch { /* already exited */ }
     }
     ownGroupPids.delete(p.pid);
+  }
+  if (activeContainerMounts.size) {
+    stopJobContainers([...activeContainerMounts]);
+    activeContainerMounts.clear();
   }
 };
 /** Stop and remove any running Docker containers still holding one of this trial's bind mounts (plus any sibling
@@ -1298,6 +1303,9 @@ async function weekRun(c: Ctx, wr: WeekRun) {
     const m = /head=(\S+) home_files=(\d+)/.exec(r.out);
     return { work_head: m && m[1] !== 'none' ? m[1]! : null, home_files: m ? Number(m[2]) : null };
   };
+  const preClean = stopJobContainers([work, home], (cmd) => sh(cmd, { log: c.log, timeoutMs: 60_000 }));
+  if (preClean.removed.length) say(c, wr.key + ': removed ' + preClean.removed.length + ' leftover Docker container(s) holding week-run mounts before start');
+  if (!preClean.ok) stop('HE-WEEK-005', wr.key + ': leftover Docker container(s) still hold week-run mounts before start (' + (preClean.error ?? preClean.remaining.join(', ')) + ')');
   if (lastScored === 0 && !existsSync(join(base, '.state', 'cur'))) {
     const seeded = helper(c, img, [[home, '/seed']], 'cp -a /root/. /seed/ && echo seeded');
     if (seeded.code !== 0) stop('HE-WEEK-005', wr.key + ': seeding the home folder from the image failed');
@@ -1494,24 +1502,34 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const cfg = join(records, 'job-configs', job + '.json');
   if (existsSync(join(records, 'jobs', job))) renameSync(join(records, 'jobs', job), join(records, 'jobs', job + '.stale-' + Date.now()));
   writeFileSync(cfg, JSON.stringify(config, null, 2) + '\n');
-  const harbor = spawn([join(c.a.venv, 'bin', 'harbor'), 'run', '-y', '-c', cfg], { cwd: records, env: { ...safeEnv(), PYTHONPATH: HERE }, log: join(records, 'harbor-' + job + '.log') });
-  const harborOwnGroup = ownGroupPids.has(harbor.pid);
-  let cancelHarborKill: () => void = () => {};
-  let harborTimedOut = false;
-  const limit = setTimeout(() => {
-    harborTimedOut = true;
-    cancelHarborKill = killProcessGroup(harbor, { ownGroup: harborOwnGroup });
-  }, (c.plan.prereg.agent_timeout_sec + c.plan.prereg.verifier_timeout_sec + SETUP_TIMEOUT_SEC + 1800) * 1000);
-  const h = { code: await harbor.exited };
-  clearTimeout(limit);
-  if (harborTimedOut) {
-    await drainProcessGroup(harbor.pid, { ownGroup: harborOwnGroup });
-    const stopped = stopJobContainers([o.work, o.home], (cmd) => sh(cmd, { log: c.log, timeoutMs: 60_000 }));
-    if (stopped.removed.length) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': removed ' + stopped.removed.length + ' surviving Docker container(s) after Harbor timeout');
-    if (!stopped.ok) stop('HE-WEEK-005', wr.key + ' ticket ' + t.k + ': surviving Docker container(s) still hold bind mounts after Harbor timeout (' + (stopped.error ?? stopped.remaining.join(', ')) + ')');
+  activeContainerMounts.add(o.work);
+  activeContainerMounts.add(o.home);
+  let h: { code: number };
+  try {
+    const harbor = spawn([join(c.a.venv, 'bin', 'harbor'), 'run', '-y', '-c', cfg], { cwd: records, env: { ...safeEnv(), PYTHONPATH: HERE }, log: join(records, 'harbor-' + job + '.log') });
+    const harborOwnGroup = ownGroupPids.has(harbor.pid);
+    let cancelHarborKill: () => void = () => {};
+    let harborTimedOut = false;
+    const limit = setTimeout(() => {
+      harborTimedOut = true;
+      cancelHarborKill = killProcessGroup(harbor, { ownGroup: harborOwnGroup });
+    }, (c.plan.prereg.agent_timeout_sec + c.plan.prereg.verifier_timeout_sec + SETUP_TIMEOUT_SEC + 1800) * 1000);
+    h = { code: await harbor.exited };
+    clearTimeout(limit);
+    if (harborTimedOut) {
+      await drainProcessGroup(harbor.pid, { ownGroup: harborOwnGroup });
+      const stopped = stopJobContainers([o.work, o.home], (cmd) => sh(cmd, { log: c.log, timeoutMs: 60_000 }));
+      if (stopped.removed.length) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': removed ' + stopped.removed.length + ' surviving Docker container(s) after Harbor timeout');
+      if (!stopped.ok) stop('HE-WEEK-005', wr.key + ' ticket ' + t.k + ': surviving Docker container(s) still hold bind mounts after Harbor timeout (' + (stopped.error ?? stopped.remaining.join(', ')) + ')');
+    }
+    cancelHarborKill();
+    ownGroupPids.delete(harbor.pid);
+  } finally {
+    if (!shuttingDown) {
+      activeContainerMounts.delete(o.work);
+      activeContainerMounts.delete(o.home);
+    }
   }
-  cancelHarborKill();
-  ownGroupPids.delete(harbor.pid);
 
   const jobDir = join(records, 'jobs', job);
   const trialName = existsSync(jobDir) ? readdirSync(jobDir).find((d) => existsSync(join(jobDir, d, 'result.json'))) ?? null : null;
@@ -1792,21 +1810,28 @@ async function main(argv: string[]) {
 }
 
 if (import.meta.main) {
+  const shutdownAll = async () => {
+    await shutdownProcessGroups(children);
+    if (activeContainerMounts.size) {
+      stopJobContainers([...activeContainerMounts]);
+      activeContainerMounts.clear();
+    }
+  };
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
     process.on(sig, () => {
       const code = sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143;
       if (shuttingDown) { forceKillChildren(); process.exit(code); }
       shuttingDown = true;
-      void shutdownProcessGroups(children).finally(() => process.exit(code));
+      void shutdownAll().finally(() => process.exit(code));
     });
   }
   main(process.argv.slice(2)).then(
-    async () => { if (shuttingDown) return; shuttingDown = true; await shutdownProcessGroups(children); process.exit(0); },
+    async () => { if (shuttingDown) return; shuttingDown = true; await shutdownAll(); process.exit(0); },
     async (e) => {
       if (shuttingDown) return;
       shuttingDown = true;
       console.error(e instanceof WeekStop ? e.message : (e as Error).stack ?? String(e));
-      await shutdownProcessGroups(children);
+      await shutdownAll();
       process.exit(e instanceof WeekStop ? 3 : 1);
     },
   );

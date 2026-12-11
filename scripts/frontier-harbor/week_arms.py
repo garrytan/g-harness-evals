@@ -445,6 +445,8 @@ def _setup_gbrain(harness: str, r: dict[str, Any], pin: dict[str, Any] | None = 
                 'mkdir -p "$(dirname "$EXCL")" || fail 6 gemini-exclude; '
                 'grep -qxF "/GEMINI.md" "$EXCL" 2>/dev/null || '
                 '{ [ -s "$EXCL" ] && [ -n "$(tail -c1 "$EXCL")" ] && printf "\\n" >> "$EXCL"; printf "/GEMINI.md\\n" >> "$EXCL"; } || fail 6 gemini-exclude; fi',
+                'GEMINI_STATUS_BEFORE=$(git status --porcelain -- GEMINI.md 2>> $L/setup-gbrain.log) || fail 6 gemini-md-dirty',
+                'GEMINI_SHA_BEFORE=$([ -f GEMINI.md ] && sha256sum GEMINI.md | cut -d" " -f1 || echo absent)',
             ]
             if harness == "gemini-cli"
             else []
@@ -485,7 +487,8 @@ def _setup_gbrain(harness: str, r: dict[str, Any], pin: dict[str, Any] | None = 
         *(
             [
                 'GEMINI_STATUS=$(git status --porcelain -- GEMINI.md 2>> $L/setup-gbrain.log) || fail 6 gemini-md-dirty',
-                '[ -z "$GEMINI_STATUS" ] || fail 6 gemini-md-dirty',
+                'GEMINI_SHA=$([ -f GEMINI.md ] && sha256sum GEMINI.md | cut -d" " -f1 || echo absent)',
+                '[ "$GEMINI_STATUS" = "$GEMINI_STATUS_BEFORE" ] && [ "$GEMINI_SHA" = "$GEMINI_SHA_BEFORE" ] || fail 6 gemini-md-dirty',
             ]
             if harness == "gemini-cli"
             else []
