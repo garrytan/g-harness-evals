@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from datetime import datetime
 from fnmatch import fnmatch
@@ -151,9 +152,16 @@ WINDOWS = [
     ("chartjs-2026-11-22", "chartjs/Chart.js", "d015e562", "replaced"),
 ]
 
-GO_IMAGE = "golang:1.27-bookworm"
-PY_IMAGE = "python:3.13-bookworm"
-NODE_IMAGE = "node:24-bookworm"
+# Immutable multi-arch manifest-list digests (pinned 2026-12-11 after floating golang:1.27-bookworm drifted to
+# go1.27.5 on 2026-12-04 and broke quic-go-2026-10-26 TestHelloRetryRequest 0/96 in Wave 3).
+GO_IMAGE = "golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34"
+PY_IMAGE = "python:3.13.18-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135"
+NODE_IMAGE = "node:24.24.0-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624"
+FLOATING_BASE_PINS = {
+    "golang:1.27-bookworm": GO_IMAGE,
+    "python:3.13-bookworm": PY_IMAGE,
+    "node:24-bookworm": NODE_IMAGE,
+}
 NODE_LAYER = [f"COPY --from={NODE_IMAGE} /usr/local/bin/node /usr/local/bin/node",
               f"COPY --from={NODE_IMAGE} /usr/local/lib/node_modules /usr/local/lib/node_modules",
               "RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx "
@@ -978,7 +986,7 @@ def dockerfile(prof, recipe, repo_dir, bases):
             lines.append("RUN v=$(grep -oE \"^  '?playwright(-core)?@[0-9]+\\.[0-9]+\\.[0-9]+\" /snapshots/" + snaps[-1] +
                          "/pnpm-lock.yaml | head -1 | grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+') && npx -y playwright@$v install --with-deps chromium")
         lines += ["RUN rm -rf /snapshots && git config --system --add safe.directory '*' && node --version && npm --version && bash --version | head -1",
-                  "ENV COREPACK_ENABLE_NETWORK=0"]
+                  "ENV COREPACK_ENABLE_NETWORK=0 NODE_OPTIONS=--dns-result-order=ipv4first"]
     return "\n".join(lines) + "\n"
 
 
@@ -1322,6 +1330,195 @@ def window_stats(chosen):
             "passes_span": span <= mine.MAX_SPAN_DAYS, "passes_overlap": overlap >= mine.MIN_OVERLAP_TICKETS}
 
 
+PINNED_IMAGE_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+PURE_ARG_REF_RE = re.compile(r"^\$(?:\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+)$")
+
+
+def find_unpinned_dockerfile_refs(text):
+    """Return list of (line_no, directive, ref) for external FROM, COPY --from, or RUN --mount=...,from= references lacking @sha256:<64 hex>."""
+    stages = set()
+    global_args = {}
+    stage_args = {}
+    in_stage = False
+    bad = []
+    def expand_vars(tok, lookup):
+        cur = tok
+        for _ in range(16):
+            nxt = re.sub(
+                r"\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))",
+                lambda m: lookup(m.group(1) or m.group(2), m.group(0)),
+                cur,
+            )
+            if nxt == cur:
+                break
+            cur = nxt
+        return cur
+    def resolve_from_arg(tok):
+        return expand_vars(tok, lambda k, whole: global_args.get(k, whole))
+    def resolve_stage_arg(tok):
+        return expand_vars(tok, lambda k, whole: stage_args.get(k, global_args.get(k, whole)))
+    esc = re.match(r"(?:[ \t]*#[ \t]*\w+[ \t]*=.*\r?\n)*?[ \t]*#[ \t]*escape[ \t]*=[ \t]*(\S)", text, re.I)
+    if esc and esc.group(1) != "\\":
+        bad.append((1, "# escape", esc.group(1)))
+    phys = re.split(r"\r?\n", text)
+    instructions = []
+    i = 0
+    while i < len(phys):
+        first = phys[i]
+        if re.match(r"^\s*(#|$)", first):
+            i += 1
+            continue
+        start_line = i + 1
+        acc = first
+        while re.search(r"\\[ \t]*$", acc) and i + 1 < len(phys):
+            acc = re.sub(r"\\[ \t]*$", " ", acc)
+            i += 1
+            while i < len(phys) and re.match(r"^\s*(#.*)?$", phys[i]):
+                i += 1
+            if i < len(phys):
+                acc += phys[i].lstrip()
+        instructions.append((start_line, acc))
+        i += 1
+    for idx, raw in instructions:
+        m_arg = re.match(r"^\s*ARG\s+(.+)$", raw, re.I)
+        if m_arg:
+            for tok in re.finditer(r'''(?:^|\s)([A-Za-z0-9_]+)(?:=(?:"([^"]*)"|'([^']*)'|(\S+)))?''', m_arg.group(1)):
+                name = tok.group(1)
+                val = next((g for g in tok.groups()[1:] if g is not None), None)
+                if not in_stage:
+                    if val is not None:
+                        global_args[name] = resolve_from_arg(val)
+                elif val is not None:
+                    stage_args[name] = resolve_stage_arg(val)
+                elif name in global_args:
+                    stage_args[name] = global_args[name]
+            continue
+        m_from = re.match(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", raw, re.I)
+        if m_from:
+            img, stage = m_from.group(1), m_from.group(2)
+            ref = resolve_from_arg(img)
+            is_stage = ref.lower() in stages
+            in_stage = True
+            stage_args.clear()
+            if stage:
+                stages.add(stage.lower())
+            if ref.lower() != "scratch" and not is_stage and not PURE_ARG_REF_RE.match(ref) and not PINNED_IMAGE_RE.search(ref):
+                bad.append((idx, "FROM", ref))
+            continue
+        if re.match(r"^\s*COPY\s", raw, re.I):
+            for m_copy in re.finditer(r"--from=(\S+)", raw):
+                ref = resolve_stage_arg(m_copy.group(1))
+                if ref.lower() in stages or ref.isdigit() or PURE_ARG_REF_RE.match(ref):
+                    continue
+                if not PINNED_IMAGE_RE.search(ref):
+                    bad.append((idx, "COPY --from", ref))
+            continue
+        if re.match(r"^\s*RUN\s", raw, re.I):
+            for m_mount in re.finditer(r"--mount=(\S+)", raw):
+                for field in m_mount.group(1).split(","):
+                    if not field.startswith("from="):
+                        continue
+                    ref = resolve_stage_arg(field[5:])
+                    if ref.lower() == "scratch" or ref.lower() in stages or ref.isdigit() or PURE_ARG_REF_RE.match(ref):
+                        continue
+                    if not PINNED_IMAGE_RE.search(ref):
+                        bad.append((idx, "RUN --mount", ref))
+    return bad
+
+
+def pin_dockerfiles(args):
+    root = Path(args.tasks)
+    if not root.is_dir():
+        print(f"error: tasks directory does not exist: {root}", file=sys.stderr)
+        sys.exit(1)
+    files = sorted(root.glob("*/environment/Dockerfile"))
+    if not files:
+        print(f"error: no */environment/Dockerfile found under {root}", file=sys.stderr)
+        sys.exit(1)
+    pending_writes = []
+    unpinned = []
+    for df in files:
+        with open(df, "r", encoding="utf-8", newline="") as fh:
+            orig = fh.read()
+        updated = orig
+        for floating, pinned in FLOATING_BASE_PINS.items():
+            updated = re.sub(
+                rf"(?im)(^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?|^[ \t]*COPY[ \t]+(?:--\S+[ \t]+)*--from=|^[ \t]*RUN[ \t]+(?:--\S+[ \t]+)*--mount=\S*?\bfrom=|^[ \t]*ARG[ \t]+(?:.*[ \t])?[A-Za-z0-9_]+=){re.escape(floating)}(?=[,\s]|$)",
+                lambda m: m.group(1) + pinned,
+                updated,
+            )
+        if f"FROM {NODE_IMAGE}" in updated and "NODE_OPTIONS=--dns-result-order=ipv4first" not in updated:
+            updated = updated.replace(
+                "ENV COREPACK_ENABLE_NETWORK=0",
+                "ENV COREPACK_ENABLE_NETWORK=0 NODE_OPTIONS=--dns-result-order=ipv4first",
+            )
+        bad = find_unpinned_dockerfile_refs(orig if args.check else updated)
+        if bad:
+            unpinned.append((df, bad))
+        elif not args.check and updated != orig:
+            pending_writes.append((df, orig, updated))
+    if args.check:
+        if unpinned:
+            for df, bad in unpinned:
+                for ln, d, ref in bad:
+                    print(f"{df}:{ln}: unpinned {d} {ref}", file=sys.stderr)
+            sys.exit(1)
+        print(f"ok: {len(files)} Dockerfile(s) pinned by @sha256 digest")
+        return
+    if unpinned:
+        for df, bad in unpinned:
+            for ln, d, ref in bad:
+                print(f"{df}:{ln}: still unpinned {d} {ref}", file=sys.stderr)
+        sys.exit(1)
+    staged = []
+    replaced = []
+    try:
+        for df, orig, updated in pending_writes:
+            fd, tmp_name = tempfile.mkstemp(prefix=".Dockerfile.pin.", dir=str(df.parent))
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(updated)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                try:
+                    os.chmod(tmp_path, df.stat().st_mode & 0o777)
+                except OSError:
+                    pass
+                staged.append((df, orig, tmp_path))
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
+        for df, orig, tmp_path in staged:
+            os.replace(tmp_path, df)
+            replaced.append((df, orig))
+    except Exception:
+        for _, _, tmp_path in staged:
+            tmp_path.unlink(missing_ok=True)
+        for df, orig in reversed(replaced):
+            rb_path = None
+            try:
+                mode = df.stat().st_mode & 0o777
+                fd, rb_name = tempfile.mkstemp(prefix=".Dockerfile.rb.", dir=str(df.parent))
+                rb_path = Path(rb_name)
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(orig)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                try:
+                    os.chmod(rb_path, mode)
+                except OSError:
+                    pass
+                os.replace(rb_path, df)
+            except Exception:
+                if rb_path is not None:
+                    rb_path.unlink(missing_ok=True)
+        raise
+    print(f"pinned {len(pending_writes)} of {len(files)} Dockerfile(s)")
+    if pending_writes:
+        print("note: re-verify window F2P/P2P baselines before preregistering updated Dockerfiles")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1332,8 +1529,11 @@ def main():
         p.add_argument("--windows", default="" if name == "plan" else ",".join(w[0] for w in WINDOWS))
         p.add_argument("--scratch", default="/tmp")
         p.add_argument("--only", default="", help="bundles: only these ticket ids")
+    p_pin = sub.add_parser("pin-dockerfiles", help="Rewrite or check @sha256 base-image pins on tasks/week-eng/*/environment/Dockerfile")
+    p_pin.add_argument("--tasks", default=str(TASKS))
+    p_pin.add_argument("--check", action="store_true", help="Exit non-zero if any Dockerfile has a floating FROM or COPY --from reference")
     args = ap.parse_args()
-    {"plan": plan, "bundles": bundles, "finalize": finalize}[args.cmd](args)
+    {"plan": plan, "bundles": bundles, "finalize": finalize, "pin-dockerfiles": pin_dockerfiles}[args.cmd](args)
 
 
 if __name__ == "__main__":

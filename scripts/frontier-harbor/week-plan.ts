@@ -44,6 +44,130 @@ export function fail(message: string): never {
   throw new Error(CODE + ' ' + message);
 }
 
+const PINNED_IMAGE_DIGEST_RE = /@sha256:[0-9a-f]{64}$/;
+
+export interface DockerfilePinViolation {
+  line: number;
+  directive: 'FROM' | 'COPY --from' | 'RUN --mount' | '# escape';
+  ref: string;
+}
+
+const PURE_ARG_REF_RE = /^\$(?:\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+)$/;
+
+/** Return every external FROM, COPY --from, or RUN --mount=...,from= image reference in a Dockerfile lacking an immutable
+ *  @sha256:<64 hex> digest. Substitutes defined ARG defaults anywhere in a reference; ignores scratch, prior build stage
+ *  names, numeric stage references, local harness-eval/* images (unless allowLocalImages is false, as for benchmark window
+ *  recipes), and pure unresolved ${VAR} build-arg bases. */
+export function findUnpinnedDockerfileRefs(dockerfileText: string, opts: { allowLocalImages?: boolean } = {}): DockerfilePinViolation[] {
+  const local = (ref: string) => opts.allowLocalImages !== false && ref.startsWith('harness-eval/');
+  const stages = new Set<string>();
+  // Docker BuildKit separates global ARGs (before the first FROM, visible to all FROM lines) from stage-local ARGs
+  // (declared inside a stage and cleared on each FROM, never altering later FROM lines).
+  const globalArgs = new Map<string, string>();
+  const stageArgs = new Map<string, string>();
+  let inStage = false;
+  const violations: DockerfilePinViolation[] = [];
+  const expandVars = (token: string, lookup: (k: string) => string | undefined): string => {
+    let cur = token;
+    for (let hop = 0; hop < 16; hop++) {
+      const next = cur.replace(/\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))/g, (whole, braced, bare) => lookup(braced ?? bare) ?? whole);
+      if (next === cur) break;
+      cur = next;
+    }
+    return cur;
+  };
+  const resolveFromArg = (token: string): string => expandVars(token, (k) => globalArgs.get(k));
+  const resolveStageArg = (token: string): string => expandVars(token, (k) => stageArgs.get(k) ?? globalArgs.get(k));
+  const esc = dockerfileText.match(/^(?:[ \t]*#[ \t]*\w+[ \t]*=.*\r?\n)*?[ \t]*#[ \t]*escape[ \t]*=[ \t]*(\S)/i);
+  if (esc && esc[1] !== '\\') violations.push({ line: 1, directive: '# escape', ref: esc[1]! });
+  const phys = dockerfileText.split(/\r?\n/);
+  const instructions: Array<{ line: number; text: string }> = [];
+  for (let i = 0; i < phys.length; i++) {
+    const first = phys[i]!;
+    if (/^\s*(#|$)/.test(first)) continue;
+    const startLine = i + 1;
+    let acc = first;
+    while (/\\[ \t]*$/.test(acc) && i + 1 < phys.length) {
+      acc = acc.replace(/\\[ \t]*$/, ' ');
+      i++;
+      while (i < phys.length && /^\s*(#.*)?$/.test(phys[i]!)) i++;
+      if (i < phys.length) acc += phys[i]!.trimStart();
+    }
+    instructions.push({ line: startLine, text: acc });
+  }
+  for (const { line, text: raw } of instructions) {
+    const argBody = raw.match(/^\s*ARG\s+(.+)$/i)?.[1];
+    if (argBody) {
+      for (const m of argBody.matchAll(/(?:^|\s)([A-Za-z0-9_]+)(?:=(?:"([^"]*)"|'([^']*)'|(\S+)))?/g)) {
+        const name = m[1]!;
+        const val = m[2] ?? m[3] ?? m[4];
+        if (!inStage) {
+          if (val !== undefined) globalArgs.set(name, resolveFromArg(val));
+        } else if (val !== undefined) {
+          stageArgs.set(name, resolveStageArg(val));
+        } else if (globalArgs.has(name)) {
+          stageArgs.set(name, globalArgs.get(name)!);
+        }
+      }
+      continue;
+    }
+    const fromMatch = raw.match(/^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?/i);
+    if (fromMatch) {
+      const img = fromMatch[1]!;
+      const stage = fromMatch[2];
+      const resolved = resolveFromArg(img);
+      const isStage = stages.has(resolved.toLowerCase());
+      inStage = true;
+      stageArgs.clear();
+      if (stage) stages.add(stage.toLowerCase());
+      if (
+        resolved.toLowerCase() !== 'scratch'
+        && !isStage
+        && !local(resolved)
+        && !PURE_ARG_REF_RE.test(resolved)
+        && !PINNED_IMAGE_DIGEST_RE.test(resolved)
+      ) {
+        violations.push({ line, directive: 'FROM', ref: resolved });
+      }
+      continue;
+    }
+    if (/^\s*COPY\s/i.test(raw)) {
+      for (const copyMatch of raw.matchAll(/--from=(\S+)/g)) {
+        const ref = resolveStageArg(copyMatch[1]!);
+        if (stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || local(ref) || PURE_ARG_REF_RE.test(ref)) continue;
+        if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
+          violations.push({ line, directive: 'COPY --from', ref });
+        }
+      }
+      continue;
+    }
+    if (/^\s*RUN\s/i.test(raw)) {
+      for (const mountMatch of raw.matchAll(/--mount=(\S+)/g)) {
+        for (const field of mountMatch[1]!.split(',')) {
+          const fm = field.match(/^from=(.+)$/);
+          if (!fm) continue;
+          const ref = resolveStageArg(fm[1]!);
+          if (ref.toLowerCase() === 'scratch' || stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || local(ref) || PURE_ARG_REF_RE.test(ref)) continue;
+          if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
+            violations.push({ line, directive: 'RUN --mount', ref });
+          }
+        }
+      }
+    }
+  }
+  return violations;
+}
+
+/** Refuse to build a benchmark window Dockerfile containing any floating external FROM or COPY --from reference. */
+export function assertPinnedDockerfile(dockerfilePath: string): void {
+  const text = readFileSync(dockerfilePath, 'utf8');
+  const violations = findUnpinnedDockerfileRefs(text);
+  if (violations.length) {
+    const detail = violations.map((v) => 'L' + v.line + ' ' + v.directive + ' ' + v.ref).join(', ');
+    throw new Error('HE-WEEK-005 unpinned base image(s) in ' + dockerfilePath + ': ' + detail + '; pin by immutable @sha256:<64 hex> digest (scripts/week-eng/build-tasks.py pin-dockerfiles)');
+  }
+}
+
 /** runs: week-runs per window for this cell (default runs_per_window); lease_usd: this cell's lease per week-run (default
  *  lease_usd_per_week_run); max_cell_usd: a ceiling on the cell's total leases (runs x windows x the full lease the proxy
  *  is given, leaseOf: lease_usd plus lease_headroom_usd), such as a pilot's tenth of the counted cell budget (R111);
@@ -58,7 +182,7 @@ export interface WeekPrereg {
   pin: string;
   /** single_tickets: each listed ticket runs as its own week-run from fresh state (r<i> is the i-th listed ticket), for
    *  every cell, in place of the cell's runs. */
-  windows: Array<{ id: string; dir: string; window_sha256?: string; single_tickets?: number[]; history_digest?: string }>;
+  windows: Array<{ id: string; dir: string; window_sha256?: string; recipe_sha256?: string; single_tickets?: number[]; history_digest?: string }>;
   runs_per_window: number;
   cells: WeekCell[];
   lease_usd_per_week_run: number;
@@ -232,6 +356,11 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
       w.history_digest ? pathOf(w.history_digest, dirname(file)) : null);
     if (win.window !== w.id) fail('window ' + w.id + ' has window.json window ' + win.window);
     if (w.window_sha256 && w.window_sha256 !== win.sha256) fail('window ' + w.id + "'s window.json is " + win.sha256 + ', not the preregistered ' + w.window_sha256);
+    if (w.recipe_sha256 !== undefined && !/^[0-9a-f]{64}$/.test(String(w.recipe_sha256))) fail('window ' + w.id + ': recipe_sha256 must be 64 lowercase hex characters when supplied');
+    if (w.recipe_sha256) {
+      const actualRecipeSha = createHash('sha256').update(readFileSync(join(win.dir, win.image.recipe))).digest('hex');
+      if (actualRecipeSha !== w.recipe_sha256) fail('window ' + w.id + "'s Dockerfile is " + actualRecipeSha + ', not the preregistered ' + w.recipe_sha256);
+    }
     windows[w.id] = p.first_tickets === undefined ? win : { ...win, tickets: win.tickets.slice(0, p.first_tickets) };
   }
   if (p.first_tickets !== undefined && !(Number.isInteger(p.first_tickets) && p.first_tickets >= 1)) fail('first_tickets must be a positive integer');
@@ -319,6 +448,54 @@ export function defaultWeekCellLease(
     : roundCentsUp(row.lease_usd * (tickets / WAVE3_DEFAULT_WEEK_TICKETS));
   const lease_headroom_usd = row.lease_headroom_usd;
   return { lease_usd, lease_headroom_usd, total_lease_usd: Math.round((lease_usd + lease_headroom_usd) * 100) / 100 };
+}
+
+/** Wave 4 multi-repo 12-ticket lease defaults calibrated from Wave 3 Half 1 multi-repo actuals (docs/benchmarks/2026-12-always-on-engineer-w3/report.md):
+ *  $28 spend ceiling / $34 lease on Opus 5.5 ($6 headroom; Wave 3 peak spend-stop $24.30, peak reservation $3.85) and
+ *  $40 spend ceiling / $45 lease on Gemini 4 Neon ($5 headroom; covers large TypeScript repos nitro/xstate without premature HE-WEEK-009 stops). */
+export const WAVE4_WEEK_LEASE_DEFAULTS: Readonly<Record<string, Readonly<Record<WeekArm, WeekCellLeaseDefault>>>> = {
+  'anthropic:claude-opus-5-5': {
+    plain: { lease_usd: 28, lease_headroom_usd: 6 },
+    'plain-told': { lease_usd: 28, lease_headroom_usd: 6 },
+    gbrain: { lease_usd: 28, lease_headroom_usd: 6 },
+    gstack: { lease_usd: 28, lease_headroom_usd: 6 },
+    both: { lease_usd: 28, lease_headroom_usd: 6 },
+  },
+  'google:gemini-4-neon': {
+    plain: { lease_usd: 40, lease_headroom_usd: 5 },
+    'plain-told': { lease_usd: 40, lease_headroom_usd: 5 },
+    gbrain: { lease_usd: 40, lease_headroom_usd: 5 },
+    gstack: { lease_usd: 40, lease_headroom_usd: 5 },
+    both: { lease_usd: 40, lease_headroom_usd: 5 },
+  },
+};
+
+/** Wave 4 multi-repo lease sizing for one week-run of (model, arm) over `tickets` tickets (default 12).
+ *  Scales base lease_usd linearly with ticket count while preserving full single-request lease_headroom_usd. */
+export function defaultWave4WeekCellLease(
+  model: string,
+  arm: WeekArm,
+  tickets = WAVE3_DEFAULT_WEEK_TICKETS,
+): { lease_usd: number; lease_headroom_usd: number; total_lease_usd: number } | null {
+  if (!Number.isInteger(tickets) || tickets < 1) fail('tickets must be a positive integer, not ' + tickets);
+  const row = WAVE4_WEEK_LEASE_DEFAULTS[model]?.[arm];
+  if (!row) return null;
+  const lease_usd = tickets === WAVE3_DEFAULT_WEEK_TICKETS
+    ? row.lease_usd
+    : roundCentsUp(row.lease_usd * (tickets / WAVE3_DEFAULT_WEEK_TICKETS));
+  const lease_headroom_usd = row.lease_headroom_usd;
+  return { lease_usd, lease_headroom_usd, total_lease_usd: Math.round((lease_usd + lease_headroom_usd) * 100) / 100 };
+}
+
+/** Populate missing lease_usd and/or lease_headroom_usd on a cell using Wave 4 multi-repo defaults without overriding explicit values. */
+export function applyWave4LeaseDefaults<T extends WeekCell>(cell: T, tickets = WAVE3_DEFAULT_WEEK_TICKETS): T {
+  const rec = defaultWave4WeekCellLease(cell.model, cell.arm, tickets);
+  if (!rec) return { ...cell };
+  return {
+    ...cell,
+    lease_usd: cell.lease_usd ?? rec.lease_usd,
+    lease_headroom_usd: cell.lease_headroom_usd ?? rec.lease_headroom_usd,
+  };
 }
 
 /** Populate missing lease_usd and/or lease_headroom_usd on a cell using Wave 3 defaults without overriding explicit values. */
@@ -561,9 +738,17 @@ if (import.meta.main) {
         if (!raw || raw.startsWith('--')) fail('size --tickets needs a positive integer');
         tickets = Number(raw);
       }
-      for (const [model, arms] of Object.entries(WAVE3_WEEK_LEASE_DEFAULTS)) {
+      let wave = '3';
+      if (argv.includes('--wave')) {
+        const rawWave = flag('--wave');
+        if (rawWave !== '3' && rawWave !== '4') fail('size --wave must be 3 or 4');
+        wave = rawWave;
+      }
+      const table = wave === '4' ? WAVE4_WEEK_LEASE_DEFAULTS : WAVE3_WEEK_LEASE_DEFAULTS;
+      const calc = wave === '4' ? defaultWave4WeekCellLease : defaultWeekCellLease;
+      for (const [model, arms] of Object.entries(table)) {
         for (const arm of Object.keys(arms) as WeekArm[]) {
-          const s = defaultWeekCellLease(model, arm, tickets)!;
+          const s = calc(model, arm, tickets)!;
           console.log(model + ' ' + arm + ' (' + tickets + 't): lease_usd=$' + s.lease_usd.toFixed(2) + ' lease_headroom_usd=$' + s.lease_headroom_usd.toFixed(2) + ' total=$' + s.total_lease_usd.toFixed(2));
         }
       }

@@ -50,7 +50,11 @@ export function createBroker(o: BrokerOptions) {
     const path = new URL(req.url).pathname;
     if (req.method === 'GET' && path === '/binds') return Response.json(readBinds(o.log));
     if (req.method === 'POST' && path === '/unbind-all') {
-      for (const trial of bound) await control('/__proxy/unbind', { slot: trial });
+      const failed: string[] = [];
+      for (const trial of bound) {
+        try { if (!(await control('/__proxy/unbind', { slot: trial })).ok) failed.push(trial); } catch { failed.push(trial); }
+      }
+      if (failed.length) return err(502, 'the metering proxy did not confirm the unbind of ' + failed.join(', '));
       return Response.json({ unbound: bound.size });
     }
     if (req.method !== 'POST' || path !== '/bind') return err(404, 'no route');

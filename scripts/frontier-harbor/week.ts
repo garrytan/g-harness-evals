@@ -78,8 +78,8 @@ import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
 import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
-import { DEFAULT_RESERVATION_WAIT_MS } from '../../runner/proxy/metering-proxy.ts';
-import { checkGo, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
+import { DEFAULT_RESERVATION_WAIT_MS, type SettlementWaitResult } from '../../runner/proxy/metering-proxy.ts';
+import { checkGo, findUnpinnedDockerfileRefs, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, WEEK_PIN_W3, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
 const HERE = import.meta.dir;
 const REPO = resolve(HERE, '../..');
@@ -114,8 +114,8 @@ const sha256 = (b: string | Uint8Array) => createHash('sha256').update(b).digest
 const now = () => new Date().toISOString();
 const safeEnv = (): Record<string, string> => ({ PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? homedir(), TZ: 'UTC' });
 
-function sh(cmd: string[], o: { cwd?: string; env?: Record<string, string>; input?: string; log?: string; timeoutMs?: number } = {}): { code: number; out: string } {
-  const p = Bun.spawnSync(cmd, { cwd: o.cwd, env: { ...safeEnv(), ...(o.env ?? {}) }, stdin: o.input === undefined ? 'ignore' : new TextEncoder().encode(o.input), stdout: 'pipe', stderr: 'pipe', timeout: o.timeoutMs });
+function sh(cmd: string[], o: { cwd?: string; env?: Record<string, string>; input?: string | Uint8Array; log?: string; timeoutMs?: number } = {}): { code: number; out: string } {
+  const p = Bun.spawnSync(cmd, { cwd: o.cwd, env: { ...safeEnv(), ...(o.env ?? {}) }, stdin: o.input === undefined ? 'ignore' : typeof o.input === 'string' ? new TextEncoder().encode(o.input) : o.input, stdout: 'pipe', stderr: 'pipe', timeout: o.timeoutMs });
   const out = p.stdout.toString() + p.stderr.toString();
   if (o.log) appendFileSync(o.log, '$ ' + cmd.slice(0, 8).join(' ').slice(0, 240) + '\n' + out + (out.endsWith('\n') || !out ? '' : '\n'));
   return { code: p.exitCode ?? -1, out };
@@ -324,7 +324,7 @@ interface Args { prereg: string; shard: string; root: string; fake: boolean; unc
   gstackBundle: string | null; allowUnpinnedGstack: boolean; gbrainBundle: string | null; allowUnpinnedGbrain: boolean; backupDir: string | null; portBase: number; venv: string; cache: string | null;
   phase: 'look' | 'rest' | null; go: string | null; halt: string | null }
 
-interface Ctx { a: Args; plan: WeekPlan; pin: typeof PIN; dir: string; log: string; commit: string; machine: string; gw: string; images: Record<string, { window: string; harness: string; qm?: string }>;
+interface Ctx { a: Args; plan: WeekPlan; pin: typeof PIN; dir: string; log: string; commit: string; machine: string; gw: string; images: Record<string, { window: string; harness: string; recipeSha: string; qm?: string }>;
   tarballs: { gstack?: { path: string; sha256: string; commit?: string }; gbrain?: { path: string; sha256: string; binary_sha256?: string } }; fakeUrl: string | null; canary: string | null }
 
 function say(c: { log: string }, m: string) {
@@ -345,12 +345,12 @@ function helper(c: Ctx, image: string, mounts: string[][], script: string, timeo
 export function weekHarnessDockerfile(windowImage: string, harnesses: { 'claude-code': string; codex: string; 'gemini-cli'?: string }): string {
   const pkgs = ['@anthropic-ai/claude-code@' + harnesses['claude-code'], '@openai/codex@' + harnesses.codex,
     ...(harnesses['gemini-cli'] ? ['@google/gemini-cli@' + harnesses['gemini-cli']] : [])];
-  return 'FROM ' + windowImage + '\nENV TZ=UTC\nRUN npm install -g --no-audit --no-fund ' + pkgs.join(' ') + ' && npm cache clean --force\n'
+  return 'FROM ' + windowImage + '\nENV TZ=UTC\nENV NODE_OPTIONS=--dns-result-order=ipv4first\nRUN npm install -g --no-audit --no-fund ' + pkgs.join(' ') + ' && npm cache clean --force\n'
     + 'RUN command -v jq >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends jq && rm -rf /var/lib/apt/lists/*; }\n';
 }
 
 export function weekQmDockerfile(windowImage: string, nodeImage: string): string {
-  return 'FROM ' + windowImage + '\nENV TZ=UTC\nCOPY --from=' + nodeImage + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n';
+  return 'FROM ' + windowImage + '\nENV TZ=UTC\nENV NODE_OPTIONS=--dns-result-order=ipv4first\nCOPY --from=' + nodeImage + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n';
 }
 
 /** Enables git-history and UTC-clock sandbox hygiene for WeekDockerEnvironment; leaves egress skipped because
@@ -360,17 +360,42 @@ export function weekSandboxHygiene(repo: string, cutoffCommit: string) {
   return { repo, cutoff_commit: cutoffCommit, skip_clock: false, check_egress: false } as const;
 }
 
+/** Read a window Dockerfile once as raw bytes, verify optional preregistered recipe_sha256 and immutable @sha256 base
+ *  pinning against that exact buffer, and return the bytes + sha256 so tagging and docker build -f - consume the same content. */
+export function prepareWindowBuildRecipe(recipePath: string, expectedSha256?: string): { bytes: Uint8Array; sha256: string } {
+  const bytes = new Uint8Array(readFileSync(recipePath));
+  const digest = sha256(bytes);
+  if (expectedSha256 !== undefined && !/^[0-9a-f]{64}$/.test(String(expectedSha256))) throw new Error('HE-WEEK-005 preregistered recipe_sha256 for ' + recipePath + ' is not 64 lowercase hex characters');
+  if (expectedSha256 && digest !== expectedSha256) {
+    throw new Error('HE-WEEK-005 Dockerfile ' + recipePath + ' has sha256 ' + digest + ', not the preregistered ' + expectedSha256);
+  }
+  const violations = findUnpinnedDockerfileRefs(new TextDecoder().decode(bytes), { allowLocalImages: false });
+  if (violations.length) {
+    const detail = violations.map((v) => 'L' + v.line + ' ' + v.directive + ' ' + v.ref).join(', ');
+    throw new Error('HE-WEEK-005 unpinned base image(s) in ' + recipePath + ': ' + detail + '; pin by immutable @sha256:<64 hex> digest (scripts/week-eng/build-tasks.py pin-dockerfiles)');
+  }
+  return { bytes, sha256: digest };
+}
+
 function buildImages(c: Ctx, win: WeekWindow) {
-  const tag = win.sha256.slice(0, 12);
-  const window = 'week-window-' + win.window.toLowerCase() + ':' + tag;
   const recipe = join(win.dir, win.image.recipe);
+  const expectedRecipeSha = c.plan.prereg.windows.find((w) => w.id === win.window)?.recipe_sha256;
+  let prepared: { bytes: Uint8Array; sha256: string };
+  try {
+    prepared = prepareWindowBuildRecipe(recipe, expectedRecipeSha);
+  } catch (e) {
+    stop('HE-WEEK-005', (e as Error)?.message ?? String(e));
+  }
+  const tag = win.sha256.slice(0, 12) + '-' + prepared!.sha256.slice(0, 8);
+  const window = 'week-window-' + win.window.toLowerCase() + ':' + tag;
   if (docker(c, ['image', 'inspect', window]).code !== 0) {
     say(c, 'building the window image ' + window);
-    if (docker(c, ['build', '-q', '-t', window, '-f', recipe, resolve(recipe, '..')], 3_600_000).code !== 0) stop('HE-WEEK-005', 'the window image ' + window + ' did not build (run.log)');
+    const r = sh(['docker', 'build', '-q', '-t', window, '-f', '-', resolve(recipe, '..')], { input: prepared!.bytes, log: c.log, timeoutMs: 3_600_000 });
+    if (r.code !== 0) stop('HE-WEEK-005', 'the window image ' + window + ' did not build (run.log)');
   }
   const h = c.pin.harnesses;
   const gmTag = h['gemini-cli'] ? '-gm' + h['gemini-cli'] : '';
-  const harness = 'week-harness-' + win.window.toLowerCase() + ':' + tag + '-cc' + h['claude-code'] + '-cx' + h.codex + gmTag + '-jq-utc';
+  const harness = 'week-harness-' + win.window.toLowerCase() + ':' + tag + '-cc' + h['claude-code'] + '-cx' + h.codex + gmTag + '-jq-utc-ipv4';
   if (docker(c, ['image', 'inspect', harness]).code !== 0) {
     say(c, 'building the harness layer ' + harness);
     const df = weekHarnessDockerfile(window, h);
@@ -380,7 +405,45 @@ function buildImages(c: Ctx, win: WeekWindow) {
   const bins = ['node', 'npm', 'git', 'bash', 'jq', 'claude', 'codex', ...(h['gemini-cli'] ? ['gemini'] : [])].join(' ');
   const probe = docker(c, ['run', '--rm', '--network', 'none', harness, 'bash', '-c', 'for b in ' + bins + '; do command -v $b >/dev/null || echo missing-$b; done']);
   if (probe.out.includes('missing-')) stop('HE-WEEK-005', 'the harness image ' + harness + ' lacks ' + probe.out.trim().replaceAll('\n', ', ') + ' (the window image needs node, npm, git and bash; the harness layer adds jq, which the gbrain helpers of gstack need)');
-  c.images[win.window] = { window, harness };
+  c.images[win.window] = { window, harness, recipeSha: prepared!.sha256 };
+}
+
+/** Sanitize pin.qm.node_image into a safe Docker tag fragment (uses 12-char digest prefix when pinned by @sha256:). */
+export function qmNodeImageTag(node: string): string {
+  return node.includes('@sha256:')
+    ? node.slice(node.indexOf('@sha256:') + 8, node.indexOf('@sha256:') + 20)
+    : (node.split(':')[1] ?? node).replace(/[^a-zA-Z0-9_.-]/g, '-');
+}
+
+/** Validate that a QM node_image is pinned by immutable @sha256:<64 hex> digest (for new Wave 4+ pin files). */
+const QM_NODE_IMAGE_PINNED_RE = /^(?!harness-eval\/)[A-Za-z0-9][A-Za-z0-9._\/:-]*@sha256:[0-9a-f]{64}$/;
+export const isPinnedQmNodeImage = (node: unknown): boolean => typeof node === 'string' && QM_NODE_IMAGE_PINNED_RE.test(node);
+export function assertPinnedQmNodeImage(node: string): void {
+  if (!isPinnedQmNodeImage(node)) {
+    throw new Error('HE-WEEK-005 unpinned QM node_image ' + node + '; pin pin.qm.node_image by immutable @sha256:<64 hex> digest');
+  }
+}
+
+/** Frozen historical Wave 1–3 pin files exempted from hard QM node_image @sha256 enforcement.
+ *  Hardcoded independently of WEEK_PINS so adding any Wave 4+ pin to WEEK_PINS enforces @sha256 pinning automatically. */
+export const LEGACY_UNPINNED_QM_PINS: ReadonlySet<string> = new Set<string>([WEEK_PIN, WEEK_PIN_W3]);
+
+/** Enforce @sha256 digest pinning on pin.qm.node_image for all new week pin files, with an explicit warning-only
+ *  exemption solely for the two hardcoded frozen historical Wave 1–3 pin files so reproducing prior runs still works. */
+export function checkQmNodeImagePin(node: string, pinPath: string): { enforced: boolean; warning?: string } {
+  const norm = pinPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const isLegacy = [...LEGACY_UNPINNED_QM_PINS].some((p) => norm === p || norm.endsWith('/' + p));
+  if (isLegacy) {
+    if (!isPinnedQmNodeImage(node)) {
+      return {
+        enforced: false,
+        warning: 'warning: frozen historical pin ' + pinPath + ' uses unpinned pin.qm.node_image ' + node + '; new pins must pin by @sha256 digest',
+      };
+    }
+    return { enforced: true };
+  }
+  assertPinnedQmNodeImage(node);
+  return { enforced: true };
 }
 
 /** A shard with a QM cell: the QM task image (the window image plus the Node binary of the pin's node_image at
@@ -390,7 +453,15 @@ function buildImages(c: Ctx, win: WeekWindow) {
  *  daemon's sha256 in the source stage. */
 function buildQm(c: Ctx, win: WeekWindow) {
   const node = c.pin.qm.node_image as string;
-  const image = 'week-qm-' + win.window.toLowerCase() + ':' + win.sha256.slice(0, 12) + '-node' + node.split(':')[1] + '-utc';
+  try {
+    const chk = checkQmNodeImagePin(node, c.plan.prereg.pin);
+    if (chk.warning) say(c, chk.warning);
+  } catch (e) {
+    stop('HE-WEEK-005', (e as Error)?.message ?? String(e));
+  }
+  const nodeTag = qmNodeImageTag(node);
+  const recipeSha = c.images[win.window]!.recipeSha.slice(0, 8);
+  const image = 'week-qm-' + win.window.toLowerCase() + ':' + win.sha256.slice(0, 12) + '-' + recipeSha + '-node' + nodeTag + '-utc-ipv4';
   if (docker(c, ['image', 'inspect', image]).code !== 0) {
     say(c, 'building the QM task image ' + image);
     const df = weekQmDockerfile(c.images[win.window]!.window, node);
@@ -646,6 +717,72 @@ export interface FinalizedMeter { finalized: boolean; usd: number; requests: num
   /** Provider safety stops the proxy's meter holds for the key, kept apart from the usage log (a line that could not be written loses none). */
   safetyStops?: string[] }
 
+/** Max ms to wait for open proxy reservations to settle after a timed-out/failed attempt before starting retry attempt 2. */
+export const DEFAULT_RETRY_SETTLE_WAIT_MS = 90_000;
+
+export interface ProxySettlementWait extends SettlementWaitResult {
+  ok: boolean;
+  error?: string;
+}
+
+/** Wait briefly for any open in-flight requests on the week-run proxy lease to finish settling before retrying a timed-out
+ *  ticket or evaluating a between-ticket spend ceiling. Returns in <1 ms when nothing is in flight; never drops open holds. */
+/** Unbind the finished trial's slot before draining settlement so a container still winding down after a Harbor
+ *  timeout cannot open new paid requests after trials.jsonl is written; already-accepted in-flight requests still settle. */
+export async function unbindTrialSlots(
+  s: { brokerUrl?: string; proxyUrl: string; token: string },
+  slot?: string | null,
+): Promise<{ ok: boolean; error: string | null }> {
+  const errors: string[] = [];
+  let ok = false;
+  const post = async (label: string, url: string, init: RequestInit) => {
+    try {
+      const res = await fetch(url, { method: 'POST', ...init, signal: AbortSignal.timeout(10_000) });
+      if (res.ok) return true;
+      errors.push(label + ' returned HTTP ' + res.status);
+    } catch (e) { errors.push(label + ' failed: ' + ((e as Error)?.message ?? String(e)).slice(0, 120)); }
+    return false;
+  };
+  const brokerOk = s.brokerUrl ? await post('broker unbind-all', s.brokerUrl + '/unbind-all', {}) : false;
+  if (slot) ok = await post('proxy unbind ' + slot, s.proxyUrl + '/__proxy/unbind', { headers: { 'content-type': 'application/json', 'x-proxy-control': s.token }, body: JSON.stringify({ slot }) });
+  else ok = brokerOk;
+  return { ok, error: ok ? null : errors.join('; ') || 'no unbind route was available' };
+}
+
+export async function waitForProxySettlement(
+  s: { proxyUrl: string; token: string },
+  opts: { key?: string; timeoutMs?: number } = {},
+): Promise<ProxySettlementWait> {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_RETRY_SETTLE_WAIT_MS;
+  const failWait = (error: string): ProxySettlementWait => ({
+    ok: false, settled: false, inflight: -1, open_entries: null, waited_ms: 0,
+    inflight_reserved_usd: null, committed_usd: null, settled_usd: null, lease_usd: null, error,
+  });
+  try {
+    const res = await fetch(s.proxyUrl + '/__proxy/wait-settled', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-proxy-control': s.token },
+      body: JSON.stringify({ timeout_ms: timeoutMs, ...(opts.key ? { key: opts.key } : {}) }),
+      signal: AbortSignal.timeout(timeoutMs + 30_000),
+    });
+    if (!res.ok) return failWait('wait-settled returned HTTP ' + res.status);
+    const body = await res.json() as Partial<SettlementWaitResult>;
+    return {
+      ok: true,
+      settled: body.settled === true,
+      inflight: typeof body.inflight === 'number' && Number.isFinite(body.inflight) ? body.inflight : 0,
+      open_entries: typeof body.open_entries === 'number' && Number.isFinite(body.open_entries) ? body.open_entries : null,
+      waited_ms: typeof body.waited_ms === 'number' && Number.isFinite(body.waited_ms) ? body.waited_ms : 0,
+      inflight_reserved_usd: typeof body.inflight_reserved_usd === 'number' ? body.inflight_reserved_usd : null,
+      committed_usd: typeof body.committed_usd === 'number' ? body.committed_usd : null,
+      settled_usd: typeof body.settled_usd === 'number' ? body.settled_usd : null,
+      lease_usd: typeof body.lease_usd === 'number' ? body.lease_usd : null,
+    };
+  } catch (e) {
+    return failWait('wait-settled request failed: ' + ((e as Error)?.message ?? String(e)).slice(0, 200));
+  }
+}
+
 export async function finalizeKey(s: { proxyUrl: string; token: string }, key: string, timeoutMs = 30_000): Promise<FinalizedMeter> {
   const none = { finalized: false, usd: 0, requests: 0, unpriced: 0, undrained: 0, meteringErrors: 0 };
   try {
@@ -678,9 +815,9 @@ export const attemptIsFinal = (r: { status: WeekTicketTrial['status']; stop_code
  *  was off, for the record's metering_error; null when the meter was clean and agrees with the usage log.
  *  logReadError (usageOf): the usage log could not be read or a line of it could not be parsed, so its sums may be short;
  *  the verdict stands as above, the ledger is read as for an unclean meter, and the error is kept in meteringError. */
-export function reconcileTicketMetering(o: { cls: TicketClass; logUsage: TicketUsage | null; fin: FinalizedMeter | null; ledger?: { usd: number; requests: number } | null; ledgerError?: string | null; logReadError?: string | null }): { cls: TicketClass; usage: TicketUsage | null; meteringError: string | null } {
+export function reconcileTicketMetering(o: { cls: TicketClass; logUsage: TicketUsage | null; fin: FinalizedMeter | null; ledger?: { usd: number; requests: number } | null; ledgerError?: string | null; logReadError?: string | null; settleNote?: string | null }): { cls: TicketClass; usage: TicketUsage | null; meteringError: string | null } {
   const { cls, fin } = o;
-  const logNote = o.logReadError ? 'the usage log could not be read in full: ' + o.logReadError : null;
+  const logNote = [o.logReadError ? 'the usage log could not be read in full: ' + o.logReadError : null, o.settleNote ?? null].filter(Boolean).join('; ') || null;
   if (!fin) return { cls, usage: o.logUsage, meteringError: logNote ? logNote.slice(0, 600) : null };
   const log: TicketUsage = o.logUsage ?? { requests: 0, input_tokens: 0, output_tokens: 0, usd: 0 };
   // A usage log that could not be read in full is not a clean meter either: the ledger is read for what its lines lack.
@@ -1081,7 +1218,20 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       const leaseHit = prior.find((x) => x.stop_code === 'HE-WEEK-009');
       let result: WeekTicketTrial | null = leaseHit ?? prior[prior.length - 1] ?? null;
       for (const attempt of ([1, 2] as const).filter((n) => n > prior.length && !leaseHit)) {
-        if (attempt === 2) restore(lastScored, 'rerun of ticket ' + t.k);
+        if (attempt === 2) {
+          // When resuming directly at attempt 2 from a prior shard run, drain any leftover proxy holds before starting;
+          // an in-process attempt 1 already waited for proxy settlement inside ticket() before committing trials.jsonl.
+          if (prior.length > 0) {
+            const settled = await waitForProxySettlement(services);
+            if (!settled.ok) say(c, wr.key + ' ticket ' + t.k + ' resume pre-retry settlement check failed (' + settled.error + '); open reservations remain conservatively held');
+            else if (settled.waited_ms > 0 || !settled.settled) {
+              say(c, wr.key + ' ticket ' + t.k + ' resume pre-retry settlement: ' + (settled.settled
+                ? 'in-flight reservations drained in ' + settled.waited_ms + 'ms'
+                : settled.inflight + ' request(s) still in flight ($' + (settled.inflight_reserved_usd ?? 0).toFixed(2) + ' conservatively held) after ' + settled.waited_ms + 'ms'));
+            }
+          }
+          restore(lastScored, 'rerun of ticket ' + t.k);
+        }
         result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, weekStart: startedAt, stateK: lastScored });
         appendFileSync(trialsFile, JSON.stringify(result) + '\n');
         appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
@@ -1214,6 +1364,21 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const trialName = existsSync(jobDir) ? readdirSync(jobDir).find((d) => existsSync(join(jobDir, d, 'result.json'))) ?? null : null;
   const trialDir = trialName ? join(jobDir, trialName) : null;
   const meterName = trialName ?? (existsSync(jobDir) ? readdirSync(jobDir).find((d) => statSync(join(jobDir, d)).isDirectory()) ?? null : null);
+  // Unbind the finished trial's slot before draining so any container winding down after a Harbor timeout cannot
+  // open new paid requests after settlement completes and trials.jsonl is written.
+  const unbound = await unbindTrialSlots(o.services, meterName);
+  if (!unbound.ok) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ' slot revocation not confirmed (' + unbound.error + '); the key is reconciled from the ledger');
+  // Wait for any already-accepted in-flight proxy requests to settle BEFORE finalizeKey deletes the key's meter and
+  // BEFORE reconcileTicketMetering writes trials.jsonl, so late-settling timed-out requests record true settled spend
+  // and release lease headroom before any retry attempt or spend-stop check (fail-closed if still open past timeout).
+  const settled = await waitForProxySettlement(o.services, { timeoutMs: DEFAULT_RETRY_SETTLE_WAIT_MS });
+  if (!settled.ok) {
+    say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ' pre-finalize settlement check failed (' + settled.error + '); open reservations remain conservatively held');
+  } else if (settled.waited_ms > 0 || !settled.settled) {
+    say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ' pre-finalize settlement: ' + (settled.settled
+      ? 'in-flight reservations drained in ' + settled.waited_ms + 'ms'
+      : settled.inflight + ' request(s) in flight, ' + (settled.open_entries ?? '?') + ' open ledger entry(s) ($' + (settled.inflight_reserved_usd ?? 0).toFixed(2) + ' conservatively held) after ' + settled.waited_ms + 'ms'));
+  }
   const fin = meterName ? await finalizeKey(o.services, meterName) : null;
   const res = trialDir ? readJson(join(trialDir, 'result.json')) : null;
   const exc = res?.exception_info ? res.exception_info.exception_type + ': ' + String(res.exception_info.exception_message).slice(0, 500) : trialDir ? null : 'harbor exited ' + h.code + ' with no trial result';
@@ -1227,11 +1392,14 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   // holds what the meter or the usage log may lack.
   let ledgerKey: { usd: number; requests: number } | null = null;
   let ledgerError: string | null = null;
-  if (meterName && fin && (!fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0 || u.logReadError)) {
+  const settleNote = !unbound.ok ? 'slot revocation not confirmed: ' + unbound.error
+    : !settled.ok ? 'pre-finalize settlement check failed: ' + settled.error
+    : !settled.settled ? 'pre-finalize settlement not verified (' + settled.inflight + ' in flight, ' + (settled.open_entries ?? '?') + ' open ledger entries)' : null;
+  if (meterName && fin && (!fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0 || u.logReadError || settleNote)) {
     try { ledgerKey = readLedgerKeySpend(o.services.ledger, o.services.leaseRun, meterName); }
     catch (e) { ledgerError = ((e as Error)?.message ?? String(e)).slice(0, 200); }
   }
-  const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError });
+  const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError, settleNote });
   const cls = metered.cls;
   const stopped = cls.status === 'safety_stop';
   const timedOut = (exc?.startsWith('AgentTimeoutError') ?? false) || (isGrade(grade) && grade.timed_out) || settings?.week?.qm?.turn_timed_out === true;
