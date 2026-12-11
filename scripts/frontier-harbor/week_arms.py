@@ -233,7 +233,7 @@ _PGID_LAUNCHER = (
     + "from pathlib import Path\n"
     + "pf, cmd = sys.argv[1], sys.argv[2]\n"
     + "sh = shutil.which('bash')\n"
-    + "argv = [sh, '-o', 'pipefail', '-c', cmd] if sh else ['sh', '-c', cmd]\n"
+    + "argv = [sh, '-c', cmd] if sh else ['sh', '-c', cmd]\n"
     + "p = subprocess.Popen(argv, start_new_session=True)\n"
     + "try:\n"
     + "    Path(pf).parent.mkdir(parents=True, exist_ok=True)\n"
