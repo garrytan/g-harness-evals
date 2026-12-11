@@ -142,12 +142,45 @@ export async function drainProcessGroup(pid: number, opts: { ownGroup?: boolean;
   while (alive() && Date.now() < killEnd) await Bun.sleep(100);
   return !alive();
 }
-const killChildren = () => {
+/** Terminate and drain a set of managed child process groups (SIGTERM -> graceMs -> SIGKILL -> drain), returning
+ *  true once every tracked process group has exited (exported for keyless unit testing). */
+export async function shutdownProcessGroups(
+  procs: Array<{ pid: number; exitCode: number | null; exited: Promise<unknown>; kill: (sig?: number | NodeJS.Signals) => void }>,
+  opts: { ownGroupPids?: Set<number>; graceMs?: number; killWaitMs?: number } = {},
+): Promise<boolean> {
+  const ownSet = opts.ownGroupPids ?? ownGroupPids;
+  const graceMs = opts.graceMs ?? 5_000;
+  const killWaitMs = opts.killWaitMs ?? 2_000;
+  const active = procs.filter((p) => p.exitCode === null || ownSet.has(p.pid));
+  if (!active.length) return true;
+  const deadline = Date.now() + graceMs;
+  const cancels = active.map((p) => killProcessGroup(p, { ownGroup: ownSet.has(p.pid), graceMs }));
+  try {
+    const results = await Promise.all(active.map(async (p) => {
+      const ownGroup = ownSet.has(p.pid);
+      await Promise.race([p.exited.catch(() => {}), Bun.sleep(graceMs + killWaitMs)]);
+      const drained = await drainProcessGroup(p.pid, { ownGroup, graceMs: Math.max(0, deadline - Date.now()), killWaitMs });
+      if (drained) ownSet.delete(p.pid);
+      return drained;
+    }));
+    return results.every(Boolean);
+  } finally {
+    for (const cancel of cancels) cancel();
+  }
+}
+const forceKillChildren = () => {
   for (const p of children) {
     const ownGroup = ownGroupPids.has(p.pid);
-    if (p.exitCode === null || ownGroup) killProcessGroup(p, { ownGroup });
+    if (ownGroup && p.pid > 1) {
+      try { process.kill(-p.pid, 'SIGKILL'); } catch { /* group already gone */ }
+    }
+    if (p.exitCode === null) {
+      try { p.kill('SIGKILL'); } catch { /* already exited */ }
+    }
+    ownGroupPids.delete(p.pid);
   }
 };
+let shuttingDown = false;
 
 export class WeekStop extends Error {
   constructor(readonly code: string, message: string) { super(code + ' ' + message); }
@@ -1693,9 +1726,20 @@ async function main(argv: string[]) {
 }
 
 if (import.meta.main) {
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { killChildren(); process.exit(143); });
-  main(process.argv.slice(2)).finally(killChildren).then(() => process.exit(0), (e) => {
-    console.error(e instanceof WeekStop ? e.message : (e as Error).stack ?? String(e));
-    process.exit(e instanceof WeekStop ? 3 : 1);
-  });
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(sig, () => {
+      const code = sig === 'SIGINT' ? 130 : 143;
+      if (shuttingDown) { forceKillChildren(); process.exit(code); }
+      shuttingDown = true;
+      void shutdownProcessGroups(children).finally(() => process.exit(code));
+    });
+  }
+  main(process.argv.slice(2)).then(
+    async () => { await shutdownProcessGroups(children); process.exit(0); },
+    async (e) => {
+      console.error(e instanceof WeekStop ? e.message : (e as Error).stack ?? String(e));
+      await shutdownProcessGroups(children);
+      process.exit(e instanceof WeekStop ? 3 : 1);
+    },
+  );
 }

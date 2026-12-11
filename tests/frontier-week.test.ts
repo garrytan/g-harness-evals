@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { attemptIsFinal, classify, drainProcessGroup, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, inspectGbrainBundle, instruction, isGrade, killProcessGroup, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveGbrainBundle, resolveGstackBundle, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
+import { attemptIsFinal, classify, drainProcessGroup, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, inspectGbrainBundle, instruction, isGrade, killProcessGroup, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveGbrainBundle, resolveGstackBundle, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, shutdownProcessGroups, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
 import { applyWave3LeaseDefaults, buildGo, checkGo, defaultWeekCellLease, goFlags, interimMeteredUsd, leaseOf, leaseSizingWarnings, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WAVE3_DEFAULT_WEEK_TICKETS, WAVE3_WEEK_LEASE_DEFAULTS, WEEK_PIN, type WeekGo, type WeekPlan } from '../scripts/frontier-harbor/week-plan.ts';
 import { BudgetRun, readLedgerKeySpend } from '../runner/ledger/budget-ledger.ts';
@@ -2688,15 +2688,31 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
       expect(childPid).toBeGreaterThan(1);
       expect(() => process.kill(childPid, 0)).not.toThrow();
 
-      const cancel = killProcessGroup(proc, { ownGroup: true, graceMs: 250 });
-      try {
-        await proc.exited;
-        const drained = await drainProcessGroup(proc.pid, { ownGroup: true, graceMs: 250, killWaitMs: 1500 });
-        expect(drained).toBe(true);
-      } finally {
-        cancel();
-      }
+      const tracked = new Set<number>([proc.pid]);
+      const allDrained = await shutdownProcessGroups([proc], { ownGroupPids: tracked, graceMs: 250, killWaitMs: 1500 });
+      expect(allDrained).toBe(true);
+      expect(tracked.has(proc.pid)).toBe(false);
       expect(() => process.kill(childPid, 0)).toThrow();
+      // Also verify direct killProcessGroup + drainProcessGroup on a fresh group
+      const childPidFile2 = join(d, 'child2.pid');
+      const proc2 = Bun.spawn([setsid, 'python3', '-c', parentScript, childPidFile2, childScript], { stdout: 'ignore', stderr: 'ignore' });
+      let childPid2 = 0;
+      try {
+        const d2 = Date.now() + 5000;
+        while (Date.now() < d2 && !existsSync(childPidFile2)) await Bun.sleep(50);
+        childPid2 = Number(readFileSync(childPidFile2, 'utf8').trim());
+        const cancel = killProcessGroup(proc2, { ownGroup: true, graceMs: 250 });
+        try {
+          await proc2.exited;
+          expect(await drainProcessGroup(proc2.pid, { ownGroup: true, graceMs: 250, killWaitMs: 1500 })).toBe(true);
+        } finally {
+          cancel();
+        }
+        expect(() => process.kill(childPid2, 0)).toThrow();
+      } finally {
+        try { process.kill(-proc2.pid, 'SIGKILL'); } catch { /* already gone */ }
+        if (childPid2 > 1) { try { process.kill(childPid2, 'SIGKILL'); } catch { /* already gone */ } }
+      }
     } finally {
       try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* already gone */ }
       if (childPid > 1) { try { process.kill(childPid, 'SIGKILL'); } catch { /* already gone */ } }
