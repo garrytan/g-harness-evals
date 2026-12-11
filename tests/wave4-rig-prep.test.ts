@@ -28,7 +28,9 @@ import {
   finalizeKey,
   LEGACY_UNPINNED_QM_PINS,
   prepareWindowBuildRecipe,
+  isPinnedQmNodeImage,
   qmNodeImageTag,
+  reconcileTicketMetering,
   unbindTrialSlots,
   waitForProxySettlement,
   weekHarnessDockerfile,
@@ -602,7 +604,15 @@ describe('proxy timeout-settlement wait and fail-closed reservation hygiene', ()
       while (!releaseSlow) await Bun.sleep(10);
 
       // Unbind the finished trial slot BEFORE draining.
-      await unbindTrialSlots({ proxyUrl: `http://127.0.0.1:${proxy.port}`, token: 'ctrl-tok' }, 'trial-1');
+      const unbound = await unbindTrialSlots({ proxyUrl: `http://127.0.0.1:${proxy.port}`, token: 'ctrl-tok' }, 'trial-1');
+      expect(unbound).toEqual({ ok: true, error: null });
+      // A revocation the proxy refuses (wrong control token) or cannot receive is reported, never assumed.
+      const refused = await unbindTrialSlots({ proxyUrl: `http://127.0.0.1:${proxy.port}`, token: 'wrong-tok' }, 'trial-1');
+      expect(refused.ok).toBe(false);
+      expect(refused.error).toContain('proxy unbind trial-1 returned HTTP');
+      const gone = await unbindTrialSlots({ brokerUrl: 'http://127.0.0.1:1', proxyUrl: 'http://127.0.0.1:1', token: 'ctrl-tok' }, 'trial-1');
+      expect(gone.ok).toBe(false);
+      expect(gone.error).toContain('broker unbind-all failed');
 
       // Any late request from a winding-down container after unbind must be refused (403), never forwarded or charged.
       const lateReq = await fetch(`http://127.0.0.1:${proxy.port}/trial-1/anthropic/v1/messages`, {
@@ -676,6 +686,66 @@ describe('proxy timeout-settlement wait and fail-closed reservation hygiene', ()
     // 3. LEGACY_UNPINNED_QM_PINS holds ONLY the two frozen historical Wave 1-3 pins (never Wave 4+).
     expect([...LEGACY_UNPINNED_QM_PINS].sort()).toEqual([WEEK_PIN, WEEK_PIN_W3].sort());
     expect(() => checkQmNodeImagePin('node:24.22.3-bookworm-slim', 'scripts/frontier-harbor/pin-week-eng-2026-12-w4.json')).toThrow('HE-WEEK-005');
+  });
+
+  test('unverified settlement or revocation forces per-key ledger reconciliation instead of a clean $0 meter', () => {
+    const cls = { status: 'scored', stop_code: null } as any;
+    const fin = { finalized: true, usd: 0, requests: 0, unpriced: 0, undrained: 0, meteringErrors: 0 };
+    const orphan = { usd: 2.75, requests: 1 };
+    const clean = reconcileTicketMetering({ cls, logUsage: null, fin, ledger: orphan });
+    expect(clean.usage!.usd).toBe(0);
+    expect(clean.meteringError).toBeNull();
+    const held = reconcileTicketMetering({ cls, logUsage: null, fin, ledger: orphan, settleNote: 'pre-finalize settlement not verified (0 in flight, 1 open ledger entries)' });
+    expect(held.usage!.usd).toBe(2.75);
+    expect(held.usage!.requests).toBe(1);
+    expect(held.meteringError).toContain('pre-finalize settlement not verified');
+    expect(held.cls).toEqual(cls);
+    const unread = reconcileTicketMetering({ cls, logUsage: null, fin, ledger: null, ledgerError: 'SQLITE_BUSY', settleNote: 'slot revocation not confirmed: proxy unbind t1 returned HTTP 503' });
+    expect(unread.meteringError).toContain('slot revocation not confirmed');
+    expect(unread.meteringError).toContain('the ledger was not read for this key (SQLITE_BUSY)');
+  });
+
+  test('QM node_image must be one @sha256 reference; harness-eval/, stage, ARG and empty values never pass', () => {
+    const digest = '@sha256:' + 'a'.repeat(64);
+    for (const ok of ['node:24.24.0-bookworm-slim' + digest, 'mirror.gcr.io:443/library/node:24' + digest, 'node' + digest]) {
+      expect(isPinnedQmNodeImage(ok)).toBe(true);
+      expect(() => assertPinnedQmNodeImage(ok)).not.toThrow();
+    }
+    for (const bad of ['', ' node' + digest, 'node' + digest + ' --chown=0:0', '0', '$NODE_IMAGE', '${NODE_IMAGE}', 'harness-eval/node:latest', 'harness-eval/node' + digest, 'node:24-bookworm']) { // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      expect(isPinnedQmNodeImage(bad)).toBe(false);
+      expect(() => assertPinnedQmNodeImage(bad)).toThrow('HE-WEEK-005');
+      expect(() => checkQmNodeImagePin(bad, 'scripts/frontier-harbor/pin-week-eng-2026-12-w4.json')).toThrow('HE-WEEK-005');
+    }
+    expect(checkQmNodeImagePin('harness-eval/node:latest', WEEK_PIN)).toMatchObject({ enforced: false });
+  });
+
+  test('a non-backslash escape directive is refused, and pin-dockerfiles rewrites only image operands', () => {
+    const escDf = '# escape=`\nFROM scratch\nCOPY `\n  --from=python:3.13-bookworm /a /b\n'; // pregate-literal: PY_IMAGE=python:3.13-bookworm intentional floating-tag input under test
+    expect(findUnpinnedDockerfileRefs(escDf).map((v) => v.directive)).toContain('# escape');
+    expect(findUnpinnedDockerfileRefs('# escape=\\\nFROM scratch\n')).toEqual([]);
+
+    const d = makeTmp('py-scoped-');
+    mkdirSync(join(d, 'esc', 'environment'), { recursive: true });
+    writeFileSync(join(d, 'esc', 'environment', 'Dockerfile'), escDf);
+    const escChk = spawnSync('python3', [join(REPO, 'scripts/week-eng/build-tasks.py'), 'pin-dockerfiles', '--tasks', d, '--check'], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() }, encoding: 'utf8' });
+    expect(escChk.status).not.toBe(0);
+    expect(escChk.stderr).toContain('# escape');
+    rmSync(join(d, 'esc'), { recursive: true, force: true });
+
+    mkdirSync(join(d, 'w1', 'environment'), { recursive: true });
+    const df = join(d, 'w1', 'environment', 'Dockerfile');
+    writeFileSync(df, [
+      'FROM golang:1.27-bookworm', // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
+      'COPY --from=node:24-bookworm /usr/local/bin/node /usr/local/bin/node', // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      'RUN echo node:24-bookworm > /opt/expected-tag', // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      '',
+    ].join('\n'));
+    const run = spawnSync('python3', [join(REPO, 'scripts/week-eng/build-tasks.py'), 'pin-dockerfiles', '--tasks', d], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tmpdir() }, encoding: 'utf8' });
+    expect(run.status, run.stderr).toBe(0);
+    const lines = readFileSync(df, 'utf8').split('\n');
+    expect(lines[0]).toMatch(/^FROM golang:1\.27\.4-bookworm@sha256:[0-9a-f]{64}$/);
+    expect(lines[1]).toMatch(/^COPY --from=node:24\.24\.0-bookworm@sha256:[0-9a-f]{64} /);
+    expect(lines[2]).toBe('RUN echo node:24-bookworm > /opt/expected-tag'); // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
   });
 
   test('DEFAULT_RETRY_SETTLE_WAIT_MS and Wave 4 multi-repo 12-ticket lease defaults ($28/$34 Opus, $40/$45 Neon)', () => {

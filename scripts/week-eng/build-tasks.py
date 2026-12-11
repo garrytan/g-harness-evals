@@ -1357,6 +1357,9 @@ def find_unpinned_dockerfile_refs(text):
         return expand_vars(tok, lambda k, whole: global_args.get(k, whole))
     def resolve_stage_arg(tok):
         return expand_vars(tok, lambda k, whole: stage_args.get(k, global_args.get(k, whole)))
+    esc = re.match(r"(?:[ \t]*#[ \t]*\w+[ \t]*=.*\r?\n)*?[ \t]*#[ \t]*escape[ \t]*=[ \t]*(\S)", text, re.I)
+    if esc and esc.group(1) != "\\":
+        bad.append((1, "# escape", esc.group(1)))
     phys = re.split(r"\r?\n", text)
     instructions = []
     i = 0
@@ -1440,8 +1443,8 @@ def pin_dockerfiles(args):
         updated = orig
         for floating, pinned in FLOATING_BASE_PINS.items():
             updated = re.sub(
-                rf"(?<=[=\s,]){re.escape(floating)}(?=(?:[,\s]|$))",
-                pinned,
+                rf"(?im)(^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?|--from=|--mount=\S*?\bfrom=|^[ \t]*ARG[ \t]+(?:.*[ \t])?[A-Za-z0-9_]+=){re.escape(floating)}(?=[,\s]|$)",
+                lambda m: m.group(1) + pinned,
                 updated,
             )
         if f"FROM {NODE_IMAGE}" in updated and "NODE_OPTIONS=--dns-result-order=ipv4first" not in updated:

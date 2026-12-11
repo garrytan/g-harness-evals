@@ -48,7 +48,7 @@ const PINNED_IMAGE_DIGEST_RE = /@sha256:[0-9a-f]{64}$/;
 
 export interface DockerfilePinViolation {
   line: number;
-  directive: 'FROM' | 'COPY --from' | 'RUN --mount';
+  directive: 'FROM' | 'COPY --from' | 'RUN --mount' | '# escape';
   ref: string;
 }
 
@@ -76,6 +76,8 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
   };
   const resolveFromArg = (token: string): string => expandVars(token, (k) => globalArgs.get(k));
   const resolveStageArg = (token: string): string => expandVars(token, (k) => stageArgs.get(k) ?? globalArgs.get(k));
+  const esc = dockerfileText.match(/^(?:[ \t]*#[ \t]*\w+[ \t]*=.*\r?\n)*?[ \t]*#[ \t]*escape[ \t]*=[ \t]*(\S)/i);
+  if (esc && esc[1] !== '\\') violations.push({ line: 1, directive: '# escape', ref: esc[1]! });
   const phys = dockerfileText.split(/\r?\n/);
   const instructions: Array<{ line: number; text: string }> = [];
   for (let i = 0; i < phys.length; i++) {

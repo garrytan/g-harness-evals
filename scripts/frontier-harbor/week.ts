@@ -324,7 +324,7 @@ interface Args { prereg: string; shard: string; root: string; fake: boolean; unc
   gstackBundle: string | null; allowUnpinnedGstack: boolean; gbrainBundle: string | null; allowUnpinnedGbrain: boolean; backupDir: string | null; portBase: number; venv: string; cache: string | null;
   phase: 'look' | 'rest' | null; go: string | null; halt: string | null }
 
-interface Ctx { a: Args; plan: WeekPlan; pin: typeof PIN; dir: string; log: string; commit: string; machine: string; gw: string; images: Record<string, { window: string; harness: string; qm?: string }>;
+interface Ctx { a: Args; plan: WeekPlan; pin: typeof PIN; dir: string; log: string; commit: string; machine: string; gw: string; images: Record<string, { window: string; harness: string; recipeSha: string; qm?: string }>;
   tarballs: { gstack?: { path: string; sha256: string; commit?: string }; gbrain?: { path: string; sha256: string; binary_sha256?: string } }; fakeUrl: string | null; canary: string | null }
 
 function say(c: { log: string }, m: string) {
@@ -404,7 +404,7 @@ function buildImages(c: Ctx, win: WeekWindow) {
   const bins = ['node', 'npm', 'git', 'bash', 'jq', 'claude', 'codex', ...(h['gemini-cli'] ? ['gemini'] : [])].join(' ');
   const probe = docker(c, ['run', '--rm', '--network', 'none', harness, 'bash', '-c', 'for b in ' + bins + '; do command -v $b >/dev/null || echo missing-$b; done']);
   if (probe.out.includes('missing-')) stop('HE-WEEK-005', 'the harness image ' + harness + ' lacks ' + probe.out.trim().replaceAll('\n', ', ') + ' (the window image needs node, npm, git and bash; the harness layer adds jq, which the gbrain helpers of gstack need)');
-  c.images[win.window] = { window, harness };
+  c.images[win.window] = { window, harness, recipeSha: prepared!.sha256 };
 }
 
 /** Sanitize pin.qm.node_image into a safe Docker tag fragment (uses 12-char digest prefix when pinned by @sha256:). */
@@ -415,9 +415,10 @@ export function qmNodeImageTag(node: string): string {
 }
 
 /** Validate that a QM node_image is pinned by immutable @sha256:<64 hex> digest (for new Wave 4+ pin files). */
+const QM_NODE_IMAGE_PINNED_RE = /^(?!harness-eval\/)[A-Za-z0-9][A-Za-z0-9._\/:-]*@sha256:[0-9a-f]{64}$/;
+export const isPinnedQmNodeImage = (node: unknown): boolean => typeof node === 'string' && QM_NODE_IMAGE_PINNED_RE.test(node);
 export function assertPinnedQmNodeImage(node: string): void {
-  const violations = findUnpinnedDockerfileRefs('COPY --from=' + node + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n');
-  if (violations.length) {
+  if (!isPinnedQmNodeImage(node)) {
     throw new Error('HE-WEEK-005 unpinned QM node_image ' + node + '; pin pin.qm.node_image by immutable @sha256:<64 hex> digest');
   }
 }
@@ -432,7 +433,7 @@ export function checkQmNodeImagePin(node: string, pinPath: string): { enforced: 
   const norm = pinPath.replace(/\\/g, '/').replace(/^\.\//, '');
   const isLegacy = [...LEGACY_UNPINNED_QM_PINS].some((p) => norm === p || norm.endsWith('/' + p));
   if (isLegacy) {
-    if (findUnpinnedDockerfileRefs('COPY --from=' + node + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n').length) {
+    if (!isPinnedQmNodeImage(node)) {
       return {
         enforced: false,
         warning: 'warning: frozen historical pin ' + pinPath + ' uses unpinned pin.qm.node_image ' + node + '; new pins must pin by @sha256 digest',
@@ -458,7 +459,7 @@ function buildQm(c: Ctx, win: WeekWindow) {
     stop('HE-WEEK-005', (e as Error)?.message ?? String(e));
   }
   const nodeTag = qmNodeImageTag(node);
-  const recipeSha = sha256(readFileSync(join(win.dir, win.image.recipe), 'utf8')).slice(0, 8);
+  const recipeSha = c.images[win.window]!.recipeSha.slice(0, 8);
   const image = 'week-qm-' + win.window.toLowerCase() + ':' + win.sha256.slice(0, 12) + '-' + recipeSha + '-node' + nodeTag + '-utc-ipv4';
   if (docker(c, ['image', 'inspect', image]).code !== 0) {
     say(c, 'building the QM task image ' + image);
@@ -730,20 +731,20 @@ export interface ProxySettlementWait extends SettlementWaitResult {
 export async function unbindTrialSlots(
   s: { brokerUrl?: string; proxyUrl: string; token: string },
   slot?: string | null,
-): Promise<void> {
-  if (s.brokerUrl) {
-    try { await fetch(s.brokerUrl + '/unbind-all', { method: 'POST', signal: AbortSignal.timeout(10_000) }); } catch { /* broker gone */ }
-  }
-  if (slot) {
+): Promise<{ ok: boolean; error: string | null }> {
+  const errors: string[] = [];
+  let ok = false;
+  const post = async (label: string, url: string, init: RequestInit) => {
     try {
-      await fetch(s.proxyUrl + '/__proxy/unbind', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-proxy-control': s.token },
-        body: JSON.stringify({ slot }),
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch { /* proxy gone */ }
-  }
+      const res = await fetch(url, { method: 'POST', ...init, signal: AbortSignal.timeout(10_000) });
+      if (res.ok) return true;
+      errors.push(label + ' returned HTTP ' + res.status);
+    } catch (e) { errors.push(label + ' failed: ' + ((e as Error)?.message ?? String(e)).slice(0, 120)); }
+    return false;
+  };
+  if (s.brokerUrl) ok = (await post('broker unbind-all', s.brokerUrl + '/unbind-all', {})) || ok;
+  if (slot) ok = (await post('proxy unbind ' + slot, s.proxyUrl + '/__proxy/unbind', { headers: { 'content-type': 'application/json', 'x-proxy-control': s.token }, body: JSON.stringify({ slot }) })) || ok;
+  return { ok, error: ok ? null : errors.join('; ') || 'no unbind route was available' };
 }
 
 export async function waitForProxySettlement(
@@ -812,9 +813,9 @@ export const attemptIsFinal = (r: { status: WeekTicketTrial['status']; stop_code
  *  was off, for the record's metering_error; null when the meter was clean and agrees with the usage log.
  *  logReadError (usageOf): the usage log could not be read or a line of it could not be parsed, so its sums may be short;
  *  the verdict stands as above, the ledger is read as for an unclean meter, and the error is kept in meteringError. */
-export function reconcileTicketMetering(o: { cls: TicketClass; logUsage: TicketUsage | null; fin: FinalizedMeter | null; ledger?: { usd: number; requests: number } | null; ledgerError?: string | null; logReadError?: string | null }): { cls: TicketClass; usage: TicketUsage | null; meteringError: string | null } {
+export function reconcileTicketMetering(o: { cls: TicketClass; logUsage: TicketUsage | null; fin: FinalizedMeter | null; ledger?: { usd: number; requests: number } | null; ledgerError?: string | null; logReadError?: string | null; settleNote?: string | null }): { cls: TicketClass; usage: TicketUsage | null; meteringError: string | null } {
   const { cls, fin } = o;
-  const logNote = o.logReadError ? 'the usage log could not be read in full: ' + o.logReadError : null;
+  const logNote = [o.logReadError ? 'the usage log could not be read in full: ' + o.logReadError : null, o.settleNote ?? null].filter(Boolean).join('; ') || null;
   if (!fin) return { cls, usage: o.logUsage, meteringError: logNote ? logNote.slice(0, 600) : null };
   const log: TicketUsage = o.logUsage ?? { requests: 0, input_tokens: 0, output_tokens: 0, usd: 0 };
   // A usage log that could not be read in full is not a clean meter either: the ledger is read for what its lines lack.
@@ -1363,7 +1364,8 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const meterName = trialName ?? (existsSync(jobDir) ? readdirSync(jobDir).find((d) => statSync(join(jobDir, d)).isDirectory()) ?? null : null);
   // Unbind the finished trial's slot before draining so any container winding down after a Harbor timeout cannot
   // open new paid requests after settlement completes and trials.jsonl is written.
-  await unbindTrialSlots(o.services, meterName);
+  const unbound = await unbindTrialSlots(o.services, meterName);
+  if (!unbound.ok) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ' slot revocation not confirmed (' + unbound.error + '); the key is reconciled from the ledger');
   // Wait for any already-accepted in-flight proxy requests to settle BEFORE finalizeKey deletes the key's meter and
   // BEFORE reconcileTicketMetering writes trials.jsonl, so late-settling timed-out requests record true settled spend
   // and release lease headroom before any retry attempt or spend-stop check (fail-closed if still open past timeout).
@@ -1388,11 +1390,14 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   // holds what the meter or the usage log may lack.
   let ledgerKey: { usd: number; requests: number } | null = null;
   let ledgerError: string | null = null;
-  if (meterName && fin && (!fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0 || u.logReadError)) {
+  const settleNote = !unbound.ok ? 'slot revocation not confirmed: ' + unbound.error
+    : !settled.ok ? 'pre-finalize settlement check failed: ' + settled.error
+    : !settled.settled ? 'pre-finalize settlement not verified (' + settled.inflight + ' in flight, ' + (settled.open_entries ?? '?') + ' open ledger entries)' : null;
+  if (meterName && fin && (!fin.finalized || fin.meteringErrors > 0 || fin.undrained > 0 || u.logReadError || settleNote)) {
     try { ledgerKey = readLedgerKeySpend(o.services.ledger, o.services.leaseRun, meterName); }
     catch (e) { ledgerError = ((e as Error)?.message ?? String(e)).slice(0, 200); }
   }
-  const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError });
+  const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError, settleNote });
   const cls = metered.cls;
   const stopped = cls.status === 'safety_stop';
   const timedOut = (exc?.startsWith('AgentTimeoutError') ?? false) || (isGrade(grade) && grade.timed_out) || settings?.week?.qm?.turn_timed_out === true;
