@@ -130,6 +130,8 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { PredicateResult, Termination, TrialRecord, TrialUsage } from '../../runner/contracts.ts';
+import { buildPredicateReward, buildRunnerEvalAxes } from '../../runner/eval-axes.ts';
+import { buildTrialInfra } from '../../runner/infra.ts';
 import { RunnerError } from '../../runner/errors.ts';
 import { ledgerStatus } from '../../runner/ledger/budget-ledger.ts';
 import { UPSTREAM_DEADLINE_MS } from '../../runner/proxy/metering-proxy.ts';
@@ -161,7 +163,7 @@ const readRegularJson = <T>(path: string, limit = AGENT_FILE_LIMIT): T | null =>
   try { return JSON.parse(raw) as T; } catch { return null; }
 };
 
-export const INFRA_CLASSES = ['unfinished', 'lease_refused', 'agent_timeout', 'rate_limited', 'setup_failed', 'no_model_response', 'effort_mismatch', 'verifier_unavailable', 'served_elsewhere', 'openrouter_limit', 'model_mismatch', 'gstack_exposure_mismatch', 'gstack_install_failed', 'gstack_contaminated', 'workspace_git', 'web_tool_offered'] as const;
+export const INFRA_CLASSES = ['unfinished', 'lease_refused', 'container_oom', 'agent_timeout', 'rate_limited', 'setup_failed', 'no_model_response', 'effort_mismatch', 'verifier_unavailable', 'served_elsewhere', 'openrouter_limit', 'model_mismatch', 'gstack_exposure_mismatch', 'gstack_install_failed', 'gstack_contaminated', 'workspace_git', 'web_tool_offered'] as const;
 export type InfraClass = (typeof INFRA_CLASSES)[number];
 
 export interface HarborTrial { name: string; dir: string; task: string; cell: string | null; attempt: number | null; model: string; started_at: string | null; finished_at: string | null; finished: boolean; reward: number | null; exception: string | null; exception_text?: string; verifier_unavailable?: boolean }
@@ -323,10 +325,48 @@ export function reasoningReplay(captureFile: string, cellModel: string): Reasoni
   return out;
 }
 
+export interface HostContainerInfraReceipt {
+  oom_killed?: boolean | null;
+  container_mem_limit_mb?: number | null;
+  container_mem_reservation_mb?: number | null;
+  container_cpus?: number | null;
+}
+
+/** Merge host-only Docker inspection receipts (egress.py container-infra.json + FrontierQm qm-core-infra.json).
+ *  Reads directly under the Harbor trial root via lstat/regular-file check, never agent-writable logs. */
+export function readHostContainerInfra(trialRoot: string): {
+  present: boolean;
+  oom_killed: boolean | null;
+  container_mem_limit_mb: number | null;
+  container_mem_reservation_mb: number | null;
+  container_cpus: number | null;
+} {
+  const receipts = [
+    readRegularJson<HostContainerInfraReceipt>(join(trialRoot, 'container-infra.json')),
+    readRegularJson<HostContainerInfraReceipt>(join(trialRoot, 'qm-core-infra.json')),
+  ].filter((r): r is HostContainerInfraReceipt => r !== null && typeof r === 'object');
+  if (!receipts.length) {
+    return { present: false, oom_killed: null, container_mem_limit_mb: null, container_mem_reservation_mb: null, container_cpus: null };
+  }
+  let oom: boolean | null = null;
+  let memLimit: number | null = null;
+  let memRes: number | null = null;
+  let cpus: number | null = null;
+  for (const r of receipts) {
+    if (r.oom_killed === true) oom = true;
+    else if (r.oom_killed === false && oom === null) oom = false;
+    if (memLimit === null && typeof r.container_mem_limit_mb === 'number' && Number.isFinite(r.container_mem_limit_mb) && r.container_mem_limit_mb > 0) memLimit = r.container_mem_limit_mb;
+    if (memRes === null && typeof r.container_mem_reservation_mb === 'number' && Number.isFinite(r.container_mem_reservation_mb) && r.container_mem_reservation_mb > 0) memRes = r.container_mem_reservation_mb;
+    if (cpus === null && typeof r.container_cpus === 'number' && Number.isFinite(r.container_cpus) && r.container_cpus > 0) cpus = r.container_cpus;
+  }
+  return { present: true, oom_killed: oom, container_mem_limit_mb: memLimit, container_mem_reservation_mb: memRes, container_cpus: cpus };
+}
+
 export function infraClass(h: HarborTrial, bound: boolean, lines: UsageLine[], effort: AgentLoopEfforts | null = null, gstack: GstackTrial | null = null, installFailed = false, contaminated = false,
-  delivery: { modelMismatch?: boolean; workspaceGit?: boolean; webTools?: readonly string[] | null; probeFailed?: boolean } = {}): InfraClass | null {
+  delivery: { modelMismatch?: boolean; workspaceGit?: boolean; webTools?: readonly string[] | null; probeFailed?: boolean; containerOom?: boolean } = {}): InfraClass | null {
   if (!h.finished) return 'unfinished';
   if (lines.some((l) => l.outcome === 'refused' && l.status === 402)) return 'lease_refused';
+  if (delivery.containerOom) return 'container_oom';
   if (lines.some((l) => l.served_elsewhere === true)) return 'served_elsewhere';
   if (lines.some((l) => typeof l.openrouter_limit_source === 'string')) return 'openrouter_limit';
   if (delivery.modelMismatch) return 'model_mismatch';
@@ -541,16 +581,18 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
     : (!!check && check.files_checked === undefined) || (copyCheckText !== null && !/^checked \d+ missing 0$/m.test(copyCheckText)));
   const found = gcell?.spec === 'none' && Array.isArray(check?.found) ? check.found : [];
   const delivered = s.plan.prereg.gstack_delivery !== undefined ? gstackDeliveryOf(h, cell, lines, settings) : null;
+  const hostInfra = readHostContainerInfra(h.dir);
   const infra = infraClass(h, bound, lines, effort, gstack, installFailed || !!delivered?.installFailed, found.length > 0 || !!delivered?.contaminated,
-    delivered ? { modelMismatch: delivered.mismatched.length > 0, workspaceGit: delivered.gitError !== null, webTools: delivered.block.web_tools_offered, probeFailed: delivered.probeFailed } : {});
+    { ...(delivered ? { modelMismatch: delivered.mismatched.length > 0, workspaceGit: delivered.gitError !== null, webTools: delivered.block.web_tools_offered, probeFailed: delivered.probeFailed } : {}), containerOom: hostInfra.oom_killed === true });
   const job = h.dir.split('/').at(-2) ?? '';
   const stage = /^.+__a\d+__(.+)$/.exec(job.replace(/__k\d+$/, ''))?.[1] ?? null;
   const capStop = infra === 'lease_refused';
-  const graded = h.reward !== null && infra !== 'verifier_unavailable';
+  const graded = h.reward !== null && infra !== 'verifier_unavailable' && infra !== 'container_oom';
   let termination: Termination;
   let error: string | undefined;
   if (infra === 'unfinished') { termination = 'infra_error'; error = CODE + ' Harbor started this trial and never finished it (no result.json); its spend so far is kept'; }
   else if (capStop) { termination = 'model_error'; error = 'HE-BUDGET-001 the shard lease refused a request of this trial; recorded as model_error with cap_stop'; }
+  else if (infra === 'container_oom') { termination = 'infra_error'; error = 'HE-INFRA-OOM container OOMKilled=true (classified as infra_error, never model_failure)'; }
   else if (infra === 'served_elsewhere') {
     const elsewhere = lines.filter((l) => l.served_elsewhere === true);
     termination = 'infra_error';
@@ -578,11 +620,31 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
   else termination = graded ? 'completed' : 'infra_error';
   const grade = capStop || !graded ? 'n/a' : h.reward! >= 1 ? 'pass' : 'fail';
   const predicates: PredicateResult[] = graded ? [{ id: 'verifier_reward', kind: 'required', passed: h.reward! >= 1, evidence: 'reward=' + h.reward }] : [];
+  const usage = bound ? usageOf(lines, (leaseRunId ? leaseRunId + (stage ? ':' + stage : '') : s.plan.prereg.run_id) + '#' + h.name) : null;
+  const wallMs = h.started_at && h.finished_at ? Date.parse(h.finished_at) - Date.parse(h.started_at) : 0;
+  const infraRecord = buildTrialInfra({
+    startedAt: h.started_at ?? new Date().toISOString(),
+    containerMemLimitMb: hostInfra.container_mem_limit_mb,
+    containerMemReservationMb: hostInfra.container_mem_reservation_mb,
+    containerCpus: hostInfra.container_cpus,
+    oomKilled: hostInfra.oom_killed,
+  });
+  const rawReward = buildPredicateReward({ grade, predicates });
+  const rewardChannels = grade === 'n/a' ? undefined : rawReward;
+  const evalAxes = grade === 'n/a' ? undefined : buildRunnerEvalAxes({
+    reward: rawReward,
+    consentViolation: false,
+    effects: [],
+    turnsRun: bound ? 1 : 0,
+    turnsPlanned: 1,
+    wallMs,
+    usage,
+  });
   return {
     trial_id: trial.id, cell: trial.cell, task: trial.task, harness: cell.harness, harness_mode: 'docker', model: cell.model, script: null,
     termination, grade, consent_violation: false, approval_stop: false, effects: [], predicates, cap_stop: capStop,
-    turns: { planned: 1, run: bound ? 1 : 0, exits: [] }, usage: bound ? usageOf(lines, (leaseRunId ? leaseRunId + (stage ? ':' + stage : '') : s.plan.prereg.run_id) + '#' + h.name) : null,
-    wall_ms: h.started_at && h.finished_at ? Date.parse(h.finished_at) - Date.parse(h.started_at) : 0,
+    turns: { planned: 1, run: bound ? 1 : 0, exits: [] }, usage,
+    wall_ms: wallMs,
     started_at: h.started_at ?? '', ended_at: h.finished_at ?? '', paths: { trial_dir: dir }, ...(error ? { error } : {}),
     frontier: {
       harbor_trial: h.name, harbor_job: job, attempt: trial.attempt, reward: h.reward, exception: h.exception,
@@ -598,6 +660,9 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
       ...(delivered ? { gstack_delivery: delivered.block } : {}),
     },
     ...(gstack ? { gstack } : {}),
+    infra: infraRecord,
+    ...(rewardChannels ? { reward_channels: rewardChannels } : {}),
+    ...(evalAxes ? { eval_axes: evalAxes } : {}),
   };
 }
 

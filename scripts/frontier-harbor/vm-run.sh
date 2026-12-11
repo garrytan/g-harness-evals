@@ -386,7 +386,7 @@ if [ "$metered" -eq 1 ]; then
     export SHOOTOUT_PROXY_CONTROL_TOKEN=$control_token
     KEEP="${proxy_keys[*]} SHOOTOUT_PROXY_CONTROL_TOKEN" run_scrubbed setsid bun runner/proxy/metering-proxy.ts --listen "$gw:8790" \
       --budget-ledger "$out/ledger.sqlite" --lease-usd "$lease" --run-id "$lease_run" --new-run --usage-log "$out/proxy-usage.ndjson" \
-      --allow-models "$models" --refuse-hosted-tools ${google_via[@]+"${google_via[@]}"} --capture-bodies "$run/jobs" --max-output-tokens "$pin_max_output_tokens" ${upstream[@]+"${upstream[@]}"}
+      --allow-models "$models" --refuse-hosted-tools ${google_via[@]+"${google_via[@]}"} --capture-bodies "$run/jobs" --max-output-tokens "$pin_max_output_tokens" --reservation-wait-ms 60000 ${upstream[@]+"${upstream[@]}"}
   ) >> "$out/proxy.log" 2>&1 & pids+=($!)
   (export SHOOTOUT_PROXY_CONTROL_TOKEN=$control_token; cd "$repo"; KEEP=SHOOTOUT_PROXY_CONTROL_TOKEN run_scrubbed setsid bun scripts/frontier-harbor/broker.ts --listen 127.0.0.1:8791 \
     --proxy "http://$gw:8790" --gateway "http://$gw:8790" --models "$models" --log "$run/binds.jsonl" --capture) >> "$out/broker.log" 2>&1 & pids+=($!)

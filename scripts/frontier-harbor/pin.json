@@ -691,10 +691,10 @@
   },
   "qm": {
    "kind": "service",
-   "version": "main@bb78521e",
-   "commit": "bb78521e626fc08a9a765a0dd3c887763dd19979",
+   "version": "main@85740a70",
+   "commit": "85740a70a6be4fa58c9e5e4003ea23dfcb7c7c21",
    "pin": "harnesses/qm/pin.json",
-   "images": "harnesses/qm/Dockerfile at the commit: harness-eval/qm:bb78521e626f (QM core, label harness-eval.commit checked) and its src stage harness-eval/qm-src:bb78521e626f (QM's source, for the exec daemon); vm-run.sh builds both before the first QM trial",
+   "images": "harnesses/qm/Dockerfile at the commit: harness-eval/qm:85740a70a6be (QM core, label harness-eval.commit checked) and its src stage harness-eval/qm-src:85740a70a6be (QM's source, for the exec daemon); vm-run.sh builds both before the first QM trial",
    "postgres_image": "pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337",
    "daemon": "cli/templates/aws/microvm-agent/agent.mjs in QM's source at the commit: QM's own exec daemon (POST /exec, /write, /read, GET /health on AGENT_PORT), run in the task container",
    "daemon_sha256": "e3c27de02390c170cdb9d9dce357fd25cbb7164366593321f477d43aed8f8ba3",
@@ -703,6 +703,7 @@
     "anthropic:claude-opus-5-5",
     "openai:gpt-6.1-sol",
     "openai:gpt-6.2-sol",
+    "openai:gpt-6.3-astra",
     "openrouter:google/gemini-4-carbon",
     "particle:particle-1"
    ],
@@ -710,7 +711,7 @@
    "harbor_class": "none: Harbor 0.24.0 ships no QM agent, so agents.py FrontierQm is a BaseInstalledAgent of its own; QM's agent loop runs in QM core beside the task container, not in it",
    "housekeeping_default": "QM's auxiliary model per provider: claude-haiku-5-5 on Anthropic, gpt-5.6-luna on OpenAI, the cell model on a custom provider (src/model/pi-models.ts auxiliaryModelFor)",
    "status": "runnable on the frontier path (internal-task): agents.py FrontierQm, qm_harbor.py, qm-call.mjs and qm-docker-shim.sh; keyless check install-check-qm.json",
-   "licence": "MIT (LICENSE at yc-software/qm bb78521e)"
+   "licence": "MIT (LICENSE at yc-software/qm 85740a70)"
   }
  },
  "models": {
@@ -749,6 +750,19 @@
    "context_window": 1050000,
    "max_output_tokens": 128000,
    "source": "developers.openai.com/api/docs/models/gpt-6-astra, read 2026-11-07 (1,050,000 context window, 128,000 max output tokens)"
+  },
+  "openai:gpt-6.3-astra": {
+   "provider": "openai",
+   "context_window": 1050000,
+   "max_output_tokens": 128000,
+   "source": "developers.openai.com/api/docs/models/gpt-6.3-astra and GET api.openai.com/v1/models/gpt-6.3-astra, read 2026-12-11 (Model ID gpt-6.3-astra, 1,050,000 context window, 922,000 max input tokens, 128,000 max output tokens; $8/$40/$0.40/$10 per 1M tokens up to 272,000 input, $16/$60/$0.80/$20 above 272,000)",
+   "harnesses": [
+    "codex",
+    "hermes",
+    "openclaw",
+    "pi",
+    "qm"
+   ]
   },
   "particle:particle-1": {
    "provider": "particle",

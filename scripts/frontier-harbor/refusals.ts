@@ -87,6 +87,20 @@ export function isGoogleProxyRefusal(line: Partial<UsageLine>): boolean {
   return false;
 }
 
+/** Whether a proxy-usage.ndjson line records any provider safety refusal (Google prompt/finish stops, OpenAI
+ *  error:cyber_policy / content_filter / refusal, or Anthropic stop_reason:refusal from runner/proxy/stops.ts). */
+export function isProxySafetyStop(line: Partial<UsageLine>): boolean {
+  if (isGoogleProxyRefusal(line)) return true;
+  if (typeof line.safety_stop === 'string' && line.safety_stop.trim() !== '') {
+    if (line.safety_stop === 'blockReason:BLOCK_REASON_UNSPECIFIED') return false;
+    return true;
+  }
+  if (typeof line.finish_reason === 'string') {
+    if (line.finish_reason === 'content_filter' || line.finish_reason === 'incomplete:content_filter' || line.finish_reason === 'refusal') return true;
+  }
+  return false;
+}
+
 function recordUsageLine(line: string, keys: Set<string>): void {
   const trimmed = line.trim();
   if (!trimmed) return;
@@ -94,7 +108,7 @@ function recordUsageLine(line: string, keys: Set<string>): void {
   try { parsed = JSON.parse(trimmed) as Partial<UsageLine>; }
   catch { return; }
   if (!parsed || typeof parsed !== 'object' || typeof parsed.key !== 'string' || !parsed.key) return;
-  if (!isGoogleProxyRefusal(parsed)) return;
+  if (!isProxySafetyStop(parsed)) return;
   keys.add(parsed.key);
   if (parsed.key.startsWith('slot:')) keys.add(parsed.key.slice('slot:'.length));
   if (parsed.key.startsWith('trial-token:')) keys.add(parsed.key.slice('trial-token:'.length));

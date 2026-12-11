@@ -10,10 +10,10 @@
 # fetched by sha, so a moved branch cannot change what is built, and the build
 # fails when HEAD is not that commit. The base image is the digest QM's own
 # deploy/core/Dockerfile pins at that commit.
-ARG NODE_IMAGE=node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+ARG NODE_IMAGE=node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
 FROM ${NODE_IMAGE} AS src
 ARG QM_REPO=https://github.com/yc-software/qm
-ARG QM_COMMIT=bb78521e626fc08a9a765a0dd3c887763dd19979
+ARG QM_COMMIT=85740a70a6be4fa58c9e5e4003ea23dfcb7c7c21
 RUN apk add --no-cache git \
     && git init -q /src && cd /src \
     && git remote add origin "${QM_REPO}" \
@@ -31,9 +31,10 @@ RUN mkdir -p /qm-optional && cd /src \
     && echo "qm optional core files: $(cd /qm-optional && find . -maxdepth 4 -mindepth 1 | sort | tr '\n' ' ')"
 # The cli/src files core imports change between commits too (frontmatter.ts from 2026-11-2x), so the list is read from the
 # COPY cli/src/... line of QM's own deploy/core/Dockerfile at the commit.
-RUN mkdir -p /qm-cli/cli/src && cd /src \
+RUN mkdir -p /qm-cli/cli/src /qm-web-optional && cd /src \
     && files=$(sed -n 's|^COPY \(cli/src/[^ ]*\( cli/src/[^ ]*\)*\) \./cli/src/$|\1|p' deploy/core/Dockerfile) \
     && [ -n "$files" ] && cp $files /qm-cli/cli/src/ \
+    && if [ -f plugins/web-ui/file.html ]; then cp plugins/web-ui/file.html /qm-web-optional/file.html; fi \
     && echo "qm core cli files: $(ls /qm-cli/cli/src | tr '\n' ' ')"
 
 FROM ${NODE_IMAGE} AS connector-sdk-build
@@ -50,6 +51,7 @@ ENV NODE_OPTIONS=--max-old-space-size=4096
 COPY --from=src /src/plugins/web-ui/package.json /src/plugins/web-ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund --fetch-retries=6 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
 COPY --from=src /src/plugins/web-ui/index.html /src/plugins/web-ui/shared.html /src/plugins/web-ui/vite.config.ts /src/plugins/web-ui/tsconfig.json ./
+COPY --from=src /qm-web-optional/ ./
 COPY --from=src /src/plugins/web-ui/public ./public
 COPY --from=src /src/plugins/web-ui/src ./src
 COPY --from=src /src/plugins/chassis/src /app/plugins/chassis/src
@@ -57,8 +59,8 @@ COPY --from=src /src/docs/images/slack-app-config-token-setup.gif /app/docs/imag
 RUN npm run build
 
 FROM ${NODE_IMAGE}
-ARG QM_VERSION=main@bb78521e
-ARG QM_COMMIT=bb78521e626fc08a9a765a0dd3c887763dd19979
+ARG QM_VERSION=main@85740a70
+ARG QM_COMMIT=85740a70a6be4fa58c9e5e4003ea23dfcb7c7c21
 LABEL org.opencontainers.image.title="harness-eval QM harness (core + adapter)" \
       harness-eval.harness="qm" \
       harness-eval.version="${QM_VERSION}" \
@@ -84,7 +86,7 @@ COPY --from=src /src/tsconfig.json ./
 
 COPY config/ /opt/harness/config/
 COPY adapter.sh qm-api.mjs qm-directory.mjs slack-event-key.mjs pin.json /opt/harness/
-RUN chmod 0555 /opt/harness/adapter.sh && mkdir -p /data /workspace /harness-state && chown node:node /data /workspace /harness-state
+RUN chmod 0555 /opt/harness/adapter.sh && mkdir -p /app/sandbox-providers /data /workspace /harness-state && chown node:node /data /workspace /harness-state
 
 ENV NODE_ENV=production DATA_DIR=/data QM_VERSION=${QM_VERSION} GIT_SHA=${QM_COMMIT}
 EXPOSE 8080
