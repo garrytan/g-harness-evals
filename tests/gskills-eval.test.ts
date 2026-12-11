@@ -17,6 +17,7 @@ import {
 } from '../scripts/gskills-eval/runner.ts';
 import { runGskillsEvalSelftest } from '../scripts/gskills-eval/selftest.ts';
 import {
+  buildVerifierDockerArgs,
   decodeQrSvg,
   GSKILLS_DELIVERABLE_TASKS,
   parseCronFieldValues,
@@ -59,23 +60,37 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
       materializeTaskWorkspace(task, ws, task.gold_files);
       const { grading, hygiene } = runSeparateVerifier(task, ws, out);
       expect(grading.verifier_mode).toBe('separate');
+      expect(grading.verifier_infra_error).toBeNull();
       expect(grading.reward.pass).toBe(true);
       expect(grading.reward.reward).toBe(1.0);
       expect(grading.reward.submission_exists).toBe(true);
       expect(hygiene.hygiene_score).toBe(1.0);
       expect(existsSync(join(out, 'reward.json'))).toBe(true);
       expect(existsSync(join(out, 'grading.json'))).toBe(true);
-      const rewardFile = JSON.parse(readFileSync(join(out, 'reward.json'), 'utf8'));
-      expect(rewardFile.pass).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
+  test('buildVerifierDockerArgs enforces --network none, --read-only, --cap-drop ALL, :ro mount, and --allow-fs-read=/stage', () => {
+    const args = buildVerifierDockerArgs('he-gskills-grade-test', '/tmp/stage-123', 'harness-eval/pi:dev', ['out/run-digest.mjs'], 1000, 1000);
+    expect(args).toContain('--name');
+    expect(args).toContain('he-gskills-grade-test');
+    expect(args).toContain('--network');
+    expect(args[args.indexOf('--network') + 1]).toBe('none');
+    expect(args).toContain('--read-only');
+    expect(args).toContain('--cap-drop');
+    expect(args[args.indexOf('--cap-drop') + 1]).toBe('ALL');
+    expect(args).toContain('--security-opt');
+    expect(args).toContain('no-new-privileges');
+    expect(args).toContain('/tmp/stage-123:/stage:ro');
+    expect(args).toContain('--permission');
+    expect(args).toContain('--allow-fs-read=/stage');
+  });
+
   test('separate verifier rejects both leaf and parent-directory symlink traversal outside workspace', () => {
     const dir = mkdtempSync(join(tmpdir(), 'gskills-test-sym-'));
     try {
-      // 1. Leaf symlink
       const outside = join(dir, 'outside.txt');
       writeFileSync(outside, 'secret-outside');
       const ws1 = join(dir, 'ws1');
@@ -87,7 +102,6 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
       expect(res1.grading.reward.pass).toBe(false);
       expect(res1.grading.missing_deliverables).toContain('README.md');
 
-      // 2. Parent-directory symlink escape (out -> externalDir containing regular files)
       const extDir = join(dir, 'ext-out');
       mkdirSync(extDir, { recursive: true });
       const t1 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't1-exp-qr')!;
@@ -98,25 +112,76 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
       symlinkSync(extDir, join(ws2, 'out'));
       const res2 = runSeparateVerifier(t1, ws2);
       expect(res2.grading.reward.pass).toBe(false);
-      expect(res2.grading.missing_deliverables).toEqual(t1.deliverables);
+      expect(res2.grading.missing_deliverables).toEqual([...t1.deliverables]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test('QR decoder verifies real scannable Level-H SVG and rejects non-QR decoy SVG', () => {
+  test('QR decoder verifies filled path, stroked horizontal runs, and <defs>/<use>, and rejects corrupted ECC or decoy SVGs', () => {
     const t1 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't1-exp-qr')!;
-    const good = decodeQrSvg(t1.gold_files['out/badge.svg']);
+    const goldSvg = t1.gold_files['out/badge.svg'];
+    const good = decodeQrSvg(goldSvg);
     expect(good.ok).toBe(true);
     expect(good.level).toBe('H');
     expect(good.border).toBeGreaterThanOrEqual(4);
     expect(good.payload).toBe('https://example.org/checkin');
 
-    const bad = decodeQrSvg(t1.planted_bug_files['out/badge.svg']);
-    expect(bad.ok).toBe(false);
+    // Convert goldSvg cell rectangles to equivalent stroked horizontal runs AND <defs>/<use> SVGs.
+    const cells: Array<[number, number]> = [];
+    for (const m of goldSvg.matchAll(/M(\d+)[,\s]+(\d+)h1v1h-1z/g)) {
+      cells.push([Number(m[1]), Number(m[2])]);
+    }
+    const strokedD = cells.map(([x, y]) => `M${x},${y + 0.5}h1`).join('');
+    const strokedSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41"><rect width="41" height="41" fill="#fff"/><path stroke="#000" stroke-width="1" fill="none" d="${strokedD}"/></svg>`;
+    const strokedDec = decodeQrSvg(strokedSvg);
+    expect(strokedDec.ok).toBe(true);
+    expect(strokedDec.payload).toBe('https://example.org/checkin');
+    expect(strokedDec.level).toBe('H');
+
+    const useTags = cells.map(([x, y]) => `<use href="#m" x="${x}" y="${y}"/>`).join('');
+    const useSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41"><defs><rect id="m" width="1" height="1"/></defs><rect width="41" height="41" fill="#fff"/>${useTags}</svg>`;
+    const useDec = decodeQrSvg(useSvg);
+    expect(useDec.ok).toBe(true);
+    expect(useDec.payload).toBe('https://example.org/checkin');
+
+    // Corrupt a single ECC-region dark module -> Reed-Solomon syndrome check MUST reject!
+    const cellSet = new Set(cells.map(([x, y]) => `${x},${y}`));
+    // Toggle an interior non-function module (col 14, row 20 in symbol -> x=18, y=24 with border 4)
+    const flipKey = '18,24';
+    if (cellSet.has(flipKey)) cellSet.delete(flipKey);
+    else cellSet.add(flipKey);
+    const badEccD = [...cellSet].map((k) => { const [x, y] = k.split(','); return `M${x},${y}h1v1h-1z`; }).join('');
+    const badEccSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41"><rect width="41" height="41" fill="#fff"/><path fill="#000" d="${badEccD}"/></svg>`;
+    const badEccDec = decodeQrSvg(badEccSvg);
+    expect(badEccDec.ok).toBe(false);
+    expect(badEccDec.reason).toContain('Reed-Solomon');
+
+    const decoy = decodeQrSvg(t1.planted_bug_files['out/badge.svg']);
+    expect(decoy.ok).toBe(false);
   });
 
-  test('cron verifier enforces CRON_TZ=UTC, parsed hour sets off 02:xx, and flock -n', () => {
+  test('malformed Excalidraw artifacts produce clean failed checks instead of throwing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gskills-test-excal-'));
+    try {
+      const t4 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't4-imp-diagram')!;
+      const ws = join(dir, 'ws');
+      materializeTaskWorkspace(t4, ws, {
+        'out/pipeline.excalidraw': JSON.stringify({
+          type: 'excalidraw',
+          version: 2,
+          elements: [null, 'bad', { id: 'a1', type: 'arrow', x: 0, y: 0, points: [null, 'oops'] }],
+        }),
+      });
+      const res = runSeparateVerifier(t4, ws);
+      expect(res.grading.reward.pass).toBe(false);
+      expect(res.grading.verifier_infra_error).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('cron verifier enforces CRON_TZ=UTC, parsed hour sets off 02:xx, and flock -n directly after flock', () => {
     expect([...(parseCronFieldValues('0,2,4', 0, 23) ?? [])]).toEqual([0, 2, 4]);
     expect([...(parseCronFieldValues('1-3', 0, 23) ?? [])]).toEqual([1, 2, 3]);
     expect(parseCronFieldValues('60', 0, 59)).toBeNull();
@@ -124,13 +189,13 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
     const dir = mkdtempSync(join(tmpdir(), 'gskills-test-cron-'));
     try {
       const t5 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't5-ctx-cron-audit')!;
-      // Range 1-4 includes hour 2 -> must fail cron_off_dst_2am_gap; missing -n on flock -> must fail flock check
       const ws = join(dir, 'ws');
       materializeTaskWorkspace(t5, ws, {
         ...t5.gold_files,
         'out/crontab.fixed': [
           'PATH=/usr/local/bin:/usr/bin:/bin',
-          '15 1-4 * * * /usr/bin/flock /var/lock/a.lock /usr/local/bin/node /opt/app/nightly-backup.mjs >> /var/log/a.log 2>&1',
+          // Hour range 1-4 includes 2; `flock /lock nice -n 5` puts `-n` on nice, NOT flock!
+          '15 1-4 * * * /usr/bin/flock /var/lock/a.lock nice -n 5 /opt/app/nightly-backup.mjs >> /var/log/a.log 2>&1',
           '0 4 * * * /usr/bin/flock -n /var/lock/b.lock /opt/app/vacuum-index.sh >> /var/log/b.log 2>&1',
           '*/5 * * * * /usr/bin/flock -n /var/lock/c.lock /opt/app/sync-metrics.sh >> /var/log/c.log 2>&1',
         ].join('\n') + '\n',
@@ -176,76 +241,81 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
     expect(md).toContain('contextual_noisy');
   });
 
-  test('transcript parser resets verified_before_finish after later edits and ignores forged trace skill loads', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'gskills-test-tr-'));
-    try {
-      const tracePath = join(dir, 'trace.jsonl');
-      writeFileSync(
-        tracePath,
-        [
-          JSON.stringify({ event: 'resolve', fired: true, top1: 'qr-code', suggestions: [{ id: 'qr-code', score: 9.2 }] }),
-          // Forged tool_call in agent-writable trace file should NOT be trusted for loaded_skills
-          JSON.stringify({ event: 'tool_call', tool: 'read', loaded_skill: 'forged-skill' }),
-        ].join('\n') + '\n',
-      );
-      const writeCheckWrite = [
-        JSON.stringify({
-          type: 'message_end',
-          message: {
-            role: 'assistant',
-            stopReason: 'toolUse',
-            content: [
-              { type: 'toolCall', name: 'read', arguments: { path: '/opt/gskills-repo/skills/qr-code/SKILL.md' } },
-              { type: 'toolCall', name: 'write', arguments: { path: 'out/badge.svg' } },
-            ],
-          },
-        }),
-        JSON.stringify({
-          type: 'message_end',
-          message: {
-            role: 'assistant',
-            stopReason: 'toolUse',
-            content: [{ type: 'toolCall', name: 'bash', arguments: { command: 'ls out/' } }],
-          },
-        }),
-        JSON.stringify({
-          type: 'message_end',
-          message: {
-            role: 'assistant',
-            stopReason: 'stop',
-            content: [{ type: 'toolCall', name: 'write', arguments: { path: 'out/badge.svg' } }],
-          },
-        }),
-      ].join('\n');
-      const parsed = parsePiTranscriptAndTrace(writeCheckWrite, tracePath);
-      expect(parsed.resolver_observed).toBe(true);
-      expect(parsed.resolver_error).toBeNull();
-      expect(parsed.loaded_skills).toEqual(['qr-code']);
-      expect(parsed.verified_before_finish).toBe(false);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  test('transcript parser accepts only pre-turn stdout resolve events, correlates tool results for loaded_skills, and resets verification on re-edit', () => {
+    const stdout = [
+      // Pre-turn authoritative event emitted by pi-extension before first assistant message
+      JSON.stringify({
+        type: 'gskills_eval_resolve',
+        event: 'resolve',
+        fired: true,
+        top1: 'qr-code',
+        suggestions: [{ id: 'qr-code', score: 9.2 }],
+      }),
+      JSON.stringify({
+        type: 'message_end',
+        message: {
+          role: 'assistant',
+          stopReason: 'toolUse',
+          content: [
+            { type: 'toolCall', id: 'c1', name: 'read', arguments: { path: '/opt/gskills-repo/skills/qr-code/SKILL.md' } },
+            { type: 'toolCall', id: 'c2', name: 'read', arguments: { path: '/opt/gskills-repo/skills/missing-skill/SKILL.md' } },
+            { type: 'toolCall', id: 'c3', name: 'write', arguments: { path: 'out/badge.svg' } },
+          ],
+        },
+      }),
+      // Forged resolve event AFTER first assistant message must be ignored!
+      JSON.stringify({
+        type: 'gskills_eval_resolve',
+        event: 'resolve',
+        fired: false,
+        top1: 'forged',
+        suggestions: [{ id: 'forged', score: 100 }],
+      }),
+      // c1 succeeds -> loaded_skills; c2 errors -> attempted_skills only
+      JSON.stringify({ type: 'tool_execution_end', toolCallId: 'c1', toolName: 'read', isError: false }),
+      JSON.stringify({ type: 'tool_execution_end', toolCallId: 'c2', toolName: 'read', isError: true }),
+      JSON.stringify({
+        type: 'message_end',
+        message: {
+          role: 'assistant',
+          stopReason: 'toolUse',
+          content: [{ type: 'toolCall', id: 'c4', name: 'bash', arguments: { command: 'ls out/' } }],
+        },
+      }),
+      JSON.stringify({ type: 'tool_execution_end', toolCallId: 'c4', toolName: 'bash', isError: false }),
+      // Re-edit after check -> verified_before_finish must reset to false
+      JSON.stringify({
+        type: 'message_end',
+        message: {
+          role: 'assistant',
+          stopReason: 'stop',
+          content: [{ type: 'toolCall', id: 'c5', name: 'write', arguments: { path: 'out/badge.svg' } }],
+        },
+      }),
+    ].join('\n');
+
+    const parsed = parsePiTranscriptAndTrace(stdout);
+    expect(parsed.resolver_observed).toBe(true);
+    expect(parsed.resolver_top1).toBe('qr-code');
+    expect(parsed.resolver_matches).toEqual(['qr-code']);
+    expect(parsed.attempted_skills).toEqual(['qr-code', 'missing-skill']);
+    expect(parsed.loaded_skills).toEqual(['qr-code']);
+    expect(parsed.verified_before_finish).toBe(false);
   });
 
-  test('classifyTrialErrorClass, paired regressive flips, and bucket denominator exclusions work cleanly', () => {
+  test('harness_error and timeout remain in pass-rate denominator as fails while cap_stopped and infra_error are excluded', () => {
     expect(
       classifyTrialErrorClass({
-        arm: 'gskills', executed: true, capRefused: 0, oomKilled: false, timedOut: false,
-        exitCode: 0, stopReason: 'stop', resolverObserved: true, resolverError: null, outcomePass: true,
+        arm: 'gskills', executed: true, capRefused: 0, oomKilled: false, verifierInfraError: null,
+        timedOut: true, exitCode: 124, stopReason: null, resolverObserved: true, resolverError: null, outcomePass: false,
       }),
-    ).toBe('none');
+    ).toBe('timeout');
     expect(
       classifyTrialErrorClass({
-        arm: 'gskills', executed: true, capRefused: 0, oomKilled: false, timedOut: false,
-        exitCode: 0, stopReason: 'stop', resolverObserved: false, resolverError: 'import failed', outcomePass: true,
+        arm: 'plain', executed: true, capRefused: 0, oomKilled: false, verifierInfraError: 'docker exit 125',
+        timedOut: false, exitCode: 0, stopReason: 'stop', resolverObserved: false, resolverError: null, outcomePass: false,
       }),
-    ).toBe('harness_error');
-    expect(
-      classifyTrialErrorClass({
-        arm: 'plain', executed: false, capRefused: 0, oomKilled: false, timedOut: false,
-        exitCode: 0, stopReason: null, resolverObserved: false, resolverError: null, outcomePass: false,
-      }),
-    ).toBe('cap_stopped');
+    ).toBe('infra_error');
 
     const dir = mkdtempSync(join(tmpdir(), 'gskills-test-agg-'));
     try {
@@ -257,7 +327,14 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
       const vPass = runSeparateVerifier(task, goldWs);
       const vFail = runSeparateVerifier(task, bugWs);
 
-      const mkCard = (id: string, arm: 'plain' | 'gskills', ver: typeof vPass, executed: boolean, err: any) =>
+      const mkCard = (
+        id: string,
+        arm: 'plain' | 'gskills',
+        ver: typeof vPass,
+        executed: boolean,
+        err: any,
+        resolverOk = true,
+      ) =>
         buildTrialScorecard({
           trial_id: id,
           task_id: task.id,
@@ -271,12 +348,13 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
             bucket: 'explicit',
             expected_skills: ['qr-code'],
             expected_required_helpers: [],
-            resolver_observed: arm === 'gskills',
-            resolver_error: null,
-            resolver_fired: arm === 'gskills',
-            resolver_top1: arm === 'gskills' ? 'qr-code' : null,
-            resolver_matches: arm === 'gskills' ? ['qr-code'] : [],
-            loaded_skills: arm === 'gskills' ? ['qr-code'] : [],
+            resolver_observed: arm === 'gskills' ? resolverOk : false,
+            resolver_error: arm === 'gskills' && !resolverOk ? 'boom' : null,
+            resolver_fired: arm === 'gskills' && resolverOk,
+            resolver_top1: arm === 'gskills' && resolverOk ? 'qr-code' : null,
+            resolver_matches: arm === 'gskills' && resolverOk ? ['qr-code'] : [],
+            attempted_skills: arm === 'gskills' && resolverOk ? ['qr-code'] : [],
+            loaded_skills: arm === 'gskills' && resolverOk ? ['qr-code'] : [],
             verified_before_finish: true,
             tool_calls: 2,
           },
@@ -298,22 +376,28 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
         });
 
       const plainPass = mkCard('p1', 'plain', vPass, true, 'none');
-      const gskillsRegress = mkCard('g1', 'gskills', vFail, true, 'model_failure');
-      const capSkipped = mkCard('g2', 'gskills', vFail, false, 'cap_stopped');
-      const oomTrial = mkCard('g3', 'gskills', vFail, true, 'infra_error');
+      // gskills crashes with harness_error even if artifact passed -> MUST count as fail AND regressive flip!
+      const gskillsCrash = mkCard('g1', 'gskills', vPass, true, 'harness_error', false);
+      const gskillsTimeout = mkCard('g2', 'gskills', vFail, true, 'timeout', true);
+      const gskillsCapSkipped = mkCard('g3', 'gskills', vFail, false, 'cap_stopped', false);
+      const gskillsInfra = mkCard('g4', 'gskills', vFail, true, 'infra_error', true);
 
-      const cards = [plainPass, gskillsRegress, capSkipped, oomTrial];
-      computePairedRegressiveFlips(cards);
-      expect(gskillsRegress.efficiency.regressive_flips).toBe(1);
+      expect(gskillsCrash.outcome.pass).toBe(false);
+      computePairedRegressiveFlips([plainPass, gskillsCrash]);
+      expect(gskillsCrash.efficiency.regressive_flips).toBe(1);
       expect(plainPass.efficiency.regressive_flips).toBe(0);
-      expect(capSkipped.efficiency.regressive_flips).toBeNull();
 
-      const gAgg = aggregateBucketMatrix([gskillsRegress, capSkipped, oomTrial]);
-      expect(gAgg[0].n_planned).toBe(3);
-      expect(gAgg[0].n).toBe(1);
+      const gAgg = aggregateBucketMatrix([gskillsCrash, gskillsTimeout, gskillsCapSkipped, gskillsInfra]);
+      expect(gAgg[0].n_planned).toBe(4);
+      // harness_error + timeout stay in n (2), cap_stopped + infra_error excluded
+      expect(gAgg[0].n).toBe(2);
+      // routing excludes unhealthy gskills resolver crash, keeping timeout with healthy resolver (1)
+      expect(gAgg[0].n_routing).toBe(1);
+      expect(gAgg[0].pass_count).toBe(0);
+      expect(gAgg[0].harness_error_count).toBe(1);
+      expect(gAgg[0].timeout_count).toBe(1);
       expect(gAgg[0].cap_stopped_count).toBe(1);
       expect(gAgg[0].infra_error_count).toBe(1);
-      expect(gAgg[0].regressive_flips_total).toBe(1);
       expect(wilsonInterval(1, 1)[1]).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -328,7 +412,7 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
     expect((a.json.providers as any).anthropic.modelOverrides['claude-opus-5-5'].maxTokens).toBe(10240);
   });
 
-  test('pi-extension registers before_agent_start and tool_call handlers cleanly', async () => {
+  test('pi-extension registers before_agent_start handler cleanly', async () => {
     const handlers = new Map<string, Array<(...args: any[]) => any>>();
     registerGskillsEvalExtension({
       on(event: string, fn: (...args: any[]) => any) {
@@ -338,7 +422,6 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
       },
     });
     expect(handlers.has('before_agent_start')).toBe(true);
-    expect(handlers.has('tool_call')).toBe(true);
     const before = handlers.get('before_agent_start')![0];
     expect(await before({ prompt: '   ', systemPrompt: 'base' })).toBeUndefined();
   });

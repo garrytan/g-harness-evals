@@ -4,7 +4,9 @@
  * Mounts read-only /opt/gskills-repo (ONLY on the gskills treatment arm), requires a valid
  * brain-modes.json manifest when MODE === 'standalone' (fail-closed, never falls back to all),
  * runs @gskills/core resolveSkills on before_agent_start, preserves composed required_by +
- * sections metadata without slicing helpers, and records resolver outcomes into trace JSONL.
+ * sections metadata without slicing helpers, and emits a single pre-turn JSON event onto
+ * Pi's stdout stream BEFORE the first LLM turn (so host-captured telemetry cannot be forged
+ * by later agent tool actions).
  */
 
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -22,12 +24,19 @@ const MODE = process.env.GSKILLS_CATALOG_MODE === 'all' ? 'all' : 'standalone';
 const TOP_GATE = Number(process.env.GSKILLS_TOP_GATE ?? '0.6');
 const TOP_K = Number(process.env.GSKILLS_TOP_K ?? '3');
 
-function logTrace(record: Record<string, unknown>): void {
+function emitPreTurnTelemetry(record: Record<string, unknown>): void {
+  const payload = { type: 'gskills_eval_resolve', at: new Date().toISOString(), ...record };
+  try {
+    process.stdout.write(JSON.stringify(payload) + '\n');
+  } catch {
+    // Non-fatal stdout write failure.
+  }
+  // Optional debug mirror (never trusted by host scorer; host reads pre-turn stdout only).
   try {
     mkdirSync(join(TRACE_PATH, '..'), { recursive: true });
-    appendFileSync(TRACE_PATH, JSON.stringify({ at: new Date().toISOString(), ...record }) + '\n', 'utf8');
+    appendFileSync(TRACE_PATH, JSON.stringify(payload) + '\n', 'utf8');
   } catch {
-    // Non-fatal trace write error.
+    // Non-fatal debug trace write failure.
   }
 }
 
@@ -126,7 +135,7 @@ export default function registerGskillsEvalExtension(pi: PiApiLike): void {
       const out = res?.output ?? res ?? {};
       const suggestions: Array<any> = out.no_skill ? [] : (out.suggestions ?? []);
       const fired = !out.no_skill && suggestions.length > 0;
-      logTrace({
+      emitPreTurnTelemetry({
         event: 'resolve',
         resolve_ms: ms,
         no_skill: !fired,
@@ -158,19 +167,8 @@ export default function registerGskillsEvalExtension(pi: PiApiLike): void {
       const curSys = typeof event?.systemPrompt === 'string' ? event.systemPrompt : '';
       return { systemPrompt: curSys ? curSys + '\n\n' + block : block };
     } catch (err) {
-      logTrace({ event: 'resolve_error', error: err instanceof Error ? err.message : String(err) });
+      emitPreTurnTelemetry({ event: 'resolve_error', error: err instanceof Error ? err.message : String(err) });
       return undefined;
     }
-  });
-
-  pi.on('tool_call', (event: any) => {
-    const toolName = String(event?.toolName ?? event?.name ?? '');
-    const rawArgs = JSON.stringify(event?.input ?? event?.args ?? {});
-    const m = rawArgs.match(/\/skills\/([a-z0-9-]+)\/SKILL\.md/i);
-    logTrace({
-      event: 'tool_call',
-      tool: toolName,
-      loaded_skill: m ? m[1] : null,
-    });
   });
 }

@@ -1,6 +1,6 @@
 /**
- * Contracts for the 4-bucket skill-trigger matrix and 4-axis trial scorecard
- * used to evaluate offline @gskills/core routing and live agent deliverables.
+ * Shared types for the 4-bucket skill-trigger and 4-axis trial scorecard eval suite
+ * (scripts/gskills-eval/). Harbor-compatible reward.json + grading.json + scorecard.json.
  */
 
 export const TRIGGER_BUCKETS = [
@@ -15,17 +15,21 @@ export type TriggerBucket = (typeof TRIGGER_BUCKETS)[number];
 export interface GskillsEvalPrompt {
   id: string;
   bucket: TriggerBucket;
+  /** True for explicit, implicit, contextual_noisy; false for negative_control. */
   should_trigger: boolean;
-  domain: string;
+  /** Acceptable primary target skill slug(s) for positive prompts; empty for negative controls. */
+  expected_skills: readonly string[];
+  /** Composable required helper slug(s) that must accompany the primary skill when applicable. */
+  expected_required_helpers?: readonly string[];
+  /** Realistic user prompt sent verbatim to the resolver or agent. */
   prompt: string;
-  /** Acceptable primary skill slugs for should_trigger: true prompts (empty for negative controls). */
-  expected_skills: string[];
-  /** Required composed helper slugs expected alongside the primary skill. */
-  expected_required_helpers?: string[];
-  /** Domain-adjacent skill that a negative-control prompt risks false-triggering. */
+  /** Short category note for error slicing (e.g. "qr-svg", "cron-ops", "coding-negative"). */
+  domain: string;
   near_miss_skill?: string;
   tags: string[];
 }
+
+export type SkillTriggerPrompt = GskillsEvalPrompt;
 
 export interface ResourceEnvelope {
   cpu_floor: number;
@@ -33,12 +37,6 @@ export interface ResourceEnvelope {
   mem_floor_mb: number;
   mem_ceiling_mb: number;
   timeout_s: number;
-}
-
-export interface VerifyRuntimeOptions {
-  /** Execution isolation for agent-authored code checks: 'docker' (--network none --read-only) or 'node-permission'. */
-  sandboxMode?: 'node-permission' | 'docker';
-  dockerImage?: string;
 }
 
 export interface GradingCheck {
@@ -50,17 +48,53 @@ export interface GradingCheck {
   limit?: number | string;
 }
 
-/** Multi-channel Harbor-compatible reward artifact emitted alongside binary pass. */
-export interface RewardJson {
+export interface VerifyRuntimeOptions {
+  /** 'docker' runs untrusted node scripts inside a throwaway --network none --read-only container;
+   *  'node-permission' uses Node 24 --permission --allow-fs-read=<stageDir> for keyless tests. */
+  sandboxMode?: 'docker' | 'node-permission';
+  dockerImage?: string;
+}
+
+export interface DeliverableTaskSpec {
+  id: string;
+  bucket: TriggerBucket;
+  should_trigger: boolean;
+  expected_skills: readonly string[];
+  expected_required_helpers?: readonly string[];
+  title: string;
+  instruction: string;
+  /** Workspace-relative deliverable paths staged into the separate verifier. */
+  deliverables: readonly string[];
+  /** Seed files copied into workspace before agent starts; verified untouched unless listed in deliverables. */
+  protected_files: readonly string[];
+  seed_files: Readonly<Record<string, string>>;
+  /** Immutable seed files copied into the separate verifier stage dir (e.g., trusted test files/data). */
+  verifier_support_files?: readonly string[];
+  /** Known-good artifact set (Harbor Oracle) that MUST score reward=1.0 in selftest. */
+  gold_files: Readonly<Record<string, string>>;
+  /** Known-broken artifact set (R152 planted bug) that MUST score pass=false on planted_bug_expected_check_id. */
+  planted_bug_files: Readonly<Record<string, string>>;
+  planted_bug_expected_check_id: string;
+  resource_envelope: ResourceEnvelope;
+  /** Separate artifact-only verifier executed solely on staged deliverables + immutable seed fixtures. */
+  verify: (stageDir: string, runtimeOpts?: VerifyRuntimeOptions) => GradingCheck[];
+}
+
+/** Harbor-compatible verifier/reward.json payload. */
+export interface HarborRewardJson {
+  schema: 'harbor-reward/1';
+  task_id: string;
   reward: number;
   pass: boolean;
+  overall_score: number;
   submission_exists: boolean;
   build_ok: boolean;
   checks_passed: number;
   checks_total: number;
-  overall_score: number;
+  verifier_infra_error: string | null;
 }
 
+/** Harbor-compatible verifier/grading.json payload. */
 export interface GradingJson {
   schema: 'gskills-eval-grading/1';
   task_id: string;
@@ -68,68 +102,47 @@ export interface GradingJson {
   staged_files: string[];
   missing_deliverables: string[];
   dropped_undeclared_files: string[];
-  reward: RewardJson;
+  verifier_infra_error: string | null;
   checks: GradingCheck[];
+  reward: HarborRewardJson;
 }
 
-export interface DeliverableTaskSpec {
-  id: string;
-  bucket: TriggerBucket;
-  should_trigger: boolean;
-  expected_skills: string[];
-  expected_required_helpers?: string[];
-  title: string;
-  /** Pure task prompt shown to the agent (zero grader hints). */
-  instruction: string;
-  /** Declared deliverable paths transferred to the isolated separate verifier. */
-  deliverables: string[];
-  /** Seeded files that the agent must not modify. */
-  protected_files: string[];
-  /** Read-only seeded verifier support files (e.g. unit test harness) staged from oracle seed, never agent workspace. */
-  verifier_support_files?: string[];
-  /** Clean starting workspace (no .git, no grader/oracle files). */
-  seed_files: Record<string, string>;
-  /** Verified gold oracle deliverables (must score 1.0 in keyless selftest). */
-  gold_files: Record<string, string>;
-  /** Realistic subtly broken deliverables (must score 0.0 on planted_bug_expected_check_id). */
-  planted_bug_files: Record<string, string>;
-  planted_bug_expected_check_id: string;
-  resource_envelope: ResourceEnvelope;
-  /** Deterministic verifier invoked ONLY against an isolated staging directory containing declared deliverables. */
-  verify: (stageDir: string, runtimeOpts?: VerifyRuntimeOptions) => GradingCheck[];
+export interface StyleHygieneResult {
+  stray_temp_files: string[];
+  protected_files_untouched: boolean;
+  modified_protected_files: string[];
+  deliverables_present: boolean;
+  hygiene_score: number;
 }
 
 export interface ProcessObservation {
   should_trigger: boolean;
   bucket: TriggerBucket;
-  expected_skills: string[];
-  expected_required_helpers: string[];
+  expected_skills: readonly string[];
+  expected_required_helpers: readonly string[];
+  /** True when a valid pre-turn resolver event was captured from host stdout on the gskills arm. */
   resolver_observed: boolean;
+  /** Non-null if the resolver extension threw an error during before_agent_start. */
   resolver_error: string | null;
   resolver_fired: boolean;
   resolver_top1: string | null;
-  resolver_matches: string[];
-  loaded_skills: string[];
+  resolver_matches: readonly string[];
+  /** Skill slugs mentioned in assistant tool calls (attempts, including failed reads). */
+  attempted_skills: readonly string[];
+  /** Skill slugs confirmed loaded via correlated successful tool results (isError === false). */
+  loaded_skills: readonly string[];
+  /** True when a non-error bash/read verification step followed the last write/edit call. */
   verified_before_finish: boolean;
   tool_calls: number;
-}
-
-export interface StyleHygieneResult {
-  clean_deliverables: boolean;
-  declared_present: number;
-  declared_total: number;
-  stray_temp_files: string[];
-  protected_files_untouched: boolean;
-  modified_protected_files: string[];
-  hygiene_score: number;
 }
 
 export type TrialErrorClass =
   | 'none'
   | 'model_failure'
+  | 'timeout'
+  | 'harness_error'
   | 'infra_error'
-  | 'cap_stopped'
-  | 'harness_error';
+  | 'cap_stopped';
 
 export interface EfficiencyObservation {
   turns: number;
@@ -141,14 +154,14 @@ export interface EfficiencyObservation {
   usd: number;
   infra_error: boolean;
   error_class: TrialErrorClass;
-  /** Paired plain-pass -> gskills-fail regression count (0 or 1 when paired & eligible; null when unpaired/ineligible). */
+  /** 1 if paired plain trial passed and gskills trial failed; 0 if paired and non-regressive; null if unpaired/ineligible. */
   regressive_flips: number | null;
   cpu_count: number;
   mem_mb: number;
   utc_timestamp: string;
 }
 
-/** Four-axis trial scorecard (Outcome, Process, Style/Hygiene, Efficiency). */
+/** Unified 4-axis trial scorecard. */
 export interface TrialScorecard {
   schema: 'gskills-eval-scorecard/1';
   trial_id: string;
@@ -156,7 +169,7 @@ export interface TrialScorecard {
   model: string;
   arm: 'plain' | 'gskills';
   bucket: TriggerBucket;
-  /** False when skipped after a prior cap stop before container launch. */
+  /** False when the trial was skipped before container launch (e.g., after an earlier cap_stopped). */
   executed: boolean;
   outcome: {
     pass: boolean;
@@ -175,6 +188,7 @@ export interface TrialScorecard {
     resolver_fired: boolean;
     resolver_top1: string | null;
     resolver_matches: string[];
+    attempted_skills: string[];
     loaded_skills: string[];
     expected_skills_hit: boolean;
     required_helpers_hit: boolean;
@@ -191,10 +205,12 @@ export interface TrialScorecard {
 export interface BucketSummary {
   bucket: TriggerBucket;
   should_trigger: boolean;
-  /** Total planned trials in this bucket. */
+  /** Total planned scorecards in this bucket (including skipped/cap_stopped/infra_error). */
   n_planned: number;
-  /** Eligible counted trials (executed, excluding cap_stopped, infra_error, and harness_error). */
+  /** Eligible outcome denominator (excludes cap_stopped and infra_error; keeps harness_error and timeout as fails). */
   n: number;
+  /** Eligible routing denominator (excludes cap_stopped, infra_error, and unhealthy gskills resolver trials). */
+  n_routing: number;
   pass_count: number;
   pass_rate: number | null;
   pass_wilson_95: [number, number] | null;
@@ -209,6 +225,7 @@ export interface BucketSummary {
   mean_wall_ms: number | null;
   cap_stopped_count: number;
   infra_error_count: number;
+  timeout_count: number;
   harness_error_count: number;
   regressive_flips_total: number | null;
 }

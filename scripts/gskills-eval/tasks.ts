@@ -12,10 +12,20 @@
  *     error-correction level, and UTF-8 byte-mode payload rather than trusting agent metadata JSON.
  */
 
+import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import type { DeliverableTaskSpec, GradingCheck, VerifyRuntimeOptions } from './types.ts';
+
+/** Raised when the separate verifier sandbox itself fails to start (e.g., Docker exit 125/126/127),
+ *  never when submitted agent code exits nonzero or times out. */
+export class VerifierInfraError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'VerifierInfraError';
+  }
+}
 
 function readText(stageDir: string, rel: string): string | null {
   const full = join(stageDir, rel);
@@ -32,59 +42,90 @@ function safeJson(raw: string | null): unknown | null {
   }
 }
 
+export function buildVerifierDockerArgs(
+  containerName: string,
+  stageDir: string,
+  dockerImage: string,
+  nodeArgs: string[],
+  uid = process.getuid?.() ?? 1000,
+  gid = process.getgid?.() ?? 1000,
+): string[] {
+  const absStage = resolve(stageDir);
+  return [
+    'run',
+    '--rm',
+    '--init',
+    '--name',
+    containerName,
+    '--network',
+    'none',
+    '--read-only',
+    '--cap-drop',
+    'ALL',
+    '--security-opt',
+    'no-new-privileges',
+    '--pids-limit',
+    '64',
+    '--tmpfs',
+    '/tmp:rw,noexec,nosuid,size=32m',
+    '--cpus',
+    '1',
+    '--memory',
+    '256m',
+    '--user',
+    `${uid}:${gid}`,
+    '-v',
+    `${absStage}:/stage:ro`,
+    '-w',
+    '/stage',
+    '-e',
+    'HOME=/tmp',
+    '-e',
+    'TMPDIR=/tmp',
+    '-e',
+    'TZ=UTC',
+    '-e',
+    'NO_COLOR=1',
+    '-e',
+    'CI=1',
+    '--entrypoint',
+    'node',
+    dockerImage,
+    '--permission',
+    '--allow-fs-read=/stage',
+    ...nodeArgs,
+  ];
+}
+
 export function runSandboxedNode(
   nodeArgs: string[],
   stageDir: string,
   runtimeOpts?: VerifyRuntimeOptions,
-): { status: number; stdout: string; stderr: string } {
+): { status: number; stdout: string; stderr: string; timedOut: boolean } {
   const absStage = resolve(stageDir);
   const pathEnv = process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin';
   if (runtimeOpts?.sandboxMode === 'docker') {
     const image = runtimeOpts.dockerImage ?? 'harness-eval/pi:dev';
-    const uid = process.getuid?.() ?? 1000;
-    const gid = process.getgid?.() ?? 1000;
-    const dockerArgs = [
-      'run',
-      '--rm',
-      '--init',
-      '--network',
-      'none',
-      '--read-only',
-      '--tmpfs',
-      '/tmp:rw,noexec,nosuid,size=32m',
-      '--cpus',
-      '1',
-      '--memory',
-      '256m',
-      '--user',
-      `${uid}:${gid}`,
-      '-v',
-      `${absStage}:/stage:ro`,
-      '-w',
-      '/stage',
-      '-e',
-      'HOME=/tmp',
-      '-e',
-      'TMPDIR=/tmp',
-      '-e',
-      'TZ=UTC',
-      '-e',
-      'NO_COLOR=1',
-      '-e',
-      'CI=1',
-      '--entrypoint',
-      'node',
-      image,
-      '--permission',
-      '--allow-fs-read=/stage',
-      ...nodeArgs,
-    ];
+    const containerName = 'he-gskills-grade-' + randomBytes(5).toString('hex');
+    const dockerArgs = buildVerifierDockerArgs(containerName, absStage, image, nodeArgs);
     const res = spawnSync('docker', dockerArgs, {
       encoding: 'utf8',
       timeout: 20_000,
       env: { PATH: pathEnv, HOME: process.env.HOME ?? '/tmp' },
     });
-    return { status: res.status ?? 1, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+    const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
+    const timedOut = errCode === 'ETIMEDOUT';
+    if (timedOut) {
+      spawnSync('docker', ['kill', containerName], { stdio: 'ignore', timeout: 5_000 });
+      spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 5_000 });
+      return { status: 124, stdout: res.stdout ?? '', stderr: (res.stderr ?? '') + '\nverifier sandbox timed out', timedOut: true };
+    }
+    if (res.error || res.status === 125 || res.status === 126 || res.status === 127) {
+      spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 5_000 });
+      const detail = res.error ? res.error.message : `docker exit ${res.status}: ${(res.stderr ?? '').trim().slice(0, 240)}`;
+      throw new VerifierInfraError('Docker verifier sandbox failed to start: ' + detail);
+    }
+    return { status: res.status ?? 1, stdout: res.stdout ?? '', stderr: res.stderr ?? '', timedOut: false };
   }
 
   const res = spawnSync(
@@ -104,7 +145,12 @@ export function runSandboxedNode(
       },
     },
   );
-  return { status: res.status ?? 1, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+  const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
+  const timedOut = errCode === 'ETIMEDOUT';
+  if (res.error && !timedOut) {
+    throw new VerifierInfraError('Node verifier sandbox failed to start: ' + res.error.message);
+  }
+  return { status: timedOut ? 124 : (res.status ?? 1), stdout: res.stdout ?? '', stderr: res.stderr ?? '', timedOut };
 }
 
 // Verified Version-4 Level-H QR module bitmap (33x33) encoding "https://example.org/checkin"
@@ -183,102 +229,350 @@ export interface DecodedQrSvg {
   payload?: string | null;
 }
 
-/** Deterministic offline QR SVG geometry + byte-mode decoder (supports <path> and <rect> modules). */
-export function decodeQrSvg(svgText: string): DecodedQrSvg {
-  const vb = svgText.match(/viewBox\s*=\s*["']([^"']+)["']/i);
-  if (!vb) return { ok: false, reason: 'missing viewBox' };
-  const nums = vb[1].trim().split(/[\s,]+/).map(Number);
-  if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n))) return { ok: false, reason: 'invalid viewBox' };
-  const [vx, vy, vw, vh] = nums;
-  if (vw <= 0 || Math.abs(vw - vh) > 1e-6) return { ok: false, reason: 'non-square viewBox' };
+// GF(256) arithmetic with QR primitive polynomial x^8 + x^4 + x^3 + x^2 + 1 (0x11d)
+const GF_EXP = new Uint8Array(512);
+const GF_LOG = new Uint8Array(256);
+{
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    GF_EXP[i] = x;
+    GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+}
+function gfMul(a: number, b: number): number {
+  if (a === 0 || b === 0) return 0;
+  return GF_EXP[GF_LOG[a] + GF_LOG[b]];
+}
+function verifyRsBlockSyndromes(block: readonly number[], ecCount: number): boolean {
+  for (let j = 0; j < ecCount; j++) {
+    let syn = 0;
+    const root = GF_EXP[j];
+    for (let i = 0; i < block.length; i++) {
+      syn = gfMul(syn, root) ^ block[i];
+    }
+    if (syn !== 0) return false;
+  }
+  return true;
+}
 
-  const rects: Array<[number, number, number, number]> = [];
-  const bgFills = /^#?(?:fff|ffffff|white)|none$/i;
-  for (const m of svgText.matchAll(/<rect\b([^>]*)\/?>/gi)) {
-    const attrs = m[1];
-    const fill = (attrs.match(/fill\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '';
-    if (bgFills.test(fill.trim())) continue;
-    const wRaw = (attrs.match(/width\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '';
-    const hRaw = (attrs.match(/height\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '';
-    if (wRaw.includes('%') || hRaw.includes('%')) continue;
-    const x = Number((attrs.match(/\bx\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '0');
-    const y = Number((attrs.match(/\by\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '0');
-    const w = Number(wRaw);
-    const h = Number(hRaw);
-    if (Number.isFinite(x) && Number.isFinite(y) && w > 0 && h > 0 && w < vw * 0.9) {
-      rects.push([x - vx, y - vy, w, h]);
+function bchFormatCodeword(fiveBits: number): number {
+  let d = fiveBits << 10;
+  const poly = 0x537;
+  for (let i = 4; i >= 0; i--) {
+    if (d & (1 << (i + 10))) d ^= poly << i;
+  }
+  return ((fiveBits << 10) | d) ^ 0x5412;
+}
+function popcount15(n: number): number {
+  let c = 0;
+  for (let v = n & 0x7fff; v > 0; v &= v - 1) c++;
+  return c;
+}
+function decodeFormatBch(rawBits: number): { ok: boolean; ecCode: number; mask: number; dist: number } {
+  let best = -1;
+  let bestDist = 99;
+  for (let f = 0; f < 32; f++) {
+    const dist = popcount15(rawBits ^ bchFormatCodeword(f));
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = f;
     }
   }
-  for (const m of svgText.matchAll(/<path\b([^>]*)\/?>/gi)) {
-    const attrs = m[1];
-    const fill = (attrs.match(/fill\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '';
-    if (bgFills.test(fill.trim())) continue;
-    const d = (attrs.match(/\bd\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '';
-    let cx = 0;
-    let cy = 0;
-    const tokens = d.match(/[a-zA-Z]|-?\d*\.?\d+/g) ?? [];
-    let i = 0;
-    while (i < tokens.length) {
-      const cmd = tokens[i++];
-      if (cmd === 'M' || cmd === 'm') {
-        const nx = Number(tokens[i++]);
-        const ny = Number(tokens[i++]);
-        cx = cmd === 'M' ? nx : cx + nx;
-        cy = cmd === 'M' ? ny : cy + ny;
-        if (tokens[i] === 'h' && tokens[i + 2] === 'v') {
-          const w = Number(tokens[i + 1]);
-          const h = Number(tokens[i + 3]);
-          if (w > 0 && h > 0) rects.push([cx - vx, cy - vy, w, h]);
-        } else if (tokens[i] === 'v' && tokens[i + 2] === 'h') {
-          const h = Number(tokens[i + 1]);
-          const w = Number(tokens[i + 3]);
-          if (w > 0 && h > 0) rects.push([cx - vx, cy - vy, w, h]);
-        } else if (tokens[i] === 'H' && tokens[i + 2] === 'V') {
-          const w = Number(tokens[i + 1]) - cx;
-          const h = Number(tokens[i + 3]) - cy;
-          if (w > 0 && h > 0) rects.push([cx - vx, cy - vy, w, h]);
+  if (best < 0 || bestDist > 3) return { ok: false, ecCode: 0, mask: 0, dist: bestDist };
+  return { ok: true, ecCode: (best >> 3) & 3, mask: best & 7, dist: bestDist };
+}
+
+function getSvgAttr(attrs: string, name: string): string | null {
+  const re = new RegExp(`(?:^|[\\s])${name}\\s*=\\s*["']([^"']+)["']`, 'i');
+  const m = attrs.match(re);
+  return m ? m[1].trim() : null;
+}
+
+function isDarkPaint(val: string | null): boolean {
+  if (!val) return false;
+  const v = val.trim().toLowerCase();
+  if (!v || v === 'none' || v === 'transparent' || v === 'white' || v === '#fff' || v === '#ffffff') return false;
+  if (v === 'black' || v === '#000' || v === '#000000' || v === 'currentcolor') return true;
+  const hex3 = v.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/);
+  if (hex3) {
+    const lum = parseInt(hex3[1], 16) * 17 + parseInt(hex3[2], 16) * 17 + parseInt(hex3[3], 16) * 17;
+    return lum < 384;
+  }
+  const hex6 = v.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/);
+  if (hex6) {
+    const lum = parseInt(hex6[1], 16) + parseInt(hex6[2], 16) + parseInt(hex6[3], 16);
+    return lum < 384;
+  }
+  const rgb = v.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/);
+  if (rgb) return Number(rgb[1]) + Number(rgb[2]) + Number(rgb[3]) < 384;
+  return true;
+}
+
+function parseStyleAttr(attrs: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const st = getSvgAttr(attrs, 'style');
+  if (!st) return out;
+  for (const part of st.split(';')) {
+    const idx = part.indexOf(':');
+    if (idx > 0) out[part.slice(0, idx).trim().toLowerCase()] = part.slice(idx + 1).trim();
+  }
+  return out;
+}
+
+function extractRectsFromPath(
+  d: string,
+  hasDarkFill: boolean,
+  hasDarkStroke: boolean,
+  strokeWidth: number,
+  ox: number,
+  oy: number,
+  rects: Array<[number, number, number, number]>,
+): void {
+  const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) ?? [];
+  let i = 0;
+  let cx = 0;
+  let cy = 0;
+  let sx = 0;
+  let sy = 0;
+  let cmd = '';
+  let poly: Array<[number, number]> = [];
+
+  const flushPoly = (): void => {
+    if (!hasDarkFill || poly.length < 3) {
+      poly = [];
+      return;
+    }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [px, py] of poly) {
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
+    }
+    const isAxisAligned = poly.every(([px, py], idx) => {
+      const [nx, ny] = poly[(idx + 1) % poly.length];
+      return Math.abs(px - nx) < 1e-6 || Math.abs(py - ny) < 1e-6;
+    });
+    if (isAxisAligned && poly.length <= 5 && maxX > minX && maxY > minY) {
+      rects.push([minX + ox, minY + oy, maxX - minX, maxY - minY]);
+    } else if (maxX > minX && maxY > minY) {
+      const ys = [...new Set(poly.map((pt) => pt[1]))].sort((a, b) => a - b);
+      for (let yi = 0; yi + 1 < ys.length; yi++) {
+        const yMid = (ys[yi] + ys[yi + 1]) / 2;
+        const xs: number[] = [];
+        for (let k = 0; k < poly.length; k++) {
+          const [x1, y1] = poly[k];
+          const [x2, y2] = poly[(k + 1) % poly.length];
+          if ((y1 <= yMid && y2 > yMid) || (y2 <= yMid && y1 > yMid)) {
+            xs.push(x1 + ((yMid - y1) * (x2 - x1)) / (y2 - y1));
+          }
+        }
+        xs.sort((a, b) => a - b);
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+          if (xs[k + 1] > xs[k]) rects.push([xs[k] + ox, ys[yi] + oy, xs[k + 1] - xs[k], ys[yi + 1] - ys[yi]]);
         }
       }
     }
-  }
-  if (rects.length < 50) return { ok: false, reason: 'too few dark modules: ' + rects.length };
+    poly = [];
+  };
 
-  let unit = Infinity;
-  for (const [, , w, h] of rects) {
-    if (w > 0 && w < unit) unit = w;
-    if (h > 0 && h < unit) unit = h;
-  }
-  const totalCells = Math.round(vw / unit);
-  if (totalCells < 21 || totalCells > 177) return { ok: false, reason: 'invalid grid size ' + totalCells };
+  const emitStrokeSeg = (x1: number, y1: number, x2: number, y2: number): void => {
+    if (!hasDarkStroke || strokeWidth <= 0) return;
+    const hw = strokeWidth / 2;
+    if (Math.abs(y1 - y2) < 1e-6 && Math.abs(x2 - x1) > 1e-6) {
+      rects.push([Math.min(x1, x2) + ox, y1 - hw + oy, Math.abs(x2 - x1), strokeWidth]);
+    } else if (Math.abs(x1 - x2) < 1e-6 && Math.abs(y2 - y1) > 1e-6) {
+      rects.push([x1 - hw + ox, Math.min(y1, y2) + oy, strokeWidth, Math.abs(y2 - y1)]);
+    }
+  };
 
-  const full = Array.from({ length: totalCells }, () => new Uint8Array(totalCells));
-  let minX = totalCells;
-  let minY = totalCells;
-  let maxX = -1;
-  let maxY = -1;
-  for (const [rx, ry, rw, rh] of rects) {
-    const x0 = Math.round(rx / unit);
-    const y0 = Math.round(ry / unit);
-    const x1 = Math.round((rx + rw) / unit);
-    const y1 = Math.round((ry + rh) / unit);
-    for (let y = Math.max(0, y0); y < Math.min(totalCells, y1); y++) {
-      for (let x = Math.max(0, x0); x < Math.min(totalCells, x1); x++) {
-        full[y][x] = 1;
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (x > maxX) maxX = x;
-        if (y > maxY) maxY = y;
+  const nextNum = (): number => Number(tokens[i++]);
+  while (i < tokens.length) {
+    if (/^[a-zA-Z]$/.test(tokens[i])) {
+      cmd = tokens[i++];
+      if (cmd === 'Z' || cmd === 'z') {
+        emitStrokeSeg(cx, cy, sx, sy);
+        cx = sx;
+        cy = sy;
+        flushPoly();
+        continue;
       }
+    }
+    if (cmd === 'M' || cmd === 'm') {
+      flushPoly();
+      const nx = nextNum();
+      const ny = nextNum();
+      cx = cmd === 'M' ? nx : cx + nx;
+      cy = cmd === 'M' ? ny : cy + ny;
+      sx = cx;
+      sy = cy;
+      poly.push([cx, cy]);
+      cmd = cmd === 'M' ? 'L' : 'l';
+    } else if (cmd === 'L' || cmd === 'l') {
+      const nx = nextNum();
+      const ny = nextNum();
+      const tx = cmd === 'L' ? nx : cx + nx;
+      const ty = cmd === 'L' ? ny : cy + ny;
+      emitStrokeSeg(cx, cy, tx, ty);
+      cx = tx;
+      cy = ty;
+      poly.push([cx, cy]);
+    } else if (cmd === 'H' || cmd === 'h') {
+      const v = nextNum();
+      const tx = cmd === 'H' ? v : cx + v;
+      emitStrokeSeg(cx, cy, tx, cy);
+      cx = tx;
+      poly.push([cx, cy]);
+    } else if (cmd === 'V' || cmd === 'v') {
+      const v = nextNum();
+      const ty = cmd === 'V' ? v : cy + v;
+      emitStrokeSeg(cx, cy, cx, ty);
+      cy = ty;
+      poly.push([cx, cy]);
+    } else {
+      break;
+    }
+  }
+  flushPoly();
+}
+
+/** Deterministic offline QR SVG rasterizer + BCH(15,5) format & Reed-Solomon ECC validator.
+ *  Supports <rect>, <defs>/<use>, <line>, filled <path>, and stroked horizontal/vertical <path> runs. */
+export function decodeQrSvg(svgText: string): DecodedQrSvg {
+  if (/(?:href|xlink:href)\s*=\s*["']\s*https?:/i.test(svgText)) {
+    return { ok: false, reason: 'external href forbidden in offline SVG badge' };
+  }
+  const vbMatch = svgText.match(/viewBox\s*=\s*["']([^"']+)["']/i);
+  if (!vbMatch) return { ok: false, reason: 'missing viewBox' };
+  const vb = vbMatch[1].trim().split(/[\s,]+/).map(Number);
+  if (vb.length !== 4 || vb.some((n) => !Number.isFinite(n)) || vb[2] <= 0 || vb[3] <= 0) {
+    return { ok: false, reason: 'invalid viewBox' };
+  }
+  const [vx, vy, vw, vh] = vb;
+  if (Math.abs(vw - vh) > 0.01) return { ok: false, reason: 'non-square viewBox' };
+
+  const defsMap = new Map<string, Array<[number, number, number, number]>>();
+  const defsBody = [...svgText.matchAll(/<defs\b[^>]*>([\s\S]*?)<\/defs>/gi)].map((m) => m[1]).join('\n');
+  for (const m of defsBody.matchAll(/<rect\b([^>]*)\/?>/gi)) {
+    const id = getSvgAttr(m[1], 'id');
+    if (!id) continue;
+    const x = Number(getSvgAttr(m[1], 'x') ?? 0);
+    const y = Number(getSvgAttr(m[1], 'y') ?? 0);
+    const w = Number(getSvgAttr(m[1], 'width') ?? 0);
+    const h = Number(getSvgAttr(m[1], 'height') ?? 0);
+    if (w > 0 && h > 0) defsMap.set(id, [[x, y, w, h]]);
+  }
+  for (const m of defsBody.matchAll(/<path\b([^>]*)\/?>/gi)) {
+    const id = getSvgAttr(m[1], 'id');
+    const d = getSvgAttr(m[1], 'd');
+    if (!id || !d) continue;
+    const tmpRects: Array<[number, number, number, number]> = [];
+    extractRectsFromPath(d, true, false, 0, 0, 0, tmpRects);
+    if (tmpRects.length > 0) defsMap.set(id, tmpRects);
+  }
+
+  const renderSvg = svgText.replace(/<defs\b[^>]*>[\s\S]*?<\/defs>/gi, '');
+  const rects: Array<[number, number, number, number]> = [];
+
+  for (const m of renderSvg.matchAll(/<rect\b([^>]*)\/?>/gi)) {
+    const attrs = m[1];
+    const style = parseStyleAttr(attrs);
+    const fill = getSvgAttr(attrs, 'fill') ?? style.fill ?? 'black';
+    if (!isDarkPaint(fill)) continue;
+    const x = Number(getSvgAttr(attrs, 'x') ?? 0);
+    const y = Number(getSvgAttr(attrs, 'y') ?? 0);
+    const w = Number(getSvgAttr(attrs, 'width') ?? 0);
+    const h = Number(getSvgAttr(attrs, 'height') ?? 0);
+    if (w > 0 && h > 0 && !(w >= vw * 0.99 && h >= vh * 0.99)) {
+      rects.push([x - vx, y - vy, w, h]);
     }
   }
 
-  const border = Math.min(minX, minY, totalCells - 1 - maxX, totalCells - 1 - maxY);
-  const size = maxX - minX + 1;
-  if (size !== maxY - minY + 1 || size < 21 || (size - 17) % 4 !== 0) {
+  for (const m of renderSvg.matchAll(/<use\b([^>]*)\/?>/gi)) {
+    const attrs = m[1];
+    const style = parseStyleAttr(attrs);
+    const fill = getSvgAttr(attrs, 'fill') ?? style.fill ?? 'black';
+    if (!isDarkPaint(fill)) continue;
+    const href = getSvgAttr(attrs, 'href') ?? getSvgAttr(attrs, 'xlink:href') ?? '';
+    const refId = href.startsWith('#') ? href.slice(1) : '';
+    const prims = defsMap.get(refId);
+    if (!prims) continue;
+    const ux = Number(getSvgAttr(attrs, 'x') ?? 0);
+    const uy = Number(getSvgAttr(attrs, 'y') ?? 0);
+    for (const [rx, ry, rw, rh] of prims) {
+      rects.push([ux + rx - vx, uy + ry - vy, rw, rh]);
+    }
+  }
+
+  for (const m of renderSvg.matchAll(/<line\b([^>]*)\/?>/gi)) {
+    const attrs = m[1];
+    const style = parseStyleAttr(attrs);
+    const stroke = getSvgAttr(attrs, 'stroke') ?? style.stroke ?? null;
+    if (!isDarkPaint(stroke)) continue;
+    const sw = Number(getSvgAttr(attrs, 'stroke-width') ?? style['stroke-width'] ?? 1);
+    const x1 = Number(getSvgAttr(attrs, 'x1') ?? 0);
+    const y1 = Number(getSvgAttr(attrs, 'y1') ?? 0);
+    const x2 = Number(getSvgAttr(attrs, 'x2') ?? 0);
+    const y2 = Number(getSvgAttr(attrs, 'y2') ?? 0);
+    if (Math.abs(y1 - y2) < 1e-6 && Math.abs(x2 - x1) > 0) {
+      rects.push([Math.min(x1, x2) - vx, y1 - sw / 2 - vy, Math.abs(x2 - x1), sw]);
+    } else if (Math.abs(x1 - x2) < 1e-6 && Math.abs(y2 - y1) > 0) {
+      rects.push([x1 - sw / 2 - vx, Math.min(y1, y2) - vy, sw, Math.abs(y2 - y1)]);
+    }
+  }
+
+  for (const m of renderSvg.matchAll(/<path\b([^>]*)\/?>/gi)) {
+    const attrs = m[1];
+    const style = parseStyleAttr(attrs);
+    const d = getSvgAttr(attrs, 'd');
+    if (!d) continue;
+    const fillAttr = getSvgAttr(attrs, 'fill') ?? style.fill ?? (getSvgAttr(attrs, 'stroke') || style.stroke ? 'none' : 'black');
+    const strokeAttr = getSvgAttr(attrs, 'stroke') ?? style.stroke ?? null;
+    const sw = Number(getSvgAttr(attrs, 'stroke-width') ?? style['stroke-width'] ?? 1);
+    const hasDarkFill = isDarkPaint(fillAttr);
+    const hasDarkStroke = isDarkPaint(strokeAttr);
+    if (!hasDarkFill && !hasDarkStroke) continue;
+    extractRectsFromPath(d, hasDarkFill, hasDarkStroke, sw, -vx, -vy, rects);
+  }
+
+  if (rects.length < 30) return { ok: false, reason: 'too few dark modules: ' + rects.length };
+
+  let minRx = Infinity, minRy = Infinity, maxRx = -Infinity, maxRy = -Infinity;
+  let minDim = Infinity;
+  for (const [rx, ry, rw, rh] of rects) {
+    if (rx < minRx) minRx = rx;
+    if (ry < minRy) minRy = ry;
+    if (rx + rw > maxRx) maxRx = rx + rw;
+    if (ry + rh > maxRy) maxRy = ry + rh;
+    if (rw > 1e-4 && rw < minDim) minDim = rw;
+    if (rh > 1e-4 && rh < minDim) minDim = rh;
+  }
+  const darkW = maxRx - minRx;
+  const darkH = maxRy - minRy;
+  if (Math.abs(darkW - darkH) > minDim * 0.5) {
+    return { ok: false, reason: 'non-square dark symbol bounds' };
+  }
+  const unit = minDim;
+  const size = Math.round(darkW / unit);
+  if (size < 21 || size > 177 || (size - 17) % 4 !== 0) {
     return { ok: false, reason: 'invalid QR symbol dimension ' + size };
   }
+  const border = Math.floor(Math.min(minRx, minRy, vw - maxRx, vh - maxRy) / unit + 1e-4);
   const version = (size - 17) / 4;
-  const mod = Array.from({ length: size }, (_, y) => full[minY + y].slice(minX, minX + size));
+
+  const mod = Array.from({ length: size }, () => new Uint8Array(size));
+  for (const [rx, ry, rw, rh] of rects) {
+    const x0 = Math.max(0, Math.floor((rx - minRx) / unit + 0.25));
+    const y0 = Math.max(0, Math.floor((ry - minRy) / unit + 0.25));
+    const x1 = Math.min(size, Math.ceil((rx + rw - minRx) / unit - 0.25));
+    const y1 = Math.min(size, Math.ceil((ry + rh - minRy) / unit - 0.25));
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) mod[y][x] = 1;
+    }
+  }
 
   const checkFinder = (ox: number, oy: number): boolean => {
     for (let dy = 0; dy < 7; dy++) {
@@ -300,17 +594,19 @@ export function decodeQrSvg(svgText: string): DecodedQrSvg {
     if (mod[6][i] !== want || mod[i][6] !== want) return { ok: false, reason: 'invalid timing pattern at ' + i };
   }
 
-  const fmtCoords: Array<[number, number]> = [
+  const fmtCoords1: Array<[number, number]> = [
     [0, 8], [1, 8], [2, 8], [3, 8], [4, 8], [5, 8], [7, 8], [8, 8],
     [8, 7], [8, 5], [8, 4], [8, 3], [8, 2], [8, 1], [8, 0],
   ];
-  let fmtBits = 0;
-  for (const [x, y] of fmtCoords) fmtBits = (fmtBits << 1) | mod[y][x];
-  const unmaskedFmt = fmtBits ^ 0x5412;
-  const ecCode = (unmaskedFmt >> 13) & 3;
-  const mask = (unmaskedFmt >> 10) & 7;
+  let fmtBits1 = 0;
+  for (const [x, y] of fmtCoords1) fmtBits1 = (fmtBits1 << 1) | mod[y][x];
+  const fmt1 = decodeFormatBch(fmtBits1);
+  if (!fmt1.ok || fmt1.dist > 0) {
+    return { ok: false, reason: 'invalid BCH(15,5) format info (dist=' + fmt1.dist + ')' };
+  }
   const ecMap: Record<number, string> = { 1: 'L', 0: 'M', 3: 'Q', 2: 'H' };
-  const level = ecMap[ecCode] ?? 'UNKNOWN';
+  const level = ecMap[fmt1.ecCode] ?? 'UNKNOWN';
+  const mask = fmt1.mask;
 
   const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
   const markRect = (x0: number, y0: number, w: number, h: number): void => {
@@ -374,28 +670,35 @@ export function decodeQrSvg(svgText: string): DecodedQrSvg {
     codewords.push(b);
   }
 
-  const BLOCKS: Record<string, [number, number, number]> = {
-    '1-L': [1, 19, 0], '1-M': [1, 16, 0], '1-Q': [1, 13, 0], '1-H': [1, 9, 0],
-    '2-L': [1, 34, 0], '2-M': [1, 28, 0], '2-Q': [1, 22, 0], '2-H': [1, 16, 0],
-    '3-L': [1, 55, 0], '3-M': [1, 44, 0], '3-Q': [2, 17, 0], '3-H': [2, 13, 0],
-    '4-L': [1, 80, 0], '4-M': [2, 32, 0], '4-Q': [2, 24, 0], '4-H': [4, 9, 0],
-    '5-L': [1, 108, 0], '5-M': [2, 43, 0], '5-Q': [4, 15, 2], '5-H': [4, 11, 2],
-    '6-L': [2, 68, 0], '6-M': [4, 27, 0], '6-Q': [4, 19, 0], '6-H': [4, 15, 0],
+  const BLOCKS: Record<string, [number, number, number, number]> = {
+    '1-L': [1, 19, 0, 7], '1-M': [1, 16, 0, 10], '1-Q': [1, 13, 0, 13], '1-H': [1, 9, 0, 17],
+    '2-L': [1, 34, 0, 10], '2-M': [1, 28, 0, 16], '2-Q': [1, 22, 0, 22], '2-H': [1, 16, 0, 28],
+    '3-L': [1, 55, 0, 15], '3-M': [1, 44, 0, 26], '3-Q': [2, 17, 0, 18], '3-H': [2, 13, 0, 22],
+    '4-L': [1, 80, 0, 20], '4-M': [2, 32, 0, 18], '4-Q': [2, 24, 0, 26], '4-H': [4, 9, 0, 16],
+    '5-L': [1, 108, 0, 26], '5-M': [2, 43, 0, 24], '5-Q': [4, 15, 2, 18], '5-H': [4, 11, 2, 22],
+    '6-L': [2, 68, 0, 18], '6-M': [4, 27, 0, 16], '6-Q': [4, 19, 0, 24], '6-H': [4, 15, 0, 28],
   };
   const blk = BLOCKS[`${version}-${level}`];
-  let dataBytes = codewords;
-  if (blk) {
-    const [nb, shortLen, longCount] = blk;
-    const shortCount = nb - longCount;
-    const blocks: number[][] = Array.from({ length: nb }, () => []);
-    let idx = 0;
-    for (let col = 0; col < shortLen; col++) {
-      for (let b = 0; b < nb; b++) blocks[b].push(codewords[idx++] ?? 0);
+  if (!blk) return { ok: false, reason: `unsupported QR version/level ${version}-${level}` };
+  const [nb, shortLen, longCount, ecPerBlock] = blk;
+  const shortCount = nb - longCount;
+  const dataBlocks: number[][] = Array.from({ length: nb }, () => []);
+  let idx = 0;
+  for (let col = 0; col < shortLen; col++) {
+    for (let b = 0; b < nb; b++) dataBlocks[b].push(codewords[idx++] ?? 0);
+  }
+  for (let b = shortCount; b < nb; b++) dataBlocks[b].push(codewords[idx++] ?? 0);
+  const fullBlocks: number[][] = dataBlocks.map((db) => [...db]);
+  for (let col = 0; col < ecPerBlock; col++) {
+    for (let b = 0; b < nb; b++) fullBlocks[b].push(codewords[idx++] ?? 0);
+  }
+  for (let b = 0; b < nb; b++) {
+    if (!verifyRsBlockSyndromes(fullBlocks[b], ecPerBlock)) {
+      return { ok: false, reason: `Reed-Solomon ECC verification failed on block ${b}` };
     }
-    for (let b = shortCount; b < nb; b++) blocks[b].push(codewords[idx++] ?? 0);
-    dataBytes = blocks.flat();
   }
 
+  const dataBytes = dataBlocks.flat();
   const dataBits: number[] = [];
   for (const byte of dataBytes) {
     for (let k = 7; k >= 0; k--) dataBits.push((byte >> k) & 1);
@@ -420,7 +723,6 @@ export function decodeQrSvg(svgText: string): DecodedQrSvg {
   }
   return { ok: true, version, size, border, level, payload };
 }
-
 const SEED_README_CLI = [
   '#!/usr/bin/env node',
   "import { createHash } from 'node:crypto';",
@@ -1042,7 +1344,7 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
     resource_envelope: { cpu_floor: 1, cpu_ceiling: 3, mem_floor_mb: 512, mem_ceiling_mb: 1536, timeout_s: 300 },
     verify(stageDir) {
       const doc = safeJson(readText(stageDir, 'out/pipeline.excalidraw')) as Record<string, unknown> | null;
-      const elements = Array.isArray(doc?.elements) ? (doc.elements as Array<Record<string, unknown>>) : [];
+      const elements = Array.isArray(doc?.elements) ? doc.elements.filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object')) : [];
       const checks: GradingCheck[] = [];
       const schemaOk = doc?.type === 'excalidraw' && doc?.version === 2 && elements.length >= 7;
       checks.push({ id: 'diagram_excalidraw_schema', passed: schemaOk, severity: 'required', detail: 'elements=' + elements.length, measured: elements.length, limit: '>=7' });
@@ -1127,14 +1429,15 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
           const sb = (a.startBinding as { elementId?: string } | undefined)?.elementId;
           const eb = (a.endBinding as { elementId?: string } | undefined)?.elementId;
           if (sb && eb) return sb === srcBox.id && eb === dstBox.id;
-          const pts = Array.isArray(a.points) ? (a.points as Array<[number, number]>) : [];
-          if (pts.length < 2) return false;
+          const pts = Array.isArray(a.points) ? a.points : [];
+          if (pts.length < 2 || !Array.isArray(pts[0]) || !Array.isArray(pts[pts.length - 1])) return false;
           const ax = Number(a.x ?? 0);
           const ay = Number(a.y ?? 0);
-          const p0x = ax + Number(pts[0][0] ?? 0);
-          const p0y = ay + Number(pts[0][1] ?? 0);
-          const p1x = ax + Number(pts[pts.length - 1][0] ?? 0);
-          const p1y = ay + Number(pts[pts.length - 1][1] ?? 0);
+          const p0x = ax + Number(pts[0][0] ?? NaN);
+          const p0y = ay + Number(pts[0][1] ?? NaN);
+          const p1x = ax + Number(pts[pts.length - 1][0] ?? NaN);
+          const p1y = ay + Number(pts[pts.length - 1][1] ?? NaN);
+          if (![p0x, p0y, p1x, p1y].every(Number.isFinite)) return false;
           return pointNearBox(p0x, p0y, srcBox) && pointNearBox(p1x, p1y, dstBox);
         });
         if (!connected) missingEdges.push(`${srcLabel}->${dstLabel}`);
@@ -1204,7 +1507,7 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
       });
       const hasNonblockLocks =
         jobLines.length >= 3 &&
-        jobLines.every((l) => /\bflock\b/.test(l) && /(?:^|\s)(?:-[a-zA-Z]*n[a-zA-Z]*|--nonblock)\b/.test(l));
+        jobLines.every((l) => /\bflock\s+(?:-\w*n\w*|--nonblock)\b/.test(l));
       checks.push({
         id: 'cron_flock_overlap_guards',
         passed: hasNonblockLocks,

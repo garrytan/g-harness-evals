@@ -177,6 +177,7 @@ export async function runGskillsEvalSelftest(): Promise<SelftestReport> {
         resolver_fired: true,
         resolver_top1: 'readme-craft',
         resolver_matches: ['readme-craft'],
+        attempted_skills: ['readme-craft'],
         loaded_skills: ['readme-craft'],
         verified_before_finish: true,
         tool_calls: 3,
