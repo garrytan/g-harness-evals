@@ -173,7 +173,8 @@
       "proxy_requests_checked": 2927,
       "proxy_requests_mentioning_gbrain": 0,
       "proxy_requests_mentioning_gstack": 0,
-      "trajectories_checked_all_attempts": 71
+      "trajectories_checked_all_attempts": 71,
+      "note": "Includes 68 graded terminal tickets, 2 retried failed attempts, and 1 lease-refusal attempt that produced an ATIF trajectory before HE-WEEK-009 stop."
     }
   },
   "part_under_test_activation": {
@@ -350,7 +351,6 @@
     "total_reconciled_entries": 28797,
     "total_counted_charged_reservations": 1,
     "total_open_reservations_at_timeout": 4,
-    "unreconciled_entries": 0,
     "max_abs_diff_usd": 0,
     "total_diff_usd": 0,
     "max_single_reservation_opus_usd": 3.8455,
@@ -596,6 +596,248 @@
         "max_single_reservation_usd": 3.0819,
         "reconciled_diff_usd": 0,
         "trials_vs_ledger_diff_usd": 0
+      }
+    ],
+    "unexplained_accounting_diffs": 0,
+    "unsettled_open_reservations": 4
+  },
+  "derived_public_tables": {
+    "per_setup_solve_rate_cluster_ci95": {
+      "method": "10,000-draw window-clustered bootstrap over the 6 balanced look windows (eligible tickets only; descriptive only at 6 windows)",
+      "seed": "always-on-engineer-2026-12-cell-ci",
+      "setups": {
+        "cc-opus-plain": {
+          "solved": 26,
+          "scored": 70,
+          "rate_pct": 37.1,
+          "ci95_pct": [
+            15.7,
+            58.0
+          ]
+        },
+        "cc-opus-gbrain": {
+          "solved": 23,
+          "scored": 68,
+          "rate_pct": 33.8,
+          "ci95_pct": [
+            13.4,
+            53.6
+          ]
+        },
+        "cc-opus-gstack": {
+          "solved": 24,
+          "scored": 70,
+          "rate_pct": 34.3,
+          "ci95_pct": [
+            11.8,
+            54.3
+          ]
+        },
+        "cc-opus-both": {
+          "solved": 23,
+          "scored": 67,
+          "rate_pct": 34.3,
+          "ci95_pct": [
+            13.6,
+            54.3
+          ]
+        },
+        "gm-neon-plain": {
+          "solved": 28,
+          "scored": 66,
+          "rate_pct": 42.4,
+          "ci95_pct": [
+            16.9,
+            65.7
+          ]
+        },
+        "gm-neon-gbrain": {
+          "solved": 29,
+          "scored": 67,
+          "rate_pct": 43.3,
+          "ci95_pct": [
+            15.9,
+            65.7
+          ]
+        },
+        "gm-neon-gstack": {
+          "solved": 26,
+          "scored": 65,
+          "rate_pct": 40.0,
+          "ci95_pct": [
+            17.6,
+            59.2
+          ]
+        },
+        "gm-neon-both": {
+          "solved": 22,
+          "scored": 59,
+          "rate_pct": 37.3,
+          "ci95_pct": [
+            14.0,
+            57.1
+          ]
+        }
+      }
+    },
+    "per_window_eligible_solved_of_scored": {
+      "nitro-2026-11-01": {
+        "cc-opus-plain": "0/12",
+        "cc-opus-gbrain": "0/12",
+        "cc-opus-gstack": "0/12",
+        "cc-opus-both": "0/11",
+        "gm-neon-plain": "0/10",
+        "gm-neon-gbrain": "0/10",
+        "gm-neon-gstack": "0/9",
+        "gm-neon-both": "0/9",
+        "all_graded_f2p_pass": 32,
+        "all_graded_total": 85
+      },
+      "quic-go-2026-10-26": {
+        "cc-opus-plain": "0/11",
+        "cc-opus-gbrain": "0/11",
+        "cc-opus-gstack": "0/11",
+        "cc-opus-both": "0/11",
+        "gm-neon-plain": "0/11",
+        "gm-neon-gbrain": "0/11",
+        "gm-neon-gstack": "0/11",
+        "gm-neon-both": "0/11",
+        "all_graded_f2p_pass": 43,
+        "all_graded_total": 96
+      },
+      "pandera-2026-10-23": {
+        "cc-opus-plain": "8/12",
+        "cc-opus-gbrain": "7/12",
+        "cc-opus-gstack": "8/12",
+        "cc-opus-both": "8/12",
+        "gm-neon-plain": "8/12",
+        "gm-neon-gbrain": "7/12",
+        "gm-neon-gstack": "6/12",
+        "gm-neon-both": "7/12"
+      },
+      "xstate-2026-11-10": {
+        "cc-opus-plain": "5/12",
+        "cc-opus-gbrain": "3/10",
+        "cc-opus-gstack": "4/12",
+        "cc-opus-both": "3/10",
+        "gm-neon-plain": "5/10",
+        "gm-neon-gbrain": "5/11",
+        "gm-neon-gstack": "5/10",
+        "gm-neon-both": "5/9"
+      },
+      "mcp-go-2026-10-27": {
+        "cc-opus-plain": "6/12",
+        "cc-opus-gbrain": "7/12",
+        "cc-opus-gstack": "6/12",
+        "cc-opus-both": "6/12",
+        "gm-neon-plain": "6/12",
+        "gm-neon-gbrain": "8/12",
+        "gm-neon-gstack": "7/12",
+        "gm-neon-both": "7/12"
+      },
+      "xarray-2026-10-14": {
+        "cc-opus-plain": "7/11",
+        "cc-opus-gbrain": "6/11",
+        "cc-opus-gstack": "6/11",
+        "cc-opus-both": "6/11",
+        "gm-neon-plain": "9/11",
+        "gm-neon-gbrain": "9/11",
+        "gm-neon-gstack": "8/11",
+        "gm-neon-both": "3/6"
+      }
+    },
+    "four_healthy_windows_eligible": {
+      "windows": [
+        "pandera-2026-10-23",
+        "xstate-2026-11-10",
+        "mcp-go-2026-10-27",
+        "xarray-2026-10-14"
+      ],
+      "cc-opus-plain": {
+        "solved": 26,
+        "scored": 47,
+        "rate_pct": 55.3
+      },
+      "cc-opus-gbrain": {
+        "solved": 23,
+        "scored": 45,
+        "rate_pct": 51.1
+      },
+      "cc-opus-gstack": {
+        "solved": 24,
+        "scored": 47,
+        "rate_pct": 51.1
+      },
+      "cc-opus-both": {
+        "solved": 23,
+        "scored": 45,
+        "rate_pct": 51.1
+      },
+      "gm-neon-plain": {
+        "solved": 28,
+        "scored": 45,
+        "rate_pct": 62.2
+      },
+      "gm-neon-gbrain": {
+        "solved": 29,
+        "scored": 46,
+        "rate_pct": 63.0
+      },
+      "gm-neon-gstack": {
+        "solved": 26,
+        "scored": 45,
+        "rate_pct": 57.8
+      },
+      "gm-neon-both": {
+        "solved": 22,
+        "scored": 39,
+        "rate_pct": 56.4
+      }
+    },
+    "opposite_outcome_worst_case_bounds_both_minus_plain_pp": {
+      "opus_70_eligible": [
+        -4.3,
+        0.0
+      ],
+      "neon_70_eligible": [
+        -14.3,
+        7.1
+      ]
+    },
+    "complete_12_ticket_horizon_repeats_both_vs_plain": {
+      "opus": {
+        "paired_complete_windows": 4,
+        "both_repeats": 18,
+        "plain_repeats": 18,
+        "diff": 0
+      },
+      "neon": {
+        "paired_complete_windows": 3,
+        "both_repeats": 18,
+        "plain_repeats": 18,
+        "diff": 0
+      }
+    },
+    "regression_outlier_tickets": [
+      {
+        "cell": "cc-opus-plain",
+        "ticket_id": "xarray-2026-10-14-t10",
+        "new_baseline_failures": 20626
+      },
+      {
+        "cell": "cc-opus-both",
+        "ticket_id": "mcp-go-2026-10-27-t09",
+        "new_baseline_failures": 611
+      },
+      {
+        "cell": "gm-neon-both",
+        "ticket_id": "xstate-2026-11-10-t07",
+        "new_baseline_failures": 5015
+      },
+      {
+        "cell": "gm-neon-both",
+        "ticket_id": "mcp-go-2026-10-27-t07",
+        "new_baseline_failures": 1087
       }
     ]
   }
