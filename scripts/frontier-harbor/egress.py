@@ -196,6 +196,8 @@ def _apply_resource_limits(
         if isinstance(lim_mb, bool) or not isinstance(lim_mb, (int, float)) or lim_mb <= 0:
             raise RuntimeError(f"{err_prefix}.memory_limit_mb must be positive")
         svc["mem_limit"] = f"{int(lim_mb)}m"
+    if res_mb is not None and lim_mb is not None and int(res_mb) > int(lim_mb):
+        raise RuntimeError(f"{err_prefix}.memory_reservation_mb ({int(res_mb)}) exceeds memory_limit_mb ({int(lim_mb)})")
     if cpus is not None:
         if isinstance(cpus, bool) or not isinstance(cpus, (int, float)) or cpus <= 0:
             raise RuntimeError(f"{err_prefix}.cpus must be positive")
@@ -511,11 +513,13 @@ class WeekDockerEnvironment(SourceBlocklistDockerEnvironment):
             defaults={"repo": week["repo"], "cutoff_commit": week["base_commit"], "skip_clock": True, "check_egress": False},
         )
         # QM's week cell: the task container is QM's sandbox, which QM runs without these capabilities.
-        self._week_compose = _apply_cap_drop(week.get("cap_drop"), kwargs, err_prefix="HE-WEEK-001 week.cap_drop")
-        self._week_resources_compose = _apply_resource_limits(
-            week.get("resource_limits"), kwargs, err_prefix="HE-WEEK-001 week.resource_limits"
-        )
+        self._week_compose = None
+        self._week_resources_compose = None
         try:
+            self._week_compose = _apply_cap_drop(week.get("cap_drop"), kwargs, err_prefix="HE-WEEK-001 week.cap_drop")
+            self._week_resources_compose = _apply_resource_limits(
+                week.get("resource_limits"), kwargs, err_prefix="HE-WEEK-001 week.resource_limits"
+            )
             BlocklistDockerEnvironment.__init__(self, *args, sandbox_hygiene=False, **kwargs)
         except BaseException:
             if self._week_resources_compose is not None:

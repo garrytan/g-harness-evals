@@ -13,8 +13,8 @@ export interface MultiChannelReward {
   reward: number;
   /** Strict binary pass/solved bit (never relaxed). */
   pass: boolean;
-  /** True when the agent produced a non-empty deliverable or repository diff. */
-  submission_exists: boolean;
+  /** True when a diff/deliverable exists, false when verified empty, null when snapshot was truncated/unknown. */
+  submission_exists: boolean | null;
   /** True when build/syntax/module execution succeeded without build failure. */
   build_ok: boolean;
   /** Number of checks passed. */
@@ -181,13 +181,14 @@ export function buildIdealHarnessReward(
       /\b(?:SyntaxError|ERR_MODULE_NOT_FOUND|ERR_INVALID_MODULE_SPECIFIER|Cannot find module)\b/.test(c.detail),
   );
   const build_ok = opts.buildOk ?? (!hasGraderException && !hasSyntaxOrImportError);
-  // Treat explicit null (unknown due to truncated snapshot) conservatively: never award partial credit for unverified edits.
-  const submission_exists =
+  // Keep unknown snapshot completeness (null) distinct from a verified empty diff (false):
+  // verified empty diff zeroes non-passing credit; unknown completeness preserves measured grader check credit.
+  const submission_exists: boolean | null =
     opts.submissionExists === null
-      ? false
+      ? null
       : (opts.submissionExists ?? (checks_passed > 0 || !hasGraderException));
   let overall_score =
-    !grade.passed && (opts.submissionExists === false || opts.submissionExists === null)
+    !grade.passed && opts.submissionExists === false
       ? 0
       : checks_total > 0
         ? round4(checks_passed / checks_total)

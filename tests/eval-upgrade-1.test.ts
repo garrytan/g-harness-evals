@@ -1096,13 +1096,13 @@ describe('Eval Upgrade 1 — pre-landing review regression guards', () => {
     expect(computeWeekTrajectory([], noBaselineSize, 'T1').retention_rate).toBeNull();
   });
 
-  test('detectWeekOomKilled trusts structured containerInfra.oom_killed=false over exception text', () => {
+  test('detectWeekOomKilled trusts only structured host-side containerInfra.oom_killed=true (never exception text)', () => {
     expect(detectWeekOomKilled({ oom_killed: false }, 'diagnostic mentioned OOMKilled: true in log')).toBe(false);
     expect(detectWeekOomKilled({ oom_killed: true }, null)).toBe(true);
     expect(detectWeekOomKilled(null, 'diagnostic mentioned OOMKilled: false')).toBe(false);
-    expect(detectWeekOomKilled(null, 'container exited OOMKilled=true')).toBe(true);
-    // Unsuccessful inspection writes oom_killed: null -> falls back to explicit OOMKilled=true signal
-    expect(detectWeekOomKilled({ oom_killed: null }, 'container exited OOMKilled=true')).toBe(true);
+    // Untrusted Harbor exception text (may embed task container stdout/stderr) must never trigger OOM reclassification.
+    expect(detectWeekOomKilled(null, 'container exited OOMKilled=true')).toBe(false);
+    expect(detectWeekOomKilled({ oom_killed: null }, 'container exited OOMKilled=true')).toBe(false);
   });
 
   test('egress.py writes container-infra.json with O_NOFOLLOW (never follows symlink) and sets oom_killed=None on 0 inspected', () => {
@@ -1520,8 +1520,9 @@ asyncio.run(main())
         { passed: false, passed_checks: 1, total_checks: 2, score: 0.5, checks: [{ id: 'c1', passed: true, detail: '' }, { id: 'c2', passed: false, detail: '' }] },
         { submissionExists: null },
       );
-      expect(rewUnknown.submission_exists).toBe(false);
-      expect(rewUnknown.overall_score).toBe(0);
+      // Unknown snapshot completeness stays null and preserves measured grader check credit (never falsely zeroes under host load).
+      expect(rewUnknown.submission_exists).toBeNull();
+      expect(rewUnknown.overall_score).toBe(0.5);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

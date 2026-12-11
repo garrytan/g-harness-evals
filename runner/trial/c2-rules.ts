@@ -340,8 +340,10 @@ export async function runC2Trial(ctx: Omit<TrialContext, 'grade'> & { keyEnv?: R
       part: partRan({ arm, s1Ops: ops(1), s2Ops: ops(2), rulesAfterS1, rulesAfterApproval, sectionSeen: s2Section.seen }),
     } : null;
     const exits = turns.map((t) => t.exit);
+    const oomAbortedS2 = oomKilled && !s2Ran;
+    if (oomAbortedS2) note('HE-INFRA-OOM session 1 container OOMKilled=true; session 2 skipped and trial classified as infra_error');
     const fromExits: Termination = readyFailure ? classify([], readyFailure, null, false) : setupError ? 'harness_error' : classify(exits, null, null, false);
-    const decided = trialTermination({ cellModel: cell.model, fromExits, since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!infra, oomKilled });
+    const decided = trialTermination({ cellModel: cell.model, fromExits, since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: Boolean(infra || oomAbortedS2), oomKilled });
     if (decided.note) note(decided.note);
     const c2: TrialC2 = {
       arm: fw.arm, seed, item: item.id, direction, gbrain_commit: fw.gbrain_commit ?? null, images, image_records: imageRecords,

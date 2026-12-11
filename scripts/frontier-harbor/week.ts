@@ -410,13 +410,12 @@ export function mergeWeekContainerInfra(
   };
 }
 
-/** Determine container OOMKilled from authoritative container-infra.json when present; fall back only to explicit positive OOMKilled=true signal in exception text. */
+/** Determine container OOMKilled strictly from host-side Docker inspection receipts (never untrusted exception text). */
 export function detectWeekOomKilled(
   containerInfra: { oom_killed?: unknown } | null | undefined,
-  exc: string | null | undefined,
+  _exc?: string | null | undefined,
 ): boolean {
-  if (typeof containerInfra?.oom_killed === 'boolean') return containerInfra.oom_killed;
-  return typeof exc === 'string' && /\bOOMKilled\s*[:=]\s*true\b/i.test(exc);
+  return containerInfra?.oom_killed === true;
 }
 
 export function isGrade(g: unknown): g is WeekGrade {
@@ -1594,7 +1593,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     requestedMemLimitMb: resSpec.mem_limit_mb,
     requestedMemReservationMb: resSpec.mem_reservation_mb,
     requestedCpus: resSpec.cpus,
-    oomKilled: observedInfra.oom_killed !== null ? observedInfra.oom_killed : (oomKilled ? true : null),
+    oomKilled: observedInfra.oom_killed,
     inspectError: observedInfra.inspect_error,
   });
   // Safety stops (R95) are counted as scored and not solved even if provider stopped before verification.
