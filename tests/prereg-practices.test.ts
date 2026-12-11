@@ -1906,6 +1906,61 @@ describe('Pass 1 review regressions: multiclass guard, stratified rescored_strat
       expect(harborCapProblems(md500, folder, dir)).toEqual(['sibling prereg-harbor.json is invalid or symlinked']);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+
+  test('12. openai/gpt-6.3-astra resolves to family openai and rejects silent substitution with openai/gpt-6.2-astra (R160)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-reg-astra-63-'));
+    try {
+      mkdirSync(join(dir, 'plan'));
+      const baseFp = {
+        plain: { tp: 30, fp: 2, fn: 3, tn: 15 },
+        card: { tp: 31, fp: 2, fn: 2, tn: 15 },
+      };
+      const md = modernMarkdown({
+        judge: 'openai/gpt-6.3-astra',
+        judgeExtra: [
+          '- Panel weighting: family-weighted majority (1 vote per provider family; ties count as "can\'t tell")',
+          '- Panel families: anthropic, google, xai',
+          '- Judge check receipt: astra63-ok.json',
+        ].join('\n'),
+      });
+      // Exact openai/gpt-6.3-astra receipt with non-OpenAI panel passes.
+      writeFileSync(join(dir, 'plan', 'astra63-ok.json'), JSON.stringify({
+        schema: 'judge-check/1',
+        judge_model: 'openai/gpt-6.3-astra',
+        panel_weighting: 'family-weighted-majority',
+        panel_families: ['anthropic', 'google', 'xai'],
+        cant_tell_fraction: 0.04,
+        per_arm_fp_fn: baseFp,
+      }));
+      expect(judgeReceiptProblems(md, 'plan', dir, MODERN)).toEqual([]);
+
+      // Substituting openai/gpt-6.2-astra on an openai/gpt-6.3-astra plan is rejected.
+      writeFileSync(join(dir, 'plan', 'astra63-ok.json'), JSON.stringify({
+        schema: 'judge-check/1',
+        judge_model: 'openai/gpt-6.2-astra',
+        panel_weighting: 'family-weighted-majority',
+        panel_families: ['anthropic', 'google', 'xai'],
+        cant_tell_fraction: 0.04,
+        per_arm_fp_fn: baseFp,
+      }));
+      expect(judgeReceiptProblems(md, 'plan', dir, MODERN).some(
+        p => p.includes('does not match the plan\'s declared judge model'),
+      )).toBe(true);
+
+      // Seating openai on the panel for an openai/gpt-6.3-astra judge is rejected.
+      writeFileSync(join(dir, 'plan', 'astra63-ok.json'), JSON.stringify({
+        schema: 'judge-check/1',
+        judge_model: 'openai/gpt-6.3-astra',
+        panel_weighting: 'family-weighted-majority',
+        panel_families: ['openai', 'anthropic', 'google'],
+        cant_tell_fraction: 0.04,
+        per_arm_fp_fn: baseFp,
+      }));
+      expect(judgeReceiptProblems(md, 'plan', dir, MODERN).some(
+        p => p.includes('includes the judge\'s own provider family "openai"'),
+      )).toBe(true);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
 });
 
 

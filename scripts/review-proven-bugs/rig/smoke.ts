@@ -30,9 +30,9 @@ import type { SessionRecord } from './record.ts';
 
 export { GSTACK_PIN };
 /** The models a slot may call on each route beside the arm's own: the second-model reader picks its own (gstack's Codex
- *  default is gpt-6.2-astra; Claude Code's CLI default and its small-fast model on the Codex host). */
+ *  default is gpt-6.3-astra; gpt-6.2-astra kept for pinned older images; Claude Code's CLI default and its small-fast model on the Codex host). */
 export const SECOND_MODELS: Readonly<Record<Route, string[]>> = {
-  openai: ['openai:gpt-6.2-astra', 'openai:gpt-6.2-sol'],
+  openai: ['openai:gpt-6.3-astra', 'openai:gpt-6.2-astra', 'openai:gpt-6.2-sol'],
   anthropic: ['anthropic:claude-opus-5-5', 'anthropic:claude-sonnet-5-5', 'anthropic:claude-haiku-5-5'],
   openrouter: [],
 };
@@ -43,7 +43,7 @@ export const SECOND_MODELS: Readonly<Record<Route, string[]>> = {
  *  of the cell gets the same list. */
 export const HARNESS_MODELS: Readonly<Record<'claude-code' | 'codex', string[]>> = {
   'claude-code': [],
-  codex: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'].map((m) => 'openai:' + m),
+  codex: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5'].map((m) => 'openai:' + m),
 };
 export const CLAUDE_SECURITY_OPTS = ['seccomp=unconfined', 'apparmor=unconfined', 'systempaths=unconfined'];
 

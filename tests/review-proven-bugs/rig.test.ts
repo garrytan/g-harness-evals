@@ -7,7 +7,7 @@ import { diffPositionLine, normalise, parseFindings, quoteLines, readLines, reso
 import { isRigFailure, RIG_FAILURE_STATES, routeLeaseStop, routeStops, terminalState } from '../../scripts/review-proven-bugs/rig/gaps.ts';
 import { ARMS, armSpec, BODY_TEMPLATE, promptRecord, promptText, sha256, SUFFIX, SUFFIX_SHA256, TOLD_LINE, TOLD_SHA256, toldPrefix } from '../../scripts/review-proven-bugs/rig/prompt.ts';
 import { audit, claudeSkillOpen, codexChildren, codexSkillOpen, imageRefusal, meter, shippedConfig } from '../../scripts/review-proven-bugs/rig/session.ts';
-import { armReservationHeadroom, CODEX_REVIEW_CONCURRENCY, CODEX_REVIEW_HEADROOM_USD, imageFor, parseSmokeLeaseUsd, reviewSmokeLeaseUsd, slotModels, slotWorstReservationUsd } from '../../scripts/review-proven-bugs/rig/smoke.ts';
+import { armReservationHeadroom, CODEX_REVIEW_CONCURRENCY, CODEX_REVIEW_HEADROOM_USD, HARNESS_MODELS, imageFor, parseSmokeLeaseUsd, reviewSmokeLeaseUsd, SECOND_MODELS, slotModels, slotWorstReservationUsd } from '../../scripts/review-proven-bugs/rig/smoke.ts';
 
 const block = (v: unknown) => 'Done.\n\n\`\`\`json\n' + JSON.stringify(v) + '\n\`\`\`\n';
 const item = (o: Record<string, unknown> = {}) => ({ file: 'src/a.ts', lines: '3-4', quote: 'const x = 1;', blocking: 'yes', claim: 'x is wrong', ...o });
@@ -158,6 +158,10 @@ describe('review smoke lease sizing', () => {
     const h2Inst = armReservationHeadroom(armSpec('H2-installed'));
     const h2Told = armReservationHeadroom(armSpec('H2-told'));
     const h2Plain = armReservationHeadroom(armSpec('H2-plain'));
+    expect(SECOND_MODELS.openai[0]).toBe('openai:gpt-6.3-astra');
+    expect(HARNESS_MODELS.codex[0]).toBe('openai:gpt-6.3-astra');
+    expect(slotModels(armSpec('H1-told'))).toContain('openai:gpt-6.3-astra');
+    expect(slotModels(armSpec('H2-installed'))).toContain('openai:gpt-6.3-astra');
     expect(slotWorstReservationUsd(armSpec('H2-installed'))).toBeGreaterThanOrEqual(6.12);
     expect(h2Inst.worstUsd).toBeGreaterThanOrEqual(6.12);
     expect(h2Inst.concurrent).toBe(CODEX_REVIEW_CONCURRENCY);

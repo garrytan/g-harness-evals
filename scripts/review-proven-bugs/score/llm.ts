@@ -8,7 +8,7 @@
 // Request settings (pinned):
 // - Claude Opus 5.5: no temperature or thinking field, output_config.effort low, tool_choice auto, the submit tool
 //   strict, max_tokens 8000, cache breakpoints on each prompt block (CREW.md "Opus 5.5 judge settings", internal-task).
-// - GPT-6.2 Astra: Responses, store false, encrypted reasoning carried, reasoning effort low, strict function tools,
+// - GPT-6.3 Astra: Responses, store false, encrypted reasoning carried, reasoning effort low, strict function tools,
 //   tool_choice auto, max_output_tokens 8000, a prompt_cache_key per fixed prefix.
 // - Grok 4.7 (xAI, 4th panel family under R131/R138 HA217 B1): Responses, store false, encrypted reasoning carried,
 //   reasoning effort low, function tools, tool_choice auto, max_output_tokens 8000, a prompt_cache_key per brief prefix
@@ -37,7 +37,7 @@ export function parseModel(id: string): Model {
 /** The model family, for the cross-family rules: particle-1 is its own family. */
 export const family = (id: string) => (id.startsWith('particle') || id.includes('particle-1') ? 'particle' : id.split(':')[0]!);
 
-export const ASTRA = 'openai:gpt-6.2-astra';
+export const ASTRA = 'openai:gpt-6.3-astra';
 export const OPUS = 'anthropic:claude-opus-5-5';
 export const NEON = 'google:gemini-4-neon';
 export const CARBON = 'google:gemini-4-carbon';

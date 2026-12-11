@@ -119,7 +119,7 @@ export const PINS_HARNESSES = ['hermes', 'openclaw', 'pi'];
 export const KAPPA_MIN = 0.6;
 export const MIN_GOLD = 100;
 export const PLAN_MARGINS = { one_model: { wrong_skill: 0.045, no_skill_open: 0.045 }, two_models: { wrong_skill: 0.03, no_skill_open: 0.03 } };
-export const JUDGES = { astra: 'openai:gpt-6.2-astra', opus: 'anthropic:claude-opus-5-5' } as const;
+export const JUDGES = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' } as const;
 export const PLANNED_EFFECT = { one_model: 0.089, two_models: 0.063 };
 export const INTERIM_SEED = 'harn-107-interim-v1';
 

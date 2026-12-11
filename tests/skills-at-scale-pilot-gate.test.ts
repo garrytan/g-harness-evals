@@ -23,7 +23,7 @@ function trials(cell: string, arm: string, model: string, n: number, o: { ran?: 
   });
 }
 const requests = Array.from({ length: 40 }, (_, i) => ({ id: (i % 4 === 3 ? 'l-n-' : 'l-s-') + i, kind: (i % 4 === 3 ? 'none' : 'skill') as 'none' | 'skill', target: i % 4 === 3 ? null : 'sk-a' })); // pregate-literal: R78_OUTPUTS=40 the fixture's 40 requests, not a label count
-const check = (astra: number, opus: number, n = 100) => ({ n_gold: n, sources: { 'openai:gpt-6.2-astra': { kappa: astra }, 'anthropic:claude-opus-5-5': { kappa: opus } } });
+const check = (astra: number, opus: number, n = 100) => ({ n_gold: n, sources: { 'openai:gpt-6.3-astra': { kappa: astra }, 'anthropic:claude-opus-5-5': { kappa: opus } } });
 
 describe('skills-at-scale pilot gate (R111)', () => {
   test('passing arms pass; each failing check names its arm', () => {
@@ -112,5 +112,14 @@ describe('skills-at-scale pilot gate (R111)', () => {
     expect(r.stdout).toContain('PILOT_GATE harness=claude-code flag_rate=0 PASS');
     expect(r.stdout).toContain("PILOT_GATE harness=pi flag_rate=0.05 FAIL: 1 of 20 pilot trials flagged (5.0%, limit 2.0%); fix PR needed before this harness's counted run");
     expect(r.stdout).toContain('PILOT_GATE_RESULT FAIL failing=pi-native-1500,harness:pi');
+  });
+
+  test('an older gpt-6.2-astra judge check does not silently satisfy the active gpt-6.3-astra judge requirement', () => {
+    const ts = trials('cc-native', 'native', OPUS, 20);
+    const staleCheck = { n_gold: 100, sources: { 'openai:gpt-6.2-astra': { kappa: 0.9 }, 'anthropic:claude-opus-5-5': { kappa: 0.9 } } };
+    const g = pilotGate({ trials: ts, planned: { 'cc-native': 20 }, judgeCheck: staleCheck, flagged: [] });
+    expect(g.arms[0]!.judge).not.toBe('separate stage');
+    expect((g.arms[0]!.judge as { pass: boolean }).pass).toBe(false);
+    expect(g.failing).toContain('cc-native');
   });
 });

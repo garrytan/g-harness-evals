@@ -187,7 +187,7 @@ describe('skills-at-scale analysis', () => {
 
   test('status: final only with a passing judge check and every adjudication done; adjudicated skills join the acceptable set', () => {
     const ts = trials('claude-code', [OPUS], [1500], { wrong: (i) => i === 1 });
-    const judgeCheck = { n_gold: 100, sources: { 'openai:gpt-6.2-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } };
+    const judgeCheck = { n_gold: 100, sources: { 'openai:gpt-6.3-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } };
     const queue = [{ request_id: SKILL_REQ[1]!.id, skill: 'd351-0' }];
     const pending = analyze({ ...base, places: placesFor('claude-code'), trials: ts, judgeCheck, queue });
     expect(pending.status.final).toBe(false);
@@ -209,7 +209,7 @@ describe('skills-at-scale analysis', () => {
   test('flagged trials: unsettled ones block the final status; settled ones count with the readers\' verdicts and get their own line', () => {
     const ts = trials('claude-code', [OPUS], [1500], { wrong: (i) => i === 1 });
     const t = ts.find((x) => x.arm === 'resolver' && x.task === SKILL_REQ[1]!.id)!;
-    const judgeCheck = { n_gold: 100, sources: { 'openai:gpt-6.2-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } };
+    const judgeCheck = { n_gold: 100, sources: { 'openai:gpt-6.3-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } };
     const interim = interimLook({ ...base, cells: cellsOf(ts), places: placesFor('claude-code'), trials: ts });
     const flagged = [{ trial_id: t.id, cell: t.cell, arm: 'resolver', harness: 'claude-code', model: OPUS, rung: 1500, flags: ['cd-joined' as const], call_ids: ['toolu_1'], trace_paths: [], sources: [] }];
     const common = { ...base, places: placesFor('claude-code'), trials: ts, judgeCheck, queue: [], interim, flagged };
@@ -504,7 +504,7 @@ describe('known answers decide (dated change 2026-11-24, R124)', () => {
 });
 
 describe('stops, reruns and the interim record (hardening, 2026-11-28)', () => {
-  const ready = (ts: ScaleTrial[]) => ({ judgeCheck: { n_gold: 100, sources: { 'openai:gpt-6.2-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } }, queue: [], flagged: [],
+  const ready = (ts: ScaleTrial[]) => ({ judgeCheck: { n_gold: 100, sources: { 'openai:gpt-6.3-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } }, queue: [], flagged: [],
     interim: interimLook({ ...base, cells: cellsOf(ts), places: placesFor('claude-code'), trials: ts }) });
 
   test('a 402 logged before the recorded attempt started is from an earlier, interrupted attempt and makes no stop', () => {

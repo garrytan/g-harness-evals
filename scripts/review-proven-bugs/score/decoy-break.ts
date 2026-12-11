@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // The decoy break check for review-proven-bugs (internal-task; plan "Clean PRs (decoys)"). A decoy is a merged PR whose
 // changed lines nobody touched for 60 days and whose full test suite passed three times at its head (the miner's
-// decoy-candidates.json). Before it counts as clean, two breakers from families not under test, GPT-6.2 Astra and
+// decoy-candidates.json). Before it counts as clean, two breakers from families not under test, GPT-6.3 Astra and
 // Gemini 4 Neon, each get on their own a sandbox holding the repository at the PR head with its dependencies installed,
 // and are asked for a command whose output contradicts the repository's own docs, README, docstrings or tests on code
 // the PR changed (briefs/break-brief.md). This script re-runs every claimed break twice in a fresh sandbox: it

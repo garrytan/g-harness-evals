@@ -168,6 +168,17 @@ describe('Stage-0b: the astra reader that reserved $7.65 and settled at $0.13', 
     const hugeRes = (300_000 * 20 + 128_000 * 60) / 1e6;
     const hugeExpected = (300_000 * 20 + REQUESTED_OUTPUT['openai:gpt-6.2-astra']! * 60) / 1e6;
     expect(requestedUsd({ description: 'openai:gpt-6.2-astra chat [k]', reserved_usd: hugeRes, created_at: ts }, 128_000)).toBeCloseTo(hugeExpected, 5);
+
+    // Active GPT-6.3 Astra (R160) also uses the 16,384-token Codex output bound across short and long-prompt tiers.
+    expect(REQUESTED_OUTPUT['openai:gpt-6.3-astra']).toBe(16_384);
+    const body63 = { ...body, model: 'gpt-6.3-astra' };
+    const price63 = priceRequest('https://api.openai.com/v1/responses', body63, { now: new Date('2026-12-11T00:00:00Z') })!;
+    const bounded63 = boundedInputTokens(price63, body63, JSON.stringify(body63));
+    const res63 = reservationUsd({ ...price63, inputTokens: bounded63 });
+    expect(requestedUsd({ description: 'openai:gpt-6.3-astra chat [k]', reserved_usd: res63, created_at: '2026-12-11T00:00:00Z' }, 128_000))
+      .toBeCloseTo((bounded63 * 10 + REQUESTED_OUTPUT['openai:gpt-6.3-astra']! * 40) / 1e6, 5);
+    expect(requestedUsd({ description: 'openai:gpt-6.3-astra chat [k]', reserved_usd: hugeRes, created_at: '2026-12-11T00:00:00Z' }, 128_000))
+      .toBeCloseTo((300_000 * 20 + REQUESTED_OUTPUT['openai:gpt-6.3-astra']! * 60) / 1e6, 5);
   });
   test('per-arm lease: the arm budget is the stop and the in-flight bound is stated per arm', () => {
     const g = guardSpend({ ledgerPath: file, runIds: [run] });

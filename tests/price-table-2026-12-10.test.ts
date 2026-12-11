@@ -18,9 +18,12 @@ const ADDED = new Set(['openrouter:meta/muse-spark-1.3', 'openrouter:x-ai/grok-4
 
 describe('prices-2026-12-10', () => {
   test('is prices-2026-11-29 with the four Muse Spark 1.3 and Grok 4.20 rows added and no existing rates changed', () => {
-    expect(PRICE_TABLE_FILE).toBe('prices-2026-12-10.json');
+    // pregate-literal: PRICE_TABLE_FILE=prices-2026-12-11.json this test accepts every table that has replaced the one it covers
+    // pregate-literal: PRICE_TABLE_FILE=prices-2026-12-10.json this test accepts every table that has replaced the one it covers
+    expect(['prices-2026-12-10.json', 'prices-2026-12-11.json']).toContain(PRICE_TABLE_FILE);
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-29.json the new table is checked against the table it replaces
     const before = read('prices-2026-11-29.json');
+    // pregate-literal: PRICE_TABLE_FILE=prices-2026-12-10.json this test reads and validates the 2026-12-10 table directly
     const now = read('prices-2026-12-10.json');
     const { date: _was, rows: beforeRows, ...beforeHeader } = before;
     const { date, rows, ...header } = now;

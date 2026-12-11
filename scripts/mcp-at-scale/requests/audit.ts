@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// The ambiguity audit of the request sets (internal-task plan, decision G, and the 2026-11-19 batch-routing change): GPT-6 Astra
+// The ambiguity audit of the request sets (internal-task plan, decision G, and the 2026-11-19 batch-routing change): GPT-6.3 Astra
 // and Claude Opus 5.5 each list every tool in the 300-tool catalog that a request's text allows; a tool either lists outside
 // the author's set (or a no-tool disagreement) is queued for Gemini 4 Carbon, a third family, which rules it acceptable
 // (the item's acceptable set widens), not acceptable, or ambiguous (the item is dropped). An answer with no tool ruled
@@ -44,7 +44,7 @@ export interface AuditStatus { items: Record<string, string>; audited_item_sha25
 export interface ModelSpec { name: string; provider: Provider; model: string; price_id: string; max_output: number }
 export const JUDGES: ModelSpec[] = [
   { name: 'opus', provider: 'anthropic', model: 'claude-opus-5-5', price_id: 'anthropic:claude-opus-5-5', max_output: 4096 },
-  { name: 'astra', provider: 'openai', model: 'gpt-6.2-astra', price_id: 'openai:gpt-6.2-astra', max_output: 8000 },
+  { name: 'astra', provider: 'openai', model: 'gpt-6.3-astra', price_id: 'openai:gpt-6.3-astra', max_output: 8000 },
 ];
 export const ADJUDICATOR: ModelSpec = { name: 'carbon', provider: 'gemini', model: 'gemini-4-carbon', price_id: 'google:gemini-4-carbon', max_output: 16384 };
 export const BATCH_FACTOR = 0.5;

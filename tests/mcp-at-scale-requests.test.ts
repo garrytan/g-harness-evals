@@ -187,8 +187,8 @@ describe('author prompts', () => {
 
 describe('ambiguity audit submitter', () => {
   const items: Item[] = [...sets.R.slice(0, 3), sets.R.find((i) => i.kind === 'none')!, sets.T[0]!];
-  test('the second labeller is GPT-6.2 Astra (R116), priced at its own row', () => {
-    expect(JUDGES.find((j) => j.name === 'astra')).toEqual({ name: 'astra', provider: 'openai', model: 'gpt-6.2-astra', price_id: 'openai:gpt-6.2-astra', max_output: 8000 });
+  test('the second labeller is GPT-6.3 Astra (R160), priced at its own row', () => {
+    expect(JUDGES.find((j) => j.name === 'astra')).toEqual({ name: 'astra', provider: 'openai', model: 'gpt-6.3-astra', price_id: 'openai:gpt-6.3-astra', max_output: 8000 });
   });
   test('the dry run writes the batch files with prompt caching and makes no network call', () => {
     const real = globalThis.fetch;
@@ -198,7 +198,7 @@ describe('ambiguity audit submitter', () => {
       const out = join(tmp, 'audit-dry');
       const m = writeStage(out, 'label', planStage({ stage: 'label', items, catalogText: catalogListing(loadCatalog(CATALOG)) }));
       expect(calls).toBe(0);
-      expect(m.batches.map((b) => [b.provider, b.model, b.requests])).toEqual([['anthropic', 'claude-opus-5-5', 5], ['openai', 'gpt-6.2-astra', 5]]);
+      expect(m.batches.map((b) => [b.provider, b.model, b.requests])).toEqual([['anthropic', 'claude-opus-5-5', 5], ['openai', 'gpt-6.3-astra', 5]]);
       const ant = readFileSync(join(out, 'label', m.batches[0]!.file), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
       expect(ant[0].params.system[0].cache_control).toEqual({ type: 'ephemeral' });
       expect(ant[0].custom_id).toBe(customId('label', items[0]!.id));

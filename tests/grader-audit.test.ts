@@ -7,7 +7,7 @@ import type { TrialRecord } from '../runner/contracts.ts';
 import type { Transport, WireRequest } from '../scripts/failure-mining/llm.ts';
 import { packTrialsDir } from '../scripts/archive/trials.ts';
 import {
-  assertPublic, auditPaths, AuditError, checkAudit, checkAuditDetailed, drawSample, LeaseSpent, readerFor, ReaderFailed, renderMarkdown, requiredAuditProblems,
+  assertPublic, ASTRA_63_FROM, auditPaths, AuditError, checkAudit, checkAuditDetailed, drawSample, isRecordedReaderAllowed, LeaseSpent, readerFor, ReaderFailed, renderMarkdown, requiredAuditProblems,
   runAudit, tally, workspaceText, type Audit, type AuditTrial,
 } from '../scripts/grader-audit.ts';
 
@@ -86,9 +86,20 @@ describe('sampling', () => {
 
 describe('readers', () => {
   test('a different family reads each run', () => {
-    expect(readerFor('anthropic:claude-opus-5-5')).toBe('openai:gpt-6-astra');
+    expect(readerFor('anthropic:claude-opus-5-5')).toBe('openai:gpt-6.3-astra');
     expect(readerFor('openai:gpt-6.1-sol')).toBe('anthropic:claude-opus-5-5');
-    expect(readerFor('particle:particle-1')).toBe('openai:gpt-6-astra');
+    expect(readerFor('particle:particle-1')).toBe('openai:gpt-6.3-astra');
+  });
+  test('new runs (>= 2026-12-11 or undated) strictly require gpt-6.3-astra; pre-2026-12-11 committed runs allow earlier Astra revisions', () => {
+    expect(ASTRA_63_FROM).toBe('2026-12-11');
+    expect(isRecordedReaderAllowed('2026-11-14-v02-gstack-frontier', 'anthropic:claude-opus-5-5', 'openai:gpt-6-astra')).toBe(true);
+    expect(isRecordedReaderAllowed('2026-12-10-old-run', 'anthropic:claude-opus-5-5', 'openai:gpt-6.2-astra')).toBe(true);
+    expect(isRecordedReaderAllowed('2026-12-11-new-run', 'anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra')).toBe(true);
+    expect(isRecordedReaderAllowed('2026-12-11-new-run', 'anthropic:claude-opus-5-5', 'openai:gpt-6.2-astra')).toBe(false);
+    expect(isRecordedReaderAllowed('2026-12-11-new-run', 'anthropic:claude-opus-5-5', 'openai:gpt-6-astra')).toBe(false);
+    expect(isRecordedReaderAllowed('undated-run', 'anthropic:claude-opus-5-5', 'openai:gpt-6.2-astra')).toBe(false);
+    expect(isRecordedReaderAllowed('2026-11-14-v02-gstack-frontier', 'openai:gpt-6.2-sol', 'openai:gpt-6-astra')).toBe(false);
+    expect(isRecordedReaderAllowed('2026-11-14-v02-gstack-frontier', 'openai:gpt-6.2-sol', 'anthropic:claude-opus-5-5')).toBe(true);
   });
   test('a trial with no model is refused', () => {
     expect(() => readerFor(null)).toThrow(AuditError);
@@ -113,7 +124,7 @@ describe('the gate', () => {
     const rows = Array.from({ length: k }, (_, i) => row('x', i));
     const sample = new Map([['x', { failed: k, unreadable: [], ids: rows.map((r) => r.trial_id) }]]);
     const trials: AuditTrial[] = rows.map((r, i) => ({
-      trial_id: r.trial_id, arm: 'x', task: i < 2 ? 'same-task' : r.task, failed_checks: ['c1'], reader: 'openai:gpt-6-astra', packet_sha256: 'h', problems: [], override: null,
+      trial_id: r.trial_id, arm: 'x', task: i < 2 ? 'same-task' : r.task, failed_checks: ['c1'], reader: 'openai:gpt-6.3-astra', packet_sha256: 'h', problems: [], override: null,
       answer: i < noAnswer ? null : { verdict: i < noAnswer + flagged ? 'grader_mistake' : 'real_failure', failed_check: 'c1', reason: 'r', quote: 'q' },
     }));
     return tally([...rows, row('x', 99, { grade: 'pass' })], sample, trials, 0.2);
@@ -151,7 +162,7 @@ describe('the audit', () => {
     for (const t of audit.trials) {
       const w = byTrial.get(t.trial_id)!;
       expect(w.provider).toBe(t.trial_id.includes('-sol-') ? 'anthropic' : 'openai');
-      expect((w.body as any).model).toBe(t.trial_id.includes('-sol-') ? 'claude-opus-5-5' : 'gpt-6-astra');
+      expect((w.body as any).model).toBe(t.trial_id.includes('-sol-') ? 'claude-opus-5-5' : 'gpt-6.3-astra');
       const p = packetOf(w);
       expect(p.layer1).toBeUndefined();
       expect(p.packet_sha256).toBeUndefined();
@@ -371,7 +382,8 @@ describe('--check', () => {
     const p = auditPaths(dir);
     const a = JSON.parse(readFileSync(p.json, 'utf8')) as Audit;
     const edits: Audit[] = [
-      { ...a, trials: a.trials.map((t) => ({ ...t, reader: t.reader === 'openai:gpt-6-astra' ? 'anthropic:claude-opus-5-5' as const : 'openai:gpt-6-astra' as const })) },
+      { ...a, trials: a.trials.map((t) => ({ ...t, reader: t.reader === 'openai:gpt-6.3-astra' ? 'anthropic:claude-opus-5-5' as const : 'openai:gpt-6.3-astra' as const })) },
+      { ...a, trials: a.trials.map((t) => ({ ...t, reader: t.reader === 'openai:gpt-6.3-astra' ? 'openai:gpt-6.2-astra' as const : t.reader })) },
       { ...a, trials: a.trials.map((t, i) => (i ? t : { ...t, arm: 'another-arm' })) },
       { ...a, trials: a.trials.map((t, i) => (i || !t.answer ? t : { ...t, answer: { ...t.answer, failed_check: 'a-check-that-passed' } })) },
     ];
