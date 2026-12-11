@@ -378,33 +378,39 @@ describe('the proxy in the via-OpenRouter mode, against the fake OpenRouter', ()
   });
 });
 
-// internal-task follow-up: the fallback route reserves Gemini thinking on top of the output limit, as priceGemini does on the
-// direct route (B6). Value: protects=a translated Carbon request whose thinking runs past max_completion_tokens staying
-// inside its reservation; fails_when=the OpenRouter branch reserves max_completion_tokens alone; seam=toChat then
-// priceRequest, and the proxy's reserved_usd on a forwarded line; no_claim=whether OpenRouter counts Gemini's thinking
-// inside max_completion_tokens.
-describe('the fallback reservation covers Gemini thinking', () => {
+// Fallback route matches priceGemini's combined maxOutputTokens cap (google-ai-studio maps max_completion_tokens to
+// Gemini's combined output+thinking cap, reserving max(stated, explicit reasoning.max_tokens) and 65,536 when omitted).
+describe('the fallback reservation matches Gemini combined output+thinking bounds', () => {
   const URL_OR = 'https://openrouter.ai/api/v1/chat/completions';
   const NOV = new Date('2026-11-30T12:00:00Z');
   const priced = (gen: Json) => {
     const { chat } = toChat({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }], generationConfig: { maxOutputTokens: 1000, ...gen } }, 'google/gemini-4-carbon', new SignatureStore());
     return priceRequest(URL_OR, { ...chat, provider: { only: ['google-ai-studio'], allow_fallbacks: false, max_price: { prompt: 2, completion: 10 } }, service_tier: 'default' }, { now: NOV })!;
   };
-  test('a thinking level or -1 adds the 65,536-token ceiling, a positive budget adds itself, a budget of 0 adds nothing', () => {
-    expect(priced({ thinkingConfig: { thinkingLevel: 'HIGH' } }).maxOutputTokens).toBe(1000 + 65_536);
-    expect(priced({ thinkingConfig: { thinkingBudget: -1 } }).maxOutputTokens).toBe(1000 + 65_536);
-    expect(priced({}).maxOutputTokens).toBe(1000 + 65_536);
-    expect(priced({ thinkingConfig: { thinkingBudget: 2048 } }).maxOutputTokens).toBe(1000 + 2048);
+  test('max_completion_tokens caps combined output + thinking; explicit reasoning.max_tokens above it raises the bound; omitted cap uses 65,536', () => {
+    expect(priced({ thinkingConfig: { thinkingLevel: 'HIGH' } }).maxOutputTokens).toBe(1000);
+    expect(priced({ thinkingConfig: { thinkingBudget: -1 } }).maxOutputTokens).toBe(1000);
+    expect(priced({}).maxOutputTokens).toBe(1000);
+    expect(priced({ thinkingConfig: { thinkingBudget: 2048 } }).maxOutputTokens).toBe(2048);
     expect(priced({ thinkingConfig: { thinkingBudget: 0 } }).maxOutputTokens).toBe(1000);
+    const omitted = priceRequest(URL_OR, { model: 'google/gemini-4-carbon', messages: [], reasoning: { effort: 'high' }, provider: { only: ['google-ai-studio'], allow_fallbacks: false, max_price: { prompt: 2, completion: 10 } }, service_tier: 'default' }, { now: NOV })!;
+    expect(omitted.maxOutputTokens).toBe(65_536);
+    // On /v1/chat/completions, max_output_tokens is not honored by OpenRouter and must not lower the reservation below 65,536.
+    const wrongFieldChat = priceRequest(URL_OR, { model: 'google/gemini-4-carbon', messages: [], max_output_tokens: 1, reasoning: { effort: 'high' }, provider: { only: ['google-ai-studio'], allow_fallbacks: false, max_price: { prompt: 2, completion: 10 } }, service_tier: 'default' }, { now: NOV })!;
+    expect(wrongFieldChat.maxOutputTokens).toBe(65_536);
+    // On /v1/responses, max_output_tokens IS honored.
+    const responsesRoute = priceRequest('https://openrouter.ai/api/v1/responses', { model: 'google/gemini-4-carbon', input: 'hi', max_output_tokens: 4096, reasoning: { effort: 'high' }, provider: { only: ['google-ai-studio'], allow_fallbacks: false, max_price: { prompt: 2, completion: 10 } }, service_tier: 'default' }, { now: NOV })!;
+    expect(responsesRoute.maxOutputTokens).toBe(4096);
     const other = priceRequest(URL_OR, { model: 'deepseek/deepseek-v4.1-flash-1017', messages: [], max_completion_tokens: 1000, reasoning: { effort: 'high' }, provider: { only: ['deepseek'], allow_fallbacks: false, max_price: { prompt: 0.1, completion: 0.4 } } }, { now: NOV })!;
     expect(other.maxOutputTokens).toBe(1000);
   });
-  test('a translated request on the proxy reserves its output limit plus the thinking ceiling at the output rate', async () => {
+  test('a translated request on the proxy reserves its combined output limit without an extra 65,536 surcharge', async () => {
     const p = proxy();
     await (await p.call('generateContent', request([{ role: 'user', parts: [{ text: 'hi' }] }]))).json();
     const [line] = p.usage();
     const row = priceOnDate(canonicalLookup('openrouter:google/gemini-4-carbon')!, new Date(line!.at));
-    expect(line!.reserved_usd!).toBeGreaterThanOrEqual((8192 + 65_536) * row.output / 1e6);
+    expect(line!.reserved_usd!).toBeGreaterThanOrEqual(8192 * row.output / 1e6);
+    expect(line!.reserved_usd!).toBeLessThan((8192 + 65_536) * row.output / 1e6);
     p.stop();
   });
 });

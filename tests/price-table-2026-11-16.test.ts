@@ -104,7 +104,7 @@ describe('prices-2026-11-16', () => {
     const body = { contents: [{ role: 'user', parts: [{ text: 'hi' }] }], generationConfig: { maxOutputTokens: 1000 } };
     const usage = { usageMetadata: { promptTokenCount: 1_000_000, cachedContentTokenCount: 0, candidatesTokenCount: 100_000 } };
     const nov = priceRequest(url, body, { now: NOV })!, dec = priceRequest(url, body, { now: DEC })!;
-    expect(nov).toMatchObject({ provider: 'gemini', input: 2, output: 10, cache_read: 0.1, maxOutputTokens: 1000 + 65_536 });
+    expect(nov).toMatchObject({ provider: 'gemini', input: 2, output: 10, cache_read: 0.1, maxOutputTokens: 1000 });
     expect(dec).toMatchObject({ provider: 'gemini', input: 4, output: 20, cache_read: 0.2 });
     expect(usageCost(nov, usage)!.usd).toBeCloseTo(3, 9);
     expect(usageCost(dec, usage)!.usd).toBeCloseTo(6, 9);

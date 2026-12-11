@@ -81,9 +81,9 @@ function leaseProxy(o: { refuseHostedTools?: boolean } = {}) {
 const contents = { contents: [{ role: 'user', parts: [{ text: 'Say ok.' }] }] };
 
 describe('Gemini prices and stream settlement in the ledger', () => {
-  test('gemini-4-carbon is priced at $2 in, $10 out and $0.10 cache reads, reserving its stated output plus thinking', () => {
+  test('gemini-4-carbon is priced at $2 in, $10 out and $0.10 cache reads, reserving its combined maxOutputTokens cap', () => {
     const price = priceRequest(UPSTREAM.google + '/v1beta/models/' + GEMINI + ':generateContent', { ...contents, generationConfig: { maxOutputTokens: 1000 } }, { now: NOV })!;
-    expect(price).toMatchObject({ provider: 'gemini', model: GEMINI, kind: 'chat', input: 2, output: 10, cache_read: 0.1, maxOutputTokens: 1000 + 65_536 });
+    expect(price).toMatchObject({ provider: 'gemini', model: GEMINI, kind: 'chat', input: 2, output: 10, cache_read: 0.1, maxOutputTokens: 1000 });
     expect(price.long).toBeUndefined();
     expect(usageCost(price, { usageMetadata: GEM_USAGE })!.usd).toBeCloseTo(GEM_USD, 12);
   });

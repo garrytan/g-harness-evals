@@ -56,6 +56,12 @@ export interface FoldingLayerConfig {
   cueAt: number;
   /** Base overhead estimate in tokens for system prompt + tool definitions (default 1_800). */
   overheadTokens: number;
+  /** Minimum absolute estimated token savings required before an automatic threshold compaction rewrites the prefix (default 2_000). */
+  minSavingsTokens?: number;
+  /** Minimum fractional estimated token savings of message tokens before an automatic threshold compaction rewrites the prefix (default 0.25). */
+  minSavingsRatio?: number;
+  /** Minimum hysteresis token growth after a compaction or rejected threshold check before re-checking (default 4_000). */
+  minHysteresisTokens?: number;
   /** Parent directory where per-session 0o700 fold stores are created (default os.tmpdir()). */
   baseDir?: string;
 }
@@ -230,6 +236,9 @@ export const DEFAULT_FOLDING_CONFIG: FoldingLayerConfig = {
   unfoldCap: 12_000,
   cueAt: 0.85,
   overheadTokens: 1_800,
+  minSavingsTokens: 2_000,
+  minSavingsRatio: 0.25,
+  minHysteresisTokens: 4_000,
 };
 
 export const DEFAULT_GSKILLS_CONFIG: GskillsLayerConfig = {

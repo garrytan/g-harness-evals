@@ -54,6 +54,7 @@ export const DEFAULT_PI_IMAGE = 'harness-eval/pi:dev';
 export const DEFAULT_STAGE0_CAP_USD = 25.0;
 export const DEFAULT_STAGE0_MODELS = ['anthropic:claude-opus-5-5', 'google:gemini-4-neon'] as const;
 export const DEFAULT_STAGE0_ARMS: readonly ArmPresetName[] = ['plain', 'folding', 'memory-review', 'full-stack'];
+export const DEFAULT_FOLDING_BUDGET_TOKENS = 120_000;
 
 export interface TrialUsageSummary {
   requests: number;
@@ -1068,11 +1069,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   const concurrency = Math.max(1, Math.min(8, options.concurrency ?? 4));
   const sessionTimeoutSec = options.sessionTimeoutSec ?? 180;
   const maxOutputTokens = options.maxOutputTokens ?? 16_384;
-  // Stage-0 tasks are 10-17k-token two-session fixtures, so Stage-0 defaults to a task-scaled 7,500-token
-  // budget (4,500-token compaction boundary at 60%) while DEFAULT_FOLDING_CONFIG.budgetTokens remains 200,000
-  // for frontier / Terminal-Bench scale runs.
-  const STAGE0_DEFAULT_FOLDING_BUDGET_TOKENS = 7_500;
-  const foldingBudgetTokens = options.foldingBudgetTokens ?? STAGE0_DEFAULT_FOLDING_BUDGET_TOKENS;
+  const foldingBudgetTokens = options.foldingBudgetTokens ?? DEFAULT_FOLDING_BUDGET_TOKENS;
   const foldingTriggerRatio = options.foldingTriggerRatio ?? DEFAULT_FOLDING_CONFIG.triggerRatio;
   const stopGateModel = options.stopGateModel?.trim() || undefined;
   const stopGateEffort: StopGateEffort = options.stopGateEffort ?? DEFAULT_STOP_GATE_CONFIG.effort;
@@ -1327,6 +1324,9 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
             unfoldCap: 12_000,
             cueAt: 0.85,
             overheadTokens: 1_800,
+            minSavingsTokens: DEFAULT_FOLDING_CONFIG.minSavingsTokens,
+            minSavingsRatio: DEFAULT_FOLDING_CONFIG.minSavingsRatio,
+            minHysteresisTokens: DEFAULT_FOLDING_CONFIG.minHysteresisTokens,
             baseDir: '/harness-state',
           },
           gskills: {
@@ -1717,7 +1717,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   return summary;
 }
 
-function parseCli(argv: readonly string[]): RunStage0Options {
+export function parseCli(argv: readonly string[]): RunStage0Options {
   let outDir: string | undefined;
   let runId: string | undefined;
   let capUsd = DEFAULT_STAGE0_CAP_USD;
@@ -1727,7 +1727,7 @@ function parseCli(argv: readonly string[]): RunStage0Options {
   let concurrency = 4;
   let sessionTimeoutSec = 180;
   let maxOutputTokens = 16_384;
-  let foldingBudgetTokens = 7_500;
+  let foldingBudgetTokens = DEFAULT_FOLDING_BUDGET_TOKENS;
   let foldingTriggerRatio = DEFAULT_FOLDING_CONFIG.triggerRatio;
   let stopGateModel: string | undefined;
   let stopGateEffort: StopGateEffort = DEFAULT_STOP_GATE_CONFIG.effort;
@@ -1764,7 +1764,7 @@ function parseCli(argv: readonly string[]): RunStage0Options {
     else if (a === '--skip-preflight') skipPreflight = true;
     else if (a === '--help' || a === '-h') {
       console.log(
-        'Usage: bun scripts/ideal-harness/runner.ts [--out <dir>] [--cap 25] [--models a,b] [--arms plain,folding,memory-review,stop-gate,full-stack,full-stack-stop-gate] [--stop-gate-model provider:model] [--stop-gate-effort high] [--folding-budget 200000] [--tasks t1,...] [--concurrency 4] [--mock]',
+        'Usage: bun scripts/ideal-harness/runner.ts [--out <dir>] [--cap 25] [--models a,b] [--arms plain,folding,memory-review,stop-gate,full-stack,full-stack-stop-gate] [--stop-gate-model provider:model] [--stop-gate-effort high] [--folding-budget 120000] [--tasks t1,...] [--concurrency 4] [--mock]',
       );
       process.exit(0);
     }

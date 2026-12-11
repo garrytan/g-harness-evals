@@ -52,9 +52,347 @@ const WRITE_CMD_RE = /(?:>>?\s*|\btee\b|\bcat\s*<<|\bpython3?\b|\bnode\s+-e|\bbu
 const NON_READ_META_CMD_RE = /^\s*(?:ls|find|stat|tree|wc|file|du|test|\[|mkdir|rm|rmdir|touch|chmod|chown|dirname|basename|realpath|readlink)\b/;
 const SEARCH_CMD_RE = /^\s*(?:grep|egrep|fgrep|rg)\b/;
 
+export function splitShellSegments(command: string): string[] {
+  const segments: string[] = [];
+  let cur = '';
+  let inSingle = false;
+  let inDouble = false;
+  let atWordStart = true;
+
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (inSingle) {
+      cur += ch;
+      if (ch === "'") inSingle = false;
+      atWordStart = false;
+      continue;
+    }
+    if (inDouble) {
+      cur += ch;
+      if (ch === '\\' && i + 1 < command.length) {
+        cur += command[++i];
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      atWordStart = false;
+      continue;
+    }
+    if (ch === '#' && atWordStart) {
+      while (i + 1 < command.length && command[i + 1] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < command.length) {
+      const next = command[++i];
+      if (next !== '\n') {
+        cur += ch + next;
+        atWordStart = false;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      cur += ch;
+      atWordStart = false;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      cur += ch;
+      atWordStart = false;
+      continue;
+    }
+    const two = command.slice(i, i + 2);
+    if (two === '&&' || two === '||' || two === '|&') {
+      segments.push(cur);
+      cur = '';
+      i += 1;
+      atWordStart = true;
+      continue;
+    }
+    if (ch === '|' || ch === ';' || ch === '\n') {
+      segments.push(cur);
+      cur = '';
+      atWordStart = true;
+      continue;
+    }
+    cur += ch;
+    atWordStart = /\s/.test(ch);
+  }
+  if (cur.length > 0) segments.push(cur);
+  return segments;
+}
+
+export function tokenizeShellSegment(seg: string): string[] {
+  const tokens: string[] = [];
+  let cur = '';
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < seg.length; i++) {
+    const ch = seg[i];
+    if (inSingle) {
+      cur += ch;
+      if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      cur += ch;
+      if (ch === '\\' && i + 1 < seg.length) {
+        cur += seg[++i];
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === '#' && cur.length === 0) {
+      while (i + 1 < seg.length && seg[i + 1] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < seg.length) {
+      cur += ch + seg[++i];
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      cur += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      cur += ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (cur.length > 0) {
+        tokens.push(cur);
+        cur = '';
+      }
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.length > 0) tokens.push(cur);
+  return tokens;
+}
+
+function unquoteShellWord(word: string): string {
+  let out = '';
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < word.length; i++) {
+    const ch = word[i];
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      else out += ch;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\' && i + 1 < word.length) {
+        const next = word[++i];
+        if (next === '"' || next === '\\' || next === '$' || next === '`') out += next;
+        else out += '\\' + next;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      else out += ch;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < word.length) {
+      out += word[++i];
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function extractCommandSubstitutions(seg: string): string[] {
+  const subs: string[] = [];
+  let inSingle = false;
+  let inDouble = false;
+  let atWordStart = true;
+
+  for (let i = 0; i < seg.length; i++) {
+    const ch = seg[i];
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      atWordStart = false;
+      continue;
+    }
+    if (!inDouble && ch === '#' && atWordStart) {
+      while (i + 1 < seg.length && seg[i + 1] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < seg.length) {
+      i += 1;
+      atWordStart = false;
+      continue;
+    }
+    if (!inDouble && ch === "'") {
+      inSingle = true;
+      atWordStart = false;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = !inDouble;
+      atWordStart = false;
+      continue;
+    }
+    if (ch === '$' && seg[i + 1] === '(') {
+      let depth = 1;
+      let j = i + 2;
+      let subSingle = false;
+      let subDouble = false;
+      while (j < seg.length && depth > 0) {
+        const c = seg[j];
+        if (subSingle) {
+          if (c === "'") subSingle = false;
+        } else if (subDouble) {
+          if (c === '\\' && j + 1 < seg.length) j += 1;
+          else if (c === '"') subDouble = false;
+        } else {
+          if (c === '\\' && j + 1 < seg.length) j += 1;
+          else if (c === "'") subSingle = true;
+          else if (c === '"') subDouble = true;
+          else if (c === '(') depth += 1;
+          else if (c === ')') depth -= 1;
+        }
+        j += 1;
+      }
+      if (depth === 0) {
+        subs.push(seg.slice(i + 2, j - 1));
+        i = j - 1;
+      }
+      atWordStart = false;
+      continue;
+    }
+    if (ch === '`') {
+      let j = i + 1;
+      while (j < seg.length) {
+        if (seg[j] === '\\' && j + 1 < seg.length) {
+          j += 2;
+          continue;
+        }
+        if (seg[j] === '`') break;
+        j += 1;
+      }
+      if (j < seg.length && seg[j] === '`') {
+        subs.push(seg.slice(i + 1, j));
+        i = j;
+      }
+      atWordStart = false;
+      continue;
+    }
+    atWordStart = !inDouble && /\s/.test(ch);
+  }
+  return subs;
+}
+
+function extractShellWrapperCommand(seg: string): string | null {
+  const tokens = tokenizeShellSegment(seg);
+  if (tokens.length < 3) return null;
+  let idx = 0;
+  // Skip leading VAR=val assignments and env wrapper
+  while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) idx += 1;
+  if (idx < tokens.length && /(?:^|\/)env$/.test(unquoteShellWord(tokens[idx]))) {
+    idx += 1;
+    while (idx < tokens.length) {
+      const w = unquoteShellWord(tokens[idx]);
+      if (w === '-u' && idx + 1 < tokens.length) { idx += 2; continue; }
+      if (w.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { idx += 1; continue; }
+      break;
+    }
+  }
+  if (idx >= tokens.length) return null;
+  const cmd = unquoteShellWord(tokens[idx]);
+  if (!/(?:^|\/)(?:ba|da|z)?sh$/.test(cmd)) return null;
+  idx += 1;
+  while (idx < tokens.length) {
+    const flag = unquoteShellWord(tokens[idx]);
+    if (flag === '--') return null;
+    if (/^[-+][A-Za-z]*o$/.test(flag)) {
+      idx += 2;
+      continue;
+    }
+    if (/^-[A-Za-z]*c$/.test(flag)) {
+      let argIdx = idx + 1;
+      if (argIdx < tokens.length && unquoteShellWord(tokens[argIdx]) === '--') argIdx += 1;
+      return argIdx < tokens.length ? unquoteShellWord(tokens[argIdx]) : null;
+    }
+    if (flag.startsWith('-') || flag.startsWith('+')) {
+      idx += 1;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+function stripQuotedTextForOperatorScan(seg: string): string {
+  let out = '';
+  let inSingle = false;
+  let inDouble = false;
+  let atWordStart = true;
+  for (let i = 0; i < seg.length; i++) {
+    const ch = seg[i];
+    if (inSingle) {
+      if (ch === "'") {
+        inSingle = false;
+        out += "'";
+      }
+      atWordStart = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\' && i + 1 < seg.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        inDouble = false;
+        out += '"';
+      }
+      atWordStart = false;
+      continue;
+    }
+    if (ch === '#' && atWordStart) {
+      while (i + 1 < seg.length && seg[i + 1] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < seg.length) {
+      i += 1;
+      atWordStart = false;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      out += "'";
+      atWordStart = false;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      out += '"';
+      atWordStart = false;
+      continue;
+    }
+    out += ch;
+    atWordStart = /\s/.test(ch);
+  }
+  return out;
+}
+
 function stripSearchPatternToken(seg: string): string {
-  const tokens = seg.match(/(?:'[^']*'|"[^"]*"|\S+)/g);
-  if (!tokens || tokens.length < 2) return seg;
+  const tokens = tokenizeShellSegment(seg);
+  if (tokens.length < 2) return seg;
   const out: string[] = [tokens[0]];
   let hasExplicitPattern = false;
   let patternConsumed = false;
@@ -114,6 +452,7 @@ function stripSearchPatternToken(seg: string): string {
 export function extractMemoryPathsFromBash(
   command: string,
   cfg: MemoryNotesLayerConfig,
+  depth = 0,
 ): { reads: string[]; writes: string[] } {
   const reads = new Set<string>();
   const writes = new Set<string>();
@@ -145,22 +484,38 @@ export function extractMemoryPathsFromBash(
     }
   }
 
-  // Split shell compound commands into segments so "ls notes/a.md && cat notes/b.md"
-  // only counts notes/b.md as a read and never counts ls/find listings.
-  const segments = commandLines.join('\n').split(/(?:&&|\|\||;|\n|\|)/);
+  // Split shell compound commands into quote-aware segments so quoted pipes/semicolons
+  // (e.g. grep -E 'decision|todo' notes/open-work.md or awk 'BEGIN{a=1;b=2}...' notes/decisions.md)
+  // stay intact while "ls notes/a.md && cat notes/b.md" still isolates ls/find from cat.
+  const segments = splitShellSegments(commandLines.join('\n'));
   for (const seg of segments) {
     const trimmed = seg.trim();
     if (!trimmed) continue;
-    const isWriteSeg = WRITE_CMD_RE.test(trimmed);
-    const isMetaOnlySeg = NON_READ_META_CMD_RE.test(trimmed);
-    const isReadSeg = !isMetaOnlySeg && (CONTENT_READ_CMD_RE.test(trimmed) || /<\s*['"]?[^<\s]/.test(trimmed));
-    const readScanTarget = SEARCH_CMD_RE.test(trimmed) ? stripSearchPatternToken(trimmed) : trimmed;
+    if (depth < 4) {
+      for (const subCmd of extractCommandSubstitutions(trimmed)) {
+        const nested = extractMemoryPathsFromBash(subCmd, cfg, depth + 1);
+        for (const r of nested.reads) reads.add(r);
+        for (const w of nested.writes) writes.add(w);
+      }
+      const wrapperCmd = extractShellWrapperCommand(trimmed);
+      if (wrapperCmd) {
+        const nested = extractMemoryPathsFromBash(wrapperCmd, cfg, depth + 1);
+        for (const r of nested.reads) reads.add(r);
+        for (const w of nested.writes) writes.add(w);
+        continue;
+      }
+    }
+    const unquoted = stripQuotedTextForOperatorScan(trimmed);
+    const isWriteSeg = WRITE_CMD_RE.test(unquoted);
+    const isMetaOnlySeg = NON_READ_META_CMD_RE.test(unquoted);
+    const isReadSeg = !isMetaOnlySeg && (CONTENT_READ_CMD_RE.test(unquoted) || /<\s*['"]?[^<\s]/.test(unquoted));
+    const readScanTarget = SEARCH_CMD_RE.test(unquoted) ? stripSearchPatternToken(trimmed) : trimmed;
     const readMatches = new Set(readScanTarget.match(filePattern) ?? []);
     const matches = [...new Set([...(trimmed.match(filePattern) ?? []), ...readMatches])];
     if (matches.length === 0) continue;
 
     // Special case: "cat << 'EOF' > notes/x.md" is a write, not a read of notes/x.md.
-    const isPureHereDocWrite = /\bcat\s*<</.test(trimmed) && />/.test(trimmed);
+    const isPureHereDocWrite = /\bcat\s*<</.test(unquoted) && />/.test(unquoted);
 
     for (const m of matches) {
       if (isWriteSeg) writes.add(m);
