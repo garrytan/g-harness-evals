@@ -216,7 +216,7 @@ describe('agents.py FrontierQm (against a stub of Harbor 0.24.0)', () => {
     const w = spawnSync('python3', ['-c', py, fresh('teardown')], { env: { ...PYENV, PYTHONPATH: dir + ':' + HERE }, encoding: 'utf8' });
     expect(w.stderr).toBe('');
     const o = JSON.parse(w.stdout);
-    const order = ['turn', 'kill he-qm-t-core', 'daemon kill', 'logs he-qm-t-core', 'cp he-qm-t-core:/data/shim/calls.log', 'rm -f', 'rm -f'];
+    const order = ['turn', 'kill he-qm-t-core', 'daemon kill', 'logs he-qm-t-core', 'cp he-qm-t-core:/data/shim/calls.log', 'inspect --format', 'inspect --format', 'rm -f', 'rm -f'];
     for (const c of ['pending', 'cancelled']) {
       expect(o[c].calls).toEqual(order);
       expect(o[c].files).toEqual(['qm-core.log', 'qm-docker-shim-calls.log', 'qm-turn.json']);
@@ -273,7 +273,7 @@ describe('agents.py FrontierQm (against a stub of Harbor 0.24.0)', () => {
     const w = spawnSync('python3', ['-c', py, fresh('setup-fail')], { env: { ...PYENV, PYTHONPATH: dir + ':' + HERE }, encoding: 'utf8' });
     expect(w.stderr).toBe('');
     const o = JSON.parse(w.stdout);
-    const stop = ['kill he-qm-t-core', 'daemon kill', 'logs he-qm-t-core', 'cp he-qm-t-core:/data/shim/calls.log', 'rm -f', 'rm -f'];
+    const stop = ['kill he-qm-t-core', 'daemon kill', 'logs he-qm-t-core', 'cp he-qm-t-core:/data/shim/calls.log', 'inspect --format', 'inspect --format', 'rm -f', 'rm -f'];
     expect(o.setup).toEqual({ error: 'HE-FRONTIER-002 a later setup step failed', calls: stop, names: [], core: '', dir_left: false });
     expect(o.render.error).toBe('ValueError: the instruction did not render');
     expect(o.render.calls).toEqual(stop);

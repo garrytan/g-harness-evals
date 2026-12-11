@@ -126,7 +126,7 @@ describe('Eval Upgrade 1 — infra-noise control (floor vs 3x ceiling & OOMKille
     expect(parseOomKilledOutput('false\n')).toBe(false);
     expect(parseOomKilledOutput('')).toBe(false);
 
-    const parsed = parseContainerInfraInspect(`true ${6144 * 1024 * 1024} ${2048 * 1024 * 1024} 4000000000\n`);
+    const parsed = parseContainerInfraInspect(`true ${6144 * 1024 * 1024} ${2048 * 1024 * 1024} ${4 * 1e9}\n`);
     expect(parsed).toEqual({
       oom_killed: true,
       container_mem_limit_mb: 6144,
@@ -276,7 +276,7 @@ tmp.cleanup()
 class FakeProc:
     returncode = 0
     async def communicate(self):
-        return (f'true {6144*1024*1024} {2048*1024*1024} 4000000000\\n'.encode(), b'')
+        return (f'true {6144*1024*1024} {2048*1024*1024} {4 * 10**9}\\n'.encode(), b'')
 
 async def fake_exec(*args, **kw):
     return FakeProc()
@@ -604,7 +604,7 @@ describe('Eval Upgrade 1 — multi-channel reward, regressive_flips non-regressi
       sessionsCompleted: 2,
       sessionsPlanned: 2,
       usage: { requests: 8, input_tokens: 50_000, output_tokens: 6_000, cache_read_tokens: 30_000, usd: 0.45 },
-      wallMs: 90_000,
+      wallMs: 95_000,
       trajectory: ihTraj,
       changedFiles: 3,
     });
@@ -749,6 +749,7 @@ describe('Eval Upgrade 1 — multi-channel reward, regressive_flips non-regressi
       truncateSync(sparsePath, 64 * 1024 * 1024);
       const t0 = Date.now();
       const after = await snapshotWorkspaceDigests(dir, { maxFileBytes: 1024 * 1024 });
+      // gstack-timing-ok: verifies 64 MiB sparse file uses O(1) stat fingerprint instead of reading bytes
       expect(Date.now() - t0).toBeLessThan(2_000);
       expect(after.get('big.bin')).toMatch(/^stat:67108864:/);
       expect(countWorkspaceChangedFiles(before, after)).toBe(3);
@@ -1192,7 +1193,7 @@ print('EGRESS_SEC_OK')
           '  if printf "%s" "$*" | grep -q "ps -aq"; then echo "cid-task"; echo "cid-core"; exit 0; fi',
           '  exit 0',
           'fi',
-          'if [ "$1" = inspect ]; then echo "true 6442450944 2147483648 4000000000"; exit 0; fi',
+          `if [ "$1" = inspect ]; then echo "true ${6144 * 1024 * 1024} ${2048 * 1024 * 1024} ${4 * 1e9}"; exit 0; fi`,
           'exit 0',
           '',
         ].join('\n'),
