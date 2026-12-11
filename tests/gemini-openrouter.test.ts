@@ -395,6 +395,12 @@ describe('the fallback reservation matches Gemini combined output+thinking bound
     expect(priced({ thinkingConfig: { thinkingBudget: 0 } }).maxOutputTokens).toBe(1000);
     const omitted = priceRequest(URL_OR, { model: 'google/gemini-4-carbon', messages: [], reasoning: { effort: 'high' }, provider: { only: ['google-ai-studio'], allow_fallbacks: false, max_price: { prompt: 2, completion: 10 } }, service_tier: 'default' }, { now: NOV })!;
     expect(omitted.maxOutputTokens).toBe(65_536);
+    // On /v1/chat/completions, max_output_tokens is not honored by OpenRouter and must not lower the reservation below 65,536.
+    const wrongFieldChat = priceRequest(URL_OR, { model: 'google/gemini-4-carbon', messages: [], max_output_tokens: 1, reasoning: { effort: 'high' }, provider: { only: ['google-ai-studio'], allow_fallbacks: false, max_price: { prompt: 2, completion: 10 } }, service_tier: 'default' }, { now: NOV })!;
+    expect(wrongFieldChat.maxOutputTokens).toBe(65_536);
+    // On /v1/responses, max_output_tokens IS honored.
+    const responsesRoute = priceRequest('https://openrouter.ai/api/v1/responses', { model: 'google/gemini-4-carbon', input: 'hi', max_output_tokens: 4096, reasoning: { effort: 'high' }, provider: { only: ['google-ai-studio'], allow_fallbacks: false, max_price: { prompt: 2, completion: 10 } }, service_tier: 'default' }, { now: NOV })!;
+    expect(responsesRoute.maxOutputTokens).toBe(4096);
     const other = priceRequest(URL_OR, { model: 'deepseek/deepseek-v4.1-flash-1017', messages: [], max_completion_tokens: 1000, reasoning: { effort: 'high' }, provider: { only: ['deepseek'], allow_fallbacks: false, max_price: { prompt: 0.1, completion: 0.4 } } }, { now: NOV })!;
     expect(other.maxOutputTokens).toBe(1000);
   });

@@ -419,8 +419,69 @@ describe('ideal-harness folding layer', () => {
       expect(recPass.summarize().folding_triggered).toBe(true);
       expect(recPass.summarize().counts.tokens_saved_estimate).toBeGreaterThanOrEqual(20_000);
 
+      // Estimator alignment: loop early-break must use exact serialized char length matching estimateMessageTokens,
+      // so a batch that crosses target + 2,000-token floor only after folding both items folds both instead of stopping at 1,999.
+      const recAlign = new ExposureRecorder('sess-align', ARM_PRESETS.folding);
+      const ctrlAlign = new FoldingController(
+        'sess-align',
+        {
+          budgetTokens: 4_000,
+          triggerRatio: 0.60,
+          compactionOnly: true,
+          targetRatio: 0.40,
+          keepSteps: 1,
+          minChars: 600,
+          minSavingsTokens: 2_000,
+          minSavingsRatio: 0.25,
+          unfoldCap: 12_000,
+          cueAt: 0.85,
+          overheadTokens: 0,
+          baseDir: dir,
+        },
+        recAlign,
+      );
+      const alignedHistory: AgentMessageLike[] = [
+        { role: 'user', content: 'Fix bug' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'a1' }] },
+        { role: 'toolResult', toolCallId: 'a1', toolName: 'read', content: [{ type: 'text', text: 'A'.repeat(8_288) }] },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'a2' }] },
+        { role: 'toolResult', toolCallId: 'a2', toolName: 'read', content: [{ type: 'text', text: 'B'.repeat(3_300) }] },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'a3' }] },
+        { role: 'toolResult', toolCallId: 'a3', toolName: 'read', content: [{ type: 'text', text: 'C'.repeat(4_300) }] },
+      ];
+      const outAlign = ctrlAlign.transformContext(alignedHistory);
+      expect(ctrlAlign.compactionEpoch).toBe(1);
+      expect(JSON.stringify(outAlign)).toContain('[folded f1-');
+      expect(recAlign.summarize().counts.tokens_saved_estimate).toBeGreaterThanOrEqual(2_000);
+
+      // minSavingsRatio > 1 is clamped to 1.0 instead of requiring impossible >100% savings.
+      const recClamp = new ExposureRecorder('sess-clamp', ARM_PRESETS.folding);
+      const ctrlClamp = new FoldingController(
+        'sess-clamp',
+        {
+          budgetTokens: 4_000,
+          triggerRatio: 0.60,
+          compactionOnly: true,
+          targetRatio: 0.40,
+          keepSteps: 1,
+          minChars: 600,
+          minSavingsTokens: 0,
+          minSavingsRatio: 1.5,
+          unfoldCap: 12_000,
+          cueAt: 0.85,
+          overheadTokens: 0,
+          baseDir: dir,
+        },
+        recClamp,
+      );
+      const outClamp = ctrlClamp.transformContext(alignedHistory);
+      expect(ctrlClamp.compactionEpoch).toBe(0);
+      expect(JSON.stringify(outClamp)).not.toContain('[folded ');
+
       ctrl.cleanup();
       ctrlPass.cleanup();
+      ctrlAlign.cleanup();
+      ctrlClamp.cleanup();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -543,6 +604,42 @@ describe('ideal-harness gskills, memory-notes, and lean-review layers', () => {
     });
     expect(extractMemoryPathsFromBash('ls -la notes/failed.md && grep "a\\"|b" notes/decisions.md', cfg)).toEqual({
       reads: ['notes/decisions.md'],
+      writes: [],
+    });
+
+    // Comments containing apostrophes must not corrupt quote state across lines.
+    expect(
+      extractMemoryPathsFromBash("# don't list here\nls notes/listed.md\ncat notes/read.md", cfg),
+    ).toEqual({
+      reads: ['notes/read.md'],
+      writes: [],
+    });
+
+    // Command substitutions inside double quotes (or unquoted) are scanned; single-quoted literals are not.
+    expect(extractMemoryPathsFromBash('printf "%s" "$(cat notes/open-work.md)"', cfg)).toEqual({
+      reads: ['notes/open-work.md'],
+      writes: [],
+    });
+    expect(extractMemoryPathsFromBash('echo "`head -n 5 notes/decisions.md`"', cfg)).toEqual({
+      reads: ['notes/decisions.md'],
+      writes: [],
+    });
+    expect(extractMemoryPathsFromBash("echo '$(cat notes/open-work.md)'", cfg)).toEqual({
+      reads: [],
+      writes: [],
+    });
+
+    // Shell -c wrapper payloads are recursively classified without executing.
+    expect(extractMemoryPathsFromBash('bash -c "echo x > notes/a.md"', cfg)).toEqual({
+      reads: [],
+      writes: ['notes/a.md'],
+    });
+    expect(extractMemoryPathsFromBash("sh -c 'cat notes/b.md'", cfg)).toEqual({
+      reads: ['notes/b.md'],
+      writes: [],
+    });
+    expect(extractMemoryPathsFromBash('bash -lc "ls notes/x.md && cat notes/y.md"', cfg)).toEqual({
+      reads: ['notes/y.md'],
       writes: [],
     });
   });

@@ -86,6 +86,10 @@ describe('the reservation covers Gemini combined maxOutputTokens + fail-closed t
     expect(price({ maxOutputTokens: 1000, thinkingConfig: { thinkingLevel: 'HIGH' } })).toBe(1000);
     expect(price({ maxOutputTokens: 1000 })).toBe(1000);
     expect(price({})).toBe(65_536);
+    expect(price({ maxOutputTokens: 0 })).toBe(65_536);
+    expect(price({ candidateCount: 1, maxOutputTokens: 1000 })).toBe(1000);
+    expect(() => price({ candidateCount: 2, maxOutputTokens: 1000 })).toThrow(/candidateCount/);
+    expect(() => price({ candidate_count: 3, maxOutputTokens: 1000 })).toThrow(/candidateCount/);
   });
 
   const settles = (at: Date, inputUsd: number, outputUsd: number) => async () => {

@@ -242,7 +242,7 @@ export class FoldingController {
     return typeof this.cfg.minSavingsRatio === 'number' &&
       Number.isFinite(this.cfg.minSavingsRatio) &&
       this.cfg.minSavingsRatio >= 0
-      ? this.cfg.minSavingsRatio
+      ? Math.min(1, this.cfg.minSavingsRatio)
       : 0.25;
   }
 
@@ -337,21 +337,24 @@ export class FoldingController {
       this.pendingSessionCompact = false;
       const keepIds = recentToolCallIds(messages, this.cfg.keepSteps);
       const requiredSavings = hasSessionCompact ? 0 : this.requiredThresholdSavingsTokens(msgTokensBefore);
+      const contentCharLen = (m: AgentMessageLike): number =>
+        typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content ?? '').length;
       const candidates: Array<{
         toolCallId: string;
         toolName: string;
         isError: boolean;
         body: string;
-        previewDigest: string;
       }> = [];
       const seenCandidateIds = new Set<string>();
-      let runningTokens = msgTokensBefore;
+      let runningChars = 0;
+      for (const m of working) runningChars += contentCharLen(m);
 
-      for (const m of messages) {
+      for (const m of working) {
+        const runningTokens = Math.ceil(runningChars / 4);
         if (
           !hasSessionCompact &&
           runningTokens <= targetMsgTokens &&
-          msgTokensBefore - runningTokens >= requiredSavings
+          Math.max(0, msgTokensBefore - runningTokens) >= requiredSavings
         ) {
           break;
         }
@@ -370,21 +373,16 @@ export class FoldingController {
         const toolName = String(m.toolName ?? 'tool');
         const isError = Boolean(m.isError);
         const previewDigest = formatFoldDigest('f0-00000000', toolName, isError, body);
+        const oldLen = contentCharLen(m);
+        const newLen = JSON.stringify([{ type: 'text', text: previewDigest }]).length;
+        if (!hasSessionCompact && newLen >= oldLen) continue;
         seenCandidateIds.add(m.toolCallId);
-        candidates.push({ toolCallId: m.toolCallId, toolName, isError, body, previewDigest });
-        runningTokens -= Math.max(0, Math.floor((body.length - previewDigest.length) / 4));
+        candidates.push({ toolCallId: m.toolCallId, toolName, isError, body });
+        runningChars -= Math.max(0, oldLen - newLen);
       }
 
-      let previewTokensSaved = 0;
-      if (candidates.length > 0) {
-        const previewById = new Map(candidates.map((c) => [c.toolCallId, c.previewDigest]));
-        const previewWorking = working.map((m) => {
-          if (m.role !== 'toolResult' || typeof m.toolCallId !== 'string') return m;
-          const preview = previewById.get(m.toolCallId);
-          return preview === undefined ? m : { ...m, content: [{ type: 'text', text: preview }] };
-        });
-        previewTokensSaved = Math.max(0, msgTokensBefore - estimateMessageTokens(previewWorking));
-      }
+      const previewTokensSaved =
+        candidates.length > 0 ? Math.max(0, msgTokensBefore - Math.ceil(runningChars / 4)) : 0;
 
       const passesSavingsFloor = hasSessionCompact || previewTokensSaved >= requiredSavings;
 

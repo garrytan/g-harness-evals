@@ -1863,15 +1863,19 @@ export function priceRequest(url: string, body: unknown, options: PriceOptions =
     // writes and any long-prompt tier included. max_price keeps OpenRouter off any endpoint dearer than the row, so one
     // above it would leave the reservation short.
     const listed = canonicalLookup(`openrouter:${model}`);
-    let effectiveMaxOutputTokens = maxOutputTokens;
+    const orRouteStated = (/\/responses\/?$/.test(path)
+      ? [b.max_output_tokens]
+      : [b.max_tokens, b.max_completion_tokens]
+    ).filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    let effectiveMaxOutputTokens = orRouteStated.length ? Math.max(...orRouteStated) : harnessRow?.max_output ?? DEFAULT_MAX_OUTPUT_TOKENS;
     if (model.startsWith('google/')) {
-      effectiveMaxOutputTokens = openrouterGeminiOutputTokens(stated.length ? Math.max(...stated) : undefined, b.reasoning);
+      effectiveMaxOutputTokens = openrouterGeminiOutputTokens(orRouteStated.length ? Math.max(...orRouteStated) : undefined, b.reasoning);
     } else if (model.startsWith('x-ai/')) {
       const xaiReasoning = ownRow(OPENROUTER_XAI_REASONING_CEILING, model);
       if (xaiReasoning === undefined) {
         throw new BudgetExceededError(`no reasoning ceiling for openrouter:${model} (OPENROUTER_XAI_REASONING_CEILING); cannot bound its reasoning tokens`);
       }
-      effectiveMaxOutputTokens = maxOutputTokens + xaiReasoning;
+      effectiveMaxOutputTokens = effectiveMaxOutputTokens + xaiReasoning;
     }
     if (!listed) return { provider, model, kind: 'chat', input: maxPrice.prompt, output: maxPrice.completion, inputTokens, maxOutputTokens: effectiveMaxOutputTokens };
     const row = chatRates(listed, options.now);
@@ -1946,12 +1950,16 @@ function priceGemini(url: string, body: unknown, now?: Date): RequestPrice | nul
   const price = row ?? chatPrice(`gemini:${model}`, now) ?? (listed && chatRates(listed, now));
   if (!price) throw new BudgetExceededError(`no chat price for gemini:${model}; cannot reserve its cost`);
   const gen = (b.generationConfig ?? b.generation_config ?? {}) as Record<string, unknown>;
+  const candidates = [gen.candidateCount, gen.candidate_count].filter((v) => v !== undefined);
+  if (candidates.some((v) => v !== 1)) {
+    throw new BudgetExceededError(`Gemini request asks for candidateCount ${candidates.map((v) => JSON.stringify(v)).join(', ')}; reservations cover one candidate`);
+  }
   const schema = gen.responseSchema ?? gen.response_schema ?? gen.responseJsonSchema ?? gen.response_json_schema;
   const structuredBytes = [b.tools, b.toolConfig ?? b.tool_config, schema].reduce<number>((n, v) => n + (v === undefined ? 0 : Buffer.byteLength(JSON.stringify(v))), 0);
   const { body: strippedBody, signatureBytes } = extractEncryptedThinking(b, 'gemini');
   const stripped = strippedBody as Record<string, unknown>;
   const inputTokens = Math.ceil((textBytes([stripped.contents, stripped.systemInstruction ?? stripped.system_instruction]) + structuredBytes) / 3) + Math.ceil(signatureBytes / SIGNATURE_BYTES_PER_TOKEN) + 16;
-  const statedLimits = [gen.maxOutputTokens, gen.max_output_tokens].filter((v): v is number => typeof v === 'number');
+  const statedLimits = [gen.maxOutputTokens, gen.max_output_tokens].filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
   const limit = statedLimits.length ? Math.max(...statedLimits) : undefined;
   const thinking = ((gen.thinkingConfig ?? gen.thinking_config) as Record<string, unknown> | undefined);
   const thinkingBudget = thinking?.thinkingBudget ?? thinking?.thinking_budget;
