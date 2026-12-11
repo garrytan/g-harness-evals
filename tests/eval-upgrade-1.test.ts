@@ -877,13 +877,17 @@ describe('Eval Upgrade 1 — pre-landing review regression guards', () => {
     expect(inc.status).toBe('incomplete');
     expect(inc.solved).toBeNull();
     expect(inc.usage).toBeNull();
+    expect(inc.instruction_sha256).toBe('');
+    expect(inc.feedback_from).toBeNull();
+    expect(inc.state).toEqual({ work_head: null, home_files: null, restored_from: null });
+    expect(inc.started_at).toBe(inc.ended_at);
     expect(inc.infra).toBeUndefined();
     expect(inc.reward_channels).toBeNull();
     expect(inc.trajectory).toBeUndefined();
     expect(inc.eval_axes).toBeUndefined();
   });
 
-  test('week classify preserves clean passing grade on transient child OOM but marks failed/ungraded OOM as HE-WEEK-014', () => {
+  test('week classify treats OOMKilled symmetrically regardless of grade.solved (prevents survivor bias)', () => {
     const passingGrade = {
       ticket_id: 'T1',
       f2p: { passed: true, failing: [], passed_on_rerun: [] },
@@ -899,7 +903,7 @@ describe('Eval Upgrade 1 — pre-landing review regression guards', () => {
     const failingGrade = { ...passingGrade, solved: false, f2p: { passed: false, failing: ['t1'], passed_on_rerun: [] } };
     const wrongTicketGrade = { ...passingGrade, ticket_id: 'T-OTHER' };
 
-    expect(classify(passingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'scored', stop_code: null });
+    expect(classify(passingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
     expect(classify(failingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
     expect(classify(wrongTicketGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
     expect(classify(passingGrade, 'T1', 'AgentTimeoutError: timeout', 0, 0, 0, true)).toEqual({

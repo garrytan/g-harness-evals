@@ -16,7 +16,7 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BudgetRun, closeRun, ledgerStatus, verifyLedger } from '../../runner/ledger/budget-ledger.ts';
@@ -996,7 +996,6 @@ export async function gradeTaskInContainer(
   });
 }
 
-const MAX_SNAPSHOT_HASH_BYTES = 32 * 1024 * 1024;
 const SNAPSHOT_CHUNK_BYTES = 64 * 1024;
 
 /** Snapshot relative file SHA-256 digests under a task workspace using bounded chunked reads (no mutation, skips symlinks). */
@@ -1021,11 +1020,6 @@ export function snapshotWorkspaceDigests(rootDir: string): Map<string, string> {
       } else if (ent.isFile()) {
         let fd: number | null = null;
         try {
-          const st = statSync(full);
-          if (st.size > MAX_SNAPSHOT_HASH_BYTES) {
-            out.set(rel, `oversized:${st.size}:${Math.trunc(st.mtimeMs)}`);
-            continue;
-          }
           const h = createHash('sha256');
           fd = openSync(full, 'r');
           for (;;) {

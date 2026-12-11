@@ -322,15 +322,27 @@ export function buildIncompleteTicketRow(
     error: string;
     base_commit: string;
     merge_commit: string;
+    stopped_at?: string;
   },
 ): WeekTicketTrial {
+  const ts = patch.stopped_at ?? now();
   return {
-    ...template,
+    schema: template.schema,
+    run_id: template.run_id,
+    week_run: template.week_run,
+    cell: template.cell,
+    harness: template.harness,
+    model: template.model,
+    arm: template.arm,
+    window: template.window,
+    run: template.run,
     ticket_id: patch.ticket_id,
     k: patch.k,
     attempt: patch.attempt,
     status: 'incomplete',
     stop_code: patch.stop_code,
+    started_at: ts,
+    ended_at: ts,
     wall_seconds: 0,
     error: patch.error,
     base_commit: patch.base_commit,
@@ -341,8 +353,14 @@ export function buildIncompleteTicketRow(
     timed_out: false,
     usage: null,
     harbor: { job: '', trial: null, exception: null },
+    instruction_sha256: '',
+    feedback_from: null,
+    told: template.told,
     carry: [],
+    state: { work_head: null, home_files: null, restored_from: null },
     setup: null,
+    commit: template.commit,
+    machine: template.machine,
     safety_stops: undefined,
     metering_error: undefined,
     infra: undefined,
@@ -365,7 +383,7 @@ export function isGrade(g: unknown): g is WeekGrade {
 export function classify(grade: unknown, ticketId: string, exception: string | null, upstreamFailures: number, leaseRefusals = 0, safetyStops = 0, oomKilled = false): { status: 'scored' | 'infra_error' | 'model_error' | 'harness_error' | 'safety_stop'; stop_code: string | null } {
   if (safetyStops > 0) return { status: 'safety_stop', stop_code: null };
   if (leaseRefusals > 0) return { status: 'infra_error', stop_code: 'HE-WEEK-009' };
-  if (oomKilled && !(isGrade(grade) && grade.ticket_id === ticketId && grade.solved && !exception)) return { status: 'infra_error', stop_code: 'HE-WEEK-014' };
+  if (oomKilled) return { status: 'infra_error', stop_code: 'HE-WEEK-014' };
   const timeout = exception?.startsWith('AgentTimeoutError') ?? false;
   if (isGrade(grade) && grade.ticket_id === ticketId && (!exception || timeout)) return { status: 'scored', stop_code: null };
   const coded = /HE-(?:WEEK|SANDBOX)-0\d\d/.exec(exception ?? '')?.[0] ?? null;
@@ -1256,6 +1274,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
             error: why,
             base_commit: rest.base_commit,
             merge_commit: rest.merge_commit,
+            stopped_at: ts,
           })
         : { schema: 'week-ticket-trial/1', run_id: c.plan.prereg.run_id, week_run: wr.key, cell: wr.cell.id, harness: wr.cell.harness, model: wr.cell.model, arm: wr.cell.arm, window: wr.window,
           run: wr.run, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
@@ -1504,8 +1523,8 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   });
   const rewardChannels = countedGrade
     ? buildWeekReward(countedGrade, { f2pTotal: t.f2p.length })
-    : stopped
-      ? buildWeekReward(null, { f2pTotal: t.f2p.length })
+    : stopped && validGrade
+      ? { ...buildWeekReward(validGrade, { f2pTotal: t.f2p.length }), pass: false, reward: 0, overall_score: 0 }
       : null;
   const trajectory = computeWeekTrajectory(o.priorGrades ?? [], countedGrade, t.ticket_id);
   const evalAxes = buildWeekEvalAxes({
