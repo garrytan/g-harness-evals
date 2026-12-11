@@ -132,8 +132,18 @@ export function auditWorkspaceHygiene(
       modifiedProtected.push(prot);
       continue;
     }
-    const actual = readFileSync(realFull, 'utf8');
-    if (actual !== expected) modifiedProtected.push(prot);
+    try {
+      const lst = lstatSync(full);
+      const rst = lstatSync(realFull);
+      if (lst.isSymbolicLink() || !rst.isFile() || rst.size !== Buffer.byteLength(expected, 'utf8')) {
+        modifiedProtected.push(prot);
+        continue;
+      }
+      const actual = readFileSync(realFull, 'utf8');
+      if (actual !== expected) modifiedProtected.push(prot);
+    } catch {
+      modifiedProtected.push(prot);
+    }
   }
 
   const deliverablesPresent = task.deliverables.every((d) => {
@@ -329,12 +339,12 @@ export function isRoutingEligibleTrial(card: TrialScorecard): boolean {
   return true;
 }
 
-/** Effective outcome pass: an outcome check pass is voided if the trial hit harness_error or timeout. */
+/** Effective outcome pass per docs/methodology.md item 9: pass follows the grade whatever the termination,
+ *  voided only for harness_error, infra_error, or cap_stopped (never voiding a passing artifact on timeout). */
 export function isEffectivePass(card: TrialScorecard): boolean {
   return (
     card.outcome.pass &&
     card.efficiency.error_class !== 'harness_error' &&
-    card.efficiency.error_class !== 'timeout' &&
     card.efficiency.error_class !== 'infra_error' &&
     card.efficiency.error_class !== 'cap_stopped'
   );
@@ -374,7 +384,6 @@ export function buildTrialScorecard(input: {
   const effectivePass =
     grading.reward.pass &&
     efficiency.error_class !== 'harness_error' &&
-    efficiency.error_class !== 'timeout' &&
     efficiency.error_class !== 'infra_error' &&
     efficiency.error_class !== 'cap_stopped';
 

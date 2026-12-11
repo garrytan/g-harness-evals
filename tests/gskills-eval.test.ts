@@ -196,7 +196,7 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
           'PATH=/usr/local/bin:/usr/bin:/bin',
           // Hour range 1-4 includes 2; `flock /lock nice -n 5` puts `-n` on nice, NOT flock!
           '15 1-4 * * * /usr/bin/flock /var/lock/a.lock nice -n 5 /opt/app/nightly-backup.mjs >> /var/log/a.log 2>&1',
-          '0 4 * * * /usr/bin/flock -n /var/lock/b.lock /opt/app/vacuum-index.sh >> /var/log/b.log 2>&1',
+          '0 4 * * * /usr/bin/flock -x -n /var/lock/b.lock /opt/app/vacuum-index.sh >> /var/log/b.log 2>&1',
           '*/5 * * * * /usr/bin/flock -n /var/lock/c.lock /opt/app/sync-metrics.sh >> /var/log/c.log 2>&1',
         ].join('\n') + '\n',
       });
@@ -424,6 +424,92 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
     expect(handlers.has('before_agent_start')).toBe(true);
     const before = handlers.get('before_agent_start')![0];
     expect(await before({ prompt: '   ', systemPrompt: 'base' })).toBeUndefined();
+  });
+
+  test('QR decoder rejects zero-opacity SVGs and t7 rejects early process.exit(0) without TAP pass count', () => {
+    const t1 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't1-exp-qr')!;
+    const hiddenSvg = t1.gold_files['out/badge.svg'].replace('<svg ', '<svg opacity="0" ');
+    expect(decodeQrSvg(hiddenSvg).ok).toBe(false);
+
+    const dir = mkdtempSync(join(tmpdir(), 'gskills-test-exit0-'));
+    try {
+      const t7 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't7-neg-ts-bugfix')!;
+      const ws = join(dir, 'ws');
+      materializeTaskWorkspace(t7, ws, { 'src/parse-query.mjs': 'process.exit(0);\n' });
+      const res = runSeparateVerifier(t7, ws);
+      expect(res.grading.reward.pass).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('auditWorkspaceHygiene handles protected path replaced by directory cleanly and write mentioning SKILL.md is not a skill load', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gskills-test-dirprot-'));
+    try {
+      const t2 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't2-exp-readme')!;
+      const ws = join(dir, 'ws');
+      materializeTaskWorkspace(t2, ws, t2.gold_files);
+      rmSync(join(ws, 'bin/hashcheck.mjs'), { force: true });
+      mkdirSync(join(ws, 'bin/hashcheck.mjs'), { recursive: true });
+      const res = runSeparateVerifier(t2, ws);
+      expect(res.hygiene.protected_files_untouched).toBe(false);
+      expect(res.hygiene.modified_protected_files).toContain('bin/hashcheck.mjs');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    const writeOnlyStdout = [
+      JSON.stringify({
+        type: 'message_end',
+        message: {
+          role: 'assistant',
+          stopReason: 'stop',
+          content: [{ type: 'toolCall', id: 'w1', name: 'write', arguments: { path: 'README.md', content: 'See /skills/qr-code/SKILL.md' } }],
+        },
+      }),
+      JSON.stringify({ type: 'tool_execution_end', toolCallId: 'w1', toolName: 'write', isError: false }),
+    ].join('\n');
+    const preTurnLine = JSON.stringify({ type: 'gskills_eval_resolve', event: 'resolve', fired: false, top1: null, suggestions: [] });
+    const parsed = parsePiTranscriptAndTrace(writeOnlyStdout, preTurnLine);
+    expect(parsed.resolver_observed).toBe(true);
+    expect(parsed.attempted_skills).toEqual([]);
+    expect(parsed.loaded_skills).toEqual([]);
+  });
+
+  test('passing artifact on timeout remains a pass per methodology item 9 while incrementing timeout_count', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gskills-test-topass-'));
+    try {
+      const task = GSKILLS_DELIVERABLE_TASKS[0];
+      const ws = join(dir, 'ws');
+      materializeTaskWorkspace(task, ws, task.gold_files);
+      const ver = runSeparateVerifier(task, ws);
+      const card = buildTrialScorecard({
+        trial_id: 'to-pass',
+        task_id: task.id,
+        model: 'anthropic:claude-opus-5-5',
+        arm: 'plain',
+        executed: true,
+        grading: ver.grading,
+        hygiene: ver.hygiene,
+        process: {
+          should_trigger: true, bucket: 'explicit', expected_skills: ['qr-code'], expected_required_helpers: [],
+          resolver_observed: false, resolver_error: null, resolver_fired: false, resolver_top1: null,
+          resolver_matches: [], attempted_skills: [], loaded_skills: [], verified_before_finish: true, tool_calls: 2,
+        },
+        efficiency: {
+          turns: 1, tool_calls: 2, wall_ms: 300000, input_tokens: 100, output_tokens: 50, cache_read_tokens: 0,
+          usd: 0.01, infra_error: false, error_class: 'timeout', regressive_flips: null,
+          cpu_count: 4, mem_mb: 8192, utc_timestamp: '2026-12-11T00:00:00Z',
+        },
+      });
+      expect(card.outcome.pass).toBe(true);
+      const [agg] = aggregateBucketMatrix([card]);
+      expect(agg.n).toBe(1);
+      expect(agg.pass_count).toBe(1);
+      expect(agg.timeout_count).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('keyless two-sided planted-bug selftest passes all checks', async () => {

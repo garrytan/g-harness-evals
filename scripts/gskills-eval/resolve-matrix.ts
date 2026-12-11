@@ -204,19 +204,28 @@ function syncSkillView(repoDir: string, viewDir: string, mode: 'standalone' | 'a
   }
 
   mkdirSync(viewDir, { recursive: true });
+  const VALID_SLUG = /^[a-z0-9][a-z0-9._-]*$/i;
+  let linked = 0;
   for (const slug of slugs) {
+    if (!VALID_SLUG.test(slug)) continue;
     const target = join(skillsRoot, slug);
     if (!existsSync(join(target, 'SKILL.md'))) continue;
     const link = join(viewDir, slug);
     try {
-      if (lstatSync(link).isSymbolicLink() && readlinkSync(link) === target) continue;
-      rmSync(link, { recursive: true, force: true });
+      const st = lstatSync(link);
+      if (st.isSymbolicLink() && readlinkSync(link) === target) {
+        linked += 1;
+        continue;
+      }
+      if (st.isSymbolicLink()) rmSync(link, { force: true });
+      else continue;
     } catch {
       // absent
     }
     symlinkSync(target, link, 'dir');
+    linked += 1;
   }
-  return slugs.length;
+  return linked;
 }
 
 export async function createGskillsCoreResolver(opts: {

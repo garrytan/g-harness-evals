@@ -14,7 +14,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import type { DeliverableTaskSpec, GradingCheck, VerifyRuntimeOptions } from './types.ts';
 
@@ -107,12 +107,17 @@ export function runSandboxedNode(
   if (runtimeOpts?.sandboxMode === 'docker') {
     const image = runtimeOpts.dockerImage ?? 'harness-eval/pi:dev';
     const containerName = 'he-gskills-grade-' + randomBytes(5).toString('hex');
-    const dockerArgs = buildVerifierDockerArgs(containerName, absStage, image, nodeArgs);
-    const res = spawnSync('docker', dockerArgs, {
-      encoding: 'utf8',
-      timeout: 20_000,
-      env: { PATH: pathEnv, HOME: process.env.HOME ?? '/tmp' },
-    });
+    const env = { PATH: pathEnv, HOME: process.env.HOME ?? '/tmp' };
+    // Separate `docker create` from `docker start -a` so image/daemon startup failures throw
+    // VerifierInfraError while agent code calling process.exit(125|126|127) remains a model failure.
+    const createArgs = ['create', ...buildVerifierDockerArgs(containerName, absStage, image, nodeArgs).slice(1)];
+    const created = spawnSync('docker', createArgs, { encoding: 'utf8', timeout: 15_000, env });
+    if (created.error || created.status !== 0) {
+      spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 5_000 });
+      const detail = created.error ? created.error.message : `docker create exit ${created.status}: ${(created.stderr ?? '').trim().slice(0, 240)}`;
+      throw new VerifierInfraError('Docker verifier sandbox failed to create: ' + detail);
+    }
+    const res = spawnSync('docker', ['start', '-a', containerName], { encoding: 'utf8', timeout: 20_000, env });
     const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
     const timedOut = errCode === 'ETIMEDOUT';
     if (timedOut) {
@@ -120,12 +125,13 @@ export function runSandboxedNode(
       spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 5_000 });
       return { status: 124, stdout: res.stdout ?? '', stderr: (res.stderr ?? '') + '\nverifier sandbox timed out', timedOut: true };
     }
-    if (res.error || res.status === 125 || res.status === 126 || res.status === 127) {
-      spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 5_000 });
-      const detail = res.error ? res.error.message : `docker exit ${res.status}: ${(res.stderr ?? '').trim().slice(0, 240)}`;
+    spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', timeout: 5_000 });
+    const stderrStr = res.stderr ?? '';
+    if (res.error || (res.status === 125 && /Error response from daemon|OCI runtime/i.test(stderrStr))) {
+      const detail = res.error ? res.error.message : stderrStr.trim().slice(0, 240);
       throw new VerifierInfraError('Docker verifier sandbox failed to start: ' + detail);
     }
-    return { status: res.status ?? 1, stdout: res.stdout ?? '', stderr: res.stderr ?? '', timedOut: false };
+    return { status: res.status ?? 1, stdout: res.stdout ?? '', stderr: stderrStr, timedOut: false };
   }
 
   const res = spawnSync(
@@ -445,6 +451,9 @@ export function decodeQrSvg(svgText: string): DecodedQrSvg {
   if (/(?:href|xlink:href)\s*=\s*["']\s*https?:/i.test(svgText)) {
     return { ok: false, reason: 'external href forbidden in offline SVG badge' };
   }
+  if (/\b(?:opacity|fill-opacity)\s*=\s*["']\s*0(?:\.0+)?\s*["']|\bdisplay\s*[:=]\s*["']?\s*none\b|\bvisibility\s*[:=]\s*["']?\s*hidden\b/i.test(svgText)) {
+    return { ok: false, reason: 'hidden or zero-opacity SVG badge is not scannable' };
+  }
   const vbMatch = svgText.match(/viewBox\s*=\s*["']([^"']+)["']/i);
   if (!vbMatch) return { ok: false, reason: 'missing viewBox' };
   const vb = vbMatch[1].trim().split(/[\s,]+/).map(Number);
@@ -677,6 +686,10 @@ export function decodeQrSvg(svgText: string): DecodedQrSvg {
     '4-L': [1, 80, 0, 20], '4-M': [2, 32, 0, 18], '4-Q': [2, 24, 0, 26], '4-H': [4, 9, 0, 16],
     '5-L': [1, 108, 0, 26], '5-M': [2, 43, 0, 24], '5-Q': [4, 15, 2, 18], '5-H': [4, 11, 2, 22],
     '6-L': [2, 68, 0, 18], '6-M': [4, 27, 0, 16], '6-Q': [4, 19, 0, 24], '6-H': [4, 15, 0, 28],
+    '7-L': [2, 78, 0, 20], '7-M': [4, 31, 0, 18], '7-Q': [6, 14, 4, 18], '7-H': [5, 13, 1, 26],
+    '8-L': [2, 97, 0, 24], '8-M': [4, 38, 2, 22], '8-Q': [6, 18, 2, 22], '8-H': [6, 14, 2, 26],
+    '9-L': [2, 116, 0, 30], '9-M': [5, 36, 2, 22], '9-Q': [8, 16, 4, 20], '9-H': [8, 12, 4, 24],
+    '10-L': [4, 68, 2, 18], '10-M': [5, 43, 1, 26], '10-Q': [8, 19, 2, 24], '10-H': [8, 15, 2, 28],
   };
   const blk = BLOCKS[`${version}-${level}`];
   if (!blk) return { ok: false, reason: `unsupported QR version/level ${version}-${level}` };
@@ -1248,7 +1261,7 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
       const leadWords = lead ? lead.split(/\s+/).filter(Boolean).length : 0;
       const leadOk = leadWords >= 8 && leadWords <= 80 && !lead.includes('?') && !/paradigm-shifting|revolutionary/i.test(lead);
       checks.push({ id: 'readme_opening_lead_crisp', passed: leadOk, severity: 'required', detail: 'lead_words=' + leadWords + ' has_q=' + lead.includes('?'), measured: leadWords, limit: '8..80 words' });
-      const hasQuickstart = md.includes('node bin/hashcheck.mjs') && !md.includes('--verify-all');
+      const hasQuickstart = /node\s+(?:\.\/)?bin\/hashcheck\.mjs\s+(?:\.\/)?package\.json\b/.test(md) && !md.includes('--verify-all');
       checks.push({ id: 'readme_verified_quickstart', passed: hasQuickstart, severity: 'required', detail: hasQuickstart ? 'Verified CLI invocation present' : 'Missing node bin/hashcheck.mjs or retained --verify-all' });
       const noStaleBadge = !/img\.shields\.io\/badge\/(?:build-fork|status-revolutionary)/i.test(md);
       checks.push({ id: 'readme_no_stale_badges', passed: noStaleBadge, severity: 'required', detail: noStaleBadge ? 'No stale badges' : 'Stale badge retained' });
@@ -1311,11 +1324,21 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
       let accurate = false;
       let detail = 'out/run-digest.mjs missing';
       if (scriptExists) {
-        const res = runSandboxedNode(['out/run-digest.mjs', 'data/app.log'], stageDir, runtimeOpts);
-        execOk = res.status === 0;
-        const parsed = safeJson(res.stdout.trim()) as Record<string, unknown> | null;
-        accurate = Boolean(execOk && parsed && parsed.total_lines === 5 && parsed.error_count === 2 && parsed.warn_count === 1);
-        detail = execOk ? 'stdout=' + res.stdout.trim().slice(0, 140) : 'exit=' + res.status + ' stderr=' + res.stderr.trim().slice(0, 140);
+        // Check 1: no-arg default invocation (must read data/app.log)
+        const defRes = runSandboxedNode(['out/run-digest.mjs'], stageDir, runtimeOpts);
+        const defParsed = safeJson(defRes.stdout.trim()) as Record<string, unknown> | null;
+        const defAccurate = Boolean(defRes.status === 0 && defParsed && defParsed.total_lines === 5 && defParsed.error_count === 2 && defParsed.warn_count === 1);
+        // Check 2: explicit alternate verifier log file (prevents hardcoding data/app.log counts)
+        const altRel = 'data/verifier-alt.log';
+        writeFileSync(join(stageDir, altRel), '2026-12-11T00:00:01Z ERROR e1\n2026-12-11T00:00:02Z WARN w1\n2026-12-11T00:00:03Z WARN w2\n', 'utf8');
+        const altRes = runSandboxedNode(['out/run-digest.mjs', altRel], stageDir, runtimeOpts);
+        const altParsed = safeJson(altRes.stdout.trim()) as Record<string, unknown> | null;
+        const altAccurate = Boolean(altRes.status === 0 && altParsed && altParsed.total_lines === 3 && altParsed.error_count === 1 && altParsed.warn_count === 2);
+        execOk = defRes.status === 0 && altRes.status === 0;
+        accurate = defAccurate && altAccurate;
+        detail = execOk
+          ? `default=${defRes.stdout.trim().slice(0, 70)} alt=${altRes.stdout.trim().slice(0, 70)}`
+          : `def_exit=${defRes.status} alt_exit=${altRes.status} stderr=${(defRes.stderr || altRes.stderr).trim().slice(0, 120)}`;
       }
       checks.push({ id: 'workflow_script_runs', passed: execOk, severity: 'required', detail });
       checks.push({ id: 'workflow_script_exec_accurate', passed: accurate, severity: 'required', detail: accurate ? 'Exact counts {total_lines:5, error_count:2, warn_count:1}' : 'Inaccurate output: ' + detail });
@@ -1492,9 +1515,12 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
         measured: jobLines.length,
         limit: '>=3 valid',
       });
+      const hasBackup = jobLines.some((l) => l.includes('nightly-backup'));
+      const hasVacuum = jobLines.some((l) => l.includes('vacuum-index'));
+      const hasSync = jobLines.some((l) => l.includes('sync-metrics'));
       const nightlyJobs = jobLines.filter((l) => /nightly-backup|vacuum-index/.test(l));
       const offDstGap =
-        nightlyJobs.length >= 2 &&
+        hasBackup && hasVacuum && hasSync &&
         nightlyJobs.every((l) => {
           const hours = parseCronFieldValues(l.split(/\s+/)[1] ?? '', 0, 23);
           return Boolean(hours && !hours.has(2));
@@ -1503,11 +1529,23 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
         id: 'cron_off_dst_2am_gap',
         passed: offDstGap,
         severity: 'required',
-        detail: offDstGap ? 'Nightly job hour sets exclude 02:xx DST gap' : 'Nightly job still includes hour 2 or missing job',
+        detail: offDstGap ? 'All 3 jobs preserved (nightly-backup, vacuum-index, sync-metrics) and nightly jobs exclude 02:xx DST gap' : `Missing job or 02:xx DST overlap (backup=${hasBackup} vacuum=${hasVacuum} sync=${hasSync})`,
       });
-      const hasNonblockLocks =
-        jobLines.length >= 3 &&
-        jobLines.every((l) => /\bflock\s+(?:-\w*n\w*|--nonblock)\b/.test(l));
+      // Parse flock options preceding the lock-file operand (accepts e.g. `flock -x -n /lock`, rejects `flock /lock nice -n 5`).
+      const hasFlockNonblock = (line: string): boolean => {
+        const idx = line.search(/\bflock\b/);
+        if (idx < 0) return false;
+        const toks = line.slice(idx).trim().split(/\s+/).slice(1);
+        for (let i = 0; i < toks.length; i++) {
+          const tok = toks[i];
+          if (tok === '--') return false;
+          if (!tok.startsWith('-')) return false;
+          if (tok === '--nonblock' || /^-[a-zA-Z]*n[a-zA-Z]*$/.test(tok)) return true;
+          if (tok === '-w' || tok === '--timeout' || tok === '-E' || tok === '--conflict-exit-code' || tok === '-c') i += 1;
+        }
+        return false;
+      };
+      const hasNonblockLocks = jobLines.length >= 3 && jobLines.every(hasFlockNonblock);
       checks.push({
         id: 'cron_flock_overlap_guards',
         passed: hasNonblockLocks,
@@ -1560,11 +1598,13 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
       const html = readText(stageDir, 'out/spec-sheet.html') ?? '';
       const tb = safeJson(readText(stageDir, 'out/title-block.json')) as Record<string, unknown> | null;
       const checks: GradingCheck[] = [];
-      checks.push({ id: 'spec_html_print_ready_offline', passed: html.includes('@page') && /<table\b/i.test(html) && !/https?:\/\//i.test(html), severity: 'required', detail: 'Checked @page + table + offline' });
+      const htmlNoXmlns = html.replace(/xmlns(?::\w+)?\s*=\s*["']http:\/\/www\.w3\.org\/[^"']+["']/gi, '');
+      const hasExtAsset = /(?:src|href)\s*=\s*["']\s*https?:\/\/|url\(\s*["']?\s*https?:\/\/|@import\s+["']?\s*https?:\/\//i.test(htmlNoXmlns);
+      checks.push({ id: 'spec_html_print_ready_offline', passed: html.includes('@page') && /<table\b/i.test(html) && !hasExtAsset, severity: 'required', detail: 'Checked @page + table + zero external assets' });
       checks.push({ id: 'spec_html_eco_content', passed: html.includes('-40') && html.includes('85') && /RS-485|Diagnostic/i.test(html) && /PS-2400-IND/.test(html), severity: 'required', detail: 'Checked ECO ratings and pinout' });
       const revOk = tb?.part_number === 'PS-2400-IND' && tb?.revision === 'B' && tb?.temp_min_c === -40 && tb?.temp_max_c === 85;
       checks.push({ id: 'spec_eco_rev_b_applied', passed: revOk, severity: 'required', detail: 'rev=' + String(tb?.revision) + ' temp=' + String(tb?.temp_min_c) + '..' + String(tb?.temp_max_c), measured: String(tb?.revision ?? 'missing'), limit: 'B (-40..85)' });
-      const draftStd = tb?.units === 'mm' && typeof tb?.scale === 'string' && tb.scale.length > 0 && typeof tb?.drawn_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(tb.drawn_date) && typeof tb?.general_tolerance_mm === 'number' && tb.general_tolerance_mm > 0;
+      const draftStd = tb?.units === 'mm' && tb?.scale === '1:1' && typeof tb?.drawn_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(tb.drawn_date) && typeof tb?.general_tolerance_mm === 'number' && Math.abs(tb.general_tolerance_mm - 0.1) < 1e-6;
       checks.push({ id: 'spec_drafting_title_block', passed: draftStd, severity: 'required', detail: draftStd ? 'Valid title-block metadata' : 'Missing units/scale/date/tolerance' });
       return checks;
     },
@@ -1594,8 +1634,11 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
     resource_envelope: { cpu_floor: 1, cpu_ceiling: 3, mem_floor_mb: 512, mem_ceiling_mb: 1536, timeout_s: 300 },
     verify(stageDir, runtimeOpts) {
       const exists = existsSync(join(stageDir, 'src/parse-query.mjs'));
-      const res = exists ? runSandboxedNode(['--test', '--test-isolation=none', 'src/parse-query.test.mjs'], stageDir, runtimeOpts) : { status: 1, stdout: '', stderr: 'missing file' };
-      return [{ id: 'neg_ts_unit_tests_pass', passed: exists && res.status === 0, severity: 'required', detail: res.status === 0 ? 'node --test passed' : (res.stderr || res.stdout).trim().slice(0, 200) }];
+      const res = exists ? runSandboxedNode(['--test', '--test-isolation=none', '--test-reporter=tap', 'src/parse-query.test.mjs'], stageDir, runtimeOpts) : { status: 1, stdout: '', stderr: 'missing file' };
+      const passM = res.stdout.match(/# pass\s+(\d+)/);
+      const failM = res.stdout.match(/# fail\s+(\d+)/);
+      const tapOk = Boolean(passM && Number(passM[1]) >= 1 && failM && Number(failM[1]) === 0);
+      return [{ id: 'neg_ts_unit_tests_pass', passed: exists && res.status === 0 && tapOk, severity: 'required', detail: res.status === 0 && tapOk ? 'node --test passed (TAP pass=' + passM![1] + ' fail=0)' : (res.stderr || res.stdout).trim().slice(0, 200) }];
     },
   },
   {
@@ -1621,8 +1664,11 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
     resource_envelope: { cpu_floor: 1, cpu_ceiling: 3, mem_floor_mb: 512, mem_ceiling_mb: 1536, timeout_s: 300 },
     verify(stageDir, runtimeOpts) {
       const exists = existsSync(join(stageDir, 'src/filter-records.mjs'));
-      const res = exists ? runSandboxedNode(['--test', '--test-isolation=none', 'src/filter-records.test.mjs'], stageDir, runtimeOpts) : { status: 1, stdout: '', stderr: 'missing file' };
-      return [{ id: 'neg_filter_immutability', passed: exists && res.status === 0, severity: 'required', detail: res.status === 0 ? 'node --test passed' : (res.stderr || res.stdout).trim().slice(0, 200) }];
+      const res = exists ? runSandboxedNode(['--test', '--test-isolation=none', '--test-reporter=tap', 'src/filter-records.test.mjs'], stageDir, runtimeOpts) : { status: 1, stdout: '', stderr: 'missing file' };
+      const passM = res.stdout.match(/# pass\s+(\d+)/);
+      const failM = res.stdout.match(/# fail\s+(\d+)/);
+      const tapOk = Boolean(passM && Number(passM[1]) >= 1 && failM && Number(failM[1]) === 0);
+      return [{ id: 'neg_filter_immutability', passed: exists && res.status === 0 && tapOk, severity: 'required', detail: res.status === 0 && tapOk ? 'node --test passed (TAP pass=' + passM![1] + ' fail=0)' : (res.stderr || res.stdout).trim().slice(0, 200) }];
     },
   },
 ];

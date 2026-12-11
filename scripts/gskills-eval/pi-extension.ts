@@ -27,7 +27,8 @@ const TOP_K = Number(process.env.GSKILLS_TOP_K ?? '3');
 function emitPreTurnTelemetry(record: Record<string, unknown>): void {
   const payload = { type: 'gskills_eval_resolve', at: new Date().toISOString(), ...record };
   try {
-    process.stdout.write(JSON.stringify(payload) + '\n');
+    // Pi 1.5.0 --mode json routes extension writes to stderr; host freezes pre-turn stderr before first assistant message.
+    process.stderr.write(JSON.stringify(payload) + '\n');
   } catch {
     // Non-fatal stdout write failure.
   }
@@ -60,18 +61,27 @@ function syncView(repoDir: string, viewDir: string): number {
       .map((d) => d.name)
       .sort();
   }
+  const VALID_SLUG = /^[a-z0-9][a-z0-9._-]*$/i;
   mkdirSync(viewDir, { recursive: true });
+  let linked = 0;
   for (const slug of slugs) {
+    if (!VALID_SLUG.test(slug)) continue;
     const target = join(skillsRoot, slug);
     if (!existsSync(join(target, 'SKILL.md'))) continue;
     const link = join(viewDir, slug);
     try {
-      if (lstatSync(link).isSymbolicLink() && readlinkSync(link) === target) continue;
-      rmSync(link, { recursive: true, force: true });
+      const st = lstatSync(link);
+      if (st.isSymbolicLink() && readlinkSync(link) === target) {
+        linked += 1;
+        continue;
+      }
+      if (st.isSymbolicLink()) rmSync(link, { force: true });
+      else continue;
     } catch {}
     symlinkSync(target, link, 'dir');
+    linked += 1;
   }
-  return slugs.length;
+  return linked;
 }
 
 export default function registerGskillsEvalExtension(pi: PiApiLike): void {

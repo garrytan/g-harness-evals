@@ -227,6 +227,7 @@ export function classifyTrialErrorClass(input: {
   executed: boolean;
   capRefused: number;
   oomKilled: boolean;
+  dockerLaunchFailed?: boolean;
   verifierInfraError: string | null;
   timedOut: boolean;
   exitCode: number;
@@ -236,7 +237,7 @@ export function classifyTrialErrorClass(input: {
   outcomePass: boolean;
 }): TrialErrorClass {
   if (!input.executed || input.capRefused > 0) return 'cap_stopped';
-  if (input.oomKilled || input.verifierInfraError !== null) return 'infra_error';
+  if (input.oomKilled || input.dockerLaunchFailed || input.verifierInfraError !== null) return 'infra_error';
   if (input.timedOut) return 'timeout';
   if (input.exitCode !== 0 || input.stopReason === 'error') return 'harness_error';
   if (input.arm === 'gskills' && (!input.resolverObserved || input.resolverError !== null)) {
@@ -252,7 +253,7 @@ export function classifyTrialErrorClass(input: {
  * - `loaded_skills` records ONLY skill reads correlated by toolCallId with a non-error tool result
  *   (`tool_execution_end` or `message_end` role `toolResult` with `isError === false`).
  */
-export function parsePiTranscriptAndTrace(stdout: string): ParsedPiTranscript {
+export function parsePiTranscriptAndTrace(stdout: string, preTurnResolverLine?: string | null): ParsedPiTranscript {
   let turns = 0;
   let toolCalls = 0;
   let stopReason: string | null = null;
@@ -264,6 +265,26 @@ export function parsePiTranscriptAndTrace(stdout: string): ParsedPiTranscript {
   let resolverFired = false;
   let resolverTop1: string | null = null;
   const resolverMatches = new Set<string>();
+
+  const applyResolveEvent = (ev: any): void => {
+    if (!ev || ev.type !== 'gskills_eval_resolve' || resolverObserved || resolverError !== null) return;
+    if (ev.event === 'resolve') {
+      resolverObserved = true;
+      resolverFired = Boolean(ev.fired);
+      if (typeof ev.top1 === 'string') resolverTop1 = ev.top1;
+      for (const s of ev.suggestions ?? []) {
+        if (s?.id) resolverMatches.add(String(s.id));
+      }
+    } else if (ev.event === 'resolve_error') {
+      resolverError = String(ev.error ?? 'unknown resolve_error');
+    }
+  };
+
+  if (preTurnResolverLine) {
+    try {
+      applyResolveEvent(JSON.parse(preTurnResolverLine));
+    } catch {}
+  }
 
   const attemptedSkills = new Set<string>();
   const loadedSkills = new Set<string>();
@@ -281,17 +302,8 @@ export function parsePiTranscriptAndTrace(stdout: string): ParsedPiTranscript {
       const ev = JSON.parse(trimmed) as any;
 
       // Accept pre-turn resolver telemetry strictly before the first assistant turn begins.
-      if (ev?.type === 'gskills_eval_resolve' && !seenAssistantMessage && !resolverObserved && resolverError === null) {
-        if (ev.event === 'resolve') {
-          resolverObserved = true;
-          resolverFired = Boolean(ev.fired);
-          if (typeof ev.top1 === 'string') resolverTop1 = ev.top1;
-          for (const s of ev.suggestions ?? []) {
-            if (s?.id) resolverMatches.add(String(s.id));
-          }
-        } else if (ev.event === 'resolve_error') {
-          resolverError = String(ev.error ?? 'unknown resolve_error');
-        }
+      if (ev?.type === 'gskills_eval_resolve' && !seenAssistantMessage) {
+        applyResolveEvent(ev);
         continue;
       }
 
@@ -309,11 +321,18 @@ export function parsePiTranscriptAndTrace(stdout: string): ParsedPiTranscript {
             toolCalls += 1;
             const callId = typeof block.id === 'string' ? block.id : '';
             const name = String(block.name ?? '').toLowerCase();
-            const argStr = JSON.stringify(block.arguments ?? block.input ?? {});
+            const argsObj = block.arguments ?? block.input ?? {};
             const matchedSlugs: string[] = [];
-            for (const m of argStr.matchAll(/\/skills\/([a-z0-9-]+)\/SKILL\.md/gi)) {
-              attemptedSkills.add(m[1]);
-              matchedSlugs.push(m[1]);
+            // Only count read/bash inspections of SKILL.md (never write/edit mentioning a path in prose).
+            if (name === 'read' || name === 'bash') {
+              const targetText =
+                name === 'read'
+                  ? String((argsObj as any)?.path ?? (argsObj as any)?.file_path ?? '')
+                  : String((argsObj as any)?.command ?? '');
+              for (const m of targetText.matchAll(/\/skills\/([a-z0-9-]+)\/SKILL\.md/gi)) {
+                attemptedSkills.add(m[1]);
+                matchedSlugs.push(m[1]);
+              }
             }
             if (callId && matchedSlugs.length > 0) {
               pendingSkillCalls.set(callId, matchedSlugs);
@@ -441,7 +460,7 @@ async function runPiTrialContainer(opts: {
   task: DeliverableTaskSpec;
   timeoutSec: number;
   transcriptFile: string;
-}): Promise<{ exit_code: number; timed_out: boolean; oom_killed: boolean; wall_ms: number; stdout: string; stderr: string }> {
+}): Promise<{ exit_code: number; timed_out: boolean; oom_killed: boolean; docker_launch_failed: boolean; pre_turn_resolver_line: string | null; wall_ms: number; stdout: string; stderr: string }> {
   const t0 = Date.now();
   const uid = process.getuid?.() ?? 1000;
   const gid = process.getgid?.() ?? 1000;
@@ -491,7 +510,7 @@ async function runPiTrialContainer(opts: {
     '-e',
     'TZ=UTC',
     '-e',
-    'HE_MODEL_API_KEY=' + opts.proxyToken,
+    'HE_MODEL_API_KEY',
   ];
 
   if (opts.arm === 'gskills' && opts.gskillsRepoDir && existsSync(opts.gskillsRepoDir)) {
@@ -538,13 +557,56 @@ async function runPiTrialContainer(opts: {
   return await new Promise((resolvePromise) => {
     const child = spawn('docker', dockerArgs, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/root' },
+      env: {
+        PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+        HOME: process.env.HOME ?? '/root',
+        HE_MODEL_API_KEY: opts.proxyToken,
+      },
     });
     let stdout = '';
     let stderr = '';
+    let stdoutBuf = '';
+    let stderrBuf = '';
+    let seenAssistantOnStdout = false;
+    let seenAnyPiJson = false;
+    let preTurnResolverLine: string | null = null;
     let timedOut = false;
-    child.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
-    child.stderr.on('data', (c: Buffer) => { stderr += c.toString('utf8'); });
+    const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
+
+    child.stdout.on('data', (c: Buffer) => {
+      const s = c.toString('utf8');
+      if (stdout.length < MAX_CAPTURE_BYTES) stdout += s;
+      stdoutBuf += s;
+      let nl: number;
+      while ((nl = stdoutBuf.indexOf('\n')) >= 0) {
+        const line = stdoutBuf.slice(0, nl).trim();
+        stdoutBuf = stdoutBuf.slice(nl + 1);
+        if (line.startsWith('{')) {
+          try {
+            const ev = JSON.parse(line) as any;
+            if (ev?.type) seenAnyPiJson = true;
+            if (ev?.type === 'message_end' && ev?.message?.role === 'assistant') {
+              seenAssistantOnStdout = true;
+            } else if (ev?.type === 'gskills_eval_resolve' && !seenAssistantOnStdout && !preTurnResolverLine) {
+              preTurnResolverLine = line;
+            }
+          } catch {}
+        }
+      }
+    });
+    child.stderr.on('data', (c: Buffer) => {
+      const s = c.toString('utf8');
+      if (stderr.length < 512 * 1024) stderr += s;
+      stderrBuf += s;
+      let nl: number;
+      while ((nl = stderrBuf.indexOf('\n')) >= 0) {
+        const line = stderrBuf.slice(0, nl).trim();
+        stderrBuf = stderrBuf.slice(nl + 1);
+        if (!seenAssistantOnStdout && !preTurnResolverLine && line.startsWith('{') && line.includes('"gskills_eval_resolve"')) {
+          preTurnResolverLine = line;
+        }
+      }
+    });
 
     let killTimer: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => {
@@ -557,15 +619,23 @@ async function runPiTrialContainer(opts: {
     child.on('close', (code) => {
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
+      if (!seenAssistantOnStdout && !preTurnResolverLine && stderrBuf.trim().startsWith('{') && stderrBuf.includes('"gskills_eval_resolve"')) {
+        preTurnResolverLine = stderrBuf.trim();
+      }
       const oomKilled = inspectOomKilled(containerName);
       removeContainerBestEffort(containerName);
-      try {
-        writeFileSync(opts.transcriptFile, stdout + (stderr ? '\n# STDERR: ' + stderr : ''), 'utf8');
-      } catch {}
+      writeFileSync(opts.transcriptFile, stdout + (stderr ? '\n# STDERR: ' + stderr : ''), 'utf8');
+      const exitCode = timedOut ? 124 : (code ?? 2);
+      const dockerLaunchFailed =
+        !timedOut &&
+        !seenAnyPiJson &&
+        (exitCode === 125 || /docker:|Unable to find image|Error response from daemon|OCI runtime/i.test(stderr));
       resolvePromise({
-        exit_code: timedOut ? 124 : (code ?? 2),
+        exit_code: exitCode,
         timed_out: timedOut,
         oom_killed: oomKilled,
+        docker_launch_failed: dockerLaunchFailed,
+        pre_turn_resolver_line: preTurnResolverLine,
         wall_ms: Date.now() - t0,
         stdout,
         stderr,
@@ -581,19 +651,37 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
   const capUsd = options.capUsd ?? DEFAULT_CAP_USD;
   const models = [...(options.models ?? DEFAULT_MODELS)];
   const arms: EvalArm[] = [...(options.arms ?? DEFAULT_ARMS)];
+  const knownTaskIds = new Set(GSKILLS_DELIVERABLE_TASKS.map((t) => t.id));
+  if (options.taskIds) {
+    const unknown = options.taskIds.filter((id) => !knownTaskIds.has(id));
+    if (unknown.length > 0) throw new Error('Unknown task id(s): ' + unknown.join(', '));
+  }
   const tasks = options.taskIds
     ? GSKILLS_DELIVERABLE_TASKS.filter((t) => options.taskIds!.includes(t.id))
     : [...GSKILLS_DELIVERABLE_TASKS];
+  if (tasks.length === 0) throw new Error('At least one task must be selected');
+  if (models.length === 0) throw new Error('At least one model must be selected');
+  if (arms.length === 0) throw new Error('At least one arm must be selected');
+  if (new Set(models).size !== models.length) throw new Error('Duplicate model entries are not allowed');
+  if (new Set(arms).size !== arms.length) throw new Error('Duplicate arm entries are not allowed');
+
   const catalogMode = options.catalogMode ?? 'standalone';
   const topGate = options.topGate ?? 0.6;
   const topK = options.topK ?? 3;
   const image = options.image ?? DEFAULT_PI_IMAGE;
-  const concurrency = Math.max(1, Math.min(4, options.concurrency ?? 2));
-  const timeoutSec = Math.max(300, options.timeoutSec ?? 300);
+  const rawConc = options.concurrency ?? 2;
+  const rawTimeout = options.timeoutSec ?? 300;
+  if (!Number.isInteger(rawConc) || rawConc < 1 || rawConc > 4) throw new Error('concurrency must be an integer 1..4');
+  if (!Number.isFinite(rawTimeout) || rawTimeout < 60) throw new Error('timeoutSec must be a finite number >= 60');
+  if (!Number.isFinite(topGate) || topGate < 0) throw new Error('topGate must be a non-negative finite number');
+  if (!Number.isInteger(topK) || topK < 1) throw new Error('topK must be a positive integer');
+  const concurrency = rawConc;
+  const timeoutSec = Math.max(300, Math.floor(rawTimeout));
   const maxOutputTokens = options.maxOutputTokens ?? 24_576;
   const gskillsRepoDir = options.gskillsRepoDir ? resolve(options.gskillsRepoDir) : null;
 
   if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error('capUsd must be positive');
+
   if (arms.includes('gskills')) {
     if (!gskillsRepoDir || !existsSync(join(gskillsRepoDir, 'lib/core/resolver.js'))) {
       throw new Error('gskills arm requires --gskills-repo containing lib/core/resolver.js');
@@ -751,7 +839,7 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
     const utcNow = new Date().toISOString();
     const transcriptFile = join(trialDir, 'transcript.jsonl');
 
-    let runRes = { exit_code: 0, timed_out: false, oom_killed: false, wall_ms: 0, stdout: '', stderr: '' };
+    let runRes = { exit_code: 0, timed_out: false, oom_killed: false, docker_launch_failed: false, pre_turn_resolver_line: null as string | null, wall_ms: 0, stdout: '', stderr: '' };
     let usage = { usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cap_refused: 0 };
 
     if (!skippedDueToCap) {
@@ -812,7 +900,7 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
           loaded_skills: [],
           verified_before_finish: false,
         }
-      : parsePiTranscriptAndTrace(runRes.stdout);
+      : parsePiTranscriptAndTrace(runRes.stdout, runRes.pre_turn_resolver_line);
 
     const { grading, hygiene } = runSeparateVerifier(
       job.task,
@@ -826,6 +914,7 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
       executed: !skippedDueToCap,
       capRefused: usage.cap_refused,
       oomKilled: runRes.oom_killed,
+      dockerLaunchFailed: runRes.docker_launch_failed,
       verifierInfraError: grading.verifier_infra_error,
       timedOut: runRes.timed_out,
       exitCode: runRes.exit_code,
@@ -858,7 +947,7 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
       output_tokens: usage.output_tokens,
       cache_read_tokens: usage.cache_read_tokens,
       usd: usage.usd,
-      infra_error: runRes.oom_killed || grading.verifier_infra_error !== null,
+      infra_error: runRes.oom_killed || runRes.docker_launch_failed || grading.verifier_infra_error !== null,
       error_class: errorClass,
       regressive_flips: null,
       cpu_count: cpus().length,
@@ -943,21 +1032,24 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
               verified_before_finish: false,
               tool_calls: 0,
             },
-            efficiency: {
-              turns: 0,
-              tool_calls: 0,
-              wall_ms: 0,
-              input_tokens: 0,
-              output_tokens: 0,
-              cache_read_tokens: 0,
-              usd: 0,
+            efficiency: (() => {
+              const settledUsage = summarizeUsage(readUsageForKey(runId + ':' + job.trialId));
+              return {
+                turns: 0,
+                tool_calls: 0,
+                wall_ms: 0,
+                input_tokens: settledUsage.input_tokens,
+                output_tokens: settledUsage.output_tokens,
+                cache_read_tokens: settledUsage.cache_read_tokens,
+                usd: settledUsage.usd,
               infra_error: true,
               error_class: 'infra_error',
               regressive_flips: null,
               cpu_count: cpus().length,
               mem_mb: Math.round(totalmem() / (1024 * 1024)),
               utc_timestamp: new Date().toISOString(),
-            },
+              };
+            })(),
           });
           scorecards[myIdx] = fallbackCard;
           writeFileSync(join(trialDir, 'scorecard.json'), JSON.stringify(fallbackCard, null, 2) + '\n');
@@ -989,12 +1081,17 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
   const vLedger = verifyLedger(ledgerPath);
   const status = ledgerStatus({ ledgerPath, runId });
   const runRow = status.run;
-  const allUsage = existsSync(usageLogPath)
-    ? readFileSync(usageLogPath, 'utf8')
-        .split('\n')
-        .filter((l) => l.trim().length > 0)
-        .map((l) => JSON.parse(l) as UsageLine)
-    : [];
+  const allUsage: UsageLine[] = [];
+  if (existsSync(usageLogPath)) {
+    for (const line of readFileSync(usageLogPath, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        allUsage.push(JSON.parse(line) as UsageLine);
+      } catch {
+        undrainedRequests += 1;
+      }
+    }
+  }
   const proxyUsd = Number(allUsage.reduce((a, l) => a + (Number(l.actual_usd) || 0), 0).toFixed(6));
   const committedUsd = Number((runRow?.committed_usd ?? 0).toFixed(6));
   const diffUsd = Number(Math.abs(committedUsd - (proxyUsd + preflightUsd)).toFixed(6));
