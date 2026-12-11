@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -28,10 +28,10 @@ import {
   computeWeekTrajectory,
   type WeekGradeLike,
 } from '../runner/eval-axes.ts';
-import { INFRA_CLASSES } from '../runner/contracts.ts';
+import { INFRA_CLASSES, type WeekTicketTrial } from '../runner/contracts.ts';
 import { dockerRunArgs, type DockerHarnessOptions } from '../runner/trial/docker.ts';
 import { trialTermination } from '../runner/trial/trial.ts';
-import { classify, taskToml, weekContainerResources } from '../scripts/frontier-harbor/week.ts';
+import { buildIncompleteTicketRow, classify, taskToml, weekContainerResources } from '../scripts/frontier-harbor/week.ts';
 import {
   aggregateArmTrials,
   buildFullGraderDockerArgs,
@@ -597,7 +597,9 @@ describe('Eval Upgrade 1 — multi-channel reward, regressive_flips non-regressi
       totalTickets: 3,
     });
     expect(weekAxes.outcome.pass).toBe(true);
+    expect(weekAxes.process.verify_loop_observed).toBeNull();
     expect(weekAxes.style_hygiene.clean).toBe(true);
+    expect(weekAxes.style_hygiene.test_added).toBe(true);
     expect(weekAxes.style_hygiene.convention_violations).toBe(0);
     expect(weekAxes.style_hygiene.changed_files).toBe(2);
   });
@@ -800,5 +802,212 @@ describe('Eval Upgrade 1 — Gemini 4 Neon & Carbon reasoning timeout / max_outp
         DEFAULT_STOP_GATE_CONFIG.timeoutMs,
       ),
     ).toBe(300_000);
+  });
+});
+
+describe('Eval Upgrade 1 — pre-landing review regression guards', () => {
+  test('buildIncompleteTicketRow clears per-attempt infra, reward_channels, trajectory, and eval_axes', () => {
+    const scoredTemplate: WeekTicketTrial = {
+      schema: 'week-ticket-trial/1',
+      run_id: 'r1',
+      week_run: 'c1/w1/r1',
+      cell: 'c1',
+      harness: 'gemini-cli',
+      model: 'google:gemini-4-neon',
+      arm: 'plain',
+      window: 'w1',
+      run: 1,
+      ticket_id: 'T1',
+      k: 1,
+      attempt: 1,
+      status: 'scored',
+      stop_code: null,
+      error: null,
+      base_commit: 'aaa',
+      merge_commit: 'bbb',
+      started_at: '2026-12-11T00:00:00Z',
+      ended_at: '2026-12-11T00:01:00Z',
+      wall_seconds: 60,
+      grade: null,
+      reward: 1,
+      solved: true,
+      timed_out: false,
+      usage: { requests: 5, input_tokens: 1000, output_tokens: 200, usd: 0.42 },
+      harbor: { job: 'j1', trial: 'tr1', exception: null },
+      instruction_sha256: 'abc',
+      feedback_from: null,
+      told: false,
+      carry: [],
+      state: { work_head: 'aaa', home_files: 1, restored_from: null },
+      setup: null,
+      commit: 'ccc',
+      machine: 'm1',
+      infra: buildTrialInfra({ startedAt: '2026-12-11T00:00:00Z', oomKilled: false }),
+      reward_channels: buildWeekReward({
+        ticket_id: 'T1',
+        solved: true,
+        f2p: { passed: true, failing: [], total: 2, passed_count: 2 },
+        p2p: { new_failures: [], deleted: [], baseline_size: 4 },
+        diff_files: ['a.ts'],
+      }),
+      trajectory: computeRegressiveFlips([
+        { step: 'T1:base', checks: { a: true } },
+        { step: 'T1', checks: { a: true } },
+      ]),
+      eval_axes: buildWeekEvalAxes({
+        grade: null,
+        reward: null,
+        usage: { requests: 5, input_tokens: 1000, output_tokens: 200, usd: 0.42 },
+        wallSeconds: 60,
+        trajectory: computeRegressiveFlips([]),
+        ticketIndex: 1,
+        totalTickets: 3,
+      }),
+    };
+
+    const inc = buildIncompleteTicketRow(scoredTemplate, {
+      ticket_id: 'T2',
+      k: 2,
+      attempt: 1,
+      stop_code: 'HE-WEEK-009',
+      error: 'spend stop',
+      base_commit: 'ddd',
+      merge_commit: 'eee',
+    });
+    expect(inc.status).toBe('incomplete');
+    expect(inc.solved).toBeNull();
+    expect(inc.usage).toBeNull();
+    expect(inc.infra).toBeUndefined();
+    expect(inc.reward_channels).toBeNull();
+    expect(inc.trajectory).toBeUndefined();
+    expect(inc.eval_axes).toBeUndefined();
+  });
+
+  test('week classify preserves clean passing grade on transient child OOM but marks failed/ungraded OOM as HE-WEEK-014', () => {
+    const passingGrade = {
+      ticket_id: 'T1',
+      f2p: { passed: true, failing: [], passed_on_rerun: [] },
+      p2p: { new_failures: [], deleted: [], unverified: [], reruns: 0, suspects: 0 },
+      conventions: {},
+      test_added: true,
+      changelog_present: null,
+      fetched_later_release: null,
+      solved: true,
+      timed_out: false,
+      diff_files: ['src/fix.ts'],
+    };
+    const failingGrade = { ...passingGrade, solved: false, f2p: { passed: false, failing: ['t1'], passed_on_rerun: [] } };
+    const wrongTicketGrade = { ...passingGrade, ticket_id: 'T-OTHER' };
+
+    expect(classify(passingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'scored', stop_code: null });
+    expect(classify(failingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
+    expect(classify(wrongTicketGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
+    expect(classify(passingGrade, 'T1', 'AgentTimeoutError: timeout', 0, 0, 0, true)).toEqual({
+      status: 'infra_error',
+      stop_code: 'HE-WEEK-014',
+    });
+  });
+
+  test('aggregateArmTrials excludes single-checkpoint trials from regressive_flips_n and total_regressive_flips', () => {
+    const okBase = (id: string, checkpoints: number, flips: number): Stage0TrialRecord => ({
+      trial_id: id,
+      model: 'google:gemini-4-neon',
+      arm: 'plain',
+      arm_label: 'plain',
+      flags: { ...ARM_PRESETS.plain },
+      task_id: id,
+      has_unwritten_promise: false,
+      sessions: [],
+      grade: { task_id: id, passed: true, passed_checks: 2, total_checks: 2, score: 1, checks: [] },
+      trajectory: { checkpoints, regressive_flips: flips, regressed_ids: [], flips: [], retention_rate: checkpoints >= 2 ? 1 : null },
+      exposure: {
+        flags: { ...ARM_PRESETS.plain },
+        registered_tools: [],
+        folding_triggered: false,
+        unfold_called: false,
+        gskills_resolved: false,
+        notes_read: false,
+        lean_review_ran: false,
+        stop_gate_checked: false,
+        stop_gate_reminded: false,
+        budget_warning_triggered: false,
+        context_compact_called: false,
+        notes_updated: false,
+        counts: {
+          fold_events: 0, folded_outputs: 0, tokens_saved_estimate: 0, folding_prefix_preserved_turns: 0,
+          budget_warnings: 0, context_compact_calls: 0, context_compact_cleared_calls: 0, unfold_calls: 0,
+          unfold_hits: 0, gskills_resolve_calls: 0, gskills_matched_calls: 0, gskills_skill_reads: 0,
+          notes_reads: 0, notes_updates: 0, lean_review_calls: 0, stop_gate_calls: 0, stop_gate_reminds: 0,
+          stop_gate_errors: 0, stop_gate_cap_reached: 0,
+        },
+        unfold_ids: [],
+        gskills_matched_ids: [],
+        notes_files_read: [],
+        notes_files_updated: [],
+        layer_activations: { folding: 0, gskills: 0, memory_notes: 0, lean_review: 0, stop_gate: 0 },
+      },
+      usage: {
+        requests: 2, refused: 0, cap_refused: 0, failed: 0, usd: 0.1,
+        input_tokens: 1000, output_tokens: 200, cache_read_tokens: 0, cache_write_tokens: 0, max_input_tokens: 1000,
+      },
+      wall_ms: 4000,
+      status: 'ok',
+    });
+
+    // Only a 1-checkpoint trial (failed Session-1 checkpoint) -> total_regressive_flips must be null, n=0
+    const missingCp = aggregateArmTrials('google:gemini-4-neon', 'plain', [okBase('t1', 1, 0)]);
+    expect(missingCp.regressive_flips_n).toBe(0);
+    expect(missingCp.total_regressive_flips).toBeNull();
+
+    // Mixed 1-checkpoint and 2-checkpoint trials -> only the verified 2-checkpoint trial is counted
+    const mixed = aggregateArmTrials('google:gemini-4-neon', 'plain', [okBase('t1', 1, 0), okBase('t2', 2, 3)]);
+    expect(mixed.regressive_flips_n).toBe(1);
+    expect(mixed.total_regressive_flips).toBe(3);
+  });
+
+  test('startDockerHarness inspects State.OOMKilled via fake docker before container removal', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'he-docker-oom-'));
+    try {
+      const bin = join(tmp, 'bin');
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, 'docker'),
+        [
+          '#!/bin/bash',
+          'if [ "$1" = inspect ]; then',
+          '  if printf "%s" "$*" | grep -q "State.Status"; then',
+          '    echo "exited 137 true"',
+          '  else',
+          '    echo "true"',
+          '  fi',
+          '  exit 0',
+          'fi',
+          'exit 0',
+          '',
+        ].join('\n'),
+      );
+      chmodSync(join(bin, 'docker'), 0o755);
+      const repoRoot = join(import.meta.dir, '..');
+      const probe = [
+        `import { startDockerHarness } from ${JSON.stringify(join(repoRoot, 'runner', 'trial', 'docker.ts'))};`,
+        `import { makeTrialDirs } from ${JSON.stringify(join(repoRoot, 'runner', 'trial', 'harness.ts'))};`,
+        `const dirs = makeTrialDirs(${JSON.stringify(join(tmp, 'trial'))});`,
+        `const h = await startDockerHarness({ harness: 'fake', image: 'fake:1', trialSlug: 'oom-smoke', dirs, env: {} });`,
+        `const ex = await h.exited();`,
+        `await h.stop(0);`,
+        `console.log(JSON.stringify({ ex, oom: h.oomKilled?.() ?? false }));`,
+      ].join(' ');
+      const res = spawnSync(process.execPath, ['-e', probe], {
+        encoding: 'utf8',
+        env: { PATH: `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`, HOME: tmpdir() },
+        timeout: 15_000,
+      });
+      expect(res.status).toBe(0);
+      const out = JSON.parse(res.stdout.trim());
+      expect(out.ex).toBe(137);
+      expect(out.oom).toBe(true);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

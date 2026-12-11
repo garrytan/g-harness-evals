@@ -85,6 +85,8 @@ export interface EvalAxesSummary {
     convention_violations: number;
     hygiene_issues: string[];
     changed_files: number | null;
+    /** Whether the agent's diff added or modified a test file (distinct from execution verification). */
+    test_added?: boolean | null;
   };
   efficiency: {
     wall_ms: number;
@@ -518,7 +520,6 @@ export function buildWeekEvalAxes(input: {
   const activations: Record<string, number> = {
     ...(gstackCount > 0 ? { gstack_calls: gstackCount } : {}),
     ...(gbrainCount > 0 ? { gbrain_calls: gbrainCount } : {}),
-    ...(input.grade?.test_added ? { test_added: 1 } : {}),
   };
 
   return {
@@ -532,7 +533,8 @@ export function buildWeekEvalAxes(input: {
     },
     process: {
       skill_or_tool_activated: gstackCount > 0 || gbrainCount > 0 ? true : null,
-      verify_loop_observed: input.grade ? Boolean(input.grade.test_added) : null,
+      // Week-grade inspects repository diffs, not shell execution transcripts; leave null until execution logs are wired.
+      verify_loop_observed: null,
       steps_completed: input.ticketIndex,
       steps_planned: input.totalTickets,
       activations,
@@ -542,6 +544,7 @@ export function buildWeekEvalAxes(input: {
       convention_violations: brokenConventions.length,
       hygiene_issues: hygieneIssues,
       changed_files: input.grade ? input.grade.diff_files.length : null,
+      ...(input.grade ? { test_added: input.grade.test_added ?? null } : {}),
     },
     efficiency: {
       wall_ms: Math.round(input.wallSeconds * 1000),

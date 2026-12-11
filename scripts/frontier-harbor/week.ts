@@ -311,6 +311,47 @@ export function taskToml(o: { image: string; workdir: string; agentTimeout: numb
     '[environment]', 'docker_image = "' + o.image + '"', 'workdir = "' + o.workdir + '"', 'cpus = ' + res.cpus, 'memory_mb = ' + res.mem_limit_mb, ''].join('\n');
 }
 
+/** Construct an unattempted incomplete ticket row from a template without leaking per-attempt evidence or scores. */
+export function buildIncompleteTicketRow(
+  template: WeekTicketTrial,
+  patch: {
+    ticket_id: string;
+    k: number;
+    attempt: 1 | 2;
+    stop_code: string;
+    error: string;
+    base_commit: string;
+    merge_commit: string;
+  },
+): WeekTicketTrial {
+  return {
+    ...template,
+    ticket_id: patch.ticket_id,
+    k: patch.k,
+    attempt: patch.attempt,
+    status: 'incomplete',
+    stop_code: patch.stop_code,
+    wall_seconds: 0,
+    error: patch.error,
+    base_commit: patch.base_commit,
+    merge_commit: patch.merge_commit,
+    grade: null,
+    reward: null,
+    solved: null,
+    timed_out: false,
+    usage: null,
+    harbor: { job: '', trial: null, exception: null },
+    carry: [],
+    setup: null,
+    safety_stops: undefined,
+    metering_error: undefined,
+    infra: undefined,
+    reward_channels: null,
+    trajectory: undefined,
+    eval_axes: undefined,
+  };
+}
+
 export function isGrade(g: unknown): g is WeekGrade {
   const x = g as WeekGrade;
   return !!x && typeof x.ticket_id === 'string' && typeof x.f2p?.passed === 'boolean' && Array.isArray(x.f2p?.failing) && Array.isArray(x.p2p?.new_failures)
@@ -324,7 +365,7 @@ export function isGrade(g: unknown): g is WeekGrade {
 export function classify(grade: unknown, ticketId: string, exception: string | null, upstreamFailures: number, leaseRefusals = 0, safetyStops = 0, oomKilled = false): { status: 'scored' | 'infra_error' | 'model_error' | 'harness_error' | 'safety_stop'; stop_code: string | null } {
   if (safetyStops > 0) return { status: 'safety_stop', stop_code: null };
   if (leaseRefusals > 0) return { status: 'infra_error', stop_code: 'HE-WEEK-009' };
-  if (oomKilled) return { status: 'infra_error', stop_code: 'HE-WEEK-014' };
+  if (oomKilled && !(isGrade(grade) && grade.ticket_id === ticketId && grade.solved && !exception)) return { status: 'infra_error', stop_code: 'HE-WEEK-014' };
   const timeout = exception?.startsWith('AgentTimeoutError') ?? false;
   if (isGrade(grade) && grade.ticket_id === ticketId && (!exception || timeout)) return { status: 'scored', stop_code: null };
   const coded = /HE-(?:WEEK|SANDBOX)-0\d\d/.exec(exception ?? '')?.[0] ?? null;
@@ -1207,13 +1248,20 @@ async function weekRun(c: Ctx, wr: WeekRun) {
     const ts = now();
     for (const rest of remaining) {
       const baseRec: WeekTicketTrial = template
-        ? { ...template, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', wall_seconds: 0, error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
-          grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, safety_stops: undefined, metering_error: undefined }
+        ? buildIncompleteTicketRow(template, {
+            ticket_id: rest.ticket_id,
+            k: rest.k,
+            attempt: 1,
+            stop_code: 'HE-WEEK-009',
+            error: why,
+            base_commit: rest.base_commit,
+            merge_commit: rest.merge_commit,
+          })
         : { schema: 'week-ticket-trial/1', run_id: c.plan.prereg.run_id, week_run: wr.key, cell: wr.cell.id, harness: wr.cell.harness, model: wr.cell.model, arm: wr.cell.arm, window: wr.window,
           run: wr.run, ticket_id: rest.ticket_id, k: rest.k, attempt: 1 as const, status: 'incomplete' as const, stop_code: 'HE-WEEK-009', error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
           started_at: ts, ended_at: ts, wall_seconds: 0, grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null },
           instruction_sha256: '', feedback_from: null, told: told(wr.cell.harness, wr.cell.arm) !== null, carry: [], state: { work_head: null, home_files: null, restored_from: null }, setup: null, commit: c.commit, machine: c.machine,
-          infra: buildTrialInfra({ startedAt: ts, resources: weekContainerResources(), oomKilled: false }), reward_channels: null };
+          reward_channels: null };
       appendFileSync(trialsFile, JSON.stringify(baseRec) + '\n');
       appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(baseRec) + '\n');
     }
@@ -1223,7 +1271,7 @@ async function weekRun(c: Ctx, wr: WeekRun) {
   let prevGrade: WeekGrade | null = lastFinal && lastFinal === lastScored ? done.filter((t) => (t.status === 'scored' || t.status === 'safety_stop') && t.k === lastScored).pop()?.grade ?? null : null;
   const priorGradesByK = new Map<number, { ticket_id: string; grade: WeekGrade }>();
   for (const row of done) {
-    if ((row.status === 'scored' || row.status === 'safety_stop') && isGrade(row.grade)) {
+    if (row.status === 'scored' && isGrade(row.grade) && row.grade.ticket_id === row.ticket_id) {
       priorGradesByK.set(row.k, { ticket_id: row.ticket_id, grade: row.grade });
     }
   }
@@ -1272,9 +1320,15 @@ async function weekRun(c: Ctx, wr: WeekRun) {
         const why = leaseStop ? 'ticket ' + t.k + ' hit the lease (the proxy refused a reservation the lease could not hold); the week-run stops here'
           : 'ticket ' + t.k + ' failed twice (' + (result!.stop_code ?? 'unknown') + '); the week-run stops here';
         for (const rest of todo.filter((x) => x.k >= t.k)) {
-          const inc = { ...result!, ticket_id: rest.ticket_id, k: rest.k, attempt: result!.attempt, status: 'incomplete' as const, stop_code: leaseStop ? 'HE-WEEK-009' : 'HE-WEEK-008', wall_seconds: 0,
-            error: why, base_commit: rest.base_commit, merge_commit: rest.merge_commit,
-            grade: null, reward: null, solved: null, timed_out: false, usage: null, harbor: { job: '', trial: null, exception: null }, carry: [], setup: null, metering_error: undefined };
+          const inc = buildIncompleteTicketRow(result!, {
+            ticket_id: rest.ticket_id,
+            k: rest.k,
+            attempt: result!.attempt,
+            stop_code: leaseStop ? 'HE-WEEK-009' : 'HE-WEEK-008',
+            error: why,
+            base_commit: rest.base_commit,
+            merge_commit: rest.merge_commit,
+          });
           appendFileSync(trialsFile, JSON.stringify(inc) + '\n');
           appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(inc) + '\n');
         }
@@ -1286,8 +1340,8 @@ async function weekRun(c: Ctx, wr: WeekRun) {
       for (const f of [join(records, 'states.jsonl'), join(c.dir, 'states.jsonl')]) appendFileSync(f, JSON.stringify({ week_run: wr.key, k: t.k, attempt: result!.attempt, ...result!.state, at: now() }) + '\n');
       lastScored = t.k;
       backupNow(t.k, 'after-t' + t.k + '.tgz', t.k === todo[todo.length - 1]!.k);
-      prevGrade = isGrade(result!.grade) ? result!.grade : null;
-      if (prevGrade) priorGradesByK.set(t.k, { ticket_id: t.ticket_id, grade: prevGrade });
+      prevGrade = isGrade(result!.grade) && result!.grade.ticket_id === t.ticket_id ? result!.grade : null;
+      if (result!.status === 'scored' && prevGrade) priorGradesByK.set(t.k, { ticket_id: t.ticket_id, grade: prevGrade });
       const next = todo.filter((x) => x.k > t.k);
       if (spendStop !== undefined && next.length) {
         const spent = spendOf(services);
@@ -1437,7 +1491,8 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   const errText = cls.stop_code === 'HE-PROXY-003' ? 'metering reconciliation failed: ' + (metered.meteringError ?? 'unknown') + '; ' + (exc ?? 'no week-grade.json')
     : oomKilled ? 'container OOMKilled=true (classified as infra_error, never model_failure)' + (exc ? '; ' + exc : '')
     : cls.status === 'scored' ? null : stopped ? 'provider safety stop: ' + u.safetyStops.join(', ') : exc ?? 'no week-grade.json';
-  const validGrade = isGrade(grade) ? grade : null;
+  const validGrade = isGrade(grade) && grade.ticket_id === t.ticket_id ? grade : null;
+  const countedGrade = cls.status === 'scored' ? validGrade : null;
   const wallSeconds = Math.round((performance.now() - t0) / 100) / 10;
   const infraRecord = buildTrialInfra({
     startedAt: started,
@@ -1447,10 +1502,14 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     containerCpus: typeof containerInfra?.container_cpus === 'number' ? containerInfra.container_cpus : resSpec.cpus,
     oomKilled,
   });
-  const rewardChannels = validGrade ? buildWeekReward(validGrade, { f2pTotal: t.f2p.length }) : null;
-  const trajectory = computeWeekTrajectory(o.priorGrades ?? [], validGrade, t.ticket_id);
+  const rewardChannels = countedGrade
+    ? buildWeekReward(countedGrade, { f2pTotal: t.f2p.length })
+    : stopped
+      ? buildWeekReward(null, { f2pTotal: t.f2p.length })
+      : null;
+  const trajectory = computeWeekTrajectory(o.priorGrades ?? [], countedGrade, t.ticket_id);
   const evalAxes = buildWeekEvalAxes({
-    grade: validGrade,
+    grade: countedGrade,
     reward: rewardChannels,
     usage: metered.usage,
     wallSeconds,

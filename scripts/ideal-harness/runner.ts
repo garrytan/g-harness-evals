@@ -16,7 +16,7 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BudgetRun, closeRun, ledgerStatus, verifyLedger } from '../../runner/ledger/budget-ledger.ts';
@@ -112,6 +112,8 @@ export interface Stage0TrialRecord {
   has_unwritten_promise: boolean;
   sessions: SessionRunResult[];
   session1_grade?: TaskGradeResult | null;
+  /** Present when the Session-1 non-mutating checkpoint grade could not complete (never coerced to 0 flips). */
+  session1_checkpoint_error?: string;
   grade: TaskGradeResult;
   /** Additive Harbor/EDA-bench multi-channel partial-credit reward alongside strict binary grade.passed. */
   reward?: MultiChannelReward;
@@ -143,7 +145,10 @@ export interface ArmAggregate {
   wilson_ci_95: [number, number] | null;
   mean_check_score: number | null;
   mean_overall_score?: number | null;
-  total_regressive_flips?: number;
+  /** Total regressive flips summed strictly across counted trials with >=2 verified checkpoints (null when n=0). */
+  total_regressive_flips?: number | null;
+  /** Number of counted trials with >=2 verified checkpoints contributing to total_regressive_flips. */
+  regressive_flips_n?: number;
   total_usd: number;
   mean_usd_per_trial: number;
   cost_per_solved_usd: number | null;
@@ -298,7 +303,12 @@ export function aggregateArmTrials(
     nCounted > 0
       ? Number((counted.reduce((a, t) => a + (t.reward?.overall_score ?? t.grade.score), 0) / nCounted).toFixed(4))
       : null;
-  const totalRegressiveFlips = counted.reduce((a, t) => a + (t.trajectory?.regressive_flips ?? 0), 0);
+  const verifiedTrajectoryTrials = counted.filter((t) => (t.trajectory?.checkpoints ?? 0) >= 2);
+  const regressiveFlipsN = verifiedTrajectoryTrials.length;
+  const totalRegressiveFlips =
+    regressiveFlipsN > 0
+      ? verifiedTrajectoryTrials.reduce((a, t) => a + (t.trajectory?.regressive_flips ?? 0), 0)
+      : null;
   const totalUsd = trials.reduce((a, t) => a + t.usage.usd, 0);
   const countedUsd = counted.reduce((a, t) => a + t.usage.usd, 0);
   const meanUsd = nCounted > 0 ? countedUsd / nCounted : 0;
@@ -321,6 +331,7 @@ export function aggregateArmTrials(
     mean_check_score: meanCheckScore,
     mean_overall_score: meanOverallScore,
     total_regressive_flips: totalRegressiveFlips,
+    regressive_flips_n: regressiveFlipsN,
     total_usd: Number(totalUsd.toFixed(6)),
     mean_usd_per_trial: Number(meanUsd.toFixed(6)),
     cost_per_solved_usd: costPerSolved !== null ? Number(costPerSolved.toFixed(6)) : null,
@@ -985,14 +996,20 @@ export async function gradeTaskInContainer(
   });
 }
 
-/** Snapshot relative file SHA-256 digests under a task workspace (no mutation, skips symlinks). */
+const MAX_SNAPSHOT_HASH_BYTES = 32 * 1024 * 1024;
+const SNAPSHOT_CHUNK_BYTES = 64 * 1024;
+
+/** Snapshot relative file SHA-256 digests under a task workspace using bounded chunked reads (no mutation, skips symlinks). */
 export function snapshotWorkspaceDigests(rootDir: string): Map<string, string> {
   const out = new Map<string, string>();
+  const buf = Buffer.allocUnsafe(SNAPSHOT_CHUNK_BYTES);
   const walk = (dir: string, prefix: string): void => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+      out.set(prefix ? `${prefix}/__unreadable_dir__` : '__unreadable_dir__', `unreadable:${code}`);
       return;
     }
     for (const ent of entries) {
@@ -1002,10 +1019,29 @@ export function snapshotWorkspaceDigests(rootDir: string): Map<string, string> {
       if (ent.isDirectory()) {
         walk(full, rel);
       } else if (ent.isFile()) {
+        let fd: number | null = null;
         try {
-          const digest = createHash('sha256').update(readFileSync(full)).digest('hex');
-          out.set(rel, digest);
-        } catch {}
+          const st = statSync(full);
+          if (st.size > MAX_SNAPSHOT_HASH_BYTES) {
+            out.set(rel, `oversized:${st.size}:${Math.trunc(st.mtimeMs)}`);
+            continue;
+          }
+          const h = createHash('sha256');
+          fd = openSync(full, 'r');
+          for (;;) {
+            const n = readSync(fd, buf, 0, SNAPSHOT_CHUNK_BYTES, null);
+            if (n <= 0) break;
+            h.update(n === SNAPSHOT_CHUNK_BYTES ? buf : buf.subarray(0, n));
+          }
+          out.set(rel, h.digest('hex'));
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+          out.set(rel, `unreadable:${code}`);
+        } finally {
+          if (fd !== null) {
+            try { closeSync(fd); } catch {}
+          }
+        }
       }
     }
   };
@@ -1435,6 +1471,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     const sessions: SessionRunResult[] = [];
     const sessionExposureFiles: string[] = [];
     let session1Grade: TaskGradeResult | null = null;
+    let session1CheckpointError: string | undefined;
     let trialError: string | undefined;
     let capTruncated = false;
     let graderOomKilled = false;
@@ -1535,8 +1572,9 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
             rmSync(checkpointWs, { recursive: true, force: true });
             cpSync(wsDir, checkpointWs, { recursive: true, dereference: false });
             session1Grade = await gradeTaskInContainer(job.task.id, checkpointWs, image, 45_000, containerResources);
-          } catch {
+          } catch (err) {
             session1Grade = null;
+            session1CheckpointError = err instanceof Error ? err.message : String(err);
           } finally {
             try { rmSync(checkpointWs, { recursive: true, force: true }); } catch {}
           }
@@ -1570,6 +1608,10 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
         }
       }
     }
+
+    // Snapshot agent-modified workspace BEFORE running the final grader, which writes probe fixtures (e.g. T1 state/*.json).
+    const afterWorkspace = snapshotWorkspaceDigests(wsDir);
+    const changedFiles = countWorkspaceChangedFiles(baselineWorkspace, afterWorkspace);
 
     let grade: TaskGradeResult;
     try {
@@ -1617,8 +1659,6 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       mock,
     });
 
-    const afterWorkspace = snapshotWorkspaceDigests(wsDir);
-    const changedFiles = countWorkspaceChangedFiles(baselineWorkspace, afterWorkspace);
     const checkpoints: CheckCheckpoint[] = [];
     if (session1Grade) {
       checkpoints.push({
@@ -1662,6 +1702,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       has_unwritten_promise: job.task.hasUnwrittenSession1Promise,
       sessions,
       ...(session1Grade ? { session1_grade: session1Grade } : {}),
+      ...(session1CheckpointError ? { session1_checkpoint_error: session1CheckpointError } : {}),
       grade,
       reward,
       trajectory,
