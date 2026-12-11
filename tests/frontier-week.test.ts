@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { attemptIsFinal, classify, drainProcessGroup, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, inspectGbrainBundle, instruction, isGrade, killProcessGroup, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveGbrainBundle, resolveGstackBundle, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, shutdownProcessGroups, spendOf, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
+import { attemptIsFinal, classify, drainProcessGroup, effectiveRunSpend, FEEDBACK_LIST_LIMIT, FEEDBACK_MAX_BYTES, feedback, finalizeKey, harnessSafetySignals, inspectGbrainBundle, instruction, isGrade, killProcessGroup, mergeSafetyStops, parseWeekArgs, PIN, proxyLaunchArgs, reconcileShardManifest, reconcileTicketMetering, resetScript, resolveGbrainBundle, resolveGstackBundle, resolveLeaseMaxOutputTokens, restoreScript, runSpend, safetySignals, shouldStopForSpend, shutdownProcessGroups, spendOf, stopJobContainers, taskToml, truncateUtf8, usageOf, WEEK_INSTRUCTION_PATH, weekAgentKwarg, weekHarnessDockerfile, weekMounts, weekQmDockerfile, weekSandboxHygiene, type FinalizedMeter } from '../scripts/frontier-harbor/week.ts';
 import { reply, sinceLastMarker } from '../scripts/frontier-harbor/fake-upstream.ts';
 import { applyWave3LeaseDefaults, buildGo, checkGo, defaultWeekCellLease, goFlags, interimMeteredUsd, leaseOf, leaseSizingWarnings, loadWeekPlan, loadWindow, lookTickets, spendStopOf, WAVE3_DEFAULT_WEEK_TICKETS, WAVE3_WEEK_LEASE_DEFAULTS, WEEK_PIN, type WeekGo, type WeekPlan } from '../scripts/frontier-harbor/week-plan.ts';
 import { BudgetRun, readLedgerKeySpend } from '../runner/ledger/budget-ledger.ts';
@@ -2468,7 +2468,8 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
       'mcp_end = next(i for i, l in enumerate(lines) if i > mcp_start and l.strip() == "GBRAIN_GEMINI_PY")',
       'reg_line = lines[mcp_end + 1]',
       'persist_line = next(l for l in lines if "## GBrain Configuration" in l)',
-      'dirty_line = next(l for l in lines if "fail 6 gemini-md-dirty" in l)',
+      'dirty_lines = [l for l in lines if "fail 6 gemini-md-dirty" in l]',
+      'assert len(dirty_lines) == 2, dirty_lines',
       'with tempfile.TemporaryDirectory() as td:',
       '    td_p = Path(td)',
       '    repo = td_p / "repo"; home = td_p / "home"; ghome = home / ".gemini"; logs = td_p / "logs"',
@@ -2489,7 +2490,7 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
       '        *lines[mcp_start:mcp_end + 1],',
       '        reg_line,',
       '        persist_line,',
-      '        dirty_line,',
+      '        *dirty_lines,',
       '    ])',
       '    for _ in range(2):',
       '        res = subprocess.run(["bash", "-c", body], env=git_env, text=True, capture_output=True)',
@@ -2520,6 +2521,11 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
       '    (repo2 / "GEMINI.md").write_text("dirty change\\n")',
       '    res3 = subprocess.run(["bash", "-c", body2], env=git_env, text=True, capture_output=True)',
       '    assert res3.returncode == 16 and "fail=HE-WEEK-006 step=gemini-md-dirty" in res3.stdout, (res3.returncode, res3.stdout)',
+      '    # git status error (e.g. non-git dir, empty stdout, non-zero exit) must also fail closed as gemini-md-dirty',
+      '    repo3 = td_p / "not-a-git-repo"; repo3.mkdir()',
+      '    body3 = body.replace(f"cd {repo}", f"cd {repo3}")',
+      '    res4 = subprocess.run(["bash", "-c", body3], env=git_env, text=True, capture_output=True)',
+      '    assert res4.returncode == 16 and "fail=HE-WEEK-006 step=gemini-md-dirty" in res4.stdout, (res4.returncode, res4.stdout)',
       'print("ok")',
     ].join('\n');
     const r = sh(['python3', '-c', py, join(REPO, 'scripts/frontier-harbor')]);
@@ -2670,6 +2676,34 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
       '    assert any(f"rm -f {wk.AGENT_PGID_PATH}" in c for c in fe.calls), fe.calls',
       '    asyncio.run(a._frontier_week_collect(fe))',
       '    assert a._frontier_week_record.get("agent_teardown", "").startswith("teardown pgid=42"), a._frontier_week_record',
+      '    assert a._frontier_week_record.get("agent_teardown_exit") == 0, a._frontier_week_record',
+      '    # Broken $HOME/.local/bin/python3 must not break system /usr/bin/python3 teardown, and corrupt agent.pgid fails closed',
+      '    bad_py = home / ".local/bin/python3"; bad_py.write_text("#!/bin/sh\\nexit 99\\n"); bad_py.chmod(0o755)',
+      '    (logs / "agent.pgid").write_text("not-a-pid\\n")',
+      '    cs_bad = wk.collect_script("gemini-cli", r, str(logs / ".launch"))',
+      '    cs_bad = cs_bad.replace("L=/logs/agent/week", f"L={logs}").replace("/root", str(home)).replace(" 5.0 2.0 ", " 0.2 0.5 ").replace("/logs/agent", str(logs))',
+      '    res_bad = subprocess.run(["bash", "-c", cs_bad], env={"PATH": str(home / ".local/bin") + ":" + os.environ["PATH"], "OPENAI_API_KEY": "tok", "OPENAI_BASE_URL": "http://127.0.0.1:9/openai/v1"}, text=True, capture_output=True)',
+      '    assert res_bad.returncode == 1, (res_bad.returncode, res_bad.stdout, res_bad.stderr)',
+      '    assert "teardown_exit=1" in (logs / "agent-teardown.log").read_text()',
+      '    assert "archive_exit=skipped_teardown_failed" in (logs / "gbrain-archive-after.log").read_text()',
+      '    # Unwritable agent.pgid parent fails closed at launch (exit 70)',
+      '    blocker = td_p / "not-a-dir"; blocker.write_text("x")',
+      '    fail_cmd, fail_env = wk.wrap_launch_exec("echo hi", None, {"offline": True, "timeout_sec": 60}, pgid_path=str(blocker / "agent.pgid"), require_pgid=True)',
+      '    fail_res = subprocess.run(["bash", "-c", fail_cmd], env={**os.environ, **(fail_env or {})}, text=True, capture_output=True)',
+      '    assert fail_res.returncode == 70, (fail_res.returncode, fail_res.stdout, fail_res.stderr)',
+      '    # agents.py _frontier_week_collect propagates non-zero teardown exit as WeekRefused(HE-WEEK-007)',
+      '    class FailingCollectEnv(FakeEnv):',
+      '        async def exec(self, command, env=None, timeout_sec=None):',
+      '            if "HE_WEEK_TEARDOWN_PY" in command:',
+      '                return types.SimpleNamespace(return_code=1, stdout="", stderr="teardown_failed")',
+      '            return await super().exec(command, env=env, timeout_sec=timeout_sec)',
+      '    a._frontier_week_record = {}',
+      '    try:',
+      '        asyncio.run(a._frontier_week_collect(FailingCollectEnv()))',
+      '        raise AssertionError("expected WeekRefused on failed teardown")',
+      '    except wk.WeekRefused as exc:',
+      '        assert exc.code == "HE-WEEK-007", exc',
+      '        assert a._frontier_week_record.get("agent_teardown_exit") == 1, a._frontier_week_record',
       'print("ok")',
     ].join('\n');
     const r = sh(['python3', '-c', py, join(REPO, 'tests/fixtures/frontier-delivery/stub'), join(REPO, 'scripts/frontier-harbor'), tmplPath]);
@@ -2746,5 +2780,43 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
       try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* already gone */ }
       if (childPid > 1) { try { process.kill(childPid, 'SIGKILL'); } catch { /* already gone */ } }
     }
+  });
+
+  test('P0 #3 (host containers): stopJobContainers removes task container and compose sidecar holding trial mounts while leaving other runs untouched', () => {
+    const removedCalls: string[][] = [];
+    let running = [
+      { id: 'ctr_task_1', project: 'harbor_proj_1', mounts: ['/tmp/run/cellA/work', '/tmp/run/cellA/home'] },
+      { id: 'ctr_sidecar_1', project: 'harbor_proj_1', mounts: [] },
+      { id: 'ctr_other_2', project: 'harbor_proj_2', mounts: ['/tmp/run/cellB/work', '/tmp/run/cellB/home'] },
+    ];
+    const stub = (cmd: string[]) => {
+      if (cmd[1] === 'ps') return { code: 0, out: running.map((c) => c.id).join('\n') + '\n' };
+      if (cmd[1] === 'inspect') {
+        const ids = new Set(cmd.slice(4));
+        return { code: 0, out: running.filter((c) => ids.has(c.id)).map((c) => c.id + '\t' + c.project + '\t' + c.mounts.join('|')).join('\n') + '\n' };
+      }
+      if (cmd[1] === 'rm') {
+        removedCalls.push(cmd);
+        const drop = new Set(cmd.slice(3));
+        running = running.filter((c) => !drop.has(c.id));
+        return { code: 0, out: '' };
+      }
+      return { code: 1, out: 'unexpected' };
+    };
+    const res = stopJobContainers(['/tmp/run/cellA/work', '/tmp/run/cellA/home'], stub);
+    expect(res.ok).toBe(true);
+    expect(res.removed.sort()).toEqual(['ctr_sidecar_1', 'ctr_task_1']);
+    expect(res.remaining).toEqual([]);
+    expect(removedCalls).toHaveLength(1);
+    expect(running.map((c) => c.id)).toEqual(['ctr_other_2']);
+    const stubborn = (cmd: string[]) => {
+      if (cmd[1] === 'ps') return { code: 0, out: 'ctr_stuck\n' };
+      if (cmd[1] === 'inspect') return { code: 0, out: 'ctr_stuck\tproj_s\t/tmp/run/cellA/work\n' };
+      if (cmd[1] === 'rm') return { code: 1, out: 'cannot remove' };
+      return { code: 1, out: '' };
+    };
+    const res2 = stopJobContainers(['/tmp/run/cellA/work'], stubborn);
+    expect(res2.ok).toBe(false);
+    expect(res2.remaining).toEqual(['ctr_stuck']);
   });
 });

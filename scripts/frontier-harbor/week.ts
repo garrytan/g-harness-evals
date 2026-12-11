@@ -100,7 +100,7 @@ const children: Array<ReturnType<typeof Bun.spawn>> = [];
 const ownGroupPids = new Set<number>();
 let shuttingDown = false;
 function spawn(cmd: string[], o: { cwd: string; env: Record<string, string>; log: string }) {
-  if (shuttingDown) stop('HE-WEEK-009', 'shutdown in progress; refusing to spawn child process');
+  if (shuttingDown) throw new Error('shutdown in progress; refusing to spawn child process');
   const fd = openSync(o.log, 'a');
   const argv = SETSID_BIN ? [SETSID_BIN, ...cmd] : cmd;
   const p = Bun.spawn(argv, { cwd: o.cwd, env: o.env, stdout: fd, stderr: fd });
@@ -192,6 +192,49 @@ const forceKillChildren = () => {
     ownGroupPids.delete(p.pid);
   }
 };
+/** Stop and remove any running Docker containers still holding one of this trial's bind mounts (plus any sibling
+ *  containers sharing their docker-compose project label, such as the egress sidecar) after a Harbor timeout. */
+export function stopJobContainers(
+  mounts: string[],
+  run: (cmd: string[]) => { code: number; out: string } = (cmd) => sh(cmd, { timeoutMs: 60_000 }),
+): { ok: boolean; removed: string[]; remaining: string[]; error?: string } {
+  const targets = [...new Set(mounts.filter(Boolean).map((m) => resolve(m)))];
+  if (!targets.length) return { ok: true, removed: [], remaining: [] };
+  const inspectFmt = '{{.Id}}\t{{index .Config.Labels "com.docker.compose.project"}}\t{{range .Mounts}}{{.Source}}|{{end}}';
+  const findHolding = (): { ids: string[]; error?: string } => {
+    const ps = run(['docker', 'ps', '-q']);
+    if (ps.code !== 0) return { ids: [], error: 'docker ps -q exited ' + ps.code + ': ' + ps.out.trim().slice(-200) };
+    const allIds = ps.out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (!allIds.length) return { ids: [] };
+    const ins = run(['docker', 'inspect', '--format', inspectFmt, ...allIds]);
+    if (ins.code !== 0) return { ids: [], error: 'docker inspect exited ' + ins.code + ': ' + ins.out.trim().slice(-200) };
+    const rows = ins.out.split(/\r?\n/).filter(Boolean).map((line) => {
+      const [id = '', project = '', mountsRaw = ''] = line.split('\t');
+      const sources = mountsRaw.split('|').filter(Boolean).map((s) => resolve(s));
+      return { id: id.trim(), project: project.trim(), sources };
+    }).filter((r) => r.id);
+    const matched = new Set<string>();
+    const projects = new Set<string>();
+    for (const row of rows) {
+      if (row.sources.some((src) => targets.some((t) => src === t || src.startsWith(t + '/')))) {
+        matched.add(row.id);
+        if (row.project) projects.add(row.project);
+      }
+    }
+    for (const row of rows) {
+      if (row.project && projects.has(row.project)) matched.add(row.id);
+    }
+    return { ids: [...matched] };
+  };
+  const first = findHolding();
+  if (first.error) return { ok: false, removed: [], remaining: [], error: first.error };
+  if (!first.ids.length) return { ok: true, removed: [], remaining: [] };
+  const rm = run(['docker', 'rm', '-f', ...first.ids]);
+  const verify = findHolding();
+  if (verify.error) return { ok: false, removed: first.ids, remaining: [], error: verify.error };
+  if (verify.ids.length) return { ok: false, removed: first.ids, remaining: verify.ids, error: rm.code !== 0 ? 'docker rm -f exited ' + rm.code : 'container(s) still running after docker rm -f' };
+  return { ok: true, removed: first.ids, remaining: [] };
+}
 
 export class WeekStop extends Error {
   constructor(readonly code: string, message: string) { super(code + ' ' + message); }
@@ -1326,11 +1369,13 @@ async function weekRun(c: Ctx, wr: WeekRun) {
           restore(lastScored, 'rerun of ticket ' + t.k);
         }
         result = await ticket(c, { wr, win, t, attempt, base, work, home, records, img, services, prevGrade, weekStart: startedAt, stateK: lastScored });
-        if (shuttingDown) return;
+        const completedAttempt = result.status === 'scored' || result.status === 'safety_stop';
+        if (shuttingDown && !completedAttempt) return;
         appendFileSync(trialsFile, JSON.stringify(result) + '\n');
         appendFileSync(join(c.dir, 'trials.jsonl'), JSON.stringify(result) + '\n');
         say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': ' + result.status + (result.stop_code ? ' ' + result.stop_code : '') + (result.solved === null ? '' : ' solved=' + result.solved));
         if (result.metering_error) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': metering error (the verdict stands, usage is the largest known): ' + result.metering_error);
+        if (shuttingDown) return;
         if (attemptIsFinal(result)) break;
       }
       if (result!.status === 'harness_error') {
@@ -1459,7 +1504,12 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   }, (c.plan.prereg.agent_timeout_sec + c.plan.prereg.verifier_timeout_sec + SETUP_TIMEOUT_SEC + 1800) * 1000);
   const h = { code: await harbor.exited };
   clearTimeout(limit);
-  if (harborTimedOut) await drainProcessGroup(harbor.pid, { ownGroup: harborOwnGroup });
+  if (harborTimedOut) {
+    await drainProcessGroup(harbor.pid, { ownGroup: harborOwnGroup });
+    const stopped = stopJobContainers([o.work, o.home], (cmd) => sh(cmd, { log: c.log, timeoutMs: 60_000 }));
+    if (stopped.removed.length) say(c, wr.key + ' ticket ' + t.k + ' attempt ' + attempt + ': removed ' + stopped.removed.length + ' surviving Docker container(s) after Harbor timeout');
+    if (!stopped.ok) stop('HE-WEEK-005', wr.key + ' ticket ' + t.k + ': surviving Docker container(s) still hold bind mounts after Harbor timeout (' + (stopped.error ?? stopped.remaining.join(', ')) + ')');
+  }
   cancelHarborKill();
   ownGroupPids.delete(harbor.pid);
 
@@ -1742,9 +1792,9 @@ async function main(argv: string[]) {
 }
 
 if (import.meta.main) {
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
     process.on(sig, () => {
-      const code = sig === 'SIGINT' ? 130 : 143;
+      const code = sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143;
       if (shuttingDown) { forceKillChildren(); process.exit(code); }
       shuttingDown = true;
       void shutdownProcessGroups(children).finally(() => process.exit(code));

@@ -378,7 +378,7 @@ class _Frontier:
                 if new_env is not None:
                     kwargs["env"] = new_env
             if is_launch:
-                command, new_env = wk.wrap_launch_exec(command, kwargs.get("env"), self._frontier_week)
+                command, new_env = wk.wrap_launch_exec(command, kwargs.get("env"), self._frontier_week, require_pgid=True)
                 if new_env is not None:
                     kwargs["env"] = new_env
             if self.HARNESS == "codex" and command.startswith("rm -rf ") and command.rstrip().endswith('"$CODEX_HOME"'):
@@ -457,7 +457,7 @@ class _Frontier:
     async def _frontier_week_collect(self, environment: BaseEnvironment) -> None:
         try:
             is_gbrain = self._frontier_week["arm"] in wk.GBRAIN_ARMS
-            await environment.exec(
+            collect_res = await environment.exec(
                 command=wk.collect_script(self.HARNESS, self._frontier_week, f"{wk.LOGS}/.launch"),
                 env=self._frontier_week_env or None,
                 timeout_sec=300 if is_gbrain else 120,
@@ -473,6 +473,15 @@ class _Frontier:
                 line = (arch.stdout or "").strip()
                 if line:
                     self._frontier_week_record["gbrain_archive"] = line
+            collect_rc = getattr(collect_res, "return_code", 0)
+            if collect_rc is not None:
+                self._frontier_week_record["agent_teardown_exit"] = collect_rc
+            if collect_rc not in (0, None):
+                msg = f"post-ticket agent teardown failed (exit {collect_rc}; {td_line or 'no teardown summary'})"
+                self._frontier_week_record["collect_error"] = f"HE-WEEK-007: {msg}"
+                raise wk.WeekRefused("HE-WEEK-007", msg)
+        except wk.WeekRefused:
+            raise
         except Exception as e:
             self._frontier_week_record["collect_error"] = f"{type(e).__name__}: {str(e)[-300:]}"
         finally:
