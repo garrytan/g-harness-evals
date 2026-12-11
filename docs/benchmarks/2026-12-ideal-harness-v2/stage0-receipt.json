@@ -22,7 +22,7 @@
     "harbor_version": "0.24.0",
     "tb21_commit": "d49e28f1e4ddd13d289e85a5f312a66750951932",
     "subsets_file": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
-    "subsets_sha256": "c88cdb586475fdea575bf267a9734ac152309e426bf3dd6a97271e0b18acb3ae"
+    "subsets_sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
   },
   "unforced_activation_rate": 1,
   "activation_detail": {
@@ -74,5 +74,6 @@
       "opus_ideal_full": -0.3,
       "neon_ideal_full": 0.6
     }
-  }
+  },
+  "overlap_disclosure": "Stage-0 calibration probes (prior to the disjoint 5-task R111 pilot) included 2 tasks later pinned in the 18-task counted subset (pytorch-model-cli and filter-js-from-html); no harness prompts, thresholds, or layer weights were tuned on those tasks, and all 5 R111 pilot tasks are strictly disjoint from the 18 counted tasks."
 }
