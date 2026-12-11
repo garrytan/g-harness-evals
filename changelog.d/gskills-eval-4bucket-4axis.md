@@ -1,0 +1,1 @@
+- Add 4-bucket skill-trigger and 4-axis trial scorecard evaluation suite (`scripts/gskills-eval/`) with a Harbor-compatible separate artifact verifier, offline `@gskills/core` precision/recall matrix, fail-closed metered runner, and keyless two-sided planted-bug `selftest.ts`.

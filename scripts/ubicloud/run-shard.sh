@@ -942,7 +942,13 @@ else
     printf '%s' "$prereg_text" | python3 -c 'import json,sys; w=set(sys.argv[1].split(",")); s=[c for c in json.load(sys.stdin).get("cells", []) if c.get("id") in w and c.get("skill_arm")]; sys.exit(0 if s and all(c.get("rung") is not None for c in s) else 1)' "$cells" || { echo "run-shard (ubicloud): --skill-root $skill_root holds inputs/ alone, which only skill-arm cells with a rung take (scripts/skills-at-scale/shard-kit.ts); this shard's cells need kit/ and gbrain-linux-x64-musl too" >&2; exit 2; }
   fi
   shard_harnesses=$(printf '%s' "$prereg_text" | python3 -c 'import json,sys; p=json.load(sys.stdin); want=set(sys.argv[1].split(",")); print(" ".join(sorted({c["harness"] for c in p.get("cells", []) if c.get("id") in want and c.get("harness") != "scripted"})))' "$cells") || { echo "run-shard (ubicloud): the preregistration's cells could not be read" >&2; exit 2; }
-  shard_models=$(printf '%s' "$prereg_text" | python3 -c 'import json,sys; p=json.load(sys.stdin); want=set(sys.argv[1].split(",")); print(" ".join(sorted({str(c.get("model")) for c in p.get("cells", []) if c.get("id") in want and c.get("harness") != "scripted"})))' "$cells") || { echo "run-shard (ubicloud): the preregistration's cells could not be read" >&2; exit 2; }
+  shard_models=$(printf '%s' "$prereg_text" | python3 -c 'import json,sys; p=json.load(sys.stdin); want=set(sys.argv[1].split(",")); ms=set()
+for c in p.get("cells", []):
+  if c.get("id") in want and c.get("harness") != "scripted":
+    ms.add(str(c.get("model")))
+    sg=(c.get("ideal") or {}).get("stop_gate_model")
+    if sg: ms.add(str(sg))
+print(" ".join(sorted(ms)))' "$cells") || { echo "run-shard (ubicloud): the preregistration's cells could not be read" >&2; exit 2; }
   [ "$install_check" -eq 1 ] || cursor_check
   [ "$install_check" -eq 1 ] || [ "$shard_harnesses" = cursor ] || [ -n "${ANTHROPIC_API_KEY:-}" ] || { echo "run-shard (ubicloud): ANTHROPIC_API_KEY is not set in this shell; the metering proxy on the VM needs it" >&2; exit 2; }
   # The zero-data-retention gate (--zdr-gate, above): every OpenAI cell of a frontier-harbor shard, before any VM.
