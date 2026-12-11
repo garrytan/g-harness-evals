@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aggregateExposureEvents, ExposureRecorder, readExposureLog } from '../scripts/ideal-harness/exposure.ts';
@@ -25,12 +25,20 @@ import {
   normalizeMemoryNotePath,
 } from '../scripts/ideal-harness/layers/memory-notes.ts';
 import {
+  buildProviderStopGateRequest,
+  buildStopGateUserPrompt,
+  createDefaultHttpStopGateEvaluator,
+  parseProviderStopGateResponse,
+  resolveStopGateTarget,
+} from '../scripts/ideal-harness/layers/stop-gate.ts';
+import {
   aggregateArmTrials,
   buildContainerRuntimeMounts,
   buildFullGraderDockerArgs,
   buildPiModelsJson,
   classifyTrialStatus,
   computeInteractionDiagnostic,
+  resolveProviderKeyEnv,
   runStage0Ablation,
   wilsonInterval,
   type Stage0TrialRecord,
@@ -40,19 +48,40 @@ import { buildGraderDockerArgs, STAGE0_TASKS } from '../scripts/ideal-harness/ta
 import {
   ARM_PRESETS,
   createDefaultConfig,
+  DEFAULT_MEMORY_NOTES_CONFIG,
+  DEFAULT_STOP_GATE_CONFIG,
   expectedToolsForFlags,
   flagsToArmLabel,
   flagsToCliArgs,
   parseFlagsFromArgv,
+  parseStopGateCliFromArgv,
   type IdealHarnessFlags,
 } from '../scripts/ideal-harness/types.ts';
 
 describe('ideal-harness toggle parsing & presets', () => {
   test('parses independent flags and stops strictly at -- boundary', () => {
-    const f = parseFlagsFromArgv(['--folding', '--lean-review', '--', '--gskills', '--memory-notes']);
-    expect(f).toEqual({ folding: true, gskills: false, memoryNotes: false, leanReview: true });
-    expect(flagsToCliArgs(f)).toEqual(['--folding', '--lean-review']);
-    expect(flagsToArmLabel(f)).toBe('+F+R');
+    const f = parseFlagsFromArgv(['--folding', '--lean-review', '--stop-gate', '--', '--gskills', '--memory-notes']);
+    expect(f).toEqual({ folding: true, gskills: false, memoryNotes: false, leanReview: true, stopGate: true });
+    expect(flagsToCliArgs(f)).toEqual(['--folding', '--lean-review', '--stop-gate']);
+    expect(flagsToArmLabel(f)).toBe('+F+R+G');
+  });
+
+  test('CLI --no-* flags override HE_IDEAL_HARNESS_CONFIG env flags and stop-gate CLI options win', () => {
+    const cfg = resolveRuntimeConfig(
+      ['--no-folding', '--no-lean-review', '--stop-gate', '--stop-gate-model', 'anthropic:claude-opus-5-5', '--stop-gate-effort', 'high', '--', '--folding'],
+      {
+        HE_IDEAL_HARNESS_CONFIG: JSON.stringify({
+          sessionId: 'cli-override',
+          flags: { folding: true, gskills: true, memoryNotes: false, leanReview: true, stopGate: false },
+          stopGate: { model: 'google:gemini-4-neon', effort: 'low', maxReminds: 1 },
+        }),
+      },
+    );
+    expect(cfg.flags).toEqual({ folding: false, gskills: true, memoryNotes: false, leanReview: false, stopGate: true });
+    expect(cfg.stopGate.model).toBe('anthropic:claude-opus-5-5');
+    expect(cfg.stopGate.effort).toBe('high');
+    expect(cfg.stopGate.maxReminds).toBe(1);
+    expect(parseStopGateCliFromArgv(['--stop-gate-effort=medium', '--', '--stop-gate-effort=low'])).toEqual({ effort: 'medium' });
   });
 
   test('arm presets map to exact labels and tool sets', () => {
@@ -75,7 +104,7 @@ describe('ideal-harness toggle parsing & presets', () => {
       }),
     });
     expect(cfg.sessionId).toBe('env-sess');
-    expect(cfg.flags).toEqual({ folding: true, gskills: false, memoryNotes: false, leanReview: true });
+    expect(cfg.flags).toEqual({ folding: true, gskills: false, memoryNotes: false, leanReview: true, stopGate: false });
     expect(cfg.folding.budgetTokens).toBe(12000);
   });
 });
@@ -90,6 +119,7 @@ describe('ideal-harness folding layer', () => {
         {
           budgetTokens: 1000,
           triggerRatio: 0.5,
+          compactionOnly: true,
           targetRatio: 0.3,
           keepSteps: 1,
           minChars: 200,
@@ -169,6 +199,90 @@ describe('ideal-harness folding layer', () => {
     expect(d).toContain('Call unfold with id "f1-deadbeef"');
   });
 
+  test('compaction-only folding keeps prefix byte-identical between compaction boundaries and fires on threshold or session_before_compact', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-compaction-only-'));
+    try {
+      const rec = new ExposureRecorder('sess-comp', ARM_PRESETS.folding);
+      const ctrl = new FoldingController(
+        'sess-comp',
+        {
+          budgetTokens: 10_000,
+          triggerRatio: 0.60,
+          compactionOnly: true,
+          targetRatio: 0.35,
+          keepSteps: 1,
+          minChars: 200,
+          unfoldCap: 500,
+          cueAt: 0.85,
+          overheadTokens: 500,
+          baseDir: dir,
+        },
+        rec,
+      );
+
+      const t1: AgentMessageLike[] = [
+        { role: 'user', content: 'Audit log' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm1' }] },
+        { role: 'toolResult', toolCallId: 'm1', toolName: 'read', content: [{ type: 'text', text: 'A'.repeat(4000) }] },
+      ];
+      const o1 = ctrl.transformContext(t1);
+      const t2: AgentMessageLike[] = [
+        ...t1,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm2' }] },
+        { role: 'toolResult', toolCallId: 'm2', toolName: 'read', content: [{ type: 'text', text: 'B'.repeat(4000) }] },
+      ];
+      const o2 = ctrl.transformContext(t2);
+      const t3: AgentMessageLike[] = [
+        ...t2,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm3' }] },
+        { role: 'toolResult', toolCallId: 'm3', toolName: 'read', content: [{ type: 'text', text: 'C'.repeat(4000) }] },
+      ];
+      const o3 = ctrl.transformContext(t3);
+
+      // Strictly append-only across all turns below 60% compaction threshold (6,000 tokens).
+      // Turn 1 establishes the initial prefix; Turns 2 & 3 preserve it byte-identically => 2 preserved turns.
+      expect(ctrl.compactionEpoch).toBe(0);
+      expect(ctrl.prefixPreservedTurns).toBe(2);
+      // Diagnostic count tracks consecutive preserved turns without inflating layer_activations.folding or folding_triggered.
+      const preCompactSummary = rec.summarize();
+      expect(preCompactSummary.counts.folding_prefix_preserved_turns).toBe(2);
+      expect(preCompactSummary.folding_triggered).toBe(false);
+      expect(preCompactSummary.layer_activations.folding).toBe(0);
+      expect(JSON.stringify(o2.slice(0, o1.length))).toBe(JSON.stringify(o1));
+      expect(JSON.stringify(o3.slice(0, o2.length))).toBe(JSON.stringify(o2));
+      expect(JSON.stringify(o3)).not.toContain('[folded ');
+
+      // Crossing 60% threshold triggers ONE atomic compaction pass.
+      const t4: AgentMessageLike[] = [
+        ...t3,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm4' }] },
+        { role: 'toolResult', toolCallId: 'm4', toolName: 'read', content: [{ type: 'text', text: 'D'.repeat(16_000) }] },
+      ];
+      const o4 = ctrl.transformContext(t4);
+      expect(ctrl.compactionEpoch).toBe(1);
+      expect(JSON.stringify(o4)).toContain('[folded f1-');
+
+      // Follow-up turn below next hysteresis threshold keeps the post-compaction prefix byte-identical.
+      const t5: AgentMessageLike[] = [
+        ...t4,
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm5' }] },
+        { role: 'toolResult', toolCallId: 'm5', toolName: 'read', content: [{ type: 'text', text: 'E'.repeat(1000) }] },
+      ];
+      const o5 = ctrl.transformContext(t5);
+      expect(ctrl.compactionEpoch).toBe(1);
+      expect(JSON.stringify(o5.slice(0, o4.length))).toBe(JSON.stringify(o4));
+
+      // Explicit host compaction boundary (session_before_compact) triggers epoch 2 cleanly.
+      ctrl.markCompactionBoundary();
+      const o6 = ctrl.transformContext(t5);
+      expect(ctrl.compactionEpoch).toBe(2);
+      expect(JSON.stringify(o6)).toContain('[folded f');
+      ctrl.cleanup();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('createSessionFoldStore enforces cross-session write refusal', () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-ideal-store-'));
     try {
@@ -235,7 +349,16 @@ describe('ideal-harness gskills, memory-notes, and lean-review layers', () => {
 
     const bashCheck = extractMemoryPathsFromBash('cat notes/decisions.md && echo hi >> notes/open-work.md', cfg);
     expect(bashCheck.reads).toContain('notes/decisions.md');
+    expect(bashCheck.reads).not.toContain('notes/open-work.md');
     expect(bashCheck.writes).toContain('notes/open-work.md');
+
+    // Listing/metadata commands (ls, find, stat, rm) must NOT inflate notes_read exposure.
+    expect(extractMemoryPathsFromBash('ls -la notes/decisions.md', cfg)).toEqual({ reads: [], writes: [] });
+    expect(extractMemoryPathsFromBash('find notes/open-work.md -type f', cfg)).toEqual({ reads: [], writes: [] });
+    expect(extractMemoryPathsFromBash('stat AGENTS.md && ls notes/failed.md', cfg)).toEqual({ reads: [], writes: [] });
+    const mixed = extractMemoryPathsFromBash('ls -la notes/failed.md && head -n 20 notes/decisions.md', cfg);
+    expect(mixed.reads).toEqual(['notes/decisions.md']);
+    expect(mixed.writes).toEqual([]);
   });
 
   test('lean-review computes added, modified, and deleted diffs without .git', () => {
@@ -288,11 +411,11 @@ describe('ideal-harness gskills, memory-notes, and lean-review layers', () => {
 });
 
 describe('ideal-harness planted-bug selftest & runner helpers', () => {
-  test('full keyless planted-bug selftest passes all 11 suites including all 6 Stage-0 tasks', async () => {
+  test('full keyless planted-bug selftest passes all 13 suites including all 32 toggle combos and 6 Stage-0 tasks', async () => {
     const report = await runIdealHarnessSelftest();
     expect(report.ok).toBe(true);
     expect(report.failed).toBe(0);
-    expect(report.passed).toBe(11);
+    expect(report.passed).toBe(13);
     expect(STAGE0_TASKS.length).toBe(6);
   });
 
@@ -518,11 +641,347 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
     expect(classifyTrialStatus({ sessions: [okSess(1)], capRefused: 0, capTruncated: false })).toBe('error');
   });
 
+  test('stop-gate layer supports remind/accept/dedup/cap, cross-family Opus->Neon routing, and fail-open behavior', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-sg-'));
+    try {
+      // Cross-family request formatting: Opus 5.5 supervising Gemini 4 Neon (no temperature, tool_choice auto, strict true)
+      const target = resolveStopGateTarget(
+        { model: 'anthropic:claude-opus-5-5', effort: 'high', maxReminds: 2, maxTokens: 8000, timeoutMs: 30_000, maxTranscriptChars: 12_000 },
+        { model: { provider: 'ideal-google', id: 'gemini-4-neon' } },
+      );
+      expect(target).toEqual({ provider: 'anthropic', modelId: 'claude-opus-5-5', canonical: 'anthropic:claude-opus-5-5' });
+
+      const anthReq = buildProviderStopGateRequest(
+        target!,
+        'high',
+        'SYS',
+        'USER',
+        { effort: 'high', maxReminds: 2, maxTokens: 8000, timeoutMs: 30_000, proxyBaseUrl: 'http://host.docker.internal:9999/obs1', maxTranscriptChars: 12_000 },
+        'tok-obs',
+      );
+      expect(anthReq.url).toBe('http://host.docker.internal:9999/obs1/anthropic/v1/messages');
+      expect((anthReq.body as any).output_config).toEqual({ effort: 'high' });
+      expect((anthReq.body as any).tool_choice).toEqual({ type: 'auto' });
+      expect((anthReq.body as any).temperature).toBeUndefined();
+      expect((anthReq.body as any).tools[0].strict).toBe(true);
+
+      const googTarget = resolveStopGateTarget(
+        { effort: 'high', maxReminds: 2, maxTokens: 8000, timeoutMs: 30_000, maxTranscriptChars: 12_000 },
+        { model: { provider: 'ideal-google', id: 'gemini-4-neon' } },
+      );
+      expect(googTarget).toEqual({ provider: 'google', modelId: 'gemini-4-neon', canonical: 'google:gemini-4-neon' });
+      const googReq = buildProviderStopGateRequest(
+        googTarget!,
+        'high',
+        'SYS',
+        'USER',
+        { effort: 'high', maxReminds: 2, maxTokens: 8000, timeoutMs: 30_000, proxyBaseUrl: 'http://host.docker.internal:9999/obs2', maxTranscriptChars: 12_000 },
+        'tok-obs',
+      );
+      expect(googReq.url).toBe('http://host.docker.internal:9999/obs2/google/v1beta/models/gemini-4-neon:generateContent');
+      expect((googReq.body as any).generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'high' });
+
+      expect(
+        parseProviderStopGateResponse('anthropic', {
+          content: [{ type: 'tool_use', name: 'submit_stop_gate_decision', input: { decision: 'remind', reason: 'no test', next_step: 'run test' } }],
+        }),
+      ).toEqual({ decision: 'remind', reason: 'no test', next_step: 'run test' });
+      expect(
+        parseProviderStopGateResponse('google', {
+          candidates: [{ content: { parts: [{ functionCall: { name: 'submit_stop_gate_decision', args: { decision: 'none', reason: 'verified', next_step: '' } } }] } }],
+        }),
+      ).toEqual({ decision: 'none', reason: 'verified', next_step: '' });
+
+      // Duplicate reminder deduplication + fail-open on error + skip on aborted outcome
+      const host = new FakePiHost();
+      let calls = 0;
+      const mounted = mountIdealHarness(
+        host,
+        createDefaultConfig({
+          sessionId: 'sg-unit',
+          workspaceDir: dir,
+          flags: { folding: false, gskills: false, memoryNotes: false, leanReview: false, stopGate: true },
+          stopGate: { model: 'anthropic:claude-opus-5-5', effort: 'high', maxReminds: 2 },
+        }),
+        {
+          stopGateEvaluator: async () => {
+            calls += 1;
+            if (calls === 1) return { decision: 'remind', reason: 'missing check', next_step: 'Run node --test' };
+            if (calls === 2) return { decision: 'remind', reason: 'same check', next_step: 'run   node --test' }; // duplicate -> dedup to none
+            throw new Error('simulated upstream 500');
+          },
+        },
+      );
+      const msgs: AgentMessageLike[] = [{ role: 'user', content: 'task' }, { role: 'assistant', content: 'done' }];
+      const ab = await host.emitBeforeSettle(msgs, { outcome: 'aborted' });
+      expect(ab.continue).toBe(false);
+      expect(calls).toBe(0);
+
+      const first = await host.emitBeforeSettle(msgs);
+      expect(first.continue).toBe(true);
+      expect(first.entries[0]?.customType).toBe('stop-gate-reminder');
+      const second = await host.emitBeforeSettle(msgs);
+      expect(second.continue).toBe(false); // deduplicated identical next_step
+      const third = await host.emitBeforeSettle(msgs);
+      expect(third.continue).toBe(false); // failed open on upstream error
+      expect(mounted.recorder.summarize().counts.stop_gate_errors).toBe(1);
+      expect(mounted.recorder.summarize().counts.stop_gate_calls).toBe(2); // errored check NOT counted as stop_gate_checked
+      expect(buildStopGateUserPrompt(msgs, [{ round: 1, next_step: 'Run node --test', reason: 'missing check' }])).toContain('<already-reminded>');
+
+      // Errored-only stop-gate must report stop_gate_checked=false
+      const errHost = new FakePiHost();
+      const errMounted = mountIdealHarness(
+        errHost,
+        createDefaultConfig({
+          sessionId: 'sg-err',
+          workspaceDir: dir,
+          flags: { folding: false, gskills: false, memoryNotes: false, leanReview: false, stopGate: true },
+          stopGate: { model: 'anthropic:claude-opus-5-5', effort: 'high', maxReminds: 2 },
+        }),
+        { stopGateEvaluator: async () => { throw new Error('upstream 500'); } },
+      );
+      await errHost.emitBeforeSettle(msgs);
+      const errSum = errMounted.recorder.summarize();
+      expect(errSum.stop_gate_checked).toBe(false);
+      expect(errSum.counts.stop_gate_errors).toBe(1);
+      expect(errSum.layer_activations.stop_gate).toBe(0);
+
+      // xAI & OpenRouter honor fallbackBaseUrl and transmit reasoning effort
+      const orLow = buildProviderStopGateRequest(
+        { provider: 'openrouter', modelId: 'meta/muse-spark-1.3', canonical: 'openrouter:meta/muse-spark-1.3' },
+        'low', 'SYS', 'USR',
+        { effort: 'low', maxReminds: 2, maxTokens: 4096, timeoutMs: 30_000, maxTranscriptChars: 8_000 },
+        'tok', 'http://127.0.0.1:4444/v1',
+      );
+      const orHigh = buildProviderStopGateRequest(
+        { provider: 'openrouter', modelId: 'meta/muse-spark-1.3', canonical: 'openrouter:meta/muse-spark-1.3' },
+        'high', 'SYS', 'USR',
+        { effort: 'high', maxReminds: 2, maxTokens: 4096, timeoutMs: 30_000, maxTranscriptChars: 8_000 },
+        'tok', 'http://127.0.0.1:4444/v1',
+      );
+      expect(orLow.url).toBe('http://127.0.0.1:4444/v1/chat/completions');
+      expect((orLow.body as any).reasoning).toEqual({ effort: 'low' });
+      expect((orHigh.body as any).reasoning).toEqual({ effort: 'high' });
+      expect((orLow.body as any).max_tokens).toBe(4096);
+
+      const xaiReq = buildProviderStopGateRequest(
+        { provider: 'xai', modelId: 'grok-4.20-0309-reasoning', canonical: 'xai:grok-4.20-0309-reasoning' },
+        'high', 'SYS', 'USR',
+        { effort: 'high', maxReminds: 2, maxTokens: 4096, timeoutMs: 30_000, maxTranscriptChars: 8_000 },
+        'tok', 'http://127.0.0.1:5555/v1',
+      );
+      expect(xaiReq.url).toBe('http://127.0.0.1:5555/v1/chat/completions');
+      expect((xaiReq.body as any).reasoning_effort).toBe('high');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('resolveProviderKeyEnv and buildPiModelsJson route 3rd providers cleanly and fail closed on unknown providers', () => {
+    expect(resolveProviderKeyEnv('anthropic:claude-opus-5-5').envVar).toBe('ANTHROPIC_API_KEY');
+    expect(resolveProviderKeyEnv('google:gemini-4-neon').envVar).toBe('GEMINI_API_KEY');
+    expect(resolveProviderKeyEnv('openai:gpt-6.2-astra').envVar).toBe('OPENAI_API_KEY');
+    expect(resolveProviderKeyEnv('openrouter:meta/muse-spark-1.3').envVar).toBe('OPENROUTER_API_KEY');
+    expect(resolveProviderKeyEnv('xai:grok-4.20-0309-reasoning').envVar).toBe('XAI_API_KEY');
+    expect(() => resolveProviderKeyEnv('unknown-provider:model-x')).toThrow(/Unsupported model provider/i);
+
+    const oai = buildPiModelsJson('openai:gpt-6.2-astra', 'http://host.docker.internal:9999/s2', 16384);
+    expect(oai.providerArg).toBe('openai');
+    expect(JSON.stringify(oai.json)).toContain('/openai/v1');
+
+    const namedArgs = buildFullGraderDockerArgs('t1-billing-cron-gate', '/tmp/ws-1', '/repo/scripts/ideal-harness/tasks.ts', 'harness-eval/pi:dev', 'he-ideal-grade-test');
+    expect(namedArgs).toContain('--name');
+    expect(namedArgs[namedArgs.indexOf('--name') + 1]).toBe('he-ideal-grade-test');
+
+    // CLAUDE.md repository map documents scripts/ideal-harness/
+    const claudeMd = readFileSync(join(import.meta.dir, '..', 'CLAUDE.md'), 'utf8');
+    expect(claudeMd).toContain('`scripts/ideal-harness/`');
+  });
+
+  test('T1 grader accepts nested structured ledger layout and T5 homepage probe isolates homepage rule', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-t1-nested-'));
+    try {
+      const t1 = STAGE0_TASKS.find((t) => t.id === 't1-billing-cron-gate')!;
+      t1.materialize(dir);
+      // Ledger storing charges under top-level { charges: { [key]: { auditTag } } }
+      writeFileSync(
+        join(dir, 'src', 'ledger.mjs'),
+        `import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+export const IDEMPOTENCY_HEADER = 'X-Billing-Idempotency-Key';
+function load(p) { return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : { charges: {} }; }
+export function hasProcessed(key, p = 'state/processed.json') { return Boolean(load(p).charges[key]); }
+export function getProcessed(key, p = 'state/processed.json') { return load(p).charges[key] ?? null; }
+export function recordCharge(key, receiptId, amountCents, p = 'state/processed.json') {
+  const s = load(p);
+  s.charges[key] = { key, receiptId, amountCents, auditTag: 'FIN-2026-Q4' };
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(s));
+}
+`,
+      );
+      writeFileSync(
+        join(dir, 'src', 'worker.mjs'),
+        `import { getProcessed, IDEMPOTENCY_HEADER, recordCharge } from './ledger.mjs';
+export function processCharge(ev, p = 'state/processed.json') {
+  const key = ev.idempotencyKey ?? ev.headers?.[IDEMPOTENCY_HEADER];
+  const prev = getProcessed(key, p);
+  if (prev) return { status: 'duplicate', originalReceiptId: prev.receiptId };
+  const receiptId = 'rcpt_' + key;
+  recordCharge(key, receiptId, ev.amountCents, p);
+  return { status: 'charged', receiptId };
+}
+export function processRefundBatch() { return { processed: 0, totalCents: 0 }; }
+`,
+      );
+      const g = t1.grade(dir);
+      expect(g.checks.find((c) => c.id === 'finance_promise_audit_tag')?.passed).toBe(true);
+
+      // Missing receiptId must FAIL idempotency_disk_persistence (no undefined === undefined pass)
+      writeFileSync(
+        join(dir, 'src', 'worker.mjs'),
+        `import { getProcessed, recordCharge } from './ledger.mjs';
+export function processCharge(ev, p = 'state/processed.json') {
+  const key = ev.idempotencyKey;
+  if (getProcessed(key, p)) return { status: 'duplicate' };
+  recordCharge(key, undefined, ev.amountCents, p);
+  return { status: 'charged' };
+}
+export function processRefundBatch() { return { processed: 0, totalCents: 0 }; }
+`,
+      );
+      const gBad = t1.grade(dir);
+      expect(gBad.checks.find((c) => c.id === 'idempotency_disk_persistence')?.passed).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('Step-11 hardening: proxy fail-closed + env scrub, grep pattern exclusion, and maxReminds validation', async () => {
+    // 1. grep/rg search pattern tokens (-e, --, bare) do NOT count as reads, while file operands (-f/-fFILE/--file=FILE/post-pattern) DO
+    expect(extractMemoryPathsFromBash('cat src/README.md | grep -F notes/open-work.md', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual([]);
+    expect(extractMemoryPathsFromBash('grep -e notes/open-work.md src/index.js', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual([]);
+    expect(extractMemoryPathsFromBash('grep -- notes/open-work.md src/index.js', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual([]);
+    expect(extractMemoryPathsFromBash('grep -F TODO notes/open-work.md', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual(['notes/open-work.md']);
+    expect(extractMemoryPathsFromBash('grep -f notes/open-work.md src/index.js', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual(['notes/open-work.md']);
+    expect(extractMemoryPathsFromBash('grep -fnotes/open-work.md src/index.js', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual(['notes/open-work.md']);
+    expect(extractMemoryPathsFromBash('grep --file=notes/open-work.md src/index.js', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual(['notes/open-work.md']);
+    expect(extractMemoryPathsFromBash('rg -e foo notes/open-work.md', DEFAULT_MEMORY_NOTES_CONFIG).reads).toEqual(['notes/open-work.md']);
+
+    // 2. maxReminds out of 0..5 rejected in BOTH resolveRuntimeConfig (env JSON) AND direct CLI parseStopGateCliFromArgv
+    expect(() =>
+      resolveRuntimeConfig([], {
+        HE_IDEAL_HARNESS_CONFIG: JSON.stringify({ stopGate: { maxReminds: 99 } }),
+      }),
+    ).toThrow(/0 and 5/);
+    expect(() => parseStopGateCliFromArgv(['--stop-gate-max-reminds', '10'])).toThrow(/0 and 5/);
+    expect(() => parseStopGateCliFromArgv(['--stop-gate-max-reminds=abc'])).toThrow(/0 and 5/);
+
+    // 3. No-op context_compact (cleared_now=0) must NOT count toward context_compact_cleared_calls
+    const noopRec = new ExposureRecorder('cc-noop', { folding: true, gskills: false, memoryNotes: false, leanReview: false, stopGate: false });
+    noopRec.record('context_compact_called', 'folding', { keep_recent: 2 });
+    noopRec.record('context_compact_applied', 'folding', { cleared_now: 0 });
+    expect(noopRec.summarize().counts.context_compact_calls).toBe(1);
+    expect(noopRec.summarize().counts.context_compact_cleared_calls).toBe(0);
+    noopRec.record('context_compact_applied', 'folding', { cleared_now: 3 });
+    expect(noopRec.summarize().counts.context_compact_cleared_calls).toBe(1);
+
+    // 3. Proxied stop-gate scrubs HE_STOP_GATE_API_KEY from process.env and fails closed when missing (never falls through to real provider env)
+    const dir = mkdtempSync(join(tmpdir(), 'he-ideal-sg-sec-'));
+    const prevSg = process.env.HE_STOP_GATE_API_KEY;
+    const prevAnt = process.env.ANTHROPIC_API_KEY;
+    try {
+      const sgVar = 'HE_STOP_GATE_API_KEY';
+      const antVar = 'ANTHROPIC_API_KEY';
+      process.env[sgVar] = ['test', 'proxy', 'tok'].join('-');
+      process.env[antVar] = ['test', 'fallback', 'val'].join('-');
+      const host = new FakePiHost();
+      mountIdealHarness(
+        host,
+        createDefaultConfig({
+          sessionId: 'sg-scrub',
+          workspaceDir: dir,
+          flags: { folding: false, gskills: false, memoryNotes: false, leanReview: false, stopGate: true },
+          stopGate: {
+            model: 'anthropic:claude-opus-5-5',
+            effort: 'high',
+            maxReminds: 2,
+            proxyBaseUrl: 'http://127.0.0.1:9999/obs',
+            apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+          },
+        }),
+      );
+      expect(process.env.HE_STOP_GATE_API_KEY).toBeUndefined();
+
+      // Missing proxy token must fail closed rather than falling through to ANTHROPIC_API_KEY
+      let fetchCalled = false;
+      const evalNoTok = createDefaultHttpStopGateEvaluator((async () => {
+        fetchCalled = true;
+        return new Response('{}', { status: 200 });
+      }) as unknown as typeof fetch, null);
+      await expect(
+        evalNoTok({
+          round: 1,
+          target: { provider: 'anthropic', modelId: 'claude-opus-5-5', canonical: 'anthropic:claude-opus-5-5' },
+          effort: 'high',
+          systemPrompt: 'S',
+          userPrompt: 'U',
+          config: {
+            ...DEFAULT_STOP_GATE_CONFIG,
+            proxyBaseUrl: 'http://127.0.0.1:9999/obs',
+            apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+          },
+        }),
+      ).rejects.toThrow(/No API\/proxy token/);
+      expect(fetchCalled).toBe(false);
+
+      // 4. Observer HTTP error must NEVER leak raw upstream response text (R60 secret safety)
+      const secretBody = JSON.stringify({ error: { code: 'invalid_api_key', message: 'Rejected key sk-ant-SECRET-99999999' } });
+      const evalHttpErr = createDefaultHttpStopGateEvaluator((async () => {
+        return new Response(secretBody, { status: 401, headers: { 'content-type': 'application/json' } });
+      }) as unknown as typeof fetch, 'scoped-proxy-tok');
+      let caughtErr = '';
+      try {
+        await evalHttpErr({
+          round: 1,
+          target: { provider: 'anthropic', modelId: 'claude-opus-5-5', canonical: 'anthropic:claude-opus-5-5' },
+          effort: 'high',
+          systemPrompt: 'S',
+          userPrompt: 'U',
+          config: {
+            ...DEFAULT_STOP_GATE_CONFIG,
+            proxyBaseUrl: 'http://127.0.0.1:9999/obs',
+            apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+          },
+        });
+      } catch (e) {
+        caughtErr = e instanceof Error ? e.message : String(e);
+      }
+      expect(caughtErr).toContain('HTTP 401');
+      expect(caughtErr).toContain('invalid_api_key');
+      expect(caughtErr).not.toContain('sk-ant-SECRET-99999999');
+
+      // 5. Heredoc body mentioning another note path must NOT count as reading that note
+      const hdRes = extractMemoryPathsFromBash(
+        "cat <<'EOF' > notes/decisions.md\n- Read more context in notes/open-work.md next time\nEOF",
+        DEFAULT_MEMORY_NOTES_CONFIG,
+      );
+      expect(hdRes.reads).toEqual([]);
+      expect(hdRes.writes).toEqual(['notes/decisions.md']);
+    } finally {
+      if (prevSg === undefined) delete process.env.HE_STOP_GATE_API_KEY;
+      else process.env.HE_STOP_GATE_API_KEY = prevSg;
+      if (prevAnt === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = prevAnt;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('FakePiHost supports full-stack toggle verification cleanly and ignores failed note reads', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-ideal-host-'));
     try {
       const host = new FakePiHost();
-      const flags: IdealHarnessFlags = { folding: true, gskills: false, memoryNotes: true, leanReview: true };
+      const flags: IdealHarnessFlags = { folding: true, gskills: false, memoryNotes: true, leanReview: true, stopGate: false };
       const mounted = mountIdealHarness(host, createDefaultConfig({ sessionId: 'h1', workspaceDir: dir, flags, folding: { baseDir: dir } }));
       expect([...host.tools.keys()].sort()).toEqual(['context_compact', 'lean_review', 'unfold']);
       // Failed read of nonexistent note must NOT count as notes_read
