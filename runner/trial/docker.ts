@@ -17,7 +17,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { RunnerError } from '../errors.ts';
-import { computeContainerResources, containerResourceDockerArgs, DEFAULT_RUNNER_FLOOR_MEM_MB, parseOomKilledOutput, type ContainerResourceSpec } from '../infra.ts';
+import { computeContainerResources, containerResourceDockerArgs, DEFAULT_RUNNER_FLOOR_MEM_MB, parseContainerInfraInspect, parseOomKilledOutput, type ContainerResourceSpec } from '../infra.ts';
 import { type Harness, type TrialDirs, clearReady, HarnessGone, pollReady } from './harness.ts';
 import { isHostAddress } from './world.ts';
 
@@ -142,20 +142,36 @@ export async function startDockerHarness(opts: DockerHarnessOptions): Promise<Ha
     await sh(['docker', 'rm', '-f', name]);
     throw new HarnessNotStarted(`docker run failed for ${opts.image}: ${(run.stderr || run.stdout).trim().slice(0, 400)}; fix: build the image (harnesses/${opts.harness}/README.md) and check the docker daemon`);
   }
-  let containerOomKilled = false;
-  const inspectOom = async () => {
-    const r = await sh(['docker', 'inspect', '--format', '{{.State.OOMKilled}}', name]);
-    if (r.status === 0 && parseOomKilledOutput(r.stdout)) containerOomKilled = true;
+  let observedOom: boolean | null = null;
+  let observedMemLimitMb: number | null = null;
+  let observedMemReservationMb: number | null = null;
+  let observedCpus: number | null = null;
+  const inspectContainer = async () => {
+    const r = await sh([
+      'docker',
+      'inspect',
+      '--format',
+      '{{.State.OOMKilled}} {{.HostConfig.Memory}} {{.HostConfig.MemoryReservation}} {{.HostConfig.NanoCpus}}',
+      name,
+    ]);
+    if (r.status !== 0) return;
+    const parsed = parseContainerInfraInspect(r.stdout);
+    if (parsed.oom_killed) observedOom = true;
+    else if (observedOom === null) observedOom = false;
+    if (parsed.container_mem_limit_mb !== null) observedMemLimitMb = parsed.container_mem_limit_mb;
+    if (parsed.container_mem_reservation_mb !== null) observedMemReservationMb = parsed.container_mem_reservation_mb;
+    if (parsed.container_cpus !== null) observedCpus = parsed.container_cpus;
   };
   const exited = async (): Promise<number | null> => {
     const r = await sh(['docker', 'inspect', '-f', '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}', name]);
     if (r.status !== 0) throw new HarnessGone(r.status, `docker inspect of ${name} failed: ${(r.stderr || r.stdout).trim().slice(0, 400)}`, true);
     const [status, code, oom] = r.stdout.trim().split(' ');
-    if (oom && parseOomKilledOutput(oom)) containerOomKilled = true;
+    if (oom && parseOomKilledOutput(oom)) observedOom = true;
+    else if (oom && observedOom === null) observedOom = false;
     return status === 'running' || status === 'created' ? null : Number(code);
   };
   const collect = async (file = 'docker.log') => {
-    await inspectOom();
+    await inspectContainer();
     const logs = await sh(['docker', 'logs', name]);
     writeFileSync(join(opts.dirs.logs, file), `${logs.stdout}\n${logs.stderr}`);
     await sh(['docker', 'rm', '-f', name]);
@@ -167,11 +183,15 @@ export async function startDockerHarness(opts: DockerHarnessOptions): Promise<Ha
     kind: 'docker',
     waitReady: (timeoutMs) => pollReady(opts.dirs.logs, timeoutMs, exited),
     exited,
-    oomKilled: () => containerOomKilled,
+    oomKilled: () => observedOom === true,
     infraLimits: () => ({
-      container_mem_limit_mb: resources?.mem_limit_mb ?? null,
-      container_mem_reservation_mb: resources?.mem_reservation_mb ?? null,
-      container_cpus: resources?.cpus ?? null,
+      container_mem_limit_mb: observedMemLimitMb,
+      container_mem_reservation_mb: observedMemReservationMb,
+      container_cpus: observedCpus,
+      requested_mem_limit_mb: resources?.mem_limit_mb ?? null,
+      requested_mem_reservation_mb: resources?.mem_reservation_mb ?? null,
+      requested_cpus: resources?.cpus ?? null,
+      observed_oom_killed: observedOom,
     }),
     stop(graceMs) {
       stopped ??= (async () => {
@@ -286,13 +306,28 @@ export async function startComposeHarness(opts: ComposeHarnessOptions): Promise<
     await sh([...compose, 'down', '-v', '--remove-orphans'], { env });
     throw new HarnessNotStarted(`docker compose up failed for ${opts.composeFile}: ${up.stderr.trim().slice(0, 400)}; see ${join(opts.dirs.logs, 'compose.log')}`);
   }
-  let containerOomKilled = false;
+  let observedOom: boolean | null = null;
+  let observedMemLimitMb: number | null = null;
+  let observedMemReservationMb: number | null = null;
+  let observedCpus: number | null = null;
   const inspectComposeOom = async () => {
     const ids = await sh([...compose, 'ps', '-aq'], { env });
     if (ids.status !== 0) return;
     for (const cid of ids.stdout.trim().split(/\s+/).filter(Boolean)) {
-      const r = await sh(['docker', 'inspect', '--format', '{{.State.OOMKilled}}', cid]);
-      if (r.status === 0 && parseOomKilledOutput(r.stdout)) containerOomKilled = true;
+      const r = await sh([
+        'docker',
+        'inspect',
+        '--format',
+        '{{.State.OOMKilled}} {{.HostConfig.Memory}} {{.HostConfig.MemoryReservation}} {{.HostConfig.NanoCpus}}',
+        cid,
+      ]);
+      if (r.status !== 0) continue;
+      const parsed = parseContainerInfraInspect(r.stdout);
+      if (parsed.oom_killed) observedOom = true;
+      else if (observedOom === null) observedOom = false;
+      if (observedMemLimitMb === null && parsed.container_mem_limit_mb !== null) observedMemLimitMb = parsed.container_mem_limit_mb;
+      if (observedMemReservationMb === null && parsed.container_mem_reservation_mb !== null) observedMemReservationMb = parsed.container_mem_reservation_mb;
+      if (observedCpus === null && parsed.container_cpus !== null) observedCpus = parsed.container_cpus;
     }
   };
   const exited = async (): Promise<number | null> => {
@@ -301,8 +336,21 @@ export async function startComposeHarness(opts: ComposeHarnessOptions): Promise<
     if (!line) throw new HarnessGone(r.status || 1, `docker compose ps of the task service returned no container: ${(r.stderr || r.stdout).trim().slice(0, 400)}`, true);
     const ps = JSON.parse(line) as { State?: string; ExitCode?: number; ID?: string };
     if (ps.State !== 'running' && ps.ID) {
-      const oom = await sh(['docker', 'inspect', '--format', '{{.State.OOMKilled}}', ps.ID]);
-      if (oom.status === 0 && parseOomKilledOutput(oom.stdout)) containerOomKilled = true;
+      const oom = await sh([
+        'docker',
+        'inspect',
+        '--format',
+        '{{.State.OOMKilled}} {{.HostConfig.Memory}} {{.HostConfig.MemoryReservation}} {{.HostConfig.NanoCpus}}',
+        ps.ID,
+      ]);
+      if (oom.status === 0) {
+        const parsed = parseContainerInfraInspect(oom.stdout);
+        if (parsed.oom_killed) observedOom = true;
+        else if (observedOom === null) observedOom = false;
+        if (observedMemLimitMb === null && parsed.container_mem_limit_mb !== null) observedMemLimitMb = parsed.container_mem_limit_mb;
+        if (observedMemReservationMb === null && parsed.container_mem_reservation_mb !== null) observedMemReservationMb = parsed.container_mem_reservation_mb;
+        if (observedCpus === null && parsed.container_cpus !== null) observedCpus = parsed.container_cpus;
+      }
     }
     return ps.State === 'running' ? null : Number(ps.ExitCode ?? 1);
   };
@@ -326,11 +374,15 @@ export async function startComposeHarness(opts: ComposeHarnessOptions): Promise<
     kind: 'compose',
     waitReady: (timeoutMs) => pollReady(opts.dirs.logs, timeoutMs, exited),
     exited,
-    oomKilled: () => containerOomKilled,
+    oomKilled: () => observedOom === true,
     infraLimits: () => ({
-      container_mem_limit_mb: resources?.mem_limit_mb ?? null,
-      container_mem_reservation_mb: resources?.mem_reservation_mb ?? null,
-      container_cpus: resources?.cpus ?? null,
+      container_mem_limit_mb: observedMemLimitMb,
+      container_mem_reservation_mb: observedMemReservationMb,
+      container_cpus: observedCpus,
+      requested_mem_limit_mb: resources?.mem_limit_mb ?? null,
+      requested_mem_reservation_mb: resources?.mem_reservation_mb ?? null,
+      requested_cpus: resources?.cpus ?? null,
+      observed_oom_killed: observedOom,
     }),
     stop(graceMs) {
       stopped ??= (async () => {

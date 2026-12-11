@@ -359,7 +359,7 @@ export async function runFirstWowTrial(ctx: Omit<TrialContext, 'grade'> & { keyE
       turns: { planned: 2, run: turns.length, exits }, usage, wall_ms: endedAt - started, started_at, ended_at: new Date(endedAt).toISOString(), paths,
       ...(error ? { error } : {}),
       ...(oomKilled && decided.termination === 'infra_error' ? { infra_class: 'container_oom' as const } : {}),
-      infra: buildTrialInfra({ startedAt: started_at, containerMemLimitMb: harness?.infraLimits?.().container_mem_limit_mb ?? null, containerMemReservationMb: harness?.infraLimits?.().container_mem_reservation_mb ?? null, containerCpus: harness?.infraLimits?.().container_cpus ?? null, oomKilled }),
+      infra: (() => { const lim = harness?.infraLimits?.(); return buildTrialInfra({ startedAt: started_at, containerMemLimitMb: lim?.container_mem_limit_mb ?? null, containerMemReservationMb: lim?.container_mem_reservation_mb ?? null, containerCpus: lim?.container_cpus ?? null, requestedMemLimitMb: lim?.requested_mem_limit_mb ?? null, requestedMemReservationMb: lim?.requested_mem_reservation_mb ?? null, requestedCpus: lim?.requested_cpus ?? null, oomKilled: lim && 'observed_oom_killed' in lim ? lim.observed_oom_killed : oomKilled }); })(),
       first_wow: firstWow,
     };
   } catch (e) {

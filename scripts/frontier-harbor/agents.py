@@ -1526,18 +1526,23 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                 pass
             await self._qm_logs()
         finally:
+            # Telemetry must never block teardown even on asyncio.CancelledError.
             try:
-                await self._qm_capture_core_infra()
-            except Exception:
-                pass
-            if self._frontier_week is not None and len(self._qm_names) == 2:
-                await self._docker("stop", "-t", "60", self._qm_names[1], timeout=120)
-            for name in self._qm_names:
-                await self._docker("rm", "-f", "-v", name, timeout=120)
-            self._qm_names = []
-            self._qm_core = ""
-            if self._qm_dir is not None:
-                shutil.rmtree(self._qm_dir, ignore_errors=True)
+                try:
+                    await self._qm_capture_core_infra()
+                except Exception:
+                    pass
+            finally:
+                try:
+                    if self._frontier_week is not None and len(self._qm_names) == 2:
+                        await self._docker("stop", "-t", "60", self._qm_names[1], timeout=120)
+                finally:
+                    for name in self._qm_names:
+                        await self._docker("rm", "-f", "-v", name, timeout=120)
+                    self._qm_names = []
+                    self._qm_core = ""
+                    if self._qm_dir is not None:
+                        shutil.rmtree(self._qm_dir, ignore_errors=True)
 
     async def _qm_pre_turn_high_water(self, *, thread: str | None, preferred_session_id: str | None) -> tuple[str | None, int | None, bool]:
         """Probe the live QM core immediately before submitting a turn to get the exact next min_seq (high-water + 1).

@@ -860,7 +860,7 @@ export function buildFullGraderDockerArgs(
   tasksHostPath: string,
   sandboxImage: string,
   containerName?: string,
-  opts: { keepForInspect?: boolean; resources?: ContainerResourceSpec | null } = {},
+  opts: { keepForInspect?: boolean; resources?: ContainerResourceSpec | null; runId?: string } = {},
 ): string[] {
   const uid = process.getuid?.() ?? 1000;
   const gid = process.getgid?.() ?? 1000;
@@ -876,6 +876,7 @@ export function buildFullGraderDockerArgs(
     ...(opts.keepForInspect ? [] : ['--rm']),
     '--init',
     ...(containerName ? ['--name', containerName] : []),
+    ...(opts.keepForInspect ? ['--label', 'he.ideal.runner=1', ...(opts.runId ? ['--label', `he.ideal.run=${opts.runId}`] : [])] : []),
     ...(opts.resources ? containerResourceDockerArgs(opts.resources) : []),
     '--network',
     'none',
@@ -911,6 +912,7 @@ export async function gradeTaskInContainer(
   sandboxImage: string,
   timeoutMs = 45_000,
   resources?: ContainerResourceSpec | null,
+  runId?: string,
 ): Promise<TaskGradeResult> {
   const tasksHostPath = join(REPO_ROOT, 'scripts', 'ideal-harness', 'tasks.ts');
   const containerName = `he-ideal-grade-${randomBytes(6).toString('hex')}`;
@@ -918,6 +920,7 @@ export async function gradeTaskInContainer(
   const args = buildFullGraderDockerArgs(taskId, workspaceDir, tasksHostPath, sandboxImage, containerName, {
     keepForInspect: true,
     resources: effectiveResources,
+    runId,
   });
   const env = {
     PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
@@ -1036,11 +1039,18 @@ async function removeContainerAsync(
   });
 }
 
-async function flushPendingContainerRemovals(): Promise<void> {
-  if (pendingContainerRemovals.size === 0) return;
+async function flushPendingContainerRemovals(runId?: string): Promise<void> {
   const env = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/root' };
   for (const name of [...pendingContainerRemovals]) {
     await removeContainerAsync(name, env, 15_000);
+  }
+  const filter = runId ? `label=he.ideal.run=${runId}` : 'label=he.ideal.runner=1';
+  const args = runId ? ['ps', '-aq', '--filter', filter] : ['ps', '-aq', '--filter', filter, '--filter', 'status=exited'];
+  const listed = spawnSync('docker', args, { encoding: 'utf8', env, timeout: 15_000 });
+  if (listed.status === 0 && listed.stdout) {
+    for (const cid of listed.stdout.trim().split(/\s+/).filter(Boolean)) {
+      await removeContainerAsync(cid, env, 15_000);
+    }
   }
 }
 
@@ -1105,9 +1115,17 @@ export async function snapshotWorkspaceDigests(
           return;
         }
         entriesSeen += 1;
-        if (ent.isSymbolicLink()) continue;
         const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
         const full = join(dir, ent.name);
+        if (ent.isSymbolicLink()) {
+          try {
+            out.set(rel, `link:${await fsp.readlink(full)}`);
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+            out.set(rel, `unreadable:${code}`);
+          }
+          continue;
+        }
         if (ent.isDirectory()) {
           await walk(full, rel);
         } else if (ent.isFile()) {
@@ -1119,10 +1137,19 @@ export async function snapshotWorkspaceDigests(
             out.set(rel, `unreadable:${code}`);
             continue;
           }
-          if (st.isSymbolicLink()) continue;
+          if (st.isSymbolicLink()) {
+            try {
+              out.set(rel, `link:${await fsp.readlink(full)}`);
+            } catch (err) {
+              const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+              out.set(rel, `unreadable:${code}`);
+            }
+            continue;
+          }
+          const execPrefix = (st.mode & 0o111) !== 0 ? 'x:' : '';
           // Stat-only fingerprint for oversized files or once total hashed bytes budget is exhausted (O(1) on sparse artifacts).
           if (st.size > maxFileBytes || totalHashedBytes + st.size > maxTotalBytes) {
-            out.set(rel, `stat:${st.size}:${Math.trunc(st.mtimeMs)}`);
+            out.set(rel, `${execPrefix}stat:${st.size}:${Math.trunc(st.mtimeMs)}`);
             continue;
           }
           let fh: fsp.FileHandle | null = null;
@@ -1148,7 +1175,7 @@ export async function snapshotWorkspaceDigests(
               fileRead += bytesRead;
               totalHashedBytes += bytesRead;
             }
-            out.set(rel, exceeded ? `stat:${st.size}:${Math.trunc(st.mtimeMs)}` : h.digest('hex'));
+            out.set(rel, exceeded ? `${execPrefix}stat:${st.size}:${Math.trunc(st.mtimeMs)}` : `${execPrefix}${h.digest('hex')}`);
           } catch (err) {
             const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
             out.set(rel, `unreadable:${code}`);
@@ -1275,6 +1302,7 @@ async function runPiContainerSession(opts: {
   timeoutSec: number;
   logFile: string;
   resources?: ContainerResourceSpec | null;
+  runId?: string;
 }): Promise<SessionRunResult> {
   const t0 = Date.now();
   const uid = process.getuid?.() ?? 1000;
@@ -1289,6 +1317,9 @@ async function runPiContainerSession(opts: {
     '--init',
     '--name',
     containerName,
+    '--label',
+    'he.ideal.runner=1',
+    ...(opts.runId ? ['--label', `he.ideal.run=${opts.runId}`] : []),
     ...(resources ? containerResourceDockerArgs(resources) : []),
     '--user',
     `${uid}:${gid}`,
@@ -1534,6 +1565,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   }
 
   // Gate 3: Ensure isolated --internal Docker network (zero outbound internet, zero DNS, zero ICC)
+  await flushPendingContainerRemovals().catch(() => {});
   const netName = `he-ideal-net-${randomBytes(4).toString('hex')}`;
   const net = await ensureInternalNetwork(netName);
 
@@ -1747,6 +1779,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
           timeoutSec: jobSessionTimeoutSec,
           logFile: join(logsDir, `session-${sessionNum}.jsonl`),
           resources: containerResources,
+          runId,
         });
         sessions.push(res);
 
@@ -1762,23 +1795,18 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
         }
 
         // Non-mutating Session-1 checkpoint grade on a bounded async copy of wsDir for Session 1 -> Session 2 regressive_flips.
+        // Kept purely diagnostic: checkpoint errors/OOMs record in session1CheckpointError without aborting Session 2 or altering trial status.
         if (sessionNum === 1) {
           const checkpointWs = join(trialDir, 'checkpoint-s1-ws');
           try {
             await fsp.rm(checkpointWs, { recursive: true, force: true });
             await copyWorkspaceBounded(wsDir, checkpointWs);
-            session1Grade = await gradeTaskInContainer(job.task.id, checkpointWs, image, 45_000, containerResources);
+            session1Grade = await gradeTaskInContainer(job.task.id, checkpointWs, image, 45_000, containerResources, runId);
           } catch (err) {
-            if (err instanceof SandboxGraderOomError) {
-              graderOomKilled = true;
-            }
             session1Grade = null;
             session1CheckpointError = err instanceof Error ? err.message : String(err);
           } finally {
             await fsp.rm(checkpointWs, { recursive: true, force: true }).catch(() => {});
-          }
-          if (graderOomKilled) {
-            break;
           }
         }
       }
@@ -1817,7 +1845,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
 
     let grade: TaskGradeResult;
     try {
-      grade = await gradeTaskInContainer(job.task.id, wsDir, image, 45_000, containerResources);
+      grade = await gradeTaskInContainer(job.task.id, wsDir, image, 45_000, containerResources, runId);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (err instanceof SandboxGraderOomError) graderOomKilled = true;
@@ -1976,7 +2004,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     });
     await Promise.allSettled(workers);
   } finally {
-    await flushPendingContainerRemovals().catch(() => {});
+    await flushPendingContainerRemovals(runId).catch(() => {});
     try { proxy.stop(); } catch {}
     try { mockUpstream?.stop(); } catch {}
     try { closeRun(ledgerPath, runId); } catch {}

@@ -237,7 +237,7 @@ export async function runC2Trial(ctx: Omit<TrialContext, 'grade'> & { keyEnv?: R
     };
 
     let oomKilled = false;
-    let lastLimits: { container_mem_limit_mb: number | null; container_mem_reservation_mb: number | null; container_cpus: number | null } | undefined;
+    let lastLimits: ReturnType<NonNullable<Harness['infraLimits']>> | undefined;
     try {
       if (proxy) await proxy.bind(slot, key, token, cellModels(cell), undefined, false, {}, true);
       // Session 1: setup, the owner's seed, the question and the correction.
@@ -360,7 +360,7 @@ export async function runC2Trial(ctx: Omit<TrialContext, 'grade'> & { keyEnv?: R
       turns: { planned: sessionOneTurns(item, arm).length + 1, run: turns.length, exits }, usage, wall_ms: endedAt - started, started_at, ended_at: new Date(endedAt).toISOString(), paths,
       ...(error ? { error } : {}),
       ...(oomKilled && decided.termination === 'infra_error' ? { infra_class: 'container_oom' as const } : {}),
-      infra: buildTrialInfra({ startedAt: started_at, containerMemLimitMb: lastLimits?.container_mem_limit_mb ?? null, containerMemReservationMb: lastLimits?.container_mem_reservation_mb ?? null, containerCpus: lastLimits?.container_cpus ?? null, oomKilled }),
+      infra: buildTrialInfra({ startedAt: started_at, containerMemLimitMb: lastLimits?.container_mem_limit_mb ?? null, containerMemReservationMb: lastLimits?.container_mem_reservation_mb ?? null, containerCpus: lastLimits?.container_cpus ?? null, requestedMemLimitMb: lastLimits?.requested_mem_limit_mb ?? null, requestedMemReservationMb: lastLimits?.requested_mem_reservation_mb ?? null, requestedCpus: lastLimits?.requested_cpus ?? null, oomKilled: lastLimits && 'observed_oom_killed' in lastLimits ? (oomKilled ? true : lastLimits.observed_oom_killed) : oomKilled }),
       first_wow: c2,
     };
   } catch (e) {

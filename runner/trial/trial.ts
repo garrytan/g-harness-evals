@@ -583,7 +583,10 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
     containerMemLimitMb: limits?.container_mem_limit_mb ?? null,
     containerMemReservationMb: limits?.container_mem_reservation_mb ?? null,
     containerCpus: limits?.container_cpus ?? null,
-    oomKilled,
+    requestedMemLimitMb: limits?.requested_mem_limit_mb ?? null,
+    requestedMemReservationMb: limits?.requested_mem_reservation_mb ?? null,
+    requestedCpus: limits?.requested_cpus ?? null,
+    oomKilled: limits && 'observed_oom_killed' in limits ? limits.observed_oom_killed : oomKilled,
   });
   const notesRecord = notesDir ? notesSummary(world.events, notesStore?.notes.length ?? 0) : undefined;
   const rawReward = buildPredicateReward(grade);

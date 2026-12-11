@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -952,16 +952,19 @@ describe('Eval Upgrade 1 — pre-landing review regression guards', () => {
     const failingGrade = { ...passingGrade, solved: false, f2p: { passed: false, failing: ['t1'], passed_on_rerun: [] } };
     const wrongTicketGrade = { ...passingGrade, ticket_id: 'T-OTHER' };
 
-    const suiteOomGrade = { ...failingGrade, suite: { exit: 137 } };
-    // Clean non-137 valid grades stay scored symmetrically across solved/unsolved (prevents survivor bias & model-OOM week aborts),
-    // while exit-137 verifier/build OOM, wrong/missing grade, or Harbor exception promote to HE-WEEK-014 infra_error.
-    expect(classify(passingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'scored', stop_code: null });
-    expect(classify(failingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'scored', stop_code: null });
-    expect(classify(suiteOomGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
+    // Host-inspected container OOM classifies symmetrically as HE-WEEK-014 infra_error regardless of grade.solved
+    // (suite commands end in "; true", so verifier OOM can emit exit 0); HE-WEEK-011 harness_error retains precedence,
+    // and untrusted HE-WEEK-014 text in exception strings never triggers HE-WEEK-014 without oomKilled=true.
+    expect(classify(passingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
+    expect(classify(failingGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
     expect(classify(wrongTicketGrade, 'T1', null, 0, 0, 0, true)).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-014' });
-    expect(classify(passingGrade, 'T1', 'AgentTimeoutError: timeout', 0, 0, 0, true)).toEqual({
-      status: 'infra_error',
-      stop_code: 'HE-WEEK-014',
+    expect(classify(null, 'T1', 'HE-WEEK-011 QM port busy', 0, 0, 0, true)).toEqual({
+      status: 'harness_error',
+      stop_code: 'HE-WEEK-011',
+    });
+    expect(classify(null, 'T1', 'untrusted stderr said HE-WEEK-014', 1, 0, 0, false)).toEqual({
+      status: 'model_error',
+      stop_code: 'HE-WEEK-007',
     });
   });
 
@@ -1189,7 +1192,7 @@ print('EGRESS_SEC_OK')
           '  if printf "%s" "$*" | grep -q "ps -aq"; then echo "cid-task"; echo "cid-core"; exit 0; fi',
           '  exit 0',
           'fi',
-          'if [ "$1" = inspect ]; then echo "true"; exit 0; fi',
+          'if [ "$1" = inspect ]; then echo "true 6442450944 2147483648 4000000000"; exit 0; fi',
           'exit 0',
           '',
         ].join('\n'),
@@ -1551,5 +1554,58 @@ asyncio.run(main())
       usage: null,
     });
     expect(absentCounters.process.skill_or_tool_activated).toBeNull();
+  });
+
+  test('Final Step-11 guards: week_arms forwards qm.resource_limits, snapshot symlink & exec-bit, grader ownership labels', async () => {
+    const repoRoot = join(import.meta.dir, '..');
+    const pyCheck = spawnSync(
+      'python3',
+      [
+        '-c',
+        [
+          'import sys, pathlib',
+          'sys.path.insert(0, str(pathlib.Path(sys.argv[1]) / "scripts" / "frontier-harbor"))',
+          'import week_arms as w',
+          'r = w.resolve("qm", {"arm":"plain","ticket":1,"repo":"/work/r","origin":"https://example.com/r","week_start":"2026-12-11T00:00:00Z","qm":{"state":"/tmp/q","thread":"wk-1","resource_limits":{"memory_reservation_mb":4096,"memory_limit_mb":12288,"cpus":4}}})',
+          'assert r["qm"]["resource_limits"] == {"memory_reservation_mb": 4096, "memory_limit_mb": 12288, "cpus": 4}, r',
+          'try:',
+          '    w.resolve("qm", {"arm":"plain","ticket":1,"repo":"/work/r","origin":"https://example.com/r","week_start":"2026-12-11T00:00:00Z","qm":{"state":"/tmp/q","thread":"wk-1","resource_limits":{"memory_reservation_mb":8192,"memory_limit_mb":4096}}})',
+          '    raise AssertionError("expected refusal")',
+          'except w.WeekRefused:',
+          '    pass',
+          'print("WEEK_ARMS_RL_OK")',
+        ].join('\n'),
+        repoRoot,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(pyCheck.status).toBe(0);
+    expect(pyCheck.stdout).toContain('WEEK_ARMS_RL_OK');
+
+    // Snapshot must detect executable-bit flips and symlink creation/retargeting without following symlinks.
+    const dir = mkdtempSync(join(tmpdir(), 'he-sym-exec-'));
+    try {
+      const shFile = join(dir, 'run.sh');
+      writeFileSync(shFile, '#!/bin/sh\necho hi\n');
+      chmodSync(shFile, 0o644);
+      const s0 = await snapshotWorkspaceDigests(dir);
+      chmodSync(shFile, 0o755);
+      const s1 = await snapshotWorkspaceDigests(dir);
+      expect(countWorkspaceChangedFiles(s0, s1)).toBe(1);
+      symlinkSync('run.sh', join(dir, 'entry'));
+      const s2 = await snapshotWorkspaceDigests(dir);
+      expect(s2.get('entry')).toBe('link:run.sh');
+      expect(countWorkspaceChangedFiles(s1, s2)).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // Grader keepForInspect emits ownership labels for abandoned-container recovery.
+    const gArgs = buildFullGraderDockerArgs('t1', '/tmp/w', '/tmp/tasks.ts', 'img:1', 'he-ideal-grade-1', {
+      keepForInspect: true,
+      runId: 'run-42',
+    });
+    expect(gArgs).toContain('he.ideal.runner=1');
+    expect(gArgs).toContain('he.ideal.run=run-42');
   });
 });

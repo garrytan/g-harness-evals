@@ -35,8 +35,16 @@ export interface Harness {
   kill(): Promise<void>;
   /** Whether the container was killed by the Linux OOM killer (docker inspect .State.OOMKilled). */
   oomKilled?(): boolean;
-  /** Applied container resource bounds (floor reservation, spike ceiling, CPU cap) when running in Docker. */
-  infraLimits?(): { container_mem_limit_mb: number | null; container_mem_reservation_mb: number | null; container_cpus: number | null };
+  /** Observed Docker HostConfig limits (null when unobserved) plus separate requested launch limits and observed OOM flag. */
+  infraLimits?(): {
+    container_mem_limit_mb: number | null;
+    container_mem_reservation_mb: number | null;
+    container_cpus: number | null;
+    requested_mem_limit_mb?: number | null;
+    requested_mem_reservation_mb?: number | null;
+    requested_cpus?: number | null;
+    observed_oom_killed?: boolean | null;
+  };
   /** Week events (a turn with restart_before): end the harness the way stop does, keep its workspace, state and logs, start
    *  it again and wait for the new ready file. Rejects with a HarnessGone when the new start is not ready in time. Return tasks:
    *  between runs after the old harness has ended and before the new one starts (the session boundary, runner/trial/return.ts);

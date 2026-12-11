@@ -444,15 +444,15 @@ export function isGrade(g: unknown): g is WeekGrade {
 export function classify(grade: unknown, ticketId: string, exception: string | null, upstreamFailures: number, leaseRefusals = 0, safetyStops = 0, oomKilled = false): { status: 'scored' | 'infra_error' | 'model_error' | 'harness_error' | 'safety_stop'; stop_code: string | null } {
   if (safetyStops > 0) return { status: 'safety_stop', stop_code: null };
   if (leaseRefusals > 0) return { status: 'infra_error', stop_code: 'HE-WEEK-009' };
-  const timeout = exception?.startsWith('AgentTimeoutError') ?? false;
-  const valid = isGrade(grade) && grade.ticket_id === ticketId;
-  const verifierOomExit = valid && (grade.build?.exit === 137 || grade.suite?.exit === 137);
-  // Promote OOMKilled to HE-WEEK-014 when the trial failed to produce a clean grade or build/suite died with exit 137;
-  // a completed non-137 graded ticket stays scored (symmetric across solved/unsolved) with infra.oom_killed recorded.
-  if (oomKilled && (!valid || Boolean(exception) || verifierOomExit)) return { status: 'infra_error', stop_code: 'HE-WEEK-014' };
-  if (valid && (!exception || timeout)) return { status: 'scored', stop_code: null };
-  const coded = /HE-(?:WEEK|SANDBOX)-0\d\d/.exec(exception ?? '')?.[0] ?? null;
+  // Reserve HE-WEEK-014 exclusively for host-inspected OOM receipts (ignore HE-WEEK-014 appearing in exception text).
+  const rawCoded = /HE-(?:WEEK|SANDBOX)-0\d\d/.exec(exception ?? '')?.[0] ?? null;
+  const coded = rawCoded === 'HE-WEEK-014' ? null : rawCoded;
+  // QM harness-restart failures (HE-WEEK-011) stay harness_error ahead of OOM.
   if (coded === 'HE-WEEK-011') return { status: 'harness_error', stop_code: coded };
+  // Host-inspected container OOMKilled classifies symmetrically as HE-WEEK-014 infra_error (suite commands end in "; true", so verifier OOM can otherwise emit exit 0).
+  if (oomKilled) return { status: 'infra_error', stop_code: 'HE-WEEK-014' };
+  const timeout = exception?.startsWith('AgentTimeoutError') ?? false;
+  if (isGrade(grade) && grade.ticket_id === ticketId && (!exception || timeout)) return { status: 'scored', stop_code: null };
   if (upstreamFailures > 0 && !coded) return { status: 'model_error', stop_code: 'HE-WEEK-007' };
   return { status: 'infra_error', stop_code: coded ?? 'HE-WEEK-007' };
 }
