@@ -1371,12 +1371,12 @@ def find_unpinned_dockerfile_refs(text):
         start_line = i + 1
         acc = first
         while re.search(r"\\[ \t]*$", acc) and i + 1 < len(phys):
-            acc = re.sub(r"\\[ \t]*$", " ", acc)
+            acc = re.sub(r"\\[ \t]*$", "", acc)
             i += 1
             while i < len(phys) and re.match(r"^\s*(#.*)?$", phys[i]):
                 i += 1
             if i < len(phys):
-                acc += phys[i].lstrip()
+                acc += phys[i]
         instructions.append((start_line, acc))
         i += 1
     for idx, raw in instructions:

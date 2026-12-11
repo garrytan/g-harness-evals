@@ -142,6 +142,30 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
     expect(findUnpinnedDockerfileRefs(scopedArgDf)).toEqual([
       { line: 4, directive: 'FROM', ref: 'golang:1.27-bookworm' }, // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
     ]);
+
+    // BuildKit backslash-newline continuations concatenate without inserting a space and preserve next-line indentation:
+    // split tokens like --mount=type=bind,\ + unindented from= must be joined and caught, while indented continuations
+    // without a space before \ stay whitespace-separated.
+    const splitContDf = [
+      'FROM\\',
+      '  golang:1.27-bookworm AS deps',
+      'COPY --chown=1:1\\',
+      '  --from=node:24-bookworm /usr/local/bin/node /tmp/n',
+      'RUN --mount=type=bind,\\',
+      'from=node:24-bookworm,source=/a,target=/b ls /b',
+      'RUN --mount=type=bind,\\',
+      '  # comment inside split mount option',
+      'from=python:3.13-bookworm,source=/a,target=/b ls /b',
+      'RUN --mount=type=bind,from=node:\\',
+      '24-bookworm,source=/a,target=/b ls /b',
+    ].join('\n');
+    expect(findUnpinnedDockerfileRefs(splitContDf)).toEqual([
+      { line: 1, directive: 'FROM', ref: 'golang:1.27-bookworm' }, // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
+      { line: 3, directive: 'COPY --from', ref: 'node:24-bookworm' }, // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      { line: 5, directive: 'RUN --mount', ref: 'node:24-bookworm' }, // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      { line: 7, directive: 'RUN --mount', ref: 'python:3.13-bookworm' }, // pregate-literal: PY_IMAGE=python:3.13-bookworm intentional floating-tag input under test
+      { line: 10, directive: 'RUN --mount', ref: 'node:24-bookworm' }, // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+    ]);
   });
 
   test('scripts/week-eng/build-tasks.py pins Go (<1.27.5), Python, and Node images by @sha256 and sets Node ipv4first', () => {
@@ -219,6 +243,35 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
     expect(pyScoped.status, pyScoped.stderr).toBe(0);
     expect(JSON.parse(pyScoped.stdout)).toEqual([
       [4, 'FROM', 'golang:1.27-bookworm'], // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
+    ]);
+
+    // Python BuildKit continuation parity: unindented split --mount=...,\ + from= and no-space-before-\ indented lines
+    const pySplitCont = spawnSync('python3', ['-c', [
+      'import importlib.util, json, sys',
+      'spec = importlib.util.spec_from_file_location("bt", sys.argv[1])',
+      'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+      'df = "\\n".join([',
+      '  "FROM\\\\",',
+      '  "  golang:1.27-bookworm AS deps",',
+      '  "COPY --chown=1:1\\\\",',
+      '  "  --from=node:24-bookworm /usr/local/bin/node /tmp/n",',
+      '  "RUN --mount=type=bind,\\\\",',
+      '  "from=node:24-bookworm,source=/a,target=/b ls /b",',
+      '  "RUN --mount=type=bind,\\\\",',
+      '  "  # comment inside split mount option",',
+      '  "from=python:3.13-bookworm,source=/a,target=/b ls /b",',
+      '  "RUN --mount=type=bind,from=node:\\\\",',
+      '  "24-bookworm,source=/a,target=/b ls /b",',
+      '])',
+      'print(json.dumps(m.find_unpinned_dockerfile_refs(df)))',
+    ].join('\n'), script], { env, encoding: 'utf8' });
+    expect(pySplitCont.status, pySplitCont.stderr).toBe(0);
+    expect(JSON.parse(pySplitCont.stdout)).toEqual([
+      [1, 'FROM', 'golang:1.27-bookworm'], // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
+      [3, 'COPY --from', 'node:24-bookworm'], // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      [5, 'RUN --mount', 'node:24-bookworm'], // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      [7, 'RUN --mount', 'python:3.13-bookworm'], // pregate-literal: PY_IMAGE=python:3.13-bookworm intentional floating-tag input under test
+      [10, 'RUN --mount', 'node:24-bookworm'], // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
     ]);
 
     // Atomicity: if one Dockerfile has an unknown unpinned base, pin-dockerfiles exits 1 without modifying sibling files
