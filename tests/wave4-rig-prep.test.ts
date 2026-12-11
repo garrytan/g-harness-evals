@@ -1,4 +1,4 @@
-// Wave 4 benchmark rig prep (GST-6294): immutable @sha256 Dockerfile pinning guard (preventing floating-tag drift like
+// Wave 4 benchmark rig prep: immutable @sha256 Dockerfile pinning guard (preventing floating-tag drift like
 // golang:1.27-bookworm -> go1.27.5 breaking quic-go-2026-10-26 TestHelloRetryRequest), Node IPv4-first DNS resolution
 // for nitro-2026-11-01 offline Vite/Cloudflare tests, proxy timeout-settlement wait with fail-closed reservation
 // accounting, and Wave 4 multi-repo 12-ticket lease defaults. Keyless: fake HTTP upstream only, zero paid API calls.
@@ -17,8 +17,10 @@ import {
   WAVE4_WEEK_LEASE_DEFAULTS,
 } from '../scripts/frontier-harbor/week-plan.ts';
 import {
+  assertPinnedQmNodeImage,
   DEFAULT_RETRY_SETTLE_WAIT_MS,
   finalizeKey,
+  qmNodeImageTag,
   waitForProxySettlement,
   weekHarnessDockerfile,
   weekQmDockerfile,
@@ -81,19 +83,25 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
 
     const invalid = [
       'ARG PY_BASE=python:3.13-bookworm',
+      'ARG REG=docker.io',
       'FROM golang:1.27-bookworm AS deps',
       'FROM golang:1.27.4-bookworm',
       'FROM ${PY_BASE}',
+      'FROM ${REG}/library/golang:1.27-bookworm',
       'FROM node:24.24.0-bookworm@sha256:short',
       'COPY --from=node:24-bookworm /usr/local/bin/node /usr/local/bin/node',
+      'RUN --mount=type=bind,from=node:24-bookworm,source=/usr/local/bin/node,target=/mnt/node ls /mnt/node',
+      'RUN --mount=type=bind,from=deps,source=/go/pkg/mod,target=/mnt/mod ls /mnt/mod',
       'COPY --from=deps /go/pkg/mod /go/pkg/mod',
     ].join('\n');
     expect(findUnpinnedDockerfileRefs(invalid)).toEqual([
-      { line: 2, directive: 'FROM', ref: 'golang:1.27-bookworm' }, // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
-      { line: 3, directive: 'FROM', ref: 'golang:1.27.4-bookworm' },
-      { line: 4, directive: 'FROM', ref: 'python:3.13-bookworm' }, // pregate-literal: PY_IMAGE=python:3.13-bookworm intentional floating-tag input under test
-      { line: 5, directive: 'FROM', ref: 'node:24.24.0-bookworm@sha256:short' },
-      { line: 6, directive: 'COPY --from', ref: 'node:24-bookworm' }, // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      { line: 3, directive: 'FROM', ref: 'golang:1.27-bookworm' }, // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
+      { line: 4, directive: 'FROM', ref: 'golang:1.27.4-bookworm' },
+      { line: 5, directive: 'FROM', ref: 'python:3.13-bookworm' }, // pregate-literal: PY_IMAGE=python:3.13-bookworm intentional floating-tag input under test
+      { line: 6, directive: 'FROM', ref: 'docker.io/library/golang:1.27-bookworm' },
+      { line: 7, directive: 'FROM', ref: 'node:24.24.0-bookworm@sha256:short' },
+      { line: 8, directive: 'COPY --from', ref: 'node:24-bookworm' }, // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+      { line: 9, directive: 'RUN --mount', ref: 'node:24-bookworm' }, // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
     ]);
 
     const d = makeTmp('df-pin-');
@@ -148,6 +156,19 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
     expect(before.stderr).toContain('golang:1.27-bookworm'); // pregate-literal: GO_IMAGE=golang:1.27-bookworm intentional floating-tag input under test
     const rewrite = spawnSync('python3', [script, 'pin-dockerfiles', '--tasks', root], { env, encoding: 'utf8' });
     expect(rewrite.status, rewrite.stderr).toBe(0);
+    expect(rewrite.stdout).toContain('re-verify window F2P/P2P baselines');
+    const pyEdge = spawnSync('python3', ['-c', [
+      'import importlib.util, json, sys',
+      'spec = importlib.util.spec_from_file_location("bt", sys.argv[1])',
+      'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+      'df = "ARG REG=docker.io\\nFROM ${REG}/library/golang:1.27-bookworm AS d\\nRUN --mount=type=bind,from=node:24-bookworm,source=/a,target=/b ls\\nRUN --mount=type=bind,from=d,source=/a,target=/b ls\\n"',
+      'print(json.dumps(m.find_unpinned_dockerfile_refs(df)))',
+    ].join('\n'), script], { env, encoding: 'utf8' });
+    expect(pyEdge.status, pyEdge.stderr).toBe(0);
+    expect(JSON.parse(pyEdge.stdout)).toEqual([
+      [2, 'FROM', 'docker.io/library/golang:1.27-bookworm'],
+      [3, 'RUN --mount', 'node:24-bookworm'], // pregate-literal: NODE_IMAGE=node:24-bookworm intentional floating-tag input under test
+    ]);
     const after = spawnSync('python3', [script, 'pin-dockerfiles', '--tasks', root, '--check'], { env, encoding: 'utf8' });
     expect(after.status, after.stderr).toBe(0);
     const nitroDf = readFileSync(join(root, 'nitro-2026-11-01/environment/Dockerfile'), 'utf8');
@@ -176,13 +197,18 @@ describe('benchmark task Dockerfile @sha256 pinning guard', () => {
     expect(failures).toEqual([]);
   });
 
-  test('weekHarnessDockerfile and weekQmDockerfile set ENV NODE_OPTIONS=--dns-result-order=ipv4first for nitro offline Vite tests', () => {
+  test('weekHarnessDockerfile and weekQmDockerfile set ENV NODE_OPTIONS=--dns-result-order=ipv4first and enforce QM node_image @sha256 pinning', () => {
     const h = weekHarnessDockerfile('week-window-nitro:abc', { 'claude-code': '2.1.322', codex: '0.172.0', 'gemini-cli': '0.68.0' });
     expect(h).toContain('ENV TZ=UTC\n');
     expect(h).toContain('ENV NODE_OPTIONS=--dns-result-order=ipv4first\n');
-    const q = weekQmDockerfile('week-window-nitro:abc', 'node:24.24.0-bookworm-slim@sha256:' + 'a'.repeat(64));
+    const pinnedNode = 'node:24.24.0-bookworm-slim@sha256:' + '115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8';
+    const q = weekQmDockerfile('week-window-nitro:abc', pinnedNode);
     expect(q).toContain('ENV TZ=UTC\n');
     expect(q).toContain('ENV NODE_OPTIONS=--dns-result-order=ipv4first\n');
+    expect(qmNodeImageTag(pinnedNode)).toBe('115c0283a426');
+    expect(qmNodeImageTag('node:24.22.3-bookworm-slim')).toBe('24.22.3-bookworm-slim');
+    expect(() => assertPinnedQmNodeImage(pinnedNode)).not.toThrow();
+    expect(() => assertPinnedQmNodeImage('node:24.22.3-bookworm-slim')).toThrow('HE-WEEK-005');
   });
 });
 
@@ -320,52 +346,46 @@ describe('proxy timeout-settlement wait and fail-closed reservation hygiene', ()
     }
   });
 
-  test('client abort before upstream send releases the reservation at $0 without forwarding', async () => {
-    const d = makeTmp('proxy-unsent-abort-');
+  test('keyed waitForSettled does not strand a concurrent finalize on the same key', async () => {
+    const d = makeTmp('proxy-keyed-wait-');
     const ledger = join(d, 'ledger.sqlite');
     const usage = join(d, 'usage.ndjson');
-    let releaseFirst!: () => void;
-    let upstreamCalls = 0;
+    let releaseSlow!: () => void;
     const up = fakeServer(async (_req, body: any) => {
-      upstreamCalls++;
-      if (upstreamCalls === 1) await new Promise<void>((r) => { releaseFirst = r; });
-      return Response.json({ id: 'm', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ok' }], model: body.model, stop_reason: 'end_turn', usage: { input_tokens: 50, output_tokens: 10 } });
+      await new Promise<void>((r) => { releaseSlow = r; });
+      return Response.json({ id: 'm1', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ok' }], model: body.model, stop_reason: 'end_turn', usage: { input_tokens: 50, output_tokens: 10 } });
     });
-    const lease = BudgetRun.openLease({ runId: 'unsent-abort', leaseUsd: 3.00, ledgerPath: ledger, maxOutputTokens: 128_000 });
+    const lease = BudgetRun.openLease({ runId: 'keyed-wait', leaseUsd: 5.00, ledgerPath: ledger, maxOutputTokens: 128_000 });
     const proxy = new MeteringProxy({
       upstream: { anthropic: up.url },
-      policy: { lease, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 5_000, usageLog: usage },
+      controlToken: 'ctrl-tok',
+      policy: { lease, env: { ANTHROPIC_API_KEY: 'sk-ant' }, maxOutputTokens: 128_000, reservationWaitMs: 0, usageLog: usage },
     });
     proxy.start();
     proxy.bind('s1', 'k1', 'tok-1');
     try {
-      // First request holds the $3.00 lease.
-      const r1 = fetch(`http://127.0.0.1:${proxy.port}/s1/anthropic/v1/messages`, {
+      const reqPromise = fetch(`http://127.0.0.1:${proxy.port}/s1/anthropic/v1/messages`, {
         method: 'POST',
         headers: { 'x-api-key': 'tok-1', 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 128_000, messages: [{ role: 'user', content: 'first' }] }),
+        body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 128_000, messages: [{ role: 'user', content: 'hi' }] }),
       });
-      while (!releaseFirst) await Bun.sleep(10);
-      // Second request waits for lease budget, then client aborts before it is ever forwarded.
-      const ac2 = new AbortController();
-      const r2 = fetch(`http://127.0.0.1:${proxy.port}/s1/anthropic/v1/messages`, {
-        method: 'POST',
-        headers: { 'x-api-key': 'tok-1', 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 128_000, messages: [{ role: 'user', content: 'second' }] }),
-        signal: ac2.signal,
-      }).catch(() => null);
-      await Bun.sleep(60);
-      ac2.abort();
-      await r2;
-      releaseFirst();
-      expect((await r1).status).toBe(200);
-      const st = await proxy.waitForSettled(2_000);
-      expect(st.settled).toBe(true);
-      expect(st.inflight).toBe(0);
-      expect(st.inflight_reserved_usd).toBe(0);
-      expect(upstreamCalls).toBe(1);
+      while (!releaseSlow) await Bun.sleep(10);
+      // Register a keyed waitForSettled BEFORE finalize('k1', ...) on the same key.
+      const waitPromise = proxy.waitForSettled(5_000, 'k1');
+      const finStarted = performance.now();
+      const finPromise = proxy.finalize('k1', 4_000);
+      setTimeout(() => releaseSlow(), 80);
+      const [w, fin, res] = await Promise.all([waitPromise, finPromise, reqPromise]);
+      const finElapsed = performance.now() - finStarted;
+      expect(res.status).toBe(200);
+      expect(w.settled).toBe(true);
+      expect(w.inflight).toBe(0);
+      expect(fin.requests).toBe(1);
+      expect(fin.undrained ?? 0).toBe(0);
+      // gstack-timing-ok: proves concurrent finalize wakes on settled() instead of waiting its 4000ms timeout
+      expect(finElapsed).toBeLessThan(2_000);
     } finally {
-      releaseFirst?.();
+      releaseSlow?.();
       proxy.stop();
       up.stop();
     }

@@ -79,7 +79,7 @@ import { basename, join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
 import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS, type SettlementWaitResult } from '../../runner/proxy/metering-proxy.ts';
-import { assertPinnedDockerfile, checkGo, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
+import { assertPinnedDockerfile, checkGo, findUnpinnedDockerfileRefs, leaseOf, loadWeekPin, loadWeekPlan, shardWeekRuns, spendStopOf, WEEK_PIN, type WeekGo, type WeekPlan, type WeekRun, type WeekTicket, type WeekWindow } from './week-plan.ts';
 
 const HERE = import.meta.dir;
 const REPO = resolve(HERE, '../..');
@@ -394,11 +394,29 @@ function buildImages(c: Ctx, win: WeekWindow) {
  *  commit, as vm-run.sh builds them; core itself, that base plus the files QM main's own Dockerfile copies and the base
  *  lacks (qm-week.Dockerfile); and the pinned Postgres image. agents.py checks core's harness-eval.commit label and the
  *  daemon's sha256 in the source stage. */
-function buildQm(c: Ctx, win: WeekWindow) {
-  const node = c.pin.qm.node_image as string;
-  const nodeTag = node.includes('@sha256:')
+/** Sanitize pin.qm.node_image into a safe Docker tag fragment (uses 12-char digest prefix when pinned by @sha256:). */
+export function qmNodeImageTag(node: string): string {
+  return node.includes('@sha256:')
     ? node.slice(node.indexOf('@sha256:') + 8, node.indexOf('@sha256:') + 20)
     : (node.split(':')[1] ?? node).replace(/[^a-zA-Z0-9_.-]/g, '-');
+}
+
+/** Refuse to build a QM task image whose pin.qm.node_image is not pinned by immutable @sha256:<64 hex> digest. */
+export function assertPinnedQmNodeImage(node: string): void {
+  const violations = findUnpinnedDockerfileRefs('COPY --from=' + node + ' /usr/local/bin/node /opt/he-qm-node/bin/node\n');
+  if (violations.length) {
+    throw new Error('HE-WEEK-005 unpinned QM node_image ' + node + '; pin pin.qm.node_image by immutable @sha256:<64 hex> digest');
+  }
+}
+
+function buildQm(c: Ctx, win: WeekWindow) {
+  const node = c.pin.qm.node_image as string;
+  try {
+    assertPinnedQmNodeImage(node);
+  } catch (e) {
+    stop('HE-WEEK-005', (e as Error)?.message ?? String(e));
+  }
+  const nodeTag = qmNodeImageTag(node);
   const recipeSha = sha256(readFileSync(join(win.dir, win.image.recipe), 'utf8')).slice(0, 8);
   const image = 'week-qm-' + win.window.toLowerCase() + ':' + win.sha256.slice(0, 12) + '-' + recipeSha + '-node' + nodeTag + '-utc-ipv4';
   if (docker(c, ['image', 'inspect', image]).code !== 0) {

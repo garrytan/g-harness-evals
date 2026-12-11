@@ -48,20 +48,21 @@ const PINNED_IMAGE_DIGEST_RE = /@sha256:[0-9a-f]{64}$/;
 
 export interface DockerfilePinViolation {
   line: number;
-  directive: 'FROM' | 'COPY --from';
+  directive: 'FROM' | 'COPY --from' | 'RUN --mount';
   ref: string;
 }
 
-/** Return every external FROM or COPY --from image reference in a Dockerfile lacking an immutable @sha256:<64 hex> digest.
- *  Ignores scratch, prior build stage names, numeric stage references, local harness-eval/* images, and unresolved ${VAR} build args. */
+const PURE_ARG_REF_RE = /^\$(?:\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+)$/;
+
+/** Return every external FROM, COPY --from, or RUN --mount=...,from= image reference in a Dockerfile lacking an immutable
+ *  @sha256:<64 hex> digest. Substitutes defined ARG defaults anywhere in a reference; ignores scratch, prior build stage
+ *  names, numeric stage references, local harness-eval/* images, and pure unresolved ${VAR} build-arg bases. */
 export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePinViolation[] {
   const stages = new Set<string>();
   const args = new Map<string, string>();
   const violations: DockerfilePinViolation[] = [];
-  const resolveArg = (token: string): string => {
-    const m = token.match(/^\$\{?([A-Za-z0-9_]+)\}?$/);
-    return m ? (args.get(m[1]!) ?? token) : token;
-  };
+  const resolveArg = (token: string): string =>
+    token.replace(/\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))/g, (whole, braced, bare) => args.get(braced ?? bare) ?? whole);
   const lines = dockerfileText.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!;
@@ -82,7 +83,7 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
         resolved.toLowerCase() !== 'scratch'
         && !isStage
         && !resolved.startsWith('harness-eval/')
-        && !resolved.startsWith('$')
+        && !PURE_ARG_REF_RE.test(resolved)
         && !PINNED_IMAGE_DIGEST_RE.test(resolved)
       ) {
         violations.push({ line: i + 1, directive: 'FROM', ref: resolved });
@@ -92,9 +93,23 @@ export function findUnpinnedDockerfileRefs(dockerfileText: string): DockerfilePi
     if (/^\s*COPY\s/i.test(raw)) {
       for (const copyMatch of raw.matchAll(/--from=(\S+)/g)) {
         const ref = resolveArg(copyMatch[1]!);
-        if (stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || ref.startsWith('harness-eval/') || ref.startsWith('$')) continue;
+        if (stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || ref.startsWith('harness-eval/') || PURE_ARG_REF_RE.test(ref)) continue;
         if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
           violations.push({ line: i + 1, directive: 'COPY --from', ref });
+        }
+      }
+      continue;
+    }
+    if (/^\s*RUN\s/i.test(raw)) {
+      for (const mountMatch of raw.matchAll(/--mount=(\S+)/g)) {
+        for (const field of mountMatch[1]!.split(',')) {
+          const fm = field.match(/^from=(.+)$/);
+          if (!fm) continue;
+          const ref = resolveArg(fm[1]!);
+          if (ref.toLowerCase() === 'scratch' || stages.has(ref.toLowerCase()) || /^\d+$/.test(ref) || ref.startsWith('harness-eval/') || PURE_ARG_REF_RE.test(ref)) continue;
+          if (!PINNED_IMAGE_DIGEST_RE.test(ref)) {
+            violations.push({ line: i + 1, directive: 'RUN --mount', ref });
+          }
         }
       }
     }
@@ -126,7 +141,7 @@ export interface WeekPrereg {
   pin: string;
   /** single_tickets: each listed ticket runs as its own week-run from fresh state (r<i> is the i-th listed ticket), for
    *  every cell, in place of the cell's runs. */
-  windows: Array<{ id: string; dir: string; window_sha256?: string; single_tickets?: number[]; history_digest?: string }>;
+  windows: Array<{ id: string; dir: string; window_sha256?: string; recipe_sha256?: string; single_tickets?: number[]; history_digest?: string }>;
   runs_per_window: number;
   cells: WeekCell[];
   lease_usd_per_week_run: number;
@@ -300,6 +315,11 @@ export function loadWeekPlan(path: string, cache: string | null = null): WeekPla
       w.history_digest ? pathOf(w.history_digest, dirname(file)) : null);
     if (win.window !== w.id) fail('window ' + w.id + ' has window.json window ' + win.window);
     if (w.window_sha256 && w.window_sha256 !== win.sha256) fail('window ' + w.id + "'s window.json is " + win.sha256 + ', not the preregistered ' + w.window_sha256);
+    if (w.recipe_sha256) {
+      const recipePath = join(win.dir, win.image.recipe);
+      const actualRecipeSha = existsSync(recipePath) ? createHash('sha256').update(readFileSync(recipePath, 'utf8')).digest('hex') : 'missing';
+      if (actualRecipeSha !== w.recipe_sha256) fail('window ' + w.id + "'s Dockerfile is " + actualRecipeSha + ', not the preregistered ' + w.recipe_sha256);
+    }
     windows[w.id] = p.first_tickets === undefined ? win : { ...win, tickets: win.tickets.slice(0, p.first_tickets) };
   }
   if (p.first_tickets !== undefined && !(Number.isInteger(p.first_tickets) && p.first_tickets >= 1)) fail('first_tickets must be a positive integer');

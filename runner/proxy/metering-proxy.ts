@@ -806,8 +806,9 @@ export class MeteringProxy {
     const n = (this.inflight.get(key) ?? 1) - 1;
     if (n > 0) { this.inflight.set(key, n); return; }
     this.inflight.delete(key);
-    for (const w of this.waiters.get(key) ?? []) w();
+    const list = this.waiters.get(key);
     this.waiters.delete(key);
+    for (const w of list ?? []) w();
     if (this.totalInflight() === 0 && this.allSettledWaiters.size) {
       const waiters = [...this.allSettledWaiters];
       this.allSettledWaiters.clear();
@@ -1002,8 +1003,9 @@ export class MeteringProxy {
   stop() {
     this.stopped = true;
     this.notifyLeaseWaiters();
-    for (const list of this.waiters.values()) for (const w of list) w();
+    const lists = [...this.waiters.values()];
     this.waiters.clear();
+    for (const list of lists) for (const w of [...list]) w();
     const all = [...this.allSettledWaiters];
     this.allSettledWaiters.clear();
     for (const w of all) w();
@@ -1451,10 +1453,6 @@ export class MeteringProxy {
       }
       return json(502, 'product_error', `upstream failed: ${message}`);
     };
-    if (req.signal.aborted) {
-      settleLedger(NOTHING_USED);
-      return refuse(499, 'canceled', 'the client disconnected before the upstream request was sent; reservation released at $0', model);
-    }
     if (capture) {
       try { (this.captures ??= new BodyCapture(p.captureMaxBytes ?? DEFAULT_CAPTURE_MAX_BYTES)).write(capture, key, route, body ?? null); }
       catch (e) {

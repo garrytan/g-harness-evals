@@ -1330,16 +1330,16 @@ def window_stats(chosen):
 
 
 PINNED_IMAGE_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+PURE_ARG_REF_RE = re.compile(r"^\$(?:\{[A-Za-z0-9_]+\}|[A-Za-z0-9_]+)$")
 
 
 def find_unpinned_dockerfile_refs(text):
-    """Return list of (line_no, directive, ref) for external FROM or COPY --from references lacking @sha256:<64 hex>."""
+    """Return list of (line_no, directive, ref) for external FROM, COPY --from, or RUN --mount=...,from= references lacking @sha256:<64 hex>."""
     stages = set()
     args = {}
     bad = []
     def resolve_arg(tok):
-        m = re.match(r"^\$\{?([A-Za-z0-9_]+)\}?$", tok)
-        return args.get(m.group(1), tok) if m else tok
+        return re.sub(r"\$(?:\{([A-Za-z0-9_]+)\}|([A-Za-z0-9_]+))", lambda m: args.get(m.group(1) or m.group(2), m.group(0)), tok)
     for idx, raw in enumerate(text.splitlines(), 1):
         if re.match(r"^\s*(#|$)", raw):
             continue
@@ -1354,16 +1354,27 @@ def find_unpinned_dockerfile_refs(text):
             is_stage = ref.lower() in stages
             if stage:
                 stages.add(stage.lower())
-            if ref.lower() != "scratch" and not is_stage and not ref.startswith("harness-eval/") and not ref.startswith("$") and not PINNED_IMAGE_RE.search(ref):
+            if ref.lower() != "scratch" and not is_stage and not ref.startswith("harness-eval/") and not PURE_ARG_REF_RE.match(ref) and not PINNED_IMAGE_RE.search(ref):
                 bad.append((idx, "FROM", ref))
             continue
         if re.match(r"^\s*COPY\s", raw, re.I):
             for m_copy in re.finditer(r"--from=(\S+)", raw):
                 ref = resolve_arg(m_copy.group(1))
-                if ref.lower() in stages or ref.isdigit() or ref.startswith("harness-eval/") or ref.startswith("$"):
+                if ref.lower() in stages or ref.isdigit() or ref.startswith("harness-eval/") or PURE_ARG_REF_RE.match(ref):
                     continue
                 if not PINNED_IMAGE_RE.search(ref):
                     bad.append((idx, "COPY --from", ref))
+            continue
+        if re.match(r"^\s*RUN\s", raw, re.I):
+            for m_mount in re.finditer(r"--mount=(\S+)", raw):
+                for field in m_mount.group(1).split(","):
+                    if not field.startswith("from="):
+                        continue
+                    ref = resolve_arg(field[5:])
+                    if ref.lower() == "scratch" or ref.lower() in stages or ref.isdigit() or ref.startswith("harness-eval/") or PURE_ARG_REF_RE.match(ref):
+                        continue
+                    if not PINNED_IMAGE_RE.search(ref):
+                        bad.append((idx, "RUN --mount", ref))
     return bad
 
 
@@ -1406,6 +1417,8 @@ def pin_dockerfiles(args):
                 print(f"{df}:{ln}: still unpinned {d} {ref}", file=sys.stderr)
         sys.exit(1)
     print(f"pinned {changed} of {len(files)} Dockerfile(s)")
+    if changed > 0:
+        print("note: re-verify window F2P/P2P baselines before preregistering updated Dockerfiles")
 
 
 def main():
