@@ -147,6 +147,24 @@ def resolve(harness: str, week: dict[str, Any]) -> dict[str, Any]:
                 if not isinstance(q[k], int) or q[k] < 0:
                     raise WeekRefused("HE-WEEK-001", f"qm {k} must be a whole number of seconds, not {q[k]!r}")
                 out["qm"][k] = q[k]
+        rl = q.get("resource_limits")
+        if rl is not None:
+            if not isinstance(rl, dict):
+                raise WeekRefused("HE-WEEK-001", "week.qm.resource_limits must be a dict")
+            fwd: dict[str, Any] = {}
+            for rk in ("memory_reservation_mb", "memory_limit_mb", "cpus"):
+                rv = rl.get(rk)
+                if rv is not None:
+                    if isinstance(rv, bool) or not isinstance(rv, (int, float)) or rv <= 0:
+                        raise WeekRefused("HE-WEEK-001", f"week.qm.resource_limits.{rk} must be positive, not {rv!r}")
+                    fwd[rk] = int(rv) if rk != "cpus" else float(rv)
+            if "memory_reservation_mb" in fwd and "memory_limit_mb" in fwd and fwd["memory_reservation_mb"] > fwd["memory_limit_mb"]:
+                raise WeekRefused(
+                    "HE-WEEK-001",
+                    f"week.qm.resource_limits.memory_reservation_mb ({fwd['memory_reservation_mb']}) exceeds memory_limit_mb ({fwd['memory_limit_mb']})",
+                )
+            if fwd:
+                out["qm"]["resource_limits"] = fwd
     offline = week.get("offline", True)
     if not isinstance(offline, bool):
         raise WeekRefused("HE-WEEK-001", f"week offline must be a boolean, not {offline!r}")

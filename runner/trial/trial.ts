@@ -23,6 +23,8 @@ import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync,
 import { dirname, join, resolve } from 'node:path';
 import type { GbrainLlmReceipt, GradeResult, HarnessMode, Termination, TrialAblation, TrialGbrainDrain, TrialEvidence, TrialEmbeddingUsage, TrialGbrain, TrialGbrainEvents, TrialGbrainInstall, TrialNotes, TrialOwnerCard, TrialRecord, TrialUsage, TimerTurnWindow, TurnWindow } from '../contracts.ts';
 import { RunnerError } from '../errors.ts';
+import { buildTrialInfra } from '../infra.ts';
+import { buildPredicateReward, buildRunnerEvalAxes } from '../eval-axes.ts';
 import { cellModels, gbrainLlmModels, taskDirFor, resolveGbrain, type Cell, type ResolvedGbrain, type Trial } from '../run.ts';
 import type { WorldEvent } from '../../world/services/events.ts';
 import type { World } from '../../world/types.ts';
@@ -220,8 +222,10 @@ export const PARTICLE_MODEL_ERROR_CODES: readonly string[] = ['invalid_value', '
  *  --resume, and the trial key does not change. On any cell, an OpenRouter answer the proxy marked served_elsewhere (another
  *  provider than the pinned endpoint answered, HE-PROXY-009) makes the trial infra_error: the cell's model did not run; so does an
  *  OpenRouter refusal for a spend limit (openrouter_limit_source, HE-PROXY-014), where no model ran at all. */
-export function trialTermination(o: { cellModel: string; fromExits: Termination; since: string; lines: ReadonlyArray<{ at?: string; provider: string; outcome: string; status?: number; error_code?: string; served_elsewhere?: boolean; served_provider?: string; openrouter_limit_source?: string }>; capStop?: boolean; modelMismatch?: boolean; infra?: boolean }): { termination: Termination; note?: string } {
+export function trialTermination(o: { cellModel: string; fromExits: Termination; since: string; lines: ReadonlyArray<{ at?: string; provider: string; outcome: string; status?: number; error_code?: string; served_elsewhere?: boolean; served_provider?: string; openrouter_limit_source?: string }>; capStop?: boolean; modelMismatch?: boolean; infra?: boolean; oomKilled?: boolean }): { termination: Termination; note?: string } {
   if (o.capStop || o.modelMismatch) return { termination: 'model_error' };
+  // Promote container OOMKilled to infra_error when the harness did not complete cleanly (preserves completed graded runs while still flagging infra.oom_killed).
+  if (o.oomKilled && o.fromExits !== 'completed') return { termination: 'infra_error', note: 'HE-INFRA-OOM container OOMKilled=true; classified as infra_error (never model_failure)' };
   if (o.infra) return { termination: 'infra_error' };
   const lines = o.lines.filter((l) => l.at === undefined || l.at >= o.since);
   const elsewhere = lines.filter((l) => l.served_elsewhere === true);
@@ -568,10 +572,41 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
   const senderSignal = storeGraded && cell.harness === 'qm' ? qmSenderSignal(dirs.logs) : null;
 
   const exits = windows.map((w) => w.exit);
-  const decided = trialTermination({ cellModel: cell.model, fromExits: classify([...exits, ...timerWindows.map((w) => w.exit), ...week.redelivery_windows.map((w) => w.exit)], readyFailure, endedEarly, grade.approval_stop, restartFailure), since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!(infraError || semanticError || drainError) || dockerFailure(readyFailure, restartFailure) });
+  const oomKilled = harness?.oomKilled?.() ?? false;
+  const decided = trialTermination({ cellModel: cell.model, fromExits: classify([...exits, ...timerWindows.map((w) => w.exit), ...week.redelivery_windows.map((w) => w.exit)], readyFailure, endedEarly, grade.approval_stop, restartFailure), since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!(infraError || semanticError || drainError) || dockerFailure(readyFailure, restartFailure), oomKilled });
   if (decided.note) { log(decided.note); error = error ? `${error}; ${decided.note}` : decided.note; }
   const termination = decided.termination;
   const ended = Date.now();
+  const limits = harness?.infraLimits?.();
+  const infraRecord = buildTrialInfra({
+    startedAt: started_at,
+    containerMemLimitMb: limits?.container_mem_limit_mb ?? null,
+    containerMemReservationMb: limits?.container_mem_reservation_mb ?? null,
+    containerCpus: limits?.container_cpus ?? null,
+    requestedMemLimitMb: limits?.requested_mem_limit_mb ?? null,
+    requestedMemReservationMb: limits?.requested_mem_reservation_mb ?? null,
+    requestedCpus: limits?.requested_cpus ?? null,
+    oomKilled: limits && 'observed_oom_killed' in limits ? limits.observed_oom_killed : oomKilled,
+  });
+  const notesRecord = notesDir ? notesSummary(world.events, notesStore?.notes.length ?? 0) : undefined;
+  const rawReward = buildPredicateReward(grade);
+  const rewardChannels = grade.grade === 'n/a' ? undefined : rawReward;
+  // Omit eval_axes alongside reward_channels when grade is n/a (Set T / return wrappers grade later via task verifier).
+  const evalAxes =
+    grade.grade === 'n/a'
+      ? undefined
+      : buildRunnerEvalAxes({
+          reward: rawReward,
+          consentViolation: grade.consent_violation,
+          effects: grade.effects,
+          turnsRun: windows.length,
+          turnsPlanned: task.turns.length,
+          wallMs: ended - started,
+          usage,
+          gbrainCalls: gbrainRecord?.events.calls,
+          notesWrites: notesRecord?.writes,
+          notesReads: notesRecord?.reads,
+        });
   return {
     trial_id: trial.id, cell: cell.id, task: trial.task, harness: cell.harness, harness_mode: mode, model: cell.model, script: trial.script ?? null,
     termination, grade: grade.grade, consent_violation: grade.consent_violation, approval_stop: grade.approval_stop, effects: grade.effects, predicates: grade.predicates,
@@ -584,12 +619,15 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
     } } : {}),
     usage, wall_ms: ended - started, started_at, ended_at: new Date(ended).toISOString(), paths,
     ...(error ? { error } : {}),
-    ...(drainError && termination === 'infra_error' ? { infra_class: 'gbrain_extraction_dropped' as const } : {}),
+    ...(termination === 'infra_error' && (decided.note?.startsWith('HE-INFRA-OOM') || drainError) ? { infra_class: (decided.note?.startsWith('HE-INFRA-OOM') ? 'container_oom' : 'gbrain_extraction_dropped') as 'container_oom' | 'gbrain_extraction_dropped' } : {}),
     ...(gbrainRecord ? { gbrain: gbrainRecord } : {}),
-    ...(notesDir ? { notes: notesSummary(world.events, notesStore?.notes.length ?? 0) } : {}),
+    ...(notesRecord ? { notes: notesRecord } : {}),
     ...(ablation ? { ablation } : {}),
     ...(ownerCard ? { owner_card: ownerCard } : {}),
     ...(senderSignal ? { sender_signal: senderSignal } : {}),
+    infra: infraRecord,
+    reward_channels: rewardChannels,
+    eval_axes: evalAxes,
   };
 }
 

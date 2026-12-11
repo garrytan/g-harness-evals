@@ -33,6 +33,18 @@ export interface Harness {
   stop(graceMs: number): Promise<void>;
   /** Immediate kill, for a turn past its budget. */
   kill(): Promise<void>;
+  /** Whether the container was killed by the Linux OOM killer (docker inspect .State.OOMKilled). */
+  oomKilled?(): boolean;
+  /** Observed Docker HostConfig limits (null when unobserved) plus separate requested launch limits and observed OOM flag. */
+  infraLimits?(): {
+    container_mem_limit_mb: number | null;
+    container_mem_reservation_mb: number | null;
+    container_cpus: number | null;
+    requested_mem_limit_mb?: number | null;
+    requested_mem_reservation_mb?: number | null;
+    requested_cpus?: number | null;
+    observed_oom_killed?: boolean | null;
+  };
   /** Week events (a turn with restart_before): end the harness the way stop does, keep its workspace, state and logs, start
    *  it again and wait for the new ready file. Rejects with a HarnessGone when the new start is not ready in time. Return tasks:
    *  between runs after the old harness has ended and before the new one starts (the session boundary, runner/trial/return.ts);
@@ -54,7 +66,7 @@ export function clearReady(logs: string, n: number): void {
 
 export class HarnessGone extends Error {
   /** fromDocker: exit is a docker CLI status (a failed docker run or compose call), not the harness's own exit code. */
-  constructor(readonly exit: number | null, message: string, readonly fromDocker = false) { super(message); }
+  constructor(readonly exit: number | null, message: string, readonly fromDocker = false, readonly oomKilled = false) { super(message); }
 }
 
 export const requestFile = (turn: number) => `turn-${String(turn).padStart(4, '0')}.request.json`;

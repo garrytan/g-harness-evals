@@ -133,6 +133,18 @@ export function parseStopGateModelSpec(spec: string): StopGateTarget {
   return { provider, modelId, canonical: `${provider}:${modelId}` };
 }
 
+/** Self-contained reasoning-model defaults for Pi container execution (no runner/ mount inside container). */
+export const GEMINI_4_STOP_GATE_RECOMMENDED_MAX_TOKENS = 24_576;
+export const GEMINI_4_STOP_GATE_MIN_TIMEOUT_MS = 300_000;
+export const GEMINI_4_NEON_STOP_GATE_TIMEOUT_MS = 420_000;
+
+/** Effective stop-gate HTTP timeout: raises the 300s default to 420s for Gemini 4 Neon while honoring explicit overrides. */
+export function resolveEffectiveStopGateTimeoutMs(target: StopGateTarget, configuredTimeoutMs: number): number {
+  const isNeon = target.provider === 'google' && /gemini-4-neon/i.test(target.modelId);
+  if (isNeon && configuredTimeoutMs === 300_000) return GEMINI_4_NEON_STOP_GATE_TIMEOUT_MS;
+  return configuredTimeoutMs;
+}
+
 export function resolveStopGateTarget(cfg: StopGateLayerConfig, ctx?: any): StopGateTarget | null {
   if (cfg.model && cfg.model.trim()) {
     return parseStopGateModelSpec(cfg.model.trim());
@@ -604,7 +616,8 @@ export function createDefaultHttpStopGateEvaluator(
     );
 
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), Math.max(5_000, input.config.timeoutMs));
+    const effectiveTimeoutMs = resolveEffectiveStopGateTimeoutMs(input.target, input.config.timeoutMs);
+    const timer = setTimeout(() => ac.abort(), Math.max(5_000, effectiveTimeoutMs));
     try {
       const resp = await fetchImpl(reqSpec.url, {
         method: 'POST',

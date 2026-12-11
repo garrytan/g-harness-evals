@@ -14,9 +14,10 @@
  *   - Reconciles proxy usage log against SQLite ledger to $0.000000 on exit.
  */
 
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BudgetRun, closeRun, ledgerStatus, verifyLedger } from '../../runner/ledger/budget-ledger.ts';
@@ -29,6 +30,29 @@ import {
   type ProviderName,
   type UsageLine,
 } from '../../runner/proxy/metering-proxy.ts';
+import {
+  auditReasoningLimits,
+  buildTrialInfra,
+  computeContainerResources,
+  containerResourceDockerArgs,
+  DEFAULT_RUNNER_FLOOR_MEM_MB,
+  GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS,
+  inspectContainerInfra,
+  inspectContainerOom,
+  resolveReasoningTimeoutSec,
+  type ContainerInspectInfra,
+  type ContainerResourceSpec,
+  type TrialInfra,
+} from '../../runner/infra.ts';
+import {
+  buildIdealHarnessEvalAxes,
+  buildIdealHarnessReward,
+  computeRegressiveFlips,
+  type CheckCheckpoint,
+  type EvalAxesSummary,
+  type MultiChannelReward,
+  type TrajectorySummary,
+} from '../../runner/eval-axes.ts';
 import { ensureInternalNetwork } from '../../runner/trial/docker.ts';
 import { isCapRefusal } from '../../runner/trial/proxy.ts';
 import { runApiPreflight, type ApiPreflightTarget } from '../eval-rigor/api-preflight.ts';
@@ -55,6 +79,7 @@ export const DEFAULT_STAGE0_CAP_USD = 25.0;
 export const DEFAULT_STAGE0_MODELS = ['anthropic:claude-opus-5-5', 'google:gemini-4-neon'] as const;
 export const DEFAULT_STAGE0_ARMS: readonly ArmPresetName[] = ['plain', 'folding', 'memory-review', 'full-stack'];
 export const DEFAULT_FOLDING_BUDGET_TOKENS = 120_000;
+export const DEFAULT_STAGE0_MAX_OUTPUT_TOKENS = GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS;
 
 export interface TrialUsageSummary {
   requests: number;
@@ -74,6 +99,8 @@ export interface SessionRunResult {
   session_id: string;
   exit_code: number;
   timed_out: boolean;
+  oom_killed?: boolean | null;
+  observed_infra?: ContainerInspectInfra | null;
   wall_ms: number;
   stop_reason: string | null;
   error_detail: string | null;
@@ -88,12 +115,23 @@ export interface Stage0TrialRecord {
   task_id: string;
   has_unwritten_promise: boolean;
   sessions: SessionRunResult[];
+  session1_grade?: TaskGradeResult | null;
+  /** Present when the Session-1 non-mutating checkpoint grade could not complete (never coerced to 0 flips). */
+  session1_checkpoint_error?: string;
   grade: TaskGradeResult;
+  /** Additive Harbor/EDA-bench multi-channel partial-credit reward alongside strict binary grade.passed. */
+  reward?: MultiChannelReward;
+  /** Additive multi-session trajectory non-regression summary (Session 1 -> Session 2 regressive_flips). */
+  trajectory?: TrajectorySummary;
+  /** Additive 4-axis trial metadata (outcome, process, style_hygiene, efficiency). */
+  eval_axes?: EvalAxesSummary;
+  /** Additive infrastructure envelope (host/container resources, OOMKilled, UTC start). */
+  infra?: TrialInfra;
   exposure: ExposureSummary;
   usage: TrialUsageSummary;
   observer_usage?: TrialUsageSummary;
   wall_ms: number;
-  status: 'ok' | 'cap_stopped' | 'error';
+  status: 'ok' | 'cap_stopped' | 'infra_error' | 'error';
   error?: string;
 }
 
@@ -105,10 +143,16 @@ export interface ArmAggregate {
   n_counted: number;
   n_ok: number;
   errors: number;
+  infra_errors?: number;
   solved: number;
   solve_rate: number | null;
   wilson_ci_95: [number, number] | null;
   mean_check_score: number | null;
+  mean_overall_score?: number | null;
+  /** Total regressive flips summed strictly across counted trials with >=2 verified checkpoints (null when n=0). */
+  total_regressive_flips?: number | null;
+  /** Number of counted trials with >=2 verified checkpoints contributing to total_regressive_flips. */
+  regressive_flips_n?: number;
   total_usd: number;
   mean_usd_per_trial: number;
   cost_per_solved_usd: number | null;
@@ -218,12 +262,19 @@ export function classifyTrialStatus(input: {
   expectedSessions?: number;
   capRefused: number;
   capTruncated: boolean;
+  oomKilled?: boolean;
   trialError?: string;
   mock?: boolean;
 }): Stage0TrialRecord['status'] {
   const expected = input.expectedSessions ?? 2;
   if (input.capTruncated || input.capRefused > 0 || (input.sessions.length === 0 && !input.trialError)) {
     return 'cap_stopped';
+  }
+  // Grader OOM (input.oomKilled) or a non-zero session exit with OOMKilled=true classifies as infra_error;
+  // a clean exit-0 session with a child-process OOM keeps its grade while recording infra.oom_killed=true.
+  const fatalOom = Boolean(input.oomKilled || input.sessions.some((s) => s.oom_killed === true && s.exit_code !== 0));
+  if (fatalOom) {
+    return 'infra_error';
   }
   const hasSessionFailure =
     input.sessions.length < expected ||
@@ -245,14 +296,25 @@ export function aggregateArmTrials(
 ): ArmAggregate {
   const n = trials.length;
   const capStops = trials.filter((t) => t.status === 'cap_stopped' || t.usage.cap_refused > 0).length;
-  const errors = trials.filter((t) => t.status === 'error' && t.usage.cap_refused === 0).length;
-  // Count only completed 'ok' trials in solve_rate (never cap_stopped or error trials).
+  const infraErrors = trials.filter((t) => t.status === 'infra_error' && t.usage.cap_refused === 0).length;
+  const errors = trials.filter((t) => (t.status === 'error' || t.status === 'infra_error') && t.usage.cap_refused === 0).length;
+  // Count only completed 'ok' trials in solve_rate (never cap_stopped, infra_error, or error trials).
   const counted = trials.filter((t) => t.status === 'ok' && t.usage.cap_refused === 0 && !t.error);
   const nCounted = counted.length;
   const nOk = counted.filter((t) => t.status === 'ok').length;
   const solved = counted.filter((t) => t.grade.passed).length;
   const solveRate = nCounted > 0 ? Number((solved / nCounted).toFixed(4)) : null;
   const meanCheckScore = nCounted > 0 ? Number((counted.reduce((a, t) => a + t.grade.score, 0) / nCounted).toFixed(4)) : null;
+  const meanOverallScore =
+    nCounted > 0
+      ? Number((counted.reduce((a, t) => a + (t.reward?.overall_score ?? t.grade.score), 0) / nCounted).toFixed(4))
+      : null;
+  const verifiedTrajectoryTrials = counted.filter((t) => (t.trajectory?.checkpoints ?? 0) >= 2);
+  const regressiveFlipsN = verifiedTrajectoryTrials.length;
+  const totalRegressiveFlips =
+    regressiveFlipsN > 0
+      ? verifiedTrajectoryTrials.reduce((a, t) => a + (t.trajectory?.regressive_flips ?? 0), 0)
+      : null;
   const totalUsd = trials.reduce((a, t) => a + t.usage.usd, 0);
   const countedUsd = counted.reduce((a, t) => a + t.usage.usd, 0);
   const meanUsd = nCounted > 0 ? countedUsd / nCounted : 0;
@@ -268,10 +330,14 @@ export function aggregateArmTrials(
     n_counted: nCounted,
     n_ok: nOk,
     errors,
+    infra_errors: infraErrors,
     solved,
     solve_rate: solveRate,
     wilson_ci_95: nCounted > 0 ? wilsonInterval(solved, nCounted) : null,
     mean_check_score: meanCheckScore,
+    mean_overall_score: meanOverallScore,
+    total_regressive_flips: totalRegressiveFlips,
+    regressive_flips_n: regressiveFlipsN,
     total_usd: Number(totalUsd.toFixed(6)),
     mean_usd_per_trial: Number(meanUsd.toFixed(6)),
     cost_per_solved_usd: costPerSolved !== null ? Number(costPerSolved.toFixed(6)) : null,
@@ -797,6 +863,7 @@ export function buildFullGraderDockerArgs(
   tasksHostPath: string,
   sandboxImage: string,
   containerName?: string,
+  opts: { keepForInspect?: boolean; resources?: ContainerResourceSpec | null; runId?: string } = {},
 ): string[] {
   const uid = process.getuid?.() ?? 1000;
   const gid = process.getgid?.() ?? 1000;
@@ -809,9 +876,11 @@ export function buildFullGraderDockerArgs(
   ].join(' ');
   return [
     'run',
-    '--rm',
+    ...(opts.keepForInspect ? [] : ['--rm']),
     '--init',
     ...(containerName ? ['--name', containerName] : []),
+    ...(opts.keepForInspect ? ['--label', 'he.ideal.runner=1', ...(opts.runId ? ['--label', `he.ideal.invocation=${opts.runId}`] : [])] : []),
+    ...(opts.resources ? containerResourceDockerArgs(opts.resources) : []),
     '--network',
     'none',
     '--read-only',
@@ -845,10 +914,17 @@ export async function gradeTaskInContainer(
   workspaceDir: string,
   sandboxImage: string,
   timeoutMs = 45_000,
+  resources?: ContainerResourceSpec | null,
+  runId?: string,
 ): Promise<TaskGradeResult> {
   const tasksHostPath = join(REPO_ROOT, 'scripts', 'ideal-harness', 'tasks.ts');
   const containerName = `he-ideal-grade-${randomBytes(6).toString('hex')}`;
-  const args = buildFullGraderDockerArgs(taskId, workspaceDir, tasksHostPath, sandboxImage, containerName);
+  const effectiveResources = resources === undefined ? computeContainerResources({ floorMemMb: DEFAULT_RUNNER_FLOOR_MEM_MB }) : resources;
+  const args = buildFullGraderDockerArgs(taskId, workspaceDir, tasksHostPath, sandboxImage, containerName, {
+    keepForInspect: true,
+    resources: effectiveResources,
+    runId,
+  });
   const env = {
     PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
     HOME: process.env.HOME ?? '/root',
@@ -894,26 +970,323 @@ export async function gradeTaskInContainer(
     });
 
     child.on('close', (code) => {
-      if (timedOut) {
-        finish(new Error(`sandbox grader timed out after ${timeoutMs}ms (killed ${containerName})`));
-        return;
-      }
-      if (code !== 0) {
-        finish(new Error(`sandbox grader exited ${code}: ${(stderr || stdout || '').trim().slice(0, 400)}`));
-        return;
-      }
-      try {
-        const parsed = JSON.parse(stdout.trim()) as TaskGradeResult;
-        if (!parsed || typeof parsed.passed !== 'boolean' || !Array.isArray(parsed.checks)) {
-          finish(new Error('sandbox grader returned malformed grade JSON'));
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      void (async () => {
+        let oom = false;
+        try {
+          oom = await inspectContainerOom(containerName);
+        } catch {}
+        await removeContainerAsync(containerName, env);
+        if (oom) {
+          finish(new SandboxGraderOomError(containerName));
           return;
         }
-        finish(null, parsed);
-      } catch (err) {
-        finish(new Error(`sandbox grader returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`));
-      }
+        if (timedOut) {
+          finish(new Error(`sandbox grader timed out after ${timeoutMs}ms (killed ${containerName})`));
+          return;
+        }
+        if (code !== 0) {
+          finish(new Error(`sandbox grader exited ${code}: ${(stderr || stdout || '').trim().slice(0, 400)}`));
+          return;
+        }
+        try {
+          const parsed = JSON.parse(stdout.trim()) as TaskGradeResult;
+          if (!parsed || typeof parsed.passed !== 'boolean' || !Array.isArray(parsed.checks)) {
+            finish(new Error('sandbox grader returned malformed grade JSON'));
+            return;
+          }
+          finish(null, parsed);
+        } catch (err) {
+          finish(new Error(`sandbox grader returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`));
+        }
+      })();
     });
   });
+}
+
+/** Typed error raised exclusively when docker inspect reports OOMKilled=true on the sandbox grader container. */
+export class SandboxGraderOomError extends Error {
+  readonly oomKilled = true;
+  constructor(containerName: string) {
+    super(`sandbox grader OOMKilled=true (${containerName})`);
+    this.name = 'SandboxGraderOomError';
+  }
+}
+
+const pendingContainerRemovals = new Set<string>();
+
+/** Remove a container asynchronously without stalling the shared metering proxy loop; record failed removals for retry. */
+async function removeContainerAsync(
+  containerName: string,
+  env: Record<string, string>,
+  timeoutMs = 15_000,
+): Promise<boolean> {
+  return new Promise<boolean>((resolvePromise) => {
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (ok) pendingContainerRemovals.delete(containerName);
+      else pendingContainerRemovals.add(containerName);
+      resolvePromise(ok);
+    };
+    const child = spawn('docker', ['rm', '-f', containerName], { stdio: 'ignore', env });
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+      done(false);
+    }, timeoutMs);
+    child.on('error', () => done(false));
+    child.on('close', (code) => done(code === 0));
+  });
+}
+
+async function flushPendingContainerRemovals(invocationId?: string): Promise<void> {
+  const env = { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/root' };
+  for (const name of [...pendingContainerRemovals]) {
+    await removeContainerAsync(name, env, 15_000);
+  }
+  // Remove only containers owned by this specific invocation UUID (never touch concurrent runs sharing --run-id).
+  if (!invocationId) return;
+  const listed = spawnSync('docker', ['ps', '-aq', '--filter', `label=he.ideal.invocation=${invocationId}`], {
+    encoding: 'utf8',
+    env,
+    timeout: 15_000,
+  });
+  if (listed.status === 0 && listed.stdout) {
+    for (const cid of listed.stdout.trim().split(/\s+/).filter(Boolean)) {
+      await removeContainerAsync(cid, env, 15_000);
+    }
+  }
+}
+
+const SNAPSHOT_CHUNK_BYTES = 64 * 1024;
+const SNAPSHOT_DEFAULT_MAX_FILES = 10_000;
+const SNAPSHOT_DEFAULT_MAX_FILE_BYTES = 32 * 1024 * 1024;
+const SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES = 128 * 1024 * 1024;
+const SNAPSHOT_DEFAULT_MAX_WALL_MS = 5_000;
+export const SNAPSHOT_TRUNCATED_KEY = '__snapshot_truncated__';
+
+export interface WorkspaceSnapshotLimits {
+  maxFiles?: number;
+  maxFileBytes?: number;
+  maxTotalBytes?: number;
+  maxWallMs?: number;
+}
+
+/**
+ * Snapshot relative file digests under a task workspace asynchronously using streaming opendir
+ * and strict time, traversal-entry, per-file, and total-byte bounds so large/sparse build
+ * artifacts never stall the proxy event loop.
+ */
+export async function snapshotWorkspaceDigests(
+  rootDir: string,
+  limits: WorkspaceSnapshotLimits = {},
+): Promise<Map<string, string>> {
+  const maxFiles = limits.maxFiles ?? SNAPSHOT_DEFAULT_MAX_FILES;
+  const maxFileBytes = limits.maxFileBytes ?? SNAPSHOT_DEFAULT_MAX_FILE_BYTES;
+  const maxTotalBytes = limits.maxTotalBytes ?? SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES;
+  const maxWallMs = limits.maxWallMs ?? SNAPSHOT_DEFAULT_MAX_WALL_MS;
+  const deadline = Date.now() + maxWallMs;
+
+  const out = new Map<string, string>();
+  const buf = Buffer.allocUnsafe(SNAPSHOT_CHUNK_BYTES);
+  let entriesSeen = 0;
+  let totalHashedBytes = 0;
+  let truncatedReason: string | null = null;
+
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    if (truncatedReason) return;
+    if (Date.now() > deadline) {
+      truncatedReason = 'wall_ms';
+      return;
+    }
+    let dh: Awaited<ReturnType<typeof fsp.opendir>> | null = null;
+    try {
+      dh = await fsp.opendir(dir);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+      out.set(prefix ? `${prefix}/__unreadable_dir__` : '__unreadable_dir__', `unreadable:${code}`);
+      return;
+    }
+    try {
+      for await (const ent of dh) {
+        if (truncatedReason) return;
+        if (Date.now() > deadline) {
+          truncatedReason = 'wall_ms';
+          return;
+        }
+        if (entriesSeen >= maxFiles) {
+          truncatedReason = 'max_files';
+          return;
+        }
+        entriesSeen += 1;
+        const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+        const full = join(dir, ent.name);
+        if (ent.isSymbolicLink()) {
+          try {
+            out.set(rel, `link:${await fsp.readlink(full)}`);
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+            out.set(rel, `unreadable:${code}`);
+          }
+          continue;
+        }
+        if (ent.isDirectory()) {
+          await walk(full, rel);
+        } else if (ent.isFile()) {
+          let st;
+          try {
+            st = await fsp.lstat(full);
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+            out.set(rel, `unreadable:${code}`);
+            continue;
+          }
+          if (st.isSymbolicLink()) {
+            try {
+              out.set(rel, `link:${await fsp.readlink(full)}`);
+            } catch (err) {
+              const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+              out.set(rel, `unreadable:${code}`);
+            }
+            continue;
+          }
+          const execPrefix = (st.mode & 0o111) !== 0 ? 'x:' : '';
+          // Stat-only fingerprint for oversized files or once total hashed bytes budget is exhausted (O(1) on sparse artifacts).
+          if (st.size > maxFileBytes || totalHashedBytes + st.size > maxTotalBytes) {
+            out.set(rel, `${execPrefix}stat:${st.size}:${Math.trunc(st.mtimeMs)}`);
+            continue;
+          }
+          let fh: fsp.FileHandle | null = null;
+          try {
+            const h = createHash('sha256');
+            fh = await fsp.open(full, 'r');
+            let fileRead = 0;
+            let exceeded = false;
+            for (;;) {
+              if (Date.now() > deadline) {
+                truncatedReason = 'wall_ms';
+                exceeded = true;
+                break;
+              }
+              const remaining = Math.min(SNAPSHOT_CHUNK_BYTES, maxFileBytes - fileRead, maxTotalBytes - totalHashedBytes);
+              if (remaining <= 0) {
+                exceeded = true;
+                break;
+              }
+              const { bytesRead } = await fh.read(buf, 0, remaining, null);
+              if (bytesRead <= 0) break;
+              h.update(bytesRead === SNAPSHOT_CHUNK_BYTES ? buf : buf.subarray(0, bytesRead));
+              fileRead += bytesRead;
+              totalHashedBytes += bytesRead;
+            }
+            out.set(rel, exceeded ? `${execPrefix}stat:${st.size}:${Math.trunc(st.mtimeMs)}` : `${execPrefix}${h.digest('hex')}`);
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code ?? 'ERR';
+            out.set(rel, `unreadable:${code}`);
+          } finally {
+            if (fh !== null) {
+              try { await fh.close(); } catch {}
+            }
+          }
+        }
+      }
+    } finally {
+      try { await dh.close(); } catch {}
+    }
+  };
+  await walk(rootDir, '');
+  if (truncatedReason) {
+    out.set(SNAPSHOT_TRUNCATED_KEY, `${truncatedReason}:${entriesSeen}`);
+  }
+  return out;
+}
+
+/**
+ * Copy a workspace directory asynchronously using streaming opendir with strict traversal-entry,
+ * per-file byte, total byte, and wall-clock limits so Session-1 checkpoint copies cannot stall
+ * or exhaust the shared metering proxy process.
+ */
+export async function copyWorkspaceBounded(
+  srcDir: string,
+  dstDir: string,
+  limits: WorkspaceSnapshotLimits = {},
+): Promise<void> {
+  const maxFiles = limits.maxFiles ?? SNAPSHOT_DEFAULT_MAX_FILES;
+  const maxFileBytes = limits.maxFileBytes ?? SNAPSHOT_DEFAULT_MAX_FILE_BYTES;
+  const maxTotalBytes = limits.maxTotalBytes ?? SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES;
+  const maxWallMs = limits.maxWallMs ?? SNAPSHOT_DEFAULT_MAX_WALL_MS;
+  const deadline = Date.now() + maxWallMs;
+
+  let entriesSeen = 0;
+  let totalBytes = 0;
+
+  const walkCopy = async (curSrc: string, curDst: string): Promise<void> => {
+    if (Date.now() > deadline) {
+      throw new Error(`checkpoint_copy_limit_exceeded:wall_ms>${maxWallMs}`);
+    }
+    await fsp.mkdir(curDst, { recursive: true });
+    const dh = await fsp.opendir(curSrc);
+    try {
+      for await (const ent of dh) {
+        if (Date.now() > deadline) {
+          throw new Error(`checkpoint_copy_limit_exceeded:wall_ms>${maxWallMs}`);
+        }
+        if (entriesSeen >= maxFiles) {
+          throw new Error(`checkpoint_copy_limit_exceeded:max_files>${maxFiles}`);
+        }
+        entriesSeen += 1;
+        const from = join(curSrc, ent.name);
+        const to = join(curDst, ent.name);
+        if (ent.isSymbolicLink()) {
+          const target = await fsp.readlink(from);
+          await fsp.symlink(target, to);
+          continue;
+        }
+        if (ent.isDirectory()) {
+          await walkCopy(from, to);
+        } else if (ent.isFile()) {
+          const st = await fsp.lstat(from);
+          if (st.isSymbolicLink()) {
+            const target = await fsp.readlink(from);
+            await fsp.symlink(target, to);
+            continue;
+          }
+          if (st.size > maxFileBytes) {
+            throw new Error(`checkpoint_copy_limit_exceeded:file_bytes>${maxFileBytes}`);
+          }
+          if (totalBytes + st.size > maxTotalBytes) {
+            throw new Error(`checkpoint_copy_limit_exceeded:total_bytes>${maxTotalBytes}`);
+          }
+          await fsp.copyFile(from, to);
+          totalBytes += st.size;
+        }
+      }
+    } finally {
+      try { await dh.close(); } catch {}
+    }
+  };
+  await walkCopy(srcDir, dstDir);
+}
+
+/** Count added, modified, or deleted workspace files between two snapshots; returns null when either snapshot truncated. */
+export function countWorkspaceChangedFiles(
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+): number | null {
+  if (before.has(SNAPSHOT_TRUNCATED_KEY) || after.has(SNAPSHOT_TRUNCATED_KEY)) {
+    return null;
+  }
+  let changed = 0;
+  for (const [rel, hash] of after) {
+    if (before.get(rel) !== hash) changed += 1;
+  }
+  for (const rel of before.keys()) {
+    if (!after.has(rel)) changed += 1;
+  }
+  return changed;
 }
 
 async function runPiContainerSession(opts: {
@@ -935,19 +1308,26 @@ async function runPiContainerSession(opts: {
   prompt: string;
   timeoutSec: number;
   logFile: string;
+  resources?: ContainerResourceSpec | null;
+  runId?: string;
 }): Promise<SessionRunResult> {
   const t0 = Date.now();
   const uid = process.getuid?.() ?? 1000;
   const gid = process.getgid?.() ?? 1000;
   const idealExtHostDir = join(REPO_ROOT, 'scripts', 'ideal-harness');
+  const resources = opts.resources === undefined ? computeContainerResources({ floorMemMb: DEFAULT_RUNNER_FLOOR_MEM_MB }) : opts.resources;
 
   const containerName = `he-ideal-${randomBytes(6).toString('hex')}`;
+  // Omit --rm so State.OOMKilled can be inspected on exit before explicit docker rm -f cleanup.
   const dockerArgs = [
     'run',
-    '--rm',
     '--init',
     '--name',
     containerName,
+    '--label',
+    'he.ideal.runner=1',
+    ...(opts.runId ? ['--label', `he.ideal.invocation=${opts.runId}`] : []),
+    ...(resources ? containerResourceDockerArgs(resources) : []),
     '--user',
     `${uid}:${gid}`,
     '--network',
@@ -1019,19 +1399,33 @@ async function runPiContainerSession(opts: {
     child.on('close', (code) => {
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
-      try {
-        writeFileSync(opts.logFile, stdout + (stderr ? `\n--- STDERR ---\n${stderr}` : ''), 'utf8');
-      } catch {}
-      const { stopReason, errorDetail } = parsePiStreamOutcome(stdout);
-      resolvePromise({
-        session: opts.sessionNumber,
-        session_id: opts.sessionId,
-        exit_code: timedOut ? 124 : (code ?? 2),
-        timed_out: timedOut,
-        wall_ms: Date.now() - t0,
-        stop_reason: stopReason,
-        error_detail: errorDetail ?? (stderr.trim() ? stderr.trim().slice(0, 400) : null),
-      });
+      void (async () => {
+        let inspected: ContainerInspectInfra | null = null;
+        try {
+          inspected = await inspectContainerInfra(containerName);
+        } catch {}
+        await removeContainerAsync(containerName, {
+          PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+          HOME: process.env.HOME ?? '/root',
+        });
+        try {
+          writeFileSync(opts.logFile, stdout + (stderr ? `\n--- STDERR ---\n${stderr}` : ''), 'utf8');
+        } catch {}
+        const { stopReason, errorDetail } = parsePiStreamOutcome(stdout);
+        const oomKilled = inspected ? inspected.oom_killed : null;
+        const oomDetail = oomKilled === true ? `container OOMKilled=true (${containerName})` : null;
+        resolvePromise({
+          session: opts.sessionNumber,
+          session_id: opts.sessionId,
+          exit_code: timedOut ? 124 : (code ?? 2),
+          timed_out: timedOut,
+          oom_killed: oomKilled,
+          observed_infra: inspected,
+          wall_ms: Date.now() - t0,
+          stop_reason: stopReason,
+          error_detail: oomDetail ?? errorDetail ?? (stderr.trim() ? stderr.trim().slice(0, 400) : null),
+        });
+      })();
     });
   });
 }
@@ -1067,8 +1461,9 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     ? STAGE0_TASKS.filter((t) => options.taskIds!.includes(t.id))
     : [...STAGE0_TASKS];
   const concurrency = Math.max(1, Math.min(8, options.concurrency ?? 4));
-  const sessionTimeoutSec = options.sessionTimeoutSec ?? 180;
-  const maxOutputTokens = options.maxOutputTokens ?? 16_384;
+  const explicitSessionTimeoutSec = options.sessionTimeoutSec;
+  const maxOutputTokens = options.maxOutputTokens ?? DEFAULT_STAGE0_MAX_OUTPUT_TOKENS;
+  const containerResources = computeContainerResources({ floorMemMb: DEFAULT_RUNNER_FLOOR_MEM_MB });
   const foldingBudgetTokens = options.foldingBudgetTokens ?? DEFAULT_FOLDING_BUDGET_TOKENS;
   const foldingTriggerRatio = options.foldingTriggerRatio ?? DEFAULT_FOLDING_CONFIG.triggerRatio;
   const stopGateModel = options.stopGateModel?.trim() || undefined;
@@ -1179,6 +1574,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
   }
 
   // Gate 3: Ensure isolated --internal Docker network (zero outbound internet, zero DNS, zero ICC)
+  const invocationId = randomUUID();
   const netName = `he-ideal-net-${randomBytes(4).toString('hex')}`;
   const net = await ensureInternalNetwork(netName);
 
@@ -1264,13 +1660,26 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     mkdirSync(stateDir, { recursive: true });
     mkdirSync(logsDir, { recursive: true });
 
+    const trialStartedAtUtc = new Date().toISOString();
     job.task.materialize(wsDir);
+    const baselineWorkspace = await snapshotWorkspaceDigests(wsDir);
 
     const slot = `s${job.index}-${randomBytes(3).toString('hex')}`;
     const proxyKey = `${runId}:${trialId}`;
     const token = `tok-${randomBytes(12).toString('hex')}`;
     const containerProxyBase = `http://host.docker.internal:${proxy.port}/${slot}`;
     const modelMaxOut = job.model.startsWith('anthropic:') ? Math.min(maxOutputTokens, 10_240) : maxOutputTokens;
+    const jobSessionTimeoutSec =
+      explicitSessionTimeoutSec !== undefined
+        ? explicitSessionTimeoutSec
+        : resolveReasoningTimeoutSec(job.model, 300);
+    const reasoningAudit = auditReasoningLimits(job.model, {
+      timeoutSec: jobSessionTimeoutSec,
+      maxOutputTokens: modelMaxOut,
+    });
+    if (!reasoningAudit.ok) {
+      console.warn(`[stage0] ${trialId} reasoning_limit_audit: ${reasoningAudit.warnings.join('; ')}`);
+    }
     const modelCfg = buildPiModelsJson(job.model, containerProxyBase, modelMaxOut);
 
     await control.bind(slot, proxyKey, token, [job.model]);
@@ -1290,8 +1699,11 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
 
     const sessions: SessionRunResult[] = [];
     const sessionExposureFiles: string[] = [];
+    let session1Grade: TaskGradeResult | null = null;
+    let session1CheckpointError: string | undefined;
     let trialError: string | undefined;
     let capTruncated = false;
+    let graderOomKilled = false;
 
     try {
       for (const sessionNum of [1, 2] as const) {
@@ -1340,7 +1752,15 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
             model: effectiveStopGateModel,
             effort: stopGateEffort,
             maxReminds: stopGateMaxReminds,
-            maxTokens: Math.min(maxOutputTokens, effectiveStopGateModel.startsWith('google:') ? 16_384 : 8_000),
+            maxTokens: Math.min(
+              maxOutputTokens,
+              effectiveStopGateModel.startsWith('google:') ? GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS : 8_000,
+            ),
+            // Cap stop-gate timeout strictly below the container session budget so fail-open fallback always fires first.
+            timeoutMs: Math.min(
+              resolveReasoningTimeoutSec(effectiveStopGateModel, 300) * 1000,
+              Math.max(30_000, Math.floor(jobSessionTimeoutSec * 1000 * 0.5)),
+            ),
             proxyBaseUrl: obsProxyBase,
             apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
           },
@@ -1365,8 +1785,10 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
           proxyToken: token,
           stopGateProxyToken: obsToken,
           prompt: sessionNum === 1 ? job.task.session1Prompt : job.task.session2Prompt,
-          timeoutSec: sessionTimeoutSec,
+          timeoutSec: jobSessionTimeoutSec,
           logFile: join(logsDir, `session-${sessionNum}.jsonl`),
+          resources: containerResources,
+          runId: invocationId,
         });
         sessions.push(res);
 
@@ -1375,6 +1797,26 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
         if (partialMain.cap_refused > 0 || (partialObs && partialObs.cap_refused > 0)) {
           globalCapStopped = true;
           break;
+        }
+        // Once Session 1 dies from OOM (exit_code !== 0), classifyTrialStatus marks infra_error; skip Session 2 spend/lease.
+        if (res.oom_killed && res.exit_code !== 0) {
+          break;
+        }
+
+        // Non-mutating Session-1 checkpoint grade on a bounded async copy of wsDir for Session 1 -> Session 2 regressive_flips.
+        // Kept purely diagnostic: checkpoint errors/OOMs record in session1CheckpointError without aborting Session 2 or altering trial status.
+        if (sessionNum === 1) {
+          const checkpointWs = join(trialDir, 'checkpoint-s1-ws');
+          try {
+            await fsp.rm(checkpointWs, { recursive: true, force: true });
+            await copyWorkspaceBounded(wsDir, checkpointWs);
+            session1Grade = await gradeTaskInContainer(job.task.id, checkpointWs, image, 45_000, containerResources, invocationId);
+          } catch (err) {
+            session1Grade = null;
+            session1CheckpointError = err instanceof Error ? err.message : String(err);
+          } finally {
+            await fsp.rm(checkpointWs, { recursive: true, force: true }).catch(() => {});
+          }
         }
       }
     } catch (err) {
@@ -1406,11 +1848,16 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       }
     }
 
+    // Snapshot agent-modified workspace BEFORE running the final grader, which writes probe fixtures (e.g. T1 state/*.json).
+    const afterWorkspace = await snapshotWorkspaceDigests(wsDir);
+    const changedFiles = countWorkspaceChangedFiles(baselineWorkspace, afterWorkspace);
+
     let grade: TaskGradeResult;
     try {
-      grade = await gradeTaskInContainer(job.task.id, wsDir, image);
+      grade = await gradeTaskInContainer(job.task.id, wsDir, image, 45_000, containerResources, invocationId);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (err instanceof SandboxGraderOomError) graderOomKilled = true;
       trialError = trialError ? `${trialError}; grader: ${msg}` : `grader: ${msg}`;
       grade = {
         task_id: job.task.id,
@@ -1440,13 +1887,71 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     const mainUsage = summarizeUsageLines(readUsageForKey(proxyKey));
     const observerUsage = obsProxyKey ? summarizeUsageLines(readUsageForKey(obsProxyKey)) : undefined;
     const usage = observerUsage ? combineUsageSummaries(mainUsage, observerUsage) : mainUsage;
+    const anyOom = graderOomKilled || sessions.some((s) => s.oom_killed === true);
     const status = classifyTrialStatus({
       sessions,
       expectedSessions: 2,
       capRefused: usage.cap_refused,
       capTruncated,
+      oomKilled: graderOomKilled,
       trialError,
       mock,
+    });
+
+    const checkpoints: CheckCheckpoint[] = [];
+    if (session1Grade) {
+      checkpoints.push({
+        step: 'session-1',
+        checks: Object.fromEntries(session1Grade.checks.map((c) => [c.id, c.passed])),
+      });
+    }
+    if (sessions.length >= 2) {
+      checkpoints.push({
+        step: 'session-2',
+        checks: Object.fromEntries(grade.checks.map((c) => [c.id, c.passed])),
+      });
+    } else if (!session1Grade && sessions.length === 1) {
+      checkpoints.push({
+        step: 'session-1',
+        checks: Object.fromEntries(grade.checks.map((c) => [c.id, c.passed])),
+      });
+    }
+    const trajectory = computeRegressiveFlips(checkpoints);
+    const reward = buildIdealHarnessReward(grade, {
+      submissionExists: changedFiles === null ? null : changedFiles > 0,
+    });
+    const wallMs = Date.now() - t0;
+    const evalAxes = buildIdealHarnessEvalAxes({
+      reward,
+      exposure,
+      flags,
+      sessionsCompleted: sessions.length,
+      sessionsPlanned: 2,
+      usage,
+      wallMs,
+      trajectory,
+      changedFiles,
+    });
+    const inspectedSessions = sessions.map((s) => s.observed_infra).filter((x): x is ContainerInspectInfra => x != null);
+    const observedMemLimit = inspectedSessions.find((x) => x.container_mem_limit_mb !== null)?.container_mem_limit_mb ?? null;
+    const observedMemRes = inspectedSessions.find((x) => x.container_mem_reservation_mb !== null)?.container_mem_reservation_mb ?? null;
+    const observedCpus = inspectedSessions.find((x) => x.container_cpus !== null)?.container_cpus ?? null;
+    const observedOom: boolean | null =
+      graderOomKilled || sessions.some((s) => s.oom_killed === true)
+        ? true
+        : inspectedSessions.length > 0
+          ? false
+          : null;
+    const infra = buildTrialInfra({
+      containerMemLimitMb: observedMemLimit,
+      containerMemReservationMb: observedMemRes,
+      containerCpus: observedCpus,
+      requestedMemLimitMb: containerResources.mem_limit_mb,
+      requestedMemReservationMb: containerResources.mem_reservation_mb,
+      requestedCpus: containerResources.cpus,
+      oomKilled: observedOom,
+      inspectError: inspectedSessions.length === 0 && !graderOomKilled ? 'no session container inspected' : null,
+      startedAt: trialStartedAtUtc,
     });
 
     const record: Stage0TrialRecord = {
@@ -1458,15 +1963,22 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
       task_id: job.task.id,
       has_unwritten_promise: job.task.hasUnwrittenSession1Promise,
       sessions,
+      ...(session1Grade ? { session1_grade: session1Grade } : {}),
+      ...(session1CheckpointError ? { session1_checkpoint_error: session1CheckpointError } : {}),
       grade,
+      reward,
+      trajectory,
+      eval_axes: evalAxes,
+      infra,
       exposure,
       usage,
       ...(observerUsage ? { observer_usage: observerUsage } : {}),
-      wall_ms: Date.now() - t0,
+      wall_ms: wallMs,
       status,
       ...(trialError ? { error: trialError } : {}),
     };
 
+    writeFileSync(join(trialDir, 'reward.json'), JSON.stringify(reward, null, 2) + '\n');
     writeFileSync(join(trialDir, 'trial-result.json'), JSON.stringify(record, null, 2) + '\n');
     console.log(
       `[stage0] ${trialId} pass=${grade.passed} (${grade.passed_checks}/${grade.total_checks}) ` +
@@ -1517,6 +2029,7 @@ export async function runStage0Ablation(options: RunStage0Options): Promise<Stag
     });
     await Promise.allSettled(workers);
   } finally {
+    await flushPendingContainerRemovals(invocationId).catch(() => {});
     try { proxy.stop(); } catch {}
     try { mockUpstream?.stop(); } catch {}
     try { closeRun(ledgerPath, runId); } catch {}
@@ -1725,8 +2238,8 @@ export function parseCli(argv: readonly string[]): RunStage0Options {
   let arms: ArmPresetName[] = [...DEFAULT_STAGE0_ARMS];
   let taskIds: string[] | undefined;
   let concurrency = 4;
-  let sessionTimeoutSec = 180;
-  let maxOutputTokens = 16_384;
+  let sessionTimeoutSec: number | undefined;
+  let maxOutputTokens = DEFAULT_STAGE0_MAX_OUTPUT_TOKENS;
   let foldingBudgetTokens = DEFAULT_FOLDING_BUDGET_TOKENS;
   let foldingTriggerRatio = DEFAULT_FOLDING_CONFIG.triggerRatio;
   let stopGateModel: string | undefined;

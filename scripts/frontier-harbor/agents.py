@@ -1410,11 +1410,23 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         capdrop_file.write_text(capdrop_text)
         capdrop_file.chmod(0o644)
         mounts.chmod(0o755)
+        core_res_args: list[str] = []
+        res_limits = (week.get("resource_limits") if isinstance(week, dict) else None) if week is not None else None
+        if isinstance(res_limits, dict):
+            res_mb = res_limits.get("memory_reservation_mb")
+            lim_mb = res_limits.get("memory_limit_mb")
+            cpus = res_limits.get("cpus")
+            if isinstance(res_mb, (int, float)) and not isinstance(res_mb, bool) and res_mb > 0:
+                core_res_args += ["--memory-reservation", f"{int(res_mb)}m"]
+            if isinstance(lim_mb, (int, float)) and not isinstance(lim_mb, bool) and lim_mb > 0:
+                core_res_args += ["--memory", f"{int(lim_mb)}m"]
+            if isinstance(cpus, (int, float)) and not isinstance(cpus, bool) and cpus > 0:
+                core_res_args += ["--cpus", str(float(cpus))]
         envf = self._qm_dir / "core.env"
         envf.touch(mode=0o600)
         envf.write_text(qm.env_file(qm.core_env(self._frontier_model, self._qm_slot["base_url"], self._qm_slot["token"], secret, connector, pg_password)))
         try:
-            code, _, err = await self._docker("run", "-d", "--name", core, "--label", f"{qm.LABEL}={self.frontier_trial}", "--label", f"{qm.JOBS_LABEL}={self._qm_jobs_dir}", *week_label, "--network", f"container:{target}",
+            code, _, err = await self._docker("run", "-d", "--name", core, "--label", f"{qm.LABEL}={self.frontier_trial}", "--label", f"{qm.JOBS_LABEL}={self._qm_jobs_dir}", *week_label, *core_res_args, "--network", f"container:{target}",
                                               "--env-file", str(envf), "-v", f"{mounts}:{qm.MOUNT}:ro", *core_data, qm.images(self.QM_COMMIT)[0], timeout=120)
         finally:
             envf.unlink(missing_ok=True)
@@ -1490,6 +1502,67 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         if self._qm_dir is not None and (await self._docker("cp", f"{self._qm_core}:/data/shim/calls.log", str(self._qm_dir / "calls.log"), timeout=30))[0] == 0:
             qm.write_new(logs / "qm-docker-shim-calls.log", qm.redact((self._qm_dir / "calls.log").read_text(errors="replace"), self._qm_secrets))
 
+    async def _qm_capture_core_infra(self) -> None:
+        """Inspect QM core/postgres containers for OOMKilled and applied limits before _qm_stop removes them."""
+        names = [n for n in (self._qm_core, *self._qm_names) if n]
+        seen: list[str] = []
+        for n in names:
+            if n not in seen:
+                seen.append(n)
+        if not seen:
+            return
+        record: dict[str, Any] = {
+            "oom_killed": None,
+            "container_mem_limit_mb": None,
+            "container_mem_reservation_mb": None,
+            "container_cpus": None,
+            "containers_inspected": 0,
+        }
+        try:
+            for name in seen:
+                code, out, _ = await self._docker(
+                    "inspect", "--format",
+                    "{{.State.OOMKilled}} {{.HostConfig.Memory}} {{.HostConfig.MemoryReservation}} {{.HostConfig.NanoCpus}}",
+                    name, timeout=15,
+                )
+                if code != 0:
+                    continue
+                parts = out.strip().split()
+                record["containers_inspected"] += 1
+                if parts and parts[0].lower() == "true":
+                    record["oom_killed"] = True
+                elif record["oom_killed"] is None:
+                    record["oom_killed"] = False
+                if name == self._qm_core:
+                    if len(parts) >= 2 and parts[1].isdigit() and int(parts[1]) > 0:
+                        record["container_mem_limit_mb"] = round(int(parts[1]) / (1024 * 1024))
+                    if len(parts) >= 3 and parts[2].isdigit() and int(parts[2]) > 0:
+                        record["container_mem_reservation_mb"] = round(int(parts[2]) / (1024 * 1024))
+                    if len(parts) >= 4 and parts[3].isdigit() and int(parts[3]) > 0:
+                        record["container_cpus"] = round(int(parts[3]) / 1e9, 2)
+        except Exception as exc:
+            record["inspect_error"] = str(exc)[:300]
+        try:
+            # Host-only trial_dir (sibling of agent logs_dir, never agent-writable /logs/agent) with O_NOFOLLOW.
+            out_path = Path(self.logs_dir).parent / "qm-core-infra.json"
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            if out_path.is_symlink():
+                out_path.unlink()
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(str(out_path), flags, 0o644)
+            try:
+                fh = os.fdopen(fd, "w", encoding="utf-8")
+            except BaseException:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                raise
+            with fh:
+                fh.write(json.dumps(record, indent=2) + "\n")
+        except Exception:
+            pass
+
     async def _qm_stop(self, environment: BaseEnvironment) -> None:
         try:
             if self._qm_core:
@@ -1500,14 +1573,23 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                 pass
             await self._qm_logs()
         finally:
-            if self._frontier_week is not None and len(self._qm_names) == 2:
-                await self._docker("stop", "-t", "60", self._qm_names[1], timeout=120)
-            for name in self._qm_names:
-                await self._docker("rm", "-f", "-v", name, timeout=120)
-            self._qm_names = []
-            self._qm_core = ""
-            if self._qm_dir is not None:
-                shutil.rmtree(self._qm_dir, ignore_errors=True)
+            # Telemetry must never block teardown even on asyncio.CancelledError.
+            try:
+                try:
+                    await self._qm_capture_core_infra()
+                except Exception:
+                    pass
+            finally:
+                try:
+                    if self._frontier_week is not None and len(self._qm_names) == 2:
+                        await self._docker("stop", "-t", "60", self._qm_names[1], timeout=120)
+                finally:
+                    for name in self._qm_names:
+                        await self._docker("rm", "-f", "-v", name, timeout=120)
+                    self._qm_names = []
+                    self._qm_core = ""
+                    if self._qm_dir is not None:
+                        shutil.rmtree(self._qm_dir, ignore_errors=True)
 
     async def _qm_pre_turn_high_water(self, *, thread: str | None, preferred_session_id: str | None) -> tuple[str | None, int | None, bool]:
         """Probe the live QM core immediately before submitting a turn to get the exact next min_seq (high-water + 1).
