@@ -96,7 +96,7 @@
       "gm-neon-gbrain": 3
     },
     "pglite_busy_total_archive_logs_checked": 274,
-    "pglite_busy_unit": "final_post_ticket_collection_outcomes_after_up_to_3_retries (week_arms.py overwrites gbrain-archive-after.log on each retry, so earlier lock failures that succeeded on retry are unobservable)",
+    "pglite_busy_unit": "final_post_ticket_collection_outcomes_after_up_to_3_attempts (week_arms.py overwrites gbrain-archive-after.log on each retry, so earlier lock failures that succeeded on retry are unobservable)",
     "pglite_busy_mechanism": "Post-ticket `gbrain transcripts archive run --embed --quiet-minutes 0` raced with the coding CLI's still-open child `gbrain serve` MCP process holding the PGLite lock.",
     "cross_ticket_conversation_recall_k_ge_2": {
       "cc-opus-both": {
