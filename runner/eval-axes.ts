@@ -322,6 +322,17 @@ export function buildPredicateReward(grade: {
 }): MultiChannelReward {
   const primary = grade.predicates.filter((p) => p.kind !== 'secondary');
   const checks_total = primary.length;
+  if (grade.grade === 'n/a') {
+    return {
+      reward: 0,
+      pass: false,
+      submission_exists: false,
+      build_ok: false,
+      checks_passed: 0,
+      checks_total,
+      overall_score: 0,
+    };
+  }
   const checks_passed = primary.filter((p) => p.passed).length;
   const pass = grade.grade === 'pass';
   let overall_score = checks_total > 0 ? round4(checks_passed / checks_total) : pass ? 1 : 0;
@@ -330,8 +341,8 @@ export function buildPredicateReward(grade: {
   return {
     reward: overall_score,
     pass,
-    submission_exists: grade.grade !== 'n/a',
-    build_ok: grade.grade !== 'n/a',
+    submission_exists: true,
+    build_ok: true,
     checks_passed,
     checks_total,
     overall_score,
@@ -403,17 +414,18 @@ export function computeWeekTrajectory(
         ...currentGrade.p2p.deleted.map((id) => 'p2p-deleted:' + id),
       ]).size
     : 0;
-  const declaredBaseline =
+  const unverifiedP2p = currentGrade ? (currentGrade.p2p.unverified?.length ?? 0) : 0;
+  const verifiedBaseline =
     currentGrade &&
     typeof currentGrade.p2p.baseline_size === 'number' &&
     Number.isFinite(currentGrade.p2p.baseline_size) &&
     currentGrade.p2p.baseline_size >= 0
-      ? Math.max(Math.floor(currentGrade.p2p.baseline_size), regressedP2p)
+      ? Math.max(regressedP2p, Math.floor(currentGrade.p2p.baseline_size) - unverifiedP2p)
       : null;
 
   let retention_rate: number | null;
-  if (declaredBaseline !== null && declaredBaseline + priorPassedIds.size > 0) {
-    const denom = declaredBaseline + priorPassedIds.size;
+  if (verifiedBaseline !== null && verifiedBaseline + priorPassedIds.size > 0) {
+    const denom = verifiedBaseline + priorPassedIds.size;
     const regressed = Math.min(denom, regressedP2p + regressedPriorIds.length);
     retention_rate = round4((denom - regressed) / denom);
   } else if (priorPassedIds.size > 0 && currentGrade) {

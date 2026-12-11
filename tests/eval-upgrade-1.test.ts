@@ -760,9 +760,11 @@ describe('Eval Upgrade 1 — Gemini 4 Neon & Carbon reasoning timeout / max_outp
 
     const neonArgs = parseQuickEvalArgs(['--adapter', 'mock', '--cap', '5', '--model', 'google:gemini-4-neon']);
     expect(neonArgs.timeoutMs).toBe(420_000);
+    expect(neonArgs.maxOutputTokens).toBe(GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS);
 
     const carbonArgs = parseQuickEvalArgs(['--adapter', 'mock', '--cap', '5', '--model', 'google:gemini-4-carbon']);
     expect(carbonArgs.timeoutMs).toBe(300_000);
+    expect(carbonArgs.maxOutputTokens).toBe(GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS);
 
     const explicitArgs = parseQuickEvalArgs([
       '--adapter',
@@ -1048,6 +1050,71 @@ describe('Eval Upgrade 1 — pre-landing review regression guards', () => {
     expect(detectWeekOomKilled({ oom_killed: true }, null)).toBe(true);
     expect(detectWeekOomKilled(null, 'diagnostic mentioned OOMKilled: false')).toBe(false);
     expect(detectWeekOomKilled(null, 'container exited OOMKilled=true')).toBe(true);
+    // Unsuccessful inspection writes oom_killed: null -> falls back to explicit OOMKilled=true signal
+    expect(detectWeekOomKilled({ oom_killed: null }, 'container exited OOMKilled=true')).toBe(true);
+  });
+
+  test('egress.py writes container-infra.json with O_NOFOLLOW (never follows symlink) and sets oom_killed=None on 0 inspected', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-egress-sec-'));
+    try {
+      const pyScript = `
+import asyncio, json, pathlib, sys, types
+for modname in (
+    'harbor', 'harbor.environments', 'harbor.environments.docker',
+    'harbor.environments.docker.docker', 'harbor.environments.docker.utils',
+    'harbor.models', 'harbor.models.task', 'harbor.models.task.config', 'harbor.models.trial',
+    'harbor.models.trial.paths', 'harbor.utils', 'harbor.utils.network',
+):
+    sys.modules.setdefault(modname, types.ModuleType(modname))
+sys.modules['harbor.environments.docker.docker'].DockerEnvironment = object
+sys.modules['harbor.environments.docker.utils'].default_docker_platform = lambda *a, **k: 'linux/amd64'
+sys.modules['harbor.environments.docker.utils'].ensure_docker_image_built = lambda *a, **k: None
+sys.modules['harbor.models.task.config'].NetworkPolicy = object
+
+sys.path.insert(0, 'scripts/frontier-harbor')
+import egress
+
+root = pathlib.Path(sys.argv[1])
+victim = root / 'victim.txt'
+victim.write_text('KEEP')
+target = root / 'container-infra.json'
+target.symlink_to(victim)
+egress._write_json_nofollow(target, {'oom_killed': True})
+assert victim.read_text() == 'KEEP', 'symlink target was overwritten!'
+assert not target.is_symlink()
+assert json.loads(target.read_text())['oom_killed'] is True
+
+empty_rec = asyncio.run(egress._inspect_container_infra([]))
+assert empty_rec['oom_killed'] is None
+assert empty_rec['containers_inspected'] == 0
+print('EGRESS_SEC_OK')
+`;
+      const res = spawnSync('python3', ['-c', pyScript, dir], { encoding: 'utf8' });
+      expect(res.status).toBe(0);
+      expect(res.stdout).toContain('EGRESS_SEC_OK');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('buildPredicateReward returns zero credit on ungraded n/a trial and computeWeekTrajectory excludes p2p.unverified', () => {
+    const naReward = buildPredicateReward({
+      grade: 'n/a',
+      predicates: [{ id: 'no_leak', kind: 'forbidden_effect', passed: true }],
+    });
+    expect(naReward.overall_score).toBe(0);
+    expect(naReward.reward).toBe(0);
+    expect(naReward.checks_passed).toBe(0);
+    expect(naReward.submission_exists).toBe(false);
+
+    const allUnverified: WeekGradeLike = {
+      ticket_id: 'T1',
+      solved: false,
+      f2p: { passed: false, failing: ['f1'], total: 1, passed_count: 0 },
+      p2p: { new_failures: [], deleted: [], unverified: ['p1', 'p2'], baseline_size: 2 },
+      diff_files: ['a.ts'],
+    };
+    expect(computeWeekTrajectory([], allUnverified, 'T1').retention_rate).toBeNull();
   });
 
   test('composeOverride & startComposeHarness apply symmetric floor-vs-3x limits and inspect OOMKilled via fake docker', () => {

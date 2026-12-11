@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import shlex
 import tempfile
 import time
@@ -212,10 +213,31 @@ def _apply_resource_limits(
     return tmp
 
 
+def _write_json_nofollow(path: Path, payload: dict[str, Any]) -> None:
+    """Write JSON to a host-owned path without ever following a symlink."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if path.is_symlink():
+            path.unlink()
+    except OSError:
+        pass
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(path), flags, 0o644)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, indent=2) + "\n")
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+
 async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, Any]:
     """Inspect Docker container OOMKilled status and effective memory/CPU caps before container removal."""
     record: dict[str, Any] = {
-        "oom_killed": False,
+        "oom_killed": None,
         "container_mem_limit_mb": None,
         "container_mem_reservation_mb": None,
         "container_cpus": None,
@@ -242,6 +264,8 @@ async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, An
             record["containers_inspected"] += 1
             if parts and parts[0].lower() == "true":
                 record["oom_killed"] = True
+            elif record["oom_killed"] is None:
+                record["oom_killed"] = False
             if len(parts) >= 2 and parts[1].isdigit() and int(parts[1]) > 0:
                 record["container_mem_limit_mb"] = round(int(parts[1]) / (1024 * 1024))
             if len(parts) >= 3 and parts[2].isdigit() and int(parts[2]) > 0:
@@ -360,11 +384,11 @@ class BlocklistDockerEnvironment(DockerEnvironment):
                     cids = [line.strip() for line in out_b.decode("utf-8", errors="replace").splitlines() if line.strip()]
             record = await _inspect_container_infra(cids)
         except Exception as exc:
-            record = {"oom_killed": False, "container_mem_limit_mb": None, "container_mem_reservation_mb": None, "container_cpus": None, "inspect_error": str(exc)[:300]}
+            record = {"oom_killed": None, "container_mem_limit_mb": None, "container_mem_reservation_mb": None, "container_cpus": None, "containers_inspected": 0, "inspect_error": str(exc)[:300]}
         try:
-            out_path = Path(self.trial_paths.agent_dir) / CONTAINER_INFRA_FILE
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(record, indent=2) + "\n")
+            # Write to host-only trial_dir (never agent-writable agent_dir / /logs/agent) with O_NOFOLLOW.
+            out_dir = getattr(self.trial_paths, "trial_dir", None) or Path(self.trial_paths.agent_dir).parent
+            _write_json_nofollow(Path(out_dir) / CONTAINER_INFRA_FILE, record)
         except Exception:
             pass
 

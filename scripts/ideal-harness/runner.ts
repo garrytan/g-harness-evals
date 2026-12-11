@@ -961,6 +961,8 @@ export async function gradeTaskInContainer(
     });
 
     child.on('close', (code) => {
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       void (async () => {
         let oom = false;
         try {

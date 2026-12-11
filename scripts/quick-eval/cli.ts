@@ -18,7 +18,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { auditReasoningLimits, resolveReasoningTimeoutSec } from '../../runner/infra.ts';
+import { auditReasoningLimits, resolveReasoningMaxOutputTokens, resolveReasoningTimeoutSec } from '../../runner/infra.ts';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -220,7 +220,7 @@ export function parseQuickEvalArgs(argv: readonly string[]): ParsedCliArgs {
     throw new CliUsageError(modelCheck.error!);
   }
 
-  let maxOutputTokens = isMock ? DEFAULT_MOCK_MAX_OUTPUT_TOKENS : DEFAULT_LIVE_MAX_OUTPUT_TOKENS;
+  let maxOutputTokens = isMock ? DEFAULT_MOCK_MAX_OUTPUT_TOKENS : resolveReasoningMaxOutputTokens(model, DEFAULT_LIVE_MAX_OUTPUT_TOKENS);
   const rawMaxOut = values.get('--max-output-tokens');
   if (rawMaxOut !== undefined) {
     const parsedMax = Number(rawMaxOut);

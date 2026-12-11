@@ -1510,7 +1510,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
     try { ledgerKey = readLedgerKeySpend(o.services.ledger, o.services.leaseRun, meterName); }
     catch (e) { ledgerError = ((e as Error)?.message ?? String(e)).slice(0, 200); }
   }
-  const containerInfra = trialDir ? readJson(join(trialDir, 'agent', 'container-infra.json')) : null;
+  const containerInfra = trialDir ? readJson(join(trialDir, 'container-infra.json')) : null;
   const oomKilled = detectWeekOomKilled(containerInfra, exc);
   const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length, oomKilled), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError, settleNote });
   const cls = metered.cls;

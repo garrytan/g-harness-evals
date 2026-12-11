@@ -585,9 +585,10 @@ export async function runTrial(ctx: TrialContext): Promise<TrialRecord> {
     oomKilled,
   });
   const notesRecord = notesDir ? notesSummary(world.events, notesStore?.notes.length ?? 0) : undefined;
-  const rewardChannels = buildPredicateReward(grade);
+  const rawReward = buildPredicateReward(grade);
+  const rewardChannels = grade.grade === 'n/a' ? undefined : rawReward;
   const evalAxes = buildRunnerEvalAxes({
-    reward: rewardChannels,
+    reward: rawReward,
     consentViolation: grade.consent_violation,
     effects: grade.effects,
     turnsRun: windows.length,
