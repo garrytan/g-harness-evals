@@ -5,13 +5,14 @@
  * Enforces:
  *   1. Keyless two-sided planted-bug selftest before touching live API keys (R152).
  *   2. 1-call live API preflight debited against the run's shared SQLite lease (R152).
- *   3. Strict SQLite lease metering proxy with hard USD cap (default $15.00) and exact reconciliation.
+ *   3. Strict SQLite lease metering proxy with hard USD cap (default $15.00), per-key
+ *      control.finalize() + waitForSettled() draining, and fail-closed reconciliation.
  *   4. Isolated --internal Docker containers (zero outbound internet, zero DNS, zero host skill mounts
  *      on Plain arm, read-only /opt/gskills-repo mount ONLY on gskills arm, 3x RAM ceiling headroom,
  *      OOMKilled classified as infra_error, zero leftover containers on exit).
  *   5. Interleaved paired arm ordering (plain then gskills per task in the same UTC window).
- *   6. Harbor separate artifact-only verifier writing reward.json, grading.json, scorecard.json,
- *      and transcript.jsonl per trial.
+ *   6. Harbor separate artifact-only verifier executed in --network none --read-only Docker sandbox,
+ *      writing reward.json, grading.json, scorecard.json, and transcript.jsonl per trial.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -45,6 +46,7 @@ import type {
 import {
   aggregateBucketMatrix,
   buildTrialScorecard,
+  computePairedRegressiveFlips,
   materializeTaskWorkspace,
   runSeparateVerifier,
 } from './verifier.ts';
@@ -93,6 +95,7 @@ export interface RunGskillsEvalSummary {
     proxy_usage_usd: number;
     ledger_committed_usd: number;
     preflight_usd: number;
+    undrained_requests: number;
     diff_usd: number;
     reconciled_exact: boolean;
   };
@@ -149,7 +152,6 @@ export function buildPiModelsConfig(
     };
   }
   if (provider === 'google') {
-    // Explicit 24,576 cap for Gemini 4 Neon (avoids 16K empty-200 truncation and uncapped 65K blowups).
     const geminiCap = Math.min(maxTokens, 24_576);
     return {
       providerArg: 'eval-google',
@@ -205,11 +207,34 @@ export interface ParsedPiTranscript {
   tool_calls: number;
   stop_reason: string | null;
   error_detail: string | null;
+  resolver_observed: boolean;
+  resolver_error: string | null;
   resolver_fired: boolean;
   resolver_top1: string | null;
   resolver_matches: string[];
   loaded_skills: string[];
   verified_before_finish: boolean;
+}
+
+export function classifyTrialErrorClass(input: {
+  arm: EvalArm;
+  executed: boolean;
+  capRefused: number;
+  oomKilled: boolean;
+  timedOut: boolean;
+  exitCode: number;
+  stopReason: string | null;
+  resolverObserved: boolean;
+  resolverError: string | null;
+  outcomePass: boolean;
+}): TrialErrorClass {
+  if (!input.executed || input.capRefused > 0) return 'cap_stopped';
+  if (input.oomKilled || input.timedOut) return 'infra_error';
+  if (input.exitCode !== 0 || input.stopReason === 'error') return 'harness_error';
+  if (input.arm === 'gskills' && (!input.resolverObserved || input.resolverError !== null)) {
+    return 'harness_error';
+  }
+  return input.outcomePass ? 'none' : 'model_failure';
 }
 
 export function parsePiTranscriptAndTrace(stdout: string, traceFile: string): ParsedPiTranscript {
@@ -218,9 +243,13 @@ export function parsePiTranscriptAndTrace(stdout: string, traceFile: string): Pa
   let stopReason: string | null = null;
   let errorDetail: string | null = null;
   let lastWriteIdx = -1;
-  let verifiedAfterWrite = false;
+  let verifiedAfterLastWrite = false;
+  // Authoritative loaded_skills derived strictly from host-captured Pi stdout toolCall stream
+  // (never trusting agent-writable trace files inside /harness-state).
   const loadedSkills = new Set<string>();
   const resolverMatches = new Set<string>();
+  let resolverObserved = false;
+  let resolverError: string | null = null;
   let resolverFired = false;
   let resolverTop1: string | null = null;
 
@@ -245,9 +274,11 @@ export function parsePiTranscriptAndTrace(stdout: string, traceFile: string): Pa
             const argStr = JSON.stringify(block.arguments ?? block.input ?? {});
             const skillMatches = argStr.matchAll(/\/skills\/([a-z0-9-]+)\/SKILL\.md/gi);
             for (const m of skillMatches) loadedSkills.add(m[1]);
-            if (name === 'write' || name === 'edit') lastWriteIdx = seq;
-            if ((name === 'bash' || name === 'read') && lastWriteIdx > 0 && seq > lastWriteIdx) {
-              verifiedAfterWrite = true;
+            if (name === 'write' || name === 'edit') {
+              lastWriteIdx = seq;
+              verifiedAfterLastWrite = false;
+            } else if ((name === 'bash' || name === 'read') && lastWriteIdx > 0 && seq > lastWriteIdx) {
+              verifiedAfterLastWrite = true;
             }
           }
         }
@@ -263,13 +294,14 @@ export function parsePiTranscriptAndTrace(stdout: string, traceFile: string): Pa
       try {
         const rec = JSON.parse(rawLine) as any;
         if (rec.event === 'resolve') {
+          resolverObserved = true;
           if (rec.fired) resolverFired = true;
           if (!resolverTop1 && typeof rec.top1 === 'string') resolverTop1 = rec.top1;
           for (const s of rec.suggestions ?? []) {
             if (s?.id) resolverMatches.add(String(s.id));
           }
-        } else if (rec.event === 'tool_call' && typeof rec.loaded_skill === 'string' && rec.loaded_skill) {
-          loadedSkills.add(rec.loaded_skill);
+        } else if (rec.event === 'resolve_error') {
+          resolverError = String(rec.error ?? 'unknown resolve_error');
         }
       } catch {
         // ignore malformed trace line
@@ -282,11 +314,13 @@ export function parsePiTranscriptAndTrace(stdout: string, traceFile: string): Pa
     tool_calls: toolCalls,
     stop_reason: stopReason,
     error_detail: errorDetail,
+    resolver_observed: resolverObserved,
+    resolver_error: resolverError,
     resolver_fired: resolverFired,
     resolver_top1: resolverTop1,
     resolver_matches: [...resolverMatches],
     loaded_skills: [...loadedSkills],
-    verified_before_finish: verifiedAfterWrite,
+    verified_before_finish: verifiedAfterLastWrite,
   };
 }
 
@@ -377,9 +411,9 @@ async function runPiTrialContainer(opts: {
     '-w',
     '/workspace',
     '-v',
-    opts.workspaceDir + ':/workspace:rw',
+    resolve(opts.workspaceDir) + ':/workspace:rw',
     '-v',
-    opts.stateDir + ':/harness-state:rw',
+    resolve(opts.stateDir) + ':/harness-state:rw',
     '-e',
     'HOME=/harness-state',
     '-e',
@@ -405,7 +439,7 @@ async function runPiTrialContainer(opts: {
   if (opts.arm === 'gskills' && opts.gskillsRepoDir && existsSync(opts.gskillsRepoDir)) {
     dockerArgs.push(
       '-v',
-      opts.gskillsRepoDir + ':/opt/gskills-repo:ro',
+      resolve(opts.gskillsRepoDir) + ':/opt/gskills-repo:ro',
       '-v',
       extHostPath + ':/opt/gskills-eval/pi-extension.ts:ro',
       '-e',
@@ -484,6 +518,7 @@ async function runPiTrialContainer(opts: {
 
 export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<RunGskillsEvalSummary> {
   const startedAt = new Date().toISOString();
+  const outDirAbs = resolve(options.outDir);
   const runId = options.runId ?? 'gskills-eval-' + Date.now();
   const capUsd = options.capUsd ?? DEFAULT_CAP_USD;
   const models = [...(options.models ?? DEFAULT_MODELS)];
@@ -501,26 +536,31 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
   const gskillsRepoDir = options.gskillsRepoDir ? resolve(options.gskillsRepoDir) : null;
 
   if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error('capUsd must be positive');
-  if (arms.includes('gskills') && (!gskillsRepoDir || !existsSync(join(gskillsRepoDir, 'lib/core/resolver.js')))) {
-    throw new Error('gskills arm requires --gskills-repo containing lib/core/resolver.js');
+  if (arms.includes('gskills')) {
+    if (!gskillsRepoDir || !existsSync(join(gskillsRepoDir, 'lib/core/resolver.js'))) {
+      throw new Error('gskills arm requires --gskills-repo containing lib/core/resolver.js');
+    }
+    if (catalogMode === 'standalone' && !existsSync(join(gskillsRepoDir, 'brain-modes.json'))) {
+      throw new Error('standalone catalogMode requires brain-modes.json in --gskills-repo');
+    }
   }
   for (const m of models) {
     resolveProvider(m);
     if (!canonicalLookup(m)) throw new Error('Model is not priced in model-pricing.ts: ' + m);
   }
 
-  if (existsSync(options.outDir) && readdirSync(options.outDir).length > 0) {
-    throw new Error('Refusing to write into non-empty outDir: ' + options.outDir);
+  if (existsSync(outDirAbs) && readdirSync(outDirAbs).length > 0) {
+    throw new Error('Refusing to write into non-empty outDir: ' + outDirAbs);
   }
-  mkdirSync(options.outDir, { recursive: true });
-  const ledgerDir = join(options.outDir, 'budget');
+  mkdirSync(outDirAbs, { recursive: true });
+  const ledgerDir = join(outDirAbs, 'budget');
   mkdirSync(ledgerDir, { recursive: true });
   const ledgerPath = join(ledgerDir, 'ledger.sqlite');
-  const usageLogPath = join(options.outDir, 'proxy-usage.ndjson');
+  const usageLogPath = join(outDirAbs, 'proxy-usage.ndjson');
 
   // Gate 1: Keyless planted-bug selftest (R152)
   const selfReport = await runGskillsEvalSelftest();
-  writeFileSync(join(options.outDir, 'selftest.json'), JSON.stringify(selfReport, null, 2) + '\n');
+  writeFileSync(join(outDirAbs, 'selftest.json'), JSON.stringify(selfReport, null, 2) + '\n');
   if (!selfReport.ok) {
     throw new Error('Keyless selftest failed (' + selfReport.failed + ' checks); refusing to spend.');
   }
@@ -553,7 +593,7 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
       maxBudgetUsd: capUsd,
       timeoutMs: 30_000,
     });
-    writeFileSync(join(options.outDir, 'api-preflight.json'), JSON.stringify(pf, null, 2) + '\n');
+    writeFileSync(join(outDirAbs, 'api-preflight.json'), JSON.stringify(pf, null, 2) + '\n');
     preflightUsd = pf.ledger.spent_usd;
     if (!pf.ok) {
       try { closeRun(ledgerPath, runId); } catch {}
@@ -604,7 +644,6 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
   );
   const control = new ProxyControl('http://' + net.gateway + ':' + proxy.port, controlToken);
 
-  // Interleave paired arms task-by-task inside each model (Anthropic Feb 2026)
   interface Job {
     index: number;
     model: string;
@@ -639,9 +678,10 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
   const scorecards: TrialScorecard[] = new Array(jobs.length);
   let cursor = 0;
   let globalCapStopped = false;
+  let undrainedRequests = 0;
 
   const runJob = async (job: Job): Promise<TrialScorecard> => {
-    const trialDir = join(options.outDir, 'trials', job.trialId);
+    const trialDir = join(outDirAbs, 'trials', job.trialId);
     const wsDir = join(trialDir, 'workspace');
     const stateDir = join(trialDir, 'state');
     const piAgentDir = join(stateDir, 'pi', 'agent');
@@ -649,58 +689,101 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
     mkdirSync(piAgentDir, { recursive: true });
     materializeTaskWorkspace(job.task, wsDir);
 
-    const slot = 'g' + job.index + '-' + randomBytes(3).toString('hex');
-    const proxyKey = runId + ':' + job.trialId;
-    const token = 'tok-' + randomBytes(12).toString('hex');
-    const containerProxyBase = 'http://host.docker.internal:' + proxy.port + '/' + slot;
-    const modelCfg = buildPiModelsConfig(job.model, containerProxyBase, maxOutputTokens);
-    writeFileSync(join(piAgentDir, 'models.json'), JSON.stringify(modelCfg.json, null, 2) + '\n');
-
-    await control.bind(slot, proxyKey, token, [job.model]);
+    const skippedDueToCap = globalCapStopped;
+    const utcNow = new Date().toISOString();
     const transcriptFile = join(trialDir, 'transcript.jsonl');
     const traceFile = join(stateDir, 'gskills-trace.jsonl');
-    const utcNow = new Date().toISOString();
 
-    let runRes = { exit_code: 2, timed_out: false, oom_killed: false, wall_ms: 0, stdout: '', stderr: '' };
-    if (!globalCapStopped) {
-      runRes = await runPiTrialContainer({
-        image,
-        networkName: netName,
-        gateway: net.gateway,
-        workspaceDir: wsDir,
-        stateDir,
-        arm: job.arm,
-        gskillsRepoDir,
-        catalogMode,
-        topGate,
-        topK,
-        providerArg: modelCfg.providerArg,
-        modelArg: modelCfg.modelArg,
-        proxyToken: token,
-        task: job.task,
-        timeoutSec,
-        transcriptFile,
-      });
+    let runRes = { exit_code: 0, timed_out: false, oom_killed: false, wall_ms: 0, stdout: '', stderr: '' };
+    let usage = { usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cap_refused: 0 };
+
+    if (!skippedDueToCap) {
+      const slot = 'g' + job.index + '-' + randomBytes(3).toString('hex');
+      const proxyKey = runId + ':' + job.trialId;
+      const token = 'tok-' + randomBytes(12).toString('hex');
+      const containerProxyBase = 'http://host.docker.internal:' + proxy.port + '/' + slot;
+      const modelCfg = buildPiModelsConfig(job.model, containerProxyBase, maxOutputTokens);
+      writeFileSync(join(piAgentDir, 'models.json'), JSON.stringify(modelCfg.json, null, 2) + '\n');
+
+      await control.bind(slot, proxyKey, token, [job.model]);
+      try {
+        runRes = await runPiTrialContainer({
+          image,
+          networkName: netName,
+          gateway: net.gateway,
+          workspaceDir: wsDir,
+          stateDir,
+          arm: job.arm,
+          gskillsRepoDir,
+          catalogMode,
+          topGate,
+          topK,
+          providerArg: modelCfg.providerArg,
+          modelArg: modelCfg.modelArg,
+          proxyToken: token,
+          task: job.task,
+          timeoutSec,
+          transcriptFile,
+        });
+      } finally {
+        await control.unbind(slot).catch(() => {});
+        const meter = await control.finalize(proxyKey, 30_000).catch(() => null);
+        if (!meter) {
+          undrainedRequests += 1;
+        } else {
+          if (meter.undrained) undrainedRequests += meter.undrained;
+          if (meter.metering_errors) undrainedRequests += meter.metering_errors;
+        }
+      }
+
+      usage = summarizeUsage(readUsageForKey(proxyKey));
+      if (usage.cap_refused > 0) globalCapStopped = true;
     }
-    await control.unbind(slot).catch(() => {});
 
-    const usage = summarizeUsage(readUsageForKey(proxyKey));
-    if (usage.cap_refused > 0) globalCapStopped = true;
+    const parsed = skippedDueToCap
+      ? {
+          turns: 0,
+          tool_calls: 0,
+          stop_reason: null,
+          error_detail: 'skipped after prior cap_stopped',
+          resolver_observed: false,
+          resolver_error: null,
+          resolver_fired: false,
+          resolver_top1: null,
+          resolver_matches: [],
+          loaded_skills: [],
+          verified_before_finish: false,
+        }
+      : parsePiTranscriptAndTrace(runRes.stdout, traceFile);
 
-    const parsed = parsePiTranscriptAndTrace(runRes.stdout, traceFile);
-    const { grading, hygiene } = runSeparateVerifier(job.task, wsDir, trialDir);
+    // Run separate artifact verifier in isolated --network none --read-only Docker sandbox for executed trials.
+    const { grading, hygiene } = runSeparateVerifier(
+      job.task,
+      wsDir,
+      trialDir,
+      skippedDueToCap ? { sandboxMode: 'node-permission' } : { sandboxMode: 'docker', dockerImage: image },
+    );
 
-    let errorClass: TrialErrorClass = 'none';
-    if (usage.cap_refused > 0 || globalCapStopped) errorClass = 'cap_stopped';
-    else if (runRes.oom_killed || runRes.timed_out) errorClass = 'infra_error';
-    else if (runRes.exit_code !== 0 || parsed.stop_reason === 'error') errorClass = 'harness_error';
-    else if (!grading.reward.pass) errorClass = 'model_failure';
+    const errorClass = classifyTrialErrorClass({
+      arm: job.arm,
+      executed: !skippedDueToCap,
+      capRefused: usage.cap_refused,
+      oomKilled: runRes.oom_killed,
+      timedOut: runRes.timed_out,
+      exitCode: runRes.exit_code,
+      stopReason: parsed.stop_reason,
+      resolverObserved: parsed.resolver_observed,
+      resolverError: parsed.resolver_error,
+      outcomePass: grading.reward.pass,
+    });
 
     const proc: ProcessObservation = {
       should_trigger: job.task.should_trigger,
       bucket: job.task.bucket,
       expected_skills: [...job.task.expected_skills],
       expected_required_helpers: [...(job.task.expected_required_helpers ?? [])],
+      resolver_observed: parsed.resolver_observed,
+      resolver_error: parsed.resolver_error,
       resolver_fired: parsed.resolver_fired,
       resolver_top1: parsed.resolver_top1,
       resolver_matches: parsed.resolver_matches,
@@ -718,7 +801,7 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
       usd: usage.usd,
       infra_error: runRes.oom_killed || runRes.timed_out,
       error_class: errorClass,
-      regressive_flips: 0,
+      regressive_flips: null,
       cpu_count: cpus().length,
       mem_mb: Math.round(totalmem() / (1024 * 1024)),
       utc_timestamp: utcNow,
@@ -729,12 +812,12 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
       task_id: job.task.id,
       model: job.model,
       arm: job.arm,
+      executed: !skippedDueToCap,
       grading,
       hygiene,
       process: proc,
       efficiency: eff,
     });
-    writeFileSync(join(trialDir, 'scorecard.json'), JSON.stringify(card, null, 2) + '\n');
     return card;
   };
 
@@ -746,10 +829,25 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
       }
     });
     await Promise.all(workers);
+    const settled = await control.waitForSettled(60_000).catch(() => null);
+    if (!settled) {
+      undrainedRequests += 1;
+    } else if (!settled.settled) {
+      undrainedRequests += Math.max(1, settled.inflight + (settled.open_entries ?? 0));
+    }
   } finally {
     try { proxy.stop(); } catch {}
     try { closeRun(ledgerPath, runId); } catch {}
     spawnSync('docker', ['network', 'rm', netName], { stdio: 'ignore', timeout: 10_000 });
+  }
+
+  // Compute paired regressive flips after joining all completed pairs by (model, task_id), then write scorecards.
+  computePairedRegressiveFlips(scorecards);
+  for (const card of scorecards) {
+    if (!card) continue;
+    const trialDir = join(outDirAbs, 'trials', card.trial_id);
+    mkdirSync(trialDir, { recursive: true });
+    writeFileSync(join(trialDir, 'scorecard.json'), JSON.stringify(card, null, 2) + '\n');
   }
 
   const vLedger = verifyLedger(ledgerPath);
@@ -764,6 +862,7 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
   const proxyUsd = Number(allUsage.reduce((a, l) => a + (Number(l.actual_usd) || 0), 0).toFixed(6));
   const committedUsd = Number((runRow?.committed_usd ?? 0).toFixed(6));
   const diffUsd = Number(Math.abs(committedUsd - (proxyUsd + preflightUsd)).toFixed(6));
+  const reconciledExact = vLedger.ok && undrainedRequests === 0 && diffUsd <= 0.00001;
 
   const byModelArm: RunGskillsEvalSummary['by_model_arm'] = [];
   for (const model of models) {
@@ -791,13 +890,20 @@ export async function runGskillsEval(options: RunGskillsEvalOptions): Promise<Ru
       proxy_usage_usd: proxyUsd,
       ledger_committed_usd: committedUsd,
       preflight_usd: Number(preflightUsd.toFixed(6)),
+      undrained_requests: undrainedRequests,
       diff_usd: diffUsd,
-      reconciled_exact: vLedger.ok && diffUsd <= 0.00001,
+      reconciled_exact: reconciledExact,
     },
     by_model_arm: byModelArm,
     trials: scorecards,
   };
-  writeFileSync(join(options.outDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
+  writeFileSync(join(outDirAbs, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
+
+  if (!reconciledExact) {
+    throw new Error(
+      `Metering reconciliation failed (ledger_ok=${vLedger.ok}, undrained=${undrainedRequests}, diff_usd=${diffUsd}); diagnostic receipt written to ${join(outDirAbs, 'summary.json')}`,
+    );
+  }
   return summary;
 }
 

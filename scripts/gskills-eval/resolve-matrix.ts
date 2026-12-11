@@ -184,7 +184,10 @@ function syncSkillView(repoDir: string, viewDir: string, mode: 'standalone' | 'a
   const bmPath = join(repoDir, 'brain-modes.json');
   let slugs: string[] = [];
 
-  if (mode === 'standalone' && existsSync(bmPath)) {
+  if (mode === 'standalone') {
+    if (!existsSync(bmPath)) {
+      throw new Error('standalone mode requires brain-modes.json in gskills repo: ' + repoDir);
+    }
     const raw = JSON.parse(readFileSync(bmPath, 'utf8')) as {
       skills?: Record<string, string | { brain_mode?: string }>;
     } & Record<string, string | { brain_mode?: string }>;

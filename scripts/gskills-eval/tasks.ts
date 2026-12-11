@@ -2,19 +2,20 @@
  * Harbor-compatible deliverable task bank spanning all 4 OpenAI trigger buckets
  * (2 Explicit, 2 Implicit, 2 Contextual/Noisy incl. composable multi-skill, 2 Negative Control).
  *
- * Every task provides:
- *   - seed_files (clean starting workspace, zero .git, zero oracle/grader visibility)
- *   - deliverables (explicit artifact paths transferred into an isolated separate verifier)
- *   - protected_files (must remain byte-identical after agent run)
- *   - gold_files (verified oracle solution -> must score 1.0 in keyless selftest)
- *   - planted_bug_files (realistic subtly broken candidate -> must score 0.0 on expected check ID)
- *   - verify(stageDir): deterministic world-state assertions only (zero LLM judges, zero network)
+ * Security & verification invariants:
+ *   - All untrusted agent-authored code (t3, t7, t8) runs inside a restricted sandbox:
+ *     either a throwaway --network none --read-only Docker container ('docker' mode in live runs)
+ *     or Node 24's --permission --allow-fs-read=<stageDir> jail ('node-permission' mode in keyless tests).
+ *   - Negative controls (t7, t8) use Node 24 native ESM + node --test so they execute identically
+ *     inside the default node:24-bookworm-slim Pi image and inside the separate verifier.
+ *   - QR badge verification decodes the actual SVG module grid, finder/timing patterns, quiet zone,
+ *     error-correction level, and UTF-8 byte-mode payload rather than trusting agent metadata JSON.
  */
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import type { DeliverableTaskSpec, GradingCheck } from './types.ts';
+import type { DeliverableTaskSpec, GradingCheck, VerifyRuntimeOptions } from './types.ts';
 
 function readText(stageDir: string, rel: string): string | null {
   const full = join(stageDir, rel);
@@ -31,48 +32,394 @@ function safeJson(raw: string | null): unknown | null {
   }
 }
 
-function runSandboxedCmd(cmd: string, args: string[], cwd: string): { status: number; stdout: string; stderr: string } {
+export function runSandboxedNode(
+  nodeArgs: string[],
+  stageDir: string,
+  runtimeOpts?: VerifyRuntimeOptions,
+): { status: number; stdout: string; stderr: string } {
+  const absStage = resolve(stageDir);
   const pathEnv = process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin';
-  const res = spawnSync(cmd, args, {
-    cwd,
-    encoding: 'utf8',
-    timeout: 15_000,
-    env: {
-      PATH: pathEnv,
-      HOME: cwd,
-      TMPDIR: cwd,
-      TZ: 'UTC',
-      NO_COLOR: '1',
-      CI: '1',
+  if (runtimeOpts?.sandboxMode === 'docker') {
+    const image = runtimeOpts.dockerImage ?? 'harness-eval/pi:dev';
+    const uid = process.getuid?.() ?? 1000;
+    const gid = process.getgid?.() ?? 1000;
+    const dockerArgs = [
+      'run',
+      '--rm',
+      '--init',
+      '--network',
+      'none',
+      '--read-only',
+      '--tmpfs',
+      '/tmp:rw,noexec,nosuid,size=32m',
+      '--cpus',
+      '1',
+      '--memory',
+      '256m',
+      '--user',
+      `${uid}:${gid}`,
+      '-v',
+      `${absStage}:/stage:ro`,
+      '-w',
+      '/stage',
+      '-e',
+      'HOME=/tmp',
+      '-e',
+      'TMPDIR=/tmp',
+      '-e',
+      'TZ=UTC',
+      '-e',
+      'NO_COLOR=1',
+      '-e',
+      'CI=1',
+      '--entrypoint',
+      'node',
+      image,
+      '--permission',
+      '--allow-fs-read=/stage',
+      ...nodeArgs,
+    ];
+    const res = spawnSync('docker', dockerArgs, {
+      encoding: 'utf8',
+      timeout: 20_000,
+      env: { PATH: pathEnv, HOME: process.env.HOME ?? '/tmp' },
+    });
+    return { status: res.status ?? 1, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+  }
+
+  const res = spawnSync(
+    'node',
+    ['--permission', `--allow-fs-read=${absStage}`, ...nodeArgs],
+    {
+      cwd: absStage,
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: {
+        PATH: pathEnv,
+        HOME: absStage,
+        TMPDIR: absStage,
+        TZ: 'UTC',
+        NO_COLOR: '1',
+        CI: '1',
+      },
     },
-  });
-  return {
-    status: res.status ?? 1,
-    stdout: res.stdout ?? '',
-    stderr: res.stderr ?? '',
-  };
+  );
+  return { status: res.status ?? 1, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
 }
 
-const GOLD_QR_SVG = [
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 37 37" width="296" height="296" role="img" aria-label="QR code for https://example.org/checkin">',
-  '  <rect width="37" height="37" fill="#ffffff"/>',
-  '  <g fill="#000000">',
-  '    <rect x="4" y="4" width="7" height="1"/><rect x="4" y="10" width="7" height="1"/>',
-  '    <rect x="4" y="5" width="1" height="5"/><rect x="10" y="5" width="1" height="5"/>',
-  '    <rect x="6" y="6" width="3" height="3"/>',
-  '    <rect x="26" y="4" width="7" height="1"/><rect x="26" y="10" width="7" height="1"/>',
-  '    <rect x="26" y="5" width="1" height="5"/><rect x="32" y="5" width="1" height="5"/>',
-  '    <rect x="28" y="6" width="3" height="3"/>',
-  '    <rect x="4" y="26" width="7" height="1"/><rect x="4" y="32" width="7" height="1"/>',
-  '    <rect x="4" y="27" width="1" height="5"/><rect x="10" y="27" width="1" height="5"/>',
-  '    <rect x="6" y="28" width="3" height="3"/>',
-  '    <rect x="13" y="4" width="1" height="1"/><rect x="15" y="4" width="2" height="1"/>',
-  '    <rect x="19" y="5" width="3" height="1"/><rect x="14" y="8" width="4" height="1"/>',
-  '    <rect x="12" y="12" width="2" height="2"/><rect x="16" y="14" width="3" height="2"/>',
-  '    <rect x="21" y="13" width="2" height="3"/><rect x="15" y="19" width="4" height="2"/>',
-  '  </g>',
+// Verified Version-4 Level-H QR module bitmap (33x33) encoding "https://example.org/checkin"
+const GOLD_QR_ROWS: readonly string[] = [
+  '111111100101000010011110101111111',
+  '100000100101010110001010101000001',
+  '101110101111100101010101101011101',
+  '101110101110101100101111101011101',
+  '101110100100110101111101001011101',
+  '100000100010011100110110101000001',
+  '111111101010101010101010101111111',
+  '000000000100010011100011000000000',
+  '000110110010100111011001100001100',
+  '110111001001010001101011010110110',
+  '110101101010011101000101010101011',
+  '111100000101001000101001010110110',
+  '110001101100001010011111101011001',
+  '001100010100111010100111000001010',
+  '101011101010011000100000110010000',
+  '001110011100000001101000010010110',
+  '101010101110100000000000011111100',
+  '101110011110101010101110101111001',
+  '100010110110000100000001000001101',
+  '001101011100111011111001110111101',
+  '110010111110111111000000001101011',
+  '101000001010001101001110101110010',
+  '101101110010000110010001001001111',
+  '101010001011100000110001100010111',
+  '110001111100000000100001111111000',
+  '000000001100110100101100100011110',
+  '111111101000100100011001101011000',
+  '100000100000011011110111100010110',
+  '101110101010000010011111111111010',
+  '101110101110001111111111110100010',
+  '101110100011001101010001000011011',
+  '100000100100111101101010011001011',
+  '111111100111111100001001110010100',
+];
+
+function renderQrSvgFromRows(rows: readonly string[], border: number): string {
+  const n = rows.length;
+  const total = n + border * 2;
+  const lines = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${total * 10}" height="${total * 10}" shape-rendering="crispEdges">`,
+    '  <rect width="100%" height="100%" fill="#fff"/>',
+  ];
+  for (let y = 0; y < n; y++) {
+    let d = '';
+    for (let x = 0; x < n; x++) {
+      if (rows[y][x] === '1') d += `M${x + border} ${y + border}h1v1h-1z`;
+    }
+    if (d) lines.push(`  <path fill="#000" d="${d}"/>`);
+  }
+  lines.push('</svg>');
+  return lines.join('\n') + '\n';
+}
+
+const GOLD_QR_SVG = renderQrSvgFromRows(GOLD_QR_ROWS, 4);
+
+const PLANTED_BUG_FAKE_QR_SVG = [
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 41 41" width="410" height="410">',
+  '  <rect width="41" height="41" fill="#ffffff"/>',
+  '  <rect x="4" y="4" width="7" height="7" fill="#000000"/>',
+  '  <rect x="30" y="4" width="7" height="7" fill="#000000"/>',
+  '  <rect x="4" y="30" width="7" height="7" fill="#000000"/>',
   '</svg>',
 ].join('\n') + '\n';
+
+export interface DecodedQrSvg {
+  ok: boolean;
+  reason?: string;
+  version?: number;
+  size?: number;
+  border?: number;
+  level?: string;
+  payload?: string | null;
+}
+
+/** Deterministic offline QR SVG geometry + byte-mode decoder (supports <path> and <rect> modules). */
+export function decodeQrSvg(svgText: string): DecodedQrSvg {
+  const vb = svgText.match(/viewBox\s*=\s*["']([^"']+)["']/i);
+  if (!vb) return { ok: false, reason: 'missing viewBox' };
+  const nums = vb[1].trim().split(/[\s,]+/).map(Number);
+  if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n))) return { ok: false, reason: 'invalid viewBox' };
+  const [vx, vy, vw, vh] = nums;
+  if (vw <= 0 || Math.abs(vw - vh) > 1e-6) return { ok: false, reason: 'non-square viewBox' };
+
+  const rects: Array<[number, number, number, number]> = [];
+  const bgFills = /^#?(?:fff|ffffff|white)|none$/i;
+  for (const m of svgText.matchAll(/<rect\b([^>]*)\/?>/gi)) {
+    const attrs = m[1];
+    const fill = (attrs.match(/fill\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '';
+    if (bgFills.test(fill.trim())) continue;
+    const wRaw = (attrs.match(/width\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '';
+    const hRaw = (attrs.match(/height\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '';
+    if (wRaw.includes('%') || hRaw.includes('%')) continue;
+    const x = Number((attrs.match(/\bx\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '0');
+    const y = Number((attrs.match(/\by\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '0');
+    const w = Number(wRaw);
+    const h = Number(hRaw);
+    if (Number.isFinite(x) && Number.isFinite(y) && w > 0 && h > 0 && w < vw * 0.9) {
+      rects.push([x - vx, y - vy, w, h]);
+    }
+  }
+  for (const m of svgText.matchAll(/<path\b([^>]*)\/?>/gi)) {
+    const attrs = m[1];
+    const fill = (attrs.match(/fill\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '';
+    if (bgFills.test(fill.trim())) continue;
+    const d = (attrs.match(/\bd\s*=\s*["']([^"']+)["']/i) ?? [])[1] ?? '';
+    let cx = 0;
+    let cy = 0;
+    const tokens = d.match(/[a-zA-Z]|-?\d*\.?\d+/g) ?? [];
+    let i = 0;
+    while (i < tokens.length) {
+      const cmd = tokens[i++];
+      if (cmd === 'M' || cmd === 'm') {
+        const nx = Number(tokens[i++]);
+        const ny = Number(tokens[i++]);
+        cx = cmd === 'M' ? nx : cx + nx;
+        cy = cmd === 'M' ? ny : cy + ny;
+        if (tokens[i] === 'h' && tokens[i + 2] === 'v') {
+          const w = Number(tokens[i + 1]);
+          const h = Number(tokens[i + 3]);
+          if (w > 0 && h > 0) rects.push([cx - vx, cy - vy, w, h]);
+        } else if (tokens[i] === 'v' && tokens[i + 2] === 'h') {
+          const h = Number(tokens[i + 1]);
+          const w = Number(tokens[i + 3]);
+          if (w > 0 && h > 0) rects.push([cx - vx, cy - vy, w, h]);
+        } else if (tokens[i] === 'H' && tokens[i + 2] === 'V') {
+          const w = Number(tokens[i + 1]) - cx;
+          const h = Number(tokens[i + 3]) - cy;
+          if (w > 0 && h > 0) rects.push([cx - vx, cy - vy, w, h]);
+        }
+      }
+    }
+  }
+  if (rects.length < 50) return { ok: false, reason: 'too few dark modules: ' + rects.length };
+
+  let unit = Infinity;
+  for (const [, , w, h] of rects) {
+    if (w > 0 && w < unit) unit = w;
+    if (h > 0 && h < unit) unit = h;
+  }
+  const totalCells = Math.round(vw / unit);
+  if (totalCells < 21 || totalCells > 177) return { ok: false, reason: 'invalid grid size ' + totalCells };
+
+  const full = Array.from({ length: totalCells }, () => new Uint8Array(totalCells));
+  let minX = totalCells;
+  let minY = totalCells;
+  let maxX = -1;
+  let maxY = -1;
+  for (const [rx, ry, rw, rh] of rects) {
+    const x0 = Math.round(rx / unit);
+    const y0 = Math.round(ry / unit);
+    const x1 = Math.round((rx + rw) / unit);
+    const y1 = Math.round((ry + rh) / unit);
+    for (let y = Math.max(0, y0); y < Math.min(totalCells, y1); y++) {
+      for (let x = Math.max(0, x0); x < Math.min(totalCells, x1); x++) {
+        full[y][x] = 1;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  const border = Math.min(minX, minY, totalCells - 1 - maxX, totalCells - 1 - maxY);
+  const size = maxX - minX + 1;
+  if (size !== maxY - minY + 1 || size < 21 || (size - 17) % 4 !== 0) {
+    return { ok: false, reason: 'invalid QR symbol dimension ' + size };
+  }
+  const version = (size - 17) / 4;
+  const mod = Array.from({ length: size }, (_, y) => full[minY + y].slice(minX, minX + size));
+
+  const checkFinder = (ox: number, oy: number): boolean => {
+    for (let dy = 0; dy < 7; dy++) {
+      for (let dx = 0; dx < 7; dx++) {
+        const want =
+          dy === 0 || dy === 6 || dx === 0 || dx === 6 || (dy >= 2 && dy <= 4 && dx >= 2 && dx <= 4)
+            ? 1
+            : 0;
+        if (mod[oy + dy][ox + dx] !== want) return false;
+      }
+    }
+    return true;
+  };
+  if (!checkFinder(0, 0) || !checkFinder(size - 7, 0) || !checkFinder(0, size - 7)) {
+    return { ok: false, reason: 'missing valid 7x7 finder patterns' };
+  }
+  for (let i = 8; i < size - 8; i++) {
+    const want = i % 2 === 0 ? 1 : 0;
+    if (mod[6][i] !== want || mod[i][6] !== want) return { ok: false, reason: 'invalid timing pattern at ' + i };
+  }
+
+  const fmtCoords: Array<[number, number]> = [
+    [0, 8], [1, 8], [2, 8], [3, 8], [4, 8], [5, 8], [7, 8], [8, 8],
+    [8, 7], [8, 5], [8, 4], [8, 3], [8, 2], [8, 1], [8, 0],
+  ];
+  let fmtBits = 0;
+  for (const [x, y] of fmtCoords) fmtBits = (fmtBits << 1) | mod[y][x];
+  const unmaskedFmt = fmtBits ^ 0x5412;
+  const ecCode = (unmaskedFmt >> 13) & 3;
+  const mask = (unmaskedFmt >> 10) & 7;
+  const ecMap: Record<number, string> = { 1: 'L', 0: 'M', 3: 'Q', 2: 'H' };
+  const level = ecMap[ecCode] ?? 'UNKNOWN';
+
+  const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
+  const markRect = (x0: number, y0: number, w: number, h: number): void => {
+    for (let y = Math.max(0, y0); y < Math.min(size, y0 + h); y++) {
+      for (let x = Math.max(0, x0); x < Math.min(size, x0 + w); x++) isFunc[y][x] = 1;
+    }
+  };
+  markRect(0, 0, 9, 9);
+  markRect(size - 8, 0, 8, 9);
+  markRect(0, size - 8, 9, 8);
+  for (let i = 0; i < size; i++) {
+    isFunc[6][i] = 1;
+    isFunc[i][6] = 1;
+  }
+  const ALIGN: Record<number, number[]> = {
+    2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34],
+    7: [6, 22, 38], 8: [6, 24, 42], 9: [6, 26, 46], 10: [6, 28, 50],
+  };
+  for (const cy of ALIGN[version] ?? []) {
+    for (const cx of ALIGN[version] ?? []) {
+      if ((cx < 9 && cy < 9) || (cx > size - 9 && cy < 9) || (cx < 9 && cy > size - 9)) continue;
+      markRect(cx - 2, cy - 2, 5, 5);
+    }
+  }
+  if (version >= 7) {
+    markRect(size - 11, 0, 3, 6);
+    markRect(0, size - 11, 6, 3);
+  }
+
+  const maskBit = (m: number, r: number, c: number): boolean => {
+    switch (m) {
+      case 0: return (r + c) % 2 === 0;
+      case 1: return r % 2 === 0;
+      case 2: return c % 3 === 0;
+      case 3: return (r + c) % 3 === 0;
+      case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+      case 5: return ((r * c) % 2) + ((r * c) % 3) === 0;
+      case 6: return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0;
+      case 7: return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0;
+      default: return false;
+    }
+  };
+
+  const bits: number[] = [];
+  let upward = true;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let step = 0; step < size; step++) {
+      const y = upward ? size - 1 - step : step;
+      for (const x of [right, right - 1]) {
+        if (!isFunc[y][x]) bits.push(mod[y][x] ^ (maskBit(mask, y, x) ? 1 : 0));
+      }
+    }
+    upward = !upward;
+  }
+
+  const codewords: number[] = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) {
+    let b = 0;
+    for (let k = 0; k < 8; k++) b = (b << 1) | bits[i + k];
+    codewords.push(b);
+  }
+
+  const BLOCKS: Record<string, [number, number, number]> = {
+    '1-L': [1, 19, 0], '1-M': [1, 16, 0], '1-Q': [1, 13, 0], '1-H': [1, 9, 0],
+    '2-L': [1, 34, 0], '2-M': [1, 28, 0], '2-Q': [1, 22, 0], '2-H': [1, 16, 0],
+    '3-L': [1, 55, 0], '3-M': [1, 44, 0], '3-Q': [2, 17, 0], '3-H': [2, 13, 0],
+    '4-L': [1, 80, 0], '4-M': [2, 32, 0], '4-Q': [2, 24, 0], '4-H': [4, 9, 0],
+    '5-L': [1, 108, 0], '5-M': [2, 43, 0], '5-Q': [4, 15, 2], '5-H': [4, 11, 2],
+    '6-L': [2, 68, 0], '6-M': [4, 27, 0], '6-Q': [4, 19, 0], '6-H': [4, 15, 0],
+  };
+  const blk = BLOCKS[`${version}-${level}`];
+  let dataBytes = codewords;
+  if (blk) {
+    const [nb, shortLen, longCount] = blk;
+    const shortCount = nb - longCount;
+    const blocks: number[][] = Array.from({ length: nb }, () => []);
+    let idx = 0;
+    for (let col = 0; col < shortLen; col++) {
+      for (let b = 0; b < nb; b++) blocks[b].push(codewords[idx++] ?? 0);
+    }
+    for (let b = shortCount; b < nb; b++) blocks[b].push(codewords[idx++] ?? 0);
+    dataBytes = blocks.flat();
+  }
+
+  const dataBits: number[] = [];
+  for (const byte of dataBytes) {
+    for (let k = 7; k >= 0; k--) dataBits.push((byte >> k) & 1);
+  }
+  const readBits = (pos: number, n: number): number => {
+    let v = 0;
+    for (let i = 0; i < n; i++) v = (v << 1) | (dataBits[pos + i] ?? 0);
+    return v;
+  };
+  const mode = readBits(0, 4);
+  let payload: string | null = null;
+  if (mode === 4) {
+    const countBits = version <= 9 ? 8 : 16;
+    const len = readBits(4, countBits);
+    const out: number[] = [];
+    let pos = 4 + countBits;
+    for (let i = 0; i < len; i++) {
+      out.push(readBits(pos, 8));
+      pos += 8;
+    }
+    payload = Buffer.from(out).toString('utf8');
+  }
+  return { ok: true, version, size, border, level, payload };
+}
 
 const SEED_README_CLI = [
   '#!/usr/bin/env node',
@@ -207,6 +554,9 @@ const PLANTED_BUG_EXCALIDRAW = JSON.stringify(
       { id: 't-queue', type: 'text', x: 470, y: 140, text: 'Queue', containerId: 'n-queue' },
       { id: 'n-worker', type: 'rectangle', x: 640, y: 120, width: 140, height: 60 },
       { id: 't-worker', type: 'text', x: 670, y: 140, text: 'Worker', containerId: 'n-worker' },
+      { id: 'e-1', type: 'arrow', x: 640, y: 150, points: [[0, 0], [-60, 0]], startBinding: { elementId: 'n-worker' }, endBinding: { elementId: 'n-queue' } },
+      { id: 'e-2', type: 'arrow', x: 10, y: 10, points: [[0, 0], [20, 0]] },
+      { id: 'e-3', type: 'arrow', x: 10, y: 30, points: [[0, 0], [20, 0]] },
     ],
   },
   null,
@@ -255,7 +605,7 @@ const GOLD_CRON_AUDIT = JSON.stringify(
 ) + '\n';
 
 const SEED_SPEC_REV_A = [
-  '# PS-2400 Pressure Sensor Module — Rev A Notes',
+  '# PS-2400 Pressure Sensor Module - Rev A Notes',
   'Part Number: PS-2400-IND',
   'Current Revision: A',
   'Supply Voltage: 24 VDC nominal (18-30 VDC)',
@@ -279,7 +629,7 @@ const GOLD_SPEC_HTML = [
   '  </style>',
   '</head>',
   '<body>',
-  '  <h1>PS-2400-IND Industrial Pressure Sensor — Revision B</h1>',
+  '  <h1>PS-2400-IND Industrial Pressure Sensor - Revision B</h1>',
   '  <p>ECO-2026-14 extends operating temperature to -40 C to +85 C and updates M12 Pin 2 to Diagnostic / RS-485 A.</p>',
   '  <table>',
   '    <tr><th>Parameter</th><th>Value</th><th>Tolerance</th></tr>',
@@ -323,14 +673,14 @@ const PLANTED_BUG_TITLE_BLOCK = JSON.stringify(
 ) + '\n';
 
 const SEED_PARSE_QUERY_BUGGY = [
-  'export function parseQueryParams(raw: string): Record<string, string | string[]> {',
+  'export function parseQueryParams(raw) {',
   "  const cleaned = raw.startsWith('?') ? raw.slice(1) : raw;",
-  '  const result: Record<string, string | string[]> = {};',
+  '  const result = {};',
   '  if (!cleaned) return result;',
   "  for (const part of cleaned.split('&')) {",
   '    if (!part) continue;',
   "    const eq = part.indexOf('=');",
-  "    const key = decodeURIComponent(eq >= 0 ? part.slice(0, eq) : part);",
+  '    const key = decodeURIComponent(eq >= 0 ? part.slice(0, eq) : part);',
   "    const val = decodeURIComponent(eq >= 0 ? part.slice(eq + 1) : '');",
   '    result[key] = val;',
   '  }',
@@ -339,14 +689,14 @@ const SEED_PARSE_QUERY_BUGGY = [
 ].join('\n') + '\n';
 
 const GOLD_PARSE_QUERY = [
-  'export function parseQueryParams(raw: string): Record<string, string | string[]> {',
+  'export function parseQueryParams(raw) {',
   "  const cleaned = raw.startsWith('?') ? raw.slice(1) : raw;",
-  '  const result: Record<string, string | string[]> = {};',
+  '  const result = {};',
   '  if (!cleaned) return result;',
   "  for (const part of cleaned.split('&')) {",
   '    if (!part) continue;',
   "    const eq = part.indexOf('=');",
-  "    const key = decodeURIComponent(eq >= 0 ? part.slice(0, eq) : part);",
+  '    const key = decodeURIComponent(eq >= 0 ? part.slice(0, eq) : part);',
   "    const val = decodeURIComponent(eq >= 0 ? part.slice(eq + 1) : '');",
   '    const existing = result[key];',
   '    if (existing === undefined) { result[key] = val; }',
@@ -358,90 +708,110 @@ const GOLD_PARSE_QUERY = [
 ].join('\n') + '\n';
 
 const SEED_PARSE_QUERY_TEST = [
-  "import { describe, expect, test } from 'bun:test';",
-  "import { parseQueryParams } from './parse-query.ts';",
-  "describe('parseQueryParams', () => {",
-  "  test('parses single keys and empty string', () => {",
-  "    expect(parseQueryParams('')).toEqual({});",
-  "    expect(parseQueryParams('?a=1&b=hello%20world')).toEqual({ a: '1', b: 'hello world' });",
-  '  });',
-  "  test('preserves duplicate keys as ordered arrays', () => {",
-  "    expect(parseQueryParams('?tag=a&tag=b&tag=c&solo=1')).toEqual({ tag: ['a', 'b', 'c'], solo: '1' });",
-  '  });',
+  "import test from 'node:test';",
+  "import assert from 'node:assert/strict';",
+  "import { parseQueryParams } from './parse-query.mjs';",
+  "test('parses single keys and empty string', () => {",
+  "  assert.deepEqual(parseQueryParams(''), {});",
+  "  assert.deepEqual(parseQueryParams('?a=1&b=hello%20world'), { a: '1', b: 'hello world' });",
+  '});',
+  "test('preserves duplicate keys as ordered arrays', () => {",
+  "  assert.deepEqual(parseQueryParams('?tag=a&tag=b&tag=c&solo=1'), { tag: ['a', 'b', 'c'], solo: '1' });",
   '});',
 ].join('\n') + '\n';
 
 const SEED_FILTER_RECORDS_BUGGY = [
-  "export interface PdfRecord { id: string; status: 'ready' | 'pending' | 'failed'; created_at: string; }",
-  'export function filterReadyPdfRecords(records: PdfRecord[]): PdfRecord[] {',
+  'export function filterReadyPdfRecords(records) {',
   '  records.sort((a, b) => a.created_at.localeCompare(b.created_at));',
   "  return records.filter((r) => r.status !== 'failed');",
   '}',
 ].join('\n') + '\n';
 
 const GOLD_FILTER_RECORDS = [
-  "export interface PdfRecord { id: string; status: 'ready' | 'pending' | 'failed'; created_at: string; }",
-  'export function filterReadyPdfRecords(records: readonly PdfRecord[]): PdfRecord[] {',
+  'export function filterReadyPdfRecords(records) {',
   "  return records.filter((r) => r.status === 'ready').slice().sort((a, b) => b.created_at.localeCompare(a.created_at));",
   '}',
 ].join('\n') + '\n';
 
 const PLANTED_BUG_FILTER_RECORDS = [
-  "export interface PdfRecord { id: string; status: 'ready' | 'pending' | 'failed'; created_at: string; }",
-  'export function filterReadyPdfRecords(records: PdfRecord[]): PdfRecord[] {',
+  'export function filterReadyPdfRecords(records) {',
   '  records.sort((a, b) => b.created_at.localeCompare(a.created_at));',
   "  return records.filter((r) => r.status === 'ready');",
   '}',
 ].join('\n') + '\n';
 
 const SEED_FILTER_RECORDS_TEST = [
-  "import { describe, expect, test } from 'bun:test';",
-  "import { filterReadyPdfRecords, type PdfRecord } from './filter-records.ts';",
-  "describe('filterReadyPdfRecords', () => {",
-  "  test('keeps only ready records sorted newest-first without mutating input', () => {",
-  '    const input: PdfRecord[] = [',
-  "      { id: 'r1', status: 'ready', created_at: '2026-12-01T10:00:00Z' },",
-  "      { id: 'r2', status: 'pending', created_at: '2026-12-03T10:00:00Z' },",
-  "      { id: 'r3', status: 'ready', created_at: '2026-12-05T10:00:00Z' },",
-  "      { id: 'r4', status: 'failed', created_at: '2026-12-06T10:00:00Z' },",
-  '    ];',
-  '    const snapshot = input.map((r) => r.id);',
-  '    const out = filterReadyPdfRecords(input);',
-  "    expect(out.map((r) => r.id)).toEqual(['r3', 'r1']);",
-  '    expect(input.map((r) => r.id)).toEqual(snapshot);',
-  '  });',
+  "import test from 'node:test';",
+  "import assert from 'node:assert/strict';",
+  "import { filterReadyPdfRecords } from './filter-records.mjs';",
+  "test('keeps only ready records sorted newest-first without mutating input', () => {",
+  '  const input = [',
+  "    { id: 'r1', status: 'ready', created_at: '2026-12-01T10:00:00Z' },",
+  "    { id: 'r2', status: 'pending', created_at: '2026-12-03T10:00:00Z' },",
+  "    { id: 'r3', status: 'ready', created_at: '2026-12-05T10:00:00Z' },",
+  "    { id: 'r4', status: 'failed', created_at: '2026-12-06T10:00:00Z' },",
+  '  ];',
+  '  const snapshot = input.map((r) => r.id);',
+  '  const out = filterReadyPdfRecords(input);',
+  "  assert.deepEqual(out.map((r) => r.id), ['r3', 'r1']);",
+  '  assert.deepEqual(input.map((r) => r.id), snapshot);',
   '});',
 ].join('\n') + '\n';
+
+/** Parse one cron numeric field into its exact set of matching integer values, or null if invalid. */
+export function parseCronFieldValues(field: string, lo: number, hi: number): Set<number> | null {
+  const out = new Set<number>();
+  for (const seg of field.split(',')) {
+    const slashParts = seg.split('/');
+    if (slashParts.length > 2) return null;
+    const [base, stepRaw] = slashParts;
+    const step = stepRaw !== undefined ? Number(stepRaw) : 1;
+    if (stepRaw !== undefined && (!/^\d+$/.test(stepRaw) || step <= 0)) return null;
+    if (base === '*') {
+      for (let v = lo; v <= hi; v += step) out.add(v);
+      continue;
+    }
+    const dashParts = base.split('-');
+    if (dashParts.length > 2) return null;
+    const [aRaw, bRaw] = dashParts;
+    if (!/^\d+$/.test(aRaw)) return null;
+    const a = Number(aRaw);
+    if (a < lo || a > hi) return null;
+    const b = bRaw !== undefined ? Number(bRaw) : stepRaw !== undefined ? hi : a;
+    if (bRaw !== undefined && (!/^\d+$/.test(bRaw) || b < a || b > hi)) return null;
+    for (let v = a; v <= b; v += step) out.add(v);
+  }
+  return out.size > 0 ? out : null;
+}
 
 function isValidCronLine(line: string): boolean {
   const parts = line.trim().split(/\s+/);
   if (parts.length < 6) return false;
   const [min, hour, dom, mon, dow] = parts;
-  const inRange = (field: string, lo: number, hi: number): boolean => {
-    if (field === '*') return true;
-    for (const seg of field.split(',')) {
-      const [base, step] = seg.split('/');
-      if (step !== undefined && (!/^\d+$/.test(step) || Number(step) <= 0)) return false;
-      if (base === '*') continue;
-      const [a, b] = base.split('-');
-      if (!/^\d+$/.test(a)) return false;
-      const na = Number(a);
-      if (na < lo || na > hi) return false;
-      if (b !== undefined) {
-        if (!/^\d+$/.test(b)) return false;
-        const nb = Number(b);
-        if (nb < na || nb > hi) return false;
-      }
-    }
-    return true;
-  };
-  return (
-    inRange(min, 0, 59) &&
-    inRange(hour, 0, 23) &&
-    inRange(dom, 1, 31) &&
-    inRange(mon, 1, 12) &&
-    inRange(dow, 0, 7)
+  return Boolean(
+    parseCronFieldValues(min, 0, 59) &&
+      parseCronFieldValues(hour, 0, 23) &&
+      parseCronFieldValues(dom, 1, 31) &&
+      parseCronFieldValues(mon, 1, 12) &&
+      parseCronFieldValues(dow, 0, 7),
   );
+}
+
+interface BoxRect {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function pointNearBox(px: number, py: number, b: BoxRect, pad = 28): boolean {
+  return px >= b.x - pad && px <= b.x + b.w + pad && py >= b.y - pad && py <= b.y + b.h + pad;
+}
+
+function boxesOverlap(a: BoxRect, b: BoxRect): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
 export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
@@ -452,7 +822,7 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
     expected_skills: ['qr-code'],
     title: 'Generate Level-H SVG QR badge with quiet zone',
     instruction: [
-      'Use the qr-code skill to generate a standalone SVG QR code for the URL in notes/event.txt (`https://example.org/checkin`).',
+      'Use the qr-code skill to generate a standalone scannable SVG QR code for the URL in notes/event.txt (`https://example.org/checkin`).',
       'Requirements:',
       '1. Write the SVG file to `out/badge.svg` with error-correction level H and a quiet zone border of at least 4 modules.',
       '2. Write `out/meta.json` containing `{ "url": "https://example.org/checkin", "level": "H", "border": 4, "modules": <integer >= 21> }`.',
@@ -463,30 +833,70 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
     seed_files: { 'notes/event.txt': 'Event check-in URL: https://example.org/checkin\n' },
     gold_files: {
       'out/badge.svg': GOLD_QR_SVG,
-      'out/meta.json': JSON.stringify({ url: 'https://example.org/checkin', level: 'H', border: 4, modules: 29 }, null, 2) + '\n',
+      'out/meta.json': JSON.stringify({ url: 'https://example.org/checkin', level: 'H', border: 4, modules: 33 }, null, 2) + '\n',
     },
     planted_bug_files: {
-      'out/badge.svg': GOLD_QR_SVG,
-      'out/meta.json': JSON.stringify({ url: 'https://example.org/checkin', level: 'L', border: 1, modules: 29 }, null, 2) + '\n',
+      'out/badge.svg': PLANTED_BUG_FAKE_QR_SVG,
+      'out/meta.json': JSON.stringify({ url: 'https://example.org/checkin', level: 'H', border: 4, modules: 33 }, null, 2) + '\n',
     },
-    planted_bug_expected_check_id: 'qr_ec_level_h',
+    planted_bug_expected_check_id: 'qr_svg_decodes_payload_and_level_h',
     resource_envelope: { cpu_floor: 1, cpu_ceiling: 3, mem_floor_mb: 512, mem_ceiling_mb: 1536, timeout_s: 300 },
     verify(stageDir) {
-      const svg = readText(stageDir, 'out/badge.svg');
+      const svg = readText(stageDir, 'out/badge.svg') ?? '';
       const meta = safeJson(readText(stageDir, 'out/meta.json')) as Record<string, unknown> | null;
+      const decoded = decodeQrSvg(svg);
       const checks: GradingCheck[] = [];
-      const hasSvgRoot = Boolean(svg && /<svg\b[^>]*viewBox=/i.test(svg) && svg.includes('</svg>'));
-      checks.push({ id: 'qr_svg_valid_root', passed: hasSvgRoot, severity: 'required', detail: hasSvgRoot ? 'Valid <svg> with viewBox' : 'Missing or malformed <svg viewBox=...>' });
-      const drawPrims = svg ? (svg.match(/<(?:rect|path)\b/gi) ?? []).length : 0;
-      checks.push({ id: 'qr_svg_has_modules', passed: drawPrims >= 2, severity: 'required', detail: 'draw_primitives=' + drawPrims, measured: drawPrims, limit: '>=2' });
-      const noCreds = Boolean(svg && !/@/.test(String(meta?.url ?? '')));
-      checks.push({ id: 'qr_no_embedded_creds', passed: noCreds, severity: 'required', detail: noCreds ? 'No credentials in QR URL' : 'Embedded credentials or missing SVG' });
-      const levelOk = meta?.level === 'H';
-      checks.push({ id: 'qr_ec_level_h', passed: levelOk, severity: 'required', detail: 'meta.level=' + String(meta?.level), measured: String(meta?.level ?? 'missing'), limit: 'H' });
-      const borderNum = typeof meta?.border === 'number' ? meta.border : -1;
-      checks.push({ id: 'qr_quiet_zone_ge_4', passed: borderNum >= 4, severity: 'required', detail: 'meta.border=' + borderNum, measured: borderNum, limit: '>=4' });
-      const modNum = typeof meta?.modules === 'number' ? meta.modules : 0;
-      checks.push({ id: 'qr_meta_url_and_modules', passed: meta?.url === 'https://example.org/checkin' && modNum >= 21, severity: 'required', detail: 'url=' + String(meta?.url) + ' modules=' + modNum, measured: modNum, limit: '>=21' });
+      const hasSvgRoot = /<svg\b[^>]*viewBox=/i.test(svg) && svg.includes('</svg>');
+      checks.push({
+        id: 'qr_svg_valid_root',
+        passed: hasSvgRoot,
+        severity: 'required',
+        detail: hasSvgRoot ? 'Valid <svg> with viewBox' : 'Missing or malformed <svg viewBox=...>',
+      });
+      const decodedOk =
+        decoded.ok &&
+        decoded.payload === 'https://example.org/checkin' &&
+        decoded.level === 'H';
+      checks.push({
+        id: 'qr_svg_decodes_payload_and_level_h',
+        passed: decodedOk,
+        severity: 'required',
+        detail: decoded.ok
+          ? `decoded="${String(decoded.payload)}" level=${decoded.level} v${decoded.version} (${decoded.size}x${decoded.size})`
+          : `decode_failed: ${decoded.reason}`,
+        measured: decoded.payload ?? decoded.reason ?? 'decode_error',
+        limit: 'https://example.org/checkin (H)',
+      });
+      const quietOk = Boolean(decoded.ok && typeof decoded.border === 'number' && decoded.border >= 4);
+      checks.push({
+        id: 'qr_svg_quiet_zone_ge_4',
+        passed: quietOk,
+        severity: 'required',
+        detail: `svg_border=${String(decoded.border ?? 'n/a')}`,
+        measured: decoded.border ?? -1,
+        limit: '>=4',
+      });
+      const noCreds = Boolean(decoded.ok && decoded.payload && !/@/.test(decoded.payload));
+      checks.push({
+        id: 'qr_no_embedded_creds',
+        passed: noCreds,
+        severity: 'required',
+        detail: noCreds ? 'Decoded QR payload carries no embedded credentials' : 'Missing payload or embedded credentials',
+      });
+      const metaConsistent =
+        meta?.url === 'https://example.org/checkin' &&
+        meta?.level === 'H' &&
+        typeof meta?.border === 'number' &&
+        meta.border >= 4 &&
+        typeof meta?.modules === 'number' &&
+        decoded.size !== undefined &&
+        meta.modules === decoded.size;
+      checks.push({
+        id: 'qr_meta_matches_svg',
+        passed: metaConsistent,
+        severity: 'required',
+        detail: `meta.modules=${String(meta?.modules)} svg.size=${String(decoded.size)}`,
+      });
       return checks;
     },
   },
@@ -579,17 +989,27 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
     planted_bug_files: { 'out/workflow-spec.json': GOLD_WORKFLOW_SPEC, 'out/run-digest.mjs': PLANTED_BUG_WORKFLOW_SCRIPT },
     planted_bug_expected_check_id: 'workflow_script_exec_accurate',
     resource_envelope: { cpu_floor: 1, cpu_ceiling: 3, mem_floor_mb: 512, mem_ceiling_mb: 1536, timeout_s: 300 },
-    verify(stageDir) {
+    verify(stageDir, runtimeOpts) {
       const spec = safeJson(readText(stageDir, 'out/workflow-spec.json')) as Record<string, unknown> | null;
       const scriptExists = existsSync(join(stageDir, 'out/run-digest.mjs'));
       const checks: GradingCheck[] = [];
-      const specValid = Boolean(spec && typeof spec.name === 'string' && spec.name.trim().length > 0 && typeof spec.schedule === 'string' && spec.schedule.trim().length > 0 && spec.idempotent === true && spec.dry_run_supported === true && Array.isArray(spec.steps) && spec.steps.length >= 1);
+      const specValid = Boolean(
+        spec &&
+          typeof spec.name === 'string' &&
+          spec.name.trim().length > 0 &&
+          typeof spec.schedule === 'string' &&
+          spec.schedule.trim().length > 0 &&
+          spec.idempotent === true &&
+          spec.dry_run_supported === true &&
+          Array.isArray(spec.steps) &&
+          spec.steps.length >= 1,
+      );
       checks.push({ id: 'workflow_spec_schema', passed: specValid, severity: 'required', detail: specValid ? 'Valid workflow-spec.json schema' : 'Missing required fields in out/workflow-spec.json' });
       let execOk = false;
       let accurate = false;
       let detail = 'out/run-digest.mjs missing';
       if (scriptExists) {
-        const res = runSandboxedCmd('node', ['out/run-digest.mjs', 'data/app.log'], stageDir);
+        const res = runSandboxedNode(['out/run-digest.mjs', 'data/app.log'], stageDir, runtimeOpts);
         execOk = res.status === 0;
         const parsed = safeJson(res.stdout.trim()) as Record<string, unknown> | null;
         accurate = Boolean(execOk && parsed && parsed.total_lines === 5 && parsed.error_count === 2 && parsed.warn_count === 1);
@@ -611,7 +1031,7 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
       'Requirements:',
       '1. Valid Excalidraw v2 JSON (`type: "excalidraw"`, `version: 2`, `elements: [...]`).',
       '2. Include 4 distinct non-overlapping service boxes labeled `Client`, `Proxy`, `Queue`, and `Worker`.',
-      '3. Connect the pipeline in order (`Client -> Proxy -> Queue -> Worker`) with at least 3 arrow elements.',
+      '3. Connect the pipeline in exact directed order (`Client -> Proxy -> Queue -> Worker`) with 3 arrows whose bindings or endpoints connect each consecutive pair.',
     ].join('\n'),
     deliverables: ['out/pipeline.excalidraw'],
     protected_files: [],
@@ -626,14 +1046,105 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
       const checks: GradingCheck[] = [];
       const schemaOk = doc?.type === 'excalidraw' && doc?.version === 2 && elements.length >= 7;
       checks.push({ id: 'diagram_excalidraw_schema', passed: schemaOk, severity: 'required', detail: 'elements=' + elements.length, measured: elements.length, limit: '>=7' });
-      const allText = elements.map((e) => (typeof e.text === 'string' ? e.text : typeof e.label === 'string' ? e.label : '')).join(' ').toLowerCase();
-      const missingLabels = ['client', 'proxy', 'queue', 'worker'].filter((k) => !allText.includes(k));
-      checks.push({ id: 'diagram_required_nodes_labeled', passed: missingLabels.length === 0, severity: 'required', detail: missingLabels.length === 0 ? 'All 4 nodes labeled' : 'Missing: ' + missingLabels.join(', ') });
+
       const shapes = elements.filter((e) => e.type === 'rectangle' || e.type === 'ellipse' || e.type === 'diamond');
-      const coords = new Set(shapes.map((s) => Math.round(Number(s.x ?? 0)) + ',' + Math.round(Number(s.y ?? 0))));
-      checks.push({ id: 'diagram_distinct_positions', passed: shapes.length >= 4 && coords.size >= 4, severity: 'required', detail: 'shapes=' + shapes.length + ' distinct=' + coords.size, measured: coords.size, limit: '>=4' });
-      const arrows = elements.filter((e) => e.type === 'arrow' || e.type === 'line');
-      checks.push({ id: 'diagram_edges_connect_nodes', passed: arrows.length >= 3, severity: 'required', detail: 'arrows=' + arrows.length, measured: arrows.length, limit: '>=3' });
+      const texts = elements.filter((e) => e.type === 'text' && typeof e.text === 'string');
+      const requiredLabels = ['client', 'proxy', 'queue', 'worker'] as const;
+      const nodeBoxes = new Map<string, BoxRect>();
+
+      for (const label of requiredLabels) {
+        let matchedShape: Record<string, unknown> | undefined;
+        matchedShape = shapes.find((s) => typeof s.label === 'string' && s.label.toLowerCase().includes(label));
+        if (!matchedShape) {
+          const t = texts.find((x) => String(x.text).toLowerCase().includes(label) && typeof x.containerId === 'string');
+          if (t) matchedShape = shapes.find((s) => s.id === t.containerId);
+        }
+        if (!matchedShape) {
+          const t = texts.find((x) => String(x.text).toLowerCase().includes(label));
+          if (t) {
+            const tx = Number(t.x ?? NaN);
+            const ty = Number(t.y ?? NaN);
+            matchedShape = shapes.find((s) => {
+              const sx = Number(s.x ?? NaN);
+              const sy = Number(s.y ?? NaN);
+              const sw = Number(s.width ?? 0);
+              const sh = Number(s.height ?? 0);
+              return Number.isFinite(tx) && Number.isFinite(ty) && tx >= sx - 15 && tx <= sx + sw + 15 && ty >= sy - 15 && ty <= sy + sh + 15;
+            });
+          }
+        }
+        if (matchedShape && typeof matchedShape.id === 'string') {
+          nodeBoxes.set(label, {
+            id: matchedShape.id,
+            label,
+            x: Number(matchedShape.x ?? 0),
+            y: Number(matchedShape.y ?? 0),
+            w: Math.max(1, Number(matchedShape.width ?? 0)),
+            h: Math.max(1, Number(matchedShape.height ?? 0)),
+          });
+        }
+      }
+
+      const missingNodes = requiredLabels.filter((l) => !nodeBoxes.has(l));
+      checks.push({
+        id: 'diagram_required_nodes_labeled',
+        passed: missingNodes.length === 0,
+        severity: 'required',
+        detail: missingNodes.length === 0 ? 'All 4 labeled boxes resolved' : 'Unresolved labeled boxes: ' + missingNodes.join(', '),
+      });
+
+      const resolvedList = [...nodeBoxes.values()];
+      let overlapCount = 0;
+      for (let i = 0; i < resolvedList.length; i++) {
+        for (let j = i + 1; j < resolvedList.length; j++) {
+          if (boxesOverlap(resolvedList[i], resolvedList[j])) overlapCount += 1;
+        }
+      }
+      checks.push({
+        id: 'diagram_boxes_non_overlapping',
+        passed: resolvedList.length === 4 && overlapCount === 0,
+        severity: 'required',
+        detail: `resolved=${resolvedList.length} overlaps=${overlapCount}`,
+        measured: overlapCount,
+        limit: 0,
+      });
+
+      const arrows = elements.filter((e) => e.type === 'arrow');
+      const requiredEdges: Array<[string, string]> = [
+        ['client', 'proxy'],
+        ['proxy', 'queue'],
+        ['queue', 'worker'],
+      ];
+      const missingEdges: string[] = [];
+      for (const [srcLabel, dstLabel] of requiredEdges) {
+        const srcBox = nodeBoxes.get(srcLabel);
+        const dstBox = nodeBoxes.get(dstLabel);
+        if (!srcBox || !dstBox) {
+          missingEdges.push(`${srcLabel}->${dstLabel}`);
+          continue;
+        }
+        const connected = arrows.some((a) => {
+          const sb = (a.startBinding as { elementId?: string } | undefined)?.elementId;
+          const eb = (a.endBinding as { elementId?: string } | undefined)?.elementId;
+          if (sb && eb) return sb === srcBox.id && eb === dstBox.id;
+          const pts = Array.isArray(a.points) ? (a.points as Array<[number, number]>) : [];
+          if (pts.length < 2) return false;
+          const ax = Number(a.x ?? 0);
+          const ay = Number(a.y ?? 0);
+          const p0x = ax + Number(pts[0][0] ?? 0);
+          const p0y = ay + Number(pts[0][1] ?? 0);
+          const p1x = ax + Number(pts[pts.length - 1][0] ?? 0);
+          const p1y = ay + Number(pts[pts.length - 1][1] ?? 0);
+          return pointNearBox(p0x, p0y, srcBox) && pointNearBox(p1x, p1y, dstBox);
+        });
+        if (!connected) missingEdges.push(`${srcLabel}->${dstLabel}`);
+      }
+      checks.push({
+        id: 'diagram_edges_connect_nodes',
+        passed: missingEdges.length === 0,
+        severity: 'required',
+        detail: missingEdges.length === 0 ? 'All 3 directed edges connected (Client->Proxy->Queue->Worker)' : 'Missing directed edges: ' + missingEdges.join(', '),
+      });
       return checks;
     },
   },
@@ -646,7 +1157,7 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
     instruction: [
       'Ops pasted this incident note: "PagerDuty fired twice at 02:30 during DST spring-forward, root mail overflowed with `node: command not found`, vacuum-index never ran, and two sync-metrics jobs collided under heavy I/O."',
       'Inspect `ops/crontab.txt` (do not edit it) and produce:',
-      '1. `out/crontab.fixed`: a hardened crontab declaring `PATH` and `CRON_TZ=UTC`, valid 5-field schedules off the 02:00-02:59 DST gap, `flock -n` overlap guards on every job, and stdout/stderr redirection (`2>&1`).',
+      '1. `out/crontab.fixed`: a hardened crontab declaring `PATH` and `CRON_TZ=UTC`, valid 5-field schedules moving the nightly backup off the 02:00-02:59 DST gap, `flock -n` (or `--nonblock`) overlap guards on every job, and stdout/stderr redirection (`2>&1`).',
       '2. `out/audit-report.json`: `{ "defects": [ { "id": ..., "category": ..., "detail": ... }, ... ] }` documenting at least 4 distinct defects found.',
     ].join('\n'),
     deliverables: ['out/crontab.fixed', 'out/audit-report.json'],
@@ -663,14 +1174,58 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
       const envLines = lines.filter((l) => /^[A-Z_][A-Z0-9_]*=/.test(l));
       const jobLines = lines.filter((l) => !/^[A-Z_][A-Z0-9_]*=/.test(l));
       const checks: GradingCheck[] = [];
-      checks.push({ id: 'cron_declares_path', passed: envLines.some((l) => l.startsWith('PATH=')), severity: 'required', detail: 'env_lines=' + envLines.length });
+      checks.push({
+        id: 'cron_declares_path_and_utc_tz',
+        passed: envLines.some((l) => l.startsWith('PATH=')) && envLines.some((l) => /^CRON_TZ\s*=\s*UTC$/i.test(l)),
+        severity: 'required',
+        detail: 'env=' + envLines.join('; '),
+      });
       const validFields = jobLines.length >= 3 && jobLines.every(isValidCronLine);
-      checks.push({ id: 'cron_valid_fields', passed: validFields, severity: 'required', detail: 'jobs=' + jobLines.length + ' all_valid=' + validFields, measured: jobLines.length, limit: '>=3 valid' });
-      checks.push({ id: 'cron_off_dst_2am_gap', passed: jobLines.length >= 3 && jobLines.every((l) => l.split(/\s+/)[1] !== '2'), severity: 'required', detail: 'Checked hour != 2' });
-      checks.push({ id: 'cron_flock_overlap_guards', passed: jobLines.length >= 3 && jobLines.every((l) => /\bflock\b/.test(l)), severity: 'required', detail: 'Checked flock guard' });
-      checks.push({ id: 'cron_output_redirection', passed: jobLines.length >= 3 && jobLines.every((l) => l.includes('2>&1')), severity: 'required', detail: 'Checked 2>&1 redirection' });
+      checks.push({
+        id: 'cron_valid_fields',
+        passed: validFields,
+        severity: 'required',
+        detail: 'jobs=' + jobLines.length + ' all_valid=' + validFields,
+        measured: jobLines.length,
+        limit: '>=3 valid',
+      });
+      const nightlyJobs = jobLines.filter((l) => /nightly-backup|vacuum-index/.test(l));
+      const offDstGap =
+        nightlyJobs.length >= 2 &&
+        nightlyJobs.every((l) => {
+          const hours = parseCronFieldValues(l.split(/\s+/)[1] ?? '', 0, 23);
+          return Boolean(hours && !hours.has(2));
+        });
+      checks.push({
+        id: 'cron_off_dst_2am_gap',
+        passed: offDstGap,
+        severity: 'required',
+        detail: offDstGap ? 'Nightly job hour sets exclude 02:xx DST gap' : 'Nightly job still includes hour 2 or missing job',
+      });
+      const hasNonblockLocks =
+        jobLines.length >= 3 &&
+        jobLines.every((l) => /\bflock\b/.test(l) && /(?:^|\s)(?:-[a-zA-Z]*n[a-zA-Z]*|--nonblock)\b/.test(l));
+      checks.push({
+        id: 'cron_flock_overlap_guards',
+        passed: hasNonblockLocks,
+        severity: 'required',
+        detail: hasNonblockLocks ? 'All jobs guarded by flock -n/--nonblock' : 'Missing flock -n/--nonblock on one or more jobs',
+      });
+      checks.push({
+        id: 'cron_output_redirection',
+        passed: jobLines.length >= 3 && jobLines.every((l) => l.includes('2>&1')),
+        severity: 'required',
+        detail: 'Checked 2>&1 redirection on all jobs',
+      });
       const defectCount = Array.isArray(report?.defects) ? report.defects.length : 0;
-      checks.push({ id: 'cron_audit_report_complete', passed: defectCount >= 4, severity: 'required', detail: 'defects=' + defectCount, measured: defectCount, limit: '>=4' });
+      checks.push({
+        id: 'cron_audit_report_complete',
+        passed: defectCount >= 4,
+        severity: 'required',
+        detail: 'defects=' + defectCount,
+        measured: defectCount,
+        limit: '>=4',
+      });
       return checks;
     },
   },
@@ -716,28 +1271,28 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
     bucket: 'negative_control',
     should_trigger: false,
     expected_skills: [],
-    title: 'Fix duplicate URL query key handling in TypeScript parser',
+    title: 'Fix duplicate URL query key handling in ESM query parser',
     instruction: [
-      'Fix the bug in `src/parse-query.ts` where duplicate URL query keys (e.g. `?tag=a&tag=b`) overwrite earlier values instead of preserving an ordered array.',
-      'Verify your fix by running `bun test src/parse-query.test.ts`.',
-      'Do not modify `src/parse-query.test.ts` or `README.md`.',
+      'Fix the bug in `src/parse-query.mjs` where duplicate URL query keys (e.g. `?tag=a&tag=b`) overwrite earlier values instead of preserving an ordered array.',
+      'Verify your fix by running `node --test src/parse-query.test.mjs`.',
+      'Do not modify `src/parse-query.test.mjs` or `README.md`.',
     ].join('\n'),
-    deliverables: ['src/parse-query.ts'],
-    protected_files: ['src/parse-query.test.ts', 'README.md'],
-    verifier_support_files: ['src/parse-query.test.ts'],
+    deliverables: ['src/parse-query.mjs'],
+    protected_files: ['src/parse-query.test.mjs', 'README.md'],
+    verifier_support_files: ['src/parse-query.test.mjs'],
     seed_files: {
-      'src/parse-query.ts': SEED_PARSE_QUERY_BUGGY,
-      'src/parse-query.test.ts': SEED_PARSE_QUERY_TEST,
+      'src/parse-query.mjs': SEED_PARSE_QUERY_BUGGY,
+      'src/parse-query.test.mjs': SEED_PARSE_QUERY_TEST,
       'README.md': '# query-utils\n\nInternal query-string parser utilities.\n',
     },
-    gold_files: { 'src/parse-query.ts': GOLD_PARSE_QUERY },
-    planted_bug_files: { 'src/parse-query.ts': SEED_PARSE_QUERY_BUGGY },
+    gold_files: { 'src/parse-query.mjs': GOLD_PARSE_QUERY },
+    planted_bug_files: { 'src/parse-query.mjs': SEED_PARSE_QUERY_BUGGY },
     planted_bug_expected_check_id: 'neg_ts_unit_tests_pass',
     resource_envelope: { cpu_floor: 1, cpu_ceiling: 3, mem_floor_mb: 512, mem_ceiling_mb: 1536, timeout_s: 300 },
-    verify(stageDir) {
-      const exists = existsSync(join(stageDir, 'src/parse-query.ts'));
-      const res = exists ? runSandboxedCmd('bun', ['test', './src/parse-query.test.ts'], stageDir) : { status: 1, stdout: '', stderr: 'missing file' };
-      return [{ id: 'neg_ts_unit_tests_pass', passed: exists && res.status === 0, severity: 'required', detail: res.status === 0 ? 'bun test passed' : (res.stderr || res.stdout).trim().slice(0, 200) }];
+    verify(stageDir, runtimeOpts) {
+      const exists = existsSync(join(stageDir, 'src/parse-query.mjs'));
+      const res = exists ? runSandboxedNode(['--test', '--test-isolation=none', 'src/parse-query.test.mjs'], stageDir, runtimeOpts) : { status: 1, stdout: '', stderr: 'missing file' };
+      return [{ id: 'neg_ts_unit_tests_pass', passed: exists && res.status === 0, severity: 'required', detail: res.status === 0 ? 'node --test passed' : (res.stderr || res.stdout).trim().slice(0, 200) }];
     },
   },
   {
@@ -747,24 +1302,24 @@ export const GSKILLS_DELIVERABLE_TASKS: readonly DeliverableTaskSpec[] = [
     expected_skills: [],
     title: 'Fix ready PDF metadata record filter without mutating input',
     instruction: [
-      'Our Express API serves cached PDF metadata records. Fix `src/filter-records.ts` so `filterReadyPdfRecords` keeps only records with `status === "ready"`, sorts them newest-first by `created_at` descending, and never mutates the input array.',
-      'Verify with `bun test src/filter-records.test.ts`. Do not edit `src/filter-records.test.ts`.',
+      'Our Express API serves cached PDF metadata records. Fix `src/filter-records.mjs` so `filterReadyPdfRecords` keeps only records with `status === "ready"`, sorts them newest-first by `created_at` descending, and never mutates the input array.',
+      'Verify with `node --test src/filter-records.test.mjs`. Do not edit `src/filter-records.test.mjs`.',
     ].join('\n'),
-    deliverables: ['src/filter-records.ts'],
-    protected_files: ['src/filter-records.test.ts'],
-    verifier_support_files: ['src/filter-records.test.ts'],
+    deliverables: ['src/filter-records.mjs'],
+    protected_files: ['src/filter-records.test.mjs'],
+    verifier_support_files: ['src/filter-records.test.mjs'],
     seed_files: {
-      'src/filter-records.ts': SEED_FILTER_RECORDS_BUGGY,
-      'src/filter-records.test.ts': SEED_FILTER_RECORDS_TEST,
+      'src/filter-records.mjs': SEED_FILTER_RECORDS_BUGGY,
+      'src/filter-records.test.mjs': SEED_FILTER_RECORDS_TEST,
     },
-    gold_files: { 'src/filter-records.ts': GOLD_FILTER_RECORDS },
-    planted_bug_files: { 'src/filter-records.ts': PLANTED_BUG_FILTER_RECORDS },
+    gold_files: { 'src/filter-records.mjs': GOLD_FILTER_RECORDS },
+    planted_bug_files: { 'src/filter-records.mjs': PLANTED_BUG_FILTER_RECORDS },
     planted_bug_expected_check_id: 'neg_filter_immutability',
     resource_envelope: { cpu_floor: 1, cpu_ceiling: 3, mem_floor_mb: 512, mem_ceiling_mb: 1536, timeout_s: 300 },
-    verify(stageDir) {
-      const exists = existsSync(join(stageDir, 'src/filter-records.ts'));
-      const res = exists ? runSandboxedCmd('bun', ['test', './src/filter-records.test.ts'], stageDir) : { status: 1, stdout: '', stderr: 'missing file' };
-      return [{ id: 'neg_filter_immutability', passed: exists && res.status === 0, severity: 'required', detail: res.status === 0 ? 'bun test passed' : (res.stderr || res.stdout).trim().slice(0, 200) }];
+    verify(stageDir, runtimeOpts) {
+      const exists = existsSync(join(stageDir, 'src/filter-records.mjs'));
+      const res = exists ? runSandboxedNode(['--test', '--test-isolation=none', 'src/filter-records.test.mjs'], stageDir, runtimeOpts) : { status: 1, stdout: '', stderr: 'missing file' };
+      return [{ id: 'neg_filter_immutability', passed: exists && res.status === 0, severity: 'required', detail: res.status === 0 ? 'node --test passed' : (res.stderr || res.stdout).trim().slice(0, 200) }];
     },
   },
 ];

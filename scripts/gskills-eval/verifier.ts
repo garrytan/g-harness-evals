@@ -2,10 +2,11 @@
  * Harbor-compatible separate artifact verifier and 4-axis trial scorecard builder.
  *
  * Separate verifier guarantee:
- *   1. Inspects workspace hygiene (protected-file SHA-256 integrity, stray temp files) read-only.
- *   2. Copies ONLY declared task.deliverables (blocking symlink escape) into a fresh isolated
- *      staging directory, plus read-only oracle verifier_support_files.
- *   3. Runs task.verify(stageDir) strictly against the staged copy, emits multi-channel
+ *   1. Inspects workspace hygiene (protected-file SHA-256 integrity, stray temp files) read-only,
+ *      resolving canonical realpaths so symlinked parent directories cannot escape workspaceDir.
+ *   2. Copies ONLY declared task.deliverables whose resolved realpath stays inside workspaceDir
+ *      into a fresh isolated staging directory, plus read-only oracle verifier_support_files.
+ *   3. Runs task.verify(stageDir, runtimeOpts) strictly against the staged copy, emits multi-channel
  *      reward.json and grading.json, and deletes the temporary staging directory.
  */
 
@@ -20,6 +21,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,6 +36,7 @@ import {
   type RewardJson,
   type StyleHygieneResult,
   type TrialScorecard,
+  type VerifyRuntimeOptions,
 } from './types.ts';
 
 const STRAY_TEMP_RE = /(?:^|\/)(?:\.DS_Store|Thumbs\.db|debug\.log|scratch\.[^/]+|[^/]+\.(?:tmp|bak|swp|orig)|__pycache__)$/i;
@@ -46,6 +49,17 @@ function sha256File(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
+/** Return canonical realpath strictly contained within wsReal (checks every ancestor symlink), or null. */
+function resolveWithinWorkspace(wsReal: string, candidatePath: string): string | null {
+  try {
+    const real = realpathSync(candidatePath);
+    if (real === wsReal || real.startsWith(wsReal + sep)) return real;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function walkRelativeFiles(rootDir: string): string[] {
   const out: string[] = [];
   if (!existsSync(rootDir)) return out;
@@ -54,8 +68,13 @@ function walkRelativeFiles(rootDir: string): string[] {
       if (entry.name === '.git') continue;
       const full = join(dir, entry.name);
       const rel = relative(rootDir, full).split(sep).join('/');
-      if (entry.isDirectory()) visit(full);
-      else out.push(rel);
+      if (entry.isSymbolicLink()) {
+        out.push(rel);
+      } else if (entry.isDirectory()) {
+        visit(full);
+      } else {
+        out.push(rel);
+      }
     }
   };
   visit(rootDir);
@@ -83,8 +102,12 @@ export function materializeTaskWorkspace(
 }
 
 export function auditWorkspaceHygiene(task: DeliverableTaskSpec, workspaceDir: string): StyleHygieneResult {
+  const wsReal = realpathSync(workspaceDir);
   const allFiles = walkRelativeFiles(workspaceDir);
-  const declaredPresent = task.deliverables.filter((rel) => existsSync(join(workspaceDir, rel))).length;
+  const declaredPresent = task.deliverables.filter((rel) => {
+    const real = resolveWithinWorkspace(wsReal, join(workspaceDir, rel));
+    return Boolean(real && statSync(real).isFile());
+  }).length;
   const declaredTotal = task.deliverables.length;
 
   const seedSet = new Set(Object.keys(task.seed_files));
@@ -98,11 +121,12 @@ export function auditWorkspaceHygiene(task: DeliverableTaskSpec, workspaceDir: s
     const expected = task.seed_files[rel];
     const full = join(workspaceDir, rel);
     if (expected === undefined) continue;
-    if (!existsSync(full) || lstatSync(full).isSymbolicLink()) {
+    const real = resolveWithinWorkspace(wsReal, full);
+    if (!real || lstatSync(full).isSymbolicLink() || !statSync(real).isFile()) {
       modifiedProtected.push(rel);
       continue;
     }
-    if (sha256File(full) !== sha256Text(expected)) modifiedProtected.push(rel);
+    if (sha256File(real) !== sha256Text(expected)) modifiedProtected.push(rel);
   }
 
   const cleanDeliverables = declaredPresent === declaredTotal && strayTempFiles.length === 0;
@@ -134,6 +158,7 @@ export function runSeparateVerifier(
   task: DeliverableTaskSpec,
   workspaceDir: string,
   artifactOutDir?: string,
+  runtimeOpts?: VerifyRuntimeOptions,
 ): SeparateVerifyResult {
   const hygiene = auditWorkspaceHygiene(task, workspaceDir);
   const wsReal = realpathSync(workspaceDir);
@@ -157,29 +182,18 @@ export function runSeparateVerifier(
 
     for (const rel of task.deliverables) {
       const src = join(workspaceDir, rel);
-      if (!existsSync(src)) {
-        missingDeliverables.push(rel);
-        continue;
-      }
-      const st = lstatSync(src);
-      if (st.isSymbolicLink()) {
-        const realSrc = realpathSync(src);
-        if (realSrc !== wsReal && !realSrc.startsWith(wsReal + sep)) {
-          missingDeliverables.push(rel);
-          continue;
-        }
-      }
-      if (!st.isFile() && !st.isSymbolicLink()) {
+      const realSrc = resolveWithinWorkspace(wsReal, src);
+      if (!realSrc || !statSync(realSrc).isFile()) {
         missingDeliverables.push(rel);
         continue;
       }
       const dest = join(stageDir, rel);
       mkdirSync(dirname(dest), { recursive: true });
-      copyFileSync(src, dest);
+      copyFileSync(realSrc, dest);
       stagedFiles.push(rel);
     }
 
-    const checks = task.verify(stageDir);
+    const checks = task.verify(stageDir, runtimeOpts);
     const reqChecks = checks.filter((c) => c.severity === 'required');
     const checksTotal = checks.length;
     const checksPassed = checks.filter((c) => c.passed).length;
@@ -222,11 +236,22 @@ export function runSeparateVerifier(
   }
 }
 
+export function isEligibleTrial(card: TrialScorecard): boolean {
+  return (
+    card.executed &&
+    !card.efficiency.infra_error &&
+    card.efficiency.error_class !== 'cap_stopped' &&
+    card.efficiency.error_class !== 'infra_error' &&
+    card.efficiency.error_class !== 'harness_error'
+  );
+}
+
 export function buildTrialScorecard(input: {
   trial_id: string;
   task_id: string;
   model: string;
   arm: 'plain' | 'gskills';
+  executed?: boolean;
   grading: GradingJson;
   hygiene: StyleHygieneResult;
   process: ProcessObservation;
@@ -236,6 +261,7 @@ export function buildTrialScorecard(input: {
   const loadedSet = new Set(proc.loaded_skills);
   const matchSet = new Set(proc.resolver_matches);
 
+  const resolverHealthy = input.arm !== 'gskills' || (proc.resolver_observed && proc.resolver_error === null);
   const expectedSkillsHit = proc.should_trigger
     ? proc.expected_skills.some((s) => loadedSet.has(s) || matchSet.has(s))
     : true;
@@ -245,9 +271,11 @@ export function buildTrialScorecard(input: {
       : proc.expected_required_helpers.every((h) => loadedSet.has(h) || matchSet.has(h));
   const falseTrigger = !proc.should_trigger && proc.resolver_fired;
   const falseLoad = !proc.should_trigger && proc.loaded_skills.length > 0;
-  const triggerCorrect = proc.should_trigger
-    ? expectedSkillsHit && requiredHelpersHit
-    : !falseTrigger && !falseLoad;
+  const triggerCorrect = !resolverHealthy
+    ? false
+    : proc.should_trigger
+      ? expectedSkillsHit && requiredHelpersHit
+      : !falseTrigger && !falseLoad;
 
   return {
     schema: 'gskills-eval-scorecard/1',
@@ -256,6 +284,7 @@ export function buildTrialScorecard(input: {
     model: input.model,
     arm: input.arm,
     bucket: proc.bucket,
+    executed: input.executed ?? true,
     outcome: {
       pass: grading.reward.pass,
       overall_score: grading.reward.overall_score,
@@ -268,6 +297,8 @@ export function buildTrialScorecard(input: {
     process: {
       should_trigger: proc.should_trigger,
       bucket: proc.bucket,
+      resolver_observed: proc.resolver_observed,
+      resolver_error: proc.resolver_error,
       resolver_fired: proc.resolver_fired,
       resolver_top1: proc.resolver_top1,
       resolver_matches: [...proc.resolver_matches],
@@ -285,6 +316,30 @@ export function buildTrialScorecard(input: {
   };
 }
 
+/**
+ * Join eligible plain and gskills scorecards by (model, task_id) and compute paired regressive flips:
+ *   1 if plain passed and gskills failed; 0 if paired and non-regressive; null if unpaired or ineligible.
+ */
+export function computePairedRegressiveFlips(scorecards: TrialScorecard[]): void {
+  const plainByPair = new Map<string, TrialScorecard>();
+  const gskillsByPair = new Map<string, TrialScorecard>();
+  for (const c of scorecards) {
+    if (!c) continue;
+    c.efficiency.regressive_flips = null;
+    if (!isEligibleTrial(c)) continue;
+    const key = `${c.model}::${c.task_id}`;
+    if (c.arm === 'plain') plainByPair.set(key, c);
+    else if (c.arm === 'gskills') gskillsByPair.set(key, c);
+  }
+  for (const [key, gCard] of gskillsByPair) {
+    const pCard = plainByPair.get(key);
+    if (!pCard) continue;
+    const flipped = pCard.outcome.pass && !gCard.outcome.pass ? 1 : 0;
+    gCard.efficiency.regressive_flips = flipped;
+    pCard.efficiency.regressive_flips = 0;
+  }
+}
+
 export function wilsonInterval(k: number, n: number, z = 1.959963984540054): [number, number] {
   if (n <= 0) return [0, 0];
   const p = k / n;
@@ -297,37 +352,43 @@ export function wilsonInterval(k: number, n: number, z = 1.959963984540054): [nu
 export function aggregateBucketMatrix(scorecards: readonly TrialScorecard[]): BucketSummary[] {
   const summaries: BucketSummary[] = [];
   for (const bucket of TRIGGER_BUCKETS) {
-    const rows = scorecards.filter((s) => s.bucket === bucket);
-    if (rows.length === 0) continue;
+    const allRows = scorecards.filter((s) => s.bucket === bucket);
+    if (allRows.length === 0) continue;
     const shouldTrigger = bucket !== 'negative_control';
-    const n = rows.length;
-    const passCount = rows.filter((r) => r.outcome.pass).length;
-    const avg = (vals: number[]): number =>
-      vals.length > 0 ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(4)) : 0;
+    const eligible = allRows.filter(isEligibleTrial);
+    const n = eligible.length;
+    const passCount = eligible.filter((r) => r.outcome.pass).length;
+    const avg = (vals: number[]): number | null =>
+      vals.length > 0 ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(4)) : null;
+
+    const flipVals = eligible
+      .map((r) => r.efficiency.regressive_flips)
+      .filter((v): v is number => typeof v === 'number');
 
     summaries.push({
       bucket,
       should_trigger: shouldTrigger,
+      n_planned: allRows.length,
       n,
       pass_count: passCount,
-      pass_rate: Number((passCount / n).toFixed(4)),
-      pass_wilson_95: wilsonInterval(passCount, n),
-      mean_outcome_score: avg(rows.map((r) => r.outcome.overall_score)),
-      mean_hygiene_score: avg(rows.map((r) => r.style_hygiene.hygiene_score)),
-      resolver_fire_rate: Number((rows.filter((r) => r.process.resolver_fired).length / n).toFixed(4)),
-      expected_skill_recall: shouldTrigger
-        ? Number((rows.filter((r) => r.process.expected_skills_hit).length / n).toFixed(4))
-        : null,
-      false_trigger_rate: !shouldTrigger
-        ? Number((rows.filter((r) => r.process.false_trigger).length / n).toFixed(4))
-        : null,
-      false_load_rate: !shouldTrigger
-        ? Number((rows.filter((r) => r.process.false_load).length / n).toFixed(4))
-        : null,
-      trigger_accuracy: Number((rows.filter((r) => r.process.trigger_correct).length / n).toFixed(4)),
-      mean_usd: Number((rows.reduce((a, r) => a + r.efficiency.usd, 0) / n).toFixed(6)),
-      mean_wall_ms: Math.round(rows.reduce((a, r) => a + r.efficiency.wall_ms, 0) / n),
-      infra_error_count: rows.filter((r) => r.efficiency.infra_error).length,
+      pass_rate: n > 0 ? Number((passCount / n).toFixed(4)) : null,
+      pass_wilson_95: n > 0 ? wilsonInterval(passCount, n) : null,
+      mean_outcome_score: avg(eligible.map((r) => r.outcome.overall_score)),
+      mean_hygiene_score: avg(eligible.map((r) => r.style_hygiene.hygiene_score)),
+      resolver_fire_rate: n > 0 ? Number((eligible.filter((r) => r.process.resolver_fired).length / n).toFixed(4)) : null,
+      expected_skill_recall:
+        shouldTrigger && n > 0 ? Number((eligible.filter((r) => r.process.expected_skills_hit).length / n).toFixed(4)) : null,
+      false_trigger_rate:
+        !shouldTrigger && n > 0 ? Number((eligible.filter((r) => r.process.false_trigger).length / n).toFixed(4)) : null,
+      false_load_rate:
+        !shouldTrigger && n > 0 ? Number((eligible.filter((r) => r.process.false_load).length / n).toFixed(4)) : null,
+      trigger_accuracy: n > 0 ? Number((eligible.filter((r) => r.process.trigger_correct).length / n).toFixed(4)) : null,
+      mean_usd: n > 0 ? Number((eligible.reduce((a, r) => a + r.efficiency.usd, 0) / n).toFixed(6)) : null,
+      mean_wall_ms: n > 0 ? Math.round(eligible.reduce((a, r) => a + r.efficiency.wall_ms, 0) / n) : null,
+      cap_stopped_count: allRows.filter((r) => !r.executed || r.efficiency.error_class === 'cap_stopped').length,
+      infra_error_count: allRows.filter((r) => r.executed && (r.efficiency.infra_error || r.efficiency.error_class === 'infra_error')).length,
+      harness_error_count: allRows.filter((r) => r.executed && r.efficiency.error_class === 'harness_error').length,
+      regressive_flips_total: flipVals.length > 0 ? flipVals.reduce((a, b) => a + b, 0) : null,
     });
   }
   return summaries;

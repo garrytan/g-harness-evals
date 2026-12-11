@@ -1,10 +1,10 @@
 /**
  * Standalone Pi 1.5.0 pre-turn @gskills/core resolver extension for 4-bucket/4-axis eval trials.
  *
- * Mounts read-only /opt/gskills-repo (ONLY on the gskills treatment arm), indexes standalone skills
- * into /harness-state/gskills-state once, runs @gskills/core resolveSkills on before_agent_start,
- * preserves full composed required_by + sections metadata without slicing helpers, and records
- * resolver decisions plus SKILL.md reads into /harness-state/gskills-trace.jsonl.
+ * Mounts read-only /opt/gskills-repo (ONLY on the gskills treatment arm), requires a valid
+ * brain-modes.json manifest when MODE === 'standalone' (fail-closed, never falls back to all),
+ * runs @gskills/core resolveSkills on before_agent_start, preserves composed required_by +
+ * sections metadata without slicing helpers, and records resolver outcomes into trace JSONL.
  */
 
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -35,7 +35,10 @@ function syncView(repoDir: string, viewDir: string): number {
   const skillsRoot = join(repoDir, 'skills');
   const bmPath = join(repoDir, 'brain-modes.json');
   let slugs: string[] = [];
-  if (MODE === 'standalone' && existsSync(bmPath)) {
+  if (MODE === 'standalone') {
+    if (!existsSync(bmPath)) {
+      throw new Error('standalone mode requires brain-modes.json in gskills repo: ' + repoDir);
+    }
     const raw = JSON.parse(readFileSync(bmPath, 'utf8')) as { skills?: Record<string, any> } & Record<string, any>;
     const map = raw.skills ?? raw;
     slugs = Object.entries(map)
@@ -68,10 +71,12 @@ export default function registerGskillsEvalExtension(pi: PiApiLike): void {
   let runtime: any = null;
   const catalogName = 'pi-eval-' + MODE;
 
-  async function ensureIndex(): Promise<boolean> {
-    if (prepared && coreMod && runtime) return true;
+  async function ensureIndex(): Promise<void> {
+    if (prepared && coreMod && runtime) return;
     const resolverJs = join(REPO_DIR, 'lib', 'core', 'resolver.js');
-    if (!existsSync(resolverJs)) return false;
+    if (!existsSync(resolverJs)) {
+      throw new Error('resolver.js missing at ' + resolverJs);
+    }
     mkdirSync(STATE_ROOT, { recursive: true });
     const configFile = join(STATE_ROOT, 'config.json');
     if (!existsSync(configFile)) {
@@ -105,18 +110,13 @@ export default function registerGskillsEvalExtension(pi: PiApiLike): void {
       await coreMod.buildSkillIndex({ catalog: catalogName, harness: 'codex', dirs: [viewDir] }, { runtime });
     }
     prepared = true;
-    return true;
   }
 
   pi.on('before_agent_start', async (event: any) => {
     const prompt = String(event?.prompt ?? '').trim();
     if (!prompt) return undefined;
     try {
-      const ok = await ensureIndex();
-      if (!ok) {
-        logTrace({ event: 'resolve_error', error: 'resolver.js missing' });
-        return undefined;
-      }
+      await ensureIndex();
       const t0 = performance.now();
       const res = await coreMod.resolveSkills(
         { message: prompt, harness: 'codex', top_k: TOP_K, top_gate: TOP_GATE },
@@ -144,7 +144,7 @@ export default function registerGskillsEvalExtension(pi: PiApiLike): void {
       if (!fired) return undefined;
 
       const lines = [
-        '[gskills resolver suggestions — read a SKILL.md only if it clearly matches the user task; ignore for ordinary coding/chat]',
+        '[gskills resolver suggestions - read a SKILL.md only if it clearly matches the user task; ignore for ordinary coding/chat]',
       ];
       for (const s of suggestions) {
         const slug = String(s.id ?? s.name ?? '');

@@ -35,6 +35,12 @@ export interface ResourceEnvelope {
   timeout_s: number;
 }
 
+export interface VerifyRuntimeOptions {
+  /** Execution isolation for agent-authored code checks: 'docker' (--network none --read-only) or 'node-permission'. */
+  sandboxMode?: 'node-permission' | 'docker';
+  dockerImage?: string;
+}
+
 export interface GradingCheck {
   id: string;
   passed: boolean;
@@ -90,7 +96,7 @@ export interface DeliverableTaskSpec {
   planted_bug_expected_check_id: string;
   resource_envelope: ResourceEnvelope;
   /** Deterministic verifier invoked ONLY against an isolated staging directory containing declared deliverables. */
-  verify: (stageDir: string) => GradingCheck[];
+  verify: (stageDir: string, runtimeOpts?: VerifyRuntimeOptions) => GradingCheck[];
 }
 
 export interface ProcessObservation {
@@ -98,6 +104,8 @@ export interface ProcessObservation {
   bucket: TriggerBucket;
   expected_skills: string[];
   expected_required_helpers: string[];
+  resolver_observed: boolean;
+  resolver_error: string | null;
   resolver_fired: boolean;
   resolver_top1: string | null;
   resolver_matches: string[];
@@ -133,7 +141,8 @@ export interface EfficiencyObservation {
   usd: number;
   infra_error: boolean;
   error_class: TrialErrorClass;
-  regressive_flips: number;
+  /** Paired plain-pass -> gskills-fail regression count (0 or 1 when paired & eligible; null when unpaired/ineligible). */
+  regressive_flips: number | null;
   cpu_count: number;
   mem_mb: number;
   utc_timestamp: string;
@@ -147,6 +156,8 @@ export interface TrialScorecard {
   model: string;
   arm: 'plain' | 'gskills';
   bucket: TriggerBucket;
+  /** False when skipped after a prior cap stop before container launch. */
+  executed: boolean;
   outcome: {
     pass: boolean;
     overall_score: number;
@@ -159,6 +170,8 @@ export interface TrialScorecard {
   process: {
     should_trigger: boolean;
     bucket: TriggerBucket;
+    resolver_observed: boolean;
+    resolver_error: string | null;
     resolver_fired: boolean;
     resolver_top1: string | null;
     resolver_matches: string[];
@@ -178,18 +191,24 @@ export interface TrialScorecard {
 export interface BucketSummary {
   bucket: TriggerBucket;
   should_trigger: boolean;
+  /** Total planned trials in this bucket. */
+  n_planned: number;
+  /** Eligible counted trials (executed, excluding cap_stopped, infra_error, and harness_error). */
   n: number;
   pass_count: number;
-  pass_rate: number;
-  pass_wilson_95: [number, number];
-  mean_outcome_score: number;
-  mean_hygiene_score: number;
-  resolver_fire_rate: number;
+  pass_rate: number | null;
+  pass_wilson_95: [number, number] | null;
+  mean_outcome_score: number | null;
+  mean_hygiene_score: number | null;
+  resolver_fire_rate: number | null;
   expected_skill_recall: number | null;
   false_trigger_rate: number | null;
   false_load_rate: number | null;
-  trigger_accuracy: number;
-  mean_usd: number;
-  mean_wall_ms: number;
+  trigger_accuracy: number | null;
+  mean_usd: number | null;
+  mean_wall_ms: number | null;
+  cap_stopped_count: number;
   infra_error_count: number;
+  harness_error_count: number;
+  regressive_flips_total: number | null;
 }

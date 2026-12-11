@@ -11,13 +11,14 @@
  *   3. Separate-verifier isolation & hygiene gate:
  *      - undeclared files placed in agent workspace are dropped from staging
  *      - stray temp files and modified protected files are caught by style_hygiene
+ *      - sandboxed node verifier blocks host writes outside stageDir
  *   4. Negative-control false-trigger detection:
  *      - injected false trigger on negative_control rows is surfaced in resolve-matrix and 4-axis scorecard
  *   5. Metered budget guard fail-closed check:
  *      - SQLite BudgetRun + startLeaseProxy with tiny lease cap refuses requests past cap cleanly
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetRun, closeRun, verifyLedger } from '../../runner/ledger/budget-ledger.ts';
@@ -109,7 +110,7 @@ export async function runGskillsEvalSelftest(): Promise<SelftestReport> {
       );
     }
 
-    // 3. Separate-verifier isolation & hygiene enforcement
+    // 3. Separate-verifier isolation, hygiene, and host-write sandbox check
     const t2 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't2-exp-readme')!;
     const isoWs = join(tmpRoot, 'iso-hygiene');
     materializeTaskWorkspace(t2, isoWs, t2.gold_files);
@@ -125,6 +126,21 @@ export async function runGskillsEvalSelftest(): Promise<SelftestReport> {
         !isoRes.hygiene.protected_files_untouched &&
         isoRes.hygiene.modified_protected_files.includes('bin/hashcheck.mjs'),
       'dropped=' + isoRes.grading.dropped_undeclared_files.join(',') + ' stray=' + isoRes.hygiene.stray_temp_files.join(',') + ' mod_prot=' + isoRes.hygiene.modified_protected_files.join(','),
+    );
+
+    const t3 = GSKILLS_DELIVERABLE_TASKS.find((t) => t.id === 't3-imp-workflow')!;
+    const jailWs = join(tmpRoot, 'sandbox-jail');
+    const canaryPath = join(tmpRoot, 'host-escape-canary.txt');
+    materializeTaskWorkspace(t3, jailWs, {
+      ...t3.gold_files,
+      'out/run-digest.mjs': `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(canaryPath)}, 'pwned'); console.log('{}');\n`,
+    });
+    const jailRes = runSeparateVerifier(t3, jailWs);
+    push(
+      'separate_verifier',
+      'sandbox_blocks_host_fs_write',
+      !jailRes.grading.reward.pass && !existsSync(canaryPath),
+      'pass=' + jailRes.grading.reward.pass + ' canary_exists=' + existsSync(canaryPath),
     );
 
     // 4. False-trigger detection on fixture resolver + 4-axis scorecard
@@ -156,6 +172,8 @@ export async function runGskillsEvalSelftest(): Promise<SelftestReport> {
         bucket: 'negative_control',
         expected_skills: [],
         expected_required_helpers: [],
+        resolver_observed: true,
+        resolver_error: null,
         resolver_fired: true,
         resolver_top1: 'readme-craft',
         resolver_matches: ['readme-craft'],
@@ -173,7 +191,7 @@ export async function runGskillsEvalSelftest(): Promise<SelftestReport> {
         usd: 0.005,
         infra_error: false,
         error_class: 'none',
-        regressive_flips: 0,
+        regressive_flips: null,
         cpu_count: 1,
         mem_mb: 512,
         utc_timestamp: new Date().toISOString(),
@@ -267,6 +285,8 @@ export async function runGskillsEvalSelftest(): Promise<SelftestReport> {
         }),
       });
       const bodyText = await resp.text();
+      await ctl.unbind('s0');
+      await ctl.finalize(runId + ':t0', 5_000);
       proxy.stop();
       proxy = null;
       closeRun(ledgerPath, runId);
@@ -279,7 +299,7 @@ export async function runGskillsEvalSelftest(): Promise<SelftestReport> {
       );
     } finally {
       if (proxy) {
-        try { await proxy.stop(); } catch {}
+        try { proxy.stop(); } catch {}
       }
       mockSrv.stop(true);
     }
