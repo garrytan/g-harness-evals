@@ -965,6 +965,64 @@
         "unmatched_tail_sum_diff": -7,
         "full_mean_diff": -1.167
       }
+    },
+    "planned_vs_run_coverage_from_week_run_json": {
+      "source": "docs/benchmarks/2026-12-always-on-engineer-w3/week-run.json",
+      "total_planned_windows": 12,
+      "total_setups": 8,
+      "total_planned_setup_windows": 96,
+      "total_planned_tickets": 1152,
+      "half1_look_windows_run": [
+        "nitro-2026-11-01",
+        "quic-go-2026-10-26",
+        "pandera-2026-10-23",
+        "xstate-2026-11-10",
+        "mcp-go-2026-10-27",
+        "xarray-2026-10-14"
+      ],
+      "half1_run_setup_windows": 48,
+      "half1_planned_tickets": 576,
+      "half2_unrun_windows": [
+        {
+          "window": "react-router-2026-10-14",
+          "tickets_per_setup": 12,
+          "unrun_setup_windows": 8,
+          "unrun_planned_tickets": 96
+        },
+        {
+          "window": "sh-2026-10-18",
+          "tickets_per_setup": 12,
+          "unrun_setup_windows": 8,
+          "unrun_planned_tickets": 96
+        },
+        {
+          "window": "black-2026-10-04",
+          "tickets_per_setup": 12,
+          "unrun_setup_windows": 8,
+          "unrun_planned_tickets": 96
+        },
+        {
+          "window": "svelte-2026-11-20",
+          "tickets_per_setup": 12,
+          "unrun_setup_windows": 8,
+          "unrun_planned_tickets": 96
+        },
+        {
+          "window": "go-sdk-2026-10-26",
+          "tickets_per_setup": 12,
+          "unrun_setup_windows": 8,
+          "unrun_planned_tickets": 96
+        },
+        {
+          "window": "pdm-2026-11-10",
+          "tickets_per_setup": 12,
+          "unrun_setup_windows": 8,
+          "unrun_planned_tickets": 96
+        }
+      ],
+      "half2_unrun_setup_windows": 48,
+      "half2_unrun_planned_tickets": 576,
+      "exploratory_analysis_missing_denominator_note": "Frozen results/exploratory/analysis.json lists all 48 unrun Half-2 setup-windows in missing with '0 of 0' because scripts/week-eng/analysis.py:45 loads ticket metadata only for windows present in trials.jsonl. True unrun planned counts from week-run.json are 12 tickets per setup-window (576 unrun Half-2 tickets total across 48 setup-windows)."
     }
   }
 }
