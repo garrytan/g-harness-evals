@@ -9,8 +9,8 @@
 # QM is pinned by commit (main has no release tag past v0.1.15): QM_COMMIT is
 # fetched by sha and the build fails when HEAD is not that commit.
 ARG QM_REPO=https://github.com/yc-software/qm
-ARG QM_VERSION=main@bb78521e
-ARG QM_COMMIT=bb78521e626fc08a9a765a0dd3c887763dd19979
+ARG QM_VERSION=main@85740a70
+ARG QM_COMMIT=85740a70a6be4fa58c9e5e4003ea23dfcb7c7c21
 FROM node:24-alpine@sha256:8a32c8cf649a49915a66e81e7a609223c708d0adabf288ee3f4077d765542f85 AS src
 ARG QM_REPO QM_COMMIT
 RUN apk add --no-cache git \

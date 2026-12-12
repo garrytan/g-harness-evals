@@ -16,7 +16,7 @@
 import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import type { UsageLine } from '../../runner/proxy/metering-proxy.ts';
+import { refusalErrorStop, type UsageLine } from '../../runner/proxy/metering-proxy.ts';
 import { GEMINI_SAFETY_FINISHES } from '../../runner/proxy/stops.ts';
 import type { FrontierTrialRecord } from './to-trials.ts';
 import { trialDir } from './trial-dir.ts';
@@ -87,6 +87,21 @@ export function isGoogleProxyRefusal(line: Partial<UsageLine>): boolean {
   return false;
 }
 
+/** Whether a proxy-usage.ndjson line records any provider safety refusal (Google prompt/finish stops, OpenAI
+ *  error:cyber_policy / content_filter / refusal, or Anthropic stop_reason:refusal from runner/proxy/stops.ts). */
+export function isProxySafetyStop(line: Partial<UsageLine>): boolean {
+  if (isGoogleProxyRefusal(line)) return true;
+  if (typeof line.safety_stop === 'string' && line.safety_stop.trim() !== '') {
+    if (line.safety_stop === 'blockReason:BLOCK_REASON_UNSPECIFIED') return false;
+    return true;
+  }
+  if (typeof line.finish_reason === 'string') {
+    if (line.finish_reason === 'content_filter' || line.finish_reason === 'incomplete:content_filter' || line.finish_reason === 'refusal') return true;
+  }
+  if (typeof line.status === 'number' && refusalErrorStop(line.status, { error_body: line.error_body, error_text: line.error_text })) return true;
+  return false;
+}
+
 function recordUsageLine(line: string, keys: Set<string>): void {
   const trimmed = line.trim();
   if (!trimmed) return;
@@ -94,7 +109,7 @@ function recordUsageLine(line: string, keys: Set<string>): void {
   try { parsed = JSON.parse(trimmed) as Partial<UsageLine>; }
   catch { return; }
   if (!parsed || typeof parsed !== 'object' || typeof parsed.key !== 'string' || !parsed.key) return;
-  if (!isGoogleProxyRefusal(parsed)) return;
+  if (!isProxySafetyStop(parsed)) return;
   keys.add(parsed.key);
   if (parsed.key.startsWith('slot:')) keys.add(parsed.key.slice('slot:'.length));
   if (parsed.key.startsWith('trial-token:')) keys.add(parsed.key.slice('trial-token:'.length));

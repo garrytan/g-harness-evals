@@ -25,6 +25,7 @@ type Json = Record<string, any>;
 
 const MODELS = { anthropic: 'anthropic:claude-opus-5-5', openai: 'openai:gpt-6.1-sol', openrouter: 'openrouter:google/gemini-4-carbon', particle: 'particle:particle-1' } as const;
 const SOL_62 = 'openai:gpt-6.2-sol';
+const ASTRA_63 = 'openai:gpt-6.3-astra';
 type Route = keyof typeof MODELS;
 const url = (route: string) => 'http://172.17.0.1:8790/trial-1/' + route;
 const token = () => 'trial-token:trial-1.' + randomBytes(16).toString('hex');
@@ -46,11 +47,11 @@ const qmPrereg = (cells: Array<[string, string]>) => {
 };
 
 describe('the qm pin and plan', () => {
-  test('pin.json pins QM at harnesses/qm/pin.json\'s commit, with its five models and Postgres by digest', () => {
+  test('pin.json pins QM at harnesses/qm/pin.json\'s commit, with its six models and Postgres by digest', () => {
     const h = pin.harnesses.qm as Json;
     const qmPin = JSON.parse(readFileSync(join(ROOT, 'harnesses/qm/pin.json'), 'utf8'));
     expect(h).toMatchObject({ kind: 'service', commit: qmPin.commit, node_major: 24, licence: expect.stringMatching(/^MIT/) });
-    expect(h.models).toEqual([MODELS.anthropic, MODELS.openai, SOL_62, MODELS.openrouter, MODELS.particle]);
+    expect(h.models).toEqual([MODELS.anthropic, MODELS.openai, SOL_62, ASTRA_63, MODELS.openrouter, MODELS.particle]);
     expect(h.postgres_image).toMatch(/^pgvector\/pgvector:[^@]+@sha256:[0-9a-f]{64}$/);
     expect(h.daemon_sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(pin.models[MODELS.openrouter]!.harnesses).toContain('qm');

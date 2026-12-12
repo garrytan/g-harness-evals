@@ -1511,13 +1511,25 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                 seen.append(n)
         if not seen:
             return
+        host_cpus = os.cpu_count()
+        host_ram_mb: int | None = None
+        try:
+            pages = os.sysconf("SC_PHYS_PAGES")
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            if isinstance(pages, int) and isinstance(page_size, int) and pages > 0 and page_size > 0:
+                host_ram_mb = round((pages * page_size) / (1024 * 1024))
+        except (AttributeError, ValueError, OSError):
+            pass
         record: dict[str, Any] = {
+            "host_cpus": host_cpus if isinstance(host_cpus, int) and host_cpus >= 1 else None,
+            "host_ram_mb": host_ram_mb,
             "oom_killed": None,
             "container_mem_limit_mb": None,
             "container_mem_reservation_mb": None,
             "container_cpus": None,
             "containers_inspected": 0,
         }
+        failed_inspect: list[str] = []
         try:
             for name in seen:
                 code, out, _ = await self._docker(
@@ -1526,6 +1538,7 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                     name, timeout=15,
                 )
                 if code != 0:
+                    failed_inspect.append(name)
                     continue
                 parts = out.strip().split()
                 record["containers_inspected"] += 1
@@ -1540,8 +1553,13 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                         record["container_mem_reservation_mb"] = round(int(parts[2]) / (1024 * 1024))
                     if len(parts) >= 4 and parts[3].isdigit() and int(parts[3]) > 0:
                         record["container_cpus"] = round(int(parts[3]) / 1e9, 2)
+            if failed_inspect:
+                record["inspect_error"] = f"docker inspect failed for: {', '.join(failed_inspect)}"[:300]
         except Exception as exc:
-            record["inspect_error"] = str(exc)[:300]
+            err = (str(exc) or type(exc).__name__)[:300]
+            if failed_inspect:
+                err = f"docker inspect failed for: {', '.join(failed_inspect)}; {err}"[:300]
+            record["inspect_error"] = err
         try:
             # Host-only trial_dir (sibling of agent logs_dir, never agent-writable /logs/agent) with O_NOFOLLOW.
             out_path = Path(self.logs_dir).parent / "qm-core-infra.json"

@@ -15,8 +15,8 @@ export interface MultiChannelReward {
   pass: boolean;
   /** True when a diff/deliverable exists, false when verified empty, null when snapshot was truncated/unknown. */
   submission_exists: boolean | null;
-  /** True when build/syntax/module execution succeeded without build failure. */
-  build_ok: boolean;
+  /** True when build/syntax/module execution succeeded without build failure, or null when unobserved. */
+  build_ok: boolean | null;
   /** Number of checks passed. */
   checks_passed: number;
   /** Total number of checks evaluated. */

@@ -21,8 +21,8 @@ import { cpus as osCpus, totalmem as osTotalmem } from 'node:os';
 
 /** Additive infrastructure envelope stamped on every emitted trial row. */
 export interface TrialInfra {
-  host_cpus: number;
-  host_ram_mb: number;
+  host_cpus: number | null;
+  host_ram_mb: number | null;
   /** Observed container memory limit in MB from docker inspect (null when unobserved/unbounded). */
   container_mem_limit_mb: number | null;
   /** Observed container CPU cap from docker inspect (null when unobserved/unbounded). */
@@ -254,10 +254,16 @@ export function buildTrialInfra(opts: {
   requestedCpus?: number | null;
   inspectError?: string | null;
   oomKilled?: boolean | null;
-  hostCpus?: number;
-  hostRamMb?: number;
+  hostCpus?: number | null;
+  hostRamMb?: number | null;
+  /** When true (offline reconversion), never fall back to probing the current converter machine's CPU/RAM. */
+  skipHostProbe?: boolean;
 } = {}): TrialInfra {
-  const host = probeHostResources({ hostCpus: opts.hostCpus, hostRamMb: opts.hostRamMb });
+  const validCpus = typeof opts.hostCpus === 'number' && Number.isFinite(opts.hostCpus) && opts.hostCpus >= 1 ? Math.floor(opts.hostCpus) : null;
+  const validRam = typeof opts.hostRamMb === 'number' && Number.isFinite(opts.hostRamMb) && opts.hostRamMb >= 512 ? Math.floor(opts.hostRamMb) : null;
+  const host = opts.skipHostProbe
+    ? { host_cpus: validCpus, host_ram_mb: validRam }
+    : probeHostResources({ hostCpus: validCpus ?? undefined, hostRamMb: validRam ?? undefined });
   const container_mem_limit_mb =
     opts.containerMemLimitMb !== undefined
       ? opts.containerMemLimitMb

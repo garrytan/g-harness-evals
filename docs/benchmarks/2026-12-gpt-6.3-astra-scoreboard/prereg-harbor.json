@@ -1,0 +1,172 @@
+{
+  "schema": "frontier-harbor/1",
+  "run_id": "gpt-6.3-astra-scoreboard-2026-12",
+  "task_list": {
+    "file": "scripts/frontier-harbor/pin.json"
+  },
+  "shared_order_seed": "harn50-frontier-2026-11-07",
+  "cap_usd": 1980,
+  "reserve_usd": 100,
+  "concurrency": 2,
+  "cells": [
+    {
+      "id": "astra-codex",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "codex",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 1
+    },
+    {
+      "id": "astra-pi",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "pi",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 2
+    },
+    {
+      "id": "astra-hermes",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "hermes",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 3
+    },
+    {
+      "id": "astra-openclaw",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "openclaw",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 4
+    },
+    {
+      "id": "astra-qm",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "qm",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 5
+    }
+  ],
+  "shards": [
+    {
+      "name": "s01-codex",
+      "cells": [
+        "astra-codex"
+      ],
+      "lease_usd": 340
+    },
+    {
+      "name": "s02-pi",
+      "cells": [
+        "astra-pi"
+      ],
+      "lease_usd": 260
+    },
+    {
+      "name": "s03-hermes",
+      "cells": [
+        "astra-hermes"
+      ],
+      "lease_usd": 460
+    },
+    {
+      "name": "s04-openclaw",
+      "cells": [
+        "astra-openclaw"
+      ],
+      "lease_usd": 480
+    },
+    {
+      "name": "s05-qm",
+      "cells": [
+        "astra-qm"
+      ],
+      "lease_usd": 340
+    }
+  ],
+  "stages": [
+    {
+      "name": "half",
+      "trials": {
+        "astra-codex": {
+          "attempts": [
+            1,
+            2,
+            3
+          ],
+          "tasks": {
+            "from": 0,
+            "to": 26
+          }
+        },
+        "astra-pi": {
+          "attempts": [
+            1,
+            2,
+            3
+          ],
+          "tasks": {
+            "from": 0,
+            "to": 26
+          }
+        },
+        "astra-hermes": {
+          "attempts": [
+            1,
+            2,
+            3
+          ],
+          "tasks": {
+            "from": 0,
+            "to": 26
+          }
+        },
+        "astra-openclaw": {
+          "attempts": [
+            1,
+            2,
+            3
+          ],
+          "tasks": {
+            "from": 0,
+            "to": 26
+          }
+        },
+        "astra-qm": {
+          "attempts": [
+            1,
+            2,
+            3
+          ],
+          "tasks": {
+            "from": 0,
+            "to": 26
+          }
+        }
+      }
+    }
+  ]
+}

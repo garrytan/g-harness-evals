@@ -346,7 +346,7 @@ export const upstreamTrouble = (m: Meter | null | undefined) => !!m?.upstream &&
 /** A non-2xx answer whose error code or type names a provider refusal (OpenAI's arrive as errors, not as a finish):
  *  `error:<code>`, the form week.ts safetySignals reads from the same usage-line fields. */
 export function refusalErrorStop(status: number, facts: Pick<UsageLine, 'error_body' | 'error_text'>): string | undefined {
-  if (!(status >= 400)) return undefined;
+  if (!(status >= 400 && status < 500)) return undefined;
   const m = /\b(cyber_policy\w*|content_filter\w*|content_policy\w*)\b/.exec(JSON.stringify(facts.error_body ?? null) + ' ' + (facts.error_text ?? ''));
   return m ? 'error:' + m[1] : undefined;
 }
@@ -1457,7 +1457,7 @@ export class MeteringProxy {
         ...(fallbackSettled ? { settlement_fallback: true as const, measured_usd: measuredUsd } : {}),
         ...(settleFailed ? { settle_failed: true as const, measured_usd: measuredUsd } : {}),
         streamed: isStream, ...knobs,
-        ...facts, ...(cost?.reported_usd !== undefined ? { openrouter_cost_usd: cost.reported_usd } : {}), ...safetyStop(response), ...finishReason(response), ...lineExtrasFor(upProv, upRoute, response, request), ...web });
+        ...facts, ...(cost?.reported_usd !== undefined ? { openrouter_cost_usd: cost.reported_usd } : {}), ...(stopSeen ? { safety_stop: stopSeen } : {}), ...finishReason(response), ...lineExtrasFor(upProv, upRoute, response, request), ...web });
     };
     // The upstream never answered, or its non-streamed body broke off: usage is unknown, so the reservation is charged.
     const failed = (message: string) => {

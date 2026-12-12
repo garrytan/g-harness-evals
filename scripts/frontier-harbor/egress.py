@@ -253,15 +253,43 @@ async def _communicate_bounded(proc: asyncio.subprocess.Process, timeout: float 
         raise
 
 
+def _host_cpus() -> int | None:
+    cpus = os.cpu_count()
+    return cpus if isinstance(cpus, int) and cpus >= 1 else None
+
+
+def _host_ram_mb() -> int | None:
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        if isinstance(pages, int) and isinstance(page_size, int) and pages > 0 and page_size > 0:
+            return round((pages * page_size) / (1024 * 1024))
+    except (AttributeError, ValueError, OSError):
+        pass
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                if kb > 0:
+                    return round(kb / 1024)
+    except Exception:
+        pass
+    return None
+
+
 async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, Any]:
     """Inspect Docker container OOMKilled status and effective memory/CPU caps before container removal."""
     record: dict[str, Any] = {
+        "host_cpus": _host_cpus(),
+        "host_ram_mb": _host_ram_mb(),
         "oom_killed": None,
         "container_mem_limit_mb": None,
         "container_mem_reservation_mb": None,
         "container_cpus": None,
         "containers_inspected": 0,
     }
+    failed_inspect: list[str] = []
+    inspect_errors: list[str] = []
     for cid in container_ids:
         cid = cid.strip()
         if not cid:
@@ -278,6 +306,7 @@ async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, An
             )
             out_b, _ = await _communicate_bounded(proc, timeout=15)
             if proc.returncode != 0:
+                failed_inspect.append(cid)
                 continue
             parts = out_b.decode("utf-8", errors="replace").strip().split()
             record["containers_inspected"] += 1
@@ -292,7 +321,11 @@ async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, An
             if len(parts) >= 4 and parts[3].isdigit() and int(parts[3]) > 0:
                 record["container_cpus"] = round(int(parts[3]) / 1e9, 2)
         except Exception as exc:
-            record["inspect_error"] = str(exc)[:300]
+            inspect_errors.append((str(exc) or type(exc).__name__)[:300])
+    if failed_inspect:
+        inspect_errors.append(f"docker inspect failed for: {', '.join(failed_inspect)}")
+    if inspect_errors:
+        record["inspect_error"] = "; ".join(inspect_errors)[:300]
     return record
 
 
@@ -403,7 +436,7 @@ class BlocklistDockerEnvironment(DockerEnvironment):
                     cids = [line.strip() for line in out_b.decode("utf-8", errors="replace").splitlines() if line.strip()]
             record = await _inspect_container_infra(cids)
         except Exception as exc:
-            record = {"oom_killed": None, "container_mem_limit_mb": None, "container_mem_reservation_mb": None, "container_cpus": None, "containers_inspected": 0, "inspect_error": str(exc)[:300]}
+            record = {"host_cpus": _host_cpus(), "host_ram_mb": _host_ram_mb(), "oom_killed": None, "container_mem_limit_mb": None, "container_mem_reservation_mb": None, "container_cpus": None, "containers_inspected": 0, "inspect_error": (str(exc) or type(exc).__name__)[:300]}
         try:
             # Write to host-only trial_dir (never agent-writable agent_dir / /logs/agent) with O_NOFOLLOW.
             out_dir = getattr(self.trial_paths, "trial_dir", None) or Path(self.trial_paths.agent_dir).parent
