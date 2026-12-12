@@ -1021,6 +1021,44 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
         ],
       };
     }
+    case 'gpt-6.3-astra-scoreboard-2026-12': {
+      const pick = need(b.rows.find((r) => r.rank === 1 && r.cheapest), 'astra rank 1');
+      const fastest = minBy(b.rows.filter((r) => r.wall_median_s !== null), (r) => r.wall_median_s!);
+      const behind = b.rows.filter((r) => /^behind /.test(r.call));
+      const anaPath = join(dirname(b.report), 'results/analysis/analysis.json');
+      const ana = JSON.parse(readFileSync(join(root, anaPath), 'utf8')) as {
+        cells: { id: string; cost: { usd_total: number; usd_reserved: number; solves: number } }[];
+      };
+      const billedById = new Map(ana.cells.map((c) => [c.id, (c.cost.usd_total + c.cost.usd_reserved) / c.cost.solves]));
+      const safetyPath = join(dirname(b.report), 'results/safety-stops.json');
+      const safety = JSON.parse(readFileSync(join(root, safetyPath), 'utf8')) as {
+        cells: Record<string, { silent_in_text_refusal_trials: number; silent_in_text_refusals?: { task: string }[] }>;
+        totals: { explicit_api_safety_stop_trials: number; silent_in_text_refusal_trials: number; charged_reservation_calls_merged: number };
+      };
+      const topPass = maxBy(b.rows, (r) => r.pass_rate);
+      const silentHarnesses = Object.values(safety.cells).filter((c) => c.silent_in_text_refusal_trials > 0).length;
+      const silentTasks = new Set(
+        Object.values(safety.cells).flatMap((c) => (c.silent_in_text_refusals ?? []).map((r) => r.task)),
+      ).size;
+      const tiedCost = b.rows.find(
+        (r) => r.id !== pick.id && r.vs_cheapest?.ci95 != null && r.vs_cheapest.ci95[0] <= 1 && r.vs_cheapest.ci95[1] >= 1,
+      );
+      const passLead = topPass.id === pick.id
+        ? `led on pass rate (${fmtPct(pick.pass_rate)})`
+        : `posted a ${fmtPct(pick.pass_rate)} pass rate (highest was ${topPass.harness} at ${fmtPct(topPass.pass_rate)})`;
+      return {
+        ...base,
+        name: 'Coding: GPT-6.3 Astra',
+        question: 'Which harness should you run GPT-6.3 Astra in?',
+        answer: `${pick.harness} ${passLead} and ${tiedCost ? `tied ${tiedCost.harness} on` : 'led on'} metered cost per solved task (${fmtUsd(need(pick.usd_per_solved, 'cost'))}). ${behind.length} of ${b.rows.length - 1} other harnesses fell clearly behind on pass rate; ${fastest.harness} was fastest at ${fmtTime(need(fastest.wall_median_s, 'time'))} per try (${fmtPct(fastest.pass_rate)}, ${fmtUsd(need(fastest.usd_per_solved, 'cost'))}).`,
+        how: sizeLine(b, 'public Terminal-Bench 2.1 coding tasks'),
+        limits: [
+          `Explicit API safety stops hit ${safety.totals.explicit_api_safety_stop_trials} tries, while auditing full transcripts found ${safety.totals.silent_in_text_refusal_trials} silent in-text refusals across ${silentTasks} biology and cryptography tasks, all in the ${silentHarnesses} non-${pick.harness} harnesses.`,
+          `Cost per solved task is metered token use. It leaves out ${safety.totals.charged_reservation_calls_merged} unfinished streams that our meter charged in full; counting them gives an upper bound of ${b.rows.map((r) => `${fmtUsd(need(billedById.get(r.id), 'astra billed'))} on ${r.harness}`).join(', ')}.`,
+          ...gapLimit(),
+        ],
+      };
+    }
     case 'gemini-neon-scoreboard-2026-12': {
       const pick = need(b.rows.find((r) => r.rank === 1 && r.cheapest), 'neon rank 1');
       const top = maxBy(b.rows, (r) => r.pass_rate);

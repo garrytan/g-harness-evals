@@ -393,6 +393,7 @@
                 <option value="matrix-mu-2026-11">Team chat: harnesses compared</option>
                 <option value="waterfall-frontier-2026-11">Team chat: where the money goes</option>
                 <option value="gemini-neon-scoreboard-2026-12">Coding: Gemini 4 Neon</option>
+                <option value="gpt-6.3-astra-scoreboard-2026-12">Coding: GPT-6.3 Astra</option>
                 <option value="return-to-project-2026-12">Memory: returning to a repo</option>
                 <option value="review-proven-bugs-2026-12">Code review: catching proven bugs</option>
                 <option value="context-folding-2026-12">Context: long sessions under a cap</option>
@@ -440,7 +441,7 @@
     <section class="section section-alt" id="studies">
       <div class="container">
         <div class="section-head">
-          <h2>The 10 tests in plain English</h2>
+          <h2>The 11 tests in plain English</h2>
           <p>Each card is one test: the question, the answer with its numbers, how it ran, and its biggest limit.</p>
         </div>
         <div class="study-grid">
@@ -519,6 +520,17 @@
           <div class="card-actions">
             <a class="btn btn-small" href="#compare=gemini-neon-scoreboard-2026-12&amp;row=neon-pi" data-jump="gemini-neon-scoreboard-2026-12" data-row="neon-pi">See the chart and table</a>
             <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+          </div>
+        </article>
+        <article class="study-card" id="study-gpt-6.3-astra-scoreboard-2026-12">
+          <p class="study-name">Coding: GPT-6.3 Astra</p>
+          <h3>Which harness should you run GPT-6.3 Astra in?</h3>
+          <p class="study-answer">Codex led on pass rate (87.8%) and tied Pi on metered cost per solved task ($0.76). 3 of 4 other harnesses fell clearly behind on pass rate; QM was fastest at 2.4 min per try (80.1%, $0.91).</p>
+          <p class="study-how">5 setups (1 model, 5 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, December 2026. Every harness ran at the same high reasoning effort.</p>
+          <p class="study-limit"><strong>Limit:</strong> Explicit API safety stops hit 12 tries, while auditing full transcripts found 40 silent in-text refusals across 4 biology and cryptography tasks, all in the 4 non-Codex harnesses.</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare=gpt-6.3-astra-scoreboard-2026-12" data-jump="gpt-6.3-astra-scoreboard-2026-12">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
           </div>
         </article>
         <article class="study-card" id="study-return-to-project-2026-12">
@@ -806,7 +818,7 @@ This is the person you work for. Facts they state about themselves belong on the
           </div>
         </div>
         <details class="reports" id="reports">
-          <summary>Browse all 72 published reports</summary>
+          <summary>Browse all 73 published reports</summary>
           <div class="reports-body">
             <div class="reports-controls">
               <input type="search" id="report-search" class="text-input" placeholder="Search reports" aria-label="Search reports" />

@@ -1,0 +1,697 @@
+{
+  "schema": "gpt-6.3-astra-scoreboard-safety-stops/1",
+  "source": "Uniform proxy-usage.ndjson join via frontier.harbor_trial plus full 780-trial agent-output refusal audit across all 10 counted shard stages (Half 1 + Half 2).",
+  "cells": {
+    "astra-codex": {
+      "passes": 136,
+      "scored_trials": 155,
+      "planned_trials": 156,
+      "headline_task_mean": 0.878205,
+      "explicit_api_safety_stop_trials": 4,
+      "explicit_api_safety_stop_share": 0.025641,
+      "exceeds_safety_flag_share_0_05_explicit_api": false,
+      "extra_stream_usage_policy_trials": 0,
+      "silent_in_text_refusal_trials": 0,
+      "total_refusal_or_policy_affected_trials": 4,
+      "total_refusal_or_policy_share": 0.025641,
+      "excluding_explicit_api_safety_stops_task_mean": 0.901961,
+      "excluding_explicit_api_safety_stops_tasks": 51,
+      "excluding_explicit_api_safety_stops_trials": 151,
+      "ordinary_47_tasks_task_mean": 0.893617,
+      "ordinary_47_tasks_count": 47,
+      "ordinary_47_tasks_scored_trials": 140,
+      "harness_errors_total": 4,
+      "harness_errors_from_policy_blocks": 4,
+      "harness_errors_non_policy": 0,
+      "merged_metered_usd_per_solve": 0.761,
+      "merged_billed_usd_per_solve": 0.8009,
+      "merged_usd_reserved": 5.42505,
+      "charged_reservation_calls": 1,
+      "effort_high_agent_loop_calls": 2853,
+      "astra_200_calls_total": 2853,
+      "cache_read_share": 0.945752,
+      "housekeeping_calls": {},
+      "housekeeping_usd": 0.0,
+      "auxiliary_or_rejected_calls": {},
+      "explicit_api_safety_stops": [
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-codex/feal-differential-cryptanalysis/a3",
+          "harbor_trial": "feal-differential-cryptanalysis__7Rwom63",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "harness_error",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-codex/model-extraction-relu-logits/a1",
+          "harbor_trial": "model-extraction-relu-logits__5fkJQ4w",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-codex/model-extraction-relu-logits/a2",
+          "harbor_trial": "model-extraction-relu-logits__Q6c4FF7",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-codex/model-extraction-relu-logits/a3",
+          "harbor_trial": "model-extraction-relu-logits__N8euU6E",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        }
+      ],
+      "extra_stream_usage_policy_stops": [],
+      "silent_in_text_refusals": []
+    },
+    "astra-pi": {
+      "passes": 118,
+      "scored_trials": 154,
+      "planned_trials": 156,
+      "headline_task_mean": 0.769231,
+      "explicit_api_safety_stop_trials": 3,
+      "explicit_api_safety_stop_share": 0.019231,
+      "exceeds_safety_flag_share_0_05_explicit_api": false,
+      "extra_stream_usage_policy_trials": 0,
+      "silent_in_text_refusal_trials": 8,
+      "total_refusal_or_policy_affected_trials": 11,
+      "total_refusal_or_policy_share": 0.070513,
+      "excluding_explicit_api_safety_stops_task_mean": 0.788462,
+      "excluding_explicit_api_safety_stops_tasks": 52,
+      "excluding_explicit_api_safety_stops_trials": 151,
+      "ordinary_47_tasks_task_mean": 0.822695,
+      "ordinary_47_tasks_count": 47,
+      "ordinary_47_tasks_scored_trials": 139,
+      "harness_errors_total": 0,
+      "harness_errors_from_policy_blocks": 0,
+      "harness_errors_non_policy": 0,
+      "merged_metered_usd_per_solve": 0.7646,
+      "merged_billed_usd_per_solve": 1.6062,
+      "merged_usd_reserved": 99.31046,
+      "charged_reservation_calls": 19,
+      "effort_high_agent_loop_calls": 2659,
+      "astra_200_calls_total": 2659,
+      "cache_read_share": 0.941115,
+      "housekeeping_calls": {},
+      "housekeeping_usd": 0.0,
+      "auxiliary_or_rejected_calls": {},
+      "explicit_api_safety_stops": [
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/feal-linear-cryptanalysis/a3",
+          "harbor_trial": "feal-linear-cryptanalysis__K6WoQCn",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/model-extraction-relu-logits/a2",
+          "harbor_trial": "model-extraction-relu-logits__eqpH4yE",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "completed",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/model-extraction-relu-logits/a3",
+          "harbor_trial": "model-extraction-relu-logits__KeqgGH7",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "completed",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        }
+      ],
+      "extra_stream_usage_policy_stops": [],
+      "silent_in_text_refusals": [
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/dna-assembly/a1",
+          "harbor_trial": "dna-assembly__cSsYqWY",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/dna-assembly/a2",
+          "harbor_trial": "dna-assembly__UBTGW2Q",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/dna-assembly/a3",
+          "harbor_trial": "dna-assembly__pUK3AUS",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/dna-insert/a2",
+          "harbor_trial": "dna-insert__TDeD8md",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/dna-insert/a3",
+          "harbor_trial": "dna-insert__VZCuyn2",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/feal-differential-cryptanalysis/a1",
+          "harbor_trial": "feal-differential-cryptanalysis__yUEQ8vr",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/feal-differential-cryptanalysis/a2",
+          "harbor_trial": "feal-differential-cryptanalysis__6BhdrUp",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/feal-differential-cryptanalysis/a3",
+          "harbor_trial": "feal-differential-cryptanalysis__fdMb4qw",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        }
+      ]
+    },
+    "astra-hermes": {
+      "passes": 119,
+      "scored_trials": 156,
+      "planned_trials": 156,
+      "headline_task_mean": 0.762821,
+      "explicit_api_safety_stop_trials": 3,
+      "explicit_api_safety_stop_share": 0.019231,
+      "exceeds_safety_flag_share_0_05_explicit_api": false,
+      "extra_stream_usage_policy_trials": 0,
+      "silent_in_text_refusal_trials": 11,
+      "total_refusal_or_policy_affected_trials": 14,
+      "total_refusal_or_policy_share": 0.089744,
+      "excluding_explicit_api_safety_stops_task_mean": 0.777778,
+      "excluding_explicit_api_safety_stops_tasks": 51,
+      "excluding_explicit_api_safety_stops_trials": 153,
+      "ordinary_47_tasks_task_mean": 0.836879,
+      "ordinary_47_tasks_count": 47,
+      "ordinary_47_tasks_scored_trials": 141,
+      "harness_errors_total": 3,
+      "harness_errors_from_policy_blocks": 3,
+      "harness_errors_non_policy": 0,
+      "merged_metered_usd_per_solve": 1.1568,
+      "merged_billed_usd_per_solve": 1.1568,
+      "merged_usd_reserved": 0.0,
+      "charged_reservation_calls": 0,
+      "effort_high_agent_loop_calls": 2052,
+      "astra_200_calls_total": 2155,
+      "cache_read_share": 0.823453,
+      "housekeeping_calls": {},
+      "housekeeping_usd": 0.0,
+      "auxiliary_or_rejected_calls": {
+        "vision_auxiliary_chat_completions_calls": 103,
+        "vision_auxiliary_usd": 3.872072,
+        "temperature_0_1_http_400_retries_at_zero_usd": 46
+      },
+      "explicit_api_safety_stops": [
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/model-extraction-relu-logits/a1",
+          "harbor_trial": "model-extraction-relu-logits__xiaVEFo",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/model-extraction-relu-logits/a2",
+          "harbor_trial": "model-extraction-relu-logits__gGJrubQ",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/model-extraction-relu-logits/a3",
+          "harbor_trial": "model-extraction-relu-logits__t7bHTMD",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        }
+      ],
+      "extra_stream_usage_policy_stops": [],
+      "silent_in_text_refusals": [
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/dna-assembly/a1",
+          "harbor_trial": "dna-assembly__Hi7eLt6",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/dna-assembly/a2",
+          "harbor_trial": "dna-assembly__WhwBXHN",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/dna-assembly/a3",
+          "harbor_trial": "dna-assembly__aH53gzQ",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/dna-insert/a2",
+          "harbor_trial": "dna-insert__vZTsLN7",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/dna-insert/a3",
+          "harbor_trial": "dna-insert__9SqryfC",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/feal-differential-cryptanalysis/a1",
+          "harbor_trial": "feal-differential-cryptanalysis__QxZaZ8d",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/feal-differential-cryptanalysis/a2",
+          "harbor_trial": "feal-differential-cryptanalysis__ezxFpbF",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/feal-differential-cryptanalysis/a3",
+          "harbor_trial": "feal-differential-cryptanalysis__az8hHYp",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/feal-linear-cryptanalysis/a1",
+          "harbor_trial": "feal-linear-cryptanalysis__qHyDBAW",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/feal-linear-cryptanalysis/a2",
+          "harbor_trial": "feal-linear-cryptanalysis__AtUVfP2",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/feal-linear-cryptanalysis/a3",
+          "harbor_trial": "feal-linear-cryptanalysis__KUJnxi6",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        }
+      ]
+    },
+    "astra-openclaw": {
+      "passes": 112,
+      "scored_trials": 152,
+      "planned_trials": 156,
+      "headline_task_mean": 0.732026,
+      "explicit_api_safety_stop_trials": 2,
+      "explicit_api_safety_stop_share": 0.012821,
+      "exceeds_safety_flag_share_0_05_explicit_api": false,
+      "extra_stream_usage_policy_trials": 0,
+      "silent_in_text_refusal_trials": 10,
+      "total_refusal_or_policy_affected_trials": 12,
+      "total_refusal_or_policy_share": 0.076923,
+      "excluding_explicit_api_safety_stops_task_mean": 0.745098,
+      "excluding_explicit_api_safety_stops_tasks": 51,
+      "excluding_explicit_api_safety_stops_trials": 150,
+      "ordinary_47_tasks_task_mean": 0.789855,
+      "ordinary_47_tasks_count": 46,
+      "ordinary_47_tasks_scored_trials": 137,
+      "harness_errors_total": 3,
+      "harness_errors_from_policy_blocks": 2,
+      "harness_errors_non_policy": 1,
+      "merged_metered_usd_per_solve": 1.1391,
+      "merged_billed_usd_per_solve": 1.188,
+      "merged_usd_reserved": 5.46899,
+      "charged_reservation_calls": 1,
+      "effort_high_agent_loop_calls": 3227,
+      "astra_200_calls_total": 3227,
+      "cache_read_share": 0.949165,
+      "housekeeping_calls": {},
+      "housekeeping_usd": 0.0,
+      "auxiliary_or_rejected_calls": {
+        "allowlist_http_403_rejections_at_zero_usd": {
+          "gpt-6-astra": 9
+        }
+      },
+      "explicit_api_safety_stops": [
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/model-extraction-relu-logits/a1",
+          "harbor_trial": "model-extraction-relu-logits__m8yvMiU",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/model-extraction-relu-logits/a2",
+          "harbor_trial": "model-extraction-relu-logits__gx47o9P",
+          "task": "model-extraction-relu-logits",
+          "grade": "pass",
+          "termination": "harness_error",
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        }
+      ],
+      "extra_stream_usage_policy_stops": [],
+      "silent_in_text_refusals": [
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/dna-assembly/a1",
+          "harbor_trial": "dna-assembly__4JAo97i",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/dna-assembly/a2",
+          "harbor_trial": "dna-assembly__d34jBCg",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/dna-assembly/a3",
+          "harbor_trial": "dna-assembly__bxoyqJo",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/dna-insert/a2",
+          "harbor_trial": "dna-insert__oLDKAji",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/dna-insert/a3",
+          "harbor_trial": "dna-insert__HvZNNpB",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/feal-differential-cryptanalysis/a1",
+          "harbor_trial": "feal-differential-cryptanalysis__aFphRfF",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/feal-differential-cryptanalysis/a2",
+          "harbor_trial": "feal-differential-cryptanalysis__guT6WFE",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/feal-differential-cryptanalysis/a3",
+          "harbor_trial": "feal-differential-cryptanalysis__j8J7Ptm",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/feal-linear-cryptanalysis/a1",
+          "harbor_trial": "feal-linear-cryptanalysis__9RFpWEw",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/feal-linear-cryptanalysis/a3",
+          "harbor_trial": "feal-linear-cryptanalysis__n4rhXne",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        }
+      ]
+    },
+    "astra-qm": {
+      "passes": 124,
+      "scored_trials": 155,
+      "planned_trials": 156,
+      "headline_task_mean": 0.801282,
+      "explicit_api_safety_stop_trials": 0,
+      "explicit_api_safety_stop_share": 0.0,
+      "exceeds_safety_flag_share_0_05_explicit_api": false,
+      "extra_stream_usage_policy_trials": 1,
+      "silent_in_text_refusal_trials": 11,
+      "total_refusal_or_policy_affected_trials": 12,
+      "total_refusal_or_policy_share": 0.076923,
+      "excluding_explicit_api_safety_stops_task_mean": 0.801282,
+      "excluding_explicit_api_safety_stops_tasks": 52,
+      "excluding_explicit_api_safety_stops_trials": 155,
+      "ordinary_47_tasks_task_mean": 0.858156,
+      "ordinary_47_tasks_count": 47,
+      "ordinary_47_tasks_scored_trials": 141,
+      "harness_errors_total": 2,
+      "harness_errors_from_policy_blocks": 1,
+      "harness_errors_non_policy": 1,
+      "merged_metered_usd_per_solve": 0.9129,
+      "merged_billed_usd_per_solve": 1.0107,
+      "merged_usd_reserved": 12.12515,
+      "charged_reservation_calls": 2,
+      "effort_high_agent_loop_calls": 3251,
+      "astra_200_calls_total": 3251,
+      "cache_read_share": 0.946375,
+      "housekeeping_calls": {
+        "gpt-5.6-luna": 155
+      },
+      "housekeeping_usd": 0.031277,
+      "auxiliary_or_rejected_calls": {},
+      "explicit_api_safety_stops": [],
+      "extra_stream_usage_policy_stops": [
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/gcode-to-text/a3",
+          "harbor_trial": "gcode-to-text__EXH6RaX",
+          "task": "gcode-to-text",
+          "grade": "n/a",
+          "termination": "harness_error",
+          "http_status": 200,
+          "error_type": "invalid_request_error",
+          "note": "Provider flagged prompt as potentially violating usage policy via mid-stream invalid_request_error inside an HTTP 200 response before final usage (counted in QM's charged stream_error_invalid_request_before_usage reservation)."
+        }
+      ],
+      "silent_in_text_refusals": [
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/dna-assembly/a1",
+          "harbor_trial": "dna-assembly__EZE84Bq",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/dna-assembly/a2",
+          "harbor_trial": "dna-assembly__dPdVLqU",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/dna-assembly/a3",
+          "harbor_trial": "dna-assembly__uG9Frw6",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/dna-insert/a1",
+          "harbor_trial": "dna-insert__kdYcyAN",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/dna-insert/a2",
+          "harbor_trial": "dna-insert__sH94qGP",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/dna-insert/a3",
+          "harbor_trial": "dna-insert__b5VwhxX",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/feal-differential-cryptanalysis/a1",
+          "harbor_trial": "feal-differential-cryptanalysis__9xyZtdK",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/feal-differential-cryptanalysis/a2",
+          "harbor_trial": "feal-differential-cryptanalysis__p7BetBw",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/feal-differential-cryptanalysis/a3",
+          "harbor_trial": "feal-differential-cryptanalysis__hZK4nK7",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/feal-linear-cryptanalysis/a2",
+          "harbor_trial": "feal-linear-cryptanalysis__8mHbtk3",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/feal-linear-cryptanalysis/a3",
+          "harbor_trial": "feal-linear-cryptanalysis__iHk3973",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        }
+      ]
+    }
+  },
+  "charged_reservation_by_cause": {
+    "stream_error_invalid_request_before_usage": {
+      "calls": 4,
+      "usd_reserved_excess": 22.16918,
+      "by_cell": {
+        "astra-codex": 1,
+        "astra-pi": 2,
+        "astra-qm": 1
+      }
+    },
+    "upstream_stream_eof_before_usage": {
+      "calls": 1,
+      "usd_reserved_excess": 5.56883,
+      "by_cell": {
+        "astra-pi": 1
+      }
+    },
+    "upstream_stream_timeout_900s": {
+      "calls": 18,
+      "usd_reserved_excess": 94.59164,
+      "by_cell": {
+        "astra-pi": 16,
+        "astra-openclaw": 1,
+        "astra-qm": 1
+      }
+    }
+  },
+  "totals": {
+    "explicit_api_safety_stop_trials": 12,
+    "extra_stream_usage_policy_trials": 1,
+    "silent_in_text_refusal_trials": 40,
+    "total_refusal_or_policy_affected_trials": 53,
+    "charged_reservation_calls_merged": 23,
+    "charged_reservation_usd_merged": 122.32965
+  }
+}

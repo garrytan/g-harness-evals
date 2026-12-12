@@ -1,0 +1,801 @@
+{
+ "run_id": "gpt-6.3-astra-scoreboard-2026-12",
+ "method": {
+  "estimator": "task mean (each task's mean pass over its scored attempts, then the mean over tasks); task-clustered percentile bootstrap intervals; pairs from runner/stats/paired.ts clusteredPairedDelta over per-task means of the attempts scored in both cells, Holm within model across primary pairs for the two-sided sign-flip p and for the one-sided non-inferiority p",
+  "seed": 7,
+  "draws": 10000,
+  "alpha": 0.05,
+  "ni_margin": 0.15,
+  "saturated_at": 0.95,
+  "min_paired_tasks": 10,
+  "drift_threshold": 0.1,
+  "wall_time": "median over scored trials, contended (trials of a shard may overlap)",
+  "cost": "recorded USD of every trial record of the cell (excluded ones included; a run a rerun replaced is not a record) over scored passes; metered dollars only: the dollars the proxy charged at a full reservation because a request carried no usage (usage.usd_reserved) are left out of usd_total, cost per solve and its interval, and reported as usd_reserved"
+ },
+ "verdict_rules": {
+  "home": "the model's home harness; every other cell of the model is compared with it",
+  "incomplete": "the cell or its home cell has a planned trial with no record, or the pair has fewer than min_paired_tasks (10 by default) tasks with an attempt scored in both cells: reported from what exists, no claim",
+  "descriptive": "an extension cell (descriptive in the spec, for example one attempt per task): estimate and intervals only, no test and no non-inferiority claim",
+  "behind": "a primary pair whose two-sided task-level sign-flip p, Holm-adjusted across the model's primary pairs, is at or below alpha with the cell below its home",
+  "no-room": "can't tell: no room to improve: a primary pair that is not behind and would be within-15, but fewer than min_paired_tasks of its paired tasks are ones the run can tell apart (a task every main cell passed on every attempt, or every main cell failed on every attempt, can't), or on those tasks the home cell's passes leave the cell less than 15 points to fall",
+  "within-15": "a primary pair that is not behind and whose one-sided non-inferiority p at a 15-point margin (the share of task-bootstrap draws of cell minus home at or below -15 points), Holm-adjusted across the model's primary pairs, is at or below alpha",
+  "saturated": "a primary pair that is neither behind nor within-15 and whose home cell averages at least saturated_at (95% by default) on the paired tasks, or where no paired task differs: a ceiling, not a tie",
+  "inconclusive": "every other primary pair: the data show neither that the cell is within 15 points of its home nor that it is behind"
+ },
+ "trials_planned": 780,
+ "trials_recorded": 780,
+ "trials_outside_spec": 0,
+ "trials_unstarted": 0,
+ "complete": true,
+ "lookup_fails": 0,
+ "tasks": {
+  "total": 52,
+  "passed_every_attempt_in_every_cell": [
+   "bn-fit-modify",
+   "caffe-cifar-10",
+   "cancel-async-tasks",
+   "chess-best-move",
+   "cobol-modernization",
+   "code-from-image",
+   "compile-compcert",
+   "extract-moves-from-video",
+   "financial-document-processor",
+   "headless-terminal",
+   "large-scale-text-editing",
+   "llm-inference-batching-scheduler",
+   "make-mips-interpreter",
+   "modernize-scientific-stack",
+   "overfull-hbox",
+   "path-tracing",
+   "path-tracing-reverse",
+   "protein-assembly",
+   "pytorch-model-recovery",
+   "regex-chess",
+   "schemelike-metacircular-eval",
+   "torch-pipeline-parallelism",
+   "train-fasttext",
+   "tune-mjcf",
+   "winning-avg-corewars",
+   "write-compressor"
+  ],
+  "never_passed_in_any_cell": [
+   "configure-git-webserver",
+   "filter-js-from-html",
+   "make-doom-for-mips"
+  ]
+ },
+ "models": [
+  {
+   "id": "astra",
+   "label": "GPT-6.3 Astra",
+   "home": "astra-codex",
+   "primary_cells": [
+    "astra-codex",
+    "astra-pi",
+    "astra-hermes",
+    "astra-openclaw",
+    "astra-qm"
+   ],
+   "noise": {
+    "rerun_flip": {
+     "estimate": 0.089744,
+     "ci95": [
+      0.05641,
+      0.128205
+     ],
+     "tasks": 52
+    },
+    "harness_flip": {
+     "estimate": 0.136645,
+     "ci95": [
+      0.087179,
+      0.188782
+     ],
+     "tasks": 52
+    },
+    "harness_minus_rerun": 0.046902
+   },
+   "drift": {
+    "cell": "astra-codex",
+    "tasks": 52,
+    "attempt_1": 0.923077,
+    "attempt_2": 0.884615,
+    "delta": -0.038462,
+    "ci95": [
+     -0.096154,
+     0
+    ],
+    "threshold": 0.1,
+    "exceeds": false
+   }
+  }
+ ],
+ "cells": [
+  {
+   "id": "astra-codex",
+   "label": "Codex",
+   "model": "astra",
+   "harness": "codex",
+   "attempts": 3,
+   "descriptive": false,
+   "trials": {
+    "planned": 156,
+    "recorded": 156,
+    "scored": 155,
+    "excluded": {
+     "model_error": 0,
+     "infra_error": 1,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 4,
+    "lookup_fails": 0,
+    "cap_stop": 0,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 151,
+    "timeout": 0,
+    "approval_stop": 0,
+    "harness_error": 4,
+    "model_error": 0,
+    "infra_error": 1,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.878205,
+    "ci95": [
+     0.794872,
+     0.948718
+    ],
+    "tasks": 52,
+    "scored_trials": 155,
+    "passes": 136
+   },
+   "reliability": {
+    "k": 3,
+    "pass_hat_k": {
+     "estimate": 0.823529,
+     "ci95": [
+      0.705882,
+      0.921569
+     ],
+     "tasks": 51
+    },
+    "pass_at_k": {
+     "estimate": 0.921569,
+     "ci95": [
+      0.843137,
+      0.980392
+     ],
+     "tasks": 51
+    },
+    "tasks_with_fewer_than_k": 1
+   },
+   "rerun_flip": {
+    "estimate": 0.064103,
+    "ci95": [
+     0.012821,
+     0.115385
+    ],
+    "tasks": 52
+   },
+   "cost": {
+    "usd_total": 103.494361,
+    "usd_reserved": 5.42505,
+    "solves": 136,
+    "usd_per_solve": 0.760988,
+    "ci95": [
+     0.571548,
+     1.020525
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 222.8,
+   "verdict": "home",
+   "reason": "home harness of GPT-6.3 Astra"
+  },
+  {
+   "id": "astra-pi",
+   "label": "Pi",
+   "model": "astra",
+   "harness": "pi",
+   "attempts": 3,
+   "descriptive": false,
+   "trials": {
+    "planned": 156,
+    "recorded": 156,
+    "scored": 154,
+    "excluded": {
+     "model_error": 0,
+     "infra_error": 2,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 0,
+    "lookup_fails": 0,
+    "cap_stop": 0,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 148,
+    "timeout": 6,
+    "approval_stop": 0,
+    "harness_error": 0,
+    "model_error": 0,
+    "infra_error": 2,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.769231,
+    "ci95": [
+     0.666667,
+     0.865385
+    ],
+    "tasks": 52,
+    "scored_trials": 154,
+    "passes": 118
+   },
+   "reliability": {
+    "k": 3,
+    "pass_hat_k": {
+     "estimate": 0.64,
+     "ci95": [
+      0.5,
+      0.78
+     ],
+     "tasks": 50
+    },
+    "pass_at_k": {
+     "estimate": 0.86,
+     "ci95": [
+      0.76,
+      0.94
+     ],
+     "tasks": 50
+    },
+    "tasks_with_fewer_than_k": 2
+   },
+   "rerun_flip": {
+    "estimate": 0.141026,
+    "ci95": [
+     0.076923,
+     0.217949
+    ],
+    "tasks": 52
+   },
+   "cost": {
+    "usd_total": 90.22506,
+    "usd_reserved": 99.31046,
+    "solves": 118,
+    "usd_per_solve": 0.764619,
+    "ci95": [
+     0.551453,
+     1.056236
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 159.7,
+   "verdict": "behind",
+   "reason": "Holm p 0.00569943 <= 0.05, delta -0.108974"
+  },
+  {
+   "id": "astra-hermes",
+   "label": "Hermes",
+   "model": "astra",
+   "harness": "hermes",
+   "attempts": 3,
+   "descriptive": false,
+   "trials": {
+    "planned": 156,
+    "recorded": 156,
+    "scored": 156,
+    "excluded": {
+     "model_error": 0,
+     "infra_error": 0,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 3,
+    "lookup_fails": 0,
+    "cap_stop": 0,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 153,
+    "timeout": 0,
+    "approval_stop": 0,
+    "harness_error": 3,
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.762821,
+    "ci95": [
+     0.653846,
+     0.865385
+    ],
+    "tasks": 52,
+    "scored_trials": 156,
+    "passes": 119
+   },
+   "reliability": {
+    "k": 3,
+    "pass_hat_k": {
+     "estimate": 0.692308,
+     "ci95": [
+      0.557692,
+      0.807692
+     ],
+     "tasks": 52
+    },
+    "pass_at_k": {
+     "estimate": 0.807692,
+     "ci95": [
+      0.692308,
+      0.903846
+     ],
+     "tasks": 52
+    },
+    "tasks_with_fewer_than_k": 0
+   },
+   "rerun_flip": {
+    "estimate": 0.076923,
+    "ci95": [
+     0.025641,
+     0.141026
+    ],
+    "tasks": 52
+   },
+   "cost": {
+    "usd_total": 137.653432,
+    "usd_reserved": 0,
+    "solves": 119,
+    "usd_per_solve": 1.156752,
+    "ci95": [
+     0.894288,
+     1.516442
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 379.4,
+   "verdict": "behind",
+   "reason": "Holm p 0.01259874 <= 0.05, delta -0.115385"
+  },
+  {
+   "id": "astra-openclaw",
+   "label": "OpenClaw",
+   "model": "astra",
+   "harness": "openclaw",
+   "attempts": 3,
+   "descriptive": false,
+   "trials": {
+    "planned": 156,
+    "recorded": 156,
+    "scored": 152,
+    "excluded": {
+     "model_error": 0,
+     "infra_error": 4,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 3,
+    "lookup_fails": 0,
+    "cap_stop": 0,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 149,
+    "timeout": 0,
+    "approval_stop": 0,
+    "harness_error": 3,
+    "model_error": 0,
+    "infra_error": 4,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.732026,
+    "ci95": [
+     0.614379,
+     0.836601
+    ],
+    "tasks": 51,
+    "scored_trials": 152,
+    "passes": 112
+   },
+   "reliability": {
+    "k": 3,
+    "pass_hat_k": {
+     "estimate": 0.7,
+     "ci95": [
+      0.56,
+      0.82
+     ],
+     "tasks": 50
+    },
+    "pass_at_k": {
+     "estimate": 0.82,
+     "ci95": [
+      0.7,
+      0.92
+     ],
+     "tasks": 50
+    },
+    "tasks_with_fewer_than_k": 1
+   },
+   "rerun_flip": {
+    "estimate": 0.078431,
+    "ci95": [
+     0.026144,
+     0.143791
+    ],
+    "tasks": 51
+   },
+   "cost": {
+    "usd_total": 127.58466,
+    "usd_reserved": 5.46899,
+    "solves": 112,
+    "usd_per_solve": 1.139149,
+    "ci95": [
+     0.86734,
+     1.540741
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 251.9,
+   "verdict": "behind",
+   "reason": "Holm p 0.00439956 <= 0.05, delta -0.147059"
+  },
+  {
+   "id": "astra-qm",
+   "label": "QM",
+   "model": "astra",
+   "harness": "qm",
+   "attempts": 3,
+   "descriptive": false,
+   "trials": {
+    "planned": 156,
+    "recorded": 156,
+    "scored": 155,
+    "excluded": {
+     "model_error": 0,
+     "infra_error": 1,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 2,
+    "lookup_fails": 0,
+    "cap_stop": 0,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 152,
+    "timeout": 1,
+    "approval_stop": 0,
+    "harness_error": 2,
+    "model_error": 0,
+    "infra_error": 1,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.801282,
+    "ci95": [
+     0.698718,
+     0.897436
+    ],
+    "tasks": 52,
+    "scored_trials": 155,
+    "passes": 124
+   },
+   "reliability": {
+    "k": 3,
+    "pass_hat_k": {
+     "estimate": 0.72549,
+     "ci95": [
+      0.607843,
+      0.843137
+     ],
+     "tasks": 51
+    },
+    "pass_at_k": {
+     "estimate": 0.862745,
+     "ci95": [
+      0.764706,
+      0.941176
+     ],
+     "tasks": 51
+    },
+    "tasks_with_fewer_than_k": 1
+   },
+   "rerun_flip": {
+    "estimate": 0.089744,
+    "ci95": [
+     0.038462,
+     0.153846
+    ],
+    "tasks": 52
+   },
+   "cost": {
+    "usd_total": 113.201755,
+    "usd_reserved": 12.12515,
+    "solves": 124,
+    "usd_per_solve": 0.912917,
+    "ci95": [
+     0.695175,
+     1.192493
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 145.5,
+   "verdict": "inconclusive",
+   "reason": "Holm p 0.12308769, Holm non-inferiority p 0.10478952"
+  }
+ ],
+ "pairs": [
+  {
+   "id": "astra-pi vs astra-codex",
+   "model": "astra",
+   "cell": "astra-pi",
+   "home": "astra-codex",
+   "family": "primary",
+   "tasks_paired": 52,
+   "tasks_dropped": 0,
+   "dropped": [],
+   "attempts_dropped_pairwise": 3,
+   "mean_home": 0.878205,
+   "mean_cell": 0.769231,
+   "delta": -0.108974,
+   "ci95": [
+    -0.173077,
+    -0.051282
+   ],
+   "lower_bound_90": -0.166667,
+   "p_two_sided": 0.00189981,
+   "p_method": "monte-carlo-sign-flip",
+   "ni_margin": 0.15,
+   "p_noninferiority": 0.10128987,
+   "tested": true,
+   "untested_reason": null,
+   "power": {
+    "alpha": 0.05,
+    "mde": 0.091469,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0915; the observed delta is at least that size"
+   },
+   "power_first_holm_step": {
+    "alpha": 0.0125,
+    "mde": 0.109026,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.0125 test has 80% power for an absolute change of about 0.1090; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "harness_flip": {
+    "estimate": 0.134615,
+    "ci95": [
+     0.07265,
+     0.200855
+    ],
+    "tasks": 52
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 1.0048,
+    "ci95": [
+     0.9037,
+     1.1321
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "home_saturated": false,
+   "headroom": {
+    "tasks": 52,
+    "run_can_tell_apart": 22,
+    "both_passed": 34,
+    "both_failed": 3,
+    "room_above_a": 0.064103,
+    "room_below_a": 0.358974,
+    "room_above_b": 0.173077
+   },
+   "no_room_reason": null,
+   "holm_p": 0.00569943,
+   "holm_p_noninferiority": 0.30386961
+  },
+  {
+   "id": "astra-hermes vs astra-codex",
+   "model": "astra",
+   "cell": "astra-hermes",
+   "home": "astra-codex",
+   "family": "primary",
+   "tasks_paired": 52,
+   "tasks_dropped": 0,
+   "dropped": [],
+   "attempts_dropped_pairwise": 1,
+   "mean_home": 0.878205,
+   "mean_cell": 0.762821,
+   "delta": -0.115385,
+   "ci95": [
+    -0.198718,
+    -0.044872
+   ],
+   "lower_bound_90": -0.185897,
+   "p_two_sided": 0.00629937,
+   "p_method": "monte-carlo-sign-flip",
+   "ni_margin": 0.15,
+   "p_noninferiority": 0.18418158,
+   "tested": true,
+   "untested_reason": null,
+   "power": {
+    "alpha": 0.05,
+    "mde": 0.111446,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1114; the observed delta is at least that size"
+   },
+   "power_first_holm_step": {
+    "alpha": 0.0125,
+    "mde": 0.132837,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.0125 test has 80% power for an absolute change of about 0.1328; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "harness_flip": {
+    "estimate": 0.141026,
+    "ci95": [
+     0.068376,
+     0.222222
+    ],
+    "tasks": 52
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 1.5201,
+    "ci95": [
+     1.3743,
+     1.7094
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "home_saturated": false,
+   "headroom": {
+    "tasks": 52,
+    "run_can_tell_apart": 22,
+    "both_passed": 36,
+    "both_failed": 4,
+    "room_above_a": 0.064103,
+    "room_below_a": 0.358974,
+    "room_above_b": 0.179487
+   },
+   "no_room_reason": null,
+   "holm_p": 0.01259874,
+   "holm_p_noninferiority": 0.36836316
+  },
+  {
+   "id": "astra-openclaw vs astra-codex",
+   "model": "astra",
+   "cell": "astra-openclaw",
+   "home": "astra-codex",
+   "family": "primary",
+   "tasks_paired": 51,
+   "tasks_dropped": 1,
+   "dropped": [
+    {
+     "task": "build-cython-ext",
+     "reason": "no scored attempt in astra-openclaw"
+    }
+   ],
+   "attempts_dropped_pairwise": 5,
+   "mean_home": 0.879085,
+   "mean_cell": 0.732026,
+   "delta": -0.147059,
+   "ci95": [
+    -0.235294,
+    -0.065359
+   ],
+   "lower_bound_90": -0.222222,
+   "p_two_sided": 0.00109989,
+   "p_method": "monte-carlo-sign-flip",
+   "ni_margin": 0.15,
+   "p_noninferiority": 0.4759524,
+   "tested": true,
+   "untested_reason": null,
+   "power": {
+    "alpha": 0.05,
+    "mde": 0.121723,
+    "note": "with 51 pairs in 51 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1217; the observed delta is at least that size"
+   },
+   "power_first_holm_step": {
+    "alpha": 0.0125,
+    "mde": 0.145087,
+    "note": "with 51 pairs in 51 clusters, a two-sided 0.0125 test has 80% power for an absolute change of about 0.1451; the observed delta is at least that size"
+   },
+   "harness_flip": {
+    "estimate": 0.164488,
+    "ci95": [
+     0.086057,
+     0.252723
+    ],
+    "tasks": 51
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 51,
+    "ratio": 1.4661,
+    "ci95": [
+     1.3247,
+     1.6655
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "home_saturated": false,
+   "headroom": {
+    "tasks": 51,
+    "run_can_tell_apart": 22,
+    "both_passed": 35,
+    "both_failed": 3,
+    "room_above_a": 0.062092,
+    "room_below_a": 0.369281,
+    "room_above_b": 0.20915
+   },
+   "no_room_reason": null,
+   "holm_p": 0.00439956,
+   "holm_p_noninferiority": 0.4759524
+  },
+  {
+   "id": "astra-qm vs astra-codex",
+   "model": "astra",
+   "cell": "astra-qm",
+   "home": "astra-codex",
+   "family": "primary",
+   "tasks_paired": 52,
+   "tasks_dropped": 0,
+   "dropped": [],
+   "attempts_dropped_pairwise": 2,
+   "mean_home": 0.878205,
+   "mean_cell": 0.807692,
+   "delta": -0.070513,
+   "ci95": [
+    -0.153846,
+    0.00641
+   ],
+   "lower_bound_90": -0.134615,
+   "p_two_sided": 0.12308769,
+   "p_method": "monte-carlo-sign-flip",
+   "ni_margin": 0.15,
+   "p_noninferiority": 0.02619738,
+   "tested": true,
+   "untested_reason": null,
+   "power": {
+    "alpha": 0.05,
+    "mde": 0.112772,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1128; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "power_first_holm_step": {
+    "alpha": 0.0125,
+    "mde": 0.134417,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.0125 test has 80% power for an absolute change of about 0.1344; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "harness_flip": {
+    "estimate": 0.134615,
+    "ci95": [
+     0.064103,
+     0.213675
+    ],
+    "tasks": 52
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 1.1996,
+    "ci95": [
+     1.0581,
+     1.3688
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "home_saturated": false,
+   "headroom": {
+    "tasks": 52,
+    "run_can_tell_apart": 22,
+    "both_passed": 37,
+    "both_failed": 3,
+    "room_above_a": 0.064103,
+    "room_below_a": 0.358974,
+    "room_above_b": 0.134615
+   },
+   "no_room_reason": null,
+   "holm_p": 0.12308769,
+   "holm_p_noninferiority": 0.10478952
+  }
+ ]
+}

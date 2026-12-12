@@ -105,7 +105,7 @@ describe('scoreboard site generator', () => {
     }
 
     const { tables } = buildAll(ROOT);
-    for (const runId of ['frontier-harness-2026-11', 'gemini-neon-scoreboard-2026-12', 'matrix-mu-2026-11', 'frontier-shootout-2026-11-tb']) {
+    for (const runId of ['frontier-harness-2026-11', 'gemini-neon-scoreboard-2026-12', 'gpt-6.3-astra-scoreboard-2026-12', 'matrix-mu-2026-11', 'frontier-shootout-2026-11-tb']) {
       const src = tables.find((t) => t.entry.run_id === runId)!;
       const dst = data.benchmarks.find((b) => b.id === runId)!;
       expect(dst.rows.length).toBe(src.rows.length);
@@ -159,8 +159,8 @@ describe('scoreboard site generator', () => {
     }
 
     // Distinct run count accounts for the 4 reused shootout Opus comparators in frontier-shootout-2026-11-qm
-    expect(data.stats.setup_count).toBe(91);
-    expect(data.stats.distinct_setup_count).toBe(87);
+    expect(data.stats.setup_count).toBe(96);
+    expect(data.stats.distinct_setup_count).toBe(92);
 
     // Regression guard: gemini-neon-scoreboard-2026-12 ranks Pi #1 at $1.1584/solve with Gemini CLI on the Pareto frontier
     const neon = data.benchmarks.find((b) => b.id === 'gemini-neon-scoreboard-2026-12')!;
@@ -173,6 +173,20 @@ describe('scoreboard site generator', () => {
     expect(neonPi.usd_per_solved!).toBeCloseTo(1.1584, 4);
     expect(neonGc.pass_rate).toBeCloseTo(0.7692, 4);
     expect(computeParetoIds(neon.rows)).toEqual(['neon-pi', 'neon-gemini-cli']);
+
+    // Regression guard: gpt-6.3-astra-scoreboard-2026-12 ranks Codex sole #1 at 87.8% and $0.7610/solve with Pi guarded
+    const astra = data.benchmarks.find((b) => b.id === 'gpt-6.3-astra-scoreboard-2026-12')!;
+    expect(astra).toBeDefined();
+    expect(astra.rows.length).toBe(5);
+    const astraCodex = astra.rows.find((r) => r.id === 'astra-codex')!;
+    const astraPi = astra.rows.find((r) => r.id === 'astra-pi')!;
+    expect(astraCodex.rank).toBe(1);
+    expect(astraCodex.cheapest).toBe(true);
+    expect(astraCodex.pass_rate).toBeCloseTo(0.8782, 4);
+    expect(astraCodex.usd_per_solved!).toBeCloseTo(0.7610, 4);
+    expect(astraPi.rank).toBe(2);
+    expect(astraPi.pass_guarded).toBe(true);
+    expect(computeParetoIds(astra.rows)).toEqual(['astra-codex']);
 
     // Regression guard: INCONCLUSIVE planned verdict stays INCONCLUSIVE, distinct from Descriptive / null
     const rev = data.studies.find((s) => s.folder === '2026-12-review-proven-bugs');
