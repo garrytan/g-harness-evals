@@ -242,7 +242,7 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 - Hermes Agent, GPT-6.3 Astra: 156 of 156 trials scored (0 infra_errors; 0 cap stops; 0 unfinished-stream reservations, so billed cost matches metered $1.16/solve); explicit API cyber_policy stops 3/156 (1.9%, accounting for all 3 harness errors) plus 11 silent HTTP 200 in-text refusals on 4 bio/crypto tasks (9.0% total); 103 auxiliary vision_analyze /v1/chat/completions calls included in cost alongside 46 zero-dollar HTTP 400 temperature=0.1 retries; 82.35% cache-read share; 83.7% (-5.7 pts, within-15) on the 47 ordinary coding tasks
 - OpenClaw, GPT-6.3 Astra: 152 of 156 trials scored across 51 tasks (4 container_oom infra_errors: all 3 attempts of build-cython-ext dropping it from pairing plus mailman/a3; worst-case OOM-as-fail bound 71.8% across all 52 tasks, behind); explicit API cyber_policy stops 2/156 (1.3%) plus 10 silent HTTP 200 in-text refusals on 4 bio/crypto tasks (7.7% total); billed cost per solve including 1 unfinished-stream reservation is $1.19; 79.0% across 46 paired tasks on the 47 ordinary coding tasks
 
-**Receipts:** [report](benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) · [analysis.json](benchmarks/2026-12-gpt-6.3-astra-scoreboard/results/analysis/analysis.json) · results PR pending · no claim check on record
+**Receipts:** [report](benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) · [analysis.json](benchmarks/2026-12-gpt-6.3-astra-scoreboard/results/analysis/analysis.json) · results PR #73 · no claim check on record
 
 ## Personal brain
 
