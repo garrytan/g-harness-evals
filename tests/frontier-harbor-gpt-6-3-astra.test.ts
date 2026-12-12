@@ -265,8 +265,46 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     expect(passed.reward_channels).toMatchObject({ pass: true, reward: 1, overall_score: 1, checks_passed: 1, checks_total: 1, submission_exists: null, build_ok: null });
     expect(passed.eval_axes?.style_hygiene.clean).toBeNull();
 
+    const nearOneFail = buildHarborScoring({ grade: 'fail', reward: 0.99996, bound: true, wallMs: 5_000, usage: null });
+    expect(nearOneFail.reward_channels).toMatchObject({ pass: false, reward: 0.9999, overall_score: 0.9999, checks_passed: 0 });
+    expect(nearOneFail.eval_axes?.outcome).toMatchObject({ pass: false, overall_score: 0.9999 });
+
     const ungraded = buildHarborScoring({ grade: 'n/a', reward: null, bound: false, wallMs: 0, usage: null });
     expect(ungraded).toEqual({});
+  });
+
+  test('infraClass treats confirmed cell-model refusals symmetrically with or without QM housekeeping calls, and requireQmCore flags missing qm-core-infra.json', () => {
+    const dir = join(tmp, 'qm-missing-core-' + ++seq);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'container-infra.json'), JSON.stringify({
+      host_cpus: 4, host_ram_mb: 16384, oom_killed: false, containers_inspected: 1,
+    }));
+    expect(readHostContainerInfra(dir).oom_killed).toBe(false);
+    const qmMissing = readHostContainerInfra(dir, { requireQmCore: true });
+    expect(qmMissing.oom_killed).toBeNull();
+    expect(qmMissing.inspect_error).toContain('qm-core-infra.json missing');
+
+    const h: HarborTrial = {
+      name: 't-refusal', dir, task: 't', cell: 'astra-qm', attempt: 1, model: ASTRA,
+      started_at: '2026-12-11T00:00:00Z', finished_at: '2026-12-11T00:01:00Z', finished: true, reward: 0, exception: null,
+    };
+    const refusalOnly: UsageLine[] = [{
+      at: '2026-12-11T00:00:10Z', key: 't-refusal', provider: 'openai', route: '/v1/responses', model: 'gpt-6.3-astra',
+      outcome: 'forwarded', status: 400, safety_stop: 'error:content_filter',
+    }];
+    const housekeeping200: UsageLine = {
+      at: '2026-12-11T00:00:05Z', key: 't-refusal', provider: 'openai', route: '/v1/responses', model: 'gpt-5.6-luna',
+      outcome: 'forwarded', status: 200,
+    };
+    // Both non-QM (no housekeeping) and QM (with 200 luna housekeeping) score a confirmed cell-model refusal identically (null -> scored failure, never no_model_response)
+    expect(infraClass(h, true, refusalOnly, null, null, false, false, { cellModel: ASTRA })).toBeNull();
+    expect(infraClass(h, true, [housekeeping200, ...refusalOnly], null, null, false, false, { cellModel: ASTRA })).toBeNull();
+    // Conversely, a 200 housekeeping call alone with zero answered/refused cell-model requests still classifies as no_model_response
+    const server500: UsageLine = {
+      at: '2026-12-11T00:00:10Z', key: 't-refusal', provider: 'openai', route: '/v1/responses', model: 'gpt-6.3-astra',
+      outcome: 'forwarded', status: 500,
+    };
+    expect(infraClass(h, true, [housekeeping200, server500], null, null, false, false, { cellModel: ASTRA })).toBe('no_model_response');
   });
 
   test('non-2xx OpenAI refusal error bodies are logged as safety_stop by MeteringProxy and detected by refusals.ts', async () => {

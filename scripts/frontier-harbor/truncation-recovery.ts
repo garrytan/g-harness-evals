@@ -155,7 +155,7 @@ export function checkRecovery(r: FrontierTrialRecord, lines: UsageLine[], captur
 export function rescore(r: FrontierTrialRecord, lines: UsageLine[], verifierStdout: string | null, check: RecoveryCheck): FrontierTrialRecord {
   const f = r.frontier;
   const h: HarborTrial = { name: f.harbor_trial, dir: '', task: r.task, cell: r.cell, attempt: f.attempt, model: r.model, started_at: r.started_at, finished_at: r.ended_at, finished: true, reward: f.reward, exception: f.exception, verifier_unavailable: verifierUnavailable(verifierStdout ?? '') };
-  const infra: InfraClass | null = infraClass(h, r.usage !== null, lines, null, (r as { gstack?: Parameters<typeof infraClass>[4] }).gstack ?? null, false, false, { containerOom: r.infra?.oom_killed === true });
+  const infra: InfraClass | null = infraClass(h, r.usage !== null, lines, null, (r as { gstack?: Parameters<typeof infraClass>[4] }).gstack ?? null, false, false, { containerOom: r.infra?.oom_killed === true, cellModel: r.model });
   const graded = h.reward !== null && infra !== 'verifier_unavailable' && infra !== 'container_oom';
   let termination: Termination;
   if (infra === 'container_oom') termination = 'infra_error';

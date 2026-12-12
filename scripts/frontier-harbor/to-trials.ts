@@ -143,6 +143,7 @@ import { effortCounts, effortFields } from '../../runner/proxy/effort.ts';
 import { CAPTURE_FILE } from '../../runner/proxy/capture.ts';
 import { agentLoopRequests, exposureError, GSTACK_HOSTS, loadLocks, measureGstack, readCapture, readCaptureFile, type GstackCell, type GstackTrial } from './gstack-exposure.ts';
 import { checkSpec } from '../canary/gstack/spec.ts';
+import { isProxySafetyStop } from './refusals.ts';
 import { trialDir } from './trial-dir.ts';
 import { capturedTools, webReason } from './web-tools-check.ts';
 
@@ -338,7 +339,7 @@ export interface HostContainerInfraReceipt {
 
 /** Merge host-only Docker inspection receipts (egress.py container-infra.json + FrontierQm qm-core-infra.json).
  *  Reads directly under the Harbor trial root via lstat/regular-file check, never agent-writable logs. */
-export function readHostContainerInfra(trialRoot: string): {
+export function readHostContainerInfra(trialRoot: string, opts: { requireQmCore?: boolean } = {}): {
   present: boolean;
   host_cpus: number | null;
   host_ram_mb: number | null;
@@ -348,12 +349,20 @@ export function readHostContainerInfra(trialRoot: string): {
   container_cpus: number | null;
   inspect_error: string | null;
 } {
-  const receipts = [
-    readRegularJson<HostContainerInfraReceipt>(join(trialRoot, 'container-infra.json')),
-    readRegularJson<HostContainerInfraReceipt>(join(trialRoot, 'qm-core-infra.json')),
-  ].filter((r): r is HostContainerInfraReceipt => r !== null && typeof r === 'object');
+  const mainReceipt = readRegularJson<HostContainerInfraReceipt>(join(trialRoot, 'container-infra.json'));
+  const qmReceipt = readRegularJson<HostContainerInfraReceipt>(join(trialRoot, 'qm-core-infra.json'));
+  const receipts = [mainReceipt, qmReceipt].filter((r): r is HostContainerInfraReceipt => r !== null && typeof r === 'object');
   if (!receipts.length) {
-    return { present: false, host_cpus: null, host_ram_mb: null, oom_killed: null, container_mem_limit_mb: null, container_mem_reservation_mb: null, container_cpus: null, inspect_error: null };
+    return {
+      present: false,
+      host_cpus: null,
+      host_ram_mb: null,
+      oom_killed: null,
+      container_mem_limit_mb: null,
+      container_mem_reservation_mb: null,
+      container_cpus: null,
+      inspect_error: opts.requireQmCore ? 'container-infra.json and qm-core-infra.json missing' : null,
+    };
   }
   let hostCpus: number | null = null;
   let hostRamMb: number | null = null;
@@ -363,6 +372,10 @@ export function readHostContainerInfra(trialRoot: string): {
   let cpus: number | null = null;
   let incomplete = false;
   const inspectErrors: string[] = [];
+  if (opts.requireQmCore && !(qmReceipt && typeof qmReceipt === 'object')) {
+    incomplete = true;
+    inspectErrors.push('qm-core-infra.json missing');
+  }
   for (const r of receipts) {
     if (hostCpus === null && typeof r.host_cpus === 'number' && Number.isFinite(r.host_cpus) && r.host_cpus >= 1) hostCpus = Math.floor(r.host_cpus);
     if (hostRamMb === null && typeof r.host_ram_mb === 'number' && Number.isFinite(r.host_ram_mb) && r.host_ram_mb >= 512) hostRamMb = Math.floor(r.host_ram_mb);
@@ -408,7 +421,7 @@ export function buildHarborScoring(input: {
     return {};
   }
   const pass = input.grade === 'pass';
-  const score = pass ? 1 : round4(input.reward >= 1 ? 0.9999 : input.reward);
+  const score = pass ? 1 : Math.min(0.9999, round4(input.reward));
   const reward_channels: MultiChannelReward = {
     reward: score,
     pass,
@@ -455,7 +468,7 @@ export function buildHarborScoring(input: {
 }
 
 export function infraClass(h: HarborTrial, bound: boolean, lines: UsageLine[], effort: AgentLoopEfforts | null = null, gstack: GstackTrial | null = null, installFailed = false, contaminated = false,
-  delivery: { modelMismatch?: boolean; workspaceGit?: boolean; webTools?: readonly string[] | null; probeFailed?: boolean; containerOom?: boolean } = {}): InfraClass | null {
+  delivery: { modelMismatch?: boolean; workspaceGit?: boolean; webTools?: readonly string[] | null; probeFailed?: boolean; containerOom?: boolean; cellModel?: string } = {}): InfraClass | null {
   if (!h.finished) return 'unfinished';
   if (lines.some((l) => l.outcome === 'refused' && l.status === 402)) return 'lease_refused';
   if (delivery.containerOom) return 'container_oom';
@@ -473,7 +486,10 @@ export function infraClass(h: HarborTrial, bound: boolean, lines: UsageLine[], e
   if (h.exception === 'AgentTimeoutError') return 'agent_timeout';
   if (lines.some((l) => l.status === 429)) return 'rate_limited';
   if (!bound) return 'setup_failed';
-  if (!lines.some((l) => l.outcome === 'forwarded' && (l.status ?? 0) < 400)) return 'no_model_response';
+  const cellLines = delivery.cellModel
+    ? lines.filter((l) => !l.provider || !l.model || `${l.provider}:${l.model}` === delivery.cellModel)
+    : lines;
+  if (!cellLines.some((l) => l.outcome === 'forwarded' && ((l.status ?? 0) < 400 || isProxySafetyStop(l)))) return 'no_model_response';
   return null;
 }
 
@@ -673,9 +689,9 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
     : (!!check && check.files_checked === undefined) || (copyCheckText !== null && !/^checked \d+ missing 0$/m.test(copyCheckText)));
   const found = gcell?.spec === 'none' && Array.isArray(check?.found) ? check.found : [];
   const delivered = s.plan.prereg.gstack_delivery !== undefined ? gstackDeliveryOf(h, cell, lines, settings) : null;
-  const hostInfra = readHostContainerInfra(h.dir);
+  const hostInfra = readHostContainerInfra(h.dir, { requireQmCore: cell.harness === 'qm' });
   const infra = infraClass(h, bound, lines, effort, gstack, installFailed || !!delivered?.installFailed, found.length > 0 || !!delivered?.contaminated,
-    { ...(delivered ? { modelMismatch: delivered.mismatched.length > 0, workspaceGit: delivered.gitError !== null, webTools: delivered.block.web_tools_offered, probeFailed: delivered.probeFailed } : {}), containerOom: hostInfra.oom_killed === true });
+    { ...(delivered ? { modelMismatch: delivered.mismatched.length > 0, workspaceGit: delivered.gitError !== null, webTools: delivered.block.web_tools_offered, probeFailed: delivered.probeFailed } : {}), containerOom: hostInfra.oom_killed === true, cellModel: cell.model });
   const job = h.dir.split('/').at(-2) ?? '';
   const stage = /^.+__a\d+__(.+)$/.exec(job.replace(/__k\d+$/, ''))?.[1] ?? null;
   const capStop = infra === 'lease_refused';
